@@ -326,3 +326,36 @@ fn the_computer_stays_awake_as_long_as_it_is_held() {
     let no = unsafe { CallNtPowerInformation(SystemExecutionState, std::ptr::null(), 0, (&raw mut state).cast(), 4) };
     assert_eq!((no, state & ES_SYSTEM_REQUIRED), (0, ES_SYSTEM_REQUIRED));
 }
+
+/// Remote Desktop switches the animations of its session off and leaves alone what the person chose. This does the same, and
+/// then what the person does in the settings, also from within such a session. It is a setting of the whole computer, so only
+/// those of GitHub are asked.
+#[test]
+fn a_session_without_animations_is_told_from_a_person_without_them() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SPI_SETCLIENTAREAANIMATION, SPIF_UPDATEINIFILE, SystemParametersInfoW,
+    };
+    if std::env::var_os("GITHUB_ACTIONS").is_none() {
+        println!("NOT CHECKED: this would change how this computer is set");
+        return;
+    }
+    let set = |on: bool, keeps| {
+        // SAFETY: this one takes its value in place of a pointer.
+        let done = unsafe { SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, usize::from(on) as *mut _, keeps) };
+        assert_ne!(done, 0, "{}", std::io::Error::last_os_error());
+    };
+    let less = || {
+        let mut on = 1i32;
+        // SAFETY: a place for the answer.
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+        (on == 0, nova_first::less_motion(on == 0))
+    };
+    set(true, SPIF_UPDATEINIFILE);
+    assert_eq!(less(), (false, false), "at the screen");
+    set(false, 0);
+    assert_eq!(less(), (true, false), "the session says it, and the person did not");
+    set(false, SPIF_UPDATEINIFILE);
+    assert_eq!(less(), (true, true), "the person chose it within the session");
+    set(true, SPIF_UPDATEINIFILE);
+    assert_eq!(less(), (false, false), "and took it back");
+}

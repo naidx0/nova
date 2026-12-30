@@ -1263,6 +1263,210 @@ fn a_session_that_stops_all_movement_is_not_the_person_who_wants_that() {
     }
 }
 
+/// The person said it since, in the settings of the computer.
+static WANTS_LESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn wants_less(yes: bool) {
+    WANTS_LESS.store(yes, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// As in a session of Remote Desktop: the system says less movement from the first to the last picture.
+fn over_remote_desktop(s: &mut Screen) {
+    s.window.less = |_| WANTS_LESS.load(std::sync::atomic::Ordering::Relaxed);
+    let said = stencil_ui::Preferences { reduce_motion: true, ..Default::default() };
+    let follows = s.window.preferences(said);
+    s.window.ui.set_preferences(follows);
+}
+
+/// The kit asks only when what the system says is another thing, and over Remote Desktop it says the same whatever the person
+/// chooses there. Nova went on moving, or stood still, until it was opened again.
+#[test]
+fn what_a_person_chooses_while_the_session_says_less_movement_holds_at_once() {
+    let mut s = Screen::new();
+    over_remote_desktop(&mut s);
+    for less in [false, true, false, true] {
+        wants_less(less);
+        s.frame();
+        assert_eq!(s.window.ui.reduced_motion, less);
+    }
+    // At the screen itself the system says each change.
+    let follows = s.window.preferences(stencil_ui::Preferences::default());
+    s.window.ui.set_preferences(stencil_ui::Preferences { reduce_motion: false, ..follows });
+    s.frame();
+    assert!(!s.window.ui.reduced_motion);
+}
+
+/// The person changes their mind, the session is cut while an agent works, and it comes back after ten minutes from another
+/// computer: another size, another scale and other graphics. The window is whole each time, and its signs go on.
+#[test]
+fn a_session_that_is_cut_and_comes_back_has_a_whole_window_whose_signs_go_on() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    over_remote_desktop(&mut s);
+    s.say("wait");
+    s.until("it works", |s| !s.all(".session.busy .glyph").is_empty() && !s.all(".talk-does .glyph").is_empty());
+    let moves = |s: &mut Screen, after: &str| {
+        let signs = [".session.busy .glyph", ".talk-does .glyph"];
+        let mut seen = signs.map(|_| std::collections::HashSet::new());
+        for _ in 0..12 {
+            asked(s, 150.0);
+            s.frame();
+            let (image, scale) = (s.image(), s.window.ui.scale);
+            for (what, seen) in signs.iter().zip(&mut seen) {
+                let [x, y, w, h] = s.rect(s.one(what)).map(|it| (it * scale) as usize);
+                let row = |y: usize| &image.pixels[y * image.width as usize + x..][..w];
+                seen.insert((y..y + h).flat_map(row).map(|it| it.0[0]).collect::<Vec<_>>());
+            }
+        }
+        let seen = seen.map(|it| it.len());
+        assert!(seen.iter().all(|it| *it > 4), "{signs:?} stand still after {after}: {seen:?} pictures");
+    };
+    for less in [true, false, true] {
+        wants_less(less);
+        s.frame();
+        moves(&mut s, if less { "less movement" } else { "all of it" });
+    }
+    for (wide, high, scale) in [(1200.0, 800.0, 1.0), (1920.0, 1080.0, 1.5), (1440.0, 900.0, 2.0)] {
+        s.window.ui.set_occluded(true);
+        (0..5).for_each(|_| s.frame());
+        s.jump(600.0);
+        s.window.ui.set_viewport(wide, high, scale);
+        s.draws = None;
+        s.window.ui.set_occluded(false);
+        s.run(400.0);
+        let [x, y, w, h] = s.rect(s.one(".box"));
+        assert!(x >= 0.0 && y >= 0.0 && x + w <= wide && y + h <= high, "the box is outside of {wide} by {high}");
+        let shows = s.image();
+        assert_eq!([shows.width, shows.height], [wide, high].map(|it| (it * scale) as u32));
+        moves(&mut s, &format!("it came back at {scale}"));
+        // As graphics have it that never drew this window before.
+        let shows = s.image();
+        s.draws = None;
+        assert!(s.image().pixels == shows.pixels, "something of the one before is left at {scale}");
+    }
+}
+
+/// Milliseconds of the processor that this program has used, with its engine and the graphics where those are made here.
+fn used() -> f64 {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn GetProcessTimes(
+                it: *mut std::ffi::c_void,
+                times: *mut u64,
+                end: *mut u64,
+                a: *mut u64,
+                b: *mut u64,
+            ) -> i32;
+        }
+        let [mut born, mut ended, mut system, mut own] = [0u64; 4];
+        // SAFETY: this program itself, and four places for the answer.
+        let done = unsafe { GetProcessTimes(GetCurrentProcess(), &mut born, &mut ended, &mut system, &mut own) };
+        assert_ne!(done, 0, "Windows does not say it");
+        (system + own) as f64 / 1e4
+    }
+    #[cfg(not(windows))]
+    {
+        unsafe extern "C" {
+            fn clock() -> std::ffi::c_ulong;
+        }
+        // SAFETY: it takes nothing. In microseconds here.
+        unsafe { clock() as f64 / 1e3 }
+    }
+}
+
+/// Twenty of all kinds, over the window.
+fn twenty_signs(s: &mut Screen) {
+    use crate::signs::{self, Form, Mood};
+    let doc = &mut s.window.ui;
+    let (body, all) = (doc.body(), doc.create(stencil_ui::Tag::Div));
+    doc.set_style(all, "position: fixed; left: 0; top: 0; width: 900px; height: 40px; z-index: 999; display: flex");
+    doc.append(body, all);
+    (0..10).for_each(|place| _ = signs::works(doc, all, place));
+    (0..4).for_each(|_| _ = signs::ring(doc, all, false));
+    for does in [nova_desk::Shape::Run, nova_desk::Shape::Think, nova_desk::Shape::Write] {
+        signs::now(doc, all, does);
+    }
+    signs::writes(doc, all);
+    (0..2).for_each(|_| _ = signs::face(doc, all, Mood::Works, ("", Form::Soft), 24));
+}
+
+/// Only what the window asks for itself, for so many seconds, drawn where something is new: how often it woke, how often it was
+/// drawn, and milliseconds of the processor, each for one second. `away`: the system itself says that nobody sees it.
+fn costs(s: &mut Screen, away: bool, seconds: f64) -> [f64; 3] {
+    let (end, from, mut woke, mut drawn) = (s.now + seconds * 1000.0, used(), 0, 0);
+    while let Some(at) = s.window.ui.next_timer_due().filter(|at| *at < end) {
+        // The kit says it before each picture.
+        s.window.ui.set_occluded(away);
+        s.frame_at(at.max(s.now + 1000.0 / 120.0));
+        woke += 1;
+        if !away && s.window.ui.needs_paint() {
+            s.draw();
+            drawn += 1;
+        }
+    }
+    s.now = end;
+    [f64::from(woke), f64::from(drawn), used() - from].map(|it| it / seconds)
+}
+
+/// The numbers stand in the words of this test, which are kept: `.config/nextest.toml`.
+#[test]
+fn twenty_signs_with_less_motion_are_few_pictures_and_none_where_nobody_sees_them() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.say("wait");
+    s.until("it works", |s| !s.all(".session.busy").is_empty());
+    twenty_signs(&mut s);
+    s.window.ui.blur();
+    let mut all = vec![];
+    for (what, less, away, covered) in [
+        ("all movement", false, false, false),
+        ("less movement", true, false, false),
+        ("less, covered by others", true, false, true),
+        ("less, hidden by the system", true, true, false),
+        ("less, seen again", true, false, false),
+    ] {
+        s.window.ui.set_reduced_motion(less);
+        s.window.rate.covered = Some(if covered { |_| true } else { |_| false });
+        // What was ordered before still comes.
+        costs(&mut s, away, 12.0);
+        let it = costs(&mut s, away, 20.0);
+        println!(
+            "20 signs, {what}: woken {:.1}, drawn {:.1} and {:.2} ms of the processor a second",
+            it[0], it[1], it[2]
+        );
+        all.push(it);
+    }
+    let [_, less, covered, hidden, again] = all[..] else { unreachable!() };
+    for [_, drawn, _] in [less, again] {
+        assert!((7.0..=12.0).contains(&drawn), "{drawn} pictures a second");
+    }
+    assert_eq!([covered[1], hidden[1]], [0.0; 2], "drawn for nobody");
+    assert!(covered[0] <= 6.0 && hidden[0] <= 1.0, "woken for nobody: {covered:?} {hidden:?}");
+}
+
+/// Nova writes, or something is fetched, and no agent works. Its signs with less motion come too seldom to count as something
+/// that moves, and they were drawn eight times a second behind other windows.
+#[test]
+fn signs_that_no_agent_has_are_not_drawn_behind_other_windows() {
+    let mut s = Screen::new();
+    twenty_signs(&mut s);
+    s.window.ui.blur();
+    for less in [true, false] {
+        s.window.ui.set_reduced_motion(less);
+        s.window.rate.covered = Some(|_| false);
+        // Nova's face looks about for half a minute.
+        costs(&mut s, false, 36.0);
+        assert!(costs(&mut s, false, 4.0)[1] > 7.0, "they do not move");
+        s.window.rate.covered = Some(|_| true);
+        costs(&mut s, false, 2.0);
+        let [woken, drawn, _] = costs(&mut s, false, 10.0);
+        assert_eq!(drawn, 0.0, "drawn a second for nobody, less motion: {less}");
+        assert!(woken <= 6.0, "woken {woken} times a second");
+    }
+}
+
 #[test]
 fn a_light_system_still_gets_a_dark_window() {
     let mut s = Screen::new();
