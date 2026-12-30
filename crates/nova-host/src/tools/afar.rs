@@ -2878,7 +2878,7 @@ fn a_row_of_find_says_which_computer_it_is_when_that_is_another_one() {
     let ran = |host: &nova_model::Host| Ran {
         at: 1,
         host: host.clone(),
-        pick: Pick { agent: "claude".into(), model: None, effort: None },
+        pick: Pick { agent: "a".into(), model: None, effort: None },
         model: None,
         folder: String::new(),
         lies: None,
