@@ -1780,6 +1780,18 @@ mod tests {
         assert_eq!((told.tool, &*told.target), (Tool::Write, "a.txt"));
         assert_eq!(told.changes, Some(Changes { files: 1, added: 2, removed: 1 }));
 
+        // Only the first says its command. A title finds no program again.
+        for (input, titled) in [
+            (json!({"command": "npm run dev"}), false),
+            (json!({}), true),
+            (json!({"CommandLine": "npm run dev"}), true),
+        ] {
+            let call = describe(
+                &json!({"title": "Serve it", "kind": "execute", "status": "completed", "rawInput": input}),
+                &desk,
+            );
+            assert_eq!((call.tool, call.titled), (Tool::Run, titled), "{input}");
+        }
         let run = json!({"title": "Say hi", "kind": "execute", "status": "completed", "rawInput": {"command": "echo hi; exit 3"},
             "content": [{"type": "content", "content": {"type": "text", "text": "hi\n<shellId: 0 completed with exit code 3>"}}],
             "rawOutput": {"contents": [{"type": "shell_exit", "exitCode": 3}]}});

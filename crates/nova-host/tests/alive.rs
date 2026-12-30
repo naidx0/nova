@@ -154,7 +154,7 @@ async fn five_stay_ready_also_of_agents_that_do_not_say_what_they_left() {
     let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
     // What ended it may still tell of for so long.
     let wakes = Duration::from_millis(300);
-    let _host = Here::with(folder.path(), &[&a], Limits { wakes, ..Limits::default() });
+    let _host = Here::with(folder.path(), &[&a], Limits { wakes, again: wakes, ..Limits::default() });
     let mut w = Window::open(folder.path());
     let mut all = vec![worked(&mut w, &mut programs).await];
     // What the first one started still runs, and somebody looks at the second.
@@ -193,7 +193,7 @@ async fn an_agent_that_does_not_say_what_it_left_leaves_its_folder_as_soon_as_th
     let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
     let long = Duration::from_secs(60);
     let ms = Duration::from_millis;
-    let limits = Limits { unseen: ms(300), wakes: ms(300), idle: long, ..Limits::default() };
+    let limits = Limits { unseen: ms(300), wakes: ms(300), again: ms(300), idle: long, ..Limits::default() };
     let _host = Here::with(folder.path(), &[&a], limits);
     let mut w = Window::open(folder.path());
     let (runs, p) = worked(&mut w, &mut programs).await;
@@ -205,6 +205,37 @@ async fn an_agent_that_does_not_say_what_it_left_leaves_its_folder_as_soon_as_th
     drop(still);
     timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays though that has ended");
     assert!(w.notes(runs).is_empty(), "{:?}", w.notes(runs));
+}
+
+/// What ran behind the turn has ended, and the agent is about to say what came of it when Nova wants room for its update.
+#[tokio::test]
+async fn an_agent_that_is_about_to_wake_is_not_let_go() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let wakes = Duration::from_secs(2);
+    let _host = Here::with(folder.path(), &[&a], Limits { wakes, again: wakes, ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "run the tests").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let runs = runs_for(thing, folder.path());
+    let call = Call { tool: Tool::Run, target: "cargo test".into(), state: CallState::Done, ..Call::default() };
+    p.tell(Event::Call { part: "c".into(), call }).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    drop(runs);
+    w.wait(300).await;
+    let newer = folder.path().join("newer");
+    std::fs::write(&newer, "another program").unwrap();
+    let mut asks = Asks::of(folder.path(), &newer).await;
+    w.wait(100).await;
+    p.tell(Event::Began(None)).await;
+    p.tell(Event::Words { part: "w".into(), more: "All tests are green.".into() }).await;
+    p.tell(Event::Ended(None, Why::Done)).await;
+    w.ended(thing, 2).await;
+    assert_eq!(w.words(thing), ["All tests are green."]);
+    asks.until(Stays::Leaves).await;
 }
 
 /// Where memory is short only the two that were used last stay ready, and for a minute. Not the one that somebody looks at,
@@ -271,6 +302,8 @@ async fn what_the_system_cannot_see_keeps_an_agent_as_before() {
         vec![(other(""), done)],
         vec![(other("Chrome"), done)],
         vec![(Tool::Agent, done)],
+        // A command of which it says only what it is for: see `Call::titled`.
+        vec![(Tool::Run, running)],
         vec![(other("schedule"), done), (Tool::Run, done)],
     ];
     // Many say first only that there is a call, and then what it is.
@@ -292,7 +325,8 @@ async fn what_the_system_cannot_see_keeps_an_agent_as_before() {
         for (at, (tool, state)) in calls.into_iter().enumerate() {
             // Only in the last of those that stay these are two calls.
             let part = if n == stays - 1 { at.to_string() } else { "c".into() };
-            p.tell(Event::Call { part, call: Call { tool, state, ..Call::default() } }).await;
+            let titled = tool == Tool::Run && state == running;
+            p.tell(Event::Call { part, call: Call { tool, state, titled, ..Call::default() } }).await;
         }
         p.end(key, Why::Done).await;
         w.ended(thing, 1).await;
@@ -379,7 +413,7 @@ fn is_there(id: u32) -> bool {
 async fn a_command_far_below_an_agent_keeps_it() {
     let folder = tempfile::tempdir().unwrap();
     let ms = Duration::from_millis;
-    let limits = Limits { unseen: ms(300), wakes: ms(300), ..Limits::default() };
+    let limits = Limits { unseen: ms(300), wakes: ms(300), again: ms(300), ..Limits::default() };
     let (_host, mut w) = made(folder.path(), limits);
     std::fs::write(folder.path().join("goes-on"), "").unwrap();
     let mut all = vec![];
@@ -444,7 +478,7 @@ async fn an_update_does_not_wait_for_an_agent_that_does_not_say_what_it_left() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
     let wakes = Duration::from_millis(300);
-    let _host = Here::with(folder.path(), &[&a], Limits { wakes, ..Limits::default() });
+    let _host = Here::with(folder.path(), &[&a], Limits { wakes, again: wakes, ..Limits::default() });
     let mut w = Window::open(folder.path());
     let (runs, p) = worked(&mut w, &mut programs).await;
     let still = runs_for(runs, folder.path());

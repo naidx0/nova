@@ -194,6 +194,9 @@ pub struct Limits {
     pub short: fn(bool) -> bool,
     /// And none of them stays without work for longer than this, unless somebody looks at it.
     pub tight: Duration,
+    /// Something runs on for a program that does not say so itself: when the system is asked again. Each time all programs of
+    /// this computer are read.
+    pub again: Duration,
     /// How many more helpers there is room for beside so many. Two always work.
     pub helpers: fn(&mut load::Room, usize) -> Option<usize>,
     /// How the programs of the agents are kept up to date. Nothing: Nova never touches them.
@@ -243,6 +246,7 @@ impl Default for Limits {
             // Only the real engine asks: see `program`.
             short: |_| false,
             tight: Duration::from_secs(60),
+            again: Duration::from_secs(60),
             helpers: load::Room::fits,
             renews: None,
             awake: None,

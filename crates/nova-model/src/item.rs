@@ -227,6 +227,9 @@ pub struct Call {
     /// No longer listed as running, but a final exit code may still arrive.
     #[serde(skip)]
     pub exit_unknown: bool,
+    /// Its program gave a command no more than a title, so nobody can find what it started by its words.
+    #[serde(skip)]
+    pub titled: bool,
     /// The session of the helper that this call started, once it has said or done something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper: Option<ThingId>,
