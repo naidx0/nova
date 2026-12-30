@@ -11,7 +11,7 @@ use crate::tests::Screen;
 use nova_model::servers::Works;
 
 /// What each computer says of its agents. `pretend` is on both.
-fn agents(data: &std::path::Path, all: &[(&str, &str, Option<bool>)]) {
+pub fn agents(data: &std::path::Path, all: &[(&str, &str, Option<bool>)]) {
     let one = |(name, label, signed_in): &(&str, &str, Option<bool>)| {
         let version = signed_in.map(|_| "1.0.0");
         json!({"name": name, "label": label, "version": version, "signed_in": signed_in, "says_who": true,
@@ -32,12 +32,12 @@ fn connects(s: &mut Screen, link: &str) {
 }
 
 /// The titles under this head, from top to bottom.
-fn under(s: &Screen, head: &str) -> Vec<String> {
+pub fn under(s: &Screen, head: &str) -> Vec<String> {
     let all = s.window.ui.query_all(&format!("#{head} .plug-what b")).unwrap();
     all.into_iter().map(|it| s.window.ui.text_content(it)).collect()
 }
 
-fn no(s: &mut Screen) {
+pub fn no(s: &mut Screen) {
     s.until("the question", |s| !s.all("#yes-no").is_empty());
     s.press("#yes-no");
     s.run(500.0);
@@ -77,7 +77,7 @@ fn two_and_engine(site: &Orchard, nobody: bool) -> (Screen, Screen, TurnsOff) {
 }
 
 /// With the link and the digits that the other one shows.
-fn joins(b: &mut Screen, a: &mut Screen) {
+pub fn joins(b: &mut Screen, a: &mut Screen) {
     let (link, digits) = shown(a);
     b.window.ui.scroll_into_view(b.one("#join"), stencil_ui::ScrollBlock::Center);
     b.run(300.0);

@@ -21,6 +21,8 @@ use crate::{clock, control, marks, pages, signs, talk, terminal};
 
 pub mod change;
 #[cfg(test)]
+mod round_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod walk_tests;

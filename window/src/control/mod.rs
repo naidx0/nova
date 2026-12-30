@@ -30,7 +30,7 @@ pub mod orchard;
 mod own;
 pub mod places;
 #[cfg(test)]
-mod places_tests;
+pub mod places_tests;
 pub mod plus;
 mod programs;
 #[cfg(test)]
