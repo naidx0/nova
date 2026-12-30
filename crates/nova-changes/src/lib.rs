@@ -26,7 +26,7 @@ pub use patch::is_picture;
 pub use repo::LARGE;
 
 use git::no;
-use noted::{Note, Pen};
+use noted::{Jobs, Note, Pen};
 use nova_model::{ItemId, Ms, NO_GIT, NoCode, RunId, ThingId, Wrote, changes::Pull, files};
 use repo::{Moment, Repo, now};
 use serde::{Deserialize, Serialize};
@@ -167,8 +167,7 @@ struct State {
     stage: uuid::Uuid,
     /// Counts what was decided, so that two looks with other decisions have other names.
     turn: u64,
-    /// Oldest first.
-    jobs: Vec<Job>,
+    jobs: Jobs,
     /// Of the last turn of these nobody knows how the folder was before.
     missed: Vec<ThingId>,
     /// Parts by their id, whole or some of their lines.
@@ -217,7 +216,10 @@ impl State {
 struct Job {
     run: RunId,
     thing: ThingId,
+    /// Without `raw` in memory: `Jobs::before` gives it.
     before: Moment,
+    #[serde(skip)]
+    lay: u32,
     /// Nothing while it runs, or when the host died in it.
     after: Option<Moment>,
     steps: Vec<Step>,
@@ -364,7 +366,7 @@ impl Book {
             return Ok(vec![]);
         }
         let after = it.repo.moment()?;
-        it.note(vec![Note::Ends(run, after)], true)?;
+        it.note(vec![State::ends(run, after)], true)?;
         // One that changed nothing is not remembered.
         there(&it).map_or(Ok(vec![]), |job| it.wrote(&it.state.jobs[job]))
     }

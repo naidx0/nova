@@ -3,10 +3,16 @@
 
 use crate::{BACK, JOBS, Job, State, Step, git::no, repo::Moment};
 use nova_model::{No, NoCode, RunId, ThingId};
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize, Serializer,
+    de::{SeqAccess, Visitor},
+};
 use std::{
+    collections::BTreeMap,
+    fmt,
     fs::{self, File},
     io::{self, Write},
+    ops::{Deref, DerefMut},
     path::Path,
 };
 use uuid::Uuid;
@@ -22,10 +28,119 @@ const ROOM: u64 = 64 << 10;
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Note {
-    Begins(Job),
+    /// The job without `raw`, and what lay there otherwise than before the job that is the last one until now.
+    Begins(Job, BTreeMap<String, Option<String>>),
     Step(RunId, Step),
     Late(RunId),
     Ends(RunId, Moment),
+}
+
+/// The turns that are remembered, the oldest first. `Moment::raw` stands in `lays` for all of them, each name once: most
+/// files lie there turn after turn as they did. In `state.json` each job has all of it, as every Nova wrote it.
+#[derive(Default)]
+pub(super) struct Jobs {
+    all: Vec<Job>,
+    lays: Lays,
+}
+
+impl Deref for Jobs {
+    type Target = Vec<Job>;
+
+    fn deref(&self) -> &Vec<Job> {
+        &self.all
+    }
+}
+
+impl DerefMut for Jobs {
+    fn deref_mut(&mut self) -> &mut Vec<Job> {
+        &mut self.all
+    }
+}
+
+impl Jobs {
+    pub fn begins(&mut self, mut job: Job) {
+        job.lay = self.lays.note(&std::mem::take(&mut job.before.raw));
+        self.all.push(job);
+    }
+
+    /// How all lay before a job.
+    pub fn before(&self, job: &Job) -> Moment {
+        Moment { raw: self.lays.of(job.lay), ..job.before.clone() }
+    }
+
+    /// Nobody asks any more how files lay before the oldest one.
+    fn forgets(&mut self) {
+        self.lays.forget(self.all.iter().map(|it| it.lay).min().unwrap_or(self.lays.last));
+    }
+}
+
+impl Serialize for Jobs {
+    fn serialize<S: Serializer>(&self, to: S) -> std::result::Result<S::Ok, S::Error> {
+        to.collect_seq(self.all.iter().map(|job| Job { before: self.before(job), ..job.clone() }))
+    }
+}
+
+impl<'de> Deserialize<'de> for Jobs {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> std::result::Result<Self, D::Error> {
+        struct Each;
+        impl<'de> Visitor<'de> for Each {
+            type Value = Jobs;
+
+            fn expecting(&self, to: &mut fmt::Formatter) -> fmt::Result {
+                to.write_str("jobs")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut from: A) -> std::result::Result<Jobs, A::Error> {
+                let mut jobs = Jobs::default();
+                while let Some(mut job) = from.next_element::<Job>()? {
+                    job.after.iter_mut().for_each(|it| it.raw.clear());
+                    jobs.begins(job);
+                }
+                Ok(jobs)
+            }
+        }
+        from.deserialize_seq(Each)
+    }
+}
+
+#[derive(Default)]
+struct Lays {
+    /// The last one that was noted.
+    last: u32,
+    /// From which one on a file lay there so, the oldest first. Nothing: git keeps it as it lies there, or it is gone.
+    files: BTreeMap<String, Vec<(u32, Option<String>)>>,
+}
+
+impl Lays {
+    /// Gives the number under which `of` finds all of it again.
+    fn note(&mut self, raw: &BTreeMap<String, String>) -> u32 {
+        let next = self.last + 1;
+        for (path, id) in other(&self.of(self.last), raw) {
+            self.files.entry(path).or_default().push((next, id));
+            self.last = next;
+        }
+        self.last
+    }
+
+    fn of(&self, lay: u32) -> BTreeMap<String, String> {
+        let then = |all: &[(u32, Option<String>)]| all.iter().rfind(|it| it.0 <= lay)?.1.clone();
+        self.files.iter().filter_map(|(path, all)| Some((path.clone(), then(all)?))).collect()
+    }
+
+    fn forget(&mut self, before: u32) {
+        self.files.retain(|_, all| {
+            let first = all.iter().rposition(|it| it.0 <= before).unwrap_or(0);
+            all.drain(..first);
+            all.len() > 1 || all[0].1.is_some()
+        });
+    }
+}
+
+/// What is another in `now` than in `was`, or is not there any more.
+fn other(was: &BTreeMap<String, String>, now: &BTreeMap<String, String>) -> BTreeMap<String, Option<String>> {
+    let gone = was.keys().filter(|it| !now.contains_key(*it)).map(|it| (it.clone(), None));
+    let new = now.iter().filter(|it| was.get(it.0) != Some(it.1)).map(|it| (it.0.clone(), Some(it.1.clone())));
+    gone.chain(new).collect()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -67,17 +182,35 @@ impl State {
     }
 
     /// All as it lies there before a turn.
-    pub fn begins(&self, thing: ThingId, run: RunId, before: Moment) -> Note {
-        Note::Begins(Job { run, thing, before, after: None, steps: vec![], late: false })
+    pub fn begins(&self, thing: ThingId, run: RunId, mut before: Moment) -> Note {
+        let raw = other(&self.last_lay(), &std::mem::take(&mut before.raw));
+        Note::Begins(Job { run, thing, before, lay: 0, after: None, steps: vec![], late: false }, raw)
+    }
+
+    /// And after it. How files lay then nobody asks.
+    pub fn ends(run: RunId, after: Moment) -> Note {
+        Note::Ends(run, Moment { raw: BTreeMap::new(), ..after })
+    }
+
+    fn last_lay(&self) -> BTreeMap<String, String> {
+        self.jobs.last().map(|it| self.jobs.lays.of(it.lay)).unwrap_or_default()
     }
 
     pub fn adds(&mut self, note: Note) {
         match note {
-            Note::Begins(job) => {
+            Note::Begins(mut job, other) => {
+                job.before.raw = self.last_lay();
+                for (path, id) in other {
+                    match id {
+                        Some(id) => drop(job.before.raw.insert(path, id)),
+                        None => drop(job.before.raw.remove(&path)),
+                    }
+                }
                 self.missed.retain(|other| *other != job.thing);
-                self.jobs.push(job);
+                self.jobs.begins(job);
                 let many = self.jobs.len().saturating_sub(JOBS);
                 self.jobs.drain(..many);
+                self.jobs.forgets();
             }
             Note::Step(run, step) => {
                 self.jobs.iter_mut().rfind(|it| it.run == run).into_iter().for_each(|it| it.steps.push(step.clone()));
@@ -101,6 +234,7 @@ impl State {
     pub fn write(&mut self, own: &Path, pen: &mut Pen) -> Result<()> {
         let many = self.undo.len().saturating_sub(BACK);
         self.undo.drain(..many);
+        self.jobs.forgets();
         let was = std::mem::replace(&mut self.whole, Uuid::now_v7());
         let part = own.join("state.part");
         let write = || {
@@ -164,7 +298,7 @@ mod tests {
     use super::*;
     use crate::{Book, Shelf, Tools, find};
     use nova_model::changes::{Span, What};
-    use std::{collections::BTreeMap, path::PathBuf, process::Command, sync::Arc};
+    use std::{path::PathBuf, process::Command, sync::Arc};
 
     /// All of it but the names that it gets anew each time.
     fn all(state: &State) -> String {
@@ -177,7 +311,7 @@ mod tests {
     }
 
     fn begins(run: RunId, thing: ThingId, tree: usize) -> Note {
-        Note::Begins(Job { run, thing, before: moment(tree), after: None, steps: vec![], late: false })
+        State::default().begins(thing, run, moment(tree))
     }
 
     fn step(run: RunId, n: usize) -> Note {
@@ -318,15 +452,16 @@ mod tests {
         let own = tempfile::tempdir().unwrap();
         fs::write(own.path().join(WHOLE), was).unwrap();
         let (mut state, mut pen) = (State::read(own.path()), Pen::default());
-        let of = |own: &Path| serde_json::from_slice::<Old>(&fs::read(own.join(WHOLE)).unwrap()).unwrap();
         // How files lay after a turn no Nova ever asked.
-        let mut known = old;
-        known.jobs.iter_mut().filter_map(|it| it.after.as_mut()).for_each(|it| it.raw.clear());
+        let bare = |mut all: Old| {
+            all.jobs.iter_mut().filter_map(|it| it.after.as_mut()).for_each(|it| it.raw.clear());
+            all
+        };
+        let of = |own: &Path| bare(serde_json::from_slice(&fs::read(own.join(WHOLE)).unwrap()).unwrap());
+        let known = bare(old);
         for _ in 0..2 {
             state.write(own.path(), &mut pen).unwrap();
-            let mut new = of(own.path());
-            new.jobs.iter_mut().filter_map(|it| it.after.as_mut()).for_each(|it| it.raw.clear());
-            assert_eq!(new, known);
+            assert_eq!(of(own.path()), known);
             state = State::read(own.path());
         }
         // And how they lay before one that was a line at first: one is another now, one is gone, one is new.
@@ -342,6 +477,22 @@ mod tests {
         again.write(own.path(), &mut Pen::default()).unwrap();
         assert_eq!(of(own.path()).jobs[4].before.raw, raw);
         assert_eq!(of(own.path()).jobs[..4], known.jobs[..]);
+    }
+
+    /// Only the last hundred turns are remembered, and so how files lay before them.
+    #[test]
+    fn how_files_lay_before_the_oldest_turn_is_forgotten() {
+        let (mut state, thing) = (State::default(), ThingId::new());
+        for n in 0..3 * JOBS {
+            let raw = [("always.ts".into(), format!("{n}")), (format!("once{n}.ts"), "1".into())].into();
+            let begins = state.begins(thing, RunId::new(), Moment { raw, ..moment(n) });
+            state.adds(begins);
+        }
+        let lays = &state.jobs.lays;
+        assert_eq!((lays.files.len(), lays.files["always.ts"].len()), (1 + JOBS, JOBS));
+        let oldest = state.jobs.before(&state.jobs[0]).raw;
+        assert_eq!(oldest["always.ts"], format!("{}", 2 * JOBS));
+        assert_eq!(oldest.len(), 2);
     }
 
     /// However long a day is, all that is written is about as much as what was told.

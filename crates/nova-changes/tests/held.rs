@@ -126,7 +126,7 @@ fn what_is_remembered_of_many_turns_holds_the_name_of_a_file_once() {
     let turn = |n: usize| w.job(w.thing, &[("a.txt", &format!("{n}\n"), "So")]);
     turn(0);
     let before = HELD.current_usage();
-    (1..25).for_each(|n| drop(turn(n)));
+    (1..25).for_each(|n| _ = turn(n));
     let more = HELD.current_usage().saturating_sub(before);
     assert!(more < MEGA, "{} KB for 24 turns", more >> 10);
 }
