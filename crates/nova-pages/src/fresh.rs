@@ -14,6 +14,12 @@ const STEP: Duration = Duration::from_secs(2);
 /// So long somebody may take in the other browser.
 const LONG: Duration = Duration::from_secs(10 * 60);
 
+/// Where a browser puts what somebody saves, as this system says. A person can have it on another disk. Nothing where the
+/// system does not say.
+pub fn folder() -> Option<PathBuf> {
+    None
+}
+
 /// How large a file is and when it was written.
 type Stands = (u64, SystemTime);
 
@@ -115,6 +121,13 @@ mod tests {
     /// Looks until there is nothing more to wait for: what lies still is known at the second look.
     fn all(fresh: &mut Fresh) -> Vec<Came> {
         (0..5).filter_map(|_| fresh.looks()).collect()
+    }
+
+    /// The machines that run this have it where everybody has it.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn the_folder_to_look_in_is_the_one_that_the_system_names() {
+        assert_eq!(folder(), Some(std::env::home_dir().unwrap().join("Downloads")));
     }
 
     #[test]
