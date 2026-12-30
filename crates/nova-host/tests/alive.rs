@@ -473,6 +473,36 @@ async fn the_servers_of_an_agent_do_not_keep_it() {
     assert_eq!(w.words(all[0].0), ["Done.", "Done."]);
 }
 
+/// Where what an agent started ends with it, it stays as long as that runs, and has a while to say what came of it.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_agent_rests_as_long_as_what_it_started_runs() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let (idle, wakes) = (Duration::from_millis(500), Duration::from_secs(2));
+    let _host = Here::with(folder.path(), &[&a], Limits { idle, wakes, again: idle, ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "run the tests").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let runs = runs_for(thing, folder.path());
+    let call = Call { tool: Tool::Run, target: "cargo test".into(), state: CallState::Done, ..Call::default() };
+    p.tell(Event::Call { part: "c".into(), call }).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    w.wait(3_000).await;
+    assert!(!p.is_gone(), "it went, and what it started with it");
+    drop(runs);
+    w.wait(800).await;
+    p.tell(Event::Began(None)).await;
+    p.tell(Event::Words { part: "w".into(), more: "All tests are green.".into() }).await;
+    p.tell(Event::Ended(None, Why::Done)).await;
+    w.ended(thing, 2).await;
+    assert_eq!(w.words(thing), ["All tests are green."]);
+    timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays though nothing runs");
+}
+
 /// Nova's own update waited for them, too, for up to ten minutes.
 #[tokio::test]
 async fn an_update_does_not_wait_for_an_agent_that_does_not_say_what_it_left() {
