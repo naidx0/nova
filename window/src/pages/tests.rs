@@ -2725,7 +2725,7 @@ fn a_file_with_my_passwords_goes_to_no_agent_however_i_give_it() {
         .unwrap();
     lets_go(&mut s, &csv);
     s.until("it is said", |s| s.text().contains("mixes two programs"));
-    assert!(at_the_box(&s).is_empty() && s.all(ASKS).is_empty());
+    assert!(at_the_box(&s).is_empty() && s.all("#yes").is_empty(), "nothing to say yes to");
     assert!(!s.text().contains("made-up-word"));
 }
 
