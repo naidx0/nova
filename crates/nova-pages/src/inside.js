@@ -31,31 +31,30 @@
     const twice = (n) => (n > 4 ? n * 2 - 9 : n * 2);
     return [...all].reverse().reduce((sum, it, n) => sum + (n % 2 ? twice(+it) : +it), 0) % 10 === 0;
   };
+  const NUMBER = /card(number|num|nr|no$)|kartennummer|(^|[^a])cc(number|num)/;
   const isCard = (el) => {
     if (el.localName !== "input" || /^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/.test(el.type)) return false;
     if (cards.has(el)) return true;
-    if (/\bcc-(number|csc|exp)(\s|$)/.test(el.autocomplete || "") ||
-      calls(el, /card(number|num|nr|no$|code|verification)|kartennummer|(^|[^a])cc(number|num|csc)|cvc|cvv|^csc|^securitycode/) ||
-      (el.type !== "password" && isNumber(el.value))) cards.add(el);
+    if (/\bcc-(number|csc|exp)(\s|$)/.test(el.autocomplete || "") || calls(el, NUMBER) ||
+      calls(el, /card(code|verification)|cccsc|cvc|cvv|^csc|^securitycode/) || (el.type !== "password" && isNumber(el.value))) cards.add(el);
     return cards.has(el);
   };
-  // Some shops split the number into boxes of four. Then the first says what it is, or all of them do together.
+  // Some shops split the number into boxes of four. Then the first says what it is, or all of them do together. The longest
+  // has nineteen digits, so ten boxes of two are the most that can hold one, and nothing is looked for behind them.
   const boxes = (all) => {
-    const small = (el) => el?.localName === "input" && /^(text|tel|number|password)$/.test(el.type) && el.maxLength > 1 && el.maxLength < 7;
-    const whole = [];
-    for (let n = 0; n < all.length; n++) {
-      let end = n;
-      while (small(all[end]) && all[end].form === all[n].form) end++;
-      const row = all.slice(n, end);
-      if (row.length < 3) { n = Math.max(n, end - 1); continue; }
-      // Its code or date can stand right behind it.
-      for (let many = 3; many <= row.length; many++) {
-        const number = row.slice(0, many).map((el) => el.value).join("");
-        if (isNumber(number)) { row.slice(0, many).forEach((el) => cards.add(el)); whole.push(number); }
+    const small = (el) => /^(text|tel|number|password)$/.test(el.type) && el.maxLength > 1 && el.maxLength < 7;
+    const words = all.map((el) => (small(el) ? el.value : null)), whole = [];
+    all.forEach((first, n) => {
+      if (words[n] === null) return;
+      const row = [first];
+      for (let number = words[n], at = n + 1; at < n + 10 && (words[at] ?? null) !== null && all[at].form === first.form; at++) {
+        row.push(all[at]);
+        number += words[at];
+        // Its code or date can stand right behind it.
+        if (row.length > 2 && isNumber(number)) { row.forEach((el) => cards.add(el)); whole.push(number); }
       }
-      if (isCard(row[0])) row.filter((el) => el.maxLength === row[0].maxLength).slice(0, 5).forEach((el) => cards.add(el));
-      n = whole.length ? end - 1 : n;
-    }
+      if (row.length > 2 && calls(first, NUMBER)) row.slice(0, 5).filter((el) => el.maxLength === first.maxLength).forEach((el) => cards.add(el));
+    });
     return whole;
   };
   const isCode = (el) => el.localName === "input" && (/one-time-code/.test(el.autocomplete || "") ||
@@ -138,7 +137,9 @@
     const all = [...secret].filter(([el, s]) => s && !isAlone(el, s)).map(([, s]) => s);
     // A site writes the number of a card in its own way.
     for (const s of [...all, ...numbers].filter(isNumber).map((s) => s.replace(/[ -]/g, ""))) {
-      all.push(s, s.match(/.{1,4}/g).join(" "), s.match(/.{1,4}/g).join("-"));
+      // In fours, and one of fifteen digits as it stands on the card.
+      const parts = s.length === 15 ? [s.slice(0, 4), s.slice(4, 10), s.slice(10)] : s.match(/.{1,4}/g);
+      all.push(s, parts.join(" "), parts.join("-"));
     }
     // As it would stand in an address, too.
     return [...new Set(all.flatMap((s) => [s, encodeURIComponent(s), new URLSearchParams({ s }).toString().slice(2)]))];
