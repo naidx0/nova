@@ -487,7 +487,7 @@
 .fresh .dock::before { content: ""; position: static; display: block; height: var(--over); background: none; }
 /* It goes as far as the box needs to come to the upper edge, where it stays. */
 .fresh .dock-in { min-height: calc(100% - var(--over) + var(--further, 0px)); }
-.fresh .box { position: sticky; z-index: 2; top: 12px; }
+.fresh .box.glass { position: sticky; z-index: 2; top: 12px; }
 /* What passes under the box is gone over it, and goes out softly below it and at the end of the page. */
 .fresh .dock-in::before, .fresh .dock::after { content: ""; position: sticky; z-index: 1; display: block; pointer-events: none; }
 .fresh .dock-in::before { --high: calc(var(--covers, 100px) + 28px); top: 0; height: var(--high); margin-bottom: calc(-1 * var(--high)); background: linear-gradient(to bottom, var(--page) var(--covers, 100px), transparent); opacity: var(--gone, 0); }
