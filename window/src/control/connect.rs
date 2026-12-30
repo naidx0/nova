@@ -319,10 +319,11 @@ fn take_yes(nova: &Nova) -> Option<(For, Yes)> {
 fn yes_ends(nova: &Nova) -> Option<Result<(), String>> {
     let page = nova.see::<Mine>().0.borrow();
     let For::Service(service) = page.plugs.yes.as_ref()?.0 else { return added(&nova.desk, &page) };
-    let Some(it) = server_of(&nova.desk, service) else {
-        let Some(Added::No(why)) = &nova.desk.added else { return None };
+    if let Some(Added::No(why)) = &nova.desk.added {
         return Some(Err(why.clone()));
-    };
+    }
+    let home = nova_desk::connected::here(&nova.desk)?;
+    let it = nova.desk.servers().into_iter().find(|it| nova.desk.host_of(it.id.0) == Some(home) && service.is(it))?;
     if page.plugs.is_just(it.id) {
         return Some(Ok(()));
     }

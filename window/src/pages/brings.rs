@@ -82,7 +82,7 @@ fn passwords(nova: &mut Nova) {
     nova.yes_or_no(Ask {
         sign: Icon::FileText,
         title: "Import saved passwords".into(),
-        line: "In Chrome, open Google Password Manager, then Settings. Under Export passwords, choose Download file. Keep the CSV private. Anyone with the file can read it.".into(),
+        line: "In Chrome, open Google Password Manager, then Settings. Under Export passwords, choose Download file. Anyone with the CSV can read it. Nova saves passwords on this computer after you confirm. You still sign in on each site.".into(),
         yes: "Choose file",
         does: Box::new(|n, yes| {
             yes.leaves(n);
@@ -101,24 +101,31 @@ pub fn first_setup(nova: &mut Nova) {
 }
 
 fn menu(nova: &mut Nova, under: &str) {
-    if seen(nova).brings.comes > 0 {
+    let busy = seen(nova).brings.comes > 0;
+    if busy && under == BUTTON {
         return;
     }
-    let all = home(nova).map(|it| others(&it)).unwrap_or_default();
     let mut items = Vec::new();
     if under != BUTTON {
         items.extend(devices::sessions(nova));
         items.push(item(Icon::Desktop, "Use another computer", devices::join));
         items.push(item(Icon::Plug, "Connect a service", connect::begin));
         items.push(item(Icon::Folder, "Plugin folder", connect::plugin_folder));
-        items.push(stencil_kit::MenuItem::separator());
     }
-    items.push(item(Icon::FileText, "Saved passwords", passwords));
-    for it in all {
-        let label = if it.name == "Chrome" { "Chrome bookmarks and history" } else { it.name };
-        items.push(item(Icon::Globe, label, move |n| browser(n, it.clone())));
+    if !busy {
+        if !items.is_empty() {
+            items.push(stencil_kit::MenuItem::separator());
+        }
+        items.push(item(Icon::FileText, "Saved passwords", passwords));
+        for it in home(nova).map(|it| others(&it)).unwrap_or_default() {
+            if it.name == "Chrome" {
+                items.push(item(Icon::Globe, "Chrome bookmarks and history", move |n| chrome(n, it.clone())));
+            } else {
+                items.push(item(Icon::Globe, it.name, move |n| browser(n, it.clone())));
+            }
+        }
+        items.push(item(Icon::FileText, "A file", chooses));
     }
-    items.push(item(Icon::FileText, "A file", chooses));
     let label = if under == BUTTON { "Bring over from" } else { "Set up this computer" };
     nova.menu(Under::Node(under.into()), label, items);
 }
@@ -141,6 +148,20 @@ fn reads(
                 Err(why) => n.no_way(sign, why),
             }
         });
+    });
+}
+
+fn chrome(nova: &mut Nova, from: Other) {
+    nova.yes_or_no(Ask {
+        sign: Icon::Globe,
+        title: "Preview bookmarks and history?".into(),
+        line: "Nova will count bookmarks and history from all Chrome profiles on this computer before you import. Cookies and sign-ins stay in Chrome. For passwords, choose Saved passwords.".into(),
+        yes: "Preview",
+        does: Box::new(move |n, yes| {
+            yes.leaves(n);
+            browser(n, from);
+        }),
+        ..Ask::default()
     });
 }
 
@@ -282,10 +303,9 @@ pub(super) fn first(nova: &Nova) -> bool {
 
 /// One quiet line under the kinds, where the bookmarks will stand.
 pub(super) fn line(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    let comes = seen(nova).brings.comes;
     ui!(retain doc, at =>
         <div class="bring-first">
-            <button id={FIRST} class="act bare need-quiet" aria-haspopup="menu" aria-busy={(comes > 0).to_string()} on:click={press(|n| menu(n, FIRST))}><i:plus/>"Set up this computer"</button>
+            <button id={FIRST} class="act bare" aria-haspopup="menu" on:click={press(|n| menu(n, FIRST))}><i:plus/>"Set up this computer"</button>
             <button id="bring-never" class="icon" title="Close" aria-label="Close, Set up this computer" on:click={press(done)}><i:x/></button>
         </div>
     )
