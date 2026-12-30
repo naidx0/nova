@@ -2885,6 +2885,33 @@ async fn an_old_talk_goes_on_without_being_told_again() {
     }
 }
 
+/// Its program was let go while nobody needed it. The next one is told the same model, effort and rights as the first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_old_talk_goes_on_with_its_model_and_its_rights() {
+    for (name, program) in FAKES {
+        let old = if name == "codex" { "t1" } else { "s1" };
+        let pick = Pick { model: Some(model(name, "big")), effort: Some("high".into()), ..pick(name) };
+        let holds = [Rights::All, Rights::Asks, Rights::Reads].into_iter().filter(|it| agent(name, program).holds(*it));
+        for rights in holds {
+            let mut said = vec![];
+            for resume in [None, Some(old.to_owned())] {
+                let folder = Folder::new();
+                let start = Start { pick: pick.clone(), rights, resume, ..plain(name, &folder.0) };
+                let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+                talk.say_to("about", pick.clone()).await;
+                let about = told(talk.turn().await).swap_remove(1);
+                assert!(about.contains("model=big effort=high"), "{name}: {about}");
+                talk.say_to("rights", pick.clone()).await;
+                said.push(told(talk.turn().await));
+            }
+            assert_eq!(said[0], said[1], "{name}, {rights:?}");
+            // The one without a maker is told nothing of its rights.
+            let tells = said[0].iter().any(|line| line.starts_with("words "));
+            assert!(tells || name == "fake", "{name}, {rights:?}: {said:?}");
+        }
+    }
+}
+
 /// Its counts go on where they were, and what was used before was told before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_talk_that_goes_on_does_not_count_its_old_turns_again() {
