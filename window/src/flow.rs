@@ -613,6 +613,68 @@ mod tests {
         }
     }
 
+    fn item(thing: ThingId, n: u64, id: ItemId, body: nova_model::Body) -> nova_model::Item {
+        nova_model::Item { id, thing, n, rev: n, at: 0, run: None, stands: None, body }
+    }
+
+    /// The engine sends the first piece of new words with the place where they stand. A whole line of it was there at once, and
+    /// then nothing for a second.
+    #[test]
+    fn the_first_piece_of_an_answer_flows_like_the_others() {
+        use nova_model::Body;
+        let items =
+            |thing, all: Vec<nova_model::Item>, older| Down::Items { thing, rev: 9, items: all, older, anew: false };
+        let line = "The reader takes a piece as soon as it is there and never waits for a second one of them.";
+        let here = |down: &Down| match down {
+            Down::Items { items, .. } => match &items.last().unwrap().body {
+                Body::Words { text, .. } | Body::Thought { text, .. } => text.clone(),
+                _ => String::new(),
+            },
+            down => text(down).into(),
+        };
+        for thinks in [false, true] {
+            let body = |text: &str| {
+                if thinks {
+                    Body::Thought { text: text.into(), took: None }
+                } else {
+                    Body::Words { text: text.into(), done: false }
+                }
+            };
+            let (mut flow, thing, id) = (Flow::default(), ThingId::new(), ItemId::new());
+            let before = item(thing, 1, ItemId::new(), Body::Words { text: "Before.".into(), done: true });
+            flow.take(HERE, vec![items(thing, vec![before], Some(false))], 1.0);
+            // New, and it came by itself.
+            let now = flow.take(HERE, vec![items(thing, vec![item(thing, 2, id, body(line))], None)], 5.0);
+            let mut there: String = now.iter().map(here).collect();
+            assert_eq!((now.len(), &*there), (1, "The "), "its place is there at once, with a word in it");
+            let (mut most, mut half) = (0, String::new());
+            for n in 0..60 {
+                let more: String = flow.step(5.0 + f64::from(n) / 60.0).iter().map(|it| here(&it.1)).collect();
+                most = most.max(more.len());
+                there += &more;
+                if n == 12 {
+                    half.clone_from(&there);
+                }
+            }
+            assert_eq!(there, line, "nothing twice and nothing missing");
+            assert!(most <= 16 && half.len() < 60, "{most} letters at once, {half:?} after 0.2 s");
+            // It is known: whatever says it once more says all of it.
+            for (n, older) in [(2, None), (3, Some(false)), (9, Some(true))] {
+                let known = items(thing, vec![item(thing, n, id, body(line))], older);
+                assert_eq!(
+                    flow.take(HERE, vec![known], 9.0).iter().map(here).collect::<String>(),
+                    line,
+                    "{n} {older:?}"
+                );
+                assert!(flow.next().is_none());
+            }
+            // Of a thread that nobody heard of before nobody knows what is new.
+            let other = ThingId::new();
+            let first = items(other, vec![item(other, 7, id, body(line))], None);
+            assert_eq!(flow.take(HERE, vec![first], 9.0).iter().map(here).collect::<String>(), line);
+        }
+    }
+
     /// Its next answer begins with a short piece, and what is known of its pauses is no reason to wait for that.
     #[test]
     fn the_first_word_of_the_next_answer_waits_for_nothing() {
