@@ -1,5 +1,6 @@
 # One that hangs would hold a place in the line for ever.
 [profile.default]
+test-threads = 8
 slow-timeout = { period = "60s", terminate-after = 5 }
 
 [profile.default.junit]
