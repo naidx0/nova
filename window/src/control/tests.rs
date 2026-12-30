@@ -2964,6 +2964,9 @@ fn a_switch_that_is_off_is_seen_on_every_ground() {
     // The same one on the ground of a page, beside the talk with Nova.
     s.window.nova.act(|d| d.add_routine("every Friday at 16: say what was done"));
     s.press("#nova-tile");
+    // "Routines go out of sight" (#731): the list stands behind Look.
+    s.until("the line", |s| !s.all("#routines-look").is_empty());
+    s.press("#routines-look");
     s.until("the routine", |s| !s.all(".nova-does .centre-switch").is_empty());
     s.press(".nova-does .centre-switch");
     s.until("it is off", |s| s.all(".nova-does .centre-switch.on").is_empty());
