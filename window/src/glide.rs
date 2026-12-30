@@ -81,7 +81,7 @@ struct Sent {
     gone: f64,
     long: f64,
     held: Vec<AnimId>,
-    fades: Vec<NodeId>,
+    fades: Vec<(NodeId, AnimId)>,
 }
 
 #[derive(Default)]
@@ -102,7 +102,7 @@ pub fn waits(doc: &mut Document, node: NodeId) {
         // Held by the kit meanwhile, or a very long picture would be the end of it.
         held.iter().for_each(|it| doc.anim_defer_start(*it));
         let long = held.iter().filter_map(|it| doc.anim_duration(*it)).fold(0.0, f64::max);
-        let fades = fades.filter(|it| held.contains(it)).map(|_| node);
+        let fades = fades.filter(|it| held.contains(it)).map(|it| (node, it));
         match late.0.last_mut().filter(|it| it.seen == now && it.gone == 0.0) {
             Some(it) => {
                 it.long = it.long.max(long);
@@ -127,6 +127,8 @@ pub fn goes_on(doc: &mut Document) {
         if since <= 0.0 {
             return true;
         }
+        // What set out again meanwhile, or was put where it ends, is not moved on any more.
+        it.held.retain(|held| doc.anim_state(*held).is_some());
         let first = it.gone == 0.0;
         if first {
             it.out = now;
@@ -140,8 +142,9 @@ pub fn goes_on(doc: &mut Document) {
         }
         let on = it.gone < it.long;
         if !on {
-            for node in &it.fades {
-                if doc.contains(*node) {
+            for (node, held) in &it.fades {
+                // Put back and lifted once more it fades by another clock, which has its own end.
+                if doc.contains(*node) && doc.state::<Fades>(*node).is_some_and(|now| now.0 == *held) {
                     stays(doc, *node);
                     // Its style is read at once, or the kit would take it out of the row only with the next picture.
                     doc.rect(*node);
@@ -195,6 +198,10 @@ pub fn stays(doc: &mut Document, node: NodeId) {
 pub fn goes(doc: &mut Document, node: NodeId, by: Vec2, long: f64) {
     // Turned round half way it goes on from there.
     let from = by + off(doc, node);
+    // Its last way would run on under this one until its time is over, and with many in a row all of them.
+    if let Some(it) = doc.take_state::<Way>(node) {
+        doc.anim_cancel(it.held);
+    }
     let zoom = doc.current_zoom(node);
     let start = format!("{}px {}px", from.x / zoom, from.y / zoom);
     let held = runs(doc, node, Property::Translate, &start, "0px 0px", long);
@@ -278,7 +285,9 @@ pub fn cuts(doc: &mut Document, node: NodeId, [from, to]: [f32; 2], long: f64) {
 
 /// Whoever knows where it was painted says it the next time, and nothing is added to that.
 pub fn forgets(doc: &mut Document, node: NodeId) {
-    doc.take_state::<Way>(node);
+    if let Some(it) = doc.state_mut::<Way>(node) {
+        it.from = Vec2::ZERO;
+    }
 }
 
 /// What takes another place and another size at once. It is laid out where it ends, with as much of its own ground around that
