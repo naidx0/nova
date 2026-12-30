@@ -951,12 +951,6 @@ impl Area for Talk {
             doc.has_class(line, "stands-open")
                 || doc.attr(line, "aria-expanded").and_then(|it| it.text()).is_some_and(|it| it == "true")
         };
-        #[cfg(test)]
-        if self.pressed.is_some() {
-            println!("PROBE mounted {:?}", doc.mounted_items(self.list));
-        }
-        #[cfg(test)]
-        println!("PROBE clock {} y {} end {end} most {} follows {} pressed {:?} attached {:?} opened {:?} at_once {} folds {folds} rows {:?}", nova.clock, doc.node(self.scroll).scroll.y, doc.max_scroll(self.scroll).y, self.eye.follows.get(), self.pressed, self.pressed.map(|it| doc.is_attached(it.0)), self.eye.opened.get(), self.at_once, doc.visible_items(self.list));
         self.pressed = self.pressed.filter(|it| doc.is_attached(it.0) && nova.clock - self.at_once < UNROLLED);
         if let Some((line, stood)) = self.pressed {
             let now = doc.rect(line).raw();
