@@ -956,8 +956,8 @@ fn a_window_that_is_closed_while_nova_waits_for_the_card_leaves_no_other_one_dea
     }
     crate::over::stays(2);
     drop(other);
-    let after = Instant::now() + crate::lost::waits().unwrap();
-    assert_eq!(turn(&s.window.nova, after), Some(Turn::Opens(1)));
+    let wait = crate::lost::waits().unwrap();
+    assert_eq!(turn(&s.window.nova, Instant::now() + wait), Some(Turn::Opens(1)));
 }
 
 #[test]
