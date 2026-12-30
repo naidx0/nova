@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::line::{Job, Line, No, Session, Step, asks};
 use crate::log::Log;
 use crate::look::{Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short};
+use crate::reads::{did_not_come, reads};
 use crate::signs::is_door;
 use crate::{Holder, News, Turn};
 
@@ -111,6 +112,11 @@ impl Hand {
         #[cfg(test)]
         if done.is_ok() {
             (self.line.shared.jobs().on_step)(self.line.run, true);
+        }
+        if done.is_ok() && matches!(name, "look" | "read" | "readAll" | "picture") {
+            reads(&self.line);
+        } else if changes && done != Err(No::Over) {
+            did_not_come(&self.line, args.first().and_then(Value::as_str).filter(|_| name == "goto" && done.is_err()));
         }
         self.told.borrow_mut().verb = None;
         if changes && done != Err(No::Over) {
