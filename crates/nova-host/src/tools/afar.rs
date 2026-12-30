@@ -59,8 +59,6 @@ const RESTS: [u64; 6] = [200, 500, 1_000, 2_000, 5_000, 15_000];
 const SOON: Duration = Duration::from_millis(40);
 /// So often each side looks whether they still belong together.
 const LOOKS: Duration = Duration::from_secs(5);
-/// And so often whether one that was taken away is there again.
-const LOOKS_AGAIN: Duration = Duration::from_secs(60);
 /// Bytes of words in one part of the news.
 const PART: usize = 1 << 20;
 /// Bytes of a branch in one frame.
@@ -894,7 +892,7 @@ pub(crate) async fn keep(host: Arc<Host>) {
     let (mut steps, mut looked) = (JoinSet::new(), HashSet::new());
     // What was put away can have changed while nobody listened.
     let mut first = true;
-    let (mut lost, mut heard, mut again) = (BTreeSet::new(), HashSet::new(), Instant::now() + LOOKS_AGAIN);
+    let (mut lost, mut heard, mut again) = (BTreeSet::new(), HashSet::new(), Instant::now() + host.limits.paired);
     loop {
         #[cfg(feature = "pretend")]
         crate::ROUNDS[0].fetch_add(1, Ordering::Relaxed);
@@ -921,7 +919,7 @@ pub(crate) async fn keep(host: Arc<Host>) {
         first &= all.is_err();
         let (all, lost_now) = all.unwrap_or_default();
         if lost != lost_now {
-            (lost, again) = (lost_now, Instant::now() + LOOKS_AGAIN);
+            (lost, again) = (lost_now, Instant::now() + host.limits.paired);
             heard.clear();
         }
         for (step, it) in host.write(Keep::Soon, |w| w.all_kept::<Looks>(LOOKS_FOR)).unwrap_or_default() {
@@ -958,7 +956,7 @@ pub(crate) async fn keep(host: Arc<Host>) {
                     let there = host.others(None, false).await.unwrap_or_default().into_iter();
                     heard = there.filter(|it| it.there.is_ok()).map(|it| it.route).collect();
                 }
-                again = Instant::now() + LOOKS_AGAIN;
+                again = Instant::now() + host.limits.paired;
             }
         }
     }

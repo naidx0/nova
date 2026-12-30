@@ -42,6 +42,9 @@ struct Wire {
     twin: Mutex<Option<serde_json::Value>>,
     /// What went to it after its first words.
     to_twin: Mutex<Vec<String>>,
+    /// It is paired and answers nobody.
+    twin_sleeps: AtomicBool,
+    twin_dialed: AtomicUsize,
 }
 
 impl Wire {
@@ -128,6 +131,10 @@ struct Twin(Arc<Wire>);
 impl Road for Twin {
     fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
         Box::pin(async {
+            self.0.twin_dialed.fetch_add(1, SeqCst);
+            if self.0.twin_sleeps.load(SeqCst) {
+                return Err(io::ErrorKind::NotConnected.into());
+            }
             let (near, far) = tokio::io::duplex(1 << 16);
             let wire = self.0.clone();
             tokio::spawn(async move {
@@ -190,7 +197,13 @@ fn engine(folder: &Path, name: &str, wire: Option<Arc<Wire>>) -> (mpsc::Sender<A
         folder: folder.into(),
         name: name.into(),
         agents: vec![Arc::new(Pretend { log: folder.join("pretend.log") })],
-        limits: Limits { hold: Duration::from_secs(2), ..Limits::default() },
+        limits: Limits {
+            hold: Duration::from_secs(2),
+            paired: Duration::from_millis(300),
+            // A copy is made also where the disk is nearly full.
+            room: 0,
+            ..Limits::default()
+        },
         tools: Some((env!("CARGO_BIN_EXE_nova-host").into(), vec!["mcp".into(), folder.display().to_string()])),
         outside: vec![],
         keys: None,
@@ -228,6 +241,8 @@ impl Two {
             no_done: AtomicBool::new(false),
             twin: Mutex::default(),
             to_twin: Mutex::default(),
+            twin_sleeps: AtomicBool::new(false),
+            twin_dialed: AtomicUsize::new(0),
         });
         let mut it = Self {
             folders,
@@ -893,6 +908,13 @@ async fn a_stop_that_comes_twice_leaves_the_words_after_it() {
     assert!(it.wire.dialed.load(SeqCst) > dialed, "the orders went there again");
 }
 
+/// The projects, each as often as this window heard of it.
+fn spaces(seat: &Seat) -> Vec<Workspace> {
+    let rows = seat.heard.iter().filter_map(|it| if let Down::Rows { rows, .. } = it { Some(rows) } else { None });
+    let all = rows.flatten().filter_map(|it| if let Row::Workspace(it) = it { Some(it.clone()) } else { None });
+    all.collect()
+}
+
 /// The plan as this window has it now.
 fn plan(seat: &Seat) -> Option<plans::Plan> {
     let all = seat.heard.iter().filter_map(|it| if let Down::Rows { rows, .. } = it { Some(rows) } else { None });
@@ -924,6 +946,39 @@ async fn a_step_elsewhere_has_no_copy_of_its_own() {
     let now = plan(&near).unwrap();
     assert!(now.steps[0].at_work() && !now.steps[1].copy, "{now:?}");
     assert!(rows(&far)[&now.steps[1].thing.unwrap()].copy.is_none());
+}
+
+/// The same when the step gets its copy in the call that also gives it to a helper.
+#[tokio::test]
+async fn a_step_that_goes_elsewhere_later_has_no_copy_either() {
+    let (it, mut near, _far) = Two::new().await;
+    near.open(it.boss);
+    let steps = json!([{"words": "say Made it", "computer": "Desk", "helper": false}, {"words": "say Next"}]);
+    asks(&mut near, it.boss, &tool("plan", json!({"title": "Till", "steps": steps}))).await;
+    until(&mut near, "the plan", |s| plan(s).is_some()).await;
+    let more = json!([{"step": 1, "copy": true, "helper": true}]);
+    asks(&mut near, it.boss, &tool("plan", json!({"change": true, "steps": more}))).await;
+    until(&mut near, "why not", |s| answers(s).contains("can have no copy of its own")).await;
+    assert!(!plan(&near).unwrap().steps[0].copy);
+}
+
+/// Nobody could tell what it did there from what it would do here, so it stops with the reason.
+#[tokio::test]
+async fn a_step_does_not_begin_on_another_state_of_the_branch() {
+    let (it, mut near, _far) = Two::new().await;
+    near.open(it.boss);
+    std::fs::write(it.shop(0).join("till.txt"), "two\n").unwrap();
+    git(&it.shop(0), &["commit", "-q", "-am", "two"]);
+    let steps = json!([{"words": "say Counted", "helper": true, "computer": "Desk"}]);
+    asks(&mut near, it.boss, &tool("plan", json!({"title": "Till", "steps": steps}))).await;
+    until(&mut near, "the plan", |s| plan(s).is_some()).await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy()).await;
+    near.does(Act::Plan(plan(&near).unwrap().start())).await;
+    let over = |s: &Seat| matches!(plan(s).unwrap().steps[0].state, plans::State::Done | plans::State::Stopped(_));
+    until(&mut near, "it is over", over).await;
+    let state = plan(&near).unwrap().steps[0].state.clone();
+    assert!(matches!(&state, plans::State::Stopped(why) if why.contains("another commit")), "{state:?}");
+    assert!(helpers(&near, it.boss).is_empty());
 }
 
 /// The reason is that of the other computer, and its row stays to be read.
@@ -958,14 +1013,65 @@ async fn an_older_state_of_the_branch_is_said_or_brought() {
     assert_eq!(std::fs::read_to_string(it.shop(1).join("till.txt")).unwrap(), "one\n", "that one stays as it is");
     let own = it.folders[1].path().join("brought/shop");
     assert_eq!(std::fs::read_to_string(own.join("till.txt")).unwrap(), "two\n");
-    let spaces = |s: &Seat| {
-        let rows = s.heard.iter().filter_map(|it| if let Down::Rows { rows, .. } = it { Some(rows) } else { None });
-        let all = rows.flatten().filter_map(|it| if let Row::Workspace(it) = it { Some(it.clone()) } else { None });
-        all.collect::<Vec<_>>()
-    };
     let works = rows(&far)[&id].workspace;
     let folder = spaces(&far).into_iter().find(|it| it.id == works).and_then(|it| it.folder).unwrap();
     assert_eq!(Path::new(&folder), own, "it works in the newer one");
+}
+
+/// What was brought there for a helper goes with the last one, but not when something lies in it that is nowhere else.
+#[tokio::test]
+async fn what_was_brought_goes_with_its_last_helper() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    let all = it.folders[1].path().join("brought");
+    let there = || {
+        let all = std::fs::read_dir(&all).unwrap().map(|it| it.unwrap().file_name().into_string().unwrap());
+        all.filter(|it| !it.starts_with('.')).count()
+    };
+    let mut brings = async |n: usize| {
+        std::fs::write(it.shop(0).join("till.txt"), format!("state {n}\n")).unwrap();
+        git(&it.shop(0), &["commit", "-q", "-am", "more"]);
+        for name in ["One", "Two"] {
+            let name = format!("{name} {n}");
+            let what = json!({"name": name, "words": "say Done", "computer": "Desk", "bring": true});
+            asks(&mut near, it.boss, &tool("start", what)).await;
+            let id = helper(&mut far, it.boss, &name).await.id;
+            until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "Done").await;
+        }
+        let ids = ["One", "Two"].map(|name| {
+            let name = format!("{name} {n}");
+            helpers(&near, it.boss).into_iter().find(|it| it.name == name).unwrap().id
+        });
+        let space = rows(&far)[&ids[0]].workspace;
+        assert_eq!(rows(&far)[&ids[1]].workspace, space, "both work in the same");
+        let folder = spaces(&far).into_iter().rev().find(|it| it.id == space).unwrap().folder.unwrap();
+        (ids, space, std::path::PathBuf::from(folder))
+    };
+    let (ids, space, folder) = brings(1).await;
+    let (kept, _, own) = brings(2).await;
+    std::fs::write(own.join("notes.txt"), "only here").unwrap();
+    near.does(Act::Delete { id: ids[0] }).await;
+    until(&mut far, "gone there", |s| !rows(s).contains_key(&ids[0])).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(folder.join("till.txt").exists(), "the other one works there still");
+    near.does(Act::Delete { id: ids[1] }).await;
+    let closed = |s: &Seat| spaces(s).into_iter().rev().find(|it| it.id == space).unwrap().closed;
+    until(&mut far, "the project is away", closed).await;
+    timeout(LONG_ENOUGH, async {
+        while folder.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("and its folder");
+    for id in kept {
+        near.does(Act::Delete { id }).await;
+        until(&mut far, "gone there", |s| !rows(s).contains_key(&id)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(std::fs::read_to_string(own.join("notes.txt")).unwrap(), "only here");
+    assert_eq!(there(), 1);
+    assert!(it.shop(1).join("till.txt").exists());
 }
 
 /// The person takes that computer away and gives it back. Its helper stands here again as it does there, and hears more.
@@ -980,10 +1086,105 @@ async fn a_computer_that_is_paired_again_has_its_helpers_again() {
     until_row(&mut near, id, "it is lost", |it| it.on.as_ref().unwrap().lost).await;
     it.wire.paired.store(true, SeqCst);
     until_row(&mut far, id, "done there", |it| !it.busy() && it.line == "Found it").await;
-    asks(&mut near, it.boss, &tool("find", json!({"words": "computers"}))).await;
+    // Nova sees it by itself.
     until_row(&mut near, id, "done here", |it| !it.on.as_ref().unwrap().lost && it.line == "Found it").await;
     asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "words": "say More"}))).await;
     until_row(&mut near, id, "it goes on", |it| !it.busy() && it.line == "More").await;
+}
+
+/// A third computer that says who it is, and starts nothing.
+fn another(like: &Thing, id: &str, name: &str) -> serde_json::Value {
+    let mut host = serde_json::to_value(&like.on.as_ref().unwrap().host).unwrap();
+    (host["id"], host["name"]) = (json!(id), json!(name));
+    host
+}
+
+/// One helper is on a computer that was taken away. No other one is asked again and again whether it is that one.
+#[tokio::test]
+async fn at_rest_with_a_lost_helper_nobody_is_called() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("First", "say One")).await;
+    let id = helper(&mut far, it.boss, "First").await.id;
+    let row = until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    *it.wire.twin.lock().unwrap() = Some(another(&row, "00000000-0000-7000-8000-000000000002", "Attic"));
+    it.wire.twin_sleeps.store(true, SeqCst);
+    it.wire.paired.store(false, SeqCst);
+    until_row(&mut near, id, "it is lost", |it| it.on.as_ref().unwrap().lost).await;
+    // It gets a few tries, as it can be just about to wake.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let before = it.wire.twin_dialed.load(SeqCst);
+    assert!(before > 0);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(it.wire.twin_dialed.load(SeqCst), before);
+}
+
+/// A computer that comes could be the lost one, so it is asked. For a helper that is put away nobody is.
+#[tokio::test]
+async fn for_a_lost_helper_that_is_put_away_nobody_is_called() {
+    for settled in [false, true] {
+        let (it, mut near, mut far) = Two::new().await;
+        asks(&mut near, it.boss, &starts("First", "say One")).await;
+        let id = helper(&mut far, it.boss, "First").await.id;
+        let row = until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+        near.does(Act::Settle { id, settled }).await;
+        it.wire.paired.store(false, SeqCst);
+        let row_of_lost = until_row(&mut near, id, "it is lost", |it| it.on.as_ref().unwrap().lost).await;
+        assert_eq!(row_of_lost.settled, settled, "it stays where the person put it");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        *it.wire.twin.lock().unwrap() = Some(another(&row, "00000000-0000-7000-8000-000000000002", "Attic"));
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(it.wire.twin_dialed.load(SeqCst) > 0, !settled);
+    }
+}
+
+/// "Desk 2" is known only when both were heard. Once the other Desk wakes, what an agent calls Desk is not started there in
+/// silence.
+#[tokio::test]
+async fn a_name_that_means_another_computer_now_starts_nothing() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("First", "say One")).await;
+    let id = helper(&mut far, it.boss, "First").await.id;
+    let row = until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    *it.wire.twin.lock().unwrap() = Some(another(&row, "00000000-0000-7000-8000-000000000001", "Desk"));
+    asks(&mut near, it.boss, &starts("Second", "say Two")).await;
+    until(&mut near, "both names", |s| answers(s).contains("Desk is another computer now")).await;
+    assert!(answers(&near).contains("Desk 2"), "{}", answers(&near));
+    assert_eq!(helpers(&near, it.boss).len(), 1);
+    assert_eq!(rows(&near)[&id].on.as_ref().unwrap().host.name, "Desk 2");
+    // It knows both now, so the next one counts.
+    let what = json!({"name": "Third", "words": "say Three", "computer": "Desk 2"});
+    asks(&mut near, it.boss, &tool("start", what)).await;
+    helper(&mut far, it.boss, "Third").await;
+}
+
+/// Two of one name: where the files lie is said by the name that this computer has for that one.
+#[tokio::test]
+async fn where_its_files_lie_has_the_name_that_is_seen_here() {
+    let (mut it, near, far) = Two::new().await;
+    drop((near, far));
+    it.ends(0);
+    it.ends(1);
+    // That one is set up after this one, so it is the second of its name.
+    for one in std::fs::read_dir(it.folders[1].path()).unwrap().map(Result::unwrap) {
+        if one.file_name().to_string_lossy().starts_with("nova.db") {
+            std::fs::remove_file(one.path()).unwrap();
+        }
+    }
+    it.names[0] = "Desk".into();
+    it.starts(1);
+    it.starts(0);
+    let (mut near, mut far) = (it.seat(0).await, it.seat(1).await);
+    let folder = it.shop(1).display().to_string();
+    far.does(Act::MakeWorkspace { id: WorkspaceId::new(), name: "shop".into(), folder: Some(folder.clone()) }).await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &tool("find", json!({"words": "computers"}))).await;
+    until(&mut near, "both", |s| answers(s).contains("Desk 2 | awake |")).await;
+    let what = json!({"name": "Edits", "words": "edit new.txt made\nsay Made it", "computer": "Desk 2"});
+    asks(&mut near, it.boss, &tool("start", what)).await;
+    until(&mut near, "what came of it", |s| !came(s, it.boss).is_empty()).await;
+    let heard = came(&near, it.boss).join("\n");
+    assert!(heard.contains("\nThese files lie on Desk 2, in "), "{heard}");
 }
 
 /// Many computers keep the name that they came with. The person sees "Desk" and "Desk 2", by the ids of these two, and an agent
@@ -1081,6 +1282,63 @@ async fn an_older_copy_there_deletes_nothing_here() {
     look.until_said("Half of it").await;
 }
 
+/// The same from before the rights got narrower. It hears them again before any words.
+#[tokio::test]
+async fn an_older_copy_there_gets_the_rights_of_now() {
+    let (mut it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Works", "say One")).await;
+    let id = helper(&mut far, it.boss, "Works").await.id;
+    until_row(&mut far, id, "it rests", |it| !it.busy() && it.line == "One").await;
+    drop(far);
+    it.ends(1);
+    let kept = it.copies(1);
+    it.starts(1);
+    near.does(Act::RightsHere { thing: it.boss, rights: Some(Rights::Reads) }).await;
+    asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "words": "say Two"}))).await;
+    until_row(&mut near, id, "it did that", |it| !it.busy() && it.line == "Two").await;
+    assert!(it.told(1).contains("rights Reads"));
+    it.ends(1);
+    it.goes_back(1, &kept);
+    // These wait already when it is there again.
+    asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "words": "say Three"}))).await;
+    until(&mut near, "it is on its way", |s| answers(s).matches("Told ").count() == 2).await;
+    it.starts(1);
+    until_told(&it, 1, "say Three").await;
+    assert!(it.told(1).contains("rights Reads"), "{}", it.told(1));
+}
+
+/// The same from before many of its words. What it says since stands where others stood here, and a question can be answered.
+#[tokio::test]
+async fn a_question_after_an_older_copy_there_is_answered_here() {
+    let (mut it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    near.does(Act::RightsHere { thing: it.boss, rights: Some(Rights::Asks) }).await;
+    asks(&mut near, it.boss, &starts("Works", "say One")).await;
+    let id = helper(&mut far, it.boss, "Works").await.id;
+    until_row(&mut near, id, "it rests", |it| !it.busy() && it.line == "One").await;
+    drop(far);
+    it.ends(1);
+    let kept = it.copies(1);
+    it.starts(1);
+    for words in ["say Old two", "say Old three", "say Old four"] {
+        asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "words": words}))).await;
+        until_row(&mut near, id, words, |it| !it.busy() && it.line == words[4..]).await;
+    }
+    it.ends(1);
+    it.goes_back(1, &kept);
+    it.starts(1);
+    until_row(&mut near, id, "as it is there", |it| !it.busy() && it.line == "One").await;
+    asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "words": "ask rm old\nsay Allowed"}))).await;
+    until_row(&mut near, id, "it asks", |it| it.mark == Mark::Asks).await;
+    let mut look = it.seat(0).await;
+    look.open(id);
+    until(&mut look, "the question", |s| question(s, id).is_some()).await;
+    assert!(!format!("{:?}", look.talk()).contains("Old four"), "that was never said there: {:?}", look.talk());
+    look.does(Act::Answer { ask: question(&look, id).unwrap(), answer: Answer::Allow }).await;
+    until_row(&mut near, id, "it went on", |it| !it.busy() && it.line == "Allowed").await;
+}
+
 /// The same from before its last words. The helper is there, and nobody will ever answer these.
 #[tokio::test]
 async fn words_that_an_older_copy_there_does_not_know_are_not_waited_for() {
@@ -1134,6 +1392,37 @@ async fn an_older_copy_here_hears_again_what_came_of_it() {
     near.open(it.boss);
     until(&mut near, "it comes again", |s| came(s, it.boss).join("").contains("Found it")).await;
     assert_eq!(came(&near, it.boss).len(), 1);
+}
+
+/// The step stopped, and said why. This computer goes back to a copy from when it was at work, and hears that again.
+#[tokio::test]
+async fn an_older_copy_here_hears_again_why_a_step_stopped() {
+    let (mut it, mut near, _far) = Two::new().await;
+    let no = tool("plan", json!({"state": "stopped", "came": "There is no till"}));
+    let steps = json!([{"words": format!("sleep 3000\n{no}"), "helper": true, "computer": "Desk"}]);
+    asks(&mut near, it.boss, &tool("plan", json!({"title": "Till", "steps": steps}))).await;
+    until(&mut near, "the plan", |s| plan(s).is_some()).await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy()).await;
+    near.does(Act::Plan(plan(&near).unwrap().start())).await;
+    let works = |it: &Thing| it.busy() && !it.line.starts_with("On its way");
+    until(&mut near, "it works there", |s| helpers(s, it.boss).iter().any(works)).await;
+    drop(near);
+    it.ends(0);
+    let kept = it.copies(0);
+    it.starts(0);
+    let mut near = it.seat(0).await;
+    let over = |s: &Seat| plan(s).is_some_and(|it| !it.steps[0].at_work());
+    until(&mut near, "it stopped", over).await;
+    // It said that it has it.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop(near);
+    it.ends(0);
+    it.goes_back(0, &kept);
+    it.starts(0);
+    let mut near = it.seat(0).await;
+    until(&mut near, "it is over again", over).await;
+    let state = plan(&near).unwrap().steps[0].state.clone();
+    assert!(matches!(&state, plans::State::Stopped(why) if why.contains("no till")), "{state:?}");
 }
 
 /// A computer that was set up from a copy of another one says that it is that one. It gets none of its orders, what it says
@@ -1335,10 +1624,11 @@ async fn a_storm_does_each_stop_word_answer_and_right_once() {
     let (mut it, mut near, far) = Two::new().await;
     drop(far);
     near.does(Act::RightsHere { thing: it.boss, rights: Some(Rights::Asks) }).await;
-    let kinds: [(&str, fn(usize) -> String); 3] = [
+    let kinds: [(&str, fn(usize) -> String); 4] = [
         ("Stops", |n| format!("say Begins Stops {n}\nwait")),
         ("Asks", |n| format!("ask rm old\nsay Allowed Asks {n}")),
         ("Rests", |n| format!("say Begins Rests {n}")),
+        ("Halts", |n| format!("say Begins Halts {n}")),
     ];
     let all = || kinds.iter().flat_map(|(kind, words)| (0..EACH).map(move |n| (format!("{kind} {n}"), words(n))));
     asks(&mut near, it.boss, &all().map(|(name, words)| starts(&name, &words)).collect::<Vec<_>>().join("\n")).await;
@@ -1361,12 +1651,36 @@ async fn a_storm_does_each_stop_word_answer_and_right_once() {
         questions.push(question(&near, id).unwrap());
     }
     until_row(&mut near, it.boss, "its turn is over", |it| !it.busy() || it.line.starts_with("Waits for")).await;
+    let says = |kind: &str, words: &str| {
+        let one = |n| {
+            let name = format!("{kind} {n}");
+            // They work for a while, so that a stop that comes a second time would end them.
+            tool("say", json!({"to": ids[&name].0, "words": format!("sleep 1200\nsay {words} {name}")}))
+        };
+        (0..EACH).map(one).collect::<Vec<_>>().join("\n")
+    };
+    near.open(it.boss);
+    let told = |s: &Seat, n: usize| answers(s).matches("Told ").count() == n;
+    // These are stopped before their words got there, so the stop finds them at rest. When it comes again, it is not about the
+    // words that came later.
+    it.wire.cut();
+    asks(&mut near, it.boss, &says("Halts", "Never")).await;
+    until(&mut near, "they are on their way", |s| told(s, EACH)).await;
+    for n in 0..EACH {
+        does_at_last(&mut near, Act::Stop { thing: ids[&format!("Halts {n}")] }).await;
+    }
+    asks(&mut near, it.boss, &says("Halts", "Later")).await;
+    until(&mut near, "they are on their way", |s| told(s, 2 * EACH)).await;
+    it.wire.no_done.store(true, SeqCst);
+    it.wire.mend();
     let breaks = {
         let wire = it.wire.clone();
         tokio::spawn(async move {
             for n in 0..60_u64 {
                 // The moments grow, so that a slow computer gets through in the end.
                 tokio::time::sleep(Duration::from_millis(17 + n * 37 % 90 + n * 3)).await;
+                // Now and then it is lost that something was done, so it comes there again.
+                wire.no_done.store(n % 5 < 3 && n < 50, SeqCst);
                 if n % 7 == 3 {
                     wire.cut();
                     tokio::time::sleep(Duration::from_millis(60)).await;
@@ -1377,15 +1691,6 @@ async fn a_storm_does_each_stop_word_answer_and_right_once() {
             }
         })
     };
-    let says = |kind: &str, words: &str| {
-        let one = |n| {
-            let name = format!("{kind} {n}");
-            tool("say", json!({"to": ids[&name].0, "words": format!("say {words} {name}")}))
-        };
-        (0..EACH).map(one).collect::<Vec<_>>().join("\n")
-    };
-    near.open(it.boss);
-    let told = |s: &Seat, n: usize| answers(s).matches("Told ").count() == n;
     asks(&mut near, it.boss, &says("Rests", "Later")).await;
     for n in 0..EACH {
         does_at_last(&mut near, Act::Stop { thing: ids[&format!("Stops {n}")] }).await;
@@ -1393,7 +1698,7 @@ async fn a_storm_does_each_stop_word_answer_and_right_once() {
     }
     asks(&mut near, it.boss, &says("Stops", "Later")).await;
     // All that is still to be done there is kept.
-    until(&mut near, "both are on their way", |s| told(s, 2 * EACH)).await;
+    until(&mut near, "both are on their way", |s| told(s, 4 * EACH)).await;
     drop(near);
     it.ends(0);
     it.starts(0);
@@ -1406,7 +1711,7 @@ async fn a_storm_does_each_stop_word_answer_and_right_once() {
     breaks.await.unwrap();
     let end = |name: &str| {
         let word = match name.split(' ').next().unwrap() {
-            "Stops" => "Later",
+            "Stops" | "Halts" => "Later",
             "Asks" => "Allowed",
             _ => "Last",
         };
@@ -1422,7 +1727,7 @@ async fn a_storm_does_each_stop_word_answer_and_right_once() {
     let told = it.told(1);
     for (name, _) in all() {
         let words: &[&str] = match name.split(' ').next().unwrap() {
-            "Stops" => &["Begins", "Later"],
+            "Stops" | "Halts" => &["Begins", "Later"],
             "Asks" => &["Allowed"],
             _ => &["Begins", "Later", "Last"],
         };
@@ -1431,6 +1736,7 @@ async fn a_storm_does_each_stop_word_answer_and_right_once() {
             assert_eq!(told.matches(&words).count(), 1, "\"{words}\" was told once: {told}");
         }
     }
+    assert!(!told.contains("say Never"), "{told}");
     // The rights were there before the words that came after them.
     let at = |words: &str| told.find(words).unwrap_or_else(|| panic!("{words} is not in {told}"));
     for n in 0..EACH {

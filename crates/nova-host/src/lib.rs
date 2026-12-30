@@ -197,6 +197,8 @@ pub struct Limits {
     pub well: Duration,
     /// All programs that run on this computer.
     pub programs: fn() -> Vec<takes::Program>,
+    /// How often it is looked whether a computer that was taken away is paired again, while one has helpers of here.
+    pub paired: Duration,
 }
 
 impl Default for Limits {
@@ -232,6 +234,7 @@ impl Default for Limits {
             room: 20 << 30,
             well: Duration::from_secs(10 * 60),
             programs: takes::programs,
+            paired: Duration::from_secs(60),
         }
     }
 }
