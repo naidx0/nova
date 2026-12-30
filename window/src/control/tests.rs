@@ -3899,6 +3899,28 @@ fn the_row_of_a_service_counts_what_is_in_the_inbox() {
     assert_eq!([says(&s, &first), says(&s, &second)], ["New issues come to the Inbox"; 2]);
 }
 
+/// Its tool wants to be told what this Nova does not know. Another try cannot help, and nothing offers one.
+#[test]
+fn a_service_that_changed_its_tools_offers_no_other_try() {
+    let mut s = Screen::new();
+    connected(&mut s);
+    let id = nova_model::ServerId::new();
+    let tries = |s: &mut Screen, rev: u64, went: Value| {
+        let it = json!({"id": id, "rev": rev, "name": "linear", "reach": {"address": "https://mcp.linear.app/mcp"},
+            "on": true, "works": "yes", "mail": true, "brings": [{"what": "issues", "went": went}], "made": 9});
+        let rows = vec![nova_model::Row::Server(serde_json::from_value(it).unwrap())];
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Rows { rev, rows, anew: false }));
+        s.run(400.0);
+        if rev == 9 {
+            s.press(&format!("#server-{id} .entry"));
+            s.run(400.0);
+        }
+        s.all(&format!("#server-{id} [data-does=\"try\"]")).len()
+    };
+    assert_eq!(tries(&mut s, 9, json!("well")), 1);
+    assert_eq!(tries(&mut s, 10, json!({"wants": ["view"]})), 0, "{}", s.says(&format!("#server-{id}")));
+}
+
 #[test]
 fn a_service_that_does_not_answer_says_so_where_i_said_yes() {
     nova_desk::services::pretend("Linear", "http://127.0.0.1:1/mcp");
