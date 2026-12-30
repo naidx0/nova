@@ -326,6 +326,8 @@ enum Next {
     Nobody,
     /// What was to be read now was handed over, and had its time.
     Unread,
+    /// It has the message, and not a sign came for a while.
+    Unheard,
 }
 
 /// Whose turn runs in the program, as far as it said.
@@ -379,6 +381,8 @@ struct Running {
     /// In a turn that nobody asked for and that said no word: since when nothing new began, and whether a message may wait
     /// for its end.
     silent: Option<(Instant, bool)>,
+    /// The person was told that nothing comes from its program.
+    unheard: bool,
     /// The last that its program said is that it thinks.
     thinks: bool,
     /// When it began to think. Its first words may come long after that.
@@ -2581,6 +2585,7 @@ impl Worker {
             now: first,
             reads: vec![],
             silent: own.then(|| (Instant::now(), true)),
+            unheard: false,
             thinks: false,
             thought: None,
             parts: HashMap::new(),
@@ -2602,6 +2607,9 @@ impl Worker {
                 .filter(|it| it.1 && t.stopped.is_none() && t.asks.is_empty())
                 .map(|(since, _)| since + host.limits.nobody);
             let reads = t.reads.iter().map(|it| it.1).min();
+            let waits =
+                !t.unheard && t.runs == Runs::Nothing && t.message.is_some() && t.stopped.is_none() && !live.late;
+            let unheard = t.heard + host.limits.start / 12;
             let mut next = tokio::select! {
                 biased;
                 order = self.orders.recv() => Next::Order(order.unwrap_or(Order::Leave)),
@@ -2671,6 +2679,7 @@ impl Worker {
                 () = sleep_until(limit) => Next::Late,
                 () = sleep_until(nobody.unwrap_or(limit)), if nobody.is_some() => Next::Nobody,
                 () = sleep_until(reads.unwrap_or(limit)), if reads.is_some() => Next::Unread,
+                () = sleep_until(unheard), if waits => Next::Unheard,
             };
             t.passes();
             if let Next::Order(Order::Now(attempt) | Order::Steer(attempt)) = &mut next {
@@ -2810,6 +2819,11 @@ impl Worker {
                 Next::Order(Order::Leave) => {
                     self.leaves();
                     return true;
+                }
+                Next::Unheard => {
+                    t.unheard = true;
+                    let line = words::silent(&host.label_of(&t.agent), host.limits.start);
+                    let _ = host.write(Keep::Soon, |w| t.mark(w, self.thing, Work::Think, Some(line)));
                 }
                 Next::Unread => {
                     let had = t.reads.extract_if(.., |it| it.1 <= Instant::now()).collect::<Vec<_>>();
@@ -3033,6 +3047,9 @@ impl Worker {
                     host.write(Keep::Soon, |w| take(w, Some(item), Sent::Taken))?;
                     t.runs = Runs::Message;
                     t.heard = Instant::now();
+                    if std::mem::take(&mut t.unheard) {
+                        host.write(Keep::Soon, |w| t.mark(w, thing, Work::Think, Some(words::WAITS.into())))?;
+                    }
                     self.steer(t);
                 } else if t.is_for(&key) && t.shortens.is_some() {
                     (t.runs, t.heard) = (Runs::Message, Instant::now());
