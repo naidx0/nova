@@ -4,8 +4,6 @@
 
 use base64::Engine;
 
-use crate::Uuid;
-
 /// Letters of one page. An engine takes no address that is much longer.
 const LONGEST: usize = 200_000;
 /// What one press can write into the box.
@@ -36,25 +34,38 @@ const HANDS: &str = include_str!("kit/kit.js");
 const ADDRESS: usize = 2_000_000;
 
 /// Hears only its own frame, and believes it no number and no word more than it must. What the person says needs a press of
-/// theirs, which the kit in the frame saw: for the engine it is also one when the window runs something here. What the window
-/// tells takes back the press before, so no word can come from new data.
+/// theirs, which the kit in the frame saw: for the engine it is also one when the window runs something here. All that needs a
+/// press comes on a line that the kit alone holds. Its end is the first thing that the frame sends, before anything of the
+/// agent is there, and no word of it stands anywhere: the frame can read the address of this page.
+/// What the window tells takes back the press before, so no word can come from new data. The kit says so on that same line
+/// before the page hears it.
 const AROUND: &str = "
-let pressed = -1e9;
+let pressed = -1e9, line;
 const may = () => performance.now() - pressed < 5000 && navigator.userActivation?.isActive;
-const is = { high: 0, said: 0, words: '', wheel: 0, opens: 0, did: 0 }, frame = document.querySelector('iframe');
-addEventListener('message', (it) => {
-    if (it.source !== frame.contentWindow || typeof it.data !== 'object' || !it.data) return;
-    const { high, say, wheel, open, did, press } = it.data;
-    if (press === PASS) return void (pressed = performance.now());
-    if (Number.isFinite(high)) is.high = Math.min(high, 1e6);
-    if (Number.isFinite(wheel)) is.wheel += Math.max(-5000, Math.min(5000, wheel));
-    if (Number.isFinite(did)) is.did = did;
+const is = { high: 0, said: 0, words: '', wheel: 0, opens: 0, did: 0 };
+const tells = () => { document.title = 'nova ' + encodeURIComponent(JSON.stringify(is)); };
+const asks = ({ data: { press, back, say, open } }) => {
+    if (press) return void (pressed = performance.now());
+    if (back) return void (pressed = -1e9);
     if (open && may()) is.opens += 1;
     if (typeof say === 'string' && may()) {
         is.said += 1;
         is.words = say.slice(0, 2000);
     }
-    document.title = 'nova ' + encodeURIComponent(JSON.stringify(is));
+    tells();
+};
+addEventListener('message', (it) => {
+    if (it.source !== document.querySelector('iframe')?.contentWindow) return;
+    if (!line) {
+        line = it.ports[0] ?? {};
+        return void (line.onmessage = asks);
+    }
+    if (typeof it.data !== 'object' || !it.data) return;
+    const { high, wheel, did } = it.data;
+    if (Number.isFinite(high)) is.high = Math.min(high, 1e6);
+    if (Number.isFinite(wheel)) is.wheel += Math.max(-5000, Math.min(5000, wheel));
+    if (Number.isFinite(did)) is.did = did;
+    tells();
 });
 </script>";
 
@@ -96,7 +107,6 @@ impl Small<'_> {
             )
         };
         let [measures, looks] = KIT;
-        let pass = format!("const PASS='{}';", Uuid::new_v4().simple());
         let (stands, has) = (if whole { "whole" } else { "talk" }, if data.is_some() { " data-data" } else { "" });
         // Nothing in it can end the element that it stands in.
         let data = data.map_or(String::new(), |it| {
@@ -105,7 +115,7 @@ impl Small<'_> {
         let inside = format!(
             "<!doctype html><html lang=en data-in={stands}{has}><meta charset=utf-8><script>{{{TAKEN}}}</script>\
              <style>{letters}</style><style id=nova-look>{style}</style><style>{measures}{looks}</style>\
-             {data}<script>{{{pass}{HANDS}}}</script>{html}"
+             {data}<script>{{{HANDS}}}</script>{html}"
         )
         .replace('&', "&amp;")
         .replace('"', "&quot;");
@@ -114,7 +124,7 @@ impl Small<'_> {
             "<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content=\"{LAW}\"><style>\
              html,body{{margin:0;height:100%;overflow:hidden}}iframe{{display:block;border:0;width:{wide};height:100%}}\
              @media (max-width:1439px){{iframe{{width:100%}}}}</style>\
-             <iframe sandbox=allow-scripts srcdoc=\"{inside}\"></iframe><script>{pass}{AROUND}"
+             <script>{AROUND}<iframe sandbox=allow-scripts srcdoc=\"{inside}\"></iframe>"
         );
         Some(format!("{HEAD}{}", code(page.as_bytes()))).filter(|it| it.len() < ADDRESS)
     }
@@ -140,7 +150,7 @@ impl Told {
         }
         self.data.iter().for_each(|data| _ = it.insert("data".into(), data.clone()));
         let all = serde_json::json!({ "nova": it, "n": n });
-        format!("(pressed = -1e9, document.querySelector('iframe').contentWindow.postMessage({all}, '*'), 1)")
+        format!("(document.querySelector('iframe').contentWindow.postMessage({all}, '*'), 1)")
     }
 }
 

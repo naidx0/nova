@@ -19,7 +19,7 @@ nova-program = { path = "../nova-program" }
 nova-model.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-uuid = { workspace = true, features = ["v4"] }
+uuid.workspace = true
 # A password on its way is wiped where it stood.
 zeroize = "1"
 # Where names and passwords of the person lie, and how they are sealed.

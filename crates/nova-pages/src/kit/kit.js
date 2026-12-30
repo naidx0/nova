@@ -1,10 +1,12 @@
 // The kit of a small page. It runs first in its frame, says to the page around it how high all is, and draws what the agent
 // named only by a class or an attribute. It has no way out that the page does not have.
 {
-    // Only a press by the person lets the page say something. The word that stands for one is known here and in the page around
-    // it, and in nothing that the agent wrote can it be read: this element is gone before any of that is there.
+    // Only a press by the person lets the page say something. What stands for one goes on a line of its own, whose other end the
+    // page around it gets here, before anything that the agent wrote is there. Nothing of that can reach this end.
     const above = parent, tells = (it) => above.postMessage(it, '*');
-    const pressed = (at) => { if (at.isTrusted) above.postMessage({ press: PASS }, '*'); };
+    const { port1, port2 } = new MessageChannel(), asks = port1.postMessage.bind(port1);
+    above.postMessage(0, '*', [port2]);
+    const pressed = (at) => { if (at.isTrusted) asks({ press: 1 }); };
     for (const it of ['pointerdown', 'keydown', 'click']) addEventListener(it, pressed, true);
     document.currentScript.remove();
     const root = document.documentElement, all = (at, what) => at.querySelectorAll(what);
@@ -16,7 +18,7 @@
     };
     let data, hears = [];
     globalThis.nova = Object.freeze({
-        say: (words) => tells({ say: String(words) }),
+        say: (words) => asks({ say: String(words) }),
         // Called with what the file of the page says, now and whenever it changes. Not while there is no such file.
         data: (does) => {
             if (typeof does !== 'function') return data;
@@ -181,7 +183,7 @@
         const button = more ?? make('button', 'show-all');
         button.type = 'button';
         button.textContent = `Show all ${body.length}`;
-        button.onclick = () => tells({ open: 1 });
+        button.onclick = () => asks({ open: 1 });
         if (!more) at.parentElement.after(button);
     };
 
@@ -292,12 +294,14 @@
     addEventListener('message', (at) => {
         // Only the page around it. What it sends comes from the window, or from nobody.
         if (at.source !== above || typeof at.data !== 'object' || !at.data || !('nova' in at.data)) return;
+        // The press before it lets nothing be said for this, and that goes ahead of whatever is said now.
+        asks({ back: 1 });
         const { style, data, html } = at.data.nova ?? {};
         if (typeof style === 'string') document.getElementById('nova-look').textContent = style;
         if (data !== undefined) has(data);
         if (typeof html === 'string') writes(html);
         tells({ did: at.data.n });
-    });
+    }, true);
 
     addEventListener('click', (at) => {
         const it = at.target instanceof Element && at.target.closest('[data-say]');
