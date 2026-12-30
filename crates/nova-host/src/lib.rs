@@ -57,6 +57,7 @@ mod sources;
 mod swarm;
 pub mod takes;
 mod terminal;
+mod tidy;
 mod tools;
 mod turn;
 mod updates;
@@ -104,7 +105,9 @@ pub use awake::{Here as ThisComputer, Power};
 pub use decisions::Source;
 pub use guest::CLOSED;
 #[cfg(feature = "pretend")]
-pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents};
+pub use jobs::LOOKED;
+#[cfg(feature = "pretend")]
+pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents, fill as pretends};
 pub use program::{CHECK, program, program_with_door};
 pub use servers::{Keys, Looked, SystemKeys, forget, look_at};
 pub use terminal::keep_places;
@@ -214,6 +217,10 @@ pub struct Limits {
     pub well: Duration,
     /// All programs that run on this computer.
     pub programs: fn() -> Vec<takes::Program>,
+    /// So long the command that decides a goal has the computer for itself. It goes on after that, beside the next one.
+    pub place: Duration,
+    /// And so long it has at all.
+    pub check_ends: Duration,
     /// How often it is looked whether a computer that was taken away is paired again, while one has helpers of here.
     pub paired: Duration,
 }
@@ -256,6 +263,8 @@ impl Default for Limits {
             room: 20 << 30,
             well: Duration::from_secs(10 * 60),
             programs: takes::programs,
+            place: Duration::from_secs(10 * 60),
+            check_ends: Duration::from_secs(24 * 60 * 60),
             paired: Duration::from_secs(60),
         }
     }
@@ -630,6 +639,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "saved words", save_words));
     running.spawn(loops::keeps(host.clone(), "steps", tell_steps));
     running.spawn(loops::keeps(host.clone(), "cleaning up", clear_away));
+    running.spawn(loops::keeps(host.clone(), "old files", tidy::keep));
     running.spawn(loops::keeps(host.clone(), "background commands", jobs::keep));
     running.spawn(loops::keeps(host.clone(), "updates", updates::keep));
     running.spawn(loops::keeps(host.clone(), "staying awake", awake::keep));
@@ -1282,6 +1292,8 @@ impl Host {
                     core.told.forget();
                 }
                 if !guest {
+                    // While nobody was there it looked seldom.
+                    self.look_at_jobs();
                     say(line, &Down::Devices(core.devices.clone()));
                     say(line, &Down::Plans(core.plans.clone()));
                     say(line, &Down::Jobs(jobs));
@@ -1491,7 +1503,7 @@ impl Host {
                     }
                     match it.act {
                         Act::Job { job, on, .. } => self.job(job, on),
-                        Act::Settle { .. } => self.look_at_jobs(),
+                        Act::Settle { .. } | Act::With { .. } => self.look_at_jobs(),
                         _ => {}
                     }
                     if let Act::Say { thing, .. } = it.act

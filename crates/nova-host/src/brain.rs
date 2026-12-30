@@ -86,7 +86,7 @@ struct Went {
 pub struct Inbox {
     brain: Mutex<Result<Brain, String>>,
     calls: Calls,
-    asked: Notify,
+    pub asked: Notify,
     /// What the sources of the cards read, until it is taken in.
     kept: Mutex<BTreeMap<String, Vec<Came>>>,
     /// The cards that stand open, the last changed last, and how far the work file was read for them.
@@ -1054,6 +1054,9 @@ impl Host {
     /// What a window asks. Only of the owner.
     pub async fn asked_of_inbox(self: &Arc<Self>, it: AskBrain) -> Result<GotBrain, No> {
         if let AskBrain::Now = it {
+            if let Some(github) = self.source("github") {
+                github.asks_anew();
+            }
             // What was not reached may be there again. The others do not wait for one that is not.
             let ((), back) = tokio::join!(self.gather(), self.reaches_again());
             if back {

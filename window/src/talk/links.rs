@@ -65,7 +65,7 @@ pub fn sites(doc: &mut Document, nova: &Nova, at: NodeId) {
 }
 
 /// Where a link leads whose name comes and whose address nobody knows yet: see `words::on_its_way`.
-const COMES: &str = "#";
+pub const COMES: &str = "#";
 
 /// A link has the sign of what it leads to before its name, once. While it comes there is only the room for it, or its name
 /// would step aside for the sign.

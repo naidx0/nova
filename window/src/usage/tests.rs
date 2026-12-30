@@ -360,8 +360,10 @@ fn his(s: &mut Screen) -> Vec<Used> {
             Down::Plans(vec![of("claude", "max 20x", vec![span(now, 300, 41, 2), span(now, 10_080, 30, 90)])]),
         );
     });
-    // The engine of this test has said by then that it knows of no plan.
+    s.window.nova.desk.hear(HERE, Down::Plans(here.clone()));
     s.run(300.0);
+    // The engine of this test says that it knows of no plan, and takes these away with that.
+    s.until("its engine has said", |s| !s.each(".usage-old").contains(&"Asking".to_owned()));
     s.window.nova.desk.hear(HERE, Down::Plans(here.clone()));
     s.run(300.0);
     here

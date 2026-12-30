@@ -3487,7 +3487,9 @@ impl Desk {
             .or_else(|| chat.now())
             // Its row can be here before its first message is.
             .or_else(|| Some((chat.sent()?, words::WAITS.into())))
-            .or_else(|| goal().map(|it| (it.touched, it.line.clone())))
+            .or_else(|| {
+                goal().map(|it| (it.goal.as_ref().and_then(|goal| goal.since).unwrap_or(it.touched), it.line.clone()))
+            })
             .or_else(|| Some((chat.handed_on()?, self.thing(thing)?.line.clone())))?;
         // What the list says last can be of a call that has ended.
         Some(match line {
