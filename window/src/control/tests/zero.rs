@@ -372,8 +372,9 @@ fn github_comes_behind_the_list_and_its_terminal_only_when_one_has_to_sign_in() 
     );
     connected(&mut s);
     s.run(300.0);
+    // Whoever opens the list has it looked at once more, and until that is over it says so.
+    s.until("it was looked at", |s| hears(s, "GitHub, Sign in in the terminal"));
     s.still("github-signs-in");
-    assert!(hears(&s, "GitHub, Sign in in the terminal"), "{:?}", rows(&s));
     tells(&folder, "gh.json", &json!({"does": "well", "data": {}}));
     std::fs::write(folder.join("signed"), "").unwrap();
     looks(&mut s, "its tick", &|s| hears(s, "GitHub, Code and reviews") && s.all(".term").is_empty());
