@@ -35,20 +35,23 @@ jobs:
         run: |
           mkdir shots
           app=/Applications/Nova.app
+          # After an update the window runs from the folder of its version, and the engine always does.
           looks() {
             open "$app"
             sleep 30
             screencapture -x "shots/$1.png" || true
-            pgrep -fl "$app/Contents/MacOS/Nova" || { ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head; echo "$1: it does not run"; return 1; }
-            /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+            ps axww -o pid,args | grep "MacOS/Nova" | grep -v grep || true
+            pgrep -f "MacOS/Nova$" >/dev/null || { echo "$1: no window of Nova runs"; return 1; }
+            pgrep -f "versions/$2-.*MacOS/Nova host" >/dev/null || { echo "$1: the engine of $2 does not run"; return 1; }
           }
           curl -fsSL https://github.com/naidx0/nova/releases/latest/download/install.sh | NOVA_QUIET=1 sh
-          looks before
-          osascript -e 'tell application id "app.trysequence.nova" to quit' || true
-          sleep 5; pkill -f "$app/Contents/MacOS/Nova" || true; sleep 3
+          looks before "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          osascript -e 'tell application id "app.trysequence.nova" to quit'
+          sleep 5
           NOVA_QUIET=1 NOVA_FROM="file://$PWD/out" sh install/install.sh
-          looks after
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          new="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          looks after "$new"
+          ! pgrep -f "versions/.*MacOS/Nova host" | xargs -n1 ps -o args= -p | grep -v "versions/$new-"
           test -z "$(ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i nova)"
       - if: runner.os == 'Windows'
         name: tried on Windows
