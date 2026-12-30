@@ -1409,13 +1409,22 @@ impl Desk {
         }
     }
 
-    /// The person is done with it, or not after all. It leaves its tab, with the pages and terminals its agent opened.
+    /// The person is done with it, or not after all. It leaves its tab, with its terminals and the pages its agent opened.
     /// Nothing ends and nothing is deleted.
     pub fn settle(&mut self, id: ThingId, settled: bool) {
         if self.is_nova(id) {
             return;
         }
-        let its = |t: &Thing| self.parent(t) == Some(id);
+        // What the person opened and has in a tab is theirs, and not what this session needed.
+        let own = |t: &Thing| {
+            settled
+                && !t.settled
+                && t.from.is_none()
+                && matches!(&t.kind, Kind::Page { url, .. } if !url.is_empty())
+                && self.places.tab_of(View::Thing(t.id)).is_some()
+        };
+        let own: Vec<_> = self.rows.kin(id).filter(|t| self.parent(t) == Some(id) && own(t)).map(|t| t.id).collect();
+        let its = |t: &Thing| self.parent(t) == Some(id) && !own.contains(&t.id);
         let mut things: Vec<_> = self.rows.kin(id).filter(|t| settled && !t.settled && its(t)).map(|t| t.id).collect();
         // Also what was put away before and came back with a tab: alone it would stand beside nobody.
         let all: Vec<_> = self.rows.kin(id).filter(|t| its(t)).map(|t| t.id).chain([id]).collect();
@@ -1431,6 +1440,7 @@ impl Desk {
             self.begin_anew(was);
             self.stale = true;
         }
+        own.into_iter().for_each(|it| self.belongs(it));
         things.into_iter().for_each(|id| self.press_settle(id, settled));
     }
 

@@ -702,13 +702,13 @@ fn everything_goes_away_and_comes_back_as_the_table_says() {
         ("the cross of the side hides it", |s| (link(s, "a.example"), s.turns()).1, "*[!Shop ~]"),
         ("and it comes back as it was", |s| (link(s, "a.example"), s.turns(), s.turns()).2, "*[!Shop (>a.example)]"),
         (
-            "a session that is settled goes with its side",
+            "a session that is settled goes, and the page that the person opened stays",
             |s| {
                 link(s, "a.example");
                 s.app.desk.go(View::Thing(s.taxes));
                 s.app.desk.settle(s.shop, true);
             },
-            "*[!Taxes]",
+            "[a.example] *[!Taxes]",
         ),
         (
             "a session that is settled in front of one",
