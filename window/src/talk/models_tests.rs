@@ -919,15 +919,19 @@ fn the_pair_that_i_used_before_comes_back_with_the_keys_alone() {
         let over = |it: &nova_model::Thing| matches!(it.mark, nova_model::Mark::Fresh | nova_model::Mark::Seen);
         s.until("its answer", |s| s.window.nova.desk.thing(thing).is_some_and(over));
     }
-    s.press(".model");
-    s.run(400.0);
-    let last = s.all(".models-part .model-one")[0];
-    assert_eq!(s.window.ui.text_content(last), "Sonnet 5.6Low");
-    s.key(Key::Down, Modifiers::default());
-    s.key(Key::Enter, Modifiers::default());
-    s.run(400.0);
-    assert!(s.all(".models").is_empty());
-    assert_eq!(box_says(&s), ("Sonnet 5.6".into(), "Low".into()));
+    // The one that it leaves is then the last one used.
+    for (less, name, effort) in [(false, "Sonnet 5.6", "Low"), (true, "Grok 5", "High")] {
+        s.window.ui.set_reduced_motion(less);
+        s.press(".model");
+        s.run(400.0);
+        let last = s.all(".models-part .model-one")[0];
+        assert_eq!(s.window.ui.text_content(last), format!("{name}{effort}"));
+        s.key(Key::Down, Modifiers::default());
+        s.key(Key::Enter, Modifiers::default());
+        s.run(400.0);
+        assert!(s.all(".models").is_empty());
+        assert_eq!(box_says(&s), (name.into(), effort.into()), "less motion: {less}");
+    }
 }
 
 /// "Desk", with two agents, was here and is away now.
