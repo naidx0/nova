@@ -197,6 +197,28 @@ fn the_list_moves_and_the_talk_stands_still() {
     assert!(seen.iter().filter(|it| **it < was - 0.5 && **it > end + 0.5).count() >= 6, "{seen:?}");
 }
 
+#[test]
+fn when_one_is_read_the_next_stays_in_place() {
+    let mut s = at_work(&["hold second", "say Two"]);
+    let top = |s: &Screen| s.window.ui.rect_now(*s.all(".waits-one").last().unwrap()).raw().y;
+    let was = top(&s);
+    s.goes_on("go");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while lines(&s).len() == 2 {
+        assert!(std::time::Instant::now() < end, "never read");
+        s.stands();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(lines(&s), ["say Two"]);
+    let mut seen = vec![was, top(&s)];
+    for _ in 0..40 {
+        next(&mut s);
+        seen.push(top(&s));
+    }
+    s.goes_on("second");
+    assert!(seen.windows(2).all(|it| (it[0] - it[1]).abs() < 14.0), "without a jump: {seen:?}");
+}
+
 /// However many wait, the conversation keeps its full viewport and its only scrollbar.
 #[test]
 fn many_of_them_scroll_with_the_talk() {
