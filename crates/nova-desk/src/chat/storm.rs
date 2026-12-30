@@ -316,7 +316,7 @@ struct World {
     /// Its rows as splices tell them. Nothing: a new one.
     mirror: Vec<Option<(RowId, u32, u8)>>,
     /// What a phone keeps of its rows, each by its number. Nothing: nobody looks.
-    phone: Option<HashMap<RowId, ((u32, u32, u8), String)>>,
+    phone: Option<HashMap<RowId, ((u32, u32, u8, bool), String)>>,
 }
 
 impl World {
@@ -364,11 +364,11 @@ impl World {
     /// A row that looks another way on the phone than here.
     fn stale(&mut self) -> Option<String> {
         let was = self.phone.take()?;
-        let one = |(at, slot): (usize, &Slot)| {
-            let (id, stands) = self.chat.stands(slot);
+        let one = |at| {
+            let (id, stands) = self.chat.stands(at);
             Some((id, (stands?, self.drawn(at)?)))
         };
-        let now: HashMap<_, _> = self.chat.slots.iter().enumerate().filter_map(one).collect();
+        let now: HashMap<_, _> = (0..self.chat.slots.len()).filter_map(one).collect();
         let other = |(id, (stands, is)): (&RowId, &(_, String))| {
             let (_, was) = was.get(id).filter(|it| it.0 == *stands && it.1 != *is)?;
             Some(format!("the phone shows {id:?} as {was}, and it is {is}"))

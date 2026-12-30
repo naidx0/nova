@@ -58,7 +58,7 @@ pub struct Pictures {
     threads: Rc<Vec<Kept>>,
     settled: Kept,
     talk: Option<(ThingId, bool)>,
-    rows: HashMap<RowId, ((u32, u32, u8), Kept)>,
+    rows: HashMap<RowId, ((u32, u32, u8, bool), Kept)>,
 }
 
 fn same(a: &Kept, b: &Kept) -> bool {
