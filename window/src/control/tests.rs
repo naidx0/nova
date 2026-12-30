@@ -4,7 +4,7 @@ use nova_desk::{Need, View};
 use nova_mcp::pretend_post::PostOffice;
 use nova_model::ThingId;
 use serde_json::{Value, json};
-use stencil_ui::{Key, Modifiers, PointerButton};
+use stencil_ui::{Key, Modifiers, NodeId, PointerButton};
 
 use super::cookbook;
 use super::orchard::{Orchard, allow, deny};
@@ -2874,6 +2874,44 @@ fn a_skill_says_when_the_switch_is_not_the_whole_truth() {
     s.press_with(notes, PointerButton::Primary);
     s.until("closed and off", |s| s.all(".skill.open").is_empty() && says(s, "notes").contains("Not in Shop"));
     assert!(says(&s, "notes").contains("Claude Code always has it"), "{}", says(&s, "notes"));
+}
+
+/// The row of a skill, by its name.
+fn skill_row(s: &Screen, name: &str) -> NodeId {
+    let starts = |it: &NodeId| s.window.ui.text_content(*it).starts_with(name);
+    s.all(".skill").into_iter().find(starts).unwrap_or_else(|| panic!("no {name}: {}", s.says(".plugs")))
+}
+
+/// Opened, and what stands in it then.
+fn opened(s: &mut Screen, name: &str) -> String {
+    let row = skill_row(s, name);
+    s.press_with(s.part(row, ".entry"), PointerButton::Primary);
+    s.run(400.0);
+    s.says(".skill.open .plug-more")
+}
+
+/// A plugin with one skill, as a person adds one.
+fn with_plugin_skill(s: &mut Screen) {
+    let bundle = tempfile::tempdir().unwrap();
+    let at = bundle.path();
+    std::fs::create_dir(at.join(".claude-plugin")).unwrap();
+    std::fs::write(at.join(".claude-plugin/plugin.json"), json!({"name": "tea"}).to_string()).unwrap();
+    std::fs::create_dir_all(at.join("skills/cup")).unwrap();
+    std::fs::write(at.join("skills/cup/SKILL.md"), cookbook::skill("cup", "Make tea.")).unwrap();
+    connects(s, at.to_str().unwrap());
+    s.until("the preview", |s| s.all("#plugin-add").len() == 1);
+    s.press("#plugin-add");
+    s.until("its skill", |s| s.all(".skill").iter().any(|it| s.window.ui.text_content(*it).starts_with("cup")));
+}
+
+/// It lies in Nova's own folder, and the opened row said that it lies in the home of the person.
+#[test]
+fn the_skill_of_a_plugin_says_which_one_it_came_with_and_names_no_folder() {
+    let (mut s, _) = shop(0);
+    with_plugin_skill(&mut s);
+    let says = opened(&mut s, "cup");
+    assert!(says.contains("Comes with the plugin tea") && !says.contains(".agents"), "{says}");
+    assert_eq!(says.matches("Comes with").count(), 1, "{says}");
 }
 
 /// 25 December: "General seems a little bit small, missing some information there."
