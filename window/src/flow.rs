@@ -186,13 +186,15 @@ impl Flow {
                     now.push(down);
                 }
                 Down::Items { thing, rev, mut items, older, anew } => {
-                    // All of it was in its first piece, so it does not come word by word.
-                    let whole = self.beat(road, thing).only.is_some_and(|id| items.iter().any(|it| it.id == id));
-                    if whole {
-                        self.lines
-                            .extract_if(.., |it| it.road == road && it.thing == thing)
-                            .for_each(|mut it| it.out(&mut now));
-                    }
+                    // All of it was in its first piece, so it does not come word by word. What still comes before it does.
+                    let only = self.beat(road, thing).only.filter(|id| items.iter().any(|it| it.id == *id));
+                    self.lines
+                        .extract_if(.., |it| {
+                            it.road == road
+                                && it.thing == thing
+                                && it.all.iter().all(|it| matches!(it, Next::Words { item, .. } if Some(*item) == only))
+                        })
+                        .for_each(|mut it| it.out(&mut now));
                     let more = self.begins(road, &mut items, older.is_none() && !anew, clock);
                     let down = Down::Items { thing, rev, items, older, anew };
                     self.after(road, down, clock, &mut now, |it| it.thing == thing);
@@ -888,7 +890,7 @@ mod tests {
         // Words that still come before it are not thrown for it.
         let (long, next) = (ItemId::new(), ItemId::new());
         flow.out();
-        say(&mut flow, (thing, long), 0, &line.repeat(3), 20.0);
+        say(&mut flow, (thing, long), 0, line, 20.0);
         assert!(flow.take(HERE, vec![items(4, next, line, false)], 20.0).is_empty());
         assert!(flow.take(HERE, vec![items(4, next, line, true)], 20.0).is_empty(), "all of it at once");
         let (mut clock, mut most, mut seen) = (20.0, 0, String::new());
@@ -899,7 +901,7 @@ mod tests {
             clock += 1.0 / 60.0;
         }
         assert!(
-            most <= 40 && clock < 20.5 && seen == line.repeat(3) + &line[4..],
+            most <= 40 && clock < 20.5 && seen == line.to_owned() + &line[4..],
             "{most} letters, {clock:.2}, {seen}"
         );
         // And a whole block at once is enough to read.

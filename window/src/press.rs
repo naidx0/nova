@@ -251,8 +251,9 @@ pub fn listen(doc: &mut Document) {
     doc.on_capture_event(root, EventKind::PointerDown, |doc, ev| {
         let first = ev.button == PointerButton::Primary && ev.pointer.kind == PointerType::Mouse;
         // A screen reader presses what lies out of sight as well. No pointer is there, so none can miss it.
-        let button =
-            doc.closest(ev.target, "button, .answer [href]").filter(|it| first && lies_under(doc, *it, (ev.x, ev.y)));
+        let button = doc
+            .closest(ev.target, &format!("button, {LINKS}"))
+            .filter(|it| first && lies_under(doc, *it, (ev.x, ev.y)));
         let aim =
             button.map(|button| Aim { button, part: ev.target, at: (ev.x, ev.y), same: same_button(doc, button) });
         let root = doc.root();
@@ -336,6 +337,9 @@ fn lies_under_nova(doc: &mut Document) -> bool {
     doc.closest(at, ".reach-in").is_none() && above.is_some_and(|it| doc.closest(it, ".reach-in").is_some())
 }
 
+/// What leads somewhere in an answer and is no button.
+const LINKS: &str = ".answer [href], .answer [data-href], .answer [data-go]";
+
 /// How far a hand that wants to press moves at most.
 const STILL: f32 = 4.0;
 
@@ -364,7 +368,8 @@ fn same_button(doc: &Document, button: NodeId) -> Option<(String, String)> {
     }
     if doc.closest(button, "button").is_none() {
         let answer = doc.inclusive_ancestors(button).skip(1).find_map(|it| safe(it, "id"))?;
-        return Some((format!("#{answer} .answer [href]"), leads(doc, button)));
+        let there: Vec<_> = LINKS.split(", ").map(|it| format!("#{answer} {it}")).collect();
+        return Some((there.join(", "), leads(doc, button)));
     }
     let does = safe(button, "data-does")?;
     let host = doc.inclusive_ancestors(button).skip(1).find_map(|it| safe(it, "id"))?;
@@ -373,8 +378,7 @@ fn same_button(doc: &Document, button: NodeId) -> Option<(String, String)> {
 
 /// What a link says, and where it leads.
 fn leads(doc: &Document, link: NodeId) -> String {
-    let to = doc.attr(link, "href").and_then(|it| Some(it.text()?.into_owned()));
-    format!("{} {}", doc.text_content(link), to.unwrap_or_default())
+    format!("{} {}", doc.text_content(link), crate::talk::links::address(doc, link).unwrap_or_default())
 }
 
 fn lies_under(doc: &Document, button: NodeId, (x, y): (f32, f32)) -> bool {
@@ -395,7 +399,7 @@ impl Aim {
         }
         let (selector, words) = self.same.as_ref()?;
         let all = doc.query_all(selector).ok()?;
-        if selector.ends_with("[href]") {
+        if selector.contains(".answer ") {
             // Two that say the same and lead to the same place are one.
             return all.into_iter().find(|it| leads(doc, *it) == *words);
         }
