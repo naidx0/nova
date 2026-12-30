@@ -39,7 +39,7 @@ const LARGE: u64 = 32 << 20;
 #[derive(Default)]
 pub struct Waits(Option<(ThingId, usize, Option<How>)>);
 
-/// How many archives are looked into for each talk. Nothing of them stands at the box before that is over.
+/// How many files are read for each talk: an archive before it stands at the box, and any before it goes to another computer.
 #[derive(Default)]
 struct Looks(HashMap<ThingId, usize>);
 
@@ -66,12 +66,16 @@ fn looks(nova: &mut Nova, thing: ThingId, path: PathBuf) {
     std::thread::spawn(move || {
         let has = archive_holds(&path);
         post.send(move |n: &mut Nova| {
-            if let Some(many) = n.quiet::<Looks>().0.get_mut(&thing) {
-                *many -= 1;
-            }
+            looked(n, thing);
             if has { pages::brings(n, path) } else { lands(n, thing, vec![path]) }
         });
     });
+}
+
+fn looked(nova: &mut Nova, thing: ThingId) {
+    if let Some(many) = nova.quiet::<Looks>().0.get_mut(&thing) {
+        *many -= 1;
+    }
 }
 
 /// As if Nova still looked into so many.
@@ -80,7 +84,7 @@ pub fn looks_into(nova: &mut Nova, thing: ThingId, many: usize) {
     nova.my::<Looks>().0.insert(thing, many);
 }
 
-/// On their way: to the other computer, also while the line to it is being made, or while Nova looks what they hold.
+/// On their way: to the other computer, also while the line to it is being made, or while Nova reads them.
 fn coming(nova: &Nova, thing: ThingId) -> usize {
     nova.desk.gives(thing).count() + nova.see::<Looks>().0.get(&thing).copied().unwrap_or(0)
 }
@@ -91,34 +95,50 @@ fn far(nova: &Nova, thing: ThingId) -> Option<(String, bool)> {
     Some((it.name.to_owned(), it.reach != Reach::Away))
 }
 
-/// An agent on another computer would look for them there, so there they go first.
+/// An agent on another computer would look for them there, so there they go first. While that one is away they stand at the
+/// box, and the message stays there with them.
 fn lands(nova: &mut Nova, thing: ThingId, all: Vec<PathBuf>) {
     match far(nova, thing) {
-        None => {
-            let mut files = nova.desk.paper(thing).files.to_vec();
-            for path in all.into_iter().map(|it| it.to_string_lossy().into_owned()) {
-                if !files.contains(&path) {
-                    files.push(path);
-                }
-            }
-            nova.act_then_type(|d| d.attach(thing, files));
-        }
+        Some((_, true)) => return all.into_iter().for_each(|path| goes(nova, thing, path)),
         Some((name, false)) => nova.tell(format!("{name} is away")),
-        Some((_, true)) => all.into_iter().for_each(|path| goes(nova, thing, path)),
+        None => {}
     }
+    stands(nova, thing, all);
 }
 
-fn goes(nova: &Nova, thing: ThingId, path: PathBuf) {
+fn stands(nova: &mut Nova, thing: ThingId, all: Vec<PathBuf>) {
+    let mut files = nova.desk.paper(thing).files.to_vec();
+    for path in all.into_iter().map(|it| it.to_string_lossy().into_owned()) {
+        if !files.contains(&path) {
+            files.push(path);
+        }
+    }
+    nova.act_then_type(|d| d.attach(thing, files));
+}
+
+/// One that cannot go stands at the box again, so that nobody sends the words without it.
+fn goes(nova: &mut Nova, thing: ThingId, path: PathBuf) {
+    *nova.quiet::<Looks>().0.entry(thing).or_default() += 1;
     let post = nova.post();
     std::thread::spawn(move || {
-        let fits = std::fs::metadata(&path).is_ok_and(|it| it.is_file() && it.len() <= LARGE);
-        let data = if fits { std::fs::read(&path).ok() } else { None };
-        let path = path.to_string_lossy().into_owned();
-        post.send(move |n| match data {
-            Some(data) => n.act_then_type(|d| d.give(thing, path, data)),
-            None => n.tell(format!("{} is too large. Up to 32 MB can go", short(&path))),
+        let (is_file, size) = std::fs::metadata(&path).map_or((false, 0), |it| (it.is_file(), it.len()));
+        let data = if is_file && size <= LARGE { std::fs::read(&path).ok() } else { None };
+        post.send(move |n: &mut Nova| {
+            looked(n, thing);
+            let name = path.to_string_lossy().into_owned();
+            let Some(data) = data else {
+                let why = if size > LARGE { "is too large. Up to 32 MB can go" } else { "cannot be read as a file" };
+                n.tell(format!("{} {why}", short(&name)));
+                return stands(n, thing, vec![path]);
+            };
+            n.act_then_type(|d| d.give(thing, name, data));
         });
     });
+}
+
+/// How many files of its message are where its agent works.
+fn there(nova: &Nova, thing: ThingId) -> usize {
+    nova.desk.paper(thing).files.iter().filter(|it| nova.desk.astray(thing, it).is_none()).count()
 }
 
 /// Whether all files of this message are where its agent works. Else they go there now, and the message right after them.
@@ -138,17 +158,17 @@ pub fn are_there(nova: &mut Nova, thing: ThingId, how: Option<How>) -> bool {
         return false;
     }
     let stay: Vec<_> = files.iter().filter(|it| astray(it).is_none()).cloned().collect();
-    nova.my::<Waits>().0 = Some((thing, stay.len() + lost.len() + coming, how));
     nova.act(|d| d.attach(thing, stay));
+    nova.my::<Waits>().0 = Some((thing, there(nova, thing) + lost.len() + coming, how));
     // These stood at the box already, so nobody looks into them again.
     lands(nova, thing, lost);
     false
 }
 
-/// The message whose files are all there now. One that lost a file on the way stays, and a note has said why.
+/// The message whose files are all there now. One whose file could not go stays, and a note has said why.
 pub fn turn(nova: &mut Nova) -> Option<(ThingId, Option<How>)> {
     let (thing, many, how) = nova.see::<Waits>().0?;
-    let (there, coming) = (nova.desk.paper(thing).files.len(), coming(nova, thing));
+    let (there, coming) = (there(nova, thing), coming(nova, thing));
     if there + coming == many && coming > 0 {
         return None;
     }
