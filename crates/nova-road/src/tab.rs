@@ -987,6 +987,13 @@ fn capture(desk: &Desk, owner: ThingId, thread: ThingId) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// The same for the player of nova-play, which reads all of it each time.
+#[allow(dead_code)]
+pub fn whole_with_saved(desk: &Desk, saved: &mut Vec<u8>) -> (Value, bool) {
+    let (screen, changed) = with_saved(desk, &mut Pictures::default(), saved);
+    (screen.whole(), changed)
+}
+
 /// The copy holds what was said and is finished, also while the agent works on. Never combine it with a received page.
 pub fn with_saved(desk: &Desk, last: &mut Pictures, saved: &mut Vec<u8>) -> (Picture, bool) {
     let mut screen = picture(desk, last);
