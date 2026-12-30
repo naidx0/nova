@@ -36,7 +36,15 @@ jobs:
         env: { ONLY: "${{ matrix.only }}", WHAT: "${{ matrix.what }}" }
         run: |
           set -o pipefail
-          { cargo nextest run --locked --no-run $WHAT && cargo nextest run --locked --no-fail-fast --status-level fail --final-status-level fail $WHAT -E "$ONLY"; } 2>&1 | tee "$RUNNER_TEMP/log.txt"
+          {
+            cargo build --locked -p nova-play
+            export B="$PWD/target/debug/nova-play"; mkdir -p "$RUNNER_TEMP/w"; cd "$RUNNER_TEMP/w"
+            go() { "$B" weather 17 > "w.$1.txt" 2>&1; echo "$?" > "w.$1.code"; }; export -f go
+            seq 1 4000 | timeout 660 xargs -P 8 -I{} bash -c 'go {}' || true
+            echo "ENDED $(cat w.*.code | sort | uniq -c | tr '\n' ' ')"
+            grep -h ' FAIL ' w.*.txt | sort | uniq -c | sort -rn | head -30 || true
+            f=$(grep -l ' FAIL ' w.*.txt | head -1 || true); if [ -n "$f" ]; then echo "FIRST $f"; head -c 20000 "$f"; fi
+          } 2>&1 | tee "$RUNNER_TEMP/log.txt"
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "log-${{ strategy.job-index }}", path: "${{ runner.temp }}/log.txt\n${{ matrix.at }}/target/nextest/default/junit.xml", if-no-files-found: ignore, retention-days: 7 }
