@@ -5,7 +5,8 @@ use crate::{Places, Reply};
 use rune_update::transport::{HttpRequest, Transport, UreqTransport};
 use std::{cell::OnceCell, time::Duration};
 
-/// For all of one request. A piece is a megabyte, so this is a very slow line.
+/// For all of one request. A large piece is made for about five seconds, so this is a line that became much slower. For a small
+/// one, a megabyte, it is a very slow line.
 const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Asks for a file, or for `(first, last)` bytes of it.

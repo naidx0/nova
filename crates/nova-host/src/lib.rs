@@ -14,6 +14,7 @@ mod changes;
 mod commands;
 mod copies;
 mod decisions;
+mod door;
 mod drafts;
 mod errands;
 mod follows;
@@ -331,6 +332,9 @@ struct Host {
     loops: loops::Loops,
     /// Sessions whose worker broke before anybody had their message, and which one that was.
     broke: Mutex<HashMap<ThingId, turn::Attempt>>,
+    /// The person wants the door for other programs open.
+    door: watch::Sender<bool>,
+    brought: door::Brought,
     /// A window shows how busy this computer is.
     looked_at: Notify,
     takes: takes::Seen,
@@ -376,6 +380,8 @@ struct Core {
     plans_asked: HashMap<String, Instant>,
     /// See `Down::Freely`. Nothing of it is written down: it begins anew with the engine.
     freely: Vec<(ThingId, String)>,
+    /// Who is at the door for other programs.
+    door: door::Lines,
     /// This engine ends now, so nothing begins here any more. What was kept goes on in the next one.
     leaves: bool,
 }
@@ -472,6 +478,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     let nova = nova_of(&mut store, !private || folder.join("first-start").exists()).map_err(|e| e.to_string())?;
     let mut door = Local::of(&folder).and_then(|l| l.listen()).map_err(cannot)?;
 
+    let is_open = store.write(Keep::Soon, |w| door::is_open(w)).map_err(|e| e.to_string())?.0;
     let (tasks, mut wanted) = mpsc::unbounded_channel();
     let host = Arc::new(Host {
         me: nova_model::Host {
@@ -528,6 +535,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             plans: vec![],
             plans_asked: HashMap::new(),
             freely: vec![],
+            door: door::Lines::default(),
             leaves: false,
         }),
         terminals: terminal::Terminals::default(),
@@ -555,6 +563,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         routines_at: AtomicI64::new(0),
         loops: Default::default(),
         broke: Default::default(),
+        door: watch::Sender::new(is_open),
+        brought: door::Brought::default(),
         looked_at: Notify::new(),
         takes: takes::Seen::default(),
         servers: servers::Servers::new(keys, limits.servers),
@@ -591,6 +601,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "connections", servers::keep));
     running.spawn(loops::keeps(host.clone(), "the load", load::tell));
     running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
+    running.spawn(loops::keeps(host.clone(), "the door for programs", door::keep));
+    running.spawn(loops::keeps(host.clone(), "files of programs", door::clears));
     for source in outside {
         let name = format!("news of {}", source.name());
         running.spawn(loops::keeps(host.clone(), name, move |host| decisions::watch(host, source.clone())));
@@ -895,6 +907,7 @@ async fn listen(
         }
     }
     host.control.look_again();
+    let mut opened = false;
     while let Ok(words) = ear.frame().await {
         // What this version has no words for asks for nothing that it could do.
         let Ok(up) = serde_json::from_slice(&words) else { continue };
@@ -903,6 +916,17 @@ async fn listen(
         }
         if let Some(device) = &device {
             host.core().device_said(device);
+        }
+        // Asked right behind a talk it is only about that: whether the list is there has a question behind the list.
+        if std::mem::replace(&mut opened, matches!(up, Up::Open { .. }))
+            && let Up::Get { id, get: Get::Older { thing, before: 0, count: 0 } } = up
+            && thing.0.is_nil()
+        {
+            say_ahead(line, &Down::Got { id, got: Ok(Got::Older { items: vec![], older: false }) });
+            continue;
+        }
+        if matches!(up, Up::Watch { .. }) {
+            line.listed().await;
         }
         if person.is_none_or(|who| guest::pass(host, id, who, line, &up))
             && let Err(e) = host.hear(id, line, up, person.is_some()).await
@@ -919,7 +943,25 @@ fn failed(e: nova_store::Error) -> No {
 }
 
 fn say(line: &Line, words: &impl serde::Serialize) {
-    match Out::words(words) {
+    put(line, Out::words(words));
+}
+
+/// The same for what a person asked for, or watches now: it does not wait behind a long list. Never for a row, for what
+/// says that something is done, or for the answer to the question behind the list: heard before a part of it they would
+/// say that the window has what it lacks.
+fn say_ahead(line: &Line, words: &Down) {
+    put(line, Out::words(words).map(Out::ahead));
+}
+
+/// That it did not go says nothing about any row. A clash does: that it is there already.
+fn say_done(line: &Line, id: nova_model::ActId, outcome: Outcome) {
+    let ahead = matches!(&outcome, Outcome::No(no) if no.code != NoCode::Clash);
+    let done = Down::Done { id, outcome };
+    if ahead { say_ahead(line, &done) } else { say(line, &done) }
+}
+
+fn put(line: &Line, out: std::io::Result<Out>) {
+    match out {
         Ok(out) => line.send(out),
         // The limits in `acts` and `turn` are there so that this never happens. If it does, it must not be in silence.
         Err(_) => {
@@ -929,25 +971,33 @@ fn say(line: &Line, words: &impl serde::Serialize) {
     }
 }
 
+/// How many rows go in one frame.
+const BATCH: usize = 200;
+
+/// Nothing goes past a list of one frame: nobody waits for that, and whoever hears words knows whose they are.
+fn say_rows(line: &Line, since: Rev, rev: Rev, rows: Vec<Row>, anew: bool) {
+    let put = if rows.len() > BATCH { Line::part } else { Line::send };
+    say_parts(line, put, since, rev, rows, anew);
+}
+
 /// In as many frames as it takes. Only the last one can say that everything up to `rev` is there; after a break before
 /// it the window asks from where it did, and says what it has of this.
-fn say_rows(line: &Line, since: Rev, rev: Rev, mut rows: Vec<Row>, mut anew: bool) {
-    const BATCH: usize = 200;
+fn say_parts(line: &Line, put: fn(&Line, Out), since: Rev, rev: Rev, mut rows: Vec<Row>, mut anew: bool) {
     if rows.len() > 3 * BATCH {
         // Moving every tail copies more than the whole list above three frames, all under the store lock.
         let mut left = rows.into_iter();
         while left.len() > BATCH {
             // Keep the last two frames balanced. A short connection can still deliver the first of them.
             let take = left.len().div_ceil(2).min(BATCH);
-            say_rows(line, since, since, left.by_ref().take(take).collect(), anew);
+            say_parts(line, put, since, since, left.by_ref().take(take).collect(), anew);
             anew = false;
         }
-        return say_rows(line, since, rev, left.collect(), anew);
+        return say_parts(line, put, since, rev, left.collect(), anew);
     }
     if rows.len() <= BATCH {
         let all = Down::Rows { rev, rows, anew };
         match Out::words(&all) {
-            Ok(out) => return line.send(out),
+            Ok(out) => return put(line, out),
             Err(_) => match all {
                 Down::Rows { rows: too_many, .. } if too_many.len() > 1 => rows = too_many,
                 one => return say(line, &one),
@@ -955,8 +1005,29 @@ fn say_rows(line: &Line, since: Rev, rev: Rev, mut rows: Vec<Row>, mut anew: boo
         }
     }
     let rest = rows.split_off(rows.len().div_ceil(2).min(BATCH));
-    say_rows(line, since, since, rows, anew);
-    say_rows(line, since, rev, rest, false);
+    say_parts(line, put, since, since, rows, anew);
+    say_parts(line, put, since, rev, rest, false);
+}
+
+/// For a window that has nothing yet and waits for a long list: the newest sessions and their projects, which stand at its
+/// end. They come again in their place. Until then their `rev` is 0, so that no window, an older one either, counts them
+/// as a part of the list that it has, and each later word about them replaces them.
+fn newest(rows: &[Row]) -> Vec<Row> {
+    let mut all: Vec<&Thing> = rows
+        .iter()
+        .filter_map(|row| if let Row::Thing(it) = row { Some(it) } else { None })
+        .filter(|it| it.is_thread() && !it.settled && !it.inside)
+        .collect();
+    all.sort_unstable_by_key(|it| (std::cmp::Reverse(it.touched), it.id));
+    all.truncate(40);
+    let projects: HashSet<_> = all.iter().map(|it| it.workspace).collect();
+    let projects = rows.iter().filter_map(|row| match row {
+        Row::Workspace(it) if projects.contains(&it.id) => {
+            Some(Row::Workspace(nova_model::Workspace { rev: 0, ..it.clone() }))
+        }
+        _ => None,
+    });
+    projects.chain(all.into_iter().map(|it| Row::Thing(Thing { rev: 0, ..it.clone() }))).collect()
 }
 
 #[tokio::test]
@@ -1141,14 +1212,21 @@ impl Host {
                 let core = &mut *self.core();
                 let Some(window) = core.windows.get_mut(&id) else { return Ok(()) };
                 // A guest's numbers are only good for one connection, and there is little to say again.
-                let half = if guest { None } else { core.store.half(since) };
+                // Who has only the newest begins again: from 0 nobody hears what was deleted since.
+                let half = if guest { None } else { core.store.half(since).filter(|it| it.rev > 0) };
                 let since = if guest { 0 } else { core.store.from(since)? };
                 let mut rows = core.store.rows(half.map_or(since, |it| it.rev.max(since)))?;
                 let mut rev = core.store.rev();
                 if let Some(guest) = &mut window.guest {
                     (rev, rows) = guest.rows(&rows);
                 }
-                say_rows(line, since, rev, rows, since == 0 && half.is_none());
+                let mut anew = since == 0 && half.is_none();
+                // One of a single part has them all at once.
+                if anew && !guest && rows.len() > BATCH {
+                    say_rows(line, since, since, newest(&rows), true);
+                    anew = false;
+                }
+                say_rows(line, since, rev, rows, anew);
                 window.watches = true;
                 if !guest {
                     say(line, &Down::Devices(core.devices.clone()));
@@ -1157,6 +1235,7 @@ impl Host {
                     say(line, &Down::Waits(waits.clone()));
                     say(line, &Down::Rights(core.store.write(Keep::Soon, |w| health::rights(w))?.0));
                     say(line, &Down::Freely(core.freely.clone()));
+                    say(line, &Down::Door(core.the_door()?));
                     core.says_unheard();
                 }
             }
@@ -1170,14 +1249,14 @@ impl Host {
                 let half = if guest { None } else { core.store.half(since) };
                 let since = if guest { 0 } else { core.store.from(since)? };
                 if window.guest.as_ref().is_some_and(|g| g.grant.cutoff(thing).is_none()) {
-                    say(line, &Down::NotOpen { thing, no: guest::forbidden() });
+                    say_ahead(line, &Down::NotOpen { thing, no: guest::forbidden() });
                     return Ok(());
                 }
                 let mut anew = since == 0 && half.is_none();
                 let mut items = match core.store.open_thread(thing, since, half, last) {
                     Ok(items) => items,
                     Err(e) => {
-                        say(line, &Down::NotOpen { thing, no: failed(e) });
+                        say_ahead(line, &Down::NotOpen { thing, no: failed(e) });
                         return Ok(());
                     }
                 };
@@ -1194,7 +1273,7 @@ impl Host {
                     let rest = items.split_off(that_fit(&items, PART));
                     // Only the last part can say that everything up to now is there.
                     let rev = if rest.is_empty() { end } else { since };
-                    say(line, &Down::Items { thing, rev, items, older, anew });
+                    say_ahead(line, &Down::Items { thing, rev, items, older, anew });
                     anew = false;
                     items = rest;
                     if items.is_empty() {
@@ -1216,13 +1295,17 @@ impl Host {
             Up::Do(it) if matches!(it.act, Act::Room(nova_model::rooms::DoRoom::Share { .. })) => {
                 self.share(it, line.clone())
             }
+            Up::Do(it) if matches!(it.act, Act::Door(_)) => {
+                let outcome = self.do_door(&it, id);
+                say(line, &Down::Done { id: it.id, outcome });
+            }
             Up::Do(it) => {
                 if let (Act::Say { .. }, Some(window)) = (&it.act, self.core().windows.get_mut(&id)) {
                     window.said = nova_store::now();
                 }
                 let there = acts::there(&it.act).await;
                 let outcome = self.act(&it, there, None);
-                say(line, &Down::Done { id: it.id, outcome });
+                say_done(line, it.id, outcome);
             }
             Up::Get { id, get: Get::Changes(ask) } => self.see(id, ask, line.clone()),
             Up::Get { id: ask, get } => self.get(ask, get, line, id),
@@ -1323,7 +1406,11 @@ impl Host {
                     Act::AgentMay { ref agent, .. } => health::chosen(w, it.id, Some(health::about_agent(agent)))?,
                     _ => {}
                 }
-                acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)
+                let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
+                if matches!(it.act, Act::Rights(_) | Act::RightsHere { .. } | Act::AgentMay { .. }) {
+                    door::holds_back(w)?;
+                }
+                Ok(then)
             }
         }) {
             Ok((outcome, done)) => {
@@ -1382,7 +1469,34 @@ impl Host {
 
     fn get(self: &Arc<Self>, id: u64, get: Get, line: &Line, window: u64) {
         let (host, to) = (self.clone(), line.clone());
-        let give = move |got| say(&to, &Down::Got { id, got });
+        // What only reads and stands for itself. The rest changes rows, comes unasked as well, or is what a window goes on
+        // from with the list: when it may send what was typed before, for example.
+        let ahead = match &get {
+            Get::Older { thing, .. } => !thing.0.is_nil(),
+            Get::Find { .. }
+            | Get::Shared { .. }
+            | Get::Names { .. }
+            | Get::Slashes { .. }
+            | Get::Skills(_)
+            | Get::SkillLinks { .. }
+            | Get::Hops { .. }
+            | Get::Prints { .. }
+            | Get::Seen { .. }
+            | Get::File { .. }
+            | Get::Folders(_)
+            | Get::Bring { .. }
+            | Get::Paces
+            | Get::Spent { .. }
+            | Get::Logged { .. }
+            | Get::Takes { .. }
+            | Get::Library
+            | Get::Made(_) => true,
+            _ => false,
+        };
+        let give = move |got| {
+            let got = Down::Got { id, got };
+            if ahead { say_ahead(&to, &got) } else { say(&to, &got) }
+        };
         // Of the owner alone. Not either for a window that has gone meanwhile: nobody knows whose it was.
         let theirs = matches!(
             get,
@@ -1914,6 +2028,7 @@ impl Core {
     fn tell(&mut self, news: News) {
         let News { rev, mut rows, mut items } = news;
         self.works.hear(&rows);
+        self.door.hear(&rows, &items);
         let waits = |w: &Window| w.guest.as_ref().is_some_and(|g| g.grant.waits());
         if rows.iter().any(|row| matches!(row, Row::Room(_) | Row::Gone(Gone::Thing(_))))
             || self.windows.values().any(waits)
@@ -2002,6 +2117,9 @@ impl Core {
             return;
         }
         let (mut full, mut short) = (None, None);
+        // What is said in a talk goes past a long list. What its row says stays behind it: see `say_ahead`.
+        let talk = matches!(down, Down::Items { .. } | Down::Grow { .. });
+        let words = |down| Out::words(down).map(|out| if talk { out.ahead() } else { out });
         self.windows.retain(|_, window| {
             let behind = if !to(window) {
                 window.line.behind()
@@ -2013,7 +2131,7 @@ impl Core {
                 } else {
                     None
                 };
-                match small.unwrap_or_else(|| full.get_or_insert_with(|| Out::words(down))) {
+                match small.unwrap_or_else(|| full.get_or_insert_with(|| words(down))) {
                     Ok(out) => {
                         window.line.news(out.clone());
                         window.line.behind()

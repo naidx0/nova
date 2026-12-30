@@ -67,4 +67,6 @@ ids! {
     RoomId
     /// One invitation into a room, and who came in with it.
     PersonId
+    /// A program that the person let start sessions.
+    CallerId
 }

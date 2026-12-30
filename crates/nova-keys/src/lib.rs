@@ -1,27 +1,34 @@
 //! Where Nova keeps what is secret, one place for all of it: the key store of the system, on a Mac a file that only its
-//! chip opens. Beside it the seal for what even other programs of the same person are not to read.
+//! chip opens, and the same on a Linux without a key store, readable for this user alone. Beside it the seal for what even
+//! other programs of the same person are not to read.
 
 #[cfg(target_os = "macos")]
 mod chip;
 #[cfg(target_os = "macos")]
 mod file;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod older;
 mod seal;
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 mod store;
 
 #[cfg(target_os = "macos")]
 pub use chip::Chip;
 #[cfg(target_os = "macos")]
 pub use file::SystemKeys;
+#[cfg(target_os = "linux")]
+pub use linux::{Lies, SystemKeys, Went};
 pub use seal::{Key, Lock};
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 pub use store::SystemKeys;
 use zeroize::Zeroizing;
 
 pub const NO_ANSWER: &str = "The key store of this computer does not answer.";
 pub const NO_ROOM: &str = "The key store of this computer does not take it.";
+/// Only on Linux: there nobody may be signed in who could open it.
+pub const SHUT: &str = "The key store of this computer is shut.";
 /// The system would ask the person for it after each update of Nova, so Nova does not ask for it at all.
 pub const OLDER: &str = "An older Nova kept this in the keychain of this Mac, which asks you once before it opens it.";
 

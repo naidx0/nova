@@ -397,13 +397,7 @@ impl Page {
     }
 
     pub fn hides(&self, secret: &Secret) {
-        let words = secret.words().to_owned();
-        self.shared.note(|board| {
-            if !board.secrets.contains(&words) {
-                board.secrets.push(words);
-                board.secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-            }
-        });
+        self.shared.note(|board| board.hides(secret.words().to_owned()));
     }
 
     /// The page fetched something by itself, and with that a site can renew a sign-in, or make one.

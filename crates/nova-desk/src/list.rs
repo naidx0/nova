@@ -418,7 +418,7 @@ impl Desk {
     /// What it is called, when there are several.
     pub fn computer_of(&self, h: usize) -> Option<&str> {
         let several = h > 0 || self.hosts.iter().filter(|h| h.id.is_some()).count() > 1;
-        several.then(|| &*self.hosts[h].name)
+        several.then(|| &*self.hosts[h].called)
     }
 
     /// When the last independent page leaves a split, a session left there has no place in the list of pages.
@@ -650,7 +650,7 @@ impl Desk {
         let reach = if h.reach == Reach::Here && !h.listed() { Reach::Coming } else { h.reach };
         // Until it answered for the first time it has only the name of its road.
         let unknown = h.id.is_none() && h.road.as_deref() == Some(HERE);
-        let name = if unknown { words::THIS_COMPUTER } else { &h.name };
+        let name = if unknown { words::THIS_COMPUTER } else { &h.called };
         let made = h.made.unwrap_or_else(|| computer::kind(&h.name, h.laptop));
         Computer { name, laptop: h.laptop, made, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
     }
@@ -696,6 +696,11 @@ impl Desk {
     /// How many threads that this one started work now.
     pub fn helpers(&self, thing: ThingId) -> u32 {
         self.list.helpers.get(&thing).copied().unwrap_or(0)
+    }
+
+    /// Everybody whose helpers are at work.
+    pub(crate) fn has_helpers(&self) -> impl Iterator<Item = ThingId> {
+        self.list.helpers.keys().copied()
     }
 
     /// Who helps it, in one word for its line in the list: who needs the person, else who failed, else how many work.

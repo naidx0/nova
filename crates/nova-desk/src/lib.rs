@@ -19,6 +19,7 @@ mod chat;
 pub mod connected;
 mod control;
 mod does;
+pub mod door;
 mod drafts;
 mod eight;
 mod errands;
@@ -49,6 +50,7 @@ mod models;
 mod moves;
 mod names;
 pub mod notice;
+mod numbered;
 mod own;
 mod places;
 mod plans;
@@ -101,6 +103,7 @@ pub use made::Out as CameOut;
 pub use models::{Choosing, InList, Model, Move, Provider};
 pub use names::{Offer, Offered, Wish, sign};
 pub use notice::Notice;
+pub use numbered::{Common, Order, RowNumber, RowStands};
 pub use places::{Area, Divider, Fact, Held as Hold, Onto, Pane, PaneId, Side, Stood, Strip, Tab, TabId, View};
 pub use plans::{Doing, Far, Under, far, goes, plan_says};
 pub use row::{Is, Line, Message, Question, Reads, Row, Shot, Told};
@@ -140,6 +143,8 @@ use uuid::Uuid;
 /// The road to the computer that the person sits at.
 pub const HERE: &str = "here";
 const PAGE: u32 = 100;
+/// How many a page has on the way to something far back. An engine never gives more at once, whatever its version.
+const FAR: u32 = 500;
 /// From so many who help on they are a swarm: one sees how far it is, and not what each of them does.
 pub const SWARM: usize = 13;
 
@@ -324,7 +329,10 @@ pub struct Around {
 pub(crate) struct Host {
     pub road: Option<String>,
     pub id: Option<HostId>,
+    /// What it calls itself. `called` is for whoever reads it.
     pub name: String,
+    /// The same, with a number where another one has that name: see `tells_apart`.
+    pub called: String,
     pub laptop: bool,
     /// What it says that it is. Nothing from an older version.
     pub made: Option<nova_model::computer::Kind>,
@@ -350,6 +358,8 @@ pub(crate) struct Host {
     there: bool,
     pub agents: Vec<AgentInfo>,
     pub devices: Vec<Device>,
+    /// The door for other programs there. Nothing until it said so, or it is from before there was one.
+    pub door: Option<nova_model::door::Door>,
     rights: Option<Rights>,
     /// The last press on them, until it is done.
     lets: Option<health::Lets>,
@@ -552,6 +562,8 @@ pub struct Desk {
     told: bool,
     /// The session that one went to from the messages of this work.
     came_by: Option<(ThingId, ThingId)>,
+    /// See `finishes_no_words`.
+    unfinished: bool,
     list: List,
     /// The lists have to be made again.
     stale: bool,
@@ -594,8 +606,8 @@ pub struct Desk {
     /// What Find looks for, and what it has.
     finds: String,
     hits: Vec<find::Place>,
-    /// The item of a thread that the person wants to see.
-    seek: Option<(ThingId, find::Seek)>,
+    /// The item of a thread that the person wants to see, and how many are asked for next on the way there.
+    seek: Option<(ThingId, find::Seek, u32)>,
     /// Threads whose turn the person stopped, the last end there was then, when, and whether the host heard Stop.
     stopped: HashMap<ThingId, (Option<ItemId>, Ms, bool)>,
     /// The computer did not take the person's answer to this question, and which one is open in its place: mostly the same.
@@ -789,7 +801,7 @@ impl Desk {
         let mut lines = text.lines().filter(|l| !l.is_empty());
         let Some(last) = lines.next().and_then(|l| serde_json::from_str::<Last>(l).ok()) else { return false };
         let h = self.hosts.len();
-        self.rows.reserve(bytes.len() / 400);
+        self.rows.reserve(text.lines().count());
         // With a row this version cannot read, the list has to come whole again.
         let mut since = last.since;
         for line in lines {
@@ -801,7 +813,7 @@ impl Desk {
                     if let Said::Draft(it) = &row {
                         self.drafts.entry(it.thing).or_default().insert(it.id);
                     }
-                    same::place(last.id, &row).map(|id| self.rows.insert(id, Held { h, row }));
+                    same::place(last.id, &row).map(|id| self.rows.insert(id, Held::new(h, row)));
                 }
                 Err(_) => since = None,
             }
@@ -822,6 +834,7 @@ impl Desk {
             agents_known,
             ..Host::default()
         });
+        self.tells_apart();
         true
     }
 
@@ -859,6 +872,11 @@ impl Desk {
 
     // The computers, and what they say.
 
+    /// Nothing is offered here while one types, but behind a sign. So the names of all files can wait until there is one.
+    pub fn finishes_no_words(&mut self) {
+        self.unfinished = true;
+    }
+
     /// The app starts a new link on this road.
     pub fn link(&mut self, road: &str) {
         // Of several that were at its end, the last one.
@@ -870,6 +888,7 @@ impl Desk {
         self.hosts.iter_mut().filter(|h| h.road.as_deref() == Some(road)).for_each(|h| h.road = None);
         self.hosts[h].road = Some(road.into());
         self.hosts[h].reach = Reach::Coming;
+        self.tells_apart();
         self.unlinked(h);
     }
 
@@ -967,6 +986,10 @@ impl Desk {
                 if let Some((at, soon, _)) = self.soon.clone().filter(|(at, ..)| *at == h) {
                     self.tell(at, Up::Soon(Some(soon)));
                 }
+            }
+            Down::Door(door) => {
+                self.hosts[h].door = Some(door);
+                self.show(Show::Control);
             }
             Down::Devices(all) => {
                 self.hosts[h].devices = all;
@@ -1122,6 +1145,8 @@ impl Desk {
         (it.reach, it.trouble, it.seen) = (Reach::Here, String::new(), self.now);
         (it.start, it.there) = (Some(start), false);
         it.told.clear();
+        self.tells_apart();
+        let it = &mut self.hosts[h];
         // Half an answer can hold what an old copy of the file, put back since, never had.
         let void = |since: Option<Since>| since.is_some_and(|s| s.start != start);
         if it.half && void(it.since) {
@@ -1258,7 +1283,7 @@ impl Desk {
     /// A row as it shows from now on.
     pub(crate) fn put(&mut self, id: Uuid, h: usize, row: Option<Said>) {
         let old = match &row {
-            Some(row) => self.rows.insert(id, Held { h, row: row.clone() }),
+            Some(row) => self.rows.insert(id, Held::new(h, row.clone())),
             None => self.rows.remove(&id),
         };
         let thing = ThingId(id);
@@ -3353,12 +3378,18 @@ impl Desk {
 
     /// The person is near the first row.
     pub fn scrolled_up(&mut self, thing: ThingId) {
-        let Some(h) = self.host_of(thing.0).filter(|h| self.hosts[*h].reach == Reach::Here) else { return };
+        self.ask_older(thing, PAGE);
+    }
+
+    /// False: it was not asked, because its computer is away or an answer is still on its way.
+    fn ask_older(&mut self, thing: ThingId, count: u32) -> bool {
+        let Some(h) = self.host_of(thing.0).filter(|h| self.hosts[*h].reach == Reach::Here) else { return false };
         let ready = |c: &Chat| c.thing == thing && c.loaded() && c.older() && !c.paging;
-        let Some(at) = self.chats.iter().position(ready) else { return };
+        let Some(at) = self.chats.iter().position(ready) else { return false };
         let before = self.chats[at].from();
         self.chats[at].paging = true;
-        self.ask(h, Asked::Older(thing), Get::Older { thing, before, count: PAGE });
+        self.ask(h, Asked::Older(thing), Get::Older { thing, before, count });
+        true
     }
 
     /// How wide the person made the list at the left.

@@ -8395,6 +8395,100 @@ fn find_looks_on_every_computer_and_says_which_one_is_away() {
     assert_eq!(hits(&w), []);
 }
 
+impl World {
+    /// A talk with so many lines, of which the window has read the last hundred.
+    fn long_talk(&mut self, lines: usize) -> (ThingId, Vec<ItemId>) {
+        let space = self.all[0].spaces()[0];
+        let t = self.all[0].thread(space, "Long");
+        let line = |n| Body::Words { text: format!("Line {n}"), done: true };
+        let all = (0..lines).map(|n| self.all[0].add(t, line(n))).collect();
+        self.rest();
+        self.app.desk.go(View::Thing(t));
+        self.rest();
+        self.app.ups.clear();
+        self.app.shows.clear();
+        (t, all)
+    }
+
+    /// How many items were asked for, each time that older ones were.
+    fn older(&self) -> Vec<u32> {
+        let of = |up: &Up| if let Up::Get { get: Get::Older { count, .. }, .. } = up { Some(*count) } else { None };
+        self.app.ups.iter().filter_map(of).filter(|count| *count > 0).collect()
+    }
+
+    /// Goes on until older items were asked for so often.
+    fn asks_older(&mut self, times: usize) {
+        for _ in 0..10_000 {
+            self.act();
+            if self.older().len() >= times {
+                return;
+            }
+            self.app.step(&mut self.all, 0, &mut self.rng);
+        }
+        panic!("asked {:?}", self.older());
+    }
+
+    fn shown_at(&self) -> Vec<(ThingId, usize)> {
+        let at = |it: &Show| if let Show::At { thing, row } = it { Some((*thing, *row)) } else { None };
+        self.app.shows.iter().filter_map(at).collect()
+    }
+}
+
+/// Each question waits for the answer before it, so on a slow line each costs its way there and back.
+#[test]
+fn a_jump_far_back_asks_for_more_at_once_after_the_first_time() {
+    let mut w = World::new(1);
+    let (t, all) = w.long_talk(1_250);
+    w.app.desk.go_to(t, Some(all[1_120]));
+    w.rest();
+    assert_eq!((w.older(), w.shown_at()), (vec![100], vec![(t, 70)]), "one that is near costs no more than before");
+    w.app.ups.clear();
+    w.app.shows.clear();
+    w.app.desk.go_to(t, Some(all[0]));
+    w.rest();
+    assert_eq!((w.older(), w.shown_at()), (vec![100, 500, 500], vec![(t, 0)]));
+    assert_eq!(w.app.desk.rows(t), 1_250);
+}
+
+/// Who goes elsewhere has asked once too often at most, and scrolling asks for as much as ever.
+#[test]
+fn a_jump_that_is_given_up_asks_for_nothing_more() {
+    let mut w = World::new(1);
+    let other = w.thread(0, "Other");
+    let (t, all) = w.long_talk(1_250);
+    w.app.desk.go_to(t, Some(all[0]));
+    w.asks_older(2);
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    assert_eq!((w.older().len(), w.shown_at()), (2, vec![]));
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    assert_eq!((w.older().len(), w.shown_at()), (2, vec![]), "it does not go on when one comes back");
+    w.app.ups.clear();
+    w.app.desk.scrolled_up(t);
+    w.rest();
+    assert_eq!(w.older(), [100]);
+}
+
+/// Also with an engine that gives less than it was asked for: large items, or an older version.
+#[test]
+fn a_jump_arrives_when_the_line_is_cut_on_the_way() {
+    for page in [1_000, 70] {
+        let mut w = World::new(1);
+        let (t, all) = w.long_talk(1_250);
+        w.all[0].page = page;
+        w.app.desk.go_to(t, Some(all[3]));
+        w.asks_older(2);
+        w.away(0);
+        w.rest();
+        assert_eq!(w.shown_at().last().map(|it| it.0), Some(t));
+        let row = w.shown_at().last().unwrap().1;
+        assert_eq!(w.rows(t)[row], Is::Words { text: "Line 3", live: false });
+        assert!((0..row).all(|at| matches!(w.rows(t)[at], Is::Words { .. })));
+        assert_eq!(w.rows(t)[w.app.desk.rows(t) - 1], Is::Words { text: "Line 1249", live: false });
+    }
+}
+
 #[test]
 fn a_link_goes_to_its_thread_and_an_address_opens_beside_the_talk() {
     let mut w = World::new(1);
@@ -13030,6 +13124,14 @@ fn what_is_out_here_has_no_card_here_whatever_another_computer_says() {
     assert_eq!((told, w.claude()), (1, (2, false, vec![false, false])));
 }
 
+/// The agent's own program may still ask, so only Nova can say this of itself.
+#[test]
+fn bypass_says_who_asks_nothing() {
+    let all = nova_desk::settings::ways(Some(Rights::Reads)).map(|it| (it.rights, it.about)).collect::<Vec<_>>();
+    assert!(all.contains(&(Rights::All, "Nova asks nothing")), "{all:?}");
+    assert!(!all.iter().any(|it| it.1.starts_with("Nothing is asked")));
+}
+
 /// Devin stood there twice, "Install" and "Also set up", and nothing said that the second was on another computer.
 #[test]
 fn what_is_only_on_another_computer_is_said_with_the_name_of_that() {
@@ -13055,6 +13157,35 @@ fn what_is_only_on_another_computer_is_said_with_the_name_of_that() {
     assert_eq!(seats.joins.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["Devin"]);
     let besides: Vec<_> = seats.besides.iter().map(|it| it.says.clone()).collect();
     assert!(besides.contains(&format!("Devin on {on}")), "{besides:?}");
+}
+
+/// Whoever has two of one make never gives them names, and each asks to be let in as "Mac mini".
+#[test]
+fn two_computers_of_one_name_are_told_apart_wherever_one_is_named() {
+    let mut w = World::new(3);
+    for at in [0, 1] {
+        w.all[at].me.name = "Mac mini".into();
+    }
+    w.app = App::here(3, 1);
+    w.rest();
+    let named = |w: &World| w.app.desk.computers().iter().map(|it| it.name.to_owned()).collect::<Vec<_>>();
+    // In the order of their ids, as in one word, and so the same on every device.
+    let first = usize::from(w.all[1].me.id < w.all[0].me.id);
+    let mut all = ["Mac mini", "Mac mini 2", "PC 2"].map(String::from);
+    all[..2].rotate_left(first);
+    assert_eq!(named(&w), all);
+    assert_eq!(["Mini", "Mini 2"][usize::from(first != 0)], w.app.desk.nick(0));
+    let d = &w.app.desk;
+    assert_eq!((d.computer_of(0), d.computer_of(1)), (Some(&*all[0]), Some(&*all[1])));
+    // What is kept is known in the same way before they answer.
+    w.app.close_and_open(&mut w.all);
+    assert_eq!(named(&w), all);
+    w.rest();
+    // The number stays with its computer while the other one is away, also in a window that opens then.
+    w.away(first);
+    assert_eq!(named(&w), all);
+    w.app.close_and_open(&mut w.all);
+    assert_eq!(named(&w), all);
 }
 
 /// What agents may do was chosen again at the computer while this device was away. The choice from here comes too late.

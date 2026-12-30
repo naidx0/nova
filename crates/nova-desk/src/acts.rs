@@ -195,7 +195,7 @@ impl Slip {
 
 /// An act about a computer itself rather than a row on it.
 pub(crate) fn for_host(act: &Act) -> bool {
-    matches!(act, Act::Rights(_) | Act::Account(_) | Act::Program { .. } | Act::Clear)
+    matches!(act, Act::Rights(_) | Act::Account(_) | Act::Program { .. } | Act::Clear | Act::Door(_))
 }
 
 /// Worth nothing later, so it is never written down: it goes out now or not at all.
@@ -1276,7 +1276,7 @@ impl Desk {
         let space = match self.usual_space(computer) {
             Some(space) => space,
             None if self.hosts[computer].listed() => self.make_project(computer, words::FIRST_SPACE, None),
-            None => return self.say_note(&words::not_known(&self.hosts[computer].name)),
+            None => return self.say_note(&words::not_known(&self.hosts[computer].called)),
         };
         self.choose_project(thing, space);
     }

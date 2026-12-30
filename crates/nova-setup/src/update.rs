@@ -8,7 +8,7 @@
 //! {"version":"0.3.0","made":1766400000,"files":[{"system":"windows-x86_64","name":"Nova-0.3.0.exe","size":1,"sha256":"..."}]}
 //! ```
 
-use crate::{Home, Version, system, trial::step};
+use crate::{Home, Places, Version, system, trial::step};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -17,7 +17,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Put before what is signed, so that a signature for something else never counts for a list.
@@ -27,10 +27,24 @@ const LIST: u64 = 64 << 10;
 const PROGRAM: u64 = 1 << 30;
 /// How far a list may be ahead of this computer's clock, in seconds.
 const AHEAD: u64 = 3600;
-/// One request fetches this much, and then the line is free for a moment for whatever the person does.
+/// The first requests fetch this much each, and say how quick the line is. How far it is, is told as often.
 const PIECE: u64 = 1 << 20;
+const FIRST: u32 = 3;
+/// From then on a request fetches what comes in about this time, and then the line is free for a moment for whatever the
+/// person does. Each one opens three connections, so on a quick line small pieces were nine tenths waiting. It is far below
+/// the minute that one request may take, for a line that becomes slow.
+const LASTS: Duration = Duration::from_secs(5);
+/// A piece is at most so many times the one before: a small one can come quicker than the line is.
+const GROWS: u64 = 8;
 const DAY: Duration = Duration::from_secs(24 * 3600);
+/// The rest after a small piece. After a larger one it is half as long as that took, for others on the line.
 const PAUSE: Duration = Duration::from_millis(400);
+
+/// How much the next request fetches, after one that brought `came` in `took`.
+fn next(came: u64, took: Duration) -> u64 {
+    let much = u128::from(came) * LASTS.as_millis() / took.as_millis().max(1);
+    u64::try_from(much).unwrap_or(u64::MAX).clamp(PIECE, came.saturating_mul(GROWS).max(PIECE))
+}
 
 /// Where updates come from, and whose word counts.
 #[derive(Clone, Debug)]
@@ -67,8 +81,10 @@ pub const SYSTEM: &str = if cfg!(all(windows, target_arch = "x86_64")) {
     "macos-aarch64"
 } else if cfg!(target_os = "macos") {
     "macos-x86_64"
+} else if cfg!(target_arch = "aarch64") {
+    "linux-aarch64"
 } else {
-    "linux"
+    "linux-x86_64"
 };
 
 /// Why nothing changed. Each is one line for the person.
@@ -119,10 +135,23 @@ pub struct Reply {
     pub body: Box<dyn Read>,
 }
 
+/// Where new versions come from: the folder with `latest.txt`, ending in `/`, and the public half of the key that signs
+/// it, in hex.
+const FROM: &str = "https://github.com/naidx0/nova/releases/latest/download/";
+const KEY: &str = "5344b17e1db87d1007933d85105b82814d387df5b7cf37011b4391af29f7ac3b";
+
 /// Asks for a file, or for `(first, last)` bytes of it.
 pub type Get<'a> = &'a dyn Fn(&str, Option<(u64, u64)>) -> Result<Reply, String>;
 
 impl Source {
+    /// Nova's own, or in a try what the file `source` beside its work says: the folder, and below it the key.
+    pub fn of(home: &Home) -> Option<Self> {
+        let said = Places::is_try().then(|| fs::read_to_string(home.places.data.with_file_name("source")).ok());
+        let said = said.flatten().unwrap_or_else(|| format!("{FROM}\n{KEY}"));
+        let (from, key) = said.trim_end().split_once('\n')?;
+        Some(Self { from: from.into(), key: bytes(key)? })
+    }
+
     /// Checks the signature first. Nothing in a list is looked at before that.
     pub fn list(&self, text: &[u8], now: SystemTime) -> Result<List, No> {
         let end = text.iter().position(|b| *b == b'\n').ok_or(No::Signature)?;
@@ -187,8 +216,10 @@ impl Source {
         if !self.fetch(home, file, &part, get, pause, &here)? {
             return Ok(None);
         }
-        let bytes = fs::read(&part).map_err(disk)?;
-        if bytes.len() as u64 != file.size || Sha256::digest(&bytes)[..] != sum {
+        // In small pieces: all of it at once was held until the new one was ready.
+        let mut came = Sha256::new();
+        let size = File::open(&part).and_then(|mut it| io::copy(&mut it, &mut Counts(&mut came))).map_err(disk)?;
+        if size != file.size || came.finalize()[..] != sum {
             fs::remove_file(&part).map_err(disk)?;
             return Err(No::Other);
         }
@@ -207,13 +238,15 @@ impl Source {
         here: &dyn Fn(u64),
     ) -> Result<bool, No> {
         let url = format!("{}{}", self.from, file.name);
+        let (mut much, mut pieces, mut slower) = (PIECE, 0, false);
         while home.looks() {
             let have = fs::metadata(part).map_or(0, |m| m.len());
             if have >= file.size {
                 return Ok(true);
             }
             here(have);
-            let last = (have + PIECE).min(file.size) - 1;
+            let last = have.saturating_add(much).min(file.size) - 1;
+            let began = Instant::now();
             let reply = get(&url, Some((have, last))).map_err(No::Away)?;
             step();
             // One that knows no parts sends all of it from the start.
@@ -225,23 +258,56 @@ impl Source {
             let mut body = reply.body.take(left);
             let mut some = vec![0; 64 << 10];
             let mut came = 0;
-            loop {
-                if !reply.part && !home.looks() {
-                    return Ok(false);
-                }
-                let n = body.read(&mut some).map_err(|e| No::Away(e.to_string()))?;
-                if n == 0 {
-                    break;
-                }
-                came += n as u64;
+            let ends = loop {
+                let n = match body.read(&mut some) {
+                    Ok(0) => break "the line broke".to_owned(),
+                    Ok(n) => n,
+                    Err(e) => break e.to_string(),
+                };
                 to.write_all(&some[..n]).map_err(disk)?;
-            }
+                let before = came / PIECE;
+                came += n as u64;
+                if came / PIECE > before && came < left {
+                    if reply.part {
+                        here(have + came);
+                    }
+                    if !home.looks() {
+                        return Ok(false);
+                    }
+                }
+            };
             if came < left {
-                return Err(No::Away("the line broke".into()));
+                // A line that became slow needs more than its minute for a large piece. What came is kept, and once it goes
+                // on with a small one.
+                if !reply.part || left <= PIECE || came == 0 || std::mem::replace(&mut slower, true) {
+                    return Err(No::Away(ends));
+                }
+                much = PIECE;
+                pause(PAUSE);
+                continue;
             }
-            pause(PAUSE);
+            let took = began.elapsed();
+            pieces += 1;
+            if pieces >= FIRST {
+                much = next(came, took);
+            }
+            pause(if left > PIECE { PAUSE.max(took / 2) } else { PAUSE });
         }
         Ok(false)
+    }
+}
+
+/// Counts what is written to it.
+struct Counts<'a>(&'a mut Sha256);
+
+impl Write for Counts<'_> {
+    fn write(&mut self, some: &[u8]) -> io::Result<usize> {
+        self.0.update(some);
+        Ok(some.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -310,4 +376,16 @@ pub fn signed(list: &[u8], key: &[u8; 32]) -> Vec<u8> {
 
 pub fn public(key: &[u8; 32]) -> [u8; 32] {
     ed25519_dalek::SigningKey::from_bytes(key).verifying_key().to_bytes()
+}
+
+#[test]
+fn a_piece_is_what_comes_in_five_seconds_and_never_less_than_the_first() {
+    let sec = Duration::from_secs;
+    assert_eq!(next(PIECE, sec(1)), 5 * PIECE);
+    assert_eq!(next(5 * PIECE, sec(5)), 5 * PIECE);
+    assert_eq!(next(PIECE, sec(20)), PIECE, "a slow line keeps the small ones");
+    assert_eq!(next(40 * PIECE, sec(50)), 4 * PIECE, "one that became slow gets smaller ones");
+    assert_eq!(next(PIECE, Duration::ZERO), 8 * PIECE, "a small one can come quicker than the line is");
+    // The last bytes of a file, or what was left of a piece.
+    assert_eq!(next(10, sec(1)), PIECE);
 }

@@ -5,7 +5,7 @@
 //! has not said that it saw the last frames gets no new one. So the next frame always shows how it is by then, and what
 //! a person types passes all that is still to be drawn.
 
-use crate::{Core, Host, say};
+use crate::{Core, Host, say, say_ahead};
 use nova_link::Line as Window;
 use nova_model::{
     Down, Got, Kind, Mark, No, NoCode, RunId, ThingId, files,
@@ -708,7 +708,7 @@ impl Terminal {
     }
 
     fn say(&self, to: &Window, down: TerminalDown) {
-        say(to, &Down::Terminal { thing: self.thing, down });
+        say_ahead(to, &Down::Terminal { thing: self.thing, down });
     }
 
     /// Each byte once and in order, however often and from wherever it comes.
@@ -1159,7 +1159,7 @@ impl Terminal {
                     (frame.first, frame.folder, frame.runs) = (frame.top, None, None);
                 }
                 let down = TerminalDown::Frame(Box::new(frame));
-                say(&viewer.line, &Down::Terminal { thing: self.thing, down });
+                say_ahead(&viewer.line, &Down::Terminal { thing: self.thing, down });
             }
         }
     }
