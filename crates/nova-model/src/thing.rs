@@ -160,6 +160,9 @@ pub struct Thing {
     /// While its line says that its program tries again (`TRIES`): when it does so. Nothing: at once, or nobody knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub again: Option<Ms>,
+    /// Another program on this computer started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<crate::Caller>,
     /// It is one run of this routine: it stands in no list, only behind the routine, unless it needs the person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routine: Option<RoutineId>,
@@ -327,6 +330,7 @@ impl Thing {
             part: None,
             did: None,
             again: None,
+            caller: None,
             routine: None,
             times: Times::default(),
             fill: None,

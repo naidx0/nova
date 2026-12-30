@@ -4,7 +4,8 @@
 use std::path::Path;
 
 /// What stands there for whoever asks, and for whoever says a word that is none.
-const KNOWS: &str = "off [--quiet] [--work], updates [on | off], --data <folder>, --portable, --help, --version";
+const KNOWS: &str = "off [--quiet] [--work], updates [on | off], --data <folder>, --portable, --help, --version. \
+With other programs: ask, new, list, follow, say, cancel, door. `nova new --help` says more";
 
 /// Said instead of a window.
 #[derive(Debug, PartialEq, Eq)]
@@ -34,7 +35,7 @@ impl Answer {
 
 /// A program with windows has no console of its own on Windows. One that was started in a console answers there.
 #[cfg(windows)]
-fn console() {
+pub fn console() {
     use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
     // SAFETY: this one takes no pointers. Without a console there, nothing changes.
     let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };

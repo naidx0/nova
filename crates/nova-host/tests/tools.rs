@@ -3749,7 +3749,8 @@ async fn a_look_at_a_page_keeps_its_picture_in_the_talk() {
 /// The starts in this text that open a console on Windows: neither the flag stands behind one, nor is it for another system.
 fn with_a_console(text: &str) -> Vec<&str> {
     // Only a leading inner attribute gates the whole module.
-    if text.lines().next() == Some(r#"#![cfg(target_os = "macos")]"#) {
+    let other = [r#"#![cfg(target_os = "macos")]"#, r#"#![cfg(target_os = "linux")]"#];
+    if text.lines().next().is_some_and(|it| other.contains(&it)) {
         return vec![];
     }
     let text = text.split("mod tests {").next().unwrap();
@@ -3776,6 +3777,8 @@ fn nothing_is_started_with_a_console() {
     let mac = r#"#![cfg(target_os = "macos")]"#;
     let start = r#"Command::new("git");"#;
     assert!(with_a_console(&format!("{mac}\n{start}")).is_empty());
+    assert!(with_a_console(&format!("{}\n{start}", mac.replace("macos", "linux"))).is_empty());
+    assert_eq!(with_a_console(&format!("{}\n{start}", mac.replace("macos", "windows"))), ["\"git\");"]);
     for prefix in [
         format!("// {mac}"),
         format!("/*\n{mac}\n*/"),

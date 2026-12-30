@@ -310,6 +310,7 @@
 .settings-line > .act.bare { margin-right: -10px; }
 .settings-told { padding-top: 8px; padding-bottom: 8px; }
 .settings-about { display: block; overflow-wrap: anywhere; margin-top: 2px; font: var(--interface); color: var(--words3); }
+.programs .settings-line > span:first-child { overflow-wrap: anywhere; }
 .settings-goes { margin: 0; white-space: pre-wrap; }
 .settings-is { font: var(--interface); color: var(--words3); }
 .settings-own { width: 300px; }

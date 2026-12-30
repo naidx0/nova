@@ -25,6 +25,7 @@ pub fn from<'a>(desk: &'a Desk, who: &'a Who) -> Option<&'a str> {
     match who {
         Who::Me => None,
         Who::Person(person) => Some(&person.name),
+        Who::Caller(by) => Some(&by.name),
         Who::Agent(id) => Some(desk.thing(*id).map_or("Another agent", |t| t.name.as_str())),
     }
 }

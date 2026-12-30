@@ -321,6 +321,9 @@ impl Guest {
                         Who::Agent(_) => {
                             Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another agent".into() })
                         }
+                        Who::Caller(_) => {
+                            Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another program".into() })
+                        }
                     };
                 }
                 // What a command printed can hold anything. That it ran is enough.

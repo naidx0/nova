@@ -1,7 +1,7 @@
 #![cfg_attr(not(any(debug_assertions, feature = "harness")), windows_subsystem = "windows")]
 //! `nova-window [--data <folder>] [--pretend]` is Nova's window on StencilKit. `nova-window host <folder>` is the
 //! engine, which lives on when the window closes; the window starts one when none answers. `nova-window mcp <folder>`
-//! gives an agent of that engine Nova's own tools. `nova-window nova://<id>` shows that thread. `nova-window shaders` compiles what the graphics card runs, once, for
+//! gives an agent of that engine Nova's own tools. `nova-window new --help` says how other programs work with it. `nova-window nova://<id>` shows that thread. `nova-window shaders` compiles what the graphics card runs, once, for
 //! setup. How the window is made: `README.md`.
 
 #[cfg(test)]
@@ -122,6 +122,12 @@ fn main() -> ExitCode {
     // SAFETY: as above.
     unsafe { lost::heard() };
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Another program at the door of the engine, or the person in a terminal. No window comes of it.
+    if args.first().is_some_and(|it| nova_call::is_call(it)) {
+        #[cfg(windows)]
+        setup::known::console();
+        return nova_call::program(args.into_iter(), start::folder(&[]));
+    }
     // One that a program drives has many words of its own.
     if cfg!(not(feature = "harness")) {
         args = match setup::words(args) {

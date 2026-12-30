@@ -26,6 +26,9 @@ pub mod now;
 pub mod orchard;
 mod own;
 pub mod plus;
+mod programs;
+#[cfg(test)]
+mod programs_tests;
 pub(crate) mod row;
 pub use row::{Entry, can, switch, switch_line};
 #[cfg(test)]

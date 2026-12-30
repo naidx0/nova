@@ -8,6 +8,7 @@ mod beside;
 mod bundles;
 mod came;
 mod does;
+mod door;
 mod drafts;
 mod habits;
 mod health;
