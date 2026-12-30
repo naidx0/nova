@@ -3712,6 +3712,25 @@ async fn a_command_it_opens_runs_and_can_be_read() {
     assert!(said.contains("one  two") && said.contains(sum) && said.contains("from=\"terminal "), "{said}");
 }
 
+/// A program shows the key as it is typed. An agent hears that somebody signs in there, and not what stands there.
+#[tokio::test]
+async fn no_agent_reads_what_is_typed_into_a_sign_in() {
+    const KEY: &str = "sk-of-nobody-0123456789";
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    let terminal = ThingId::new();
+    p.w.ok(Act::Make { id: terminal, workspace: space, kind: crate::terminal::sh(), name: None }).await;
+    let command = crate::terminal::signs_in(p.folder.path());
+    p.w.send(Up::Get { id: 1, get: Get::Runs { thing: terminal, id: uuid::Uuid::now_v7(), command } });
+    let mut pane = crate::terminal::pane::Pane::open(p.folder.path(), terminal);
+    pane.sees("Paste your key:").await;
+    pane.write(&format!("{KEY}\r"));
+    pane.sees("Thanks").await;
+    let said = p.does(one, &tool("read", json!({"what": short(terminal.0)}))).await.remove(0);
+    assert!(said.starts_with("It runs. Somebody signs in there") && !said.contains(KEY), "{said}");
+}
+
 /// What an agent saw on a page is kept on disk and named on its step in the talk, for both read and run.
 #[tokio::test]
 async fn a_look_at_a_page_keeps_its_picture_in_the_talk() {
