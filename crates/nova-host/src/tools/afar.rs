@@ -1603,14 +1603,17 @@ impl Host {
         let Some(workspace) = workspace else {
             return refuse(NoCode::Missing, "That computer does not have this repository any more.");
         };
-        if !self.has(&it.pick.agent) {
-            let all: Vec<_> = self.agents.iter().map(|a| a.name()).collect();
-            return refuse(
-                NoCode::Invalid,
-                format!("There is no agent {} there. There are: {}.", plain(&it.pick.agent), all.join(", ")),
-            );
-        }
-        let pick = self.meant(it.pick.clone(), it.named)?;
+        // Whoever starts it knows only the names of its own computer, so what they mean is looked up here.
+        let Pick { agent, model, effort } = it.pick.clone();
+        let (agent, model, effort) = self.names((Some(agent), model, effort)).map_err(|e| match e {
+            Error::No(it) => Error::No(no(it.code, it.words.replacen(" here. ", " there. ", 1))),
+            e => e,
+        })?;
+        let named = it.named && agent.is_some();
+        // A model alone: that of the first agent that has it.
+        let agent = agent.or_else(|| self.agents.first().map(|it| it.name().to_owned())).unwrap_or_default();
+        let effort = effort.map(|it| it.to_lowercase());
+        let pick = self.meant(Pick { agent, model, effort }, named)?;
         let beside =
             |it: &Thing| it.busy() && it.is_thread() && !it.inside && it.workspace == workspace && it.copy.is_none();
         let no_copy = self.no_copy(w, workspace)?;
