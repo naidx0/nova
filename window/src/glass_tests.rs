@@ -106,6 +106,27 @@ fn the_row_under_the_pointer_is_a_step_lighter_and_the_chosen_one_a_step_more() 
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The light of a row comes with the pointer, in the first picture, and goes out in 80 ms while the next one is lit already.
+#[test]
+fn the_light_of_a_row_is_there_at_once_and_goes_out_in_80_ms() {
+    let mut s = Screen::new();
+    s.types("/");
+    s.run(400.0);
+    let [one, next] = [s.all(".name-row")[2], s.all(".name-row")[3]];
+    let lit = |s: &Screen, row: NodeId| s.window.ui.node(row).style().computed.color(Property::BackgroundColor).a();
+    assert_eq!(lit(&s, one), 0.0);
+    s.over(one);
+    let whole = lit(&s, one);
+    assert!((whole - 0.09).abs() < 0.005, "in the first picture it has {whole}");
+    s.over(next);
+    assert!((lit(&s, next) - whole).abs() < 0.001, "the next one is lit at once");
+    s.run(32.0);
+    let fades = lit(&s, one);
+    assert!(fades > 0.0 && fades < whole, "it goes out and does not jump: {fades}");
+    s.run(64.0);
+    assert_eq!(lit(&s, one), 0.0, "after 80 ms it is out");
+}
+
 /// The owner of 0.0.10: "Mac shows glass but too much now", "save some of the glass. Doesn't mean get rid of it, just means
 /// improve it." So the box is clear, what opens is frosted, and where one reads for minutes the glass is nearly solid. The
 /// three are the same on both systems.
