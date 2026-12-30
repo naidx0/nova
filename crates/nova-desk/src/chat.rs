@@ -835,6 +835,14 @@ impl Chat {
         }
     }
 
+    /// Whether the person pressed here that this helper is to go on. Its session sends another one then.
+    pub fn told_to_start(&self, helper: &str) -> bool {
+        self.items.iter().chain(self.typed.iter().map(|it| &it.item)).any(|it| {
+            matches!(&it.body, Body::Said(said) if said.sent != Sent::TakenBack
+                && said.files.iter().any(|it| it == helper) && nova_model::own_words(&said.text).is_empty())
+        })
+    }
+
     /// What was typed here and is not on the host yet.
     pub fn typed(&mut self, typed: Vec<Typed>) {
         let old = std::mem::replace(&mut self.typed, typed);

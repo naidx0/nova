@@ -1682,7 +1682,8 @@ async fn a_helper_that_was_set_aside_starts_again_on_the_phone() {
     phone.press(json!({"action":"open","thread":helper}));
     let page = phone.until("its page", |v| v["current"] == helper).await;
     assert_eq!(page["away"], Value::Null, "it was told");
-    let done = page["threads"].as_array().unwrap().iter().find(|it| it["name"] == "The prices").unwrap()["id"].clone();
+    let all = phone.desk.helpers_of(serde_json::from_value(id).unwrap());
+    let done = json!(all.iter().find(|it| it.does == "The prices").unwrap().thing);
     phone.press(json!({"action":"open","thread":done}));
     assert_eq!(phone.until("the other page", |v| v["current"] == done).await["away"], Value::Null);
 }

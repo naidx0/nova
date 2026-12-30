@@ -1070,6 +1070,15 @@ impl Desk {
         has
     }
 
+    /// Who was set aside can start again all the same, until its session was told to.
+    pub fn can_start_again(&self, helper: ThingId) -> bool {
+        let told = |it: &Thing| {
+            let chat = it.from.filter(|_| it.inside).and_then(|from| self.chat(from));
+            chat.is_some_and(|it| it.told_to_start(&format!("{HELPER}{helper}")))
+        };
+        self.is_set_aside(helper) && !self.thing(helper).is_some_and(told)
+    }
+
     /// Who did not get to its end tries again.
     pub fn again(&mut self, helper: ThingId) {
         let Some(t) = self.thing(helper) else { return };

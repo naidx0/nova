@@ -542,7 +542,7 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let waits = nova.desk.waits_to_be_told(thing);
     let within = helpers::within(doc, dock);
     // Nothing else says on its page that it can start again: over the box of its session it stands no more.
-    let again = nova.desk.is_set_aside(thing);
+    let again = nova.desk.can_start_again(thing);
     let own = asked.own_words().map(|it| it.0);
     let mut place = NodeId::default();
     let called = if works { format!("Tell {}", it.does) } else { format!("Ask about {}", it.does) };
