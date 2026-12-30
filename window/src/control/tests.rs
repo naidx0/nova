@@ -3058,9 +3058,8 @@ fn one_in_the_git_of_its_project_says_whom_else_it_is_taken_from() {
     assert!(!says.contains("commit") && says.ends_with("It goes for all your projects.Remove"), "{says}");
 }
 
-/// The same skill can be on both, and it goes from one.
-#[test]
-fn with_two_computers_it_says_from_which_one_it_goes() {
+/// "notes" is in the home folder of both computers: of the Desk, and of the Laptop, whose window comes second.
+fn notes_on_two() -> (Screen, Screen, String) {
     use crate::devices::tests::{joined, screen};
     let book = iroh::address_lookup::memory::MemoryLookup::new();
     let mut a = screen("Desk", &book);
@@ -3073,28 +3072,113 @@ fn with_two_computers_it_says_from_which_one_it_goes() {
         s.until("its project", |s| s.window.nova.desk.projects().iter().any(|it| it.name == name));
     };
     begins(&mut a, "Till");
-    let (mut b, _) = joined(&mut a, &book);
+    let (mut b, road) = joined(&mut a, &book);
     begins(&mut b, "Shop");
     settings(&mut b, "connected");
-    b.until("one of each", |s| s.all(".skill").len() == 2);
-    let ends = b.each(".skill .plug-end");
-    // The other computer is named as it is for everything else in this list, and this one is not.
-    let far = ends.iter().position(|it| it != "In all projects").unwrap_or_else(|| panic!("{ends:?}"));
-    assert_eq!(ends[1 - far], "In all projects");
-    let says = |s: &Screen| {
-        let all = s.window.ui.query_all_in(s.all(".skill")[far], ".plug-state").unwrap();
-        all.into_iter().map(|it| s.window.ui.text_content(it)).collect::<Vec<_>>()
-    };
-    assert_eq!(says(&b), ["In all projects", "Desk"]);
+    b.until("one of both", |s| !s.all(".skill").is_empty() && s.window.nova.desk.projects().len() >= 2);
+    (a, b, road)
+}
+
+const FROM_BOTH: [&str; 2] = ["Remove from this computer", "Remove from Desk"];
+
+fn has_notes(s: &Screen) -> bool {
+    s.folder().join(".agents/skills/notes/SKILL.md").exists()
+}
+
+/// With this word on it.
+fn removes(s: &mut Screen, says: &str) {
+    s.run(400.0);
+    let all = s.all(REMOVES);
+    let it = all.into_iter().find(|it| s.window.ui.text_content(*it) == says);
+    let it = it.unwrap_or_else(|| panic!("{says}: {}", s.says(".plugs")));
+    s.press_with(it, PointerButton::Primary);
+}
+
+/// One skill has one row, whatever computers have it. Opened, it says each by itself, and one takes it away from one of them.
+#[test]
+fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went() {
+    let (a, mut b, _) = notes_on_two();
+    b.until("both in one row", |s| {
+        s.window.nova.desk.projects().iter().all(|it| s.window.nova.desk.skills(it.id).is_some_and(|it| it.is_ok()))
+    });
+    assert_eq!(skill_names(&b), ["notes"], "{}", b.says(".plugs"));
+    assert_eq!(b.each(".skill .plug-end"), ["In all projects"]);
     skill_words_are_whole(&mut b);
-    let row = b.all(".skill")[far];
-    b.press_with(b.part(row, ".entry"), PointerButton::Primary);
-    b.until("what one can do", |s| s.says(REMOVES) == "Remove from Desk");
+    opened(&mut b, "notes");
+    b.until("what one can do", |s| s.each(REMOVES) == FROM_BOTH);
+    let says = b.says(".skill.open .plug-more");
+    for it in ["home folder on this computer", "home folder on Desk"] {
+        assert!(says.contains(it), "{it}: {says}");
+    }
+
+    removes(&mut b, "Remove from Desk");
+    b.until("it is gone there", |s| s.each(".skill.open .need-chose") == ["Removed from Desk"]);
+    assert_eq!((has_notes(&a), has_notes(&b)), (false, true));
+    assert_eq!(skill_names(&b), ["notes"], "another one still has it");
+    assert_eq!((b.all(".need-just").len(), b.each(REMOVES)), (1, vec![FROM_BOTH[0].into()]), "once, and in the row");
+
+    b.press(".skill.open .need-undo");
+    b.until("it is back", |s| s.each(REMOVES) == FROM_BOTH && s.all(".need-just").is_empty());
+    assert!(has_notes(&a) && has_notes(&b));
+
+    // From the one that one sits at first. The row does not jump to another head under the hand.
+    let head = |s: &mut Screen| {
+        let row = skill_row(s, "notes");
+        s.rect(row)[1]
+    };
     b.run(400.0);
-    b.press(REMOVES);
-    b.until("it is gone", |s| s.says(".need-chose") == "Removed from Desk");
-    let there = |s: &Screen| s.folder().join(".agents/skills/notes/SKILL.md").exists();
-    assert_eq!((there(&a), there(&b), b.all(".skill").len()), (false, true, 1));
+    let before = head(&mut b);
+    removes(&mut b, "Remove from this computer");
+    b.until("it is gone here", |s| s.each(".skill.open .need-chose") == ["Removed from this computer"]);
+    b.run(400.0);
+    assert!((head(&mut b) - before).abs() < 1.0, "{} and {before}", head(&mut b));
+    assert_eq!((has_notes(&a), has_notes(&b)), (true, false));
+
+    // The last one: now its line stands in place of the row, and both can come back.
+    removes(&mut b, "Remove from Desk");
+    b.until("no row", |s| s.all(".skill").is_empty() && s.each(".need-chose").len() == 2);
+    let mut went = b.each(".need-chose");
+    went.sort();
+    assert_eq!(went, ["Removed from Desk", "Removed from this computer"]);
+    letter(&mut b, 'z');
+    b.until("the last one is back, and the other one in its row", |s| {
+        skill_names(s) == ["notes"] && s.each(".need-chose") == ["Removed from this computer"]
+    });
+    assert_eq!((has_notes(&a), has_notes(&b)), (true, false));
+
+    // Left and opened anew, it stands with the earlier ones, and says from which one it went.
+    list(&mut b, "general");
+    list(&mut b, "connected");
+    b.until("earlier", |s| s.says("#skills-gone") == "Removed, 1");
+    b.press("#skills-gone");
+    assert_eq!(b.each(".skills-gone .need-chose"), ["Removed from this computer"]);
+    b.press(".skills-gone .need-undo");
+    b.until("both have it", |s| s.all("#skills-gone").is_empty() && has_notes(s));
+    assert_eq!(skill_names(&b), ["notes"]);
+}
+
+/// Nobody waits for a press that does nothing.
+#[test]
+fn from_a_computer_that_is_away_nothing_is_removed_or_brought_back_and_the_row_says_so() {
+    let (mut a, mut b, road) = notes_on_two();
+    opened(&mut b, "notes");
+    b.until("what one can do", |s| s.each(REMOVES) == FROM_BOTH);
+    let goes = |s: &mut Screen| {
+        s.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
+        s.run(100.0);
+    };
+    goes(&mut b);
+    assert_eq!(b.each(REMOVES), FROM_BOTH[..1]);
+    let says = b.says(".skill.open .plug-more");
+    assert!(says.contains("Desk is away") && b.all(".skill.open .plug-more .gone-mark").len() == 1, "{says}");
+    b.until("it is there again", |s| s.each(REMOVES) == FROM_BOTH);
+    removes(&mut b, "Remove from Desk");
+    b.until("it is gone there", |s| s.each(".need-chose") == ["Removed from Desk"]);
+    goes(&mut b);
+    assert!(b.all(".need-undo").is_empty(), "{}", b.says(".skill.open .plug-more"));
+    let says = b.says(".skill.open .plug-more");
+    assert!(says.contains("Removed from Desk") && says.contains("Desk is away"), "{says}");
+    a.run(16.0);
 }
 
 /// Home, project, project in git and plugin, each open, and then gone.
