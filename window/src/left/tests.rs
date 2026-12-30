@@ -182,6 +182,7 @@ fn a_session_says_in_which_folder_it_works_and_on_which_computer() {
 #[test]
 fn the_computer_begins_the_line_where_no_project_does() {
     let mut s = Screen::new();
+    s.asks_first();
     two(&mut s);
     third_in_shop(&mut s);
     s.window.nova.act(|d| d.show_lines(Lines::Two));
