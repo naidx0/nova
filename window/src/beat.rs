@@ -82,8 +82,9 @@ unsafe extern "system" fn flush() -> HRESULT {
 }
 
 /// Nothing was drawn for longer than a refresh. While pictures follow each other the kit asks again at once.
+/// Where Windows does not say how long that is, nobody can know, and the strike decides.
 fn rested(one: f64) -> bool {
-    TOLD.get().is_some_and(|told| told.elapsed().as_secs_f64() > one)
+    one > 0.0 && TOLD.get().is_some_and(|told| told.elapsed().as_secs_f64() > one)
 }
 
 /// Waits for the next strike. One that comes at once counts for the kit as none, and it would sleep past the one after it
