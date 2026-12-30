@@ -30,8 +30,8 @@ const TWO: usize = 2;
 #[derive(Default)]
 pub struct Far {
     asked: u64,
-    /// A press on a name in this talk, until its computer says which file that is.
-    opens: Option<(u64, Opening)>,
+    /// The last file requested in each talk, by request id until its computer answers.
+    opens: HashMap<u64, Opening>,
     all: HashMap<ThingId, It>,
     /// Small ones of what an agent there saw, by their question: from which road, and for which place.
     small: HashMap<u64, (String, (String, usize))>,
@@ -44,8 +44,8 @@ pub struct Far {
 /// When it was written and how large it is, and what is in it.
 type Whole = ((Ms, u64), Arc<Vec<u8>>);
 
-#[derive(Clone, Copy)]
 struct Opening {
+    road: String,
     from: ThingId,
     front: View,
     apart: Option<bool>,
@@ -124,7 +124,10 @@ pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
         Some(id) => {
             let apart = nova.desk.in_a_tab().or(alone.then_some(true));
             let front = nova.desk.front();
-            nova.my::<Files>().far.opens = Some((id, Opening { from, front, apart }));
+            let Some(road) = nova.desk.road_of(from).map(str::to_owned) else { return };
+            let opens = &mut nova.my::<Files>().far.opens;
+            opens.retain(|_, pending| pending.from != from);
+            opens.insert(id, Opening { road, from, front, apart });
         }
         None => {
             let name = on(nova, from).unwrap_or("The other computer").to_owned();
@@ -208,6 +211,7 @@ pub fn ended(nova: &mut Nova, road: &str) {
         sees::not_yet(nova, &place);
     }
     let far = &mut nova.quiet::<Files>().far;
+    far.opens.retain(|_, pending| pending.road != road);
     far.all.iter_mut().filter(|it| large.contains(it.0)).for_each(|it| it.1.waits = None);
 }
 
@@ -296,11 +300,14 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Answer, No>) {
         return;
     }
     let far = &nova.see::<Files>().far;
-    if let Some((_, Opening { from, front, apart })) = far.opens.filter(|it| it.0 == id) {
+    if let Some(pending) = far.opens.get(&id) {
+        if pending.road != road {
+            return;
+        }
+        let Some(Opening { from, front, apart, .. }) = nova.my::<Files>().far.opens.remove(&id) else { return };
         if nova.desk.road_of(from) != Some(road) {
             return;
         }
-        nova.my::<Files>().far.opens = None;
         return match got {
             Ok(Answer::File(it)) => {
                 if nova.act(|d| d.file_arrived(from, &it.path, front, apart)) {
@@ -499,6 +506,12 @@ mod tests {
         (s, id)
     }
 
+    fn opening(s: &Screen) -> u64 {
+        let opens = &s.window.nova.see::<Files>().far.opens;
+        assert_eq!(opens.len(), 1);
+        *opens.keys().next().unwrap()
+    }
+
     /// The question that waits now for this file.
     fn waits(s: &Screen) -> Option<u64> {
         s.window.nova.see::<Files>().far.all.values().find_map(|it| it.waits)
@@ -508,7 +521,7 @@ mod tests {
     fn a_file_of_another_computer_opens_as_one_and_says_where_it_lies() {
         let (mut s, talk) = far();
         assert!(super::super::open(&mut s.window.nova, talk, "notes.md", false));
-        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let id = opening(&s);
         hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
         s.until("it asks for what is in it", |s| waits(s).is_some());
         let id = waits(&s).unwrap();
@@ -549,7 +562,7 @@ mod tests {
             );
         };
         super::super::open(&mut s.window.nova, talk, "chart.png", false);
-        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let id = opening(&s);
         gives(&mut s, id, 7, 0, 0);
         s.until("it asks for it", |s| waits(s).is_some());
         let id = waits(&s).unwrap();
@@ -578,7 +591,7 @@ mod tests {
         std::fs::write(&local, b"Local copy").unwrap();
         let path = local.to_string_lossy().replace('\\', "/");
         assert!(super::super::open(&mut s.window.nova, talk, &path, false));
-        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let id = opening(&s);
         let book = |at, piece: &str| {
             Ok(Answer::File(FilePiece { path: path.clone(), written: 7, size: 5, at, piece: piece.into() }))
         };
@@ -605,7 +618,7 @@ mod tests {
         std::fs::write(&local, "Local copy").unwrap();
         let url = files::file_url(&local.to_string_lossy());
         crate::talk::follow(&mut s.window.nova, talk, &url);
-        assert!(s.window.nova.see::<Files>().far.opens.is_some(), "only the remote host may resolve this path");
+        assert!(!s.window.nova.see::<Files>().far.opens.is_empty(), "only the remote host may resolve this path");
         assert_eq!(s.window.nova.here(), Some(talk));
         assert!(super::super::find(&s.window.nova, talk, &url).is_none());
     }
@@ -618,7 +631,7 @@ mod tests {
         std::fs::write(&local, "Local copy").unwrap();
         crate::talk::follow(&mut s.window.nova, talk, &files::file_url(&local.to_string_lossy()));
         assert_eq!(s.window.nova.here(), Some(talk));
-        assert!(s.window.nova.see::<Files>().far.opens.is_none());
+        assert!(s.window.nova.see::<Files>().far.opens.is_empty());
         assert!(s.window.nova.note().is_some_and(|it| it.contains("owner has to share it")));
         s.run(300.0);
         assert!(s.all(".file-line").is_empty());
@@ -630,7 +643,7 @@ mod tests {
         let (mut s, talk) = far();
         let tabs = s.window.nova.desk.tabs().len();
         super::super::open(&mut s.window.nova, talk, "notes.md", true);
-        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let id = opening(&s);
         hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
         let d = &s.window.nova.desk;
         assert_eq!((d.tabs().len(), d.tab().unwrap().panes().len()), (tabs + 1, 1));
@@ -639,6 +652,15 @@ mod tests {
 
     #[test]
     fn remote_files_from_two_talks_can_arrive_in_reverse_order() {
+        both_files(true);
+    }
+
+    #[test]
+    fn remote_files_from_two_talks_can_arrive_in_order() {
+        both_files(false);
+    }
+
+    fn both_files(reverse: bool) {
         let (mut s, first) = far();
         let second = ThingId::new();
         let n = &mut s.window.nova;
@@ -658,11 +680,21 @@ mod tests {
         assert_ne!(a, b);
         let table = "/home/ada/shop/table.md";
         let reply = FilePiece { path: table.into(), written: 7, size: SIZE, at: u64::MAX, piece: String::new() };
+        let first_arrives = |n: &mut Nova| {
+            let now = n.desk.front();
+            hear(n, a, piece(u64::MAX, SIZE, 7, ""));
+            assert_eq!(n.desk.front(), now, "the earlier file must not take focus");
+        };
+        ended(n, "unrelated");
+        if !reverse {
+            first_arrives(n);
+        }
         hear(n, b, Ok(Answer::File(reply)));
         let now = n.desk.front();
         assert_eq!(n.desk.thing(now.thing().unwrap()).unwrap().kind.file().as_deref(), Some(table));
-        hear(n, a, piece(u64::MAX, SIZE, 7, ""));
-        assert_eq!(n.desk.front(), now, "the earlier file must not take focus");
+        if reverse {
+            first_arrives(n);
+        }
         n.act(|d| d.go(View::Thing(first)));
         assert!(
             n.desk.tab().unwrap().panes().iter().any(|pane| {
@@ -703,7 +735,7 @@ mod tests {
         let (mut s, talk) = far();
         let was = s.window.nova.desk.tab().unwrap().id;
         super::super::open(&mut s.window.nova, talk, "notes.md", false);
-        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let id = opening(&s);
         s.press("#new-tab");
         let now = s.window.nova.desk.front();
         assert_ne!(now.thing(), Some(talk));
@@ -762,7 +794,7 @@ mod tests {
         s.press("#nova-library");
         s.until("the file in the library", |s| s.says(".piece-one").contains("notes.md"));
         s.press(".piece-one");
-        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let id = opening(&s);
         hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
         let d = &s.window.nova.desk;
         let file = d.front().thing().unwrap();
@@ -794,7 +826,7 @@ mod tests {
         let (mut s, talk) = far();
         let was = s.window.nova.desk.tab().unwrap().id;
         super::super::open(&mut s.window.nova, talk, "notes.md", true);
-        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let id = opening(&s);
         s.window.nova.act(|d| d.close_tab(was));
         let state = |s: &Screen| (s.window.nova.desk.front(), s.window.nova.desk.tabs().len());
         let before = state(&s);
@@ -807,7 +839,7 @@ mod tests {
     fn only_the_computer_that_was_asked_can_supply_the_path_or_bytes() {
         let (mut s, talk) = far();
         super::super::open(&mut s.window.nova, talk, "notes.md", false);
-        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let id = opening(&s);
         let answer = || Down::Got { id, got: piece(u64::MAX, SIZE, 7, "") };
         s.window.nova.hear("here", vec![answer()]);
         assert_eq!(s.window.nova.here(), Some(talk));
@@ -828,7 +860,7 @@ mod tests {
         let was = s.window.nova.desk.tab().map(|it| it.id);
         let tabs = s.window.nova.desk.tabs().len();
         in_a_tab(&mut s.window.nova, Some(false), |n| _ = super::super::open(n, talk, "notes.md", false));
-        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let id = opening(&s);
         hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
         assert_eq!((s.window.nova.desk.tabs().len(), s.window.nova.desk.tab().map(|it| it.id)), (tabs + 1, was));
     }
@@ -868,7 +900,7 @@ mod tests {
     fn one_that_is_not_there_or_whose_computer_is_away_says_so_and_opens_nothing() {
         let (mut s, talk) = far();
         super::super::open(&mut s.window.nova, talk, "gone.md", false);
-        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let id = opening(&s);
         let no = No { code: NoCode::Missing, words: "The file is not there any more.".into() };
         hear(&mut s.window.nova, id, Err(no));
         assert!(s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("not there any more")));
@@ -893,12 +925,12 @@ mod tests {
     fn an_older_nova_there_is_to_be_updated() {
         let (mut s, talk) = far();
         super::super::open(&mut s.window.nova, talk, "notes.md", false);
-        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let id = opening(&s);
         hear(&mut s.window.nova, id, old());
         assert!(s.window.nova.note().is_some_and(|it| format!("{it:?}").contains(UPDATE)));
         // One that was open here before stands in its tab.
         super::super::open(&mut s.window.nova, talk, "notes.md", false);
-        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let id = opening(&s);
         hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
         s.until("it asks for what is in it", |s| waits(s).is_some());
         let id = waits(&s).unwrap();
