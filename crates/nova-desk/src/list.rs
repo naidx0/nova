@@ -7,6 +7,7 @@ use crate::{
     Desk, HERE, Reach, SWARM, Shape, Show, Sign,
     chat::Chat,
     has_items,
+    held::put_away,
     places::{Strip, Tab, TabId, View},
     short, words,
 };
@@ -251,6 +252,7 @@ impl Desk {
             Mark::Asks => Sign::NeedsYou,
             Mark::Fresh => Sign::New,
             Mark::Seen => Sign::Seen,
+            Mark::Stopped if thing.stands(Ms::MIN) == Fares::Aside => Sign::None,
             Mark::Stopped if thing.limit.is_some() => Sign::Limit,
             Mark::Stopped => Sign::Stopped,
         }
@@ -476,10 +478,11 @@ impl Desk {
     }
 
     /// What the person put away: what is settled, and the terminals without a session whose tab they closed, because those
-    /// run on. A page that is closed is only closed. A settled one stays here while it is open to be read. The newest first.
+    /// run on. A page that is closed is only closed. A settled one stays here while it is open to be read. What was put
+    /// away last is first.
     pub fn put_by(&self) -> Vec<ThingId> {
         let mut all: Vec<ThingId> = self.all_put_by().collect();
-        all.sort_by_key(|id| Reverse(self.thing(*id).map_or(0, |t| t.touched)));
+        all.sort_by_key(|id| self.thing(*id).map(put_away));
         all
     }
 
@@ -924,7 +927,7 @@ impl Desk {
         settled.retain(|it| !open.contains(&View::Thing(it.id)) && !self.unlisted(it.id));
         settled
             .retain(|it| !self.by_itself(it) && self.carrier(it.id).is_none() && self.helped_one_settled(it).is_none());
-        settled.sort_unstable_by_key(|it| (Reverse(it.touched), it.id));
+        settled.sort_unstable_by_key(|it| put_away(it));
         let mut helps: Vec<_> =
             self.things().filter(|t| t.is_thread()).filter_map(|t| Some((t.from?, t.made, t.id))).collect();
         helps.sort_unstable();

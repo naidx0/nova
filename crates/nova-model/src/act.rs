@@ -77,6 +77,9 @@ pub enum Act {
     Settle {
         id: ThingId,
         settled: bool,
+        /// When it was pressed, by the one who pressed: see `Thing::pressed`. Without it that is when the engine hears of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<Ms>,
     },
     /// For good, with everything in it.
     Delete {

@@ -446,7 +446,6 @@ impl Screen {
     /// A press on one that helps says what it did last, and leads to its page from there.
     pub fn goes_to(&mut self, helper: NodeId) {
         self.press_with(helper, PointerButton::Primary);
-        self.press(".helper-ways [data-does=open]");
     }
 
     /// The same, and no picture was drawn since.
@@ -1187,7 +1186,7 @@ fn the_bar_to_scroll_is_lighter_than_what_it_lies_on() {
 fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
     const OWN: &str = " account-one call-in canvas-asks canvas-color centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
-        given-picture goes helper helpers-came helpers-pile hit kept-go key-leads kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-opens more-tabs need-mark need-opens need-part need-words new nova-tile on-air opened-go over-fold page-address \
+        given-picture goes helper helpers-line hit kept-go key-leads kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-opens more-tabs need-mark need-opens need-part need-words new nova-tile on-air opened-go over-fold page-address \
         part-colour part-day part-hour part-only part-open part-pick pl-goes place plug-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
@@ -2568,15 +2567,15 @@ fn a_session_says_as_much_as_one_wants() {
         let line = s.all(".session").into_iter().find(|it| s.window.ui.text_content(*it).contains(says)).unwrap();
         let high = s.window.ui.rect(line).raw().h;
         let count = |what: &str| s.window.ui.query_all_in(line, what).unwrap().len();
-        (high, count(".works-in"), count(".does"))
+        (high, count(".works-in"))
     };
     let both = |s: &mut Screen| (looks(s, "Say In a project"), looks(s, "Say Done with it"));
-    // One without a project once said what it does in that place, and nobody saw where any of them works. The heights are the
-    // owner's, 24 December: "make the sidebar a little bigger or thicker, vertical".
-    assert_eq!(both(&mut s), ((52.0, 1, 0), (52.0, 1, 0)), "where each works, also without a project");
+    // One without a project once said what it does in that place, and nobody saw where any of them works. The heights leave
+    // air between the lines.
+    assert_eq!(both(&mut s), ((56.0, 1), (56.0, 1)), "where each works, also without a project");
     assert!(!s.says(".left").contains("No project"), "{}", s.says(".left"));
     // How much a line says is chosen in Settings, and no more in the menu of the list as well.
-    for (choose, placed, nowhere) in [("1", (36.0, 0, 0), (36.0, 0, 0)), ("3", (70.0, 1, 1), (70.0, 1, 1))] {
+    for (choose, placed, nowhere) in [("1", (36.0, 0), (36.0, 0)), ("3", (76.0, 2), (76.0, 2))] {
         s.window.nova.act(|d| d.set("lines", choose));
         s.run(400.0);
         assert_eq!(both(&mut s), (placed, nowhere), "{choose}");
@@ -2779,7 +2778,7 @@ fn who_asks_has_the_question_in_the_place_of_its_picture_and_the_inbox_says_how_
     s.asks_first();
     s.say("ask rm -r old");
     s.until("a question", |s| !s.all(".question").is_empty());
-    s.until("the list says it", |s| !s.all(".session.asks .end .ico").is_empty());
+    s.until("the list says it", |s| !s.all(".session.asks .stands .ico").is_empty());
     assert_eq!(s.says("#default"), "Default1", "its line says it, and the head only how many there are");
     s.press("#default");
     s.run(400.0);

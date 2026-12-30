@@ -89,7 +89,7 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
             let sign = match job.ends {
                 it if it.failed > 0 => Some("cross"),
                 it if it.over < it.all => None,
-                it => Some(if it.stopped > 0 { "none" } else { "check" }),
+                it => Some(if it.stopped + it.aside > 0 { "none" } else { "check" }),
             };
             let older = desk.trace(desk.work_of(thread)).is_some_and(|it| it.many_among(&job.among).1);
             json!({"job":job.name, "sign":sign, "asks":job.asks > 0, "result":job.says(), "wrong":job.ends.failed > 0, "follows":job.messages, "among":json!({"who":job.among.who, "older":older}), "crew":super::crew(desk, thread, job.crew)})

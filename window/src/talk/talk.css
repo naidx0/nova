@@ -669,7 +669,9 @@
 .helper-now { display: block; height: 18px; color: var(--words3); }
 .helper-step { white-space: pre; }
 /* Six lights at most over who helps, and none over one of whom nothing was heard for a while. */
-.silent .shines, .crew-card:nth-child(n+7) .shines, .comb + .crew-list .shines { animation: none; background: none; color: inherit; }
+.silent .shines, .silent .step-lit, .crew-card:nth-child(n+7) .shines, .crew-card:nth-child(n+7) .step-lit, .comb + .crew-list .shines, .comb + .crew-list .step-lit { animation: none; background: none; color: inherit; }
+/* As bright as the line under them, or nobody sees it from the side. */
+.helper-step .step-lit { --calm: var(--words3); --light: var(--words); }
 .helper-step .shines { --row-works: var(--words3); --row-shade: var(--idle); }
 .helpers-sent .sent-says { color: var(--words2); font-weight: 400; }
 .sent-says { flex: none; color: var(--words); font-weight: 500; }
@@ -686,7 +688,6 @@
 .who-helps .helper-now { flex: 1; min-width: 0; order: 1; }
 .who-helps .helper-time { order: 2; }
 .who-helps .helper-end { top: 4px; }
-.who-helps .helper-acts { bottom: 6px; }
 .helper-time { flex: none; font: var(--second); color: var(--words3); text-align: right; }
 /* What it did last stands behind that only when it has room for all of it. */
 .silent .helper-step { display: flex; flex-wrap: wrap; gap: 0 10px; height: 18px; overflow: hidden; }
@@ -704,14 +705,17 @@
 :is(.helper-stop, .line-stop) .ico { width: 12.8px; height: 12.8px; }
 :is(.helper-stop, .line-stop, .going-end) .ico { color: var(--words3); }
 :is(.helper-stop, .line-stop, .going-end):hover .ico { color: var(--words); }
-.helper-acts { position: absolute; right: 4px; bottom: 0; display: flex; align-items: center; }
+/* They stand behind the line and never over it: the name and what it did have the room that is left. */
+.helper-acts { flex: none; display: flex; align-items: center; }
+.who-helps .helps:has(.helper-acts) { display: flex; align-items: center; padding-right: 4px; border-radius: 10px; }
+.who-helps .helps:has(.helper-acts) .helper { flex: 1; width: auto; min-width: 0; background: none; }
+.who-helps .helps:has(.helper-acts) .helper-name { flex: 0 1 auto; max-width: none; }
+@container pane (max-width: 480px) { .who-helps .helps:has(.helper-acts) .helper-now { display: none; } }
+.who-helps .helps:has(.helper-acts):hover { background: var(--helper-over, var(--soft)); }
 .helper-acts .act { height: 20px; }
 .helper-acts.goes-on { flex-wrap: nowrap; }
 .helper-acts .icon { width: 20px; height: 20px; }
-.helps:has(.helper-acts) .helper-now { margin-right: 132px; }
 .who-helps .helps:has(.goes-on) .helper-time { display: none; }
-.helps:has(.goes-on) .helper-now { margin-right: 104px; }
-.helps:has([data-does="without"]) .helper-now { margin-right: 260px; }
 /* How all of a swarm stand: a comb, in which each keeps its place. */
 .comb { position: relative; width: calc((var(--columns) + 0.5) * var(--wide)); height: calc(var(--wide) * 2.85); --wide: 16px; margin: 4px 10px 8px; }
 .comb-one { position: absolute; left: calc(var(--column) * var(--wide)); top: calc(var(--row) * var(--wide) * 0.87); width: var(--wide); height: calc(var(--wide) * 1.1); display: grid; place-items: center; border-radius: var(--r-chip); color: var(--who); }
@@ -719,10 +723,6 @@
 .comb-one.rests { opacity: 0.3; }
 .comb-one:hover { opacity: 0.75; }
 @container pane (max-width: 640px) { .comb { --wide: 12px; } }
-/* What one of them did last, under its line. */
-.helper-did { padding: 0 34px 6px 36px; font: var(--second); color: var(--words3); }
-.helper-did p { height: 20px; line-height: 20px; }
-.helper-ways { display: flex; gap: 2px; margin-left: -10px; }
 /* Who helps, one over the other. Where the next one lies over it a sign is cut, so its rim is whatever lies behind. They stand
    still: the one light is that of the words beside them. */
 .helper-stack { display: flex; align-items: center; flex: none; }
@@ -762,7 +762,7 @@
 .crew-list .helps:has(.helper-end):hover .helper-time { visibility: visible; }
 .crew-list .helps .helper-now { margin-right: 0; font: var(--second); line-height: 18px; }
 .crew-list .broke .helper-now { color: var(--words2); }
-.crew-list .helper-acts { position: static; height: 28px; padding: 0 0 6px 35px; }
+.crew-list .helper-acts { height: 28px; padding: 0 0 6px 35px; }
 .crew-list .crew-of { margin-left: 25px; }
 /* The same parts in one line: done, in the talk, and at the foot of its own page. Every part begins where it begins in the
    line above, so several read as columns. */
@@ -840,7 +840,6 @@ a.named:hover { background: var(--pressed); }
 /* Where the project and the computer stand in the box too, how hard it thinks is said in its menu alone. */
 @container pane (max-width: 440px) { .with:has(:is(.word, .word-computer)) .model .effort { display: none; } }
 /* Who hears it matters more than how much its model thinks. */
-@container pane (max-width: 440px) { .with:has(.helpers-to) .model .effort { display: none; } }
 .send { flex: none; width: 28px; height: 28px; margin-left: 4px; display: grid; place-items: center; border-radius: 50%; background: var(--words); color: var(--on-white); transition: transform var(--goes) var(--lands); }
 .send:is(.send-waits, .send-below) { background: var(--soft); color: var(--words); }
 .send:active { transform: scale(0.94); }

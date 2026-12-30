@@ -29,7 +29,8 @@ const own = {line:"Read the hours", heard:"", marks:["done","at work",""], title
 const talk = [{id:"1", by:"you", text:"We want to open on Sundays too. Make a plan first."}, {id:"2", html:["<p>Here is a plan of four steps. Change what you like and press Start.</p>"]}]
 const view = {computer:"Workshop", status:"", owner:true, model:["Fine","High"], routines:[], reach:q.get("reach") || "Here", current:"a", running:q.get("plan") === "goes", older:false, memory:[48000,200000],
   inbox:{count:[1, 0, 0, 0]}, threads:[{id:"a",name:"Open the shop on Sundays too",group:"Open",state:"idle",new:false,line:"",then:Date.now(),project:"Shop"}],
-  rows:talk, draft:"", also:null, away:q.has("away") ? {back:"a", is:"Settled", says:q.get("away") || "A new message brings it back"} : null, plan:{before, goes, unkind, own}[q.get("plan")]}
+  rows:talk, draft:"", also:null, away:q.has("away") ? {back:"a", is:"Settled", says:q.has("again") ? "" : q.get("away") || "A new message brings it back", again:q.has("again") && "Start it again"} :
+    q.has("again") ? {back:null, is:"Set aside", says:"", again:"Start it again"} : null, plan:{before, goes, unkind, own}[q.get("plan")]}
 const el = id => document.getElementById(id)
 el("pair").hidden = true
 document.querySelector("main").hidden = false
@@ -96,6 +97,15 @@ if (q.has("check")) {
     is("a settled one says so over its box", el("away").offsetHeight >= 44 && el("away").getBoundingClientRect().bottom <= el("box").getBoundingClientRect().top && back.offsetWidth >= 44 && back.getBoundingClientRect().right <= innerWidth)
     back.click()
     is("and a press brings back the one it went with", JSON.stringify(sent.at(-1)) === JSON.stringify(["settle", {thread:"boss", settled:false}]))
+    view.away = {back:"b", is:"Settled", says:"", again:"Start it again"}
+    show()
+    const both = [press("Start it again"), press("Bring back")]
+    is("one with a session of its own has both ways", both.every(it => it && it.offsetWidth >= 44 && it.getBoundingClientRect().right <= innerWidth))
+    view.away = {back:null, is:"Set aside", says:"", again:"Start it again"}
+    show()
+    is("one that was set aside starts again, and nothing brings it back", el("away").textContent === "Set asideStart it again")
+    press("Start it again").click()
+    is("and a press says so once, from its own page", JSON.stringify(sent.at(-1)) === JSON.stringify(["goes_on", {thread:"b", helper:"b", without:false}]))
     document.body.replaceChildren(document.createElement("pre"))
     document.body.firstChild.id = "said"
     document.body.firstChild.textContent = said.join("\n") + "\n" + (said.some(it => it.startsWith("NO")) ? "FAILED" : "ALL GOOD")

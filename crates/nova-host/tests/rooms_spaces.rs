@@ -157,7 +157,7 @@ async fn storm(salt: u64) {
             }
             25..=29 if !all.is_empty() => {
                 let settled = luck.to(2) == 0;
-                owner.does(Act::Settle { id: all[at].id, settled }).await;
+                owner.does(Act::Settle { id: all[at].id, settled, at: None }).await;
             }
             30..=33 if all.len() > 1 => {
                 let it = all.remove(at);

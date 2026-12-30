@@ -4,7 +4,6 @@ mod ask;
 mod chart;
 pub mod compose;
 pub mod crew;
-pub use ask::ByKey;
 pub use crew::Watched;
 pub use passed::chosen_blocks;
 #[cfg(test)]
@@ -646,18 +645,6 @@ impl Talk {
     }
 }
 
-impl Talk {
-    /// The question over its box that a key can answer.
-    pub fn by_key(&self, nova: &Nova) -> Option<ask::ByKey> {
-        self.asked.by_key(nova)
-    }
-
-    /// How much of the talk one sees over its box.
-    pub fn in_sight(&self, doc: &mut Document) -> f32 {
-        doc.rect(self.scroll).raw().h - doc.rect(self.dock).raw().h
-    }
-}
-
 impl Area for Talk {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         let thing = self.thing;
@@ -687,10 +674,6 @@ impl Area for Talk {
                         || it.before.iter().any(|it| given.contains(it))
                 })
             });
-        // A step of the one whose last ones are read over the box.
-        let read = crew::read(nova);
-        let read = read.is_some()
-            && news.any(|show| matches!(show, Show::Rows { thing: it, .. } | Show::Chat(it) if Some(*it) == read));
         let lent = news.own::<crate::windows::Lending>() || news.own::<crate::pages::Web>();
         let own = news.own::<ask::Mine>()
             || news.own::<sees::Sees>()
@@ -705,7 +688,6 @@ impl Area for Talk {
             || crate::over::rights::changed(news)
             || crate::plugs::changed(news)
             || crew::changed(news)
-            || read
             || crate::plans::changed(news)
             || crate::files::changed(news);
         if !news.any(mine) && !own {

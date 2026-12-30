@@ -121,7 +121,7 @@ impl Place {
     }
 
     async fn settle(&mut self, id: ThingId, settled: bool) {
-        self.w.ok(Act::Settle { id, settled }).await;
+        self.w.ok(Act::Settle { id, settled, at: None }).await;
     }
 }
 
@@ -223,6 +223,28 @@ async fn nothing_stops_before_its_agent_and_its_helpers_are_done() {
     std::fs::write(p.folder.path().join("go"), "").unwrap();
     p.w.until("then it stops", |_| !till.open()).await;
     assert!(p.w.thing(one).settled, "what its helper brought did not bring it back");
+}
+
+/// The order of the settled is that of the presses. The press says when it was, and what a helper brings later moves nothing.
+#[tokio::test]
+async fn a_settled_session_keeps_the_time_of_the_press_when_its_helper_ends() {
+    let mut p = Place::new().await;
+    let one = p.session("Till").await;
+    p.w.say(one, "tool start {\"name\": \"Hand\", \"words\": \"hold\"}").await;
+    p.w.until("a helper", |w| w.things.values().any(|it| it.name == "Hand" && matches!(it.mark, Mark::Working { .. })))
+        .await;
+    p.w.until("its turn is over", |w| w.ends(one).len() == 1).await;
+    // By the clock of a window that is minutes behind. As it comes over the wire.
+    let at = p.w.thing(one).made - 300_000;
+    let press = |at| serde_json::json!({"settle": {"id": one, "settled": true, "at": at}});
+    p.w.ok(serde_json::from_value(press(at)).unwrap()).await;
+    assert_eq!(p.w.thing(one).settled_at, Some(at));
+    p.w.ok(serde_json::from_value(press(at + 1)).unwrap()).await;
+    assert_eq!(p.w.thing(one).settled_at, Some(at), "it was settled already");
+    std::fs::write(p.folder.path().join("go"), "").unwrap();
+    p.w.until("it heard what its helper brought", |w| w.ends(one).len() == 2 && !w.busy(one)).await;
+    assert!(p.w.thing(one).settled);
+    assert_eq!(p.w.thing(one).settled_at, Some(at));
 }
 
 #[tokio::test]
@@ -337,7 +359,7 @@ async fn a_server_that_stops_on_a_full_disk_comes_back_with_undo() {
             let all = std::fs::metadata(&pad).unwrap().len();
             std::fs::File::options().write(true).open(&pad).unwrap().set_len(all - (left << 10)).unwrap();
         }
-        let put = p.w.act(Act::Settle { id: one, settled: true }).await;
+        let put = p.w.act(Act::Settle { id: one, settled: true, at: None }).await;
         if left.is_none() {
             crate::disk::fill(&pad);
         }

@@ -32,6 +32,8 @@ pub(crate) struct Place {
     thing: ThingId,
     item: Option<ItemId>,
     around: Option<String>,
+    /// It was settled when it was found.
+    settled: bool,
 }
 
 /// A thread, page or terminal that has the words.
@@ -57,7 +59,8 @@ impl Desk {
         }
     }
 
-    /// Best first: what has the words in its name, then in that of its project, then in its last line, then anywhere in it.
+    /// Best first: what has the words in its name, then in that of its project, then in its last line, then anywhere in it. What is
+    /// settled comes behind all of these, in the same order.
     pub fn hits(&self) -> impl Iterator<Item = Hit<'_>> {
         self.hits.iter().filter_map(|place| {
             let (it, h) = (self.thing(place.thing)?, self.host_of(place.thing.0)?);
@@ -104,15 +107,14 @@ impl Desk {
         };
         let mut known: Vec<_> = self.things().filter(|_| !parts.is_empty()).collect();
         // For the same words each stays where it stands: somebody reads the list, or aims at a line of it.
-        let stood: HashMap<_, _> = self.hits.iter().enumerate().map(|(at, it)| (it.thing, at)).collect();
-        known.sort_unstable_by_key(|t| (stood.get(&t.id).map_or(MOST, |at| *at), Reverse(t.touched), t.id));
+        let stood: HashMap<_, _> = self.hits.iter().enumerate().map(|(at, it)| (it.thing, (at, it.settled))).collect();
+        known.sort_unstable_by_key(|t| (stood.get(&t.id).map_or(MOST, |it| it.0), Reverse(t.touched), t.id));
         let (named, rest): (Vec<_>, Vec<_>) = known.into_iter().partition(|t| has(&t.name));
         let (inside, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|t| has(self.folder_of(t)));
         let said = rest.into_iter().filter(|t| has(&t.line));
         // Who is found by its project says so: nothing else in the line has the words.
-        let inside =
-            inside.into_iter().map(|t| Place { thing: t.id, item: None, around: Some(self.folder_of(t).into()) });
-        let of = |t: &Thing| Place { thing: t.id, item: None, around: None };
+        let inside = inside.into_iter().map(|t| (t.id, None, Some(self.folder_of(t).to_owned())));
+        let of = |t: &Thing| (t.id, None, None);
         let known = named.into_iter().map(of).chain(inside).chain(said.map(of));
         // What was found for the beginning of a word stands until the rest is looked for, if one can see that it fits.
         let begins = |l: &&Looked| !l.text.is_empty() && self.finds.starts_with(&l.text);
@@ -122,10 +124,19 @@ impl Desk {
             found.flat_map(|l| l.found.iter().enumerate().filter(move |(_, f)| fits(l, f))).collect();
         // The best of each computer, then the second best.
         found.sort_by_key(|(at, _)| *at);
-        let place = |f: &Found| Place { thing: f.thing, item: f.item, around: Some(f.around.clone()) };
+        let place = |f: &Found| (f.thing, f.item, Some(f.around.clone()));
         let mut seen = HashSet::new();
         let all = known.chain(found.into_iter().map(|(_, f)| place(f)));
-        self.hits = all.filter(|p| self.thing(p.thing).is_some() && seen.insert(p.thing)).take(MOST).collect();
+        let mut all: Vec<_> = all
+            .filter_map(|(thing, item, around)| {
+                let it = self.thing(thing).filter(|_| seen.insert(thing))?;
+                let now = || it.settled || self.settled_with(it).is_some();
+                Some(Place { thing, item, around, settled: stood.get(&thing).map_or_else(now, |it| it.1) })
+            })
+            .collect();
+        all.sort_by_key(|it| it.settled);
+        all.truncate(MOST);
+        self.hits = all;
         self.show(Show::Found);
     }
 

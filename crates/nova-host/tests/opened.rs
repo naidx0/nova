@@ -147,7 +147,7 @@ async fn what_is_away_is_back_when_its_agent_names_it() {
     std::fs::write(p.folder.path().join("shop/notes.md"), "# Some notes").unwrap();
     p.does(&tool("open", json!({"what": "notes.md"}))).await;
     let notes = p.w.things.values().find(|it| it.name == "notes.md").unwrap().id;
-    p.w.ok(Act::Settle { id: notes, settled: true }).await;
+    p.w.ok(Act::Settle { id: notes, settled: true, at: None }).await;
     let said = p.does(&tool("read", json!({ "what": short(notes.0) }))).await;
     assert!(said[0].contains("# Some notes"), "{said:?}");
     assert!(!p.w.thing(notes).settled);
@@ -172,7 +172,7 @@ async fn the_same_address_twice_is_one_page_open_or_away() {
     let said = p.does(&again).await;
     assert!(said[0].contains(&short(page.0)), "{said:?}");
     p.w.until("loaded anew", |w| w.again == [page]).await;
-    p.w.ok(Act::Settle { id: page, settled: true }).await;
+    p.w.ok(Act::Settle { id: page, settled: true, at: None }).await;
     p.does(&again).await;
     p.w.until("loaded anew once more", |w| w.again == [page, page]).await;
     assert!(!p.w.thing(page).settled);
@@ -277,7 +277,7 @@ async fn what_the_person_closed_comes_back_beside_only_when_they_ask() {
     p.does(&tool("settings", json!({ "what": "settle", "to": short(page.0) }))).await;
     p.does(&open).await;
     assert!(!p.w.thing(page).settled && !p.w.thing(page).behind);
-    p.w.ok(Act::Settle { id: page, settled: true }).await;
+    p.w.ok(Act::Settle { id: page, settled: true, at: None }).await;
     for _ in 0..2 {
         let said = p.does(&open).await;
         assert!(p.w.thing(page).behind && said[0].contains("as a row"), "{said:?}");

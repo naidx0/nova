@@ -176,7 +176,7 @@ fn a_session_at_work_moves_and_nova_shows_what_it_is_at() {
     assert_eq!(mood(&s.window.nova).0, Mood::Rest);
     s.say("say Begun\nwait");
     // In the list a light goes round before its time, and on its tab the same one before its name.
-    s.until("it works at the left", |s| s.all(".session.busy .end .glyph").len() == 1);
+    s.until("it works at the left", |s| s.all(".session.busy .stands .glyph").len() == 1);
     assert_eq!(["session", "tab"].map(|of| s.all(&format!(".{of} .glyph")).len()), [1, 1], "one sign for one thing");
     s.window.nova.act(|d| d.run(Command::Nova));
     s.window.nova.focus_box();
@@ -756,7 +756,7 @@ fn what_moves_is_under_the_menus_of_the_window() {
         (".talk-now .talk-says", plus, ".pop"),
         (".talk-now .talk-does .glyph", names, ".names"),
         (".over-signs .gleam", names, ".names"),
-        (".session.busy .end .glyph", menu, ".pop"),
+        (".session.busy .stands .glyph", menu, ".pop"),
         (".tab .glyph", menu, ".pop"),
     ] {
         let before = plays(&mut s);

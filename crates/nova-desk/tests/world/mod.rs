@@ -888,7 +888,10 @@ impl Engine {
                 self.with(id, |t| t.kind = Kind::Thread { pick: Some(pick) })
             }
             Act::Disallow { thing } => self.with(thing, |t| t.allowed = false),
-            Act::Settle { id, settled } => self.with(id, |t| t.settled = settled),
+            Act::Settle { id, settled, at } => {
+                let now = self.now;
+                self.with(id, |t| t.pressed(settled, at.unwrap_or(now)))
+            }
             Act::Control(DoControl::Later { decision, until }) => match row(&self.file, decision.0) {
                 Some(Fact::Decision(it)) => {
                     self.write(vec![Fact::Decision(Decision { later: until, ..it })], vec![]);

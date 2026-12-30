@@ -4256,6 +4256,30 @@ fn what_its_agent_has_comes_back_only_when_nobody_read_it() {
     }
 }
 
+/// One press is enough to start a helper again that was set aside. When that message comes back unread, it can be pressed again.
+#[test]
+fn who_was_set_aside_can_start_again_until_its_session_is_told() {
+    for read in [false, true] {
+        let (mut w, t, run) = at_work(true, true);
+        let space = w.all[0].spaces()[0];
+        let helper = w.all[0].thread(space, "Tests");
+        w.all[0].change(helper, |it| {
+            (it.from, it.inside, it.mark, it.without) = (Some(t), true, Mark::Stopped, true);
+        });
+        w.app.desk.go(View::Thing(t));
+        w.rest();
+        assert!(w.app.desk.can_start_again(helper));
+        w.app.desk.again(helper);
+        assert!(!w.app.desk.can_start_again(helper), "from the press on");
+        w.act();
+        w.rest();
+        assert!(!w.app.desk.can_start_again(helper), "its engine has it");
+        let sent = if read { Sent::Taken } else { Sent::TakenBack };
+        becomes(&mut w, t, &nova_model::starts_again("Tests", true), run, sent, Some(2));
+        assert_eq!(w.app.desk.can_start_again(helper), !read);
+    }
+}
+
 /// It says so in the talk. The message is as it was, and one can want it back again.
 #[test]
 fn what_could_not_be_taken_back_stays_and_can_be_wanted_back_again() {
@@ -6056,63 +6080,13 @@ fn helpers_on_a_computer_that_is_away_stay_as_they_were_last_seen() {
     );
 }
 
-/// The list opens at the first that needs the person, and from then on only the person chooses. What is typed for one waits
-/// there.
+/// The list stands there until the person goes to one, and from then on only they change that. What is typed for one waits
+/// there. A talk that stands in the place of the list is loaded and read as any other, and those in the list are not.
 #[test]
-fn whom_one_looks_at_below_the_list_only_the_person_changes() {
+fn whom_one_looks_at_in_the_list_only_the_person_changes() {
     let mut w = World::new(1);
     let t = w.thread(0, "The letter");
     let [till, stock, mail] = ["Till", "Stock", "Mail"].map(|name| {
-        let it = w.thread_behind(name);
-        w.all[0].change(it, |t0| (t0.from, t0.mark) = (Some(t), Mark::Working { work: Work::Run }));
-        it
-    });
-    w.rest();
-    w.app.desk.go(View::Thing(t));
-    w.asks(0, stock, "Which stock?");
-    w.rest();
-    assert_eq!(w.app.desk.looked_at(t), None);
-    w.app.desk.view_beside(t, View::Helpers(t));
-    w.act();
-    w.rest();
-    assert_eq!(w.app.desk.looked_at(t), Some(stock), "it needs the person");
-    assert!(w.app.desk.around(stock).loaded, "its talk is there");
-    w.app.desk.typed(stock, "The bl");
-    w.app.desk.looks_at_helper(t, Some(till));
-    w.act();
-    w.rest();
-    assert!(w.app.desk.around(till).loaded);
-    w.app.desk.typed(till, "Yes, and");
-    // One asks, one fails, and the one in sight ends.
-    w.asks(0, mail, "Which mail?");
-    w.all[0].change(stock, |it| it.mark = Mark::Stopped);
-    w.all[0].change(till, |it| (it.mark, it.settled) = (Mark::Seen, true));
-    w.rest();
-    let d = &mut w.app.desk;
-    assert_eq!(d.looked_at(t), Some(till), "the choice does not jump");
-    assert_eq!([stock, till, mail].map(|it| d.paper(it).text.to_owned()), ["The bl", "Yes, and", ""]);
-    // A press that leads to the list which is there already changes nothing. Closed and opened it begins with who asks, and
-    // one that is gone is not looked at.
-    d.go(View::Thing(t));
-    d.view_beside(t, View::Helpers(t));
-    assert_eq!(d.looked_at(t), Some(till));
-    d.shut_tool(View::Helpers(t));
-    d.view_beside(t, View::Helpers(t));
-    assert_eq!(d.looked_at(t), Some(mail));
-    d.looks_at_helper(t, None);
-    assert_eq!(d.looked_at(t), None);
-    d.looks_at_helper(t, Some(till));
-    w.all[0].delete(till);
-    w.rest();
-    assert_eq!(w.app.desk.looked_at(t), None);
-}
-
-/// One that is chosen in the list is here already, and seen only when the window draws its talk. A pane can be too low for it.
-#[test]
-fn a_helper_is_seen_when_its_talk_is_drawn_and_not_when_it_is_chosen() {
-    let mut w = World::new(1);
-    let t = w.thread(0, "The letter");
-    let [till, stock] = ["Till", "Stock"].map(|name| {
         let it = w.thread_behind(name);
         w.all[0].change(it, |it| (it.from, it.mark) = (Some(t), Mark::Fresh));
         it
@@ -6121,21 +6095,183 @@ fn a_helper_is_seen_when_its_talk_is_drawn_and_not_when_it_is_chosen() {
     w.app.desk.focus(true);
     w.app.desk.go(View::Thing(t));
     w.app.desk.view_beside(t, View::Helpers(t));
-    w.app.desk.looks_at_helper(t, Some(till));
-    let marks = |w: &mut World| {
+    let seen = |w: &mut World| {
         w.act();
         w.rest();
-        [till, stock].map(|it| w.app.desk.thing(it).unwrap().mark == Mark::Seen)
+        [till, stock, mail].map(|it| w.app.desk.thing(it).unwrap().mark == Mark::Seen)
     };
-    assert_eq!(marks(&mut w), [false, false], "it is chosen, and the pane is too low to show it");
-    assert!(w.app.desk.around(till).loaded, "its talk is there for the moment it has room");
-    w.app.desk.draws_helper(t, Some(till));
-    assert_eq!(marks(&mut w), [true, false]);
-    // The next is chosen, and the window still draws the one before.
+    assert_eq!((seen(&mut w), w.app.desk.looked_at(t)), ([false; 3], None), "the list stands there");
+    w.app.desk.looks_at_helper(t, Some(till));
+    assert_eq!(seen(&mut w), [true, false, false]);
+    assert!(w.app.desk.around(till).loaded);
+    w.app.desk.typed(till, "Yes, and");
+    w.asks(0, mail, "Which mail?");
+    w.all[0].change(stock, |it| it.mark = Mark::Stopped);
+    w.rest();
+    assert_eq!(w.app.desk.looked_at(t), Some(till));
     w.app.desk.looks_at_helper(t, Some(stock));
-    assert_eq!(marks(&mut w), [true, false]);
-    w.app.desk.draws_helper(t, Some(stock));
-    assert_eq!(marks(&mut w), [true, true]);
+    w.app.desk.typed(stock, "The bl");
+    w.app.desk.looks_at_helper(t, None);
+    assert_eq!([stock, till].map(|it| w.app.desk.paper(it).text.to_owned()), ["The bl", "Yes, and"]);
+    w.app.desk.looks_at_helper(t, Some(till));
+    w.all[0].delete(till);
+    w.rest();
+    assert_eq!(w.app.desk.looked_at(t), None, "one that is gone is not looked at");
+}
+
+/// Who needs the person is first, those at work stand as they were sent, and those that are over are last, as they were sent, too.
+/// Each says in one word what it does.
+#[test]
+fn the_list_of_helpers_has_one_order_and_one_word_for_each() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "The letter");
+    let works = |work| Mark::Working { work };
+    let all = [
+        ("Old", Mark::Seen, "Fine.", "Done"),
+        ("Till", works(Work::Think), "", "Thinking"),
+        ("Bank", Mark::Stopped, "No answer", "Failed"),
+        ("Stock", works(Work::Read), "Reading stock.ts", "Reading"),
+        ("Mail", works(Work::Write), "Editing mail.ts", "Writing"),
+        ("Shop", works(Work::Run), "Running cargo test", "Testing"),
+        ("Page", works(Work::Run), "Running cat test.txt", "Working"),
+        ("Phone", works(Work::Think), "", "Waiting"),
+        ("Letter", Mark::Asks, "", "Needs you"),
+    ];
+    for (name, mark, line, says) in all {
+        w.all[0].now += 1_000;
+        let it = w.thread_behind(name);
+        w.all[0].change(it, |it| {
+            (it.from, it.mark, it.line, it.waits) = (Some(t), mark, line.into(), says == "Waiting");
+        });
+    }
+    w.rest();
+    let d = &w.app.desk;
+    let list: Vec<_> = d.helpers_in_order(t).into_iter().map(|it| (d.word_of(&it), it.does)).collect();
+    let order = ["Letter", "Till", "Stock", "Mail", "Shop", "Page", "Phone", "Old", "Bank"];
+    let says = |name: &str| all.iter().find(|it| it.0 == name).unwrap().3;
+    assert_eq!(list, order.map(|it| (says(it), it.to_owned())));
+}
+
+/// One goes on without a helper that failed. In the picture of that press it is no failure any more: not in the list, not over the
+/// box, not in the block of the talk and not in a count, whoever started it. The same is there after a restart.
+#[test]
+fn a_helper_that_one_goes_on_without_is_no_failure_anywhere() {
+    for inside in [false, true] {
+        let mut w = World::new(1);
+        let t = w.thread(0, "The letter");
+        let [till, bank] = ["Till", "Bank"].map(|name| {
+            w.all[0].now += 1_000;
+            let it = w.thread_behind(name);
+            w.all[0].change(it, |it| {
+                (it.from, it.inside, it.mark, it.line) = (Some(t), inside, Mark::Stopped, "No answer".into());
+            });
+            it
+        });
+        for it in [till, bank] {
+            let did = tools::Did {
+                sign_in: None,
+                drew: None,
+                sorted: None,
+                leads: None,
+                shown: false,
+                what: tools::What::Helper,
+                thing: Some(it),
+                name: "One".into(),
+                no: None,
+                picture: None,
+                set: None,
+                said: Some(nova_model::Sending { id: ItemId::new(), line: "Look".into(), waits: true }),
+            };
+            w.all[0].add(t, Body::Did(did));
+        }
+        w.app.desk.go(View::Thing(t));
+        w.rest();
+        let list = |w: &World| {
+            let d = &w.app.desk;
+            d.helpers_in_order(t).into_iter().map(|it| (it.does.clone(), d.word_of(&it))).collect::<Vec<_>>()
+        };
+        let over = |w: &World| w.app.desk.helping(t).into_iter().map(|it| it.thing).collect::<Vec<_>>();
+        let block = |w: &World| {
+            let d = &w.app.desk;
+            let row = (0..d.rows(t)).filter_map(|at| d.row(t, at)).find(|it| matches!(it.is, Is::Job { .. })).unwrap();
+            let job = d.job(t, row.id, true);
+            let next = job.crew.iter().map(|it| it.next(t).len()).collect::<Vec<_>>();
+            (job.ends.failed, job.ends.done(), next)
+        };
+        assert_eq!(list(&w), [("Till".into(), "Failed"), ("Bank".into(), "Failed")]);
+        assert_eq!(block(&w), (2, 0, vec![2, 2]));
+
+        w.app.shows.clear();
+        w.app.desk.settle(till, true);
+        // The press alone: its engine has not heard of it yet.
+        let now = |w: &World, when: &str| {
+            assert_eq!(list(w), [("Till".into(), "Set aside"), ("Bank".into(), "Failed")], "{inside} {when}");
+            assert!(!over(w).contains(&Some(till)), "{inside} {when}");
+            let sign = |id| w.app.desk.entry(id).unwrap().sign;
+            assert_eq!((sign(till), sign(bank)), (Sign::None, Sign::Stopped), "{inside} {when}: its tab");
+            assert_eq!(block(w), (1, 0, vec![0, 2]), "{inside} {when}");
+        };
+        now(&w, "at once");
+        w.act();
+        assert!(w.app.shows.contains(&Show::Thing(t)), "{inside}: its session is not drawn again: {:?}", w.app.shows);
+        w.rest();
+        now(&w, "when the engine has it");
+        w.app.close_and_open(&mut w.all);
+        w.app.desk.go(View::Thing(t));
+        w.rest();
+        now(&w, "after a restart");
+
+        // Who works again is one like the others.
+        w.all[0]
+            .change(till, |it| (it.mark, it.settled, it.without) = (Mark::Working { work: Work::Think }, false, false));
+        w.rest();
+        assert_eq!(list(&w)[0], ("Till".into(), "Thinking"));
+    }
+}
+
+/// The calls of a program say how each helper ended. Of one that somebody goes on without the line over them counts no failure,
+/// and its own line has none.
+#[test]
+fn the_line_over_helpers_counts_no_failure_that_is_decided() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Uploads");
+    let run = Some(RunId(w.all[0].id()));
+    let all = ["Till", "Bank"].map(|name| {
+        let it = w.thread_behind(name);
+        w.all[0].change(it, |it| (it.from, it.inside, it.mark) = (Some(t), true, Mark::Stopped));
+        let call = Call {
+            tool: Tool::Agent,
+            target: name.into(),
+            helper: Some(it),
+            state: CallState::Failed,
+            out: "No answer".into(),
+            ..Call::default()
+        };
+        let item = w.all[0].item(t, run, Body::Call(call));
+        w.all[0].write(vec![], vec![item]);
+        it
+    });
+    // While nothing is said behind them they are the work that goes on.
+    let says = w.all[0].item(t, run, Body::Words { text: "That is all.".into(), done: true });
+    w.all[0].write(vec![], vec![says]);
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    let line = |w: &World| {
+        let at = |it: &Is| if let Is::Rest { about, .. } = it { Some(about.to_string()) } else { None };
+        w.rows(t).iter().find_map(at).unwrap()
+    };
+    assert_eq!(line(&w), "0 of 2 helpers done, 2 failed");
+    let id = w.app.desk.row_ids(t).next().unwrap().0;
+    w.app.desk.unfold(t, id);
+    w.app.desk.settle(all[0], true);
+    for when in ["at once", "when the engine has it"] {
+        w.act();
+        assert_eq!(line(&w), "0 of 2 helpers done, 1 failed, 1 set aside", "{when}");
+        let of = |it| if let Is::Work(it) = it { Some((it.wrong.is_some(), it.result.to_owned())) } else { None };
+        let each: Vec<_> = w.rows(t).into_iter().filter_map(of).collect();
+        assert_eq!(each, [(false, "Set aside".into()), (true, String::new())], "{when}");
+        w.rest();
+    }
 }
 
 /// It opens by itself while they work, and folds when the window says that nobody is disturbed. What the person chose stays,
@@ -8302,6 +8438,130 @@ fn a_session_is_found_by_the_name_of_its_project() {
     assert_eq!(w.app.desk.hits().map(|it| it.thing).collect::<Vec<_>>(), [named, new, old]);
     // Its own words do not say why it is here, so the name of its project does.
     assert_eq!(w.app.desk.hits().nth(1).unwrap().around, "Granite maps");
+}
+
+/// What is settled is over, so whoever types finds what goes on before it, also when only its last line has the words. Whoever
+/// is settled while one reads the list stays where it stands.
+#[test]
+fn what_is_settled_is_found_last() {
+    let mut w = World::new(1);
+    let [over, open, says] = ["Granite maps", "More granite maps", "Hills"].map(|name| w.thread(0, name));
+    w.all[0].change(over, |t| (t.settled, t.touched) = (true, t.touched + 9000));
+    w.all[0].change(says, |t| t.line = "The granite maps are drawn".into());
+    w.rest();
+    let hits = |w: &World| w.app.desk.hits().map(|it| it.thing).collect::<Vec<_>>();
+    w.app.desk.find("granite maps");
+    w.act();
+    assert_eq!(hits(&w), [open, says, over]);
+    w.all[0].change(open, |t| t.settled = true);
+    w.rest();
+    assert_eq!(hits(&w), [open, says, over], "nobody typed");
+}
+
+/// Whoever settles one looks for it at the top, however long ago it was done, and on whichever computer it is.
+#[test]
+fn what_was_settled_last_is_the_first_of_the_settled() {
+    let mut w = World::new(2);
+    let early = w.thread(0, "Done early");
+    let late = w.thread(1, "Done late");
+    let old = w.thread(0, "Settled before the update");
+    let base = w.app.now;
+    w.all[0].change(early, |t| t.touched = base - 9_000);
+    w.all[1].change(late, |t| t.touched = base - 1_000);
+    w.all[0].change(old, |t| (t.settled, t.touched) = (true, base - 5_000));
+    w.rest();
+    let later = |w: &mut World| {
+        w.app.now += 1_000;
+        w.all.iter_mut().for_each(|it| it.now = w.app.now);
+    };
+    let press = |w: &mut World, id, settled| {
+        later(w);
+        w.app.desk.settle(id, settled);
+        // Its guess is there at once.
+        w.act();
+        let guess = w.app.desk.put_by();
+        w.rest();
+        assert_eq!(w.app.desk.put_by(), guess, "nothing jumps when the answer comes");
+        guess
+    };
+    press(&mut w, late, true);
+    assert_eq!(press(&mut w, early, true), [early, late, old]);
+    assert_eq!(press(&mut w, early, true), [early, late, old], "it was settled already");
+    // A helper of it ends, or a command.
+    later(&mut w);
+    let now = w.app.now;
+    w.all[1].change(late, |t| t.touched = now);
+    w.rest();
+    assert_eq!(w.app.desk.put_by(), [early, late, old]);
+    press(&mut w, late, false);
+    assert_eq!(press(&mut w, late, true), [late, early, old], "taken out and settled again it goes to the top");
+    later(&mut w);
+    w.app.desk.rename(old, "Another name");
+    w.rest();
+    assert_eq!(w.app.desk.thing(old).unwrap().name, "Another name");
+    assert_eq!(w.app.desk.put_by(), [late, early, old], "a name moves nothing");
+}
+
+/// The clocks of the computers are minutes apart, and that of another window too. The order is that of the presses all the same,
+/// in the guess, in the answer and in every window.
+#[test]
+fn the_settled_stand_in_the_order_of_the_presses_whatever_the_clocks_say() {
+    const MINUTE: Ms = 60_000;
+    let mut w = World::new(2);
+    let all: Vec<_> = (0..6).map(|n| w.thread(n % 2, &format!("Session {n}"))).collect();
+    let mut order: Vec<ThingId> = vec![];
+    for id in all {
+        w.app.now += 1_000;
+        (w.all[0].now, w.all[1].now) = (w.app.now + 4 * MINUTE, w.app.now - 7 * MINUTE);
+        w.app.desk.settle(id, true);
+        w.act();
+        order.insert(0, id);
+        assert_eq!(w.app.desk.put_by(), order, "the guess");
+        w.rest();
+        assert_eq!(w.app.desk.put_by(), order, "the answer");
+    }
+    // Whoever settles one at another window, whose clock is behind, finds it on top there and here.
+    let mut other = App::new(2, 2);
+    other.now = w.app.now - 11 * MINUTE;
+    other.settle(&mut w.all, &mut w.rng);
+    assert_eq!(other.desk.put_by(), order);
+    let id = order.remove(4);
+    for settled in [false, true] {
+        other.desk.settle(id, settled);
+        other.settle(&mut w.all, &mut w.rng);
+    }
+    order.insert(0, id);
+    assert_eq!(other.desk.put_by(), order);
+    w.rest();
+    assert_eq!(w.app.desk.put_by(), order);
+}
+
+/// Fifty presses in one moment, on five computers. Whichever answers first, nothing changes its place.
+#[test]
+fn fifty_settled_in_a_row_stay_where_they_are_in_whatever_order_the_answers_come() {
+    for seed in 1..6 {
+        let mut w = World::new(5);
+        w.rng = Rng(seed);
+        let all: Vec<_> = (0..50).map(|n| w.thread(n % 5, &format!("Session {n}"))).collect();
+        for (at, it) in w.all.iter_mut().enumerate() {
+            it.now = w.app.now + 90_000 * (at as Ms - 2);
+        }
+        for id in &all {
+            w.app.desk.settle(*id, true);
+            w.act();
+        }
+        let order: Vec<_> = all.into_iter().rev().collect();
+        assert_eq!(w.app.desk.put_by(), order);
+        let mut still = [false; 5];
+        while still.contains(&false) {
+            let at = w.rng.to(5);
+            still[at] = !w.app.step(&mut w.all, at, &mut w.rng);
+            w.act();
+            assert_eq!(w.app.desk.put_by(), order, "an answer of PC {at}");
+        }
+        w.rest();
+        assert_eq!(w.app.desk.put_by(), order);
+    }
 }
 
 /// Who reads the list or aims at a line of it keeps that where it is, whatever the sessions do meanwhile.
@@ -12791,7 +13051,7 @@ fn a_page_opened_after_its_session_tab_closed_waits_for_that_session() {
 #[test]
 fn what_ended_says_only_what_one_does_not_see() {
     use nova_desk::words::{Ends, end, helped};
-    let ends = Ends { all: 2, over: 2, failed: 0, stopped: 1 };
+    let ends = Ends { all: 2, over: 2, stopped: 1, ..Ends::default() };
     assert_eq!(
         (helped(ends, 900), helped(ends, 720_000)),
         ("1 of 2 helpers done, 1 stopped".into(), "1 of 2 helpers done, 1 stopped, 12 min".into())

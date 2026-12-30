@@ -471,7 +471,8 @@ impl Page {
             let over = now.group == before.group && now.above < before.above;
             (now.id, now.group, now.above) = (before.id, before.group, before.above - usize::from(over));
         }
-        all.into_iter().for_each(|id| d.settle(id, true));
+        // What is put away last stands first, so the first of them goes last.
+        all.into_iter().rev().for_each(|id| d.settle(id, true));
     }
 
     fn forget(&mut self, d: &mut Desk, id: MemoryId) {

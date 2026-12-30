@@ -28,7 +28,7 @@ pub const PLAN: &str = "Plan";
 pub const OWN_LIST: &str = "The agent's list";
 pub const MAKE_PLAN: &str = "Make it a plan";
 pub const CHANGES: &str = "Changes";
-pub const HELPERS: &str = "Who helps";
+pub const HELPERS: &str = "Helpers";
 /// What one that did not get to its end hears when it is to try again: by itself, or through its session.
 pub const GO_ON_HELPER: &str = "You did not get to your end. Look at what is there and go on.";
 pub const LETS_GO_ON: &str = "Go on from where you were.";
@@ -462,6 +462,9 @@ pub const THOUGHT: &str = "Thought";
 pub const HEARD: &str = "Heard from";
 pub const FAILED: &str = "failed";
 pub const HALTED: &str = "stopped";
+/// Of a helper that did not get to its end and is decided, alone and behind a number.
+pub const ASIDE: &str = "Set aside";
+pub const PUT_ASIDE: &str = "set aside";
 pub const CUT_OFF: &str = "cut off";
 /// In the place of a thing that an agent only had by its number.
 pub const GONE: &str = "something that is not there";
@@ -552,7 +555,7 @@ pub fn named(did: &Did) -> String {
     if let Some((_, rest)) = did.of_routine() {
         return rest.split_once(": ").map_or_else(|| rest.into(), |(when, what)| format!("{what}, {when}"));
     }
-    match &*did.name {
+    match did.called() {
         // The words of a letter, as they are.
         name if did.leads.is_some() => name.into(),
         name if end_of(name).is_some() => GONE.into(),
@@ -1113,6 +1116,8 @@ pub struct Ends {
     pub over: usize,
     pub failed: usize,
     pub stopped: usize,
+    /// They did not get to their end, and that is decided.
+    pub aside: usize,
 }
 
 impl Ends {
@@ -1127,6 +1132,7 @@ impl Ends {
             over: self.over + usize::from(over),
             failed: self.failed + usize::from(over && it == Fares::Stopped { failed: true }),
             stopped: self.stopped + usize::from(over && it == Fares::Stopped { failed: false }),
+            aside: self.aside + usize::from(over && it == Fares::Aside),
         }
     }
 
@@ -1135,7 +1141,7 @@ impl Ends {
     }
 
     pub fn done(self) -> usize {
-        self.over - self.failed - self.stopped
+        self.over - self.failed - self.stopped - self.aside
     }
 
     /// "5 of 8 done"
@@ -1159,8 +1165,13 @@ impl Ends {
         (self.stopped > 0).then(|| format!("{} {HALTED}", self.stopped))
     }
 
+    /// "1 set aside"
+    fn put_aside(self) -> Option<String> {
+        (self.aside > 0).then(|| format!("{} {PUT_ASIDE}", self.aside))
+    }
+
     pub fn rest(self) -> impl Iterator<Item = String> {
-        self.broke().into_iter().chain(self.halted())
+        self.broke().into_iter().chain(self.halted()).chain(self.put_aside())
     }
 }
 
@@ -1184,7 +1195,7 @@ impl Stand {
                 Fares::Works | Fares::Quiet => sum.works += 1,
                 Fares::Waits => sum.waits += 1,
                 Fares::Done => sum.done += 1,
-                Fares::Stopped { .. } => {}
+                Fares::Stopped { .. } | Fares::Aside => {}
             }
             sum.ends = sum.ends.with(it, over);
             sum
@@ -1215,7 +1226,8 @@ impl Stand {
         ];
         let goes = goes.into_iter().flatten().filter(|_| !self.over());
         let took = took_them(took).filter(|_| self.over());
-        self.ends.broke().into_iter().chain(goes).chain(self.ends.halted()).chain(took).collect::<Vec<_>>().join(", ")
+        let over = self.ends.halted().into_iter().chain(self.ends.put_aside());
+        self.ends.broke().into_iter().chain(goes).chain(over).chain(took).collect::<Vec<_>>().join(", ")
     }
 }
 

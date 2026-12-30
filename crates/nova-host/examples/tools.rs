@@ -906,7 +906,7 @@ async fn learns(p: &mut Place, data: &Path, part: usize) -> (bool, String) {
     p.w = Window::open(data);
     let began = Instant::now();
     for id in things.clone() {
-        p.w.ok(Act::Settle { id, settled: true }).await;
+        p.w.ok(Act::Settle { id, settled: true, at: None }).await;
     }
     done(p, data).await;
     let took = began.elapsed().as_secs();

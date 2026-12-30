@@ -192,6 +192,11 @@ pub fn follow(nova: &mut Nova, thing: ThingId, link: &str) {
     if does::chosen(link).is_some() {
         return super::names::follow(nova, thing, link);
     }
+    // Somebody who helps this session, by the name in an answer of it.
+    let named = Some(link).filter(|it| it.starts_with("nova:")).and_then(|it| nova.desk.named_by(thing, it));
+    if let Some(to) = named.filter(|it| nova.desk.thing(*it).is_some_and(|it| it.from == Some(thing))) {
+        return crate::helpers::shows(nova, thing, to);
+    }
     let far = !nova.desk.is_here(thing);
     if far && local(link).is_some() {
         return nova.tell(FAR);

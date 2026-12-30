@@ -632,7 +632,7 @@ impl Nova {
             let front = reached.unwrap_or(nova.desk.front());
             let words = match front {
                 View::Changes(thing) => changes::page_id(thing),
-                View::Helpers(of) => return helpers::focus(doc, of),
+                View::Helpers(of) => return helpers::focus(doc, nova, of),
                 View::Trace(thing) => crate::talk::trace::page_id(thing),
                 View::Plan(thing) => nova.see::<plans::Plans>().rests(thing),
                 view if files::of(nova, view).is_some_and(|it| files::draws(nova, it)) => {
@@ -873,7 +873,7 @@ impl Nova {
                     outs.extend(self.desk.take());
                 }
                 Out::Show(Show::Back { of, to, words }) => {
-                    helpers::tells_again(self, of, to, words);
+                    helpers::tells_again(self, of, &to, &words);
                     // Where they stand has to be drawn in this picture, so that the keyboard finds it.
                     outs.extend(self.desk.take());
                 }

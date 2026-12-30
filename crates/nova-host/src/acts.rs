@@ -246,9 +246,9 @@ pub fn perform(
                 decisions::chose(w, *id, &Does::Folder)?;
             }
         }
-        Act::Settle { id, settled } => {
+        Act::Settle { id, settled, at } => {
             let mut row = thing_of(w, *id)?;
-            row.settle(*settled);
+            row.pressed(*settled, at.unwrap_or(w.now));
             row.shut = *settled && row.from.is_some() && !row.is_thread();
             w.put_thing(row)?;
             if *settled {

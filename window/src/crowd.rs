@@ -304,13 +304,17 @@ fn who_stands_at_a_limit_says_when_it_goes_on_and_nothing_is_red() {
     assert_eq!(s.each(".list .wrong .name"), Vec::<String>::new());
     let names = s.each(".list .session .name");
     let states = s.each(".list .session .end");
-    // What is done has its sign there and no word.
+    let holds = |it: &stencil_ui::NodeId| s.window.ui.has_class(*it, "holds");
+    let holds: Vec<_> = s.all(".list .session").iter().map(holds).collect();
     let done: Vec<_> = s.all(".list .session").into_iter().map(|it| s.window.ui.has_class(it, "ready")).collect();
     assert_eq!((names.len(), states.len()), (done.len(), done.len()), "one of each for each row");
     let at = names.iter().position(|it| it == AGENTS[12].1);
     let at = at.unwrap_or_else(|| panic!("{} in {names:?} {states:?}", AGENTS[12].1));
     assert!(at > done.iter().rposition(|it| *it).unwrap(), "behind what is done: {names:?} {done:?}");
-    assert!(states[at + 1..].iter().all(|it| !it.contains(':') && it != "Waiting"), "and before the rest: {states:?}");
+    assert!(
+        states[at + 1..].iter().all(|it| !it.contains(':')) && !holds[at + 1..].contains(&true),
+        "and before the rest: {states:?}"
+    );
     // The new tab says the same, without the red sign, and so does Find.
     assert_eq!(s.all(".goes .cut").len(), 0, "{}", s.says(".goes"));
     assert!(s.each(".goes").iter().any(|it| it.contains(AGENTS[12].1) && it.contains(&end)), "{:?}", s.each(".goes"));

@@ -541,7 +541,7 @@ async fn a_session_that_nova_started_is_put_away_once_its_result_is_told() {
     w.until("it is back", |w| !w.thing(hotel).settled).await;
     w.until("it is put away again", |w| w.thing(hotel).settled && w.thing(hotel).line.contains("blue")).await;
     // Who brings it back keeps it.
-    w.ok(Act::Settle { id: hotel, settled: false }).await;
+    w.ok(Act::Settle { id: hotel, settled: false, at: None }).await;
     // Here the person has a word themselves.
     tell(&mut w, taxes, "say And in red").await;
     std::fs::write(at.join("go"), "").unwrap();

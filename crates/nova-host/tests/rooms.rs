@@ -343,7 +343,7 @@ async fn workspace_follows_sessions_across_creation_settlement_and_moves() {
     let (old, new, private) = (ThingId::new(), ThingId::new(), ThingId::new());
     owner.does(make(old, space, "Old")).await;
     owner.does(make(private, other, "Private")).await;
-    owner.does(Act::Settle { id: old, settled: true }).await;
+    owner.does(Act::Settle { id: old, settled: true, at: None }).await;
     let guest = PersonId::new();
     owner.does(Act::Room(DoRoom::Invite { workspace: true, thing: first, guest, may: May::Ask, see: See::All })).await;
     owner.does(Act::Room(DoRoom::Name { thing: first, name: "Blue".into() })).await;

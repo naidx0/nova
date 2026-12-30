@@ -4018,7 +4018,8 @@ fn bring(w: &mut Write, thing: ThingId, all: Vec<(Wait, Option<Answered>)>) -> R
         texts.push("What they changed lies in their copies. The tool say with take: true, to: all brings all of it into the project.".into());
     }
     let item = ItemId::new();
-    let away = crate::jobs::goes_away(w, thing)?;
+    let goes_away = crate::jobs::goes_away(w, thing)?;
+    let away = w.thing(thing)?.filter(|_| goes_away).map(|it| it.put_away());
     acts::say(w, thing, item, &texts.join("\n\n"), &[], None, Who::Agent(thing), How::Next, |_| true)?;
     let Some(mut said) = w.item(item)? else { return refuse(NoCode::Missing, "The message is gone.") };
     let attempt = crate::turn::Attempt::of(&said);
@@ -4028,9 +4029,9 @@ fn bring(w: &mut Write, thing: ThingId, all: Vec<(Wait, Option<Answered>)>) -> R
         }
         w.put_item(said)?;
     }
-    // The person put it away while its helpers worked. What they bring is heard, and it stays away.
-    if away {
-        w.change_thing(thing, |it| it.settled = true)?;
+    // The person put it away while its helpers worked. What they bring is heard, and it stays away, and where it was.
+    if let Some(at) = away {
+        w.change_thing(thing, |it| it.pressed(true, at))?;
     }
     let chain = w.chain(thing)?;
     w.set_chain(thing, Chain { hops: hops.max(chain.hops), ..chain })?;
@@ -4712,7 +4713,7 @@ fn talk(thing: &Thing, items: Vec<Item>, last: u64, news: impl FnOnce(Vec<Uuid>)
             Body::Did(did) => format!(
                 "{} {}{}",
                 did.verb(),
-                did.name,
+                did.called(),
                 match did.no.as_deref() {
                     Some(no) if did.found_nothing() => format!(" ({no})"),
                     Some(no) => format!(" (refused: {no})"),
@@ -5233,6 +5234,27 @@ fn helper_answer_keeps_its_words_and_source_past_200_items() -> Result<()> {
 mod typed_words {
     use super::*;
     use nova_store::Store;
+
+    /// It was called "black" when "Black" was the name of another look.
+    #[test]
+    fn a_step_from_before_says_the_look_by_its_name_of_today() {
+        let id = ThingId::new();
+        let thing = Thing::new(id, nova_model::WorkspaceId::new(), Kind::Thread { pick: None }, "Clerk".into(), 1);
+        let said = |n, name: &str| Item {
+            id: ItemId::new(),
+            thing: id,
+            n,
+            rev: 1,
+            at: 1,
+            run: None,
+            stands: None,
+            body: Body::Did(step(What::Set, None, name.into())),
+        };
+        let says = talk(&thing, vec![said(2, "frame to Black"), said(1, "frame to black")], 2, |all| {
+            all.into_iter().collect()
+        });
+        assert!(says.contains("1 Set frame to Ultra black") && says.contains("2 Set frame to Black"), "{says}");
+    }
 
     #[test]
     fn typed_words_that_somebody_changed_are_typed_no_more() {
