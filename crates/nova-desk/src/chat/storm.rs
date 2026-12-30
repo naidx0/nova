@@ -411,7 +411,7 @@ impl World {
             Op::PressAny(s) if !self.chat.items.is_empty() => {
                 let l = &mut Luck(s);
                 let item = self.chat.items[l.to(self.chat.items.len() as u64) as usize].id;
-                let part = [Part::Rest, Part::Older, Part::Fold, Part::Item, Part::Kind, Part::Chapter, Part::Job]
+                let part = [Part::Rest, Part::Live, Part::Fold, Part::Item, Part::Kind, Part::Chapter, Part::Job]
                     [l.to(7) as usize];
                 self.chat.unfold(RowId { item, part });
             }

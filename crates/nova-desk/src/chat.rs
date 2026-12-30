@@ -3087,8 +3087,13 @@ mod tests {
         let words = |rev, text: &str| item(2, rev, Some(1), Body::Words { text: text.into(), done: true });
         let thought = Body::Thought { text: "It could be the till".into(), took: Some(900) };
         chat.take(vec![item(1, 1, Some(1), thought), words(1, "Both of you.")]);
-        let more =
-            [put_to_work(3), put_to_work(4), call(Tool::Read, CallState::Done), call(Tool::Run, CallState::Failed)];
+        // The newest few stand one by one, and those before them in the line.
+        let steps = [Tool::Read, Tool::Run, Tool::Search, Tool::Write, Tool::Web, Tool::Read, Tool::Run];
+        let step = |(at, tool)| {
+            let Body::Call(it) = call(tool, CallState::Failed) else { unreachable!() };
+            Body::Call(Call { target: format!("{at}"), ..it })
+        };
+        let more = [put_to_work(3), put_to_work(4)].into_iter().chain((0..).zip(steps).map(step));
         chat.take((3..).zip(more).map(|(n, body)| item(n, 1, Some(1), body)).collect());
         chat.unfold(chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest).expect("the line of the work"));
         stands_once(&mut chat, vec![words(2, "Both of you, please.")]);
@@ -3106,9 +3111,11 @@ mod tests {
         };
         let step = |n, tool| item(n, 1, Some(1), call(tool, CallState::Failed));
         let thought = |n| item(n, 1, Some(1), Body::Thought { text: format!("Thought {n}"), took: Some(900) });
-        chat.take(vec![look(1), step(2, Tool::Run), step(3, Tool::Write), look(4)]);
+        // The newest few stand one by one, and those before them in the line.
+        let steps = [Tool::Run, Tool::Write, Tool::Read, Tool::Search, Tool::Web];
+        chat.take([look(1)].into_iter().chain((2..).zip(steps).map(|(n, tool)| step(n, tool))).collect());
         chat.unfold(chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest).expect("the line of the steps"));
-        stands_once(&mut chat, vec![thought(5), item(6, 1, Some(1), put_to_work(6)), thought(7)]);
+        stands_once(&mut chat, vec![look(7), thought(8), item(9, 1, Some(1), put_to_work(9)), thought(10)]);
     }
 
     #[test]
@@ -3119,10 +3126,10 @@ mod tests {
         let before = [put_to_work(1), call(Tool::Read, CallState::Done), put_to_work(3)];
         chat.take((1..).zip(before).map(|(n, body)| item(n, 1, Some(1), body)).collect());
         chat.take(vec![runs(1, CallState::Failed)]);
+        chat.take(vec![item(5, 1, Some(1), words)]);
         // The one that was put to work in between has no row of its own, so the line of both steps opens.
         let line = chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest);
         chat.unfold(line.expect("the line of both steps"));
-        chat.take(vec![item(5, 1, Some(1), words)]);
         stands_once(&mut chat, vec![runs(2, CallState::Done)]);
     }
 
