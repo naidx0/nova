@@ -1,0 +1,330 @@
+//! What the system's engine keeps for a site, told and taken in the words that `signing.rs` has for it on every system.
+
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::ptr::NonNull;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2_app_kit::NSModalPanelRunLoopMode;
+use objc2_foundation::*;
+use objc2_web_kit::{WKHTTPCookieStore, WKWebsiteDataRecord, WKWebsiteDataStore};
+use serde_json::{Value, json};
+
+use super::both::{Page, Timer};
+use super::{Inner, Pages};
+use crate::signins::{Came, Cookie, Named, SameSite, Took};
+use crate::signs::{LASTS, signed_in};
+use crate::{PageId, Profile, site_of};
+
+/// Stands for the store itself among the pages.
+const NOBODY: PageId = PageId(0);
+
+/// So long after a page came, or its form went, it is looked at what the site keeps: it keeps several things in a row.
+pub const SOON: Duration = Duration::from_millis(700);
+/// And so long after a press: many a site signs in on the page that is there already.
+pub const LATER: Duration = Duration::from_secs(5);
+/// So long Nova waits for the engine when it closes.
+const CLOSES: Duration = Duration::from_secs(1);
+
+impl Inner {
+    /// The engine can say when a site keeps something, but stops saying it after a few seconds. So it is looked at when
+    /// something happened that can be a sign-in.
+    pub fn looks_in(self: &Rc<Self>, time: Duration) {
+        let left = |timer: &Retained<NSTimer>| timer.fireDate().timeIntervalSinceNow();
+        let sooner = self.timers.borrow().get(&(NOBODY, Timer::Kept)).is_some_and(|it| left(it) <= time.as_secs_f64());
+        if !sooner {
+            self.timer(NOBODY, Timer::Kept, time);
+        }
+    }
+
+    /// What a site means to end with the browser lasts: the person closes Nova, their tabs come back, and they never meant to
+    /// sign out. Every browser that opens its tabs again does the same. Says how many answers of the engine are still to come.
+    pub fn makes_last(&self) -> Rc<Cell<usize>> {
+        let open = Rc::new(Cell::new(0));
+        let Some(cookies) = self.cookies.get() else { return open };
+        let one = |open: &Rc<Cell<usize>>| {
+            let open = open.clone();
+            open.set(open.get() + 1);
+            RcBlock::new(move || open.set(open.get() - 1))
+        };
+        let (to, waits, all_there) = (cookies.clone(), open.clone(), one(&open));
+        let there = RcBlock::new(move |all: NonNull<NSArray<NSHTTPCookie>>| {
+            // SAFETY: the engine hands over a live list.
+            let all = unsafe { all.as_ref() };
+            for cookie in all.iter().filter(|cookie| cookie.isSessionOnly()) {
+                let Some(its) = cookie.properties() else { continue };
+                let its = NSMutableDictionary::dictionaryWithDictionary(&its);
+                // SAFETY: names of the system's and what it wants for them, on the main thread.
+                unsafe {
+                    its.removeObjectForKey(NSHTTPCookieDiscard);
+                    its.insert(NSHTTPCookieExpires, &NSDate::dateWithTimeIntervalSinceNow(LASTS));
+                    if let Some(cookie) = NSHTTPCookie::cookieWithProperties(&its) {
+                        to.setCookie_completionHandler(&cookie, Some(&one(&waits)));
+                    }
+                }
+            }
+            all_there.call(());
+        });
+        // SAFETY: on the main thread, where the answer comes too.
+        unsafe { cookies.getAllCookies(&there) };
+        open
+    }
+
+    /// Nova closes, and what a site renewed a moment ago is to last too. The engine answers in milliseconds, or never.
+    pub fn makes_last_now(&self) {
+        let (open, end) = (self.makes_last(), Instant::now() + CLOSES);
+        while open.get() > 0 && Instant::now() < end {
+            let soon = NSDate::dateWithTimeIntervalSinceNow(0.01);
+            // SAFETY: the name of a mode of the system's. In this one a window hears nothing of the person any more.
+            NSRunLoop::currentRunLoop().runMode_beforeDate(unsafe { NSModalPanelRunLoopMode }, &soon);
+        }
+    }
+
+    /// Takes away everything that the site of this address keeps for the person.
+    pub fn forgets(&self, address: &str) {
+        let (Ok(store), Some(site)) = (self.store(Profile::Mine), site_of(address)) else { return };
+        // The engine calls it by its name alone.
+        let site = site.split(':').next().unwrap_or_default().to_owned();
+        // SAFETY: on the main thread, where the answers come too; the engine hands over a live list.
+        unsafe {
+            let (kinds, from) = (WKWebsiteDataStore::allWebsiteDataTypes(self.main), store.clone());
+            let what = kinds.clone();
+            let there = RcBlock::new(move |all: NonNull<NSArray<WKWebsiteDataRecord>>| {
+                let its: Vec<_> = all.as_ref().iter().filter(|it| it.displayName().to_string() == site).collect();
+                let its = NSArray::from_retained_slice(&its);
+                from.removeDataOfTypes_forDataRecords_completionHandler(&what, &its, &RcBlock::new(|| {}));
+            });
+            store.fetchDataRecordsOfTypes_completionHandler(&kinds, &there);
+        }
+    }
+}
+
+impl Pages {
+    /// Takes in what the person has in another browser. A site where they are signed in here stays as it is. The answer comes
+    /// when the engine was asked for all of them again, and only then a copy may be forgotten.
+    pub fn takes_in(&self, new: Vec<Cookie>, done: impl FnOnce(Result<Took, String>) + 'static) {
+        let inner = self.0.clone();
+        let store = match inner.store(Profile::Mine) {
+            // SAFETY: a live store, on the main thread.
+            Ok(store) => unsafe { store.httpCookieStore() },
+            Err(why) => return done(Err(why)),
+        };
+        let to = store.clone();
+        has(&store, move |all| {
+            let own = by_site(all.iter().map(|it| (it.domain().to_string(), told(it))));
+            let is_in = |site: &str| {
+                let known = inner.sites.borrow().at(&format!("https://{site}")).is_some();
+                known || own.get(site).is_some_and(|its| !signed_in(&json!({ "cookies": its })).is_empty())
+            };
+            let (mut took, mut goes) = (Took::default(), vec![]);
+            for it in new {
+                match site_at(&it.host) {
+                    Some(site) if is_in(&site) => took.kept.push(site),
+                    _ => goes.push(it),
+                }
+            }
+            took.kept.sort();
+            took.kept.dedup();
+            puts(to, goes, vec![], took, true, done);
+        });
+    }
+
+    /// Takes them out again, whatever is in them by now.
+    pub fn takes_out(&self, all: Vec<Named>) {
+        // SAFETY: a live store, on the main thread.
+        let Ok(store) = self.0.store(Profile::Mine).map(|it| unsafe { it.httpCookieStore() }) else { return };
+        let from = store.clone();
+        has(&store, move |there| {
+            let all: std::collections::HashSet<_> = all.into_iter().collect();
+            let named = |it: &NSHTTPCookie| [it.domain(), it.path(), it.name()].map(|it| it.to_string());
+            there.iter().filter(|it| all.contains(&named(it))).for_each(|it| {
+                // SAFETY: as above.
+                unsafe { from.deleteCookie_completionHandler(it, None) }
+            });
+        });
+    }
+}
+
+fn site_at(host: &str) -> Option<String> {
+    site_of(&format!("https://{}", host.trim_start_matches('.')))
+}
+
+fn by_site(all: impl Iterator<Item = (String, Value)>) -> BTreeMap<String, Vec<Value>> {
+    let mut each: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (host, mut it) in all {
+        it["domain"] = json!(host);
+        if let Some(site) = site_at(&host) {
+            each.entry(site).or_default().push(it);
+        }
+    }
+    each
+}
+
+/// Where one is signed in at a site, by what came of it. The marks have to go to that very address: it is asked for them
+/// later, and without one of them it would say that one is signed out.
+fn came_at(site: String, its: &[Value]) -> Came {
+    let host = |it: &Value| it["domain"].as_str().unwrap_or_default().trim_start_matches('.').to_owned();
+    let says = |its: &[&Value]| signed_in(&json!({ "cookies": its }));
+    let Some(at) = its.iter().find(|it| !says(&[it]).is_empty()).map(host) else {
+        return Came { address: format!("https://{site}"), site, marks: vec![] };
+    };
+    let goes = |it: &&Value| {
+        let own = host(it);
+        own == at || it["domain"].as_str().is_some_and(|it| it.starts_with('.')) && at.ends_with(&format!(".{own}"))
+    };
+    let mut marks = says(&its.iter().filter(goes).collect::<Vec<_>>());
+    marks.sort();
+    marks.dedup();
+    Came { site, address: format!("https://{at}"), marks }
+}
+
+/// All that the engine has.
+fn has(store: &WKHTTPCookieStore, then: impl FnOnce(Vec<Retained<NSHTTPCookie>>) + 'static) {
+    let then = Cell::new(Some(then));
+    let there = RcBlock::new(move |all: NonNull<NSArray<NSHTTPCookie>>| {
+        // SAFETY: the engine hands over a live list.
+        then.take().into_iter().for_each(|then| then(unsafe { all.as_ref() }.to_vec()));
+    });
+    // SAFETY: on the main thread, where the answer comes too.
+    unsafe { store.getAllCookies(&there) };
+}
+
+/// Puts them in and looks what is there. What is missing gets one more try.
+fn puts(
+    store: Retained<WKHTTPCookieStore>,
+    new: Vec<Cookie>,
+    mut came: Vec<(String, Value)>,
+    mut took: Took,
+    again: bool,
+    done: impl FnOnce(Result<Took, String>) + 'static,
+) {
+    let made: Vec<_> = new.iter().filter_map(made).collect();
+    let (open, to) = (Rc::new(Cell::new(made.len() + 1)), store.clone());
+    let then = Cell::new(Some(move || {
+        let from = to.clone();
+        has(&from, move |all| {
+            let sign = |it: &NSHTTPCookie| [it.domain(), it.path(), it.name(), it.value()].map(|it| it.to_string());
+            let there: BTreeMap<_, _> = all.iter().map(|it| (sign(it), it)).collect();
+            let its = |it: &Cookie| there.get(&[&it.host, &it.path, &it.name, it.value.words()].map(String::from));
+            for it in &new {
+                if let Some(one) = its(it) {
+                    came.push((it.host.clone(), told(one)));
+                    took.cookies.push([&it.host, &it.path, &it.name].map(String::from));
+                }
+            }
+            let left: Vec<_> = new.iter().filter(|it| its(it).is_none()).cloned().collect();
+            if again && !left.is_empty() {
+                return puts(to, left, came, took, false, done);
+            }
+            took.missing = left.len();
+            took.sites = by_site(came.into_iter()).into_iter().map(|(site, its)| came_at(site, &its)).collect();
+            done(Ok(took));
+        });
+    }));
+    let one = RcBlock::new(move || {
+        open.set(open.get() - 1);
+        if open.get() == 0 {
+            then.take().into_iter().for_each(|then| then());
+        }
+    });
+    // SAFETY: on the main thread, where each answer comes too.
+    made.iter().for_each(|it| unsafe { store.setCookie_completionHandler(it, Some(&one)) });
+    // Also without any there is an answer.
+    one.call(());
+}
+
+/// As the engine has them. One that goes with the browser lasts as long as Nova's own do: see `makes_last`.
+fn made(it: &Cookie) -> Option<Retained<NSHTTPCookie>> {
+    let its = NSMutableDictionary::<NSHTTPCookiePropertyKey, AnyObject>::new();
+    let ends = match it.ends {
+        Some(ends) => NSDate::dateWithTimeIntervalSince1970(ends as f64),
+        None => NSDate::dateWithTimeIntervalSinceNow(LASTS),
+    };
+    let words = NSString::from_str;
+    // SAFETY: names of the system's and what it wants for them.
+    unsafe {
+        its.insert(NSHTTPCookieDomain, &words(&it.host));
+        its.insert(NSHTTPCookiePath, &words(&it.path));
+        its.insert(NSHTTPCookieName, &words(&it.name));
+        its.insert(NSHTTPCookieValue, &words(it.value.words()));
+        its.insert(NSHTTPCookieExpires, &ends);
+        if it.secure {
+            its.insert(NSHTTPCookieSecure, &words("TRUE"));
+        }
+        // The system has no name for this one, and knows it.
+        if it.http_only {
+            its.insert(&*words("HttpOnly"), &words("TRUE"));
+        }
+        // To this engine one that says nothing goes everywhere, as one that says so.
+        match it.same_site {
+            Some(SameSite::Lax) => its.insert(NSHTTPCookieSameSitePolicy, NSHTTPCookieSameSiteLax),
+            Some(SameSite::Strict) => its.insert(NSHTTPCookieSameSitePolicy, NSHTTPCookieSameSiteStrict),
+            Some(SameSite::None) | None => {}
+        }
+        NSHTTPCookie::cookieWithProperties(&its)
+    }
+}
+
+impl Page {
+    fn store(&self) -> Option<Retained<WKWebsiteDataStore>> {
+        // SAFETY: a live view on its own thread.
+        self.view().map(|view| unsafe { view.configuration().websiteDataStore() })
+    }
+
+    /// The cookies that go to this address.
+    pub fn cookies(&self, address: &str, done: impl FnOnce(Value) + 'static) {
+        let url = NSURL::URLWithString(&NSString::from_str(address));
+        let (Some(store), Some(url)) = (self.store(), url) else { return done(Value::Null) };
+        let done = Cell::new(Some(done));
+        let there = RcBlock::new(move |all: NonNull<NSArray<NSHTTPCookie>>| {
+            // SAFETY: the engine hands over a live list.
+            let all = unsafe { all.as_ref() };
+            let its: Vec<_> = all.iter().filter(|cookie| goes_to(cookie, &url)).map(|cookie| told(&cookie)).collect();
+            done.take().into_iter().for_each(|done| done(json!({ "cookies": its })));
+        });
+        // SAFETY: on the main thread, where the answer comes too.
+        unsafe { store.httpCookieStore().getAllCookies(&there) };
+    }
+
+    pub fn lasts(&self, _: &str) {
+        if let Some((inner, store)) = self.up.upgrade().zip(self.store()) {
+            // SAFETY: a live store, on the main thread.
+            inner.cookies.get_or_init(|| unsafe { store.httpCookieStore() });
+            inner.looks_in(SOON);
+        }
+    }
+
+    /// Asks Nova's corner of the page itself.
+    pub fn corner(self: &Rc<Self>, ask: &str, done: impl FnOnce(Value) + 'static) {
+        let done = Cell::new(Some(done));
+        self.evaluate(&crate::signs::asks(ask), move |said| {
+            if let Some(done) = done.take() {
+                done(said);
+            }
+        });
+    }
+}
+
+/// Whether the engine sends it there. With a dot before its name it is for everything below that name.
+fn goes_to(cookie: &NSHTTPCookie, url: &NSURL) -> bool {
+    let words = |it: Option<Retained<NSString>>| it.map(|it| it.to_string().to_lowercase()).unwrap_or_default();
+    let (host, domain) = (words(url.host()), cookie.domain().to_string().to_lowercase());
+    let its = host == domain.trim_start_matches('.') || domain.starts_with('.') && host.ends_with(&domain);
+    let path = url.path().map(|path| path.to_string()).unwrap_or_default();
+    let safe = !cookie.isSecure() || words(url.scheme()) == "https";
+    its && safe && format!("{path}/").starts_with(&cookie.path().to_string())
+}
+
+fn told(cookie: &NSHTTPCookie) -> Value {
+    json!({
+        "name": cookie.name().to_string(),
+        "value": cookie.value().to_string(),
+        "httpOnly": cookie.isHTTPOnly(),
+        "session": cookie.isSessionOnly(),
+        "expires": cookie.expiresDate().map(|ends| ends.timeIntervalSince1970()),
+    })
+}
