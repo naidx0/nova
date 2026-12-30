@@ -399,14 +399,14 @@ impl Home {
             }
             // One at a time tries a new version. Whoever waited here looks again how it went.
             let _turn = self.lock("starting")?;
-            if self.now()? == now && self.attempt(id, args)?.is_some() {
+            if self.now()? == now && self.attempt(id, args, &|| false)?.is_some() {
                 return Ok(Start::Gone);
             }
         }
     }
 
-    /// The same for a program that nobody looks at.
-    pub fn counts_for(&self, me: &Path, args: &[OsString]) -> io::Result<Counts> {
+    /// The same for a program that nobody looks at. `told`: whether that one is to end, whatever is tried.
+    pub fn counts_for(&self, me: &Path, args: &[OsString], told: impl Fn() -> bool) -> io::Result<Counts> {
         let own = self.own(&fs::canonicalize(me)?);
         loop {
             let now = self.now()?;
@@ -419,7 +419,7 @@ impl Home {
             }
             let _turn = self.lock("starting")?;
             if self.now()? == now
-                && let Some(child) = self.attempt(id, args)?
+                && let Some(child) = self.attempt(id, args, &told)?
             {
                 return Ok(Counts::Tries(child));
             }
@@ -427,7 +427,7 @@ impl Home {
     }
 
     /// One start of a version that has not shown a window yet. It gives that program when somebody has a window now.
-    fn attempt(&self, id: Id, args: &[OsString]) -> io::Result<Option<Child>> {
+    fn attempt(&self, id: Id, args: &[OsString], told: &dyn Fn() -> bool) -> io::Result<Option<Child>> {
         let count = |by: fn(u32) -> u32| -> io::Result<Option<u32>> {
             let _lock = self.lock("lock")?;
             let mut now = self.now()?;
@@ -454,11 +454,18 @@ impl Home {
                 count(|n| n.saturating_sub(1))?;
                 return Ok(Some(child));
             }
+            let late = Instant::now() > until;
+            // The person or the system wants it to end, and that says nothing about this version.
+            if (ended.is_some() || late) && told() {
+                child.kill()?;
+                count(|n| n.saturating_sub(1))?;
+                return Ok(Some(child));
+            }
             if ended.is_some() {
                 count(|_| TRIES + 1)?;
                 return Ok(None);
             }
-            if Instant::now() > until {
+            if late {
                 child.kill()?;
                 child.wait()?;
                 return Ok(None);

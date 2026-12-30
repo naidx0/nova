@@ -59,9 +59,10 @@ pub fn serve(nova: &Nova, under: bool) -> Said<ExitCode> {
             }
         }
     }
+    let told = || ENDS.load(Ordering::Relaxed) || nova.stopped().exists();
     loop {
         nova.home.take().map_err(wrong)?;
-        let counts = nova.home.counts_for(&nova.me, &["serve".into(), UNDER.into()]).map_err(wrong)?;
+        let counts = nova.home.counts_for(&nova.me, &["serve".into(), UNDER.into()], told).map_err(wrong)?;
         if let Some(words) = nova.home.said() {
             log::says(&words);
         }
@@ -70,7 +71,7 @@ pub fn serve(nova: &Nova, under: bool) -> Said<ExitCode> {
             Counts::Other(program) => return Err(becomes(&program)),
             Counts::Tries(mut child) => {
                 let how = child.wait().map_err(wrong)?;
-                if ENDS.load(Ordering::Relaxed) || nova.stopped().exists() {
+                if told() {
                     return Ok(ExitCode::SUCCESS);
                 }
                 if !how.success() {

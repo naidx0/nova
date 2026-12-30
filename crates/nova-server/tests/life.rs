@@ -75,7 +75,7 @@ fn a_version_that_was_stopped_while_it_was_tried_is_no_bad_one() {
         if how == "stop" {
             it.well("stop");
         } else {
-            for serves in String::from_utf8(finds(".*nova serve $|^/there/is/none")).unwrap().lines() {
+            for serves in String::from_utf8(finds(".*nova serve$")).unwrap().lines() {
                 Command::new("kill").arg(serves).status().unwrap();
             }
             until("its end", || serve(&it) == 0);

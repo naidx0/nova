@@ -759,11 +759,13 @@ fn one_without_a_window_is_told_which_program_counts_and_holds_the_new_one_that_
     t.home.bring(&inside(&first), version("0.1.0")).unwrap();
     let one = t.home.program(t.home.now().unwrap().now.unwrap());
     let args = ["serve".into()];
-    assert!(matches!(t.home.counts_for(&inside(&first), &args).unwrap(), Counts::Other(it) if it == inside(&one)));
-    assert!(matches!(t.home.counts_for(&inside(&one), &args).unwrap(), Counts::Here));
+    assert!(
+        matches!(t.home.counts_for(&inside(&first), &args, || false).unwrap(), Counts::Other(it) if it == inside(&one))
+    );
+    assert!(matches!(t.home.counts_for(&inside(&one), &args, || false).unwrap(), Counts::Here));
     t.home.shown(&inside(&one)).unwrap();
     t.home.bring(&inside(&second), version("0.2.0")).unwrap();
     // It ends without a word, so the one before it counts again and nobody holds anything.
-    assert!(matches!(t.home.counts_for(&inside(&one), &args).unwrap(), Counts::Here));
+    assert!(matches!(t.home.counts_for(&inside(&one), &args, || false).unwrap(), Counts::Here));
     assert_eq!(t.home.is_bad(), Some(version("0.2.0")));
 }
