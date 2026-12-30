@@ -146,15 +146,15 @@
 .need-acts.tall + .need-own { margin-top: -48px; }
 .need-acts.tall + .need-own .types { padding-right: 44px; }
 .need-acts.tall .need-dots { position: relative; z-index: 1; }
-.need-answers.tall { width: 100%; flex-direction: column; gap: 2px; }
+.need-answers.tall { width: 100%; flex-direction: column; gap: 4px; }
 /* As they are at the box: a row each with its key before it, and what it means behind it, or under it without the room. */
-.need-answers.tall .need-answer { position: relative; width: 100%; height: auto; min-height: 32px; padding: 5px 10px 5px 32px; border-radius: 10px; text-align: left; white-space: normal; }
-.need-answers.tall.need-bare .need-answer { padding-left: 10px; }
-.need-answers.tall .need-answer:not([data-does="answer"]) { background: none; }
-.need-answers.tall .need-answer:is(:hover, [aria-checked="true"]):not([data-does="answer"]) { background: var(--soft); }
+.need-answers.tall .need-answer { position: relative; width: 100%; height: auto; min-height: 36px; padding: 7px 14px 7px 38px; border-radius: 12px; text-align: left; white-space: normal; }
+.need-answers.tall.need-bare .need-answer { padding-left: 14px; }
+.need-answers.tall .need-answer:not([data-does="answer"]) { background: var(--soft); }
+.need-answers.tall .need-answer:is(:hover, [aria-checked="true"]):not([data-does="answer"]) { background: var(--soft-on); }
 .need-answers.tall .need-answer-words { flex-flow: row wrap; align-items: baseline; column-gap: 10px; }
 .need-answers.tall .need-note { font: var(--second); line-height: 20px; }
-.need-answers.tall .need-answer kbd { position: absolute; left: 5px; top: 7px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--key, var(--soft)); opacity: 1; }
+.need-answers.tall .need-answer kbd { position: absolute; left: 10px; top: 9px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--key, var(--soft)); opacity: 1; }
 .need-answer-words { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
 .need-note { font: var(--interface); color: var(--words3); }
 /* What else one can do. */

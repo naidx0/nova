@@ -16,8 +16,10 @@ pub mod came;
 mod card;
 mod chart;
 mod chat;
+mod command;
 pub mod connected;
 mod control;
+mod deeds;
 mod does;
 pub mod door;
 mod drafts;
@@ -38,6 +40,7 @@ mod holds;
 mod hops;
 mod inbox;
 mod jobs;
+mod kept;
 mod keys;
 pub mod known;
 mod leans;
@@ -68,6 +71,8 @@ pub mod skills;
 pub mod sorts;
 mod steers;
 mod story;
+pub use deeds::{Now, Uses};
+pub use story::BLOCK;
 mod swap;
 pub mod table;
 mod takes;
@@ -1965,10 +1970,9 @@ impl Desk {
 
     /// The first session that is settled of those that it helps.
     pub(crate) fn helped_one_settled(&self, it: &Thing) -> Option<ThingId> {
-        // One that was begun from a page is no helper of it, and does not go with it.
-        let away =
-            |id: &ThingId| self.thing(*id).is_some_and(|it| it.is_thread() && it.settled && it.mark != Mark::Asks);
-        self.above(it).find(away)
+        let away = |id: &ThingId| self.thing(*id).is_some_and(|it| it.settled && it.mark != Mark::Asks);
+        // A page is no session. One that was begun from it is no helper of it, and does not go with it.
+        self.above(it).take_while(|id| self.thing(*id).is_some_and(Thing::is_thread)).find(away)
     }
 
     /// Whom it helps, and whom that one helps.
@@ -3303,6 +3307,16 @@ impl Desk {
         self.chat(thing)?.prints()
     }
 
+    /// The talk itself says what this session does, right where its words come.
+    pub fn is_at_now(&self, thing: ThingId) -> bool {
+        self.chat(thing).is_some_and(Chat::is_at_now)
+    }
+
+    /// From where on the steps stand when the newest turn is put away, once that is over.
+    pub fn ends_from(&self, thing: ThingId) -> Option<u64> {
+        self.chat(thing)?.ends_from()
+    }
+
     /// The thought that streams in a session, or the last one until it speaks.
     pub fn thinks(&self, thing: ThingId) -> Option<Thinks<'_>> {
         self.chat(thing)?.thinks()
@@ -3693,6 +3707,16 @@ impl Desk {
             self.show(Show::Tabs);
         }
         self.hears_now();
+        // What failed further up in the newest turn is looked for, one page after the other.
+        let sight: Vec<_> = self.in_sight().into_iter().filter_map(View::thing).collect();
+        let mut cut = vec![];
+        for chat in &mut self.chats {
+            if chat.loaded() && !chat.coming() && !chat.paging && sight.contains(&chat.thing) && chat.misses() {
+                chat.sought = chat.from();
+                cut.push(chat.thing);
+            }
+        }
+        cut.into_iter().for_each(|it| self.scrolled_up(it));
         for chat in &mut self.chats {
             let thing = chat.thing;
             let splices = chat.splices();

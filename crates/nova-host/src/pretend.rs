@@ -1425,7 +1425,8 @@ impl Talk {
         Ok(())
     }
 
-    /// Each time it runs something is a step of its own, and what came of it is said as the real ones say it.
+    /// Each time it runs something is a step of its own, and what came of it is said as the real ones say it. How long it took it
+    /// does not say: it took no time at all.
     async fn call(&mut self, command: &str, runs: bool, times: u32) -> Result<(), End> {
         let (command, out) = command.split_once(" => ").unwrap_or((command, ""));
         let (command, why) = command.split_once(" ## ").unwrap_or((command, ""));
@@ -1442,7 +1443,6 @@ impl Talk {
             why: why.into(),
             result: if runs { String::new() } else { tests.unwrap_or("exit 0").into() },
             state: if runs { CallState::Running } else { CallState::Done },
-            took: (!runs).then_some(400),
             out,
             ..Call::default()
         };

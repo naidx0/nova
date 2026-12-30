@@ -833,12 +833,12 @@ async fn a_new_session_gets_its_project_and_model_and_one_looks_into_what_was_do
     assert_eq!(here["project"], "Print", "what stands under its name: {here}");
     let fold = screen["rows"].as_array().unwrap().iter().find(|it| it["fold"].is_string()).unwrap();
     phone.press(json!({"action":"unfold","thread":id,"row":fold["id"]}));
-    // Commands that stand together are one line first, which says what failed.
+    // What failed has a line of its own, which says how.
     let kind =
-        phone.screen()["rows"].as_array().unwrap().iter().find(|it| it["line"] == "Ran 2 commands").cloned().unwrap();
+        phone.screen()["rows"].as_array().unwrap().iter().find(|it| it["line"] == "Ran the tests").cloned().unwrap();
     assert_eq!(
         (&kind["result"], &kind["wrong"], &kind["inside"], &kind["open"]),
-        (&json!("1 failed"), &json!(true), &json!(1), &json!(false))
+        (&json!("2 failed"), &json!(true), &json!(2), &json!(false))
     );
     phone.press(json!({"action":"unfold","thread":id,"row":kind["id"]}));
     let of = |v: &Value| v["rows"].as_array().unwrap().iter().find(|it| it["thing"] == "npm test").cloned();
@@ -1530,6 +1530,7 @@ async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
     };
     open(&mut phone, &|it| it["fold"].is_string());
     open(&mut phone, &|it| it["line"] == "Build it");
+    open(&mut phone, &|it| it["line"] == "Built it");
     let rows = rows(&mut phone);
     println!("ROWS {}", json!(rows));
     let step = rows.iter().find(|it| it["thing"] == "npm run build").unwrap();
@@ -1538,6 +1539,119 @@ async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
     let made = rows.iter().find(|it| it["made"].is_array()).unwrap()["made"].as_array().unwrap();
     let is = |name: &str, n: u32| json!({"name":name, "kind":"Picture", "file":format!("/seen/{n}.png")});
     assert_eq!(made[..], [is("The list of the day", 2), is("The till, 50 s", 3), is("Charged twice", 4)]);
+}
+
+/// While the turn goes on what failed is as red as it is in the window, until the same goes well.
+#[tokio::test]
+async fn what_failed_is_red_on_the_phone_while_it_works() {
+    use nova_model::{Body, Call, CallState, Item, ItemId, RunId, Tool};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 73);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let (thing, run) = (serde_json::from_value(thread.clone()).unwrap(), Some(RunId::new()));
+    let ran = |target: &str, state, result: &str| {
+        let (target, result) = (target.into(), result.into());
+        Body::Call(Call { tool: Tool::Run, target, state, result, ..Call::default() })
+    };
+    let mut all = vec![ran("npm run deploy", CallState::Failed, "exit 2")];
+    all.extend(["rg a", "npm ci", "git status", "npm test"].map(|it| ran(it, CallState::Done, "")));
+    all.push(Body::Words { text: "I go on.".into(), done: true });
+    let item = |(n, body): (u64, Body)| Item {
+        id: ItemId::new(),
+        thing,
+        n,
+        rev: 900 + n,
+        at: n as i64 * 10_000,
+        run,
+        stands: None,
+        body,
+    };
+    let items: Vec<_> = (1..).zip(all).map(item).collect();
+    phone.desk.hear("web", Down::Items { thing, rev: 906, items, older: Some(false), anew: true });
+    let red = |phone: &mut Window| {
+        let rows = phone.screen()["rows"].as_array().unwrap().clone();
+        rows.into_iter().filter(|it| it["wrong"] == true).map(|it| it["result"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(red(&mut phone), ["exit 2"]);
+    let again = vec![item((7, ran("npm run deploy --silent", CallState::Done, "")))];
+    phone.desk.hear("web", Down::Items { thing, rev: 907, items: again, older: Some(false), anew: false });
+    assert_eq!(red(&mut phone), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn reader_what_one_opens_on_the_phone_shows_what_is_in_it() {
+    use nova_model::{Body, Call, CallState, Did, Ended, Item, ItemId, RunId, Tool, What};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 71);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let ran = |target: &str, state, result: &str, out: &str| {
+        Body::Call(Call {
+            tool: Tool::Run,
+            target: target.into(),
+            state,
+            result: result.into(),
+            out: out.into(),
+            ..Call::default()
+        })
+    };
+    let mut change = ran("src/pay.ts", CallState::Done, "", "@@ -1,2 +1,2 @@\n-const old = 1\n+const cents = 100\n");
+    if let Body::Call(it) = &mut change {
+        (it.tool, it.changes) = (Tool::Write, Some(nova_model::Changes { added: 1, removed: 1, ..Default::default() }));
+    }
+    let long =
+        "The price is a word there. It comes from the till, and the till sends it with a comma. So the sum is wrong.";
+    let all = [
+        words("Let me mend it."),
+        Body::Thought { text: long.into(), took: Some(900) },
+        change,
+        words("It is mended."),
+        Body::Ended(Ended { took: 90_000, ..Ended::default() }),
+    ];
+    let (thing, run) = (serde_json::from_value(thread.clone()).unwrap(), Some(RunId::new()));
+    let items = (1..)
+        .zip(all)
+        .map(|(n, body)| Item { id: ItemId::new(), thing, n, rev: 900, at: n as i64 * 10_000, run, stands: None, body })
+        .collect();
+    phone.desk.hear("web", Down::Items { thing, rev: 900, items, older: Some(false), anew: true });
+    let rows = |phone: &mut Window| phone.screen()["rows"].as_array().unwrap().clone();
+    let open = |phone: &mut Window, is: &dyn Fn(&Value) -> bool| {
+        let row = rows(phone).into_iter().find(|it| is(it)).unwrap();
+        phone.press(json!({"action":"unfold","thread":thread,"row":row["id"]}));
+    };
+    open(&mut phone, &|it| it["fold"].is_string());
+    if !rows(&mut phone).iter().any(|it| it["line"] == "pay.ts" || it["line"] == "src/pay.ts") {
+        open(&mut phone, &|it| it["line"].as_str().is_some_and(|it| it.starts_with("Mend")));
+    }
+    let row =
+        rows(&mut phone).into_iter().find(|it| it["line"].as_str().is_some_and(|it| it.ends_with("pay.ts"))).unwrap();
+    let before = rows(&mut phone).len();
+    phone.press(json!({"action":"unfold","thread":thread,"row":row["id"]}));
+    let after = rows(&mut phone);
+    println!("READER {}", serde_json::to_string_pretty(&after).unwrap());
+    assert!(after.iter().any(|it| it["id"] == row["id"] && it["open"] == true), "it says that it is open");
+    assert!(
+        after.len() > before || json!(after).to_string().contains("const cents"),
+        "it opened, and nothing more is there"
+    );
+    // A thought is cut in its line, and all of it is there once one opens it.
+    let thought = after.iter().find(|it| it["line"].as_str().is_some_and(|it| it.starts_with("The price is"))).unwrap();
+    assert_eq!((&thought["open"], &thought["whole"]), (&json!(false), &Value::Null));
+    phone.press(json!({"action":"unfold","thread":thread,"row":thought["id"]}));
+    let thought = rows(&mut phone).into_iter().find(|it| it["id"] == thought["id"]).unwrap();
+    assert_eq!((&thought["open"], &thought["whole"]), (&json!(true), &json!(long)));
 }
 
 /// What agents say to each other is the same line on the phone: the arrow, who to whom, and the words.

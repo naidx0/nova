@@ -280,7 +280,11 @@ pub fn tells(nova: &mut Nova, shown: impl Fn(ThingId) -> bool) {
         if let Some(whole) = page.and_then(|it| it.whole.as_mut()) {
             whole.style.clone_from(&style);
             whole.data = new.or_else(|| whole.data.take());
-            whole.why = why;
+            if whole.why != why {
+                whole.why = why;
+                // The line above it says so, and that one belongs to the files.
+                nova.my::<crate::files::Files>();
+            }
         }
         if told != Told::default() {
             seen(nova).pages.iter().for_each(|pages| pages.tells(id, &told, 0));
@@ -533,7 +537,9 @@ mod tests {
         });
         // It is not there any more: the page forgets it, and one reads why.
         std::fs::remove_file(works(&s).join("rooms.json")).unwrap();
-        s.until("why", |s| s.says(".file-lies") == "rooms.json is not in the folder of this session.");
+        s.until("that it is gone", |s| !web_of(s).open[&it].whole.as_ref().unwrap().why.is_empty());
+        // In the same picture. The line waited until something else changed there.
+        assert_eq!(s.says(".file-lies"), "rooms.json is not in the folder of this session.");
         assert_eq!(s.says(".file-line b"), "Rooms May", "and not where Nova keeps it");
         assert_eq!(web_of(&s).open[&it].whole.as_ref().unwrap().data.as_deref(), Some("null"));
     }

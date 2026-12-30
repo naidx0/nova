@@ -360,19 +360,25 @@ fn a_link_that_is_typed_in_goes_to_a_known_session_before_the_engine_answers() {
     let one = s.window.nova.here().unwrap();
     s.press("#new-tab");
     let new = s.window.nova.here();
-    s.window.nova.my::<Said>().listed = false;
-    s.say("nova://abcdef");
-    s.run(300.0);
+    // The engine of this test may say more of the first session at any time. At Enter it has said nothing yet.
+    let enter = |s: &mut Screen| {
+        s.window.nova.my::<Said>().listed = false;
+        s.key(stencil_ui::Key::Enter, Default::default());
+        s.run(300.0);
+    };
+    s.types("nova://abcdef");
+    s.for_an_agent();
+    enter(&mut s);
     assert_eq!((s.window.nova.here(), s.window.nova.note()), (new, Some(super::NOT_YET)));
     let field = s.one(&format!("#{}", crate::nova::box_id(new.unwrap())));
     assert_eq!(s.window.ui.input_value(field), "nova://abcdef", "it stays, for one more press");
     s.instead(&format!("nova://{}", nova_model::tools::short(one.0)));
-    s.key(stencil_ui::Key::Enter, Default::default());
-    s.run(300.0);
+    enter(&mut s);
     assert_eq!(s.window.nova.here(), Some(one));
     // Nothing is left that jumps somewhere later on.
     s.press("#new-tab");
     let new = s.window.nova.here();
+    s.window.nova.my::<Said>().listed = false;
     super::listed(&mut s.window.nova);
     s.run(300.0);
     assert_eq!(s.window.nova.here(), new);
