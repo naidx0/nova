@@ -7,8 +7,9 @@ use nova_desk::first::{
     Could, Wrong, did_not_install, did_not_sign_in, did_not_sign_out, is_kept, is_offline, went_wrong,
 };
 use nova_desk::known::{self, Use};
+use nova_desk::works;
 use nova_model::health::{Is, Part};
-use nova_model::{AgentInfo, Ms, ThingId};
+use nova_model::{AgentInfo, Ms, Pick, ThingId};
 use stencil_ui::{Document, NodeId, Sheet, sheet, ui};
 
 use crate::float::Under;
@@ -925,10 +926,39 @@ fn about(next: &Could, comes: bool) -> Option<&'static str> {
     (!it.is_empty()).then_some(it)
 }
 
+/// So many of them stand on a first page. All are in Connections.
+const LENDS: usize = 3;
+
+/// Another computer has somebody who can answer, so nothing has to be brought here first.
+fn lends(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
+    let all = works::lends(&nova.desk);
+    ui!(retain doc, at =>
+        <div class="minute-lends">
+            for it in all.iter().take(LENDS), key = it.agent.clone() {
+                <button id={format!("lends-{}", it.agent)} class="minute-plan minute-all" on:click={press({
+                    let it = it.clone();
+                    move |n| n.act_then_type(|d| {
+                        d.choose_computer(thing, it.computer);
+                        d.pick(thing, Pick { agent: it.agent.clone(), model: None, effort: None });
+                    })
+                })}>
+                    {|doc: &mut Document, at| mark(doc, at, marks::agent(&it.agent))}
+                    <span class="minute-name">{&it.label}<span class="minute-pays">{format!("Works while {} is on", nova.desk.nick(it.computer))}</span></span>
+                    <span class="minute-best">"Use it"</span>
+                </button>
+            }
+            if !all.is_empty() {
+                <button id="lends-all" class="act bare minute-else" on:click={press(|n| control::open(n, control::List::Connected))}>"All that works here"</button>
+            }
+        </div>
+    )
+}
+
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Stands) -> NodeId {
     match it {
         Stands::Asks(all) => ui!(retain doc, at =>
             <div class="minute-in">
+                {|doc: &mut Document, at| lends(doc, at, nova, thing)}
                 <h1 class="fresh-asks">"Which plan do you have?"</h1>
                 if let Some(it) = all.iter().find(|it| it.asks_what()) {
                     <button id={format!("could-{}", it.agent)} class="minute-plan minute-all" on:click={press({
@@ -1009,6 +1039,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
         ),
         Stands::Press { next, says, press: does, details: open, why } => ui!(retain doc, at =>
             <div class="minute-in one">
+                if open.is_none() { {|doc: &mut Document, at| lends(doc, at, nova, thing)} }
                 {|doc: &mut Document, at| mark(doc, at, sign_of(next))}
                 <h1 class="fresh-asks">{says}</h1>
                 if let Some(why) = why { <p class="minute-why" role="alert">{why}</p> }

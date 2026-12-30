@@ -28,6 +28,7 @@ pub mod now;
 #[cfg(test)]
 pub mod orchard;
 mod own;
+pub mod places;
 #[cfg(test)]
 mod places_tests;
 pub mod plus;
@@ -203,6 +204,9 @@ pub struct Page {
     asks_pull: Option<DecisionId>,
     through: Through,
     at: Option<At>,
+    /// The pointer is at the list of what works where, and the row that was chosen when it left.
+    under: bool,
+    left_at: Option<At>,
     open: Option<At>,
     field: Option<Field>,
     /// Something stands in the field for words to an agent.
@@ -308,6 +312,9 @@ impl Page {
                 Some(At::Connected(row)) => Some(row),
                 _ => None,
             };
+            // Only the keys that went there since the pointer left hold a row. A press leaves it chosen for ever.
+            self.left_at = self.left_at.filter(|_| self.left_at == self.at);
+            self.connected.still = self.under || self.at.is_some() && self.left_at.is_none();
             let turn = self.connected.turn(d, open, clock);
             self.asks.extend(turn.asks);
             due = turn.next;
@@ -406,7 +413,7 @@ impl Page {
     /// Everything the keys can go to in this list, from top to bottom.
     fn places(&self, d: &Desk) -> Vec<At> {
         if self.list == List::Connected {
-            return d.plugins.iter().map(|p| At::Plugin(p.id)).chain(connected::places(d, self)).collect();
+            return connected::places(d, self);
         }
         let rows = self.groups(d).into_iter().flat_map(|(_, rows)| rows);
         if self.list == List::Nova {
