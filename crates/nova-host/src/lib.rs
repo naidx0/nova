@@ -1054,9 +1054,9 @@ fn that_fit(items: &[Item], most: usize) -> usize {
 impl Host {
     /// Never within `write`: that holds it, and this would wait for ever, and all of Nova with it.
     #[track_caller]
-    fn core(&self) -> MutexGuard<'_, Core> {
+    fn core(&self) -> hunt::Held<'_> {
         debug_assert!(!WRITES.get(), "the core is held here already, by `write`");
-        lock(&self.core)
+        hunt::take(&self.core, std::panic::Location::caller())
     }
 
     /// Looks whenever something may have changed, until there is something to say. Nobody polls. What happens during a
@@ -2019,5 +2019,49 @@ impl Core {
             }
             !behind
         });
+    }
+}
+
+/// Only to measure: who holds the core, for how long, and how long they waited for it.
+pub mod hunt {
+    use super::{Core, Mutex, MutexGuard, lock};
+    use std::{collections::HashMap, panic::Location, sync::LazyLock, sync::atomic::{AtomicBool, Ordering}, time::Instant};
+
+    pub static ON: AtomicBool = AtomicBool::new(false);
+    #[derive(Default, Clone, Copy)]
+    pub struct Sum { pub times: u64, pub held: u64, pub most: u64, pub waited: u64, pub longest: u64 }
+    type All = HashMap<(&'static str, u32), Sum>;
+    static ALL: LazyLock<Mutex<All>> = LazyLock::new(Mutex::default);
+
+    pub(crate) struct Held<'a> { core: MutexGuard<'a, Core>, of: Option<(&'static Location<'static>, Instant, u64)> }
+
+    pub(super) fn take<'a>(it: &'a Mutex<Core>, by: &'static Location<'static>) -> Held<'a> {
+        if !ON.load(Ordering::Relaxed) {
+            return Held { core: lock(it), of: None };
+        }
+        let began = Instant::now();
+        let core = lock(it);
+        let now = Instant::now();
+        Held { core, of: Some((by, now, (now - began).as_nanos() as u64)) }
+    }
+    impl Drop for Held<'_> {
+        fn drop(&mut self) {
+            let Some((by, at, waited)) = self.of else { return };
+            let held = at.elapsed().as_nanos() as u64;
+            let mut all = lock(&ALL);
+            let it = all.entry((by.file(), by.line())).or_default();
+            it.times += 1;
+            it.held += held;
+            it.most = it.most.max(held);
+            it.waited += waited;
+            it.longest = it.longest.max(waited);
+        }
+    }
+    impl std::ops::Deref for Held<'_> { type Target = Core; fn deref(&self) -> &Core { &self.core } }
+    impl std::ops::DerefMut for Held<'_> { fn deref_mut(&mut self) -> &mut Core { &mut self.core } }
+    pub fn report() -> Vec<(String, Sum)> {
+        let mut all: Vec<_> = lock(&ALL).drain().map(|((file, line), it)| (format!("{file}:{line}"), it)).collect();
+        all.sort_by_key(|it| std::cmp::Reverse(it.1.held));
+        all
     }
 }

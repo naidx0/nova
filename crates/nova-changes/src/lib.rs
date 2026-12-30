@@ -142,6 +142,26 @@ struct Inner {
     going: HashSet<RunId>,
     /// Git knows who commits. Asked until it does.
     named: std::sync::atomic::AtomicBool,
+    /// Only to measure: the last look and when it began.
+    last: Option<(std::time::Instant, Moment)>,
+}
+
+/// Only to measure: how often git was asked how all lies.
+pub static LOOKS_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+impl Inner {
+    /// One look that began after somebody asked is as good as an own one.
+    fn shared(&mut self, asked: std::time::Instant) -> Result<Moment> {
+        let on = std::env::var("NOVA_SHARE").is_ok_and(|it| it == "1");
+        if on && let Some((began, moment)) = &self.last && *began >= asked {
+            return Ok(Moment { at: repo::now(), ..moment.clone() });
+        }
+        let began = std::time::Instant::now();
+        LOOKS_AT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let moment = self.repo.moment()?;
+        self.last = Some((began, moment.clone()));
+        Ok(moment)
+    }
 }
 
 /// What outlives the host, in one file.
@@ -264,7 +284,7 @@ impl Book {
         Self {
             root,
             is_repo,
-            inner: Mutex::new(Inner { repo, gh, state, going: HashSet::new(), named: Default::default() }),
+            inner: Mutex::new(Inner { repo, gh, state, going: HashSet::new(), named: Default::default(), last: None }),
             looks: Mutex::default(),
             pull: Mutex::default(),
         }
@@ -288,8 +308,9 @@ impl Book {
 
     /// A turn is about to begin: remembers how everything lies now.
     pub fn begins(&self, thing: ThingId, run: RunId) -> Result<()> {
+        let asked = std::time::Instant::now();
         let mut it = self.inner();
-        let before = it.repo.moment();
+        let before = it.shared(asked);
         it.state.missed.retain(|other| *other != thing);
         let before = match before {
             Ok(before) => before,
@@ -343,10 +364,11 @@ impl Book {
 
     /// The turn is over. Gives what is different though no step says so: a command wrote it.
     pub fn ends(&self, run: RunId) -> Result<Vec<Wrote>> {
+        let asked = std::time::Instant::now();
         let mut it = self.inner();
         it.going.remove(&run);
         let Some(job) = it.state.jobs.iter().rposition(|j| j.run == run) else { return Ok(vec![]) };
-        let after = it.repo.moment()?;
+        let after = it.shared(asked)?;
         let done = &mut it.state.jobs[job];
         let same = done.before.tree == after.tree && done.before.large == after.large;
         if same && (done.late || done.steps.is_empty()) {

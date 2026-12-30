@@ -14,6 +14,7 @@ mod browser;
 mod busy;
 mod changes;
 mod copies;
+mod crowd;
 mod cuts;
 mod decisions;
 mod decisions_storm;
