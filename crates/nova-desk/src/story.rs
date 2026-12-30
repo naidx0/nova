@@ -6,7 +6,9 @@ use crate::{
     chat::{Away, Chat, Made, Part, RowId, has_picture, is_blank, read_picture, was_stopped},
     words,
 };
-use nova_model::{AskKind, Body, Call, CallState, Changes, Item, ItemId, StepName, Tool, step_name, tools::What};
+use nova_model::{
+    AskKind, AskState, Body, Call, CallState, Changes, Item, ItemId, StepName, Tool, step_name, tools::What,
+};
 use std::collections::{HashMap, HashSet};
 
 /// So many lines stand there at once. The rest is behind one more.
@@ -49,9 +51,9 @@ fn call(item: &Item) -> Option<&Call> {
     if let Body::Call(call) = &item.body { Some(call) } else { None }
 }
 
-/// The person chose one of several ways. A yes to a command is a part of that command.
+/// The person chose one of several ways. A yes to a command is a part of that command, and what is still open stands by itself.
 fn decided(item: &Item) -> bool {
-    matches!(&item.body, Body::Ask(ask) if matches!(ask.kind, AskKind::Choice { .. }))
+    matches!(&item.body, Body::Ask(ask) if ask.state != AskState::Open && matches!(ask.kind, AskKind::Choice { .. }))
 }
 
 /// It opened a page, a file or a terminal.
