@@ -23,6 +23,10 @@ mod keys;
 mod seat;
 #[cfg(test)]
 mod storm;
+/// The before and after of each change, which is built in the version before too.
+#[cfg(test)]
+#[path = "../look_tests.rs"]
+mod look_tests;
 #[cfg(test)]
 pub mod tests;
 #[cfg(windows)]
