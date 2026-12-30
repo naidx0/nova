@@ -45,6 +45,8 @@ const STOPPED: &str = "It was stopped before.";
 
 /// How long one is asked whether it is there.
 const ASK: Duration = Duration::from_secs(3);
+/// So long one that hangs up each time is asked again.
+const HANGS_UP: Duration = Duration::from_millis(1500);
 const DIAL: Duration = Duration::from_secs(10);
 /// Rest between two tries to reach one, the last again and again.
 const RESTS: [u64; 6] = [200, 500, 1_000, 2_000, 5_000, 15_000];
@@ -1602,15 +1604,22 @@ impl Host {
             let repo = repo.clone();
             all.spawn(async move {
                 let asks = async {
-                    // A line that breaks looks like one that hangs up, so only one that does it each time is an older Nova.
-                    for _ in 0..2 {
+                    let begun = Instant::now();
+                    for tries in 1.. {
                         let there = looks(&peer, repo.clone(), stands).await;
-                        if there.is_ok() {
+                        // A line that breaks looks like one that hangs up, so only one that does it each time is an older
+                        // Nova.
+                        let enough = match there {
+                            Ok(_) => true,
+                            Err(OLDER) => begun.elapsed() > HANGS_UP,
+                            Err(_) => tries == 3,
+                        };
+                        if enough {
                             return there;
                         }
                         sleep(Duration::from_millis(100)).await;
                     }
-                    looks(&peer, repo, stands).await
+                    Err(AWAY)
                 };
                 let there = timeout(ASK, asks).await.unwrap_or(Err(AWAY));
                 Asked { route: tag(&peer), there, peer }

@@ -971,6 +971,9 @@ fn all(it: &Plan) -> String {
         if let By::Helper(pick) = &step.by {
             more(&pick.as_ref().map_or("helper".into(), |pick| format!("helper {}", plain(&pick.agent))));
         }
+        if let Some(on) = &step.on {
+            more(&format!("on {}", plain(&on.name)));
+        }
         if let Some(needs) = &step.needs {
             more(&if needs.is_empty() { "needs nothing".into() } else { format!("needs {}", numbers(needs)) });
         }
