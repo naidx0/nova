@@ -14,6 +14,7 @@ parent tells it. Those are ours that work in the folder that was made for this o
 
 Nova is asked nothing about its pages. Each page of this test tells its server twice a second that it runs. One that says so is live. One
 that says nothing any more while its tab is there sleeps, or was let go, and which of the two its own program tells: that is there or not.
+So each page is one of the three and never two. One whose tab was closed is none of them.
 No address and no title is printed.
 """
 import collections, http.server, statistics, threading, time
@@ -102,6 +103,26 @@ class Part:
         return rows, kinds, lacks
 
 
+def states(tabs, live, programs):
+    """Of so many pages, how many are live, asleep and let go. `programs`: what each program for pages has reserved, in MB. The engine keeps
+    one ready in which nothing is yet, so only one that holds the 20 MB of a page of this test is the program of one."""
+    held = sum(it > 20 for it in programs)
+    if held < live: raise SystemExit(f"NOT MEASURED: {live} pages run, and programs were found for {held}")
+    asleep = min(tabs, held) - live
+    return live, asleep, tabs - live - asleep
+
+
+def test():
+    """Three pages: one runs, one sleeps, and the program of one has ended."""
+    assert states(3, 1, [31.0, 28.5, 6.2]) == (1, 1, 1)
+    assert states(3, 3, [31.0, 28.5, 40.0, 6.2]) == (3, 0, 0)
+    assert states(3, 0, [28.0, 28.5, 40.0]) == (0, 3, 0)
+    assert states(3, 0, [6.2]) == (0, 0, 3)
+    try: states(5, 5, [])
+    except SystemExit: pass
+    else: raise AssertionError("five pages run, no program was found, and nobody says so")
+
+
 def beats(names):
     now = time.time()
     return sum(now - Site.beats.get(it, 0) < SILENT for it in names)
@@ -123,9 +144,8 @@ def once(program, turn, port):
             held, kinds, lacks = all_.holds()
             if tabs and not kinds: raise SystemExit("NOT MEASURED: pages run, and no program of WebView2 was found. There are: " + str([(it.pid, it.ppid(), it.name()) for it in psutil.process_iter() if "webview" in it.name().lower()]) + f", the window is {win.pid}. {lacks}")
             live = beats(names)
-            # The engine keeps a program ready in which nothing is yet. One with a page of this test holds its 20 MB, awake or not.
-            gone = max(0, tabs - sum(it > 20 for it in all_.pages))
-            rows[moment] = {"held": held, "kinds": dict(kinds), "live": live, "asleep": max(0, tabs - live - gone), "let go": gone, "tabs": tabs, "lacks": lacks}
+            live, asleep, gone = states(tabs, live, all_.pages) if tabs else (0, 0, 0)
+            rows[moment] = {"held": held, "kinds": dict(kinds), "live": live, "asleep": asleep, "let go": gone, "tabs": tabs, "lacks": lacks}
             print(f"PARTS {program.name:6} run {turn + 1}, {moment:24} " + ", ".join(f"{part} {n}: {own:.1f} own {asked:.1f} reserved" for part, (n, own, asked) in held.items())
                   + f"; of WebView2 {dict(kinds)}, {all_.alone} found by the folder alone; others {dict(all_.others)}; {tabs} tabs with pages: {live} live, {rows[moment]['asleep']} asleep, {rows[moment]['let go']} let go; programs of pages, reserved {[round(it) for it in sorted(all_.pages)]}" + "".join(f"; NOT READ {it}" for it in lacks), flush=True)
         time.sleep(3)
@@ -151,11 +171,11 @@ def once(program, turn, port):
         had = len(tabs())
         if had != MANY: raise SystemExit(f"{had} tabs with pages where there are {MANY}")
         while left := tabs():
-            # As a person does it who looks at it: first the tab, then its cross. It goes softly.
-            does(f'click "#{left[-1]["id"]}"', f'click "#{left[-1]["id"]} .cross"')
-            end = time.time() + 5
+            # A tab that is not in front has its cross only while the pointer is over it. So the page goes while it sleeps, as for a person.
+            does(f'hover "#{left[-1]["id"]}"', f'click "#{left[-1]["id"]} .cross"')
+            end = time.time() + 10
             while len(tabs()) >= len(left):
-                if time.time() > end: raise SystemExit(f"a tab did not close: {str(tabs()[-1])[:300]}")
+                if time.time() > end: raise SystemExit(f"tab {len(left)} of {MANY} was still there 10 s after its cross was pressed")
                 time.sleep(0.1)
         says("closed", 0)
         time.sleep(60)
@@ -165,6 +185,7 @@ def once(program, turn, port):
 
 
 def main(programs, rounds):
+    test()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
