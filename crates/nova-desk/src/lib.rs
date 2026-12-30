@@ -1159,9 +1159,6 @@ impl Desk {
             Reach::Here => host.seen = self.now,
         }
         host.trouble = words;
-        if host.refused() {
-            self.offers_no_more(h);
-        }
         self.keep_host(h);
         self.came_lost(h);
         self.reached(h);

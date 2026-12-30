@@ -779,8 +779,17 @@ impl Desk {
         Some((says, next.label.clone(), Pick { model: Some(next.id.clone()), effort, ..pick }))
     }
 
+    /// Why nothing can be chosen on the computer of this one: it took the pairing back.
+    fn shut(&self, thing: ThingId) -> Option<&str> {
+        let host = self.hosts.get(self.models_on(thing)?)?;
+        host.refused().then_some(&*host.trouble)
+    }
+
     /// What the computer of this thread offers. Those of another one come with that computer: `choose_computer`.
     fn offered_in(&self, thing: ThingId) -> Vec<Model> {
+        if self.shut(thing).is_some() {
+            return vec![];
+        }
         let (agents, h) = (self.agents_for(thing), self.models_on(thing).unwrap_or(usize::MAX));
         let of = |m: Model| {
             let agent = agents.iter().find(|it| it.name == m.agent);
@@ -794,6 +803,9 @@ impl Desk {
     }
 
     fn providers_in(&self, thing: ThingId) -> Vec<Provider> {
+        if self.shut(thing).is_some() {
+            return vec![];
+        }
         let h = self.models_on(thing).unwrap_or(usize::MAX);
         let one = |(at, it): (usize, &AgentInfo)| {
             // Whether it could be newer is nothing for here, as long as it works.
@@ -822,8 +834,9 @@ impl Desk {
         if self.thing(thing).is_some() || own.iter().all(|it| it.0 != h) {
             return vec![];
         }
-        let away =
-            own.into_iter().filter(|(at, it)| *at != h && it.reach == Reach::Away && self.hosts[*at].id.is_some());
+        // One that took the pairing back lends nothing, however long one waits.
+        let lends = |at: usize| self.hosts[at].id.is_some() && !self.hosts[at].refused();
+        let away = own.into_iter().filter(|(at, it)| *at != h && it.reach == Reach::Away && lends(*at));
         let of = |(at, it): (usize, Computer<'_>)| {
             let (nick, trouble) = (self.nick(at), &self.hosts[at].trouble);
             // One that answers and lets nobody in says why.
@@ -845,6 +858,9 @@ impl Desk {
 
     /// Why nothing stands in the list of one that works elsewhere: a copy here never shows the models of this computer.
     fn lacks_list(&self, thing: ThingId) -> Option<String> {
+        if let Some(why) = self.shut(thing) {
+            return Some(why.into());
+        }
         let on = self.works_on(self.thing(thing)?)?;
         let known = self.models_on(thing).and_then(|h| self.agents_at(h));
         known.is_none().then(|| words::models_elsewhere(&on.nick))
@@ -1000,13 +1016,6 @@ impl Desk {
 
     pub fn choosing(&self) -> Option<&Choosing> {
         self.choosing.as_ref()
-    }
-
-    /// This computer is none of the person's any more. The choice that is open begins anew without it.
-    pub(crate) fn offers_no_more(&mut self, h: usize) {
-        if let Some(c) = self.choosing.take_if(|c| c.all.iter().any(|it| it.computer == h)) {
-            self.choose_model_of(c.thing, c.waits);
-        }
     }
 
     pub fn close_models(&mut self) {

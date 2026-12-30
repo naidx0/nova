@@ -198,8 +198,15 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     no(&mut b);
     b.until("all three", |s| under(s, THERE).len() == 3);
     b.over_nothing();
+    // The list has the models of one computer, so a new session goes there first. One that is away stands at its end.
     let chooses = |s: &mut Screen| {
-        s.window.nova.act(|d| d.choose_model(nova_model::ThingId::new()));
+        let (new, d) = (nova_model::ThingId::new(), &s.window.nova.desk);
+        let there = d.own_computers().into_iter().map(|it| it.0).find(|at| d.nick(*at) == "Desk");
+        s.window.nova.act(|d| d.choose_model(new));
+        let away = s.window.nova.desk.choosing().unwrap().asleep.iter().any(|it| it.agent == "mine");
+        if let Some(at) = there.filter(|_| !away) {
+            s.window.nova.act(|d| d.choose_computer(new, at));
+        }
         let some = s.window.nova.desk.choosing().unwrap().all.iter().any(|it| it.agent == "mine");
         s.window.nova.act(|d| d.close_models());
         some

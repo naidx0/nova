@@ -661,11 +661,25 @@ fn heads(two: &Two) -> Vec<(Where, usize)> {
     two.list.groups(d).into_iter().map(of).collect()
 }
 
-/// The models of the Desk that a new session here can choose.
-fn from_there(two: &mut Two) -> usize {
-    let d = &mut two.app.desk;
-    d.choose_model(ThingId::new());
-    d.choosing().unwrap().all.iter().filter(|it| it.computer == DESK).count()
+/// What a new session here is offered of the Desk: its models once the session goes there, and at the end of the list its
+/// agents, as long as it is away.
+fn from_there(two: &mut Two) -> (usize, usize) {
+    let (d, new) = (&mut two.app.desk, ThingId::new());
+    d.choose_model(new);
+    let away = d.choosing().unwrap().asleep.iter().filter(|it| it.at == DESK).count();
+    if away > 0 || d.own_computers().iter().all(|it| it.0 != DESK) {
+        return (0, away);
+    }
+    d.choose_computer(new, DESK);
+    assert_eq!(d.host_for(new), DESK);
+    (of_the_desk(d), 0)
+}
+
+/// So many models of the Desk stand in the list that is open. There each of the agents has one that is called like it, and
+/// here none is installed and none has any.
+fn of_the_desk(d: &nova_desk::Desk) -> usize {
+    let of = |it: &&nova_desk::Model| AGENTS.contains(&&*it.agent) && it.id.as_ref() == Some(&it.agent);
+    d.choosing().unwrap().all.iter().filter(of).count()
 }
 
 #[test]
@@ -673,12 +687,12 @@ fn what_is_lent_stands_there_away_and_back_and_while_the_other_one_waits_for_a_y
     let mut two = lends_all();
     let was = heads(&two);
     assert_eq!(was, [(Where::Here, 1), (Where::There, 12)]);
-    assert_eq!(from_there(&mut two), 7);
+    assert_eq!(from_there(&mut two), (7, 0));
     two.cut(DESK);
-    assert_eq!((heads(&two), from_there(&mut two)), (was.clone(), 0), "away");
+    assert_eq!((heads(&two), from_there(&mut two)), (was.clone(), (0, 7)), "away");
     assert!(two.app.desk.absent(DESK).is_some());
     two.rest();
-    assert_eq!((heads(&two), from_there(&mut two)), (was.clone(), 7), "back");
+    assert_eq!((heads(&two), from_there(&mut two)), (was.clone(), (7, 0)), "back");
     let says = |two: &Two| {
         two.list.rows().iter().map(|row| two.list.stands(&two.app.desk, *row)).map(|it| (it.about, it.does)).collect()
     };
@@ -697,14 +711,14 @@ fn what_is_lent_stands_there_away_and_back_and_while_the_other_one_waits_for_a_y
 fn what_was_lent_is_gone_with_the_pairing() {
     for there in [true, false] {
         let mut two = lends_all();
-        assert_eq!(from_there(&mut two), 7);
+        assert_eq!(from_there(&mut two), (7, 0));
         let road = two.app.road(DESK);
         two.app.desk.hear(&road, Down::Bye { words: nova_model::NO_ENTRY.into() });
         if !there {
             two.app.desk.forget_computer(&road);
         }
-        let open = two.app.desk.choosing().is_some_and(|it| it.all.iter().any(|it| it.computer == DESK));
-        assert!(!open, "the choice that was open while it happened");
+        let open = (of_the_desk(&two.app.desk), two.app.desk.choosing().unwrap().asleep.len());
+        assert_eq!(open, (0, 0), "the choice that was open while it happened");
         two.list.turn(&two.app.desk, None, 103.0);
         let d = &two.app.desk;
         assert_eq!((heads(&two), works::plugins(d).len()), (vec![], 0), "one computer, as before the pairing");
@@ -713,6 +727,6 @@ fn what_was_lent_is_gone_with_the_pairing() {
         assert_eq!(left, [], "taken back there: {there}");
         assert!(works::lends(d).is_empty());
         assert_eq!(d.own_computers().len(), 1 + usize::from(there), "it says why, until one removes it here too");
-        assert_eq!(from_there(&mut two), 0);
+        assert_eq!(from_there(&mut two), (0, 0));
     }
 }
