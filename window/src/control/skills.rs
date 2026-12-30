@@ -36,7 +36,7 @@ pub struct One {
 }
 
 /// One that was taken away and can come back.
-struct Went {
+pub struct Went {
     id: SkillGoneId,
     project: WorkspaceId,
     key: u64,
