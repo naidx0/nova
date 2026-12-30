@@ -1446,9 +1446,13 @@ impl Host {
             }
             Get::Names { workspace, thing } => {
                 tokio::task::spawn_blocking(move || {
-                    let folder = host.write(Keep::Soon, |w| match w.thing(thing)?.and_then(|it| it.works) {
-                        Some(works) => Ok(works.into()),
-                        None => tools::folder_of(&host, w, workspace),
+                    let folder = host.write(Keep::Soon, |w| {
+                        let it = w.thing(thing)?;
+                        it.as_ref().map_or(Ok(()), tools::afar::lies_here)?;
+                        match it.and_then(|it| it.works) {
+                            Some(works) => Ok(works.into()),
+                            None => tools::folder_of(&host, w, workspace),
+                        }
                     });
                     let names = |at: PathBuf| Got::Names(Files::bare(at.display().to_string(), tools::names(&at)));
                     give(folder.map(names).map_err(failed));
@@ -1578,6 +1582,7 @@ impl Host {
                 tokio::task::spawn_blocking(move || {
                     let folders = host.write(Keep::Soon, |w| {
                         let Some(it) = w.thing(thing)? else { return Ok(vec![]) };
+                        tools::afar::lies_here(&it)?;
                         let beside = it.kind.file().and_then(|it| Some(PathBuf::from(it).parent()?.to_owned()));
                         let works = it.works.clone().map(PathBuf::from);
                         Ok(beside.into_iter().chain(works).chain([tools::works_in(&host, w, &it)?]).collect())

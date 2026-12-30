@@ -132,6 +132,14 @@ fn called(on: &On) -> String {
     plain(on.nick.as_deref().unwrap_or(&on.host.name))
 }
 
+/// Its files are looked for on this disk only when it works here.
+pub fn lies_here(it: &Thing) -> Result<()> {
+    match &it.on {
+        Some(on) => refuse(NoCode::Missing, format!("Its files lie on {}.", called(on))),
+        None => Ok(()),
+    }
+}
+
 /// Why nothing more goes there. Nothing: it goes.
 fn shut(it: &Far) -> Option<String> {
     let name = called(&it.on);
