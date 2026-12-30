@@ -1232,27 +1232,31 @@ fn a_step_that_went_wrong_is_quiet_and_says_why_on_a_press() {
     let (name, no) = ("98516e".into(), Some("There is no page 98516e that you reach.".into()));
     hears(
         &mut s,
-        [Body::Did(Did {
-            sign_in: None,
-            drew: None,
-            sorted: None,
-            leads: None,
-            shown: false,
-            what: What::Read,
-            thing: None,
-            name,
-            no,
-            picture: None,
-            set: None,
-            said: None,
-        }), Body::Words { text: "I look elsewhere.".into(), done: true }],
+        [
+            Body::Did(Did {
+                sign_in: None,
+                drew: None,
+                sorted: None,
+                leads: None,
+                shown: false,
+                what: What::Read,
+                thing: None,
+                name,
+                no,
+                picture: None,
+                set: None,
+                said: None,
+            }),
+            Body::Words { text: "I look elsewhere.".into(), done: true },
+        ],
     );
     assert!(!s.says(".told-quiet").contains("98516e"), "{}", s.says(".told-quiet"));
     s.press(".told-quiet");
     s.run(300.0);
     // Since what was opened says why it did not open, so does what was read.
     assert_eq!(s.says(".work-line"), "Could not readsomething that is not therenot found");
-    let colour = |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
+    let colour =
+        |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
     assert_eq!(s.all(".work .cut, .told-quiet.wrong").len(), 0);
     assert_eq!(colour(&s, ".work-line .result"), colour(&s, ".work-line"), "it goes on another way, so nothing is red");
     s.press(".work-line");
@@ -1281,10 +1285,7 @@ fn a_search_without_a_result_is_one_line_that_says_so() {
             said: None,
         })
     };
-    hears(
-        &mut s,
-        [looked(Some(nova_model::tools::NOTHING)), Body::Words { text: "I draw one.".into(), done: true }],
-    );
+    hears(&mut s, [looked(Some(nova_model::tools::NOTHING)), Body::Words { text: "I draw one.".into(), done: true }]);
     s.press(".told-quiet");
     s.run(300.0);
     assert_eq!(s.says(".work-line"), "Looked forcanvasnothing found");
@@ -1855,7 +1856,10 @@ fn a_turn_of_everything_ends_without_a_jump() {
             // Its work goes into its line now, and in a talk that does not fill its page the words go up for that: in one
             // movement, which begins and ends softly, and no part of it in one picture.
             let (all, most) = (steps.iter().sum::<f32>(), steps.iter().copied().fold(0.0, f32::max));
-            assert!(steps.iter().all(|it| *it >= -0.6) && most <= f32::max(12.0, all * 0.4), "{many} at {wide}: {steps:?}");
+            assert!(
+                steps.iter().all(|it| *it >= -0.6) && most <= f32::max(12.0, all * 0.4),
+                "{many} at {wide}: {steps:?}"
+            );
         }
     }
 }
@@ -2565,10 +2569,17 @@ fn what_a_step_says_stays_where_it_is_when_it_is_done_again() {
     s.run(300.0);
     let line = s.one(".told-line");
     let (first, result) = (s.rect(line), s.rect(s.one(".told-line .told-result")));
-    assert_eq!((s.says(".told-line pre"), s.each(".told-line .times"), s.says(".told-line .told-result")), ("npm test".into(), vec!["2 times".to_owned()], "2 times12 passed".into()));
+    assert_eq!(
+        (s.says(".told-line pre"), s.each(".told-line .times"), s.says(".told-line .told-result")),
+        ("npm test".into(), vec!["2 times".to_owned()], "2 times12 passed".into())
+    );
     s.press_with(line, PointerButton::Primary);
     s.run(300.0);
-    assert_eq!((s.rect(line), s.rect(s.one(".told-line .told-result"))), (first, result), "nothing in it moves as it opens");
+    assert_eq!(
+        (s.rect(line), s.rect(s.one(".told-line .told-result"))),
+        (first, result),
+        "nothing in it moves as it opens"
+    );
 }
 
 /// With each word all of the code was made anew: 300 lines took 30 ms, and a picture has 8.
@@ -2742,8 +2753,12 @@ fn a_step_unrolls_in_a_talk_of_ten_thousand_and_what_one_reads_stands_still() {
     lines.retain(|it| it.0 > 150.0 && it.0 < 600.0);
     lines.sort_by(|a, b| a.0.total_cmp(&b.0));
     let [above, line, below] = [0, 1, 2].map(|n| lines[n].1);
-    let place =
-        s.window.ui.closest(line, ".told-step").and_then(|it| s.window.ui.query_all_in(it, ".rolls").ok()?.pop()).unwrap();
+    let place = s
+        .window
+        .ui
+        .closest(line, ".told-step")
+        .and_then(|it| s.window.ui.query_all_in(it, ".rolls").ok()?.pop())
+        .unwrap();
     let all = [above, line, below, place];
     let rests = ways(&mut s, 1, &all).remove(0);
     let (x, y) = s.middle(line);
@@ -3081,7 +3096,8 @@ fn a_row_is_never_wider_than_the_talk_and_its_count_is_whole() {
     for width in [1440.0, 900.0, 640.0, 420.0] {
         s.window.ui.set_viewport(width, 800.0, 1.0);
         s.run(300.0);
-        let [row, thing, count] = [".talk-row.row-work", ".told-line pre", ".told-line .told-result"].map(|it| s.one(it));
+        let [row, thing, count] =
+            [".talk-row.row-work", ".told-line pre", ".told-line .told-result"].map(|it| s.one(it));
         let [row, thing, count] = [row, thing, count].map(|it| s.rect(it));
         assert!(count[0] + count[2] <= row[0] + row[2] - 28.0 + 0.6, "{count:?} in {row:?} at {width}");
         // The figure has its distance to the words within it.
@@ -3471,9 +3487,7 @@ fn pictures_of_the_stack() {
 fn background_helpers_have_live_faces_while_the_parent_runs_a_command() {
     for count in [1, 2, 6] {
         let mut s = talk(&format!("{}run npm test\nwait", many(count).1));
-        s.until("the parent works too", |s| {
-            runs(s, 1, "Running the tests") && !s.all(".crew-switch").is_empty()
-        });
+        s.until("the parent works too", |s| runs(s, 1, "Running the tests") && !s.all(".crew-switch").is_empty());
         for width in [1280.0, 480.0] {
             s.window.ui.set_viewport(width, 840.0, 1.0);
             s.run(600.0);
@@ -4361,7 +4375,10 @@ fn an_answer_says_what_it_took_and_the_newest_one_always() {
     assert_eq!([first, answer, files].map(|it| s.rect(it)), before);
     let says: Vec<_> = s.window.ui.children(told).to_vec().into_iter().map(|it| s.window.ui.text_content(it)).collect();
     // How long it took stands over it, in the line of its work.
-    assert!(says[1] == "just now" && says[2].ends_with(" tokens written") && s.says(".took").ends_with(" s"), "{says:?}");
+    assert!(
+        says[1] == "just now" && says[2].ends_with(" tokens written") && s.says(".took").ends_with(" s"),
+        "{says:?}"
+    );
     let tokens = s.window.ui.children(told)[2];
     assert_eq!(seen(&s, tokens), 0.0, "what it cost is for who asks");
     s.over(answer);
@@ -6068,7 +6085,8 @@ fn who_failed_within_the_program_stays_after_the_turn() {
         s.window.ui.text_content(button[0])
     };
     assert_eq!(["h0.rs", "h2.rs", "h3.rs"].map(action), ["Start it again", "Let it go on", "Start it again"]);
-    let says = |s: &Screen, name: &str| s.each(".talk-rows .row-work").into_iter().find(|it| it.contains(name)).unwrap();
+    let says =
+        |s: &Screen, name: &str| s.each(".talk-rows .row-work").into_iter().find(|it| it.contains(name)).unwrap();
     let ends = [("h0.rs", "The till is shut."), ("h1.rs", "Fine."), ("h2.rs", "Stopped"), ("h3.rs", "No answer.")];
     assert!(ends.iter().all(|(name, end)| says(&s, name).ends_with(end)), "{}", s.text());
     assert!(s.window.ui.text_content(card(&s, "h0.rs").unwrap()).contains("The till is shut."));
@@ -7250,7 +7268,10 @@ fn work_goes_into_its_line_and_nothing_over_it_moves() {
     std::fs::write(s.folder().join("go"), "").unwrap();
     let mut way = vec![];
     s.live(1_500.0, |s, _| way.push(high(s)));
-    assert_eq!((s.all(".row-live").len(), s.each(".told-quiet").pop().unwrap()), (0, "Ran the tests 2 times, read 3 files and 2 more steps12 passed".into()));
+    assert_eq!(
+        (s.all(".row-live").len(), s.each(".told-quiet").pop().unwrap()),
+        (0, "Ran the tests 2 times, read 3 files and 2 more steps12 passed".into())
+    );
     let moved = way.iter().map(|it| (it - stood).abs()).fold(0.0, f32::max);
     assert!(moved < 0.6, "the line moved by {moved}: {way:?}");
 }
@@ -7283,8 +7304,7 @@ fn what_goes_on_is_said_once_in_a_long_turn() {
     };
     let doing = ["Running", "Reading", "Thinking", "Searching", "Editing", "Changing", "Asking", "Waiting", "Writing"];
     let (mut saw, mut says) = (std::collections::BTreeSet::new(), String::new());
-    let mut moments =
-        vec!["Using Git", "Running a script", "Waiting for 2 helpers", "Running the tests"];
+    let mut moments = vec!["Using Git", "Running a script", "Waiting for 2 helpers", "Running the tests"];
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while !(s.says(".answer").contains("drawn once now") && !s.window.nova.desk.paper(thing(&s)).works) {
         assert!(std::time::Instant::now() < end, "never over: {}", s.text());
@@ -7297,8 +7317,12 @@ fn what_goes_on_is_said_once_in_a_long_turn() {
             rows.iter().filter(|it| doing.iter().any(|does| it.starts_with(does)) || it.contains("at work")).count()
                 + s.all(".talk-does").len();
         assert!(lines <= 1, "{lines} lines say what goes on: {now} and {rows:?}");
-        assert!(does.len() <= 3 && does.iter().collect::<std::collections::HashSet<_>>().len() == does.len(), "{does:?}");
-        let twice: Vec<_> = rows.iter().chain(&does).flat_map(|it| pairs(it)).filter(|it| pairs(&now).contains(it)).collect();
+        assert!(
+            does.len() <= 3 && does.iter().collect::<std::collections::HashSet<_>>().len() == does.len(),
+            "{does:?}"
+        );
+        let twice: Vec<_> =
+            rows.iter().chain(&does).flat_map(|it| pairs(it)).filter(|it| pairs(&now).contains(it)).collect();
         let counts = s.each(".over-sign");
         assert!(
             !now.split(' ').any(|it| counts.iter().any(|count| count == it)),
@@ -7310,7 +7334,12 @@ fn what_goes_on_is_said_once_in_a_long_turn() {
             saw.insert(now.clone());
             says = now.clone();
         }
-        if moments.iter().position(|it| now.contains(it) || does.iter().any(|does| does == it)).map(|at| moments.remove(at)).is_some() {
+        if moments
+            .iter()
+            .position(|it| now.contains(it) || does.iter().any(|does| does == it))
+            .map(|at| moments.remove(at))
+            .is_some()
+        {
             s.shot(&format!("long-turn-{}", 4 - moments.len()));
         }
     }
@@ -7641,7 +7670,11 @@ fn the_stop_of_a_long_command_stands_free_and_in_one_place() {
     // The first prints nothing yet, so no arrow stands between the two.
     for (command, prints, says) in [
         ("cat docs/contracts/*.md | sort | uniq -c | head -400 && echo === && ", "", "Working in the terminal"),
-        ("grep -rn total src tests docs --include=*.rs --include=*.md && echo === && ", " => 3 of 9", "Searching the project"),
+        (
+            "grep -rn total src tests docs --include=*.rs --include=*.md && echo === && ",
+            " => 3 of 9",
+            "Searching the project",
+        ),
     ] {
         let mut s = talk(&format!("run {}echo CONTRACTS{prints}\nhold", command.repeat(4)));
         s.until("it runs", |s| runs(s, 1, says));
@@ -7658,7 +7691,10 @@ fn the_stop_of_a_long_command_stands_free_and_in_one_place() {
                 "{wide}: {words:?} under {square:?}"
             );
             // It stands behind its few words, and no longer at the end of a line that a command fills.
-            assert!(square[2] == square[3] && square[0] + square[2] <= line[0] + line[2], "{wide}: {square:?} in {line:?}");
+            assert!(
+                square[2] == square[3] && square[0] + square[2] <= line[0] + line[2],
+                "{wide}: {square:?} in {line:?}"
+            );
             assert!(square[0] - words[0] - words[2] < 40.0, "{wide}: {square:?} belongs to {words:?}");
             stood.push(square[0]);
         }
@@ -7681,7 +7717,8 @@ fn of_several_commands_each_has_its_own_stop() {
     s.press_with(first, PointerButton::Primary);
     s.until("one has ended", |s| s.all(".prints-head .line-stop").len() == 1);
     s.until("the other runs", |s| runs(s, 1, "Building it"));
-    let stop = s.window.ui.attr(s.one(".talk-does .line-stop"), "aria-label").and_then(|it| Some(it.text()?.into_owned()));
+    let stop =
+        s.window.ui.attr(s.one(".talk-does .line-stop"), "aria-label").and_then(|it| Some(it.text()?.into_owned()));
     assert_eq!(stop.as_deref(), Some("Stop cargo build"));
 }
 
@@ -8136,7 +8173,12 @@ fn the_line_of_all_work_ends_before_the_buttons_in_the_corner() {
     // What it names in its line can be long.
     let tools = [Tool::Write, Tool::Search, Tool::Read, Tool::Run, Tool::Web];
     let did = tools.map(|tool| {
-        Body::Call(Call { tool, target: "a-file-with-a-very-long-name-that-nobody-reads.ts".into(), state: nova_model::CallState::Done, ..Call::default() })
+        Body::Call(Call {
+            tool,
+            target: "a-file-with-a-very-long-name-that-nobody-reads.ts".into(),
+            state: nova_model::CallState::Done,
+            ..Call::default()
+        })
     });
     hears(&mut s, did.into_iter().chain([Body::Words { text: "Done".into(), done: true }]));
     for (wide, cut) in [(480.0, true), (1440.0, false)] {
@@ -10077,7 +10119,8 @@ fn a_turn_that_is_opened_shows_its_chapters_and_a_press_opens_one() {
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(100.0);
     let lines = |s: &Screen| s.each(".told-head");
-    let open = |s: &Screen| s.all(".told-head").into_iter().map(|it| s.window.ui.has_class(it, "open")).collect::<Vec<_>>();
+    let open =
+        |s: &Screen| s.all(".told-head").into_iter().map(|it| s.window.ui.has_class(it, "open")).collect::<Vec<_>>();
     s.press(".took");
     s.run(400.0);
     let chapters = lines(&s);
@@ -10836,12 +10879,7 @@ fn the_line_says_what_it_does_or_that_it_waits_for_who_helps() {
         d.hear(nova_desk::HERE, Down::Items { thing: new.thing, rev: 702, items: vec![new], older: None, anew: false })
     });
     s.run(400.0);
-    assert!(
-        runs(&s, 1, "Running the tests"),
-        "{} {:?}",
-        s.says(".box-above"),
-        s.window.nova.desk.at_work(thing(&s))
-    );
+    assert!(runs(&s, 1, "Running the tests"), "{} {:?}", s.says(".box-above"), s.window.nova.desk.at_work(thing(&s)));
 }
 
 /// Sixty minutes of one command: the line says what, since when, and for how long it has printed nothing. A command behind has

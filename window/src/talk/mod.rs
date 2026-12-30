@@ -991,9 +991,10 @@ impl Area for Talk {
             let row = doc.closest(line, ".in-story").is_some();
             row && doc.query_all_in(self.list, ".row-fold .took.open").is_ok_and(|it| !it.is_empty())
         };
-        let opened = self.eye.opened.get().filter(|line| {
-            self.eye.follows.get() && doc.is_attached(*line) && (open(doc, *line) || reads(doc, *line))
-        });
+        let opened =
+            self.eye.opened.get().filter(|line| {
+                self.eye.follows.get() && doc.is_attached(*line) && (open(doc, *line) || reads(doc, *line))
+            });
         self.eye.opened.set(opened);
         // The turn is over: its work goes into its line where one reads the end, and what is said stands still. What one opened
         // and reads stays, wherever the hand is.

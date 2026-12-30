@@ -67,7 +67,8 @@ fn what_failed_is_red_while_it_works_until_the_same_goes_well() {
     (20..24).for_each(|n| goes(&mut s, read(n)));
     s.run(1200.0);
     assert_eq!(s.each(".told-quiet.wrong .told-result"), ["exit 2"], "{}", s.text());
-    let colour = |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
+    let colour =
+        |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
     assert_ne!(colour(&s, ".told-quiet.wrong .told-result"), colour(&s, ".told-quiet.wrong .fades"));
     let high = high(&mut s, ".told-now:not(.bye)", "part-23.ts");
     goes(&mut s, ran("npm run deploy --silent", CallState::Done, ""));
@@ -170,7 +171,10 @@ fn the_first_step_stays_where_it_is_until_the_fourth_comes() {
             for _ in 0..PICTURES * 2 {
                 s.moment();
                 let now = [high(&mut s, ".answer", "I look."), high(&mut s, ".told-now:not(.bye)", "part-0.ts")];
-                assert!((now[0] - said).abs() < 0.6 && (now[1] - was).abs() < 0.6, "{said} {was} {now:?}, long: {long}");
+                assert!(
+                    (now[0] - said).abs() < 0.6 && (now[1] - was).abs() < 0.6,
+                    "{said} {was} {now:?}, long: {long}"
+                );
             }
         }
         comes(&mut s, n, read(3));
@@ -180,7 +184,8 @@ fn the_first_step_stays_where_it_is_until_the_fourth_comes() {
         }
         assert_eq!(shown(&s), ("Read part-0.ts".into(), 3));
         // The newest three are where three stood, and the first one went up into its line.
-        let (line, first) = (high(&mut s, ".told-quiet", "part-0.ts"), high(&mut s, ".told-now:not(.bye)", "part-1.ts"));
+        let (line, first) =
+            (high(&mut s, ".told-quiet", "part-0.ts"), high(&mut s, ".told-now:not(.bye)", "part-1.ts"));
         assert!((first - was).abs() < 0.6 && was - line > 20.0 && was - line < 40.0, "{line} {first} {was}");
     }
 }

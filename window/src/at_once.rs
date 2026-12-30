@@ -309,7 +309,8 @@ fn the_way_to_the_end_and_what_is_kept_leave_the_figures_free() {
                 && it[1] < other[1] + other[3]
                 && other[1] < it[1] + it[3]
         };
-        let figures: Vec<_> = s.all(":is(.told-head, .told-quiet) .told-result").into_iter().map(|it| s.rect(it)).collect();
+        let figures: Vec<_> =
+            s.all(":is(.told-head, .told-quiet) .told-result").into_iter().map(|it| s.rect(it)).collect();
         assert!(!figures.iter().any(|it| on(*it, way)), "{way:?} lies on one");
         assert!(
             pill[2] < 34.0 && (4.0..12.0).contains(&(pill[0] - way[0] - way[2])),
