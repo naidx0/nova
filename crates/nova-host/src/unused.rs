@@ -516,9 +516,20 @@ mod tests {
             let mut w = World::new();
             // The parts of each session, itself first, when one of them was used last, and which are at work.
             let mut all: Vec<(Vec<ThingId>, Ms, Vec<ThingId>)> = vec![];
-            let mut went = 0;
+            let (mut went, mut latest) = (0, 0);
             for _ in 0..400 {
                 w.ahead += luck(3) as Ms * HOUR + luck(60) as Ms * MINUTE;
+                match luck(30) {
+                    // The computer slept for a night.
+                    0 => w.ahead += 9 * HOUR,
+                    // Its clock was wrong, and is put back. What was used in a time that is still to come was used until now.
+                    1 => {
+                        w.ahead -= luck(30) as Ms * HOUR;
+                        all.iter_mut().for_each(|it| it.1 = it.1.min(w.ahead));
+                    }
+                    _ => {}
+                }
+                latest = latest.max(w.ahead);
                 let now = w.ahead;
                 if all.len() < 12 {
                     let own = w.session();
@@ -560,13 +571,17 @@ mod tests {
                 for id in w.goes() {
                     let at = all.iter().position(|it| it.0[0] == id).expect("a session of the person");
                     let (_, used, works) = all.remove(at);
-                    assert!(works.is_empty() && now - used >= 12 * HOUR - MINUTE, "seed {seed}: {works:?}");
+                    assert!(
+                        works.is_empty() && now - used >= 12 * HOUR - MINUTE,
+                        "seed {seed}: {works:?}, unused for {} h",
+                        (now - used) / HOUR
+                    );
                     went += 1;
                 }
             }
             assert!(went > 20, "seed {seed}: only {went} went");
             // Nobody comes any more: all but those at work go.
-            w.ahead += 20 * HOUR;
+            w.ahead = latest + 20 * HOUR;
             (0..10).for_each(|_| drop(w.goes()));
             for (parts, _, works) in all {
                 let why = w.with_around(|w, around| Ok(stays(w, around, parts[0])));
