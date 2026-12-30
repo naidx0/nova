@@ -1121,7 +1121,8 @@ fn reader_a_failure_that_nothing_put_right_stays_in_sight() {
             _ => false,
         });
         if !red {
-            unseen.push(format!("{why:?}: {:#?}", w.sees()));
+            let rows: Vec<_> = (0..desk.rows(w.1)).map(|at| format!("{:?}", desk.row(w.1, at).unwrap().is)).collect();
+            unseen.push(format!("{why:?}: {rows:#?}"));
         }
     }
     assert!(unseen.is_empty(), "{}", unseen.join("\n"));
