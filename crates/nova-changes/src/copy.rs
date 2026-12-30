@@ -189,6 +189,8 @@ impl Shelf {
         }
         let root = whole(at);
         self.books.lock().unwrap_or_else(PoisonError::into_inner).retain(|_, book| book.root != root);
+        self.opening.lock().unwrap_or_else(PoisonError::into_inner).retain(|folder, _| !folder.starts_with(at));
+        self.looks.forget(&root);
         // A program that worked there may still be on its way out.
         let mut tries = 0..10;
         while let Err(e) = fs::remove_dir_all(at)

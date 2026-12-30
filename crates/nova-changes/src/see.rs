@@ -1,7 +1,7 @@
 //! A look: what is different between two moments, in an order that explains it, with who did it and why.
 
 use crate::{
-    Book, Inner, Job, LOOKS, Step,
+    Book, HOLDS, Inner, Job, LOOKS, Step,
     act::Turn,
     git::{Result, no},
     lines::{self, Origins},
@@ -17,8 +17,10 @@ use nova_model::{
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     ops::Range,
+    path::{Path, PathBuf},
     sync::atomic::Ordering::Relaxed,
-    sync::{Arc, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 use uuid::Uuid;
 
@@ -37,6 +39,87 @@ pub struct Shown {
     pub before: Moment,
     pub now: Moment,
     kept: BTreeMap<String, Option<Vec<u32>>>,
+}
+
+/// The names of what became of each file: with the same ones two looks show the same.
+pub(crate) fn became(files: &[FileChange]) -> Uuid {
+    let all: String = files.iter().map(|f| format!("{}\0", f.id)).collect();
+    Uuid::new_v5(&Uuid::NAMESPACE_OID, all.as_bytes())
+}
+
+/// The looks of all folders in which somebody may still read on, the last used at the end.
+#[derive(Default)]
+pub(crate) struct Looks(Mutex<Vec<Held>>);
+
+struct Held {
+    root: PathBuf,
+    id: String,
+    asked: (ThingId, Span),
+    became: Uuid,
+    /// Nothing once it was let go.
+    shown: Option<Arc<Shown>>,
+    used: Instant,
+}
+
+impl Looks {
+    fn all(&self) -> MutexGuard<'_, Vec<Held>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Somebody reads in it: what they asked for, and what it shows if that is still here.
+    fn used(&self, root: &Path, id: &str) -> Option<((ThingId, Span), Option<Arc<Shown>>)> {
+        let mut all = self.all();
+        let at = all.iter().position(|it| it.id == id && it.root == root)?;
+        let mut it = all.remove(at);
+        it.used = Instant::now();
+        let found = (it.asked, it.shown.clone());
+        all.push(it);
+        Some(found)
+    }
+
+    fn put(&self, root: &Path, asked: (ThingId, Span), shown: &Arc<Shown>) {
+        let id = &shown.look.id;
+        let mut all = self.all();
+        all.retain(|it| it.id != *id || it.root != root);
+        let (root, became) = (root.to_owned(), became(&shown.files));
+        if all.iter().filter(|it| it.root == root).count() >= LOOKS
+            && let Some(first) = all.iter().position(|it| it.root == root)
+        {
+            all.remove(first);
+        }
+        all.push(Held { root, id: id.clone(), asked, became, shown: Some(shown.clone()), used: Instant::now() });
+        // The newest stays, however large it is.
+        let mut left = HOLDS;
+        for it in all.iter_mut().rev().skip(1) {
+            let Some(size) = it.shown.as_ref().map(|it| it.size()) else { continue };
+            match left.checked_sub(size) {
+                Some(rest) => left = rest,
+                None => it.shown = None,
+            }
+        }
+    }
+
+    /// What the files were in it.
+    pub fn became(&self, root: &Path, id: &str) -> Option<Uuid> {
+        self.all().iter().find(|it| it.id == id && it.root == root).map(|it| it.became)
+    }
+
+    /// The folder that it is of.
+    pub fn root(&self, id: &str) -> Option<PathBuf> {
+        self.all().iter().find(|it| it.id == id).map(|it| it.root.clone())
+    }
+
+    /// Nothing is left of this folder.
+    pub fn forget(&self, root: &Path) {
+        self.all().retain(|it| it.root != root);
+    }
+
+    /// Lets go of those in which nobody read for so long. Whether others are still here.
+    pub fn rests(&self, after: Duration) -> bool {
+        let mut all = self.all();
+        all.iter_mut().filter(|it| it.used.elapsed() >= after).for_each(|it| it.shown = None);
+        all.iter().any(|it| it.shown.is_some())
+    }
 }
 
 /// Who changed a line.
@@ -98,6 +181,12 @@ pub fn is_test(path: &str) -> bool {
 }
 
 impl Shown {
+    /// About so many bytes in memory.
+    fn size(&self) -> usize {
+        let parts: usize = self.files.iter().map(|f| f.parts.len()).sum();
+        self.patch.size() + (self.files.len() + parts) * 512
+    }
+
     fn is_kept(&self, part: &Hunk, at: usize) -> bool {
         match self.kept.get(&part.id) {
             Some(None) => true,
@@ -177,7 +266,7 @@ impl Book {
         // What cannot be read is in no tree, and is said all the same.
         let not = format!("{:?}{:?}", now.locked, now.closed);
         let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("{id}{steps}{there}{not}").as_bytes()).simple().to_string();
-        if let Ok(known) = self.known(&id) {
+        if let Some((_, Some(known))) = self.looks.used(&self.root, &id) {
             return Ok(known);
         }
         let mut shown = inner.see(id, span, before, now, job)?;
@@ -186,22 +275,23 @@ impl Book {
             shown.look.notes.insert(0, MISSED.into());
         }
         let shown = Arc::new(shown);
-        let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
-        looks.push(shown.clone());
-        if looks.len() > LOOKS {
-            looks.remove(0);
-        }
+        self.looks.put(&self.root, (thing, span), &shown);
         Ok(shown)
     }
 
+    /// One that was let go is made again: what it was made from lies in git. Where that is another one now it is an old one.
     pub(crate) fn known(&self, look: &str) -> Result<Arc<Shown>> {
-        let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(at) = looks.iter().position(|l| l.look.id == look) else {
-            return no(NoCode::Late, OLD);
-        };
-        let known = looks.remove(at);
-        looks.push(known.clone());
-        Ok(known)
+        match self.looks.used(&self.root, look) {
+            Some((_, Some(shown))) => return Ok(shown),
+            Some(((thing, span), None)) => {
+                let shown = self.shown(thing, span)?;
+                if shown.look.id == look {
+                    return Ok(shown);
+                }
+            }
+            None => {}
+        }
+        no(NoCode::Late, OLD)
     }
 
     pub fn files(&self, look: &str, from: u32) -> Result<Vec<FileChange>> {
