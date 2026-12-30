@@ -6,19 +6,21 @@ use super::{
     calls::str_of as text,
     outside::{Cannot, Found, Out, Seen, Source, There, clean},
 };
-use crate::health;
+use crate::{health, lock};
 use nova_brain::Came;
 use nova_changes::{Gh, Own, pull};
 use nova_model::{
-    ASKS_REVIEW, CHECKS_FAILED, Decision, DecisionId, Does, LOOK_AT, NoCode, RUN_AGAIN, Rule, Way,
+    ASKS_REVIEW, CHECKS_FAILED, Decision, DecisionId, Does, LOOK_AT, Ms, NoCode, RUN_AGAIN, Rule, Way,
     brain::{Entry, Pull},
     changes::CheckIs,
     health::Is,
 };
+use nova_store::now;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
+    sync::Mutex,
     time::Duration,
 };
 use uuid::Uuid;
@@ -38,14 +40,21 @@ fragment it on PullRequest {
     ... on CheckRun { databaseId detailsUrl name conclusion } ... on StatusContext { context state } } } } } } }
 }";
 
-/// Every pull request and issue that the person wrote, is asked about, is named in or said something in.
-const BRINGS: &str = "query { viewer { login } search(query: \"involves:@me archived:false sort:updated-desc\", type: ISSUE, first: 50) { nodes {
-  ... on PullRequest { ...pull } ... on Issue { ...issue } } } }
-fragment pull on PullRequest { id url number title body state closedAt createdAt viewerDidAuthor author { login }
+/// Every pull request and issue that the person wrote, is asked about, is named in or said something in, and when it
+/// changed.
+const CHANGED: &str = "query { viewer { login } search(query: \"involves:@me archived:false sort:updated-desc\", type: ISSUE, first: 50) { nodes {
+  ... on PullRequest { id updatedAt } ... on Issue { id updatedAt } } } }";
+/// What the Inbox shows of those that `IDS` names.
+const BRINGS: &str = "query { nodes(ids: IDS) { ... on PullRequest { ...pull } ... on Issue { ...issue } } }
+fragment pull on PullRequest { id updatedAt url number title body state closedAt createdAt viewerDidAuthor author { login }
   repository { name } comments(last: 15) { nodes { ...said } } reviews(last: 10) { nodes { id body state createdAt viewerDidAuthor author { login } } } }
-fragment issue on Issue { id url number title body state closedAt createdAt viewerDidAuthor author { login }
+fragment issue on Issue { id updatedAt url number title body state closedAt createdAt viewerDidAuthor author { login }
   repository { name } comments(last: 15) { nodes { ...said } } }
 fragment said on IssueComment { id body createdAt viewerDidAuthor author { login } }";
+/// So often all of them come once more, should GitHub ever change one and leave its time as it was.
+const ANEW: Ms = 6 * 3_600_000;
+/// That time has whole seconds: what changed just before Nova asked can change again and keep it.
+const JUST_NOW: Ms = 10_000;
 
 /// How one of them stands, and whether the person approved it and which commit.
 const STANDS: &str = "query($id: ID!) { node(id: $id) { ... on PullRequest {
@@ -60,6 +69,8 @@ pub struct GitHub<G> {
     pub lasts: Duration,
     /// The command with which one signs in.
     pub sign_in: &'static str,
+    /// The last word of each talk that `brings` gave, by how the talk stood then.
+    pub had: Mutex<HashMap<String, Option<Came>>>,
 }
 
 impl GitHub<Own> {
@@ -70,6 +81,7 @@ impl GitHub<Own> {
             every: (Duration::from_secs(90), Duration::from_secs(600)),
             lasts: Duration::from_secs(65),
             sign_in: "gh auth login",
+            had: Mutex::default(),
         }
     }
 }
@@ -178,15 +190,35 @@ impl<G: Gh> Source for GitHub<G> {
     }
 
     fn brings(&self) -> Option<Vec<Came>> {
-        let said = self.gh.say(&self.folder, &["api", "graphql", "-f", &format!("query={BRINGS}")], "").ok()?;
-        let all: Value = serde_json::from_str(&said.out).ok()?;
-        Some(
-            all["data"]["search"]["nodes"]
-                .as_array()?
-                .iter()
-                .flat_map(|it| brought(it, text(&all["data"]["viewer"], "login")))
-                .collect(),
-        )
+        let ask = |query: &str| {
+            let said = self.gh.say(&self.folder, &["api", "graphql", "-f", &format!("query={query}")], "").ok()?;
+            serde_json::from_str::<Value>(&said.out).ok()
+        };
+        let (began, there) = (now(), ask(CHANGED)?);
+        let (me, turn) = (text(&there["data"]["viewer"], "login"), began / ANEW);
+        let mark = |it: &Value| format!("{me} {turn} {} {}", text(it, "id"), text(it, "updatedAt"));
+        let there = there["data"]["search"]["nodes"].as_array()?;
+        let mut had = lock(&self.had);
+        had.retain(|was, _| there.iter().any(|it| *was == mark(it)));
+        // From the last word of a talk the Inbox works out with each look whether somebody waits there.
+        let mut all: Vec<_> = had.values().flatten().cloned().collect();
+        let new = there.iter().filter(|it| it["id"].is_string() && !had.contains_key(&mark(it)));
+        let new: Vec<_> = new.map(|it| &it["id"]).collect();
+        if new.is_empty() {
+            return Some(all);
+        }
+        let came = ask(&BRINGS.replace("IDS", &json!(new).to_string()))?;
+        // GitHub leaves out what is too much for one answer, and says where. That is asked for again with the next look.
+        let errors = came["errors"].as_array().into_iter().flatten();
+        let whole = |n| errors.clone().all(|no| no["path"][1].as_u64().is_some_and(|at| at != n));
+        for (it, n) in came["data"]["nodes"].as_array()?.iter().zip(0..) {
+            let talk = brought(it, me);
+            if whole(n) && began - when(&it["updatedAt"]) > JUST_NOW {
+                had.insert(mark(it), talk.last().cloned());
+            }
+            all.extend(talk);
+        }
+        Some(all)
     }
 
     fn pull(&self, url: &str) -> Option<Pull> {
@@ -511,6 +543,7 @@ fn failed(it: &Value, id: &str, sha: &str, checks: &Value) -> Option<Found> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
     fn it() -> Value {
         json!({
@@ -617,7 +650,7 @@ mod tests {
     }
 
     /// GitHub as it stands, and what it was told.
-    struct Stands(Value, std::sync::Mutex<Vec<String>>);
+    struct Stands(Value, Mutex<Vec<String>>);
 
     impl Gh for Stands {
         fn say(&self, _: &Path, args: &[&str], _: &str) -> nova_changes::Result<nova_changes::Heard> {
@@ -626,15 +659,131 @@ mod tests {
         }
     }
 
-    fn at(stands: Value) -> GitHub<Stands> {
+    fn at<G: Gh>(gh: G) -> GitHub<G> {
         let zero = Duration::ZERO;
-        GitHub {
-            gh: Stands(stands, Default::default()),
-            folder: PathBuf::new(),
-            every: (zero, zero),
-            lasts: zero,
-            sign_in: "",
+        GitHub { gh, folder: PathBuf::new(), every: (zero, zero), lasts: zero, sign_in: "", had: Mutex::default() }
+    }
+
+    /// GitHub with these talks. It gives what it is asked for and no more.
+    struct Talks {
+        all: Mutex<Vec<Value>>,
+        me: Mutex<&'static str>,
+        /// It says which there are, and then the line breaks.
+        breaks: AtomicBool,
+        /// What is missing in its next answer, and the place that it names for it.
+        misses: Mutex<Vec<(&'static str, Value)>>,
+        /// So many bytes it said each time.
+        said: Mutex<Vec<usize>>,
+    }
+
+    impl Gh for Talks {
+        fn say(&self, _: &Path, args: &[&str], _: &str) -> nova_changes::Result<nova_changes::Heard> {
+            let (query, mut all) = (args[3], self.all.lock().unwrap().clone());
+            let by_id = query.contains("nodes(ids:");
+            if by_id {
+                all.retain(|it| query.contains(&it["id"].to_string()));
+            } else if !query.contains("body") {
+                all = all.iter().map(|it| json!({"id": it["id"], "updatedAt": it["updatedAt"]})).collect();
+            }
+            let me = *self.me.lock().unwrap();
+            let data =
+                if by_id { json!({"nodes": all}) } else { json!({"viewer": {"login": me}, "search": {"nodes": all}}) };
+            let mut it = json!({"data": data});
+            let mut misses = vec![];
+            if by_id {
+                // So many words can take their time.
+                nova_store::AHEAD.fetch_add(20_000, Relaxed);
+                misses = std::mem::take(&mut *self.misses.lock().unwrap());
+            }
+            if !misses.is_empty() {
+                misses.iter().for_each(|(what, _)| *it.pointer_mut(what).unwrap() = Value::Null);
+                it["errors"] = misses.iter().map(|(_, place)| json!({"path": place})).collect();
+            }
+            let breaks = by_id && self.breaks.load(Relaxed);
+            let out = if breaks { String::new() } else { it.to_string() };
+            self.said.lock().unwrap().push(out.len());
+            Ok(nova_changes::Heard { code: (breaks || !misses.is_empty()).into(), out, err: String::new() })
         }
+    }
+
+    /// Fifty of them, with fifteen answers each, at the beginning of six hours.
+    fn fifty() -> GitHub<Talks> {
+        nova_store::AHEAD.fetch_add(ANEW - now() % ANEW, Relaxed);
+        let one = |n: usize| {
+            let said = |k: usize| json!({"id": format!("C{n}.{k}"), "body": "It is fast. ".repeat(40), "createdAt": "2026-10-01T10:00:00Z", "author": {"login": "bo"}});
+            json!({"id": format!("T{n}"), "url": format!("https://github.com/small/shop/issues/{n}"), "number": n, "title": "Search fix",
+                "body": "It looked in the wrong list.", "state": "OPEN", "createdAt": "2026-10-01T08:00:00Z", "updatedAt": "2026-10-01T10:00:00Z",
+                "author": {"login": "me"}, "repository": {"name": "shop"}, "comments": {"nodes": (0..15).map(said).collect::<Vec<_>>()}})
+        };
+        let all = Mutex::new((0..50).map(one).collect());
+        at(Talks { all, me: Mutex::new("me"), breaks: false.into(), misses: Mutex::default(), said: Mutex::default() })
+    }
+
+    /// All fifty came whole every two minutes, also when nobody had said a word since. The last word of each is enough.
+    #[test]
+    fn an_hour_without_news_at_github_asks_for_no_talk_again() {
+        let github = fifty();
+        assert_eq!(github.brings().unwrap().len(), 50 * 16);
+        github.gh.said.lock().unwrap().clear();
+        let again: usize = (0..30).map(|_| github.brings().unwrap().len()).sum();
+        let said = github.gh.said.lock().unwrap();
+        let bytes: usize = said.iter().sum();
+        let hour = format!("{} questions, {bytes} bytes, {again} messages that were there", said.len());
+        println!("{hour}");
+        assert!(bytes < 150_000 && again == 30 * 50, "{hour}");
+    }
+
+    #[test]
+    fn what_changed_at_github_comes_with_the_next_look_and_all_of_it_for_another_sign_in() {
+        let github = fifty();
+        let looks = || github.brings().map(|all| all.len());
+        let last = || {
+            let all = github.brings().unwrap();
+            (all.len(), all.iter().rfind(|it| it.talk == "T7").unwrap().text.clone())
+        };
+        let changes = |time: &str, words: &str| {
+            let one = &mut github.gh.all.lock().unwrap()[7];
+            (one["updatedAt"], one["comments"]["nodes"][14]["body"]) = (time.into(), words.into());
+        };
+        assert_eq!((looks(), looks()), (Some(800), Some(50)), "nothing is new");
+
+        // The line breaks before its words are here.
+        changes("2026-10-01T11:00:00Z", "Is it fast?");
+        github.gh.breaks.store(true, Relaxed);
+        assert_eq!(looks(), None);
+        github.gh.breaks.store(false, Relaxed);
+        assert_eq!(last(), (65, "Is it fast?".into()));
+        assert_eq!(last(), (50, "Is it fast?".into()));
+
+        // It changes twice in one second, with a look in between.
+        let second = chrono::DateTime::from_timestamp_millis(nova_store::now()).unwrap().to_rfc3339();
+        changes(&second, "Is it?");
+        assert_eq!(last(), (65, "Is it?".into()));
+        changes(&second, "It is.");
+        assert_eq!(last(), (65, "It is.".into()));
+        assert_eq!(looks(), Some(50));
+
+        *github.gh.me.lock().unwrap() = "bo";
+        assert_eq!((looks(), looks()), (Some(800), Some(50)), "somebody else is signed in");
+        nova_store::AHEAD.fetch_add(6 * 3_600_000, Relaxed);
+        assert_eq!((looks(), looks()), (Some(800), Some(50)), "six hours later");
+    }
+
+    /// What is too much for one answer GitHub leaves out of it, and says where.
+    #[test]
+    fn what_github_left_out_comes_with_the_next_look_and_no_other_talk_with_it() {
+        let github = fifty();
+        let looks = || github.brings().map(|all| all.len());
+        let misses = |all: &[(&'static str, Value)]| *github.gh.misses.lock().unwrap() = all.into();
+        // All that was said in one talk, and another one whole.
+        let said = ("/data/nodes/47/comments/nodes", json!(["nodes", 47, "comments", "nodes"]));
+        misses(&[said, ("/data/nodes/48", json!(["nodes", 48, "number"]))]);
+        assert_eq!((looks(), looks(), looks()), (Some(48 * 16 + 1), Some(48 + 2 * 16), Some(50)));
+
+        // Something is missing, and it does not say where.
+        *github.gh.me.lock().unwrap() = "bo";
+        misses(&[("/data/nodes/3/comments/nodes", Value::Null)]);
+        assert_eq!((looks(), looks(), looks()), (Some(49 * 16 + 1), Some(800), Some(50)));
     }
 
     #[test]
@@ -649,9 +798,10 @@ mod tests {
             ("MERGED", "abc", Value::Null, Err("It is not open any more.")),
         ] {
             let it = json!({"state": state, "headRefOid": head, "latestOpinionatedReviews": {"nodes": [mine, {"viewerDidAuthor": false, "state": "APPROVED", "commit": {"oid": "abc"}}]}});
-            assert_eq!(at(json!({"data": {"node": it}})).before(&out), is.map_err(Into::into), "{state} {head}");
+            let github = at(Stands(json!({"data": {"node": it}}), Mutex::default()));
+            assert_eq!(github.before(&out), is.map_err(Into::into), "{state} {head}");
         }
-        let github = at(json!({}));
+        let github = at(Stands(json!({}), Mutex::default()));
         github.answer(&out).unwrap();
         let told = github.gh.1.lock().unwrap().join(" ");
         assert!(told.contains("commitOID: $sha") && told.ends_with("-f id=PR_1 -f sha=abc"), "{told}");
