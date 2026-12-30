@@ -1415,7 +1415,7 @@ impl Desk {
                 if a.group != b.group && b.kind.is_site() {
                     self.show(Show::Tabs);
                 }
-                if a.ran != b.ran {
+                if (&a.ran, a.cloud, &a.follows) != (&b.ran, b.cloud, &b.follows) {
                     // The list of the helpers says where each of them ran.
                     [Some(thing), b.from].into_iter().flatten().for_each(|it| self.show(Show::Thing(it)));
                 }

@@ -791,6 +791,10 @@ impl Speak for Speaks {
                     let names = [text(&line["task_id"]), name].into_iter().filter(|it| !it.is_empty());
                     self.helpers.extend(names.map(|it| (it.into(), part.into())));
                 }
+                // The program calls it a cloud task: it works at the maker.
+                if line["task_type"] == "remote_agent" {
+                    desk.helper(part, Event::Cloud);
+                }
                 if let Some(asked) = line["prompt"].as_str() {
                     desk.helper(part, Event::Began(Some(asked.into())));
                 }

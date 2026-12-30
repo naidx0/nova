@@ -299,6 +299,7 @@ fn short(event: Event) -> String {
         Event::Told { helper, name, text, no } => format!("told {} {name}: {text} {no:?}", helper.unwrap_or_default()),
         Event::Question { text, options } => format!("question {text} {}", options.join(", ")).trim_end().into(),
         Event::Heard(words) => format!("heard {words}"),
+        Event::Cloud => "cloud".into(),
         Event::Steered { key, taken } => format!("steered {key} {taken}"),
         Event::LeftOut(key) => format!("left out {key}"),
         Event::NotBack(key) => format!("not back {key}"),
@@ -3941,6 +3942,21 @@ async fn what_the_real_omp_sent_is_a_turn() {
     let (dollars, memory) = (None, Some((2496, 1000)));
     let spent = Spent { input: Some(2050), output: Some(446), cached: Some(0), kept, thought, dollars, memory };
     assert_eq!((&*lines[4], &*lines[5]), (&*format!("spent {spent:?}"), "ended Done"));
+}
+
+/// Claude Code calls a task `remote_agent` when it works at its maker and not here.
+#[tokio::test]
+async fn a_helper_of_claude_in_the_cloud_is_told_as_one() {
+    for (words, cloud) in [("clouds", true), ("sends on", false)] {
+        let mut talk = Talk::new(FAKES[0].0, FAKES[0].1).await;
+        talk.say(words).await;
+        let mut all: Vec<String> = vec![];
+        while all.last().is_none_or(|it| !it.contains("asked Look at the pear.")) {
+            let next = tokio::time::timeout(Duration::from_secs(5), talk.next()).await;
+            all.push(short(next.unwrap_or_else(|_| panic!("never asked: {all:?}")).unwrap()));
+        }
+        assert_eq!(all.contains(&"job> cloud".into()), cloud, "{words}: {all:?}");
+    }
 }
 
 /// What a real Claude Code told of a command behind its turn, of a helper in front and of one behind.

@@ -784,7 +784,7 @@ fn helping(desk: &Desk, thread: ThingId) -> Option<Value> {
     let [broke, halted] = [ends.broke(), ends.halted()].map(|it| it.filter(|it| *it != says));
     let since = all.iter().filter(|it| it.took.is_none() && it.away.is_none()).map(|it| it.since).min();
     Some(
-        json!({"says":says, "broke":broke, "halted":halted, "failed":ends.failed > 0, "done":ends.done(), "asks":needs > 0, "since":since, "all":crew(desk, thread, all)}),
+        json!({"says":says, "broke":broke, "halted":halted, "failed":ends.failed > 0, "done":ends.done(), "asks":needs > 0, "since":since, "ran":desk.all_ran_on(thread), "all":crew(desk, thread, all)}),
     )
 }
 
@@ -792,7 +792,10 @@ fn helping(desk: &Desk, thread: ThingId) -> Option<Value> {
 fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
     let now = desk.now();
     Helper::in_order(&mut all, now);
+    let once = desk.all_ran_on(thread).is_some();
     let of = |it: &Helper| {
+        // Where it ran, unless one line says it for all.
+        let ran = it.thing.filter(|id| !once && *id != thread).and_then(|id| desk.where_it_ran(id)).map(|it| it.0);
         let stands = match it.fares(now) {
             _ if it.asks => "asks",
             Fares::Stopped { failed: true } => "stopped",
@@ -812,7 +815,7 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
         let next = there.and_then(|id| owned(desk, id)).filter(|t| t.undecided()).map_or(&[][..], |_| it.next(thread));
         // One with a turn of its own is stopped as in the Inbox.
         let own = there.filter(|id| it.took.is_none() && it.away.is_none() && !inside(desk, *id));
-        json!({"thread":there, "name":it.does, "who":[it.who, nova_desk::ink(it.who)], "role":it.role, "part":it.part, "gone":it.away.is_some(), "state":stands, "says":does(it), "since":it.since,
+        json!({"thread":there, "name":it.does, "who":[it.who, nova_desk::ink(it.who)], "role":it.role, "part":it.part, "gone":it.away.is_some(), "state":stands, "says":does(it), "ran":ran, "since":it.since,
             "took":it.took.map(words::clock), "call":ends(desk, it).filter(|_| it.away.is_none()), "turn":own, "next":next, "stopping":it.runs.is_some_and(|it| it.1)})
     };
     all.iter().map(of).collect()
@@ -985,6 +988,7 @@ pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
         "lacks":current.filter(|id|owner && !inside(desk, *id)).and_then(|id| lacks(desk, id)),
         "routines":desk.nova().map(|_|desk.routines().into_iter().map(routine).collect::<Vec<_>>()),
         "reach":reach, "left":desk.left().iter().filter_map(|line|left(desk,line)).collect::<Vec<_>>(),
+        "how":current.filter(|id| owner && desk.thing(*id).is_some_and(|it| it.from.is_some())).map(|id| desk.how_it_ran(id).into_iter().map(|it| it.0).collect::<Vec<_>>()),
         "current":current, "helper":current.and_then(|id| helper(desk, id)),
         "running":current.and_then(|id|desk.thing(id)).is_some_and(|t|if t.inside { desk.stops_helper(t.id).is_some() } else { matches!(t.mark, Mark::Working{..} | Mark::Asks) }),
         // It rests, and what it waits for can be ended.

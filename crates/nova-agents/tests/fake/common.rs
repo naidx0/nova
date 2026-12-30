@@ -129,6 +129,8 @@ pub trait Fake {
     fn serves(&mut self, _no: u32) {}
     /// A helper `job` in front, which works until it is stopped, after it said no so many times. Claude Code, Codex, Grok and OMP can.
     fn sends(&mut self, _no: u32) {}
+
+    fn clouds(&mut self) {}
     /// The same, and the helper runs a command that outlives it. Nobody tells the session of its end. Seen of Codex.
     fn sends_work(&mut self) {}
     /// The same command, but the turn ends without a word about it.
@@ -352,6 +354,7 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
         "tells before" => fake.helpers_first(),
         // Nobody waits for it, and the turn ends.
         "sends on" => fake.sends(0),
+        "clouds" => fake.clouds(),
         "sends" => {
             fake.sends(1);
             while !matches!(wait(fake, lines), Some(In::Answer(_)) | None) {}
