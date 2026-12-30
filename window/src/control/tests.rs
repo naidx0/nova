@@ -3762,19 +3762,6 @@ fn pictures_of_the_settings() {
     settings_into(&std::path::PathBuf::from(std::env::var("NOVA_PICTURES").unwrap()));
 }
 
-#[test]
-fn carries_the_pictures_of_the_settings_into_the_log() {
-    use base64::Engine as _;
-    let folder = tempfile::tempdir().unwrap();
-    settings_into(folder.path());
-    for it in std::fs::read_dir(folder.path()).unwrap() {
-        let it = it.unwrap();
-        let bytes = base64::engine::general_purpose::STANDARD.encode(std::fs::read(it.path()).unwrap());
-        eprintln!("PICTURE {} {bytes}", it.file_name().display());
-    }
-    panic!("the words of a green test are shown to nobody");
-}
-
 fn settings_into(folder: &std::path::Path) {
     let one = |name: &str, label: &str, version: Option<&str>, signed_in: Option<bool>| json!({"name": name, "label": label, "version": version, "signed_in": signed_in, "sign_in": "echo login"});
     let agents = json!([
