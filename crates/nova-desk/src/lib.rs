@@ -849,7 +849,7 @@ impl Desk {
         for h in 0..self.hosts.len() {
             if self.asks_again(h).is_some_and(|at| now >= at) {
                 (self.hosts[h].waits, self.hosts[h].late) = (now, true);
-                if !self.asked.values().any(|(at, asked)| *at == h && matches!(asked, Asked::Agents)) {
+                if !self.asks_agents(h) {
                     self.ask(h, Asked::Agents, Get::Agents);
                 }
                 self.show_boxes();
