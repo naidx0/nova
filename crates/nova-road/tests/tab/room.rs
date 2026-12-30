@@ -96,7 +96,7 @@ async fn a_guest_phone_sees_the_writer_and_keeps_a_draft_when_the_grant_changes(
     let mut draft = tab::Draft::default();
     draft.shown(&guest.desk);
     assert!(!draft.finish(&mut guest.desk, &edit));
-    assert!(!tab::with_saved(&guest.desk, &mut Vec::new()).1);
+    assert!(!with_saved(&guest.desk, &mut Vec::new()).1);
     owner.desk.let_guest(thread, who, May::Write);
     owner.flush();
     guest.until("may write", |v| v["room"] == "write").await;
@@ -108,11 +108,11 @@ async fn a_guest_phone_sees_the_writer_and_keeps_a_draft_when_the_grant_changes(
     assert_eq!(line(&view, "From the hill")["from"], "Tower");
     assert_eq!(line(&view, "A light on the pier")["by"], "you");
     let mut page = Vec::new();
-    assert!(tab::with_saved(&owner.desk, &mut page).1);
+    assert!(with_saved(&owner.desk, &mut page).1);
     let mut offline = Desk::open(owner.saved.clone(), 1_750_000_001_000, [83; 16]);
     offline.link("web");
     let _ = offline.take();
-    let cold = tab::with_saved(&offline, &mut page).0;
+    let cold = with_saved(&offline, &mut page).0;
     assert_eq!(cold["saved"], true);
     assert_eq!(line(&cold, "From the hill")["from"], "Tower");
     assert_eq!(line(&cold, "A light on the pier")["by"], "you");
@@ -121,12 +121,12 @@ async fn a_guest_phone_sees_the_writer_and_keeps_a_draft_when_the_grant_changes(
         (1u8, owner.desk.nova().unwrap(), thread, "Harbour", vec![(nova_model::ItemId::new(), true, "Old words")]);
     let mut buf = [0; 256];
     let mut bytes = postcard::to_slice(&old, &mut buf).unwrap().to_vec();
-    let (before, changed) = tab::with_saved(&offline, &mut bytes);
+    let (before, changed) = with_saved(&offline, &mut bytes);
     assert!(!changed);
     assert!(line(&before, "Old words")["by"].is_null());
     assert!(line(&before, "Old words")["from"].is_null());
     bytes.push(1);
-    assert!(!shows(&tab::with_saved(&offline, &mut bytes).0, "Old words"));
+    assert!(!shows(&with_saved(&offline, &mut bytes).0, "Old words"));
     assert!(tab::act(&mut guest.desk, &edit));
     guest.flush();
     owner.desk.let_guest(thread, who, May::Read);

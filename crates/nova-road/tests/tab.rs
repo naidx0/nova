@@ -24,6 +24,7 @@ struct Window {
     down: mpsc::Receiver<Down>,
     saved: Saved,
     inbox: tab::Inbox,
+    last: tab::Pictures,
 }
 
 /// The button of the large card that is called so, as the page presses it.
@@ -50,7 +51,7 @@ impl Window {
         let mut desk = Desk::open(saved.clone(), 1_750_000_000_000, [luck; 16]);
         desk.link("web");
         let (up, down) = nova_link::connect(road, "tab");
-        Self { desk, up, down, saved, inbox: tab::Inbox::default() }
+        Self { desk, up, down, saved, inbox: tab::Inbox::default(), last: tab::Pictures::default() }
     }
     fn flush(&mut self) {
         self.inbox.asks(&mut self.desk);
@@ -75,6 +76,7 @@ impl Window {
     fn screen(&mut self) -> Value {
         self.inbox.turn(&self.desk);
         let mut screen = tab::view(&self.desk);
+        assert_eq!(tab::picture(&self.desk, &mut self.last).whole(), screen, "what is kept is what stands there");
         screen["inbox"] = json!(self.inbox.view(&self.desk));
         screen
     }
@@ -105,6 +107,12 @@ impl Window {
         .await
         .unwrap_or_else(|_| panic!("still waiting for {label}: {}", self.screen()["inbox"]))
     }
+}
+
+/// As the worker makes it when it begins.
+fn with_saved(desk: &Desk, page: &mut Vec<u8>) -> (Value, bool) {
+    let (screen, new) = tab::with_saved(desk, &mut tab::Pictures::default(), page);
+    (screen.whole(), new)
 }
 
 fn shows(screen: &Value, text: &str) -> bool {
@@ -1113,7 +1121,7 @@ async fn a_cold_tab_can_read_its_last_messages_without_claiming_it_is_live() {
     win.press(json!({"action":"send","thread":thread}));
     win.until("a finished reply", |v| shows(v, "The ferry is here") && v["running"] == false).await;
     let mut kept = Vec::new();
-    let (live, save) = tab::with_saved(&win.desk, &mut kept);
+    let (live, save) = with_saved(&win.desk, &mut kept);
     assert!(save && !kept.is_empty() && kept.len() <= 128 << 10, "no bounded copy");
     assert_eq!(live["reach"], "Here");
     assert!(shows(&live, "The ferry is here") && live["saved"] != true);
@@ -1128,15 +1136,15 @@ async fn a_cold_tab_can_read_its_last_messages_without_claiming_it_is_live() {
                 .any(|row| row["text"] == "The bridge is open" && row["live"] == false)
     })
     .await;
-    assert!(tab::with_saved(&win.desk, &mut kept).1, "what it said is lost until it is done");
+    assert!(with_saved(&win.desk, &mut kept).1, "what it said is lost until it is done");
     win.press(json!({"action":"edit","thread":thread,"text":"Still writing"}));
-    assert!(!tab::with_saved(&win.desk, &mut kept).1, "typing rewrote a finished reply");
+    assert!(!with_saved(&win.desk, &mut kept).1, "typing rewrote a finished reply");
     assert!(!kept.windows(13).any(|w| w == b"Still writing"));
     drop(host);
     let mut offline = Desk::open(std::mem::take(&mut win.saved), 1_750_000_001_000, [18; 16]);
     offline.link("web");
     let _ = offline.take();
-    let (cold, changed) = tab::with_saved(&offline, &mut kept);
+    let (cold, changed) = with_saved(&offline, &mut kept);
     assert_eq!(cold["current"], thread, "return to the same session even on a hard close");
     assert_eq!(cold["computer"], "Workshop");
     assert_eq!(offline.nova(), win.desk.nova(), "the saved host must still own the copy");
@@ -1148,9 +1156,9 @@ async fn a_cold_tab_can_read_its_last_messages_without_claiming_it_is_live() {
     assert!(cold["rows"].as_array().unwrap().iter().all(|row| row["choices"].is_null()));
     let mut damaged = kept.clone();
     damaged.truncate(damaged.len() / 2);
-    assert!(!shows(&tab::with_saved(&offline, &mut damaged).0, "The ferry is here"));
+    assert!(!shows(&with_saved(&offline, &mut damaged).0, "The ferry is here"));
     offline.new_tab(nova_desk::Strip::Agent);
-    let switched = tab::with_saved(&offline, &mut kept).0;
+    let switched = with_saved(&offline, &mut kept).0;
     assert_ne!(switched["current"], thread);
     assert!(!shows(&switched, "The ferry is here"));
 }

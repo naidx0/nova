@@ -621,9 +621,8 @@ pub(crate) fn question(ask: &Ask, sending: bool) -> Question<'_> {
 
 impl Chat {
     /// Looks with one name have the time behind it, from the beginning of their turn.
-    fn tell_apart(&self, line: &mut Line, all: &[&Item]) {
+    fn tell_apart(line: &mut Line, all: &[&Item], since: Ms) {
         let names: Vec<_> = line.pictures.iter().map(|it| it.2.clone()).collect();
-        let Some(since) = all.first().filter(|_| names.len() > 1).and_then(|i| self.turn_began(i.n)) else { return };
         let seen = all.iter().filter(|i| crate::chat::has_picture(i));
         for ((_, _, name), item) in line.pictures.iter_mut().zip(seen) {
             if names.iter().filter(|it| *it == name).count() > 1 {
@@ -652,7 +651,7 @@ impl Chat {
     /// `sending` says whether an act about this item has no answer yet.
     pub(crate) fn row(&self, at: usize, sending: impl Fn(&Item) -> bool, wall: Wall) -> Option<Row<'_>> {
         let (slot, item, typed) = self.slot_item(at)?;
-        let mut all = vec![item];
+        let (mut all, mut began) = (vec![item], None);
         let mut is = match self.made(slot.id) {
             Some(Made::Fold { took, about, open }) => Is::Fold { took: *took, about, open: *open },
             Some(Made::Rest { steps, kinds, reads, about, open }) => {
@@ -676,7 +675,8 @@ impl Chat {
             Some(Made::Quiet { says, figure, wrong, reads, open }) => {
                 Is::Quiet { says, figure, wrong: *wrong, reads: self.shots(reads), open: *open }
             }
-            Some(Made::Again(places)) => {
+            Some(Made::Again(places, since)) => {
+                began = *since;
                 all = places.iter().filter_map(|n| self.at(*n)).collect();
                 let newest = all.iter().rev().find(|i| crate::chat::has_picture(i)).or(all.last())?;
                 is(newest, self.thing, false, wall)
@@ -699,7 +699,7 @@ impl Chat {
                 line.changes = line.changes.filter(|it| !self.is_counted_below(item.n, *it));
                 if slot.inside > 0 {
                     in_story(line, all.last().copied().unwrap_or(item), over);
-                    self.tell_apart(line, &all);
+                    began.into_iter().for_each(|since| Self::tell_apart(line, &all, since));
                 }
                 if let Some(looks) = &mut line.looks {
                     looks[1] = self.last_look().is_some_and(|it| all.iter().any(|i| i.id == it));

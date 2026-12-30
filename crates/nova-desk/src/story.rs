@@ -7,7 +7,7 @@ use crate::{
     words,
 };
 use nova_model::{
-    AskKind, AskState, Body, Call, CallState, Changes, Item, ItemId, StepName, Tool, step_name,
+    AskKind, AskState, Body, Call, CallState, Changes, Item, ItemId, Ms, StepName, Tool, step_name,
     tools::{Did, What},
 };
 use std::collections::{HashMap, HashSet};
@@ -320,7 +320,7 @@ impl Chat {
             row(all[0], Made::Change { path: (*path).into(), out, changes, open: opened(all[0]) }, all);
         }
         left.sort_by_key(|i| i.n);
-        strip(&seen, told);
+        strip(&seen, |n| self.turn_began(n), told);
         self.quiet(&bad, true, (bad.first().map_or(first.id, |i| i.id), last.n), &[], told);
         self.quiet(&left, false, (first.id, last.n), &[], told);
         for (n, from, all) in under {
@@ -349,7 +349,7 @@ impl Chat {
                 _ => told.push(alone(item)),
             }
         }
-        strip(&seen, told);
+        strip(&seen, |n| self.turn_began(n), told);
         if let [one, ..] = bad[..] {
             self.quiet(&bad, true, (one.id, bad[bad.len() - 1].n), &[], told);
         }
@@ -421,11 +421,11 @@ fn words_in(thought: &Item) -> &str {
 }
 
 /// The pictures that it saw stand beside each other, where the first of them is.
-fn strip(seen: &[&Item], told: &mut Vec<Told>) {
+fn strip(seen: &[&Item], began: impl Fn(u64) -> Option<Ms>, told: &mut Vec<Told>) {
     let Some(one) = seen.first() else { return };
     let id = RowId { item: one.id, part: Part::Item };
     let of: Vec<_> = seen.iter().map(|i| i.n).collect();
-    let made = (of.len() > 1).then(|| Made::Again(of.clone()));
+    let made = (of.len() > 1).then(|| Made::Again(of.clone(), began(one.n)));
     told.push(Told { n: one.n, order: ITEM, id, inside: 2, made, of });
 }
 
@@ -447,7 +447,7 @@ fn block(all: &[&Item], (n, from): (u64, u32), told: &mut Vec<Told>) {
     for (items, order) in rows.iter().zip(from..) {
         let id = RowId { item: items[0].id, part: Part::Item };
         let of: Vec<_> = items.iter().map(|i| i.n).collect();
-        let made = (of.len() > 1).then(|| Made::Again(of.clone()));
+        let made = (of.len() > 1).then(|| Made::Again(of.clone(), None));
         told.push(Told { n, order, id, inside: BLOCK, made, of });
     }
 }

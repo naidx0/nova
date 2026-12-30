@@ -1,6 +1,6 @@
 //! One search over all that this window knows and every computer that is here, and what a press on a link does.
 
-use crate::{Asked, Command, Desk, Over, Reach, Show, View, words};
+use crate::{Asked, Command, Desk, FAR, Over, PAGE, Reach, Show, View, words};
 use nova_model::{Found, Get, ItemId, Kind, Profile, Thing, ThingId, files, tools};
 use std::{
     cmp::Reverse,
@@ -154,18 +154,18 @@ impl Desk {
     /// Opens a thread at this item. When the row is there, `Show::At` says which one it is.
     pub fn go_to(&mut self, thing: ThingId, item: Option<ItemId>) {
         self.visit(View::Thing(thing));
-        self.seek = item.map(|item| (thing, Seek::Item(item)));
+        self.seek = item.map(|item| (thing, Seek::Item(item), PAGE));
     }
 
     /// To the person's own message that this line of Nova's talk quotes.
     pub fn go_to_wish(&mut self, thing: ThingId, quote: ItemId) {
         self.visit(View::Thing(thing));
-        self.seek = Some((thing, Seek::Wish(quote)));
+        self.seek = Some((thing, Seek::Wish(quote), PAGE));
     }
 
     /// One step nearer to the item the person wants to see.
     pub(crate) fn step_to(&mut self) {
-        let Some((thing, seek)) = self.seek else { return };
+        let Some((thing, seek, count)) = self.seek else { return };
         let gone = self.front() != View::Thing(thing);
         let Some(chat) = self.chat(thing).filter(|c| !gone && c.loaded() && !c.coming()) else {
             self.seek = self.seek.filter(|_| !gone);
@@ -176,7 +176,13 @@ impl Desk {
             Seek::Wish(quote) => chat.quoted(quote).unwrap_or_default(),
         };
         match item.and_then(|item| chat.row_of(item)) {
-            None if chat.older() => return self.scrolled_up(thing),
+            None if chat.older() => {
+                // Most are near. One that is not in the first page is far, and each page costs the way there and back.
+                if self.ask_older(thing, count) {
+                    self.seek = Some((thing, seek, FAR));
+                }
+                return;
+            }
             Some(row) => self.show(Show::At { thing, row }),
             // It quotes no message, only what the work was called.
             None => session.into_iter().for_each(|it| self.go(View::Thing(it))),

@@ -19,6 +19,7 @@ use nova_model::{
     NOT_ENDED, Plan, Sent, Since, ThingId, Tool, What, Who, Why, plain_line,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// What of an item a row shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -248,8 +249,9 @@ pub(crate) enum Made {
         lines: Vec<crate::deeds::Now>,
         alone: bool,
     },
-    /// The places of steps that say the same. The first of them has the slot.
-    Again(Vec<u64>),
+    /// The places of steps that say the same. The first of them has the slot. Pictures in a turn that is over have the time
+    /// at which that began: it stands behind those with one name.
+    Again(Vec<u64>, Option<Ms>),
     Chapter {
         name: String,
         /// Something in it failed and was never put right.
@@ -415,6 +417,8 @@ pub(crate) struct Chat {
     /// What failed, and nothing in its turn put right.
     pub(crate) wrong: HashSet<ItemId>,
     tick: u32,
+    /// Another one for each talk that was ever opened here, also for the same one.
+    pub(crate) born: u32,
     splices: Vec<Splice>,
 }
 
@@ -591,7 +595,8 @@ const MOMENT: Ms = 10_000;
 
 impl Chat {
     pub fn new(thing: ThingId, nova: bool) -> Self {
-        Self { thing, nova, stands: u64::MAX, ..Self::default() }
+        static BORN: AtomicU32 = AtomicU32::new(1);
+        Self { thing, nova, stands: u64::MAX, born: BORN.fetch_add(1, Ordering::Relaxed), ..Self::default() }
     }
 
     pub fn loaded(&self) -> bool {
@@ -1034,7 +1039,7 @@ impl Chat {
         if self.is_late(n) {
             return self.slots.iter().rposition(|s| s.id.item == id);
         }
-        let first = |it: &Made| if let Made::Again(all) = it { all.contains(&n).then(|| all[0]) } else { None };
+        let first = |it: &Made| if let Made::Again(all, _) = it { all.contains(&n).then(|| all[0]) } else { None };
         let n = self.made.values().find_map(first).unwrap_or(n);
         let away = self.nova && self.away(n).is_some_and(|it| self.is_away(n, &it));
         let n = self.turn_of(n).filter(|_| away).map_or(n, |it| it.1);
@@ -1862,11 +1867,11 @@ impl Chat {
         let mut repeats = HashMap::new();
         for (at, all) in again.into_values() {
             let (id, same) = (new[at].id, all.iter().all(|n| same(*n)));
-            let all = (all.len() > 1).then_some(Made::Again(all));
+            let all = (all.len() > 1).then_some(Made::Again(all, None));
             if !same || made.get(&id) != all.as_ref() {
                 new[at].version = version;
             }
-            if let Some(Made::Again(all)) = &all {
+            if let Some(Made::Again(all, _)) = &all {
                 repeats.insert(id, all.clone());
             }
             now_made.extend(all.map(|all| (id, all)));
@@ -1875,13 +1880,13 @@ impl Chat {
         // A line that stands elsewhere now, but says the same, is no new one.
         let before: HashMap<RowId, u32> = old.iter().map(|s| (s.id, s.version)).collect();
         let clean = |id: RowId| match (made.get(&id), again.get(&id)) {
-            (Some(Made::Again(was)), Some(all)) => was == all && all.iter().all(|n| same(*n)),
+            (Some(Made::Again(was, _)), Some(all)) => was == all && all.iter().all(|n| same(*n)),
             (None, None) => self.item(id.item).is_some_and(|i| same(i.n)),
             _ => false,
         };
         let rests = self.rests(&mut new, &again, |id, is| {
             // What is said of several is another as soon as one of them is.
-            let as_before = |is: &Made| !matches!(is, Made::Again(all) if !all.iter().all(|n| same(*n)));
+            let as_before = |is: &Made| !matches!(is, Made::Again(all, _) if !all.iter().all(|n| same(*n)));
             let stays = is.map_or_else(|| clean(id), |is| made.get(&id) == Some(is) && as_before(is));
             before.get(&id).filter(|_| stays).copied().unwrap_or(version)
         });
@@ -3040,6 +3045,29 @@ mod tests {
         chat.take(vec![item(1, 1, Some(1), looks), item(2, 1, Some(1), thought), reads(1, CallState::Running)]);
         chat.unfold(chat.slots[0].id);
         stands_once(&mut chat, vec![reads(2, CallState::Done)]);
+    }
+
+    #[test]
+    fn looks_with_one_name_are_another_row_once_their_turn_is_over() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let look = |n| {
+            let mut body = put_to_work(1);
+            if let Body::Did(did) = &mut body {
+                (did.what, did.said, did.picture) = (What::Looked, None, Some(format!("{n}.png")));
+            }
+            Item { at: n as Ms * 4_000, ..item(n, 1, Some(1), body) }
+        };
+        let row = |chat: &Chat| {
+            let row = chat.row(0, |_| false, crate::row::Wall { now: 0, ahead: 0 }).unwrap();
+            let crate::Is::Work(line) = row.is else { panic!("no step") };
+            (row.version, line.pictures.into_iter().map(|it| it.2).collect::<Vec<_>>())
+        };
+        chat.take(vec![look(1), look(2)]);
+        let was = row(&chat);
+        chat.take(vec![item(3, 1, Some(1), Body::Ended(Ended { why: Why::CutOff, ..Ended::default() }))]);
+        let is = row(&chat);
+        assert_ne!(was.1, is.1, "now each says when it was");
+        assert_ne!(was.0, is.0, "it has the number of the row without the times");
     }
 
     #[test]

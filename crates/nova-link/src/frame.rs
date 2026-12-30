@@ -23,10 +23,15 @@ const LAST: Duration = Duration::from_secs(2);
 const HEAD: usize = 4;
 /// So much room a line keeps for what comes next.
 const ROOM: usize = 64 << 10;
+/// After so many bytes that went past a list, one part of it has its turn.
+const TURN: usize = 512 << 10;
 
 /// A frame ready to go. Cheap to give to many lines.
 #[derive(Clone)]
-pub struct Out(Arc<[u8]>);
+pub struct Out {
+    all: Arc<[u8]>,
+    ahead: bool,
+}
 
 impl Out {
     /// Fails only when it is too big.
@@ -38,7 +43,13 @@ impl Out {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "too much for one frame"));
         }
         all[..HEAD].copy_from_slice(&(length as u32).to_le_bytes());
-        Ok(Self(all.into()))
+        Ok(Self { all: all.into(), ahead: false })
+    }
+
+    /// This may go past the parts of a list, and past what has to stay behind them. Only for what says nothing about how
+    /// far the other side has the list.
+    pub fn ahead(self) -> Self {
+        Self { ahead: true, ..self }
     }
 }
 
@@ -51,17 +62,15 @@ pub fn open(stream: Box<dyn Stream>) -> (Ear, Line, impl Future<Output = io::Res
         loop {
             let (next, ended) = {
                 let mut waiting = queue.lock();
-                let next = waiting.frames.pop_front();
-                if let Some((out, news)) = &next {
-                    waiting.bytes -= out.0.len();
-                    waiting.news -= if *news { out.0.len() } else { 0 };
+                let next = waiting.next();
+                if next.is_some() {
                     queue.room.notify_one();
                 }
                 (next, waiting.ended)
             };
             match next {
-                Some((next, _)) => tokio::select! {
-                    done = to.write_all(&next.0) => done?,
+                Some(next) => tokio::select! {
+                    done = to.write_all(&next.all) => done?,
                     () = queue.given_up() => return Err(io::ErrorKind::TimedOut.into()),
                 },
                 None if ended => return to.shutdown().await,
@@ -119,14 +128,69 @@ struct Queue {
     room: Notify,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Is {
+    Answer,
+    /// The other side did not ask for it.
+    News,
+    /// Of a list that came in many frames.
+    Part,
+}
+
+struct Frame {
+    out: Out,
+    is: Is,
+    /// Counts all frames of this line.
+    n: u64,
+}
+
 #[derive(Default)]
 struct Waiting {
-    /// Each with whether it is news: something the other side did not ask for.
-    frames: VecDeque<(Out, bool)>,
+    frames: VecDeque<Frame>,
+    /// The parts of a list, and in order behind them all that came later and may not go past them.
+    list: VecDeque<Frame>,
+    said: u64,
+    /// What waits of answers and news. A list is not in it.
     bytes: usize,
     /// How many of them are news.
     news: usize,
+    /// How many parts of a list wait.
+    parts: usize,
+    /// How many bytes went past the list since it had its turn.
+    past: usize,
     ended: bool,
+}
+
+impl Waiting {
+    fn put(&mut self, out: Out, is: Is) {
+        self.said += 1;
+        match is {
+            Is::Part => self.parts += 1,
+            Is::Answer | Is::News => self.bytes += out.all.len(),
+        }
+        self.news += if is == Is::News { out.all.len() } else { 0 };
+        let behind = is == Is::Part || !out.ahead && !self.list.is_empty();
+        let frame = Frame { out, is, n: self.said };
+        if behind { self.list.push_back(frame) } else { self.frames.push_back(frame) }
+    }
+
+    /// In the order in which they were put, except that what may go past a part of a list does. Of the rest nothing ever
+    /// goes past anything: what says how far the other side has the list must not come before it.
+    fn next(&mut self) -> Option<Out> {
+        let of_list = match (self.list.front(), self.frames.front()) {
+            (Some(list), Some(other)) => list.n < other.n && (list.is != Is::Part || self.past >= TURN),
+            (list, _) => list.is_some(),
+        };
+        let Frame { out, is, .. } = if of_list { &mut self.list } else { &mut self.frames }.pop_front()?;
+        let long = out.all.len();
+        self.past = if of_list || self.list.is_empty() { 0 } else { self.past + long };
+        match is {
+            Is::Part => self.parts -= 1,
+            Is::Answer | Is::News => self.bytes -= long,
+        }
+        self.news -= if is == Is::News { long } else { 0 };
+        Some(out)
+    }
 }
 
 impl Queue {
@@ -146,26 +210,38 @@ impl Queue {
 impl Line {
     /// An answer. However much was asked for, nobody is behind because of it.
     pub fn send(&self, out: Out) {
-        self.put(out, false);
+        self.put(out, Is::Answer);
     }
 
-    /// Waits until the other side has taken most of what it got. Who asks and does not read is not worth more answers.
+    /// Of a list that comes in many frames. Whoever puts another list waits for `listed` first.
+    pub fn part(&self, out: Out) {
+        self.put(out, Is::Part);
+    }
+
+    /// Waits until the other side has taken most of what it got. Who asks and does not read is not worth more answers. A
+    /// list does not count: there is only one, and what is asked for meanwhile goes past it.
     pub async fn room(&self) {
         while self.0.lock().bytes > BEHIND {
             self.0.room.notified().await;
         }
     }
 
-    pub fn news(&self, out: Out) {
-        self.put(out, true);
+    /// Waits until no part of a list waits any more. Otherwise who asks for it again and again and does not read would have
+    /// it here as often.
+    pub async fn listed(&self) {
+        while self.0.lock().parts > 0 {
+            self.0.room.notified().await;
+        }
     }
 
-    fn put(&self, out: Out, news: bool) {
+    pub fn news(&self, out: Out) {
+        self.put(out, Is::News);
+    }
+
+    fn put(&self, out: Out, is: Is) {
         let mut waiting = self.0.lock();
         if !waiting.ended {
-            waiting.bytes += out.0.len();
-            waiting.news += if news { out.0.len() } else { 0 };
-            waiting.frames.push_back((out, news));
+            waiting.put(out, is);
             self.0.wake.notify_one();
         }
     }
@@ -183,9 +259,8 @@ impl Line {
     /// Forgets what still waits, sends this, and ends the sending.
     pub fn end(&self, last: Option<Out>) {
         let mut waiting = self.0.lock();
-        waiting.ended = true;
-        (waiting.bytes, waiting.news) = (last.as_ref().map_or(0, |out| out.0.len()), 0);
-        waiting.frames = last.into_iter().map(|out| (out, false)).collect();
+        *waiting = Waiting { ended: true, ..Waiting::default() };
+        last.into_iter().for_each(|out| waiting.put(out, Is::Answer));
         self.0.wake.notify_one();
     }
 }
@@ -193,6 +268,57 @@ impl Line {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn words(what: &str) -> Out {
+        Out::words(&what).unwrap()
+    }
+
+    fn all(waiting: &mut Waiting) -> Vec<String> {
+        let out = |out: Out| serde_json::from_slice(&out.all[HEAD..]).unwrap();
+        std::iter::from_fn(|| waiting.next().map(out)).collect()
+    }
+
+    #[test]
+    fn only_what_may_goes_past_a_list_and_the_rest_keeps_its_order() {
+        let mut it = Waiting::default();
+        it.put(words("row before"), Is::News);
+        it.put(words("words before").ahead(), Is::News);
+        it.put(words("part 1"), Is::Part);
+        it.put(words("part 2"), Is::Part);
+        it.put(words("reply 1").ahead(), Is::Answer);
+        it.put(words("row"), Is::News);
+        it.put(words("reply 2").ahead(), Is::Answer);
+        it.put(words("fence"), Is::Answer);
+        let order = ["row before", "words before", "reply 1", "reply 2", "part 1", "part 2", "row", "fence"];
+        assert_eq!(all(&mut it), order);
+        assert_eq!((it.bytes, it.news, it.parts, it.past), (0, 0, 0, 0));
+        // Once the last part is on its way nothing goes past anything.
+        it.put(words("part"), Is::Part);
+        it.put(words("row"), Is::News);
+        it.put(words("words").ahead(), Is::News);
+        assert_eq!(all(&mut it), ["words", "part", "row"]);
+        it.put(words("part"), Is::Part);
+        it.put(words("row"), Is::News);
+        it.next();
+        it.put(words("words").ahead(), Is::News);
+        it.put(words("another row"), Is::News);
+        assert_eq!(all(&mut it), ["row", "words", "another row"]);
+    }
+
+    #[test]
+    fn a_list_has_its_turn_however_much_goes_past_it() {
+        let mut it = Waiting::default();
+        let long = "x".repeat(100 << 10);
+        it.put(words(&long).ahead(), Is::Answer);
+        (0..3).for_each(|_| it.put(words("part"), Is::Part));
+        it.put(words("row"), Is::News);
+        (0..30).for_each(|_| it.put(words(&long).ahead(), Is::Answer));
+        let all = all(&mut it);
+        let at: Vec<_> = all.iter().enumerate().filter(|(_, it)| it.len() < 10).map(|(at, _)| at).collect();
+        // The first one was there before the list. After every 512 KB comes a part, and what stood behind them with the last.
+        assert_eq!(at, [6, 13, 20, 21]);
+        assert_eq!(all[21], "row");
+    }
 
     /// An agent looked at one picture, and its program of ours had room for the next one until it ended.
     #[tokio::test]
