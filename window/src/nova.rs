@@ -390,6 +390,7 @@ impl Nova {
         self.asks.push(Box::new(does));
     }
 
+    /// Words into the clipboard. Whoever says that they are copied may say so at once: when they do not arrive, `copies` says it.
     pub fn copy(&mut self, text: String) {
         self.later(move |doc, _| doc.copy(text));
     }
