@@ -1234,12 +1234,16 @@ impl Talk {
                     }
                 }
                 "plan" => {
-                    // Parts with names: `plan Look: A, B / Mend: C`. The first step is done.
+                    // Parts with names: `plan Look: A, B / Mend: C`. The first step is done, or those with a `+`.
+                    let marked = rest.contains('+');
                     let part = |(n, part): (usize, &str)| {
                         let (name, steps) = part.split_once(": ").unwrap_or(("", part));
-                        let state = |i| if n + i == 0 { StepState::Done } else { StepState::Todo };
+                        let is_done = |i, s: &str| if marked { s.starts_with('+') } else { n + i == 0 };
+                        let state = |i, s| if is_done(i, s) { StepState::Done } else { StepState::Todo };
                         let steps = steps.split(", ").enumerate();
-                        let steps = steps.map(|(i, s)| Step { text: s.into(), state: state(i) }).collect();
+                        let steps = steps
+                            .map(|(i, s)| Step { text: s.trim_start_matches('+').into(), state: state(i, s) })
+                            .collect();
                         Phase { name: name.into(), steps }
                     };
                     let phases = rest.split(" / ").enumerate().map(part).collect();
