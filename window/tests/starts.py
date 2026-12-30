@@ -17,7 +17,8 @@ start of the process:
 
 From another computer (session 0) Windows makes no swapchain. The program brings one of its own there (`pages/nowhere.rs`): the same
 card, the same picture, and `true` is the moment at which the card was ready with it. What it does not say then: how long Windows takes
-to show it, and from a key to the picture, for which a window waits for a screen.
+to show it, and from a key to the picture, for which a window waits for a screen. With a screen the program opens a device of its own
+beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make a cold start look 0.1 s better than people have it.
 
 `cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
@@ -117,7 +118,7 @@ class Program:
         port = free()
         gave = at / f"gave-{self.count}"
         gave.mkdir()
-        env = {"NOVA_PRESENTED": str(gave), "LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "NOVA_FRAMES": str(self.frames), "STENCIL_LOG_DIR": str(at / "logs"), **(env or {})}
+        env = {**({} if SCREEN else {"NOVA_PRESENTED": str(gave)}), "LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "NOVA_FRAMES": str(self.frames), "STENCIL_LOG_DIR": str(at / "logs"), **(env or {})}
         (at / "local").mkdir(exist_ok=True)
         win = Window([str(self.exe), "--control", str(port), "--data", str(at / "data"), "--pretend"], at / "log.txt", env)
         run = psutil.Process(win.pid)
