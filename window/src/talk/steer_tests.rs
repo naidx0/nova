@@ -388,7 +388,7 @@ fn a_later_question_leaves_the_pending_bubble_in_sight() {
     s.goes_on("go");
     s.until("asked", |s| !s.all(".question").is_empty());
     s.run(600.0);
-    let line = s.rect(s.one(".waits-says"));
+    let line = s.rect(s.one(".waits-line"));
     let question = s.rect(s.one(".question"));
     assert!(line[1] + line[3] <= question[1], "{line:?} covered by {question:?}");
 }

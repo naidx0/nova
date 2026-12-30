@@ -131,7 +131,19 @@ fn writes(nova: &mut Nova, thing: ThingId) {
         doc.focus(field);
         let end = doc.input_value(field).chars().count();
         doc.select_input_range(field, end, end);
-        doc.scroll_into_view(field, ScrollBlock::Nearest);
+        let edit = doc.closest(field, ".waits-edit").unwrap_or(field);
+        doc.scroll_into_view(edit, ScrollBlock::Nearest);
+        // The talk scrolls behind its dock. Keep the edit buttons above it too.
+        if let Some(scroll) = doc.closest(edit, ".talk-scroll")
+            && let Some(talk) = doc.closest(scroll, ".talk")
+            && let Some(dock) = doc.query_all_in(talk, ".dock").ok().and_then(|nodes| nodes.first().copied())
+        {
+            let at = doc.rect(edit).raw();
+            let by = at.y + at.h + 6.0 - doc.rect(dock).raw().y;
+            if by > 0.0 {
+                doc.set_scroll(scroll, 0.0, doc.node(scroll).scroll.y + by);
+            }
+        }
     });
 }
 
@@ -259,7 +271,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, 
     let changes = it.changes;
     let many = it.files.len();
     ui!(retain doc, at =>
-        <div class="waits-line" class:waits-moves={!it.there} class:waits-sending={!it.there && !it.now} class:waits-late={!changes}
+        <div class="waits-line" class:waits-moves={!it.there} class:waits-late={!changes}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
                 let list = doc.closest(ev.current, ".waits-all").filter(|_| moves && ev.button == PointerButton::Primary);
                 if let Some(list) = list { doc.set_state(list, Pull(thing, item, ev.y, false)) }

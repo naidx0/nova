@@ -855,6 +855,12 @@ impl Area for Talk {
         self.waits = doc.query_all_in(self.end, ".waits-all").ok().and_then(|it| it.first().copied());
         if sent {
             self.sent_item = nova.desk.said_waiting(thing).last().map(|it| it.item);
+            #[cfg(test)]
+            eprintln!(
+                "sent {:?} {:?}",
+                self.sent_item,
+                nova.desk.said_waiting(thing).iter().map(|it| (it.text, it.there)).collect::<Vec<_>>()
+            );
         }
         if self.glass {
             let line = first(doc, ".question, .talk-now:not(.only-signs), .looks-now").is_some();
@@ -930,6 +936,16 @@ impl Area for Talk {
             .filter(|it| doc.is_attached(*it))
             .map_or([0.0; 2], |it| self.opens_to(doc, it, rect.h / 2.0, part));
         let dock = (doc.rect(self.dock).raw().h - question - now) / part;
+        #[cfg(test)]
+        if let Some(id) = self.sent_item {
+            eprintln!(
+                "sent item {id:?} follows {} node {:?} list {:?} y {}",
+                self.eye.follows.get(),
+                doc.get_element_by_id(&waits::line_id(id)),
+                self.waits,
+                doc.node(self.scroll).scroll.y
+            );
+        }
         if let Some(item) = self.sent_item.take()
             && self.eye.follows.get()
             && let Some(button) = doc.get_element_by_id(&waits::line_id(item))
@@ -938,12 +954,12 @@ impl Area for Talk {
             && doc.focused_within(list).is_none()
         {
             if doc.has_class(line, "waits-moves") {
-                if doc.has_class(line, "waits-sending") {
-                    self.sent_item = Some(item);
-                }
+                self.sent_item = Some(item);
             } else {
                 // Measure before the reorder animation. The engine can promote this message past a whole screen.
                 let y = (doc.offset_in(line, self.scroll).y - 8.0).max(0.0);
+                #[cfg(test)]
+                eprintln!("moved {y} was {}", doc.node(self.scroll).scroll.y);
                 if y < doc.node(self.scroll).scroll.y {
                     self.eye.follows.set(false);
                     self.eye.y.set(y);
@@ -965,8 +981,9 @@ impl Area for Talk {
         let folds = self.folds(doc, nova) | self.closes(doc, nova, rect.y) || thought;
         self.gives(doc, nova);
         self.rolls(doc, nova);
-        // Who comes to a question sees what it is about. One that comes while they look moves nothing.
-        let clear = self.eye.clear_box.get() || question > 0.0 && nova.clock - self.at_once < SOON;
+        // A new question may cover an answer, but must leave pending messages within reach.
+        let clear =
+            self.waits.is_some() || self.eye.clear_box.get() || question > 0.0 && nova.clock - self.at_once < SOON;
         let covers = if clear { 0.0 } else { covers };
         let lost = self.stood - (doc.max_scroll(self.scroll).y - covers * self.eye.room.get());
         if self.eye.follows.get() && self.at_once != f64::INFINITY && lost > 0.5 && folds {
