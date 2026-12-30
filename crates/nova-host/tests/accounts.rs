@@ -1480,6 +1480,36 @@ async fn an_answer_from_before_the_sign_out_brings_no_limits_of_the_old_account_
     assert_eq!(plans(&mut w, before).await, ["new"]);
 }
 
+/// Nobody was signed in to the first one, and what that said counted for the second one too, until somebody looked at it.
+#[tokio::test]
+async fn the_plan_of_a_second_sign_in_is_asked_for_though_the_first_is_out() {
+    let folder = several();
+    let at = folder.path();
+    one_with(at, serde_json::json!({"plan": "large", "accounts": true, "signed_in": false}));
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    checked(&mut w).await;
+    let of_other = |is: fn(String, String) -> DoAccount| Act::Account(is("other".into(), "2".into()));
+    let asks = async |w: &mut Window| -> Vec<String> {
+        let before = w.got.len();
+        w.send(Up::Get { id: 4, get: Get::Plans });
+        let said = |w: &Window| {
+            let of = |it: &Got| {
+                if let Got::Plans(all) = it { Some(all.iter().map(|it| it.agent.clone()).collect()) } else { None }
+            };
+            w.got[before..].iter().find_map(of)
+        };
+        w.until("the plans", |w| said(w).is_some()).await;
+        said(w).unwrap()
+    };
+    assert!(asks(&mut w).await.is_empty(), "nobody is in, so there is no plan");
+    w.ok(of_other(|agent, account| DoAccount::New { agent, account })).await;
+    fs::write(at.join("accounts/other-2/in"), "").unwrap();
+    w.ok(of_other(|agent, account| DoAccount::Use { agent, account })).await;
+    let all = asks(&mut w).await;
+    assert!(all.contains(&account_key("other", "2")), "{all:?}");
+}
+
 /// Through Google Cloud it works without a sign-in, and its command says all the same that nobody is signed in.
 #[tokio::test]
 async fn one_that_works_without_a_sign_in_is_not_said_to_be_out() {

@@ -74,7 +74,7 @@ impl Host {
         }
         let said = lock(&self.lately).get(name).and_then(|it| it.signed_in);
         lock(&self.mute).contains(name)
-            || said.or_else(|| Some(self.said(name).filter(|it| !it.out)?.signed_in)) == Some(false)
+            || said.or_else(|| Some(self.said(key).filter(|it| !it.out)?.signed_in)) == Some(false)
     }
 
     /// What a look left open: of some only a talk says who is signed in. A program may bring up its sign-in in one, so by itself

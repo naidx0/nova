@@ -175,7 +175,7 @@ pub(crate) fn apply(act: &DoServer, row: Option<Row>) -> Option<Row> {
         DoServer::Agents { on, .. } => (it.agents, it.inbox) = (*on, *on),
         DoServer::Thinks { on, .. } => it.thinks = *on,
         DoServer::May { may, .. } => (it.presses, it.writes) = (*may > May::Reads, *may == May::Agents),
-        DoServer::Try { .. } => it.works = Works::Trying,
+        DoServer::Try { .. } => it.is_tried_anew(),
         DoServer::SignOut { .. } => {
             it.login = Some(Login::Needed);
             it.tools.clear();
