@@ -179,7 +179,7 @@
 .row-mine .said { align-items: flex-end; }
 /* The buttons of a pane without a head lie over its upper corner. Where the column reaches there, one's own words end before, and so does the line
    that says all the work of a turn. */
-.row-mine, .row-rest, :is(.row-quiet, .row-hops, .row-live).under-work { padding-right: max(28px, var(--clear, 0px) - max(0px, 50% - var(--words-wide) / 2 - 28px)); }
+.row-mine, .row-rest, :is(.row-quiet, .row-hops, .row-live, .row-work:has(.helped)).under-work { padding-right: max(28px, var(--clear, 0px) - max(0px, 50% - var(--words-wide) / 2 - 28px)); }
 .bubble { max-width: var(--most, 78%); min-width: 0; padding: 9px 14px; border-radius: 18px; background: var(--raised); font: var(--talk); user-select: text; }
 /* The question that it answers, quietly above it. */
 .replies { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 78%; padding: 0 14px 6px; font: var(--second); color: var(--words3); overflow-wrap: anywhere; }
