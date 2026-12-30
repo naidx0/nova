@@ -116,8 +116,10 @@ use std::os::unix::fs::symlink;
 fn symlink(to: impl AsRef<Path>, at: impl AsRef<Path>) -> std::io::Result<()> {
     let (to, at) = (to.as_ref(), at.as_ref());
     let whole = if to.is_absolute() { to.to_owned() } else { at.parent().unwrap().join(to) };
+    // It takes a `/` for the beginning of an option.
+    let [at, whole] = [at, &whole].map(|it| it.components().collect::<PathBuf>());
     let said = std::process::Command::new("cmd").args(["/d", "/c", "mklink", "/J"]).arg(at).arg(whole).output()?;
-    assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stdout));
+    assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
     Ok(())
 }
 
