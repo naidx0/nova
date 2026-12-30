@@ -389,6 +389,15 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             r#"<label>Password <input id=p type=password value="tiger-4711"></label><button onclick="p.type=p.type=='text'?'password':'text'">Show</button>
             <button onclick="out.textContent='You typed '+p.value;document.title=p.value">Echo</button><p id=out></p>"#,
         ),
+        // One field lies in a shadow, and the site writes down what stands in them.
+        "/till" => page(
+            r#"<form onsubmit='return false'><label>Card number <input id=c autocomplete=cc-number></label><label>Until <input id=e autocomplete=cc-exp></label>
+            <label>CVC <input id=s name=cvc></label><label>City <input id=t></label></form><div id=h></div><button>Fill</button><button>Echo</button><p id=out></p><script>
+            const r=h.attachShadow({mode:'open'});r.innerHTML='<label>Code <input autocomplete=one-time-code></label>';
+            const all=[c,e,s,t,r.querySelector('input')],on=[...document.querySelectorAll('button')];
+            on[0].onclick=()=>['4111111111111111','11 / 31','737','Berlin','482913'].forEach((it,n)=>all[n].value=it);
+            on[1].onclick=()=>out.textContent='You wrote '+c.value+' and 4111 1111 1111 1111 and '+all[4].value</script>"#,
+        ),
         // Uncovered before any agent looks at it.
         "/shown" => page("<label>Password <input id=p type=password value=tiger-4711></label><script>setTimeout(()=>p.type='text',50)</script>"),
         "/room" => page("<button id=wide style='width:300px;height:36px;text-align:center'>Pay <b>now</b></button><button id=small>Go on</button><p id=out></p><script>onmousedown=e=>{const b=e.target.closest('button'),r=document.createRange();if(!b)return;r.selectNodeContents(b);const w=r.getBoundingClientRect();out.textContent+=b.id+(e.clientX>w.right?' beside':' on')+' its words. '}</script>"),

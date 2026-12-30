@@ -50,6 +50,7 @@ pub const ALL: &[(&str, fn())] = &[
     ("an_old_number_is_refused", an_old_number_is_refused),
     ("a_press_that_lands_elsewhere_is_felt_by_nothing", a_press_that_lands_elsewhere_is_felt_by_nothing),
     ("a_password_is_never_told", a_password_is_never_told),
+    ("a_card_and_a_code_are_never_told", a_card_and_a_code_are_never_told),
     ("whoever_follows_sees_what_the_agent_sees", whoever_follows_sees_what_the_agent_sees),
     ("a_picture_says_whether_one_signs_in_there", a_picture_says_whether_one_signs_in_there),
     ("a_cookie_stays_in_its_profile_also_after_a_restart", a_cookie_stays_in_its_profile_also_after_a_restart),
@@ -778,6 +779,26 @@ fn a_password_is_never_told() {
     let page = w.open("/leaks");
     let all = w.does(page, r#"type("Password", "my cat & dog"); press("Send"); return look()"#);
     assert!(all.contains("p=(hidden)") && !all.contains("dog"), "{all}");
+}
+
+/// Whoever filled it in, by script as a password manager does. What is no secret beside it is read as ever.
+#[cfg_attr(windows, test)]
+fn a_card_and_a_code_are_never_told() {
+    let (_data, w) = world();
+    let page = w.open("/till");
+    let all = w.does(
+        page,
+        r##"press("Fill"); say(look({ all: true })); say(read()); say(readAll("input").join());
+           for (const it of ["Card number", "Until", "CVC", "Code"]) say(read(it));
+           say(readAll('input[value^="4"]').length); press("Echo"); say(look({ all: true })); return read("css=#out")"##,
+    );
+    for secret in ["4111", "11 / 31", "737", "482913"] {
+        assert!(!all.contains(secret), "{secret}: {all}");
+    }
+    assert!(all.contains("Berlin"), "{all}");
+    assert!(all.ends_with("You wrote (hidden) and (hidden) and (hidden)"), "{all}");
+    let why = w.fails(page, "picture()");
+    assert!(why.contains("There is no picture"), "{why}");
 }
 
 /// Only while somebody watches, at most two in a second, small, and with no password in it, also of a field that shows it.
