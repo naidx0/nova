@@ -560,6 +560,38 @@ fn in_each_half_the_box_says_at_once_what_was_chosen_there_with_all_seven() {
     assert!(s.says(beside).contains("Birch 2"), "{}", s.says(beside));
 }
 
+/// Its program lists "default" only until another line is the same model. The box and the list then show that one as chosen.
+#[test]
+fn whoever_has_the_default_sees_the_line_of_that_model() {
+    let lists = |data: &std::path::Path, first: &str| {
+        let models = [first, "Birch 1"].map(|it| json!({"name": it, "efforts": ["low", "medium", "high"]}));
+        let all = json!([{"name": "claude", "label": "Claude Code", "version": "1.0.0", "signed_in": true, "models": models}]);
+        std::fs::write(data.join("agents.new"), all.to_string()).unwrap();
+        std::fs::rename(data.join("agents.new"), data.join("agents.json")).unwrap();
+    };
+    let first = |s: &Screen, name: &str| {
+        let all = s.window.nova.desk.agents_at(0).unwrap_or_default();
+        all.iter().any(|it| it.name == "claude" && it.models.first().is_some_and(|it| it.id == name))
+    };
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        lists(data, "default");
+    });
+    s.until("its list", |s| first(s, "default"));
+    s.window.nova.act(|d| d.begin_with(0, "claude"));
+    assert_eq!(new_chat(&mut s), "default");
+    lists(s.folder(), "Ash 1");
+    s.window.nova.act(|d| d.look_again());
+    s.until("its other list", |s| first(s, "Ash 1"));
+    s.run(400.0);
+    assert_eq!(s.says(".pane.on .box .model-name"), "Ash 1");
+    assert!(!s.says(".pane.on").contains("Choose another"), "nothing is wrong: {}", s.says(".pane.on"));
+    s.press(".pane.on .box .model");
+    s.run(500.0);
+    assert_eq!(s.each(".model-row.on .models-name"), ["Ash 1"]);
+    assert!(s.all(".models-new").is_empty(), "new chats begin with it already");
+}
+
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_the_model_for_new_chats() {
