@@ -972,9 +972,18 @@ mod tests {
         assert_eq!(now.iter().map(text).collect::<String>(), "-:|\n");
         assert_eq!(flow.waits(id), "| reader | takes a piece |\n");
         flow.out();
+        // Of one that comes with its rows only the head is there at once.
+        let (head, rows) = ("| Part | After |\n|---|---|\n", "| reader | soon |\n| row | sooner |\n");
+        let whole = |n, id| items(thing, n, id, &format!("{head}{rows}"));
+        let id = ItemId::new();
+        let now = flow.take(HERE, vec![whole(3, id)], 5.9);
+        let [Down::Items { items: there, .. }] = &now[..] else { panic!("{now:?}") };
+        assert!(matches!(&there[0].body, Body::Words { text, .. } if text == head), "{there:?}");
+        assert_eq!(flow.waits(id), rows);
+        assert_eq!(kinds(&flow.take(HERE, vec![whole(3, id)], 5.9)), [rows.trim(), "items"], "it was all of it");
         // It never overtakes what stands before it.
         let (more, next) = (say(&mut flow, (thing, id), 99, "And more. ", 6.0), ItemId::new());
-        assert!(more.is_empty() && flow.take(HERE, vec![items(thing, 3, next, begins)], 6.0).is_empty());
+        assert!(more.is_empty() && flow.take(HERE, vec![items(thing, 4, next, begins)], 6.0).is_empty());
         assert!(say(&mut flow, (thing, next), begins.len() as u64, "---|---:|\n", 6.0).is_empty());
     }
 
