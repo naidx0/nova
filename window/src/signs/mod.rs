@@ -3,6 +3,8 @@
 //! Each paints itself from the clock of the picture and asks for the next one while it moves and can be seen. Nothing of
 //! the document changes for that, and at rest nothing is drawn.
 
+#[cfg_attr(not(test), expect(dead_code, reason = "its first places come with the menu to set up a computer"))]
+pub mod boxed;
 mod cells;
 mod face;
 mod gleam;
