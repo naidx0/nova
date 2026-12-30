@@ -30,6 +30,8 @@ pub struct Small {
     over: Option<ThingId>,
     /// How it was in the place that it left, for the next one.
     stood: RefCell<Option<Stood>>,
+    /// The whole Inbox was in front with the last picture.
+    whole: bool,
 }
 
 /// What a page that is drawn anew does not know.
@@ -283,6 +285,11 @@ pub fn turn(nova: &mut Nova) {
         nova.my::<Small>().over = None;
         return;
     }
+    // What one looked for in the whole one has no sign here.
+    let whole = nova.desk.front() == View::Control;
+    if std::mem::replace(&mut nova.quiet::<Small>().whole, whole) && !whole {
+        begins(nova);
+    }
     let to = wants(nova);
     // To go would shut what lies over the window. At the side it stays also while it or something else fills the room.
     let waits = nova.desk.over() != Lies::Nothing || is == At::Side && (nova.large() || !in_sight(nova, of));
@@ -337,8 +344,9 @@ pub fn fit(doc: &mut Document, nova: &Nova, host: NodeId) {
     {
         stood.stands(doc, at);
     }
-    let writes = writes(doc);
     let mut page = nova.see::<Mine>().0.borrow_mut();
+    // What is still on its way there is not new.
+    let writes = writes(doc) && (page.held.is_some() || nova.desk.is_all_looked());
     if page.held.is_some() != writes {
         if writes && has_keys(doc) {
             reveals(doc, host);
