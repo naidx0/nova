@@ -857,7 +857,10 @@ mod finder_tests {
         let rows = s.each(".sheet:not(.bye) .folder-name");
         #[cfg(unix)]
         assert_eq!(rows[..2], ["z-latest", "a-old"]);
-        assert_eq!(rows.last().unwrap(), if cfg!(windows) { "Choose in Explorer" } else { "Choose in Finder" });
+        assert_eq!(
+            rows.last().unwrap(),
+            if cfg!(target_os = "macos") { "Choose in Finder" } else { "Choose in Explorer" }
+        );
         // The glass is as wide as what is in it, and in the middle, also in the least window.
         for wide in [860.0, 480.0] {
             s.window.ui.set_viewport(wide, 700.0, 2.0);
