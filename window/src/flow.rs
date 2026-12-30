@@ -8,6 +8,22 @@ use nova_model::{Down, ItemId, Mark, Row, ThingId};
 
 /// So many seconds of words wait while they come evenly. More, and they leave faster; less, and slower.
 const HOLDS: f64 = 0.17;
+/// Of an agent that sends more at once and less often, enough waits to last until its next piece: so many times its usual
+/// pause, because the next one can be later than that.
+const LASTS: f64 = 1.25;
+/// But no more than so many seconds of words, however rarely it sends.
+const MOST: f64 = 1.2;
+/// A longer pause than this is no pause between two pieces: it does something else, and that says nothing about the next one.
+const STOPS: f64 = 1.5;
+/// Pieces that come closer than this came together.
+const TOGETHER: f64 = 0.01;
+/// The usual pause is the middle one of so many, or one time that the engine stood still would count for long.
+const COUNTS: usize = 9;
+/// Letters a second that an agent usually writes, and the longest pause that is guessed from it.
+const USUAL: f64 = 240.0;
+const GUESS: f64 = 0.4;
+/// Of so many threads at the most it is known how they send.
+const KNOWN: usize = 32;
 /// What follows words, like the end of an answer, waits for them, but no longer than this.
 const ENDS: f64 = 0.15;
 /// In this time the speed comes near what it should be.
@@ -43,11 +59,42 @@ struct Line {
     speed: f64,
     /// Letters that could have left and were less than a word.
     over: f64,
+    /// Until then what waits is to last.
+    lasts: f64,
+}
+
+/// How one thread sends.
+struct Beat {
+    road: String,
+    thing: ThingId,
+    /// When its last piece came.
+    came: f64,
+    /// The last pauses between two of them, in seconds.
+    pauses: VecDeque<f64>,
+}
+
+impl Beat {
+    /// One more piece of it came. Until when what waits is to last.
+    fn comes(&mut self, letters: usize, clock: f64) -> f64 {
+        let since = clock - std::mem::replace(&mut self.came, clock);
+        if (TOGETHER..=STOPS).contains(&since) {
+            self.pauses.truncate(COUNTS - 1);
+            self.pauses.push_front(since);
+        }
+        let mut all: Vec<_> = self.pauses.iter().copied().collect();
+        all.sort_by(f64::total_cmp);
+        // Who begins with much sends seldom. That is only a guess, and the second piece says how it is.
+        let usual = all.get(all.len().saturating_sub(1) / 2).copied().unwrap_or((letters as f64 / USUAL).min(GUESS));
+        // What always waits outlasts a shorter one by itself.
+        clock + if usual > HOLDS { (usual * LASTS).min(MOST) } else { HOLDS }
+    }
 }
 
 #[derive(Default)]
 pub struct Flow {
     lines: Vec<Line>,
+    /// The one that was heard last at the end.
+    beats: Vec<Beat>,
     /// When words left last.
     left: f64,
     /// So long the computer stood still. Whatever waits here waits by a clock without it.
@@ -105,12 +152,16 @@ impl Flow {
             // The first word after a silence need not wait for a step that began in it.
             self.left = self.left.max(clock - STEP);
         }
+        // What the computer stands still before a picture is no pause of the agent.
+        let heard = clock.min(self.left + CATCHES);
+        let lasts = self.beat(road, thing).comes(text.len(), heard);
         let place = self.lines.iter().position(|it| it.road == road && it.thing == thing);
         let place = place.unwrap_or_else(|| {
-            self.lines.push(Line { road: road.into(), thing, all: VecDeque::new(), speed: 0.0, over: 0.0 });
+            self.lines.push(Line { road: road.into(), thing, all: VecDeque::new(), speed: 0.0, over: 0.0, lasts });
             self.lines.len() - 1
         });
         let line = &mut self.lines[place];
+        line.lasts = lasts;
         let same = line.all.iter_mut().rev().find_map(|it| match it {
             Next::Words { item: id, at, text, came } if *id == item => Some((*at, text, came)),
             _ => None,
@@ -127,6 +178,22 @@ impl Flow {
             }
             None => line.all.push_back(Next::Words { item, at, text, came: clock }),
         }
+    }
+
+    /// How this thread sends, as far as that is known.
+    fn beat(&mut self, road: &str, thing: ThingId) -> &mut Beat {
+        let known = self.beats.iter().position(|it| it.road == road && it.thing == thing);
+        let beat = known.map(|at| self.beats.remove(at));
+        if self.beats.len() >= KNOWN {
+            self.beats.remove(0);
+        }
+        self.beats.push(beat.unwrap_or_else(|| Beat {
+            road: road.into(),
+            thing,
+            came: f64::MIN,
+            pauses: VecDeque::new(),
+        }));
+        self.beats.last_mut().unwrap()
     }
 
     /// Nobody waits any more for what was asked of a page.
@@ -207,8 +274,18 @@ impl Line {
     fn step(&mut self, clock: f64, since: f64, now: &mut Vec<Down>) {
         let waits: usize =
             self.all.iter().map(|it| if let Next::Words { text, .. } = it { text.len() } else { 0 }).sum();
-        let want = (waits as f64 / HOLDS).max(LEAST);
-        self.speed = if self.speed == 0.0 { want } else { self.speed + (want - self.speed) * (since / TURNS).min(1.0) };
+        // Close to that time, or after it, as if none of it were known.
+        let left = self.lasts - clock;
+        let want = if left > HOLDS { waits as f64 / left } else { (waits as f64 / HOLDS).max(LEAST) };
+        if self.speed == 0.0 {
+            self.speed = want;
+            // The first word is there at once, however slowly the others are to follow.
+            if let Some(Next::Words { text, .. }) = self.all.front() {
+                self.over = first(text).map_or(0.0, costs);
+            }
+        } else {
+            self.speed += (want - self.speed) * (since / TURNS).min(1.0);
+        }
         // Each thing that waits behind words has its own time, and one speed has to do for all.
         let (mut before, mut end) = (0, None);
         for it in &self.all {
@@ -257,17 +334,24 @@ impl Line {
     }
 }
 
+/// Where the first word ends, with the space behind it. Nothing while more of it can come. Chinese has no spaces.
+fn first(text: &str) -> Option<usize> {
+    let (at, last) = text.char_indices().find(|(_, c)| c.is_whitespace() || !c.is_ascii())?;
+    Some(at + last.len_utf8())
+}
+
+/// Letters of the way that a word of so many takes.
+fn costs(letters: usize) -> f64 {
+    (letters as f64).min(LONG)
+}
+
 /// How much of these words can leave for so many letters of the way. Whole words, or one that grows at the end of a line
 /// could jump to the next. The last one may be only a part of one that is still coming: it leaves when its time is up.
 fn due(text: &str, over: &mut f64, whole: bool) -> usize {
-    // Chinese has no spaces.
-    let ends = |c: char| c.is_whitespace() || !c.is_ascii();
     let mut long = 0;
     while long < text.len() {
-        let end =
-            text[long..].find(ends).map(|at| long + at + text[long + at..].chars().next().map_or(0, char::len_utf8));
-        let Some(end) = end.or(whole.then_some(text.len())) else { break };
-        let costs = ((end - long) as f64).min(LONG);
+        let Some(end) = first(&text[long..]).map(|it| long + it).or(whole.then_some(text.len())) else { break };
+        let costs = costs(end - long);
         if *over < costs {
             return long;
         }
@@ -573,7 +657,7 @@ mod tests {
             for luck in 1..100 {
                 let (usual, worst, lost) = storm(sends, luck, 8, 15);
                 assert!(
-                    usual <= 120 && worst <= 160 && lost == 0,
+                    usual <= 140 && worst <= 120 && lost == 0,
                     "{name}: {usual} letters at once, {worst} in a late picture, {lost} lost, luck {luck}"
                 );
             }
