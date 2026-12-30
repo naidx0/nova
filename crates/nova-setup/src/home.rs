@@ -1,10 +1,9 @@
 use crate::{
     Id, Places, Version,
-    now::{Now, patient, taken, whole},
+    now::{Now, patient, summed, taken, whole},
     system,
     trial::step,
 };
-use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
     fs::{self, File},
@@ -67,9 +66,30 @@ pub enum Start {
     Gone,
 }
 
-fn name(version: Version, sum: impl Into<[u8; 32]>) -> Id {
-    let [a, b, c, d, ..] = sum.into();
+/// What a Nova without a window is to do, see [`Home::counts_for`].
+#[derive(Debug)]
+pub enum Counts {
+    /// This very program is the one that counts.
+    Here,
+    /// This one is, and it is known to run.
+    Other(PathBuf),
+    /// A new one, which runs already and has said so. Whoever holds this waits for its end.
+    Tries(Child),
+}
+
+fn name(version: Version, sum: [u8; 32]) -> Id {
+    let [a, b, c, d, ..] = sum;
     Id { version, sum: [a, b, c, d] }
+}
+
+/// How a program comes to its place.
+enum By {
+    /// It lies in [`Home::comes`] already.
+    Name,
+    /// Somebody else has it, and keeps it.
+    Copy,
+    /// Nova fetched it.
+    Move,
 }
 
 /// What [`Home::said`] has when a new one showed no window.
@@ -141,8 +161,19 @@ impl Home {
 
     /// One program at a time changes something here. Free again when it ends, however it ends.
     pub(crate) fn lock(&self, name: &str) -> io::Result<File> {
-        fs::create_dir_all(&self.places.root)?;
-        let lock = File::create(self.file(name))?;
+        let until = Instant::now() + Duration::from_secs(2);
+        let lock = loop {
+            match patient(|| fs::create_dir_all(&self.places.root).and_then(|()| File::create(self.file(name)))) {
+                // What clears away after an earlier Nova takes the empty folder along, and that can be at any moment here.
+                Err(e)
+                    if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists)
+                        && Instant::now() < until =>
+                {
+                    sleep(Duration::from_millis(1));
+                }
+                made => break made?,
+            }
+        };
         lock.lock()?;
         Ok(lock)
     }
@@ -188,7 +219,7 @@ impl Home {
         now.write(&self.file("now"))
     }
 
-    fn all(&self) -> Vec<Id> {
+    pub(crate) fn all(&self) -> Vec<Id> {
         let all = fs::read_dir(self.versions()).into_iter().flatten().flatten();
         all.filter_map(|entry| entry.file_name().to_str()?.parse().ok()).collect()
     }
@@ -216,18 +247,13 @@ impl Home {
             return Ok(Brought::Older(newer));
         }
         // Of another version, so it is surely new, and somebody waits.
-        let bytes = if cfg!(windows) && now.now.is_none_or(|id| id.version != version) {
-            None
+        let (sum, by) = if cfg!(windows) && now.now.is_none_or(|id| id.version != version) {
+            fs::create_dir_all(self.versions())?;
+            (taken(File::open(program)?, &self.comes())?, By::Name)
         } else {
-            Some(fs::read(system::exe(program))?)
+            (summed(&system::exe(program))?, By::Copy)
         };
-        let id = match &bytes {
-            Some(bytes) => name(version, Sha256::digest(bytes)),
-            None => {
-                fs::create_dir_all(self.versions())?;
-                name(version, taken(File::open(program)?, &self.comes())?)
-            }
-        };
+        let id = name(version, sum);
         if door && cfg!(target_os = "macos") {
             now.door = Some(id);
         }
@@ -237,40 +263,36 @@ impl Home {
             }
             return Ok(Brought::Same(id));
         }
-        self.put(id, program, bytes.as_deref())?;
+        self.put(id, program, &by)?;
         self.change(&mut now, id)?;
         Ok(Brought::New(id))
     }
 
     /// Puts a program that was fetched beside the one that runs. It counts from the next start on, or when the person
-    /// says so.
-    pub(crate) fn keep(&self, version: Version, file: &Path) -> io::Result<()> {
-        let program = &system::unpack(file)?;
-        let bytes = fs::read(system::exe(program))?;
-        let id = name(version, Sha256::digest(&bytes));
+    /// says so. False when another window cleared it away meanwhile: nobody knew of it yet.
+    pub(crate) fn keep(&self, version: Version, program: &Path) -> io::Result<bool> {
+        let id = name(version, summed(&system::exe(program))?);
         let older = |now: &Now| now.now.is_some_and(|id| id.version < version);
         {
             let _lock = self.lock("lock")?;
             if !older(&self.now()?) || !self.looks() {
-                return Ok(());
+                return Ok(true);
             }
-            self.put(id, program, Some(&bytes))?;
+            self.put(id, program, &By::Move)?;
         }
         // It takes long, and until then any window may open and change something here.
         self.ready(id);
         let _lock = self.lock("lock")?;
         let mut now = self.now()?;
         if !older(&now) || !self.looks() {
-            return Ok(());
+            return Ok(true);
         }
-        // Another window can have cleared it away meanwhile: nobody knew of it yet.
-        self.put(id, program, Some(&bytes))?;
+        if !system::exe(&self.program(id)).is_file() {
+            return Ok(false);
+        }
         now.ready = Some(id);
         self.write(&now)?;
-        // The Mac archive expands into a folder around Nova.app.
-        #[cfg(target_os = "macos")]
-        system::remove(&file.with_extension("open"))?;
-        system::remove(file)
+        Ok(true)
     }
 
     /// The version that waits counts now. False when none does.
@@ -346,8 +368,7 @@ impl Home {
         }
     }
 
-    /// Without `bytes` it lies in [`Self::comes`] already.
-    fn put(&self, id: Id, program: &Path, bytes: Option<&[u8]>) -> io::Result<()> {
+    fn put(&self, id: Id, program: &Path, by: &By) -> io::Result<()> {
         let to = self.program(id);
         if system::exe(&to).is_file() {
             return Ok(());
@@ -357,9 +378,10 @@ impl Home {
         // The licence of the letters asks to go along with them.
         fs::write(to.with_file_name("Geist-OFL.txt"), include_str!("../../../assets/fonts/Geist-OFL.txt"))?;
         fs::write(to.with_file_name("Excalifont-OFL.txt"), include_str!("../../../licenses/Excalifont-OFL.txt"))?;
-        match bytes {
-            Some(bytes) => system::copy(program, bytes, &to),
-            None => patient(|| fs::rename(self.comes(), &to)),
+        match by {
+            By::Name => patient(|| fs::rename(self.comes(), &to)),
+            By::Copy => system::copy(program, &to),
+            By::Move => system::moves(program, &to),
         }
     }
 
@@ -388,59 +410,97 @@ impl Home {
             }
             // One at a time tries a new version. Whoever waited here looks again how it went.
             let _turn = self.lock("starting")?;
-            if self.now()? == now && self.attempt(id, args)? {
+            if self.now()? == now && self.attempt(id, args, &|| false)?.is_some() {
                 return Ok(Start::Gone);
             }
         }
     }
 
-    /// One start of a version that has not shown a window yet. True when somebody has a window now.
-    fn attempt(&self, id: Id, args: &[OsString]) -> io::Result<bool> {
+    /// The same for a program that nobody looks at. `told`: whether that one is to end, whatever is tried.
+    pub fn counts_for(&self, me: &Path, args: &[OsString], told: impl Fn() -> bool) -> io::Result<Counts> {
+        let own = self.own(&fs::canonicalize(me)?);
+        loop {
+            let now = self.now()?;
+            let id = now.now.ok_or(io::ErrorKind::NotFound)?;
+            if own == Own::Version(id) {
+                return Ok(Counts::Here);
+            }
+            if now.tried.is_none() {
+                return Ok(Counts::Other(system::exe(&self.program(id))));
+            }
+            let _turn = self.lock("starting")?;
+            if self.now()? == now
+                && let Some(child) = self.attempt(id, args, &told)?
+            {
+                return Ok(Counts::Tries(child));
+            }
+        }
+    }
+
+    /// One start of a version that has not shown a window yet. It gives that program when somebody has a window now.
+    fn attempt(&self, id: Id, args: &[OsString], told: &dyn Fn() -> bool) -> io::Result<Option<Child>> {
         let count = |by: fn(u32) -> u32| -> io::Result<Option<u32>> {
             let _lock = self.lock("lock")?;
             let mut now = self.now()?;
             let Some(tried) = now.tried.filter(|_| now.now == Some(id)).map(by) else { return Ok(None) };
             if tried > TRIES {
-                self.back(now, id)?;
+                self.back(now, id, went_back)?;
                 return Ok(None);
             }
             now.tried = Some(tried);
             self.write(&now)?;
             Ok(Some(tried))
         };
-        let Some(tried) = count(|n| n + 1)? else { return Ok(false) };
-        let Ok(mut child) = self.run(id, args) else { return Ok(false) };
+        let Some(tried) = count(|n| n + 1)? else { return Ok(None) };
+        let Ok(mut child) = self.run(id, args) else { return Ok(None) };
         // Somebody waits, so the second time it has half as long.
         let until = Instant::now() + self.places.shows / tried;
         loop {
             let ended = child.try_wait()?;
             let now = self.now()?;
             if now.now != Some(id) || now.tried.is_none() {
-                return Ok(true);
+                return Ok(Some(child));
             }
             if ended.is_some_and(|how| how.code() == Some(i32::from(HANDED))) {
                 count(|n| n.saturating_sub(1))?;
-                return Ok(true);
+                return Ok(Some(child));
+            }
+            let late = Instant::now() > until;
+            // The person or the system wants it to end, and that says nothing about this version.
+            if (ended.is_some() || late) && told() {
+                child.kill()?;
+                count(|n| n.saturating_sub(1))?;
+                return Ok(Some(child));
             }
             if ended.is_some() {
                 count(|_| TRIES + 1)?;
-                return Ok(false);
+                return Ok(None);
             }
-            if Instant::now() > until {
+            if late {
                 child.kill()?;
                 child.wait()?;
-                return Ok(false);
+                return Ok(None);
             }
             sleep(Duration::from_millis(20));
         }
     }
 
-    fn back(&self, mut now: Now, id: Id) -> io::Result<()> {
+    /// This one was there and did not last, so the one before it counts again. False when there is none, or another one counts.
+    pub fn gives_up(&self, id: Id, words: fn(Version, Version) -> String) -> io::Result<bool> {
+        let _lock = self.lock("lock")?;
+        let now = self.now()?;
+        if now.now != Some(id) || now.before.is_none() {
+            return Ok(false);
+        }
+        self.back(now, id, words).map(|()| true)
+    }
+
+    fn back(&self, mut now: Now, id: Id, words: fn(Version, Version) -> String) -> io::Result<()> {
         now.now = now.before.take().or(now.now);
         now.tried = None;
         now.bad = Some(id);
         if let Some(back) = now.now {
-            self.say(&went_back(id.version, back.version))?;
+            self.say(&words(id.version, back.version))?;
         }
         self.write(&now)
     }
@@ -529,6 +589,7 @@ impl Home {
     /// Versions that nobody can come back to go, except one that still runs: the engine changes later than the window.
     fn sweep(&self, now: &Now) {
         let _ = (fs::remove_file(self.file(system::GOES)), fs::remove_file(self.comes()));
+        self.tidies();
         let mut runs = None;
         for id in self.all() {
             if [now.now, now.before, now.ready].contains(&Some(id)) {

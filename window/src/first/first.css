@@ -11,9 +11,16 @@
 .minute-plan { width: 136px; height: 92px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; border-radius: var(--r-sheet); background: var(--kind); color: var(--words); font: var(--name); }
 /* One line or two, the marks stand in one row. */
 .minute-name { display: grid; justify-items: center; align-content: start; gap: 2px; min-height: 36px; }
-.minute-pays { font: var(--second); color: var(--words3); }
+.minute-pays { font: var(--second); color: var(--words3); text-align: center; }
 .minute-plan:hover { background: var(--raised); }
-.minute-own { margin-top: 14px; font: var(--second); color: var(--words3); }
+/* Here what pays may take two lines. */
+.minute-uses > .minute-plan { height: 108px; padding: 0 6px; }
+.minute-uses .minute-name { min-height: 52px; }
+/* The one that takes all of them stands over the others, as wide as three. */
+.minute-all { width: min(424px, 100%); height: 76px; flex-direction: row; justify-content: flex-start; gap: 16px; padding: 0 20px; text-align: left; }
+.minute-all > .minute-name { flex: 1; min-width: 0; justify-items: start; min-height: 0; }
+.minute-best { flex: none; font: var(--second); color: var(--words2); }
+.minute-own { margin: 14px 0; font: var(--second); color: var(--words3); }
 /* All in one white: the maker's colour would make one of them the answer. */
 .minute-mark { color: var(--words); }
 .minute-mark svg { width: 24px; height: 24px; }
@@ -23,7 +30,7 @@
 .one > .minute-mark { height: 28px; margin-bottom: 16px; }
 .one > .minute-mark svg { width: 28px; height: 28px; }
 .minute-does { display: flex; align-items: center; gap: 10px; height: 36px; color: var(--words3); font: var(--interface); }
-.minute-else, .minute-ways { margin-top: 12px; }
+.minute-ways { margin-top: 12px; }
 .minute-ways { display: flex; justify-content: center; gap: 4px; }
 .minute-details { color: var(--words2); }
 .minute-why { max-width: 440px; margin: -10px 0 18px; color: var(--words2); font: var(--interface); text-align: center; overflow-wrap: anywhere; }
@@ -33,8 +40,12 @@
   .minute-plan { height: 48px; flex-direction: row; gap: 10px; }
   .minute-plan .minute-mark svg { width: 20px; height: 20px; }
   .minute-plan .minute-name { justify-items: start; min-height: 0; }
+  .minute-uses > .minute-plan { height: 64px; }
+  .minute-uses .minute-pays { text-align: left; }
   .minute-in.one { margin-top: 0; }
   .minute-kinds { margin-top: 8px; }
-  .minute-own, .minute-else { margin-top: 4px; }
+  .minute-all { padding: 0 16px; gap: 10px; }
+  .minute-own { margin: 4px 0; }
+  .minute-ways { margin-top: 4px; }
 }
 .nobody-there { padding: 16px 16px 0; color: var(--words2); font: var(--interface); }

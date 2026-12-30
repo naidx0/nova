@@ -89,6 +89,7 @@ async fn one_sentence_to_nova_and_it_runs_every_day_and_says_so_in_the_talk() {
         files: vec![],
         pick: Some(pick("fine")),
         how: How::Next,
+        chosen: vec![],
     };
     w.ok(act).await;
     w.until("it stands there", |w| w.routines.len() == 1).await;
@@ -598,6 +599,36 @@ async fn routine_retry_stopped_before_ready_stays_stopped() {
 #[tokio::test]
 async fn routine_retry_without_stop_finishes_the_same_run() {
     routine_retry(false).await;
+}
+
+/// Its answer is there when its turn is over, whatever it left running.
+#[tokio::test]
+async fn a_run_that_leaves_a_command_running_has_given_its_answer() {
+    use desk::puppet::{Here, Puppet};
+    use nova_agents::Event;
+
+    let folder = tempfile::tempdir().unwrap();
+    let (agent, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    let _host = Here::with(folder.path(), &[&agent], nova_host::Limits::default());
+    let mut w = Window::open(folder.path());
+    let id = routine(&mut w, "Every hour say All is well").await;
+    w.ok(Act::Routine(DoRoutine::Now { id })).await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let watch = Call {
+        tool: Tool::Run,
+        target: "tsc --watch".into(),
+        behind: true,
+        state: CallState::Running,
+        ..Call::default()
+    };
+    p.tell(Event::Call { part: "job".into(), call: watch }).await;
+    p.tell(Event::Left(1, vec!["tsc --watch".into()])).await;
+    p.tell(Event::Serves(false)).await;
+    p.words("one", "All is well").await;
+    p.end(key, Why::Done).await;
+    done(&mut w, id, 1).await;
+    assert_eq!(begun(&w, id)[0].came, Came::Done("All is well".into()));
 }
 
 #[tokio::test]

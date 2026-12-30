@@ -56,7 +56,7 @@ mod mac {
     use super::super::gleam::{self, Gleam};
     use super::super::letters::{self, Letters};
     use super::super::small::Dots;
-    use super::super::still::{LIGHT, Plays, light, lights, lit, whole};
+    use super::super::still::{Covers, LIGHT, Plays, light, lights, lit, whole};
     use super::super::{WHO, under};
     use super::{Lent, May};
     use crate::clock;
@@ -365,15 +365,19 @@ mod mac {
             }
             What::Sign(plays, ink) => {
                 let (inside, size, room) = around(it.at);
-                let (many, each) = plays.round();
+                let times = plays.times();
                 let of = (plays, ink, w, inside, size);
                 let at = made.iter().position(|it| it.0 == of).unwrap_or_else(|| {
-                    let still = |n| Still { wide: size[0], high: size[1], dots: plays.still(n, w, inside, size, ink) };
+                    let mut known = Covers::new();
+                    let still = |t: &f64| {
+                        let dots = plays.still(*t, w, inside, size, ink, &mut known);
+                        Still { wide: size[0], high: size[1], dots }
+                    };
                     made.truncate(KEEPS - 1);
-                    made.insert(0, (of, (0..many).map(still).collect()));
+                    made.insert(0, (of, times[..times.len() - 1].iter().map(still).collect()));
                     0
                 });
-                player.turns(&made[at].1, each, room, began, it.light);
+                player.turns(&made[at].1, &times, room, began, it.light);
             }
         }
     }

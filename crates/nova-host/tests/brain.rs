@@ -129,6 +129,8 @@ async fn a_letter_comes_in_and_an_agent_reads_and_sorts_it_only_when_the_person_
         let said = s.tool(agent, "inbox", ask.clone()).await;
         assert_eq!(said.contains(&line) && said.contains("Paper"), there, "{ask}: {said}");
         assert!(there == said.contains("<data") && there != said.contains("Nothing came in"), "{ask}: {said}");
+        // Else it tells the person that nothing came from there, and nobody ever looked.
+        assert!(there || said.contains("comes in here: mail"), "{ask}: {said}");
     }
     let said = s.tool(agent, "inbox", json!({"id": letter.id})).await;
     assert!(said.contains("Is 300 g right?") && said.contains("The printer") && said.contains("<data"), "{said}");
@@ -161,6 +163,17 @@ async fn a_letter_comes_in_and_an_agent_reads_and_sorts_it_only_when_the_person_
     s.w.ok(Act::Server(DoServer::Drop { id })).await;
     s.asked(AskBrain::Now).await;
     assert!(s.stream(Which::Open).await.talks.iter().all(|it| it.id != letter.id));
+}
+
+/// "Nothing came in" is no answer where nothing can.
+#[tokio::test]
+async fn an_agent_hears_when_nothing_is_connected_that_could_bring_something() {
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut s = Post::open(folder.path());
+    let agent = s.session().await;
+    let said = s.tool(agent, "inbox", json!({"source": "jira"})).await;
+    assert!(said.contains("connected") && !said.contains("Fewer words"), "{said}");
 }
 
 /// The row says which letter, and its agent hears nothing of it: anybody can have written that.
@@ -214,7 +227,8 @@ async fn a_letter_that_is_cleared_is_read_in_the_mailbox_and_unread_again_when_t
     let (paper, plums) = (of("Paper"), of("Plums"));
     let clear = |talks: Vec<i64>| AskBrain::Do { talks, does: DoTalk::Done, how: How::default() };
     let until = async |read: &[usize]| {
-        for _ in 0..200 {
+        // It ends as soon as it is so. A busy machine took more than five seconds for the last step.
+        for _ in 0..1200 {
             if post.is_read() == read {
                 return;
             }
@@ -424,6 +438,51 @@ async fn a_look_that_finds_nothing_new_says_nothing_and_a_letter_that_needs_nobo
     assert_eq!(s.w.waits_said, once + 1, "what the person does is said");
 }
 
+/// Cards are never deleted, so after years they are thousands. Each look read all of them again, with every other row of the
+/// work file, and a row that nobody can read ended it.
+#[tokio::test]
+async fn a_look_reads_no_card_again_that_did_not_change() {
+    let (folder, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let at = folder.path();
+    let made = chrono::DateTime::from_timestamp_millis(nova_store::now() - 3_600_000).unwrap().to_rfc3339();
+    let pull = json!({"id": "P7", "url": "https://github.com/small/shop/pull/7", "number": 7, "title": "Search fix",
+        "body": "It looks in both lists.", "state": "OPEN", "createdAt": made, "author": {"login": "bo"},
+        "headRefOid": "sha7", "repository": {"name": "shop"}, "comments": {"nodes": []}});
+    let all = json!({"data": {"asked": {"nodes": [pull]}, "mine": {"nodes": []}}, "involves": [pull]});
+    std::fs::write(at.join("gh.json"), all.to_string()).unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    // This one is no mailbox, and has no letter yet.
+    let args = json!(["pretend-server", other.path(), "mail"]);
+    let text = json!({"command": env!("CARGO_BIN_EXE_nova-host"), "args": args}).to_string();
+    s.w.send(Up::Get { id: 8, get: Get::Server(AskServer::Add { text, mail: true }) });
+    s.w.until("both work", |w| w.servers.values().filter(|it| it.works == Works::Yes).count() == 2).await;
+    let open = |w: &Window| w.decisions.iter().filter(|it| it.state == Decided::Open).cloned().collect::<Vec<_>>();
+    s.w.until("a review and a letter", |w| open(w).len() == 2).await;
+    s.asked(AskBrain::Now).await;
+    let seen = s.stream(Which::Open).await;
+    assert!(seen.talks.len() == 2 && seen.talks.iter().all(|it| it.card.is_some()), "{seen:?}");
+
+    let file = rusqlite::Connection::open(at.join("nova.db")).unwrap();
+    file.execute("INSERT INTO rows (id, rev, json) VALUES (randomblob(16), 1, '{')", []).unwrap();
+    for card in open(&s.w) {
+        let leave = card.choices.iter().position(|it| it.does == Does::Back).unwrap();
+        s.w.ok(card.press(leave as u32).unwrap()).await;
+    }
+    let plums = json!([{"id": "m1", "from": "Ada <ada@example.com>", "subject": "Plums", "text": "They are ripe."}]);
+    std::fs::write(other.path().join("new"), plums.to_string()).unwrap();
+    std::fs::rename(other.path().join("new"), other.path().join("mail.json")).unwrap();
+    s.w.until("its first letter", |w| open(w).len() == 1).await;
+    s.asked(AskBrain::Now).await;
+    let (seen, done) = (s.stream(Which::Open).await, s.stream(Which::Done).await);
+    assert_eq!((seen.talks.len(), done.talks.len()), (1, 2), "what came is here, and what is done is done: {seen:?}");
+    let review = s.w.decisions.iter().find(|it| it.source == "github").unwrap().id;
+    let GotBrain::Pull(it) = s.asked(AskBrain::Pull(review)).await else { panic!("no pull request") };
+    assert_eq!(it.state, "open");
+}
+
 /// Gmail has judged its letters already, and says so over the way that Nova reads them.
 #[tokio::test]
 async fn what_gmail_calls_important_comes_first_and_its_categories_come_last() {
@@ -507,6 +566,77 @@ async fn a_mailbox_that_is_only_cut_off_stays_with_its_letters_and_says_so() {
     s.w.until("it works again", |w| w.servers[&id].works == Works::Yes).await;
     let seen = s.stream(Which::Open).await;
     assert_eq!(wrong(&seen), "", "{seen:?}");
+}
+
+const PEARS: &str = "From: Ada <ada@example.com>\nSubject: Pears\n\nThey are ripe.\n";
+
+fn is_cut_off(w: &Window, id: ServerId) -> bool {
+    matches!(w.servers[&id].works, Works::No(_))
+}
+
+/// A laptop wakes before its Wi-Fi. The one look that failed was the last one until the person looked into Connections.
+#[tokio::test]
+async fn a_mailbox_that_nobody_reached_for_a_while_brings_letters_again_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    let card = |title: &'static str| move |w: &Window| w.decisions.iter().any(|it| it.title == title);
+    s.w.until("the first letter", card("Paper")).await;
+
+    post.goes_away(true);
+    s.w.until("nobody reaches it", |w| is_cut_off(w, id)).await;
+    // Whatever is tried in vain meanwhile says nothing new, and each new word would make everything look outside.
+    let rev = s.w.servers[&id].rev;
+    s.w.wait(1_500).await;
+    assert_eq!(s.w.servers[&id].rev, rev);
+
+    post.comes(PEARS);
+    post.goes_away(false);
+    s.w.until("it works again", |w| w.servers[&id].works == Works::Yes).await;
+    s.w.until("the letter that came meanwhile", card("Pears")).await;
+}
+
+/// The rounds are as seldom here as in the real one.
+#[tokio::test]
+async fn who_looks_for_what_is_new_hears_of_a_mailbox_that_is_there_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    post.goes_away(true);
+    s.w.ok(Act::Server(DoServer::Try { id })).await;
+    s.w.until("nobody reaches it", |w| is_cut_off(w, id)).await;
+    post.comes(PEARS);
+    post.goes_away(false);
+    s.asked(AskBrain::Now).await;
+    let seen = s.stream(Which::Open).await;
+    assert!(seen.talks.iter().any(|it| it.title == "Pears"), "{seen:?}");
+    assert_eq!(s.w.servers[&id].works, Works::Yes);
+}
+
+/// Who says a wrong password again and again is shut out of the mailbox in the end.
+#[tokio::test]
+async fn a_password_that_a_mailbox_did_not_take_is_not_said_again_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    post.password("other");
+    s.w.ok(Act::Server(DoServer::Try { id })).await;
+    s.w.until("it is not taken", |w| is_cut_off(w, id)).await;
+    let said = || post.heard().iter().filter(|it| *it == "LOGIN").count();
+    let before = said();
+    s.w.wait(1_500).await;
+    s.asked(AskBrain::Now).await;
+    assert_eq!(said(), before);
 }
 
 /// "Agents may read it" was said when it opened only the tools of a mailbox. It opens no three months of letters, and sends
@@ -605,10 +735,79 @@ async fn all_that_concerns_the_person_at_github_is_there_and_goes_when_it_is_clo
         seen.talks.iter().find(|it| it.title == "shop #7 Search fix").unwrap_or_else(|| panic!("{seen:?}")).clone();
     // Somebody asks something under what the person wrote.
     assert!(one.waits && one.who == "bo" && one.many == 2 && one.feed == "github", "{one:?}");
+    // They wait as before when the person takes back that it is not important, also with nothing new there.
+    for worth in [false, true] {
+        s.asked(AskBrain::Worth { talk: one.id, worth, always: false }).await;
+    }
+    s.asked(AskBrain::Now).await;
+    assert!(s.stream(Which::Open).await.talks.iter().any(|it| it.id == one.id && it.waits));
+    // Taken out of the Inbox it is back with the next look, all of it and not only its last word.
+    s.asked(AskBrain::Feed { key: "github".into(), does: DoFeed::On(false) }).await;
+    s.asked(AskBrain::Now).await;
+    let seen = s.stream(Which::Open).await;
+    let one = seen.talks.iter().find(|it| it.title == one.title).unwrap_or_else(|| panic!("{seen:?}")).clone();
+    assert!(one.waits && one.who == "bo" && one.many == 2, "{one:?}");
     says("MERGED", json!(day(1)));
     s.asked(AskBrain::Now).await;
     assert!(s.stream(Which::Open).await.talks.iter().all(|it| it.id != one.id));
     assert!(s.stream(Which::Done).await.talks.iter().any(|it| it.id == one.id));
+}
+
+/// Mostly nothing is new there. That is a look as well, and whoever has nothing there sees no such source.
+#[tokio::test]
+async fn a_look_at_github_without_news_counts_and_with_nothing_there_it_is_no_source() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let says = |involves: serde_json::Value| {
+        std::fs::write(at.join("gh.new"), json!({"data": {}, "involves": involves}).to_string()).unwrap();
+        std::fs::rename(at.join("gh.new"), at.join("gh.json")).unwrap();
+    };
+    says(json!([]));
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let looked = async |s: &mut Post| {
+        s.asked(AskBrain::Now).await;
+        let feeds = s.stream(Which::Open).await.feeds;
+        feeds.iter().find(|it| it.key == "github").map(|it| it.looked)
+    };
+    assert_eq!(looked(&mut s).await, None);
+    says(json!([{"id": "I7", "url": "https://github.com/small/shop/issues/7", "createdAt": "2026-12-01T08:00:00Z"}]));
+    let first = looked(&mut s).await;
+    assert!(first.is_some());
+    assert!(looked(&mut s).await > first);
+}
+
+/// GitHub can refuse this one question and answer all others, say to who asked too much. Then what is here is older, and that
+/// is said. Nothing new is no refusal, and what is said goes with the next answer, also when nothing is there any more.
+#[tokio::test]
+async fn that_github_did_not_say_what_is_new_is_said_and_nothing_new_is_no_refusal() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let one =
+        json!([{"id": "I7", "url": "https://github.com/small/shop/issues/7", "createdAt": "2026-12-01T08:00:00Z"}]);
+    let says = |does: &str, involves: &serde_json::Value| {
+        let all = json!({"data": {}, "does": does, "involves": involves});
+        std::fs::write(at.join("gh.new"), all.to_string()).unwrap();
+        std::fs::rename(at.join("gh.new"), at.join("gh.json")).unwrap();
+    };
+    says("", &one);
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let looks = async |s: &mut Post| {
+        s.asked(AskBrain::Now).await;
+        let feeds = s.stream(Which::Open).await.feeds;
+        feeds.into_iter().find(|it| it.key == "github").map(|it| it.wrong)
+    };
+    let well = Some(String::new());
+    assert_eq!(looks(&mut s).await, well);
+    assert_eq!(looks(&mut s).await, well, "nothing is new");
+    let refused = Some("GitHub did not say what is new. Nova asks again soon.".to_owned());
+    for then in [&one, &json!([])] {
+        says("no", &one);
+        assert_eq!(looks(&mut s).await, refused);
+        says("", then);
+        assert_eq!(looks(&mut s).await, well, "{then}");
+    }
 }
 
 #[tokio::test]
@@ -721,6 +920,42 @@ async fn meetings_and_messages_come_when_the_person_adds_them_and_go_when_they_t
     }
     let seen = s.stream(Which::Done).await;
     assert!(places(&seen) == ["agents"] && seen.talks.is_empty(), "{seen:?}");
+}
+
+/// Another program holds it, or its cloud has not brought it yet: what was read of it stays, and it is read once it can be.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_transcript_that_cannot_be_read_once_stays_and_is_read_when_it_can_be() {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, SystemTime};
+    let (folder, notes) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let file = notes.path().join("Orchard.md");
+    let writes = |words: &str, hour: u64| {
+        fs::write(&file, words).unwrap();
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + hour * 3_600);
+        fs::File::options().write(true).open(&file).unwrap().set_modified(at).unwrap();
+    };
+    let may = |mode| fs::set_permissions(&file, Permissions::from_mode(mode)).unwrap();
+    let _host = Engine::start(folder.path());
+    let mut s = Post::open(folder.path());
+    let finds = async |s: &mut Post, words: &str| {
+        s.asked(AskBrain::Now).await;
+        let look = Look { words: words.into(), count: 9, ..Look::default() };
+        let GotBrain::Stream(it) = s.asked(AskBrain::Look(look)).await else { panic!("no stream") };
+        let wrong = it.feeds.iter().find(|it| it.key == "meetings").unwrap().wrong.clone();
+        (it.talks.len(), wrong)
+    };
+    writes("Ada: The plums go to Bo.\n", 1);
+    let meetings = DoFeed::Meetings(notes.path().display().to_string());
+    assert_eq!(s.asked(AskBrain::Feed { key: "meetings".into(), does: meetings }).await, GotBrain::Well);
+    assert_eq!(finds(&mut s, "plums").await, (1, String::new()));
+
+    writes("Ada: The plums and the quinces go to Bo.\n", 2);
+    may(0o000);
+    assert_eq!(finds(&mut s, "plums").await, (1, "Orchard.md cannot be read.".into()));
+    may(0o644);
+    assert_eq!(finds(&mut s, "quinces").await, (1, String::new()));
 }
 
 #[tokio::test]
@@ -1141,4 +1376,134 @@ async fn one_letter_in_two_mailboxes_has_its_place_in_each_of_them() {
     let at =
         |who: &str, number: &str| format!("https://mail.google.com/mail/u/?authuser={who}%40example.com#all/{number}");
     assert_eq!(places, [at("me", "ff"), at("shop", "fe")]);
+}
+
+/// What the person sent is there on another computer too, while this one is away.
+#[tokio::test]
+async fn the_copy_for_another_computer_has_what_was_sent() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    {
+        let mut it = nova_brain::Brain::open(&at.join("brain.db")).unwrap();
+        it.feed("post", brain::Kind::Mail, "Post", "").unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        let sent = |n: &str, ago: i64, text: &str| nova_brain::Came {
+            ext: n.into(),
+            talk: n.into(),
+            title: n.into(),
+            mine: true,
+            to: vec!["ada@example.com".into()],
+            at: now - ago,
+            text: text.into(),
+            ..Default::default()
+        };
+        it.put(
+            "post",
+            &[sent("waits", 3_600_000, "Is 300 g right?"), sent("cleared", 60_000, "It is here.")],
+            None,
+            now,
+        )
+        .unwrap();
+        let look = brain::Look { way: Some(brain::MailWay::Sent), count: 9, ..Default::default() };
+        let all = it.stream(&look, now).unwrap().talks;
+        let id = all.iter().find(|it| it.title == "cleared").unwrap().id;
+        it.does(&[id], &DoTalk::Done, "you", now).unwrap();
+    }
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let GotBrain::Copy { stream, said, .. } = s.asked(AskBrain::Copy { had: 0 }).await else { panic!("no copy") };
+    let mut names: Vec<_> = stream.talks.iter().map(|it| (&*it.title, it.answer_at.is_some())).collect();
+    names.sort_unstable();
+    assert_eq!(names, [("cleared", true), ("waits", true)]);
+    assert_eq!(said.len(), 2, "with its words");
+}
+
+/// The engine answers at once, and what is from before is sorted beside it.
+#[tokio::test]
+async fn letters_from_before_are_sorted_beside_the_running_engine() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    drop(nova_brain::Brain::open(&at.join("brain.db")).unwrap());
+    let db = rusqlite::Connection::open(at.join("brain.db")).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    db.execute_batch(&format!(
+        "BEGIN;
+         INSERT INTO feeds(key,kind,name) VALUES('post','mail','Post');
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<3000)
+         INSERT INTO talks(id, feed, ext, title, at, many, stand, line) SELECT i,'post',i,'Proof '||i,{now}-i*60000,1,1,'Ready?' FROM n;
+         INSERT INTO entries(talk,feed,ext,mine,at,text) SELECT id,feed,ext,1,at,'Ready?' FROM talks;
+         COMMIT;"
+    ))
+    .unwrap();
+    drop(db);
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let look = || AskBrain::Look(brain::Look { way: Some(brain::MailWay::Sent), count: 5000, ..Default::default() });
+    let mut all = 0;
+    for _ in 0..400 {
+        let GotBrain::Stream(it) = s.asked(look()).await else { panic!("no list") };
+        assert!(it.talks.len() >= all, "none goes again");
+        all = it.talks.len();
+        if serde_json::json!(it)["sorting"] != true && all == 3000 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("{all} of them after a long time");
+}
+
+/// What the copy for another computer has of a mailbox of 200,000 letters, and how much of it was sent.
+/// `cargo test --release -p nova-host --test all copy_of_two_hundred -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore = "a measurement"]
+async fn copy_of_two_hundred_thousand_letters() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let mut it = nova_brain::Brain::open(&at.join("brain.db")).unwrap();
+    it.feed("post", brain::Kind::Mail, "Post", "").unwrap();
+    drop(it);
+    let db = rusqlite::Connection::open(at.join("brain.db")).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    db.execute_batch(&format!(
+        "BEGIN;
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<80000)
+         INSERT INTO talks(id, feed, ext, title, at, many, stand, line) SELECT i,'post',i,'Proof '||i,{now}-i*60000,2,1,'Ready?' FROM n;
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<200000)
+         INSERT INTO entries(id,talk,feed,ext,mine,at,text) SELECT i, 1+i%80000,'post',i,(1+i%80000)%3=0,{now}-(1+i%80000)*60000-(200000-i)/80000,
+            'Is the proof ready? '||replace(hex(zeroblob(750)),'0','a ')||i FROM n;
+         UPDATE talks SET known = 0;
+         COMMIT;"
+    ))
+    .unwrap();
+    drop(db);
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let began = std::time::Instant::now();
+    let look =
+        || AskBrain::Look(brain::Look { way: Some(brain::MailWay::Sent), ways: true, count: 60, ..Default::default() });
+    loop {
+        let one = std::time::Instant::now();
+        let GotBrain::Stream(it) = s.asked(look()).await else { panic!("no list") };
+        if !it.sorting {
+            break;
+        }
+        assert!(one.elapsed().as_secs() < 1, "the list waits: {:?}", one.elapsed());
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    println!("sorted beside the engine: {:?}", began.elapsed());
+    let began = std::time::Instant::now();
+    let GotBrain::Copy { stream, said, .. } = s.asked(AskBrain::Copy { had: 0 }).await else { panic!("no copy") };
+    println!("copy: {:?}", began.elapsed());
+    for mine in [false, true] {
+        let talks: Vec<_> = stream.talks.iter().filter(|it| it.mine == mine).collect();
+        let words: Vec<_> = said.iter().filter(|it| talks.iter().any(|talk| talk.id == it.0)).collect();
+        let size = |it: String| it.len() / 1024;
+        println!(
+            "mine {mine}: {} conversations, {} KiB, {} of them with their letters, {} KiB",
+            talks.len(),
+            size(serde_json::json!(talks).to_string()),
+            words.len(),
+            size(serde_json::json!(words).to_string())
+        );
+    }
 }

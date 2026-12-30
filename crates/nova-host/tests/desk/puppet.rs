@@ -164,6 +164,10 @@ impl Agent for Puppet {
         self.name != "goes on"
     }
 
+    fn keeps_start(&self) -> bool {
+        self.name == "keeps"
+    }
+
     fn says_what_it_left(&self) -> bool {
         self.says_left
     }

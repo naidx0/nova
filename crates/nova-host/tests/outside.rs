@@ -930,6 +930,44 @@ async fn an_old_talk_that_opens_again_is_given_nothing() {
     assert_eq!(all.iter().map(|it| (&*it.1, it.2)).collect::<Vec<_>>(), [("goes on", 1)]);
 }
 
+/// Claude Code and Codex go on with the first text of a talk, whatever they are told when it goes on. So a sentence that was
+/// taken back held there for good, and other words for one were never heard.
+#[tokio::test]
+async fn a_changed_sentence_reaches_an_agent_that_keeps_to_the_start_of_its_talk() {
+    for (agent, keeps) in [("a", false), ("keeps", true)] {
+        let mut p = Place::of(agent, Limits::default()).await;
+        let id = p.writes("Answer me in French.").await;
+        p.writes("Never deploy on Fridays.").await;
+        let thing = p.make(Kind::Thread { pick: Some(pick_of(agent)) }, "Work").await;
+        p.w.say(thing, "What is two plus two?").await;
+        let mut talk = p.begins(thing).await;
+        assert!(talk.p.about.contains("French") && talk.p.about.contains("Fridays"), "{}", talk.p.about);
+
+        for (now, message) in [(Some("Answer me in German."), "And three?"), (None, "And four?")] {
+            p.ends(&talk).await;
+            p.w.ok(match now {
+                Some(text) => Act::Remember { id, text: text.into(), folder: None, at: None },
+                None => Act::Forget { id, at: None },
+            })
+            .await;
+            p.w.say(thing, message).await;
+            talk = p.begins(thing).await;
+            // It keeps what it knows of its work.
+            assert!(talk.p.resume.is_some() && !talk.p.about.contains("French"), "{agent}: {}", talk.p.about);
+            if !keeps {
+                assert_eq!((talk.p.about.contains("German"), &*talk.heard), (now.is_some(), message));
+                continue;
+            }
+            let news = "\n\nWhat is remembered changed. From now on this holds, and nothing else that you were told of it before:\n";
+            assert!(talk.heard.starts_with(&format!("{message}{news}")), "{}", talk.heard);
+            assert!(talk.heard.contains("Fridays") && !talk.heard.contains("French"), "{}", talk.heard);
+            assert_eq!(talk.heard.contains("German"), now.is_some(), "{}", talk.heard);
+            p.says_then(&mut talk, "Go on").await;
+            assert_eq!(talk.heard, "Go on", "once is enough");
+        }
+    }
+}
+
 /// Its program starts while the person writes. What is remembered meanwhile makes it begin anew, and that is one time.
 #[tokio::test]
 async fn a_session_whose_agent_began_early_is_given_a_sentence_once() {
@@ -1037,7 +1075,7 @@ impl Place {
 
     async fn settles(&mut self, talk: &Talk) {
         self.ends(talk).await;
-        self.w.ok(Act::Settle { id: talk.thing, settled: true }).await;
+        self.w.ok(Act::Settle { id: talk.thing, settled: true, at: None }).await;
     }
 
     /// The person said all this in one talk, and put it away.
@@ -1175,7 +1213,7 @@ async fn many_talks_that_i_put_away_at_once_are_looked_at_one_after_the_other() 
     for n in 0..5 {
         let talk = p.says(&format!("Never on day {n}")).await;
         p.ends(&talk).await;
-        all.push(Act::Settle { id: talk.thing, settled: true });
+        all.push(Act::Settle { id: talk.thing, settled: true, at: None });
     }
     p.keeps(json!([{"from": 1, "says": "Never by night.", "all": true}]));
     p.agent.slow.store(60, SeqCst);

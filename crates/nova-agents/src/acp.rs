@@ -152,6 +152,11 @@ impl Agent for Acp {
         Help { sign_in: Some(typed(login)), sign_out: logout.map(typed), ..Help::default() }
     }
 
+    /// Through Google Cloud, which its page also lets one choose in its settings: https://antigravity.google/docs/install.
+    fn works_without(&self) -> bool {
+        self.name == "antigravity"
+    }
+
     fn plan(&self) -> Later<'_, Option<Used>> {
         Box::pin(async {
             if self.name == "devin" {
@@ -199,7 +204,8 @@ impl Agent for Acp {
             // One that says nothing at all is silent, whatever its number is. One that ends at once may only be too old.
             let about = async { timeout(LOOK, self.about(&program, &mut info)).await.is_err() };
             let (hangs, is_in) = tokio::join!(about, self.is_in(&program));
-            info.signed_in = info.signed_in.or(is_in);
+            let knows = || info.version.as_deref().is_some_and(knows_status);
+            info.signed_in = info.signed_in.or(is_in.filter(|is| *is || knows()));
             if !hangs && info.version.as_ref().is_some_and(String::is_empty) {
                 let said = program.print(&["--version"], &env::temp_dir()).await.unwrap_or_default();
                 let version =
@@ -331,14 +337,19 @@ impl Acp {
         }
     }
 
-    /// Only Antigravity has a command whose end says it: https://antigravity.google/docs/install. An older one ends so as well
-    /// when it does not know the command, so only the good end counts.
+    /// Only Antigravity has a command whose end says it: https://antigravity.google/docs/install. A bad end counts only of one
+    /// that knows the command (`knows_status`), and not where it works with a key, which is no sign-in.
     async fn is_in(&self, program: &Program) -> Option<bool> {
         if self.name != "antigravity" {
             return None;
         }
-        let says = timeout(STATUS, program.says(&["login", "--status"], &env::temp_dir())).await;
-        says.is_ok_and(|it| it.is_ok()).then_some(true)
+        let key = || ["GEMINI_API_KEY", "AGY_ADC_AUTH"].iter().any(|it| env::var_os(it).is_some());
+        let out = program.asks(&["login", "--status"], &env::temp_dir(), &[], None, STATUS).await?;
+        match out.status.code()? {
+            0 => Some(true),
+            1 if !key() => Some(false),
+            _ => None,
+        }
     }
 
     async fn about(&self, program: &Program, info: &mut AgentInfo) -> Option<()> {
@@ -382,6 +393,13 @@ impl Acp {
 }
 
 const STATUS: Duration = Duration::from_secs(5);
+
+/// `agy login --status` ends with 1 when nobody is signed in, since 1.5.28. One before that ends so because it does not know it.
+/// https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md
+fn knows_status(version: &str) -> bool {
+    let mut parts = version.split('.').map(|it| it.parse::<u32>().unwrap_or(0));
+    [(); 3].map(|()| parts.next().unwrap_or(0)) >= [1, 5, 28]
+}
 
 /// How long it may take to say what it does behind `/`, once its talk is open.
 const SAYS: Duration = Duration::from_secs(5);
@@ -651,8 +669,9 @@ impl Speak for Speaks {
     }
 
     fn say(&mut self, text: String, files: Vec<PathBuf>, pick: Pick, desk: &mut Desk) {
-        let Some(pick) = ModelInfo::meant(&self.choices.models(), pick) else {
-            let all: Vec<_> = self.choices.models().into_iter().map(|it| it.id).collect();
+        let models = self.choices.models();
+        let Some(pick) = ModelInfo::meant(&models, ModelInfo::as_listed(&models, false, pick)) else {
+            let all: Vec<_> = models.into_iter().map(|it| it.id).collect();
             return desk.ended(
                 None,
                 Why::Failed(format!("{} has no model with that name. It has: {}.", self.label, all.join(", "))),
@@ -793,7 +812,9 @@ impl Speak for Speaks {
                         self.background.remove(id);
                         if let Some(call) = desk.going(id) {
                             let state = if update["status"] == "failed" { CallState::Failed } else { CallState::Done };
-                            desk.call(id, Call { state, ..call });
+                            // Grok continues the session itself. Plain ACP has no such turn.
+                            let report_exit = if self.name == "grok" { None } else { exit(&update["rawOutput"]) };
+                            desk.call(id, Call { state, report_exit, ..call });
                         }
                         desk.runs_on(&self.background);
                     }
@@ -1336,7 +1357,8 @@ impl Speaks {
                 _ => CallState::Failed,
             };
             self.background.remove(id);
-            desk.call(id, Call { state, result: words::ran(said, exit), out: words::said(said), ..call });
+            let report_exit = exit.filter(|_| update["will_wake"] == false);
+            desk.call(id, Call { state, report_exit, result: words::ran(said, exit), out: words::said(said), ..call });
         }
         desk.runs_on(&self.background);
     }
@@ -1663,6 +1685,8 @@ fn describe(call: &Value, desk: &Desk) -> Call {
             .filter(|_| !title.contains(' ') || title.contains("MCP Server"))
             .unwrap_or((Tool::Other(words::one_line(title, 60)), String::new())),
     });
+    // Seen of Grok, which always says its command. Nobody has seen how the others say theirs.
+    let titled = tool == Tool::Run && !input["command"].is_string();
     let exit = exit(&call["rawOutput"]);
     let state = match text(&call["status"]) {
         "completed" if exit.is_none_or(|exit| exit == 0) => CallState::Done,
@@ -1704,7 +1728,7 @@ fn describe(call: &Value, desk: &Desk) -> Call {
     };
     let why = purpose(call, &tool, &target);
     let saw = if state == CallState::Done { words::saw(content().map(|part| &part["content"])) } else { String::new() };
-    Call { out, tool, target, why, result, state, changes, saw, ..Call::default() }
+    Call { out, tool, target, why, result, state, changes, saw, titled, ..Call::default() }
 }
 
 /// What a step is for, when the program says that: Grok beside its command, others as the title of the call. A title that
@@ -1758,6 +1782,18 @@ mod tests {
         assert_eq!((told.tool, &*told.target), (Tool::Write, "a.txt"));
         assert_eq!(told.changes, Some(Changes { files: 1, added: 2, removed: 1 }));
 
+        // Only the first says its command. A title finds no program again.
+        for (input, titled) in [
+            (json!({"command": "npm run dev"}), false),
+            (json!({}), true),
+            (json!({"CommandLine": "npm run dev"}), true),
+        ] {
+            let call = describe(
+                &json!({"title": "Serve it", "kind": "execute", "status": "completed", "rawInput": input}),
+                &desk,
+            );
+            assert_eq!((call.tool, call.titled), (Tool::Run, titled), "{input}");
+        }
         let run = json!({"title": "Say hi", "kind": "execute", "status": "completed", "rawInput": {"command": "echo hi; exit 3"},
             "content": [{"type": "content", "content": {"type": "text", "text": "hi\n<shellId: 0 completed with exit code 3>"}}],
             "rawOutput": {"contents": [{"type": "shell_exit", "exitCode": 3}]}});

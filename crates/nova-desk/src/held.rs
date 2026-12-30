@@ -7,13 +7,32 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::{Discriminant, discriminant};
 
-use nova_model::{Fares, InRow, Kind, Mark, Ms, Row, Thing, ThingId};
+use nova_model::{Decided, Fares, InRow, Kind, Mark, Ms, Row, Thing, ThingId};
 use uuid::Uuid;
 
 #[derive(Clone)]
 pub(crate) struct Held {
     pub h: usize,
     pub row: Row,
+    /// Another one each time that it goes in.
+    pub turn: u64,
+}
+
+/// As its computer says it. Of a letter that is done only its line is looked at, and there are more of them each day: what
+/// was written in it stays with its computer, which says it again when one takes that back.
+pub(crate) fn lean(mut row: Row) -> Row {
+    if let Row::Decision(it) = &mut row
+        && it.state != Decided::Open
+    {
+        (it.whole, it.draft) = Default::default();
+    }
+    row
+}
+
+impl Held {
+    pub fn new(h: usize, row: Row) -> Self {
+        Self { h, row, turn: 0 }
+    }
 }
 
 #[derive(Default)]
@@ -35,6 +54,12 @@ pub(crate) struct Turns {
     pub decided: u64,
     /// A session began to work, ended that, or is on another computer.
     pub works: u64,
+    /// Any row went in or out: the last of them has this number.
+    pub all: u64,
+    /// A project came, went or changed.
+    pub projects: u64,
+    /// All of one computer went to another one.
+    pub moved: u64,
 }
 
 /// All of it can be made anew from the rows, and is the same then.
@@ -43,7 +68,7 @@ struct By {
     /// Sessions that are not settled, or work or ask all the same.
     awake: BTreeSet<ThingId>,
     /// The settled ones that ask nothing, the last one first.
-    settled: BTreeSet<(Reverse<Ms>, ThingId)>,
+    settled: BTreeSet<PutAway>,
     /// Whoever names this one as whom it helps, or as what it goes with.
     kin: HashMap<ThingId, BTreeSet<ThingId>>,
     /// Those that help and failed or ask.
@@ -77,6 +102,13 @@ fn less<K: std::hash::Hash + Eq, V: Ord>(all: &mut HashMap<K, BTreeSet<V>>, of: 
     }
 }
 
+/// The place of a settled one: what was put away last is first. When it last worked counts for nothing, because that changes.
+pub type PutAway = (Reverse<Ms>, ThingId);
+
+pub fn put_away(it: &Thing) -> PutAway {
+    (Reverse(it.put_away()), it.id)
+}
+
 impl By {
     fn goes_in(&mut self, id: Uuid, held: &Held) {
         let Row::Thing(it) = &held.row else {
@@ -91,7 +123,7 @@ impl By {
             self.awake.insert(id);
         }
         if it.settled && it.mark != Mark::Asks {
-            self.settled.insert((Reverse(it.touched), id));
+            self.settled.insert(put_away(it));
         }
         for of in [it.from, it.with].into_iter().flatten() {
             self.kin.entry(of).or_default().insert(id);
@@ -122,7 +154,7 @@ impl By {
         };
         let id = ThingId(id);
         self.awake.remove(&id);
-        self.settled.remove(&(Reverse(it.touched), id));
+        self.settled.remove(&put_away(it));
         for of in [it.from, it.with].into_iter().flatten() {
             less(&mut self.kin, of, &id);
         }
@@ -152,9 +184,10 @@ fn troubles(it: &Thing) -> bool {
 }
 
 impl Rows {
-    pub fn insert(&mut self, id: Uuid, held: Held) -> Option<Held> {
+    pub fn insert(&mut self, id: Uuid, mut held: Held) -> Option<Held> {
         let old = self.all.remove(&id);
         self.turned(old.as_ref(), Some(&held));
+        held.turn = self.turns.all;
         if let Some(old) = &old {
             self.by.goes_out(id, old);
         }
@@ -174,6 +207,7 @@ impl Rows {
     pub fn moves(&mut self, from: usize, to: usize) {
         self.all.values_mut().filter(|it| it.h == from).for_each(|it| it.h = to);
         self.turns.works += 1;
+        self.turns.moved += 1;
         if let Some(odd) = self.by.odd.remove(&from) {
             *self.by.odd.entry(to).or_default() += odd;
         }
@@ -182,12 +216,15 @@ impl Rows {
     fn turned(&mut self, old: Option<&Held>, new: Option<&Held>) {
         let card = |it: Option<&Held>| it.is_some_and(|it| matches!(it.row, Row::Decision(_)));
         self.turns.decided += u64::from(card(old) || card(new));
+        let project = |it: Option<&Held>| it.is_some_and(|it| matches!(it.row, Row::Workspace(_)));
+        self.turns.projects += u64::from(project(old) || project(new));
+        self.turns.all += 1;
         let works = |it: Option<&Held>| {
             it.is_some_and(|it| matches!(&it.row, Row::Thing(it) if matches!(it.mark, Mark::Working { .. })))
         };
         self.turns.works += u64::from(works(old) != works(new));
         let (old, new) = (old.and_then(|it| Thing::seen(&it.row)), new.and_then(|it| Thing::seen(&it.row)));
-        let rests = |it: &Thing| (it.settled && it.mark != Mark::Asks).then_some((it.touched, it.mark == Mark::Idle));
+        let rests = |it: &Thing| (it.settled && it.mark != Mark::Asks).then_some((put_away(it), it.mark == Mark::Idle));
         let kin = old.map(kin) != new.map(kin);
         self.turns.kin += u64::from(kin);
         self.turns.settled += u64::from(kin || old.and_then(rests) != new.and_then(rests));
@@ -231,7 +268,7 @@ impl Rows {
         self.of(self.by.awake.iter())
     }
 
-    /// What is settled and asks nothing, the last one first.
+    /// What is settled and asks nothing, what was put away last first.
     pub fn settled(&self) -> impl Iterator<Item = &Thing> {
         self.of(self.by.settled.iter().map(|it| &it.1))
     }
@@ -298,7 +335,8 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use nova_model::{Work, Workspace, WorkspaceId};
+    use crate::{Desk, Last};
+    use nova_model::{Decision, DecisionId, HostId, Work, Workspace, WorkspaceId};
 
     fn id(n: u64) -> Uuid {
         Uuid::from_u128(u128::from(n) + 1)
@@ -327,6 +365,7 @@ mod tests {
                     it.mark = [Mark::Seen, Mark::Asks, Mark::Stopped, Mark::Idle, Mark::Working { work: Work::Run }]
                         [to(5) as usize];
                     (it.settled, it.touched) = (to(2) == 0, to(50) as Ms);
+                    it.settled_at = (to(2) == 0).then(|| to(50) as Ms);
                     it.from = (to(2) == 0).then(|| ThingId(id(to(60))));
                     it.with = (to(4) == 0).then(|| ThingId(id(to(60))));
                     it.group = (to(3) == 0).then(|| format!("Group {}", to(4)));
@@ -334,7 +373,7 @@ mod tests {
                 }
             };
             match row {
-                Some(row) => drop(rows.insert(own, Held { h, row })),
+                Some(row) => drop(rows.insert(own, Held::new(h, row))),
                 None => drop(rows.remove(&own)),
             }
             if to(40) == 0 {
@@ -353,9 +392,40 @@ mod tests {
         for n in 0..1_000 {
             let mut it = Thing::new(ThingId(id(n)), WorkspaceId(id(9_999)), Kind::Thread { pick: None }, "a".into(), 1);
             (it.settled, it.from) = (n >= 10, (n < 5).then(|| ThingId(id(500))));
-            rows.insert(id(n), Held { h: 0, row: Row::Thing(it) });
+            rows.insert(id(n), Held::new(0, Row::Thing(it)));
         }
         assert_eq!((rows.awake().count(), rows.kin(ThingId(id(500))).count(), rows.seen()), (10, 5, 15));
         assert_eq!((rows.settled().count(), rows.is_odd(0)), (990, false));
+    }
+
+    /// A letter has twenty times the words of a session, and what is empty here is never given back.
+    #[test]
+    fn room_is_made_for_what_was_kept_by_its_number_and_not_by_its_words() {
+        let mut kept = serde_json::to_string(&Last { id: Some(HostId(id(1))), ..Last::default() }).unwrap();
+        for n in 2..102 {
+            let mut it = Decision::new(DecisionId(id(n)), "mail", "Hello", "", 1);
+            it.whole = "word ".repeat(1_600);
+            kept += "\n";
+            kept += &serde_json::to_string(&Row::Decision(it)).unwrap();
+        }
+        let rows = Desk::open([("host-1".into(), kept.into_bytes())], 2, [7; 16]).rows;
+        assert_eq!(rows.all.len(), 100);
+        assert!(rows.all.capacity() < 500, "room for {} rows", rows.all.capacity());
+    }
+
+    /// A version before this one kept all of its words.
+    #[test]
+    fn the_words_of_a_letter_that_is_done_are_not_read_from_what_was_kept() {
+        let mut kept = serde_json::to_string(&Last { id: Some(HostId(id(1))), ..Last::default() }).unwrap();
+        for (n, state) in (2..).zip([Decided::Open, Decided::Passed { at: 1 }, Decided::Chosen { choice: 0, at: 1 }]) {
+            let mut it = Decision::new(DecisionId(id(n)), "mail", "Hello", "", 1);
+            (it.whole, it.draft, it.state) = ("word ".repeat(1_600), "Yes".into(), state);
+            kept += "\n";
+            kept += &serde_json::to_string(&Row::Decision(it)).unwrap();
+        }
+        let desk = Desk::open([("host-1".into(), kept.into_bytes())], 2, [7; 16]);
+        let with = |it: &&Decision| !it.whole.is_empty() && !it.draft.is_empty();
+        assert_eq!(desk.decisions().count(), 3);
+        assert_eq!(desk.decisions().filter(with).map(|it| &it.state).collect::<Vec<_>>(), [&Decided::Open]);
     }
 }

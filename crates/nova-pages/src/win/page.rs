@@ -21,6 +21,7 @@ use windows::core::{HSTRING, Interface, Owned, PWSTR, Result, w};
 
 use super::both::{Page, lies_in};
 use super::{Chord, Engine, wishes};
+use crate::line::Board;
 use crate::signs::list_of;
 use crate::times::{FIRST_SEEN, Worked};
 use crate::{Button, Dialog, Does, Download, May, Mouse, News, OUT_OF_SIGHT, Place, Profile, Turn, Watch, origin_of};
@@ -277,7 +278,8 @@ impl Page {
     /// Sets up one DevTools conversation: Nova's corner in every new document, and the frames of other sites.
     fn attach(&self, session: &str) {
         self.fire(session, "Page.enable", &json!({}));
-        let inside = json!({ "source": include_str!("../inside.js"), "worldName": "nova", "runImmediately": true });
+        let inside = concat!("globalThis.novaComes = true;", include_str!("../inside.js"));
+        let inside = json!({ "source": inside, "worldName": "nova", "runImmediately": true });
         self.fire(session, "Page.addScriptToEvaluateOnNewDocument", &inside);
         self.hears_loads(session);
         let frames = json!({
@@ -292,11 +294,10 @@ impl Page {
         );
     }
 
-    /// What was typed in a form to sign in can stand in the next address, and on a busy computer that comes here before the
-    /// word of it. The engine answers behind what it had to say, so this address is told then. Any other one at once.
+    /// What was typed can stand in the next address, and on a busy computer that comes here before the word of it. The engine
+    /// answers behind what it had to say, so this address is told then. Any other one at once.
     pub fn after_a_form(self: &Rc<Self>, address: String, told: String) -> Option<String> {
-        let form = self.signing.borrow().form.is_some_and(|it| it > 0);
-        if !form || !address.contains(['?', '#']) {
+        if !self.shared.board().may_hold_more(&address, self.signing.borrow().form) {
             return Some(told);
         }
         let page = Rc::downgrade(self);
@@ -464,7 +465,7 @@ impl Page {
         let (Some(control), Some(inner)) = (self.control(), self.up.upgrade()) else { return };
         let sat = match self.place.get() {
             Some(place) => control.sit(&place, inner.window, inner.own),
-            None => control.stay_out_of_sight(inner.own),
+            None => control.stay_out_of_sight(inner.own, self.out_of_sight()),
         };
         if let Err(why) = sat {
             self.tell(News::Failed(why.message()));
@@ -713,11 +714,6 @@ impl Page {
         self.with(|c| drop(unsafe { c.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) }));
     }
 
-    /// One that an agent wrote into its answer.
-    pub fn is_small(&self) -> bool {
-        self.address.borrow().as_deref().is_some_and(crate::shut::is_shut)
-    }
-
     /// An agent works on a page that believes it has the keyboard, and gets no windows of the system in its way.
     pub fn lend(&self, on: bool) {
         self.believes();
@@ -920,6 +916,13 @@ impl Page {
             let _ = wait.Complete();
         }
         self.tell(News::Asks(None));
+    }
+
+    /// In the page around the frame of a small page.
+    pub fn runs_around(self: &Rc<Self>, does: &str) {
+        self.wake();
+        self.rest();
+        self.fire("", "Runtime.evaluate", &json!({ "expression": does }));
     }
 
     pub fn picture(self: &Rc<Self>, done: Box<dyn FnOnce(Option<String>)>) {
@@ -1158,7 +1161,7 @@ impl Page {
                 page.forgets_wishes();
                 page.signals("");
                 page.cast();
-                page.shared.note(|board| board.document += 1);
+                page.shared.note(Board::next_document);
                 // What was drawn before stays until the page draws, so nothing flashes.
                 page.with(|c| drop(c.controller.SetDefaultBackgroundColor(PAPER)));
                 Ok(())
@@ -1556,7 +1559,7 @@ impl Control {
                 IDCompositionVisual::from_raw_borrowed(&place.visual),
                 IDCompositionDevice::from_raw_borrowed(&place.device),
             ) else {
-                return self.stay_out_of_sight(own);
+                return self.stay_out_of_sight(own, OUT_OF_SIGHT);
             };
             if self.seat.borrow().as_ref().is_none_or(|s| s.under != *under || s.device != *device) {
                 self.stand_up();
@@ -1590,8 +1593,7 @@ impl Control {
     }
 
     /// Out of every window, always as large.
-    fn stay_out_of_sight(&self, own: HWND) -> Result<()> {
-        let (right, bottom) = OUT_OF_SIGHT;
+    fn stay_out_of_sight(&self, own: HWND, (right, bottom): (i32, i32)) -> Result<()> {
         // SAFETY: live objects on their own thread.
         unsafe {
             self.stand_up();

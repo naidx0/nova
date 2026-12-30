@@ -114,20 +114,20 @@ fn what_nova_does_by_itself_is_a_line_as_the_others() {
 
 #[test]
 fn no_line_has_the_name_of_a_tool_in_it() {
-    // While it works each step has its own line. Those of a kind stand together once it is over.
     let mut s = shows(all_kinds(), true);
+    super::tests::opens_work(&mut s);
     for _ in 0..4 {
         for it in s.all(".work-line[aria-expanded=\"false\"]") {
             s.window.ui.click(it);
             s.run(300.0);
         }
     }
-    let says = s.each(".work-line").join("\n");
+    let says = s.each(".work-line, .told-service, .told-line, .told-quiet").join("\n");
     for no in ["_", "claude ai", "codex", "mcp"] {
         assert!(!says.to_lowercase().contains(no), "{no}: {says}");
     }
     for line in
-        ["SearchedGmail", "Read2 conversations in Gmail", "Readan issue in Linear", "Madean envelope in Docusign"]
+        ["Searched Gmail", "Read a conversation in Gmail", "Read an issue in Linear", "Made an envelope in Docusign"]
     {
         assert!(says.contains(line), "{line}: {says}");
     }
@@ -152,16 +152,16 @@ fn with_why() -> Vec<Body> {
 
 #[test]
 fn a_step_says_what_it_is_for() {
-    let mut s = shows(with_why(), true);
-    for what in [".took", ".steps-more"] {
-        for it in s.all(what) {
-            s.window.ui.click(it);
-            s.run(400.0);
-        }
-    }
-    let says = s.says(".work-line");
-    for why in ["Run the tests of the till", "Find everybody who rounds", "Run all tests once more", "receipt.ts"] {
-        assert!(says.contains(why), "{why}: {says:?}");
+    let ended = nova_model::Ended { why: nova_model::Why::Done, took: 9_000, ..Default::default() };
+    let whole = [with_why(), vec![Body::Words { text: "Done.".into(), done: true }, Body::Ended(ended)]].concat();
+    let mut s = shows(whole, false);
+    s.until("its line", |s| !s.all(".took").is_empty());
+    super::tests::opens_work(&mut s);
+    // One that stands alone says it in its line, and what lies in a block is the command as it was.
+    assert_eq!(s.says(".told-quiet.wrong .fades"), "Run all tests once more");
+    let says = s.says(".told-step");
+    for of in ["npm test -- till", "rg -n 'round' src", "receipt.ts"] {
+        assert!(says.contains(of), "{of}: {says:?}");
     }
     let sizes = [(1440.0, 900.0), (480.0, 900.0)];
     s.shots("why-opened", &sizes, 400.0);
@@ -179,7 +179,7 @@ fn pictures_of_what_an_agent_did() {
         let mut s = shows(all_kinds(), true);
         s.window.nova.act(|d| d.set("frame", look));
         s.shots(&format!("did-{look}-folded"), &sizes, 400.0);
-        for what in [".took", ".steps-more"] {
+        for what in [".took", ".told-quiet"] {
             for it in s.all(what) {
                 s.window.ui.click(it);
                 s.run(400.0);
@@ -190,7 +190,7 @@ fn pictures_of_what_an_agent_did() {
         let mut s = shows_nova(all_kinds());
         s.window.nova.act(|d| d.set("frame", look));
         s.shots(&format!("did-{look}-nova"), &sizes, 400.0);
-        for it in s.all(".took, .steps-more") {
+        for it in s.all(".took, .told-quiet, .steps-more") {
             s.window.ui.click(it);
             s.run(400.0);
         }

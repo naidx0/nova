@@ -269,7 +269,7 @@ async fn what_is_to_be_sent_now_while_a_program_starts_stops_the_turn_that_canno
     quickly(folder.path(), &mut w, thing, ["say one\nwait"]).await;
     let (other, act) = say(thing, "say other");
     let Act::Say { thing, item, text, files, how, .. } = act else { panic!() };
-    w.ok(Act::Say { thing, item, text, files, how, pick: Some(desk::pick("fine")) }).await;
+    w.ok(Act::Say { thing, item, text, files, how, pick: Some(desk::pick("fine")), chosen: vec![] }).await;
     w.ok(Act::SendNow { item: other }).await;
     starts(folder.path());
     w.until("the other answers", |w| w.words(thing).last() == Some(&"other")).await;
@@ -297,6 +297,37 @@ async fn words_that_come_while_a_program_starts_to_shorten_its_memory_go_into_th
     starts(folder.path());
     w.ended(thing, 2).await;
     assert_eq!(w.words(thing), ["before", "one", "And: second", "And: third"]);
+}
+
+/// The program is there and rests, because the first of them is being changed. One that comes then belongs to them too.
+#[tokio::test]
+async fn words_that_come_while_one_is_changed_and_its_program_is_there_go_into_its_turn() {
+    use waiting::{DoWaiting, Words};
+    let (folder, mut host, mut w, thing) = desk().await;
+    w.ok(Act::Pick { id: thing, pick: desk::pick("slow") }).await;
+    starts(folder.path());
+    w.say(thing, "full 50\nsay before").await;
+    w.ended(thing, 1).await;
+    std::fs::remove_file(folder.path().join("go")).unwrap();
+    host.kill_and_start();
+    w.ok(Act::Shorten { thing }).await;
+    let begun = || told(folder.path()).iter().filter(|l| l.starts_with("start slow")).count();
+    w.until("a program that starts again", |_| begun() == 2).await;
+    let (item, act) = say_now(thing, "say one\nsleep 400");
+    w.ok(act).await;
+    w.ok(say_now(thing, "second").1).await;
+    let by = uuid::Uuid::from_u128(1);
+    let draft = Words { text: "say one\nsleep 400".into(), ..Words::default() };
+    w.ok(Act::Waiting { thing, does: DoWaiting::Hold { item, by, draft } }).await;
+    starts(folder.path());
+    w.until("a shorter memory", |w| w.thing(thing).fill.is_some_and(|it| it.shortened == 1) && !w.busy(thing)).await;
+    let (last, act) = say_now(thing, "last");
+    w.ok(act).await;
+    w.wait(100).await;
+    assert_eq!(w.sent(last), Some(Sent::Waiting));
+    w.ok(Act::Waiting { thing, does: DoWaiting::LetGo { item, by } }).await;
+    w.until("all of them are read", |w| !w.busy(thing) && w.sent(last) == Some(Sent::Taken)).await;
+    assert_eq!((w.words(thing), w.ends(thing).len()), (vec!["before", "one", "And: second", "And: last"], 2));
 }
 
 /// Claude Code calls it failed, and with the stop of a run it is one that was cut off. To the person both read as if it had
@@ -524,7 +555,7 @@ async fn an_agent_that_cannot_start_says_why_and_the_message_can_go_again() {
     let with = |thing, model: &str| {
         let item = ItemId::new();
         let (text, files, how) = ("say hello".into(), vec![], How::Next);
-        (item, Act::Say { thing, item, text, files, pick: Some(pick(model)), how })
+        (item, Act::Say { thing, item, text, files, pick: Some(pick(model)), how, chosen: vec![] })
     };
     let (item, act) = with(thing, "broken");
     w.ok(act).await;
@@ -543,7 +574,7 @@ async fn an_agent_that_cannot_start_says_why_and_the_message_can_go_again() {
     let mut nobody = pick("fine");
     nobody.agent = "nobody".into();
     let (text, files, how) = ("hi".into(), vec![], How::Next);
-    let act = Act::Say { thing, item: ItemId::new(), text, files, pick: Some(nobody), how };
+    let act = Act::Say { thing, item: ItemId::new(), text, files, pick: Some(nobody), how, chosen: vec![] };
     assert_eq!(w.no(act).await, NoCode::Invalid);
 }
 
@@ -554,7 +585,7 @@ async fn an_agent_that_lost_the_talk_is_told_what_was_said() {
     w.ended(thing, 1).await;
     host.kill_and_start();
     let (text, files, how) = ("say the second".into(), vec![], How::Next);
-    w.ok(Act::Say { thing, item: ItemId::new(), text, files, pick: Some(pick("lost")), how }).await;
+    w.ok(Act::Say { thing, item: ItemId::new(), text, files, pick: Some(pick("lost")), how, chosen: vec![] }).await;
     w.ended(thing, 2).await;
     assert_eq!(w.words(thing), ["the first answer", "the second"]);
     let starts: Vec<String> = told(folder.path()).into_iter().filter(|l| l.starts_with("start")).collect();
@@ -640,7 +671,7 @@ async fn it_answers_what_a_window_asks() {
         w.say(thing, &format!("say number {n}")).await;
     }
     w.ended(thing, 5).await;
-    w.send(Up::Get { id: 1, get: Get::Older { thing, before: 4, count: 2 } });
+    w.send(Up::Get { id: 1, get: Get::Older { thing, before: 4, count: 2, light: false } });
     w.send(Up::Get { id: 2, get: Get::Agents });
     w.until("two answers", |w| w.got.len() == 2).await;
     assert!(
@@ -702,7 +733,7 @@ async fn the_main_agent_is_always_there_and_stays() {
     assert_eq!((&w.thing(nova).name, &w.thing(nova).kind), (&name, &kind));
     let (id, workspace) = (nova, w.workspace().await);
     let acts = [
-        Act::Settle { id, settled: true },
+        Act::Settle { id, settled: true, at: None },
         Act::Delete { id },
         Act::Rename { id, name: "Other".into() },
         Act::Move { id, workspace },
@@ -736,7 +767,7 @@ async fn the_main_agent_is_always_there_and_stays() {
     // It talks like any other, once someone is chosen.
     w.look_at(nova).await;
     let (item, text, how) = (ItemId::new(), "say I am here".into(), How::Next);
-    w.ok(Act::Say { thing: nova, item, text, files: vec![], pick: Some(pick("fine")), how }).await;
+    w.ok(Act::Say { thing: nova, item, text, files: vec![], pick: Some(pick("fine")), how, chosen: vec![] }).await;
     w.ended(nova, 1).await;
     assert_eq!((w.sent(item), w.words(nova)), (Some(Sent::Taken), vec!["I am here"]));
     let made = w.thing(nova).made;
@@ -877,6 +908,21 @@ async fn what_could_be_said_next_comes_after_the_end_when_a_window_wants_it() {
     let thing = w.thread().await;
     w.say(thing, "say one\noffers run the test").await;
     w.until("what to say next, as before", |w| offers(w, thing) == [is.clone()]).await;
+}
+
+/// No window shows them in Nova's own talk, and each costs a request on the plan of the person.
+#[tokio::test]
+async fn nobody_asks_nova_itself_for_what_could_be_said_next() {
+    let (_folder, _host, mut w, _) = desk().await;
+    w.send(Up::Offers(true));
+    let nova = w.nova.unwrap();
+    w.look_at(nova).await;
+    w.ok(Act::Pick { id: nova, pick: desk::pick("fine") }).await;
+    w.say(nova, "say one\noffers run the test").await;
+    w.ended(nova, 1).await;
+    w.wait(600).await;
+    let of = |it: &Item| if let Body::Ended(end) = &it.body { Some(end.offers.clone()) } else { None };
+    assert_eq!(w.all(nova).filter_map(of).collect::<Vec<_>>(), [None]);
 }
 
 #[tokio::test]

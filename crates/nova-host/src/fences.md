@@ -39,7 +39,7 @@ new.png | After
 ```pictures
 one.png | Start
 ```
-For what else needs hands, a small page. Inline script and style only, colors var(--words) --quiet --tile --blue. nova.say(text) writes into their box:
+A board, a report, a small tool: a page in plain HTML that looks like Nova by itself. Its parts, before the first one: `show` with title `page`.
 ```page
-<button onclick="nova.say('Two')">Two</button>
+<div class="card"><b>Two</b><button data-say="Take two">Take it</button></div>
 ```

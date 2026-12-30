@@ -19,6 +19,7 @@ use crate::areas::Area;
 use crate::chart::{self, Line, Part, Plot, Read};
 use crate::clock;
 use crate::control;
+use crate::float::Under;
 use crate::marks;
 use crate::news::News;
 use crate::nova::Nova;
@@ -360,10 +361,6 @@ fn without(much: &Much) -> String {
     format!(". {} tokens are not in it, as nobody knows their price.", words::tokens(much.unpriced))
 }
 
-fn sessions(many: u64) -> String {
-    format!("{} {}", words::exact(many), if many == 1 { "session" } else { "sessions" })
-}
-
 fn share(count: u64, sum: u64) -> f64 {
     count as f64 * 100.0 / sum.max(1) as f64
 }
@@ -509,9 +506,8 @@ fn activity(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                 </div>
                 {|doc: &mut Document, at| several(doc, at, "Time", "several", RANGES.map(|(it, id, says)| (id.into(), says.into(), it)), range, |n, it| n.my::<Provider>().range = it)}
             </div>
-            if sum > 0 || nova.desk.logs_read().is_some() {
+            if cost.is_some() || nova.desk.logs_read().is_some() {
                 <p class="usage-counts">
-                    if rows[index].sessions > 0 && sum > 0 { <span class="usage-sessions">{sessions(rows[index].sessions)}</span> }
                     if let Some(cost) = &cost { <span class="usage-costs" title={plan}>{format!("{cost} at list prices")}</span> }
                     if let Some(read) = nova.desk.logs_read() { <span class="usage-reads">{format!("Reading the logs, {read}%")}</span> }
                 </p>
@@ -703,7 +699,7 @@ fn provider(
                 on:pointerenter={move |doc: &mut Document, _: &mut Event| { let agent = over.clone(); soon(doc, move |n| points(n, &agent)) }}
                 on:click={{ let agent = it.agent.clone(); press(move |n| n.my::<Provider>().chooses(&agent)) }}>
                 <span class="usage-ink"><i:{marks::agent(&it.agent)}/></span>
-                <span class="usage-who"><span class="fades">{&it.name}</span>if it.sessions > 0 { <span class="usage-more-of">{sessions(it.sessions)}</span> }</span>
+                <span class="usage-who fades">{&it.name}</span>
                 if compares {
                     {|doc: &mut Document, at| part(doc, at, share(nova, all), share(sum, all))}
                     {|doc: &mut Document, at| numbers(doc, at, much, all)}
@@ -843,6 +839,9 @@ fn join(doc: &mut Document, at: NodeId, it: &Join) -> NodeId {
             let it = it.clone();
             press(move |n| match &it.does {
                 Joins::SignsIn(Some(account), _) => control::accounts::signs_in(n, it.at, &it.agent, account),
+                Joins::SignsIn(None, _) if nova_desk::known::takes_others(&it.agent) => {
+                    crate::first::offers(n, &it.agent, Under::Node(format!("joins-{}", it.key)));
+                }
                 Joins::SignsIn(None, command) | Joins::Installs(command) => crate::first::go(n, command),
                 Joins::Back => n.act(|d| d.take_in(&it.agent)),
             })

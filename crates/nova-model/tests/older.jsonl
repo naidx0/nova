@@ -2,7 +2,7 @@
 ["crates/nova-changes/src/copy.rs Origin",{".began":"Moment",".clash":"Option<(String,Moment,Vec<String>)>?",".lay":"BTreeMap<String,BTreeMap<String,String>>?",".project":"PathBuf"}]
 ["crates/nova-changes/src/lib.rs Before",{".is":"Option<patch::Side>?",".path":"String",".was":"Option<patch::Side>?"}]
 ["crates/nova-changes/src/lib.rs Job",{".after":"Option<Moment>?",".before":"Moment",".late":"bool?",".run":"RunId",".steps":"Vec<Step>",".thing":"ThingId"}]
-["crates/nova-changes/src/lib.rs State",{".done":"BTreeMap<String,Option<Vec<u32>>>?",".jobs":"Vec<Job>?",".kept":"BTreeMap<String,Option<Vec<u32>>>?",".missed":"Vec<ThingId>?",".origin":"Option<copy::Origin>?",".stage":"uuid::Uuid?",".sync":"Option<(Option<String>,String)>?",".turn":"u64?",".undo":"Vec<Undo>?",".urls":"BTreeMap<String,String>?"}]
+["crates/nova-changes/src/lib.rs State",{".done":"BTreeMap<String,Option<Vec<u32>>>?",".jobs":"Jobs?",".kept":"BTreeMap<String,Option<Vec<u32>>>?",".missed":"Vec<ThingId>?",".origin":"Option<copy::Origin>?",".stage":"uuid::Uuid?",".sync":"Option<(Option<String>,String)>?",".turn":"u64?",".undo":"Vec<Undo>?",".urls":"BTreeMap<String,String>?"}]
 ["crates/nova-changes/src/lib.rs Step",{".at":"Ms",".is":"Option<String>?",".item":"Option<ItemId>?",".path":"String",".was":"Option<String>?",".why":"String"}]
 ["crates/nova-changes/src/lib.rs Undo",{".base":"String",".dropped":"u32",".files":"Vec<Before>",".kept":"BTreeMap<String,Option<Option<Vec<u32>>>>",".run":"Option<RunId>?",".words":"String"}]
 ["crates/nova-changes/src/repo.rs Moment",{".at":"Ms",".closed":"BTreeSet<String>?",".head":"Option<String>?",".large":"BTreeMap<String,(u64,i64)>",".locked":"BTreeSet<String>",".raw":"BTreeMap<String,String>",".tree":"String"}]

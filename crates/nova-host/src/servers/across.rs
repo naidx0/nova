@@ -21,6 +21,10 @@ pub(super) fn scope(w: &Write, thing: ThingId) -> Result<(WorkspaceId, bool)> {
     if rooms::table(w, thing)?.is_some() {
         return tools::refuse(NoCode::Forbidden, "This service cannot be used in a shared room.");
     }
+    if door::behind(w, thing)?.is_some() {
+        let words = "Another program started this session, so it does not get the person's services.";
+        return tools::refuse(NoCode::Forbidden, words);
+    }
     let space = w.thing(thing)?.ok_or_else(|| Error::No(failed(GONE)))?.workspace;
     Ok((space, health::reads(w, thing)?))
 }
@@ -37,7 +41,7 @@ impl Set {
 }
 
 // Keep the address out of an agent's answer, even when two computers have a service with the same name.
-fn tag(peer: &Computer) -> String {
+pub(crate) fn tag(peer: &Computer) -> String {
     Uuid::new_v5(&Uuid::NAMESPACE_OID, peer.id.as_bytes()).simple().to_string()[..16].to_owned()
 }
 

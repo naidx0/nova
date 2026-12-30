@@ -122,9 +122,10 @@ async fn an_agent_that_could_not_start_is_told_later_what_it_missed() {
     // One that cannot begin leaves the one before chosen, so it is chosen anew. "Send again" is for who is chosen by then.
     w.ok(Act::Pick { id: thing, pick: pick_of("b") }).await;
     w.ok(Act::SendAgain { item: again }).await;
-    let p = of_b.next().await;
+    let mut p = of_b.next().await;
     assert_eq!(p.resume.as_deref(), Some("b-talk"));
-    assert!(p.about.contains("we use the blue design") && !p.about.contains("b is here"), "{:?}", p.about);
+    let Tell::Say { text, .. } = p.hear().await else { panic!("not a message") };
+    assert!(text.contains("we use the blue design") && !text.contains("b is here"), "{text:?}");
 }
 
 #[tokio::test]
@@ -202,17 +203,18 @@ async fn a_program_with_work_left_running_is_not_idle() {
     assert!(w.thing(thing).background.is_none());
     // And the agent hears of it when it goes on.
     w.say(thing, "well?").await;
-    let about = programs.next().await.about;
-    assert!(about.contains("what it had left running"), "{about:?}");
+    let Tell::Say { text, .. } = programs.next().await.hear().await else { panic!("not a message") };
+    assert!(text.contains("what it had left running") && text.ends_with("well?"), "{text:?}");
 }
 
 /// Most programs do not say what they left running, and the system does. Where nothing ran, their end says nothing that a
-/// person needs. What did run is named: see `what_ends_with_a_program_that_rests_is_named`.
+/// person needs. What did run is named: see `what_ends_with_an_agent_is_named`.
 #[tokio::test]
 async fn an_agent_that_does_not_say_what_it_left_ends_without_a_word_when_nothing_ran() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::with("a", NONE, false);
-    let _host = Here::with(folder.path(), &[&a], soon_idle());
+    // On Windows it has a while in which it could say what came of something.
+    let _host = Here::with(folder.path(), &[&a], Limits { wakes: Duration::from_millis(300), ..soon_idle() });
     let mut w = Window::open(folder.path());
     let (talks, runs) = (w.thread_with(pick_of("a")).await, w.thread_with(pick_of("a")).await);
     w.say(talks, "hello").await;
@@ -1209,7 +1211,7 @@ async fn how_fast_a_model_was_counts_only_the_time_in_which_it_was_at_work() {
     // The next message is for another model, and the program does not say its name again.
     let small = Pick { model: Some("small".into()), ..pick_of("a") };
     let (item, text, how) = (ItemId::new(), "third".into(), How::Next);
-    w.ok(Act::Say { thing, item, text, files: vec![], pick: Some(small), how }).await;
+    w.ok(Act::Say { thing, item, text, files: vec![], pick: Some(small), how, chosen: vec![] }).await;
     let key = p.begin().await;
     sleep(Duration::from_millis(50)).await;
     p.tell(spent()).await;

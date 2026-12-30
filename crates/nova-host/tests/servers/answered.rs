@@ -13,19 +13,19 @@ fn asked() -> Value {
     json!({"id": "c1", "body": FIRST, "createdAt": ago(3), "author": {"name": "Ada"}})
 }
 
-fn says(decision: DecisionId, text: &str) -> Act {
+pub(super) fn says(decision: DecisionId, text: &str) -> Act {
     Act::Control(DoControl::Reply { decision, text: text.into() })
 }
 
-async fn may(w: &mut Window, id: ServerId, may: May) {
+pub(super) async fn may(w: &mut Window, id: ServerId, may: May) {
     w.ok(Act::Server(DoServer::May { id, may })).await;
 }
 
-fn one<'a>(w: &'a Window, about: &str) -> &'a Decision {
+pub(super) fn one<'a>(w: &'a Window, about: &str) -> &'a Decision {
     w.decisions.iter().filter(|it| it.title == about).max_by_key(|it| it.made).unwrap()
 }
 
-fn is_answered(w: &Window, about: &str) -> bool {
+pub(super) fn is_answered(w: &Window, about: &str) -> bool {
     matches!(&one(w, about).state, Decided::Handled { how, .. } if how == "You answered it.")
 }
 
@@ -155,6 +155,51 @@ async fn an_engine_that_dies_while_it_answers_sends_nothing_twice() {
     assert_eq!(linear.add(&mut w, at).await, id);
     w.until("it was found there", |w| is_answered(w, FIRST)).await;
     linear.looks(&mut w, "list_issues").await;
+    assert_eq!(linear.shop.times("call create_comment"), 1);
+}
+
+/// The person took the service away while an answer was on its way there. Nobody can ask it any more, so nobody waits.
+#[tokio::test]
+async fn an_answer_whose_service_is_gone_is_on_its_way_no_longer() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let mut host = Engine::start(at);
+    let mut w = Window::open(at);
+    let (linear, id, card) = linear(&mut w, at).await;
+    may(&mut w, id, May::Presses).await;
+    linear.shop.behave("only-listed\nhang-write");
+    w.ok(says(card, "Yes, at four")).await;
+    w.until("it is on its way", |_| linear.shop.times("call create_comment") == 1).await;
+    w.ok(Act::Server(DoServer::Drop { id })).await;
+    host.kill();
+    host.start_again();
+    let mut w = Window::open(at);
+    let unknown = "Nobody can say whether your words were sent";
+    w.until("it says so", |w| w.decisions.iter().any(|it| it.title == unknown)).await;
+    assert!(one(&w, unknown).why.starts_with("Yes, at four\n"), "{}", one(&w, unknown).why);
+    assert!(w.decisions.iter().all(|it| !it.busy), "{:?}", w.decisions);
+    assert_eq!(linear.shop.times("call create_comment"), 1);
+}
+
+/// The service said no, clearly, and after that nothing more. That it was taken away then does not make this unknown.
+#[tokio::test]
+async fn an_answer_that_was_refused_before_its_service_is_gone_was_not_sent() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let (linear, id, card) = linear(&mut w, at).await;
+    may(&mut w, id, May::Presses).await;
+    linear.shop.behave("only-listed\nslow-call");
+    w.ok(says(card, "Yes, at four")).await;
+    w.until("it is on its way", |_| linear.shop.times("call create_comment") == 1).await;
+    let looks = linear.shop.times("call list_comments");
+    linear.shop.behave("only-listed\nrefuses-calls");
+    w.until("Nova looks and hears nothing", |_| linear.shop.times("call list_comments") > looks + 1).await;
+    w.ok(Act::Server(DoServer::Drop { id })).await;
+    let ended = |w: &Window| w.decisions.iter().find(|it| it.source == "trouble").map(|it| it.title.clone());
+    w.until("it says so", |w| ended(w).is_some()).await;
+    assert_eq!(ended(&w).unwrap(), "Your words were not sent");
     assert_eq!(linear.shop.times("call create_comment"), 1);
 }
 

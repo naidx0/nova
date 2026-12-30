@@ -9,8 +9,8 @@ use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, ui};
 
 use super::connect;
-use super::row::{self, Entry, WORDS, just};
-use super::{Page, answers, change};
+use super::row::{self, WORDS, just};
+use super::{Page, answers, beside, change};
 use crate::clock;
 use crate::float::Under;
 use crate::marks;
@@ -99,7 +99,7 @@ pub fn one(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At) -
                 <h2>if let Some(it) = card.opens.clone() {
                     <button class="need-opens" aria-label={format!("Open {}", card.title)} on:click={press(move |n| pressed(n, &it.does))}>{&card.title}<i:{Icon::ChevronRight12}/></button>
                 } else { {&card.title} }</h2>
-                <div>{|doc: &mut Document, host| more(doc, host, nova, through, at, &card)}</div>
+                <div>{|doc: &mut Document, host| more(doc, host, nova, page, at, &card)}</div>
             </div>
         </article>
     )
@@ -205,11 +205,14 @@ fn goes(nova: &mut Nova, does: &Press, press: impl FnOnce(&mut Through, &mut Des
     answers(nova, press);
     if matches!(does, Press::Write(_)) {
         nova.focus_on(WORDS, None);
+    } else {
+        nova.later(beside::keeps_keys);
     }
 }
 
 /// Under the large words: what there is to read, and the answers.
-pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, through: &Through, at: At, card: &Card) -> NodeId {
+pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, card: &Card) -> NodeId {
+    let through = &page.through;
     let reply = match through.writes() {
         Some(Writes::Reply(id)) if card.answers.iter().chain(&card.quiets).any(|it| it.does == Press::Write(id)) => {
             Some(id)
@@ -249,7 +252,7 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, through: &Through, at
             if !card.came.is_empty() { <p class="need-came">{&card.came}</p> }
             if card.busy { <p class="need-small">"On its way"</p> }
             if let Some(id) = reply {
-                <div class="need-reply">{|doc: &mut Document, at| editor(doc, at, nova, &through.words(&nova.desk, id), id)}</div>
+                <div class="need-reply">{|doc: &mut Document, at| editor(doc, at, nova, &through.words(&nova.desk, id), id, through.is_likely(id))}</div>
             }
             if reply.is_none() && !card.busy {
                 <div class="need-acts" class:tall={card.tall}>
@@ -271,9 +274,8 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, through: &Through, at
                 if let Some(own) = card.own.clone() {
                     <div class="need-own">{|doc: &mut Document, at| {
                         let does = own.does.clone();
-                        let enter = std::rc::Rc::new(move |n: &mut Nova, text: &str| answers(n, |through, d| { through.press(d, &does); through.written(d, text) }));
-                        let leave = |n: &mut Nova| n.later(|doc, _| super::inbox(doc));
-                        Entry { id: "own-words", name: &own.words, begins: "", secret: false, types: None, enter, leave: Some(leave) }.draw(doc, at)
+                        let says = move |n: &mut Nova, text: &str| answers(n, |through, d| { through.press(d, &does); through.written(d, text) });
+                        row::begun(doc, at, page, ("own-words", &own.words, format!("{:?}", own.does)), says)
                     }}</div>
                 }
             }
@@ -309,6 +311,7 @@ fn others(nova: &mut Nova, under: String, all: &[Button]) {
 /// Escape: what is being written goes, and nothing has changed.
 fn leave(nova: &mut Nova) {
     change(nova, |page, _| page.through.shut());
+    nova.later(beside::keeps_keys);
 }
 
 /// An answer, as large as what it answers. The likely one is lighter, and its number is white.
@@ -374,7 +377,8 @@ fn shows(
 }
 
 /// A letter being written. Enter makes a new line, as in every letter: it goes with the button, or with the big key.
-fn editor(doc: &mut Document, at: NodeId, nova: &Nova, begins: &str, id: DecisionId) -> NodeId {
+/// `likely`: it was taken from its line as it is, and as long as nobody changes a letter of it Enter alone sends it.
+fn editor(doc: &mut Document, at: NodeId, nova: &Nova, begins: &str, id: DecisionId, likely: bool) -> NodeId {
     let card = nova.desk.decision(id);
     let sends = card.map(sends).unwrap_or_default();
     let name = if card.is_some_and(|it| it.source == MAIL) || sends.starts_with("Answer") {
@@ -385,20 +389,24 @@ fn editor(doc: &mut Document, at: NodeId, nova: &Nova, begins: &str, id: Decisio
     let fresh = doc.get_element_by_id(WORDS).is_none();
     let mut field = NodeId::default();
     let send = move |n: &mut Nova| pressed(n, &Press::Send(id));
+    let as_it_is = likely.then(|| begins.to_owned());
     let node = ui!(retain doc, at =>
         <div class="need-editor">
             <textarea ref={&mut field} id={WORDS} rows="3" placeholder={name} aria-label={name}
                 on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| change(n, |page, d| page.through.typed(d, id, &text)))}
                 on:keydown={move |doc: &mut Document, ev: &mut Event| {
+                    // The one that led here may still be held.
+                    let same = || !crate::keys::is_held(doc) && as_it_is.as_ref().is_some_and(|it| doc.focused().is_some_and(|at| doc.input_value(at) == it));
                     match ev.key {
-                        Some(Key::Enter) if ev.mods.primary => hand(doc, send),
+                        _ if super::fills(ev) => return,
+                        Some(Key::Enter) if ev.mods.primary || !ev.mods.shift && same() => hand(doc, send),
                         Some(Key::Escape) => hand(doc, leave),
                         _ => return,
                     }
                     taken(ev);
                 }}></textarea>
             <div class="need-answers">
-                <button class="act large need-answer main" data-does="send" on:click={press(send)}>{sends}<kbd>{crate::keys::here("Ctrl Enter")}</kbd></button>
+                <button class="act large need-answer main" data-does="send" on:click={press(send)}>{sends}<kbd>{if likely { "Enter".into() } else { crate::keys::here("Ctrl Enter") }}</kbd></button>
                 <button class="act large need-answer" data-does="leave" on:click={press(leave)}>"Not now"<kbd>"Esc"</kbd></button>
             </div>
         </div>

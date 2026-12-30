@@ -7,6 +7,7 @@ use crate::{
     Desk, HERE, Reach, SWARM, Shape, Show, Sign,
     chat::Chat,
     has_items,
+    held::put_away,
     places::{Strip, Tab, TabId, View},
     short, words,
 };
@@ -215,6 +216,13 @@ pub struct Computer<'a> {
     pub room: bool,
 }
 
+pub(crate) struct FarOn<'a> {
+    pub name: &'a str,
+    pub laptop: bool,
+    pub made: computer::Kind,
+    pub nick: String,
+}
+
 impl List {
     pub fn asks(&self) -> impl Iterator<Item = ThingId> {
         let asks = self.needs.iter().filter_map(|need| if let Need::Asks(thing) = need { Some(*thing) } else { None });
@@ -251,6 +259,7 @@ impl Desk {
             Mark::Asks => Sign::NeedsYou,
             Mark::Fresh => Sign::New,
             Mark::Seen => Sign::Seen,
+            Mark::Stopped if thing.stands(Ms::MIN) == Fares::Aside => Sign::None,
             Mark::Stopped if thing.limit.is_some() => Sign::Limit,
             Mark::Stopped => Sign::Stopped,
         }
@@ -418,7 +427,7 @@ impl Desk {
     /// What it is called, when there are several.
     pub fn computer_of(&self, h: usize) -> Option<&str> {
         let several = h > 0 || self.hosts.iter().filter(|h| h.id.is_some()).count() > 1;
-        several.then(|| &*self.hosts[h].name)
+        several.then(|| &*self.hosts[h].called)
     }
 
     /// When the last independent page leaves a split, a session left there has no place in the list of pages.
@@ -476,10 +485,11 @@ impl Desk {
     }
 
     /// What the person put away: what is settled, and the terminals without a session whose tab they closed, because those
-    /// run on. A page that is closed is only closed. A settled one stays here while it is open to be read. The newest first.
+    /// run on. A page that is closed is only closed. A settled one stays here while it is open to be read. What was put
+    /// away last is first.
     pub fn put_by(&self) -> Vec<ThingId> {
         let mut all: Vec<ThingId> = self.all_put_by().collect();
-        all.sort_by_key(|id| Reverse(self.thing(*id).map_or(0, |t| t.touched)));
+        all.sort_by_key(|id| self.thing(*id).map(put_away));
         all
     }
 
@@ -506,9 +516,31 @@ impl Desk {
         &self.list.settled
     }
 
+    /// Its computer is away, or the one on which what stands here only as a copy works.
+    pub(crate) fn nobody_hears(&self, it: &Thing, h: usize) -> bool {
+        self.away(h) || it.on.as_ref().is_some_and(|on| on.away.is_some())
+    }
+
+    /// The other computer on which it works, when what stands here is a copy.
+    pub(crate) fn works_on<'a>(&'a self, it: &'a Thing) -> Option<FarOn<'a>> {
+        let on = it.on.as_deref()?;
+        // As this window calls it, when it knows it too.
+        if let Some(h) = self.hosts.iter().position(|it| it.id == Some(on.host.id)) {
+            let Computer { name, laptop, made, .. } = self.computer(h);
+            return Some(FarOn { name, laptop, made, nick: self.nick(h) });
+        }
+        let nova_model::Host { name, system, laptop, made, .. } = &on.host;
+        Some(FarOn {
+            name,
+            laptop: *laptop,
+            made: made.unwrap_or_else(|| computer::kind(name, *laptop)),
+            nick: on.nick.clone().unwrap_or_else(|| computer::word(name, system, *laptop)),
+        })
+    }
+
     pub fn entry(&self, id: ThingId) -> Option<Entry<'_>> {
         let (thing, h) = (self.thing(id)?, self.rows.get(&id.0)?.h);
-        let away = self.away(h);
+        let away = self.nobody_hears(thing, h);
         let line = if away && self.slips.get(&id.0).is_some_and(|s| s.waits_to_go()) {
             words::waits_for(self.hosts[h].called())
         } else if away && matches!(thing.mark, Mark::Working { .. }) {
@@ -526,7 +558,9 @@ impl Desk {
         };
         // Nobody has to be told of the one they sit at.
         let computer = self.computer_of(h).filter(|_| self.hosts[h].road.as_deref() != Some(HERE));
-        let (kind, name, sign) = (&thing.kind, &*thing.name, self.sign(thing, away));
+        let far = self.works_on(thing);
+        let computer = far.as_ref().map(|it| it.name).or(computer);
+        let (kind, sign) = (&thing.kind, self.sign(thing, away));
         let since = thing.times.last.last().filter(|it| it.until.is_none() && !it.waits && !away).map(|it| it.from);
         let since = since.filter(|_| matches!(sign, Sign::Works(_)));
         let halted = halted(thing);
@@ -540,7 +574,11 @@ impl Desk {
             }
             None => words::sign(sign).into(),
         });
-        let Computer { name: on, laptop, made, .. } = self.computer(h);
+        let Computer { name, laptop, made, .. } = self.computer(h);
+        let its = || FarOn { name, laptop, made, nick: self.nick(h) };
+        let seen = thing.on.as_ref().and_then(|it| it.away).unwrap_or(self.hosts[h].seen);
+        let FarOn { name: on, laptop, made, nick } = far.unwrap_or_else(its);
+        let name = &*thing.name;
         Some(Entry {
             id,
             kind,
@@ -549,7 +587,7 @@ impl Desk {
             sign,
             touched: thing.touched,
             away,
-            seen: (away && matches!(thing.mark, Mark::Working { .. })).then(|| self.hosts[h].seen),
+            seen: (away && matches!(thing.mark, Mark::Working { .. })).then_some(seen),
             project,
             computer,
             on,
@@ -559,7 +597,7 @@ impl Desk {
             halted,
             limit,
             until,
-            nick: self.nick(h),
+            nick,
         })
     }
 
@@ -600,7 +638,7 @@ impl Desk {
             let wants = if let AskKind::Permission { target, .. } = &ask.kind { target } else { "" };
             return Some(WaitsFor { short: words::waits_for_you(ask), text: &ask.text, wants });
         }
-        let known = !has_items(&it.kind) || self.chat(it.id).is_some_and(|c| c.open && c.loaded() && !c.coming());
+        let known = !has_items(&it.kind) || self.is_all_here(it.id);
         Some(WaitsFor { short: if known { words::A_QUESTION } else { "" }, text: &it.line, wants: "" })
     }
 
@@ -613,7 +651,8 @@ impl Desk {
     }
 
     pub fn look(&self, view: View) -> Look<'_> {
-        let of = |id: ThingId| self.thing(id).map(|t| (t, self.rows.get(&id.0).is_some_and(|r| self.away(r.h))));
+        let of =
+            |id: ThingId| self.thing(id).map(|t| (t, self.rows.get(&id.0).is_some_and(|r| self.nobody_hears(t, r.h))));
         let plain = |name| Look { name, sign: Sign::None, kind: None };
         match view {
             View::Control if self.list.needs.is_empty() => plain(words::CONTROL),
@@ -625,6 +664,7 @@ impl Desk {
             View::Windows(_) => plain(words::WINDOWS),
             View::Trace(_) => plain(words::TRACE),
             View::Helpers(_) => plain(words::HELPERS),
+            View::Inbox(_) => plain(words::CONTROL),
             View::Allow(id) => plain(self.server(id).map_or(words::SIGN_IN, |it| &it.name)),
             View::Thing(id) => match of(id) {
                 Some((t, away)) => Look { name: &t.name, sign: self.sign(t, away), kind: Some(&t.kind) },
@@ -650,7 +690,7 @@ impl Desk {
         let reach = if h.reach == Reach::Here && !h.listed() { Reach::Coming } else { h.reach };
         // Until it answered for the first time it has only the name of its road.
         let unknown = h.id.is_none() && h.road.as_deref() == Some(HERE);
-        let name = if unknown { words::THIS_COMPUTER } else { &h.name };
+        let name = if unknown { words::THIS_COMPUTER } else { &h.called };
         let made = h.made.unwrap_or_else(|| computer::kind(&h.name, h.laptop));
         Computer { name, laptop: h.laptop, made, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
     }
@@ -698,6 +738,11 @@ impl Desk {
         self.list.helpers.get(&thing).copied().unwrap_or(0)
     }
 
+    /// Everybody whose helpers are at work.
+    pub(crate) fn has_helpers(&self) -> impl Iterator<Item = ThingId> {
+        self.list.helpers.keys().copied()
+    }
+
     /// Who helps it, in one word for its line in the list: who needs the person, else who failed, else how many work.
     pub fn who_helps(&self, thing: ThingId) -> String {
         match (self.list.trouble.get(&thing).copied().unwrap_or_default(), self.helpers(thing) as usize) {
@@ -741,7 +786,7 @@ impl Desk {
     /// waits for them.
     pub fn still(&self, id: ThingId) -> Option<Ms> {
         let it = self.thing(id)?;
-        let away = self.host_of(id.0).is_some_and(|h| self.away(h));
+        let away = self.host_of(id.0).is_some_and(|h| self.nobody_hears(it, h));
         let works = matches!(it.mark, Mark::Working { .. }) && !away && !self.list.helpers.contains_key(&id);
         // An older host does not say when it heard something.
         Some(self.now - it.times.heard).filter(|quiet| works && it.times.heard > 0 && *quiet > STILL)
@@ -759,8 +804,10 @@ impl Desk {
         let trouble = self.trouble();
         let troubled = std::mem::replace(&mut self.list.trouble, trouble);
         for it in self.rows.awake() {
-            if let Thing { from: Some(from), mark: Mark::Working { .. }, .. } = it {
-                *self.list.helpers.entry(*from).or_default() += 1;
+            if let Some(from) = it.from
+                && (matches!(it.mark, Mark::Working { .. }) || it.fares(self.now) == Fares::Waits)
+            {
+                *self.list.helpers.entry(from).or_default() += 1;
             }
         }
         // Whose last helper is done waits for nothing any more, and the list says how many there are.
@@ -832,7 +879,8 @@ impl Desk {
         let mut things: Vec<(&Thing, bool)> = vec![];
         // What holds up work comes first, and of that what holds up most of it. Then what has waited longest.
         let mut needs: Vec<(Reverse<usize>, Ms, Need)> = vec![];
-        things.extend(self.rows.awake().map(|it| (it, self.host_of(it.id.0).is_some_and(|h| self.away(h)))));
+        things
+            .extend(self.rows.awake().map(|it| (it, self.host_of(it.id.0).is_some_and(|h| self.nobody_hears(it, h)))));
         for held in self.rows.others() {
             match &held.row {
                 Row::Decision(it) if it.state == Decided::Open && it.later.is_some_and(|until| until > self.now) => {
@@ -924,7 +972,7 @@ impl Desk {
         settled.retain(|it| !open.contains(&View::Thing(it.id)) && !self.unlisted(it.id));
         settled
             .retain(|it| !self.by_itself(it) && self.carrier(it.id).is_none() && self.helped_one_settled(it).is_none());
-        settled.sort_unstable_by_key(|it| (Reverse(it.touched), it.id));
+        settled.sort_unstable_by_key(|it| put_away(it));
         let mut helps: Vec<_> =
             self.things().filter(|t| t.is_thread()).filter_map(|t| Some((t.from?, t.made, t.id))).collect();
         helps.sort_unstable();

@@ -14,6 +14,7 @@ use stencil_ui::{
 };
 
 use crate::nova::{Nova, box_id, now};
+use crate::once::once;
 use crate::pages::{self, Hit, Is};
 use crate::press::{drawn_in, focus, opens, press, soon};
 use crate::start::Icon;
@@ -247,13 +248,16 @@ fn sessions(nova: &Nova) -> (Vec<ThingId>, Vec<ThingId>) {
 #[derive(Default)]
 struct Down(HashSet<ThingId>);
 
-/// All that is under the first: also what is settled, the last one first.
+/// All that is under the first: also what is settled, what somebody was in last first. When it was put away counts only among
+/// the settled.
 fn rest(nova: &Nova) -> impl Iterator<Item = ThingId> {
     let (waits, lately) = sessions(nova);
     let touched = move |id: &ThingId| nova.desk.thing(*id).map(|it| Reverse(it.touched));
     let mut open =
         nova.desk.threads().iter().copied().filter(move |it| !waits.contains(it) && !lately.contains(it)).peekable();
-    let mut settled = nova.desk.settled().iter().copied().peekable();
+    let mut settled = nova.desk.settled().to_vec();
+    settled.sort_by_key(touched);
+    let mut settled = settled.into_iter().peekable();
     std::iter::from_fn(move || match (open.peek(), settled.peek()) {
         (Some(a), Some(b)) if touched(b) < touched(a) => settled.next(),
         (Some(_), _) => open.next(),
@@ -353,7 +357,7 @@ fn all(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             id.hash(&mut hash);
             (hash.finish(), 0)
         });
-        doc.sync_items(list, ItemSelection::Widget, keys, |_, _| ROW);
+        doc.sync_items(list, ItemSelection::Widget, once(keys), |_, _| ROW);
         doc.set_item_overscan(list, 2);
         doc.set_state(list, All { of: of.map(<[_]>::to_vec), is });
     }

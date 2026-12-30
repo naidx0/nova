@@ -448,7 +448,7 @@ pub fn moves() -> bool {
         let how = SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0);
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), how)
     };
-    asked.is_err() || on.as_bool()
+    asked.is_err() || !nova_first::less_motion(!on.as_bool())
 }
 
 #[cfg(test)]

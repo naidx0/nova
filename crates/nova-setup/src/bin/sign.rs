@@ -1,5 +1,5 @@
 //! `sign < list > latest.txt` signs a list with the key in `NOVA_SIGN`; `sign public` says its public half, which goes
-//! into `window/src/setup`. The key itself is 32 bytes of chance in hex, and is never written anywhere by this program.
+//! into `nova-setup/src/update.rs`. The key itself is 32 bytes of chance in hex, and is never written anywhere by this program.
 
 use nova_setup::{bytes, public, signed};
 use std::{

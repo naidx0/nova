@@ -4,8 +4,8 @@
 
 use crate::{By, Host, Last, health, lock, tools};
 use nova_agents::{Agent, Opened};
-use nova_model::{AgentInfo, ModelInfo, Ms, Slash, of_account};
-use nova_store::{Keep, now};
+use nova_model::{AgentInfo, Listed, ModelInfo, Ms, Slash, ThingId, WorkspaceId, of_account};
+use nova_store::{Keep, Write, now};
 use serde::{Deserialize, Serialize};
 use std::{env, path::PathBuf, sync::Arc};
 use tokio::time::Instant;
@@ -20,6 +20,10 @@ struct Said {
     version: String,
     signed_in: bool,
     models: Vec<ModelInfo>,
+    /// The project whose talk named them. Nothing: they were heard in none.
+    of: Option<WorkspaceId>,
+    /// The person signed out here. That counts until the program itself says that somebody is there.
+    out: bool,
 }
 
 /// Behind `/`, in one folder.
@@ -31,9 +35,26 @@ struct Behind {
     all: Vec<Slash>,
 }
 
+/// Nobody is there now, also after a new start: the models of the old one are not those of the next.
+pub(crate) fn is_out(w: &mut Write, agent: &str) -> nova_store::Result<()> {
+    w.keep(SAID, health::key(SAID, agent), Some(&Said { out: true, ..Said::default() }))
+}
+
 impl Host {
     fn said(self: &Arc<Self>, agent: &str) -> Option<Said> {
         self.write(Keep::Soon, |w| w.kept(SAID, health::key(SAID, agent))).ok().flatten()
+    }
+
+    /// The person signed out here, and nobody is said to be in since.
+    pub(crate) fn is_out(self: &Arc<Self>, agent: &str) -> bool {
+        self.said(agent).is_some_and(|it| it.out)
+    }
+
+    /// The program itself says that somebody is there, so that the person signed out before counts no more.
+    fn is_in_again(self: &Arc<Self>, agent: &str) {
+        if self.said(agent).is_some_and(|it| it.out) {
+            let _ = self.write(Keep::Soon, |w| w.keep::<Said>(SAID, health::key(SAID, agent), None));
+        }
     }
 
     fn says(self: &Arc<Self>, agent: &str, said: &Said) {
@@ -52,20 +73,39 @@ impl Host {
             return false;
         }
         let said = lock(&self.lately).get(name).and_then(|it| it.signed_in);
-        lock(&self.mute).contains(name) || said.or_else(|| Some(self.said(name)?.signed_in)) == Some(false)
+        lock(&self.mute).contains(name)
+            || said.or_else(|| Some(self.said(key).filter(|it| !it.out)?.signed_in)) == Some(false)
     }
 
     /// What a look left open: of some only a talk says who is signed in. A program may bring up its sign-in in one, so by itself
     /// Nova opens it only where somebody was signed in, once for each version. Else what was said last stands until the person
     /// asks. Whoever calls this is the one that asks (`one_asks`).
-    pub(crate) async fn with_said(self: &Arc<Self>, agent: &dyn Agent, info: AgentInfo, by: By) -> AgentInfo {
+    /// `began`: the programs as they were when the look began. Who signed out since is not the one that it is about.
+    pub(crate) async fn with_said(
+        self: &Arc<Self>,
+        agent: &dyn Agent,
+        mut info: AgentInfo,
+        by: By,
+        began: u64,
+    ) -> AgentInfo {
         // To open a talk in one that was silent would be to wait as long once more.
         let version = info.version.clone().filter(|it| !it.is_empty());
         let (name, Some(version)) = (agent.name(), version) else { return info };
+        // Each sign-in keeps its own.
+        let key = self.key_in_use(name);
+        if info.signed_in == Some(true) && self.core().programs == began {
+            self.is_in_again(&key);
+        }
+        // It can work without a sign-in, and its last talk was good.
+        let last = || self.said(&key).is_some_and(|it| !it.out && it.signed_in && it.version == version);
+        let doubted = info.signed_in == Some(false) && agent.works_without() && last();
+        if doubted {
+            info.signed_in = None;
+        }
         if info.signed_in == Some(false) || info.says_who && info.signed_in.is_some() {
             return info;
         }
-        let known = self.said(name);
+        let known = self.said(&key).filter(|it| !it.out || info.signed_in != Some(true));
         let was = known.as_ref().map(|it| it.signed_in);
         // A program can keep a sign-in that is worth nothing any more. Its last talk knew better.
         if info.signed_in.is_some() && was != Some(false) && !info.models.is_empty() {
@@ -73,20 +113,26 @@ impl Host {
         }
         let new = known.as_ref().is_none_or(|it| it.version != version);
         let opens = match by {
-            By::Person => new || was != Some(true),
+            By::Person => new || doubted || was != Some(true),
             _ => new && was.or(info.signed_in) == Some(true) && !lock(&self.mute).contains(name),
         };
         let said = if opens { self.says_in_a_talk(agent, env::temp_dir(), false).await } else { None };
         if opens && said.is_none() && matches!(by, By::Person | By::Update) {
             return info;
         }
-        let said = said.and_then(|it| Some(Said { version, signed_in: it.signed_in?, models: it.models }));
-        if let Some(said) = &said {
-            self.says(name, said);
+        let said = said.and_then(|it| {
+            let (version, signed_in) = (version.clone(), it.signed_in?);
+            Some(Said { version, signed_in, models: it.models, of: None, out: false })
+        });
+        if let Some(said) = said.as_ref().filter(|_| self.core().programs == began) {
+            self.says(&key, said);
         }
         let Some(said) = said.or(known) else { return info };
-        let models = if info.models.is_empty() { said.models } else { info.models };
-        AgentInfo { signed_in: Some(said.signed_in), models, ..info }
+        if !info.models.is_empty() {
+            return AgentInfo { signed_in: Some(said.signed_in), ..info };
+        }
+        let listed = said.of.filter(|_| said.version == version).map_or(Listed::Unknown, Listed::In);
+        AgentInfo { signed_in: Some(said.signed_in), models: said.models, listed, ..info }
     }
 
     /// One that says nothing in a talk is not asked in one again before the person does something.
@@ -98,8 +144,8 @@ impl Host {
         it
     }
 
-    /// A talk of the person has said it.
-    pub(crate) fn hears_who(self: &Arc<Self>, agent: &str, signed_in: bool, models: Vec<ModelInfo>) {
+    /// A talk of the person has said it, that of this thread.
+    pub(crate) fn hears_who(self: &Arc<Self>, thing: ThingId, agent: &str, signed_in: bool, models: Vec<ModelInfo>) {
         if !models.is_empty() {
             lock(&self.models).insert(agent.into(), models.clone());
         }
@@ -117,8 +163,14 @@ impl Host {
         }
         let known = self.said(agent).unwrap_or_default();
         let version = lock(&self.versions).get(name).cloned().filter(|it| !it.is_empty());
-        let models = if models.is_empty() { known.models.clone() } else { models };
-        let said = Said { version: version.unwrap_or_else(|| known.version.clone()), signed_in, models };
+        let (models, of) = if models.is_empty() {
+            (known.models.clone(), known.of)
+        } else {
+            let project = |w: &mut Write| Ok(w.thing(thing)?.map(|it| it.workspace));
+            (models, self.write(Keep::Soon, project).ok().flatten())
+        };
+        let version = version.unwrap_or_else(|| known.version.clone());
+        let said = Said { version, signed_in, models, of, out: false };
         if said != known {
             self.says(agent, &said);
         }
@@ -151,7 +203,7 @@ impl Host {
         }
         let Some(it) = self.says_in_a_talk(agent, folder, true).await else { return known.all };
         if it.signed_in == Some(false) {
-            self.hears_who(agent.name(), false, vec![]);
+            self.hears_who(ThingId::default(), agent.name(), false, vec![]);
             return known.all;
         }
         let it = Behind { version: version.unwrap_or_default(), at: now(), all: it.slashes };

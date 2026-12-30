@@ -2,10 +2,9 @@
 //! that nothing else has, in the place of the picture. There are no dots.
 
 use nova_desk::{Sign, View, words};
-use nova_model::{Kind, Ms, ThingId, brain::LETTERS, computer};
+use nova_model::{Kind, ThingId, brain::LETTERS, computer};
 use stencil_ui::{Document, NodeId, ui};
 
-use crate::clock;
 use crate::files;
 use crate::nova::Nova;
 use crate::signs;
@@ -89,6 +88,7 @@ pub fn view(nova: &Nova, view: View) -> Icon {
         View::Changes(_) => Icon::Diff,
         View::Plan(_) => Icon::Goal,
         View::Helpers(_) => Icon::Users,
+        View::Inbox(_) => Icon::Inbox,
         View::Windows(_) => Icon::Monitor,
         View::Allow(_) => Icon::Globe,
         view => of(nova, view.thing()),
@@ -136,6 +136,18 @@ pub fn maker(agent: &str) -> Option<Icon> {
     })
 }
 
+/// The mark of what OMP can use, by its own word for it. Stencil makes OMP.
+pub fn service(id: &str) -> Icon {
+    match id {
+        "openai-codex" => Icon::Codex,
+        "anthropic" => Icon::Claude,
+        "xai-oauth" => Icon::Grok,
+        "github-copilot" => Icon::ServiceGithub,
+        "openrouter" => Icon::ServiceOpenrouter,
+        _ => Icon::Omp,
+    }
+}
+
 /// The same for a place that is never empty: a program that somebody added themselves has the sign of a talk.
 pub fn agent(agent: &str) -> Icon {
     let own = if agent == LETTERS { Icon::Inbox } else { Icon::MessageSquare };
@@ -163,11 +175,6 @@ pub fn heard(name: &str, sign: Sign) -> String {
 }
 
 /// All that is said of something, as one sentence.
-/// What it says of a computer that is away: when it was seen last.
-pub fn away(doc: &mut Document, at: NodeId, seen: Ms) -> NodeId {
-    clock::tells(doc, at, seen, |ms| format!("{}{}", words::AWAY, words::last_seen(ms)))
-}
-
 pub fn listed(said: &[&str]) -> String {
     said.iter().filter(|it| !it.is_empty()).copied().collect::<Vec<_>>().join(", ")
 }

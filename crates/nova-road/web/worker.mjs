@@ -3,6 +3,7 @@ import init, {begin} from "./pkg/nova_road.js"
 import {database, persist, read, write} from "./storage.mjs"
 import {open, seal} from "./vault.mjs"
 import {alternatives, computer} from "./computers.mjs"
+import {cut} from "./again.mjs"
 
 const relay = undefined
 // This worker opens only relay sockets. A path can carry a whole turn before a home relay is chosen.
@@ -28,18 +29,20 @@ self.novaAnswers = relay => fetch(new URL("/ping", relay), {mode:"no-cors", cach
 
 /** What the page alone knows and keeps, by its name: a sentence for By itself, own words to a question. */
 const texts = ["sentence", "replies"]
-let tab, place, words = {}, pairing, reach, name
+let tab, place, words = {}, pairing, reach, name, made
 self.novaView = async json => {
     try {
         const picture = JSON.parse(json)
         reach = picture.view.reach ?? reach
         name = picture.view.computer ?? name
+        made = picture.view.made ?? made
         if (reach === "Here") {
-            await place.name(name)
+            await place.name(name, made)
             picture.pairing = pairing
             pairing = undefined
         }
         picture.view.others = place.others()
+        if (picture.view.computer) picture.view.computer = place.called(picture.view.computer)
         picture.words = words
         words = undefined
         postMessage(picture)
@@ -64,6 +67,7 @@ self.onmessage = async ({data}) => {
             if (data === null) return tab.drawn()
             if (data.attention) return tab.attention(data.attention.wake, data.attention.reading)
             if (data.small) return tab.small(JSON.stringify(data.small))
+            if (data.place) return tab.place(data.place.thread, data.place.above)
             if (texts.includes(data.keep)) {
                 await place.keep("desk/phone-" + data.keep, data.text ? new TextEncoder().encode(data.text) : undefined)
                 return postMessage({saved:data.keep})
@@ -77,7 +81,8 @@ self.onmessage = async ({data}) => {
             return
         }
         const {profile, key, link, digits, selected} = data
-        await init()
+        // It comes over the same line, and without it nothing was opened yet.
+        await init().catch(error => { throw cut(error) ? "cut" : error })
         const db = await database()
         records = await read(db)
         const commit = changes => write(db, changes)
@@ -105,10 +110,10 @@ self.onmessage = async ({data}) => {
         }
         const own = navigator.userAgent.match(/\b(iPhone|iPad|Android)\b/)?.[1] ?? "Phone"
         postMessage({connected:false})
-        tab = await begin(saved.device, saved.parts, link, digits, relay, own)
+        tab = await begin(saved.device, saved.parts, link, digits, relay, own, data.splices)
     } catch (error) {
-        if (!records) return novaFailed()
+        if (!records) return postMessage({failed:true, cut:error === "cut"})
         const others = await alternatives(records, data.key, !!data.link, data.selected).catch(() => [])
-        postMessage({failed:true, others, timeout:error === "timeout"})
+        postMessage({failed:true, others, cut:error === "cut"})
     }
 }

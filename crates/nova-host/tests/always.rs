@@ -6,7 +6,7 @@ use crate::desk;
 use desk::{puppet::*, *};
 use nova_agents::{Event, Tell};
 use nova_model::*;
-use std::time::Duration;
+use std::{sync::atomic::Ordering::SeqCst, time::Duration};
 
 fn may(tool: Tool, target: &str) -> Event {
     let kind = AskKind::Permission { tool, target: target.into(), always: true };
@@ -177,6 +177,97 @@ async fn what_was_allowed_for_always_can_be_taken_back() {
     let mut last = programs.next().await;
     last.begin().await;
     asked(&mut w, &mut last, thing, test, Answer::Deny).await;
+}
+
+/// A program can know the yes itself. Its turn had just ended when the person took it back, and their next message was there
+/// before anybody looked.
+#[tokio::test]
+async fn what_is_taken_back_right_behind_a_turn_is_gone_in_the_next() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    w.ok(Act::Rights(Rights::Asks)).await;
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "test it").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let test = (Tool::Run, "npm test");
+    asked(&mut w, &mut p, thing, test.clone(), Answer::AllowAlways).await;
+    let at = |what: &str| folder.path().join(format!("{what}-ends"));
+    std::fs::write(at("holds"), thing.to_string()).unwrap();
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    while !at("held").exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    w.ok(Act::Disallow { thing }).await;
+    w.say(thing, "again").await;
+    std::fs::remove_file(at("holds")).unwrap();
+    let mut next = programs.next().await;
+    next.begin().await;
+    asked(&mut w, &mut next, thing, test, Answer::Deny).await;
+}
+
+/// Another agent works in the talk by now, and the program of the first one is still there for what it left running.
+#[tokio::test]
+async fn what_is_taken_back_is_gone_for_one_that_worked_there_before() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut programs), (b, mut others)) = (Puppet::new("a", Duration::ZERO), Puppet::new("b", Duration::ZERO));
+    let _host = Here::start(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    w.ok(Act::Rights(Rights::Asks)).await;
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "test it").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let test = (Tool::Run, "npm test");
+    asked(&mut w, &mut p, thing, test.clone(), Answer::AllowAlways).await;
+    p.tell(Event::Left(1, vec!["npm run dev".into()])).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    w.say_to(thing, "and you", "b").await;
+    others.next().await.answer("Yes.").await;
+    w.ended(thing, 2).await;
+    assert!(!p.is_gone(), "what it left running goes on");
+    w.ok(Act::Disallow { thing }).await;
+    w.say_to(thing, "again", "a").await;
+    let mut next = programs.next().await;
+    next.begin().await;
+    asked(&mut w, &mut next, thing, test, Answer::Deny).await;
+}
+
+/// Taken back while a program starts: that one never heard a yes, so the next message is for it, too, and what it left running
+/// goes on.
+#[tokio::test]
+async fn one_that_starts_while_it_is_taken_back_goes_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    w.ok(Act::Rights(Rights::Asks)).await;
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "test it").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    asked(&mut w, &mut p, thing, (Tool::Run, "npm test"), Answer::AllowAlways).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    p.leaves().await;
+    a.slow.store(700, SeqCst);
+    w.say(thing, "again").await;
+    while a.starts.load(SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    w.ok(Act::Disallow { thing }).await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    p.tell(Event::Left(1, vec!["npm run dev".into()])).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    w.say(thing, "go on").await;
+    // Where it was ended, it hears nothing more.
+    p.begin().await;
 }
 
 /// Who chose Bypass is never asked whether an agent may do something, whichever agent it is and whatever its program calls it.

@@ -4,8 +4,8 @@ use nova_desk::settings::ASKS_WHOM;
 use std::path::{Path, PathBuf};
 
 /// Whom Nova asks by itself, in which file, and the word for it in the settings.
-const ITSELF: [(&str, &str, &str); 12] = [
-    ("window/src/setup/place.rs", "github.com", "GitHub for Nova"),
+const ITSELF: [(&str, &str, &str); 13] = [
+    ("crates/nova-setup/src/update.rs", "github.com", "GitHub for Nova"),
     ("crates/nova-agents/src/makers.rs", "downloads.claude.ai", "the makers"),
     ("crates/nova-agents/src/makers.rs", "releases.openai.com", "the makers"),
     ("crates/nova-agents/src/makers.rs", "antigravity-cli-auto-updater-974169037036.us-central1.run.app", "the makers"),
@@ -17,6 +17,7 @@ const ITSELF: [(&str, &str, &str); 12] = [
     ("crates/nova-host/src/updates.rs", "pypi.org", "PyPI"),
     ("crates/nova-host/src/updates.rs", "api.github.com", "GitHub"),
     ("crates/nova-road/src/control.rs", "RelayMode::Default", "a relay that cannot read it"),
+    ("crates/nova-server/src/serve.rs", "RelayMode::Default", "a relay that cannot read it"),
 ];
 
 /// Files whose addresses are asked, opened or typed only after a press of the person, or are never asked.

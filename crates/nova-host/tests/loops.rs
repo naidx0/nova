@@ -79,9 +79,12 @@ async fn starts(w: &mut Window, p: &Program, name: &str) {
         model: None,
         effort: None,
         project: None,
+        folder: None,
         alone: false,
         copy: false,
         part: Some(name.into()),
+        computer: None,
+        bring: false,
     };
     let had = w.got.len();
     w.send(Up::Get { id: 0, get: Get::Use(Use { proof: p.proof.clone(), id: uuid::Uuid::now_v7(), want }) });
@@ -133,9 +136,12 @@ async fn a_helper_that_got_its_place_as_nova_broke_begins_once() {
         model: None,
         effort: None,
         project: None,
+        folder: None,
         alone: false,
         copy: false,
         part: Some(name.into()),
+        computer: None,
+        bring: false,
     };
     let asks = |name: &str| Up::Get {
         id: 0,

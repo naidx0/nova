@@ -20,6 +20,12 @@ curl -fsSL https://github.com/naidx0/nova/releases/latest/download/install.sh | 
 irm https://github.com/naidx0/nova/releases/latest/download/install.ps1 | iex
 ```
 
+**A Linux server** or a spare computer, without a window. You work in it from Nova on your own computer: [how that goes](docs/server.md).
+
+```sh
+curl -fsSL https://github.com/naidx0/nova/releases/latest/download/install-server.sh | sh
+```
+
 No administrator and no account. The line fetches one file, checks its sum and opens Nova. New versions come by themselves; Settings, General turns that off.
 
 You can also fetch `Nova.dmg` or `Nova.exe` from the [latest release](https://github.com/naidx0/nova/releases/latest). Nova is not signed by Apple or Microsoft yet, so your computer warns you about a file from the browser. The line above avoids that.
@@ -30,6 +36,16 @@ You can also fetch `Nova.dmg` or `Nova.exe` from the [latest release](https://gi
 2. If there is none, choose the plan you have. Nova installs that maker's own program, and you sign in on that maker's own page.
 3. Say what to do. A folder to work in can come later.
 
+### Set up another computer
+
+Open **Connections** and choose **Set up**. When you first start Nova, you can also choose **Set up this computer** on a new tab.
+
+- On your first computer, open **Connections** and choose **Add a device**. On the new one choose **Use another computer** and enter the link and six digits. Only pair computers you trust.
+- Choose **New session on** the paired computer to use its agents and installed plugins there. Keep it online. For a separate connection, choose **Sign in here too** on a supported service and approve it on this computer.
+- **Plugin folder** shows what a local plugin contains. Choose what to install. Pairing does not copy programs or their sign-ins.
+- For saved website passwords, choose **Saved passwords** and select your browser export. In Chrome, open Google Password Manager, then Settings, and download the file under Export passwords. Anyone who can read the CSV can read its passwords. Keep it local and remove it after import. You still sign in to websites here.
+- **Chrome bookmarks and history** previews a count from all local Chrome profiles. Cookies and active sign-ins stay in Chrome. To use a website where you're already signed in, choose **Open in your browser** from the page menu. This opens your default browser.
+
 ## What is in it
 
 - **Every agent in one place.** Sessions with six agents, tabs and split panes, helpers that work for a session and report back.
@@ -38,6 +54,7 @@ You can also fetch `Nova.dmg` or `Nova.exe` from the [latest release](https://gi
 - **A canvas** on which you and an agent draw together.
 - **An inbox** for mail, messages, tickets and what your agents ask you.
 - **Routines** that run by themselves at the time you say.
+- **Other programs on your computer** can start sessions, if you let them: an editor, a script or a shortcut. Settings, General opens that and shows what each one did last. `new --help` after the name of the program says how.
 - **Your limits and your usage** for each plan, and your other computers and your phone.
 
 ### Comparing models
@@ -54,7 +71,7 @@ Without a valid snapshot, Nova keeps using your custom `window/comparison.csv` i
 
 - Nova is not signed. See above.
 - Pages use the web engine of your system: WebKit on a Mac, WebView2 on Windows. Passkeys do not work in them yet.
-- Intel Macs and Linux are not supported.
+- Intel Macs are not supported, and on Linux there is no window.
 
 ## Your data
 
@@ -79,6 +96,7 @@ cargo run --locked --features harness -- --data /tmp/nova-try --pretend
 
 - `window/` draws the window. `DESIGN.md` says how it should look and move.
 - `crates/nova-host` runs the agents in a process of its own, `crates/nova-agents` speaks to each of them.
+- `crates/nova-server` is Nova without a window. `python3 tools/server.py` tries all of it in containers.
 - `crates/nova-desk` is what the window shows, without a pixel. Most tests are there: `cargo test -p nova-desk`.
 
 ## Licence

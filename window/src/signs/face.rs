@@ -13,7 +13,7 @@ use stencil_ui::color::Rgba;
 use stencil_ui::gfx::{FillRule, Gradient, GradientGeometry, LineCap, Paint, PathBuilder, Stop, StrokeStyle, Vec2};
 use stencil_ui::{PaintCx, Painted, VarColor, css::Property};
 
-use super::small::wave;
+use super::small::{self, wave};
 use super::{FRAME, LATE, LONG, follow, mix, under};
 
 /// How grey it is at work where there is no light, of 255.
@@ -110,6 +110,10 @@ pub struct Face {
 impl Face {
     pub fn new(mood: Mood, form: Form) -> Self {
         Self { mood, form, edge: form.edge(), now: None, ground: VarColor::default() }
+    }
+
+    pub fn at_work(&self) -> bool {
+        matches!(self.mood, Mood::Works | Mood::Thinks)
     }
 
     /// What Nova is at, and its shape. True when one of them is another one.
@@ -298,10 +302,16 @@ fn draw(now: &mut Option<Now>, t: f64, mood: Mood, cut: &Cut, still: bool) -> (V
     let k = (t / EVERY).floor();
     let lid = if still || !awake(blink_at(k)) { 0.0 } else { shut(t) };
     let shape = parts(p, lid, cut);
-    let shine = [(p[WORK] + 0.6 * p[THINK]).min(1.0), if still { STILL } else { t / ROUND }.fract()];
+    let mut shine = [(p[WORK] + 0.6 * p[THINK]).min(1.0), if still { STILL } else { t / ROUND }.fract()];
     let next = if blink_at(k) > t { blink_at(k) } else { blink_at(k + 1.0) };
     let next = if p[OPEN] > 0.0 && awake(next) { next - t } else { LONG };
     now.rests = false;
+    if still && shine[0] > 0.0 {
+        // The light stays where it is, and gets brighter and darker.
+        let now = t * 1000.0;
+        shine[0] *= small::breath(now);
+        return (shape, shine, (small::next_breath(now) - now) / 1000.0);
+    }
     if still {
         return (shape, shine, if mood == Mood::Done { until } else { LONG });
     }
@@ -580,9 +590,14 @@ pub mod tests {
     }
 
     #[test]
-    fn with_less_motion_each_mood_is_one_picture() {
-        for mood in [Mood::Rest, Mood::Listens, Mood::Thinks, Mood::Needs, Mood::Asleep, Mood::Works] {
+    fn with_less_motion_each_mood_is_one_picture_and_only_work_gets_brighter_and_darker() {
+        for mood in [Mood::Rest, Mood::Listens, Mood::Needs, Mood::Asleep] {
             assert_eq!(drawn(mood, true, 0.0, 600.0), 1, "{mood:?}");
+        }
+        // These were one picture, too, and somebody who sat there over Remote Desktop took them for stopped.
+        for mood in [Mood::Thinks, Mood::Works] {
+            let many = drawn(mood, true, 0.0, 600.0);
+            assert!((4700..=4801).contains(&many), "eight a second: {mood:?} {many}");
         }
         // Also when it was in another one: it is there at once, and not on its way for ever.
         let (cut, mut now, mut fresh) = (Cut::new(28.0, 2.0), None, None);

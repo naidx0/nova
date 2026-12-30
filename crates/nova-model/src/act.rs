@@ -1,7 +1,7 @@
 use crate::{
     ActId, Answer, AskId, DecisionId, DoControl, DoDraft, ItemId, JobId, Kind, Memory, MemoryId, Ms, ThingId,
-    WorkspaceId, changes::DoChanges, plans::DoPlan, rooms::DoRoom, routines::DoRoutine, servers::DoServer,
-    waiting::DoWaiting,
+    WorkspaceId, changes::DoChanges, plans::DoPlan, rooms::Chosen, rooms::DoRoom, routines::DoRoutine,
+    servers::DoServer, waiting::DoWaiting,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -77,6 +77,9 @@ pub enum Act {
     Settle {
         id: ThingId,
         settled: bool,
+        /// When it was pressed, by the one who pressed: see `Thing::pressed`. Without it that is when the engine hears of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<Ms>,
     },
     /// For good, with everything in it.
     Delete {
@@ -108,6 +111,9 @@ pub enum Act {
         files: Vec<String>,
         pick: Option<Pick>,
         how: How,
+        /// What of the words was taken from the list behind `@`. An older engine passes over it and has the words.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Chosen>,
     },
     /// Only while it waits.
     TakeBack {
@@ -275,6 +281,8 @@ pub enum Act {
     DropLasting(crate::Lasting),
     /// One of several sign-ins at the same agent.
     Account(crate::DoAccount),
+    /// Which other programs on this computer may start sessions.
+    Door(crate::DoDoor),
     /// Takes off the disk what Nova makes again when it is needed. Nothing that somebody wrote, and no answer.
     Clear,
     /// Of a later version. It is refused, and says that this host needs an update.

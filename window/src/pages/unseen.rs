@@ -24,6 +24,14 @@ static REAL: OnceLock<Present> = OnceLock::new();
 
 /// True when there shall be no pages.
 pub fn draws() -> bool {
+    // No device of its own there: the driver of the card would be loaded by it, and the start that is measured would find it.
+    #[cfg(feature = "measure")]
+    if std::env::var_os("NOVA_PRESENTED").is_some() {
+        if let Err(why) = super::nowhere::stands_in() {
+            eprintln!("nothing stands in for the swapchain: {why}");
+        }
+        return super::asks("no-pages");
+    }
     if std::env::var_os("NOVA_UNSEEN").is_some()
         && let Err(why) = hears()
     {

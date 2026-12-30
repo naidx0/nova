@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use agent::slow_program;
+use agent::{sleeps, slow_program};
 use nova_pages::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL};
@@ -58,9 +58,15 @@ fn touch(w: &World, page: PageId, does: Does, at: (i32, i32)) {
 fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
     use std::io::{BufRead, BufReader, Write};
     use std::sync::{Arc, Mutex};
+    // What became of a line on which nothing was asked, when the engine shut it.
+    const SHUT: &str = "shut";
     let (_data, w) = world();
     w.open_as(Profile::Mine, "/count");
-    for host in ["shop.localhost", "127.0.0.1"] {
+    // In its first seconds the engine reads which certificates count, once or twice, and each time shuts every line that nobody
+    // uses. Where that came in between there was no line to use, and it says nothing of the one that came then.
+    let (mut shut_all, ends) = (0, std::time::Instant::now() + Duration::from_secs(20));
+    let mut hosts = ["shop.localhost", "127.0.0.1"].into_iter().peekable();
+    while let Some(host) = hosts.peek() {
         let listens = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
         let site = format!("http://{host}:{}", listens.local_addr().expect("an address").port());
         // Each line, with the first thing that was asked on it.
@@ -71,22 +77,32 @@ fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
                 let (all, mut first) = (all.clone(), String::new());
                 let which = all.lock().map(|mut all| (all.push(None), all.len() - 1).1).expect("the list");
                 std::thread::spawn(move || {
-                    BufReader::new(stream.try_clone().ok()?).read_line(&mut first).ok().filter(|read| *read > 0)?;
-                    all.lock().ok()?[which] = Some(first.split(' ').nth(1)?.into());
+                    let read = BufReader::new(stream.try_clone().ok()?).read_line(&mut first).unwrap_or(0);
+                    let asked = first.split(' ').nth(1).filter(|_| read > 0);
+                    all.lock().ok()?[which] = Some(asked.unwrap_or(SHUT).into());
+                    asked?;
                     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").ok()
                 });
             }
         });
+        let shut = |it: &Option<String>| it.as_deref() == Some(SHUT);
         w.pages.near(&site);
         w.until("a line", || !lines.lock().unwrap().is_empty());
         w.wait(Duration::from_millis(700));
         let before = lines.lock().unwrap().clone();
-        assert!(before.iter().all(Option::is_none), "{host}: nothing is asked: {before:?}");
+        assert!(before.iter().all(|it| it.is_none() || shut(it)), "{host}: nothing is asked: {before:?}");
         let page = w.pages.open(Profile::Mine, &format!("{site}/there"));
         w.until("the page", || w.heard(page, |news| matches!(news, News::Loaded { .. })));
-        let came = lines.lock().unwrap().iter().position(|it| it.as_deref() == Some("/there"));
-        assert!(came.is_some_and(|at| at < before.len()), "{host}: it came on a new line: {:?}", lines.lock().unwrap());
         w.pages.close(page);
+        let lines = lines.lock().unwrap().clone();
+        if lines[..before.len()].iter().all(shut) {
+            shut_all += 1;
+            assert!(std::time::Instant::now() < ends, "{host}: no line ahead stays, {shut_all} times: {lines:?}");
+            continue;
+        }
+        let came = lines.iter().position(|it| it.as_deref() == Some("/there"));
+        assert!(came.is_some_and(|at| at < before.len()), "{host}: it came on a new line: {lines:?}");
+        hosts.next();
     }
 }
 
@@ -173,13 +189,22 @@ fn a_small_page_looks_up_no_name() {
     w.until("the small page", || w.heard(shut, |news| *news == News::Loaded { ok: true }));
     let open = w.pages.open(ACCOUNT, &format!("data:text/html,{}", page("let-out")));
     w.until("the other", || w.heard(open, |news| *news == News::Loaded { ok: true }));
+    // The first line of the list says with which words the engine was started.
+    let told = |list: &str, name: &str| {
+        list.lines().filter(|it| it.contains(name) && !it.contains("host-resolver-rules")).count()
+    };
+    // A busy computer gets to a name only after seconds. The engine writes its list down in pieces, the last at its end, so
+    // that nothing is there yet is no fault here.
     w.wait(Duration::from_secs(2));
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    let so_far = || String::from_utf8_lossy(&std::fs::read(&net).unwrap_or_default()).into_owned();
+    while told(&so_far(), "let-out.localhost") == 0 && std::time::Instant::now() < end {
+        w.wait(Duration::from_millis(200));
+    }
     drop(w);
     let list = net_list(&net);
-    // The first line of it says with which words the engine was started.
-    let told = |name: &str| list.lines().filter(|it| it.contains(name) && !it.contains("host-resolver-rules")).count();
-    assert!(told("let-out.localhost") > 0, "it can be seen");
-    assert_eq!(told("shut-in.localhost"), 0);
+    assert!(told(&list, "let-out.localhost") > 0, "it can be seen");
+    assert_eq!(told(&list, "shut-in.localhost"), 0);
 }
 
 /// Its script runs as soon as the pointer is over it, and somebody may be writing in the box.
@@ -738,6 +763,34 @@ fn all_pages_come_back_when_the_engine_dies() {
     assert_eq!(w.does(pages[1], r#"return read("css=#who")"#), "nobody");
 }
 
+/// The Mac has its own of this. The engine refuses much that a page is told while it sleeps, and nobody may miss that something was forgotten.
+#[test]
+fn a_page_that_sleeps_does_what_it_is_told() {
+    let (_data, w) = world();
+    w.pages.has_memory(crate::world::roomy);
+    // The last two it has at hand, and those stay awake.
+    let pages: Vec<_> = (0..7).map(|_| w.open("/count")).collect();
+    let [goes, reloads, afresh, later, stops, ..] = pages[..] else { unreachable!() };
+    pages.iter().for_each(|page| _ = w.does(*page, r#"press("Add")"#));
+    pages[..5].iter().for_each(|page| sleeps(&w, *page));
+    w.clear();
+    w.pages.stop(stops);
+    w.pages.zoom(later, 1.5);
+    w.pages.silence(later, true);
+    w.pages.go(goes, &w.site.at("/count"));
+    w.pages.reload(reloads);
+    w.pages.afresh(afresh);
+    for (page, what) in [(goes, "going"), (reloads, "loading again"), (afresh, "loading afresh")] {
+        w.until(what, || w.heard(page, |n| matches!(n, News::Loaded { ok: true })));
+        assert_eq!(w.does(page, r#"return read("css=#n")"#), "0", "{what}");
+    }
+    w.until("its silence", || w.heard(later, |n| *n == News::Sound { plays: false, silent: true }));
+    for page in [later, stops] {
+        assert!(!w.heard(page, |n| matches!(n, News::Loading)), "it stays as it was");
+        assert_eq!(w.does(page, r#"return read("css=#n")"#), "1");
+    }
+}
+
 #[test]
 fn title_address_icon_history_zoom_and_find() {
     let (_data, w) = world();
@@ -989,6 +1042,8 @@ fn a_page_that_is_kept_ready_sleeps_and_rings_no_more() {
         world::roomy()
     });
     w.pages.warm();
+    // It rests for fifteen seconds from here on, and how long the engine took to begin is no part of that.
+    w.until("the engine", || w.news.borrow().iter().any(|(_, n)| *n == News::Ready));
     w.until("its sleep", || w.news.borrow().iter().any(|(_, n)| *n == News::Asleep(true)));
     // The engine says what it weighs a moment later, and that asks once more.
     w.wait(Duration::from_secs(3));

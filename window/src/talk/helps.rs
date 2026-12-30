@@ -75,9 +75,16 @@ pub fn ours(doc: &mut Document, field: NodeId, text: &str) -> bool {
 
 /// The desk hears what stands in the box. By hand a letter comes after the other. What comes at once was pasted, let go
 /// there, brought back or filled in, and nobody learns from that.
-pub fn says(nova: &mut Nova, thing: ThingId, text: &str, ours: bool) {
+pub fn says(nova: &mut Nova, thing: ThingId, text: &str, ours: bool, caret: usize) {
     let was = nova.desk.paper(thing).text.to_owned();
-    nova.act(|d| if ours || by_hand(&was, text) { d.typed_by_hand(thing, text) } else { d.typed(thing, text) });
+    let caret = Some(caret);
+    nova.act(|d| {
+        if ours || by_hand(&was, text) {
+            d.typed_by_hand_at(thing, text, caret);
+        } else {
+            d.typed_at(thing, text, caret);
+        }
+    });
 }
 
 /// Whether one letter at most is new.

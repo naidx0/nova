@@ -43,7 +43,10 @@ impl Visitor {
     /// Until everything that was on its way is here.
     async fn settles(&mut self) {
         let id = uuid::Uuid::now_v7().as_u128() as u64;
-        self.seat.up(&Up::Get { id, get: Get::Older { thing: ThingId(uuid::Uuid::nil()), before: 0, count: 0 } });
+        self.seat.up(&Up::Get {
+            id,
+            get: Get::Older { thing: ThingId(uuid::Uuid::nil()), before: 0, count: 0, light: false },
+        });
         while !matches!(self.seat.hear().await.unwrap(), Down::Got { id: got, .. } if got == id) {}
     }
 
@@ -96,7 +99,7 @@ impl Visitor {
         };
         while let Some(before) = hole(&found) {
             let id = uuid::Uuid::now_v7().as_u128() as u64;
-            self.seat.up(&Up::Get { id, get: Get::Older { thing, before, count: 40 } });
+            self.seat.up(&Up::Get { id, get: Get::Older { thing, before, count: 40, light: false } });
             let items = loop {
                 match self.seat.hear().await.unwrap() {
                     Down::Got { id: got, got: Ok(Got::Older { items, .. }) } if got == id => break items,
@@ -157,7 +160,7 @@ async fn storm(salt: u64) {
             }
             25..=29 if !all.is_empty() => {
                 let settled = luck.to(2) == 0;
-                owner.does(Act::Settle { id: all[at].id, settled }).await;
+                owner.does(Act::Settle { id: all[at].id, settled, at: None }).await;
             }
             30..=33 if all.len() > 1 => {
                 let it = all.remove(at);

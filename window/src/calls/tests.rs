@@ -269,7 +269,7 @@ fn a_letter_that_waits_and_has_a_card_calls_once() {
     });
     // It slides to its place, and stands there long enough to be read.
     s.run(1_000.0);
-    assert_eq!((titles(&s), s.window.nova.desk.needs().len()), (vec!["Paper".to_owned()], 0));
+    assert_eq!((titles(&s), s.window.nova.desk.needs().len()), (vec!["Is 300 g right?".to_owned()], 0));
     assert_eq!(s.each(".call-acts .act"), ["Answer", "Done", "Later"]);
     // It is answered on its card, which waits for the words however long that takes.
     s.press(".call-acts [data-does=\"reply\"]");

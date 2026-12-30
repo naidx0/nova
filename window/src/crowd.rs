@@ -196,10 +196,13 @@ fn some() -> Screen {
 fn what_each_of_them_does_is_seen_beside_the_longest_name_and_without_my_own_computer() {
     let mut s = some();
     s.press("#control");
-    s.press("#way-in-progress");
-    // "At work" is all there is to say until one says what it does.
-    let all_say = |it: &[String]| it.iter().any(|it| it.contains("Writing")) && !it.iter().any(|it| it == "At work");
-    s.until("what they do", |s| all_say(&s.each(".right-now .entry-about")));
+    s.sifts(&["In progress"]);
+    // Between two steps it says "At work". So one waits for the last thing that each of them does, which goes on.
+    let last = |it: &String| ["Running ", "Writing"].iter().any(|does| it.starts_with(does));
+    s.until("what they do", |s| {
+        let all = s.each(".right-now .entry-about");
+        all.len() == 3 && all.iter().all(last)
+    });
     s.run(300.0);
     for row in s.all(".right-now .entry-about") {
         let ([x, _, w, _], says) = (s.rect(row), s.window.ui.text_content(row));
@@ -245,8 +248,7 @@ fn what_is_done_is_settled_with_one_key_each() {
     s.until("they are done", |s| s.window.nova.desk.done_lately().len() == 4);
     s.key(Key::Char('0'), CTRL);
     s.run(300.0);
-    let done = s.one("#way-done");
-    s.press_with(done, stencil_ui::PointerButton::Primary);
+    s.sifts(&["Done"]);
     s.key(Key::Down, NONE);
     s.key(Key::Char('e'), NONE);
     s.key(Key::Char('e'), NONE);
@@ -261,6 +263,9 @@ fn what_is_done_is_settled_with_one_key_each() {
 /// What ended while nobody was there stands on top and apart from what one has seen.
 #[test]
 fn after_lunch_the_inbox_says_what_ended_meanwhile() {
+    // It is noon here. In the last half hour of a day all of it would be of the day before.
+    const HOUR: i64 = 3_600_000;
+    crate::control::AHEAD.set(Some(12 * HOUR - crate::nova::now().rem_euclid(24 * HOUR)));
     let mut s = Screen::new();
     s.until("agents", |s| s.all(".agents-come").is_empty());
     begin(&mut s, "Bakery stock", Some("Before lunch"), "say Baked.");
@@ -275,8 +280,7 @@ fn after_lunch_the_inbox_says_what_ended_meanwhile() {
         d.focus(true);
     });
     s.press("#control");
-    let done = s.one("#way-done");
-    s.press_with(done, stencil_ui::PointerButton::Primary);
+    s.sifts(&["Done"]);
     s.run(300.0);
     let heads = s.each(".right-now .head, .right-now h3");
     assert_eq!(heads, ["While you were away", "Earlier today"], "{}", s.says(".centre"));
@@ -304,13 +308,17 @@ fn who_stands_at_a_limit_says_when_it_goes_on_and_nothing_is_red() {
     assert_eq!(s.each(".list .wrong .name"), Vec::<String>::new());
     let names = s.each(".list .session .name");
     let states = s.each(".list .session .end");
-    // What is done has its sign there and no word.
+    let holds = |it: &stencil_ui::NodeId| s.window.ui.has_class(*it, "holds");
+    let holds: Vec<_> = s.all(".list .session").iter().map(holds).collect();
     let done: Vec<_> = s.all(".list .session").into_iter().map(|it| s.window.ui.has_class(it, "ready")).collect();
     assert_eq!((names.len(), states.len()), (done.len(), done.len()), "one of each for each row");
     let at = names.iter().position(|it| it == AGENTS[12].1);
     let at = at.unwrap_or_else(|| panic!("{} in {names:?} {states:?}", AGENTS[12].1));
     assert!(at > done.iter().rposition(|it| *it).unwrap(), "behind what is done: {names:?} {done:?}");
-    assert!(states[at + 1..].iter().all(|it| !it.contains(':') && it != "Waiting"), "and before the rest: {states:?}");
+    assert!(
+        states[at + 1..].iter().all(|it| !it.contains(':')) && !holds[at + 1..].contains(&true),
+        "and before the rest: {states:?}"
+    );
     // The new tab says the same, without the red sign, and so does Find.
     assert_eq!(s.all(".goes .cut").len(), 0, "{}", s.says(".goes"));
     assert!(s.each(".goes").iter().any(|it| it.contains(AGENTS[12].1) && it.contains(&end)), "{:?}", s.each(".goes"));
@@ -383,6 +391,12 @@ impl Hour {
         s.run(250.0);
     }
 
+    /// The sign of the filters, and a line of its menu.
+    fn sifts(&mut self, s: &mut Screen, says: &str) {
+        self.did += 2;
+        s.sifts(&[says]);
+    }
+
     fn key(&mut self, s: &mut Screen, key: Key, mods: Modifiers) {
         self.keys += 1;
         s.key(key, mods);
@@ -448,12 +462,11 @@ fn hour(wide: f32, high: f32) {
     let names: Vec<_> =
         AGENTS[..7].iter().filter(|it| s.each(".list .session .name").contains(&it.1.to_owned())).collect();
     h.knows(&format!("the list has {} of {works} that work", names.len()));
-    let it = s.one("#way-in-progress");
-    h.node(s, it, Primary);
+    h.sifts(s, "In progress");
     h.shot(s, "progress");
     let does = s.sees(".right-now .entry-about");
     h.knows(&format!("{does:#?}"));
-    h.node(s, it, Primary);
+    h.press(s, ".sift");
 
     h.asks("Which one failed, and why?");
     let row = named(s, ".centre .row-of, .centre .need-row, .centre button", "Send the newsletter")
@@ -479,8 +492,7 @@ fn hour(wide: f32, high: f32) {
     h.knows(&format!("{left} questions are left"));
 
     h.asks("Settle ten that are done");
-    let it = s.one("#way-done");
-    h.node(s, it, Primary);
+    h.sifts(s, "Done");
     h.shot(s, "done");
     let before = s.window.nova.desk.settled().len();
     h.key(s, Key::Down, NONE);
@@ -535,8 +547,7 @@ fn hour(wide: f32, high: f32) {
         d.focus(true);
     });
     h.press(s, "#control");
-    let it = s.one("#way-done");
-    h.node(s, it, Primary);
+    h.sifts(s, "Done");
     h.shot(s, "after-lunch");
     h.knows("what ended meanwhile stands under its own head");
     writeln!(h.log, "{}", s.says(".centre").chars().take(900).collect::<String>()).unwrap();

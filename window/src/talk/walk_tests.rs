@@ -137,7 +137,7 @@ fn walk(agent: &str) {
         let works = s.window.nova.desk.at_work(it).map_or_else(String::new, |it| it.1);
         let lines: Vec<_> = s
             .all(
-                ".talk-scroll .row-answer p, .talk-scroll .work-line, .talk-scroll .thinks-row:not(.bye) .thinks-now, .talk-scroll .row-said",
+                ".talk-scroll .row-answer p, .talk-scroll :is(.work-line, .told-quiet, .told-now:not(.bye)), .talk-scroll .thinks-row:not(.bye) .thinks-now, .talk-scroll .row-said",
             )
             .into_iter()
             .map(|it| (s.window.ui.text_content(it), s.rect(it)[1]))
@@ -186,8 +186,6 @@ fn keeps_the_rules(agent: &str, thinks: bool) {
     s.say("Why?");
     let (it, began, start) = (thing(&s), Instant::now(), s.now);
     let (mut stood, mut opened) = (vec![], 0);
-    // Steps that got a head and since when. In a talk that does not fill its page they go down for it, once.
-    let (mut heads, mut came) = (0, f64::MIN);
     // The thought that is the newest, since when, and how long one was that at the most: the Mac may be busy.
     let (mut newest, mut longest) = (None, Duration::ZERO);
     let colour = |s: &Screen, it| s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
@@ -215,15 +213,10 @@ fn keeps_the_rules(agent: &str, thinks: bool) {
                 assert_eq!(colour(&s, head), grey, "{agent}: only what is said to the person is bright");
             }
         }
-        let now = s.all(".row-run").len();
-        if now > std::mem::replace(&mut heads, now) && s.window.ui.node(s.one(".talk-scroll")).scroll.y == 0.0 {
-            came = s.now;
-        }
-        let gets_head = if s.now - came < 300.0 { s.all(".under-work .work-line") } else { vec![] };
+        // What it does now keeps the room of its line from the first step on, so no step goes down for that.
         let lines: Vec<_> = s
-            .all(".talk-scroll .row-answer p, .talk-scroll .work-line, .talk-scroll .row-said")
+            .all(".talk-scroll .row-answer p, .talk-scroll :is(.work-line, .told-quiet, .told-now:not(.bye)), .talk-scroll .row-said")
             .into_iter()
-            .filter(|it| !gets_head.contains(it))
             .map(|it| (s.window.ui.text_content(it), s.rect(it)[1]))
             .collect();
         assert!(fell(&stood, &lines).is_empty(), "{agent}: {:?}", fell(&stood, &lines));
@@ -237,9 +230,8 @@ fn keeps_the_rules(agent: &str, thinks: bool) {
     // Steps came after each of its thoughts, so none has a line of its own.
     let own = s.all(".row-work").into_iter().filter(|it| super::rows::is_thought(&s.window.ui, *it)).count();
     assert_eq!(own, 0, "{agent}: {:?}", s.each(".work-line"));
-    s.press_with(s.all(".steps-more")[0], stencil_ui::PointerButton::Primary);
-    s.run(300.0);
-    for line in s.all(".talk-rows .work-line") {
+    super::tests::opens_work(&mut s);
+    for line in s.all(".talk-rows :is(.work-line, .told-quiet)") {
         let opens = s.window.ui.attr(line, "aria-expanded").is_some();
         let arrows = s.window.ui.query_all_in(line, ".arrow").unwrap().len();
         assert_eq!(arrows, usize::from(opens), "{agent}: {}", s.window.ui.text_content(line));

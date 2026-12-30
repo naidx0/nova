@@ -12,13 +12,15 @@ use rustls::{ClientConfig, ClientConnection, StreamOwned, pki_types::ServerName}
 use rustls_platform_verifier::BuilderVerifierExt;
 use serde_json::{Value, json};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     io::{self, BufRead, BufReader, Read, Write},
-    net::{TcpStream, ToSocketAddrs},
+    net::{SocketAddr, TcpStream, ToSocketAddrs},
     process::ExitCode,
+    rc::Rc,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
 
@@ -87,9 +89,21 @@ impl Fault {
 
 type Came<T> = Result<T, Fault>;
 
+const NOT_TAKEN: &str = "The address or the password is wrong.";
+const NOT_AT_GOOGLE: &str =
+    "Google did not take this password. Make a new one while you are signed in with this same address.";
+
+/// Whether this is said of a password that was not taken. With the same one it is said again.
+pub fn is_not_taken(why: &str) -> bool {
+    [NOT_TAKEN, NOT_AT_GOOGLE].contains(&why)
+}
+
 fn no<T>(words: impl Into<String>) -> Came<T> {
     Err(Fault::No(words.into()))
 }
+
+/// What was unread at the last look: the era of the inbox, and each letter by its number.
+type Had = Rc<RefCell<(String, BTreeMap<u32, Vec<u8>>)>>;
 
 struct Mailbox {
     address: String,
@@ -97,6 +111,8 @@ struct Mailbox {
     smtp: String,
     password: String,
     open: Option<Imap>,
+    /// It stays when the connection goes.
+    had: Had,
 }
 
 fn host(of: &str) -> &str {
@@ -109,10 +125,92 @@ pub(crate) fn own(host: &str) -> bool {
     host == "localhost" || host.parse().is_ok_and(|ip: std::net::IpAddr| ip.is_loopback())
 }
 
+/// Only the socket is retried. No login or mail command has been sent yet.
+fn connect_to<T, I: Iterator<Item = SocketAddr>>(
+    to: &str,
+    mut resolve: impl FnMut() -> io::Result<I>,
+    mut connect: impl FnMut(&SocketAddr, Duration) -> io::Result<T>,
+) -> Came<T> {
+    use io::ErrorKind as Kind;
+    let missing = || Fault::No(format!("Could not find {to}. Check your network and try again."));
+    let lookup = Instant::now();
+    let found = resolve().or_else(|why| {
+        let transient = matches!(why.kind(), Kind::Interrupted | Kind::TimedOut | Kind::WouldBlock);
+        // Winsock reports WSATRY_AGAIN without an io::ErrorKind for it.
+        #[cfg(windows)]
+        let transient = transient || why.raw_os_error() == Some(11002);
+        if !transient || lookup.elapsed() >= PATIENCE / 2 {
+            return Err(why);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        resolve()
+    });
+    let mut addresses: Vec<_> = found.map_err(|_| missing())?.collect();
+    let first = addresses.first().ok_or_else(missing)?;
+    // A broken route can leave several IPv6 addresses silent while IPv4 works, or the other way around.
+    let other = addresses.iter().position(|at| at.is_ipv4() != first.is_ipv4());
+    if let Some(index) = other {
+        addresses[1..=index].rotate_right(1);
+    }
+    // The resolver has its own timeouts. Even a slow successful lookup deserves a connection attempt.
+    let began = Instant::now();
+    let rank = |why| match why {
+        Kind::PermissionDenied => 4,
+        Kind::ConnectionRefused => 3,
+        Kind::TimedOut | Kind::WouldBlock => 2,
+        Kind::NetworkUnreachable | Kind::HostUnreachable => 1,
+        _ => 0,
+    };
+    let mut failure = Kind::Other;
+    let mut retry_first = false;
+    for i in 0..=addresses.len() {
+        let retry = i == addresses.len();
+        if retry && !retry_first {
+            break;
+        }
+        let at = if retry { &addresses[0] } else { &addresses[i] };
+        let left = PATIENCE.saturating_sub(began.elapsed());
+        // Split the available time between untried addresses. Reserve a second chance for a slow first route.
+        let probe = i == 0 && other.is_some();
+        let wait = if retry {
+            left.min(PATIENCE / 2)
+        } else if probe {
+            left.min(Duration::from_secs(2))
+        } else {
+            let available = if retry_first { left.saturating_sub(PATIENCE / 2) } else { left };
+            let routes = u32::try_from(addresses.len() - i).unwrap_or(u32::MAX);
+            (available / routes).min(PATIENCE / 2)
+        };
+        if wait.is_zero() {
+            continue;
+        }
+        let why = match connect(at, wait) {
+            Ok(wire) => return Ok(wire),
+            Err(why) => why.kind(),
+        };
+        if rank(why) >= rank(failure) {
+            failure = why;
+        }
+        if probe && matches!(why, Kind::TimedOut | Kind::WouldBlock) {
+            retry_first = true;
+        }
+    }
+    let words = match failure {
+        Kind::PermissionDenied => format!("The connection to {to} was blocked. Check your network settings."),
+        Kind::ConnectionRefused => format!("{to} refused the connection. Try again later."),
+        Kind::TimedOut | Kind::WouldBlock => {
+            format!("The connection to {to} timed out. Check your network and try again.")
+        }
+        Kind::NetworkUnreachable | Kind::HostUnreachable => {
+            format!("No route to {to}. Check your network and try again.")
+        }
+        _ => format!("Nothing answers at {to}. Check your network and try again."),
+    };
+    no(words)
+}
+
 fn dial(to: &str) -> Came<TcpStream> {
-    let silent = || Fault::No(format!("Nothing answers at {to}."));
-    let mut all = to.to_socket_addrs().map_err(|_| silent())?;
-    let wire = all.find_map(|at| TcpStream::connect_timeout(&at, PATIENCE / 2).ok()).ok_or_else(silent)?;
+    let wire = connect_to(to, || to.to_socket_addrs(), TcpStream::connect_timeout)?;
     wire.set_read_timeout(Some(PATIENCE))?;
     wire.set_write_timeout(Some(PATIENCE))?;
     Ok(wire)
@@ -155,22 +253,20 @@ struct Imap {
     count: u32,
     /// It is Gmail, which says more of a letter. Nothing: nobody has asked it.
     gmail: Option<bool>,
+    had: Had,
 }
 
 impl Imap {
     fn open(of: &Mailbox) -> Came<Self> {
         let (name, wire) = (host(&of.imap), dial(&of.imap)?);
         let wire = if own(name) { Box::new(wire) } else { sealed(wire, name)? };
-        let mut me = Self { wire: BufReader::new(wire), count: 0, gmail: None };
+        let mut me = Self { wire: BufReader::new(wire), count: 0, gmail: None, had: of.had.clone() };
         line(&mut me.wire)?;
         let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
         me.ask(&format!("LOGIN {} {}", quoted(&of.address), quoted(&of.password))).map_err(|fault| match fault {
             // What the server says about it can hold the address, and helps nobody.
-            Fault::No(_) if of.imap.contains(".gmail.") => Fault::No(
-                "Google did not take this password. Make a new one while you are signed in with this same address."
-                    .into(),
-            ),
-            Fault::No(_) => Fault::No("The address or the password is wrong.".into()),
+            Fault::No(_) if of.imap.contains(".gmail.") => Fault::No(NOT_AT_GOOGLE.into()),
+            Fault::No(_) => Fault::No(NOT_TAKEN.into()),
             lost @ Fault::Lost(_) => lost,
         })?;
         Ok(me)
@@ -494,11 +590,15 @@ fn told(letter: &[u8], id: &str, own: &str) -> Option<Value> {
     let many = heads.list_unsubscribe().is_some()
         || heads.list_id().is_some()
         || ["bulk", "list", "junk"].contains(&&*says("Precedence"));
-    let auto = !["", "no"].contains(&&*says("Auto-Submitted"));
+    let mine = at.to_lowercase() == own;
+    // Nobody answers an invitation that a calendar sent for the person, or what they wrote to themself.
+    let calendar = || letter.parts().any(|it| it.is_content_type("text", "calendar"));
+    let alone = !tos.is_empty() && tos.iter().all(|it| it.to_lowercase() == own);
+    let auto = !["", "no"].contains(&&*says("Auto-Submitted")) || mine && (alone || calendar());
     Some(json!({
         "id": id, "talk": root.unwrap_or_else(|| id.clone()), "name": name, "from": at, "to": to, "tos": tos,
         "subject": letter.subject().unwrap_or_default(), "text": letter.body_text(0).unwrap_or_default(),
-        "at": letter.date().map(|it| it.to_timestamp() * 1000), "mine": at.to_lowercase() == own, "bulk": many, "auto": auto,
+        "at": letter.date().map(|it| it.to_timestamp() * 1000), "mine": mine, "bulk": many, "auto": auto,
     }))
 }
 
@@ -624,21 +724,29 @@ impl Mailbox {
     }
 
     fn unread(&mut self) -> Came<Value> {
+        let own = self.address.to_lowercase();
         self.with(|imap| {
             let era = imap.inbox()?;
             let mut all = imap.search("UNSEEN")?;
             let newest = all.split_off(all.len().saturating_sub(MOST));
-            if newest.is_empty() {
-                return Ok(json!([]));
+            // A letter never changes, so each comes over the line once. Without an era nobody knows what a number means now.
+            let had = imap.had.clone();
+            let (then, all) = &mut *had.borrow_mut();
+            let same = *then == era && era != "0";
+            all.retain(|number, letter| same && !letter.is_empty() && newest.contains(number));
+            then.clone_from(&era);
+            let new: Vec<_> = newest.into_iter().filter(|number| !all.contains_key(number)).collect();
+            if !new.is_empty() {
+                all.extend(imap.letters(&numbered(&new), PART)?);
             }
-            let which = newest.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-            let mut all = imap.letters(&which, PART)?;
-            all.sort_unstable_by_key(|(number, _)| std::cmp::Reverse(*number));
             let most = FIRST.max(TOGETHER / all.len().max(1));
-            let one = |(number, letter): &(u32, Vec<u8>)| {
+            let one = |(number, letter): (&u32, &Vec<u8>)| {
                 let cut = letter.len() >= PART;
                 let letter = read(letter)?;
                 let (name, at) = from(&letter);
+                if at.to_lowercase() == own {
+                    return None;
+                }
                 let who = if name.is_empty() { at } else { format!("{name} <{at}>") };
                 let first = letter.body_preview(most).unwrap_or_default();
                 let subject = letter.subject().unwrap_or_default();
@@ -646,7 +754,7 @@ impl Mailbox {
                 let ext = letter.message_id().map_or_else(|| format!("{era}-{number}"), flat);
                 Some(json!({"id": format!("{era}-{number}"), "ext": ext, "from": who, "subject": subject, "snippet": first, "whole": whole}))
             };
-            Ok(all.iter().filter_map(one).collect())
+            Ok(all.iter().rev().filter_map(one).collect())
         })
     }
 
@@ -666,7 +774,8 @@ impl Mailbox {
             what.push(("UNSEEN".into(), String::new()));
         }
         // Where all of it lies in one place, there is also what the person wrote.
-        if said("from").is_none() {
+        let own = self.address.to_lowercase();
+        if said("from").is_none() || asks["unread"] == true {
             what.push(("NOT FROM".into(), self.address.clone()));
         }
         let most = asks["count"].as_u64().unwrap_or(SOME).clamp(1, FOUND) as usize;
@@ -698,6 +807,7 @@ impl Mailbox {
                 for (number, letter) in imap.letters(&which, PART)? {
                     let Some(letter) = read(&letter) else { continue };
                     let (name, at) = from(&letter);
+                    let mine = at.to_lowercase() == own;
                     let day = letter.date();
                     found.push((
                         day.map_or(0, |it| it.to_timestamp()),
@@ -707,7 +817,7 @@ impl Mailbox {
                             "from": if name.is_empty() { at } else { format!("{name} <{at}>") },
                             "subject": letter.subject().unwrap_or_default(),
                             "at": day.map(|it| it.to_rfc3339()),
-                            "unread": !seen.contains(&number),
+                            "mine": mine, "unread": !mine && !seen.contains(&number),
                             "snippet": letter.body_preview(FIRST).unwrap_or_default(),
                         }),
                     ));
@@ -766,7 +876,7 @@ impl Mailbox {
                 if sent {
                     (it["mine"], it["seen"]) = (json!(true), json!(true));
                 } else {
-                    it["seen"] = json!(seen.contains(&number));
+                    it["seen"] = json!(it["mine"] == true || seen.contains(&number));
                 }
                 it["important"] = json!(important.as_ref().map(|all| all.contains(&number)));
                 it["aside"] = json!(aside.contains(&number));
@@ -982,7 +1092,8 @@ pub fn program(args: &[String]) -> ExitCode {
         }
     };
     let password = std::env::var(PASSWORD).unwrap_or_default();
-    let mut mailbox = Mailbox { address, imap: imap.clone(), smtp: smtp.clone(), password, open: None };
+    let mut mailbox =
+        Mailbox { address, imap: imap.clone(), smtp: smtp.clone(), password, open: None, had: Had::default() };
     for line in io::stdin().lock().split(b'\n') {
         let Ok(line) = line else { break };
         let Ok(line) = serde_json::from_slice::<Value>(&line[..line.len().min(LINE)]) else { continue };
@@ -1055,4 +1166,176 @@ fn check(mailbox: &mut Mailbox) -> Came<()> {
         return no("This is no password for apps.");
     }
     mailbox.with(|imap| imap.inbox().map(|_| ()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::ErrorKind;
+
+    const MAIL: &str = "imap.example:993";
+
+    #[test]
+    fn mail_reports_which_step_failed_without_asking_for_another_sign_in() {
+        let address = SocketAddr::from(([192, 0, 2, 1], 993));
+        let why = |kind: Option<ErrorKind>| {
+            let resolve = || kind.map(|_| std::iter::once(address)).ok_or_else(|| io::Error::from(ErrorKind::NotFound));
+            let connect = |_: &SocketAddr, _| Err::<(), _>(io::Error::from(kind.unwrap()));
+            let words = connect_to(MAIL, resolve, connect).unwrap_err().words();
+            assert!(!is_not_taken(&words) && !words.contains("password") && words.contains(MAIL), "{words}");
+            words
+        };
+        assert!(why(None).contains("find"));
+        assert!(why(Some(ErrorKind::ConnectionRefused)).contains("refused"));
+        assert!(why(Some(ErrorKind::TimedOut)).contains("timed out"));
+        assert!(why(Some(ErrorKind::PermissionDenied)).contains("blocked"));
+    }
+
+    #[test]
+    fn mail_tries_the_other_address_family_before_waiting_on_two_silent_addresses() {
+        let addresses: [SocketAddr; 3] =
+            ["[2001:db8::1]:993", "[2001:db8::2]:993", "192.0.2.1:993"].map(|s| s.parse().unwrap());
+        for order in [addresses, [addresses[2], addresses[0], addresses[1]]] {
+            let mut tried = vec![];
+            let answer = connect_to(
+                MAIL,
+                || Ok(order.into_iter()),
+                |at, wait| {
+                    tried.push((*at, wait));
+                    if at.is_ipv4() { Ok(7) } else { Err(io::Error::from(ErrorKind::TimedOut)) }
+                },
+            );
+            assert_eq!(answer.unwrap(), 7);
+            if order[0].is_ipv6() {
+                assert_eq!(tried.len(), 2);
+                assert!(tried[0].1 <= Duration::from_secs(2));
+            } else {
+                assert_eq!(tried.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn mail_leaves_time_for_the_last_server_and_revisits_a_slow_first_route() {
+        let addresses = [1, 2, 3].map(|n| SocketAddr::from(([192, 0, 2, n], 993)));
+        let mut spent = Duration::ZERO;
+        let result = connect_to(
+            MAIL,
+            || Ok(addresses.into_iter()),
+            |at, wait| {
+                if *at == addresses[2] && spent < PATIENCE {
+                    return Ok(3);
+                }
+                spent += wait;
+                Err(io::Error::from(ErrorKind::TimedOut))
+            },
+        );
+        assert_eq!(result.unwrap(), 3);
+
+        let first: SocketAddr = "[2001:db8::1]:993".parse().unwrap();
+        let mut tried = vec![];
+        let result = connect_to(
+            MAIL,
+            || Ok([first, addresses[0]].into_iter()),
+            |at, wait| {
+                tried.push(*at);
+                if *at != first {
+                    Err(io::Error::from(ErrorKind::ConnectionRefused))
+                } else if wait < Duration::from_secs(4) {
+                    Err(io::Error::from(ErrorKind::TimedOut))
+                } else {
+                    Ok(1)
+                }
+            },
+        );
+        assert_eq!(result.unwrap(), 1);
+        assert_eq!(tried, [first, addresses[0], first]);
+    }
+
+    #[test]
+    fn mail_keeps_the_specific_error_and_reserves_a_real_retry() {
+        let first: SocketAddr = "[2001:db8::1]:993".parse().unwrap();
+        let second = SocketAddr::from(([192, 0, 2, 1], 993));
+        let why = connect_to(
+            MAIL,
+            || Ok([first, second].into_iter()),
+            |at, _| {
+                let kind = if *at == first { ErrorKind::PermissionDenied } else { ErrorKind::NetworkUnreachable };
+                Err::<(), _>(io::Error::from(kind))
+            },
+        )
+        .unwrap_err()
+        .words();
+        assert!(why.contains("blocked"), "{why}");
+
+        let mut tried = vec![];
+        let mut reserved = Duration::ZERO;
+        connect_to(
+            MAIL,
+            || Ok(std::iter::once(first).chain((1..=5).map(|n| SocketAddr::from(([192, 0, 2, n], 993))))),
+            |at, wait| {
+                let remaining = 7 - tried.len();
+                tried.push(*at);
+                if tried.len() == 2 {
+                    // If every alternative uses its whole share, enough remains to retry the first.
+                    reserved = PATIENCE.saturating_sub(Duration::from_secs(2) + wait * (remaining - 1) as u32);
+                }
+                if *at == first && wait >= Duration::from_secs(4) {
+                    Ok(())
+                } else {
+                    Err(io::Error::from(ErrorKind::TimedOut))
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(tried.len(), 7);
+        assert!(reserved >= Duration::from_secs(7), "{reserved:?}");
+    }
+
+    #[test]
+    fn mail_does_not_repeat_an_unknown_lookup_error() {
+        let mut calls = 0;
+        let result = connect_to(
+            MAIL,
+            || {
+                calls += 1;
+                Err::<std::iter::Empty<SocketAddr>, _>(io::Error::other("unknown host"))
+            },
+            |_, _| Ok(()),
+        );
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mail_retries_only_a_temporary_winsock_lookup_failure() {
+        for (code, expected) in [(11002, 2), (11001, 1)] {
+            let mut calls = 0;
+            let result = connect_to(
+                MAIL,
+                || {
+                    calls += 1;
+                    Err::<std::iter::Empty<SocketAddr>, _>(io::Error::from_raw_os_error(code))
+                },
+                |_, _| -> io::Result<()> { panic!("cannot connect until lookup succeeds") },
+            );
+            assert!(result.is_err());
+            assert_eq!(calls, expected, "Winsock {code}");
+        }
+    }
+
+    #[test]
+    fn mail_recovers_from_a_transient_lookup_failure_once() {
+        let mut calls = 0;
+        let resolve = || {
+            calls += 1;
+            if calls == 1 {
+                return Err(io::Error::from(ErrorKind::TimedOut));
+            }
+            Ok(std::iter::once(SocketAddr::from(([192, 0, 2, 2], 993))))
+        };
+        assert_eq!(connect_to(MAIL, resolve, |_, _| Ok(9)).unwrap(), 9);
+        assert_eq!(calls, 2);
+    }
 }

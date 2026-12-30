@@ -11,10 +11,14 @@ it can go to a newer kit, or to them.
 - Textures of a megabyte and more that nothing uses go after a second, also in a window that draws only now and then (`LARGE` in `canvas.rs`).
 - The picture of a window that stands still, and a part that shows whole, are as large as what they hold (`frame_dims` in `canvas.rs`, `window_of` in `canvas/fragments.rs`).
 - Glass weighs its colours on the small picture that the blur leaves (`flush_backdrops` in `plan/effects.rs`).
+- The rim of a box says how its pixels are laid on also where it covers nothing, and a letter that stands still is read in the middle of its own dots (`shaders/prim.wgsl`). On Windows without a graphics card a ring lost its foot on an odd row, and a digit changed beside one that rolled.
 - A window draws into the very surface that it shows, and has no picture of its own beside that (`canvas/onto.rs`, on a Mac).
   What that one lacks is drawn, for a copy makes the driver hold memory for copies. So what it draws into is BGRA there
   (`TARGET_FORMAT`). What a node of others renders stays RGBA (`RENDER_FORMAT` in `node.rs`), for `stencil-model` knows no other.
+- What draws with more than one sample for a point is not built ahead for a program that never does (`never_msaa` in `lib.rs`).
+- The textures for letters grow with them on Direct3D 11 too, where they had their full size from the first letter on (`Sheet::new` in `atlas.rs`).
 
-Its unit tests run with `cargo test --lib --features custom-gpu` in this folder; without that feature the nodes of others are
+Its unit tests run with `cargo test --lib --features custom-gpu` in this folder, and on GitHub with
+`Test: windows:kit:test(name)`; without that feature the nodes of others are
 left out, and so are their tests. One of theirs counts what the whole program sends to the graphics
 (`readback_only_target_reads_without_submitting_a_blit_buffer`), and can be red beside others and green alone.

@@ -24,6 +24,7 @@ struct Window {
     down: mpsc::Receiver<Down>,
     saved: Saved,
     inbox: tab::Inbox,
+    last: tab::Pictures,
 }
 
 /// The button of the large card that is called so, as the page presses it.
@@ -50,9 +51,10 @@ impl Window {
         let mut desk = Desk::open(saved.clone(), 1_750_000_000_000, [luck; 16]);
         desk.link("web");
         let (up, down) = nova_link::connect(road, "tab");
-        Self { desk, up, down, saved, inbox: tab::Inbox::default() }
+        Self { desk, up, down, saved, inbox: tab::Inbox::default(), last: tab::Pictures::default() }
     }
     fn flush(&mut self) {
+        self.inbox.asks(&mut self.desk);
         let outputs = tab::takes(&mut self.desk);
         self.deliver(outputs);
     }
@@ -74,6 +76,7 @@ impl Window {
     fn screen(&mut self) -> Value {
         self.inbox.turn(&self.desk);
         let mut screen = tab::view(&self.desk);
+        assert_eq!(tab::picture(&self.desk, &mut self.last).whole(), screen, "what is kept is what stands there");
         screen["inbox"] = json!(self.inbox.view(&self.desk));
         screen
     }
@@ -102,8 +105,14 @@ impl Window {
             }
         })
         .await
-        .unwrap_or_else(|_| panic!("still waiting for {label}"))
+        .unwrap_or_else(|_| panic!("still waiting for {label}: {}", self.screen()["inbox"]))
     }
+}
+
+/// As the worker makes it when it begins.
+fn with_saved(desk: &Desk, page: &mut Vec<u8>) -> (Value, bool) {
+    let (screen, new) = tab::with_saved(desk, &mut tab::Pictures::default(), page);
+    (screen.whole(), new)
 }
 
 fn shows(screen: &Value, text: &str) -> bool {
@@ -599,6 +608,27 @@ fn workshop(dir: &Path) -> Within {
     Within::new(options, None)
 }
 
+const SEVEN: [(&str, &str); 7] = [
+    ("claude", "Claude Code"),
+    ("codex", "Codex"),
+    ("antigravity", "Antigravity"),
+    ("grok", "Grok Build"),
+    ("omp", "OMP"),
+    ("devin", "Devin"),
+    ("opencode", "OpenCode"),
+];
+
+/// They are not real either, and each has two models and two efforts. `without`: this one is signed out.
+fn list_seven(dir: &Path, without: &str) {
+    let one = |(name, label): (&str, &str)| {
+        let model = |n| json!({"name":format!("{label} {n}"), "efforts":["low", "high"], "usual":"high"});
+        json!({"name":name, "label":label, "version":"1.0.0", "signed_in":name != without, "models":[model(1), model(2)]})
+    };
+    // In one step, so that nobody reads half of it.
+    std::fs::write(dir.join("agents.new"), json!(SEVEN.map(one)).to_string()).unwrap();
+    std::fs::rename(dir.join("agents.new"), dir.join("agents.json")).unwrap();
+}
+
 /// The engine dies before it hears the window. A new database at its address belongs to another host.
 #[tokio::test]
 async fn only_the_original_engine_gets_the_project_its_memory_and_the_rights() {
@@ -635,7 +665,7 @@ async fn only_the_original_engine_gets_the_project_its_memory_and_the_rights() {
             w.desk.hear("web", down);
             if welcome {
                 w.flush();
-                let get = Get::Older { thing: ThingId(Default::default()), before: 0, count: 0 };
+                let get = Get::Older { thing: ThingId(Default::default()), before: 0, count: 0, light: false };
                 w.up.send(Up::Get { id: u64::MAX, get }).unwrap();
             }
         }
@@ -811,12 +841,12 @@ async fn a_new_session_gets_its_project_and_model_and_one_looks_into_what_was_do
     assert_eq!(here["project"], "Print", "what stands under its name: {here}");
     let fold = screen["rows"].as_array().unwrap().iter().find(|it| it["fold"].is_string()).unwrap();
     phone.press(json!({"action":"unfold","thread":id,"row":fold["id"]}));
-    // Commands that stand together are one line first, which says what failed.
+    // What failed has a line of its own, which says how.
     let kind =
-        phone.screen()["rows"].as_array().unwrap().iter().find(|it| it["line"] == "Ran 2 commands").cloned().unwrap();
+        phone.screen()["rows"].as_array().unwrap().iter().find(|it| it["line"] == "Ran the tests").cloned().unwrap();
     assert_eq!(
         (&kind["result"], &kind["wrong"], &kind["inside"], &kind["open"]),
-        (&json!("1 failed"), &json!(true), &json!(1), &json!(false))
+        (&json!("2 failed"), &json!(true), &json!(2), &json!(false))
     );
     phone.press(json!({"action":"unfold","thread":id,"row":kind["id"]}));
     let of = |v: &Value| v["rows"].as_array().unwrap().iter().find(|it| it["thing"] == "npm test").cloned();
@@ -846,6 +876,170 @@ async fn a_new_session_gets_its_project_and_model_and_one_looks_into_what_was_do
     }
     phone.until("nothing runs on", |v| v["runs"].is_null()).await;
     assert!(!phone.takes(&stop), "once is enough");
+}
+
+/// A press in the list on the phone is for that chat, at once and after the page was closed. "Use for new chats on this phone" is there, too:
+/// the computer keeps its own.
+#[tokio::test]
+async fn a_model_chosen_on_the_phone_is_for_that_chat_until_one_press_makes_it_mine() {
+    let dir = tempfile::tempdir().unwrap();
+    list_seven(dir.path(), "");
+    let options = Options {
+        folder: dir.path().into(),
+        name: "Workshop".into(),
+        limits: Limits::default(),
+        agents: nova_host::pretend_agents(dir.path()),
+        tools: None,
+        outside: vec![],
+        keys: None,
+    };
+    let _host = Within::new(options, None);
+    let mut phone = Window::new(dir.path(), Saved::new(), 44);
+    phone.until("who can answer", |v| v["reach"] == "Here").await;
+    let new = |phone: &mut Window| {
+        phone.press(json!({"action":"new"}));
+        let screen = phone.screen();
+        (screen["current"].clone(), screen["model"].clone())
+    };
+    let takes = |phone: &mut Window, thread: &Value, name: &str, effort: usize| {
+        phone.press(json!({"action":"models","thread":thread}));
+        let all = &phone.desk.choosing().unwrap().all;
+        let n = all.iter().position(|it| it.name == name).unwrap();
+        phone.press(json!({"action":"model","n":n,"name":name}));
+        phone.press(json!({"action":"effort","step":effort}));
+        phone.screen()
+    };
+    let mut luck = 45;
+    // The first one is mine, because nobody said another one.
+    let (first, _) = new(&mut phone);
+    // Each program says its models by itself, and one of them is the last.
+    let all_said = async |phone: &mut Window| {
+        let said = |it: &nova_model::AgentInfo| !it.models.is_empty();
+        while !phone.desk.agents_at(0).is_some_and(|all| all.len() > SEVEN.len() && all.iter().all(said)) {
+            let down = phone.down.recv().await.unwrap();
+            phone.desk.hear("web", down);
+            phone.flush();
+        }
+    };
+    timeout(Duration::from_secs(20), all_said(&mut phone)).await.expect("the models of all seven");
+    let mut own = json!(["Claude Code 1", "High"]);
+    takes(&mut phone, &first, "Claude Code 1", 1);
+    phone.press(json!({"action":"edit","thread":first,"text":"say Good morning"}));
+    phone.press(json!({"action":"send","thread":first}));
+    phone.until("an answer", |v| shows(v, "Good morning") && v["running"] == false).await;
+    for (_, label) in SEVEN {
+        let (chat, begins) = new(&mut phone);
+        assert_eq!(begins, own, "{label}: a new one begins with mine");
+        let (name, chosen) = (format!("{label} 2"), json!([format!("{label} 2"), "Low"]));
+        let screen = takes(&mut phone, &chat, &name, 0);
+        assert_eq!(
+            (&screen["model"], &screen["choosing"]["for_new"]),
+            (&chosen, &json!("Use for new chats on this phone"))
+        );
+        phone.press(json!({"action":"edit","thread":chat,"text":format!("say Hello {label}")}));
+        assert_eq!(new(&mut phone).1, own, "{label}: only that chat has the other one");
+        // The page is closed and opened again, before the first message and after it.
+        for sent in [false, true] {
+            if sent {
+                phone.press(json!({"action":"open","thread":chat}));
+                phone.press(json!({"action":"send","thread":chat}));
+                let said = format!("Hello {label}");
+                phone.until("an answer", |v| shows(v, &said) && v["running"] == false).await;
+            }
+            phone.desk.leave();
+            phone.flush();
+            phone = Window::new(dir.path(), phone.saved, luck);
+            luck += 1;
+            phone.until("the list again", |v| v["reach"] == "Here").await;
+            phone.press(json!({"action":"open","thread":chat}));
+            phone.until("its model", |v| v["model"] == chosen).await;
+            assert_eq!(new(&mut phone).1, own, "{label}: also tomorrow, sent: {sent}");
+        }
+        // One press, and it is mine. Then there is nothing to press.
+        phone.press(json!({"action":"open","thread":chat}));
+        phone.press(json!({"action":"models","thread":chat}));
+        phone.press(json!({"action":"for_new"}));
+        assert_eq!(phone.screen()["choosing"]["for_new"], Value::Null, "{label}: it is");
+        assert!(!phone.takes(&json!({"action":"for_new"})));
+        own = chosen;
+        assert_eq!(new(&mut phone).1, own, "{label}");
+    }
+    // Mine is signed out: the box says so, and takes no other one.
+    let lacks = phone.screen()["lacks"].clone();
+    assert_eq!(lacks, Value::Null);
+    list_seven(dir.path(), "opencode");
+    // While one of them is slow the answer is that of the look before: a window asks again, and so does this one.
+    let wrong = async |phone: &mut Window| {
+        loop {
+            phone.desk.look_again();
+            phone.flush();
+            let came = tokio::time::sleep(Duration::from_millis(50));
+            tokio::pin!(came);
+            while let Some(down) = tokio::select! { it = phone.down.recv() => it, () = &mut came => None } {
+                phone.desk.hear("web", down);
+                phone.flush();
+            }
+            let screen = phone.screen();
+            if screen["lacks"].is_string() {
+                return screen;
+            }
+        }
+    };
+    let screen = timeout(Duration::from_secs(20), wrong(&mut phone)).await.expect("what is wrong");
+    assert_eq!((&screen["lacks"], &screen["model"]), (&json!("OpenCode is not signed in on that computer"), &own));
+}
+
+/// Its program lists "default" only until another line is the same model.
+#[tokio::test]
+async fn whoever_has_the_default_sees_the_line_of_that_model_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let lists = |first: &str| {
+        let models = [first, "Sonnet"].map(|it| json!({"name":it, "efforts":["low", "high"]}));
+        let all = json!([{"name":"claude", "label":"Claude Code", "version":"1.0.0", "signed_in":true, "can":{"own_first":true}, "models":models}]);
+        std::fs::write(dir.path().join("agents.new"), all.to_string()).unwrap();
+        std::fs::rename(dir.path().join("agents.new"), dir.path().join("agents.json")).unwrap();
+    };
+    lists("default");
+    let options = Options {
+        folder: dir.path().into(),
+        name: "Workshop".into(),
+        limits: Limits::default(),
+        agents: nova_host::pretend_agents(dir.path()),
+        tools: None,
+        outside: vec![],
+        keys: None,
+    };
+    let _host = Within::new(options, None);
+    let mut phone = Window::new(dir.path(), Saved::new(), 44);
+    let first = async |phone: &mut Window, name: &str| {
+        loop {
+            let is =
+                |all: &[nova_model::AgentInfo]| all.iter().any(|it| it.models.first().is_some_and(|it| it.id == name));
+            if phone.desk.agents_at(0).is_some_and(is) {
+                return;
+            }
+            phone.desk.look_again();
+            phone.flush();
+            while let Ok(Some(down)) = timeout(Duration::from_millis(50), phone.down.recv()).await {
+                phone.desk.hear("web", down);
+                phone.flush();
+            }
+        }
+    };
+    phone.until("the computer", |v| v["reach"] == "Here").await;
+    timeout(Duration::from_secs(20), first(&mut phone, "default")).await.expect("its list");
+    phone.desk.begin_with(0, "claude");
+    phone.press(json!({"action":"new"}));
+    assert_eq!(phone.screen()["model"], json!(["default", "High"]));
+    lists("Opus 5.6");
+    timeout(Duration::from_secs(20), first(&mut phone, "Opus 5.6")).await.expect("its other list");
+    let screen = phone.screen();
+    assert_eq!((&screen["model"], &screen["lacks"]), (&json!(["Opus 5.6", "High"]), &Value::Null));
+    phone.press(json!({"action":"models","thread":screen["current"]}));
+    let screen = phone.screen();
+    let on: Vec<_> = screen["choosing"]["rows"].as_array().unwrap().iter().filter(|it| it["on"] == true).collect();
+    assert_eq!(on.iter().map(|it| &it["name"]).collect::<Vec<_>>(), ["Opus 5.6"]);
+    assert_eq!(screen["choosing"]["for_new"], Value::Null, "new chats begin with it already");
 }
 
 #[tokio::test]
@@ -1112,7 +1306,7 @@ async fn a_cold_tab_can_read_its_last_messages_without_claiming_it_is_live() {
     win.press(json!({"action":"send","thread":thread}));
     win.until("a finished reply", |v| shows(v, "The ferry is here") && v["running"] == false).await;
     let mut kept = Vec::new();
-    let (live, save) = tab::with_saved(&win.desk, &mut kept);
+    let (live, save) = with_saved(&win.desk, &mut kept);
     assert!(save && !kept.is_empty() && kept.len() <= 128 << 10, "no bounded copy");
     assert_eq!(live["reach"], "Here");
     assert!(shows(&live, "The ferry is here") && live["saved"] != true);
@@ -1127,15 +1321,15 @@ async fn a_cold_tab_can_read_its_last_messages_without_claiming_it_is_live() {
                 .any(|row| row["text"] == "The bridge is open" && row["live"] == false)
     })
     .await;
-    assert!(tab::with_saved(&win.desk, &mut kept).1, "what it said is lost until it is done");
+    assert!(with_saved(&win.desk, &mut kept).1, "what it said is lost until it is done");
     win.press(json!({"action":"edit","thread":thread,"text":"Still writing"}));
-    assert!(!tab::with_saved(&win.desk, &mut kept).1, "typing rewrote a finished reply");
+    assert!(!with_saved(&win.desk, &mut kept).1, "typing rewrote a finished reply");
     assert!(!kept.windows(13).any(|w| w == b"Still writing"));
     drop(host);
     let mut offline = Desk::open(std::mem::take(&mut win.saved), 1_750_000_001_000, [18; 16]);
     offline.link("web");
     let _ = offline.take();
-    let (cold, changed) = tab::with_saved(&offline, &mut kept);
+    let (cold, changed) = with_saved(&offline, &mut kept);
     assert_eq!(cold["current"], thread, "return to the same session even on a hard close");
     assert_eq!(cold["computer"], "Workshop");
     assert_eq!(offline.nova(), win.desk.nova(), "the saved host must still own the copy");
@@ -1147,9 +1341,9 @@ async fn a_cold_tab_can_read_its_last_messages_without_claiming_it_is_live() {
     assert!(cold["rows"].as_array().unwrap().iter().all(|row| row["choices"].is_null()));
     let mut damaged = kept.clone();
     damaged.truncate(damaged.len() / 2);
-    assert!(!shows(&tab::with_saved(&offline, &mut damaged).0, "The ferry is here"));
+    assert!(!shows(&with_saved(&offline, &mut damaged).0, "The ferry is here"));
     offline.new_tab(nova_desk::Strip::Agent);
-    let switched = tab::with_saved(&offline, &mut kept).0;
+    let switched = with_saved(&offline, &mut kept).0;
     assert_ne!(switched["current"], thread);
     assert!(!shows(&switched, "The ferry is here"));
 }
@@ -1344,6 +1538,7 @@ async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
     };
     open(&mut phone, &|it| it["fold"].is_string());
     open(&mut phone, &|it| it["line"] == "Build it");
+    open(&mut phone, &|it| it["line"] == "Built it");
     let rows = rows(&mut phone);
     println!("ROWS {}", json!(rows));
     let step = rows.iter().find(|it| it["thing"] == "npm run build").unwrap();
@@ -1352,6 +1547,119 @@ async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
     let made = rows.iter().find(|it| it["made"].is_array()).unwrap()["made"].as_array().unwrap();
     let is = |name: &str, n: u32| json!({"name":name, "kind":"Picture", "file":format!("/seen/{n}.png")});
     assert_eq!(made[..], [is("The list of the day", 2), is("The till, 50 s", 3), is("Charged twice", 4)]);
+}
+
+/// While the turn goes on what failed is as red as it is in the window, until the same goes well.
+#[tokio::test]
+async fn what_failed_is_red_on_the_phone_while_it_works() {
+    use nova_model::{Body, Call, CallState, Item, ItemId, RunId, Tool};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 73);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let (thing, run) = (serde_json::from_value(thread.clone()).unwrap(), Some(RunId::new()));
+    let ran = |target: &str, state, result: &str| {
+        let (target, result) = (target.into(), result.into());
+        Body::Call(Call { tool: Tool::Run, target, state, result, ..Call::default() })
+    };
+    let mut all = vec![ran("npm run deploy", CallState::Failed, "exit 2")];
+    all.extend(["rg a", "npm ci", "git status", "npm test"].map(|it| ran(it, CallState::Done, "")));
+    all.push(Body::Words { text: "I go on.".into(), done: true });
+    let item = |(n, body): (u64, Body)| Item {
+        id: ItemId::new(),
+        thing,
+        n,
+        rev: 900 + n,
+        at: n as i64 * 10_000,
+        run,
+        stands: None,
+        body,
+    };
+    let items: Vec<_> = (1..).zip(all).map(item).collect();
+    phone.desk.hear("web", Down::Items { thing, rev: 906, items, older: Some(false), anew: true });
+    let red = |phone: &mut Window| {
+        let rows = phone.screen()["rows"].as_array().unwrap().clone();
+        rows.into_iter().filter(|it| it["wrong"] == true).map(|it| it["result"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(red(&mut phone), ["exit 2"]);
+    let again = vec![item((7, ran("npm run deploy --silent", CallState::Done, "")))];
+    phone.desk.hear("web", Down::Items { thing, rev: 907, items: again, older: Some(false), anew: false });
+    assert_eq!(red(&mut phone), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn reader_what_one_opens_on_the_phone_shows_what_is_in_it() {
+    use nova_model::{Body, Call, CallState, Did, Ended, Item, ItemId, RunId, Tool, What};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 71);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let ran = |target: &str, state, result: &str, out: &str| {
+        Body::Call(Call {
+            tool: Tool::Run,
+            target: target.into(),
+            state,
+            result: result.into(),
+            out: out.into(),
+            ..Call::default()
+        })
+    };
+    let mut change = ran("src/pay.ts", CallState::Done, "", "@@ -1,2 +1,2 @@\n-const old = 1\n+const cents = 100\n");
+    if let Body::Call(it) = &mut change {
+        (it.tool, it.changes) = (Tool::Write, Some(nova_model::Changes { added: 1, removed: 1, ..Default::default() }));
+    }
+    let long =
+        "The price is a word there. It comes from the till, and the till sends it with a comma. So the sum is wrong.";
+    let all = [
+        words("Let me mend it."),
+        Body::Thought { text: long.into(), took: Some(900) },
+        change,
+        words("It is mended."),
+        Body::Ended(Ended { took: 90_000, ..Ended::default() }),
+    ];
+    let (thing, run) = (serde_json::from_value(thread.clone()).unwrap(), Some(RunId::new()));
+    let items = (1..)
+        .zip(all)
+        .map(|(n, body)| Item { id: ItemId::new(), thing, n, rev: 900, at: n as i64 * 10_000, run, stands: None, body })
+        .collect();
+    phone.desk.hear("web", Down::Items { thing, rev: 900, items, older: Some(false), anew: true });
+    let rows = |phone: &mut Window| phone.screen()["rows"].as_array().unwrap().clone();
+    let open = |phone: &mut Window, is: &dyn Fn(&Value) -> bool| {
+        let row = rows(phone).into_iter().find(|it| is(it)).unwrap();
+        phone.press(json!({"action":"unfold","thread":thread,"row":row["id"]}));
+    };
+    open(&mut phone, &|it| it["fold"].is_string());
+    if !rows(&mut phone).iter().any(|it| it["line"] == "pay.ts" || it["line"] == "src/pay.ts") {
+        open(&mut phone, &|it| it["line"].as_str().is_some_and(|it| it.starts_with("Mend")));
+    }
+    let row =
+        rows(&mut phone).into_iter().find(|it| it["line"].as_str().is_some_and(|it| it.ends_with("pay.ts"))).unwrap();
+    let before = rows(&mut phone).len();
+    phone.press(json!({"action":"unfold","thread":thread,"row":row["id"]}));
+    let after = rows(&mut phone);
+    println!("READER {}", serde_json::to_string_pretty(&after).unwrap());
+    assert!(after.iter().any(|it| it["id"] == row["id"] && it["open"] == true), "it says that it is open");
+    assert!(
+        after.len() > before || json!(after).to_string().contains("const cents"),
+        "it opened, and nothing more is there"
+    );
+    // A thought is cut in its line, and all of it is there once one opens it.
+    let thought = after.iter().find(|it| it["line"].as_str().is_some_and(|it| it.starts_with("The price is"))).unwrap();
+    assert_eq!((&thought["open"], &thought["whole"]), (&json!(false), &Value::Null));
+    phone.press(json!({"action":"unfold","thread":thread,"row":thought["id"]}));
+    let thought = rows(&mut phone).into_iter().find(|it| it["id"] == thought["id"]).unwrap();
+    assert_eq!((&thought["open"], &thought["whole"]), (&json!(true), &json!(long)));
 }
 
 /// What agents say to each other is the same line on the phone: the arrow, who to whom, and the words.
@@ -1396,6 +1704,7 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
             sent: Sent::Taken,
             answers,
             left_out: false,
+            chosen: vec![],
         }),
         Body::Said(Said {
             by: Who::Me,
@@ -1405,6 +1714,7 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
             sent: Sent::Unsure,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         }),
     ];
     let items = (1..)
@@ -1427,8 +1737,8 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
     assert_eq!(
         passed,
         [
-            json!({"answer":false, "between":"To Reads the till", "says":"Say where it charges twice"}),
-            json!({"answer":true, "between":"From a session that is gone", "says":"In pay.ts, line 41"}),
+            // What it asked and the answer are one line with the newest of the two. It is gone, and still has its name.
+            json!({"answer":true, "between":"Reads the till", "says":"In pay.ts, line 41", "stands":"2 messages"}),
             json!({"answer":false, "between":"To Till, Prices", "more":"and 1 more", "says":"Leave out the tea"}),
         ]
     );
@@ -1492,15 +1802,140 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
             sent,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         }),
     };
     for (rev, sent, stands, cancels) in
         [(902, Sent::Waiting, "Not delivered yet", json!(id)), (903, Sent::TakenBack, "Cancelled", Value::Null)]
     {
         phone.desk.hear("web", Down::Items { thing, rev, items: vec![late(rev, sent)], older: None, anew: false });
-        let row = phone.screen()["rows"].as_array().unwrap().last().unwrap().clone();
+        // In the row of all that this one wrote in the turn.
+        let rows = phone.screen()["rows"].as_array().unwrap().clone();
+        let row = rows.iter().find(|it| it["passed"][0]["between"] == "Reads the till").unwrap();
         assert_eq!((&row["passed"][0]["stands"], &row["passed"][0]["cancels"]), (&json!(stands), &cancels), "{row}");
+        // The press on it is heard only as long as there is one.
+        assert_eq!(phone.takes(&json!({"action":"take_back","thread":thread,"item":id})), !cancels.is_null());
     }
+    // Of two each has its own.
+    let two = [(8, "And in cart.ts"), (9, "Or leave it")].map(|(n, text)| {
+        let mut it = late(904, Sent::Waiting);
+        (it.id, it.n) = (ItemId::new(), n);
+        if let Body::Said(said) = &mut it.body {
+            said.text = text.into();
+        }
+        it
+    });
+    let each: Vec<_> = two
+        .iter()
+        .zip(["And in cart.ts", "Or leave it"])
+        .map(|(it, says)| json!({"says":says, "cancels":it.id}))
+        .collect();
+    phone.desk.hear("web", Down::Items { thing, rev: 904, items: two.into(), older: None, anew: false });
+    let rows = phone.screen()["rows"].as_array().unwrap().clone();
+    let row = rows.iter().find(|it| it["passed"][0]["between"] == "Reads the till").unwrap();
+    assert_eq!((&row["passed"][0]["late"], &row["passed"][0]["cancels"]), (&json!(each), &Value::Null), "{row}");
+    // One message with what two came back with is two rows in one, and opens into the words of both.
+    let who = [(ThingId::new(), "Yes, up."), (ThingId::new(), "Not found")];
+    let answers = who.map(|(from, line)| Answered {
+        to: ItemId::new(),
+        from,
+        last: None,
+        why: Some(Why::Done),
+        line: line.into(),
+    });
+    let mut both = late(905, Sent::Taken);
+    (both.id, both.n) = (ItemId::new(), 10);
+    if let Body::Said(said) = &mut both.body {
+        (said.by, said.answers) = (Who::Agent(thing), answers.into());
+        said.text = who
+            .map(|(id, says)| format!("{} \"One\" is done. It says:\n\n{says}", nova_model::tools::short(id.0)))
+            .join("\n\n");
+    }
+    phone.desk.hear("web", Down::Items { thing, rev: 905, items: vec![both], older: None, anew: false });
+    let row = |phone: &mut Window| {
+        let is = |it: &&Value| it["passed"].as_array().is_some_and(|all| all.len() == 2 && all[0]["answer"] == true);
+        phone.screen()["rows"].as_array().unwrap().iter().find(is).unwrap().clone()
+    };
+    let id = row(&mut phone)["id"].clone();
+    phone.press(json!({"action":"unfold","thread":thread,"row":id}));
+    let row = row(&mut phone);
+    // Each with who says it, as on the desk.
+    let gone = "a session that is gone";
+    assert_eq!(row["out"], format!("{gone}\nYes, up.\n\n{gone}\nNot found"), "{row}");
+}
+
+/// A message that comes in the middle of steps parts them on the phone no more than on the desk: while it works, when the turn
+/// is over and shut, and when that is opened. One that waits can be cancelled in each of these.
+#[tokio::test]
+async fn on_the_phone_a_message_in_the_middle_of_steps_is_one_row_beside_them() {
+    use nova_model::{Body, Call, CallState, Ended, Item, ItemId, RunId, Said, Sent, ThingId, Tool, Who, Why};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 74);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let (thing, till, run): (ThingId, _, _) =
+        (serde_json::from_value(thread.clone()).unwrap(), ThingId::new(), Some(RunId::new()));
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let read = |target: &str| {
+        Body::Call(Call { tool: Tool::Read, target: target.into(), state: CallState::Done, ..Call::default() })
+    };
+    let said = |text: &str, sent| {
+        let by = Who::Agent(till);
+        Body::Said(Said {
+            by,
+            text: text.into(),
+            files: vec![],
+            pick: None,
+            sent,
+            answers: vec![],
+            left_out: false,
+            chosen: vec![],
+        })
+    };
+    let work = vec![
+        words("I look at the prices."),
+        read("a.ts"),
+        said("It is in pay.ts", Sent::Taken),
+        read("b.ts"),
+        said("Leave the tea", Sent::Waiting),
+        read("c.ts"),
+        read("d.ts"),
+        read("e.ts"),
+    ];
+    let over =
+        [work.clone(), vec![words("Done."), Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() })]]
+            .concat();
+    let mut hears = |phone: &mut Window, rev: u64, all: Vec<Body>| {
+        let one = |(n, body)| Item { id: ItemId::new(), thing, n, rev, at: n as i64 * 10_000, run, stands: None, body };
+        let items = (1..).zip(all).map(one).collect();
+        phone.desk.hear("web", Down::Items { thing, rev, items, older: Some(false), anew: true });
+    };
+    let sees = |phone: &mut Window| {
+        let rows = phone.screen()["rows"].as_array().unwrap().clone();
+        let passed: Vec<_> = rows.iter().filter(|it| it["passed"].is_array()).collect();
+        assert_eq!(passed.len(), 1, "{rows:?}");
+        let it = &passed[0]["passed"][0];
+        assert_eq!((&it["says"], &it["stands"]), (&json!("Leave the tea"), &json!("Not delivered yet")), "{it}");
+        assert!(it["cancels"].is_string(), "{it}");
+        rows
+    };
+    hears(&mut phone, 900, work);
+    let rows = sees(&mut phone);
+    let lines = rows.iter().filter(|it| it["line"].is_string()).count();
+    assert_eq!((lines, rows.iter().filter(|it| it["now"].is_array()).count()), (1, 1), "{rows:?}");
+    hears(&mut phone, 901, over);
+    phone.desk.stand(thing, u64::MAX);
+    let rows = sees(&mut phone);
+    let fold = rows.iter().find(|it| it["fold"].is_string()).unwrap_or_else(|| panic!("{rows:?}"));
+    phone.press(json!({"action":"unfold","thread":thread,"row":fold["id"]}));
+    let rows = sees(&mut phone);
+    let line = |it: &&Value| it["line"] == "Read 5 files";
+    assert_eq!(rows.iter().filter(line).count(), 1, "{rows:?}");
 }
 
 /// Who helps is one line on the phone. Each has a page of its own, where it is told something, and is stopped there.
@@ -1635,6 +2070,10 @@ async fn a_helper_that_failed_can_try_again_or_be_left_out_on_the_phone() {
     phone.press(json!({"action":"goes_on","thread":id,"helper":all[0]["thread"],"without":true}));
     let left = phone.until("without that one", |v| names(v).len() == 1).await;
     assert_eq!(left["helping"]["all"][0]["name"], all[1]["name"]);
+    // What the talk says of that turn counts one failure less, too.
+    let failed = |v: &Value, many: &str| v["rows"].to_string().contains(many);
+    assert!(failed(&screen, "2 failed"), "{}", screen["rows"]);
+    phone.until("one failure in the talk", |v| failed(v, "1 failed") && !failed(v, "2 failed")).await;
     let again = json!({"action":"goes_on","thread":id,"helper":all[1]["thread"],"without":false});
     phone.press(again.clone());
     phone
@@ -1643,6 +2082,104 @@ async fn a_helper_that_failed_can_try_again_or_be_left_out_on_the_phone() {
         })
         .await;
     assert!(!tab::act(&mut phone.desk, &again.to_string()), "a late press is no second one");
+}
+
+/// Who was set aside starts again, once: from its own page, which leads to its session then. One that is done offers nothing.
+#[tokio::test]
+async fn a_helper_that_was_set_aside_starts_again_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 46);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let id = phone.screen()["current"].clone();
+    let script = "help t asks Explore | The till | Look.\nhelp p asks Explore | The prices | Look.\nhelp t fail It is shut.\nhelp p done Fine.\nsay That is all.";
+    phone.press(json!({"action":"edit","thread":id,"text":script}));
+    phone.press(json!({"action":"send","thread":id}));
+    let one = |v: &Value| v["helping"]["all"].as_array().is_some_and(|it| it.len() == 1);
+    let screen = phone.until("one failed", |v| shows(v, "That is all.") && v["running"] == false && one(v)).await;
+    let helper = screen["helping"]["all"][0]["thread"].clone();
+    let goes_on = |on: &Value, without: bool| json!({"action":"goes_on","thread":on,"helper":helper,"without":without});
+    phone.press(goes_on(&id, true));
+    phone.until("without it", |v| v["helping"].is_null()).await;
+    assert!(!tab::act(&mut phone.desk, &goes_on(&id, true).to_string()), "it is set aside already");
+    phone.press(json!({"action":"open","thread":helper}));
+    let page = phone.until("its page", |v| v["current"] == helper && v["helper"].is_object()).await;
+    assert_eq!((&page["away"]["is"], &page["away"]["again"]), (&json!("Set aside"), &json!("Start it again")));
+    assert_eq!(page["away"]["back"], Value::Null, "it is not settled, so nothing brings it back");
+    phone.press(goes_on(&helper, false));
+    phone
+        .until("its session was told, and is in front", |v| {
+            v["current"] == id && v["rows"].as_array().unwrap().iter().any(|it| it["passed"][0]["says"] == "Try again")
+        })
+        .await;
+    assert!(!tab::act(&mut phone.desk, &goes_on(&id, false).to_string()), "a late press is no second one");
+    phone.press(json!({"action":"open","thread":helper}));
+    let page = phone.until("its page", |v| v["current"] == helper).await;
+    assert_eq!(page["away"], Value::Null, "it was told");
+    let all = phone.desk.helpers_of(serde_json::from_value(id).unwrap());
+    let done = json!(all.iter().find(|it| it.does == "The prices").unwrap().thing);
+    phone.press(json!({"action":"open","thread":done}));
+    assert_eq!(phone.until("the other page", |v| v["current"] == done).await["away"], Value::Null);
+}
+
+/// It failed, and one wrote something else since: over the box of its session it stands no more. Its own page has both ways.
+#[tokio::test]
+async fn a_helper_that_failed_has_both_ways_on_its_page_after_the_next_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 46);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let id = phone.screen()["current"].clone();
+    let says = |text: &str| json!({"action":"edit","thread":id,"text":text});
+    phone.press(says("help t asks Explore | The till | Look.\nhelp t fail It is shut.\nsay That is all."));
+    phone.press(json!({"action":"send","thread":id}));
+    let one = |v: &Value| v["helping"]["all"].as_array().is_some_and(|it| it.len() == 1);
+    let screen = phone.until("it failed", |v| shows(v, "That is all.") && v["running"] == false && one(v)).await;
+    let helper = screen["helping"]["all"][0]["thread"].clone();
+    phone.press(says("say Something else."));
+    phone.press(json!({"action":"send","thread":id}));
+    phone.until("gone from the box", |v| shows(v, "Something else.") && v["helping"].is_null()).await;
+    phone.press(json!({"action":"open","thread":helper}));
+    let page = phone.until("its page", |v| v["current"] == helper && v["away"].is_object()).await;
+    assert_eq!(
+        page["away"],
+        json!({"back":null, "is":"Failed", "says":"", "again":"Start it again", "without":"Carry on without it"})
+    );
+    phone.press(json!({"action":"goes_on","thread":helper,"helper":helper,"without":true}));
+    let page = phone.until("it is decided", |v| v["away"]["is"] == "Set aside").await;
+    assert_eq!((&page["current"], &page["away"]["without"]), (&helper, &Value::Null));
+    phone.press(json!({"action":"goes_on","thread":helper,"helper":helper,"without":false}));
+    phone.until("its session was told, and is in front", |v| v["current"] == id).await;
+}
+
+/// A helper with a session of its own is settled by that. Its line over the box has the way back and the way on.
+#[tokio::test]
+async fn a_helper_with_its_own_session_that_was_set_aside_starts_again_on_the_phone() {
+    use nova_model::{Mark, Row, ThingId};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 46);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    let mut all = vec![];
+    for name in ["The shop", "The bank"] {
+        phone.press(json!({"action":"new"}));
+        let id = phone.screen()["current"].clone();
+        phone.press(json!({"action":"edit","thread":id,"text":format!("say {name}")}));
+        phone.press(json!({"action":"send","thread":id}));
+        phone.until("it answered", |v| shows(v, name) && v["running"] == false).await;
+        all.push(id);
+    }
+    let [of, bank]: [ThingId; 2] = [0, 1].map(|at| serde_json::from_value(all[at].clone()).unwrap());
+    let mut it = phone.desk.thing(bank).unwrap().clone();
+    (it.rev, it.from, it.mark, it.settled) = (it.rev + 1, Some(of), Mark::Stopped, true);
+    phone.desk.hear("web", Down::Rows { rev: 0, rows: vec![Row::Thing(it)], anew: false });
+    let page = phone.until("its page", |v| v["current"] == all[1] && v["away"].is_object()).await;
+    assert_eq!((&page["away"]["back"], &page["away"]["again"]), (&all[1], &json!("Start it again")));
+    phone.press(json!({"action":"goes_on","thread":all[1],"helper":all[1],"without":false}));
+    let page = phone.screen();
+    assert_eq!((&page["current"], &page["away"]), (&all[1], &Value::Null), "it is at it again");
 }
 
 /// Leave can be given for more than once on the phone, and of several answers one can take more than one.
@@ -1886,4 +2423,76 @@ async fn the_phone_offers_what_nova_can_do_behind_at() {
     let view = win.until("the message", |v| mine(v).is_some()).await;
     let row = mine(&view).unwrap();
     assert_eq!((&row["text"], &row["files"]), (&json!("Make it wider"), &json!(["Frame Basket"])));
+}
+
+/// Where the person wrote last a talk is in no list of what came. On the phone it is one press away, those that nobody
+/// answered first.
+#[tokio::test]
+async fn what_the_person_sent_is_there_on_the_phone_too() {
+    use nova_brain::{Brain, Came};
+    use nova_model::brain::Kind;
+    let dir = tempfile::tempdir().unwrap();
+    const HOUR: i64 = 3_600_000;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let one = |ext: &str, talk: &str, mine: bool, ago: i64, text: &str| Came {
+        ext: ext.into(),
+        talk: talk.into(),
+        title: talk.into(),
+        handle: if mine { String::new() } else { "ada@example.com".into() },
+        name: if mine { String::new() } else { "Ada".into() },
+        to: if mine { vec!["ada@example.com".into()] } else { vec![] },
+        mine,
+        at: now - ago * HOUR,
+        text: text.into(),
+        url: mine.then(|| format!("https://mail.example.com/{ext}")),
+        ..Came::default()
+    };
+    {
+        let mut it = Brain::open(&dir.path().join("brain.db")).unwrap();
+        it.feed("post", Kind::Mail, "Post", "").unwrap();
+        let all = [
+            one("1", "Paper", false, 9, "Is 300 g right?"),
+            one("2", "Paper", true, 8, "Yes. When does it come?"),
+            one("3", "Plums", false, 5, "Twelve crates."),
+            one("4", "Plums", true, 4, "Thank you."),
+            one("5", "Labels", false, 3, "The green is darker now."),
+        ];
+        it.put("post", &all, None, now).unwrap();
+    }
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 61);
+    let screen = phone.until("the computer", |v| v["reach"] == "Here").await;
+    assert_eq!(screen["inbox"]["sent"], Value::Null, "nobody asked for it");
+    phone.desk.time(now);
+    phone.press(json!({"action":"sent", "on":true}));
+    let screen =
+        phone.until("what was sent", |v| v["inbox"]["sent"]["rows"].as_array().is_some_and(|it| !it.is_empty())).await;
+    let sent = &screen["inbox"]["sent"];
+    let rows: Vec<_> =
+        sent["rows"].as_array().unwrap().iter().map(|it| (&it["title"], &it["to"], &it["due"])).collect();
+    assert_eq!(
+        rows,
+        [(&json!("Paper"), &json!("To Ada"), &json!(true)), (&json!("Plums"), &json!("To Ada"), &json!(false))]
+    );
+    assert_eq!(
+        (&sent["rows"][0]["url"], &sent["more"], &sent["note"]),
+        (&json!("https://mail.example.com/2"), &json!(false), &Value::Null)
+    );
+    // One press says that it needs no answer, and it is still there.
+    let first = json!({"action":"settled", "talk":sent["rows"][0]["talk"]});
+    phone.press(first.clone());
+    let screen = phone
+        .until("no answer needed", |v| {
+            v["inbox"]["sent"]["rows"].as_array().unwrap().iter().all(|it| it["due"] == false)
+        })
+        .await;
+    assert_eq!(screen["inbox"]["sent"]["rows"].as_array().unwrap().len(), 2);
+    assert!(!phone.takes(&first), "pressed twice");
+    phone.press(json!({"action":"sent", "on":false}));
+    assert_eq!(phone.screen()["inbox"]["sent"], Value::Null);
+    // What needs the person does not hang on that look.
+    assert_eq!(screen["inbox"]["count"][0], 0);
+    let page = include_str!("../web/index.html");
+    let places = page.split_once("id=\"counts\"").unwrap().1.split_once("</div>").unwrap().0;
+    assert!(places.contains("<button>Sent<"), "{places}");
 }

@@ -81,7 +81,7 @@ impl Desk {
             if let View::Thing(id) = *view
                 && self.thing(id).is_some_and(|it| it.settled != settled)
             {
-                self.act(id.0, Act::Settle { id, settled });
+                self.press_settle(id, settled);
             }
         }
     }

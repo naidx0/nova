@@ -441,3 +441,186 @@ fn a_session_begins_with_its_model_and_nothing_else_to_choose() {
     assert_eq!(s.says(".pane.on .box .model-name"), "Opus 5.6");
     assert!(s.all(".pane.on .box .model-sign").is_empty(), "it was chosen");
 }
+
+fn takes(s: &mut Screen, name: &str) {
+    let all = s.all(".models-all .model-one");
+    let it = all.into_iter().find(|it| s.window.ui.text_content(*it) == name).unwrap();
+    s.press_with(it, PointerButton::Primary);
+    s.run(400.0);
+}
+
+fn new_chat(s: &mut Screen) -> String {
+    s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
+    s.run(400.0);
+    s.says(".pane.on .box .model-name")
+}
+
+/// Another model in this chat is for this chat. One press on its line, and new ones begin with it.
+#[test]
+fn a_model_is_for_its_chat_until_one_press_makes_it_the_one_of_new_chats() {
+    let mut s = screen(states);
+    for (wide, high) in SIZES {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.window.nova.act(|d| d.begin_with(0, "claude"));
+        assert_eq!(new_chat(&mut s), "Opus 5.6");
+        s.press(".pane.on .box .model");
+        s.run(500.0);
+        assert!(s.all(".models-new").is_empty(), "{wide}: they begin with it already");
+        takes(&mut s, "GPT-6.2 Sol");
+        assert_eq!(s.each(".models-new"), ["Use for new chats"], "{wide}");
+        // It stands on the line of its model, whose name stays whole beside it.
+        let (press, name) = (s.one(".models-new"), s.one(".model-row:has(.models-new) .models-name"));
+        assert_eq!(s.window.ui.text_content(name), "GPT-6.2 Sol");
+        let ([x, _, w, _], [left, _, long, _]) = (s.rect(press), s.rect(name));
+        let list = s.rect(s.one(".models-all"));
+        assert!(left + long <= x && x + w <= list[0] + list[2] + 0.5, "{wide}: {left} {long}, {x} {w} in {list:?}");
+        assert!(s.window.ui.scroll_size(name).w <= s.window.ui.box_size(name).w + 0.5, "{wide}: its name is cut");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+        assert_eq!(new_chat(&mut s), "Opus 5.6", "{wide}: only that chat has the other one");
+        s.press(".pane.on .box .model");
+        s.run(500.0);
+        takes(&mut s, "GPT-6.2 Sol");
+        s.press(".models-new");
+        s.run(300.0);
+        assert!(s.all(".models-new").is_empty() && !s.all(".models").is_empty(), "{wide}: done, and the list stays");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+        assert_eq!(new_chat(&mut s), "GPT-6.2 Sol", "{wide}");
+    }
+}
+
+/// Two chats beside each other. The box says at once what was chosen in it, the model and how long it thinks, and the other
+/// box does not move.
+#[test]
+fn in_each_half_the_box_says_at_once_what_was_chosen_there_with_all_seven() {
+    const SEVEN: [(&str, &str, &str); 7] = [
+        ("claude", "Claude Code", "Ash"),
+        ("codex", "Codex", "Birch"),
+        ("antigravity", "Antigravity", "Cedar"),
+        ("grok", "Grok Build", "Elm"),
+        ("omp", "OMP", "Fir"),
+        ("devin", "Devin", "Hazel"),
+        ("opencode", "OpenCode", "Larch"),
+    ];
+    let all = SEVEN.map(|(name, label, tree)| {
+        let models = [1, 2].map(|n| json!({"name": format!("{tree} {n}"), "efforts": ["low", "medium", "high"]}));
+        json!({"name": name, "label": label, "version": "1.0.0", "signed_in": true, "models": models})
+    });
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        std::fs::write(data.join("agents.json"), json!(all).to_string()).unwrap();
+    });
+    s.until("who is here", |s| {
+        s.window.nova.desk.agents_at(0).is_some_and(|all| all.len() > 6 && all.iter().all(|it| !it.silent()))
+    });
+    s.window.nova.act(|d| d.begin_with(0, "claude"));
+    assert_eq!(new_chat(&mut s), "Ash 1");
+    s.window.nova.act(|d| d.split(nova_desk::Side::Right)).unwrap();
+    s.run(500.0);
+    let (here, beside) = (".pane.on .box .model", ".pane:not(.on) .box .model");
+    let left = s.says(beside);
+    assert!(left.contains("Ash 1"), "{left}");
+    for (agent, _, tree) in SEVEN {
+        let name = format!("{tree} 2");
+        s.press(here);
+        s.run(500.0);
+        s.types(&name);
+        s.run(300.0);
+        s.key(Key::Enter, Modifiers::default());
+        s.run(400.0);
+        assert_eq!(s.says(".pane.on .box .model-name"), name, "{agent}");
+        let before = s.says(".pane.on .box .model .effort");
+        s.press(here);
+        s.run(500.0);
+        // It stays when another model is chosen, so it is turned to where it is not yet.
+        s.key(if before == "Low" { Key::Right } else { Key::Left }, Modifiers::default());
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+        let after = s.says(".pane.on .box .model .effort");
+        assert!(!after.is_empty() && after != before, "{agent}: {before}, then {after}");
+        assert_eq!(s.says(beside), left, "{agent}: the chat beside it");
+    }
+    assert_eq!(new_chat(&mut s), "Ash 1", "nobody pressed for new chats");
+    // The press in one half is seen at once in the other, where nothing was chosen.
+    s.window.nova.act(|d| d.split(nova_desk::Side::Right)).unwrap();
+    s.run(500.0);
+    assert!(s.says(beside).contains("Ash 1"), "{}", s.says(beside));
+    s.press(here);
+    s.run(500.0);
+    s.types("Birch 2");
+    s.run(300.0);
+    s.key(Key::Enter, Modifiers::default());
+    s.run(400.0);
+    assert!(s.says(beside).contains("Ash 1"), "{}", s.says(beside));
+    s.press(here);
+    s.run(500.0);
+    s.press(".models-new");
+    s.run(400.0);
+    assert!(s.says(beside).contains("Birch 2"), "{}", s.says(beside));
+}
+
+/// Its program lists "default" only until another line is the same model. The box and the list then show that one as chosen.
+#[test]
+fn whoever_has_the_default_sees_the_line_of_that_model() {
+    let lists = |data: &std::path::Path, first: &str| {
+        let models = [first, "Birch 1"].map(|it| json!({"name": it, "efforts": ["low", "medium", "high"]}));
+        let all = json!([{"name": "claude", "label": "Claude Code", "version": "1.0.0", "signed_in": true, "can": {"own_first": true}, "models": models}]);
+        std::fs::write(data.join("agents.new"), all.to_string()).unwrap();
+        std::fs::rename(data.join("agents.new"), data.join("agents.json")).unwrap();
+    };
+    let first = |s: &Screen, name: &str| {
+        let all = s.window.nova.desk.agents_at(0).unwrap_or_default();
+        all.iter().any(|it| it.name == "claude" && it.models.first().is_some_and(|it| it.id == name))
+    };
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        lists(data, "default");
+    });
+    s.until("its list", |s| first(s, "default"));
+    s.window.nova.act(|d| d.begin_with(0, "claude"));
+    assert_eq!(new_chat(&mut s), "default");
+    lists(s.folder(), "Ash 1");
+    s.window.nova.act(|d| d.look_again());
+    s.until("its other list", |s| first(s, "Ash 1"));
+    s.run(400.0);
+    assert_eq!(s.says(".pane.on .box .model-name"), "Ash 1");
+    assert!(!s.says(".pane.on").contains("Choose another"), "nothing is wrong: {}", s.says(".pane.on"));
+    s.press(".pane.on .box .model");
+    s.run(500.0);
+    assert_eq!(s.each(".model-row.on .models-name"), ["Ash 1"]);
+    assert!(s.all(".models-new").is_empty(), "new chats begin with it already");
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_model_for_new_chats() {
+    let mut s = screen(states);
+    for look in ["night", "black"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        for (wide, high) in SIZES {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(400.0);
+            s.press(".pane.on .box .model");
+            s.run(500.0);
+            takes(&mut s, "GPT-6.2 Sol");
+            s.shot(&format!("for-new-{look}-{wide}"));
+            s.key(Key::Escape, Modifiers::default());
+            s.run(300.0);
+            new_chat(&mut s);
+        }
+        // The plan of my own model is used up: the box says so, and the model stays.
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        let now = s.window.nova.desk.now();
+        let used = |percent| {
+            let until = Some(now + 3_600_000);
+            let spans = vec![nova_model::health::Span { minutes: Some(300), model: String::new(), percent, until }];
+            nova_model::health::Used { agent: "claude".into(), at: now, spans, ..Default::default() }
+        };
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Plans(vec![used(100)])));
+        s.run(400.0);
+        s.shot(&format!("own-at-its-limit-{look}"));
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Plans(vec![used(10)])));
+        s.run(300.0);
+    }
+}
