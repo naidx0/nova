@@ -5094,6 +5094,65 @@ fn my_own_model_that_its_program_has_no_more_is_said_in_a_new_chat() {
     }
 }
 
+/// Of the second reader. Claude Code lists "default" only as long as no other line is the same model (`models` in claude.rs),
+/// and takes that word always. It was mine, then the program got a line of its own for it: nothing went away.
+#[test]
+fn reader_my_default_model_is_still_offered_when_it_gets_a_line_of_its_own() {
+    let mut w = with_seven();
+    let model = |id: &str, label: &str, is: &str| nova_model::ModelInfo {
+        id: id.into(),
+        label: label.into(),
+        efforts: vec!["low".into(), "high".into()],
+        usual: None,
+        is: Some(is.into()),
+    };
+    let sonnet = || model("sonnet", "Sonnet 5.6", "claude-sonnet-5-6");
+    w.all[0].agents[0].models = vec![model("default", "Default", "claude-opus-5-6"), sonnet()];
+    w.app.desk.look_again();
+    w.rest();
+    w.app.desk.begin_with(0, "claude");
+    assert_eq!(begins_a_chat(&mut w).1.model.as_deref(), Some("default"));
+    w.all[0].agents[0].models = vec![model("opus", "Opus 5.6", "claude-opus-5-6"), sonnet()];
+    w.app.desk.look_again();
+    w.rest();
+    let (new, _) = begins_a_chat(&mut w);
+    assert_eq!(w.app.desk.wrong(new).map(|it| it.says), None);
+}
+
+/// Of the second reader, to the question of the lead: a list without my model says a line, and the message goes all the same,
+/// with my model.
+#[test]
+fn reader_a_model_that_is_not_in_the_list_holds_no_message_back() {
+    for agent in all_seven().iter().map(|it| &*it.name) {
+        let mut w = with_seven();
+        w.app.desk.begin_with(0, agent);
+        let own = begins_a_chat(&mut w).1;
+        w.all[0].agents.iter_mut().find(|it| it.name == agent).unwrap().models.remove(0);
+        w.app.desk.look_again();
+        w.rest();
+        let chat = w.app.desk.new_tab(Strip::Agent);
+        assert!(w.app.desk.wrong(chat).is_some());
+        w.app.desk.typed(chat, "Hello");
+        w.app.desk.send(chat, None);
+        w.rest();
+        assert!(w.app.desk.thing(chat).is_some(), "{agent}: it never went");
+        assert_eq!(w.app.desk.pick_of(chat), Some(own), "{agent}");
+        assert_eq!(w.app.desk.wrong(chat), None, "{agent}");
+    }
+}
+
+/// Of the second reader. A look that came back with no list at all, or an older engine without one, says nothing.
+#[test]
+fn reader_no_list_at_all_says_nothing_about_my_model() {
+    let mut w = with_seven();
+    w.app.desk.begin_with(0, "opencode");
+    w.all[0].agents.iter_mut().for_each(|it| it.models.clear());
+    w.app.desk.look_again();
+    w.rest();
+    let (new, _) = begins_a_chat(&mut w);
+    assert_eq!(w.app.desk.wrong(new), None);
+}
+
 /// The settings say it for new chats, with its model and how long it thinks. A chat that has one keeps it.
 #[test]
 fn what_i_choose_in_the_settings_is_for_new_chats_and_leaves_the_others() {
