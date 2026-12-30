@@ -287,11 +287,6 @@ impl Screen {
         screen
     }
 
-    /// The pretend agent goes on behind its `hold` of this name.
-    pub fn goes_on(&self, name: &str) {
-        std::fs::write(self.folder().join(name), "").unwrap();
-    }
-
     /// One picture.
     pub fn frame(&mut self) {
         // Its engine may have said something, which wakes a real window.
