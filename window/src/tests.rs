@@ -916,6 +916,48 @@ fn this_may_happen_before_the_first_picture_and_no_more() {
     assert_eq!(asked, [""; 0], "asked of the engine");
 }
 
+/// The window opens and what one left stands there with its words. Its engine is asked while the window is still being made: whoever
+/// asks with the first picture has the answer in the second.
+#[test]
+fn the_first_picture_has_the_words_of_the_session_and_nothing_moves_after_it() {
+    let mut s = Screen::new();
+    let lines: Vec<_> = (0..90).map(|n| format!("say Line {n}.")).collect();
+    s.does(InputEvent::Text(lines.join("\n")));
+    s.key(Key::Enter, Modifiers::default());
+    s.until("the last line", |s| s.says(".answer").contains("Line 89."));
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+    s.run(500.0);
+    let thing = s.window.nova.desk.front().thing().unwrap();
+    let data = s.data.clone();
+    drop(s);
+    let mut window = open(&data, false, 1);
+    let opens = window
+        .nova
+        .asked
+        .iter()
+        .filter(|up| matches!(up, nova_model::Up::Open { thing: it, .. } if *it == thing))
+        .count();
+    assert_eq!(opens, 1, "asked while nothing is drawn yet: {:?}", window.nova.asked);
+    let until = Instant::now() + Duration::from_secs(20);
+    while window.nova.desk.rows(thing) == 0 {
+        assert!(Instant::now() < until, "the engine never answered");
+        std::thread::sleep(Duration::from_millis(5));
+        window.nova.listen();
+    }
+    let mut s = Screen { window, now: 0.0, data, pictures: FrameState::default(), draws: None };
+    let stands = |s: &mut Screen| {
+        let all = s.all(".talk-row");
+        all.into_iter().map(|it| (s.window.ui.text_content(it), s.rect(it))).collect::<Vec<_>>()
+    };
+    s.frame();
+    let first = stands(&mut s);
+    assert!(first.iter().any(|(words, _)| words.contains("Line 89.")), "in the first picture: {}", s.text());
+    s.run(1500.0);
+    assert_eq!(stands(&mut s), first, "nothing fills in and nothing moves");
+    let opens = s.window.nova.asked.iter().filter(|up| matches!(up, nova_model::Up::Open { .. })).count();
+    assert_eq!(opens, 1, "and it was asked once");
+}
+
 /// It waits for what these threads make, and beside a busy build those for what has time get no turn.
 #[cfg(target_os = "macos")]
 #[test]
@@ -2122,7 +2164,7 @@ fn the_light_over_the_words_goes_on_where_it_is_when_an_answer_comes() {
     let mut all = vec![looks(&s)];
     std::fs::write(s.folder().join("go"), "").unwrap();
     // The clock of the window hardly goes while the other program answers, however long that takes.
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let end = std::time::Instant::now() + Duration::from_secs(20);
     let mut after = 0;
     while after < 100 {
         assert!(std::time::Instant::now() < end, "the answer never came: {:?}", all.last());
@@ -2133,7 +2175,7 @@ fn the_light_over_the_words_goes_on_where_it_is_when_an_answer_comes() {
         if all.last() != Some(&now) {
             all.push(now);
         }
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        std::thread::sleep(Duration::from_millis(2));
     }
     let back = all.windows(2).find(|it| it[1].0 < it[0].0 - 0.01 || it[1].0 > it[0].0 + 1.0);
     assert!(back.is_none(), "it jumped: {back:?}");
@@ -2177,10 +2219,10 @@ fn the_light_is_not_seen_again_when_shorter_words_come_as_it_leaves() {
         }
         let before = looks(&s);
         std::fs::write(s.folder().join("go"), "").unwrap();
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let end = std::time::Instant::now() + Duration::from_secs(20);
         while s.says(".talk-says") == nova_desk::words::WAITS {
             assert!(std::time::Instant::now() < end, "the answer never came");
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(2));
             s.now += 0.01;
             let now = s.now;
             s.frame_at(now);
@@ -2235,7 +2277,7 @@ fn the_light_over_the_words_stays_the_same_from_the_press_to_the_answer() {
             if new && (now.is_some() || !all.is_empty()) {
                 all.push(now);
             }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            std::thread::sleep(Duration::from_millis(1));
         }
         let mut said: Vec<_> = all.iter().map(|it| it.as_ref().map(|it| (&*it.1, it.2))).collect();
         said.dedup();
