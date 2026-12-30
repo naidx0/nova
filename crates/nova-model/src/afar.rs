@@ -136,6 +136,9 @@ pub enum ToDo {
         /// Also all that it started there. An older Nova stops it alone.
         #[serde(default, skip_serializing_if = "is_false")]
         all: bool,
+        /// Only a turn: a guest pressed it, and what the session left running is of its owner.
+        #[serde(default, skip_serializing_if = "is_false")]
+        turn: bool,
     },
     /// What whoever started it may do now.
     Rights {

@@ -428,9 +428,13 @@ pub fn perform(
         Act::Stop { thing } => {
             let mut row = thing_of(w, *thing)?;
             if !row.busy() {
+                if row.waits() && matches!(by, Who::Person(_)) {
+                    return refuse(NoCode::Forbidden, crate::rooms::NOT_THEIRS);
+                }
                 // Its turn is over, and what it waits for ends.
                 let all = crate::commands::left(w, *thing)?;
-                if all.is_empty() {
+                // What it does not wait for any more is not a guest's to end either.
+                if all.is_empty() || matches!(by, Who::Person(_)) {
                     let still = "Nova cannot stop what still runs here.";
                     return refuse(NoCode::Late, if row.waits() { still } else { "Nothing is running here." });
                 }

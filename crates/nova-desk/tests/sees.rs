@@ -15478,6 +15478,22 @@ fn command_wait_has_no_done_tick_in_the_list_or_parent() {
     }
 }
 
+/// What a session left running is of its owner, so a guest gets a Stop for a turn and for nothing else.
+#[test]
+fn a_guest_gets_no_stop_for_a_command_that_a_session_waits_for() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Build");
+    w.all[0].room = true;
+    w.all[0].change(t, |it| it.commands = vec!["a command".into()]);
+    w.app.link_anew(&mut w.all, 0);
+    w.rest();
+    assert!(w.app.desk.is_guest(t) && w.app.desk.entry(t).unwrap().sign == Sign::Waits);
+    assert!(!w.app.desk.can_stop(t), "it would do nothing");
+    w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Think });
+    w.rest();
+    assert!(w.app.desk.can_stop(t), "a turn is stopped by whoever may ask");
+}
+
 #[test]
 fn an_open_session_keeps_default_when_a_newer_one_arrives() {
     let mut w = World::new(1);

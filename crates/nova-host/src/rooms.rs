@@ -773,6 +773,8 @@ pub fn does(w: &mut Write, me: PersonId, act: &Act, nova: ThingId, here: impl Fn
 }
 
 const EARLIER: &str = "The agent still works on something from before the invitation. Try again when it is done.";
+/// Of what a session left running, when a guest presses Stop.
+pub const NOT_THEIRS: &str = "Only its owner can end what runs there.";
 const NOT_YOURS: &str = "You cannot do this in this room.";
 
 pub fn refused() -> Outcome {

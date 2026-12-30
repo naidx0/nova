@@ -382,10 +382,10 @@ fn works_on(is: &ToDo) -> bool {
     }
 }
 
-/// It is stopped there before anything that waits is done.
-fn wants_stop(w: &mut Write, host: HostId, thing: ThingId) -> Result<()> {
+/// It is stopped there before anything that waits is done. `turn`: only a turn, and nothing that it left.
+fn wants_stop(w: &mut Write, host: HostId, thing: ThingId, turn: bool) -> Result<()> {
     let waits = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
-    wants(w, host, thing, ToDo::Stop { thing, instead: waits, all: false })
+    wants(w, host, thing, ToDo::Stop { thing, instead: waits, all: false, turn })
 }
 
 /// It stops there with all that it started there, also when it rests itself. False: it works here.
@@ -393,7 +393,7 @@ pub fn stops_all(w: &mut Write, thing: ThingId) -> Result<bool> {
     let Some(it) = far(w, thing)? else { return Ok(false) };
     if shut(&it).is_none() {
         let waits = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
-        wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: true })?;
+        wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: true, turn: false })?;
         keeps(w, thing, &it)?;
     }
     Ok(true)
@@ -574,10 +574,15 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
             }
         }
         Act::Stop { .. } => {
-            if !w.thing(thing)?.is_some_and(|it| it.busy() || !it.commands.is_empty()) {
+            let (busy, left) = w.thing(thing)?.map_or((false, false), |it| (it.busy(), !it.commands.is_empty()));
+            let guest = matches!(by, Who::Person(_));
+            if !busy && !left {
                 return refuse(NoCode::Late, "Nothing is running here.");
             }
-            wants_stop(w, it.on.host.id, thing)?;
+            if !busy && guest {
+                return refuse(NoCode::Forbidden, crate::rooms::NOT_THEIRS);
+            }
+            wants_stop(w, it.on.host.id, thing, guest)?;
         }
         _ => there(w)?,
     }
@@ -664,7 +669,7 @@ pub fn at_it(w: &Write, thing: ThingId, item: ItemId) -> Result<bool> {
 /// The step of a plan that it does is to stop.
 pub fn stops(w: &mut Write, thing: ThingId) -> Result<()> {
     let Some(it) = far(w, thing)?.filter(|it| shut(it).is_none()) else { return Ok(()) };
-    wants_stop(w, it.on.host.id, thing)?;
+    wants_stop(w, it.on.host.id, thing, false)?;
     keeps(w, thing, &it)
 }
 
@@ -1718,7 +1723,7 @@ impl Host {
             _ => None,
         };
         let done = match it.is {
-            ToDo::Stop { thing, instead, all } => {
+            ToDo::Stop { thing, instead, all, turn } => {
                 let runs = self.write(Keep::Disk, |w| {
                     // What came on another line can still stand behind this one. It is not done any more.
                     for id in instead {
@@ -1727,17 +1732,19 @@ impl Host {
                         }
                     }
                     let mine = owner(w, thing)?.is_some_and(|it| it.host == from.id);
-                    let runs = mine && w.thing(thing)?.is_some_and(|it| it.busy() || !it.commands.is_empty());
+                    let runs = mine && w.thing(thing)?.is_some_and(|it| it.busy() || !turn && !it.commands.is_empty());
                     if !runs && !all {
                         // It rests already, which is what was wanted. When this comes again it is not about what came after.
                         w.keep(&kind, id, Some(&Outcome::Ok))?;
                     }
                     Ok(runs)
                 })?;
-                if all {
+                if all || turn && runs {
+                    // Only turns: what one left running stays.
+                    let deep = if all { 8 } else { 0 };
                     self.change(|w| {
                         let mine = owner(w, thing)?.is_some_and(|it| it.host == from.id);
-                        let orders = if mine { crate::door::stops(w, self, thing, 8)? } else { vec![] };
+                        let orders = if mine { crate::door::stops(w, self, thing, deep)? } else { vec![] };
                         w.keep(&kind, id, Some(&Outcome::Ok))?;
                         Ok((Outcome::Ok, orders))
                     })

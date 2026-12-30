@@ -870,7 +870,7 @@ fn stops(nova: &Nova, from: ThingId, it: &Helper) -> Option<Stops> {
     if nova.desk.thing(id)?.inside {
         nova.desk.stops_helper(id).map(|call| Stops::Call(from, call))
     } else {
-        Some(Stops::Turn(id))
+        nova.desk.can_stop(id).then_some(Stops::Turn(id))
     }
 }
 

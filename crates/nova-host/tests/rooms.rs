@@ -1458,3 +1458,36 @@ async fn a_guest_from_now_who_may_ask_finds_the_agent_that_answers_now() {
     owner.does(Act::Room(DoRoom::Let { guest: id, may: May::Write })).await;
     ada.until("only whom somebody asked", is(&["other"])).await;
 }
+
+/// A command that a session left is of the owner, whenever the guest came and whatever they see. Their Stop ends a turn.
+#[tokio::test]
+async fn gate_a_guest_who_presses_stop_ends_a_turn_and_no_command_that_a_session_left() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let waits = |seat: &Seat| rows(seat, thing).last().is_some_and(|it| !it.busy() && !it.commands.is_empty());
+    let (_, mut before) = house.guest(&mut owner, May::Ask, See::All, "Before").await;
+    assert_eq!(owner.says(thing, "@agent\nbehind npm test\nsay Half of it").await, Outcome::Ok);
+    owner.until("it waits", waits).await;
+    let (_, mut after) = house.guest(&mut owner, May::Ask, See::FromNow, "After").await;
+    let (_, mut whole) = house.guest(&mut owner, May::Ask, See::All, "Whole").await;
+    for ada in [&mut before, &mut after, &mut whole] {
+        ada.until("it waits", waits).await;
+        let no = ada.act(Act::Stop { thing }).await;
+        assert!(
+            matches!(&no, Outcome::No(no) if no.words == "Only its owner can end what runs there."),
+            "a guest ended what the owner runs: {no:?}"
+        );
+    }
+    assert!(waits(&owner), "{:?}", rows(&owner, thing).last());
+    // The owner's own Stop ends it.
+    owner.does(Act::Stop { thing }).await;
+    owner.until("it waits no more", |s| rows(s, thing).last().is_some_and(|it| it.commands.is_empty())).await;
+    let no = after.act(Act::Stop { thing }).await;
+    assert!(matches!(&no, Outcome::No(no) if no.words == "Nothing is running here."), "{no:?}");
+    // A turn that runs is stopped by a guest, as ever.
+    assert_eq!(owner.says(thing, "@agent\nsay At it\nhold\nsay Never this").await, Outcome::Ok);
+    after.until_said("At it").await;
+    after.does(Act::Stop { thing }).await;
+    owner.until("the turn is over", |s| rows(s, thing).last().is_some_and(|it| !it.busy())).await;
+    assert!(!owner.talk().iter().any(|it| it.1 == "Never this"), "{:?}", owner.talk());
+}
