@@ -615,9 +615,11 @@
    colour. As at the top it is a strip in the tone of the page and no mask, which draws the whole talk into a picture first. It
    is as wide as a row of the talk. */
 .box-above:has(> :is(.talk-now:not(.only-signs), .looks-now)):not(:has(> .over-view.open))::before {
-  content: ""; position: absolute; z-index: -1; left: -16px; right: var(--to-bar, -16px); top: -24px; bottom: -30px; pointer-events: none;
-  background: linear-gradient(to bottom, transparent, var(--page) 24px, var(--page) calc(100% - 22px), transparent);
+  content: ""; position: absolute; z-index: -1; left: -16px; right: var(--to-bar, -16px); top: -24px; bottom: var(--goes-on, -30px); pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--page) 24px, var(--page) calc(100% - var(--softly, 22px)), transparent);
 }
+/* A solid box shows nothing of it. */
+@media (prefers-reduced-transparency: reduce) { .box-above { --goes-on: 0px; --softly: 0px; } }
 /* In a narrow pane the bar one scrolls with is within that. */
 @container pane (max-width: 740px) { .box-above { --to-bar: -4px; } }
 /* One shape with the box: it stands on its straight edge, within its round corners, so that no two corners follow each other. */
