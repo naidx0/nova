@@ -49,7 +49,10 @@ jobs:
       # Where the code of others lies says no now and then. It is asked again, and what is built and tested is not.
       - name: fetch
         working-directory: ${{ matrix.at }}
-        run: for n in 1 2 3 4; do cargo fetch --locked && exit; sleep $((n * 10)); done; exit 1
+        # The kit has no lock file of its own and takes the window's.
+        run: |
+          locked=--locked; if [ ! -f Cargo.lock ]; then cp ../../Cargo.lock .; locked=; fi
+          for n in 1 2 3 4; do cargo fetch $locked && exit; sleep $((n * 10)); done; exit 1
       - if: runner.os == 'Windows'
         run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
       - if: matrix.what == 'start'
