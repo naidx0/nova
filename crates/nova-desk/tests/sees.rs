@@ -14097,6 +14097,27 @@ fn of_two_at_once_the_one_that_failed_stays_wrong() {
     assert!(reds(&w.0, w.1).is_empty(), "{:?}", w.sees());
 }
 
+/// How long one took and when the next began come from two clocks, and that of Windows moves on every 16 ms: one can seem to
+/// begin before the end of the one before it.
+#[test]
+fn one_right_behind_the_failure_puts_it_right() {
+    for (took, later) in [(20, 0), (20, 5), (900, 885)] {
+        let mut w = Works::new();
+        for state in [CallState::Failed, CallState::Done] {
+            let mut body = runs(Tool::Run, "npm test");
+            if let Body::Call(call) = &mut body {
+                (call.state, call.took) = (state, Some(took));
+            }
+            w.add(body);
+            // Each comes a second after the one before.
+            w.0.all[0].now += later - 1_000;
+        }
+        w.says("That is all.");
+        shut(&mut w, Why::Done);
+        assert!(reds(&w.0, w.1).is_empty(), "{took} and {later}: {:?}", w.sees());
+    }
+}
+
 /// A pipe hides how the tests ended, and not what they said.
 #[test]
 fn what_the_tests_say_counts_through_a_pipe() {
