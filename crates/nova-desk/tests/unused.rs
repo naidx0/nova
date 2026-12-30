@@ -271,7 +271,7 @@ fn the_first_line_explains_itself_and_has_the_choice_beside_it() {
     w.app.desk.bring_back_tidied();
     w.app.desk.tidy_after(24);
     w.rest();
-    here(&mut w, 1);
+    here(&mut w, 11);
     goes(&mut w, shop);
     later(&mut w, MINUTE);
     assert_eq!(

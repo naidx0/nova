@@ -2,7 +2,7 @@
 
 use nova_desk::{Ground, HERE, Strip, View};
 use nova_model::{Down, Row, ThingId};
-use stencil_ui::PointerButton;
+use stencil_ui::{Key, Modifiers, PointerButton};
 
 use crate::nova::{WALL, now};
 use crate::tests::Screen;
@@ -13,6 +13,7 @@ const LINE: &str = "#tidied:not(.bye)";
 fn three(s: &mut Screen) -> Vec<ThingId> {
     let all = ["Till", "Shop", "Stock"].map(|name| {
         s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
+        s.window.nova.focus_box();
         s.run(100.0);
         s.say(&format!("say {name} is right"));
         s.until("its answer", |s| {
@@ -81,6 +82,35 @@ fn what_went_by_itself_is_said_in_one_line_and_one_press_brings_it_back() {
     s.run(400.0);
     assert!(all.iter().all(|it| has_tab(&s, *it)) && s.all(LINE).is_empty());
     assert_eq!(s.window.nova.desk.front(), View::Thing(all[2]), "whoever is somewhere stays there");
+    WALL.set(None);
+}
+
+/// It stays for days, so it covers nothing that one reads: it lies in the foot, and not over what one opened.
+#[test]
+fn the_line_covers_no_words() {
+    let mut s = Screen::new();
+    let all = three(&mut s);
+    s.say(&format!("say {}", "It is all there.\\n\\n".repeat(40)));
+    s.until("it rests", |s| s.says(".answer").contains("all there") && s.window.nova.desk.running().is_empty());
+    went(&mut s, &all[..2]);
+    later(&mut s, 5_000);
+    for never in [true, false] {
+        s.run(400.0);
+        let top = s.rect(s.one(LINE))[1];
+        for it in s.all(".pane.on .talk-row, .box") {
+            let [_, y, _, h] = s.rect(it);
+            assert!(y + h <= top, "{never}: at {top}, over {}", s.window.ui.text_content(it));
+        }
+        if never {
+            s.window.nova.act(|d| d.tidy_after(12));
+        }
+    }
+    s.press("#settings");
+    s.run(400.0);
+    assert!(s.all(LINE).is_empty());
+    s.key(Key::Escape, Modifiers::default());
+    s.run(400.0);
+    assert_eq!(s.all(LINE).len(), 1);
     WALL.set(None);
 }
 
