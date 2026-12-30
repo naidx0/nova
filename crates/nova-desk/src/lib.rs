@@ -1975,9 +1975,12 @@ impl Desk {
             | View::Trace(thing)
             | View::Helpers(thing) => {
                 self.go(View::Thing(thing));
-                self.stand_beside(thing, view, true);
-                if view == View::Changes(thing) {
-                    self.places.find(view);
+                // It can have come back with that tab.
+                if !self.places.find(view) {
+                    self.stand_beside(thing, view, true);
+                    if view == View::Changes(thing) {
+                        self.places.find(view);
+                    }
                 }
             }
             // It comes only with its address: `opens_allow`.
