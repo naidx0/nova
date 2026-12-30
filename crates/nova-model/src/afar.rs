@@ -71,6 +71,12 @@ pub enum Helps {
         /// the two goes back to an older copy, nothing else would say it.
         #[serde(default)]
         waits: Vec<(ItemId, bool)>,
+        /// What whoever started each of them may do now. It counts before any order, whatever is known there.
+        #[serde(default)]
+        rights: Vec<(ThingId, Rights)>,
+        /// These do a step of a plan that is at work here, and no words for them are on their way.
+        #[serde(default)]
+        steps: Vec<ThingId>,
     },
 }
 
@@ -226,6 +232,8 @@ pub struct FarNews {
     pub steps: Vec<FarStep>,
     /// What from outside is in these talks. It counts before the items that stand here.
     pub outside: Vec<(ThingId, String)>,
+    /// All that these ever said comes anew. What is known of it is from a past that is not theirs any more.
+    pub anew: Vec<ThingId>,
     pub nick: Option<String>,
     pub rev: Option<Rev>,
 }
@@ -241,6 +249,16 @@ pub struct FarCame {
     pub now: Option<ItemId>,
     #[serde(default)]
     pub outside: Option<String>,
+    /// Where on that computer its files are, when there are some to look for.
+    #[serde(default)]
+    pub lies: Option<Files>,
+}
+
+/// Its own copy, or the project of all.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Files {
+    pub folder: String,
+    pub copy: bool,
 }
 
 /// Its agent says how the step of a plan went that it does.

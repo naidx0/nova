@@ -14,6 +14,12 @@ impl Write<'_> {
             .collect())
     }
 
+    /// Whether anything at all is in this project, or a plan works in it.
+    pub fn is_used(&self, space: nova_model::WorkspaceId) -> Result<bool> {
+        Ok(self.all::<nova_model::Thing>()?.iter().any(|it| it.workspace == space)
+            || self.plans()?.iter().any(|it| it.project == Some(space)))
+    }
+
     pub fn put_room(&mut self, mut room: Room) -> Result<()> {
         room.rev = self.news.rev;
         self.put(room.id.0, Row::Room(room))

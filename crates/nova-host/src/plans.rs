@@ -801,6 +801,8 @@ pub fn begins_there(
     match (own.or_else(|| usual.clone()), ready) {
         (None, _) => step.state = State::Stopped("Nobody was chosen to do it.".into()),
         (_, Err(why)) => step.state = State::Stopped(words::line(&why.words)),
+        // One that was written before this was refused.
+        (_, Ok(_)) if step.apart() => step.state = State::Stopped(NO_COPY.into()),
         (Some(pick), Ok((on, repo))) => {
             let (thing, item) = (ThingId::new(), ItemId::new());
             let start = tools::afar::Begin {
@@ -809,7 +811,7 @@ pub fn begins_there(
                 pick: crate::accounts::plain(&pick),
                 named: true,
                 part: None,
-                copy: step.apart(),
+                copy: false,
             };
             tools::afar::begins_there(w, &tools::afar::Home { me: &home, space, on, repo }, start)?;
             let behind =
@@ -826,6 +828,13 @@ pub fn begins_there(
     shows(w, home.id, &before, &it)?;
     Ok(orders)
 }
+
+/// It does a step that is at work.
+pub fn is_at_step(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(does(w, thing)?.is_some_and(|(_, step, _)| step.at_work()))
+}
+
+const NO_COPY: &str = "A step on another computer can have no copy of its own: what it changed would stay in that one.";
 
 /// Its agent works on another computer, and said there how the step went.
 pub fn says_from(w: &mut Write, thing: ThingId, is_done: bool, came: String) -> Result<()> {
@@ -1172,12 +1181,6 @@ fn fields((host, places): (&Host, &Places), me: &Me, step: &mut Step, one: &Want
             step.by = By::Helper(None);
         }
     }
-    if step.copy && step.elsewhere().is_some() {
-        return refuse(
-            NoCode::Invalid,
-            "A step on another computer can have no copy of its own: what it changed would stay in that one. Give copy: false.",
-        );
-    }
     let (agent, model, effort) = (given(one.agent.clone()), given(one.model.clone()), given(one.effort.clone()));
     let usual = if let Kind::Thread { pick: Some(pick) } = &me.thing.kind { Some(pick.agent.clone()) } else { None };
     if agent.is_some() || model.is_some() || effort.is_some() {
@@ -1195,6 +1198,10 @@ fn fields((host, places): (&Host, &Places), me: &Me, step: &mut Step, one: &Want
             (_, true) => step.by = By::Helper(None),
             (_, false) => step.by = By::Here,
         }
+    }
+    // Only now it is known who does it.
+    if step.copy && step.elsewhere().is_some() {
+        return refuse(NoCode::Invalid, format!("{NO_COPY} Give copy: false."));
     }
     Ok(())
 }
