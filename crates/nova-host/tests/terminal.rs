@@ -473,9 +473,11 @@ async fn what_a_command_says_is_told_however_wide_the_window_is() {
         pane.until("the prompt", |p| !p.screen().trim().is_empty()).await;
         let id = Uuid::now_v7();
         nova.runs(id, "echo one two three four five >&2");
-        let said = nova.until(id, Does::Over).await;
-        if said != ["one two three four five"] {
-            wrong.push((cols, said, pane.screen()));
+        let began = Instant::now();
+        let said = tokio::time::timeout(std::time::Duration::from_secs(9), nova.until(id, Does::Over)).await;
+        println!("LOOK {cols}: {said:?} after {} ms, {:?}", began.elapsed().as_millis(), pane.screen());
+        if said.as_deref() != Ok(&["one two three four five".to_owned()]) {
+            wrong.push((cols, format!("{said:?}"), pane.screen()));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
