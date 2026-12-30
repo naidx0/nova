@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use nova_desk::{File, Is, Line, Message, Need, Passed, Question, Row, RowId, Talk, Told, View, words};
+use nova_desk::{File, Is, Line, Message, Need, Passed, Question, Row, RowId, Talk, Told, View, sources, words};
 use nova_model::{
     Along, Changes, ItemId, Ms, NOT_LET, Plan, StepState, ThingId, Tool, What, Who,
     plans::DoPlan,
@@ -94,7 +94,7 @@ struct Shown {
     worked: Option<bool>,
     /// What the person said after an answer that let them choose.
     heard: Option<u64>,
-    /// What is known of the things that came out of a turn.
+    /// What is known of the things that came out of a turn, and of the sources that the words name.
     made: u64,
     /// What those are called who say something to each other here.
     passed: u64,
@@ -714,13 +714,27 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         ],
         before_files: told.is_none()
             && kind(&row.is) == "row-answer"
-            && nova.desk.row(thing, i + 1).is_some_and(|it| matches!(it.is, Is::Made(_) | Is::Saw(_))),
+            && nova
+                .desk
+                .row(thing, i + 1)
+                .is_some_and(|it| matches!(it.is, Is::Read { .. } | Is::Made(_) | Is::Saw(_))),
         told: told.as_ref().map(|it| it.newest),
         changed: if let Is::Work(it) = &row.is { changed(nova, thing, row.id, it) } else { None },
         worked,
         passed: if let Is::Passed { all, .. } = &row.is { names(nova, all) } else { 0 },
         leads: if let Is::Said(it) = &row.is { super::names::lead(nova, thing, it.files) } else { 0 },
-        made: if let Is::Made(it) = &row.is { crate::files::looks(nova, thing, row.id.item, it) } else { 0 },
+        made: match &row.is {
+            Is::Made(it) => crate::files::looks(nova, thing, row.id.item, it),
+            Is::Words { text, .. } => {
+                let mut hash = DefaultHasher::new();
+                let named = nova.desk.with_sources(thing, row.id.item, text);
+                if let Cow::Owned(it) = named {
+                    it.hash(&mut hash)
+                }
+                hash.finish()
+            }
+            _ => 0,
+        },
     };
     let old = doc.state::<Shown>(node).copied();
     if old == Some(shown) && doc.has_class(node, "in-line") == in_line {
@@ -802,7 +816,7 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
     let some = |all: &[&str]| all.iter().filter(|it| !it.is_empty()).copied().collect::<Vec<_>>().join(" ");
     match &row.is {
         Is::Said(it) => it.asked.map_or_else(|| it.text.into(), |asked| format!("{asked}\n{}", it.text)),
-        Is::Words { text, live } => all::plain(&words::drives(&nova.desk.answer_copy(thing, text, *live))),
+        Is::Words { text, live } => all::plain(&words::drives(&nova.desk.answer_copy(thing, row.id.item, text, *live))),
         Is::Work(it) => {
             let changes = it.changes.map_or_else(String::new, |it| words::lines(it.added, it.removed));
             let line = some(&[it.verb, &it.thing, &changes, it.came().unwrap_or_default()]);
@@ -843,6 +857,13 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
         }
         Is::Quiet { says, figure, .. } => some(&[says, figure]),
         Is::Saw(all) => all.iter().map(|it| crate::files::shot_called(nova, it)).collect::<Vec<_>>().join("\n"),
+        Is::Read { read, open } => {
+            if *open {
+                sources::in_words(read)
+            } else {
+                sources::pages_read(read)
+            }
+        }
         Is::Made(it) => it.made.iter().map(|it| plugs::called(it)).collect::<Vec<_>>().join("\n"),
         Is::Files(all) => {
             all.iter().map(|it| some(&[plugs::called(&it.path), &changed_lines(it)])).collect::<Vec<_>>().join("\n")
@@ -916,6 +937,7 @@ fn kind(is: &Is) -> &'static str {
         Is::Service { .. } => "row-service",
         Is::Change { .. } => "row-change",
         Is::Quiet { .. } => "row-quiet",
+        Is::Read { .. } => "row-read",
         Is::Made(_) => "row-made",
         Is::Saw(_) => "row-saw",
         Is::Files(_) => "row-files",
@@ -937,6 +959,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             _ = with(doc, node, thing, id, told, shown.worked, |doc, at| {
                 let waits = live.then(|| nova.flow.waits(id.item));
                 let text = if live { Cow::Borrowed(text) } else { pictures(nova, thing, text) };
+                let text = nova.desk.with_sources(thing, id.item, &text);
                 let text = words::citations(&text, live);
                 let text = nova.desk.by_name(thing, &text);
                 let text = &*words::short_links(&text);
@@ -1015,6 +1038,11 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         Is::Live { lines, alone } => {
             doc.toggle_class(node, "live-alone", alone);
             opened::live(doc, node, lines);
+        }
+        Is::Read { read, open } => {
+            _ = with(doc, node, thing, id, told, shown.worked, |doc, at| {
+                super::sources::draw(doc, at, (thing, id), read, open)
+            })
         }
         Is::Made(it) => {
             _ = with(doc, node, thing, id, told, shown.worked, |doc, at| {

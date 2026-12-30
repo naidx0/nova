@@ -175,6 +175,6 @@ fn a_phone_has_the_same_numbers_and_the_same_line() {
               [1] The ferry, 14 May 2026: https://harbour.example/ferry\n    Same text: https://copies.example/ferry\n\
               [3] Prices, 2 September 2026: https://town.example/prices\n\
               [4] Not there: https://town.example/old/ferry\n[5] Needs a sign-in: https://club.example/ferry\n\
-              2 lookups without Nova, which did not see what came: ferry prices";
+              2 lookups by the agent itself. Nova did not see what came of them: ferry prices";
     assert_eq!(all, is);
 }

@@ -32,7 +32,7 @@
 .told-copy > :last-child, .told-copy.copied > :first-child { display: none; }
 .told-copy.copied > :last-child { display: block; }
 /* The files stand right under the words, and it under them. One points at any of it. */
-.row-told:hover .told, .row-answer:hover + .row-told .told, .row-answer:hover + .row-fold + .row-told .told, .row-made:hover + .row-told .told, .row-answer:hover + .row-made + .row-told .told, .row-answer:hover + .row-saw + .row-told .told, .row-saw:hover + .row-told .told { --points: 1; opacity: 1; transition: opacity var(--goes) var(--lands) var(--rests); }
+.row-told:hover .told, .row-answer:hover + .row-told .told, .row-answer:hover + .row-fold + .row-told .told, .row-made:hover + .row-told .told, .row-read:hover + .row-told .told, .row-answer:hover + .row-made + .row-told .told, .row-answer:hover + .row-saw + .row-told .told, .row-saw:hover + .row-told .told { --points: 1; opacity: 1; transition: opacity var(--goes) var(--lands) var(--rests); }
 /* What was true then says when that was. The row itself knows that: asked for with :has(), each row that comes has all styled anew. */
 .row-large.row-told .told, .row-large.row-whole:not(.row-told) + .row-told .told { opacity: 1; }
 /* In Nova's talk a bubble takes the room a chart or cards need. */
@@ -83,6 +83,13 @@
 /* What opens is a word of its sentence in the pale blue, with the sign of what it is. No line ends between the two: what stands there is a space that does not break. */
 .answer .md .link-to { color: var(--link); font: inherit; cursor: pointer; }
 .answer .md .link-to.did-line { color: var(--words3); cursor: default; text-decoration: none; }
+/* The number of a source, as small as a footnote: a hand finds it by the room around it. */
+.cites { display: inline-block; min-width: 17px; padding: 0 5px; border-radius: var(--r-pill); background: var(--soft); font: 500 11.5px/16px 'Geist'; font-variant-numeric: tabular-nums; text-align: center; color: var(--words2); }
+.answer .md .link-to.cites { position: relative; vertical-align: 2px; font: 500 11.5px/16px 'Geist'; color: var(--words2); }
+.answer .md .link-to.cites:hover { background: var(--soft-on); color: var(--words); text-decoration: none; }
+.answer .md .link-to.cites::after { content: ""; position: absolute; inset: -5px -3px; }
+/* No page of it was read, or nobody knows yet. */
+.cites.cites-not, .answer .md .link-to.cites.cites-not { background: none; box-shadow: inset 0 0 0 1px var(--soft-on); color: var(--words3); cursor: default; }
 .answer .md .link-to.offered { padding: 3px 10px; border-radius: var(--r-pill); background: var(--soft); color: var(--words); }
 .answer .md .link-to.offered:hover { background: var(--soft-on); text-decoration: none; }
 .answer .md .link-to:hover { text-decoration: underline; text-decoration-color: currentColor; }
@@ -536,6 +543,24 @@
 /* Something newer stands there: it rolls up from its lower edge, over the line that it is now. */
 .thinks-row.bye { position: absolute; left: 0; right: 0; transform: translate(var(--was, 0px, 0px)); opacity: 0; pointer-events: none; transition: opacity var(--slides) var(--lands); }
 .thinks-words.bye { opacity: 0; transition: opacity var(--goes) var(--lands); }
+
+/* What was read for an answer that names it. */
+.row-read { padding-bottom: 14px; }
+.row-read.row-told { padding-bottom: 34px; }
+.read-line .ico { flex: none; }
+.read-against { margin: 4px 0 8px; padding: 8px 12px; border-radius: var(--r-row); background: var(--under); }
+.read-head { display: flex; align-items: center; gap: 7px; min-height: 22px; font: var(--second); color: var(--words3); }
+.read-all { max-height: 360px; margin: 4px -12px 0; padding: 0 12px 4px; }
+.read-all > .read-head { margin-top: 8px; }
+.act.read-one { display: flex; align-items: center; justify-content: flex-start; gap: 9px; width: 100%; min-width: 0; height: 28px; padding: 0; font: var(--work); color: var(--words); text-align: left; }
+.act.read-one:hover { color: var(--words); background: none; }
+.act.read-one:hover .read-name { text-decoration: underline; }
+.read-n { flex: none; display: grid; justify-items: center; min-width: 26px; }
+.read-name { flex: 0 1 auto; min-width: 0; }
+.read-site { flex: none; max-width: 38%; padding-left: 4px; color: var(--words3); font: var(--second); }
+.read-when { flex: none; margin-left: auto; padding-left: 8px; color: var(--words3); font: var(--second); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.read-one:is(.read-copy, .read-no) .read-name { color: var(--words3); }
+.read-own { height: 24px; margin: 0; padding-left: 35px; font: var(--work); line-height: 24px; color: var(--words2); }
 
 .row-made { padding-top: 4px; }
 /* A file belongs to the answer directly above it. Keep one gap between them. */

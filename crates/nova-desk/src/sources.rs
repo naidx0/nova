@@ -172,7 +172,10 @@ pub fn in_words(read: &Read) -> String {
 
 /// What an agent looked up past Nova.
 pub fn looked_up(read: &Read) -> String {
-    format!("{} without Nova, which did not see what came", many(read.own.many as usize, "lookup", "lookups"))
+    format!(
+        "{} by the agent itself. Nova did not see what came of them",
+        many(read.own.many as usize, "lookup", "lookups")
+    )
 }
 
 /// The words for whoever takes them elsewhere: the numbers alone.
