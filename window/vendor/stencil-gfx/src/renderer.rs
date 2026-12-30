@@ -2106,7 +2106,7 @@ impl Pipelines {
 	/// variants, without delaying startup. Notifies windows as each effect
 	/// lands so any frame that skipped an effect redraws at once.
 	#[cfg(native)]
-	pub(crate) fn warm_rest(&self, device: &gpu::Device) {
+	pub(crate) fn warm_rest(&self, device: &gpu::Device, msaa: bool) {
 		let _span = tracing::debug_span!("warm_rest").entered();
 		let pipes = self;
 		#[cfg(windows)]
@@ -2160,8 +2160,13 @@ impl Pipelines {
 		tasks.push(Task::Turbulence);
 		#[cfg(all(windows, feature = "custom-gpu"))]
 		tasks.push(Task::Nodes);
+		// Nova: not where nobody will ask for it ([`crate::GpuOptions::never_msaa`]).
 		#[cfg(windows)]
-		tasks.push(Task::Msaa);
+		if msaa {
+			tasks.push(Task::Msaa);
+		}
+		#[cfg(not(windows))]
+		let _ = msaa;
 		stencil_thread::fan_out(stencil_thread::Qos::User, tasks, |task| match task {
 			Task::Glass => {
 				pipes.glass(device);

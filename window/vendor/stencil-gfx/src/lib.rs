@@ -1596,7 +1596,7 @@ impl Gpu {
 		if self.first_frame_first {
 			pipes.after_first_frame(&self.device);
 		}
-		pipes.warm_rest(&self.device);
+		pipes.warm_rest(&self.device, !self.never_msaa);
 	}
 
 	/// Announces a [`Self::warm`] on another thread: until it finishes,
