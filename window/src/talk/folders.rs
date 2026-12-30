@@ -296,10 +296,20 @@ fn written(typed: &str) -> Option<PathBuf> {
     (!is_far(typed) && path.is_absolute()).then_some(path)
 }
 
-/// What was pasted, as a path: without its quotes, and out of the address of a file.
+/// What was pasted, as a path: without its quotes, and out of the address of a file. An address can name the computer: this
+/// one, or another one in the network.
 fn meant(typed: &str) -> Cow<'_, str> {
     let typed = unquote(typed);
-    file_path(typed).map_or(typed.into(), Cow::from)
+    let host = typed.strip_prefix("file://").and_then(|it| it.split_once('/')).map_or("", |it| it.0);
+    let path = if host.eq_ignore_ascii_case("localhost") {
+        file_path(&typed.replacen(host, "", 1))
+    } else if host.is_empty() || host.contains([':', '~']) {
+        // `C:` is no name of a computer.
+        file_path(typed)
+    } else {
+        file_path(typed).map(|it| format!("//{it}"))
+    };
+    path.map_or(typed.into(), Cow::from)
 }
 
 /// A terminal puts this sign before a gap and all else that means something to it: `Tea\ shop`.
