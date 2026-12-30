@@ -181,6 +181,18 @@ fn trouble(data: &Path, why: &std::io::Error) -> String {
     format!("Nova cannot use the folder {}: {why}", data.display())
 }
 
+/// For `window/tests/starts.py`: when the first greeting of the engine here came, and the first words of a session.
+#[cfg(feature = "measure")]
+fn marks(road: &str, all: &[Down], [greeting, words]: [&'static str; 2]) {
+    let says = |name, like: fn(&Down) -> bool| {
+        if road == HERE && all.iter().any(like) {
+            stencil_window::perf::launch_mark(name);
+        }
+    };
+    says(greeting, |it| matches!(it, Down::Welcome { .. }));
+    says(words, |it| matches!(it, Down::Items { .. }));
+}
+
 impl Nova {
     pub fn open(start: Start) -> Result<Self, String> {
         let mut nova = Self::numbered(start.data, start.small, start.no)?;
@@ -190,6 +202,8 @@ impl Nova {
         }
         let engine = Engine::of(&nova.data, start.program, start.pretend).map_err(|why| trouble(&nova.data, &why))?;
         let name = if start.small { nova_model::SMALL } else { "window" };
+        #[cfg(feature = "measure")]
+        stencil_window::perf::launch_mark("called");
         nova.link(HERE, |hear| Talk::start_as(name, engine, hear));
         nova.focus_box();
         Ok(nova)
@@ -668,6 +682,8 @@ impl Nova {
             let road = of.clone();
             #[cfg(feature = "harness")]
             crate::replay::keeps(&road, &all);
+            #[cfg(feature = "measure")]
+            marks(&road, &all, ["greeted", "answered"]);
             post.send(move |nova| {
                 // An old listener can still have a greeting or a receipt waiting in the window.
                 if nova.talks.get(&road).is_some_and(|it| Arc::ptr_eq(&it.wake, &link)) {
@@ -731,6 +747,8 @@ impl Nova {
     }
 
     pub(crate) fn hear(&mut self, road: &str, all: Vec<Down>) {
+        #[cfg(feature = "measure")]
+        marks(road, &all, ["met", "read"]);
         let mut rest = vec![];
         for down in all {
             match down {
@@ -999,6 +1017,10 @@ impl Nova {
                     #[cfg(test)]
                     self.asked.push(up.clone());
                     if let Some(talk) = self.talks.get(&road) {
+                        #[cfg(feature = "measure")]
+                        if road == HERE && matches!(up, Up::Open { .. }) {
+                            stencil_window::perf::launch_mark("asked");
+                        }
                         talk.say(self.desk.host_on(&road), up);
                     }
                 }
