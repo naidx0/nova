@@ -105,8 +105,20 @@ impl Reel {
 
     /// Words as they come: the first with their item, and all of them once more at the end.
     fn streams(&mut self, what: &str, text: &str, body: impl Fn(String, Option<Ms>) -> Body) {
+        self.streams_in(what, text, &LETTERS, &PAUSES, body);
+    }
+
+    /// The same in pieces of so many letters, so many milliseconds apart.
+    fn streams_in(
+        &mut self,
+        what: &str,
+        text: &str,
+        letters: &[usize],
+        pauses: &[f64],
+        body: impl Fn(String, Option<Ms>) -> Body,
+    ) {
         let ((id, n), began, mut had) = (self.next(), self.at, 0);
-        for (letters, pause) in LETTERS.iter().cycle().zip(PAUSES.iter().cycle()) {
+        for (letters, pause) in letters.iter().cycle().zip(pauses.iter().cycle()) {
             let to = text.ceil_char_boundary((had + letters).min(text.len()));
             if had == 0 {
                 self.item(&format!("{what} begins"), id, n, body(text[..to].into(), None));
@@ -574,6 +586,9 @@ fn bytes(s: &mut Screen) -> Vec<u8> {
     unsafe { std::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), pixels.len() * 4) }.to_vec()
 }
 
+/// Each system has its own.
+const H264: &str = if cfg!(target_os = "macos") { "h264_videotoolbox" } else { "libx264" };
+
 /// With `pictures` it is drawn, which takes minutes. Without there are the numbers.
 fn film(wide: f32, high: f32, pictures: bool) {
     film_of(&format!("film-{wide}"), wide, high, pictures, turn);
@@ -609,7 +624,7 @@ fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mu
                 "-i",
                 "-",
             ])
-            .args(["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-c:v", "h264_videotoolbox", "-b:v", "24M"])
+            .args(["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-c:v", H264, "-b:v", "24M"])
             .args(["-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"])
             .args(["-movflags", "+faststart"])
             .arg(folder.join(format!("{name}.mp4")))
@@ -741,5 +756,24 @@ fn photos_of_a_turn() {
         }
         WALL.set(None);
         assert!(moments.is_empty() && due.is_none(), "{look}: {moments:?}");
+    }
+}
+
+/// The same answer from an agent that sends a line each half second, as it came until 0.0.10 and as it comes now: two films
+/// of the same length, to lay side by side.
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_words_before_and_now() {
+    for (name, before) in [("words-before", true), ("words-now", false)] {
+        crate::flow::AS_BEFORE.set(before);
+        film_of(name, 860.0, 900.0, true, |s| {
+            let mut reel = begins(s);
+            reel.works(Work::Write);
+            reel.streams_in("answer", ANSWER, &[120], &[500.0], |text, took| Body::Words {
+                text,
+                done: took.is_some(),
+            });
+            reel
+        });
     }
 }
