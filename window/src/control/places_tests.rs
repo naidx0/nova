@@ -137,6 +137,33 @@ fn after_pairing_one_sees_what_works_here_what_needs_the_other_and_what_wants_a_
     a.run(16.0);
 }
 
+/// The question about the way back lies over the list. Whichever answer it gets, what works here now stands there from its top.
+#[test]
+fn after_either_answer_the_list_stands_at_its_top() {
+    let site = Orchard::open();
+    for answer in ["#yes", "#yes-no"] {
+        for (wide, high) in [(860.0, 560.0), (1440.0, 900.0)] {
+            let (mut a, mut b) = two(&site, false);
+            b.window.ui.set_viewport(wide, high, 1.0);
+            b.until("the question", |s| !s.all(answer).is_empty());
+            b.until("what the Desk has", |s| under(s, THERE).len() == 3);
+            b.run(600.0);
+            // Somebody looked further down behind it, or a row came in over what they saw.
+            let last = b.all(".plugs h2").pop().unwrap();
+            b.window.ui.scroll_into_view(last, stencil_ui::ScrollBlock::End);
+            b.run(300.0);
+            b.press(answer);
+            b.until("no question any more", |s| s.all(".yes-title").is_empty());
+            b.run(600.0);
+            let set = b.rect(b.one(".set .scrolls"));
+            let first = b.rect(b.one("#works-here h2"));
+            let from = first[1] - set[1];
+            assert!((0.0..200.0).contains(&from), "{answer} at {wide}: {first:?} in {set:?}");
+            a.run(16.0);
+        }
+    }
+}
+
 /// On a computer where nobody can answer yet, the ones of the other computer stand over the question for a plan.
 #[test]
 fn a_first_page_offers_who_works_on_the_other_computer() {
@@ -399,6 +426,20 @@ fn pictures_of_what_works_where() {
     for look in ["night", "black"] {
         b.window.nova.act(|d| _ = d.set("frame", look));
         b.shots(&format!("works-first-{look}"), &[(860.0, 900.0), (1440.0, 900.0), (480.0, 480.0)], 500.0);
+    }
+    a.run(16.0);
+
+    // What one sees once Allow is pressed.
+    let (mut a, mut b) = two(&site, false);
+    b.until("the question", |s| !s.all("#yes").is_empty());
+    b.until("what the Desk has", |s| !s.window.nova.desk.servers().is_empty());
+    b.run(1_000.0);
+    b.press("#yes");
+    b.until("no question any more", |s| s.all(".yes-title").is_empty());
+    b.over_nothing();
+    for look in ["night", "black"] {
+        b.window.nova.act(|d| _ = d.set("frame", look));
+        b.shots(&format!("works-allowed-{look}"), &[(860.0, 900.0), (1440.0, 900.0)], 500.0);
     }
     a.run(16.0);
 

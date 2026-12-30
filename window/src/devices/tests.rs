@@ -638,6 +638,25 @@ fn setup_here_starts_on_the_paired_computer_and_keeps_the_local_draft() {
     a.until("the session ran there", |s| s.window.nova.desk.thing(session).is_some());
 }
 
+/// Both fields began well inside their card and ended at its very edge.
+#[test]
+fn the_fields_for_a_link_have_the_same_margin_on_both_sides() {
+    let mut s = Screen::new();
+    connected(&mut s);
+    for (wide, high) in [(480.0, 700.0), (860.0, 700.0), (1440.0, 900.0)] {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        super::join(&mut s.window.nova);
+        s.until("the fields", |s| !s.all("#join-link").is_empty());
+        s.run(400.0);
+        let card = s.rect(s.window.ui.query_all(".connect").unwrap()[0]);
+        for id in ["#join-link", "#join-digits"] {
+            let it = s.rect(s.one(id));
+            let [left, right] = [it[0] - card[0], card[0] + card[2] - it[0] - it[2]];
+            assert!(left > 0.0 && (left - right).abs() <= 0.5, "{id} at {wide}: {left} and {right}");
+        }
+    }
+}
+
 /// It comes from anywhere, so it only fills in what one would paste. The digits and the yes stay with the person.
 #[test]
 fn a_pressed_link_opens_the_sheet_with_it_and_sends_nothing_before_the_sixth_digit() {
