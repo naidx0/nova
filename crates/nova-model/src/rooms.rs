@@ -328,4 +328,16 @@ mod tests {
         assert_eq!(all("(@Codex)"), ["Codex"]);
         assert!(all("me@one.example, npm i @types/node, a @ b, @@agent, x/@agent").is_empty());
     }
+
+    /// A file on Windows begins with the letter of its drive.
+    #[test]
+    fn a_drive_is_nobody() {
+        let all = |text: &str| calls(text).map(String::from).collect::<Vec<_>>();
+        for path in ["C:/plans/note.txt", "C:\\plans\\note.txt", "d:/note.txt", "d:\\note.txt"] {
+            assert!(all(&format!("@{path}")).is_empty(), "{path} at the beginning");
+            assert_eq!(all(&format!("Look at @{path}, @agent")), ["agent"], "{path} in the middle");
+        }
+        assert_eq!(all("@d: look"), ["d"]);
+        assert_eq!(all("@d:look, @pretend:/ and @d"), ["d", "pretend", "d"]);
+    }
 }

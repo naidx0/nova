@@ -1222,3 +1222,27 @@ async fn a_guest_hears_one_answer_for_all_that_are_not_in_the_room() {
         ada.until_over().await;
     }
 }
+
+/// The letter of a drive is nobody: a guest who names a file of Windows is heard, and the agent gets all of the words.
+#[tokio::test]
+async fn a_file_of_windows_is_nobody_and_stays_whole() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let told = |n: usize| house.log().lines().filter(|l| l.starts_with("say ")).nth(n).unwrap().to_owned();
+    // It waits since before somebody else was here, and nobody looked then whom it begins with.
+    owner.says(thing, "type 300").await;
+    let early = say(thing, "@C:/plans/note.txt what is this?\nsay early", How::Next);
+    owner.does(early).await;
+    let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    owner.until_said("early").await;
+    assert!(told(1).contains("@C:/plans/note.txt what is this?"), "{}", told(1));
+    owner.until_over().await;
+    for path in ["C:/plans/note.txt", "c:\\plans\\note.txt"] {
+        assert_eq!(ada.says(thing, &format!("Look at @{path}")).await, Outcome::Ok);
+        assert_eq!(ada.says(thing, &format!("@{path}")).await, Outcome::Ok);
+    }
+    assert_eq!(asked(&house), 2, "{}", house.log());
+    owner.says(thing, "@C:/plans/note.txt what is this, @agent?\nsay late").await;
+    owner.until_said("late").await;
+    assert!(told(2).contains("@C:/plans/note.txt what is this, @agent?"), "{}", told(2));
+}
