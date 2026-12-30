@@ -181,6 +181,8 @@ impl Window {
     async fn whole(&mut self, thing: ThingId) -> Vec<String> {
         self.desk.go(View::Thing(thing));
         self.says();
+        // On a busy machine a page can take longer than any silence that one would wait for.
+        self.until("all of it up to its end", |w| w.desk.is_all_here(thing)).await;
         self.rests(150).await;
         while self.desk.around(thing).older {
             let had = self.rows(thing).len();

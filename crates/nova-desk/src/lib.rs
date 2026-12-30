@@ -3380,6 +3380,11 @@ impl Desk {
         Some(at + SLOW - self.now)
     }
 
+    /// It is open, and nothing that was asked for between what is loaded of it and its end is still on its way.
+    pub fn is_all_here(&self, thing: ThingId) -> bool {
+        self.chat(thing).is_some_and(|c| c.open && c.loaded() && !c.lacks())
+    }
+
     /// The person is near the first row.
     pub fn scrolled_up(&mut self, thing: ThingId) {
         self.ask_older(thing, PAGE);
