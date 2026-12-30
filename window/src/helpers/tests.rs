@@ -106,6 +106,54 @@ fn a_line_says_who_it_is_and_what_it_does_in_one_word() {
     assert!(s.all(".helpers textarea").is_empty(), "who wants to say something to all says it to the session");
 }
 
+/// The block in the talk counts what the lines beside it say, however they are. Who was set aside is no failure in either.
+#[test]
+fn the_block_in_the_talk_counts_what_the_lines_beside_it_say() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 5);
+    away(&mut s);
+    let agree = |s: &Screen| {
+        let words = s.each(".helpers-word");
+        let mut lines = std::collections::BTreeMap::new();
+        for it in &words {
+            let part = match it.as_str() {
+                "Needs you" => "needs you",
+                "Waiting" => "wait",
+                "Done" => "done",
+                "Failed" => "failed",
+                "Stopped" => "stopped",
+                "Set aside" => "set aside",
+                _ => "at work",
+            };
+            *lines.entry(part.to_owned()).or_insert(0) += 1;
+        }
+        let head = format!("{}, {}", s.says(".job-asks").trim(), s.says(".job-done").trim());
+        let parts = head.split(", ").filter_map(|it| it.trim().split_once(' '));
+        let block = parts.map(|(many, says)| {
+            let says = if says == "waits" { "wait" } else { says };
+            (says.to_owned(), many.parse::<i32>().unwrap())
+        });
+        assert_eq!((s.says(".job-name").as_str(), block.collect()), ("5 helpers", lines), "{head}: {words:?}");
+        words
+    };
+    agree(&s);
+    turns(&mut s, &who[3..], 700, |it| it.waits = true);
+    agree(&s);
+    turns(&mut s, &who[..1], 701, |it| it.mark = Mark::Asks);
+    agree(&s);
+    turns(&mut s, &who[1..2], 702, done);
+    agree(&s);
+    turns(&mut s, &who[2..3], 703, |it| it.mark = Mark::Stopped);
+    agree(&s);
+    turns(&mut s, &who[4..], 704, |it| (it.waits, it.mark, it.line) = (false, Mark::Seen, nova_model::STOPPED.into()));
+    let words = agree(&s);
+    assert!(words.contains(&"Failed".into()) && words.contains(&"Stopped".into()), "{words:?}");
+    turns(&mut s, &who[2..3], 705, |it| (it.settled, it.without) = (true, true));
+    let words = agree(&s);
+    assert!(words.contains(&"Set aside".into()) && !words.contains(&"Failed".into()), "{words:?}");
+}
+
 /// Where the talk is painted, picture by picture, for as long as it is there.
 fn way(s: &mut Screen) -> Vec<f32> {
     let mut all = vec![];

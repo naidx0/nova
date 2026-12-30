@@ -1177,8 +1177,10 @@ fn a_tab_has_the_sign_that_its_session_has_in_the_list() {
         let (tab, row) = (tab_of(&s, *id), s.window.ui.get_element_by_id(&format!("side-{id}")).unwrap());
         assert_eq!(s.window.ui.text_content(s.part(tab, ".fades")), name);
         let sign = |of: NodeId, at: &str| s.window.ui.query_all_in(of, at).unwrap().first().copied();
-        let (here, there) =
-            (sign(tab, ".sign :is(.mark > :not(.rests) .ico, .glyph)"), sign(row, ".end :is(.ico, .glyph)"));
+        let (here, there) = (
+            sign(tab, ".sign :is(.mark > :not(.rests) .ico, .glyph)"),
+            sign(row, ".stands :is(.ico:not(.idle), .glyph)"),
+        );
         let looks = |it: Option<NodeId>| it.map(|it| (color(&s, it), s.window.ui.has_class(it, "glyph")));
         assert_eq!(looks(here), looks(there), "{how}");
         signs.extend(here.map(|it| (how, color(&s, it))));
