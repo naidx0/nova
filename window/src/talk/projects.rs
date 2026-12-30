@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use nova_desk::{Computer, HERE, Paper, Show, Strip, View};
 use nova_model::files::{fits, names, same, words};
-use nova_model::{ThingId, WorkspaceId};
+use nova_model::{Thing, ThingId, WorkspaceId};
 use stencil_kit::MenuItem;
 use stencil_kit::components::MenuChild;
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, ui};
@@ -195,8 +195,10 @@ fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
     };
     projects.retain(|it| !nova.see::<Gone>().0.contains(&it.id));
     let mut last: HashMap<_, _> = HashMap::new();
-    // The lists of the desk leave out what stands in a tab, and that is where one works.
-    for it in nova.desk.things() {
+    // The lists of the desk leave out what stands in a tab, and that is where one works. A helper and a run of a routine work
+    // where nobody has to have been.
+    let own = |it: &&Thing| it.is_thread() && !it.inside && it.from.is_none() && !nova.desk.by_itself(it);
+    for it in nova.desk.things().filter(own) {
         let at = last.entry(it.workspace).or_insert(it.touched);
         *at = it.touched.max(*at);
     }
