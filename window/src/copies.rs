@@ -4,11 +4,35 @@
 
 use std::time::{Duration, Instant};
 
+use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+
+use crate::nova::Post;
+
 /// So long after it the kit has given up, also on a slow computer.
 const WAITS: Duration = Duration::from_secs(1);
 const EACH: Duration = Duration::from_millis(50);
 
 pub const HELD: &str = "Not copied: another program holds the clipboard. Copy it again.";
+
+/// Right before the kit hands it to the system. That happens on another thread, so nobody waits here.
+pub fn watches(post: Post) {
+    let before = changes();
+    std::thread::spawn(move || {
+        let end = Instant::now() + WAITS;
+        while changes() == before {
+            if Instant::now() > end {
+                return post.send(|nova| nova.tell(HELD));
+            }
+            std::thread::sleep(EACH);
+        }
+    });
+}
+
+/// How often the clipboard was written since the computer began. None when the system does not let us know.
+fn changes() -> Option<u32> {
+    // SAFETY: it takes nothing and opens nothing.
+    Some(unsafe { GetClipboardSequenceNumber() }).filter(|it| *it != 0)
+}
 
 #[cfg(test)]
 mod tests {

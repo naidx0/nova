@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use nova_desk::{Desk, Out, Over, Show, Strip, View, words};
 use nova_model::terminal::TerminalUp;
 use nova_model::{Act, Down, Ms, SiteMay, ThingId, Up};
-use stencil_ui::{Document, ScrollBlock};
+use stencil_ui::{ClipboardData, Document, ScrollBlock};
 use stencil_window::system::{OpenDialog, SaveDialog};
 use stencil_window::{Host, Wake};
 
@@ -392,6 +392,17 @@ impl Nova {
 
     pub fn copy(&mut self, text: String) {
         self.later(move |doc, _| doc.copy(text));
+    }
+
+    /// The same for pictures, files and drawings, which the document cannot copy.
+    pub fn copy_data(&mut self, data: ClipboardData) {
+        #[cfg(windows)]
+        let post = self.post();
+        self.system(move |host| {
+            #[cfg(windows)]
+            crate::copies::watches(post);
+            host.set_clipboard(&data);
+        });
     }
 
     /// A page in the person's own browser. `failed` when there is none that opens.
