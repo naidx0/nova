@@ -1493,7 +1493,7 @@ fn the_slim_list_is_one_column_of_letters_with_the_same_sessions_signs_and_place
     assert!(sx + sw + 8.0 <= x + w, "the sign ends at {}, the list at {}", sx + sw, x + w);
     // A reader hears all of it.
     let heard = attr(&s, s.one(&format!("#side-{}", all[1])), "aria-label");
-    assert!(heard.contains("Fix the address") && heard.contains("Error"), "{heard}");
+    assert!(heard.contains("Fix the address") && heard.contains("Failed"), "{heard}");
     // A press goes there, and the same key brings the names back, as wide as they were.
     s.press(&format!("#side-{}", all[1]));
     assert_eq!(s.window.nova.here(), Some(all[1]));
