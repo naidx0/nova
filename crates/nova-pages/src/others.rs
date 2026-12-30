@@ -23,6 +23,7 @@ const LARGE: u64 = 64 << 20;
 const THEIRS: i64 = 11_644_473_600_000;
 
 const STRANGE: &str = "That is no file of bookmarks, of visited pages or of passwords from a browser.";
+const MIXED: &str = "This file names a column twice or mixes two programs, so Nova took nothing from it.";
 const TOO_MUCH: &str = "This file holds more than a browser saves, so Nova did not open it.";
 
 /// A page of another browser. `times` is 0 for one that was only marked.
@@ -50,7 +51,7 @@ pub struct Brought {
     pub pages: Vec<Page>,
     /// And how many lines were for no site.
     pub logins: Option<(Vec<Login>, usize)>,
-    /// What is in there too, and what Nova takes nothing of: cards, codes, extensions. And how many.
+    /// What is in there too, and what Nova takes nothing of: cards, codes, notes, extensions. And how many.
     pub stays: Vec<(&'static str, usize)>,
 }
 
@@ -82,23 +83,27 @@ impl Brought {
             self.leaves("extensions", saved.extensions.len());
             return self.pages.len() > had || !saved.payment_cards.is_empty() || !saved.extensions.is_empty();
         }
-        let Some((all, left, codes)) = logins(begin) else { return false };
-        self.leaves("codes", codes);
+        let Some(all) = logins(begin) else { return false };
+        all.stays.into_iter().for_each(|(what, many)| self.leaves(what, many));
         let its = self.logins.get_or_insert_default();
-        its.0.extend(all);
-        its.1 += left;
+        its.0.extend(all.logins);
+        its.1 += all.left;
         true
     }
 
     fn leaves(&mut self, what: &'static str, many: usize) {
-        match self.stays.iter_mut().find(|it| it.0 == what) {
-            Some(it) => it.1 += many,
-            None if many > 0 => {
-                self.stays.push((what, many));
-                self.stays.sort_unstable();
-            }
-            None => {}
+        leaves(&mut self.stays, what, many);
+    }
+}
+
+fn leaves(stays: &mut Vec<(&'static str, usize)>, what: &'static str, many: usize) {
+    match stays.iter_mut().find(|it| it.0 == what) {
+        Some(it) => it.1 += many,
+        None if many > 0 => {
+            stays.push((what, many));
+            stays.sort_unstable();
         }
+        None => {}
     }
 }
 
@@ -316,14 +321,21 @@ pub fn from_file(file: &Path) -> Result<Brought, String> {
         return Err(TOO_MUCH.into());
     }
     let bytes = reads(file).map(Zeroizing::new).ok_or(STRANGE)?;
-    let (mut all, mut any) = (Brought::default(), false);
+    let (mut all, mut any, mut mixed) = (Brought::default(), false, false);
+    let mut takes = |it: &[u8]| {
+        mixed |= is_mixed(&it[..it.len().min(HEAD)]);
+        any |= all.takes(it);
+    };
     if zip::is_one(&bytes) {
-        zip::each(&bytes, |it| any |= all.takes(it)).map_err(|why| match why {
+        zip::each(&bytes, &mut takes).map_err(|why| match why {
             zip::Why::TooMuch => TOO_MUCH,
             zip::Why::Broken => STRANGE,
         })?;
     } else {
-        any = all.takes(&bytes);
+        takes(&bytes);
+    }
+    if mixed {
+        return Err(MIXED.into());
     }
     all.pages = once(all.pages);
     let nothing = all.pages.is_empty() && all.logins.is_none() && all.stays.is_empty();
@@ -381,32 +393,150 @@ fn in_history(all: &[Value]) -> Vec<Page> {
     all
 }
 
-/// The columns go by their names, for every browser has them in another order. Then how many lines were for no site, and
-/// whether there are codes of a second step.
-fn logins(words: &str) -> Option<(Vec<Login>, usize, usize)> {
-    let mut lines = Lines(words);
-    let ([site, name, secret], code) = columns(&lines.next()?)?;
-    let (mut all, mut left, mut codes) = (vec![], 0, 0);
-    for mut line in lines.filter(|line| line.iter().any(|it| !it.is_empty())) {
-        codes += usize::from(code.and_then(|it| line.get(it)).is_some_and(|it| !it.is_empty()));
-        let origin = line.get(site).and_then(|it| origin_of(it));
-        let its = line.get(name).map(|it| it.trim().to_owned());
-        match (origin, its, line.get_mut(secret).filter(|it| !it.is_empty())) {
-            (Some(origin), Some(name), Some(it)) => {
-                all.push(Login { origin, name, secret: Secret::new(std::mem::take(&mut **it)) })
-            }
-            _ => left += 1,
-        }
-    }
-    Some((all, left, codes))
+/// What a file of passwords holds.
+#[derive(Default)]
+struct Kept {
+    logins: Vec<Login>,
+    /// So many lines were for no site, or without a password.
+    left: usize,
+    /// What is no sign-in, and the codes of a second step.
+    stays: Vec<(&'static str, usize)>,
 }
 
-/// Where the site, the name and the password stand in a file of passwords, and where the codes of a second step.
-fn columns(head: &[Zeroizing<String>]) -> Option<([usize; 3], Option<usize>)> {
+fn logins(words: &str) -> Option<Kept> {
+    let mut lines = Lines(words);
+    let at = columns(&lines.next()?).filter(|it| !it.mixed)?;
+    let mut all = Kept::default();
+    for mut line in lines.filter(|line| line.iter().any(|it| !it.is_empty())) {
+        let says = |at: Option<usize>| at.and_then(|at| line.get(at)).map_or("", |it| it.trim());
+        if let Some(what) = other_than_login(says(Some(at.site)), says(at.kind)) {
+            leaves(&mut all.stays, what, 1);
+            continue;
+        }
+        leaves(&mut all.stays, "codes", usize::from(!says(at.code).is_empty()));
+        let (origins, unusable) = origins(says(Some(at.site)), says(at.more));
+        let name = at.names.iter().map(|at| says(Some(*at))).find(|it| !it.is_empty()).unwrap_or_default().to_owned();
+        let Some(secret) = line.get_mut(at.secret).filter(|it| !it.is_empty()) else {
+            leaves(&mut all.stays, "empty passwords", 1);
+            continue;
+        };
+        if origins.is_empty() {
+            all.left += 1;
+            continue;
+        }
+        leaves(&mut all.stays, "unusable links", unusable);
+        let secret = std::mem::take(secret);
+        // One that is good for several sites is kept for each.
+        all.logins.extend(origins.into_iter().map(|origin| Login {
+            origin,
+            name: name.clone(),
+            secret: Secret::new(secret.to_string()),
+        }));
+    }
+    Some(all)
+}
+
+/// What a line of a password manager is for when it is for no sign-in. Most say the kind, LastPass has an address for notes.
+fn other_than_login(site: &str, kind: &str) -> Option<&'static str> {
+    let kind = kind.to_ascii_lowercase();
+    match &*kind {
+        _ if site == "http://sn" || kind.contains("note") => Some("notes"),
+        "" | "login" | "password" => None,
+        _ if kind.contains("card") => Some("cards"),
+        _ => site.is_empty().then_some("other things"),
+    }
+}
+
+/// The sites of one line, each once, and how many cannot be one. Several stand there with a comma between them, or as a
+/// list in a column of their own.
+fn origins(site: &str, more: &str) -> (Vec<String>, usize) {
+    let more: Vec<String> = serde_json::from_str(more).unwrap_or_default();
+    let (mut all, mut unusable, mut page) = (vec![], 0, false);
+    let every = site.split(',').chain(more.iter().map(String::as_str)).map(str::trim);
+    for one in every.filter(|it| !it.is_empty()) {
+        let whole = one.contains("://");
+        // Behind a page the comma can belong to its address: not guessed.
+        if page && !whole {
+            unusable += usize::from(is_host(one));
+            continue;
+        }
+        let rest = one.split_once("://").map_or(one, |it| it.1);
+        page = rest.trim_end_matches('/').contains(['/', '?', '#']);
+        // What says no scheme is filled in only where there is a lock.
+        let origin = if whole {
+            origin_of(one)
+        } else {
+            is_host(one).then(|| format!("https://{one}")).and_then(|it| origin_of(&it))
+        };
+        match origin {
+            Some(it) if all.contains(&it) => {}
+            Some(it) => all.push(it),
+            None => unusable += 1,
+        }
+    }
+    (all, unusable)
+}
+
+/// Whether it begins as the name of a site: what people type, and what most of these programs keep as it was typed.
+fn is_host(words: &str) -> bool {
+    let host = words.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = host.split_once(':').map_or(host, |(host, _)| host);
+    let last = host.rsplit_once('.').map_or("", |(_, last)| last);
+    last.len() > 1
+        && last.chars().all(char::is_alphabetic)
+        && host.split('.').all(|it| !it.is_empty() && it.chars().all(|c| c.is_alphanumeric() || c == '-'))
+}
+
+const SITES: [&str; 3] = ["url", "website", "login_uri"];
+const SECRETS: [&str; 2] = ["password", "login_password"];
+const NAMES: [&str; 3] = ["username", "login_username", "login"];
+/// Beside a name, for the lines where that is empty.
+const ELSE: [&str; 2] = ["username2", "email"];
+const CODES: [&str; 5] = ["otpauth", "login_totp", "totp", "otpsecret", "one-time password"];
+/// Names that only one of them writes: Bitwarden, LastPass, Dashlane, Proton Pass, NordPass, Firefox.
+const OWN: [&[&str]; 6] = [
+    &["login_uri", "login_username", "login_password", "login_totp"],
+    &["extra", "grouping"],
+    &["username2", "username3", "otpsecret"],
+    &["autofillurls"],
+    &["additional_urls", "cardholdername"],
+    &["httprealm", "formactionorigin"],
+];
+
+/// Where a file of passwords has what Nova takes.
+struct Columns {
+    site: usize,
+    more: Option<usize>,
+    /// The first of them that is filled in counts.
+    names: Vec<usize>,
+    secret: usize,
+    code: Option<usize>,
+    kind: Option<usize>,
+    /// Two makers in one, or a column twice. One cannot say which of them is right.
+    mixed: bool,
+}
+
+/// They go by their names, for every browser and every password manager has them in another order.
+fn columns(head: &[Zeroizing<String>]) -> Option<Columns> {
     let head: Vec<_> = head.iter().map(|it| it.trim().to_ascii_lowercase()).collect();
     let column = |names: &[&str]| head.iter().position(|it| names.contains(&it.as_str()));
-    let (site, secret) = (column(&["url", "website"])?, column(&["password"])?);
-    Some(([site, column(&["username", "login", "email"])?, secret], column(&["otpauth"])))
+    let many = |names: &[&str]| head.iter().filter(|it| names.contains(&it.as_str())).count();
+    let names: Vec<_> = NAMES.iter().chain(&ELSE).filter_map(|it| column(&[it])).collect();
+    (!names.is_empty()).then_some(())?;
+    // Bitwarden has a word of its own for each of them.
+    let plain = many(&["url", "website", "username", "login", "email", "password", "totp", "otpauth"]) > 0;
+    Some(Columns {
+        site: column(&SITES)?,
+        more: column(&["additional_urls"]),
+        names,
+        secret: column(&SECRETS)?,
+        code: column(&CODES),
+        kind: column(&["type"]),
+        mixed: [&SITES[..], &SECRETS, &NAMES, &CODES].iter().any(|it| many(it) > 1)
+            || head.iter().any(|it| !it.is_empty() && many(&[it]) > 1)
+            || OWN.iter().filter(|it| many(it) > 0).count() > 1
+            || (plain && many(OWN[0]) > 0),
+    })
 }
 
 /// So much of a file says what it is.
@@ -443,8 +573,17 @@ pub fn archive_holds(file: &Path) -> bool {
 }
 
 fn is_logins(head: &[u8]) -> bool {
+    first_line(head).is_some()
+}
+
+/// Whether nobody can say which column is the right one.
+fn is_mixed(head: &[u8]) -> bool {
+    first_line(head).is_some_and(|it| it.mixed)
+}
+
+fn first_line(head: &[u8]) -> Option<Columns> {
     let words = Zeroizing::new(String::from_utf8_lossy(head).into_owned());
-    Lines(words.trim_start_matches('\u{feff}').trim_start()).next().is_some_and(|it| columns(&it).is_some())
+    Lines(words.trim_start_matches('\u{feff}').trim_start()).next().and_then(|it| columns(&it))
 }
 
 /// The lines of such a file. What stands between quotes may hold a comma, a quote or a new line.
@@ -955,7 +1094,7 @@ mod tests {
     #[test]
     fn passwords_of_every_browser_are_read_by_the_names_of_their_columns() {
         let read = |words: &str| {
-            let (all, left, _) = logins(words).unwrap();
+            let Kept { logins: all, left, .. } = logins(words).unwrap();
             let all = all.into_iter().map(|it| (it.origin, it.name, it.secret.into_words().to_string()));
             (all.collect::<Vec<_>>(), left)
         };
