@@ -35,7 +35,7 @@ pub fn lines(screen: &Value) -> Result<Vec<&str>> {
 }
 
 fn cold(world: &World, cache: &mut Vec<u8>, expected: &[&str], case: &str, tell: bool) -> Result<()> {
-    let (mut screen, changed) = tab::with_saved(&world.players[PHONE].desk, cache);
+    let (mut screen, changed) = tab::whole_with_saved(&world.players[PHONE].desk, cache);
     if case == "live" {
         screen["reach"] = json!("Here");
     }
@@ -64,7 +64,7 @@ async fn trip(world: &mut World, case: &str, actions: &[usize], tell: bool) -> R
     write(&mut world.players[first], t, FIRST)?;
     world.pass(5_000).await?;
     let mut cache = vec![];
-    let (live, saved) = tab::with_saved(&world.players[PHONE].desk, &mut cache);
+    let (live, saved) = tab::whole_with_saved(&world.players[PHONE].desk, &mut cache);
     if !saved || cache.is_empty() || live["reach"] != "Here" || lines(&live)? != [FIRST] {
         return Err(issue("setup", "the first live page was not saved"));
     }
@@ -107,7 +107,7 @@ async fn trip(world: &mut World, case: &str, actions: &[usize], tell: bool) -> R
             return Err(issue("pocket", format!("window {} differs after the tunnel", p.who)));
         }
     }
-    let (screen, _) = tab::with_saved(&world.players[PHONE].desk, &mut cache);
+    let (screen, _) = tab::whole_with_saved(&world.players[PHONE].desk, &mut cache);
     if screen["reach"] != "Here" || screen["saved"] == true || lines(&screen)? != expected {
         return Err(issue("pocket", "the live conversation differs from the host"));
     }

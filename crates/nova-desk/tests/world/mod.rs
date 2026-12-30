@@ -74,6 +74,7 @@ pub struct Engine {
     /// What agents said to each other. None: this computer is of a time before that.
     pub hops: Option<Vec<nova_model::Hop>>,
     pub asked_hops: usize,
+    pub asked_names: usize,
     /// What lies in its Inbox, and what was done with it.
     pub came: Vec<brain::Talk>,
     /// The keys of the sources of its Inbox.
@@ -191,6 +192,7 @@ impl Engine {
             takes: vec![],
             hops: Some(vec![]),
             asked_hops: 0,
+            asked_names: 0,
             came: vec![],
             came_did: vec![],
             came_said: vec![],
@@ -538,6 +540,7 @@ impl Engine {
                     there.truncate(*at as usize);
                     there.extend(base64::prelude::BASE64_STANDARD.decode(piece).unwrap());
                 }
+                self.asked_names += usize::from(matches!(get, Get::Names { .. }));
                 if let Get::Hops { before, .. } = &get {
                     self.asked_hops += 1;
                     let older = |it: &&nova_model::Hop| before.is_none_or(|n| it.n < n);

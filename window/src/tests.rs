@@ -2963,6 +2963,9 @@ fn a_session_is_called_a_session_wherever_a_person_reads_it() {
             } else if path.ends_with("nova-desk/src/does.rs") {
                 // Only the search reads it: whoever still types the old word finds a new session.
                 &["new session chat agent page browser thread"][..]
+            } else if path.ends_with("nova-road/src/picture.rs") {
+                // The name of a part of the page on the phone, between its two programs.
+                &["threads"][..]
             } else {
                 &[]
             };

@@ -109,7 +109,7 @@ self.onmessage = async ({data}) => {
         }
         const own = navigator.userAgent.match(/\b(iPhone|iPad|Android)\b/)?.[1] ?? "Phone"
         postMessage({connected:false})
-        tab = await begin(saved.device, saved.parts, link, digits, relay, own)
+        tab = await begin(saved.device, saved.parts, link, digits, relay, own, data.splices)
     } catch (error) {
         if (!records) return postMessage({failed:true, cut:error === "cut"})
         const others = await alternatives(records, data.key, !!data.link, data.selected).catch(() => [])
