@@ -25,6 +25,7 @@ Nova is a native Rust desktop app for Mac and Windows in which a person and thei
   Test: windows:window:test(some_name)
   ```
   The filter is that of `cargo nextest -E`, without `'`. Without a filter it is all. Without a `Test:` line nothing runs. The result comes as a comment that begins with `TESTS:` into that issue, and with exit codes and reds by name into the run itself.
+- `Test: windows:start:<commit> --budget` builds that commit and yours, starts them by turns in one job and is red when the first picture takes longer than before. `--why` instead of `--budget` tells what the time goes into (`window/tests/starts.py`).
 - There are five Macs for everybody. Ask for a Mac when Windows and Linux are green, with a narrow filter.
 - A new push ends the run before it on the same branch.
 
