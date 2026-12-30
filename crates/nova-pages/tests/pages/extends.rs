@@ -408,6 +408,69 @@ fn what_an_extension_shows_in_a_page_is_not_there_for_an_agent() {
     assert_eq!((&*said, pictures), ("", 1));
 }
 
+/// It counts from the next press on, and not from the next start of Nova.
+#[test]
+fn an_extension_that_is_added_while_an_agent_works_is_known_at_once() {
+    let data = Data::new();
+    let w = World::new(data.path());
+    w.pages.sites(vec![(site_of(&w.site.at("/")).expect("a site"), true)]);
+    let page = w.open("/count#list");
+    assert_eq!(w.does(page, r#"press("Add"); return read("css=#n")"#), "1");
+    assert_eq!(w.asks(page, "picture()").2, 1);
+    on(&w, &added(data.path()));
+    // It writes into the next page that comes.
+    let again = format!(r#"goto("{}"); goto("{}")"#, w.site.at("/"), w.site.at("/count#list"));
+    w.until("the extension to write", || {
+        w.does(page, &again);
+        w.wait(Duration::from_millis(500));
+        hat(&w, page).is_some()
+    });
+    w.wait(Duration::from_secs(1));
+    assert!(w.fails(page, r#"press("css=iframe")"#).contains("an extension of the person"));
+    assert!(w.fails(page, "picture()").contains("There is no picture"));
+    assert_eq!(w.does(page, r#"press("Add"); return read("css=#n")"#), "1");
+}
+
+/// What a press and a picture take on a page of ten thousand parts, the middle of twenty. `NOVA_PICTURES`: a folder for it.
+#[test]
+#[ignore = "it only measures"]
+fn what_it_costs_to_look_for_extensions() {
+    let mut said = String::from("| | press ms | picture ms |\n|---|---|---|\n");
+    for (name, extension, path) in [
+        ("no extension", false, "/many"),
+        ("one that shows nothing", true, "/many"),
+        ("one that shows", true, "/many#list"),
+    ] {
+        let data = Data::new();
+        let w = World::new(data.path());
+        if extension {
+            on(&w, &added(data.path()));
+        }
+        w.pages.sites(vec![(site_of(&w.site.at("/")).expect("a site"), true)]);
+        let page = w.open(path);
+        w.wait(Duration::from_secs(3));
+        assert_eq!(hat(&w, page).is_some(), extension);
+        let middle = |program: &str| {
+            let mut all: Vec<_> = (0..20)
+                .map(|_| {
+                    let began = std::time::Instant::now();
+                    w.asks(page, program);
+                    began.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            all.sort_by(f64::total_cmp);
+            all[10]
+        };
+        said += &format!("| {name} | {:.0} | {:.0} |\n", middle(r#"press("Add")"#), middle("picture()"));
+        assert_eq!(w.does(page, r#"return read("css=#n")"#), "20");
+    }
+    println!("{said}");
+    if let Some(folder) = std::env::var_os("NOVA_PICTURES").map(PathBuf::from) {
+        std::fs::create_dir_all(&folder).expect("a folder");
+        std::fs::write(folder.join("cost.md"), said).expect("it is kept");
+    }
+}
+
 #[test]
 fn an_extension_opens_its_window_at_the_page_and_pages_beside_it() {
     // As Nova itself is. The engine makes no window for a program that does not know how large a point is.
