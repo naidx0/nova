@@ -190,6 +190,130 @@ fn open_line(doc: &Document, node: NodeId) -> Option<NodeId> {
     (matches!(doc.node(at).tag(), Some(Tag::P | Tag::Li)) || doc.has_class(at, "li-t")).then_some(at)
 }
 
+/// A list or table that still comes, from so many things on, gets its last ones anew and not all of them.
+const LONG: usize = 4;
+
+/// What stands there of a long list or table, when the kit was not told of the last of it.
+struct Grown(String);
+
+/// Where the things of a list, or the rows of a table under its head, begin. Nothing when the text is not that one block from
+/// end to end, or when a word further down could change one further up.
+fn things(text: &str) -> Option<Vec<usize>> {
+    if ["]: ", "[^", "![", ":::", "```mermaid", "<details"].iter().any(|it| text.contains(it)) {
+        return None;
+    }
+    let (mut at, mut all) = (0, vec![]);
+    if text.starts_with('|') {
+        for line in text.split_inclusive('\n') {
+            // A column with whole sentences stands under its row, in all rows.
+            if !line.starts_with('|') || line.split('|').any(|it| it.len() > 160) {
+                return None;
+            }
+            all.push(at);
+            at += line.len();
+        }
+        return (all.len() > 2).then(|| all.split_off(2));
+    }
+    let (mut sign, mut inside) = (None, 0);
+    for line in text.split_inclusive('\n') {
+        let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let mark =
+            line[digits..].chars().next().filter(|c| if digits > 0 { ".)".contains(*c) } else { "-*+".contains(*c) });
+        if let Some(mark) = mark.filter(|_| line[digits + 1..].starts_with(' ')) {
+            if sign.is_some_and(|it| it != mark) {
+                return None;
+            }
+            (sign, inside) = (Some(mark), digits + 2);
+            all.push(at);
+        } else if !line.trim().is_empty() && line.len() - line.trim_start_matches(' ').len() < inside.max(1) {
+            return None;
+        }
+        at += line.len();
+    }
+    Some(all)
+}
+
+/// Of a long list or table only the last things are made anew, in a view of their own, and take their place in the one that
+/// stands there. So a word costs the same however long it is, and nothing around it can move. False when it has to be made as
+/// a whole. `was`: what stands there. The kit hears of all of it once something else follows, or it is over.
+fn grows_at_its_end(doc: &mut Document, node: NodeId, was: &str, now: &str) -> bool {
+    let table = doc.has_class(node, "tbl");
+    let body = match doc.node(node).tag() {
+        Some(Tag::Ul | Tag::Ol) => node,
+        _ if table => match doc.query_all_in(node, "table:not(.md-recs) > tbody").unwrap_or_default()[..] {
+            [it] => it,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let had = doc.children(body).to_vec();
+    let Some(all) = (had.len() >= LONG).then(|| things(now)).flatten().filter(|it| it.len() >= had.len()) else {
+        return false;
+    };
+    let last = had.len() - 1;
+    if was.get(..all[last]) != now.get(..all[last]) {
+        return false;
+    }
+    // One in another order has to be put in order again.
+    if table && shown::is_sorted(doc, node) {
+        return false;
+    }
+    // Whether there is air between them says the one before, which stays.
+    let (from, head) =
+        if table {
+            (last, now.split_inclusive('\n').take(2).collect())
+        } else {
+            let one = &now[all[last - 1]..all[last]];
+            let digits = one.trim_start_matches(|c: char| c.is_ascii_digit());
+            let number =
+                if digits.len() == one.len() {
+                    String::new()
+                } else {
+                    let first =
+                        now[..now.len() - now.trim_start_matches(|c: char| c.is_ascii_digit()).len()].parse::<usize>();
+                    // A longer number moves all of them.
+                    match first {
+                        Ok(it) if it > 0 && (it + had.len() - 1).ilog10() == (it + all.len() - 1).ilog10() => {
+                            if it == 1 { it.to_string() } else { (it + last - 1).to_string() }
+                        }
+                        _ => return false,
+                    }
+                };
+            (last, number + digits)
+        };
+    let away = doc.create(Tag::Div);
+    let mut view = view().options(options(true)).streaming(true).mount(doc, away);
+    view.set_source(doc, &(head + &now[all[from]..]));
+    let new = match view.sections() {
+        [(_, it)] if table => doc.query_all_in(*it, "table:not(.md-recs) > tbody").unwrap_or_default().first().copied(),
+        [(_, it)]
+            if doc.node(*it).tag() == doc.node(node).tag()
+                && doc.has_class(*it, "tasks") == doc.has_class(node, "tasks") =>
+        {
+            Some(*it)
+        }
+        _ => None,
+    };
+    let new = new.map(|it| doc.children(it).to_vec()).unwrap_or_default();
+    let before = usize::from(!table);
+    let fits = new.len() == all.len() - last + before && (table || airy(doc, new[0]) == airy(doc, had[last - 1]));
+    if fits {
+        sets(doc, &view, 0, None);
+        doc.remove(had[last]);
+        new[before..].iter().for_each(|it| doc.append(body, *it));
+        if table {
+            shown::tables(doc, node);
+        }
+    }
+    doc.remove(away);
+    fits
+}
+
+/// In a list with air between its things each has its words in a part of their own.
+fn airy(doc: &Document, li: NodeId) -> bool {
+    doc.children(li).iter().any(|it| doc.children(*it).iter().any(|it| doc.node(*it).tag() == Some(Tag::P)))
+}
+
 /// Goes on with what this view shows, or shows this instead. `coming`: all that is here of it while more comes.
 fn show(doc: &mut Document, view: &mut MarkdownHandle, text: &str, coming: Option<&str>) {
     #[cfg(test)]
@@ -200,8 +324,10 @@ fn show(doc: &mut Document, view: &mut MarkdownHandle, text: &str, coming: Optio
     // Plain words go on in their line, whatever stands before them, until Markdown could change them. Bound the extra spans on
     // long lines. When it was read, and how far what one sees goes.
     struct Open(f64, usize);
+    let long = view.sections().last().and_then(|(_, node)| doc.state::<Grown>(*node)).map(|it| it.0.clone());
+    let was = long.as_deref().unwrap_or(view.source());
     if let Some((range, node)) = view.sections().last()
-        && let Some(delta) = shown.strip_prefix(view.source())
+        && let Some(delta) = shown.strip_prefix(was)
         && let Some(Open(read, seen)) = doc.state::<Open>(*node).map(|it| Open(it.0, it.1))
     {
         let plain = |c: char| c.is_alphanumeric() || " ,.!?'’\"–—-".contains(c);
@@ -210,7 +336,7 @@ fn show(doc: &mut Document, view: &mut MarkdownHandle, text: &str, coming: Optio
             && doc.now - read < FADES
             && delta.len() <= 128
             && !delta.contains('\n')
-            && !view.source().ends_with('\n')
+            && !was.ends_with('\n')
             && let Some(more) = all.get(seen..).filter(|it| it.chars().all(plain))
             && let Some(before) = all.get(range.start..seen)
             && let run = before.rsplit(|c| !plain(c)).next().unwrap_or_default()
@@ -225,10 +351,27 @@ fn show(doc: &mut Document, view: &mut MarkdownHandle, text: &str, coming: Optio
             }
             return;
         }
-        if delta.is_empty() && seen > view.source().trim_end().len() {
+        if delta.is_empty() && seen > was.trim_end().len() {
             view.set_source(doc, &shown);
             return sets(doc, view, 0, coming);
         }
+    }
+    if coming.is_some() && long.as_deref() == Some(&*shown) {
+        return;
+    }
+    if let Some(coming) = coming
+        && let Some((range, node)) = view.sections().last().cloned()
+        // The kit counts from its first word, and its sign stands before that.
+        && let Some(begins) = shown.get(..range.start).map(|it| it.rfind('\n').map_or(0, |at| at + 1))
+        && was.get(..begins) == shown.get(..begins)
+        && let (Some(was), Some(now)) = (was.get(begins..), shown.get(begins..))
+        && grows_at_its_end(doc, node, was, now)
+    {
+        let tables: Vec<_> = view.sections().iter().map(|it| it.1).filter(|it| doc.has_class(*it, "tbl")).collect();
+        widths(doc, &tables, coming);
+        doc.set_state(node, Grown(shown.to_string()));
+        doc.set_state(node, Open(doc.now, shown.trim_end().len()));
+        return;
     }
     match shown.strip_prefix(view.source()) {
         Some("") => return,
@@ -365,7 +508,6 @@ const ROOM: f32 = 600.0;
 /// still to do.
 pub fn sets(doc: &mut Document, view: &MarkdownHandle, from: usize, coming: Option<&str>) {
     struct Observed;
-    struct Tracks(Vec<[usize; 2]>);
     let Some((first, _)) = view.sections().get(from) else { return };
     let text = coming.unwrap_or(if from == 0 { view.source() } else { &view.source()[first.start..] });
     // One question for all of them: it is asked in every part with every piece that comes.
@@ -427,8 +569,25 @@ pub fn sets(doc: &mut Document, view: &MarkdownHandle, from: usize, coming: Opti
             }
         });
     }
-    // A table as the browser lays it out moves with every word in it. Each column gets of the room what its longest cell has of
-    // all of them, and never less than its longest word or a few short ones: before that the table goes sideways.
+    widths(doc, &tables, text);
+    shown::tables(doc, view.root);
+    code_wide(doc, view, codes);
+    for head in heads {
+        let bold = doc.node(head).tag() == Some(Tag::Strong);
+        let at = doc.parent(head).filter(|_| bold).unwrap_or(head);
+        if !bold || doc.children(at).first() == Some(&head) {
+            let alone = bold && doc.children(at).len() == 1 && doc.text_content(at).len() < 60;
+            doc.toggle_class(at, "leads", bold && !alone);
+            doc.toggle_class(at, "titled", alone);
+            doc.toggle_class(at, "to-do", words::still_open(&doc.text_content(head)));
+        }
+    }
+}
+
+/// A table as the browser lays it out moves with every word in it. Each column gets of the room what its longest cell has of
+/// all of them, and never less than its longest word or a few short ones: before that the table goes sideways.
+fn widths(doc: &mut Document, tables: &[NodeId], text: &str) {
+    struct Tracks(Vec<[usize; 2]>);
     let all = if tables.is_empty() { vec![] } else { words::columns(text) };
     for (table, columns) in tables.iter().zip(&all).filter(|_| tables.len() <= all.len()) {
         if doc.state::<Tracks>(*table).is_some_and(|it| it.0 == *columns) {
@@ -449,18 +608,6 @@ pub fn sets(doc: &mut Document, view: &MarkdownHandle, from: usize, coming: Opti
         let least = least * 15.0 + gaps as f32;
         doc.observe_size(*table, move |doc, table, room| doc.toggle_class(table, "broad", least > room.w + 0.5));
         doc.style(*table).var("--columns", &tracks).var("--needs", &format!("calc({all}em + {gaps}px)"));
-    }
-    shown::tables(doc, view.root);
-    code_wide(doc, view, codes);
-    for head in heads {
-        let bold = doc.node(head).tag() == Some(Tag::Strong);
-        let at = doc.parent(head).filter(|_| bold).unwrap_or(head);
-        if !bold || doc.children(at).first() == Some(&head) {
-            let alone = bold && doc.children(at).len() == 1 && doc.text_content(at).len() < 60;
-            doc.toggle_class(at, "leads", bold && !alone);
-            doc.toggle_class(at, "titled", alone);
-            doc.toggle_class(at, "to-do", words::still_open(&doc.text_content(head)));
-        }
     }
 }
 
