@@ -6426,7 +6426,7 @@ fn helpers_on_a_computer_that_went_away_say_so() {
     s.watch();
     s.until("their lines", |s| s.all(".helps").len() == 2);
     s.run(300.0);
-    assert_eq!(s.each(".helper-now"), ["Tower is away"; 2]);
+    assert_eq!(s.each(".helper-now .gone"), ["Tower"; 2]);
     assert!(
         s.all(".helps :is(.shines, .step-lit), .helper-stop").is_empty()
             && s.all(".helps .helper-time .clock").len() == 2,
@@ -6437,14 +6437,16 @@ fn helpers_on_a_computer_that_went_away_say_so() {
     s.still_at("story-14-away", 1440.0, 900.0);
 }
 
-/// The same is true of the session itself: its box has no light and no Stop, and says who is away and since when.
+/// The same is true of the session itself: its box has no light and no Stop, and says who is away and that what one
+/// sends waits.
 #[test]
 fn a_session_whose_computer_went_away_has_no_light_and_no_stop() {
     let mut s = tower_goes(&[]);
-    s.until("it says so", |s| s.says(".talk-gone").contains("Tower is away"));
+    s.until("it says so", |s| s.says(".talk-gone .gone") == "Tower");
     s.run(300.0);
     assert!(
-        s.all(".edge-light, .send.stops, .talk-gone .shines").is_empty() && s.all(".talk-gone .clock").len() == 1,
+        s.all(".edge-light, .send.stops, .talk-gone .shines").is_empty()
+            && s.says(".talk-gone").contains("Your words wait here"),
         "{}",
         s.text()
     );
