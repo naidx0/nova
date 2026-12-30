@@ -13183,6 +13183,7 @@ fn command_wait_has_no_done_tick_in_the_list_or_parent() {
         assert_eq!(row.sign, if serves { Sign::New } else { Sign::Waits });
         assert_eq!(helper.fares(0), if serves { Fares::Done } else { Fares::Waits });
         assert_eq!(helper.took.is_some(), serves);
+        assert_eq!(w.app.desk.can_stop(a), !serves, "Stop ends what it waits for, and never a server");
     }
 }
 

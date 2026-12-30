@@ -2979,3 +2979,68 @@ async fn a_program_that_does_not_wake_holds_nobody() {
     .await
     .expect("its place is for the next");
 }
+
+/// At rest it ends what is waited for, whoever runs that, and whoever asked hears that nothing more comes. While the command
+/// has not ended a second press is another try, and after that there is nothing to stop.
+#[tokio::test]
+async fn stop_at_rest_ends_the_command_and_a_second_press_says_how_it_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let mut boss = Boss::new(&mut w, &mut programs).await;
+    let one = boss.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    rests(&mut w, &boss).await;
+    leaves(&p, key, "tsc --watch").await;
+    let first = hears(&mut boss).await;
+    assert!(first.contains("still waits for: tsc --watch"), "{first}");
+    rests(&mut w, &boss).await;
+    let runs = Event::Call { part: "job".into(), call: Call { result: NOT_ENDED.into(), ..job("tsc --watch") } };
+    for said in [Some(runs), None] {
+        w.until("it waits", |w| w.thing(one).fares(0) == Fares::Waits).await;
+        w.ok(Act::Stop { thing: one }).await;
+        assert_eq!(p.hear().await, Tell::StopCall("job".into()));
+        if let Some(said) = said {
+            p.tell(said).await;
+            let stays = |w: &Window| w.all(one).any(|i| matches!(&i.body, Body::Call(c) if c.result == NOT_ENDED));
+            w.until("it says that it runs on", stays).await;
+        }
+    }
+    let last = hears(&mut boss).await;
+    assert!(last.contains("stopped") && !last.contains("First answer"), "{last}");
+    p.tell(Event::Call { part: "job".into(), call: Call { state: CallState::CutOff, ..job("tsc --watch") } }).await;
+    p.tell(Event::Left(0, vec![])).await;
+    w.until("nothing runs", |w| w.thing(one).fares(0) == Fares::Done).await;
+    assert_eq!(w.no(Act::Stop { thing: one }).await, NoCode::Late);
+}
+
+/// A server is nothing to wait for: it stays when the test beside it is stopped.
+#[tokio::test]
+async fn stop_at_rest_leaves_a_server_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let one = w.thread_with(pick_of("a")).await;
+    w.say(one, "Work").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    p.tell(Event::Call { part: "server".into(), call: job("npm run dev") }).await;
+    p.tell(Event::Left(1, vec!["npm run dev".into()])).await;
+    p.tell(Event::Serves(true)).await;
+    p.end(key, Why::Done).await;
+    w.ended(one, 1).await;
+    w.say(one, "And the tests").await;
+    let key = p.begin().await;
+    p.tell(Event::Call { part: "job".into(), call: job("npm test") }).await;
+    p.tell(Event::Left(2, vec!["npm run dev".into(), "npm test".into()])).await;
+    p.tell(Event::Serves(false)).await;
+    p.end(key, Why::Done).await;
+    w.until("it waits", |w| w.thing(one).commands == ["npm test"]).await;
+    w.ok(Act::Stop { thing: one }).await;
+    assert_eq!(p.hear().await, Tell::StopCall("job".into()));
+    let more = tokio::time::timeout(Duration::from_millis(500), p.hear()).await;
+    assert!(more.is_err(), "{more:?}");
+}
