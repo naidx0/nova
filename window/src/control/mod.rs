@@ -28,6 +28,8 @@ pub mod now;
 #[cfg(test)]
 pub mod orchard;
 mod own;
+#[cfg(test)]
+mod places_tests;
 pub mod plus;
 mod programs;
 #[cfg(test)]
