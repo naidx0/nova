@@ -109,7 +109,7 @@
         "effort": { "type": "string" },
         "project": { "type": "string", "description": "Only for Nova. Folder or name" },
         "alone": { "type": "boolean", "description": "For the person, nothing comes back" },
-        "copy": { "type": "boolean", "description": "To edit use copy or folder (full worktree path)" },
+        "copy": { "type": "boolean", "description": "To edit: copy or folder (full worktree path)" },
         "folder": { "type": "string" },
         "part": { "type": "string" }
       },
@@ -150,7 +150,7 @@
       "properties": {
         "what": { "type": "string" },
         "read": { "type": "boolean", "description": "Read before working on it" },
-        "wake": { "type": "boolean", "description": "Wake this session with $ exit code" },
+        "wake": { "type": "boolean", "description": "Wake you with its exit code" },
         "asked": { "type": "boolean", "description": "They asked to see it" }
       },
       "required": ["what"]
