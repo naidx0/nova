@@ -1,0 +1,34 @@
+# For a time, for issue 724: one update for real, on Windows and on a Mac, with programs that are packed as people get them.
+name: try
+on: { push: { branches: ["naid/light-updates"], paths: [".github/workflows/try.yml"] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: "try-${{ github.ref }}", cancel-in-progress: true }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: "0" }
+jobs:
+  try:
+    strategy: { fail-fast: false, matrix: { on: [macos-15, windows-2025] } }
+    name: ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 240
+    steps:
+      - run: git config --global core.autocrlf false; git config --global core.longpaths true
+      - uses: actions/checkout@v5
+      - name: pack
+        run: |
+          [ "$RUNNER_OS" != Windows ] || export CARGO_TARGET_DIR='D:\nova-built'
+          python3 -V 2>/dev/null && P=python3 || P=python
+          $P tools/pack.py --out out
+          rm -rf out/Nova.app; ls -l out
+      - uses: actions/upload-artifact@v4
+        with: { name: "try-${{ matrix.on }}", path: out, retention-days: 7 }
+      - name: one update
+        run: |
+          python3 -V 2>/dev/null && P=python3 || P=python
+          $P -m venv venv; [ -d venv/bin ] && P=venv/bin/python || P=venv/Scripts/python
+          $P -m pip install -q psutil pillow
+          file=out/Nova.exe; [ "$RUNNER_OS" = Windows ] || file=out/Nova-mac.zip
+          $P tools/takes.py $file --shots shots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "try-shots-${{ matrix.on }}", path: shots, if-no-files-found: ignore, retention-days: 7 }
