@@ -5,7 +5,6 @@ use crate::{
     connected::here,
     models::{models, start_models, starting_with},
     search::WAYS,
-    taste::StartupPick,
     words,
 };
 use nova_model::{Browser, PageAnswer, Rights, ThingId, tools::Set};
@@ -448,7 +447,7 @@ impl Desk {
         if let Some(usual) = model.and_then(|it| it.usual.as_ref().filter(|effort| it.efforts.contains(effort))) {
             pick.effort = Some(usual.clone());
         }
-        self.remember_startup(at, StartupPick { pick, from_list: true });
+        self.remember_startup(at, &pick);
         [Show::Control, Show::Tabs, Show::Models].into_iter().for_each(|it| self.show(it));
         self.show_boxes();
         true
