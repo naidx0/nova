@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, Ordering::SeqCst},
     },
     time::{Duration, Instant},
 };
@@ -340,42 +340,43 @@ impl Host {
 
     /// Asks git, so nobody may wait for it.
     fn book(self: &Arc<Self>, thing: ThingId) -> Result<Arc<Book>, No> {
-        self.rests_from_looks();
         self.changes.shelf.book(&self.folder_of(thing)?)
     }
 
-    /// What a large change shows takes megabytes. Nothing wakes for it while nobody looks.
-    fn rests_from_looks(self: &Arc<Self>) {
-        let (host, rest) = (self.clone(), self.limits.idle);
-        if self.changes.read.swap(true, Relaxed) {
-            return;
-        }
-        self.spawn(async move {
-            loop {
-                sleep(rest).await;
-                // Before the look, so that whoever comes now sees to it themselves.
-                host.changes.read.store(false, Relaxed);
-                if !host.changes.shelf.rests(rest) || host.changes.read.swap(true, Relaxed) {
-                    return;
+    /// Does what may need a look, and sees to it afterwards that this is let go when nobody reads on. What a large change
+    /// shows takes megabytes, and git may need longer for it than Nova waits. Nothing wakes for it while nobody looks.
+    async fn looks<T: Send + 'static>(
+        self: &Arc<Self>,
+        work: impl FnOnce() -> Result<T, No> + Send + 'static,
+    ) -> Result<T, No> {
+        let done = blocking(work).await;
+        if !self.changes.read.swap(true, SeqCst) {
+            let (host, rest) = (self.clone(), self.limits.idle);
+            self.spawn(async move {
+                loop {
+                    sleep(rest).await;
+                    // Before the look, so that whoever is through with one from now on sees to it themselves.
+                    host.changes.read.swap(false, SeqCst);
+                    if !host.changes.shelf.rests(rest) || host.changes.read.swap(true, SeqCst) {
+                        return;
+                    }
                 }
-            }
-        });
+            });
+        }
+        done
     }
 
     pub fn see(self: &Arc<Self>, id: u64, ask: AskChanges, line: Line) {
         let host = self.clone();
         self.spawn(async move {
             let seen = host.clone();
-            let got = blocking(move || seen.seen(ask)).await.map(Got::Changes);
+            let got = host.looks(move || seen.seen(ask)).await.map(Got::Changes);
             say_ahead(&line, &Down::Got { id, got });
         });
     }
 
     fn seen(self: &Arc<Self>, ask: AskChanges) -> Result<GotChanges, No> {
-        let of = |look: &str| {
-            self.rests_from_looks();
-            self.changes.shelf.with(look)
-        };
+        let of = |look: &str| self.changes.shelf.with(look);
         Ok(match ask {
             AskChanges::Look { thing, span } => {
                 let known = self.write(Keep::Soon, |w| {
@@ -426,7 +427,7 @@ impl Host {
         most: usize,
     ) -> Result<(String, String), No> {
         let host = self.clone();
-        blocking(move || host.book(thing)?.words(thing, span, most)).await
+        self.looks(move || host.book(thing)?.words(thing, span, most)).await
     }
 
     /// Does it once, however often it is asked for: what came of it is kept with its id.
@@ -456,8 +457,8 @@ impl Host {
                     let done = match (&it.act, &reserved) {
                         (Act::Changes(DoChanges::Switch { .. }), Some(Err(no))) => Err(no.clone()),
                         (Act::Changes(it), _) => {
-                            let (host, it) = (host.clone(), it.clone());
-                            blocking(move || host.carry_out(it)).await
+                            let (mine, it) = (host.clone(), it.clone());
+                            host.looks(move || mine.carry_out(it)).await
                         }
                         (Act::AddSkill { workspace, source }, _) => host.add_skill(it.id, *workspace, source).await,
                         _ => Err(no(NoCode::Invalid, acts::OLD)),
