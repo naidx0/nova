@@ -1,7 +1,7 @@
 //! The line about what went by itself, and that nothing moves while somebody has their hands on something.
 
 use nova_desk::{Command, Ground, HERE, Strip, View};
-use nova_model::{Down, Row, ThingId};
+use nova_model::{Down, Kind, Profile, Row, ThingId};
 use stencil_ui::{Key, Modifiers, PointerButton};
 
 use crate::nova::{WALL, now};
@@ -348,4 +348,21 @@ fn pictures_of_the_line_and_the_setting() {
         s.still_at(&format!("tidied-setting-{}", look.key()), 1200.0, 760.0);
     }
     WALL.set(None);
+}
+
+#[test]
+#[ignore = "it only makes pictures"]
+fn pictures_of_a_session_that_is_settled_by_hand() {
+    let mut s = Screen::new();
+    let all = three(&mut s);
+    let site = Kind::Page { url: "https://example.com/shop".into(), profile: Profile::Mine };
+    s.window.nova.act(|d| {
+        d.go(View::Thing(all[0]));
+        d.page_beside(all[0], site, "Shop");
+    });
+    s.run(900.0);
+    s.still_at("settled-by-hand-1-before", 1200.0, 760.0);
+    s.window.nova.act(|d| d.settle(all[0], true));
+    s.run(900.0);
+    s.still_at("settled-by-hand-2-after", 1200.0, 760.0);
 }
