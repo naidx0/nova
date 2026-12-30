@@ -41,18 +41,16 @@ fn write(nova: &Nova, id: Id, it: Begun) {
     }
 }
 
-/// Before anything else that could fail. When there is none before it, only a newer one can mend it. That is looked for now:
-/// beside the engine there may be no time for it.
+/// Before anything else that could fail. When there is none before it, only a newer one can mend it. That is looked for now,
+/// for a short while: beside the engine there may be no time for it.
 pub fn looks_back(nova: &Nova) -> Said<()> {
     let Some((id, it)) = now(nova).filter(|it| it.1.times >= TIMES) else { return Ok(()) };
     let words = |bad: Version, now: Version| format!("Nova {bad} did not last here, so this is {now} again.");
     if !it.lasted && nova.home.gives_up(id, words).map_err(|e| e.to_string())? {
         // Whoever brings that version once more wants it tried once more.
         let _ = fs::remove_file(file(nova));
-    } else if nova.home.looks()
-        && let Err(why) = crate::update::once(nova)
-    {
-        crate::log::says(&why);
+    } else if nova.home.looks() {
+        crate::update::first(nova);
     }
     Ok(())
 }
