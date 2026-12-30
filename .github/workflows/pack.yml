@@ -12,7 +12,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: packed-macos-15, path: out, run-id: 52744227554, github-token: "${{ github.token }}" }
       - run: |
-          mkdir shots; app=/Applications/Nova.app
+          set +e; mkdir shots; app=/Applications/Nova.app
           says() {
             echo "== $1"; ps axww -o pid,ppid,lstart,args | grep -i nova | grep -v "grep\|work/nova\|Runner\|runner/work" || echo "nothing of Nova"
             for p in $(pgrep -i nova); do echo "$p $(lsof -p $p 2>/dev/null | awk '$4=="txt"{print $NF; exit}')"; done
