@@ -27,6 +27,8 @@ rustls-platform-verifier = "0.7"
 # Letters of the person's own mailbox: what is in them, in any of the many ways that they are written.
 mail-parser = { version = "1", features = ["full_encoding"] }
 base64 = "0.22"
+# What Slack finds is a quarter of its size zipped, and what a registry says of a program a tenth. Already in the window.
+flate2 = "1.1"
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 uuid.workspace = true
 

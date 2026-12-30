@@ -10,6 +10,7 @@ use reqwest::{StatusCode, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    io::{BufReader, Read},
     path::Path,
     pin::Pin,
     sync::{
@@ -464,6 +465,15 @@ pub(crate) async fn sent(call: reqwest::RequestBuilder) -> reqwest::Result<reqwe
     call.send().await
 }
 
+/// What came, unzipped if it came zipped, and then no more than `most` of it.
+pub fn unzipped(said: &[u8], most: u64) -> Box<dyn Read + '_> {
+    if said.starts_with(&[0x1f, 0x8b]) {
+        Box::new(BufReader::new(flate2::read::GzDecoder::new(said).take(most)))
+    } else {
+        Box::new(said)
+    }
+}
+
 pub(crate) fn request(http: &reqwest::Client, url: &str, version: &str) -> reqwest::RequestBuilder {
     http.post(url)
         .header(CONTENT_TYPE, "application/json")
@@ -637,6 +647,15 @@ fn event(text: &[u8]) -> Option<(Option<Value>, usize)> {
     let data =
         words.lines().filter_map(|line| line.strip_prefix("data:")).map(|part| part.strip_prefix(' ').unwrap_or(part));
     Some((serde_json::from_str(&data.collect::<Vec<_>>().join("\n")).ok(), end))
+}
+
+#[test]
+fn what_came_zipped_is_read_so_far_and_no_further() -> std::io::Result<()> {
+    let (mut zipped, mut came) = (vec![], vec![]);
+    flate2::read::GzEncoder::new(&[b'.'; 5000][..], flate2::Compression::fast()).read_to_end(&mut zipped)?;
+    unzipped(&zipped, 9).read_to_end(&mut came)?;
+    assert_eq!(came, b".........");
+    Ok(())
 }
 
 #[test]

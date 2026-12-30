@@ -2874,6 +2874,7 @@ name = "nova-mcp"
 version = "0.0.9"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "mail-parser",
  "nova-agents",
  "nova-link",

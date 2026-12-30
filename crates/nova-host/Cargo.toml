@@ -29,8 +29,6 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 granit-parser = "1.3"
 tempfile = "3"
 percent-encoding = "2"
-# What a registry says of a program is some megabytes, and a tenth of that zipped. Already in the window.
-flate2 = "1.1"
 # Codex makes its older sessions shorter with zstd. Already in the window.
 ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 memchr = "2"
@@ -74,6 +72,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 ring = "0.17"
 url = "2"
 zeroize = "1"
+# The pretend Slack zips what it says.
+flate2 = "1.1"
 # To look into the file from outside.
 rusqlite = { version = "0.44", features = ["bundled", "uuid"] }
 

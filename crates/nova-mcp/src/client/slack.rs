@@ -2,7 +2,7 @@
 //! here, over the calls that Slack describes for everybody (docs.slack.dev). What it answers comes in one shape, with names
 //! in place of numbers. A `place` is a talk: a channel, or a channel and the first message of a thread in it.
 
-use super::{Address, Answer, Fault, MOST as LONGEST, plain, redact, sent, silent};
+use super::{Address, Answer, Fault, MOST as LONGEST, plain, redact, sent, silent, unzipped};
 use reqwest::{StatusCode, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use std::{
@@ -403,7 +403,8 @@ impl Address {
             let form = form_urlencoded::Serializer::new(String::new()).extend_pairs(asks).finish();
             let call = self.http.post(format!("{}/{method}", self.url)).bearer_auth(&access.bearer);
             let call = call.header(CONTENT_TYPE, "application/x-www-form-urlencoded; charset=utf-8").body(form);
-            let mut came = sent(call).await.map_err(|e| Fault::Lost(plain(&e)))?;
+            // The Inbox asks for the same hundreds of messages at every look, and zipped they are less than a quarter.
+            let mut came = sent(call.header("Accept-Encoding", "gzip")).await.map_err(|e| Fault::Lost(plain(&e)))?;
             if came.status() == StatusCode::TOO_MANY_REQUESTS {
                 let wait =
                     came.headers().get("Retry-After").and_then(|it| it.to_str().ok()?.parse().ok()).unwrap_or(60);
@@ -424,7 +425,7 @@ impl Address {
                     return Err(says("The answer was too long."));
                 }
             }
-            let mut came: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+            let mut came: Value = serde_json::from_reader(unzipped(&bytes, LONGEST as u64)).unwrap_or_default();
             redact(&mut came, &access.bearer);
             if came["ok"] == true {
                 return Ok(came);
