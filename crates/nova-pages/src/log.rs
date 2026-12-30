@@ -184,6 +184,8 @@ pub struct Log {
     /// Whose document it is, and whom that asked since it began. The lines of a page that asks much are gone long before.
     own: Option<String>,
     talks: Vec<(String, u32)>,
+    /// What the server answered for the document, by the number of its request. Its line is gone long before the page is.
+    came: Option<(u64, String, Option<u16>)>,
     /// Whether it came by a door where one signs in.
     pub way: Way,
     /// How the load goes that is on its way.
@@ -206,6 +208,7 @@ impl Log {
     pub fn sends(&mut self, id: u64, sort: Sort, method: &str, address: &str) {
         if sort == Sort::Page {
             self.document = self.last;
+            self.came = Some((id, address.into(), None));
             self.own = site_of(address);
             self.way.goes(address);
             self.talks.clear();
@@ -293,6 +296,7 @@ impl Log {
             it.from.get_or_insert(was);
         });
         if page {
+            self.came = Some((id, address.into(), None));
             self.own = site_of(address);
             self.way.goes(address);
         } else {
@@ -302,8 +306,15 @@ impl Log {
 
     pub fn answers(&mut self, id: u64, status: Option<u16>, size: Option<u64>, cached: bool) {
         self.request(id, |it| (it.status, it.size, it.cached) = (status, size, cached));
+        self.came.iter_mut().filter(|it| it.0 == id).for_each(|it| it.2 = status);
         let bytes = size.filter(|_| !cached).unwrap_or_default();
         self.load.iter_mut().for_each(|load| load.answers(bytes, Instant::now()));
+    }
+
+    /// What the server answered for this address. Nothing: nobody asked it, as when a page goes on by itself without a load.
+    pub fn status(&self, address: &str) -> Option<u16> {
+        let place = |it: &str| it.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/').to_owned();
+        self.came.as_ref().filter(|it| place(&it.1) == place(address))?.2
     }
 
     /// `trouble`: why it did not come.

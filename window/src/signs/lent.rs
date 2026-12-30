@@ -166,10 +166,12 @@ impl Lends {
             |node, looks: &Looks| self.seen.iter().find(|it| (it.0, it.1) == (node, *looks)).map_or(doc.now, |it| it.2);
         let seen: Vec<_> = now.iter().map(|(node, looks)| (*node, *looks, since(*node, looks))).collect();
         self.seen = seen;
+        // For each that comes the picture waits until the system has it.
+        let busy = crate::pace::busy(doc);
         let calm = |it: &(NodeId, Looks, f64)| match self.out.get(&it.0) {
             // The light of the line goes again and again.
             Some(was) => Looks { since: it.1.since, ..*was } == it.1 && (it.1.what == What::Line || *was == it.1),
-            None => doc.now - it.2 >= CALM,
+            None => !busy && doc.now - it.2 >= CALM,
         };
         if now.len() > FEW || !self.seen.iter().all(|it| it.1.is_seldom() || calm(it)) {
             return None;
