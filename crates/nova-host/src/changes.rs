@@ -1,7 +1,7 @@
 //! What changed in the folder of a thread. Remembers how it lay before each turn, notes what the agent says it changed,
 //! and answers a window. Git does the work, on threads where nobody waits for it.
 
-use crate::{Host, acts, failed, place, say, tools, words};
+use crate::{Host, acts, failed, place, say_ahead, say_done, tools, words};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use nova_changes::{Book, Shelf, Tools};
 use nova_link::Line;
@@ -342,7 +342,7 @@ impl Host {
         self.spawn(async move {
             let seen = host.clone();
             let got = blocking(move || seen.seen(ask)).await.map(Got::Changes);
-            say(&line, &Down::Got { id, got });
+            say_ahead(&line, &Down::Got { id, got });
         });
     }
 
@@ -459,7 +459,7 @@ impl Host {
             };
             drop(held);
             doing().remove(&it.id);
-            say(&line, &Down::Done { id: it.id, outcome });
+            say_done(&line, it.id, outcome);
         });
     }
 

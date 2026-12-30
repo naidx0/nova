@@ -490,6 +490,11 @@ impl Desk {
         !host.agents_known || self.last_pick(h).is_none() && matches!(health::first(&host.agents), First::Waits(_))
     }
 
+    /// What its agents say now is still to come.
+    pub fn asks_agents(&self, h: usize) -> bool {
+        self.asked.values().any(|(at, asked)| *at == h && matches!(asked, crate::Asked::Agents))
+    }
+
     /// When the first agent there is asked again that says nothing.
     pub(crate) fn asks_again(&self, h: usize) -> Option<Ms> {
         let host = self.hosts.get(h).filter(|it| it.reach == Reach::Here)?;

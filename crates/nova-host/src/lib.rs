@@ -180,6 +180,10 @@ pub struct Limits {
     pub lately: Duration,
     /// How long the program for a tab without a thread waits for the next word that is written there.
     pub soon: Duration,
+    /// How long a command that a session waited for has ended before nothing more is expected: most agents wake by themselves.
+    /// It ends no work, only the wait for a program that says nothing any more: whoever asked hears "X is done.", and the
+    /// program may be let go. What is lost is a last word that it would have said later than that.
+    pub wakes: Duration,
     /// How often the logs of agents are read on while nobody looks at them.
     pub logs: Duration,
     /// Whether that may be now, while so much of the processors is busy.
@@ -228,6 +232,7 @@ impl Default for Limits {
             looks: Duration::from_secs(10),
             lately: Duration::from_secs(60 * 60),
             soon: Duration::from_secs(120),
+            wakes: Duration::from_secs(30),
             logs: Duration::from_secs(10 * 60),
             calm: logs::calm,
             spare: load::spare,
@@ -382,6 +387,8 @@ struct Core {
     here: HashSet<String>,
     /// Incremented whenever the person chooses or takes out a program, so an older look never overwrites it.
     programs: u64,
+    /// The same for each check of an agent by the person: a list that was begun before it knows less.
+    checks: u64,
     /// The pages that the person has while Nova waits for them.
     yours: HashMap<ThingId, errands::Theirs>,
     /// The owner's phones and other computers that were ever here.
@@ -544,6 +551,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             can: HashMap::new(),
             here: HashSet::new(),
             programs: 0,
+            checks: 0,
             yours: HashMap::new(),
             devices: vec![],
             plans: vec![],
@@ -927,6 +935,7 @@ async fn listen(
         }
     }
     host.control.look_again();
+    let mut opened = false;
     while let Ok(words) = ear.frame().await {
         // What this version has no words for asks for nothing that it could do.
         let Ok(up) = serde_json::from_slice(&words) else { continue };
@@ -935,6 +944,17 @@ async fn listen(
         }
         if let Some(device) = &device {
             host.core().device_said(device);
+        }
+        // Asked right behind a talk it is only about that: whether the list is there has a question behind the list.
+        if std::mem::replace(&mut opened, matches!(up, Up::Open { .. }))
+            && let Up::Get { id, get: Get::Older { thing, before: 0, count: 0 } } = up
+            && thing.0.is_nil()
+        {
+            say_ahead(line, &Down::Got { id, got: Ok(Got::Older { items: vec![], older: false }) });
+            continue;
+        }
+        if matches!(up, Up::Watch { .. }) {
+            line.listed().await;
         }
         if person.is_none_or(|who| guest::pass(host, id, who, line, &up))
             && let Err(e) = host.hear(id, line, up, person.is_some()).await
@@ -951,7 +971,25 @@ fn failed(e: nova_store::Error) -> No {
 }
 
 fn say(line: &Line, words: &impl serde::Serialize) {
-    match Out::words(words) {
+    put(line, Out::words(words));
+}
+
+/// The same for what a person asked for, or watches now: it does not wait behind a long list. Never for a row, for what
+/// says that something is done, or for the answer to the question behind the list: heard before a part of it they would
+/// say that the window has what it lacks.
+fn say_ahead(line: &Line, words: &Down) {
+    put(line, Out::words(words).map(Out::ahead));
+}
+
+/// That it did not go says nothing about any row. A clash does: that it is there already.
+fn say_done(line: &Line, id: nova_model::ActId, outcome: Outcome) {
+    let ahead = matches!(&outcome, Outcome::No(no) if no.code != NoCode::Clash);
+    let done = Down::Done { id, outcome };
+    if ahead { say_ahead(line, &done) } else { say(line, &done) }
+}
+
+fn put(line: &Line, out: std::io::Result<Out>) {
+    match out {
         Ok(out) => line.send(out),
         // The limits in `acts` and `turn` are there so that this never happens. If it does, it must not be in silence.
         Err(_) => {
@@ -961,25 +999,33 @@ fn say(line: &Line, words: &impl serde::Serialize) {
     }
 }
 
+/// How many rows go in one frame.
+const BATCH: usize = 200;
+
+/// Nothing goes past a list of one frame: nobody waits for that, and whoever hears words knows whose they are.
+fn say_rows(line: &Line, since: Rev, rev: Rev, rows: Vec<Row>, anew: bool) {
+    let put = if rows.len() > BATCH { Line::part } else { Line::send };
+    say_parts(line, put, since, rev, rows, anew);
+}
+
 /// In as many frames as it takes. Only the last one can say that everything up to `rev` is there; after a break before
 /// it the window asks from where it did, and says what it has of this.
-fn say_rows(line: &Line, since: Rev, rev: Rev, mut rows: Vec<Row>, mut anew: bool) {
-    const BATCH: usize = 200;
+fn say_parts(line: &Line, put: fn(&Line, Out), since: Rev, rev: Rev, mut rows: Vec<Row>, mut anew: bool) {
     if rows.len() > 3 * BATCH {
         // Moving every tail copies more than the whole list above three frames, all under the store lock.
         let mut left = rows.into_iter();
         while left.len() > BATCH {
             // Keep the last two frames balanced. A short connection can still deliver the first of them.
             let take = left.len().div_ceil(2).min(BATCH);
-            say_rows(line, since, since, left.by_ref().take(take).collect(), anew);
+            say_parts(line, put, since, since, left.by_ref().take(take).collect(), anew);
             anew = false;
         }
-        return say_rows(line, since, rev, left.collect(), anew);
+        return say_parts(line, put, since, rev, left.collect(), anew);
     }
     if rows.len() <= BATCH {
         let all = Down::Rows { rev, rows, anew };
         match Out::words(&all) {
-            Ok(out) => return line.send(out),
+            Ok(out) => return put(line, out),
             Err(_) => match all {
                 Down::Rows { rows: too_many, .. } if too_many.len() > 1 => rows = too_many,
                 one => return say(line, &one),
@@ -987,8 +1033,29 @@ fn say_rows(line: &Line, since: Rev, rev: Rev, mut rows: Vec<Row>, mut anew: boo
         }
     }
     let rest = rows.split_off(rows.len().div_ceil(2).min(BATCH));
-    say_rows(line, since, since, rows, anew);
-    say_rows(line, since, rev, rest, false);
+    say_parts(line, put, since, since, rows, anew);
+    say_parts(line, put, since, rev, rest, false);
+}
+
+/// For a window that has nothing yet and waits for a long list: the newest sessions and their projects, which stand at its
+/// end. They come again in their place. Until then their `rev` is 0, so that no window, an older one either, counts them
+/// as a part of the list that it has, and each later word about them replaces them.
+fn newest(rows: &[Row]) -> Vec<Row> {
+    let mut all: Vec<&Thing> = rows
+        .iter()
+        .filter_map(|row| if let Row::Thing(it) = row { Some(it) } else { None })
+        .filter(|it| it.is_thread() && !it.settled && !it.inside)
+        .collect();
+    all.sort_unstable_by_key(|it| (std::cmp::Reverse(it.touched), it.id));
+    all.truncate(40);
+    let projects: HashSet<_> = all.iter().map(|it| it.workspace).collect();
+    let projects = rows.iter().filter_map(|row| match row {
+        Row::Workspace(it) if projects.contains(&it.id) => {
+            Some(Row::Workspace(nova_model::Workspace { rev: 0, ..it.clone() }))
+        }
+        _ => None,
+    });
+    projects.chain(all.into_iter().map(|it| Row::Thing(Thing { rev: 0, ..it.clone() }))).collect()
 }
 
 #[tokio::test]
@@ -1173,14 +1240,21 @@ impl Host {
                 let core = &mut *self.core();
                 let Some(window) = core.windows.get_mut(&id) else { return Ok(()) };
                 // A guest's numbers are only good for one connection, and there is little to say again.
-                let half = if guest { None } else { core.store.half(since) };
+                // Who has only the newest begins again: from 0 nobody hears what was deleted since.
+                let half = if guest { None } else { core.store.half(since).filter(|it| it.rev > 0) };
                 let since = if guest { 0 } else { core.store.from(since)? };
                 let mut rows = core.store.rows(half.map_or(since, |it| it.rev.max(since)))?;
                 let mut rev = core.store.rev();
                 if let Some(guest) = &mut window.guest {
                     (rev, rows) = guest.rows(&rows);
                 }
-                say_rows(line, since, rev, rows, since == 0 && half.is_none());
+                let mut anew = since == 0 && half.is_none();
+                // One of a single part has them all at once.
+                if anew && !guest && rows.len() > BATCH {
+                    say_rows(line, since, since, newest(&rows), true);
+                    anew = false;
+                }
+                say_rows(line, since, rev, rows, anew);
                 window.watches = true;
                 if !guest {
                     say(line, &Down::Devices(core.devices.clone()));
@@ -1203,14 +1277,14 @@ impl Host {
                 let half = if guest { None } else { core.store.half(since) };
                 let since = if guest { 0 } else { core.store.from(since)? };
                 if window.guest.as_ref().is_some_and(|g| g.grant.cutoff(thing).is_none()) {
-                    say(line, &Down::NotOpen { thing, no: guest::forbidden() });
+                    say_ahead(line, &Down::NotOpen { thing, no: guest::forbidden() });
                     return Ok(());
                 }
                 let mut anew = since == 0 && half.is_none();
                 let mut items = match core.store.open_thread(thing, since, half, last) {
                     Ok(items) => items,
                     Err(e) => {
-                        say(line, &Down::NotOpen { thing, no: failed(e) });
+                        say_ahead(line, &Down::NotOpen { thing, no: failed(e) });
                         return Ok(());
                     }
                 };
@@ -1227,7 +1301,7 @@ impl Host {
                     let rest = items.split_off(that_fit(&items, PART));
                     // Only the last part can say that everything up to now is there.
                     let rev = if rest.is_empty() { end } else { since };
-                    say(line, &Down::Items { thing, rev, items, older, anew });
+                    say_ahead(line, &Down::Items { thing, rev, items, older, anew });
                     anew = false;
                     items = rest;
                     if items.is_empty() {
@@ -1259,7 +1333,7 @@ impl Host {
                 }
                 let there = acts::there(&it.act).await;
                 let outcome = self.act(&it, there, None);
-                say(line, &Down::Done { id: it.id, outcome });
+                say_done(line, it.id, outcome);
             }
             Up::Get { id, get: Get::Changes(ask) } => self.see(id, ask, line.clone()),
             Up::Get { id: ask, get } => self.get(ask, get, line, id),
@@ -1301,11 +1375,13 @@ impl Host {
     /// Somebody writes in a tab of this window that has no thread yet, or nobody does any more.
     fn soon(self: &Arc<Self>, window: u64, soon: Option<Soon>) {
         let Some(soon) = soon else { return self.core().not_soon(window) };
+        // Between the old account and the new one a program would begin with neither.
+        let out = self.is_out(&soon.pick.agent);
         let core = &mut *self.core();
         let unseen = |a: &Arc<dyn Agent>| a.name() == soon.pick.agent && a.waits_unseen() && a.hears_anew();
         // Its message can have been quicker.
         let new = matches!(core.store.write(Keep::Soon, |w| w.thing(soon.thing)), Ok((None, _)));
-        let begins = new && self.agents.iter().any(unseen);
+        let begins = new && !out && self.agents.iter().any(unseen);
         let other = |(at, it): &&(u64, Soon)| if begins { it.thing != soon.thing } else { *at == window };
         if let Some(window) = core.soon.as_ref().filter(other).map(|(at, _)| *at) {
             core.not_soon(window);
@@ -1421,7 +1497,34 @@ impl Host {
 
     fn get(self: &Arc<Self>, id: u64, get: Get, line: &Line, window: u64) {
         let (host, to) = (self.clone(), line.clone());
-        let give = move |got| say(&to, &Down::Got { id, got });
+        // What only reads and stands for itself. The rest changes rows, comes unasked as well, or is what a window goes on
+        // from with the list: when it may send what was typed before, for example.
+        let ahead = match &get {
+            Get::Older { thing, .. } => !thing.0.is_nil(),
+            Get::Find { .. }
+            | Get::Shared { .. }
+            | Get::Names { .. }
+            | Get::Slashes { .. }
+            | Get::Skills(_)
+            | Get::SkillLinks { .. }
+            | Get::Hops { .. }
+            | Get::Prints { .. }
+            | Get::Seen { .. }
+            | Get::File { .. }
+            | Get::Folders(_)
+            | Get::Bring { .. }
+            | Get::Paces
+            | Get::Spent { .. }
+            | Get::Logged { .. }
+            | Get::Takes { .. }
+            | Get::Library
+            | Get::Made(_) => true,
+            _ => false,
+        };
+        let give = move |got| {
+            let got = Down::Got { id, got };
+            if ahead { say_ahead(&to, &got) } else { say(&to, &got) }
+        };
         // Of the owner alone. Not either for a window that has gone meanwhile: nobody knows whose it was.
         let theirs = matches!(
             get,
@@ -1657,11 +1760,11 @@ impl Host {
     /// How every agent is. The answer waits for a slow one only while that could be the one that answers, and not longer
     /// than `looks`. The window asks again when one has said nothing, and gets what came of the same look since then.
     async fn look_at_all(self: &Arc<Self>, window: u64) -> Vec<AgentInfo> {
-        let (programs, look, heard) = {
+        let (now, look, heard) = {
             let mut core = self.core();
             let Some(it) = core.windows.get_mut(&window) else { return vec![] };
             let (look, heard) = it.look.get_or_insert_with(|| (self.begin_look(), 0)).clone();
-            (core.programs, look, heard)
+            ((core.programs, core.checks), look, heard)
         };
         let until = Instant::now() + self.limits.looks;
         loop {
@@ -1675,7 +1778,7 @@ impl Host {
             let clear = said > heard && matches!(nova_model::health::first(&all), First::Is(_));
             if clear || said == count || Instant::now() >= until {
                 let mut core = self.core();
-                if core.programs == programs
+                if (core.programs, core.checks) == now
                     && let Some(it) = core.windows.get_mut(&window)
                 {
                     it.look = (said < count).then(|| (look.clone(), said));
@@ -1763,7 +1866,7 @@ impl Host {
         match timeout(LOOK, agent.look()).await {
             Ok(info) => {
                 let listed = if info.models.is_empty() { Listed::Unknown } else { Listed::Program };
-                let mut info = self.with_said(agent, AgentInfo { listed, ..info }, by).await;
+                let mut info = self.with_said(agent, AgentInfo { listed, ..info }, by, programs).await;
                 info.can = nova_agents::can(agent, info.can);
                 lock(&self.models).insert(agent.name().into(), info.models.clone());
                 lock(&self.versions).insert(agent.name().into(), info.version.clone().unwrap_or_default());
@@ -2053,6 +2156,9 @@ impl Core {
             return;
         }
         let (mut full, mut short) = (None, None);
+        // What is said in a talk goes past a long list. What its row says stays behind it: see `say_ahead`.
+        let talk = matches!(down, Down::Items { .. } | Down::Grow { .. });
+        let words = |down| Out::words(down).map(|out| if talk { out.ahead() } else { out });
         self.windows.retain(|_, window| {
             let behind = if !to(window) {
                 window.line.behind()
@@ -2064,7 +2170,7 @@ impl Core {
                 } else {
                     None
                 };
-                match small.unwrap_or_else(|| full.get_or_insert_with(|| Out::words(down))) {
+                match small.unwrap_or_else(|| full.get_or_insert_with(|| words(down))) {
                     Ok(out) => {
                         window.line.news(out.clone());
                         window.line.behind()

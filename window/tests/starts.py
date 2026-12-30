@@ -10,6 +10,7 @@ start of the process:
     seen                  the window stands there; in session 0, its first picture is on the disk
     true                  the first picture that is the same as the one at rest
     cpu                   seconds of all processors, of this program alone, until it was seen
+    whole                 whether the first picture lacks nothing, but for the caret and the computer's own numbers in the footer
     MB                    what it alone holds when the picture is at rest
     first picture         which part of its points differs from the picture at rest, and the box that holds them all
 
@@ -39,6 +40,10 @@ ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(_session))
 SCREEN = _session.value != 0
 # The caret blinks and the clock goes on.
 SAME = 0.004
+# And nothing else in a first picture that is whole: a word is ten times as much.
+CARET = 0.0002
+# The frame of the window, which a picture of it can have around what Nova draws.
+EDGE = 10
 
 
 def free():
@@ -78,6 +83,11 @@ def apart(one, other):
     if one.size != other.size: return 1.0
     grey = ImageChops.difference(one, other).convert("L").point(lambda it: 255 if it > 12 else 0)
     return grey.histogram()[255] / (one.size[0] * one.size[1])
+
+
+def without(picture, box):
+    if box: (picture := picture.copy()).paste((0, 0, 0), [round(it) for it in (box[0] - EDGE, box[1] - EDGE, box[0] + box[2] + EDGE, box[1] + box[3] + EDGE)])
+    return picture
 
 
 class Program:
@@ -145,6 +155,9 @@ class Program:
             row = {"main": base + launch.get("main", 0), **{it: base + launch[it] for it in MARKS[1:] if it in launch}, "seen": win.seen, "cpu": win.cpu}
             row["true"] = next(t for n, (t, _) in enumerate(shots) if all(apart(it, last) < SAME for _, it in shots[n:]))
             row["first"] = apart(shots[0][1], last)
+            # The computer's own numbers are not known sooner than they were counted, and they push nothing aside.
+            meter = next((it["rect"] for it in line("tree #foot-says").get("nodes") or []), None)
+            row["whole"] = float(apart(without(shots[0][1], meter), without(last, meter)) < CARET)
             row["MB"] = psutil.Process(win.pid).memory_info().private / 1e6
             # Painted: many colours. Content: what a person writes into is there. The same window: no other came instead.
             colours = len(last.resize((160, 100)).getcolors(20000) or [0] * 20000)
@@ -341,6 +354,8 @@ def slower(rows, kinds):
             print(f"{kind:10} {key:6} {middle(was):7.0f} before, {middle(now):7.0f} now: {ratio:.3f}")
             what = "the first picture" if key == "frame" else "the true one"
             if ratio > TOO_SLOW: bad.append(f"{kind}: {ratio:.2f} times as long to {what}")
+        now, was = (statistics.mean(it["whole"] for it in rows[kind, name]) for name in ("this", "before"))
+        print(f"{kind:10} whole  {was:7.0%} before, {now:7.0%} now: starts whose first picture lacks nothing")
     return bad
 
 

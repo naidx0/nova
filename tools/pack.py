@@ -72,10 +72,16 @@ def checked(program):
 
 
 def tells(bytes_):
-    """The folders of whoever built it that stand in the program. A path in a message of an error has their name in it."""
-    bytes_ = bytes_.lower()
-    ways = [way for place in (pathlib.Path.home(), HERE) for way in {str(place), place.as_posix()}]
-    return [way for way in ways if any(way.lower().encode(how) in bytes_ for how in ("utf-8", "utf-16-le"))]
+    """The folders of whoever built it that stand in the program, each with what follows it there. A path in a message of an
+    error has their name in it."""
+    small, found = bytes_.lower(), []
+    for way in {it for place in (pathlib.Path.home(), HERE) for it in (str(place), place.as_posix())}:
+        for how in ("utf-8", "utf-16-le"):
+            at = small.find(way.lower().encode(how))
+            while at >= 0 and len(found) < 20:
+                found.append(bytes_[at:at + 200].decode(how, "replace").split("\0")[0])
+                at = small.find(way.lower().encode(how), at + 1)
+    return found
 
 
 def pretends(bytes_):

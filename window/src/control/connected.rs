@@ -810,7 +810,16 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
         }));
     }
     if let Some(out) = programs::signs_out(it).filter(|_| nova_desk::connected::signed_in(d, at)) {
-        ways.push((Icon::X, way("sign-out", "Sign out", move |n| first::go(n, &out))));
+        // Its program keeps one sign-in: another one takes its place, and what works with it is asked first.
+        if let Some(home) = here(d).filter(|_| it.accounts.is_none()) {
+            let (name, own) = (it.name.clone(), it.name.clone());
+            let changes = move |n: &mut Nova| first::change::asks(n, home, &name, None);
+            ways.push((Icon::Users, way("change-account", accounts::CHANGE, changes)));
+            let leaves = move |n: &mut Nova| first::change::signs_out(n, home, &own, &out);
+            ways.push((Icon::X, way("sign-out", "Sign out", leaves)));
+        } else {
+            ways.push((Icon::X, way("sign-out", "Sign out", move |n| first::go(n, &out))));
+        }
     }
     // Of the plans of others it is signed out of one at a time.
     for (id, name) in programs::used(it) {

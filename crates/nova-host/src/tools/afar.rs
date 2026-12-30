@@ -180,6 +180,30 @@ fn lies_on(on: &On, it: &Files) -> String {
     }
 }
 
+/// What Nova tells a session of one that works elsewhere, without the name of that computer and where its files lie there.
+pub fn unplaced(text: &str) -> String {
+    let lies = |line: &str| {
+        ["What it changed lies on ", "These files lie on "].iter().any(|it| line.starts_with(it))
+            && line.contains(", in ")
+    };
+    // Only of a line of Nova's, which begins as `title` does. What the session itself says stays.
+    let is_title = |line: &str| {
+        line.split_once(" \"").is_some_and(|(id, _)| !id.is_empty() && id.bytes().all(|it| it.is_ascii_hexdigit()))
+    };
+    let line = |line: &str| {
+        let ends = |mark: &str, says: &str| {
+            line.split_once(mark).filter(|_| is_title(line)).map(|(who, _)| format!("{who}{says}"))
+        };
+        let nobody = line.contains(". Nobody can say what came of it.")
+            || line.contains(" is not paired with this one any more.");
+        ends("\" did not begin on ", "\" did not begin.")
+            .or_else(|| ends("\" never got your message: ", "\" never got this message."))
+            .or_else(|| ends("\": ", "\": nobody knows what came of it.").filter(|_| nobody))
+            .unwrap_or_else(|| line.into())
+    };
+    text.split('\n').filter(|it| !lies(it)).map(line).collect::<Vec<_>>().join("\n")
+}
+
 /// Its files are looked for on this disk only when it works here.
 pub fn lies_here(it: &Thing) -> Result<()> {
     match &it.on {
@@ -358,10 +382,10 @@ fn works_on(is: &ToDo) -> bool {
     }
 }
 
-/// It is stopped there before anything that waits is done.
-fn wants_stop(w: &mut Write, host: HostId, thing: ThingId) -> Result<()> {
+/// It is stopped there before anything that waits is done. `turn`: only a turn, and nothing that it left.
+fn wants_stop(w: &mut Write, host: HostId, thing: ThingId, turn: bool) -> Result<()> {
     let waits = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
-    wants(w, host, thing, ToDo::Stop { thing, instead: waits, all: false })
+    wants(w, host, thing, ToDo::Stop { thing, instead: waits, all: false, turn })
 }
 
 /// It stops there with all that it started there, also when it rests itself. False: it works here.
@@ -369,7 +393,7 @@ pub fn stops_all(w: &mut Write, thing: ThingId) -> Result<bool> {
     let Some(it) = far(w, thing)? else { return Ok(false) };
     if shut(&it).is_none() {
         let waits = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
-        wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: true })?;
+        wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: true, turn: false })?;
         keeps(w, thing, &it)?;
     }
     Ok(true)
@@ -414,6 +438,10 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
         },
         None => mine.clone(),
     };
+    // Nobody will say any more that what it waited for is over.
+    if shut(far).is_some() {
+        row.commands.clear();
+    }
     let (mut goes, mut old) = (false, false);
     let waits = orders_for(w, thing)?;
     let mut left = HashSet::new();
@@ -546,10 +574,15 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
             }
         }
         Act::Stop { .. } => {
-            if !w.thing(thing)?.is_some_and(|it| it.busy()) {
+            let (busy, left) = w.thing(thing)?.map_or((false, false), |it| (it.busy(), !it.commands.is_empty()));
+            let guest = matches!(by, Who::Person(_));
+            if !busy && !left {
                 return refuse(NoCode::Late, "Nothing is running here.");
             }
-            wants_stop(w, it.on.host.id, thing)?;
+            if !busy && guest {
+                return refuse(NoCode::Forbidden, crate::rooms::NOT_THEIRS);
+            }
+            wants_stop(w, it.on.host.id, thing, guest)?;
         }
         _ => there(w)?,
     }
@@ -636,7 +669,7 @@ pub fn at_it(w: &Write, thing: ThingId, item: ItemId) -> Result<bool> {
 /// The step of a plan that it does is to stop.
 pub fn stops(w: &mut Write, thing: ThingId) -> Result<()> {
     let Some(it) = far(w, thing)?.filter(|it| shut(it).is_none()) else { return Ok(()) };
-    wants_stop(w, it.on.host.id, thing)?;
+    wants_stop(w, it.on.host.id, thing, false)?;
     keeps(w, thing, &it)
 }
 
@@ -664,6 +697,32 @@ fn answers(
     let (to, held) = (wait.thing, wait.held);
     w.put_wait(&Wait { answer: Some(text), ..wait })?;
     if held { Ok(()) } else { brings(w, to, orders, soon) }
+}
+
+/// One more answer to a message here that has had one. `more`: and it is not the last.
+fn answers_later(w: &mut Write, came: FarCame, item: ItemId, took: &mut Took) -> Result<()> {
+    let Some(it) = w.kept::<Owed>(OWED, came.item.0)?.filter(|it| it.from == came.thing) else { return Ok(()) };
+    // The line broke before that computer heard that it had come.
+    if it.heard == Some(item) {
+        return Ok(());
+    }
+    gives(w, came.item, &it, came.run, came.text)?;
+    let to = it.to;
+    w.keep(OWED, came.item.0, came.more.then_some(Owed { heard: Some(item), ..it }).as_ref())?;
+    if w.wait(came.item)?.is_some_and(|it| it.held) { Ok(()) } else { brings(w, to, &mut took.orders, &mut took.soon) }
+}
+
+/// Nothing more comes from there, also not for those who were told that it waits.
+fn says_why(w: &mut Write, thing: ThingId, text: &str, took: &mut Took) -> Result<()> {
+    for wait in w.waits_upon(thing)? {
+        answers(w, thing, wait.id, text.into(), &mut took.orders, &mut took.soon)?;
+    }
+    for (id, it) in owed(w, |it| it.from == thing)? {
+        gives(w, id, &it, None, text.into())?;
+        w.keep::<Owed>(OWED, id.0, None)?;
+        brings(w, it.to, &mut took.orders, &mut took.soon)?;
+    }
+    Ok(())
 }
 
 /// What a session here says to the one that started it from elsewhere. Nothing: somebody else is meant.
@@ -876,7 +935,7 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
         }
     }
     for came in news.came {
-        took.ids.push(came.item);
+        took.ids.push(came.later.unwrap_or(came.item));
         let Some(it) = mine(w, came.thing)? else { continue };
         if let Some(what) = &came.outside {
             foreign::comes(w, came.thing, what)?;
@@ -884,8 +943,23 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
         if w.wait(came.item)?.is_some_and(|it| it.answer.is_none()) {
             w.keep(CONTINUED, came.item.0, came.now.as_ref())?;
         }
-        let lies = came.lies.map(|files| lies_on(&it.on, &files)).unwrap_or_default();
-        answers(w, came.thing, came.item, came.text + &lies, &mut took.orders, &mut took.soon)?;
+        let lies = came.lies.as_ref().map(|files| lies_on(&it.on, files)).unwrap_or_default();
+        let came = FarCame { text: came.text.clone() + &lies, ..came };
+        if let Some(item) = came.later {
+            answers_later(w, came, item, &mut took)?;
+            continue;
+        }
+        let to = w.wait(came.item)?.filter(|it| it.upon == Some(came.thing) && it.answer.is_none()).map(|it| it.thing);
+        if let Some(to) = to.filter(|_| came.alone) {
+            for (id, _) in owed(w, |it| it.from == came.thing && it.to == to)? {
+                w.keep::<Owed>(OWED, id.0, None)?;
+            }
+        }
+        if let Some(to) = to.filter(|_| came.more) {
+            let it = Owed { to, from: came.thing, unknown: false, still: vec![], heard: None };
+            w.keep(OWED, came.item.0, Some(&it))?;
+        }
+        answers(w, came.thing, came.item, came.text, &mut took.orders, &mut took.soon)?;
     }
     for thing in news.unknown {
         // Nobody deleted it. What still waits for that computer goes there, and it says itself that it cannot.
@@ -898,11 +972,8 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
             it.row = Some(last);
         }
         keeps(w, thing, &it)?;
-        for wait in w.waits_upon(thing)? {
-            let text =
-                format!("{}: {why}. Nobody can say what came of it. Its talk stays here as it was.", title(&row));
-            answers(w, thing, wait.id, text, &mut took.orders, &mut took.soon)?;
-        }
+        let text = format!("{}: {why}. Nobody can say what came of it. Its talk stays here as it was.", title(&row));
+        says_why(w, thing, &text, &mut took)?;
     }
     for thing in news.gone {
         if mine(w, thing)?.is_some() {
@@ -1284,13 +1355,11 @@ fn lost(w: &mut Write, host: HostId) -> Result<((), Vec<(ThingId, Order)>)> {
             it.row = Some(last);
         }
         keeps(w, thing, &it)?;
-        for wait in w.waits_upon(thing)? {
-            let text = format!(
-                "{}: the computer {name} is not paired with this one any more. Nobody here knows what became of it, and it may still work there.",
-                title(&row)
-            );
-            answers(w, thing, wait.id, text, &mut took.orders, &mut took.soon)?;
-        }
+        let text = format!(
+            "{}: the computer {name} is not paired with this one any more. Nobody here knows what became of it, and it may still work there.",
+            title(&row)
+        );
+        says_why(w, thing, &text, &mut took)?;
     }
     // Whoever else waits with these hears it with the next that comes, or now.
     for to in took.soon {
@@ -1558,13 +1627,26 @@ impl Host {
                 if is_new {
                     last.things.push(thing.clone());
                 }
-                for wait in w.waits_upon(id)?.into_iter().filter(|it| !it.held && !sent.contains(&it.id)) {
+                let all = w.waits_upon(id)?;
+                // Which message each of them answers. One can have a second answer before the first went.
+                let to = |it: &Wait| Ok::<_, Error>(w.kept::<ItemId>(ANSWERS, it.id.0)?.unwrap_or(it.id));
+                let to: Vec<_> = all.iter().map(to).collect::<Result<_>>()?;
+                let by: Vec<_> = all.iter().map(|it| it.thing).collect();
+                let owes = owed(w, |it| it.from == id)?;
+                for (at, wait) in all.into_iter().enumerate().filter(|(_, it)| !it.held && !sent.contains(&it.id)) {
+                    let item = to[at];
                     let Some(text) = wait.answer.filter(|_| w.thing(wait.thing).is_ok_and(|it| it.is_none())) else {
                         continue;
                     };
                     let lies = where_it_lies(w, &thing, &text)?;
-                    let (now, outside) = (w.kept(CONTINUED, wait.id.0)?, foreign::first(w, id)?);
-                    last.came.push(FarCame { item: wait.id, thing: id, text, now, outside, lies });
+                    let (now, outside) = (w.kept(CONTINUED, item.0)?, foreign::first(w, id)?);
+                    let more = to[at + 1..].contains(&item) || w.kept::<Owed>(OWED, item.0)?.is_some();
+                    let others =
+                        owes.iter().map(|(id, it)| (*id, it.to)).chain(to.iter().copied().zip(by.iter().copied()));
+                    let alone = !others.into_iter().any(|(id, to)| id != item && to == wait.thing);
+                    let run = w.kept::<Option<nova_model::RunId>>(GAVE, wait.id.0)?.flatten();
+                    let later = Some(wait.id).filter(|it| *it != item);
+                    last.came.push(FarCame { item, thing: id, text, more, alone, later, run, now, outside, lies });
                 }
             }
             for id in there.iter() {
@@ -1614,7 +1696,7 @@ impl Host {
         })?;
         *at = rev;
         for part in &parts {
-            sent.extend(part.came.iter().map(|it| it.item));
+            sent.extend(part.came.iter().map(|it| it.later.unwrap_or(it.item)));
             sent.extend(part.said.iter().map(|it| it.item));
             sent.extend(part.steps.iter().map(|it| it.item));
             marked.extend(part.outside.iter().map(|it| it.0));
@@ -1641,7 +1723,7 @@ impl Host {
             _ => None,
         };
         let done = match it.is {
-            ToDo::Stop { thing, instead, all } => {
+            ToDo::Stop { thing, instead, all, turn } => {
                 let runs = self.write(Keep::Disk, |w| {
                     // What came on another line can still stand behind this one. It is not done any more.
                     for id in instead {
@@ -1650,17 +1732,19 @@ impl Host {
                         }
                     }
                     let mine = owner(w, thing)?.is_some_and(|it| it.host == from.id);
-                    let runs = mine && w.thing(thing)?.is_some_and(|it| it.busy());
+                    let runs = mine && w.thing(thing)?.is_some_and(|it| it.busy() || !turn && !it.commands.is_empty());
                     if !runs && !all {
                         // It rests already, which is what was wanted. When this comes again it is not about what came after.
                         w.keep(&kind, id, Some(&Outcome::Ok))?;
                     }
                     Ok(runs)
                 })?;
-                if all {
+                if all || turn && runs {
+                    // Only turns: what one left running stays.
+                    let deep = if all { 8 } else { 0 };
                     self.change(|w| {
                         let mine = owner(w, thing)?.is_some_and(|it| it.host == from.id);
-                        let orders = if mine { crate::door::stops(w, self, thing, 8)? } else { vec![] };
+                        let orders = if mine { crate::door::stops(w, self, thing, deep)? } else { vec![] };
                         w.keep(&kind, id, Some(&Outcome::Ok))?;
                         Ok((Outcome::Ok, orders))
                     })
@@ -2038,6 +2122,8 @@ fn they_have(w: &mut Write, host: HostId, ids: &[ItemId]) -> Result<()> {
             it.sums.retain(|it| it != id);
             it.tells.remove(id);
             w.keep(OWNER, upon.0, Some(&it))?;
+            w.keep::<ItemId>(ANSWERS, id.0, None)?;
+            w.keep::<Option<nova_model::RunId>>(GAVE, id.0, None)?;
             w.end_wait(*id)?;
         }
     }

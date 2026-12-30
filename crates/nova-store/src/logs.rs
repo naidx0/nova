@@ -346,8 +346,9 @@ impl Logs {
         }
         // Of each session when it said something, and how much that is with all before it.
         let mut said: BTreeMap<(String, String), Vec<(Ms, u64)>> = BTreeMap::new();
+        // The index is for one talk. For all of them it takes longer than to go through the answers.
         let mut all = self.0.prepare_cached(
-            "SELECT agent, session, answers.at, tokens FROM answers JOIN talks ON talks.id = talk
+            "SELECT agent, session, answers.at, tokens FROM answers NOT INDEXED JOIN talks ON talks.id = talk
              WHERE NOT nova AND maybe AND answers.at < ? ORDER BY answers.at",
         )?;
         let mut all = all.query([named])?;
@@ -651,6 +652,20 @@ mod tests {
         assert!(!ways.iter().any(|it| it.starts_with("SCAN answers")), "{ways:#?}");
         let sum = |it: &Logs| it.used(0, 0, &|_, _| None).unwrap().elsewhere.iter().map(|it| it.tokens).sum::<u64>();
         assert_eq!(sum(&logs), 5 + 7 + 8);
+    }
+
+    /// The index is for one talk. Through it all answers of the time before came talk by talk, and were put in order after that.
+    #[test]
+    fn the_names_from_before_are_looked_for_without_the_index_of_a_talk() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = crate::Store::open(&folder.path().join("nova.db")).unwrap();
+        let finder = store.finder().unwrap();
+        let mut logs = Logs::open(&folder.path().join("logs.db")).unwrap();
+        let one = Answer { maybe: Some(true), ..answer("a", "one", 500, 5) };
+        logs.read("claude", "/a", &Place::default(), [one].into_iter()).unwrap();
+        logs.finds_by_talk("claude", "one").unwrap();
+        let ways = ways(&mut logs, |it| assert!(it.old_names(&finder, 1_000).unwrap().unwrap().is_empty()));
+        assert!(!ways.iter().any(|it| it.contains("answers_by_talk")), "{ways:#?}");
     }
 
     /// As it was asked before, over stores of all kinds: with answers of no talk, talks that become Nova's, equal moments, and

@@ -136,6 +136,9 @@ pub enum ToDo {
         /// Also all that it started there. An older Nova stops it alone.
         #[serde(default, skip_serializing_if = "is_false")]
         all: bool,
+        /// Only a turn: a guest pressed it, and what the session left running is of its owner.
+        #[serde(default, skip_serializing_if = "is_false")]
+        turn: bool,
     },
     /// What whoever started it may do now.
     Rights {
@@ -254,6 +257,17 @@ pub struct FarCame {
     pub item: ItemId,
     pub thing: ThingId,
     pub text: String,
+    /// It still waits for something there, so one more answer to this message comes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+    /// Nothing is still to come to whoever asked for an older message of theirs. This answers those, too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alone: bool,
+    /// Its own id, when it is not the first answer to this message, and the turn that gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<ItemId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<crate::RunId>,
     /// The message that went on in its place, when its agent broke in the middle.
     #[serde(default)]
     pub now: Option<ItemId>,

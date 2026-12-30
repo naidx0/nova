@@ -74,6 +74,11 @@ impl Ran {
         self
     }
 
+    /// The same one a while later. Its first program may have ended, and the others go on.
+    pub(crate) fn goes_on_in(&self, now: &Self) -> bool {
+        self.all.iter().any(|was| now.all.iter().any(|it| was.is(it)))
+    }
+
     /// Whether this command stands in its line.
     pub fn says(&self, command: &str) -> bool {
         let command = bare(command);

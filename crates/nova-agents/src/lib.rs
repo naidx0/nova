@@ -134,6 +134,11 @@ pub trait Agent: Send + Sync {
         false
     }
 
+    /// Whether it can work without a sign-in, and its command says all the same that nobody is signed in.
+    fn works_without(&self) -> bool {
+        false
+    }
+
     /// What is used of the plan it is signed in with, without a turn. It starts the program for it. Whose it is and when it
     /// was said is for the caller to add.
     fn plan(&self) -> Later<'_, Option<Used>> {

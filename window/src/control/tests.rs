@@ -1977,6 +1977,13 @@ fn each_agent_has_its_makers_update_and_sign_out_behind_the_three_dots() {
                 continue;
             }
             s.choose(press);
+            // Its maker has one sign-in for its app as well.
+            if press == "Sign out" && name == "antigravity" {
+                s.run(300.0);
+                assert!(crate::terminal::tests::first(&s).is_empty());
+                s.press("#yes");
+            }
+            s.until("its command", |s| !crate::terminal::tests::first(s).is_empty());
             let program = if types == "update" { program.trim_end_matches(" auth") } else { program };
             assert_eq!(crate::terminal::tests::first(&s), [format!("{program} {types}")]);
         }
@@ -2083,7 +2090,8 @@ fn an_agent_is_added_chosen_signed_out_and_removed_with_two_presses_each() {
     );
     s.press(more);
     s.choose("Sign out");
-    assert_eq!(crate::terminal::tests::first(&s), ["echo logout"]);
+    // Its engine says first whether anything works with that account.
+    s.until("its command", |s| crate::terminal::tests::first(s) == ["echo logout"]);
 }
 
 /// What one has stands first, all of it, and what one could have behind that. Whoever comes to connect something has the

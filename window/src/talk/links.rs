@@ -78,6 +78,22 @@ pub fn signed(doc: &mut Document, at: NodeId) {
     }
     doc.toggle_class(at, "link-comes", to == COMES);
     let first = doc.children(at).first().copied();
+    if let Some(what) = to.strip_prefix(words::DID) {
+        // It says what was done. Nothing opens, so nobody can press it.
+        let icon = match what {
+            "page" => Icon::Globe,
+            "lacks" => Icon::MessageSquare,
+            _ => Icon::GitBranch,
+        };
+        let sign = ui!(retain doc, at => <span class="link-sign" aria-hidden="true"><i class="link-pic"><i:{icon}/></i></span>);
+        doc.insert_before(at, sign, first);
+        doc.add_class(at, "did-line");
+        return ["data-href", "href", "data-go"].into_iter().for_each(|it| doc.remove_attr(at, it));
+    }
+    if words::offered(&to).is_some() {
+        doc.add_class(at, "offered");
+        return doc.set_attr(at, "title", "Put it in the box");
+    }
     if let Some(place) = place(doc, at) {
         doc.add_class(at, "helper-named");
         doc.set_attr(at, "title", "Go to its page");
@@ -175,7 +191,8 @@ pub fn listen(doc: &mut Document, scroll: NodeId, thing: ThingId) {
     });
     doc.on_capture_event(scroll, EventKind::PointerDown, move |doc, ev| {
         if ev.button == PointerButton::Secondary
-            && let Some(link) = link(doc, ev.target).filter(|it| does::chosen(it).is_none())
+            && let Some(link) =
+                link(doc, ev.target).filter(|it| does::chosen(it).is_none() && words::offered(it).is_none())
         {
             taken(ev);
             let at = Under::Point(ev.x, ev.y);
@@ -196,6 +213,10 @@ pub fn follow(nova: &mut Nova, thing: ThingId, link: &str) {
     let named = Some(link).filter(|it| it.starts_with("nova:")).and_then(|it| nova.desk.named_by(thing, it));
     if let Some(to) = named.filter(|it| nova.desk.thing(*it).is_some_and(|it| it.from == Some(thing))) {
         return crate::helpers::shows(nova, thing, to);
+    }
+    if let Some(words) = words::offered(link) {
+        // The person sends it, and what they were writing stays.
+        return nova.act_then_type(|d| d.adds_words(thing, &words));
     }
     let far = !nova.desk.is_here(thing);
     if far && local(link).is_some() {

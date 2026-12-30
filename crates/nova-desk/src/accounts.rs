@@ -2,7 +2,7 @@
 //! that they are on decides; what was pressed shows at once.
 
 use crate::{Asked, Desk, Need, usage::Plan, words};
-use nova_model::{Account, Accounts, Act, DoAccount, Get, Ms, ThingId, account_key, of_account};
+use nova_model::{Account, Accounts, Act, ActId, DoAccount, Get, Mark, Ms, Stage, ThingId, account_key, of_account};
 
 /// One of them, as it stands in the glass.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +91,56 @@ impl Desk {
         hosts.iter().find(|h| is(**h)).map(|h| (*h, agent.to_owned()))
     }
 
+    /// A session is at work with it there, so its sign-in is not taken away.
+    pub fn is_at_work(&self, h: usize, agent: &str) -> bool {
+        self.things().filter(|it| self.host_of(it.id.0) == Some(h)).any(|it| {
+            // Between two turns of a goal nothing else shows it.
+            let goes_on = it.goal.as_ref().is_some_and(|goal| goal.is == Stage::Works);
+            if goes_on && self.pick_of(it.id).is_some_and(|it| it.agent == agent) {
+                return true;
+            }
+            let works = matches!(it.mark, Mark::Working { .. } | Mark::Asks);
+            // Who comes next can be another one already. What a turn left behind is of who answered last.
+            let who = it.at_it.as_ref().or(it.answers.as_ref().filter(|_| !works)).cloned();
+            (works || it.background.is_some())
+                && who.or_else(|| self.pick_of(it.id)).is_some_and(|it| it.agent == agent)
+        })
+    }
+
+    /// The only account of this agent goes. The engine can say no, so nothing is signed out before it has answered
+    /// (`signed_out`). Nothing: it is not there to be asked.
+    pub fn signs_out(&mut self, h: usize, agent: &str) -> Option<ActId> {
+        if self.hosts[h].reach != crate::Reach::Here {
+            return None;
+        }
+        let id = self.tell_do(h, Act::Account(DoAccount::SignsOut { agent: agent.into() }));
+        self.has_gone(h, agent);
+        Some(id)
+    }
+
+    /// Whoever was in there is so no more, whatever was heard of it. Nobody knows who is, until its program says it.
+    pub fn has_gone(&mut self, h: usize, agent: &str) {
+        let info = self.hosts[h].agents.iter_mut().find(|it| it.name == agent);
+        info.into_iter().for_each(|it| it.signed_in = None);
+        self.another_is_in(h, agent);
+    }
+
+    /// What was asked before it is about the one before, and so is a check.
+    fn another_is_in(&mut self, h: usize, agent: &str) {
+        self.asked.retain(|_, (at, asked)| *at != h || !matches!(asked, Asked::Agents));
+        self.hosts[h].health.remove(&nova_model::health::Part::Agent(agent.into()));
+        self.ask(h, Asked::Agents, Get::Agents);
+        self.stale = true;
+        [crate::Show::Control, crate::Show::Computers, crate::Show::Models, crate::Show::List]
+            .into_iter()
+            .for_each(|it| self.show(it));
+    }
+
+    /// What the engine said to that since the last time.
+    pub fn signed_out(&mut self) -> Vec<(ActId, Result<(), String>)> {
+        std::mem::take(&mut self.signed_out)
+    }
+
     pub fn do_account(&mut self, h: usize, it: DoAccount) {
         if self.hosts[h].reach != crate::Reach::Here {
             return;
@@ -115,17 +165,11 @@ impl Desk {
                     info.listed = nova_model::Listed::Unknown;
                 }
                 DoAccount::Remove { account, .. } => all.all.retain(|it| it.id != *account),
+                DoAccount::SignsOut { .. } => {}
             }
         }
         self.tell_do(h, Act::Account(it));
-        // What was asked before it is about the one before, and so is a check.
-        self.asked.retain(|_, (at, asked)| *at != h || !matches!(asked, Asked::Agents));
-        self.hosts[h].health.remove(&nova_model::health::Part::Agent(agent));
-        self.ask(h, Asked::Agents, Get::Agents);
-        self.stale = true;
-        [crate::Show::Control, crate::Show::Computers, crate::Show::Models, crate::Show::List]
-            .into_iter()
-            .for_each(|it| self.show(it));
+        self.another_is_in(h, &agent);
     }
 
     /// Somebody looks at them: what is used of each is asked when it is old, or was never said.

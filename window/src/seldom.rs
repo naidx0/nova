@@ -296,7 +296,7 @@ fn new(s: &mut Screen, says: &str, until: &str) -> ThingId {
     s.until(until, |s| {
         let rests = !s.window.nova.desk.running().contains(&s.window.nova.here().unwrap());
         !s.all(".pane.on .question").is_empty()
-            || rests && s.says(".pane.on :is(.answer, .ended, .work-line)").contains(until)
+            || rests && s.says(".pane.on :is(.answer, .ended, .work-line, .told-quiet)").contains(until)
     });
     s.run(200.0);
     s.window.nova.here().unwrap()
@@ -324,7 +324,7 @@ fn pictures_of_nothing() {
     shot(&mut s, "no-changes");
     let talk = new(&mut s, "ran true =>", "");
     s.window.nova.act(|d| d.go(View::Thing(talk)));
-    if let [line, ..] = s.all(".work-line")[..] {
+    if let [line, ..] = s.all(".told-quiet")[..] {
         s.press_with(line, PointerButton::Primary);
     }
     shot(&mut s, "no-words");
