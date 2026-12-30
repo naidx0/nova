@@ -1,0 +1,138 @@
+//! Several sign-ins of the person at one agent: which there are, what is left of each, and which one is in use. The computer
+//! that they are on decides; what was pressed shows at once.
+
+use crate::{Asked, Desk, Need, usage::Plan, words};
+use nova_model::{Account, Accounts, Act, DoAccount, Get, Ms, ThingId, account_key, of_account};
+
+/// One of them, as it stands in the glass.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub is: Account,
+    /// Every run begins with it.
+    pub uses: bool,
+    /// What it is called and what is used of it, or that nobody is signed in.
+    pub about: String,
+}
+
+impl Desk {
+    /// Nothing when this agent can have one sign-in, or its computer is too old for more.
+    pub fn accounts(&self, h: usize, agent: &str) -> Option<&Accounts> {
+        self.hosts.get(h)?.agents.iter().find(|it| it.name == agent)?.accounts.as_ref()
+    }
+
+    pub fn account_rows(&self, h: usize, agent: &str) -> Vec<Row> {
+        let Some(all) = self.accounts(h, agent) else { return vec![] };
+        let used = self.plans_at(h);
+        let one = |it: &Account| {
+            let used = used.iter().find(|used| used.agent == account_key(agent, &it.id));
+            let limits = used.iter().flat_map(|it| &it.spans).filter(|it| it.model.is_empty()).map(|it| self.limit(it));
+            let limits = limits.map(|it| format!("{} {}%", it.short, it.percent));
+            let plan = used.map(|it| words::paid_plan(&it.plan)).filter(|it| !it.is_empty());
+            let about = match it.signed_in {
+                Some(false) => "not signed in".into(),
+                _ => plan.into_iter().chain(limits).collect::<Vec<_>>().join(", "),
+            };
+            Row { is: it.clone(), uses: it.id == all.uses, about }
+        };
+        all.all.iter().map(one).collect()
+    }
+
+    /// What the person calls the one in use, or this session's. Nothing while there is only one.
+    pub fn account_in_use(&self, h: usize, agent: &str) -> Option<&str> {
+        let all = self.accounts(h, agent).filter(|it| it.several())?;
+        Some(&all.get(&all.uses)?.name)
+    }
+
+    /// The one in use, how many there are besides, and how many of all want a sign-in.
+    pub(crate) fn accounts_in_short(&self, h: usize, agent: &str) -> Option<String> {
+        let (uses, all) = (self.account_in_use(h, agent)?, &self.accounts(h, agent)?.all);
+        let out = all.iter().filter(|it| it.signed_in == Some(false)).count();
+        let more = words::many(all.len() - 1, "more account", "more accounts");
+        Some(if out == 0 { format!("{uses}, {more}") } else { format!("{uses}, {more}, {out} signed out") })
+    }
+
+    pub fn account_of(&self, thing: ThingId) -> Option<&str> {
+        let (agent, id) = of_account(self.thing(thing)?.account.as_deref()?);
+        let all = self.accounts(self.host_of(thing.0)?, agent).filter(|it| it.several())?;
+        Some(&all.get(id)?.name)
+    }
+
+    /// The name that a plan or a limit has for the sign-in that this agent uses now.
+    pub(crate) fn in_use(&self, h: usize, agent: &str) -> String {
+        account_key(agent, self.accounts(h, agent).map_or("", |it| &it.uses))
+    }
+
+    pub(crate) fn plan_in_use(&self, it: &Plan) -> bool {
+        it.hosts.iter().any(|h| self.in_use(*h, &it.agent) == it.key)
+    }
+
+    /// This session stands at the limit of its plan, and there are several: where, and of which agent.
+    pub fn switches_at(&self, thing: ThingId) -> Option<(usize, String)> {
+        self.thing(thing)?.limit?;
+        let (h, agent) = (self.host_of(thing.0)?, self.pick_of(thing)?.agent);
+        self.accounts(h, &agent).filter(|it| it.several())?;
+        Some((h, agent))
+    }
+
+    /// This session stands still because the account at work has no plan for it: where, and of which agent.
+    pub fn no_plan_at(&self, thing: ThingId) -> Option<(usize, String)> {
+        self.needs().iter().find(|it| {
+            let Need::Decision(id) = it else { return false };
+            let of = |it: &&nova_model::Decision| it.source == "trouble" && it.is_about(thing);
+            self.decision(*id).filter(of).is_some_and(|it| nova_model::no_plan(&it.why))
+        })?;
+        Some((self.host_of(thing.0)?, of_account(&self.pick_of(thing)?.agent).0.to_owned()))
+    }
+
+    /// The first of these computers where this account is in use and there are others to choose.
+    pub(crate) fn switches(&self, hosts: &[usize], key: &str) -> Option<(usize, String)> {
+        let agent = of_account(key).0;
+        let is = |h: usize| self.accounts(h, agent).is_some_and(Accounts::several) && self.in_use(h, agent) == key;
+        hosts.iter().find(|h| is(**h)).map(|h| (*h, agent.to_owned()))
+    }
+
+    pub fn do_account(&mut self, h: usize, it: DoAccount) {
+        if self.hosts[h].reach != crate::Reach::Here {
+            return;
+        }
+        let agent = it.agent().to_owned();
+        if let Some(info) = self.hosts[h].agents.iter_mut().find(|it| it.name == agent)
+            && let Some(all) = &mut info.accounts
+        {
+            match &it {
+                DoAccount::New { account, .. } if all.get(account).is_none() => all.all.push(all.next.clone()),
+                DoAccount::New { .. } => {}
+                DoAccount::Name { account, name, .. } => {
+                    all.all
+                        .iter_mut()
+                        .filter(|it| it.id == *account && !name.trim().is_empty())
+                        .for_each(|it| it.name = name.trim().into());
+                }
+                DoAccount::Use { account, .. } => {
+                    all.uses.clone_from(account);
+                    info.signed_in = all.get(account).and_then(|it| it.signed_in);
+                }
+                DoAccount::Remove { account, .. } => all.all.retain(|it| it.id != *account),
+            }
+        }
+        self.tell_do(h, Act::Account(it));
+        // What was asked before it is about the one before, and so is a check.
+        self.asked.retain(|_, (at, asked)| *at != h || !matches!(asked, Asked::Agents));
+        self.hosts[h].health.remove(&nova_model::health::Part::Agent(agent));
+        self.ask(h, Asked::Agents, Get::Agents);
+        self.stale = true;
+        [crate::Show::Control, crate::Show::Computers, crate::Show::Models, crate::Show::List]
+            .into_iter()
+            .for_each(|it| self.show(it));
+    }
+
+    /// Somebody looks at them: what is used of each is asked when it is old, or was never said.
+    pub fn look_at_accounts(&mut self, h: usize, agent: &str) {
+        let known = |id: &str| self.hosts[h].plans.iter().any(|it| it.agent == account_key(agent, id));
+        let old = |at: Ms| self.now - at >= 60_000;
+        let lacks = self
+            .accounts(h, agent)
+            .is_some_and(|all| all.all.iter().any(|it| it.signed_in == Some(true) && !known(&it.id)));
+        if lacks && self.hosts[h].plans_asked.is_none_or(old) { self.ask_plans() } else { self.plans_again() }
+    }
+}

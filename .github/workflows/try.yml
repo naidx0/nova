@@ -1,0 +1,43 @@
+# One run of tests on GitHub's free machines (private/tools/free.py puts this beside the source, and only there).
+name: try
+on: { push: { branches: ["try/**"] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: "0", RUST_BACKTRACE: "1" }
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { include: [{"name": "windows window", "on": "windows-2025", "at": "window", "what": "", "part": "", "only": "test(/(asks_first_a_graphics|graphics_card_that_is_gone|session_that_stops_all_movement|light_system_still|ring_of_a_session_goes_round|light_over_twenty_helpers|with_less_motion_what_works)/)"}, {"name": "windows engine", "on": "windows-2025", "at": ".", "what": "--workspace", "part": "", "only": "test(/(remote_desktop_does_not_choose|what_the_person_chose_can_be_read)/)"}] } }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.autocrlf false; git config --global core.longpaths true
+      - uses: actions/checkout@v5
+      - name: tools
+        run: |
+          mkdir -p ~/.cargo/bin
+          case "$RUNNER_OS" in macOS) f=mac;; Windows) f=windows-tar;; *) f=linux;; esac
+          curl -LsSf https://get.nexte.st/0.9/$f | tar zxf - -C ~/.cargo/bin
+          cd ${{ matrix.at }} && rustc -V && cargo nextest --version && (nproc 2>/dev/null || sysctl -n hw.ncpu)
+      # Its own place for temporary files has a short name (RUNNER~1), as no person's has.
+      - if: runner.os == 'Windows'
+        run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
+      # The tests of the extension open a browser of their own there (nova-chrome/tests/chrome/browser.rs), never a person's.
+      - name: browser
+        if: ${{ matrix.browser }}
+        run: npx --yes playwright install chromium
+      - name: build
+        if: ${{ !matrix.script }}
+        working-directory: ${{ matrix.at }}
+        run: cargo nextest run --locked --no-run ${{ matrix.what }}
+      - name: test
+        if: ${{ !matrix.script }}
+        working-directory: ${{ matrix.at }}
+        run: cargo nextest run --locked --no-fail-fast --status-level fail --final-status-level fail ${{ matrix.what }} ${{ matrix.part }} -E '${{ matrix.only }}'
+      # A script of its own: what it puts into $OUT comes back.
+      - name: script
+        if: ${{ matrix.script }}
+        run: mkdir -p "$RUNNER_TEMP/out" && OUT="$RUNNER_TEMP/out" bash "${{ matrix.script }}"
+      - if: ${{ matrix.script && always() }}
+        uses: actions/upload-artifact@v4
+        with: { name: 'out-${{ strategy.job-index }}', path: "${{ runner.temp }}/out", if-no-files-found: ignore, retention-days: 1 }
