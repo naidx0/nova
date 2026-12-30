@@ -50,6 +50,7 @@ pub use models::{Models, TALL, open as choose_model, turn as who_answers};
 #[cfg(test)]
 mod afar_tests;
 pub mod may;
+mod opened;
 mod passed;
 mod prints;
 pub mod projects;
@@ -75,6 +76,10 @@ pub use compose::{send, send_as, turn as sends};
 pub use given::{listen, paste, put};
 pub use links::follow;
 pub use rows::say;
+#[cfg(test)]
+mod ask_tests;
+#[cfg(test)]
+mod opened_tests;
 #[cfg(test)]
 mod plain_tests;
 mod slider;
@@ -171,9 +176,8 @@ fn guess(nova: &Nova, thing: ThingId, i: usize) -> f32 {
             }
         }
         // One line. Taken for higher, what is under it would jump by the rest a picture later.
-        // The newest picture under its head is 162 high with its gaps.
-        Some(Is::Run { reads, .. }) => line + if reads.is_empty() { 0.0 } else { 162.0 },
-        Some(Is::Older { .. }) => line,
+        Some(Is::Live { alone, .. }) => opened::LIVE + if alone { opened::QUIET } else { 0.0 },
+        Some(Is::Chapter { .. } | Is::Service { .. } | Is::Quiet { .. }) => line,
         // A thought alone rolls up to its line by itself: `Talk::rolls`.
         Some(Is::Work(it)) if !it.open && it.reads.is_empty() && (inside || !it.thought) => line,
         Some(Is::Made(ended)) => crate::files::row_height(ended),
@@ -518,9 +522,15 @@ impl Talk {
         let is = |id: RowId| now.iter().find(|it| it.0 == id);
         let gone = stood.windows(2).find(|it| it[0].2 && is(it[0].0).is_none() && is(it[1].0).is_some());
         if let Some([_, next]) = gone.filter(|_| !still)
-            && let Some(by) = is(next.0).map(|it| next.1 - it.2).filter(|by| *by > 1.0)
+            && let Some(at) = now.iter().position(|it| it.0 == next.0)
         {
-            let from = is(next.0).map_or(0.0, |it| it.2);
+            let from = now[at].2;
+            // The step before it can be the last one now, with the air of that, and what is under it goes down for that later.
+            let under = at.checked_sub(1).map_or(from, |it| from.max(now[it].2 + now[it].3));
+            let by = next.1 - under;
+            if by <= 1.0 {
+                return;
+            }
             now.iter()
                 .filter(|it| it.2 >= from)
                 .for_each(|it| crate::glide::goes(doc, it.1, Vec2::new(0.0, by), crate::glide::SLIDES));
@@ -536,6 +546,13 @@ impl Talk {
     fn reads(&self, doc: &Document, row: RowId) -> bool {
         let near = |it| doc.hovered_within(it).is_some() || doc.focused_within(it).is_some();
         self.row_at(doc, row).is_some_and(near) || !self.eye.follows.get() || self.pressed.is_some()
+    }
+
+    /// The pointer or the keyboard is at what it did.
+    fn is_at_work(&self, doc: &Document) -> bool {
+        let work = |it: &&NodeId| doc.has_class(**it, "in-story");
+        let near = |it: &NodeId| doc.hovered_within(*it).is_some() || doc.focused_within(*it).is_some();
+        self.pressed.is_some() || doc.children(self.list).iter().filter(work).any(near)
     }
 
     /// One that is done gives its line to one at work, when one saw that it is done. Several do it together.
@@ -597,7 +614,9 @@ impl Talk {
         let pressed = self.pressed.is_some() || nova.clock - self.at_once.max(nova.pressed) < SOON;
         // The first steps get a head right over them. What is over it goes up for that, and they stay where they are. A talk
         // that does not fill its page has nowhere to go up to: there they go down for it, and what is over it stays.
+        // What it does now has kept the room of its line from the first step on.
         if let [head, first, ..] = &now[..]
+            && doc.has_class(head.0, "row-rest")
             && self.all.iter().all(|old| old.0 != head.1)
             && self.all.iter().any(|old| old.0 == first.1)
             && self.eye.follows.get()
@@ -625,10 +644,15 @@ impl Talk {
             self.stood = y + up;
             return true;
         }
-        let Some(line) = was.first().filter(|it| now.first().is_some_and(|now| now.1 == it.0) && !pressed) else {
+        // The newest steps had the room of that line in theirs, and now it stands there.
+        let same = |now: &(NodeId, RowId, f32, f32), it: &(RowId, f32, f32)| {
+            now.1 == it.0 || now.1.item == it.0.item && it.0.part == nova_desk::Part::Live
+        };
+        let Some(line) = was.first().filter(|it| now.first().is_some_and(|now| same(now, it)) && !pressed) else {
             return false;
         };
         let gone: f32 = was.iter().filter(|it| now.iter().all(|now| now.1 != it.0)).map(|it| it.2).sum();
+        let gone = if now[0].1 == line.0 { gone } else { gone - now[0].3 };
         if gone < 1.0 || doc.reduced_motion {
             return gone >= 1.0;
         }
@@ -955,16 +979,36 @@ impl Area for Talk {
                 self.pressed = None;
             }
         }
+        // A turn that went into its line can be shorter than its page, and all that glides begins from where that ends.
+        if self.pressed.is_none() && !self.lines.is_empty() && self.eye.follows.get() && self.stood > end {
+            self.stood = end.max(0.0);
+            self.eye.y.set(self.stood);
+            doc.set_scroll(self.scroll, 0.0, self.stood);
+        }
         self.unfolds(doc, [rect.y, rect.y + rect.h]);
+        // Who shuts one part of a turn still reads the others.
+        let reads = |doc: &Document, line| {
+            let row = doc.closest(line, ".in-story").is_some();
+            row && doc.query_all_in(self.list, ".row-fold .took.open").is_ok_and(|it| !it.is_empty())
+        };
+        let opened = self.eye.opened.get().filter(|line| {
+            self.eye.follows.get() && doc.is_attached(*line) && (open(doc, *line) || reads(doc, *line))
+        });
+        self.eye.opened.set(opened);
+        // The turn is over: its work goes into its line where one reads the end, and what is said stands still. What one opened
+        // and reads stays, wherever the hand is.
+        let rests = self.eye.follows.get() && opened.is_none() && !self.is_at_work(doc);
+        if let Some(from) = nova.desk.ends_from(self.thing).filter(|_| rests) {
+            let thing = self.thing;
+            self.lines = if doc.reduced_motion { vec![] } else { self.lines(doc) };
+            soon(doc, move |n| n.act(|d| d.stand(thing, from)));
+        }
         let y = doc.node(self.scroll).scroll.y;
         let gone = (y / part).clamp(0.0, 6.0);
         if self.gone != gone {
             self.gone = gone;
             doc.style(if self.glass { self.at } else { self.fades }).var("--gone", &format!("{gone}px"));
         }
-        let opened =
-            self.eye.opened.get().filter(|line| self.eye.follows.get() && doc.is_attached(*line) && open(doc, *line));
-        self.eye.opened.set(opened);
         let up = !self.eye.follows.get() || opened.is_some();
         doc.toggle_class(self.at, "looks-up", up && end - y > FAR * part);
         doc.toggle_class(self.at, "before-the-end", up && end - y > part);

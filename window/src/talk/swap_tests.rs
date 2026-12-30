@@ -35,7 +35,7 @@ fn at_work(s: &mut Screen, words: &str) {
     choose(s, "Opus 5.6");
     s.say(words);
     s.until("it works", |s| s.text().contains("The till charges twice") && s.window.nova.desk.paper(thing(s)).works);
-    s.until("its command", |s| s.says(".talk-now").contains("npm test"));
+    s.until("its command", |s| s.says(".told-now").contains("Running the tests"));
 }
 
 fn chosen(s: &Screen) -> Pick {
@@ -108,7 +108,7 @@ fn while_one_works_the_box_shows_who_comes_next_and_a_press_takes_it_back() {
         (s.all(".swap-sign").len(), s.all(".swap-to").len(), s.says(".switch-now")),
         (2, 1, "Switch now".into())
     );
-    assert!(s.says(".talk-now").contains("npm test"), "the line is that of the one at work");
+    assert!(s.says(".told-now").contains("Running the tests"), "the line is that of the one at work");
     s.press(".swap-now");
     s.until("as before", |s| s.all(".swap > *").is_empty());
     assert_eq!(s.says(".model-name"), "Opus 5.6");
@@ -139,8 +139,7 @@ fn a_message_says_who_will_answer_and_switch_now_goes_on_without_a_word() {
         "only this agent repeats what it was told: {text}"
     );
     // What it did is one line, and a press opens it.
-    s.press_with(s.all(".work-line")[0], PointerButton::Primary);
-    s.run(400.0);
+    super::tests::opens_work(&mut s);
     let text = s.text();
     assert!(text.contains("The till charges twice") && text.contains("Not finished"), "what was made stays: {text}");
     assert_eq!(s.each(".speaks"), ["GPT-6.2 Sol"], "and it is said once");

@@ -1267,7 +1267,7 @@ fn the_bar_to_scroll_is_lighter_than_what_it_lies_on() {
 #[test]
 fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
-    const OWN: &str = " account-one call-in canvas-asks canvas-color centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
+    const OWN: &str = " told-file told-head told-line told-quiet told-service account-one call-in canvas-asks canvas-color centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
         given-picture goes helper helpers-line hit kept-go key-leads kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-opens more-tabs need-mark need-opens need-part need-words new nova-tile on-air opened-go over-fold page-address \
         part-colour part-day part-hour part-only part-open part-pick pl-goes place plug-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
@@ -3269,6 +3269,9 @@ fn a_session_is_called_a_session_wherever_a_person_reads_it() {
             } else if path.ends_with("nova-desk/src/does.rs") {
                 // Only the search reads it: whoever still types the old word finds a new session.
                 &["new session chat agent page browser thread"][..]
+            } else if path.ends_with("nova-desk/src/command.rs") {
+                // What the programs of others are given is read there, and nothing of it is said.
+                &["--test-threads", "--threads", "cargo +nightly test -p till adds -- --nocapture --test-threads=1"][..]
             } else {
                 &[]
             };
@@ -3300,7 +3303,7 @@ fn names_have_their_room_where_there_is_room() {
     let (pill, key) = (s.all(".act.pill")[0], s.all(".act.pill kbd")[0]);
     let words = s.window.ui.children(pill)[0];
     let ([x, ..], [kx, _, kw, _], [wx, ..]) = (s.rect(pill), s.rect(key), s.rect(words));
-    assert_eq!((kx - x, wx - kx - kw), (5.0, 9.0), "the number is a key before what it answers");
+    assert_eq!((kx - x, wx - kx - kw), (10.0, 10.0), "the number is a key before what it answers");
     let there: Vec<_> = s.all(".act.pill").into_iter().map(|it| s.rect(it)[3]).collect();
     s.press("#new-tab");
     begin(&mut s, "called Clear out old builds\nask rm -r builds");
@@ -3327,7 +3330,7 @@ fn names_have_their_room_where_there_is_room() {
     let here = s.all(".need-answer");
     let (key, words) = (s.part(here[0], "kbd"), s.part(here[0], ".need-answer-words > span"));
     let ([x, ..], [kx, _, kw, _], [wx, ..]) = (s.rect(here[0]), s.rect(key), s.rect(words));
-    assert_eq!((kx - x, wx - kx - kw), (5.0, 9.0), "its number, too");
+    assert_eq!((kx - x, wx - kx - kw), (10.0, 10.0), "its number, too");
     let here: Vec<_> = here.into_iter().map(|it| s.rect(it)[3]).collect();
     assert_eq!(here, there, "as high as in the session, with what it means in the same line");
 }

@@ -28,6 +28,7 @@ pub mod prices;
 pub mod rooms;
 pub mod routines;
 pub mod servers;
+pub mod signals;
 mod site;
 mod skills;
 pub mod terminal;

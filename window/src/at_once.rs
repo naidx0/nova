@@ -194,6 +194,9 @@ fn the_name_of_a_helper_stands_apart_from_its_kind() {
     s.run(300.0);
     s.watch();
     // In its card over the box, and in the talk, where one that ended is a step of the work.
+    // Who was sent has one line while one of them is at work, and it opens into them.
+    s.press(".helpers-sent");
+    s.run(300.0);
     for at in [".helps.broke", ".helped.broke"] {
         let [name, kind] = [".helper-name .fades", ".helper-role"].map(|it| s.rect(s.one(&format!("{at} {it}"))));
         // The last 14 of a name are the room in which it would fade.
@@ -231,7 +234,7 @@ fn that_helpers_were_sent_has_no_second_sign_of_work() {
     s.watch();
     assert_eq!(
         (s.says(".helpers-done").as_str(), s.all(".helpers-done .glyph").len(), s.all(".crew-glass .who").len()),
-        ("Sent helpers", 0, 1)
+        ("Sent helpers, 1 failed", 0, 1)
     );
     s.shot("helpers-two-ended");
 }
@@ -245,7 +248,7 @@ fn beside_the_signs_what_is_done_now_stays_and_the_step_is_its_number() {
         helpers(3)
     ));
     s.watch();
-    s.until("all of it", |s| s.all(".helps").len() == 3 && s.says(".talk-says").contains("npm run build"));
+    s.until("all of it", |s| s.all(".helps").len() == 3 && s.says(".told-now:not(.bye)").contains("Building it"));
     unwatched(&mut s);
     let clocks = s.all(".talk-now .clock").into_iter().filter(|it| s.rect(*it)[2] > 0.0).count();
     assert_eq!(clocks, 1, "one time in one line");
@@ -306,7 +309,7 @@ fn the_way_to_the_end_and_what_is_kept_leave_the_figures_free() {
                 && it[1] < other[1] + other[3]
                 && other[1] < it[1] + it[3]
         };
-        let figures: Vec<_> = s.all(".row-chapter .result").into_iter().map(|it| s.rect(it)).collect();
+        let figures: Vec<_> = s.all(":is(.told-head, .told-quiet) .told-result").into_iter().map(|it| s.rect(it)).collect();
         assert!(!figures.iter().any(|it| on(*it, way)), "{way:?} lies on one");
         assert!(
             pill[2] < 34.0 && (4.0..12.0).contains(&(pill[0] - way[0] - way[2])),
@@ -327,8 +330,11 @@ fn the_way_to_the_end_and_what_is_kept_leave_the_figures_free() {
         let whole = s.rect(node);
         assert!(whole[2] > 90.0 && !on(whole, way), "{whole:?} beside {way:?}");
         s.over_nothing();
-        s.press(".took");
+        // Its last chapters stand open now, so it is further up than one sees.
+        let took = s.one(".took");
+        s.window.ui.click(took);
         s.run(400.0);
+        assert!(s.all(".took.open").is_empty());
     }
 }
 
@@ -418,13 +424,19 @@ fn chapters_that_are_done_are_quieter_than_the_answer() {
         s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color).to_rgba8().rgb().0[0]
     };
     let answer = s.all(".row-answer.row-last .answer p, .row-answer .answer p").pop().map(|it| light(&s, it)).unwrap();
-    let names = |s: &Screen| s.all(".row-chapter .thing").into_iter().map(|it| light(s, it)).collect::<Vec<_>>();
+    let names = |s: &Screen| s.all(".told-head").into_iter().map(|it| light(s, it)).collect::<Vec<_>>();
+    // Those with something to see stand open now. Shut they are all quieter, but for the one that failed.
+    for it in s.all(".told-head.open") {
+        press(&mut s, it);
+    }
+    s.over_nothing();
+    s.run(300.0);
     let all = names(&s);
     assert!(
         all.len() == 5 && all.iter().enumerate().all(|(n, it)| (*it > answer) == (n == 2)),
         "{all:?} over an answer of {answer}"
     );
-    let first = s.all(".row-chapter .work-line")[0];
+    let first = s.all(".told-head")[0];
     s.over(first);
     s.run(200.0);
     assert!(names(&s)[0] > answer, "under the pointer");
@@ -469,10 +481,10 @@ fn a_turn_that_was_opened() {
         s.over_nothing();
         s.run(400.0);
         both(&mut s, &format!("a-{many}-opened"));
-        let line = s.all(".row-chapter .work-line")[1];
+        let line = s.all(".told-head")[1];
         press(&mut s, line);
         both(&mut s, &format!("a-{many}-chapter"));
-        let wrong = s.all(".row-chapter .wrong").first().copied();
+        let wrong = s.all(".told-head.wrong").first().copied();
         if let Some(line) = wrong {
             press(&mut s, line);
             both(&mut s, &format!("a-{many}-failed"));
