@@ -9088,12 +9088,22 @@ fn a_number_that_changes_moves_nothing_beside_it() {
     stands(".session .end .clock", ".session .end", &short.iter().map(|it| &**it).collect::<Vec<_>>());
 }
 
+/// The engine says that it works, and the light is on its way over these words. Until then the line is that of a message on its way, and now and then it is made anew with
+/// the first word of the engine, and its light begins again.
+fn lit(s: &mut Screen) {
+    s.until("it works", |s| s.window.nova.desk.paper(thing(s)).works && !s.all(".talk-says").is_empty());
+    // However long that took, the light is where it is a tenth of a second after its beginning.
+    while !(100.0..120.0).contains(&crate::clock::light(&s.window.ui)) {
+        s.frame();
+    }
+}
+
 /// One light in the talk. It goes on its way whatever the words under it say, as fast over few as over many, and with "less
 /// motion" there is none.
 #[test]
 fn the_light_goes_on_when_the_words_change() {
     let mut s = talk("wait");
-    s.until("it works", |s| !s.all(".talk-says").is_empty());
+    lit(&mut s);
     let glides = |it: &AnimInfo| matches!(&it.kind, AnimKind::Css { name } if name == "at-work");
     let lights = |s: &Screen| {
         let talk = s.all(".talk *");
@@ -9690,7 +9700,7 @@ fn pictures_of_what_an_agent_sees() {
 fn the_light_stops_painting_past_the_words_and_returns_on_time() {
     use stencil_ui::css::Property;
     let mut s = talk("wait");
-    s.until("working", |s| !s.all(".talk-says").is_empty());
+    lit(&mut s);
     let says = s.one(".talk-says");
     let positions = |s: &Screen| s.window.ui.node(says).style().computed.get(Property::BackgroundPosition).clone();
     let first = positions(&s);
@@ -9794,13 +9804,21 @@ fn a_model_one_does_not_have_and_a_folder_that_is_gone_are_two_presses_from_goin
         s.shots("folder-gone", &[(900.0, 700.0), (1440.0, 900.0)], 400.0);
         s.press(".goes-on button");
         s.until("the folders", |s| !s.all(".folders").is_empty());
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        s.until("the disk said what is gone", |s| !s.says(".folders").contains("shop"));
         s.run(300.0);
         s.shots("folder-choose", &[(900.0, 700.0), (1440.0, 900.0)], 400.0);
         assert!(!s.says(".folders").contains("shop"), "nobody can work there: {}", s.says(".folders"));
         if typed {
             s.types(&moved.display().to_string());
-            s.run(64.0);
+            // The disk answers when it can, and Enter opens only what one sees.
+            s.until("its line", |s| s.says(".folder-row.on .folder-name") == "moved");
+        } else {
+            // Where the disk said so later than the first picture, the line that was lit is gone, and Enter opens nothing
+            // that nobody chose. Whoever opens the list now has Enter at once.
+            s.key(Key::Escape, Modifiers::default());
+            s.run(300.0);
+            s.press(".goes-on button");
+            s.run(300.0);
         }
         s.key(Key::Enter, Modifiers::default());
         s.until("it is done there", |s| s.says(".answer").contains("Paid"));

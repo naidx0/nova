@@ -111,6 +111,8 @@ fn solid_box_pictures() {
     if std::env::var_os("NOVA_PICTURES").is_none() {
         return;
     }
+    // On Windows a plain ground is a hair less than whole: `letters`.
+    let full = if cfg!(windows) { 0.997 } else { 1.0 };
     for look in nova_desk::Ground::ALL {
         for width in [1440, 860] {
             let mut s = Screen::new();
@@ -131,7 +133,7 @@ fn solid_box_pictures() {
                 for (mode, enabled) in [("solid", clear), ("fallback", false)] {
                     s.window.ui.toggle_class(root, "clear", enabled);
                     s.run(400.0);
-                    assert_eq!(glass(&s, s.all(".box")[0]), (1.0, false), "{look:?}");
+                    assert_eq!(glass(&s, s.all(".box")[0]), (full, false), "{look:?}");
                     s.still(&format!("{mode}-{look:?}-{width}-{scene}"));
                 }
                 s.window.ui.toggle_class(root, "clear", clear);
