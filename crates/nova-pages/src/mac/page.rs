@@ -27,7 +27,6 @@ use super::both::{Page, Timer, lies_in};
 use super::extensions::SCHEME;
 use super::files::Half;
 use super::log::hears_loads;
-use super::still::Still;
 use super::tools::Tools;
 use super::view::{Away, Ear, HEARD, Sheet, watched};
 use super::{Inner, cookies, icon, keys};
@@ -74,7 +73,7 @@ pub struct Own {
     /// What stands there came as the answer to something that was sent. Loading it again would send that twice.
     sent: Cell<bool>,
     /// The person silenced it.
-    pub silent: Cell<bool>,
+    silent: Cell<bool>,
     /// What it opens next was asked for in its menu, and one stays here.
     pub behind: Cell<bool>,
     /// Where Nova sent it, as the engine writes it, until something came of that. Only this runs ahead of what one sees.
@@ -99,7 +98,7 @@ pub type File = (Retained<WKDownload>, u8, PathBuf);
 /// Goes with its page.
 #[derive(Clone)]
 struct Control {
-    view: Still,
+    view: Retained<Sheet>,
     ear: Retained<Ear>,
 }
 
@@ -108,10 +107,25 @@ fn folder(url: &NSURL) -> Option<Retained<NSURL>> {
     if url.isFileURL() { url.URLByDeletingLastPathComponent() } else { None }
 }
 
+/// The page to come, as soon as it was asked for, by whomever.
+fn goes_to(view: &Sheet) -> Option<String> {
+    // SAFETY: a live view on its own thread.
+    Some(unsafe { view.URL() }?.absoluteString()?.to_string())
+}
+
 /// The same place, also when the engine asks for it over https.
 fn same(one: &str, other: &str) -> bool {
     let bare = |it: &str| it.strip_prefix("https://").or(it.strip_prefix("http://")).map(str::to_owned);
     one == other || bare(one).is_some() && bare(one) == bare(other)
+}
+
+/// The address of the page that one sees, not of one that is still to come.
+fn shows(view: &Sheet) -> Option<String> {
+    // SAFETY: a live view on its own thread, and it knows it. An older one names the next page in its place.
+    let url: Option<Retained<NSURL>> = unsafe {
+        if view.respondsToSelector(sel!(_committedURL)) { msg_send![view, _committedURL] } else { view.URL() }
+    };
+    Some(url?.absoluteString()?.to_string())
 }
 
 /// Whether there is something to copy: marked words, also in a field, a frame or a part that is closed to us, or a page that
@@ -141,17 +155,29 @@ const REFUSED: &str = "(() => {
 })()";
 
 impl Page {
-    /// To ask it something. See `still.rs` for telling it something.
-    pub fn view(&self) -> Option<Still> {
+    pub fn view(&self) -> Option<Retained<Sheet>> {
         self.control.borrow().as_ref().map(|c| c.view.clone())
     }
 
     pub fn has_ground(&self) {
-        self.view().iter().for_each(|view| super::pane::wall(view.seat()));
+        self.with(|view| super::pane::wall(view));
     }
 
     pub fn ear(&self) -> Option<Retained<Ear>> {
         self.control.borrow().as_ref().map(|c| c.ear.clone())
+    }
+
+    fn with(&self, f: impl FnOnce(&Sheet)) {
+        if let Some(view) = self.view() {
+            f(&view);
+        }
+    }
+
+    /// For everything that the engine is to do. It throws when a page that sleeps is told something.
+    pub fn roused(self: &Rc<Self>) -> Option<Retained<Sheet>> {
+        self.wake();
+        self.rest();
+        self.view()
     }
 
     // Coming and going.
@@ -207,13 +233,13 @@ impl Page {
                 let (what, new) = (NSString::from_str(what), NSKeyValueObservingOptions::New);
                 view.addObserver_forKeyPath_options_context(&ear, &what, new, std::ptr::null_mut());
             }
+            let no = NSNumber::new_bool(false);
+            let _: () = msg_send![&*view, setValue: &*no, forKey: ns_string!("drawsBackground")];
         }
-        let still = Still::new(view.clone());
-        still.has_white(false);
         let hears = hears_loads(&view, Some(&ear));
         self.shared.note(|board| board.log.hears = hears);
         super::pane::wall(&view);
-        *self.control.borrow_mut() = Some(Control { view: still, ear });
+        *self.control.borrow_mut() = Some(Control { view: view.clone(), ear });
         if self.silent.get() {
             self.silence(true);
         }
@@ -244,12 +270,12 @@ impl Page {
     pub fn closes(&self, loading: bool) {
         self.answer(false, None);
         self.no_places();
-        let view = self.resumed();
+        self.go_on();
         self.empties(loading);
         self.hand.docs.borrow_mut().clear();
         self.promised_nothing();
         self.tab_closes();
-        let Some((view, Control { ear, .. })) = view.zip(self.control.take()) else { return };
+        let Some(Control { view, ear }) = self.control.take() else { return };
         // SAFETY: live objects on their own thread; each name was watched since `start`.
         unsafe {
             for what in watched(&view) {
@@ -292,21 +318,22 @@ impl Page {
 
     /// Nobody waits for an answer in it, and it does not fill the screen.
     pub fn is_free(&self) -> bool {
-        let fills = |view: Still| view.fills() != WKFullscreenState::NotInFullscreen;
+        // SAFETY: a live view.
+        let fills = |view: &Sheet| unsafe { view.fullscreenState() } != WKFullscreenState::NotInFullscreen;
         !self.lent()
             && !self.busy()
             && self.dialog.borrow().is_none()
             && self.places.borrow().is_empty()
-            && !self.view().is_some_and(fills)
+            && !self.view().is_some_and(|view| fills(&view))
     }
 
     pub fn sit(&self) {
         let (Some(view), Some(inner)) = (self.view(), self.up.upgrade()) else { return };
         // The engine has taken it to a window of its own, and brings it back.
-        if view.fills() != WKFullscreenState::NotInFullscreen {
+        // SAFETY: a live view.
+        if unsafe { view.fullscreenState() } != WKFullscreenState::NotInFullscreen {
             return;
         }
-        let view = view.seat();
         // SAFETY: the window hands out a live view of this thread and takes the place back before that view goes.
         let room = self.place.get().and_then(|place| unsafe { place.visual.cast::<NSView>().as_ref() });
         let under = room.map(|room| room.retain()).unwrap_or_else(|| {
@@ -316,7 +343,7 @@ impl Page {
         // SAFETY: a live view.
         let sits = unsafe { view.superview() }.is_some_and(|now| now == under);
         if !sits {
-            under.addSubview(view);
+            under.addSubview(&view);
         }
         let (wide, high) = OUT_OF_SIGHT;
         let away = CGRect { origin: CGPoint::ZERO, size: CGSize { width: wide.into(), height: high.into() } };
@@ -330,11 +357,11 @@ impl Page {
 
     pub fn focus(&self) {
         self.tab_in_front();
-        if let Some(view) = self.view()
-            && let Some(window) = view.seat().window()
-        {
-            window.makeFirstResponder(Some(view.seat()));
-        }
+        self.with(|view| {
+            if let Some(window) = view.window() {
+                window.makeFirstResponder(Some(view));
+            }
+        });
     }
 
     pub fn has_keyboard(&self, on: bool) {
@@ -389,10 +416,9 @@ impl Page {
             ("[", _) | (_, 0x7b) if held == Held::Command => self.step(-1),
             ("]", _) | (_, 0x7c) if held == Held::Command => self.step(1),
             // SAFETY: a call that every web view answers, on its own thread.
-            ("v", _) if held == Held::Command | Held::Shift => self
-                .roused()
-                .iter()
-                .for_each(|view| unsafe { msg_send![&**view, pasteAsPlainText: None::<&AnyObject>] }),
+            ("v", _) if held == Held::Command | Held::Shift => {
+                self.with(|view| unsafe { msg_send![view, pasteAsPlainText: None::<&AnyObject>] })
+            }
             _ => return false,
         }
         true
@@ -443,14 +469,14 @@ impl Page {
             None => {
                 // SAFETY: a live view on its own thread.
                 _ = unsafe { view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
-                self.runs_ahead();
+                self.runs_ahead(&view);
             }
         }
     }
 
     /// Where the person sent it is shown at once. Where a page sends itself is shown when that is what one sees.
-    fn runs_ahead(self: &Rc<Self>) {
-        *self.chosen.borrow_mut() = self.view().and_then(|view| view.goes_to());
+    fn runs_ahead(self: &Rc<Self>, view: &Sheet) {
+        *self.chosen.borrow_mut() = goes_to(view);
         self.changed("URL");
     }
 
@@ -464,7 +490,7 @@ impl Page {
         self.keeps_beside(view, folder.clone(), move |page, view| {
             // SAFETY: a live view on its own thread.
             unsafe { view.loadFileURL_allowingReadAccessToURL(&url, &folder) };
-            page.runs_ahead();
+            page.runs_ahead(view);
         });
     }
 
@@ -483,24 +509,14 @@ impl Page {
         let ready = RcBlock::new(move |rules: *mut WKContentRuleList, _: *mut NSError| {
             // It may have been sent somewhere else meanwhile.
             let Some(page) = page.upgrade().filter(|page| *page.meant.borrow() == meant) else { return };
-            // It fell asleep over it perhaps, or was put away: then it comes again with a view of its own.
-            if !page.view().is_some_and(|view| std::ptr::eq::<NSView>(view.seat(), &***on)) {
-                return;
+            // SAFETY: the engine hands over a live list or none, on the main thread.
+            unsafe {
+                let Some(rules) = rules.as_ref() else { return page.trouble("it cannot be kept to its own folder") };
+                let hears = on.configuration().userContentController();
+                hears.removeAllContentRuleLists();
+                hears.addContentRuleList(rules);
             }
-            let goes_on = || {
-                let Some(view) = page.roused() else { return };
-                // SAFETY: the engine hands over a live list or none, on the main thread.
-                unsafe {
-                    let Some(rules) = rules.as_ref() else {
-                        return page.trouble("it cannot be kept to its own folder");
-                    };
-                    let hears = view.configuration().userContentController();
-                    hears.removeAllContentRuleLists();
-                    hears.addContentRuleList(rules);
-                }
-                then(&page, &view);
-            };
-            super::safely(goes_on);
+            then(&page, &on);
         });
         let store = NSURL::fileURLWithPath(&NSString::from_str(&inner.data.join("rules").to_string_lossy()));
         let bound = MainThreadBound::new((store, ready), inner.main);
@@ -563,20 +579,20 @@ impl Page {
 
     pub fn afresh(self: &Rc<Self>) {
         // SAFETY: as above.
-        let there =
-            !self.failed.get() && self.roused().is_some_and(|view| unsafe { view.reloadFromOrigin() }.is_some());
+        let there = !self.failed.get() && self.view().is_some_and(|view| unsafe { view.reloadFromOrigin() }.is_some());
         if !there {
             self.reload();
         }
     }
 
     /// Ends the program that draws it. The engine says that it is gone, and it loads again.
-    pub fn ends(self: &Rc<Self>) {
-        let Some(view) = self.roused() else { return };
-        if view.respondsToSelector(sel!(_killWebContentProcessAndResetState)) {
-            // SAFETY: the view knows it.
-            let _: () = unsafe { msg_send![&*view, _killWebContentProcessAndResetState] };
-        }
+    pub fn ends(&self) {
+        self.with(|view| {
+            if view.respondsToSelector(sel!(_killWebContentProcessAndResetState)) {
+                // SAFETY: the view knows it.
+                let _: () = unsafe { msg_send![view, _killWebContentProcessAndResetState] };
+            }
+        });
     }
 
     pub fn was(&self) -> Option<Was> {
@@ -584,33 +600,36 @@ impl Page {
             return None;
         }
         let kept = self.state.borrow().clone();
-        kept.or_else(|| self.view()?.state()).map(Was)
+        // SAFETY: a live view on its own thread.
+        kept.or_else(|| self.view().and_then(|view| unsafe { view.interactionState() })).map(Was)
     }
 
     pub fn comes_as(&self, was: Was) {
         *self.state.borrow_mut() = Some(was.0);
     }
 
-    pub fn print(self: &Rc<Self>) {
-        let (Some(view), Some(inner)) = (self.roused(), self.up.upgrade()) else { return };
-        // SAFETY: as above. The system brings its sheet up over the window and keeps what it needs.
-        unsafe {
-            let work = view.printOperationWithPrintInfo(&NSPrintInfo::sharedPrintInfo());
-            // Without a size of its own nothing would be on the paper.
-            if let Some(paper) = work.view() {
-                paper.setFrame(view.bounds());
+    pub fn print(&self) {
+        let Some(inner) = self.up.upgrade() else { return };
+        self.with(|view| {
+            // SAFETY: as above. The system brings its sheet up over the window and keeps what it needs.
+            unsafe {
+                let work = view.printOperationWithPrintInfo(&NSPrintInfo::sharedPrintInfo());
+                // Without a size of its own nothing would be on the paper.
+                if let Some(paper) = work.view() {
+                    paper.setFrame(view.bounds());
+                }
+                work.runOperationModalForWindow_delegate_didRunSelector_contextInfo(
+                    &inner.window,
+                    None,
+                    None,
+                    std::ptr::null_mut(),
+                );
             }
-            work.runOperationModalForWindow_delegate_didRunSelector_contextInfo(
-                &inner.window,
-                None,
-                None,
-                std::ptr::null_mut(),
-            );
-        }
+        });
     }
 
     pub fn save(self: &Rc<Self>) {
-        let (Some(view), Some(ear)) = (self.roused(), self.ear()) else { return };
+        let (Some(view), Some(ear)) = (self.view(), self.ear()) else { return };
         // SAFETY: as above.
         let Some(address) = (unsafe { view.URL() }) else { return };
         let page = Rc::downgrade(self);
@@ -622,23 +641,32 @@ impl Page {
         unsafe { view.startDownloadUsingRequest_completionHandler(&NSURLRequest::requestWithURL(&address), &comes) };
     }
 
-    /// A page that is put away has its sound no more, and is silent again when it comes back. One that sleeps when it wakes.
+    /// A page that is put away has its sound no more, and is silent again when it comes back.
     pub fn silence(&self, on: bool) {
         self.silent.set(on);
-        self.if_awake().iter().for_each(|view| self.settles(view));
+        self.with(|view| {
+            if view.respondsToSelector(sel!(_setPageMuted:)) {
+                // SAFETY: the view knows it, and its first bit is the sound.
+                let _: () = unsafe { msg_send![view, _setPageMuted: usize::from(on)] };
+            }
+        });
         self.heard_now();
     }
 
     fn heard_now(&self) {
-        if let Some(plays) = self.view().and_then(|view| view.plays()) {
-            self.tell(News::Sound { plays, silent: self.silent.get() });
-        }
+        self.with(|view| {
+            if view.respondsToSelector(sel!(_isPlayingAudio)) {
+                // SAFETY: the view knows it.
+                let plays: bool = unsafe { msg_send![view, _isPlayingAudio] };
+                self.tell(News::Sound { plays, silent: self.silent.get() });
+            }
+        });
     }
 
     /// Opens the line to this site and asks for nothing. False when it cannot.
     pub fn near(&self, site: &str) -> bool {
         let url = NSURL::URLWithString(&NSString::from_str(site));
-        let Some((view, url)) = self.if_awake().zip(url) else { return false };
+        let Some((view, url)) = self.view().zip(url) else { return false };
         // Not said in public, so another system may not have it.
         let can = view.respondsToSelector(sel!(_preconnectToServer:));
         if can {
@@ -651,28 +679,31 @@ impl Page {
     pub fn stop(&self) {
         self.stopped.set(true);
         // SAFETY: as above.
-        self.if_awake().iter().for_each(|view| unsafe { view.stopLoading() });
+        self.with(|view| unsafe { view.stopLoading() });
     }
 
     pub fn zoom(&self, zoom: f64) {
-        self.zoomed(zoom.clamp(0.25, 5.0));
-        self.if_awake().iter().for_each(|view| self.settles(view));
+        let zoom = zoom.clamp(0.25, 5.0);
+        // SAFETY: as above.
+        self.with(|view| unsafe { view.setPageZoom(zoom) });
+        self.zoomed(zoom);
     }
 
     pub fn find(self: &Rc<Self>, words: &str) {
         self.finds(&format!("novaFind.look({})", serde_json::json!(words)));
     }
 
-    pub fn gives(self: &Rc<Self>) {
-        let words = self.roused().and_then(|view| view.marked()).filter(|it| !it.trim().is_empty());
+    pub fn gives(&self) {
+        let words = self.view().and_then(|view| view.marked()).filter(|it| !it.trim().is_empty());
         self.tell(News::Gives(words.map_or(Given::Page, Given::Words)));
     }
 
     /// The picture at this place of the view, as it stands there. Without one it is the whole page.
     pub fn gives_picture(self: &Rc<Self>, at: CGPoint) {
         let Some(view) = self.view() else { return };
-        let zoom = view.page_zoom();
-        let (page, room) = (Rc::downgrade(self), view.seat().bounds());
+        // SAFETY: a live view on its own thread.
+        let zoom = unsafe { view.pageZoom() };
+        let (page, room) = (Rc::downgrade(self), view.bounds());
         let ask = format!("({})({}, {}, {zoom})", include_str!("picture.js").trim_end(), at.x, at.y);
         self.evaluate(&ask, move |it| {
             let Some(page) = page.upgrade() else { return };
@@ -726,9 +757,9 @@ impl Page {
         }
     }
 
-    /// The same, and it answers so many milliseconds later. Nova may be about to have it sleep, so it does not wake for that.
-    pub fn says_after(&self, view: &Sheet, wait: u32, ask: &str, done: impl Fn(Value) + 'static) {
-        let Some(inner) = self.up.upgrade() else { return };
+    /// The same, and it answers so many milliseconds later. One that sleeps does not wake for that.
+    pub fn says_after(&self, wait: u32, ask: &str, done: impl Fn(Value) + 'static) {
+        let (Some(view), Some(inner)) = (self.view(), self.up.upgrade()) else { return };
         let ask = format!("await new Promise((done) => setTimeout(done, {wait})); return JSON.stringify({ask})");
         let (ask, answer) = (NSString::from_str(&ask), answers(done));
         // SAFETY: as above.
@@ -791,32 +822,36 @@ impl Page {
 
     pub fn changed(self: &Rc<Self>, what: &str) {
         let Some(view) = self.view() else { return };
-        match what {
-            "title" => self.is_called(view.title()),
-            "URL" if !self.failed.get() => {
-                let Some(next) = view.goes_to() else { return };
-                let there = view.shows();
-                if there.as_ref() == Some(&next) || there.is_none() && self.is_ahead(&next) {
-                    self.is_at(next);
-                } else if self.is_ahead(&next) {
-                    // Only the line for the address runs ahead. Whatever is decided by it goes by the page that is there.
-                    let told = self.shared.board().clean(&next);
-                    self.tell(News::Address(told));
+        // SAFETY: a live view on its own thread.
+        unsafe {
+            match what {
+                "title" => self.is_called(view.title().map(|t| t.to_string()).unwrap_or_default()),
+                "URL" if !self.failed.get() => {
+                    let Some(next) = goes_to(&view) else { return };
+                    let there = shows(&view);
+                    if there.as_ref() == Some(&next) || there.is_none() && self.is_ahead(&next) {
+                        self.is_at(next);
+                    } else if self.is_ahead(&next) {
+                        // Only the line for the address runs ahead. Whatever is decided by it goes by the page that is there.
+                        let told = self.shared.board().clean(&next);
+                        self.tell(News::Address(told));
+                    }
                 }
+                "canGoBack" | "canGoForward" => self.can_go(&view),
+                "fullscreenState" => {
+                    self.sit();
+                    self.says_whose();
+                }
+                HEARD => self.heard_now(),
+                _ => {}
             }
-            "canGoBack" | "canGoForward" => self.can_go(&view),
-            "fullscreenState" => {
-                self.sit();
-                self.says_whose();
-            }
-            HEARD => self.heard_now(),
-            _ => {}
         }
     }
 
-    fn can_go(&self, view: &Still) {
-        let [back, forward] = view.can_go();
-        let back = back || self.failed.get() && view.goes_to().is_some();
+    fn can_go(&self, view: &Sheet) {
+        // SAFETY: as above.
+        let (back, forward) =
+            unsafe { (view.canGoBack() || (self.failed.get() && view.URL().is_some()), view.canGoForward()) };
         self.tell(News::CanGo { back: back || !self.older.borrow().is_empty(), forward });
     }
 
@@ -826,7 +861,7 @@ impl Page {
         self.stopped.set(false);
         self.up.upgrade().iter().for_each(|inner| inner.stop_timer(self.id, Timer::Cancelled));
         self.starts_to_load();
-        let (next, there) = self.view().map(|view| (view.goes_to(), view.shows())).unwrap_or_default();
+        let (next, there) = self.view().map(|view| (goes_to(&view), shows(&view))).unwrap_or_default();
         let ahead = next.is_some_and(|next| self.is_ahead(&next));
         self.ours.set(self.sends.take() || ahead && self.ours.get());
         if ahead {
@@ -857,7 +892,7 @@ impl Page {
         self.chosen.take();
         self.no_places();
         self.shared.note(|board| board.document += 1);
-        let address = self.view().and_then(|view| view.goes_to());
+        let address = self.view().and_then(|view| goes_to(&view));
         if let Some(address) = address.filter(|it| *it != self.shared.board().address) {
             self.is_at(address);
         }
@@ -870,7 +905,11 @@ impl Page {
         self.promised_nothing();
         // What was there before stays until the page draws, so nothing flashes. From here on a site that says nothing
         // about its background gets the white it counts on.
-        self.view().iter().for_each(|view| view.has_white(true));
+        self.with(|view| {
+            let yes = NSNumber::new_bool(true);
+            // SAFETY: as in `start`.
+            let _: () = unsafe { msg_send![view, setValue: &*yes, forKey: ns_string!("drawsBackground")] };
+        });
     }
 
     pub fn loaded(self: &Rc<Self>, why: Option<&NSError>) {
@@ -888,7 +927,8 @@ impl Page {
         let Some(view) = self.view() else { return };
         if harmless(why) {
             // Something else loads instead, or it became a download.
-            if !view.loads() {
+            // SAFETY: as above.
+            if !unsafe { view.isLoading() } {
                 let cancelled = !is_from_the_engine(why, 102) && self.awaited.get() && !self.stopped.get();
                 if let Some(inner) = self.up.upgrade().filter(|_| cancelled) {
                     // Another one can begin right after it.
@@ -914,9 +954,10 @@ impl Page {
     /// It was given up on the way, not by the person, and nothing came in its place. Who sent it there or has nothing before
     /// them is told so. A site that thinks again keeps its page, as in every browser.
     pub fn did_not_come(self: &Rc<Self>) {
-        let Some(view) = self.view().filter(|view| self.awaited.get() && !view.loads()) else { return };
+        // SAFETY: a live view on its own thread.
+        let Some(view) = self.view().filter(|view| self.awaited.get() && !unsafe { view.isLoading() }) else { return };
         self.load_cancelled(&self.meant.borrow());
-        if !self.ours.take() && view.shows().is_some_and(|it| it != "about:blank") {
+        if !self.ours.take() && shows(&view).is_some_and(|it| it != "about:blank") {
             return self.stays_here();
         }
         self.awaited.set(false);
@@ -936,7 +977,7 @@ impl Page {
     pub fn stays_here(self: &Rc<Self>) {
         self.awaited.set(false);
         self.chosen.take();
-        if let Some(there) = self.view().and_then(|view| view.shows()) {
+        if let Some(there) = self.view().and_then(|view| shows(&view)) {
             self.is_at(there);
         }
         self.shared.note(|board| board.loading = false);

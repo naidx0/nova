@@ -426,9 +426,9 @@ define_class!(
         ) {
             // SAFETY: as above.
             if let (Some(view), Some(window)) = (self.seen().and_then(|page| page.view()), unsafe { action.popupPopover() }) {
-                let at = CGPoint { x: view.seat().bounds().size.width - 24.0, y: 0.0 };
+                let at = CGPoint { x: view.bounds().size.width - 24.0, y: 0.0 };
                 let at = CGRect { origin: at, size: CGSize { width: 1.0, height: 1.0 } };
-                window.showRelativeToRect_ofView_preferredEdge(at, view.seat(), NSRectEdge::MaxY);
+                window.showRelativeToRect_ofView_preferredEdge(at, &view, NSRectEdge::MaxY);
             }
             done.call((null_mut(),));
         }

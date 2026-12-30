@@ -102,7 +102,8 @@ impl Inner {
 
 impl Page {
     fn store(&self) -> Option<Retained<WKWebsiteDataStore>> {
-        self.view().map(|view| view.store())
+        // SAFETY: a live view on its own thread.
+        self.view().map(|view| unsafe { view.configuration().websiteDataStore() })
     }
 
     /// The cookies that go to this address.
