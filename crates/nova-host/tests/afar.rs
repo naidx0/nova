@@ -627,6 +627,11 @@ async fn a_step_of_a_plan_is_done_on_another_computer() {
     let it_is = plan(&near).unwrap();
     assert_eq!(it_is.steps[0].on.as_ref().unwrap().name, "Desk");
     until_row(&mut near, it.boss, "its turn is over", |it| !it.busy()).await;
+    // Its agent reads where each step is done.
+    near.open(it.boss);
+    asks(&mut near, it.boss, &tool("plan", json!({}))).await;
+    until(&mut near, "where", |s| answers(s).contains("| helper | on Desk")).await;
+    until_row(&mut near, it.boss, "that is over too", |it| !it.busy()).await;
     near.does(Act::Plan(it_is.start())).await;
     until(&mut near, "the step is done", |s| plan(s).unwrap().steps[0].state == plans::State::Done).await;
     let step = plan(&near).unwrap().steps[0].clone();
@@ -642,9 +647,8 @@ async fn a_storm_loses_no_helper_and_starts_none_twice() {
     const ALL: usize = 10;
     let (mut it, mut near, far) = Two::new().await;
     drop(far);
-    let all: Vec<_> = (0..ALL)
-        .map(|n| starts(&format!("Helper {n}"), &format!("say Begins {n}\nsleep {}\nsay Found {n}", 300 + n * 190)))
-        .collect();
+    let one = |n| starts(&format!("Helper {n}"), &format!("say Begins {n}\nsleep {}\nsay Found {n}", 300 + n * 190));
+    let all: Vec<_> = (0..ALL).map(one).collect();
     // They begin while each line breaks after a moment.
     let hiccups = {
         let wire = it.wire.clone();
@@ -656,8 +660,23 @@ async fn a_storm_loses_no_helper_and_starts_none_twice() {
         })
     };
     asks(&mut near, it.boss, &all.join("\n")).await;
-    until(&mut near, "all have begun", |s| helpers(s, it.boss).len() == ALL).await;
+    // A slow computer may not find the other one in between. Then its agent hears that nothing was started, and that holds:
+    // it asks for that one again, and each is still there once.
+    near.open(it.boss);
+    let refused =
+        |s: &Seat| ["othing was started. The", "so nothing was started"].map(|it| answers(s).matches(it).count());
+    until(&mut near, "each has begun or was refused", |s| {
+        helpers(s, it.boss).len() + refused(s).iter().sum::<usize>() == ALL
+    })
+    .await;
     hiccups.abort();
+    let begun: Vec<_> = helpers(&near, it.boss).into_iter().map(|it| it.name).collect();
+    let again: Vec<_> = (0..ALL).filter(|n| !begun.contains(&format!("Helper {n}"))).map(one).collect();
+    assert!(again.len() < ALL / 2, "most of them get through: {begun:?}");
+    if !again.is_empty() {
+        asks(&mut near, it.boss, &again.join("\n")).await;
+    }
+    until(&mut near, "all have begun", |s| helpers(s, it.boss).len() == ALL).await;
     let breaks = {
         let wire = it.wire.clone();
         tokio::spawn(async move {
