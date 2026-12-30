@@ -65,7 +65,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nova_desk::{Opens, Over, Show, Strip, View, words};
+use nova_desk::{Opens, Over, Show, Strip, TabId, View, words};
 use nova_model::{Kind, PageAnswer, Profile, ThingId, Up, Yours};
 use nova_pages::{Dialog, Holder, News as Says, PageId, Pages, SAYS_WHOSE};
 use stencil_ui::gfx::{ImageData, ImageFormat};
@@ -77,6 +77,7 @@ use crate::files;
 use crate::news::News;
 use crate::nova::{HERE, Nova, Post};
 use crate::press::soon;
+use crate::setup;
 use crate::talk::sees;
 
 pub use behind::{large, lines, rests, shows};
@@ -134,7 +135,7 @@ pub struct Web {
     trouble: Option<String>,
     open: HashMap<ThingId, Page>,
     /// Pages that come from another window and lie there until this one has room for them.
-    comes: Vec<(PageId, Rc<Pages>)>,
+    comes: Vec<(PageId, Option<Rc<Pages>>)>,
     /// Things that came along and are not in the list here yet.
     came: HashSet<ThingId>,
     /// Pages that went into another window, and who hears there what still arrives here.
@@ -145,8 +146,10 @@ pub struct Web {
     tiny: tiny::Tiny,
     /// The person's own that were closed last, as they were. In memory only: where one went in a tab is written down nowhere.
     was: Vec<(ThingId, nova_pages::Was)>,
-    /// How each stands in the window, as the engine knows it.
-    stands: HashMap<PageId, nova_pages::Stands>,
+    /// How each stands in the window and in which tab, as the engine knows it.
+    stands: HashMap<PageId, (nova_pages::Stands, Option<TabId>)>,
+    /// The system said that this window has the keyboard. Nothing it did not say counts.
+    front: bool,
     /// The page that has the keyboard.
     keyboard: Option<ThingId>,
     /// Ctrl is still held after Ctrl+Tab. The window has to hear when it is let go, so no page gets the keyboard yet.
@@ -386,6 +389,21 @@ pub fn whose(nova: &Nova, thing: ThingId) -> Option<String> {
     page.or_else(|| Some(project()?.name.to_owned()))
 }
 
+/// The address of a page of the web that is open there, or was.
+pub fn web_address(nova: &Nova, thing: ThingId) -> Option<String> {
+    let kept = address_of(nova, thing)?.0;
+    let now = page(nova, thing).map_or(kept, |it| &it.address);
+    now.starts_with("http").then(|| now.to_owned())
+}
+
+/// The same page once more, as every browser has it.
+pub fn duplicates(nova: &mut Nova, thing: ThingId) {
+    if let Some(address) = web_address(nova, thing) {
+        let name = nova.desk.thing(thing).map(|it| it.name.clone()).unwrap_or_default();
+        nova.act_then_type(|d| _ = d.page_from(thing, address, &name, false));
+    }
+}
+
 /// The page in this place. Most files the window draws itself.
 pub fn of(nova: &Nova, view: View) -> Option<ThingId> {
     let thing = view.thing().filter(|_| matches!(view, View::Thing(_) | View::New(_)))?;
@@ -544,6 +562,7 @@ fn start(nova: &mut Nova) -> bool {
             pages.logins_in(logins);
             pages.sites(sites);
             pages.freely(free);
+            pages.in_front(web.front);
             own_downloads.iter().for_each(|folder| pages.downloads_into(folder));
             web.pages = Some(Rc::new(pages));
             extensions::tells(nova);
@@ -671,6 +690,13 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     earlier(earlier(earlier(next, counts), glances), remember(nova))
 }
 
+/// The system says it now, and the engine hears it now: the next turn of another window can come first.
+pub fn in_front(nova: &mut Nova, on: bool) {
+    let web = web(nova);
+    web.front = on;
+    web.pages.iter().for_each(|pages| pages.in_front(on));
+}
+
 /// The engine hears which pages are pinned, and which stand beside a talk that is out of sight.
 fn stand(nova: &mut Nova) {
     use nova_pages::Stands;
@@ -679,11 +705,15 @@ fn stand(nova: &mut Nova) {
         _ if nova.desk.is_aside(*thing) => Stands::Aside,
         _ => Stands::Open,
     };
-    let now: HashMap<_, _> = seen(nova).open.iter().filter_map(|(it, page)| Some((page.id?, how(it)))).collect();
+    let has = seen(nova);
+    // One that is still on its way here hears nothing yet.
+    let there = |id: &PageId| !has.comes.iter().any(|it| it.0 == *id);
+    let its = |(it, page): (&ThingId, &Page)| Some((page.id.filter(there)?, (how(it), nova.desk.tab_with(*it))));
+    let now: HashMap<_, _> = has.open.iter().filter_map(its).collect();
     if seen(nova).stands != now {
         let web = web(nova);
         let new = now.iter().filter(|(id, how)| web.stands.get(id) != Some(how));
-        new.for_each(|(id, how)| web.pages.iter().for_each(|pages| pages.stands(*id, *how)));
+        new.for_each(|(id, (how, tab))| web.pages.iter().for_each(|pages| pages.stands(*id, *how, *tab)));
         web.stands = now;
     }
 }
@@ -715,7 +745,7 @@ pub fn gives(nova: &mut Nova, to: &Post, things: &[ThingId]) -> Along {
             from.goes.insert(id, to.clone());
             // It came itself just now, and still lies where it was before.
             let at = from.comes.iter().position(|it| it.0 == id);
-            at.map(|at| from.comes.remove(at).1).or_else(|| from.pages.clone())
+            at.and_then(|at| from.comes.remove(at).1).or_else(|| from.pages.clone())
         });
         all.push((*thing, page, has));
     }
@@ -727,7 +757,7 @@ pub fn receives(nova: &mut Nova, all: Along) {
     for (thing, page, has) in all.0 {
         if let Some(id) = page.id {
             there.goes.remove(&id);
-            there.comes.extend(has.map(|pages| (id, pages)));
+            there.comes.push((id, has));
         }
         there.came.insert(thing);
         there.open.insert(thing, page);
@@ -746,9 +776,9 @@ fn arrives(nova: &mut Nova) {
     let web = web(nova);
     let Some(pages) = web.pages.clone() else { return };
     for (id, from) in std::mem::take(&mut web.comes) {
-        if !from.hands(id, &pages) {
+        if !from.as_ref().is_some_and(|from| from.hands(id, &pages)) {
             // An agent was quicker. It loads again here.
-            from.close(id);
+            from.iter().for_each(|from| from.close(id));
             web.open.values_mut().filter(|it| it.id == Some(id)).for_each(|it| it.id = None);
         }
     }
@@ -862,6 +892,9 @@ fn give_keyboard(nova: &mut Nova, to: Option<ThingId>, allow: Option<PageId>) {
 fn go_to(nova: &mut Nova, thing: ThingId, typed: &str) {
     let found = words::address(typed).or_else(|| nova.desk.search(typed));
     types_no_more(nova, thing);
+    if setup::follows(nova, typed) {
+        return;
+    }
     match found {
         None => _ = words::no_file(typed).inspect(|why| nova.tell(why)),
         Some((address, _)) if address.starts_with("file:") => _ = files::open(nova, thing, typed, false),
