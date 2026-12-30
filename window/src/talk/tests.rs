@@ -861,7 +861,8 @@ pub(super) fn messenger() -> Screen {
 fn an_answer_of_nova_is_one_bubble_and_its_face_stands_once_over_the_list() {
     let mut s = messenger();
     s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
-    s.run(100.0);
+    // What it did goes in 160 ms, where it stood.
+    s.run(300.0);
     assert_eq!(
         [".messenger .bubbles .bubble", ".messenger .bubble p"].map(|it| s.all(it).len()),
         [1, 4],
@@ -1171,7 +1172,7 @@ fn pictures_of_novas_own_talk() {
 fn nova_says_in_one_place_what_it_does_now_and_has_no_row_for_a_step() {
     let mut s = messenger();
     s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
-    s.say("say I look.\ntool read {\"what\": \"98516e\"}\nread src/pay.ts\nsleep 400\nrun curl -s https://example.com/a\nhold\nsay Two weeks.");
+    s.say("say I look.\ntool read {\"what\": \"98516e\"}\nread src/pay.ts\nsleep 900\nrun curl -s https://example.com/a\nhold\nsay Two weeks.");
     let mut seen: Vec<(String, f32)> = vec![];
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while seen.last().is_none_or(|it| it.0 != "Running a command") {
@@ -1197,7 +1198,8 @@ fn nova_says_in_one_place_what_it_does_now_and_has_no_row_for_a_step() {
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("its answer", |s| s.says(".answer").contains("Two weeks."));
     s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
-    s.run(100.0);
+    // What it did goes in 160 ms, where it stood.
+    s.run(300.0);
     let all: Vec<_> = s.all(".row-answer .bubble").into_iter().map(|it| s.rect(it)).collect();
     let [.., first, last] = all[..] else { panic!("{all:?}") };
     assert!((first[1] + first[3] - last[1]).abs() < 0.6 && first[2] == last[2], "one answer is one bubble: {all:?}");

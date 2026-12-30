@@ -1,5 +1,6 @@
 //! A talk: its rows, of which only those near the eye exist, over their end the box, and in that a question.
 
+mod activity;
 mod ask;
 mod chart;
 pub mod compose;
@@ -208,7 +209,7 @@ struct Eye {
     y: Cell<f32>,
 }
 
-/// Where in the talk a thought stood that goes, and how far it is held from its place in the page for that.
+/// Where in the talk a thought stood that goes, or what Nova did, and how far it is held from its place in the page for that.
 struct Stood {
     at: [f32; 2],
     by: [f32; 2],
@@ -467,7 +468,7 @@ impl Talk {
     fn rolls(&mut self, doc: &mut Document, nova: &Nova) {
         self.rolled(doc, nova);
         // It stands behind the rows, and how high the new ones are is known a picture later.
-        for goes in doc.query_all_in(self.end, ".thinks-row.bye").unwrap_or_default() {
+        for goes in doc.query_all_in(self.end, ".thinks-row.bye, .typing-row.bye").unwrap_or_default() {
             let Some(mut it) = doc.take_state::<Stood>(goes) else { continue };
             let (list, now) = (doc.rect(self.list).raw(), doc.rect(goes).raw());
             it.by = [it.by[0] + it.at[0] - (now.x - list.x), it.by[1] + it.at[1] - (now.y - list.y)];
@@ -736,6 +737,14 @@ impl Area for Talk {
         }
         if std::mem::replace(&mut self.rows, count) == 0 || sent {
             self.at_once = f64::INFINITY;
+        }
+        // Nova speaks now, or rests: what it did goes where it stood, also when new rows push its place down.
+        if nova.desk.nova() == Some(thing)
+            && rows::now(nova, thing).is_none()
+            && let Ok([goes, ..]) = doc.query_all_in(self.end, ".typing-row:not(.bye)").as_deref()
+        {
+            let (list, now) = (doc.rect(self.list).raw(), doc.rect(*goes).raw());
+            doc.set_state(*goes, Stood { at: [now.x - list.x, now.y - list.y], by: [0.0; 2] });
         }
         let fresh = count == 0 && nova.desk.thing(thing).is_none();
         // The page under the box goes with the first message, and how far down one was.
