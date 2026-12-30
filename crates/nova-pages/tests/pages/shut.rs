@@ -278,7 +278,8 @@ fn a_small_page_has_the_kit_without_a_word_of_its_agent() {
             asks(
                 &format!("<table>{}</table>", "<tr><td>a<td>1</tr>".repeat(200)),
                 &[
-                    "document.body.offsetHeight < 600",
+                    "document.querySelectorAll('tr:not([hidden])').length === 20",
+                    "document.body.offsetHeight < 30 * at('tr').height",
                     "$('.show-all').textContent === 'Show all 200'",
                 ],
             ),
