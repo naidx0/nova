@@ -24,8 +24,7 @@ use crate::nova::Nova;
 use crate::start::Icon;
 pub use cells::Cells;
 use cells::Ring;
-use face::Face;
-pub use face::{Form, Mood};
+pub use face::{Face, Form, Mood};
 #[cfg(test)]
 pub use gleam::Gleam;
 use gleam::Goes;

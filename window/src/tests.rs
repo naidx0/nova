@@ -14,6 +14,8 @@ use tempfile::TempDir;
 use crate::nova::{Start, box_id};
 use crate::start::{THEME, Window};
 
+mod at_work;
+
 /// Milliseconds between two pictures.
 const FRAME: f64 = 16.0;
 

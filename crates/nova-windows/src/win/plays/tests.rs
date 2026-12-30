@@ -26,7 +26,7 @@ struct World {
 }
 
 /// None in the session of services, which has no screen.
-fn world() -> Option<World> {
+fn bare() -> Option<(HWND, ID3D11Device)> {
     let mut session = 0;
     // SAFETY: a plain window of this thread over all others, a device of the card or of the processor, and numbers.
     unsafe {
@@ -66,12 +66,17 @@ fn world() -> Option<World> {
             );
             made.ok().and(gpu)
         });
-        let over = Over::new(window.0 as isize, &gpu.expect("a device")).expect("the system can play them");
-        let beats = over.beats;
-        let world = World { window, over, beats };
-        world.lives(400);
-        Some(world)
+        Some((window, gpu.expect("a device")))
     }
+}
+
+fn world() -> Option<World> {
+    let (window, gpu) = bare()?;
+    let over = Over::new(window.0 as isize, &gpu).expect("the system can play them");
+    let beats = over.beats;
+    let world = World { window, over, beats };
+    world.lives(400);
+    Some(world)
 }
 
 unsafe extern "system" fn plain(
@@ -294,4 +299,157 @@ fn a_light_goes_over_letters_and_is_cut_out_by_them() {
         w.takes(vec![sign]);
         w.lives(100);
     }
+}
+
+/// To find out what this system can do: each step says how it went, and what each way of cutting shows.
+#[test]
+fn probe_what_this_system_takes() {
+    use windows::Win32::Graphics::Direct2D::Common::*;
+    macro_rules! step {
+        ($it:expr) => {
+            match $it {
+                Ok(it) => {
+                    println!("PROBE ok   {}", stringify!($it).chars().take(110).collect::<String>().replace('\n', " "));
+                    Some(it)
+                }
+                Err(no) => {
+                    println!("PROBE FAIL {no:?} {}", stringify!($it).chars().take(160).collect::<String>().replace('\n', " "));
+                    None
+                }
+            }
+        };
+    }
+    let Some((window, gpu)) = bare() else { return };
+    // SAFETY: only to find out, on a window of this test.
+    unsafe {
+        let mut beats = 0;
+        step!(QueryPerformanceFrequency(&mut beats));
+        let dxgi = gpu.cast::<IDXGIDevice>().unwrap();
+        println!("PROBE card {:?}", dxgi.GetAdapter().and_then(|it| it.GetDesc()).map(|it| String::from_utf16_lossy(&it.Description)));
+        let device: Option<IDCompositionDevice3> = step!(DCompositionCreateDevice3(&dxgi));
+        if device.is_none() {
+            let older: Option<IDCompositionDesktopDevice> = step!(DCompositionCreateDevice2(&dxgi));
+            older.map(|it| step!(it.cast::<IDCompositionDevice3>()));
+        }
+        let device = device.unwrap();
+        let desk: IDCompositionDesktopDevice = step!(device.cast()).unwrap();
+        let target = step!(desk.CreateTargetForHwnd(window, true)).unwrap();
+        let (all, first) = (step!(device.CreateVisual()).unwrap(), step!(device.CreateVisual()).unwrap());
+        step!(all.AddVisual(&first, true, None));
+        step!(target.SetRoot(&all));
+        step!(device.Commit());
+        let beats = beats as f64;
+        let over =
+            Rc::new(Over { device: device.clone(), _target: target, all, first, known: RefCell::default(), beats });
+        let world = World { window, over: over.clone(), beats };
+        world.lives(300);
+        let letters = Still { wide: 100, high: 10, dots: (0..1000).flat_map(|i| [if i % 100 < 50 { 255 } else { 0 }; 4]).collect() };
+        step!(over.film(std::slice::from_ref(&letters)));
+        step!(over.surface(1, 1, &[60, 120, 200, 255]));
+        let goes = step!(device.CreateAnimation()).unwrap();
+        step!(goes.SetAbsoluteBeginTime((now(beats) * beats) as i64));
+        step!(goes.AddCubic(0.0, 1.0, 2.0, 0.0, 0.0));
+        step!(goes.AddRepeat(1.0, 1.0));
+        let moved = step!(device.CreateVisual()).unwrap();
+        step!(moved.SetOffsetX(&goes));
+        step!(moved.SetOffsetX2(1.0));
+        step!(moved.SetClip2(&D2D_RECT_F { left: 0.0, top: 0.0, right: 5.0, bottom: 5.0 }));
+        let one = Matrix3x2 { M11: 3.0, M12: 0.0, M21: 0.0, M22: 3.0, M31: 0.0, M32: 0.0 };
+        step!(moved.SetTransform2(&one));
+        step!(moved.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR));
+        step!(moved.SetOpacityMode(DCOMPOSITION_OPACITY_MODE_LAYER));
+        let up = step!(device.CreateAffineTransform2DEffect()).unwrap();
+        step!(up.SetInterpolationMode(D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_NEAREST_NEIGHBOR));
+        step!(up.SetInterpolationMode(D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_LINEAR));
+        step!(up.SetBorderMode(D2D1_BORDER_MODE_HARD));
+        step!(up.SetBorderMode(D2D1_BORDER_MODE_SOFT));
+        step!(up.SetSharpness2(0.0));
+        step!(up.SetTransformMatrix(&one));
+        step!(up.SetInput(0, None, 0));
+        let within = step!(device.CreateCompositeEffect()).unwrap();
+        for mode in [D2D1_COMPOSITE_MODE_SOURCE_IN, D2D1_COMPOSITE_MODE_DESTINATION_IN, D2D1_COMPOSITE_MODE_SOURCE_OVER] {
+            println!("PROBE mode {mode:?} {:?}", within.SetMode(mode));
+        }
+        step!(within.SetInput(0, None, 0));
+        step!(within.SetInput(1, None, 0));
+        step!(within.SetInput(0, &up, 0));
+        step!(within.SetInput(1, &up, 0));
+        let times = step!(device.CreateArithmeticCompositeEffect()).unwrap();
+        step!(times.SetCoefficient12(1.0));
+        step!(times.SetInput(0, None, 0));
+        step!(times.SetInput(1, &up, 0));
+        let blend = step!(device.CreateBlendEffect()).unwrap();
+        step!(blend.SetMode(D2D1_BLEND_MODE_MULTIPLY));
+        step!(device.Commit());
+
+        // The letters are there in the left half only. Below them lies a ground, and what comes out should be that ground
+        // in the left half, and nothing else anywhere.
+        for (n, name) in ["in, nulls said", "in, nulls not said", "times", "blend", "in, plain transform", "only up"].iter().enumerate() {
+            let mut made = || -> Result<IDCompositionVisual2> {
+                let both = over.visual(None, [40.0, 40.0])?;
+                let shown = over.visual(Some(&over.film(std::slice::from_ref(&letters))?), [0.0; 2])?;
+                let ground = over.visual(Some(&over.surface(1, 1, &[60, 120, 200, 255])?), [0.0, 12.0])?;
+                let large = Matrix3x2 { M11: 100.0, M12: 0.0, M21: 0.0, M22: 10.0, M31: 0.0, M32: 0.0 };
+                ground.SetTransform2(&large)?;
+                ground.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR)?;
+                both.AddVisual(&shown, true, None)?;
+                both.AddVisual(&ground, true, &shown)?;
+                let up = device.CreateAffineTransform2DEffect()?;
+                up.SetTransformMatrix(&Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: -12.0 })?;
+                if n != 4 {
+                    let _ = up.SetInterpolationMode(D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+                    let _ = up.SetBorderMode(D2D1_BORDER_MODE_HARD);
+                }
+                let effect: IDCompositionEffect = match n {
+                    2 => {
+                        let it = device.CreateArithmeticCompositeEffect()?;
+                        it.SetCoefficient12(1.0)?;
+                        it.SetCoefficient22(0.0)?;
+                        it.SetCoefficient32(0.0)?;
+                        it.SetCoefficient42(0.0)?;
+                        it.SetInput(1, &up, 0)?;
+                        it.cast()?
+                    }
+                    3 => {
+                        let it = device.CreateBlendEffect()?;
+                        it.SetMode(D2D1_BLEND_MODE_MULTIPLY)?;
+                        it.SetInput(1, &up, 0)?;
+                        it.cast()?
+                    }
+                    5 => up.cast()?,
+                    _ => {
+                        let it = device.CreateCompositeEffect()?;
+                        it.SetMode(D2D1_COMPOSITE_MODE_SOURCE_IN)?;
+                        if n == 0 {
+                            let _ = up.SetInput(0, None, 0);
+                            let _ = it.SetInput(0, None, 0);
+                        }
+                        it.SetInput(1, &up, 0)?;
+                        it.cast()?
+                    }
+                };
+                both.SetEffect(&effect)?;
+                over.all.AddVisual(&both, true, &over.first)?;
+                device.Commit()?;
+                Ok(both)
+            };
+            let made = made();
+            world.lives(300);
+            let (seen, _) = world.screen(room(35, 35, 110, 40));
+            let at = |x: usize, y: usize| seen[(y + 5) * 110 + x + 5];
+            println!(
+                "PROBE way {name}: {:?}, letters {:?}, none {:?}, below {:?}, above {:?}",
+                made.as_ref().err(),
+                at(10, 5),
+                at(80, 5),
+                at(10, 17),
+                at(10, 0)
+            );
+            if let Ok(it) = made {
+                println!("PROBE off {:?} {:?}", over.all.RemoveVisual(&it), device.Commit());
+            }
+        }
+        println!("PROBE lost {:?}", gpu.GetDeviceRemovedReason());
+    }
+    panic!("only to read");
 }
