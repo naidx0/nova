@@ -61,7 +61,7 @@ fn hears(s: &mut Screen, jobs: Vec<Job>, others: Vec<Running>) {
     s.run(200.0);
 }
 
-/// Three, seven and fourteen that go on, one after the other, on a new tab.
+/// Three, seven and thirteen that go on, one after the other, on a new tab.
 fn each_time(mut sees: impl FnMut(&mut Screen, usize)) {
     let mut s = Screen::new();
     s.window.nova.act(|d| d.set("frame", "gray"));
@@ -89,7 +89,7 @@ fn each_time(mut sees: impl FnMut(&mut Screen, usize)) {
         runs("htop", None, Some(72)),
     ];
     hears(&mut s, jobs, others);
-    sees(&mut s, 14);
+    sees(&mut s, 13);
 }
 
 fn names(s: &Screen) -> Vec<String> {
@@ -118,18 +118,18 @@ fn a_new_tab_shows_what_goes_on_in_its_order_and_a_press_goes_there() {
             // Nothing stands twice under one box.
             assert!(s.each(".lasts .goes-first").iter().all(|it| !all.contains(it)), "{}", s.text());
         }
-        if many == 14 {
-            assert_eq!((all.len(), s.says(".going-more")), (10, "4 more".to_owned()));
+        if many == 13 {
+            assert_eq!((all.len(), s.says(".going-more")), (10, "3 more".to_owned()));
             s.press(".going-more");
             s.run(500.0);
-            assert_eq!((names(s).len(), s.says(".going-more")), (14, "Fewer".to_owned()));
+            assert_eq!((names(s).len(), s.says(".going-more")), (13, "Fewer".to_owned()));
             s.press(".going-more");
             s.run(500.0);
             assert_eq!(names(s).len(), 10);
             // One column has no room for more than five.
             s.window.ui.set_viewport(480.0, 900.0, 1.0);
             s.run(400.0);
-            assert_eq!((names(s).len(), s.says(".going-more")), (5, "9 more".to_owned()));
+            assert_eq!((names(s).len(), s.says(".going-more")), (5, "8 more".to_owned()));
             s.window.ui.set_viewport(1440.0, 900.0, 1.0);
             s.run(400.0);
             let shop = s.all(".going .goes")[names(s).iter().position(|it| it == "Shop").unwrap()];
@@ -208,7 +208,8 @@ fn a_press_counts_also_when_it_turns_out_what_runs_there_meanwhile() {
         hears(s, vec![], vec![runs("api", Some((3000, "Api")), Some(70)), runs("shop", Some((5173, "Shop")), None)]);
         assert_eq!(names(s), ["Tea page", "Shop", "Api"], "under the hand it keeps its place");
     });
-    assert!(address(&s).is_some_and(|it| it.starts_with("http://localhost:3000")), "{:?}", address(&s));
+    let front = s.window.nova.desk.front();
+    assert!(address(&s).is_some_and(|it| it.starts_with("http://localhost:3000")), "{front:?}: {}", s.text());
     fresh(&mut s);
     hears(&mut s, vec![], vec![runs("shop", Some((5173, "Shop")), None)]);
     let server = s.all(".going .goes")[1];
@@ -223,8 +224,11 @@ fn what_comes_moves_nothing_beside_or_under_it_either() {
     fresh(&mut s);
     s.say("called Old talk\nsay Hello");
     s.until("it rests", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    // What has a tab is not offered.
+    let tab = s.window.nova.desk.tab().unwrap().id;
     let some = |n: u16| (1..=n).map(|it| runs(&format!("site {it}"), Some((4000 + it, "")), None)).collect::<Vec<_>>();
     fresh(&mut s);
+    s.window.nova.act(|d| d.close_tab(tab));
     hears(&mut s, vec![], some(5));
     let third = s.all(".going .goes")[2];
     let was = s.rect(third);

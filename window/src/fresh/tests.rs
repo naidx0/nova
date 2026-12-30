@@ -246,7 +246,8 @@ fn a_new_tab_has_what_one_could_go_on_with_and_the_keys_walk_through_it() {
     assert_eq!(names.len(), 3, "{}", s.text());
     let ends: Vec<_> = s.all(".others .goes-when").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
     let row = s.rect(s.all(".others .goes")[0]);
-    assert_eq!(ends, [row[0] + row[2] - 12.0; 3], "when it was stands at the right, one under the other");
+    let all: Vec<_> = s.all(".others .goes").into_iter().map(|it| s.rect(it)).collect();
+    assert_eq!(ends, [row[0] + row[2] - 12.0; 3], "when it was stands at the right, one under the other: {all:?}");
     let two = s.each(".others .goes").iter().position(|it| it.contains("Two")).expect("the talk about two");
     // Down goes into them, and up out of the first one back into the box.
     let has = |s: &Screen| s.window.ui.focused().map(|it| s.window.ui.text_content(it)).unwrap_or_default();
