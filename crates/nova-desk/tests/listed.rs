@@ -220,6 +220,23 @@ fn what_runs_stands_in_the_order_of_its_last_word() {
     assert_eq!(runs(&one), [own.id, first.id]);
 }
 
+/// It stands in no list, and nobody has to sort one for its steps.
+#[test]
+fn a_step_of_a_helper_within_a_program_makes_no_list_anew() {
+    let main = thing(1, "Make the upload page work", works(Work::Help));
+    let mut inside = thing(2, "Read the log", works(Work::Read));
+    (inside.from, inside.inside) = (Some(main.id), true);
+    let mut one = One::new(&[main.clone(), inside.clone()]);
+    for (step, work) in KINDS.into_iter().enumerate() {
+        (inside.mark, inside.touched) = (works(work), T + 1_000 * (step as Ms + 1));
+        let (shows, made) = one.tell(&inside);
+        assert_eq!(made, 0, "{work:?}");
+        assert!(shows.contains(&Show::Thing(main.id)), "{work:?} {shows:?}");
+    }
+    inside.mark = Mark::Seen;
+    assert_eq!(one.tell(&inside).1, 1, "its end is one helper less");
+}
+
 /// What one looks for is also looked for in what a session does now.
 #[test]
 fn what_a_session_does_now_is_found() {
