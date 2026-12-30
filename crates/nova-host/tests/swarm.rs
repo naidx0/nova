@@ -88,6 +88,7 @@ fn start(name: &str, agent: &str) -> Want {
         alone: false,
         copy: false,
         part: Some("All of it".into()),
+        follows: None,
         computer: None,
         bring: false,
     }
@@ -884,7 +885,21 @@ async fn an_order_that_goes_once_more_is_never_a_command() {
     let (computer, bring) = (None, false);
     boss.uses(
         &mut w,
-        Want::Start { words, name, agent, model, effort, project, folder, alone, copy, part, computer, bring },
+        Want::Start {
+            words,
+            name,
+            agent,
+            model,
+            effort,
+            project,
+            folder,
+            alone,
+            copy,
+            part,
+            follows: None,
+            computer,
+            bring,
+        },
     )
     .await;
     w.wait(300).await;

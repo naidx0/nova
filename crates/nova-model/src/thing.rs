@@ -111,6 +111,12 @@ pub struct Thing {
     pub role: String,
     #[serde(default, skip_serializing_if = "nothing")]
     pub steps: u32,
+    /// Such a helper works at the maker of its agent, and that program said so. On no computer that Nova knows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cloud: bool,
+    /// Whoever started it said that it only watches work somewhere else, and where. It never ran there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
     /// Its agent opened this page to work on it by itself, and not to show it: nobody has to look at it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
@@ -407,6 +413,8 @@ impl Thing {
             without: false,
             role: String::new(),
             steps: 0,
+            cloud: false,
+            follows: None,
             behind: false,
             extra: false,
             wanted: false,

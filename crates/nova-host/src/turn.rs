@@ -3183,7 +3183,7 @@ impl Worker {
                 })?;
             }
             // Of a helper alone, and that is told before.
-            Event::Heard(_) => {}
+            Event::Heard(_) | Event::Cloud => {}
             Event::Told { helper, name, text, no } => {
                 let to = helper.and_then(|part| self.live.as_ref()?.inside.who(&part));
                 host.write(Keep::Soon, |w| {

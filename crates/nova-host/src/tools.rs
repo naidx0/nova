@@ -1149,7 +1149,7 @@ impl Host {
                     line += &format!(" | from {}", short(from.0));
                     line += &works_with(thing).map(|it| format!(" | {it}")).unwrap_or_default();
                 }
-                line += &afar::stands_on(thing);
+                line += &afar::stands_on(thing, host.me.id);
                 if let Some(space) = space_of(thing).filter(|_| me.nova) {
                     line += &format!(" | in {}", plain(&space.name));
                 }
@@ -2614,6 +2614,7 @@ impl Host {
             alone,
             copy,
             part,
+            follows: _,
             computer: _,
             bring: _,
         } = want

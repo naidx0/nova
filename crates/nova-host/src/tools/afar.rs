@@ -316,7 +316,7 @@ fn owner(w: &Write, thing: ThingId) -> Result<Option<Owner>> {
 }
 
 /// Where it works, for a line of `find`.
-pub fn stands_on(thing: &Thing) -> String {
+pub fn stands_on(thing: &Thing, _here: nova_model::HostId) -> String {
     let Some(on) = &thing.on else { return String::new() };
     let away = match on.away {
         _ if on.lost => ", which is not paired any more".into(),
@@ -2467,6 +2467,7 @@ impl Host {
             alone,
             copy,
             part,
+            follows: _,
             computer,
             bring,
         } = want
@@ -2832,10 +2833,46 @@ pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
         pick: it.pick,
         named: it.named,
         part: it.part,
+        follows: None,
         copy: it.copy,
         rights,
         depth,
         program: crate::door::behind(w, by)?,
     };
     wants(w, home.on.host.id, it.new, ToDo::Start(Box::new(start)))
+}
+
+#[test]
+fn a_row_of_find_says_which_computer_it_is_when_that_is_another_one() {
+    use nova_model::{HostId, Kind, Pick, Ran};
+    let of = |name: &str| nova_model::Host {
+        id: HostId::new(),
+        name: name.into(),
+        system: "macos".into(),
+        laptop: false,
+        made: None,
+        version: String::new(),
+    };
+    let (here, there) = (of("Desk"), of("Studio"));
+    let ran = |host: &nova_model::Host| Ran {
+        at: 1,
+        host: host.clone(),
+        pick: Pick { agent: "claude".into(), model: None, effort: None },
+        model: None,
+        folder: String::new(),
+        lies: None,
+        rights: None,
+        account: None,
+    };
+    let mut row = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Thread { pick: None }, "Till".into(), 1);
+    assert_eq!(stands_on(&row, here.id), "");
+    row.ran = vec![ran(&there), ran(&here)];
+    assert_eq!(stands_on(&row, here.id), "", "it went on here");
+    // It went on elsewhere and nobody here follows it any more.
+    row.ran = vec![ran(&here), ran(&there)];
+    assert_eq!(stands_on(&row, here.id), " | on Studio");
+    row.on = Some(Box::new(On { host: there, nick: Some("Mini".into()), away: None, lost: false }));
+    assert_eq!(stands_on(&row, here.id), " | on Mini");
+    (row.on, row.ran, row.cloud) = (None, vec![], true);
+    assert_eq!(stands_on(&row, here.id), " | in the cloud");
 }

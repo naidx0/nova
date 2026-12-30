@@ -480,6 +480,8 @@ mod tests {
                 account: None,
             }],
             on: Some(Box::new(another())),
+            cloud: true,
+            follows: Some("The early secret".into()),
             commands: vec!["the early secret".into()],
             ..Thing::new(id, WorkspaceId::new(), Kind::Thread { pick: Some(pick) }, "The early secret".into(), 1)
         };
@@ -498,7 +500,7 @@ mod tests {
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
             works, branch, copy, goal, lasting, nick, face, unnamed, renews, browser, differs, before, only, waiting,
-            settled_at, caller, commands, ran,
+            settled_at, caller, commands, ran, cloud, follows,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
         assert_eq!(space, Some(CAME));
@@ -509,6 +511,7 @@ mod tests {
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));
         assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
+        assert_eq!((cloud, follows), (false, None));
         assert_eq!(on, None, "which computers the owner has is theirs");
         assert_eq!((lasting, nick, face, differs, before), (vec![], None, None, vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty());

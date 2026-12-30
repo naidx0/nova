@@ -214,6 +214,13 @@ async fn an_agent_finds_out_how_one_ran() {
         assert!(part.contains(is), "{is}: {part}");
     }
     assert!(!asks("ready").await.contains("How "), "only when one is meant");
+
+    // Another one here, that only watches.
+    let start = json!({"name": "Watch", "words": "say seen", "follows": "DESKTOP"});
+    shop.w.say(shop.home, &tool("start", start)).await;
+    let id = shop.named("Watch").await;
+    shop.w.ended(id, 1).await;
+    assert_eq!(shop.w.thing(id).follows.as_deref(), Some("DESKTOP"));
 }
 
 fn one(name: &str) -> String {

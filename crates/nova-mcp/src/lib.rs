@@ -490,7 +490,7 @@ mod tests {
             ]
         );
         let start = tools.iter().find(|it| it["name"] == "start").unwrap();
-        for word in ["computer", "bring"] {
+        for word in ["computer", "bring", "follows"] {
             assert!(start["inputSchema"]["properties"][word].is_object(), "{word}: {start}");
         }
         // Told by the answer of the tool, so that nobody reads them at each step.

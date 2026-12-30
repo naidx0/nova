@@ -360,6 +360,8 @@ pub enum Event {
     /// Without one it is a turn of its own: the agent woke by itself, say because a command it left running has ended.
     /// A prompt that waits meanwhile, or gets into that turn later, has a `Began` of its own. One turn runs at a time.
     Began(Option<String>),
+    /// This helper works at the maker of its agent, on no computer that Nova knows. Only within `Helper`.
+    Cloud,
     /// What the person said to a helper itself, where it stands in its talk. Only within `Helper`.
     Heard(String),
     /// Taken means that the agent reads it now, as far as its program says when. Of words to a helper it comes only when that is

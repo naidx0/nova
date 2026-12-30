@@ -145,6 +145,33 @@ async fn a_helper_within_a_program_ran_where_that_program_did() {
     assert_eq!((ran[0].pick.model.as_deref(), ran[0].model.as_deref()), (None, Some("small")));
 }
 
+/// Its program says that it works at its maker. Then it ran on no computer that Nova knows, and never on this one.
+#[tokio::test]
+async fn a_helper_in_the_cloud_ran_on_no_computer_of_the_person() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(of("opus")).await;
+    w.say(thing, "count").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let call = Call { tool: Tool::Agent, target: "Count".into(), state: CallState::Running, ..Call::default() };
+    p.tell(Event::Call { part: "h".into(), call: call.clone() }).await;
+    let ready = Event::Ready { resume: None, model: Some("small".into()) };
+    for event in [Event::Cloud, Event::Began(Some("Count.".into())), ready] {
+        p.tell(Event::Helper { part: "h".into(), event: Box::new(event) }).await;
+    }
+    let its = |w: &Window| w.things.values().find(|it| it.from == Some(thing)).cloned();
+    w.until("its model", |w| its(w).is_some_and(|it| it.answers.is_some_and(|it| it.model.is_some()))).await;
+    p.tell(Event::Call { part: "h".into(), call: Call { state: CallState::Done, ..call } }).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    let it = its(&w).unwrap();
+    assert_eq!((it.cloud, it.ran), (true, vec![]));
+    assert_eq!((w.thing(thing).cloud, w.thing(thing).ran.len()), (false, 1), "who started it ran here");
+}
+
 /// Each computer writes down itself.
 #[tokio::test]
 async fn two_computers_each_say_who_they_are() {
