@@ -476,3 +476,48 @@ async fn i_long_rest() {
     println!("  CPU of each 10 s: {each:?}");
     drop(host);
 }
+
+/// The whole question from a window and back, by how many answers are known. The words of the logs are short.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement"]
+async fn j_question() {
+    for many in std::env::var("NOVA_ANSWERS").unwrap_or("20000,170000,500000".into()).split(',').map(|it| it.parse::<usize>().unwrap()) {
+        let folder = tempfile::tempdir_in(std::env::var("NOVA_AT").unwrap_or_else(|_| std::env::temp_dir().display().to_string())).unwrap();
+        let home = folder.path().join("made up");
+        let files = many / 85;
+        for f in 0..files {
+            let at = now() - (f as i64 * 80 * 24 * 3_600_000 / files as i64) - 3_600_000;
+            let place = home.join(if f % 4 == 3 { format!("codex/sessions/2026/12/{}", f % 28) } else { format!("claude/projects/p{}", f % 40) });
+            fs::create_dir_all(&place).unwrap();
+            let mut to = std::io::BufWriter::new(fs::File::create(place.join(format!("rollout-s{f}.jsonl"))).unwrap());
+            if f % 4 == 3 { writeln!(to, r#"{{"timestamp":"{}","type":"session_meta","payload":{{"id":"c{f}","originator":"codex_cli_rs"}}}}"#, when(at)); writeln!(to, r#"{{"timestamp":"{}","type":"turn_context","payload":{{"model":"gpt-5"}}}}"#, when(at)); }
+            for n in 1..=85 { if f % 4 == 3 { codex(&mut to, n, at + n as i64 * 9_000, "word") } else { claude(&mut to, f, n, at + n as i64 * 9_000, "word") } }
+        }
+        let quiet = Limits { logs: Duration::from_secs(9_999), mail: Duration::from_secs(9_999), ..Limits::default() };
+        let host = starts(folder.path(), agents(&home), quiet);
+        let mut w = here(folder.path()).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let ask = async |w: &mut Seat, id: u64| {
+            w.up(&Up::Get { id, get: Get::Logged { since: now() - 90 * 24 * 3_600_000 } });
+            loop { if let Down::Got { id: of, got } = w.ear.next::<Down>().await.unwrap() && of == id { return got } }
+        };
+        let t = Instant::now();
+        loop { match ask(&mut w, 1).await { Ok(Got::Logged(it)) if it.read < 100 => {} Ok(_) => break, Err(no) => { println!("  {many}: no answer: {}", no.words); break } } }
+        let first = t.elapsed().as_secs_f64();
+        let (mut all, mut a, mut wrong) = (vec![], uses(), 0);
+        for n in 0..9 {
+            let mut to = OpenOptions::new().append(true).open(home.join("claude/projects/p0/rollout-s0.jsonl")).unwrap();
+            claude(&mut to, 0, 1000 + n, now(), "word");
+            drop(to);
+            a = uses();
+            let t = Instant::now();
+            wrong += usize::from(ask(&mut w, 2 + n as u64).await.is_err());
+            all.push(t.elapsed().as_secs_f64() * 1e3);
+        }
+        let it = since(a);
+        println!("  {many} answers, first read {first:.1} s, {wrong} of 9 without an answer, the last: {:.0} ms of CPU, {} KB written", it.cpu, it.wrote / 1000);
+        mid("one line more", all);
+        drop(w); drop(host);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
