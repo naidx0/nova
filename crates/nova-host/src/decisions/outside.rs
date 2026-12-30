@@ -573,7 +573,7 @@ fn arrived(w: &mut Write, id: Uuid, it: &Going, there: There) -> Result<()> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use crate::{Limits, Options, Within};
+    use crate::{Limits, Options, Pretend, Within};
     use nova_link::{Accepted, Door, Ear, Later, Stream};
     use nova_model::{
         Act, ActId, Do, DoControl, Down, Get, Got, Outcome, PROTOCOL, RoutineId, RuleId, Server, Up,
@@ -624,7 +624,7 @@ mod tests {
     }
 
     /// Has nothing, and counts how often somebody looked.
-    struct Counts(&'static str, AtomicUsize);
+    struct Counts(&'static str, AtomicUsize, Duration);
 
     impl Source for Counts {
         fn name(&self) -> &'static str {
@@ -633,7 +633,7 @@ mod tests {
 
         /// As good as never while nobody is there.
         fn every(&self) -> (Duration, Duration) {
-            (Duration::from_millis(20), Duration::from_secs(3600))
+            (self.2, Duration::from_secs(3600))
         }
 
         fn watch(&self, _: &[Rule], _: &mut Value) -> std::result::Result<Seen, Cannot> {
@@ -654,7 +654,7 @@ mod tests {
         }
     }
 
-    /// An engine with three of them.
+    /// An engine with three of them, that look so often while somebody is there.
     struct Here {
         looks: [Arc<Counts>; 3],
         door: mpsc::Sender<Accepted>,
@@ -663,13 +663,13 @@ mod tests {
     }
 
     impl Here {
-        async fn new() -> Self {
+        async fn new(near: Duration) -> Self {
             let (folder, (door, ways)) = (tempfile::tempdir().unwrap(), mpsc::channel(1));
-            let looks = ["github", "linear", "page"].map(|name| Arc::new(Counts(name, AtomicUsize::new(0))));
+            let looks = ["github", "linear", "page"].map(|name| Arc::new(Counts(name, AtomicUsize::new(0), near)));
             let options = Options {
                 folder: folder.path().into(),
                 name: "Here".into(),
-                agents: vec![],
+                agents: vec![Arc::new(Pretend { log: folder.path().join("pretend.log") })],
                 limits: Limits::default(),
                 tools: None,
                 outside: looks.iter().map(|it| it.clone() as Arc<dyn Source>).collect(),
@@ -743,7 +743,7 @@ mod tests {
     /// The program of an agent is on a line as well. Each one that came made everybody look, and then nobody rested.
     #[tokio::test]
     async fn it_looks_often_for_a_window_or_a_phone_and_not_because_an_agent_works() {
-        let here = Here::new().await;
+        let here = Here::new(Duration::from_millis(20)).await;
         let agent = here.line(None).await;
         sleep(Duration::from_millis(200)).await;
         assert_eq!(here.looks(), [1; 3], "an agent came");
@@ -762,10 +762,26 @@ mod tests {
         here.rests(0).await;
     }
 
+    /// With every window closed the last look is minutes old, and so is what a run finds of what came in. Its tools are
+    /// there after that look, and from then on GitHub is looked at often for the routine that waits.
+    #[tokio::test]
+    async fn a_run_of_a_routine_makes_all_of_them_look() {
+        let here = Here::new(Duration::from_secs(1)).await;
+        let (mut line, run, red) = (here.line(None).await, RoutineId::new(), RoutineId::new());
+        for (id, text) in [(run, "Every 2 hours say Nothing new"), (red, "When a check goes red tell me")] {
+            line.does(Act::Routine(DoRoutine::Put { id, text: text.into(), project: None, name: None })).await;
+        }
+        line.does(Act::Routine(DoRoutine::Now { id: run })).await;
+        line.1.end(None);
+        here.until("nobody looked for the run", |looks| looks.iter().all(|it| *it > 1)).await;
+        let _tools = here.line(None).await;
+        here.until("GitHub is looked at seldom", |looks| looks[0] > 2).await;
+    }
+
     /// One service that refused made all the others look again, with each word about itself.
     #[tokio::test]
     async fn a_word_about_one_connection_wakes_only_its_own_source() {
-        let here = Here::new().await;
+        let here = Here::new(Duration::from_millis(20)).await;
         let mut line = here.line(None).await;
         // Nobody answers there.
         let text = json!({"mcpServers": {"linear": {"url": "http://127.0.0.1:1/mcp"}}}).to_string();
