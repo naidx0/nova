@@ -496,6 +496,18 @@ pub fn plugin_folder(nova: &mut Nova) {
 pub fn here(nova: &mut Nova, id: ServerId) {
     let Some(it) = nova.desk.server(id) else { return };
     match (services::known(it), &it.reach) {
+        (Some(service), Reach::Address(url)) if matches!(service.way, Way::At(default) if default != url) => {
+            // A service can have a separate address per project. The catalogue address can grant wider access.
+            let text = named(&it.name, url);
+            nova.yes_or_no(Ask {
+                sign: mark(service),
+                title: format!("Connect {}?", service.name),
+                line: "Use the same service address as the other computer. Sign in separately here.".into(),
+                yes: "Connect",
+                does: Box::new(move |n, yes| waits(n, For::Pasted, yes, |n| plug(n, &text))),
+                ..Ask::default()
+            });
+        }
         (Some(service), _) => connect(nova, service),
         (None, Reach::Address(url)) => {
             let text = named(&it.name, url);

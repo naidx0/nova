@@ -1094,7 +1094,7 @@ fn setup_here_does_not_need_a_local_agent_or_sign_in() {
         s.until("the plan question", |s| !s.all(".minute").is_empty());
         s.run(400.);
         s.shot(&format!("setup-first-{look}"));
-        s.press(".minute #setup-start");
+        s.press(".minute [id^='setup-start-']");
         s.run(300.);
         s.choose("Use another computer");
         s.until("the link field", |s| !s.all("#join-link").is_empty());

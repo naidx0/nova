@@ -96,8 +96,8 @@ pub fn setup(nova: &mut Nova) {
     menu(nova, "setup-here");
 }
 
-pub fn first_setup(nova: &mut Nova) {
-    menu(nova, "setup-start");
+pub fn first_setup(nova: &mut Nova, thing: ThingId) {
+    menu(nova, &format!("setup-start-{thing}"));
 }
 
 fn menu(nova: &mut Nova, under: &str) {
