@@ -472,7 +472,7 @@ pub async fn company(world: &mut World, steps: &[Step], room: ThingId) -> Result
             return Err(issue("hole", format!("window {who} differs from the room on host 0")));
         }
         if who == PHONE {
-            let (screen, _) = tab::with_saved(&player.desk, &mut vec![]);
+            let (screen, _) = tab::whole_with_saved(&player.desk, &mut vec![]);
             let lines: Vec<_> = screen["rows"]
                 .as_array()
                 .ok_or_else(|| issue("hole", "phone has no rows"))?

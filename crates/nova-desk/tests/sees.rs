@@ -8395,6 +8395,100 @@ fn find_looks_on_every_computer_and_says_which_one_is_away() {
     assert_eq!(hits(&w), []);
 }
 
+impl World {
+    /// A talk with so many lines, of which the window has read the last hundred.
+    fn long_talk(&mut self, lines: usize) -> (ThingId, Vec<ItemId>) {
+        let space = self.all[0].spaces()[0];
+        let t = self.all[0].thread(space, "Long");
+        let line = |n| Body::Words { text: format!("Line {n}"), done: true };
+        let all = (0..lines).map(|n| self.all[0].add(t, line(n))).collect();
+        self.rest();
+        self.app.desk.go(View::Thing(t));
+        self.rest();
+        self.app.ups.clear();
+        self.app.shows.clear();
+        (t, all)
+    }
+
+    /// How many items were asked for, each time that older ones were.
+    fn older(&self) -> Vec<u32> {
+        let of = |up: &Up| if let Up::Get { get: Get::Older { count, .. }, .. } = up { Some(*count) } else { None };
+        self.app.ups.iter().filter_map(of).filter(|count| *count > 0).collect()
+    }
+
+    /// Goes on until older items were asked for so often.
+    fn asks_older(&mut self, times: usize) {
+        for _ in 0..10_000 {
+            self.act();
+            if self.older().len() >= times {
+                return;
+            }
+            self.app.step(&mut self.all, 0, &mut self.rng);
+        }
+        panic!("asked {:?}", self.older());
+    }
+
+    fn shown_at(&self) -> Vec<(ThingId, usize)> {
+        let at = |it: &Show| if let Show::At { thing, row } = it { Some((*thing, *row)) } else { None };
+        self.app.shows.iter().filter_map(at).collect()
+    }
+}
+
+/// Each question waits for the answer before it, so on a slow line each costs its way there and back.
+#[test]
+fn a_jump_far_back_asks_for_more_at_once_after_the_first_time() {
+    let mut w = World::new(1);
+    let (t, all) = w.long_talk(1_250);
+    w.app.desk.go_to(t, Some(all[1_120]));
+    w.rest();
+    assert_eq!((w.older(), w.shown_at()), (vec![100], vec![(t, 70)]), "one that is near costs no more than before");
+    w.app.ups.clear();
+    w.app.shows.clear();
+    w.app.desk.go_to(t, Some(all[0]));
+    w.rest();
+    assert_eq!((w.older(), w.shown_at()), (vec![100, 500, 500], vec![(t, 0)]));
+    assert_eq!(w.app.desk.rows(t), 1_250);
+}
+
+/// Who goes elsewhere has asked once too often at most, and scrolling asks for as much as ever.
+#[test]
+fn a_jump_that_is_given_up_asks_for_nothing_more() {
+    let mut w = World::new(1);
+    let other = w.thread(0, "Other");
+    let (t, all) = w.long_talk(1_250);
+    w.app.desk.go_to(t, Some(all[0]));
+    w.asks_older(2);
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    assert_eq!((w.older().len(), w.shown_at()), (2, vec![]));
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    assert_eq!((w.older().len(), w.shown_at()), (2, vec![]), "it does not go on when one comes back");
+    w.app.ups.clear();
+    w.app.desk.scrolled_up(t);
+    w.rest();
+    assert_eq!(w.older(), [100]);
+}
+
+/// Also with an engine that gives less than it was asked for: large items, or an older version.
+#[test]
+fn a_jump_arrives_when_the_line_is_cut_on_the_way() {
+    for page in [1_000, 70] {
+        let mut w = World::new(1);
+        let (t, all) = w.long_talk(1_250);
+        w.all[0].page = page;
+        w.app.desk.go_to(t, Some(all[3]));
+        w.asks_older(2);
+        w.away(0);
+        w.rest();
+        assert_eq!(w.shown_at().last().map(|it| it.0), Some(t));
+        let row = w.shown_at().last().unwrap().1;
+        assert_eq!(w.rows(t)[row], Is::Words { text: "Line 3", live: false });
+        assert!((0..row).all(|at| matches!(w.rows(t)[at], Is::Words { .. })));
+        assert_eq!(w.rows(t)[w.app.desk.rows(t) - 1], Is::Words { text: "Line 1249", live: false });
+    }
+}
+
 #[test]
 fn a_link_goes_to_its_thread_and_an_address_opens_beside_the_talk() {
     let mut w = World::new(1);
