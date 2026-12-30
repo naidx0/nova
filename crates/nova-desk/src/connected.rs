@@ -255,7 +255,8 @@ impl Connected {
         let asked = |part| d.health(here, &part).map(|(_, it)| it.is);
         all.extend(matches!(asked(Part::Relay), Some(Is::Wrong | Is::Silent)).then_some(Row::Way));
         all.extend(self.phones.iter().copied().map(Row::Phone));
-        all.extend(d.servers().iter().map(|it| Row::Server(it.id)));
+        let lent = |it: &&&Server| d.host_of(it.id.0).is_none_or(|h| !works::taken_back(d, h));
+        all.extend(d.servers().iter().filter(lent).map(|it| Row::Server(it.id)));
         all.extend(
             // It is asked a moment later, and has its place from the first picture on.
             asked(Part::Github)

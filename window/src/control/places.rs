@@ -50,7 +50,7 @@ pub fn places(d: &Desk, page: &Page) -> Vec<At> {
 fn head(d: &Desk, at: Where) -> &'static str {
     match at {
         Where::Here => "Works here",
-        Where::There if d.own_computers().len() > 2 => "Needs another computer",
+        Where::There if works::others(d).count() > 1 => "Needs another computer",
         Where::There => "Needs the other computer",
         Where::SignIn => "Needs a sign-in here",
     }

@@ -93,10 +93,16 @@ fn settle(d: &Desk, own: Option<Fare>, others: &[(usize, Fare)], moves: bool, wa
     }
 }
 
-/// The other computers of the person.
-fn others(d: &Desk) -> impl Iterator<Item = usize> + '_ {
+/// The other computers of the person that let this one in.
+pub fn others(d: &Desk) -> impl Iterator<Item = usize> + '_ {
     let home = here(d);
-    d.own_computers().into_iter().map(|it| it.0).filter(move |at| home.is_some_and(|home| home != *at))
+    let own = d.own_computers().into_iter().map(|it| it.0);
+    own.filter(move |at| home.is_some_and(|home| home != *at) && !taken_back(d, *at))
+}
+
+/// The person took back the pairing at that computer, so nothing of it is lent here any more.
+pub fn taken_back(d: &Desk, at: usize) -> bool {
+    d.hosts[at].refused()
 }
 
 /// More than one computer is the person's own. With one there is nothing to tell apart.
@@ -169,7 +175,7 @@ enum Key<'a> {
 
 impl Same {
     pub fn new(d: &Desk) -> Self {
-        let own: Vec<usize> = d.own_computers().iter().map(|it| it.0).collect();
+        let own: Vec<usize> = here(d).into_iter().chain(others(d)).collect();
         let mut all: HashMap<Key, Vec<(usize, ServerId)>> = HashMap::new();
         let mut of = HashMap::new();
         for it in d.servers() {

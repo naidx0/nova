@@ -421,6 +421,11 @@ impl Host {
         self.nova.is_some_and(|nova| nova.0.is_nil())
     }
 
+    /// The pairing is over at its end. It is awake and lets nobody in, so nothing there works by waiting for it.
+    pub(crate) fn refused(&self) -> bool {
+        self.reach != Reach::Here && self.trouble == nova_model::NO_ENTRY
+    }
+
     /// Who has to come back before anything goes on there.
     pub fn called(&self) -> &str {
         if self.road.as_deref() == Some(HERE) { words::ENGINE } else { &self.name }
@@ -1149,6 +1154,9 @@ impl Desk {
             Reach::Here => host.seen = self.now,
         }
         host.trouble = words;
+        if host.refused() {
+            self.offers_no_more(h);
+        }
         self.keep_host(h);
         self.came_lost(h);
         self.reached(h);

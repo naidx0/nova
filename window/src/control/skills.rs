@@ -66,6 +66,11 @@ impl Skills {
         let mut rows: Vec<One> = vec![];
         for project in d.projects() {
             let id = project.id;
+            let host = d.host_of(id.0);
+            if host.is_some_and(|at| works::taken_back(d, at)) {
+                self.asked.remove(&id);
+                continue;
+            }
             // It is looked at when its computer is back. What it had stays, with the sign of that computer.
             if project.away {
                 self.asked.remove(&id);
@@ -79,7 +84,6 @@ impl Skills {
                     None => {}
                 }
             }
-            let host = d.host_of(id.0);
             for skill in self.known.get(&id).into_iter().flatten() {
                 let key = key(id, &skill.id);
                 let there = In { id, name: project.name.into(), on: d.skill_on(id, &skill.id) };
