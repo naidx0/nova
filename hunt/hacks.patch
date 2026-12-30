@@ -1,0 +1,127 @@
+diff --git a/crates/nova-desk/src/control.rs b/crates/nova-desk/src/control.rs
+index 703dbf5..160250e 100644
+--- a/crates/nova-desk/src/control.rs
++++ b/crates/nova-desk/src/control.rs
+@@ -119,12 +119,17 @@ impl Desk {
+         let mut all = self.all_agents();
+         all.retain(|id| self.thing(*id).is_some_and(|it| matches!(it.mark, Mark::Working { .. })));
+         all.sort_by_key(|id| (self.since(*id), *id));
+-        let from = |id: ThingId| self.thing(id)?.from.filter(|from| all.contains(from) && *from != id);
++        let there: HashSet<_> = all.iter().copied().collect();
++        let mut under: std::collections::HashMap<Option<ThingId>, Vec<ThingId>> = Default::default();
++        for id in all.iter().rev() {
++            let from = self.thing(*id).and_then(|it| it.from).filter(|from| there.contains(from) && from != id);
++            under.entry(from).or_default().push(*id);
++        }
+         let mut rows = vec![];
+-        let mut next: Vec<_> = all.iter().rev().filter(|id| from(**id).is_none()).map(|id| (*id, 0)).collect();
++        let mut next: Vec<_> = under.remove(&None).unwrap_or_default().into_iter().map(|id| (id, 0)).collect();
+         while let Some((id, deep)) = next.pop() {
+             rows.push((id, deep));
+-            next.extend(all.iter().rev().filter(|it| from(**it) == Some(id)).map(|it| (*it, deep + 1)));
++            next.extend(under.remove(&Some(id)).unwrap_or_default().into_iter().map(|it| (it, deep + 1)));
+         }
+         rows
+     }
+diff --git a/crates/nova-desk/src/lib.rs b/crates/nova-desk/src/lib.rs
+index 7c510b3..86236cd 100644
+--- a/crates/nova-desk/src/lib.rs
++++ b/crates/nova-desk/src/lib.rs
+@@ -1275,9 +1275,14 @@ impl Desk {
+                 let place = (a.workspace, &a.group, &a.name) != (b.workspace, &b.group, &b.name);
+                 // Whether it waits for a place, and whether what it changed waits for the person.
+                 let stands = |it: &Thing| (it.mark, it.limit, it.waits, it.waits());
++                // A helper within a program is in no list, so when it did something last changes none.
++                let step = a.inside && b.inside && a.from == b.from && !a.settled && !b.settled
++                    && a.pinned == b.pinned && matches!((a.mark, b.mark), (Mark::Working { .. }, Mark::Working { .. }));
++                let order = order && !step;
++                let stands_same = stands(&a) == stands(&b) || step && (a.limit, &a.waits, a.waits()) == (b.limit, &b.waits, b.waits());
+                 self.stale |= order
+                     || place
+-                    || stands(&a) != stands(&b)
++                    || !stands_same
+                     || (a.times.later, a.without) != (b.times.later, b.without)
+                     || a.waiting.held != b.waiting.held;
+                 self.hosts[h].makes |= a.busy() && !b.busy();
+diff --git a/crates/nova-desk/src/names.rs b/crates/nova-desk/src/names.rs
+index 4e0bbe7..e7eadb3 100644
+--- a/crates/nova-desk/src/names.rs
++++ b/crates/nova-desk/src/names.rs
+@@ -153,7 +153,7 @@ impl Desk {
+             return None;
+         }
+         let (plain, low) = (files::words(typed).0, typed.to_lowercase());
+-        let mut groups = if sign == '@' { self.to_name(thing, &plain) } else { self.to_do(thing, &plain, at == 0) };
++        let mut groups = if sign == '@' { self.to_name(thing, &plain, typed) } else { self.to_do(thing, &plain, at == 0) };
+         if sign == '@'
+             && let Some(id) = self.project_of(thing)
+             && let Some(Ok(list)) = self.skills(id)
+@@ -211,7 +211,7 @@ impl Desk {
+ 
+     /// Nova, sessions, files and folders, what Nova can do, projects and what is open, all on the computer of its agent,
+     /// because only there it can read them. Then the other computers.
+-    fn to_name(&self, thing: ThingId, plain: &str) -> Vec<Vec<(usize, Offer)>> {
++    fn to_name(&self, thing: ThingId, plain: &str, typed: &str) -> Vec<Vec<(usize, Offer)>> {
+         let h = self.host_for(thing);
+         let offer = |far, group: &str, name: &str, about: &str, called: &str, what| {
+             let (group, name, about) = (group.into(), name.into(), about.into());
+@@ -258,10 +258,25 @@ impl Desk {
+         };
+         let tabs: HashSet<_> = self.places.tabs.iter().flat_map(Tab::views).filter_map(View::thing).collect();
+         let tool = |kind: &Kind| matches!(kind, Kind::Terminal { .. } | Kind::Page { .. });
+-        let mut things: Vec<_> = self.things().collect();
+-        things.sort_by_key(|it| (Reverse(it.touched), it.id));
+-        let open = things.iter().filter(|it| tabs.contains(&it.id) && tool(&it.kind));
+-        let sessions = things.iter().filter(|it| it.is_thread() && !self.unlisted(it.id));
++        let mut open: Vec<_> = tabs.iter().filter_map(|id| self.thing(*id)).filter(|it| tool(&it.kind)).collect();
++        open.sort_by_key(|it| (Reverse(it.touched), it.id));
++        let low = typed.to_lowercase();
++        let known = self.things().filter(|it| it.is_thread() && it.id != thing);
++        let mut best: Vec<_> = known
++            .filter_map(|it| Some((fits(&it.name, plain)?, it)))
++            .filter(|(_, it)| !low.contains(' ') || it.name.to_lowercase().contains(&low))
++            .filter(|(_, it)| !self.unlisted(it.id) && self.host_of(it.id.0) == Some(h))
++            .map(|(far, it)| {
++                let used = self.taste.named.iter().position(|used| used.strip_prefix('@') == Some(&*it.name));
++                ((far, used.unwrap_or(USED), Reverse(it.touched), it.id), it)
++            })
++            .collect();
++        if best.len() > ROWS[0] {
++            best.select_nth_unstable_by_key(ROWS[0], |it| it.0);
++            best.truncate(ROWS[0]);
++        }
++        best.sort_unstable_by_key(|it| it.0);
++        let best: Vec<_> = best.into_iter().map(|it| it.1).collect();
+         let projects = self.projects().into_iter().filter(|it| self.host_of(it.id.0) == Some(h));
+         let projects = projects.filter_map(|it| {
+             let folder = it.folder?;
+@@ -292,12 +307,12 @@ impl Desk {
+         });
+         vec![
+             nova.into_iter().collect(),
+-            sessions.filter_map(|it| of("Session", it)).collect(),
++            best.into_iter().filter_map(|it| of("Session", it)).collect(),
+             found,
+             self.tools(thing, plain),
+             self.connectors(thing, plain),
+             projects.collect(),
+-            open.filter_map(|it| of("Open", it)).collect(),
++            open.into_iter().filter_map(|it| of("Open", it)).collect(),
+             computers.collect(),
+         ]
+     }
+@@ -581,10 +596,12 @@ impl Desk {
+     /// What a file is called to a person. A drawing has the name that its tab has. In a list of what was changed it stands
+     /// by its place in the project, and that has to be the only one that ends so.
+     pub fn file_called<'a>(&'a self, path: &'a str) -> &'a str {
+-        let plug = plugs::of(path).is_some();
++        if plugs::of(path).is_none() {
++            return plugs::called(path);
++        }
+         let ends = |it: &str| std::path::Path::new(it).ends_with(path);
+         let one = |is: &dyn Fn(&Thing) -> bool| {
+-            let mut open = self.things().filter(|it| plug && is(it)).map(|it| &*it.name);
++            let mut open = self.things().filter(|it| is(it)).map(|it| &*it.name);
+             open.next().filter(|_| open.next().is_none())
+         };
+         one(&|it| it.kind.file().is_some_and(|it| ends(&it)))
