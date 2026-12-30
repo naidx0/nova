@@ -20,7 +20,7 @@ fn codex(signed_in: bool) -> Value {
 /// OMP, and whose models it has. Without any nobody is signed in.
 fn omp(version: Option<&str>, models: &[&str]) -> Value {
     let signed_in = version.map(|_| !models.is_empty());
-    json!([{"name": "omp", "label": "OMP", "version": version, "signed_in": signed_in, "models": models}])
+    json!([{"name": "omp", "label": "OMP", "version": version, "signed_in": signed_in, "no_model": true, "models": models}])
 }
 
 /// The first question with its answers, and what OMP asks.
