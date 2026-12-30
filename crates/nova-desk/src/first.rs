@@ -5,7 +5,9 @@ use nova_model::health::{Is, Span};
 use nova_model::{AgentInfo, Ms, Pick, ThingId, of_account};
 
 use crate::known::{Known, asks, first_six, known, signs_in, under, wants_key};
-use crate::{Desk, Reach, words};
+use crate::sorts::Named;
+use crate::usage::model_name;
+use crate::{Desk, Reach, models, words};
 
 /// Why the agent that would answer here cannot, and what the one button does.
 #[derive(Clone, Debug, PartialEq)]
@@ -333,7 +335,10 @@ impl Desk {
             }
             let name = agent.map_or_else(|| self.maker(of_account(&pick.agent).0), |it| it.label.clone());
             let says = match agent {
-                Some(_) => format!("is at its limit until {}", self.used_up(self.host_for(thing), &pick)?),
+                Some(it) => match self.no_more(thing, it, &pick) {
+                    Some(model) => format!("no longer offers {model}"),
+                    None => format!("is at its limit until {}", self.used_up(self.host_for(thing), &pick)?),
+                },
                 None => format!("is not on {place}"),
             };
             return Some(Wrong { says: format!("{name} {says}"), press: "Choose another", next: None });
@@ -348,6 +353,15 @@ impl Desk {
         };
         let press = next.as_ref().map_or("Choose another", |it| if it.here { signs(it) } else { "Install" });
         Some(Wrong { says: format!("{} {says}", agent.label), press, next })
+    }
+
+    /// The model is not among those of its program, and nobody said a day for that or what comes after it: see `retired`.
+    fn no_more(&self, thing: ThingId, agent: &AgentInfo, pick: &Pick) -> Option<String> {
+        let model = pick.model.as_ref().filter(|_| !agent.models.is_empty())?;
+        let goes = agent.retires.iter().any(|it| it.model == *model && it.at > self.now);
+        // The same one can have another id in the list than when it was chosen.
+        let there = Named::find(&models::models(std::slice::from_ref(agent)), &agent.name, model).is_some();
+        (!there && !goes && self.retired(thing).is_none()).then(|| model_name(model))
     }
 
     /// Nothing is left of the plan that this one would use: when there is again.
