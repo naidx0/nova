@@ -921,6 +921,30 @@ fn this_may_happen_before_the_first_picture_and_no_more() {
     assert_eq!(asked, [""; 0], "asked of the engine");
 }
 
+/// Who can answer was known when the window closed. It stands in the first picture of the next one, whole, and does not fade
+/// in as what is new does.
+#[test]
+fn the_first_picture_has_the_agents_of_the_last_time() {
+    let mut s = Screen::new();
+    s.until("who answers", |s| s.text().contains("Pretend is ready"));
+    let Screen { window, data, .. } = s;
+    drop(window);
+    let mut s = Screen { window: open(&data, false, 1), now: 0.0, data, pictures: FrameState::default(), draws: None };
+    s.frame();
+    assert_eq!(s.says(".now-ready"), "Pretend is ready");
+    assert!(s.says(".box").contains("fine"), "and its model: {}", s.says(".box"));
+    let title = |s: &mut Screen| {
+        let scale = s.window.ui.scale;
+        let [x, y, w, h] = s.rect(s.one(".now-ready")).map(|it| (it * scale) as usize);
+        let all = s.image();
+        let line = |y: usize| all.pixels[y * all.width as usize..][x..x + w].to_vec();
+        (y..y + h).flat_map(line).collect::<Vec<_>>()
+    };
+    let first = title(&mut s);
+    s.run(1500.0);
+    assert!(title(&mut s) == first, "it still comes in the first picture");
+}
+
 /// The window opens and what one left stands there with its words. Its engine is asked while the window is still being made: whoever
 /// asks with the first picture has the answer in the second.
 #[test]
