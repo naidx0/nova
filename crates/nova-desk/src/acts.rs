@@ -1436,12 +1436,25 @@ impl Desk {
                 self.places.behind.remove(it);
                 self.places.watches.remove(it);
             });
+            self.stands_alone(&own);
             self.places.take_out(&all, false);
             self.begin_anew(was);
             self.stale = true;
         }
         own.into_iter().for_each(|it| self.belongs(it));
         things.into_iter().for_each(|id| self.press_settle(id, settled));
+    }
+
+    /// Out of the side of a session, each into a tab of its own. Whoever looks at something else goes on with that.
+    fn stands_alone(&mut self, tools: &[ThingId]) {
+        for id in tools {
+            let view = View::Thing(*id);
+            let tab = self.places.tab_of(view).filter(|it| it.pane_of(view).is_some_and(|pane| it.tooled(pane)));
+            let Some(tab) = tab.map(|it| it.id) else { continue };
+            let stood = Some(self.places.stands()).filter(|_| self.places.now != Some(tab));
+            self.places.put(crate::Hold::Thing(*id), crate::Onto::Strip(None), self.strip(view));
+            stood.into_iter().for_each(|it| self.places.stay(it));
+        }
     }
 
     /// The last press is the last one, whatever the clocks of the computers and of other windows say: its time is behind that

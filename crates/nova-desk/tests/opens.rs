@@ -708,7 +708,7 @@ fn everything_goes_away_and_comes_back_as_the_table_says() {
                 s.app.desk.go(View::Thing(s.taxes));
                 s.app.desk.settle(s.shop, true);
             },
-            "[a.example] *[!Taxes]",
+            "*[!Taxes] [a.example]",
         ),
         (
             "a session that is settled in front of one",
