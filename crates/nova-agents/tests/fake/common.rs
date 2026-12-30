@@ -547,6 +547,20 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
                 }
             }
         }
+        #[cfg(unix)]
+        "ends one" => {
+            // Two run on, and it says no word more of them. One is over soon, and the other is not.
+            fake.starts("srv", &Did::Test);
+            for runs in ["sleep 2; : cargo test", "sleep 40; : serve"] {
+                let mut shell = std::process::Command::new("sh");
+                std::os::unix::process::CommandExt::process_group(shell.args(["-c", runs]), 0);
+                _ = shell.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).spawn();
+            }
+            say(fake, "started");
+            fake.end(End::Done);
+            while wait(fake, lines).is_some() {}
+            return;
+        }
         "hangs" => {
             // It wakes by itself, runs something and says no word more.
             say(fake, "started");

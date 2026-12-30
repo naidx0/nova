@@ -509,3 +509,20 @@ fn a_plan_can_be_stopped_as_long_as_a_step_is_at_work() {
         assert_eq!(nova_desk::goes(&plan), goes, "{state:?}");
     }
 }
+
+#[test]
+fn a_step_on_another_computer_says_where() {
+    let world = World::new(&["Open the shop"]);
+    let step = |on: Option<&str>, folder: &str| {
+        let mut step = plans::Step::new(StepId::new(), "Count");
+        (step.by, step.folder) = (plans::By::Helper(None), folder.into());
+        step.on = on.map(|name| plans::Elsewhere { host: nova_model::HostId::new(), name: name.into() });
+        step
+    };
+    let it = world.app.desk.plan(world.home).unwrap().clone();
+    let says = |step| world.app.desk.step_by(&it, &step);
+    assert_eq!(says(step(None, "")), ["A helper", "A helper"]);
+    assert_eq!(says(step(Some("Mac mini"), "")), ["A helper on Mac mini", "A helper on Mac mini"]);
+    let whole = ["A helper in api on Mac mini", "A helper in /srv/shop/api on Mac mini"];
+    assert_eq!(says(step(Some("Mac mini"), "/srv/shop/api")), whole);
+}

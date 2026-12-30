@@ -8,7 +8,7 @@ use crate::{
     Host,
     acts::{self, Then},
     foreign,
-    tools::{marked, plain, refuse},
+    tools::{afar, marked, plain, refuse},
     words,
 };
 use nova_link::Line;
@@ -670,14 +670,24 @@ impl Host {
     }
 }
 
+/// What an agent said to a session, for who is not to know the owner's other sessions, computers and commands. `itself`:
+/// Nova said it to the session of another one.
+pub fn told_to_others(text: &str, itself: bool) -> String {
+    if !itself {
+        return crate::tools::untitled(text, ANOTHER);
+    }
+    // The name goes last: by it the lines of Nova are known.
+    crate::tools::untitled(&afar::unplaced(&crate::commands::unnamed(text)), ANOTHER)
+}
+
 /// What people and agents said in a thread, newest last. Not what the agent did.
 fn talk(w: &Write, thing: ThingId) -> Result<String> {
     let (mut parts, mut left) = (vec![], COPY / 8);
     for item in w.newest(thing, 0, 2_000)? {
         let part = match item.body {
             Body::Said(Said { by, mut text, sent: Sent::Taken, left_out: false, .. }) => {
-                if let Who::Agent(_) = by {
-                    text = crate::tools::untitled(&text, ANOTHER);
+                if let Who::Agent(from) = by {
+                    text = told_to_others(&text, from == thing);
                 }
                 let by = match by {
                     Who::Me => w.kept(OWNER, Uuid::nil())?.unwrap_or_else(|| "Owner".into()),
@@ -748,6 +758,10 @@ pub fn does(w: &mut Write, me: PersonId, act: &Act, nova: ThingId, here: impl Fn
             if text.len() > LONG || chosen.len() > CHOSEN {
                 return refuse(NoCode::Invalid, "This is too long for one message.");
             }
+            // An agent of this computer would answer in its place.
+            if afar::is_far(w, *thing)? {
+                return refuse(NoCode::Forbidden, afar::NO_GUESTS);
+            }
             begins(w, *thing)?;
             if self::grant(w, me)?.and_then(|g| g.cutoff(*thing)).is_some_and(|after| after >= PENDING) {
                 return refuse(NoCode::Invalid, EARLIER);
@@ -769,6 +783,8 @@ pub fn does(w: &mut Write, me: PersonId, act: &Act, nova: ThingId, here: impl Fn
 }
 
 const EARLIER: &str = "The agent still works on something from before the invitation. Try again when it is done.";
+/// Of what a session left running, when a guest presses Stop.
+pub const NOT_THEIRS: &str = "Only its owner can end what runs there.";
 const NOT_YOURS: &str = "You cannot do this in this room.";
 
 pub fn refused() -> Outcome {
@@ -1072,4 +1088,36 @@ pub fn about(room: &Room) -> String {
 /// Words into the turn that runs come only from who may know all that its agent knows.
 pub fn steers(w: &Write, thing: ThingId, said: &Said, table_then: Option<u64>) -> Result<bool> {
     Ok(!matches!(said.by, Who::Person(_)) || table(w, thing)? == table_then)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever puts a talk into a room gives away no name of another computer and no folder there, as a guest reads it.
+    #[test]
+    fn a_talk_that_is_put_into_a_room_does_not_say_on_which_computer_a_helper_worked() -> Result<()> {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&folder.path().join("nova.db"))?;
+        let (thing, space) = (ThingId::new(), WorkspaceId::new());
+        let text = "1a2b3c \"Builder\" is done:\n\nBoth\nThese files lie on Attic, in /home/me";
+        let (told, _) = store.write(Keep::Soon, |w| {
+            let said = Said {
+                by: Who::Agent(thing),
+                text: text.into(),
+                files: vec![],
+                pick: None,
+                sent: Sent::Taken,
+                answers: vec![],
+                left_out: false,
+                chosen: vec![],
+            };
+            w.put_workspace(nova_model::Workspace::new(space, "Work".into(), None, w.now))?;
+            w.put_thing(Thing::new(thing, space, Kind::Thread { pick: None }, "Work".into(), w.now))?;
+            w.add(thing, ItemId::new(), None, Body::Said(said))?;
+            talk(w, thing)
+        })?;
+        assert_eq!(told, "**Another agent**\n\nAnother agent is done:\n\nBoth");
+        Ok(())
+    }
 }

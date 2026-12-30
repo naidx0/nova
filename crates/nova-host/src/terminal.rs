@@ -859,6 +859,9 @@ impl Terminal {
                 false => self.is(Does::Goes),
             };
         }
+        if self.host.upgrade().is_some_and(|host| host.signs_out_at_work(&it.command)) {
+            return self.refuses(nova_model::KEEPS_ACCOUNT);
+        }
         // First into the file: an engine that ends now must not type it once more.
         self.ran = Some(it.id);
         self.save();
@@ -867,6 +870,16 @@ impl Terminal {
         self.looks.wakes(it.since);
         live.give([it.command.as_bytes(), b"\r", &std::mem::take(&mut it.held)].concat());
         self.is(Does::Goes);
+    }
+
+    /// What waits is not typed. Whoever asked hears why in the place of its last lines.
+    fn refuses(&mut self, why: &str) {
+        let Some(mut it) = self.runs.take() else { return };
+        if let Some(live) = self.live.as_ref().filter(|_| !it.held.is_empty()) {
+            live.give(std::mem::take(&mut it.held));
+        }
+        self.tells(&it.to, it.id, Does::Over, vec![why.into()]);
+        self.next_one();
     }
 
     /// Whether the command that Nova typed asks something, or is over. Looks again until it is.
@@ -909,6 +922,10 @@ impl Terminal {
 
     fn is_over(&mut self) {
         self.is(Does::Over);
+        self.next_one();
+    }
+
+    fn next_one(&mut self) {
         if let Some(mut next) = self.after.pop_front() {
             next.since = Instant::now();
             self.runs = Some(next);
@@ -921,6 +938,13 @@ impl Terminal {
         if let Some(it) = self.runs.as_mut().filter(|it| it.is != is) {
             it.is = is;
             let id = it.id;
+            // Before anybody hears of it and asks who is in.
+            if is == Does::Over
+                && it.typed
+                && let Some(host) = self.host.upgrade()
+            {
+                host.signed_out(&it.command);
+            }
             self.says_how(id, is);
         }
     }
@@ -945,7 +969,9 @@ impl Terminal {
                 Some(line) => line.push_str(&row.text),
                 None => lines.push(row.text.to_string()),
             }
-            goes_on = row.wraps || row.text.chars().count() >= cols;
+            // The command itself can end at the edge. What comes then is what it said.
+            let typed = lines.last().is_some_and(|it| it.trim_end().ends_with(command.trim()));
+            goes_on = !typed && (row.wraps || row.text.chars().count() >= cols);
         }
         if over && self.screen.ended.is_none() && self.screen.stands_at().2 > 0 {
             lines.pop();

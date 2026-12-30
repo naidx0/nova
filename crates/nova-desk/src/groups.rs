@@ -480,7 +480,7 @@ impl Desk {
             (stood, rank, time, Reverse(id))
         });
         let works = |(t, sign): &&Stands<'_>| {
-            matches!(sign, Sign::Works(_)) && self.host_of(t.id.0).is_some_and(|h| !self.away(h))
+            matches!(sign, Sign::Works(_)) && self.host_of(t.id.0).is_some_and(|h| !self.nobody_hears(t, h))
         };
         let mut new = Groups::default();
         // What they pinned stands over all groups and in none, as it was made: nothing that happens there moves it. Only

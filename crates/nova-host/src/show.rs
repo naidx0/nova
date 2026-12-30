@@ -1,7 +1,10 @@
 //! The tool `show`: what an agent gives as columns and rows becomes the Markdown it could have written itself, so whatever
 //! reads a thread reads this too. What does not fit is told to the agent, and the person sees nothing of it.
 
-use crate::{library, tools::refuse};
+use crate::{
+    library,
+    tools::{refuse, stands},
+};
 use nova_model::{
     Body, ItemId, NoCode, ThingId, Want,
     tools::Shape::{self, *},
@@ -32,7 +35,7 @@ pub fn show(w: &mut Write, thing: ThingId, id: ItemId, want: Want) -> Result<Str
         w.add(thing, id, run, Body::Words { text: text.clone(), done: true })?;
         library::shows(w, thing, id, (shape, &one_line(&title)), &columns.join(", "), &text)?;
     }
-    Ok("The person sees it now, above what you write next. Do not write the same again.".into())
+    stands(w, thing, "The person sees it now, above what you write next. Do not write the same again.")
 }
 
 fn markdown(shape: Shape, title: &str, columns: Vec<String>, rows: &[Vec<Value>]) -> Result<String> {

@@ -4,6 +4,7 @@ mod desk;
 mod house;
 
 mod accounts;
+mod afar;
 mod always;
 mod answers;
 mod asks;
@@ -38,6 +39,7 @@ mod limits;
 mod logs;
 mod loops;
 mod memory;
+mod models;
 mod opened;
 mod outside;
 mod own;

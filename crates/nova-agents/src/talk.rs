@@ -4,7 +4,7 @@
 use crate::{
     Event, Session, Start, Tell,
     process::{Process, Program, Tree, which},
-    runs,
+    runs::{self, Ran},
     serves::Looks,
     words::{self, Folder, Halves, list, may, plain},
 };
@@ -135,8 +135,9 @@ pub(crate) struct Desk {
     calls: HashMap<String, (Call, Instant)>,
     printed: Option<Instant>,
     previews: HashMap<String, Call>,
-    /// Commands whose turn ended with no word about them. They go on, and their program does not count them.
-    alone: HashSet<String>,
+    /// Commands whose turn ended with no word about them. They go on, and their program does not count them. Each with what
+    /// the system runs for it, when that is certain.
+    alone: HashMap<String, Option<Ran>>,
     /// Calls that were cut off with their turn. What they still print begins nothing.
     cut: HashSet<String>,
     /// Commands that the person ended in the middle of a turn. That is no failure of theirs.
@@ -322,7 +323,7 @@ impl Desk {
             return;
         }
         // Its turn is over, and with it what its program knew of it.
-        if let Some((old, _)) = old.filter(|_| self.alone.contains(part)) {
+        if let Some((old, _)) = old.filter(|_| self.alone.contains_key(part)) {
             (call.tool, call.target) = (old.tool.clone(), old.target.clone());
         }
         call.behind |= old.is_some_and(|(old, _)| old.behind);
@@ -358,7 +359,7 @@ impl Desk {
             }
             self.calls.insert(part.into(), (call.clone(), since));
             self.events.push(Event::Call { part: part.into(), call });
-            if over && self.alone.remove(part) {
+            if over && self.alone.remove(part).is_some() {
                 self.tell_left();
             }
         }
@@ -388,19 +389,30 @@ impl Desk {
         let runs =
             |(call, _): &(Call, Instant)| call.tool == Tool::Run && call.state == CallState::Running && !call.behind;
         let all: Vec<_> = self.calls.iter().filter(|(_, it)| runs(it)).map(|(part, _)| part.clone()).collect();
-        let there = || {
-            self.tree
-                .as_ref()
-                .is_some_and(|(tree, known)| runs::commands(tree, known).is_some_and(|all| !all.is_empty()))
-        };
-        if all.is_empty() || !there() {
+        if all.is_empty() {
+            return;
+        }
+        let there = self.tree.as_ref().and_then(|(tree, known)| runs::commands(tree, known)).unwrap_or_default();
+        if there.is_empty() {
             return;
         }
         for part in &all {
+            let mine = self.runs_for(part, &there).filter(|it| it.root.born != 0).cloned();
             self.behind(part);
-            self.alone.insert(part.clone());
+            self.alone.insert(part.clone(), mine);
         }
         self.tell_left();
+    }
+
+    /// Which of these processes is this call, when that is certain.
+    fn runs_for<'a>(&self, part: &str, all: &'a [Ran]) -> Option<&'a Ran> {
+        let others = || {
+            let rest = self.calls.iter().filter(|(of, (call, _))| *of != part && call.state == CallState::Running);
+            rest.map(|(_, it)| &it.0)
+        };
+        // A helper runs commands of its own, and one that searches can be a process too.
+        let known = others().all(|it| it.tool == Tool::Run).then(|| others().map(|it| &*it.target).collect::<Vec<_>>());
+        which(all, &self.calls.get(part)?.0.target, known.as_deref())
     }
 
     /// Nothing comes of the turn that nobody asked for.
@@ -411,19 +423,24 @@ impl Desk {
         }
     }
 
-    /// The system has no process of them any more.
-    fn alone_ended(&mut self) {
-        for part in std::mem::take(&mut self.alone) {
+    /// These are there. One whose process is known is over without it, and the others when nothing is there any more.
+    fn alone_there(&mut self, all: &[Ran]) {
+        let is_over = |mine: &mut Option<Ran>| match mine {
+            Some(ran) => all.iter().find(|it| ran.goes_on_in(it)).map(|now| ran.clone_from(now)).is_none(),
+            None => all.is_empty(),
+        };
+        let over = self.alone.iter_mut().filter_map(|(part, mine)| is_over(mine).then(|| part.clone()));
+        for part in over.collect::<Vec<_>>() {
             if let Some(call) = self.going(&part) {
-                self.call(&part, Call { state: CallState::CutOff, ..call });
+                // Its program says nothing of it, so nobody else can tell the session.
+                self.call(&part, Call { state: CallState::CutOff, exit_unknown: true, ..call });
             }
         }
-        self.tell_left();
     }
 
     fn tell_left(&mut self) {
         let (count, mut names) = self.left.clone();
-        names.extend(self.alone.iter().filter_map(|part| Some(self.calls.get(part)?.0.target.clone())));
+        names.extend(self.alone.keys().filter_map(|part| Some(self.calls.get(part)?.0.target.clone())));
         names.sort();
         self.events.push(Event::Left(count + self.alone.len(), names));
     }
@@ -846,12 +863,7 @@ async fn ends(process: &Process, known: &[u32], part: &str, desk: &Desk) -> bool
     if all.is_empty() {
         return call.behind;
     }
-    let others = || {
-        desk.calls.iter().filter(|(of, (call, _))| *of != part && call.state == CallState::Running).map(|(_, it)| &it.0)
-    };
-    // A helper runs commands of its own, and one that searches can be a process too.
-    let known = others().all(|it| it.tool == Tool::Run).then(|| others().map(|it| &*it.target).collect::<Vec<_>>());
-    match which(&all, &call.target, known.as_deref()) {
+    match desk.runs_for(part, &all) {
         Some(ran) => {
             let ran = ran.clone();
             spawn_blocking(move || runs::stop(&ran)).await.unwrap_or(false)
@@ -1013,9 +1025,8 @@ async fn speak_with(
             look = None;
         } else if look.is_none_or(|at| at <= Instant::now()) {
             look = Some(Instant::now() + LOOKS);
-            if process.commands(own.as_deref().unwrap_or_default()).is_some_and(|all| all.is_empty()) {
-                desk.alone_ended();
-                look = None;
+            if let Some(all) = process.commands(own.as_deref().unwrap_or_default()) {
+                desk.alone_there(&all);
             }
         }
         if desk.stopping || !desk.keeps() {

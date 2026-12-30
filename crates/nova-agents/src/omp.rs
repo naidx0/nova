@@ -116,6 +116,7 @@ impl Agent for Omp {
                 ends_helper: true,
                 tells_helper: true,
                 slashes: true,
+                patient: true,
                 ..Can::default()
             };
             let mut info = crate::unasked("omp", LABEL, can);
@@ -202,8 +203,9 @@ impl Agent for Omp {
         })
     }
 
-    fn start(&self, start: Start) -> Later<'_, Session> {
+    fn start(&self, mut start: Start) -> Later<'_, Session> {
         Box::pin(async move {
+            start.pick = ModelInfo::as_listed(&[], false, start.pick);
             if let Some(words) = start.pick.model.as_deref().and_then(barred) {
                 return talk::refuse(words);
             }
@@ -364,6 +366,10 @@ impl Files {
             "tools": {"intentTracing": true, "commands": false},
             // Small pictures of long commands, made by a model for its own window.
             "async": {"widgets": false},
+            // A talk could read every other one on this computer and wake it, and nobody saw who spoke. Nova has a tool for it.
+            "task": {"crossInstance": false},
+            // It reports nothing before its own window asked.
+            "dev": {"autoqa": false},
         });
         if guarded {
             let is = |tool| if rights == Rights::Reads && CHANGES.contains(&tool) { "deny" } else { "prompt" };
@@ -389,7 +395,8 @@ impl Files {
             let changed = fs::metadata(&tools.program).and_then(|about| about.modified()).ok();
             let changed = changed.and_then(|at| at.duration_since(UNIX_EPOCH).ok()).unwrap_or_default();
             let built = json!({"NOVA_BUILT": changed.as_millis().to_string()});
-            let nova = json!({"command": tools.program, "args": tools.args, "env": built});
+            // As long as the others let a call take. An older one gives up after half a minute, a new one after these ten.
+            let nova = json!({"command": tools.program, "args": tools.args, "env": built, "timeout": 600_000});
             fs::write(files.0.join(".mcp.json"), json!({"mcpServers": {"nova": nova}}).to_string())?;
             fs::write(files.0.join("package.json"), json!({"name": "nova", "version": "1.0.0"}).to_string())?;
         }
@@ -466,6 +473,8 @@ struct Speaks {
     /// How the last answer of the model ended.
     last: Option<Why>,
     left: usize,
+    /// It works on `/compact` or `/handoff`: the answer comes at once, and its words when it is through.
+    late: bool,
     _files: Option<Files>,
 }
 
@@ -529,9 +538,11 @@ impl Speak for Speaks {
     }
 
     fn say(&mut self, text: String, files: Vec<PathBuf>, pick: Pick, desk: &mut Desk) {
+        let pick = ModelInfo::as_listed(&[], false, pick);
         if let Some(word) = words::loosens("omp", &text, false) {
             return desk.refused(Why::Failed(words::not_passed_on(&word, LABEL)));
         }
+        self.late = text.split_whitespace().next().is_some_and(|word| ["/compact", "/handoff"].contains(&word));
         let (text, images) = words::with_images(text, &files, true);
         let id = format!("{SAY}{}", desk.prompt().unwrap_or_default());
         let say = json!({"id": id, "type": "prompt", "message": text, "images": images});
@@ -696,7 +707,12 @@ impl Speak for Speaks {
             "command_output" => {
                 desk.began();
                 desk.words("command", text(&line["text"]));
+                if std::mem::take(&mut self.late) {
+                    desk.ended(None, Why::Done);
+                }
             }
+            // It cannot save this talk.
+            "notice" if line["level"] == "error" => desk.note(words::one_line(text(&line["message"]), 400)),
             _ => {}
         }
     }
@@ -793,6 +809,9 @@ impl Speaks {
             STOP => {
                 // Those it lists were not read. One that was has been told by its message before.
                 self.steers.drain(..).for_each(|(key, _)| desk.steered(&key, false));
+                if std::mem::take(&mut self.late) {
+                    desk.ended(None, Why::Stopped);
+                }
             }
             _ => {
                 if let Some(id) = id.strip_prefix(END) {
@@ -811,6 +830,8 @@ impl Speaks {
                 } else if id.strip_prefix(SAY).is_some_and(|key| desk.prompt() == Some(key)) {
                     if !good {
                         desk.refused(error());
+                    } else if self.late {
+                        desk.began();
                     } else if data["agentInvoked"] == false {
                         desk.ended(None, Why::Done);
                     }
@@ -895,6 +916,11 @@ impl Speaks {
             "error" => Some(Why::Failed(text(&message["errorMessage"]).into())),
             _ => None,
         };
+        // It goes over to another one by a word of its own, or because its agent wants to.
+        if let (Some(who), Some(model)) = (message["provider"].as_str(), message["model"].as_str()) {
+            self.model = Some(format!("{who}/{model}"));
+            desk.ready(self.resume.clone(), self.model.clone());
+        }
         self.used.add(&message["usage"]);
         desk.memory(self.used.memory.zip(self.window));
     }

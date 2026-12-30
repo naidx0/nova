@@ -206,7 +206,7 @@ impl Omp {
                 usage["cost"]["total"] = 0.into();
             }
             let message = json!({"role": "assistant", "content": [], "stopReason": stop, "errorMessage": error["message"],
-                "usage": usage});
+                "provider": "ollama", "model": self.model, "usage": usage});
             send(event("message_end", json!({"messageId": format!("m{}", self.message), "message": message})));
         }
         send(event("agent_end", json!({"messages": [], "isTerminal": true, "yielded": true})));
@@ -412,6 +412,26 @@ impl Omp {
                 self.began();
                 (self.plain, self.again) = (true, 1);
                 self.asks_for_its_browser();
+                return true;
+            }
+            // Goes over to another model in the middle of its work.
+            "/prewalk" => {
+                self.began();
+                self.model = "small".into();
+            }
+            "unsaved" => {
+                self.began();
+                let words = "Session persistence failed: no space left";
+                send(event("notice", json!({"level": "error", "message": words, "source": "session-persistence"})));
+            }
+            // Works on behind its answer, and speaks when it is through.
+            "/compact soft keep the names" => {
+                self.quick();
+                send(json!({"type": "command_output", "text": "Soft-compacted. Tokens: 900 -> 300 (saved 600)."}));
+                return true;
+            }
+            "/handoff" => {
+                self.quick();
                 return true;
             }
             "/context" => {
@@ -855,6 +875,8 @@ impl Fake for Omp {
         let tools = tools.and_then(|file| fs::read_to_string(file).ok()).unwrap_or_default();
         let tools: Value = serde_json::from_str(&tools).unwrap_or_default();
         let tools = &tools["mcpServers"][common::server()];
+        // The engine lets a call of a patient one take four minutes. An older one gives up by itself long before.
+        assert!(tools.is_null() || tools["timeout"].as_u64() > Some(240_000), "it is told how long: {tools}");
         // Its tools are given to nobody else, so what is in its own environment is theirs.
         let alone = self.settings()["mcp"]["shared"] == false;
         let proof = env::var("NOVA_PROOF").ok().filter(|_| alone).unwrap_or_default();

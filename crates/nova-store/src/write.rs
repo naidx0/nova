@@ -162,6 +162,20 @@ impl Write<'_> {
         Ok(())
     }
 
+    /// All that was said in a thing that stays. Its talk comes anew.
+    pub fn forget_items(&mut self, thing: ThingId) -> Result<()> {
+        let Some(key) = key(&self.db, thing.0)? else { return Ok(()) };
+        let range = [key * PLACES, (key + 1) * PLACES - 1];
+        let ids = self
+            .db
+            .prepare_cached("SELECT id FROM items WHERE key BETWEEN ? AND ?")?
+            .query_map(range, |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        self.drop_items(range, ids)?;
+        self.news.items.retain(|it| it.thing != thing);
+        Ok(())
+    }
+
     /// The next few items of a thing that is gone, and their words. Half of what is left is one part, then the index has
     /// its turn: passing over dead words is work that it does not count, so there may never be more of them than of
     /// others.
@@ -198,9 +212,18 @@ impl Write<'_> {
                 }
             }
         }
-        self.db.prepare_cached("DELETE FROM words WHERE rowid BETWEEN ? AND ?")?.execute([first, end])?;
-        self.db.prepare_cached("DELETE FROM message_revs WHERE item BETWEEN ? AND ?")?.execute([first, end])?;
-        self.db.prepare_cached("DELETE FROM ends WHERE item BETWEEN ? AND ?")?.execute([first, end])?;
+        self.drop_items([first, end], ids)?;
+        if new {
+            self.db.execute("UPDATE clearing SET until = ? WHERE key = ?", [until, key])?;
+        }
+        if end == until { self.part_done(key, end == last) } else { Ok(()) }
+    }
+
+    /// These items with all that is kept beside them.
+    fn drop_items(&mut self, range: [i64; 2], ids: Vec<Uuid>) -> Result<()> {
+        self.db.prepare_cached("DELETE FROM words WHERE rowid BETWEEN ? AND ?")?.execute(range)?;
+        self.db.prepare_cached("DELETE FROM message_revs WHERE item BETWEEN ? AND ?")?.execute(range)?;
+        self.db.prepare_cached("DELETE FROM ends WHERE item BETWEEN ? AND ?")?.execute(range)?;
         {
             // A set of ids can make SQLite scan every kept row of either kind.
             let mut delete = self.db.prepare_cached("DELETE FROM kept WHERE kind = ? AND id = ?")?;
@@ -210,11 +233,8 @@ impl Write<'_> {
                 }
             }
         }
-        self.db.prepare_cached("DELETE FROM items WHERE key BETWEEN ? AND ?")?.execute([first, end])?;
-        if new {
-            self.db.execute("UPDATE clearing SET until = ? WHERE key = ?", [until, key])?;
-        }
-        if end == until { self.part_done(key, end == last) } else { Ok(()) }
+        self.db.prepare_cached("DELETE FROM items WHERE key BETWEEN ? AND ?")?.execute(range)?;
+        Ok(())
     }
 
     /// Then it is the turn of the index.

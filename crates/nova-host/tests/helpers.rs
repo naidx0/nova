@@ -1120,3 +1120,60 @@ async fn failed_lists_warn_once_and_keep_the_wait_for_unknown_and_real_exit() {
     }
     assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 4);
 }
+
+#[tokio::test]
+async fn command_wait_keeps_a_delivered_answer_across_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "check").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    call(&p, "job", &Call { behind: true, ..runs(Tool::Run, "check") }).await;
+    p.tell(Event::Left(1, vec!["check".into()])).await;
+    p.words("reply", "Here is the answer").await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    drop(w);
+    drop(host);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    w.until("its row", |w| w.things.contains_key(&thing)).await;
+    w.look_at(thing).await;
+    w.until("it is over", |w| w.thing(thing).fares(0) == Fares::Done && !w.notes(thing).is_empty()).await;
+    assert!(w.notes(thing).iter().any(|line| line.contains("Exit status unknown")), "{:?}", w.notes(thing));
+    assert!(w.words(thing).contains(&"Here is the answer"));
+    assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 1);
+}
+
+#[tokio::test]
+async fn failed_lists_warn_again_after_recovery() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "check").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let job = Call { behind: true, ..runs(Tool::Run, "check") };
+    call(&p, "job", &job).await;
+    p.tell(Event::Left(1, vec!["check".into()])).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    let notice = "Nova cannot see whether your command still runs.";
+    let unseen = Call { result: notice.into(), ..job.clone() };
+    for n in 2..=3 {
+        call(&p, "job", &unseen).await;
+        call(&p, "job", &unseen).await;
+        let Tell::Say { key, text, .. } = p.hear().await else { panic!("no notice") };
+        assert_eq!(text.matches(notice).count(), 1);
+        p.tell(Event::Began(Some(key.clone()))).await;
+        p.end(key, Why::Done).await;
+        w.ended(thing, n).await;
+        call(&p, "job", &job).await;
+    }
+    assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 3);
+}

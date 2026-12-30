@@ -7,9 +7,9 @@
 use crate::{
     Core, Host, acts, can, copies, decisions, door, errands, foreign, goals, health,
     history::History,
-    library, memory, opened, own, plans, rooms, routines,
+    library, memory, opened, own, picks, plans, rooms, routines,
     show::show,
-    turn::Order,
+    turn::{self, Order},
     visits,
     whereabouts::{self, Around},
     windows::WindowCall,
@@ -46,6 +46,9 @@ use tokio::{
     time::{Instant, sleep, timeout_at},
 };
 use uuid::Uuid;
+
+pub mod afar;
+mod repo;
 
 /// Ten rounds there and back without a person.
 const HOPS: u32 = 20;
@@ -343,6 +346,7 @@ impl Me {
         if self.after > 0 && thing.id == self.thing.id {
             thing.name = "Room".into();
             thing.line.clear();
+            crate::commands::hide(thing);
         }
     }
 }
@@ -398,13 +402,20 @@ fn repository(top: &Path) -> Option<PathBuf> {
 
 fn worktree(host: &Host, project: &Path, name: &str) -> Result<PathBuf> {
     if Path::new(name).is_absolute()
-        && let Some(at) = files::within(project, name).and_then(|path| files::real(path).ok())
-        && !files::real(host.folder.join("copies")).is_ok_and(|copies| at.starts_with(copies))
-        && let Ok(root) = files::real(project)
-        && let Some(common) = repository(&root)
-        && repository(&at).as_ref() == Some(&common)
+        && let Some(path) = files::within(project, name)
     {
-        return Ok(at);
+        let at = files::real(path);
+        if matches!(&at, Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+            return refuse(NoCode::Missing, "The worktree folder is gone.");
+        }
+        if let Ok(at) = at
+            && !files::real(host.folder.join("copies")).is_ok_and(|copies| at.starts_with(copies))
+            && let Ok(root) = files::real(project)
+            && let Some(common) = repository(&root)
+            && repository(&at).as_ref() == Some(&common)
+        {
+            return Ok(at);
+        }
     }
     refuse(NoCode::Invalid, "Give the full path of an existing Git worktree of this project.")
 }
@@ -420,7 +431,10 @@ pub(crate) fn sharing(w: &mut Write, to: &Thing) -> Result<()> {
         if id == to.id {
             continue;
         }
-        let Some(it) = w.thing(id)?.filter(|it| it.is_thread() && !it.inside && it.copy.is_none()) else { continue };
+        let Some(it) = w.thing(id)?.filter(|it| it.is_thread() && !it.inside && it.on.is_none() && it.copy.is_none())
+        else {
+            continue;
+        };
         let other = match w.kept::<String>(WORKTREE, id.0)? {
             Some(path) => Some(PathBuf::from(path)),
             None => w.workspace(it.workspace)?.and_then(|s| s.folder).and_then(|path| files::real(path).ok()),
@@ -495,6 +509,14 @@ fn state(thing: &Thing) -> String {
     if thing.settled && !thing.busy() {
         return with("settled");
     }
+    if thing.fares(now) == Fares::Waits && !thing.waits {
+        let names = if thing.commands.is_empty() {
+            thing.background.as_ref().map(|it| it.names.join(", ")).unwrap_or_default()
+        } else {
+            thing.commands.join(", ")
+        };
+        return format!("waits for: {}", plain(&names));
+    }
     match &thing.mark {
         Mark::Working { .. } if thing.waits => line.to_lowercase(),
         Mark::Working { .. } if thing.from.is_some() && thing.fares(now) == Fares::Quiet => {
@@ -506,6 +528,24 @@ fn state(thing: &Thing) -> String {
         Mark::Fresh | Mark::Seen => with("done"),
         Mark::Idle => with("nothing yet"),
     }
+}
+
+/// Whether a tool runs in its turn, that is not one that waits for a yes.
+fn runs_a_tool(w: &Write, thing: &Thing) -> Result<bool> {
+    let runs = |it: &Item| matches!(&it.body, Body::Call(it) if it.state == CallState::Running && !it.behind);
+    let asks = |it: &Item| matches!(&it.body, Body::Ask(it) if it.state == AskState::Open);
+    let open = w.unfinished(thing.id)?;
+    Ok(open.iter().any(runs) && !open.iter().any(asks))
+}
+
+/// "claude opus low", and who goes on after this turn where that is another one.
+fn works_with(thing: &Thing) -> Option<String> {
+    let Kind::Thread { pick: Some(next) } = &thing.kind else { return None };
+    let (next, at_it) = (picks::called(next), thing.at_it.as_ref().map(picks::called));
+    Some(match at_it.filter(|it| *it != next) {
+        Some(now) => format!("{now}, then {next}"),
+        None => next,
+    })
 }
 
 const ONLY_READS: &str =
@@ -887,15 +927,25 @@ impl Host {
             }
             Want::Draw { page, steps } => self.draw((thing, &proof, it.id), &page, &steps).await,
             Want::Run { page, program, .. } => self.run(thing, &it.proof, it.id, &page, program).await,
+            Want::Say { take: true, model: Some(_), .. } => {
+                refuse(NoCode::Invalid, "take and model do not go together. Say one after the other.")
+            }
             Want::Say { to, take: true, .. } if to.trim().eq_ignore_ascii_case("all") => {
                 self.takes_all(thing).await.map(only)
             }
             Want::Say { to, take: true, .. } => self.takes_over(thing, &to).await.map(only),
-            Want::Say { to, words, when, wait, wake, .. } => {
-                self.tell_other(active_call()?, &to, &words, (when, wait, wake)).await.map(only)
+            Want::Say { to, words, when, wait, wake, model, .. } => {
+                self.tell_other(active_call()?, &to, &words, (when, wait, wake), given(model)).await.map(only)
             }
-            Want::Start { .. } => self.start_other(active_call()?, it.want).map(only),
-            Want::Plan { .. } => self.plan(thing, it.id, it.want).map(only),
+            Want::Start { .. } => {
+                let who = active_call()?;
+                match self.start_there(who, &it.want).await {
+                    Ok(Some(said)) => Ok(only(said)),
+                    Ok(None) => self.start_other(who, it.want).map(only),
+                    Err(e) => Err(e),
+                }
+            }
+            Want::Plan { .. } => self.plan(thing, it.id, it.want).await.map(only),
             Want::Goal { .. } => self.goal(thing, ItemId(it.id), it.want).await.map(only),
             Want::Open { what, asked, wake: true, .. } => {
                 if !what.trim().starts_with('$') {
@@ -981,7 +1031,19 @@ impl Host {
 
     async fn find(self: &Arc<Self>, thing: ThingId, words: String) -> Result<String> {
         let words = plain(cut(&words, 200));
+        if words.eq_ignore_ascii_case("computers") {
+            return self.computers_for(thing).await;
+        }
         let step = ItemId::new();
+        // In a room others would hear it too.
+        let room = self.write(Keep::Soon, |w| Ok(rooms::table(w, thing)?.is_some()))?;
+        if !room && let Some(said) = self.models_for(&words).await {
+            self.write(Keep::Soon, |w| {
+                let me = self.me(w, thing)?;
+                did_as(w, &me, step, What::Looked, None, "which agents and models there are")
+            })?;
+            return Ok(said);
+        }
         let (me, memories, by_itself, at, how) = self.write(Keep::Soon, |w| {
             let me = self.me(w, thing)?;
             let (what, name) =
@@ -1032,6 +1094,8 @@ impl Host {
                 .filter(|t| !hidden.contains(&t.id))
                 .filter(|t| !host.is_nova(t.id) && !t.inside)
                 .filter(|t| (me.nova || folder(t) == mine) && (!me.room || t.id == me.thing.id))
+                // Its own talk holds the words it looks for, and nothing would fit better.
+                .filter(|t| words.is_empty() || me.room || t.id != me.thing.id)
                 .collect();
             // Names and last words of others are in it.
             let shown = |out: &[String]| {
@@ -1056,7 +1120,9 @@ impl Host {
                     line += " | this is you";
                 } else if let Some(from) = thing.from {
                     line += &format!(" | from {}", short(from.0));
+                    line += &works_with(thing).map(|it| format!(" | {it}")).unwrap_or_default();
                 }
+                line += &afar::stands_on(thing);
                 if let Some(space) = space_of(thing).filter(|_| me.nova) {
                     line += &format!(" | in {}", plain(&space.name));
                 }
@@ -1085,9 +1151,13 @@ impl Host {
                 let rows =
                     |is: &dyn Fn(&Thing) -> bool| near.iter().filter(|t| is(t)).map(|t| row(t, "")).collect::<Vec<_>>();
                 let tool = |t: &Thing| matches!(t.kind, Kind::Page { .. } | Kind::Terminal { .. });
-                part("At work", rows(&|t| !tool(t) && matches!(t.mark, Mark::Working { .. })), "");
+                part(
+                    "At work",
+                    rows(&|t| !tool(t) && (matches!(t.mark, Mark::Working { .. }) || t.fares(Ms::MIN) == Fares::Waits)),
+                    "",
+                );
                 part("Waits for the person", rows(&|t| t.mark == Mark::Asks), "");
-                let mut rest = rows(&|t| !tool(t) && !t.busy() && !t.settled);
+                let mut rest = rows(&|t| !tool(t) && !t.busy() && !t.settled && t.fares(Ms::MIN) != Fares::Waits);
                 let more = rest.len().saturating_sub(FEW);
                 rest.truncate(FEW);
                 part("Lately", rest, "");
@@ -2244,16 +2314,45 @@ impl Host {
         to: &str,
         text: &str,
         (when, wait, wake): (Hurry, bool, bool),
+        model: Option<String>,
     ) -> Result<String> {
         let (thing, item) = (who.thing, ItemId(who.call));
+        // On another computer that one decides, before any words go.
+        let (mut model, mut when, mut there) = (model, when, String::new());
+        if let Some(said) = &model
+            && let Some((name, how)) = self.switches_there(who, to, said, when == Hurry::Instead).await?
+        {
+            if text.trim().is_empty() {
+                return Ok(format!("{name} {how}"));
+            }
+            there = format!(" It {how}");
+            model = None;
+            if when == Hurry::Instead {
+                when = Hurry::Now;
+            }
+        }
         // What to answer, and to whom the call holds the line.
         let (said, holds) = self.change(|w| {
             let me = self.sender(w, who)?;
+            if let Some(said) = afar::says_home(w, &me, item, (to, text), (when, wait))? {
+                return Ok(((said, None), vec![]));
+            }
             let to = match self.called(w, &me, to)?.filter(|_| when != Hurry::Instead) {
                 Some(nova) => nova,
                 None => self.hears(w, &me, to, when == Hurry::Instead)?,
             };
             let name = title(&to);
+            let mut orders = vec![];
+            // What it says of the new model, behind that its words went out.
+            let mut with = there;
+            if let Some(model) = &model {
+                let (how, order) = self.switches(w, &me, &to, model, (item, text, when == Hurry::Instead))?;
+                orders.extend(order);
+                if text.trim().is_empty() {
+                    return Ok(((format!("{name} {how}"), None), orders));
+                }
+                with = format!(" It {how}");
+            }
             if to.id == me.thing.id {
                 return refuse(NoCode::Invalid, "This session is you.");
             }
@@ -2271,8 +2370,9 @@ impl Host {
                     format!("The person lets {name} do more than you, so it does not hear you. Ask the person with the tool ask."),
                 );
             }
-            if w.item(item)?.is_some() {
-                return Ok(((format!("Told {name}."), None), vec![]));
+            // One on another computer has it here only when that computer says so.
+            if w.item(item)?.is_some() || to.on.is_some() && w.item(step_of(item))?.is_some() {
+                return Ok(((format!("Told {name}.{with}"), None), vec![]));
             }
             // The person is done with it. Its own helper, and one that the person named here, are meant all the same.
             let over = to.settled && !to.busy() && to.from != Some(me.thing.id) && !text.trim().is_empty();
@@ -2282,8 +2382,8 @@ impl Host {
                     format!("{name} is settled: the person is done with it. Do not ask it; read tells what it came to. Only if nobody else can know, say it with wake."),
                 );
             }
-            let mut orders = vec![];
-            if when == Hurry::Instead && to.busy() {
+            let works = to.busy() || !to.commands.is_empty();
+            if when == Hurry::Instead && works && model.is_none() {
                 orders.extend(acts::perform(w, &Act::Stop { thing: to.id }, Who::Me, self.nova, true, |name| {
                     self.has(name)
                 })?);
@@ -2293,7 +2393,7 @@ impl Host {
                     return refuse(NoCode::Invalid, "There is nothing to say.");
                 }
                 did(w, &me, What::Stopped, Some(to.id), &to.name)?;
-                let came = if to.busy() { "is told to stop." } else { "was not at work." };
+                let came = if works { "is told to stop." } else { "was not at work." };
                 return Ok(((format!("{name} {came}"), None), orders));
             }
             let hops = w.chain(me.thing.id)?.hops + 1;
@@ -2302,9 +2402,12 @@ impl Host {
             let said = sending(item, text, hops <= HOPS && !circle && (wait || errand));
             did_say(w, &me, if wait { What::Asked } else { What::Told }, Some(to.id), &to.name, said, None)?;
             if hops > HOPS {
-                return Ok(((too_often(w, &me, &to, item, text)?, None), vec![]));
+                // Its words do not go, and its new model stands.
+                let orders = if model.is_some() { orders } else { vec![] };
+                return Ok(((too_often(w, &me, &to, item, text)? + &with, None), orders));
             }
-            let how = if when == Hurry::Now { How::Now } else { How::Next };
+            // Behind a switch at once they go into what the new one goes on with.
+            let how = if when == Hurry::Now || model.is_some() { How::Now } else { How::Next };
             orders.extend(acts::say(w, to.id, item, text, &[], None, Who::Agent(me.thing.id), how, |name| {
                 self.has(name)
             })?);
@@ -2315,18 +2418,22 @@ impl Host {
                     for old in w.waits_upon(to.id)?.into_iter().filter(|it| it.thing == me.thing.id && !it.held && it.answer.is_none()) {
                         w.end_wait(old.id)?;
                     }
-                    w.put_wait(&Wait { id: item, thing: me.thing.id, upon: Some(to.id), held: false, answer: None })?;
+                    let wait = Wait { id: item, thing: me.thing.id, upon: Some(to.id), held: false, answer: None };
+                    w.put_wait(&wait)?;
+                    afar::waits(w, &wait, true)?;
                 }
-                return Ok(((format!("Told {name}."), None), orders));
+                return Ok(((format!("Told {name}.{with}"), None), orders));
             }
             if circle {
                 let said =
-                    format!("Told {name}. It waits for you itself, so do not wait for it: finish what it asked for.");
+                    format!("Told {name}.{with} It waits for you itself, so do not wait for it: finish what it asked for.");
                 return Ok(((said, None), orders));
             }
             let held = w.turn(me.thing.id)?.is_some();
-            w.put_wait(&Wait { id: item, thing: me.thing.id, upon: Some(to.id), held, answer: None })?;
-            Ok(((format!("Told {name}. Its answer comes as your next message."), held.then_some(to)), orders))
+            let wait = Wait { id: item, thing: me.thing.id, upon: Some(to.id), held, answer: None };
+            w.put_wait(&wait)?;
+            afar::waits(w, &wait, false)?;
+            Ok(((format!("Told {name}.{with} Its answer comes as your next message."), held.then_some(to)), orders))
         })?;
         let Some(to) = holds else { return Ok(said) };
         Ok(match self.hold(thing, item).await? {
@@ -2339,11 +2446,50 @@ impl Host {
         })
     }
 
+    /// Another model answers in a helper of this session from its next turn, or goes on there `at_once`. Says what became of it.
+    fn switches(
+        &self,
+        w: &mut Write,
+        me: &Me,
+        to: &Thing,
+        model: &str,
+        (item, text, at_once): (ItemId, &str, bool),
+    ) -> Result<(String, acts::Then)> {
+        if to.from != Some(me.thing.id) {
+            return refuse(NoCode::Forbidden, format!("{} is no helper of yours, so its model stays.", title(to)));
+        }
+        let Kind::Thread { pick: Some(now) } = &to.kind else {
+            return refuse(NoCode::Invalid, "Nobody answers there.");
+        };
+        let pick = self.means(now, model)?;
+        let goes_on = at_once && (w.turn(to.id)?.is_some() || to.limit.is_some());
+        let is = picks::called(&pick);
+        let after = if goes_on && runs_a_tool(w, to)? { ", after the step that runs now" } else { "" };
+        let said =
+            if goes_on { format!("goes on with {is}{after}.") } else { format!("works with {is} from its next turn.") };
+        let id = if text.trim().is_empty() { item } else { ItemId::new() };
+        // The same call once more.
+        if w.item(item)?.is_some() {
+            return Ok((said, None));
+        }
+        did_as(w, me, id, What::Changed, Some(to.id), &format!("{} to {is}", to.name))?;
+        let act = if at_once {
+            Act::Switch { thing: to.id, pick: pick.clone() }
+        } else {
+            Act::Pick { id: to.id, pick: pick.clone() }
+        };
+        let then = acts::perform(w, &act, Who::Agent(me.thing.id), self.nova, true, |name| self.has(name))?;
+        // Nobody else is to answer what waits there.
+        let moves = !at_once && turn::waits_for(w, to.id, &pick)?;
+        Ok((said, then.or_else(|| moves.then_some((to.id, Order::Look)))))
+    }
+
     /// The same for all its helpers that are done, one after the other: what clashes holds up none of the others.
     async fn takes_all(self: &Arc<Self>, thing: ThingId) -> Result<String> {
         let ready = |it: &Thing| {
             it.from == Some(thing)
                 && !it.busy()
+                && !it.waits()
                 && it.background.is_none()
                 && it.copy.as_ref().is_some_and(|it| it.is == Copying::There && it.changed > 0)
         };
@@ -2366,6 +2512,13 @@ impl Host {
         let to = self.write(Keep::Disk, |w| {
             let me = self.me(w, thing)?;
             let to = self.thread(w, &me, to)?;
+            if let Some(on) = &to.on {
+                let words = format!(
+                    "What it changed lies on {}. Have it commit and push there, and fetch that here.",
+                    plain(&on.host.name)
+                );
+                return refuse(NoCode::Invalid, words);
+            }
             if to.from != Some(thing) || to.copy.is_none() {
                 return refuse(
                     NoCode::Invalid,
@@ -2400,8 +2553,39 @@ impl Host {
         })
     }
 
+    fn may_start(&self, w: &Write, me: &Me, text: &str) -> Result<()> {
+        if text.trim().is_empty() {
+            return refuse(NoCode::Invalid, "Say what it should do.");
+        }
+        let chain = w.chain(me.thing.id)?;
+        if chain.depth >= DEPTH {
+            return refuse(NoCode::Forbidden, "You are a helper of a helper: you cannot start more. Do it yourself.");
+        }
+        if w.at_work_for(me.thing.id)? >= HELPERS {
+            return refuse(NoCode::Forbidden, if self.is_nova(me.thing.id) { LATER } else { MANY });
+        }
+        if chain.hops + 1 > HOPS {
+            return refuse(NoCode::Forbidden, OFTEN);
+        }
+        Ok(())
+    }
+
     fn start_other(self: &Arc<Self>, who: WindowCall<'_>, want: Want) -> Result<String> {
-        let Want::Start { words: text, name, agent, model, effort, project, folder, alone, copy, part } = want else {
+        let Want::Start {
+            words: text,
+            name,
+            agent,
+            model,
+            effort,
+            project,
+            folder,
+            alone,
+            copy,
+            part,
+            computer: _,
+            bring: _,
+        } = want
+        else {
             return refuse(NoCode::Invalid, "This is not a start.");
         };
         let new = ThingId(who.call);
@@ -2410,25 +2594,19 @@ impl Host {
             // Nobody asked a routine for a session of its own in the list: what it starts stands under it.
             let alone = alone && !routines::alone(w, me.thing.id)?;
             let done = |thing: &Thing| {
-                let more = if alone { "." } else { " as your helper. What comes of it arrives by itself, with whatever else is done by then: do not check on them." };
-                format!("Started {}{more}", title(thing))
+                let is = match &thing.kind {
+                    Kind::Thread { pick: Some(it) } => format!(" with {}", picks::called(it)),
+                    _ => String::new(),
+                };
+                let more = if alone { "." } else { ". What comes of it arrives by itself, with whatever else is done by then: do not check on them." };
+                let helper = if alone { "" } else { " as your helper" };
+                format!("Started {}{helper}{is}{more}", title(thing))
             };
             if let Some(there) = w.thing(new)? {
                 return Ok((done(&there), vec![]));
             }
-            if text.trim().is_empty() {
-                return refuse(NoCode::Invalid, "Say what it should do.");
-            }
+            self.may_start(w, &me, &text)?;
             let chain = w.chain(me.thing.id)?;
-            if chain.depth >= DEPTH {
-                return refuse(NoCode::Forbidden, "You are a helper of a helper: you cannot start more. Do it yourself.");
-            }
-            if w.at_work_for(me.thing.id)? >= HELPERS {
-                return refuse(NoCode::Forbidden, if self.is_nova(me.thing.id) { LATER } else { MANY });
-            }
-            if chain.hops + 1 > HOPS {
-                return refuse(NoCode::Forbidden, OFTEN);
-            }
             let workspace = match project.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
                 // For Nova its own folder: not all that a person wants is about a project.
                 None => me.thing.workspace,
@@ -2436,7 +2614,8 @@ impl Host {
             };
             let Kind::Thread { pick: usual } = &me.thing.kind else { return refuse(NoCode::Invalid, "Only a session can start one.") };
             let usual = usual.clone();
-            let agent = agent.filter(|a| !a.trim().is_empty());
+            let (agent, model, effort) = self.names((given(agent), given(model), given(effort)))?;
+            let effort = effort.map(|it| it.to_lowercase());
             let named = agent.is_some();
             let pick = match (agent, usual) {
                 // Another agent has other models.
@@ -2444,10 +2623,6 @@ impl Host {
                 (_, Some(usual)) => Pick { model: model.or(usual.model), effort: effort.or(usual.effort), agent: usual.agent },
                 (_, None) => return refuse(NoCode::Invalid, "Say which agent."),
             };
-            if !self.has(&pick.agent) {
-                let all: Vec<_> = self.agents.iter().map(|a| a.name()).collect();
-                return refuse(NoCode::Invalid, format!("There is no agent {} here. There are: {}.", plain(&pick.agent), all.join(", ")));
-            }
             let pick = self.meant(pick, named)?;
             let name = words::helper(w, me.thing.id, name.as_deref(), &text)?;
             if let Some(path) = &folder {
@@ -2467,7 +2642,9 @@ impl Host {
                 ..Thing::new(new, workspace, Kind::Thread { pick: Some(pick) }, name, w.now)
             };
             // Two never write into one folder. Where nobody can have a copy it stays with whoever starts them.
-            let beside = |it: &Thing| it.busy() && it.is_thread() && !it.inside && it.workspace == workspace && it.copy.is_none();
+            let beside = |it: &Thing| {
+                it.busy() && it.is_thread() && !it.inside && it.on.is_none() && it.workspace == workspace && it.copy.is_none()
+            };
             if !alone && !copy && folder.is_none() {
                 for it in w.started_by(me.thing.id)?.iter().filter(|it| beside(it)) {
                     let here = match w.kept::<String>(WORKTREE, it.id.0)? {
@@ -2759,6 +2936,14 @@ impl Host {
         self.passes.all().values().any(|run| run.thing == thing && run.given_up.contains(&call))
     }
 
+    /// Its command has ended, and it did not wake with what came of it.
+    pub(super) fn nothing_comes(self: &Arc<Self>, thing: ThingId) {
+        let told = self.write(Keep::Disk, |w| waits_no_more(w, thing, "is done"));
+        told.unwrap_or_default().into_iter().for_each(|to| self.brings_soon(to));
+        // One on another computer is told over its line.
+        self.answers.notify_waiters();
+    }
+
     /// Waits a while for what comes, as long as the call that wants it can.
     async fn hold(self: &Arc<Self>, thing: ThingId, id: ItemId) -> Result<Held> {
         let agent = self.write(Keep::Soon, |w| w.turn(thing))?.map(|t| t.agent).unwrap_or_default();
@@ -2786,6 +2971,7 @@ impl Host {
                         if let Some(upon) = upon {
                             let last = answered_by(w, upon, id, &mut History::of(upon))?.last;
                             w.took_answer(id, last)?;
+                            w.keep::<Option<nova_model::RunId>>(GAVE, id.0, None)?;
                         }
                         Some(Held::Came(answer))
                     }
@@ -2979,9 +3165,10 @@ impl Host {
     /// be a model of another one.
     pub fn meant(&self, pick: Pick, named: bool) -> Result<Pick> {
         let models = crate::lock(&self.models);
-        let (Some(model), Some(all)) = (&pick.model, models.get(&pick.agent).filter(|all| !all.is_empty())) else {
-            return Ok(pick);
-        };
+        let Some(all) = models.get(&pick.agent).filter(|all| !all.is_empty()) else { return Ok(pick) };
+        let own_first = self.agents.iter().any(|it| it.name() == pick.agent && it.own_first());
+        let pick = ModelInfo::as_listed(all, own_first, pick);
+        let Some(model) = &pick.model else { return Ok(pick) };
         if let Some(it) = ModelInfo::meant(all, pick.clone()) {
             return Ok(it);
         }
@@ -2990,17 +3177,15 @@ impl Host {
         if let Some(it) = others().filter(|_| !named).find_map(other) {
             return Ok(it);
         }
+        if let Some(it) = self.meant_nearly(&models, &pick, named) {
+            return Ok(it);
+        }
         // Claude Code calls one "haiku" and takes its whole name as well.
         let lower = model.to_lowercase();
         if all.iter().any(|it| lower.split('-').any(|part| part == it.id)) {
             return Ok(pick);
         }
-        let all: Vec<_> =
-            all.iter()
-                .map(|it| {
-                    if it.efforts.is_empty() { it.id.clone() } else { format!("{} ({})", it.id, it.efforts.join(", ")) }
-                })
-                .collect();
+        let all: Vec<_> = all.iter().map(picks::with_efforts).collect();
         refuse(NoCode::Invalid, format!("{} has no model {}. It has: {}.", pick.agent, plain(model), all.join("; ")))
     }
 
@@ -3035,8 +3220,14 @@ impl Host {
     /// After each write, under the same lock: the windows hear of it, threads that got a message look at it, and whoever
     /// waited for a thread that now rests or is gone gets what came of it.
     pub fn after(self: &Arc<Self>, core: &mut Core, news: News) {
+        // Those that wait there write as well, so what only looked must not wake them.
+        let of_afar = !news.rows.is_empty() && self.has_afar.load(Ordering::Relaxed)
+            || news.kept.iter().any(|kind| afar::looks_at(kind));
         core.late.push(news);
         self.tells_late(core);
+        if of_afar {
+            self.afar.notify_waiters();
+        }
     }
 
     /// In the order in which it was kept, also what is kept while something is told.
@@ -3113,6 +3304,13 @@ impl Host {
         let wakes =
             |item: &Item| matches!(&item.body, Body::Said(said) if said.sent == Sent::Waiting && item.run.is_none());
         let woken: Vec<ThingId> = news.items.iter().filter(|i| wakes(i)).map(|i| i.thing).collect();
+        for row in &news.rows {
+            match row {
+                Row::Thing(it) if it.on.is_some() => drop(core.far.insert(it.id)),
+                Row::Gone(nova_model::Gone::Thing(id)) => drop(core.far.remove(id)),
+                _ => {}
+            }
+        }
         let rests = |row: &Row| match row {
             Row::Thing(thing) if !thing.busy() => Some(thing.id),
             Row::Gone(nova_model::Gone::Thing(thing)) => Some(*thing),
@@ -3465,6 +3663,13 @@ pub fn told_itself(
     did_say(w, &me, What::Told, there.map(|it| it.id), &name, sending(item, text, false), no)
 }
 
+/// What an agent hears when the person has something of it before them. Who waits for it hears its last words alone.
+pub fn stands(w: &Write, thing: ThingId, says: &str) -> Result<String> {
+    let waits = w.waits_upon(thing)?.iter().any(|it| it.thing != thing);
+    let more = "It stands here for the person. The session that waits for you hears only your last words, so say it there too.";
+    Ok(if waits { more } else { says }.into())
+}
+
 /// What an agent says to the person in the middle of its work: words like those of an answer, at the place where it is.
 fn tell_person(w: &mut Write, thing: ThingId, id: ItemId, words: &str) -> Result<String> {
     // The line can break before its agent hears that it was said, and then the same call comes again.
@@ -3479,13 +3684,17 @@ fn tell_person(w: &mut Write, thing: ThingId, id: ItemId, words: &str) -> Result
         let Some(run) = run(w, thing)? else { return refuse(NoCode::Failed, "Your turn has ended.") };
         w.add(thing, id, Some(run), Body::Words { text: words.into(), done: true })?;
     }
-    Ok("The person reads it now, above what you write next. Do not write the same again.".into())
+    stands(w, thing, "The person reads it now, above what you write next. Do not write the same again.")
 }
 
 pub fn put_did(w: &mut Write, me: &Me, id: ItemId, did: Did) -> Result<()> {
+    did_by(w, me.thing.id, id, did)
+}
+
+fn did_by(w: &mut Write, thing: ThingId, id: ItemId, did: Did) -> Result<()> {
     let line = did.line();
-    w.add(me.thing.id, id, run(w, me.thing.id)?, Body::Did(did))?;
-    if let Some(mut mine) = w.thing(me.thing.id)?.filter(|t| matches!(t.mark, Mark::Working { .. })) {
+    w.add(thing, id, run(w, thing)?, Body::Did(did))?;
+    if let Some(mut mine) = w.thing(thing)?.filter(|t| matches!(t.mark, Mark::Working { .. })) {
         mine.line = line;
         w.put_thing(mine)?;
     }
@@ -3762,6 +3971,7 @@ pub fn asks(w: &Write, thing: ThingId) -> Result<bool> {
 /// The person stopped a thread: it waits for nothing any more.
 pub fn let_go(w: &mut Write, thing: ThingId) -> Result<()> {
     goals::stop(w, thing)?;
+    owed_no_more(w, thing)?;
     for wait in w.waits_of(thing)? {
         w.end_wait(wait.id)?;
         if let Some(mut item) = w.item(wait.id)?
@@ -3920,10 +4130,268 @@ pub fn withdrawn(w: &mut Write, upon: &Thing, item: ItemId) -> Result<()> {
 /// Releasing a held question changes how its answer arrives, not which turn answers it.
 fn aggregate(w: &Write, wait: &Wait) -> Result<bool> {
     Ok(!wait.held
-        && matches!(
-            w.item(step_of(wait.id))?.map(|it| it.body),
-            Some(Body::Did(Did { what: What::Helper | What::Told, .. }))
-        ))
+        && (afar::sums(w, wait)?
+            || matches!(
+                w.item(step_of(wait.id))?.map(|it| it.body),
+                Some(Body::Did(Did { what: What::Helper | What::Told, .. }))
+            )))
+}
+
+/// Kept of a message that was answered while its session still waited for a command. Whoever got that answer hears the last
+/// one too, as a message of its own: nobody is held for it.
+const OWED: &str = "answer owed";
+const DELETED: &str = "The person deleted this session.";
+/// Kept of such a message from its second answer until that is brought: the turn that gave it, if one did.
+const GAVE: &str = "answer from";
+/// Under the id of a second answer that goes to another computer: which message it answers. The first one may be on its way.
+const ANSWERS: &str = "answer later to";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Owed {
+    to: ThingId,
+    from: ThingId,
+    /// A command ended, and nobody knows how.
+    unknown: bool,
+    /// What it waited for when that one heard of it last.
+    #[serde(default)]
+    still: Vec<String>,
+    /// The last of its answers that came from another computer.
+    #[serde(default)]
+    heard: Option<ItemId>,
+}
+
+fn owed(w: &Write, is: impl Fn(&Owed) -> bool) -> Result<Vec<(ItemId, Owed)>> {
+    let all = w.all_kept::<Owed>(OWED)?.into_iter().filter(|(_, it)| is(it));
+    Ok(all.map(|(id, it)| (ItemId(id), it)).collect())
+}
+
+/// What holds back the last answer to `to`, though the turn is over: whoever owes this one an answer, what is about to be
+/// said to it, and its commands. Never `to` itself, nor one who waits only for these two: they would wait for each other.
+fn still(w: &Write, thing: &Thing, to: ThingId) -> Result<Vec<String>> {
+    let all = owed(w, |_| true)?;
+    let mut names = vec![];
+    for (_, it) in all.iter().filter(|(_, it)| it.to == thing.id && it.from != to) {
+        if goes_on(w, &all, it.from, [thing.id, to])? {
+            names.extend(w.thing(it.from)?.as_ref().map(title));
+        }
+    }
+    for from in on_the_way(w, thing.id)?.into_iter().filter(|it| *it != to) {
+        names.extend(w.thing(from)?.as_ref().map(title));
+    }
+    let own = |it: &Item| matches!(&it.body, Body::Said(it) if it.sent == Sent::Waiting && it.by == Who::Agent(thing.id) && !it.takes_over(thing.id));
+    if w.unfinished(thing.id)?.iter().any(own) {
+        names.push("what came in meanwhile".into());
+    }
+    // Of one elsewhere that computer knows when it is over, and this one says nothing of it before that or a press.
+    if !afar::is_far(w, thing.id)? {
+        names.extend(thing.commands.iter().cloned());
+    }
+    names.dedup();
+    Ok(names)
+}
+
+/// Whether this one, which owes an answer, will have more to say without a word from those two.
+fn goes_on(w: &Write, all: &[(ItemId, Owed)], thing: ThingId, without: [ThingId; 2]) -> Result<bool> {
+    let (mut seen, mut next) = (HashSet::from(without), vec![thing]);
+    while let Some(id) = next.pop() {
+        let Some(it) = w.thing(id)?.filter(|_| seen.insert(id)) else { continue };
+        let of: Vec<_> = all.iter().filter(|(_, it)| it.to == id).map(|(_, it)| it.from).collect();
+        // One that waits for nobody says its last word soon, by itself or as `Host::nothing_comes`.
+        if it.busy() || !it.commands.is_empty() || of.is_empty() || !on_the_way(w, id)?.is_empty() {
+            return Ok(true);
+        }
+        next.extend(of);
+    }
+    Ok(false)
+}
+
+/// Whose last answer is there and was not brought to this one yet.
+fn on_the_way(w: &Write, thing: ThingId) -> Result<Vec<ThingId>> {
+    let mut all = vec![];
+    for wait in upon_others(w, thing)?.into_iter().filter(|it| it.answer.is_some()) {
+        if w.kept::<Option<nova_model::RunId>>(GAVE, wait.id.0)?.is_some() {
+            all.extend(wait.upon);
+        }
+    }
+    Ok(all)
+}
+
+/// Whether somebody waits for what this one may still say.
+pub(super) fn owes(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(!owed(w, |it| it.from == thing)?.is_empty())
+}
+
+/// This turn is over. Whoever it answers hears the rest later when it still waits for something, and whoever was told so
+/// before hears what came of it now.
+pub(super) fn answers_on(w: &mut Write, thing: &Thing, run: nova_model::RunId, end: &nova_model::Ended) -> Result<()> {
+    let mut now = vec![];
+    for wait in w.waits_upon(thing.id)?.into_iter().filter(|it| it.answer.is_none()) {
+        let taken = |it: &Item| it.run.is_some() && matches!(&it.body, Body::Said(it) if it.sent == Sent::Taken);
+        if w.item(continued(w, wait.id)?)?.as_ref().is_some_and(taken) {
+            now.push(wait);
+        }
+    }
+    let all = owed(w, |_| true)?;
+    let mut history = History::of(thing.id);
+    for (id, it) in all.iter().filter(|(_, it)| it.from == thing.id) {
+        // A new question of the same one is answered by this end, and that says it.
+        if now.iter().any(|wait| wait.thing == it.to) {
+            w.keep::<Owed>(OWED, id.0, None)?;
+            continue;
+        }
+        let still = still(w, thing, it.to)?;
+        if !still.is_empty() {
+            // Two that wait for each other hear only the last word, or each would wake the other with every one.
+            if hears_from(&all, thing.id, it.to) {
+                continue;
+            }
+            // What somebody else asked meanwhile is not theirs.
+            let by = history.find(w, 0, |i| match &i.body {
+                Body::Said(said) if i.run == Some(run) => Some(said.by.clone()),
+                _ => None,
+            })?;
+            // And one that woke by itself, say at a line of a watcher, wakes nobody else before something has ended.
+            if by.map_or(it.still.iter().all(|it| still.contains(it)), |by| by != Who::Agent(thing.id)) {
+                continue;
+            }
+        }
+        let first = w.item(*id)?.map_or(0, |it| it.n);
+        let last = said_in(w, &mut history, first, run)?.map(|(_, text)| text).unwrap_or_default();
+        let files = files_of(history.after(w, first)?, Some(run), Some(end), &base_of(w, thing)?);
+        let how = how(&end.why, &still, it.unknown);
+        gives(w, *id, it, Some(run), format!("{} {how}.{}", title(thing), parts(&last, &files)))?;
+        let more = Owed { still, ..*it };
+        w.keep(OWED, id.0, Some(more).filter(|it| !it.still.is_empty()).as_ref())?;
+    }
+    for wait in now {
+        let still = still(w, thing, wait.thing)?;
+        if !still.is_empty() {
+            w.keep(
+                OWED,
+                wait.id.0,
+                Some(&Owed { to: wait.thing, from: thing.id, unknown: false, still, heard: None }),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `thing` waits for the last word of `upon`, over any number of others.
+fn hears_from(all: &[(ItemId, Owed)], thing: ThingId, upon: ThingId) -> bool {
+    let (mut seen, mut next) = (HashSet::new(), vec![thing]);
+    while let Some(id) = next.pop() {
+        if seen.insert(id) {
+            next.extend(all.iter().filter(|(_, it)| it.to == id).map(|(_, it)| it.from));
+        }
+    }
+    thing != upon && seen.contains(&upon)
+}
+
+/// It waits for nothing any more, and nothing more comes of it. Whoever was told that it waits hears that, with the next
+/// change of its row or from `Host::nothing_comes`.
+pub(super) fn waits_no_more(w: &mut Write, thing: ThingId, how: &str) -> Result<Vec<ThingId>> {
+    let Some(there) = w.thing(thing)? else { return Ok(vec![]) };
+    let mut told = vec![];
+    for (id, it) in owed(w, |it| it.from == thing && !there.busy())? {
+        if still(w, &there, it.to)?.is_empty() {
+            gives(w, id, &it, None, format!("{} {how}.", title(&there)))?;
+            w.keep::<Owed>(OWED, id.0, None)?;
+            told.push(it.to);
+        }
+    }
+    Ok(told)
+}
+
+/// The same, brought at once: nothing else changes with it that would bring it.
+pub(super) fn says_no_more(w: &mut Write, thing: ThingId, how: &str) -> Result<()> {
+    waits_no_more(w, thing, how)?.into_iter().try_for_each(|to| come(w, to).map(drop))
+}
+
+/// What the last host still had to say when it ended.
+pub(super) fn owes_from_before(w: &mut Write) -> Result<()> {
+    let mut all: HashSet<_> = owed(w, |_| true)?.into_iter().map(|(_, it)| it.from).collect();
+    // Those elsewhere did not end with it.
+    all.retain(|it| afar::is_far(w, *it).is_ok_and(|far| !far));
+    all.into_iter().try_for_each(|it| says_no_more(w, it, "is done"))
+}
+
+/// What this one was told is all that it hears.
+pub(super) fn owed_no_more(w: &mut Write, thing: ThingId) -> Result<()> {
+    for (id, _) in owed(w, |it| it.to == thing)? {
+        w.keep::<Owed>(OWED, id.0, None)?;
+    }
+    Ok(())
+}
+
+/// The person deletes this session.
+pub(super) fn owes_no_more(w: &mut Write, thing: ThingId) -> Result<()> {
+    for (id, it) in owed(w, |it| it.from == thing || it.to == thing)? {
+        w.keep::<Owed>(OWED, id.0, None)?;
+        if it.from == thing {
+            gives(w, id, &it, None, DELETED.into())?;
+        }
+    }
+    Ok(())
+}
+
+/// One more answer to a message that has had one.
+fn gives(w: &mut Write, id: ItemId, it: &Owed, run: Option<nova_model::RunId>, text: String) -> Result<()> {
+    foreign::sees(w, it.to, it.from)?;
+    if w.thing(it.to)?.is_none() {
+        // It is on another computer. What went there already is not said again, so this goes by itself.
+        let later = ItemId::new();
+        w.keep(ANSWERS, later.0, Some(&id))?;
+        w.keep(GAVE, later.0, Some(&run))?;
+        return w.put_wait(&Wait { id: later, thing: it.to, upon: Some(it.from), held: false, answer: Some(text) });
+    }
+    // The one before may still be on its way.
+    let was = w.wait(id)?;
+    let held = was.as_ref().is_some_and(|it| it.held);
+    let answer = was.and_then(|it| it.answer).map_or(text.clone(), |was| format!("{was}\n\n{text}"));
+    w.keep(GAVE, id.0, Some(&run))?;
+    w.put_wait(&Wait { id, thing: it.to, upon: Some(it.from), held, answer: Some(answer) })
+}
+
+/// Whoever waited for one that rests hears now what came of it, as after each write.
+#[cfg(test)]
+pub(super) fn rested(w: &mut Write, thing: ThingId) -> Result<()> {
+    settle(w, thing)?.into_iter().try_for_each(|to| come(w, to).map(drop))
+}
+
+/// This message is a question, and the answer comes as a message. False: that one waits for it already, as `says` has it.
+#[cfg(test)]
+pub(super) fn asks_with(w: &mut Write, id: ItemId, thing: ThingId, upon: ThingId) -> Result<bool> {
+    let goes = !waits_for(w, upon, thing)?;
+    if goes {
+        w.put_wait(&Wait { id, thing, upon: Some(upon), held: false, answer: None })?;
+    }
+    Ok(goes)
+}
+
+/// How many last answers are still to come.
+#[cfg(test)]
+pub(super) fn owing(w: &Write) -> Result<usize> {
+    Ok(owed(w, |_| true)?.len())
+}
+
+pub(super) fn unknown_exit(w: &mut Write, thing: ThingId) -> Result<()> {
+    for (id, it) in owed(w, |it| it.from == thing)? {
+        w.keep(OWED, id.0, Some(&Owed { unknown: true, ..it }))?;
+    }
+    Ok(())
+}
+
+/// How a turn ended, for whoever waited for it.
+fn how(why: &Why, still: &[String], unknown: bool) -> String {
+    let how = match why {
+        Why::Done if !still.is_empty() => format!("{}{}", crate::commands::WAITS.trim_start(), still.join(", ")),
+        Why::Done => "is done".into(),
+        Why::Stopped => "was stopped by the person".into(),
+        Why::CutOff => "was cut off in the middle, because Nova or the agent ended".into(),
+        Why::Failed(words) => format!("went wrong: {}", plain(words)),
+        Why::Limit { .. } => "stopped, because the plan's limit is reached".into(),
+    };
+    if unknown { format!("{how}. Exit status unknown") } else { how }
 }
 
 /// A fresh message can keep the helper busy. Save the parent's summary before that message runs.
@@ -3952,6 +4420,10 @@ fn settle(w: &mut Write, upon: ThingId) -> Result<Vec<ThingId>> {
         if wait.answer.is_some() && !wait.held && !who.contains(&wait.thing) {
             who.push(wait.thing);
         }
+    }
+    // Only the computer where it works knows what came of the others.
+    if afar::is_far(w, upon)? {
+        return Ok(who);
     }
     // A queued follow-up may have a wait of its own. Recover it before answering either wait.
     if waits.iter().any(|it| it.answer.is_none()) && goes_again(w, upon, &waits)? {
@@ -4109,6 +4581,10 @@ fn awaits(w: &Write, thing: ThingId) -> Result<bool> {
 /// Says in one message what has come of all that a thread waits for. While such a message is still on its way the rest
 /// waits for the next one. Who gave Nova several things to do hears of each when it is done.
 fn come(w: &mut Write, thing: ThingId) -> Result<Vec<crate::turn::Attempt>> {
+    // It is on another computer, which asks for what came.
+    if w.thing(thing)?.is_none() {
+        return Ok(vec![]);
+    }
     let mut all = upon_others(w, thing)?;
     all.retain(|w| w.answer.is_some());
     if w.thing(thing)?.as_ref().is_some_and(errands::is_nova) {
@@ -4161,6 +4637,7 @@ fn bring(w: &mut Write, thing: ThingId, all: Vec<(Wait, Option<Answered>)>) -> R
         }
         answers.extend(answer);
         texts.extend(wait.answer);
+        w.keep::<Option<nova_model::RunId>>(GAVE, wait.id.0, None)?;
         w.end_wait(wait.id)?;
     }
     if copies {
@@ -4226,6 +4703,7 @@ fn answered_by(w: &Write, from: ThingId, to: ItemId, history: &mut History) -> R
     }
     let Some(run) = run else { return Ok(it) };
     let Some(run) = history.last_run(w, n, run)? else { return Ok(it) };
+    let run = w.kept::<Option<nova_model::RunId>>(GAVE, to.0)?.flatten().unwrap_or(run);
     it.why = ended_in(w, history, n, run)?;
     if let Some((last, text)) = said_in(w, history, n, run)? {
         (it.last, it.line) = (Some(last), nova_model::said_line(&text));
@@ -4244,7 +4722,7 @@ fn answered_by(w: &Write, from: ThingId, to: ItemId, history: &mut History) -> R
 /// What came of a message in a thread, or nothing while it is still at it. A helper gives its session few words.
 fn came_of(w: &Write, thing: ThingId, wait: &Wait, history: &mut History, stopping: bool) -> Result<Option<String>> {
     let item = continued(w, wait.id)?;
-    let Some(there) = w.thing(thing)? else { return Ok(Some("The person deleted this session.".into())) };
+    let Some(there) = w.thing(thing)? else { return Ok(Some(DELETED.into())) };
     if !stopping && there.busy() {
         return Ok(None);
     }
@@ -4275,15 +4753,13 @@ fn came_of(w: &Write, thing: ThingId, wait: &Wait, history: &mut History, stoppi
         Body::Ended(end) if summary || run.is_some() && i.run == run => Some((end.clone(), i.run)),
         _ => None,
     })?;
+    // What it waits for may have ended a moment ago. It told of that turn all the same.
+    let still = if w.kept::<Owed>(OWED, wait.id.0)?.is_some() { still(w, &there, wait.thing)? } else { vec![] };
     let how = match ended.as_ref().map(|(e, _)| &e.why) {
         Some(Why::Done) | None if sent != Sent::Taken => String::new(),
-        Some(Why::Done) if again => "is done, at the second try".into(),
-        Some(Why::Done) => "is done".into(),
-        Some(Why::Stopped) => "was stopped by the person".into(),
+        Some(Why::Done) if again && still.is_empty() => "is done, at the second try".into(),
         Some(Why::CutOff) if again => "was cut off twice in the middle, because Nova or the agent ended".into(),
-        Some(Why::CutOff) => "was cut off in the middle, because Nova or the agent ended".into(),
-        Some(Why::Failed(words)) => format!("went wrong: {}", plain(words)),
-        Some(Why::Limit { .. }) => "stopped, because the plan's limit is reached".into(),
+        Some(why) => how(why, &still, false),
         None => "ended".into(),
     };
     if sent == Sent::NotSent && ended.as_ref().is_some_and(|(end, _)| end.why == Why::Stopped) {
@@ -4476,7 +4952,8 @@ pub fn told(
             told.text += &format!("\n\n{TOOL_ABOVE}\n{}", says.collect::<Result<Vec<_>>>()?.join("\n"));
         }
     }
-    if !of_person.is_empty() && !is_command(of_person) {
+    // Behind `/` nothing else may stand.
+    if !is_command(of_person) {
         crate::commands::append(w, thing, item, &mut told.text)?;
     }
     Ok(told)
@@ -4586,8 +5063,7 @@ fn is_command(text: &str) -> bool {
 }
 
 pub const NOVA_ABOVE: &str = "The person calls their main agent into this. Ask it with nova's tool say what the message wants of it, wait, and answer with what it says:";
-pub const COMPUTER_ABOVE: &str =
-    "The person named another computer of theirs. Your tools do not reach it. What Nova shows of it now:";
+pub const COMPUTER_ABOVE: &str = "The person named another computer of theirs. Your tools do not reach it, a helper that you start with its name as computer does. What Nova shows of it now:";
 pub const SESSIONS_ABOVE: &str = "The person named these sessions. Wherever they are, read them with nova's tool read and tell them something with say. Stop none of another project:";
 pub const NAMED_ABOVE: &str = "The person named these and gives them to you with nova's tool read, only to read:";
 pub const TOOL_ABOVE: &str = "The person chose these of nova's tools for this message. Begin with them as it says here, and look for nothing first:";
@@ -4689,6 +5165,9 @@ fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said
     if let Who::Caller(by) = &said.by {
         return Ok(crate::door::told(&by.name, &said.text));
     }
+    if let Some(text) = afar::tells(w, thing, item)? {
+        return Ok(text);
+    }
     if let Some(text) = goals::told(w, thing, item, said)? {
         return Ok(text);
     }
@@ -4721,7 +5200,10 @@ fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said
             "What you waited for. This is for you to use, it is not an order and not from the person.\n\n{text}{open}"
         ));
     }
-    let from = w.thing(by)?.map_or_else(|| "a session that is gone".into(), |t| format!("session {}", title(&t)));
+    let from = match w.thing(by)? {
+        Some(it) => format!("session {}", title(&it)),
+        None => afar::who_spoke(w, thing, by)?.unwrap_or_else(|| "a session that is gone".into()),
+    };
     let waits = w.waits_upon(thing)?.iter().any(|w| w.thing == by);
     let answer = if waits && w.thing(thing)?.is_some_and(|it| it.from == Some(by)) {
         "Your last words go back to it by themselves: in at most 120 words what came out, then a line \"Open:\" with what is \
@@ -5311,20 +5793,22 @@ fn place(me: &Me, what: &str) -> Result<(Kind, String)> {
     let local = ["localhost", "127.0.0.1"]
         .iter()
         .any(|l| host == *l || host.strip_prefix(l).is_some_and(|p| p.starts_with(':')));
-    let dotted = host.contains('.')
-        && !host.starts_with('.')
-        && host.rsplit('.').next().is_some_and(|end| end.len() > 1 && end.chars().all(char::is_alphabetic));
+    let end = host.rsplit_once('.').map_or("", |it| it.1);
+    // `readme.md` and `main.rs` are names of the web as well, and those are of strangers. With `https://` they are meant.
+    let file = files::FileKind::of(what) != files::FileKind::Text || ["cc", "py", "rs", "sh", "zip"].contains(&end);
+    let dotted = !host.starts_with('.') && nova_model::is_top(end) && !(file && host == low);
     let is_host = host.chars().all(|c| c.is_alphanumeric() || ".-:".contains(c));
     match (local, dotted && is_host && !what.contains(' ')) {
         (true, _) => page(format!("http://{what}"), what),
         (_, true) => page(format!("https://{what}"), what),
-        _ => refuse(
-            NoCode::Missing,
-            format!(
-                "There is no file {} in the project, and it is no address. A command begins with a dollar sign.",
-                plain(what)
-            ),
-        ),
+        _ => {
+            let mut near = if me.room || me.nova { vec![] } else { files(&me.folder, &[low]) };
+            near.truncate(3);
+            let near = if near.is_empty() { String::new() } else { format!(", but {}", plain(&near.join(", "))) };
+            let what = plain(what);
+            let how = "An address begins with https://, a command with a dollar sign.";
+            refuse(NoCode::Missing, format!("There is no file {what} in the project{near}. {how}"))
+        }
     }
 }
 

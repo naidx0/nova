@@ -1305,7 +1305,16 @@ impl Host {
         })?;
         let not = self.not_open()?;
         if table.rows == 0 {
-            return Ok(format!("Nothing came in that fits. Fewer words, or none, find more.{not}"));
+            let there = self.inbox.open_to_agents().iter().map(|it| words::line(it)).collect::<Vec<_>>().join(", ");
+            return Ok(match (&*there, &*not) {
+                ("", "") => {
+                    "Nothing is connected that brings mail, messages or tickets, so nothing can come in.".into()
+                }
+                ("", _) => format!("Nothing came in that you may read.{not}"),
+                _ => format!(
+                    "Nothing came in that fits. Fewer words, or none, find more. What comes in here: {there}.{not}"
+                ),
+            });
         }
         Ok(format!(
             "{}\n`inbox` with an id gives all of it, `open` with mail:id leads the person there.{not}",

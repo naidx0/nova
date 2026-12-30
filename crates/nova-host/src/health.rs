@@ -76,6 +76,11 @@ pub fn rights(w: &Write) -> Result<Rights> {
     Ok(w.kept(RIGHTS, Uuid::nil())?.unwrap_or_default())
 }
 
+/// Whether what an agent may do can depend on what is kept of this kind.
+pub fn is_of_rights(kind: &str) -> bool {
+    [RIGHTS, HERE, DIFFERS].contains(&kind)
+}
+
 /// What counts for this agent in a session without a choice of its own.
 fn usual(w: &Write, agent: &str) -> Result<Rights> {
     let all = w.kept::<Vec<AgentMay>>(DIFFERS, Uuid::nil())?.unwrap_or_default();
@@ -107,6 +112,7 @@ pub fn rights_with(w: &Write, thing: ThingId, agent: Option<&str>) -> Result<Rig
         let Some(id) = at else { return Ok(counts) };
         let usual = agent.take().map_or_else(|| usual_of(w, id), |agent| usual(w, agent))?;
         counts = counts.max(w.kept::<JustHere>(HERE, id.0)?.map_or(usual, |it| it.counts(usual)));
+        counts = counts.max(crate::tools::afar::rights(w, id)?);
         at = w.thing(id)?.and_then(|it| it.from);
     }
     Ok(counts.max(rights(w)?))
@@ -325,6 +331,11 @@ impl Host {
             return Seen::new(Is::Unused, words);
         }
         let info = self.look(&*self.in_use(&agent), by).await;
+        if by == By::Person {
+            let mut core = self.core();
+            core.checks += 1;
+            core.windows.values_mut().for_each(|w| w.look = None);
+        }
         // The person looks again, and may have made room.
         if !info.stuck.is_empty() && info.renew.is_empty() {
             let (host, agent) = (self.clone(), agent.clone());
@@ -537,11 +548,18 @@ impl Host {
 
     async fn ask_plan(self: Arc<Self>, key: String) {
         let Some(agent) = self.agent_of(&key) else { return };
+        let programs = self.core().programs;
         if let Some(mut said) = self.asking(&*agent, agent.plan()).await {
             for it in &mut said.others {
                 it.whose = self.whose(it).await;
             }
-            self.core().plan(Used { agent: key, at: now(), ..said });
+            let mut core = self.core();
+            // It can be about the account before. Whoever asks next need not wait.
+            if core.programs != programs {
+                core.plans_asked.remove(&key);
+                return;
+            }
+            core.plan(Used { agent: key, at: now(), ..said });
         }
     }
 

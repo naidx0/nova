@@ -213,6 +213,7 @@ pub const NEWER_ROWS: &str = "Update Nova to see all of it";
 /// In the place of the model, until it is known who can answer.
 pub const LOOKS_FOR_AGENTS: &str = "Looking for your agents";
 pub const FIND_MODEL: &str = "Find a model";
+pub const FOR_NEW: &str = "Use for new chats";
 pub const FIND: &str = "Find anything";
 
 /// Where something counts, a project by its name.

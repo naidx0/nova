@@ -40,7 +40,7 @@ impl Desk {
 
     /// Its agent works on another computer than the one that the person sits at, or will.
     pub fn is_far(&self, thing: ThingId) -> bool {
-        self.host_for(thing) != self.home()
+        self.host_for(thing) != self.home() || self.thing(thing).is_some_and(|it| it.on.is_some())
     }
 
     /// Where this file lies here, when it is not on the computer of this talk: one chose another computer after it.

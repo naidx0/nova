@@ -458,6 +458,29 @@ async fn the_end_of_a_command_of_nova_is_told_though_nobody_looks() {
     assert_eq!(nova.until(three, Does::Over).await, ["Four"]);
 }
 
+/// The command ended at the edge of the window, and what it said was taken for the rest of it: a sign-out that failed was one
+/// that worked.
+#[tokio::test]
+#[cfg(unix)]
+async fn what_a_command_says_is_told_however_wide_the_window_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let mut wrong = vec![];
+    for cols in 28..=38 {
+        let mut nova = Asks::open(folder.path(), &mut w, sh()).await;
+        let mut pane = Pane::by(Local::of(folder.path()).unwrap(), nova.1, Size { cols, rows: 24 });
+        pane.until("the prompt", |p| !p.screen().trim().is_empty()).await;
+        let id = Uuid::now_v7();
+        nova.runs(id, "echo one two three four five >&2");
+        let said = nova.until(id, Does::Over).await;
+        if said != ["one two three four five"] {
+            wrong.push((cols, said, pane.screen()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// In the shell that a new terminal has there, in the two others, and in one whose profile left a program running, as an agent
 /// for keys. Git's is a small program that has the shell under it, so something always ran in it and nothing was ever typed.
 #[tokio::test(flavor = "multi_thread")]

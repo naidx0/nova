@@ -1856,9 +1856,10 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
         }
         if let Some(why) = trouble { <div class="talk-row">{|doc: &mut Document, at| ended(doc, at, &why)}</div> }
         if !ways.is_empty() { <div class="talk-row goes-on">
-            if let Some((at, agent)) = no_plan { <button id={format!("another-account-{thing}")} class="act" on:click={press(move |n| {
-                control::accounts::another(n, at, agent.clone(), thing, format!("another-account-{thing}"));
-            })}>{control::accounts::ANOTHER}</button> }
+            if let Some((at, agent)) = no_plan { <button id={format!("another-account-{thing}")} class="act" on:click={{
+                let agent = agent.clone();
+                press(move |n| control::accounts::another(n, at, agent.clone(), thing, format!("another-account-{thing}")))
+            }}>{control::accounts::says_another(nova, at, &agent)}</button> }
             for way in &ways, key = way.words.clone() { <button class="act" on:click={{
                 let does = way.does.clone();
                 press(move |n| control::inbox::pressed(n, &does))

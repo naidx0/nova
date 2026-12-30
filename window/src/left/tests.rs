@@ -1,4 +1,4 @@
-use nova_desk::{Lines, Opens, Strip, View};
+use nova_desk::{Lines, Opens, Sign, Strip, View};
 use nova_model::{Kind, Profile};
 use stencil_ui::css::{Image, Property, Value};
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, PointerButton};
@@ -1355,6 +1355,24 @@ fn the_menu_of_a_session_has_three_kinds_of_things_each_by_itself() {
     s.run(300.0);
     assert_eq!(s.window.nova.desk.lines(), Lines::Three);
     assert!(s.all(".session").into_iter().all(|it| s.window.ui.rect(it).raw().h == 76.0));
+}
+
+/// One waits for a command of its own, the other only for its helper. Stop is there where it ends something.
+#[test]
+fn the_menu_has_stop_only_where_something_can_be_stopped() {
+    let builder = "tool start {\"words\": \"behind npm test\\nsay Ready\", \"name\": \"Builder\"}\nsay On it";
+    for (words, stops) in [("behind npm test\nsay Ready", true), (builder, false)] {
+        let mut s = Screen::new();
+        s.say(words);
+        let it = s.window.nova.here().unwrap();
+        let waits = |s: &Screen| s.window.nova.desk.entry(it).is_some_and(|it| it.sign == Sign::Waits);
+        s.until("it waits", |s| waits(s) && s.window.nova.desk.running().is_empty());
+        s.press_with(s.all(".session")[0], PointerButton::Secondary);
+        s.run(300.0);
+        let lines: Vec<_> =
+            s.all(".pop:not(.closing) .mi").into_iter().map(|it| s.window.ui.text_content(it)).collect();
+        assert_eq!(lines.iter().any(|it| it.trim() == nova_desk::words::STOP), stops, "{lines:?}");
+    }
 }
 
 /// A page that has no address yet has the same picture here as on its tab.

@@ -1856,6 +1856,7 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
         "Look again",
         "Sign in",
         "Sign in again",
+        "Change account",
         "Sign out",
         "Name this account",
         "Switch account",
@@ -1873,12 +1874,29 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
         s.run(300.0);
         let mut is: Vec<_> = order.to_vec();
         let lacks: &[&str] = match who {
-            "claude" | "claude-2" => &["Sign in"],
-            "codex" => &["Sign in", "Switch account"],
-            "antigravity" | "devin" => &["Sign in", "Name this account", "Switch account", "Add another account"],
-            "grok" => &["Sign in again", "Sign out", "Name this account", "Switch account", "Add another account"],
+            "claude" | "claude-2" => &["Sign in", "Change account"],
+            "codex" => &["Sign in", "Change account", "Switch account"],
+            // Their programs keep one sign-in: another one takes its place.
+            "antigravity" | "devin" => {
+                &["Sign in", "Sign in again", "Name this account", "Switch account", "Add another account"]
+            }
+            "grok" => &[
+                "Sign in again",
+                "Change account",
+                "Sign out",
+                "Name this account",
+                "Switch account",
+                "Add another account",
+            ],
             // It signs out only within itself.
-            _ => &["Sign in again", "Sign out", "Name this account", "Switch account", "Add another account"],
+            _ => &[
+                "Sign in again",
+                "Change account",
+                "Sign out",
+                "Name this account",
+                "Switch account",
+                "Add another account",
+            ],
         };
         is.retain(|it| !lacks.contains(it));
         assert_eq!(offers(&s), is, "{who}");
