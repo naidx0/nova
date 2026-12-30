@@ -13,6 +13,9 @@ const MOST: usize = 60;
 /// Those that bring something. The others are only the way there.
 const NEWS: [&str; 6] = ["issues", "pages", "comments", "errors", "deployments", "messages"];
 
+/// What goes there by a press of the person, and what that would do.
+const GOES: [(&str, &str); 2] = [("answers", "send your answers"), ("states", "change how something stands")];
+
 /// What comes from each, one of it and several.
 const BROUGHT: [(&str, &str, &str); 5] = [
     ("linear", "issue", "issues"),
@@ -28,7 +31,13 @@ pub fn row(d: &Desk, it: &Server) -> Option<(String, bool)> {
     let Some((_, one, many)) = BROUGHT.iter().find(|of| of.0 == key).filter(|_| it.mail == Some(true)) else {
         return it.is_open().then(|| ("Your agents can use it".into(), false));
     };
-    if failed(it) {
+    if changed(it) {
+        return Some((
+            format!("{} changed its tools. A Nova update brings this back", services::known(it)?.name),
+            true,
+        ));
+    }
+    if failed(it).is_some() {
         return Some((format!("Its {many} did not load"), true));
     }
     let came = d.came();
@@ -57,25 +66,33 @@ pub fn row(d: &Desk, it: &Server) -> Option<(String, bool)> {
 
 /// Nothing can come from there: one of its calls went wrong, and no other one brings something. Without the names of people
 /// it still does.
-fn failed(it: &Server) -> bool {
+fn failed(it: &Server) -> Option<&Brings> {
     let good = it.brings.iter().any(|one| reads(one) && NEWS.contains(&&*one.what));
-    !good && it.brings.iter().any(|one| !reads(one) && one.what != "people")
+    it.brings.iter().find(|one| !good && !reads(one) && one.what != "people")
+}
+
+/// Nothing can come because its tool must be told what this Nova does not know. Trying again helps nobody.
+pub fn changed(it: &Server) -> bool {
+    failed(it).is_some_and(|one| matches!(one.went, Went::Wants(_)))
 }
 
 /// Nothing before it looked there.
 pub fn says(it: &Server) -> Option<String> {
     let good = it.brings.iter().filter(|one| reads(one) && NEWS.contains(&&*one.what));
     let good = words::and(good.map(|one| one.what.clone()).collect());
-    let bad = it.brings.iter().filter(|one| !reads(one));
+    let goes = GOES.iter().filter(|(what, _)| it.brings.iter().any(|one| one.what == *what && !reads(one)));
+    let goes = words::and(goes.map(|(_, does)| (*does).into()).collect());
+    let bad = it.brings.iter().filter(|one| !reads(one) && GOES.iter().all(|(what, _)| one.what != *what));
     let bad = words::and(bad.map(|one| if one.what == "me" { "who you are" } else { &one.what }.into()).collect());
     let but =
         if it.brings.iter().any(|one| matches!(one.went, Went::Lacks(_))) { ", but not all about them" } else { "" };
-    match (good.is_empty(), bad.is_empty()) {
-        (true, true) => None,
-        (false, true) => Some(format!("Nova reads {good} there{but}.")),
-        (true, false) => Some(format!("Nova cannot read {bad} there yet.")),
-        (false, false) => Some(format!("Nova reads {good} there{but}. It cannot read {bad} yet.")),
-    }
+    let reads = match (good.is_empty(), bad.is_empty()) {
+        (true, true) => return None,
+        (false, true) => format!("Nova reads {good} there{but}."),
+        (true, false) => format!("Nova cannot read {bad} there yet."),
+        (false, false) => format!("Nova reads {good} there{but}. It cannot read {bad} yet."),
+    };
+    Some(if goes.is_empty() { reads } else { format!("{reads} It cannot {goes} yet.") })
 }
 
 fn reads(one: &Brings) -> bool {
