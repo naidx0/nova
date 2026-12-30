@@ -324,6 +324,17 @@ fn memory_is_a_page_to_read_with_one_measure_and_three_sizes() {
             assert!((s.rect(node)[0] - x).abs() <= 12.0, "{it} begins where the sentences do");
         }
     }
+    // The one that is open has the edges of the field over it, on both sides.
+    s.press(&format!("{} {SAYS}", row(id)));
+    for wide in [1900.0, 1440.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(300.0);
+        let [[left, _, w, _], [field, _, fills, _]] = [row(id).as_str(), "#remember"].map(|it| {
+            let node = s.one(it);
+            s.rect(node)
+        });
+        assert_eq!([left, w], [field, fills], "left and wide, at {wide}");
+    }
     let mut sizes: Vec<String> = [HEADS, SAYS, FROM, ".knows-lead", "#remember"]
         .into_iter()
         .flat_map(|it| s.all(it))
