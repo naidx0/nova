@@ -366,6 +366,10 @@ impl Files {
             "tools": {"intentTracing": true, "commands": false},
             // Small pictures of long commands, made by a model for its own window.
             "async": {"widgets": false},
+            // A talk could read every other one on this computer and wake it, and nobody saw who spoke. Nova has a tool for it.
+            "task": {"crossInstance": false},
+            // It reports nothing before its own window asked.
+            "dev": {"autoqa": false},
         });
         if guarded {
             let is = |tool| if rights == Rights::Reads && CHANGES.contains(&tool) { "deny" } else { "prompt" };
@@ -469,6 +473,8 @@ struct Speaks {
     /// How the last answer of the model ended.
     last: Option<Why>,
     left: usize,
+    /// It works on `/compact` or `/handoff`: the answer comes at once, and its words when it is through.
+    late: bool,
     _files: Option<Files>,
 }
 
@@ -536,6 +542,7 @@ impl Speak for Speaks {
         if let Some(word) = words::loosens("omp", &text, false) {
             return desk.refused(Why::Failed(words::not_passed_on(&word, LABEL)));
         }
+        self.late = text.split_whitespace().next().is_some_and(|word| ["/compact", "/handoff"].contains(&word));
         let (text, images) = words::with_images(text, &files, true);
         let id = format!("{SAY}{}", desk.prompt().unwrap_or_default());
         let say = json!({"id": id, "type": "prompt", "message": text, "images": images});
@@ -700,7 +707,12 @@ impl Speak for Speaks {
             "command_output" => {
                 desk.began();
                 desk.words("command", text(&line["text"]));
+                if std::mem::take(&mut self.late) {
+                    desk.ended(None, Why::Done);
+                }
             }
+            // It cannot save this talk.
+            "notice" if line["level"] == "error" => desk.note(words::one_line(text(&line["message"]), 400)),
             _ => {}
         }
     }
@@ -797,6 +809,9 @@ impl Speaks {
             STOP => {
                 // Those it lists were not read. One that was has been told by its message before.
                 self.steers.drain(..).for_each(|(key, _)| desk.steered(&key, false));
+                if std::mem::take(&mut self.late) {
+                    desk.ended(None, Why::Stopped);
+                }
             }
             _ => {
                 if let Some(id) = id.strip_prefix(END) {
@@ -815,6 +830,8 @@ impl Speaks {
                 } else if id.strip_prefix(SAY).is_some_and(|key| desk.prompt() == Some(key)) {
                     if !good {
                         desk.refused(error());
+                    } else if self.late {
+                        desk.began();
                     } else if data["agentInvoked"] == false {
                         desk.ended(None, Why::Done);
                     }
@@ -899,6 +916,11 @@ impl Speaks {
             "error" => Some(Why::Failed(text(&message["errorMessage"]).into())),
             _ => None,
         };
+        // It goes over to another one by a word of its own, or because its agent wants to.
+        if let (Some(who), Some(model)) = (message["provider"].as_str(), message["model"].as_str()) {
+            self.model = Some(format!("{who}/{model}"));
+            desk.ready(self.resume.clone(), self.model.clone());
+        }
         self.used.add(&message["usage"]);
         desk.memory(self.used.memory.zip(self.window));
     }
