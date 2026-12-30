@@ -52,6 +52,9 @@ mod skills;
 mod swarm;
 pub mod takes;
 mod terminal;
+// Nobody asks yet: it settles nothing before each of its reasons has a test.
+#[cfg_attr(not(test), allow(dead_code))]
+mod tidy;
 mod tools;
 mod turn;
 mod updates;

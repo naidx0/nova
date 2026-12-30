@@ -1,0 +1,578 @@
+//! Whether a session may be put away by itself. Closing what somebody still needs is worse than leaving a hundred open, so
+//! this only looks for a reason to stay, and what nobody can tell is one.
+//!
+//! A session, all that work for it, and the pages and terminals beside them are one piece: one part stays, all stay.
+
+use crate::{opened::Needed, terminal::Shell};
+use nova_agents::runs;
+use nova_model::ThingId;
+use nova_store::Write;
+use std::collections::HashSet;
+
+/// Why a session stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stays {
+    /// Its agent or one that helps is at it, or something is still on its way.
+    Works,
+    /// Only the person can go on, or it has a card for them.
+    Asks,
+    /// For a command that it left running, for a helper, or another one waits for it.
+    Waits,
+    /// For a time, or for its plan to open again.
+    Later,
+    /// A goal or a plan goes on with it.
+    Goal,
+    Unread,
+    /// It did not get to its end, and nobody has decided what now.
+    Failed,
+    /// Words of the person that nobody has read.
+    Words,
+    /// A program runs for it or in one of its terminals.
+    Runs,
+    /// A page of it is open in a window, and nobody said that nothing would be lost.
+    Page,
+    /// The person has it in front of them, or a part of it.
+    Seen,
+    /// An agent has a page or a window in hand.
+    Hand,
+    /// What was changed in a copy is not in the project.
+    Changes,
+    Shared,
+    Routine,
+    Pinned,
+    /// It is Nova's own talk, a part of another one, or no session that this version knows.
+    Other,
+    /// Nobody could tell.
+    Unsure,
+}
+
+/// What runs on this computer, looked at once for all sessions. That takes a while, so never while the engine is held.
+#[derive(Debug, Default)]
+pub struct Programs {
+    sessions: HashSet<ThingId>,
+    terminals: HashSet<ThingId>,
+}
+
+impl Programs {
+    pub fn of(_: &runs::Look, _: &[Shell]) -> Option<Self> {
+        Some(Self::default())
+    }
+}
+
+/// What the store does not know.
+pub struct Around<'a> {
+    pub nova: ThingId,
+    pub needed: &'a Needed,
+    /// Nothing: nobody could look.
+    pub programs: Option<&'a Programs>,
+    /// The talks that a window has open: in front, or because they ask something.
+    pub open: HashSet<ThingId>,
+    /// The pages that are alive in a window.
+    pub pages: HashSet<ThingId>,
+    /// The sessions that have a window of another program, or that a command for a terminal is on its way to.
+    pub lent: HashSet<ThingId>,
+}
+
+/// Why this session stays, or nothing: it may go. Nobody looks for a reason yet.
+pub fn stays(_: &Write, _: &Around, _: ThingId) -> Option<Stays> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rooms::Grant;
+    use nova_model::{
+        AtLimit, Background, Body, Copied, Copying, Decided, Decision, DecisionId, Draft, DraftId, Errand, ErrandId,
+        Goal, ItemId, Mark, Ms, PersonId, Pick, Profile, Routine, RoutineId, RunId, STOPPED, Said, Sent, Stage, Stands,
+        StepId, Who, Work, WorkspaceId,
+        plans::{Plan, State, Step, What, Wish},
+        rooms::{Guest, May, Person, Room, See, Shared, SharedIs},
+        routines::{Came, Run, When},
+        waiting::Waiting,
+    };
+    use nova_model::{Kind, Thing};
+    use nova_store::Result;
+    use nova_store::{Keep, Store, Turn, Wait};
+    use uuid::Uuid;
+
+    const WORKS: Mark = Mark::Working { work: Work::Run };
+
+    #[derive(Clone, Copy)]
+    struct Ids {
+        nova: ThingId,
+        own: ThingId,
+        helper: ThingId,
+        page: ThingId,
+        terminal: ThingId,
+    }
+
+    /// A session at rest that was read, with a helper that is done, and a page and a terminal beside it.
+    struct World {
+        store: Store,
+        at: Ids,
+        needed: Needed,
+        programs: Option<Programs>,
+        open: HashSet<ThingId>,
+        pages: HashSet<ThingId>,
+        lent: HashSet<ThingId>,
+        _folder: tempfile::TempDir,
+    }
+
+    fn thread() -> Kind {
+        Kind::Thread { pick: None }
+    }
+
+    impl World {
+        fn new() -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let store = Store::open(&folder.path().join("nova.db")).unwrap();
+            let [nova, own, helper, page, terminal] = std::array::from_fn(|_| ThingId::new());
+            let mut it = Self {
+                store,
+                at: Ids { nova, own, helper, page, terminal },
+                needed: Needed::default(),
+                programs: Some(Programs::default()),
+                open: HashSet::new(),
+                pages: HashSet::new(),
+                lent: HashSet::new(),
+                _folder: folder,
+            };
+            it.puts(nova, thread(), None, Mark::Seen);
+            it.puts(own, thread(), None, Mark::Seen);
+            it.puts(helper, thread(), Some(own), Mark::Fresh);
+            let site = Kind::Page { url: "https://shop.example".into(), profile: Profile::Agents };
+            it.puts(page, site, Some(own), Mark::Idle);
+            it.puts(terminal, Kind::Terminal { shell: None }, Some(helper), Mark::Idle);
+            it
+        }
+
+        fn puts(&mut self, id: ThingId, kind: Kind, from: Option<ThingId>, mark: Mark) {
+            let new = Thing::new(id, WorkspaceId::new(), kind, "One".into(), 0);
+            self.write(|w| w.put_thing(Thing { from, mark, ..new }));
+        }
+
+        fn write<T>(&mut self, does: impl FnOnce(&mut Write) -> Result<T>) -> T {
+            self.store.write(Keep::Soon, does).unwrap().0
+        }
+
+        fn is(&mut self, id: ThingId, change: impl FnOnce(&mut Thing)) {
+            self.write(|w| w.change_thing(id, change));
+        }
+
+        fn stays(&mut self) -> Option<Stays> {
+            self.why(self.at.own)
+        }
+
+        fn why(&mut self, id: ThingId) -> Option<Stays> {
+            let around = Around {
+                nova: self.at.nova,
+                needed: &self.needed,
+                programs: self.programs.as_ref(),
+                open: self.open.clone(),
+                pages: self.pages.clone(),
+                lent: self.lent.clone(),
+            };
+            self.store.write(Keep::Soon, |w| Ok(stays(w, &around, id))).unwrap().0
+        }
+    }
+
+    /// Whether this is what holds it: before it the session may go.
+    fn holds(why: Stays, does: impl FnOnce(&mut World, Ids)) {
+        let mut w = World::new();
+        assert_eq!(w.stays(), None, "nothing holds it yet");
+        let at = w.at;
+        does(&mut w, at);
+        assert_eq!(w.stays(), Some(why));
+    }
+
+    fn message(sent: Sent) -> Body {
+        let (by, text, files) = (Who::Me, "And the prices?".into(), vec![]);
+        Body::Said(Said { by, text, files, pick: None, sent, answers: vec![], left_out: false, chosen: vec![] })
+    }
+
+    fn hour(w: &Write) -> Ms {
+        w.now + 3_600_000
+    }
+
+    #[test]
+    fn a_session_at_rest_may_go_with_all_that_belongs_to_it() {
+        let mut w = World::new();
+        let at = w.at;
+        assert_eq!(w.stays(), None);
+        // A group is only an order of the list, and comes back with it.
+        w.is(at.own, |it| it.group = Some("Shop".into()));
+        assert_eq!(w.stays(), None);
+    }
+
+    #[test]
+    fn who_works_stays() {
+        holds(Stays::Works, |w, at| w.is(at.own, |it| it.mark = WORKS));
+        holds(Stays::Works, |w, at| w.is(at.helper, |it| it.mark = WORKS));
+        // A command in a terminal, or a page that an agent goes through.
+        holds(Stays::Works, |w, at| w.is(at.terminal, |it| it.mark = WORKS));
+    }
+
+    #[test]
+    fn what_is_still_on_its_way_holds_it() {
+        let turn = Turn { run: RunId::new(), agent: "claude".into(), at: 0 };
+        holds(Stays::Works, |w, at| w.write(|s| s.set_turn(at.helper, Some(&turn))));
+        holds(Stays::Works, |w, at| w.write(|s| s.add(at.own, ItemId::new(), None, message(Sent::Waiting)).map(drop)));
+        holds(Stays::Works, |w, at| w.write(|s| s.set_left(at.own, true)));
+    }
+
+    #[test]
+    fn who_asks_stays() {
+        holds(Stays::Asks, |w, at| w.is(at.own, |it| it.mark = Mark::Asks));
+        holds(Stays::Asks, |w, at| w.is(at.helper, |it| it.mark = Mark::Asks));
+        // The person sees to it in an hour.
+        holds(Stays::Asks, |w, at| {
+            let until = w.write(|s| Ok(hour(s)));
+            w.is(at.own, |it| (it.mark, it.times.later) = (Mark::Asks, Some(until)));
+        });
+    }
+
+    #[test]
+    fn an_open_card_about_it_holds_it_also_when_it_was_put_off() {
+        let card = |about, also: Vec<ThingId>, later: Option<Ms>, state| {
+            let new = Decision::new(DecisionId::new(), "agent", "Which one?", "", 0);
+            Decision { about, also, later, state, ..new }
+        };
+        holds(Stays::Asks, |w, at| {
+            w.write(|s| s.put_decision(card(Some((at.own, None)), vec![], None, Decided::Open)))
+        });
+        holds(Stays::Asks, |w, at| w.write(|s| s.put_decision(card(None, vec![at.helper], None, Decided::Open))));
+        holds(Stays::Asks, |w, at| {
+            w.write(|s| s.put_decision(card(Some((at.page, None)), vec![], Some(hour(s)), Decided::Open)));
+        });
+    }
+
+    #[test]
+    fn a_step_that_was_proposed_holds_it() {
+        holds(Stays::Asks, |w, at| {
+            let mut plan = Plan::new(at.own, 0);
+            let mut step = Step::new(StepId::new(), "Write the page");
+            step.wishes = vec![Wish { from: Some(at.helper), what: What::New }];
+            plan.steps = vec![step];
+            w.write(|s| s.put_plan(plan));
+        });
+    }
+
+    #[test]
+    fn who_waits_for_a_command_or_a_test_stays() {
+        let tests = |serves| Some(Background { count: 1, names: vec!["cargo test".into()], serves });
+        holds(Stays::Waits, |w, at| w.is(at.own, |it| it.background = tests(false)));
+        holds(Stays::Waits, |w, at| w.is(at.helper, |it| it.background = tests(false)));
+        // A server of it would end.
+        holds(Stays::Waits, |w, at| w.is(at.own, |it| it.background = tests(true)));
+    }
+
+    #[test]
+    fn who_waits_for_a_helper_and_whom_another_waits_for_stay() {
+        let wait = |thing, upon| Wait { id: ItemId::new(), thing, upon: Some(upon), held: false, answer: None };
+        holds(Stays::Waits, |w, at| w.write(|s| s.put_wait(&wait(at.own, at.helper))));
+        holds(Stays::Waits, |w, at| w.write(|s| s.put_wait(&wait(at.own, ThingId::new()))));
+        holds(Stays::Waits, |w, at| w.write(|s| s.put_wait(&wait(ThingId::new(), at.own))));
+        // Somebody works for it who stands elsewhere.
+        holds(Stays::Waits, |w, at| {
+            let far = ThingId::new();
+            w.puts(far, thread(), None, WORKS);
+            w.write(|s| s.set_chain(far, nova_store::Chain { by: Some(at.own), depth: 1, hops: 0 }));
+        });
+    }
+
+    #[test]
+    fn what_nova_does_there_for_the_person_holds_it() {
+        holds(Stays::Waits, |w, at| {
+            let (what, thing) = ("Bring December back".into(), Some(at.own));
+            let it = Errand { id: ErrandId::new(), rev: 0, what, thing, state: Stands::AtIt, made: 0, touched: 0 };
+            w.write(|s| s.put_errand(it));
+        });
+    }
+
+    #[test]
+    fn who_waits_for_a_time_stays_until_then() {
+        holds(Stays::Later, |w, at| w.is(at.own, |it| it.again = Some(1)));
+        holds(Stays::Later, |w, at| {
+            let until = w.write(|s| Ok(hour(s)));
+            w.is(at.helper, |it| (it.mark, it.limit) = (Mark::Stopped, Some(AtLimit { until: Some(until) })));
+        });
+        // Nobody said when.
+        holds(Stays::Later, |w, at| {
+            w.is(at.own, |it| (it.mark, it.limit) = (Mark::Stopped, Some(AtLimit { until: None })))
+        });
+    }
+
+    #[test]
+    fn a_goal_holds_it_until_it_is_over() {
+        let goal = |is| Some(Goal { is, ..Goal::new("All tests are green".into()) });
+        for is in [Stage::Wished, Stage::Works, Stage::Asks(nova_model::AskId(Uuid::now_v7()))] {
+            holds(Stays::Goal, |w, at| w.is(at.own, |it| it.goal = goal(is)));
+        }
+        let mut w = World::new();
+        let at = w.at;
+        w.is(at.own, |it| it.goal = goal(Stage::Done));
+        assert_eq!(w.stays(), None);
+    }
+
+    #[test]
+    fn a_plan_at_work_holds_it() {
+        for state in [State::Works, State::Waits] {
+            holds(Stays::Goal, |w, at| {
+                let mut plan = Plan::new(at.own, 0);
+                plan.steps = vec![Step { state: state.clone(), ..Step::new(StepId::new(), "Write the page") }];
+                w.write(|s| s.put_plan(plan));
+            });
+        }
+    }
+
+    #[test]
+    fn unread_stays_and_of_helpers_only_whom_the_person_wrote_to() {
+        holds(Stays::Unread, |w, at| w.is(at.own, |it| it.mark = Mark::Fresh));
+        holds(Stays::Unread, |w, at| w.is(at.helper, |it| it.spoke = Some(1)));
+        // Before 0.0.9 nothing in its row said that somebody wrote there.
+        holds(Stays::Unread, |w, at| {
+            w.write(|s| s.add(at.helper, ItemId::new(), None, message(Sent::Taken)).map(drop))
+        });
+    }
+
+    #[test]
+    fn who_failed_stays_until_somebody_decides() {
+        holds(Stays::Failed, |w, at| w.is(at.own, |it| it.fails("It broke".into())));
+        holds(Stays::Failed, |w, at| w.is(at.helper, |it| it.fails("It broke".into())));
+        holds(Stays::Failed, |w, at| w.is(at.helper, |it| (it.mark, it.line) = (Mark::Seen, STOPPED.into())));
+        // The person goes on without it.
+        let mut w = World::new();
+        let at = w.at;
+        w.is(at.helper, |it| it.fails("It broke".into()));
+        w.is(at.helper, |it| it.pressed(true, 1));
+        assert_eq!(w.stays(), None);
+    }
+
+    #[test]
+    fn words_that_were_not_sent_hold_it() {
+        let draft = |thing, text: &str| Draft {
+            id: DraftId::of(thing, Uuid::now_v7()),
+            rev: 0,
+            thing,
+            on: "Phone".into(),
+            text: text.into(),
+            at: 0,
+        };
+        holds(Stays::Words, |w, at| w.write(|s| s.put_draft(draft(at.own, "And one more"))));
+        holds(Stays::Words, |w, at| w.write(|s| s.put_draft(draft(at.helper, "And one more"))));
+        holds(Stays::Words, |w, at| {
+            w.is(at.own, |it| it.waiting = Waiting { order: vec![ItemId::new()], ..Waiting::default() })
+        });
+    }
+
+    #[test]
+    fn a_program_that_runs_holds_it_and_so_does_not_knowing() {
+        holds(Stays::Runs, |w, at| w.programs.as_mut().unwrap().sessions = [at.own].into());
+        holds(Stays::Runs, |w, at| w.programs.as_mut().unwrap().sessions = [at.helper].into());
+        holds(Stays::Runs, |w, at| w.programs.as_mut().unwrap().terminals = [at.terminal].into());
+        // Its tab was closed, and it runs on.
+        holds(Stays::Runs, |w, at| {
+            w.is(at.terminal, |it| it.settle(true));
+            w.programs.as_mut().unwrap().terminals = [at.terminal].into();
+        });
+        // One that the person put beside it.
+        holds(Stays::Runs, |w, at| {
+            let theirs = ThingId::new();
+            w.puts(theirs, Kind::Terminal { shell: None }, None, Mark::Idle);
+            w.is(theirs, |it| it.with = Some(at.own));
+            w.programs.as_mut().unwrap().terminals = [theirs].into();
+        });
+        holds(Stays::Runs, |w, _| w.programs = None);
+    }
+
+    /// The real look, at real programs.
+    #[cfg(unix)]
+    #[test]
+    fn the_look_at_programs_finds_what_runs_in_a_shell_and_for_a_session() {
+        use std::{
+            os::unix::process::CommandExt,
+            process::{Child, Command, Stdio},
+            time::{Duration, Instant},
+        };
+        struct Ends(Child);
+        impl Drop for Ends {
+            fn drop(&mut self) {
+                // Nobody reads what is left of it, and its own child ends with the pipe.
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let shell = |script: &str| {
+            let mut bash = Command::new("bash");
+            bash.args(["-c", script]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+            Ends(bash.process_group(0).spawn().unwrap())
+        };
+        // One waits for the next command, in the other one a command waits for its words, in a group of its own.
+        let (rests, runs) = (shell("read line"), shell("set -m; cat <&0 & wait"));
+        let [idle, at_work, unknown] = std::array::from_fn(|_| ThingId::new());
+        let of = |thing, id| Shell { thing, program: (id, runs::born(id).unwrap_or(0)), plain: true };
+        let session = ThingId::new();
+        let mut marked = Command::new("sleep");
+        marked.arg("30").env(runs::SESSION, session.to_string()).process_group(0);
+        let _marked = Ends(marked.spawn().unwrap());
+        let shells = [
+            of(idle, rests.0.id()),
+            of(at_work, runs.0.id()),
+            Shell { thing: unknown, program: (u32::MAX, 1), plain: true },
+        ];
+        let begins = Instant::now();
+        let found = loop {
+            let found = Programs::of(&runs::Look::now(), &shells).expect("a look");
+            let all = found.terminals.contains(&at_work) && found.sessions.contains(&session);
+            if all || begins.elapsed() > Duration::from_secs(10) {
+                break found;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(found.terminals, [at_work, unknown].into(), "{shells:?}", shells = [idle, at_work, unknown]);
+        assert!(found.sessions.contains(&session));
+        // One command and no shell to type in runs as long as it is there.
+        let whole = Shell { plain: false, ..of(idle, rests.0.id()) };
+        assert_eq!(Programs::of(&runs::Look::now(), &[whole]).unwrap().terminals, [idle].into());
+    }
+
+    #[test]
+    fn what_an_agent_has_in_hand_holds_it() {
+        holds(Stays::Hand, |w, at| _ = w.needed.runs.insert(at.page));
+        holds(Stays::Hand, |w, at| _ = w.lent.insert(at.own));
+        // A shell at rest is there, and runs nothing.
+        let mut w = World::new();
+        let at = w.at;
+        w.needed.runs.insert(at.terminal);
+        assert_eq!(w.stays(), None);
+    }
+
+    #[test]
+    fn what_the_person_has_before_them_or_took_over_holds_it() {
+        holds(Stays::Seen, |w, at| _ = w.open.insert(at.own));
+        holds(Stays::Seen, |w, at| _ = w.open.insert(at.helper));
+        holds(Stays::Seen, |w, at| _ = w.needed.person.insert(at.page));
+        holds(Stays::Seen, |w, at| _ = w.needed.person.insert(at.terminal));
+    }
+
+    #[test]
+    fn a_page_that_is_open_in_a_window_holds_it() {
+        holds(Stays::Page, |w, at| _ = w.pages.insert(at.page));
+    }
+
+    #[test]
+    fn changes_that_are_not_in_the_project_hold_it() {
+        let copy = |is, changed| Some(Box::new(Copied { is, changed, ..Copied::default() }));
+        holds(Stays::Changes, |w, at| w.is(at.helper, |it| it.copy = copy(Copying::There, 3)));
+        holds(Stays::Changes, |w, at| w.is(at.helper, |it| it.copy = copy(Copying::Returns, 0)));
+        holds(Stays::Changes, |w, at| w.is(at.helper, |it| it.copy = copy(Copying::Goes(Who::Me), 3)));
+        // Nobody has counted them since its last turn.
+        holds(Stays::Changes, |w, at| {
+            w.is(at.helper, |it| (it.touched, it.copy) = (5, copy(Copying::There, 0)));
+        });
+        let mut w = World::new();
+        let at = w.at;
+        w.is(at.helper, |it| it.copy = copy(Copying::Taken, 3));
+        assert_eq!(w.stays(), None, "they are there");
+    }
+
+    #[test]
+    fn what_others_see_or_may_come_to_holds_it() {
+        let person = |name: &str| Person { id: PersonId(Uuid::now_v7()), name: name.into() };
+        let guest = || Guest { workspace: false, who: person("Guest"), may: May::Read, see: See::All, came: 0 };
+        let room = |thing, guests, shared| Room {
+            id: nova_model::RoomId::of(thing),
+            rev: 0,
+            thing,
+            owner: person("Owner"),
+            guests,
+            shared,
+            agents: None,
+            open: vec![],
+            me: None,
+        };
+        let grant = |thing, made, came| Grant {
+            thing,
+            space: None,
+            name: "Guest".into(),
+            may: May::Read,
+            see: See::All,
+            after: 0,
+            made,
+            came,
+        };
+        holds(Stays::Shared, |w, at| w.write(|s| s.put_room(room(at.own, vec![guest()], vec![]))));
+        // Only invited, and for ten minutes.
+        holds(Stays::Shared, |w, at| w.write(|s| s.keep("guest", Uuid::now_v7(), Some(&grant(at.own, s.now, None)))));
+        let mut w = World::new();
+        let at = w.at;
+        w.write(|s| s.keep("guest", Uuid::now_v7(), Some(&grant(at.own, s.now - 3_600_000, None))));
+        assert_eq!(w.stays(), None, "nobody came");
+        // Its terminal stands in the room of another session.
+        holds(Stays::Shared, |w, at| {
+            let other = ThingId::new();
+            let is = SharedIs::Terminal;
+            let it = Shared { id: ItemId::new(), is, name: "Build".into(), from: Some(at.terminal), open: true };
+            w.write(|s| {
+                s.put_room(room(other, vec![guest()], vec![it]))?;
+                s.keep("guest", Uuid::now_v7(), Some(&grant(other, 0, Some(1))))
+            });
+        });
+    }
+
+    #[test]
+    fn the_run_that_a_routine_is_at_stays() {
+        holds(Stays::Routine, |w, at| {
+            let new = Routine::new(RoutineId::new(), "Read the mail".into(), When::Every { minutes: 60 }, None, 0);
+            let run = Run {
+                thing: Some(at.own),
+                at: 0,
+                late: None,
+                day: None,
+                minute: None,
+                by: None::<Pick>,
+                took: None,
+                cost: None,
+                came: Came::Runs,
+            };
+            w.write(|s| s.put_routine(Routine { runs: vec![run], ..new }));
+        });
+    }
+
+    #[test]
+    fn what_is_pinned_stays() {
+        holds(Stays::Pinned, |w, at| w.is(at.own, |it| it.pinned = true));
+        holds(Stays::Pinned, |w, at| w.is(at.page, |it| it.pinned = true));
+    }
+
+    #[test]
+    fn only_a_session_of_the_person_goes_by_itself() {
+        let mut w = World::new();
+        let at = w.at;
+        for id in [at.nova, at.helper, at.page, at.terminal, ThingId::new()] {
+            assert_eq!(w.why(id), Some(Stays::Other));
+        }
+        w.is(at.own, |it| it.settle(true));
+        assert_eq!(w.stays(), Some(Stays::Other), "it is away");
+        // What Nova started for the person is a session like any other.
+        let theirs = ThingId::new();
+        w.puts(theirs, thread(), Some(at.nova), Mark::Seen);
+        assert_eq!(w.why(theirs), None);
+    }
+
+    #[test]
+    fn what_a_later_version_put_there_holds_it() {
+        holds(Stays::Unsure, |w, at| {
+            let new = ThingId::new();
+            w.puts(new, Kind::Unknown(serde_json::json!({"drawing": 1})), Some(at.own), Mark::Idle);
+        });
+    }
+
+    #[test]
+    fn a_store_that_does_not_answer_holds_it() {
+        let mut w = World::new();
+        w.write(|s| s.keep("guest", Uuid::now_v7(), Some(&"no grant at all")));
+        assert_eq!(w.stays(), Some(Stays::Unsure));
+    }
+}
