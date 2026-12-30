@@ -589,6 +589,15 @@ impl World {
         if let Some(it) = self.chat.twice() {
             return Some(format!("twice: {it:?}"));
         }
+        // These stand before all else at their place, and none where another row stands.
+        let mut places = HashMap::<_, usize>::new();
+        self.chat.slots.iter().for_each(|it| *places.entry(it.key()).or_default() += 1);
+        for it in self.chat.slots.iter().filter(|it| it.id.part == Part::Item) {
+            let talk = self.chat.item(it.id.item).is_some_and(|i| self.chat.is_letter(i));
+            if talk && (places[&it.key()] > 1 || it.key().1 >= HEAD) {
+                return Some(format!("another row at {:?} of {:?}", it.key(), it.id));
+            }
+        }
         // So do the rows of what sessions say to each other, one for each of them, and all that is in them. Any of these can be
         // gone to, and is seen whole then.
         for item in &self.chat.items {

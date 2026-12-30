@@ -1527,6 +1527,11 @@ fn an_answer_ends_its_question_and_stands_whole_and_what_waits_can_be_cancelled_
     w.act();
     let whole = |w: &World, of| row(w, of).unwrap().2;
     assert!(whole(&w, b).contains(&"pong\n\nDetails of it.".to_owned()), "{:?}", whole(&w, b));
+    let its = |it: &Is| matches!(it, Is::Passed { all, .. } if all[0].other == c);
+    let other = (0..).map(|at| w.app.desk.row(a, at).unwrap()).find(|it| its(&it.is)).unwrap().id;
+    w.app.desk.unfold(a, other);
+    w.act();
+    assert_eq!(whole(&w, c)[1], "is done. It said nothing.", "without its name, that is in the row");
     // Two of the same one that nobody heard yet.
     let late: Vec<_> =
         ["Wait with it.", "No, go on."].map(|it| w.all[0].add(a, said(b, it.into(), Sent::Waiting, vec![]))).into();
@@ -1673,6 +1678,126 @@ fn a_message_in_the_middle_of_steps_parts_them_nowhere() {
         all
     };
     assert_eq!(talk(true), talk(false));
+}
+
+/// A turn begins with a message to another session: that has its row, and the steps behind it theirs, while it works and after.
+#[test]
+fn a_message_before_the_first_step_is_none_of_the_steps() {
+    let mut w = Works::new();
+    let till = w.0.thread(0, "Till");
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.act();
+    w.add(asked(till, "Is it rounded?", None));
+    for n in 0..3 {
+        w.add(call(Tool::Read, &format!("{n}.ts"), None));
+    }
+    let reads = "  Reading 0.ts / Reading 1.ts / Reading 2.ts";
+    assert_eq!(w.sees(), ["> Till: Is it rounded? (1)", reads]);
+    w.says("Done.");
+    assert_eq!(w.sees(), ["> Till: Is it rounded? (1)", "  > Read 3 files", "\"Done.\""]);
+    shut(&mut w, Why::Done);
+    let fold = "Fold { took: 9000, about: \"Read 3 files\", open: false }";
+    assert_eq!(w.sees(), ["> Till: Is it rounded? (1)", fold, "\"Done.\""]);
+}
+
+/// One that never came stands whole, with the way to send it again, and in no row.
+#[test]
+fn a_message_that_was_not_sent_stands_whole() {
+    let mut w = Works::new();
+    let till = w.0.thread(0, "Till");
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.act();
+    w.says("I look.");
+    for sent in [Sent::NotSent, Sent::Unsure] {
+        w.add(letter(till, "Is it rounded?", sent));
+    }
+    let all = w.0.rows(w.1);
+    assert_eq!(all.iter().filter(|it| matches!(it, Is::Said { .. })).count(), 2, "{all:?}");
+}
+
+/// What it thought goes into the next work, also when a message came between the two.
+#[test]
+fn a_message_does_not_hold_a_thought_back_from_its_work() {
+    let talk = |with: bool| {
+        let mut w = Works::new();
+        let till = w.0.thread(0, "Till");
+        w.0.app.desk.go(View::Thing(w.1));
+        w.0.act();
+        w.add(Body::Thought { text: "The rows come twice.".into(), took: Some(400) });
+        w.says("I look at the reader.");
+        if with {
+            w.add(letter(till, "Is it rounded?", Sent::Taken));
+        }
+        w.add(call(Tool::Read, "b.ts", None));
+        w.says("There it is.");
+        let mut all = w.sees();
+        shut(&mut w, Why::Stopped);
+        all.extend(w.sees());
+        all.retain(|it| !it.contains("Till: "));
+        all
+    };
+    assert_eq!(talk(true), talk(false));
+}
+
+/// In Nova's own talk nothing is put together: a message of another session is no failure, no step and no row of a talk.
+#[test]
+fn novas_talk_has_no_rows_of_messages() {
+    let talk = |with: bool| {
+        let mut w = World::new(1);
+        let (nova, till) = (w.all[0].make_nova(), w.thread(0, "Till"));
+        w.app.desk.go(View::Thing(nova));
+        w.act();
+        let run = Some(RunId(w.all[0].id()));
+        let mut all = vec![call(Tool::Read, "a.ts", None), Body::Words { text: "Half".into(), done: true }];
+        if with {
+            all.insert(1, asked(till, "Is it rounded?", None));
+        }
+        all.push(Body::Ended(Ended { why: Why::Done, took: 60_000, ..Ended::default() }));
+        for body in all {
+            w.all[0].now += 20_000;
+            let item = w.all[0].item(nova, run, body);
+            w.all[0].write(vec![], vec![item]);
+            w.rest();
+        }
+        w.rows(nova).iter().map(|it| format!("{it:?}")).collect::<Vec<_>>()
+    };
+    let says = |steps| {
+        let fold = format!("Fold {{ took: 60000, about: \"{steps}\", open: false }}");
+        vec!["Words { text: \"Half\", live: false }".to_owned(), fold]
+    };
+    assert_eq!((talk(false), talk(true)), (says("1 step"), says("2 steps")));
+}
+
+/// The same message stands in both talks. From either one goes to it in the other, and from all messages to its very words.
+#[test]
+fn a_message_is_found_in_the_talk_of_who_said_it_and_of_who_got_it() {
+    let mut w = World::new(1);
+    let (a, b) = (w.thread(0, "Till"), w.thread(0, "Prices"));
+    w.all[0].add(a, Body::Words { text: "I ask.".into(), done: true });
+    let ask = asked(b, "Is it rounded?", None);
+    let Body::Did(did) = &ask else { panic!() };
+    let said = did.said.as_ref().unwrap().id;
+    let own = w.all[0].add(a, ask.clone());
+    // What a session is asked first of all stands there whole: that is no talk yet.
+    w.all[0].add(b, Body::Words { text: "I look at them.".into(), done: true });
+    let mut got = w.all[0].item(b, None, letter(a, "Is it rounded?\n\nAnd up or down?", Sent::Taken));
+    got.id = said;
+    w.all[0].write(vec![], vec![got]);
+    w.rest();
+    for (thing, item) in [(a, own), (b, said)] {
+        w.app.shows.clear();
+        w.app.desk.go_to_talk((thing, Some(said)));
+        w.act();
+        w.rest();
+        let at = w.app.shows.iter().find_map(|it| if let Show::At { row, .. } = it { Some(*row) } else { None });
+        assert_eq!((w.app.desk.front(), at), (View::Thing(thing), Some(1)), "{:?}", w.rows(thing));
+        let open = |w: &World| w.rows(thing).iter().any(|it| matches!(it, Is::Passed { open: true, .. }));
+        assert!(!open(&w), "nobody opened it");
+        w.app.desk.go_to_letter(a, (thing, Some(item)));
+        w.act();
+        w.rest();
+        assert!(open(&w), "its very words are what one went for: {:?}", w.rows(thing));
+    }
 }
 
 /// The turn ends while its messages are open, and one of them still waits: they stay open where one reads them, and it can be
