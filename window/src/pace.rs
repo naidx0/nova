@@ -60,7 +60,7 @@ pub fn words(doc: &mut Document) {
 
 /// Whether words come and come. Then each picture is drawn for those, and the system would save nothing with the signs.
 fn flows(doc: &Document) -> bool {
-    doc.state::<Words>(doc.root()).is_some_and(|it| doc.now - it.0 >= FLOWS && doc.now - it.1 < FLOWS)
+    doc.state::<Words>(doc.root()).is_some_and(|it| it.1 - it.0 >= FLOWS && doc.now - it.1 < FLOWS)
 }
 
 /// Whether nobody touched it for long. What changes by itself then does it in one picture.
