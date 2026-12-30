@@ -177,6 +177,27 @@ pub fn look_again(core: &mut Core) {
     }
 }
 
+/// Leaves out of a row what came before then. That it works or waits is so now, whenever that began.
+fn only_since(t: &mut Thing, then: Ms) {
+    // Who answers was chosen before they came. Who answers them stands in the talk.
+    (t.kind, t.asked, t.answers) = (Kind::Thread { pick: None }, None, None);
+    (t.role, t.steps, t.part) = (String::new(), 0, None);
+    // The sums of the hours do not tell what was when.
+    t.times.hours.clear();
+    t.times.last.retain(|it| it.until.is_none_or(|until| until > then));
+    t.times.last.iter_mut().for_each(|it| it.from = it.from.max(then));
+    if t.times.heard > 0 {
+        t.times.heard = t.times.heard.max(then);
+    }
+    (t.did, t.again) = (t.did.filter(|at| *at > then), t.again.filter(|at| *at > then));
+    // How it ended before. Words of a person move the time of one that had stopped, and it did not stop again.
+    let ended = t.times.last.is_empty() && (t.touched <= then || t.mark == Mark::Stopped);
+    if ended && !t.busy() {
+        (t.mark, t.limit) = (Mark::Idle, None);
+    }
+    (t.made, t.touched) = (t.made.max(then), t.touched.max(then));
+}
+
 impl Guest {
     pub fn welcome(&self, host: &Host) -> Down {
         // Never reuse the full computer's cached views or point at its main agent.
@@ -209,8 +230,12 @@ impl Guest {
                     (t.goal, t.call) = (None, None);
                     (t.allowed, t.forbidden) = (false, None);
                     t.waiting = nova_model::Waiting::default();
-                    if self.grant.cutoff(t.id) != Some(0) && !self.named.contains(&t.id) {
-                        t.name = "Room".into();
+                    if self.grant.cutoff(t.id) != Some(0) {
+                        if !self.named.contains(&t.id) {
+                            t.name = "Room".into();
+                        }
+                        let then = self.grant.since(t.id);
+                        only_since(&mut t, then);
                     }
                     t.times.later = None;
                     // It counts what was said before they came, too.
@@ -341,7 +366,8 @@ mod tests {
     fn guest(thing: ThingId, after: u64) -> Guest {
         let see = if after == 0 { See::All } else { See::FromNow };
         let may = nova_model::rooms::May::Read;
-        let grant = Grant { thing, space: None, name: String::new(), may, see, after, made: CAME, came: Some(CAME) };
+        let (name, made, begun) = (String::new(), CAME, Default::default());
+        let grant = Grant { thing, space: None, name, may, see, after, made, begun, came: Some(CAME) };
         Guest {
             id: PersonId::new(),
             grant,
