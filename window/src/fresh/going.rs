@@ -117,7 +117,10 @@ fn in_sight(nova: &Nova) -> Vec<ThingId> {
     }
     let new = |view: View| if let View::New(new) = view { Some(new) } else { None };
     let all = nova.desk.tab().into_iter().flat_map(|tab| tab.panes()).filter_map(|it| new(it.view));
-    all.filter(|new| nova.desk.side_for(*new).is_none() && super::ways(nova, *new).is_empty()).collect()
+    let shown = |new: &ThingId| {
+        super::beside(nova, *new).is_none() && !pages::begins(nova, *new) && super::ways(nova, *new).is_empty()
+    };
+    all.filter(shown).collect()
 }
 
 /// Looks at the computer only while somebody sees it. Gives when the next look is due.

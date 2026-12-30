@@ -330,6 +330,12 @@ fn no_new_tab_in_sight_costs_nothing() {
     assert!(going::looks(&s.window.nova) > before, "beside a session it is in sight");
     s.window.nova.act(|d| d.fill(pane));
     rests(&mut s, "a session fills the room");
+    fresh(&mut s);
+    s.types("a cup of tea");
+    rests(&mut s, "what one types stands there instead");
+    fresh(&mut s);
+    s.press("#new-page");
+    rests(&mut s, "it is to be a page");
     for _ in 0..10 {
         fresh(&mut s);
         s.key(Key::Char('w'), CTRL);
@@ -337,6 +343,23 @@ fn no_new_tab_in_sight_costs_nothing() {
     }
     s.window.nova.act(|d| d.go(talk));
     rests(&mut s, "all of them are closed");
+}
+
+/// In two columns there is no room for all: whose it is gives way, and what it is called stays whole.
+#[test]
+fn what_it_is_called_goes_before_whose_it_is() {
+    let mut s = Screen::new();
+    let cups = begins(&mut s, "Cups in the list", "wait");
+    fresh(&mut s);
+    let wide = |s: &mut Screen, many: u16| {
+        let others = (1..=many).map(|it| runs(&format!("s{it}"), Some((4000 + it, "")), None)).collect();
+        hears(s, vec![job(2, cups, "cargo watch -x test", None)], others);
+        let name =
+            s.all(".now-on .goes-first").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("cargo"));
+        s.rect(name.expect("the command"))[2]
+    };
+    let whole = wide(&mut s, 0);
+    assert!((wide(&mut s, 5) - whole).abs() < 6.0, "{} of {whole}", wide(&mut s, 5));
 }
 
 /// Every five seconds while a new tab is in sight, and never else.
@@ -398,7 +421,7 @@ fn a_window_that_nobody_touches_asks_seldom_what_goes_on() {
 #[test]
 #[ignore = "leaves pictures for somebody to look at"]
 fn pictures_of_what_goes_on_under_a_new_tab() {
-    each_time(|s, many| {
+    let looks = |s: &mut Screen, many: usize| {
         for look in LOOKS {
             s.window.nova.act(|d| _ = d.set("frame", look));
             for wide in [1440.0, 900.0, 480.0] {
@@ -414,5 +437,11 @@ fn pictures_of_what_goes_on_under_a_new_tab() {
                 }
             }
         }
-    });
+    };
+    let mut s = Screen::new();
+    s.window.nova.act(|d| d.set("frame", "gray"));
+    fresh(&mut s);
+    hears(&mut s, vec![], vec![]);
+    looks(&mut s, 0);
+    each_time(looks);
 }
