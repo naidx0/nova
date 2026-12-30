@@ -310,6 +310,140 @@ fn in_a_narrow_window_escape_takes_the_list_away_again() {
     assert_eq!(s.window.nova.desk.front(), View::Control);
 }
 
+/// How bright the window is at this point.
+fn bright(s: &mut Screen, (x, y): (f32, f32)) -> u32 {
+    let image = s.image();
+    let part = image.width as f32 / s.window.ui.viewport.w;
+    let at = (y * part) as u32 * image.width + (x * part) as u32;
+    image.pixels[at as usize].0[..3].iter().map(|it| u32::from(*it)).sum()
+}
+
+/// The list lies over the window there, and the light lies over the list. A row does not show what one can press on it, for
+/// the hand is full.
+#[test]
+fn in_a_narrow_window_the_light_is_seen_on_the_list() {
+    let (mut s, _) = at_480(empty_place);
+    s.run(400.0);
+    let light = s.one(".lands");
+    let [x, y, _, high] = s.rect(light);
+    // Away from the hand, and from what it holds.
+    let (inside, beside) = ((x + 12.0, y + high - 20.0), (x + 12.0, y - 2.0));
+    let (lit, dark) = (bright(&mut s, inside), bright(&mut s, beside));
+    assert!(lit > dark + 15, "{lit} in the light and {dark} over it");
+    let to = line_in(&mut s);
+    moves_to(&mut s, to);
+    s.run(400.0);
+    let can = s.one(".left.over .session .can");
+    let opacity = s.window.ui.node(can).style().computed.number(stencil_ui::css::Property::Opacity);
+    assert!(opacity.is_some_and(|it| it < 0.01), "the hand is full: {opacity:?}");
+}
+
+/// Nova stands on top of the list, and it is a row like any other: it gets the letter, and one stays where one is.
+#[test]
+fn nova_on_top_of_the_list_takes_a_letter_like_any_session() {
+    let mut s = beside_a_session();
+    let row = row_of(&s, "The boat");
+    let tile = s.one("#nova-tile");
+    let (from, to) = (middle(&mut s, row), middle(&mut s, tile));
+    s.carries(from, to);
+    assert_eq!(s.says(".gives-to"), "Give to Nova");
+    let light = s.one(".lands");
+    assert_eq!(s.rect(light), s.rect(tile));
+    lets_go(&mut s, to);
+    let nova = s.window.nova.desk.nova().unwrap();
+    assert_eq!(s.window.nova.desk.paper(nova).files.len(), 1);
+    assert_eq!((s.window.nova.desk.front(), s.window.nova.note()), (View::Control, Some("Given to Nova")));
+}
+
+/// A session that was put away takes it as well, says that it comes back with it, and does. Brought back it is put away again.
+#[test]
+fn a_settled_session_takes_a_letter_and_comes_back_with_it() {
+    let mut s = beside_a_session();
+    let thing = thing_of(&s, s.one(".session .what"));
+    let name = name_of(&s, thing);
+    s.window.nova.act(|d| d.settle(thing, true));
+    s.until("it is settled", |s| s.all("#settled").len() == 1);
+    s.press("#settled");
+    s.run(400.0);
+    let settled = |s: &Screen| s.window.nova.desk.thing(thing).unwrap().settled;
+    assert!(settled(&s));
+    let (row, line) = (row_of(&s, "The boat"), s.one(".session .what"));
+    let (from, to) = (middle(&mut s, row), middle(&mut s, line));
+    s.carries(from, to);
+    assert_eq!(s.says(".gives-to"), format!("Give to {name}, back from Settled"));
+    assert!(settled(&s), "nothing happens before one lets go");
+    lets_go(&mut s, to);
+    s.run(400.0);
+    assert_eq!((settled(&s), s.window.nova.desk.paper(thing).files.len()), (false, 1));
+    assert_eq!(s.window.nova.desk.front(), View::Control, "one stays where one is");
+    s.press("#note-undo");
+    s.run(400.0);
+    assert_eq!((settled(&s), s.window.nova.desk.paper(thing).files.len()), (true, 0));
+}
+
+/// At the left edge of a window that has no room for the list it comes as well, after the same time, and goes with the hand.
+#[test]
+fn held_at_the_left_edge_the_list_comes_and_goes_again() {
+    let mut s = beside_a_session();
+    s.window.ui.set_viewport(480.0, 900.0, 1.0);
+    s.run(600.0);
+    let row = row_of(&s, "The boat");
+    let (from, edge) = (middle(&mut s, row), (3.0, 500.0));
+    s.carries(from, edge);
+    assert_eq!(s.says(".gives-to"), "Hold still for the sessions");
+    s.run(300.0);
+    assert!(s.all(".left.over").is_empty(), "somebody only passes there");
+    s.run(400.0);
+    assert_eq!((s.all(".left.over").len(), s.all(".carried.gives").len()), (1, 1));
+    s.run(300.0);
+    let to = line_in(&mut s);
+    moves_to(&mut s, to);
+    let thing = thing_of(&s, s.one(".left.over .session .what"));
+    lets_go(&mut s, to);
+    s.run(400.0);
+    assert_eq!((s.all(".left.over").len(), s.window.nova.desk.paper(thing).files.len()), (0, 1));
+}
+
+/// While one pane fills the window there is no list either.
+#[test]
+fn held_at_the_left_edge_the_list_comes_over_a_pane_that_fills_the_window() {
+    let mut s = beside_a_session();
+    let session = s.one(".session .what");
+    let thing = thing_of(&s, session);
+    s.press_with(session, PointerButton::Primary);
+    s.run(400.0);
+    s.key(Key::Enter, Modifiers { primary: true, shift: true, ..Modifiers::default() });
+    s.run(600.0);
+    s.key(Key::Char('i'), Modifiers { primary: true, ..Modifiers::default() });
+    s.until("its letters", |s| s.all(".small .mail-one").len() == 3);
+    s.run(400.0);
+    assert!(s.window.nova.large() && s.sees(".session").is_empty(), "nothing is beside it");
+    let row = row_of(&s, "The boat");
+    let (from, edge) = (middle(&mut s, row), (3.0, 500.0));
+    s.carries(from, edge);
+    assert_eq!(s.says(".gives-to"), "Hold still for the sessions");
+    s.run(700.0);
+    s.run(400.0);
+    let line = s.one(".session .what");
+    let to = middle(&mut s, line);
+    moves_to(&mut s, to);
+    assert_eq!(s.says(".gives-to"), format!("Give to {}", name_of(&s, thing)));
+    lets_go(&mut s, to);
+    s.run(800.0);
+    assert_eq!((s.sees(".session").len(), s.window.nova.desk.paper(thing).files.len()), (0, 1), "it goes again");
+}
+
+/// With the list beside it the edge is no place of its own.
+#[test]
+fn with_the_list_there_the_left_edge_brings_nothing() {
+    let mut s = beside_a_session();
+    let row = row_of(&s, "The boat");
+    let from = middle(&mut s, row);
+    s.carries(from, (3.0, 500.0));
+    s.run(700.0);
+    assert!(s.all(".left.over").is_empty() && !s.says(".gives-to").contains("Hold still"), "{}", s.says(".carries"));
+}
+
 /// The newest last.
 const POST: [(&str, &str, bool); 7] = [
     ("The harbour", "Your berth from May on", true),
