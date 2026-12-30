@@ -296,6 +296,11 @@ fn the_way_to_the_end_and_what_is_kept_leave_the_figures_free() {
             let (y, most) = (s.window.ui.node(scroll).scroll.y, s.window.ui.max_scroll(scroll).y);
             let took: Vec<_> = s.all(".took").into_iter().map(|it| (s.rect(it), s.window.ui.attr(it, "aria-expanded").and_then(|it| it.text()).map(|it| it.into_owned()))).collect();
             let (all, box_, up) = (s.rect(scroll), s.rect(s.one(".box")), s.all(".looks-up").len());
+            let it = thing(s);
+            for (n, row) in s.window.nova.desk.row_ids(it).enumerate() {
+                let is = s.window.nova.desk.row(it, n).map(|it| format!("{:?}", it.is)).unwrap_or_default();
+                println!("PROBE {when} row {n} {:?} v{} {}", row.0, row.1, is.chars().take(150).collect::<String>());
+            }
             println!("PROBE {when}: y {y} of {most}, took {took:?}, in {all:?}, box {box_:?}, up {up}");
         };
         look(&mut s, "before");
