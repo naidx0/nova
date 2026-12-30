@@ -771,7 +771,7 @@ fn room_names_all_agents_stand_behind_the_letters_that_found_them() {
     s.run(48.0);
     assert_eq!((in_box(s, thing).as_str(), s.sees(".name-row .is")), ("@", vec!["Pretend".to_owned()]));
     s.key(Key::Enter, Modifiers::default());
-    assert_eq!(in_box(s, thing), "@Pretend ");
+    assert_eq!(in_box(s, thing), "@pretend ");
 }
 
 /// `@agent` says all that it has to, also beside somebody whose name begins with it.
