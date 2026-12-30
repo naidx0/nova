@@ -101,6 +101,11 @@ fn message(by: Who, text: String, sent: Sent) -> Body {
     Body::Said(Said { by, text, files: vec![], pick: None, sent, answers: vec![], left_out: false })
 }
 
+fn answer(to: ItemId, l: &mut Luck) -> nova_model::Answered {
+    let from = ThingId(id(900 + l.to(2)));
+    nova_model::Answered { to, from, last: None, why: Some(Why::Done), line: "It is".into() }
+}
+
 fn asks(l: &mut Luck) -> Body {
     let n = l.to(1 << 30);
     let kind = if l.to(2) == 0 {
@@ -177,11 +182,16 @@ fn body(l: &mut Luck, nova: bool, only: bool) -> Body {
         }
         26 => {
             let by = [ThingId(id(ME)), ThingId(id(901))][l.to(2) as usize];
-            message(
-                Who::Agent(by),
-                if l.to(3) == 0 { nova_model::TAKES_OVER.into() } else { "It is done".into() },
-                Sent::Taken,
-            )
+            let text = if l.to(3) == 0 { nova_model::TAKES_OVER } else { "It is done" };
+            let mut it = message(Who::Agent(by), text.into(), Sent::Taken);
+            // Several can answer at once, and one of them more than one question.
+            if let Body::Said(said) = &mut it
+                && by.0 == id(ME)
+            {
+                let answers = l.to(4);
+                said.answers = (0..answers).map(|_| answer(ItemId(id(80_000 + l.to(9_999))), l)).collect();
+            }
+            it
         }
         27 => asks(l),
         28 => Body::Plan(Plan::default()),
@@ -411,8 +421,7 @@ impl World {
             Op::PressAny(s) if !self.chat.items.is_empty() => {
                 let l = &mut Luck(s);
                 let item = self.chat.items[l.to(self.chat.items.len() as u64) as usize].id;
-                let part = [Part::Rest, Part::Fold, Part::Item, Part::Kind, Part::Chapter, Part::Job]
-                    [l.to(6) as usize];
+                let part = [Part::Rest, Part::Fold, Part::Item, Part::Kind, Part::Chapter, Part::Job][l.to(6) as usize];
                 self.chat.unfold(RowId { item, part });
             }
             Op::Type(s) => {
@@ -579,6 +588,19 @@ impl World {
     fn wrong(&mut self) -> Option<String> {
         if let Some(it) = self.chat.twice() {
             return Some(format!("twice: {it:?}"));
+        }
+        // So do the rows of what sessions say to each other, one for each of them, and all that is in them. Any of these can be
+        // gone to, and is seen whole then.
+        for item in &self.chat.items {
+            let Some(Is::Passed { all, .. }) = self.chat.talks_at(item, true) else { continue };
+            let (mut others, mut said) = (HashSet::new(), HashSet::new());
+            if let Some(it) = all.iter().find(|it| !others.insert(it.other)) {
+                return Some(format!("twice in {}: {:?}", item.n, it.other));
+            }
+            let mut one = all.iter().flat_map(|it| &it.all).map(|it| (it.0.id, it.0.answer));
+            if let Some(it) = one.find(|it| !said.insert(*it)) {
+                return Some(format!("said twice in {}: {it:?}", item.n));
+            }
         }
         // Whoever only follows the splices has the same rows.
         for it in self.chat.splices() {

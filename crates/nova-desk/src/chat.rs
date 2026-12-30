@@ -3089,6 +3089,69 @@ mod tests {
         stands_once(&mut chat, (1..).zip(all).map(|(n, body)| item(n, 1, Some(1), body)).collect());
     }
 
+    /// What a list in the window knows them by: each row of a talk with another session, and each message in it.
+    fn names_of(chat: &Chat) -> Vec<(RowId, Vec<ThingId>, Vec<(ItemId, bool)>)> {
+        let one = |id: RowId| {
+            let Is::Passed { all, .. } = chat.talks_at(chat.item(id.item)?, true)? else { return None };
+            let said = all.iter().flat_map(|it| &it.all).map(|it| (it.0.id, it.0.answer)).collect();
+            Some((id, all.iter().map(|it| it.other).collect(), said))
+        };
+        chat.slots.iter().filter(|it| it.id.part == Part::Item).filter_map(|it| one(it.id)).collect()
+    }
+
+    fn answers(of: &[(u64, u64)]) -> Body {
+        let one = |&(from, to): &(u64, u64)| nova_model::Answered {
+            to: ItemId(id(to)),
+            from: ThingId(id(from)),
+            last: None,
+            why: Some(Why::Done),
+            line: "Done".into(),
+        };
+        let (by, answers) = (Who::Agent(ThingId(id(0))), of.iter().map(one).collect());
+        let (text, sent) = ("All of it".into(), Sent::Taken);
+        Body::Said(Said { by, text, files: vec![], pick: None, sent, answers, left_out: false })
+    }
+
+    /// The same one twice in a turn, before and behind words, and once more in the next.
+    #[test]
+    fn the_same_session_has_a_row_of_its_own_name_in_each_turn() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let ends = || Body::Ended(Ended::default());
+        let words = |text: &str| Body::Words { text: text.into(), done: true };
+        let all = [
+            call(Tool::Read, CallState::Done),
+            answers(&[(950, 1)]),
+            words("I go on."),
+            call(Tool::Run, CallState::Done),
+            answers(&[(950, 2), (951, 3)]),
+            words("That was it."),
+            ends(),
+            call(Tool::Read, CallState::Done),
+            answers(&[(950, 4)]),
+            words("And this."),
+            ends(),
+        ];
+        let run = |n| Some(if n < 8 { 1 } else { 2 });
+        stands_once(&mut chat, (1..).zip(all).map(|(n, body)| item(n, 1, run(n), body)).collect());
+        let names = names_of(&chat);
+        let whose: Vec<_> = names.iter().flat_map(|it| &it.1).map(|it| it.0.as_u128() - 1).collect();
+        assert_eq!(whose, [950, 951, 950], "{names:?}");
+    }
+
+    /// Two that were put to work here answer in one go, and the first of them two questions. Whoever goes to that message sees
+    /// it whole, with one row for each of the two.
+    #[test]
+    fn one_that_answers_two_questions_around_another_has_one_row() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let all = [put_to_work(1), put_to_work(2), answers(&[(901, 1), (902, 2), (901, 3)])];
+        chat.take((1..).zip(all).map(|(n, body)| item(n, 1, Some(1), body)).collect());
+        chat.unfold(RowId { item: chat.at(3).expect("the answers").id, part: Part::Item });
+        let names = names_of(&chat);
+        let [(_, others, said)] = &names[..] else { panic!("{names:?}") };
+        assert_eq!(others, &[901, 902].map(|n| ThingId(id(n))));
+        assert_eq!(said, &[(1, true), (3, true), (2, true)].map(|(n, it)| (ItemId(id(n)), it)));
+    }
+
     #[test]
     fn a_question_that_is_still_open_stands_once_in_an_opened_turn() {
         let mut chat = Chat::new(ThingId(id(0)), false);
