@@ -1997,6 +1997,7 @@ fn each_agent_has_its_makers_update_and_sign_out_behind_the_three_dots() {
 fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
     let omp = |models: &[&str]| json!([{"name": "omp", "label": "OMP", "version": "19.9.0", "signed_in": !models.is_empty(), "sign_in": "echo login", "can": {"signs_out": false}, "no_model": true, "models": models}]);
+    const CLAUDE: &str = "ClaudeNot permitted by Anthropic";
     let (gpt, opus) = ("openai-codex/gpt-6.2-sol", "anthropic/claude-opus-5-6");
     let mut s = Screen::with(|data| tells(data, "agents.json", &omp(&[])));
     let folder = s.folder().to_owned();
@@ -2013,8 +2014,8 @@ fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
     };
     s.until("what it needs", |s| hears(s, "OMP, has nothing to use yet, needs you"));
     for (press, plan, begins, models, says) in [
-        ("Choose", 0, ["ChatGPTYour plan", "ClaudeYour plan"], &[gpt][..], "OMP, uses ChatGPT"),
-        ("Add a plan", 1, ["ChatGPTSigned in", "ClaudeYour plan"], &[gpt, opus], "OMP, uses ChatGPT and Claude"),
+        ("Choose", 0, ["ChatGPTYour plan", CLAUDE], &[gpt][..], "OMP, uses ChatGPT"),
+        ("Add a plan", 1, ["ChatGPTSigned in", CLAUDE], &[gpt, opus], "OMP, uses ChatGPT and Claude"),
     ] {
         assert_eq!(s.says("#program-1 [data-does=\"does\"]"), press);
         s.press("#program-1 [data-does=\"does\"]");
@@ -2035,6 +2036,43 @@ fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
     s.choose("Sign out of ChatGPT");
     assert_eq!(crate::terminal::tests::first(&s), ["echo auth-broker logout openai-codex"]);
     comes_about(&mut s, &[opus], "OMP, uses Claude");
+}
+
+/// OMP takes a key wherever it finds one, and counted as signed in there. One could not sign in, and never got out.
+#[test]
+fn omp_says_who_goes_by_a_key_and_one_can_sign_in_there() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let omp = |router: &str| {
+        let models = json!(["openai-codex/gpt-6.2-sol", {"name": "openrouter/twin", "label": format!("{router} / Twin")}]);
+        json!([{"name": "omp", "label": "OMP", "version": "19.9.0", "signed_in": true, "sign_in": "echo login", "can": {"signs_out": false}, "no_model": true, "models": models}])
+    };
+    let mut s = Screen::with(|data| tells(data, "agents.json", &omp("OpenRouter by key")));
+    let folder = s.folder().to_owned();
+    connected(&mut s);
+    s.until("what it uses", |s| hears(s, "OMP, uses ChatGPT and OpenRouter by key"));
+    s.press("#program-1 .entry");
+    s.press("#program-1 [data-does=\"more\"]");
+    s.run(300.0);
+    let menu = s.each(".pop:not(.closing) .mi");
+    let out: Vec<_> = menu.iter().filter(|it| it.starts_with("Sign out")).collect();
+    assert_eq!(out, ["Sign out of ChatGPT"], "{menu:?}");
+    s.key(stencil_ui::Key::Escape, Default::default());
+    s.run(300.0);
+    s.press("#program-1 [data-does=\"does\"]");
+    s.run(300.0);
+    let menu = s.each(".pop:not(.closing) .mi");
+    assert_eq!((&*menu[0], &*menu[4]), ("ChatGPTSigned in", "OpenRouterPay by use"));
+    let router = s.all(".pop:not(.closing) .mi")[4];
+    s.press_with(router, PointerButton::Primary);
+    s.until("the sign-in", |s| crate::terminal::tests::first(s) == ["echo login openrouter"]);
+    s.jump(5.0);
+    s.run(500.0);
+    assert_eq!(s.all(".term").len(), 1, "the key alone is no sign-in");
+    tells(&folder, "agents.json", &omp("OpenRouter"));
+    s.jump(5.0);
+    s.until("its terminal goes", |s| s.all(".term").is_empty());
+    connected(&mut s);
+    s.until("it is signed in", |s| hears(s, "OMP, uses ChatGPT and OpenRouter"));
 }
 
 /// Its own page has each of these in two presses. What is not here is asked for first, so that nothing calls for the person.

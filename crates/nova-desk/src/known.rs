@@ -349,16 +349,31 @@ mod tests {
         }
     }
 
+    fn model(id: &str, label: &str) -> nova_model::ModelInfo {
+        nova_model::ModelInfo { id: id.into(), label: label.into(), efforts: vec![], usual: None, is: None }
+    }
+
+    /// With its key in the environment a sign-in that failed was done at once, and one that was over never went away.
+    #[test]
+    fn who_goes_by_a_key_there_is_not_signed_in() {
+        let models = [("openai-codex/gpt", "ChatGPT / GPT"), ("openrouter/twin", "OpenRouter by key / Twin")];
+        let models = models.map(|(id, label)| model(id, label)).into();
+        let it = AgentInfo { name: "omp".into(), sign_in: "omp login".into(), models, ..AgentInfo::default() };
+        assert_eq!(used(&it), [("openai-codex", "ChatGPT".to_owned()), ("openrouter", "OpenRouter by key".into())]);
+        for (command, so) in [
+            ("login openai-codex", true),
+            ("login openrouter", false),
+            ("auth-broker logout openai-codex", false),
+            ("auth-broker logout openrouter", true),
+        ] {
+            assert_eq!(is_so(&it, &format!("omp {command}")), Some(so), "{command}");
+        }
+    }
+
     /// The terminal of a sign-in goes when it has come about. OMP could answer already, so that says nothing of a second one.
     #[test]
     fn what_omp_uses_its_models_say_and_each_is_signed_in_to_and_out_of_by_itself() {
-        let model = |id: &str| nova_model::ModelInfo {
-            id: id.into(),
-            label: id.into(),
-            efforts: vec![],
-            usual: None,
-            is: None,
-        };
+        let model = |id: &str| model(id, id);
         let models = ["anthropic/claude-opus-5-6", "openai-codex/gpt-6.2-sol", "anthropic/claude-fable-5-2"].map(model);
         let mut it = AgentInfo { name: "omp".into(), models: models.into(), ..AgentInfo::default() };
         assert_eq!(used(&it), [("anthropic", "Claude".to_owned()), ("openai-codex", "ChatGPT".into())]);

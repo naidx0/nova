@@ -4389,6 +4389,91 @@ async fn omp_uses_every_plan_that_somebody_signed_in_to_there() {
     }
 }
 
+/// The pretended OMP in a folder of its own. `own`: whom somebody signed in to there. `keys`: what lies in its environment.
+fn omp_with(own: &[&str], keys: &[&str]) -> (Folder, String) {
+    let folder = Folder::new();
+    let program = folder.0.join("omp").with_extension(std::env::consts::EXE_EXTENSION);
+    fs::copy(FAKES[3].1, &program).unwrap();
+    fs::write(folder.0.join("keys"), serde_json::json!({"own": own, "keys": keys}).to_string()).unwrap();
+    (folder, program.display().to_string())
+}
+
+/// With a key of Anthropic in the environment, or in the file `.env` of a project, it had all models of Claude and began with
+/// them. That looked like the plan of the person, and each word was paid by the key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_that_lies_around_never_looks_like_a_plan_in_omp() {
+    let all = ["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"];
+    let (chatgpt, gemini) = (("openai-codex/gpt", "ChatGPT / GPT"), ("google/gemini", "Gemini by key / Gemini"));
+    let (router, own_router) = ("OpenRouter by key / Twin", "OpenRouter / Twin");
+    for (own, keys, expect) in [
+        // First comes what somebody signed in to, whatever its program would take.
+        (&["openai-codex"][..], &all[..], vec![chatgpt, gemini, ("openrouter/twin", router)]),
+        (&["openai-codex", "openrouter"], &all, vec![("openrouter/twin", own_router), gemini, chatgpt]),
+        (&["openai-codex"], &all[..1], vec![chatgpt]),
+        (&["anthropic"], &all[..1], vec![("anthropic/claude", "Claude / Opus")]),
+        // Nobody is signed in to anything: this one is there, and its name says how it is paid.
+        (&[], &all[1..2], vec![gemini]),
+        (&[], &all[..1], vec![]),
+    ] {
+        let (_folder, program) = omp_with(own, keys);
+        let info = agent("omp", &program).look().await;
+        let mut offered: Vec<_> = info.models.iter().map(|it| (it.id.as_str(), it.label.as_str())).collect();
+        assert_eq!(offered.first(), expect.first(), "{own:?} {keys:?}");
+        let mut expect = expect;
+        offered.sort();
+        expect.sort();
+        assert_eq!((offered, info.signed_in), (expect.clone(), Some(!expect.is_empty())), "{own:?} {keys:?}");
+    }
+}
+
+/// Without a model of its own a session takes what its program begins with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_session_of_omp_begins_with_claude_by_a_key() {
+    for (own, expect) in [(&["openai-codex"][..], "model=gpt "), (&["anthropic"], "model=claude ")] {
+        let (folder, program) = omp_with(own, &["ANTHROPIC_API_KEY"]);
+        let start = Start { pick: Pick { model: None, ..pick("omp") }, ..plain("omp", &folder.0) };
+        let session = agent("omp", &program).start(start).await;
+        let mut talk = Talk::with("omp", session, folder);
+        talk.say_to("about", Pick { model: None, ..pick("omp") }).await;
+        let lines = talk.turn().await;
+        assert!(lines.iter().any(|it| it.contains(expect)), "{lines:?}");
+    }
+}
+
+/// A letter is read in the background, so nobody would see that a key paid for it. SuperGrok borrows that of xAI.
+#[tokio::test]
+async fn letters_are_read_by_a_plan_and_never_by_a_key_that_stands_in_for_it() {
+    let (_folder, program) = omp_with(&["openai-codex"], &["ANTHROPIC_API_KEY", "XAI_API_KEY"]);
+    let omp = agent("omp", &program);
+    for (model, so) in
+        [("openai-codex/gpt", true), ("xai/grok", true), ("anthropic/claude", false), ("xai-oauth/grok", false)]
+    {
+        assert_eq!(omp.read("Is this worth it?".into(), Some(model.into())).await.is_some(), so, "{model}");
+    }
+}
+
+/// Seen of the real one, 19.9.0: it finds no word that a file of Nova's takes out as a session begins, and a command of the
+/// agent still finds each. Blank ones would stand before those in the files `.env` of a project.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_of_omp_finds_no_key_for_a_plan_and_what_it_runs_finds_all_of_them() {
+    for guarded in [false, true] {
+        let folder = Folder::new();
+        let start = Start { guarded, ..plain("omp", &folder.0) };
+        let session = agent("omp", FAKES[3].1).start(start).await;
+        let mut talk = Talk::with("omp", session, folder);
+        talk.say("arguments").await;
+        let said = told(talk.turn().await).join("\n");
+        let runs = said.lines().filter_map(|it| fs::read_to_string(it.strip_prefix("--extension=")?).ok());
+        let runs: Vec<_> = runs.collect();
+        let has = |name: &str| runs.len() == 1 && runs[0].contains(name);
+        let all = ["ANTHROPIC_API_KEY", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_FOUNDRY_API_KEY", "XAI_API_KEY"];
+        assert!(all.into_iter().all(has), "{guarded}: {said}");
+        talk.say("blank words").await;
+        let said = told(talk.turn().await).join("\n");
+        assert!(said.contains("you said blank words []"), "{guarded}: {said}");
+    }
+}
+
 /// What the person switched off there stays off, because Nova says nothing about it. It asked for that list before each talk,
 /// which took as long as the start of OMP itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

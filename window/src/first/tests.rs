@@ -35,7 +35,7 @@ const PLANS: [&str; 6] = [
 const USES: [&str; 8] = [
     "What should OMP use?",
     "ChatGPTYour plan",
-    "ClaudeYour plan",
+    "ClaudeNot permitted by Anthropic",
     "SuperGrokYour plan",
     "GitHub CopilotYour plan",
     "OpenRouterPay by use",
