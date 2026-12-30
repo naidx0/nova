@@ -3,7 +3,10 @@
 use crate::house::{Seat, here};
 use nova_agents::{Acp, Agent, Claude, Codex, process::Home};
 use nova_host::{Limits, Options, Within};
-use nova_model::{Down, Get, Got, Up, health::Logged};
+use nova_model::{
+    Down, Get, Got, Up,
+    health::{Logged, Ran},
+};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -256,6 +259,7 @@ async fn what_devin_wrote_down_counts_once_and_its_sign_in_is_not_opened() {
     let one = &all.elsewhere[0];
     assert_eq!((one.cached, one.kept, one.price), (1_400, 4, None), "nobody knows what this model costs");
     assert!(one.untold.thought && one.untold.kept && !one.untold.cached);
+    assert_eq!(all.sessions.iter().map(|it| it.many).sum::<u64>(), 2);
     says("two", "c", Value::Null);
     assert_eq!(by_model(&asks(&mut w, 2).await, "devin")["swe-2-max"], 49);
     let mut there: Vec<_> = fs::read_dir(home.join("cli")).unwrap().map(|it| it.unwrap().file_name()).collect();
@@ -428,6 +432,31 @@ async fn conversations_in_the_profile_of_another_program_count_once_and_nothing_
     let all = all.expect("it opened the sign-in, or never ended");
     assert_eq!(by_model(&all, "antigravity"), [("gemini-neon".to_owned(), 17)].into());
     assert_eq!(before, after, "nothing was left there");
+}
+
+/// Each once, over all days and models, also the one that goes on from another.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_counts_once_in_the_quarter_in_which_it_was_used_last() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path().join("claude");
+    let at = |session: &str, n: u64, model: &str, when: &str| {
+        let mut line = claude(session, n, model)[1].clone();
+        line["timestamp"] = when.into();
+        line
+    };
+    let [first, last] = ["2026-12-19T09:14:59Z", "2026-12-20T09:20:00Z"];
+    puts(
+        &home.join("projects/a.jsonl"),
+        &[at("a", 1, "opus", first), at("a", 2, "sonnet", last), at("a", 3, "opus", last)],
+    );
+    puts(&home.join("projects/a/helper.jsonl"), &[at("a", 4, "haiku", first)]);
+    puts(&home.join("projects/b.jsonl"), &[at("b", 5, "opus", first)]);
+    let _host = starts(folder.path(), vec![Claude::new("/nowhere/claude").at(&home).unwrap()], Limits::default());
+    let mut w = here(folder.path()).await;
+    let all = asks(&mut w, 1).await.sessions;
+    let quarter = |when: &str| chrono::DateTime::parse_from_rfc3339(when).unwrap().timestamp_millis();
+    let ran = |when| Ran { agent: "claude".into(), at: quarter(when), many: 1 };
+    assert_eq!(all, [ran("2026-12-19T09:00:00Z"), ran("2026-12-20T09:15:00Z")]);
 }
 
 /// Nova ships with a list. A newer one is fetched once a day at most, and who asks says nothing about the person.

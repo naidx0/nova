@@ -406,6 +406,19 @@ pub struct Logged {
     /// Whose numbers are not all there, because its program deletes its logs after a while and nobody had read them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub begins: Vec<Begins>,
+    /// How many sessions there were, of Nova and elsewhere. Only a window of a version before this one shows it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<Ran>,
+}
+
+/// So many different sessions said something in this quarter of an hour and nothing after it. Every stretch that is shown ends
+/// now, so all from its start on are those that were in it, each once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ran {
+    /// What `Pick::agent` holds, with the account as `account_key` writes it.
+    pub agent: String,
+    pub at: Ms,
+    pub many: u64,
 }
 
 /// From then on all is known that this one used, and before that only a part.

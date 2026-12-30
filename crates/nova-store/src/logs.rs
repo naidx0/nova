@@ -103,6 +103,9 @@ pub struct Used {
     /// Of `elsewhere`, that of which nobody can say whether Nova had it: it was begun as Nova begins one, before it kept
     /// every name.
     pub unsure: Vec<Spending>,
+    /// When each session said something last, by its agent and its name. That of a thread of Nova is its id: it may have
+    /// begun anew under other names.
+    pub last: HashMap<(String, String), Ms>,
 }
 
 pub struct Logs(Connection);
@@ -401,22 +404,25 @@ impl Logs {
 
     /// Nova has kept every name since `named`. `price` says what a model of an agent costs, if anybody knows.
     pub fn used(&self, since: Ms, named: Ms, price: &dyn Fn(&str, &str) -> Option<Price>) -> Result<Used> {
-        let mut talks = self.0.prepare_cached("SELECT id, agent, model, nova, maybe, gone FROM talks")?;
+        let mut talks =
+            self.0.prepare_cached("SELECT id, agent, model, nova, maybe, gone, session, thing FROM talks")?;
         let mut talks = talks.query([])?;
-        let mut all = HashMap::new();
+        let (mut whose, mut all) = (HashMap::new(), HashMap::new());
         while let Some(r) = talks.next()? {
             let (id, agent): (i64, String) = (r.get(0)?, r.get(1)?);
+            let name = r.get::<_, Option<Uuid>>(7)?.map_or_else(|| r.get(6), |it| Ok(it.to_string()))?;
+            whose.insert(id, (agent.clone(), name));
             let model: String = r.get(2)?;
             all.insert(id, (agent, model, [r.get(3)?, r.get::<_, u8>(4)? == 1, r.get(5)?]));
         }
         let talks: HashMap<i64, (String, String, [bool; 3])> = all;
         // There are thousands of sessions, and a few models.
         let mut known: HashMap<(&str, &str), Option<Rc<Price>>> = HashMap::new();
-        // What the model of each session costs.
-        let mut prices: HashMap<i64, Option<Rc<Price>>> = HashMap::new();
+        // Of each session when it said something last, and what its model costs.
+        let mut lasts: HashMap<i64, (Ms, Option<Rc<Price>>)> = HashMap::new();
         for (id, (agent, model, _)) in &talks {
             let its = known.entry((agent, model)).or_insert_with(|| price(agent, model).map(Rc::new));
-            prices.insert(*id, its.clone());
+            lasts.insert(*id, (Ms::MIN, its.clone()));
         }
         // What these took until then is in what the one who sent them took.
         let mut within = self.0.prepare_cached(
@@ -436,7 +442,8 @@ impl Logs {
             if within.get(&talk).is_some_and(|until| at <= *until) {
                 continue;
             }
-            let Some(price) = prices.get(&talk) else { continue };
+            let Some((latest, price)) = lasts.get_mut(&talk) else { continue };
+            *latest = at.max(*latest);
             let its = Tokens {
                 cached: r.get(3)?,
                 input: r.get(4)?,
@@ -479,8 +486,14 @@ impl Logs {
                 .into_iter()
                 .filter(|it| it.tokens + it.cached > 0)
         };
+        let mut last = HashMap::new();
+        for (talk, (at, _)) in lasts.into_iter().filter(|it| it.1.0 > Ms::MIN) {
+            let Some(who) = whose.remove(&talk) else { continue };
+            let latest = last.entry(who).or_insert(at);
+            *latest = at.max(*latest);
+        }
         let [elsewhere, gone, unsure] = all.map(|it| it.into_iter().flat_map(of).collect());
-        Ok(Used { elsewhere, gone, unsure })
+        Ok(Used { elsewhere, gone, unsure, last })
     }
 }
 
