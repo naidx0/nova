@@ -483,7 +483,11 @@ impl Desk {
     }
 
     fn pick_said(&self, thing: ThingId, pick: Option<Pick>) -> (String, String) {
-        let Some(pick) = pick else { return (words::CHOOSE_MODEL.into(), String::new()) };
+        let Some(pick) = pick else {
+            // In somebody else's room only the owner chooses.
+            let says = if self.is_guest(thing) { "" } else { words::CHOOSE_MODEL };
+            return (says.into(), String::new());
+        };
         let (name, effort) = self.pick_name(thing, &pick);
         let Some(real) = self.really(thing, &pick) else { return (name, effort) };
         (self.model_called(thing, real), effort)
