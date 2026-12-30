@@ -475,7 +475,7 @@
 /* The box floats over the end of its talk. Its 16 and the 12 before its words are the 28 of a row of the talk. */
 .dock { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--fades) 16px 16px; pointer-events: none; }
 /* Stop behind the box. Allow 36px for the footer and 4px where pictures meet the round corners. */
-.talk:has(.foot-under-box) .talk-scroll { clip-path: inset(0 0 40px); }
+.talk:has(.has-foot) .talk-scroll { clip-path: inset(0 0 40px); }
 /* A page sign needs contrast only where it stands. The words beside it still belong to the talk. */
 .dock-in:has(.only-signs):not(:has(.over-view.open)) .box-above { pointer-events: none; }
 .over-view:not(.open) + .only-signs .over-signs { pointer-events: auto; position: relative; }
@@ -778,7 +778,8 @@
 .box.glass { position: relative; border-radius: var(--r-box); box-shadow: none; --words2: var(--on-glass); }
 :root:not(.clear) .box.glass { background: var(--box-ground); backdrop-filter: none; --words3: var(--gauge); }
 .talk-now.glass { --calm: var(--on-glass); --words2: var(--on-glass); border-radius: var(--r-row); box-shadow: none; }
-.talk-now.glass.only-signs, .over-view.open + .talk-now.glass { background: none; backdrop-filter: none; }
+:root:not(.clear) .talk-now.glass { background: var(--box-ground); backdrop-filter: none; }
+:root .talk-now.glass.only-signs, :root .over-view.open + .talk-now.glass { background: none; backdrop-filter: none; }
 .field { --least: var(--lines, 52px); display: block; width: 100%; min-height: var(--least); max-height: 232px; padding: 12px 12px 4px; field-sizing: content; font: var(--typed); color: var(--words); caret-color: var(--words); overflow-y: auto; }
 .field::placeholder { color: var(--words3); }
 /* What Tab would write. It lies over the field, so that nothing makes room for it, and stands still: one types too often. */
