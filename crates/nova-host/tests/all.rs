@@ -1,5 +1,9 @@
 //! Every test of this package in one program. One of them: `-E 'test(/^NAME::/)'`, with the name of its file.
 
+/// So a test with an engine inside it can count the bytes that it holds. With nextest each has the program for itself.
+#[global_allocator]
+static HELD: peak_alloc::PeakAlloc = peak_alloc::PeakAlloc;
+
 mod desk;
 mod house;
 
@@ -29,6 +33,7 @@ mod drafts;
 mod errands;
 mod goals;
 mod health;
+mod held;
 mod helpers;
 mod jobs;
 mod kill;

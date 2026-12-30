@@ -108,6 +108,13 @@ pub enum Went {
     Lacks(Vec<String>),
 }
 
+impl Went {
+    /// Something comes from there.
+    pub fn reads(&self) -> bool {
+        matches!(self, Self::Well | Self::Lacks(_))
+    }
+}
+
 impl Server {
     /// What goes out of the person's own mailbox the person sends, in the Inbox. No agent does.
     pub fn only_reads(&self) -> bool {
@@ -142,6 +149,14 @@ impl Server {
     /// It gives letters: a mailbox, or another service for mail. What comes in at Linear is no letter.
     pub fn is_post(&self) -> bool {
         self.reach.mailbox().is_some() || self.mail.is_some() && self.brings.is_empty()
+    }
+
+    /// The person wants it tried now. What went wrong before is not so until it is read again.
+    pub fn is_tried_anew(&mut self) {
+        (self.works, self.trying, self.loading) = (Works::Trying, None, false);
+        if !self.brings.iter().all(|it| it.went.reads()) {
+            self.brings.clear();
+        }
     }
 
     /// Whether agents in this project may use it now.

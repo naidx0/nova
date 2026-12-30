@@ -74,11 +74,11 @@ pub fn work<R: Reach + 'static>(line: Line, reach: R, title: String, program: St
             let act = move |name: &str, args: &[Value]| {
                 let changes = matches!(name, "press" | "type" | "choose" | "menu" | "key" | "mouse");
                 if changes {
-                    hand.line.shared.board().did.begins(name, args);
+                    hand.line.note(|board| board.did.begins(name, args));
                 }
                 let done = hand.act(name, args);
                 if changes && done != Err(No::Over) {
-                    hand.line.shared.board().did.ends(done.is_ok());
+                    hand.line.note(|board| board.did.ends(done.is_ok()));
                 }
                 if !matches!(name, "say" | "picture" | "yourTurn") {
                     hand.shows();
@@ -97,7 +97,7 @@ pub fn work<R: Reach + 'static>(line: Line, reach: R, title: String, program: St
         && line.shared.board().pictures.is_empty()
         && let Ok(picture) = reach.picture(None)
     {
-        line.shared.note(|board| board.seen = Some(STANDARD.encode(&picture.png)));
+        line.note(|board| board.seen = Some(STANDARD.encode(&picture.png)));
     }
     match done {
         Ok(words) => line.shared.finish(line.run, End::Done, &words),
@@ -430,7 +430,7 @@ impl<R: Reach> Hand<R> {
         let picture = self.reach.picture(part.as_ref())?;
         self.line.go()?;
         let corner = self.reach.corner();
-        self.line.shared.note(|board| {
+        self.line.note(|board| {
             board.pictures.push(STANDARD.encode(&picture.png));
             board.picture = Some((picture, part.map(|part| part.room.moved(-corner.0, -corner.1))));
         });
