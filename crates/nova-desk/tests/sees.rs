@@ -4788,8 +4788,8 @@ fn when_the_first_agent_never_answers_the_message_goes_to_the_one_the_person_pre
     assert_eq!(w.app.desk.pick_of(later).unwrap().agent, "codex", "also tomorrow");
 }
 
-/// The six that people have, each with two models and two efforts.
-fn core_six() -> Vec<AgentInfo> {
+/// The seven that Nova runs, each with two models.
+fn all_seven() -> Vec<AgentInfo> {
     let one = |(name, label): (&str, &str)| {
         let mut it = agents().remove(0);
         (it.name, it.label) = (name.into(), label.into());
@@ -4806,14 +4806,15 @@ fn core_six() -> Vec<AgentInfo> {
         ("grok", "Grok Build"),
         ("omp", "OMP"),
         ("devin", "Devin"),
+        ("opencode", "OpenCode"),
     ]
     .map(one)
     .into()
 }
 
-fn with_six() -> World {
+fn with_seven() -> World {
     let mut w = World::new(1);
-    w.all[0].agents = core_six();
+    w.all[0].agents = all_seven();
     w.app = App::here(1, 0);
     w.rest();
     w
@@ -4836,9 +4837,9 @@ fn begins_a_chat(w: &mut World) -> (ThingId, Pick) {
 
 #[test]
 fn a_model_chosen_in_a_chat_is_for_that_chat_and_a_new_one_begins_with_my_own() {
-    for agent in core_six().iter().map(|it| &*it.name) {
+    for agent in all_seven().iter().map(|it| &*it.name) {
         for sends in [false, true] {
-            let mut w = with_six();
+            let mut w = with_seven();
             w.app.desk.begin_with(0, "claude");
             let (chat, own) = begins_a_chat(&mut w);
             let other = chooses(&mut w, chat, agent, 1);
@@ -4863,7 +4864,7 @@ fn a_model_chosen_in_a_chat_is_for_that_chat_and_a_new_one_begins_with_my_own() 
 /// The tab that stays when its session begins behind it is a new chat, too.
 #[test]
 fn the_new_tab_that_stays_begins_with_my_own_model_too() {
-    let mut w = with_six();
+    let mut w = with_seven();
     w.app.desk.begin_with(0, "claude");
     let (chat, own) = begins_a_chat(&mut w);
     chooses(&mut w, chat, "codex", 1);
@@ -4877,9 +4878,9 @@ fn the_new_tab_that_stays_begins_with_my_own_model_too() {
 
 #[test]
 fn one_press_in_the_open_list_makes_it_my_own_for_new_chats() {
-    let mut w = with_six();
+    let mut w = with_seven();
     w.app.desk.begin_with(0, "claude");
-    for agent in core_six().iter().map(|it| &*it.name) {
+    for agent in all_seven().iter().map(|it| &*it.name) {
         let (chat, _) = begins_a_chat(&mut w);
         let own = chooses(&mut w, chat, agent, 1);
         let d = &mut w.app.desk;
@@ -4907,7 +4908,7 @@ fn one_press_in_the_open_list_makes_it_my_own_for_new_chats() {
 /// Nobody said yet which one is theirs: the one that has the first message is, and not one that was only tried.
 #[test]
 fn the_first_message_on_a_computer_says_which_model_is_mine() {
-    let mut w = with_six();
+    let mut w = with_seven();
     let (chat, _) = begins_a_chat(&mut w);
     chooses(&mut w, chat, "grok", 0);
     let own = chooses(&mut w, chat, "codex", 1);
@@ -4925,13 +4926,13 @@ fn the_first_message_on_a_computer_says_which_model_is_mine() {
 
 #[test]
 fn my_own_model_that_cannot_answer_now_says_so_in_a_new_chat_and_stays_mine() {
-    for (agent, label) in core_six().iter().map(|it| (&*it.name, &*it.label)) {
+    for (agent, label) in all_seven().iter().map(|it| (&*it.name, &*it.label)) {
         let says = |w: &mut World| {
             let (chat, pick) = begins_a_chat(w);
             assert_eq!(pick.agent, agent);
             w.app.desk.wrong(chat).map(|it| (it.says, it.press))
         };
-        let mut w = with_six();
+        let mut w = with_seven();
         w.app.desk.begin_with(0, agent);
         assert_eq!(says(&mut w), None);
         // Its plan is used up. The hour is that of the plan.
@@ -9731,6 +9732,7 @@ fn six() -> Vec<AgentInfo> {
         ("grok", "Grok Build"),
         ("omp", "OMP"),
         ("devin", "Devin"),
+        ("opencode", "OpenCode"),
     ]
     .map(one)
     .into()
