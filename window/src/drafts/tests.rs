@@ -175,7 +175,11 @@ fn a_picture_that_went_to_another_computer_is_seen_in_the_next_window_too() {
     two.laptop.types("What is wrong here?");
     let copied = stencil_ui::ClipboardData { files: vec![file], ..Default::default() };
     assert!(stencil_window::Doc::paste(&mut two.laptop.window, &copied));
-    two.go("it is on its way", |two| two.laptop.window.nova.desk.gives(two.thing).next().is_some());
+    // So small a picture can be there before anybody looks.
+    two.go("it is on its way, or there", |two| {
+        let desk = &two.laptop.window.nova.desk;
+        desk.gives(two.thing).next().is_some() || !desk.paper(two.thing).files.is_empty()
+    });
     two.laptop.key(stencil_ui::Key::Enter, stencil_ui::Modifiers::default());
     // The laptop shows it before the desk has it, and from here on nobody drives its window.
     two.go("the message with its picture", |two| {
