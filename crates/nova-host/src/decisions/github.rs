@@ -690,8 +690,9 @@ mod tests {
         }
     }
 
-    /// Fifty of them, with fifteen answers each.
+    /// Fifty of them, with fifteen answers each, at the beginning of six hours.
     fn fifty() -> GitHub<Talks> {
+        nova_store::AHEAD.fetch_add(ANEW - now() % ANEW, Relaxed);
         let one = |n: usize| {
             let said = |k: usize| json!({"id": format!("C{n}.{k}"), "body": "It is fast. ".repeat(40), "createdAt": "2026-10-01T10:00:00Z", "author": {"login": "bo"}});
             json!({"id": format!("T{n}"), "url": format!("https://github.com/small/shop/issues/{n}"), "number": n, "title": "Search fix",
