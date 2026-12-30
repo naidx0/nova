@@ -18,6 +18,9 @@ hour has, and that is what the table says.
     woken       how often one of its threads slept and was woken
     gh          how often the program of GitHub would have been started, and `programs` every other one
     written     KB that it handed to the system, and `synced` how often it waited for the disk
+
+`--works 40`: instead, an agent works for so many turns, each of ten changes to files of 20 KB in a project of 200 files, and some words. It
+says what that writes, and how much of it lies in Nova's folder afterwards.
 """
 import argparse, collections, json, os, pathlib, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, uuid
 
@@ -79,7 +82,7 @@ def fills(folder, many):
 class Engine:
     def __init__(self, program, folder, case, sessions, watched=False):
         self.program, self.folder, self.case, self.space = program, folder, case, str(uuid.uuid4())
-        (folder / "shop").mkdir(parents=True)
+        (folder / "shop").mkdir(parents=True, exist_ok=True)
         for name in ("at-rest", "gh.asked"): (folder / name).touch()
         (folder / "gh.json").write_text(json.dumps({"data": {"asked": {"nodes": []}, "mine": {"nodes": []}}, "involves": []}))
         self.run = self.thread = None
@@ -135,6 +138,14 @@ class Engine:
                 if f"NOVA_SESSION={self.thread}".encode() in at.read_bytes().split(b"\0"): os.kill(int(at.parent.name), signal.SIGKILL)
             except OSError: pass
 
+    def waits(self):
+        """Until its session has answered."""
+        for _ in range(3000):
+            marks = [heard["thing"]["mark"] for told in list(self.window.heard) for heard in told.get("rows", {}).get("rows", []) if heard.get("thing", {}).get("id") == self.thread]
+            if marks and marks[-1] in ("fresh", "seen", "stopped", "asks") and len(marks) > 1: return
+            time.sleep(0.02)
+        raise SystemExit("its turn does not end")
+
     def slept(self):
         """How often each thread that is there now has slept until now."""
         now = {}
@@ -151,6 +162,43 @@ class Engine:
                 "synced": len(re.findall(r"f(?:data)?sync\(", trace))}
 
 
+def works(program, room, turns):
+    """What one turn writes, and what is left of all of them, by its place in Nova's folder."""
+    import random
+    it = Engine(program.resolve(), room / f"works-{program.parent.name}", "works", 0, True)
+    shop, luck = it.folder / "shop", random.Random(7)
+    (shop / "src").mkdir(parents=True)
+    # Words as code has them, so that it is packed as well as code is.
+    said = re.findall(r"\w+|[^\w\n]+", (ROOT / "crates/nova-host/src/turn.rs").read_text())
+    line = lambda: "".join(luck.choice(said) for _ in range(12)).strip()
+    for n in range(200): (shop / f"src/{n}.rs").write_text("\n".join(line() for _ in range(450)) + "\n")
+    git = lambda *words: subprocess.run(["git", "-C", str(shop), "-c", "user.name=a", "-c", "user.email=a", *words], check=True, stdout=subprocess.DEVNULL)
+    git("init", "-q"); git("add", "."); git("commit", "-qm", "first")
+    try:
+        it.begins(); time.sleep(3)
+        was, began = it.now(), time.time()
+        for turn in range(turns):
+            steps = [f"say {' '.join(line() for _ in range(8))}"]
+            for _ in range(10):
+                file = shop / f"src/{luck.randrange(200)}.rs"
+                lines = file.read_text().split("\n"); lines[luck.randrange(440)] = line(); (it.folder / f"new-{len(steps)}").write_text("\n".join(lines))
+                steps += [f"edit src/{file.name} <= {it.folder}/new-{len(steps)}", "sleep 120"]
+            it.window.heard.clear()
+            it.window.does({"say": {"thing": it.thread, "item": str(uuid.uuid4()), "text": "\n".join(steps), "files": [], "pick": None, "how": "next"}})
+            it.waits()
+        time.sleep(6)
+        now = it.now()
+        each = {key: (now[key] - was[key]) / turns for key in ("processor", "written", "synced")}
+        print(f"{program.parent.name}/{program.name}: {turns} turns of ten changes in {time.time() - began:.0f} s")
+        print("  one turn: " + ", ".join(f"{key} {many:,.1f}" for key, many in each.items()))
+        for at in sorted(it.folder.iterdir()):
+            if at.name in ("shop", "trace", "log") or at.name.startswith("new-"): continue
+            size = sum(max(file.lstat().st_blocks * 512, 0) for file in [at, *at.rglob("*")] if file.is_file())
+            if size > 50_000: print(f"  left of it: {at.name:14}{size / 1000:>10,.0f} KB, {size / 1000 / turns:,.0f} KB a turn, {sum(1 for file in at.rglob('*') if file.is_file()):,} files")
+    finally:
+        it.ends(); it.leaves_nothing()
+
+
 def main():
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ask.add_argument("programs", nargs="*", type=pathlib.Path, default=[ROOT / "target/release/nova-host"])
@@ -159,8 +207,14 @@ def main():
     ask.add_argument("--cases", default=",".join(CASES))
     ask.add_argument("--sessions", type=int, default=200)
     ask.add_argument("--others", type=int, default=300, help="so many programs beside it that sleep, as on a computer that somebody uses")
+    ask.add_argument("--works", type=int)
     ask = ask.parse_args()
     room = pathlib.Path(tempfile.mkdtemp(prefix="nova-rest-"))
+    if ask.works:
+        try:
+            for it in ask.programs: works(it, room, ask.works)
+        finally: shutil.rmtree(room, ignore_errors=True)
+        return
     engines, others = [], [subprocess.Popen(["sleep", "infinity"], stdin=subprocess.DEVNULL) for _ in range(ask.others)]
     try:
         for n, program in enumerate(ask.programs):

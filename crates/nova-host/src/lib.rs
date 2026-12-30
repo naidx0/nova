@@ -102,7 +102,9 @@ pub use awake::{Here as ThisComputer, Power};
 pub use decisions::Source;
 pub use guest::CLOSED;
 #[cfg(feature = "pretend")]
-pub use pretend::{Pretend, PretendKeys, Within, agents as pretend_agents};
+pub use jobs::LOOKED;
+#[cfg(feature = "pretend")]
+pub use pretend::{Pretend, PretendKeys, Within, agents as pretend_agents, fill as pretends};
 pub use program::{CHECK, program, program_with_door};
 pub use servers::{Keys, Looked, SystemKeys, forget, look_at};
 pub use terminal::keep_places;

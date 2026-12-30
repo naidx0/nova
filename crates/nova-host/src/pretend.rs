@@ -748,8 +748,10 @@ pub fn fill(all: &mut Options, quick: bool) {
     // And everything else as seldom, to count what an engine does while nobody does anything: `tools/rest.py`.
     let rests = folder.join("at-rest").exists();
     if rests {
-        all.outside =
-            vec![Arc::new(GitHub { every: GitHub::here(&folder).every, ..PretendGh::source(&folder, ms(0)) }), Arc::new(Pages::default())];
+        all.outside = vec![
+            Arc::new(GitHub { every: GitHub::here(&folder).every, ..PretendGh::source(&folder, ms(0)) }),
+            Arc::new(Pages::default()),
+        ];
         (all.limits.tick, all.limits.mail) = (Limits::default().tick, Limits::default().mail);
     }
     // How much room there is on the disk of whoever runs it is no question of a test.

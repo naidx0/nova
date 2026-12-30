@@ -77,6 +77,8 @@ url = "2"
 zeroize = "1"
 # The pretend Slack zips what it says.
 flate2 = "1.1"
+# An hour that passes at once.
+tokio = { workspace = true, features = ["test-util"] }
 # To look into the file from outside.
 rusqlite = { version = "0.44", features = ["bundled", "uuid"] }
 
