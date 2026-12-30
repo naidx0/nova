@@ -126,10 +126,10 @@ fn connect_to<T, I: Iterator<Item = SocketAddr>>(
 ) -> Came<T> {
     use io::ErrorKind as Kind;
     let missing = || Fault::No(format!("Could not find {to}. Check your network and try again."));
-    let began = Instant::now();
+    let lookup = Instant::now();
     let found = resolve().or_else(|why| {
         let transient = matches!(why.kind(), Kind::Interrupted | Kind::TimedOut | Kind::WouldBlock);
-        if !transient || began.elapsed() >= PATIENCE / 2 {
+        if !transient || lookup.elapsed() >= PATIENCE / 2 {
             return Err(why);
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -142,7 +142,16 @@ fn connect_to<T, I: Iterator<Item = SocketAddr>>(
     if let Some(index) = other {
         addresses[1..=index].rotate_right(1);
     }
-    let mut last = Kind::TimedOut;
+    // The resolver has its own timeouts. Even a slow successful lookup deserves a connection attempt.
+    let began = Instant::now();
+    let rank = |why| match why {
+        Kind::PermissionDenied => 4,
+        Kind::ConnectionRefused => 3,
+        Kind::TimedOut | Kind::WouldBlock => 2,
+        Kind::NetworkUnreachable | Kind::HostUnreachable => 1,
+        _ => 0,
+    };
+    let mut failure = Kind::Other;
     let mut retry_first = false;
     for i in 0..=addresses.len() {
         let retry = i == addresses.len();
@@ -151,28 +160,32 @@ fn connect_to<T, I: Iterator<Item = SocketAddr>>(
         }
         let at = if retry { &addresses[0] } else { &addresses[i] };
         let left = PATIENCE.saturating_sub(began.elapsed());
-        if left.is_zero() {
-            last = Kind::TimedOut;
-            break;
-        }
-        // Leave time for every route. A short probe must not rule out a slow but working first address.
-        let remaining = addresses.len() - i + usize::from(retry_first);
-        let share = left / u32::try_from(remaining).unwrap_or(u32::MAX);
+        // Split the available time between untried addresses. Reserve a second chance for a slow first route.
         let probe = i == 0 && other.is_some();
-        let wait = share.min(if probe { Duration::from_secs(2) } else { PATIENCE / 2 });
+        let wait = if retry {
+            left.min(PATIENCE / 2)
+        } else if probe {
+            left.min(Duration::from_secs(2))
+        } else {
+            let available = if retry_first { left.saturating_sub(PATIENCE / 2) } else { left };
+            let routes = u32::try_from(addresses.len() - i).unwrap_or(u32::MAX);
+            (available / routes).min(PATIENCE / 2)
+        };
         if wait.is_zero() {
-            last = Kind::TimedOut;
-            break;
+            continue;
         }
-        match connect(at, wait) {
+        let why = match connect(at, wait) {
             Ok(wire) => return Ok(wire),
-            Err(why) => last = why.kind(),
+            Err(why) => why.kind(),
+        };
+        if rank(why) >= rank(failure) {
+            failure = why;
         }
-        if probe && matches!(last, Kind::TimedOut | Kind::WouldBlock) {
+        if probe && matches!(why, Kind::TimedOut | Kind::WouldBlock) {
             retry_first = true;
         }
     }
-    let words = match last {
+    let words = match failure {
         Kind::PermissionDenied => format!("The connection to {to} was blocked. Check your network settings."),
         Kind::ConnectionRefused => format!("{to} refused the connection. Try again later."),
         Kind::TimedOut | Kind::WouldBlock => {
