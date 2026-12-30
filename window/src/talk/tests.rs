@@ -6137,17 +6137,32 @@ fn who_failed_within_the_program_stays_after_the_turn() {
 fn who_was_set_aside_within_the_program_starts_again_from_its_page() {
     let mut s = talk(&format!("{}help h0 fail The till is shut.\nhelp h1 done Fine.\nsay That is all.", many(2).1));
     s.watch();
-    s.until("the turn is over", |s| s.says(".helpers-done").contains("1 failed") && s.all(".helps.broke").len() == 1);
+    // The work is put away, and who failed keeps a line of its own under that.
+    let failed = |s: &Screen| s.says(".told-quiet.wrong").contains("failed") && s.all(".helps.broke").len() == 1;
+    s.until("the turn is over", |s| failed(s) && s.all(".took").len() == 1);
     s.run(300.0);
     let home = thing(&s);
+    let stand = |s: &mut Screen| [".told-quiet", ".row-answer"].map(|it| s.rect(s.one(it)));
+    let stood = stand(&mut s);
     s.press(".crew-glass [data-does=without]");
     s.run(100.0);
-    assert!(s.says(".helpers-done").contains("1 set aside"), "{}", s.says(".helpers-done"));
-    assert!(s.all(".helpers-done :is(.sign-wrong, .sign-done)").is_empty() && s.all(".helps.broke").is_empty());
-    s.press(".helpers-done");
+    // The line stays where it is and is not red any more, and nothing under it moves.
+    let line = s.says(".told-quiet");
+    assert!(line.contains("Look at h0.rs") && line.contains("Set aside") && !line.contains("failed"), "{line}");
+    assert!(s.all(".told-quiet.wrong").is_empty() && s.all(".helps.broke").is_empty());
+    let signs = ":is(.told-quiet, .row-fold) :is(.sign-wrong, .sign-done)";
+    assert!(s.all(signs).is_empty(), "{line}");
+    s.run(400.0);
+    assert_eq!(stand(&mut s), stood);
+    s.still("set-aside-under-the-turn");
+    s.press(".took");
     s.run(400.0);
     assert!(s.all(".helped.broke").is_empty() && s.each(".helped .helper-now").contains(&"Set aside".to_owned()));
+    assert!(s.all(".told-quiet").is_empty(), "it stands once");
     s.still("set-aside-in-the-talk");
+    crate::helpers::sees(&mut s.window.nova, home);
+    s.until("the list says so", |s| s.each(".helpers-word").contains(&"Set aside".to_owned()));
+    assert!(s.all(":is(.helpers .broke, .helpers-list .sign-wrong)").is_empty());
     let id =
         s.window.nova.desk.helpers_of(home).into_iter().find(|it| it.does.contains("h0.rs")).unwrap().thing.unwrap();
     s.window.nova.act(|d| d.look_beside(home, id));
