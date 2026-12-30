@@ -1067,6 +1067,8 @@ impl Host {
                 .filter(|t| !hidden.contains(&t.id))
                 .filter(|t| !host.is_nova(t.id) && !t.inside)
                 .filter(|t| (me.nova || folder(t) == mine) && (!me.room || t.id == me.thing.id))
+                // Its own talk holds the words it looks for, and nothing would fit better.
+                .filter(|t| words.is_empty() || me.room || t.id != me.thing.id)
                 .collect();
             // Names and last words of others are in it.
             let shown = |out: &[String]| {
@@ -3614,6 +3616,13 @@ pub fn told_itself(
     did_say(w, &me, What::Told, there.map(|it| it.id), &name, sending(item, text, false), no)
 }
 
+/// What an agent hears when the person has something of it before them. Who waits for it hears its last words alone.
+pub fn stands(w: &Write, thing: ThingId, says: &str) -> Result<String> {
+    let waits = w.waits_upon(thing)?.iter().any(|it| it.thing != thing);
+    let more = "It stands here for the person. The session that waits for you hears only your last words, so say it there too.";
+    Ok(if waits { more } else { says }.into())
+}
+
 /// What an agent says to the person in the middle of its work: words like those of an answer, at the place where it is.
 fn tell_person(w: &mut Write, thing: ThingId, id: ItemId, words: &str) -> Result<String> {
     // The line can break before its agent hears that it was said, and then the same call comes again.
@@ -3628,7 +3637,7 @@ fn tell_person(w: &mut Write, thing: ThingId, id: ItemId, words: &str) -> Result
         let Some(run) = run(w, thing)? else { return refuse(NoCode::Failed, "Your turn has ended.") };
         w.add(thing, id, Some(run), Body::Words { text: words.into(), done: true })?;
     }
-    Ok("The person reads it now, above what you write next. Do not write the same again.".into())
+    stands(w, thing, "The person reads it now, above what you write next. Do not write the same again.")
 }
 
 pub fn put_did(w: &mut Write, me: &Me, id: ItemId, did: Did) -> Result<()> {
@@ -5474,20 +5483,22 @@ fn place(me: &Me, what: &str) -> Result<(Kind, String)> {
     let local = ["localhost", "127.0.0.1"]
         .iter()
         .any(|l| host == *l || host.strip_prefix(l).is_some_and(|p| p.starts_with(':')));
-    let dotted = host.contains('.')
-        && !host.starts_with('.')
-        && host.rsplit('.').next().is_some_and(|end| end.len() > 1 && end.chars().all(char::is_alphabetic));
+    let end = host.rsplit_once('.').map_or("", |it| it.1);
+    // `readme.md` and `main.rs` are names of the web as well, and those are of strangers. With `https://` they are meant.
+    let file = files::FileKind::of(what) != files::FileKind::Text || ["cc", "py", "rs", "sh", "zip"].contains(&end);
+    let dotted = !host.starts_with('.') && nova_model::is_top(end) && !(file && host == low);
     let is_host = host.chars().all(|c| c.is_alphanumeric() || ".-:".contains(c));
     match (local, dotted && is_host && !what.contains(' ')) {
         (true, _) => page(format!("http://{what}"), what),
         (_, true) => page(format!("https://{what}"), what),
-        _ => refuse(
-            NoCode::Missing,
-            format!(
-                "There is no file {} in the project, and it is no address. A command begins with a dollar sign.",
-                plain(what)
-            ),
-        ),
+        _ => {
+            let mut near = if me.room || me.nova { vec![] } else { files(&me.folder, &[low]) };
+            near.truncate(3);
+            let near = if near.is_empty() { String::new() } else { format!(", but {}", plain(&near.join(", "))) };
+            let what = plain(what);
+            let how = "An address begins with https://, a command with a dollar sign.";
+            refuse(NoCode::Missing, format!("There is no file {what} in the project{near}. {how}"))
+        }
     }
 }
 
