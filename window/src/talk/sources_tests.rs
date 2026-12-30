@@ -226,3 +226,26 @@ fn pictures_of_sources_in_the_smallest_window_and_under_the_pointer() {
         s.shot(&format!("pointed-{name}"));
     }
 }
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: the same question and the same answer as `photos_of_an_answer_with_its_sources`
+/// on `naid/photos-0.0.10`, to lay beside each other. There an agent hears of no number, so its answer has none.
+#[test]
+#[ignore = "pictures to look at"]
+fn photos_of_an_answer_with_its_sources() {
+    let mut s = super::tests::talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    crate::nova::WALL.set(Some(60_000));
+    comes(&mut s, TEXT, Some(read()));
+    for open in [false, true] {
+        if open {
+            s.press(".read-line");
+        }
+        s.over_nothing();
+        for look in ["night", "ultra"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            let name = if open { "open" } else { "rest" };
+            s.shots(&format!("answer-{name}-{look}"), &[(1440.0, 900.0), (860.0, 900.0)], 600.0);
+        }
+    }
+    crate::nova::WALL.set(None);
+}
