@@ -29,6 +29,10 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
 
+if "--help" in sys.argv:
+    subprocess.run([sys.executable, str(pathlib.Path(__file__).parent / "afar.py")], stdout=sys.stderr, stderr=sys.stderr)
+    sys.exit("only the trial")
+
 import psutil
 from PIL import Image, ImageChops
 
