@@ -1260,3 +1260,22 @@ fn mail_review_an_online_mailbox_supersedes_a_cached_question() {
     w.without_the_laptop();
     assert!(w.shows().is_empty());
 }
+
+/// A computer with an older Nova cannot say what was sent. That is said, and not that nothing was.
+#[test]
+fn an_older_computer_that_knows_no_ways_is_named() {
+    use nova_model::brain::MailWay;
+    let mut w = World::new(2);
+    w.all[1].came_old = true;
+    w.looks();
+    assert_eq!(w.app.desk.knows_no_ways(), None, "all that came is there");
+    w.app.desk.look_for(|it| it.way = Some(MailWay::Sent));
+    w.rest();
+    assert_eq!(
+        w.app.desk.knows_no_ways().as_deref(),
+        Some("Laptop has an older Nova. What you sent there is not here.")
+    );
+    w.all[1].came_old = false;
+    w.looks();
+    assert_eq!(w.app.desk.knows_no_ways(), None);
+}

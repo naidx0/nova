@@ -1142,3 +1142,42 @@ async fn one_letter_in_two_mailboxes_has_its_place_in_each_of_them() {
         |who: &str, number: &str| format!("https://mail.google.com/mail/u/?authuser={who}%40example.com#all/{number}");
     assert_eq!(places, [at("me", "ff"), at("shop", "fe")]);
 }
+
+/// What the person sent is there on another computer too, while this one is away.
+#[tokio::test]
+async fn the_copy_for_another_computer_has_what_was_sent() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    {
+        let mut it = nova_brain::Brain::open(&at.join("brain.db")).unwrap();
+        it.feed("post", brain::Kind::Mail, "Post", "").unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        let sent = |n: &str, ago: i64, text: &str| nova_brain::Came {
+            ext: n.into(),
+            talk: n.into(),
+            title: n.into(),
+            mine: true,
+            at: now - ago,
+            text: text.into(),
+            ..Default::default()
+        };
+        it.put(
+            "post",
+            &[sent("waits", 3_600_000, "Is 300 g right?"), sent("cleared", 60_000, "It is here.")],
+            None,
+            now,
+        )
+        .unwrap();
+        let look = brain::Look { way: Some(brain::MailWay::Sent), count: 9, ..Default::default() };
+        let all = it.stream(&look, now).unwrap().talks;
+        let id = all.iter().find(|it| it.title == "cleared").unwrap().id;
+        it.does(&[id], &DoTalk::Done, "you", now).unwrap();
+    }
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let GotBrain::Copy { stream, said, .. } = s.asked(AskBrain::Copy { had: 0 }).await else { panic!("no copy") };
+    let mut names: Vec<_> = stream.talks.iter().map(|it| (&*it.title, it.answer_at.is_some())).collect();
+    names.sort_unstable();
+    assert_eq!(names, [("cleared", true), ("waits", true)]);
+    assert_eq!(said.len(), 2, "with its words");
+}

@@ -1645,3 +1645,42 @@ fn mail_ways_received_hit_keeps_the_sent_question_and_its_author_distinct() {
         (true, Some(NOW), Some(false), Some("ada"))
     );
 }
+
+/// A window from before the two ways knows only one list. What it had stays there, or nobody finds it again.
+#[test]
+fn a_window_from_before_the_ways_keeps_what_the_person_answered() {
+    let (_folder, mut it) = brain();
+    let all = [
+        came("1", "answered", "ada@example.com", 2 * HOUR, "Is 300 g right?"),
+        mine("2", "answered", HOUR, "Yes."),
+        came("3", "open", "bo@example.com", HOUR, "It is here."),
+    ];
+    it.put("mail", &all, None, NOW).unwrap();
+    // As such a window sends it, and as one does that has a place for what was sent.
+    let look = |more: Value| {
+        let mut look = json!({"words":"", "feed":null, "which":"open", "pile":null, "worth":false, "count":50});
+        look.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let all = it.stream(&serde_json::from_value(look).unwrap(), NOW).unwrap().talks;
+        all.into_iter().map(|it| it.title).collect::<Vec<_>>()
+    };
+    let mut old = look(json!({}));
+    old.sort();
+    assert_eq!(old, ["About answered", "About open"]);
+    assert_eq!(look(json!({"ways":true})), ["About open"]);
+    assert_eq!(look(json!({"ways":true, "way":"Sent"})), ["About answered"]);
+}
+
+/// "Nothing important. 3 more under Everything." is true only when they are there.
+#[test]
+fn what_the_person_wrote_last_is_not_counted_among_what_came() {
+    let (_folder, mut it) = brain();
+    let all = [
+        came("1", "answered", "ada@example.com", 2 * HOUR, "Is 300 g right?"),
+        mine("2", "answered", HOUR, "Yes."),
+        came("3", "open", "bo@example.com", HOUR, "It is here."),
+    ];
+    it.put("mail", &all, None, NOW).unwrap();
+    let seen = self::all(&it);
+    let feed = seen.feeds.iter().find(|it| it.key == "mail").unwrap();
+    assert_eq!((seen.talks.len(), seen.open, seen.worth, feed.open, feed.worth), (1, 1, 1, 1, 1));
+}

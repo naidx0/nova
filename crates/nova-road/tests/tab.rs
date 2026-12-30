@@ -1887,3 +1887,59 @@ async fn the_phone_offers_what_nova_can_do_behind_at() {
     let row = mine(&view).unwrap();
     assert_eq!((&row["text"], &row["files"]), (&json!("Make it wider"), &json!(["Frame Basket"])));
 }
+
+/// Where the person wrote last a talk is in no list of what came. On the phone it is one press away, those that nobody
+/// answered first.
+#[tokio::test]
+async fn what_the_person_sent_is_there_on_the_phone_too() {
+    use nova_brain::{Brain, Came};
+    use nova_model::brain::Kind;
+    let dir = tempfile::tempdir().unwrap();
+    const HOUR: i64 = 3_600_000;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let one = |ext: &str, talk: &str, mine: bool, ago: i64, text: &str| Came {
+        ext: ext.into(),
+        talk: talk.into(),
+        title: talk.into(),
+        handle: if mine { String::new() } else { "ada@example.com".into() },
+        name: if mine { String::new() } else { "Ada".into() },
+        to: if mine { vec!["ada@example.com".into()] } else { vec![] },
+        mine,
+        at: now - ago * HOUR,
+        text: text.into(),
+        url: mine.then(|| format!("https://mail.example.com/{ext}")),
+        ..Came::default()
+    };
+    {
+        let mut it = Brain::open(&dir.path().join("brain.db")).unwrap();
+        it.feed("post", Kind::Mail, "Post", "").unwrap();
+        let all = [
+            one("1", "Paper", false, 9, "Is 300 g right?"),
+            one("2", "Paper", true, 8, "Yes. When does it come?"),
+            one("3", "Plums", false, 5, "Twelve crates."),
+            one("4", "Plums", true, 4, "Thank you."),
+            one("5", "Labels", false, 3, "The green is darker now."),
+        ];
+        it.put("post", &all, None, now).unwrap();
+    }
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 61);
+    let screen =
+        phone.until("what was sent", |v| v["inbox"]["sent"]["rows"].as_array().is_some_and(|it| !it.is_empty())).await;
+    let sent = &screen["inbox"]["sent"];
+    let rows: Vec<_> =
+        sent["rows"].as_array().unwrap().iter().map(|it| (&it["title"], &it["to"], &it["due"])).collect();
+    assert_eq!(
+        rows,
+        [(&json!("Paper"), &json!("To Ada"), &json!(true)), (&json!("Plums"), &json!("To Ada"), &json!(false))]
+    );
+    assert_eq!(
+        (&sent["rows"][0]["url"], &sent["more"], &sent["note"]),
+        (&json!("https://mail.example.com/2"), &json!(false), &Value::Null)
+    );
+    // What needs the person does not hang on that look.
+    assert_eq!(screen["inbox"]["count"][0], 0);
+    let page = include_str!("../web/index.html");
+    let places = page.split_once("id=\"counts\"").unwrap().1.split_once("</div>").unwrap().0;
+    assert!(places.contains("<button>Sent<"), "{places}");
+}

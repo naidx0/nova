@@ -951,6 +951,15 @@ fn what_i_sent_stands_apart_and_first_what_nobody_answered() {
             s.still_at(&format!("sent-{look}-{wide}"), wide, 900.0);
         }
     }
+    // In the least window, and beside another pane where less is left, all of these places are in sight.
+    for wide in [crate::stood::LEAST.w, 360.0, 320.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(300.0);
+        for id in ["#way-needs-you", "#came-inbox", "#way-everything", "#way-sent", "#way-later"] {
+            let [x, _, w, _] = s.rect(s.one(id));
+            assert!(x >= 0.0 && w > 24.0 && x + w <= wide, "{id} at {wide}: {x} {w}");
+        }
+    }
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(300.0);
     let first = s.all(".mail-one")[0];

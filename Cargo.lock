@@ -2981,6 +2981,7 @@ dependencies = [
  "n0-future",
  "n0-watcher",
  "noq-udp",
+ "nova-brain",
  "nova-desk",
  "nova-host",
  "nova-keys",

@@ -1172,6 +1172,11 @@ impl Desk {
             || self.came.counts && sifts.is_none_or(|it| !it.days.is_empty())
     }
 
+    /// The computers that cannot say what was sent, in one line. Nothing: all of them do, or nobody looks for that.
+    pub fn knows_no_ways(&self) -> Option<String> {
+        None
+    }
+
     /// Somebody wants to choose from the archive.
     pub fn count_came(&mut self) {
         self.came.counts = true;
