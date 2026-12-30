@@ -10,7 +10,7 @@ use nova_pages::*;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Imp, Sel};
 use objc2::{class, sel};
-use objc2_app_kit::{NSPopover, NSPopoverDidCloseNotification, NSView};
+use objc2_app_kit::{NSEventType, NSPopover, NSPopoverDidCloseNotification, NSView};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSUInteger};
 use objc2_web_kit::WKWebView;
@@ -306,7 +306,8 @@ fn a_password_manager_fills_in_when_the_person_presses() {
     let title = |page: PageId, is: &str| w.heard(page, |n| matches!(n, News::Title(it) if it == is));
     let signed = |path: &str| {
         let page = w.open_as(Profile::Mine, path);
-        w.looks(page);
+        let room = seat(&w, page);
+        w.pages.keyboard(Some(page));
         w.until("its sign, and nothing filled in", || {
             (0..10).any(|_| {
                 w.wait(Duration::from_millis(200));
@@ -316,15 +317,19 @@ fn a_password_manager_fills_in_when_the_person_presses() {
                 false
             }
         });
-        page
+        (page, room)
     };
-    let page = signed("/login#new");
+    let (page, room) = signed("/login#new");
     w.touch(page, Touch::Key("Enter".into()));
     w.until("its list", || w.site.asked().iter().any(|it| it.contains("listed-true")));
     w.wait(Duration::from_millis(500));
-    w.touch(page, Touch::Key("Enter".into()));
-    w.until("it to fill in", || title(page, "keys filled 10"));
-    let page = signed("/login");
+    // The keyboard stays with the page here until the person presses in the list.
+    for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+        w.mouse(&room, kind, (100.0, 250.0));
+    }
+    w.wait(Duration::from_secs(3));
+    assert!(title(page, "keys filled 10"), "{:?}", w.site.asked());
+    let (page, _room) = signed("/login");
     w.pages.press_extension(page, "keys");
     w.until("it to fill in from its small window", || title(page, "keys filled 10"));
 }

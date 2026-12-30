@@ -19,7 +19,7 @@ pub const KEYS: [(&str, &str); 7] = [
             if (what === 'has') return say(!!vault);
             await chrome.tabs.sendMessage((from.tab ?? front).id, vault ?? {});
             say(true);
-          })();
+          })().catch((it) => say(String(it)));
           return true;
         });",
     ),
@@ -41,19 +41,23 @@ pub const KEYS: [(&str, &str); 7] = [
           at.attachShadow({ mode: 'closed' }).append(sign);
           sign.textContent = 'Keys';
           sign.onclick = (e) => {
-            if (e.isTrusted) document.body.append(Object.assign(document.createElement('iframe'), { src: chrome.runtime.getURL('list.html') }));
+            if (e.isTrusted) document.body.append(Object.assign(document.createElement('iframe'), { src: chrome.runtime.getURL('list.html'), style: 'position: fixed; left: 0; top: 200px; width: 200px; height: 100px' }));
           };
           pass.after(at);
           sign.focus();
           document.title = `keys ${has} ${pass.value.length}`;
         })();",
     ),
-    ("list.html", "<!doctype html><button id=ada>ada</button><script src=list.js></script>"),
+    ("list.html", "<!doctype html><style>button { position: fixed; inset: 0; width: 100% }</style><button id=ada>ada</button><script src=list.js></script>"),
     (
         "list.js",
-        "ada.onclick = (e) => e.isTrusted && chrome.runtime.sendMessage('fill');
+        "const says = (what) => fetch(`${document.referrer || location.ancestorOrigins[0] + '/'}${what}`, { mode: 'no-cors' });
+        ada.onclick = (e) => {
+          says(`pressed-${e.isTrusted}`);
+          if (e.isTrusted) chrome.runtime.sendMessage('fill').then((it) => says(`answered-${it}`), (it) => says(`failed-${it}`));
+        };
         ada.focus();
-        chrome.runtime.sendMessage('has').then((has) => fetch(`${document.referrer || location.ancestorOrigins[0] + '/'}listed-${has}`, { mode: 'no-cors' }));",
+        chrome.runtime.sendMessage('has').then((has) => says(`listed-${has}`));",
     ),
     ("small.html", "<!doctype html><style>body { width: 200px; height: 80px }</style><script src=small.js></script><body>"),
     ("small.js", "chrome.runtime.sendMessage('fill').then(() => window.close());"),
