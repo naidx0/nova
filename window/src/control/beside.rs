@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use nova_desk::{Over as Lies, View};
 use nova_model::ThingId;
-use stencil_ui::{Document, NodeId, ScrollBlock, ui};
+use stencil_ui::{Document, Event, NodeId, ScrollBlock, ui};
 
 use super::{Control, Mine, Page, came, change, row, table};
 use crate::areas::Area;
@@ -38,8 +38,8 @@ struct Stood {
     /// How far down the list was, and what was read.
     list: f32,
     letter: f32,
-    /// What was marked in the field in which one writes, and the caret at the end of it.
-    caret: Option<(usize, usize)>,
+    /// The field in which one writes, what is marked in it, and the caret at the end of that.
+    field: Option<(String, usize, usize)>,
     keys: bool,
 }
 
@@ -47,20 +47,24 @@ impl Stood {
     fn of(doc: &Document) -> Self {
         let Some(at) = small(doc) else { return Self::default() };
         let down = |what: &str| part(doc, at, what).map_or(0.0, |it| doc.node(it).scroll.y);
-        let caret = part(doc, at, &format!("#{}", row::WORDS)).map(|it| {
-            let input = doc.node(it).input();
-            (input.anchor(), input.caret())
+        let keys = has_keys(doc);
+        let field = doc.focused().filter(|_| keys && writes(doc));
+        let field = field.or_else(|| part(doc, at, &format!("#{}", row::WORDS))).and_then(|it| {
+            // The kit counts them in bytes, and wants to hear them in letters.
+            let (input, words) = (doc.node(it).input(), doc.input_value(it));
+            let [from, to] = [input.anchor(), input.caret()].map(|it| words[..it].chars().count());
+            Some((doc.attr(it, "id")?.text()?.into_owned(), from, to))
         });
-        Self { list: down(".mail-list"), letter: down(".mail-open"), caret, keys: has_keys(doc) }
+        Self { list: down(".mail-list"), letter: down(".mail-open"), field, keys }
     }
 
     /// Once all of it is laid out there.
     fn stands(self, doc: &mut Document, at: NodeId) {
-        let field = part(doc, at, &format!("#{}", row::WORDS));
+        let field = self.field.and_then(|(name, from, to)| Some((part(doc, at, &format!("#{name}"))?, from, to)));
         if self.keys {
-            doc.focus(field.unwrap_or(at));
+            doc.focus(field.map_or(at, |it| it.0));
         }
-        if let (Some(field), Some((from, to))) = (field, self.caret) {
+        if let Some((field, from, to)) = field {
             doc.select_input_range(field, from, to);
         }
         for (what, down) in [(".mail-list", self.list), (".mail-open", self.letter)] {
@@ -69,7 +73,8 @@ impl Stood {
                 doc.set_scroll(it, 0.0, down);
             }
         }
-        if field.is_some() {
+        if let Some((field, ..)) = field {
+            doc.scroll_into_view(field, ScrollBlock::Nearest);
             reveals(doc, at);
         }
     }
@@ -318,7 +323,8 @@ pub fn head(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page) -> NodeI
         <span class="small-name">{name}</span><span class="small-many digits">{lines.many().to_string()}</span>
         if lines.new > 0 { <button id="came-new" class="act bare" role="status" on:click={press(|n| change(n, |page, _| page.held = None))}>{format!("{} new", lines.new)}</button> }
         <span class="with-grows"></span>
-        if !over || panes::has_side(nova) { <button id="inbox-place" class="icon small-place" title={place} aria-label={place} on:click={|doc: &mut Document, _: &mut stencil_ui::Event| moves(doc)}><i:{Icon::Sidebar}/></button> }
+        // The caret stays where one writes, so that it goes along.
+        if !over || panes::has_side(nova) { <button id="inbox-place" class="icon small-place" title={place} aria-label={place} on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()} on:click={|doc: &mut Document, _: &mut Event| moves(doc)}><i:{Icon::Sidebar}/></button> }
         <button id="inbox-whole" class="icon" title={format!("Open the whole Inbox, {key}")} aria-label="Open the whole Inbox" on:click={press(whole)}><i:{Icon::Larger}/></button>
         if over { <button id="inbox-shut" class="icon" title="Close, Escape" aria-label="Close" on:click={press(shuts)}><i:x/></button> }
     </div>)

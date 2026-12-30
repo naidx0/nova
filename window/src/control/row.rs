@@ -8,7 +8,7 @@ use nova_desk::words;
 use nova_model::Ms;
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, Key, NodeId, Tag, ui};
 
-use super::{At, Field, Gone, List, Page, What, change, connected, skills, write, written};
+use super::{At, Field, Gone, List, Mine, Page, What, change, connected, skills, write, written};
 use crate::areas::{LONG, few_spare};
 use crate::clock;
 use crate::float::Under;
@@ -394,7 +394,7 @@ pub struct Entry<'a> {
     pub begins: &'a str,
     /// Nobody reads it from the screen.
     pub secret: bool,
-    pub types: Option<fn(&mut Nova, &str)>,
+    pub types: Option<Rc<dyn Fn(&mut Nova, &str)>>,
     pub enter: Rc<dyn Fn(&mut Nova, &str)>,
     pub leave: Option<fn(&mut Nova)>,
 }
@@ -405,7 +405,10 @@ impl Entry<'_> {
         let fresh = doc.get_element_by_id(id).is_none();
         let node = ui!(retain doc, at =>
             <input id={id} class="types centre-entry" type={if secret { "password" } else { "text" }} autocomplete="off" placeholder={name} aria-label={name}
-                on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| if let Some(types) = types { types(n, &text) })}
+                on:input={move |doc: &mut Document, ev: &mut Event| {
+                    let types = types.clone();
+                    typing(doc, ev, move |n, text| if let Some(types) = types { types(n, &text) });
+                }}
                 // With nothing to leave, Escape is for what is around it.
                 on:keydown={move |doc: &mut Document, ev: &mut Event| if !super::fills(ev) && (leave.is_some() || ev.key != Some(Key::Escape)) {
                     let enter = Rc::clone(&enter);
@@ -424,6 +427,35 @@ impl Entry<'_> {
     }
 }
 
+/// A line for words about what one reads, which stands there as long as that does. What one began is there again until it is
+/// said, wherever one was meanwhile. Escape leads out of it.
+pub fn begun(
+    doc: &mut Document,
+    at: NodeId,
+    page: &Page,
+    (id, name, about): (&str, &str, String),
+    says: impl Fn(&mut Nova, &str) + 'static,
+) -> NodeId {
+    let begins = page.begun.get(&about).map_or("", |it| it);
+    let fresh = doc.get_element_by_id(id).is_none();
+    let of = about.clone();
+    let types = move |n: &mut Nova, text: &str| {
+        n.quiet::<Mine>().0.get_mut().begun.insert(of.clone(), text.into());
+    };
+    let enter = move |n: &mut Nova, text: &str| {
+        n.quiet::<Mine>().0.get_mut().begun.remove(&about);
+        says(n, text);
+    };
+    let leave = |n: &mut Nova| n.later(|doc, _| super::inbox(doc));
+    let (types, leave) = (Some(Rc::new(types) as Rc<dyn Fn(&mut Nova, &str)>), Some(leave as fn(&mut Nova)));
+    let node = Entry { id, name, begins, secret: false, types, enter: Rc::new(enter), leave }.draw(doc, at);
+    if fresh {
+        // None of them is marked, so the next letter goes on with them.
+        doc.select_input_range(node, usize::MAX, usize::MAX);
+    }
+    node
+}
+
 /// The same for words to an agent, with the arrow of the box of a talk, which is dim while there is nothing to send.
 pub fn says_to(doc: &mut Document, at: NodeId, page: &Page, what: Field, name: &str) -> NodeId {
     let types = |n: &mut Nova, text: &str| {
@@ -435,7 +467,7 @@ pub fn says_to(doc: &mut Document, at: NodeId, page: &Page, what: Field, name: &
     let fresh = doc.get_element_by_id(WORDS).is_none();
     let node = ui!(retain doc, at =>
         <div class="says-to">
-            <div>{|doc: &mut Document, at| Entry { id: WORDS, name, begins: "", secret: false, types: Some(types), enter: enter.clone(), leave: Some(leave) }.draw(doc, at)}</div>
+            <div>{|doc: &mut Document, at| Entry { id: WORDS, name, begins: "", secret: false, types: Some(Rc::new(types)), enter: enter.clone(), leave: Some(leave) }.draw(doc, at)}</div>
             <button class="send" title={words::SEND} aria-label={words::SEND} disabled={!page.typed} on:click={move |doc: &mut Document, _: &mut Event| {
                 let text = doc.get_element_by_id(WORDS).map(|it| doc.input_value(it).to_owned()).unwrap_or_default();
                 hand(doc, move |n| written(n, what, &text));

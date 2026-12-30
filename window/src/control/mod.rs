@@ -45,7 +45,7 @@ pub mod tests;
 mod ways;
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use nova_desk::came::Id;
@@ -205,6 +205,8 @@ pub struct Page {
     field: Option<Field>,
     /// Something stands in the field for words to an agent.
     typed: bool,
+    /// Words that one began to a question of an agent, or to Nova about a letter, by what they are about.
+    begun: HashMap<String, String>,
     /// Agents that something is done with together.
     picked: Vec<ThingId>,
     /// Of the conversation that is open the letters that are, and those of which one sees what they repeat.
@@ -377,14 +379,14 @@ impl Page {
         }
     }
 
-    /// Nothing is open or written any longer. What can be taken back stays, and a letter as it was changed.
+    /// Nothing is open or written any longer. What can be taken back stays, and words that one began.
     fn leave(&mut self) {
         self.through.leave();
         self.connected.leave();
         let (plugs, skills, own) = (self.plugs.leave(), self.skills.leave(), self.own.leave());
-        let Self { list, through, gone, count, connected, drops, .. } = std::mem::take(self);
-        *self =
-            Self { list, through, gone, count, connected, drops, plugs, skills, own, left: true, ..Self::default() };
+        let Self { list, through, gone, count, connected, drops, begun, .. } = std::mem::take(self);
+        let kept = Self { list, through, gone, count, connected, drops, begun, ..Self::default() };
+        *self = Self { plugs, skills, own, left: true, ..kept };
     }
 
     fn groups(&self, d: &Desk) -> Vec<(String, Vec<At>)> {

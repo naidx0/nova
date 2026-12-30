@@ -26,7 +26,7 @@ use stencil_ui::{Document, Event, NodeId, PointerButton, ui};
 use stencil_window::system::{OpenDialog, Pick};
 
 use super::goes::{self, LEARNS, LETTERS, READS, READS_MAIL};
-use super::row::{Entry, can, just, switch_line};
+use super::row::{Entry, begun, can, just, switch_line};
 use super::table::{self, Is};
 use super::{At, Mine, Only, Page, beside, change, connect, connected, inbox, sifts, visit};
 use crate::clock;
@@ -262,7 +262,7 @@ pub fn head(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     ui!(retain doc, at => <div class="mail-top">
         <div class="mail-find">
             <div class="mail-finds">
-                {|doc: &mut Document, at| Entry { id: FIND, name: if page.only == Some(Only::Sent) { "Search what you sent" } else { "Search everything" }, begins: &came.look.words, secret: false, types: Some(finds), enter: Rc::new(|n, _| to_lines(n)), leave: Some(leaves) }.draw(doc, at)}
+                {|doc: &mut Document, at| Entry { id: FIND, name: if page.only == Some(Only::Sent) { "Search what you sent" } else { "Search everything" }, begins: &came.look.words, secret: false, types: Some(Rc::new(finds)), enter: Rc::new(|n, _| to_lines(n)), leave: Some(leaves) }.draw(doc, at)}
                 <button id="came-now" class="icon small" class:shows={busy || wrong} title="Look everywhere now" aria-label="Look everywhere now" aria-busy={busy.to_string()} disabled={busy} on:click={press(|n| n.act(Desk::bring_all))}><i:{Icon::RefreshCw}/></button>
             </div>
             <div>{|doc: &mut Document, at| sifts::button(doc, at)}</div>
@@ -657,12 +657,9 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
             if entries.is_empty() && !it.line.is_empty() { <p class="need-read mail-line">{&it.line}</p> }
             <p class="mail-rest" role="status">{format!("{on} is away. This is not all of {}", what(it.kind))}</p>
         }
-        if let Some((asks, card)) = card.as_ref() { <div>{|doc: &mut Document, at| inbox::more(doc, at, nova, &page.through, *asks, card)}</div> }
+        if let Some((asks, card)) = card.as_ref() { <div>{|doc: &mut Document, at| inbox::more(doc, at, nova, page, *asks, card)}</div> }
         if may && !away && nova.desk.nova_with(id).is_some() {
-            <div class="mail-ask">{|doc: &mut Document, at| {
-                let enter = Rc::new(move |n: &mut Nova, text: &str| asks_nova(n, id, text));
-                Entry { id: ASK, name: "Ask Nova about it", begins: "", secret: false, types: None, enter, leave: None }.draw(doc, at)
-            }}</div>
+            <div class="mail-ask">{|doc: &mut Document, at| begun(doc, at, page, (ASK, "Ask Nova about it", id.to_string()), move |n, text| asks_nova(n, id, text))}</div>
         } else if !may && !away && (it.feed != "slack" || nova.desk.servers().iter().any(|it| it.reach.is_slack())) {
             <div class="centre-ways">{|doc: &mut Document, at| { let key = it.feed.clone(); can(doc, at, "let-read", &format!("Let agents read {name}"), move |n| { let key = key.clone(); looks(n, |it| it.feed = Some(key)); }) }}</div>
         }
@@ -713,7 +710,7 @@ fn pulled(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, id: Decision
         if let Some(it) = it { <div>{|doc: &mut Document, at| request(doc, at, it)}</div> } else {
             <h2 class="mail-head">{&card.title}</h2>
         }
-        if let Some(answers) = answers.as_ref() { <div>{|doc: &mut Document, at| inbox::more(doc, at, nova, &page.through, asks, answers)}</div> }
+        if let Some(answers) = answers.as_ref() { <div>{|doc: &mut Document, at| inbox::more(doc, at, nova, page, asks, answers)}</div> }
     </div>)
 }
 
