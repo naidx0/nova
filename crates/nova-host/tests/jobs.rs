@@ -293,7 +293,7 @@ async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_termin
     p.w.until("only that of the session", |w| on(w, one) == [till.port()] && w.jobs.len() == 1).await;
     let job = p.w.jobs[0].clone();
     assert_eq!(job.terminal, Some(made[0]));
-    let there = running_until(&mut p.w, |all| !all.is_empty()).await;
+    let there = running_until(&mut p.w, |all| all.iter().any(|it| it.port.is_some())).await;
     let own: Vec<_> = there.iter().map(|it| (it.terminal, it.port.as_ref().map(|it| it.port))).collect();
     assert_eq!(own, [(Some(made[1]), Some(mine.port()))], "that of the session is among its jobs");
     let stops = |thing: ThingId| Act::Job { thing, job: JobId(thing.0), on: false };
