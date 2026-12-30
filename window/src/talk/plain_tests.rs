@@ -829,3 +829,108 @@ fn pictures_of_own_activity() {
     answers(&mut s, "Two people paid twice, both on Monday.");
     films(&mut s, 48);
 }
+
+/// Of the second reader: steps that each stand for less than 80 ms, for five seconds. It must not say all the while what is long over.
+#[test]
+fn reader_own_activity_does_not_stay_behind_steps_of_a_twentieth_of_a_second() {
+    let mut s = at_work();
+    does(&mut s, Tool::Read, SHORT);
+    s.run(700.0);
+    let (start, mut old) = (s.now, 0.0);
+    for n in 0..100 {
+        does(&mut s, Tool::Read, &format!("part-{n}.csv"));
+        while s.now < start + 50.0 * f64::from(n + 1) {
+            s.frame();
+        }
+        if s.says(".typing").contains(SHORT) {
+            old = s.now - start;
+        }
+    }
+    println!("READER the first words stood for {old} ms after they were over");
+    assert!(old < 1_500.0, "{old} ms");
+}
+
+/// Of the second reader: what is left in the page after Stop, soon and late.
+#[test]
+fn reader_own_activity_leaves_nothing_behind_after_stop() {
+    for waits in [100.0, 1_500.0] {
+        let mut s = messenger();
+        s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
+        s.say("read orders.csv\nwait");
+        s.until("it works", |s| s.window.nova.desk.paper(thing(s)).works);
+        s.run(waits);
+        println!("READER after {waits}: bubble {} room {}", s.all(".typing").len(), s.all(".typing-room").len());
+        s.press("[aria-label=Stop]");
+        s.until("it rests again", |s| !s.window.nova.desk.paper(thing(s)).works);
+        s.run(900.0);
+        assert!(s.all(".typing-row, .typing-room").is_empty(), "after {waits}: {:?}", s.sees(".talk-end"));
+    }
+}
+
+/// Of the second reader: the engine is gone while it reads. Nothing says that it goes on, and after it is back neither.
+#[test]
+fn reader_own_activity_ends_with_its_engine() {
+    let mut s = messenger();
+    s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
+    s.say("read orders.csv\nwait");
+    s.until("it reads", |s| s.says(".typing").contains(SHORT));
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Bye { words: "It ended".into() }));
+    s.run(900.0);
+    println!("READER gone: {:?}, {:?}, light {:?}", s.says(".typing"), s.says(".talk-now"), crate::clock::runs(&s.window.ui).is_some());
+}
+
+/// Of the second reader: one reads further up while steps, words and steps again come. Nothing under the eye moves.
+#[test]
+fn reader_own_activity_moves_nothing_for_whoever_reads_further_up() {
+    let mut s = at_work();
+    let long = "A line of the first answer.\n\n".repeat(40);
+    let call = |target: &str, state| Body::Call(Call { tool: Tool::Read, target: target.into(), state, ..Call::default() });
+    let before = || vec![mine("Look"), words(long.clone()), end(), mine("Check the orders")];
+    let with = |more: Vec<Body>| before().into_iter().chain(more).collect::<Vec<_>>();
+    holds(&mut s, with(vec![]));
+    s.run(700.0);
+    s.wheel(".talk-scroll", -500.0);
+    s.run(700.0);
+    let row = s.all(".answer p").into_iter().find(|it| s.window.ui.rect_now(*it).raw().y > 200.0).unwrap();
+    let stood = painted(&s, row)[1];
+    let say = |text: &str, done| Body::Words { text: text.into(), done };
+    let all = [
+        with(vec![call("one.csv", CallState::Running)]),
+        with(vec![call("one.csv", CallState::Done), say("I found one.", false)]),
+        with(vec![call("one.csv", CallState::Done), say("I found one.", true)]),
+        with(vec![call("one.csv", CallState::Done), say("I found one.", true), call("two.csv", CallState::Running)]),
+        with(vec![call("one.csv", CallState::Done), say("I found one.", true), call("two.csv", CallState::Done), say("And two.", false)]),
+    ];
+    let mut moved = vec![];
+    for (n, bodies) in all.into_iter().enumerate() {
+        holds(&mut s, bodies);
+        for _ in 0..45 {
+            s.frame();
+            let now = painted(&s, row)[1];
+            if (now - stood).abs() > 0.6 {
+                moved.push((n, now - stood));
+            }
+        }
+    }
+    assert!(moved.is_empty(), "{moved:?}");
+}
+
+/// Of the second reader: its words are done and 200 ms later the turn is over, as most turns end. What one reads at the end
+/// of the talk stays where it is.
+#[test]
+fn reader_own_activity_makes_no_room_between_the_last_words_and_the_end() {
+    let mut s = at_work();
+    let long = "A line of the answer.\n\n".repeat(40);
+    holds(&mut s, [mine("Look"), Body::Words { text: long.clone(), done: false }]);
+    s.run(900.0);
+    let last = |s: &Screen| s.all(".answer p").pop().unwrap();
+    let stood = painted(&s, last(&s))[1];
+    holds(&mut s, [mine("Look"), words(long.clone())]);
+    let mut ways = vec![];
+    for _ in 0..12 {
+        s.frame();
+        ways.push(painted(&s, last(&s))[1] - stood);
+    }
+    println!("READER room {} bubble {} ways {ways:?}", s.all(".typing-room").len(), s.all(".typing").len());
+    assert!(ways.iter().all(|it| it.abs() < 1.0), "{ways:?}");
+}
