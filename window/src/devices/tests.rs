@@ -689,6 +689,7 @@ fn a_yes_that_only_the_other_computer_can_give_is_led_to_and_not_given_here() {
     a.until("it is asked there", |s| s.each(".question .pill") == ["Lend it", "Do not lend it"]);
     a.in_all_looks("yes-here");
     a.press(".question .pill:not(.main)");
+    a.until("it is answered there", |s| s.all(".question").is_empty());
     b.until("it goes on by itself", |s| s.all(".talk-relay").is_empty() && s.text().contains("Do not lend it"));
 }
 
