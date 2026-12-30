@@ -131,6 +131,18 @@ pub fn go_on(doc: &mut Document) {
     doc.query_all(".glyph, .gleam").into_iter().flatten().for_each(|sign| doc.mark_repaint(sign));
 }
 
+/// Whether one of them says that something is at work. With less motion they come too seldom to count as what moves.
+pub fn at_work(doc: &Document) -> bool {
+    let works = |it: NodeId| {
+        doc.painted::<Dots>(it).is_some()
+            || doc.painted::<Ring>(it).is_some_and(|it| !it.still)
+            || doc.painted::<Cells>(it).is_some_and(|it| !it.still)
+            || doc.painted::<Face>(it).is_some_and(|it| it.at_work())
+            || doc.painted::<gleam::Gleam>(it).is_some_and(|it| it.at_work())
+    };
+    doc.query_all(".glyph, .gleam").into_iter().flatten().any(works)
+}
+
 /// A session at work, before its time in the list. `still`: it only waits for something that it began.
 pub fn ring(doc: &mut Document, at: NodeId, still: bool) -> NodeId {
     let node = ui!(retain doc, at => <i class="glyph" style="width: 14px; height: 14px" aria-hidden="true"></i>);
