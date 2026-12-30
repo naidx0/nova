@@ -96,6 +96,10 @@ pub fn setup(nova: &mut Nova) {
     menu(nova, "setup-here");
 }
 
+pub fn first_setup(nova: &mut Nova) {
+    menu(nova, "setup-start");
+}
+
 fn menu(nova: &mut Nova, under: &str) {
     if seen(nova).brings.comes > 0 {
         return;
@@ -103,6 +107,7 @@ fn menu(nova: &mut Nova, under: &str) {
     let all = home(nova).map(|it| others(&it)).unwrap_or_default();
     let mut items = Vec::new();
     if under != BUTTON {
+        items.extend(devices::sessions(nova));
         items.push(item(Icon::Desktop, "Use another computer", devices::join));
         items.push(item(Icon::Plug, "Connect a service", connect::begin));
         items.push(item(Icon::Folder, "Plugin folder", connect::plugin_folder));

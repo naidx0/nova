@@ -5080,6 +5080,11 @@ fn setup_here_previews_a_plugin_folder_before_installing_anything() {
     std::fs::write(at.join("commands/pour.md"), "Serve tea").unwrap();
     let mut s = Screen::new();
     connected(&mut s);
+    for look in ["dusk", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.run(400.);
+        s.shot(&format!("setup-connections-{look}"));
+    }
     s.press("#setup-here");
     s.run(300.);
     s.choose("Plugin folder");
@@ -5087,6 +5092,11 @@ fn setup_here_previews_a_plugin_folder_before_installing_anything() {
     assert!(matches!(dialog.pick, stencil_window::system::Pick::Directories));
     then(&mut s.window.nova, vec![at.into()]);
     s.until("the preview", |s| s.says("#plugin-preview").contains("tea"));
+    for look in ["dusk", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.run(400.);
+        s.shot(&format!("setup-plugin-{look}"));
+    }
     assert!(s.window.nova.desk.plugins.is_empty());
     s.press("#plugin-cancel");
     s.until("it went away", |s| s.all("#plugin-preview").is_empty());

@@ -36,6 +36,15 @@ You can also fetch `Nova.dmg` or `Nova.exe` from the [latest release](https://gi
 2. If there is none, choose the plan you have. Nova installs that maker's own program, and you sign in on that maker's own page.
 3. Say what to do. A folder to work in can come later.
 
+### Set up another computer
+
+Choose **Set up this computer** on a new tab, or **Set up** at the top of Connections.
+
+- On your first computer, open **Connections** and choose **Add a device**. On the new one choose **Use another computer** and enter the link and six digits. Only pair computers you trust.
+- Choose **New session on** the paired computer to use its agents and installed plugins there. Keep it online. For a separate connection, choose **Sign in here too** on a supported service and approve it on this computer.
+- **Plugin folder** shows what a local plugin contains. Choose what to install. Pairing does not copy programs or their sign-ins.
+- For saved website passwords, choose **Saved passwords** and select your browser export. In Chrome, open Google Password Manager, then Settings, and download the file under Export passwords. Anyone who can read the CSV can read its passwords. Keep it local and remove it after import. Bookmarks and history are separate. You still sign in to websites here.
+
 ## What is in it
 
 - **Every agent in one place.** Sessions with six agents, tabs and split panes, helpers that work for a session and report back.

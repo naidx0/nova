@@ -814,7 +814,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
                     }
                 </div>
                 <p class="minute-own">"Runs the maker's own program"</p>
-                <button class="act bare minute-else" on:click={press(control::connected::all_agents)}>"I use something else"</button>
+                <div class="minute-ways">
+                    <button class="act bare minute-else" on:click={press(control::connected::all_agents)}>"I use something else"</button>
+                    <button id="setup-start" class="act bare" aria-haspopup="menu" on:click={press(pages::first_setup)}>"Set up this computer"</button>
+                </div>
             </div>
         ),
         Stands::Comes { next, says, since, open, asks } => ui!(retain doc, at =>
@@ -848,6 +851,8 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
                 <div class="minute-ways">
                     if let Some(open) = open {
                         <button class="act bare minute-details" on:click={press(details)}>{if *open { "Hide details" } else { "Show what it says" }}</button>
+                    } else {
+                        <button id="setup-start" class="act bare" aria-haspopup="menu" on:click={press(pages::first_setup)}>"Set up this computer"</button>
                     }
                     <button class="act bare minute-other" on:click={press(another)}>"Another plan"</button>
                 </div>
