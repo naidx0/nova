@@ -145,8 +145,8 @@ fn search(nova: &mut Nova, thing: Option<ThingId>, words: String) {
     }
 }
 
-/// What stands there. The list starts with repositories, a session with the project it already has, and a name with the
-/// projects that are called so. The system's own is always last.
+/// What stands there. From the list of sessions where one worked last, and then repositories. A session begins with the
+/// project it already has, and a name with the projects that are called so. The system's own is always last.
 fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
     let query = nova.see::<Typed>();
     let typed = query.words.trim();
@@ -156,7 +156,8 @@ fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
     };
     projects.retain(|it| !nova.see::<Gone>().0.contains(&it.id));
     let mut last: HashMap<_, _> = HashMap::new();
-    for it in nova.desk.threads().iter().chain(nova.desk.settled()).filter_map(|id| nova.desk.thing(*id)) {
+    // The lists of the desk leave out what stands in a tab, and that is where one works.
+    for it in nova.desk.things() {
         let at = last.entry(it.workspace).or_insert(it.touched);
         *at = it.touched.max(*at);
     }
@@ -174,10 +175,14 @@ fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
     let folders = nova.see::<Folders>();
     let mut found = vec![];
     if typed.is_empty() {
+        // Those that nobody worked in come last, and a session has them all.
+        let used = projects.partition_point(|it| thing.is_some() || last.contains_key(&it.id));
+        found.extend(projects[..used].iter().map(|it| Row::Project(it.id)));
         if thing.is_none() {
-            found.extend(folders.recent(MOST).map(|it| line(Path::new(it))));
+            // Some of these are among them.
+            found.extend(folders.recent(2 * MOST).map(|it| line(Path::new(it))));
         }
-        found.extend(projects.iter().map(|it| Row::Project(it.id)));
+        found.extend(projects[used..].iter().map(|it| Row::Project(it.id)));
     } else {
         found.extend(query.paths.iter().map(|it| line(it)));
         let plain = words(typed).0;
