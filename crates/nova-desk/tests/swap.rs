@@ -348,7 +348,7 @@ fn a_switch_that_waits_for_a_tool_says_so_until_that_is_through() {
     w.all[0].add(w.talk, next);
     w.rest();
     assert_eq!(waits(&w), Some((true, true)));
-    let done = Item { id: item, ..w.all[0].item(w.talk, None, call(CallState::Done)) };
+    let done = Item { id: item, n: 2, ..w.all[0].item(w.talk, None, call(CallState::Done)) };
     w.all[0].write(vec![], vec![done]);
     w.rest();
     assert_eq!(waits(&w), Some((true, false)));
