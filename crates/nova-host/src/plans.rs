@@ -43,7 +43,7 @@ pub const STEP: &str = "This is step ";
 pub const STANDS: &str = "How the plan of this session stands now:";
 /// What few need stands here and not in the list of tools, which is read at each step.
 const CHANGES: &str = "To change it, give change: true and only those steps: step (its id) with what is new or with drop: true, \
-                       or a new one with after (an id). A step can have a folder, and copy: true for its own copy of the project.";
+                       or a new one with after (an id). A step can have a folder, a computer, and copy: true for its own copy of the project.";
 /// What Nova says to one that stopped and does not say why.
 pub const WHY: &str = "Say in one sentence why it stopped.";
 const BY_YOU: &str = "You stopped it.";

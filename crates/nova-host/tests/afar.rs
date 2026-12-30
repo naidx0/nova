@@ -647,6 +647,8 @@ async fn a_helper_elsewhere_gets_another_model() {
     asks(&mut near, it.boss, &starts("Count", "say One")).await;
     let id = helper(&mut near, it.boss, "Count").await.id;
     until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    // This one begins only when it finds that file.
+    std::fs::write(it.folders[1].path().join("go"), "").unwrap();
     asks(&mut near, it.boss, &tool("say", json!({"to": "Count", "model": "slow"}))).await;
     let has = |it: &Thing| matches!(&it.kind, Kind::Thread { pick: Some(it) } if it.model.as_deref() == Some("slow"));
     until_row(&mut far, id, "there", has).await;
