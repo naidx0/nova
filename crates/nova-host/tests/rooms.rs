@@ -835,3 +835,39 @@ async fn a_guest_who_comes_back_can_call_all_that_is_there_however_long_the_talk
     ben.until("the agent", |s| there(s).0 == ["other"]).await;
     ada.until("the end of one", |s| there(s).1 == ["guide.md"]).await;
 }
+
+/// Of the second reader: the owner called another agent, took that back before it began, and it never worked here.
+#[tokio::test]
+async fn reader_an_agent_that_was_taken_back_was_never_here() {
+    let (house, mut owner) = House::with(&["other"]).await;
+    let thing = house.thread;
+    let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    let before = ada.says(thing, "@other\nsay no").await;
+    assert!(matches!(&before, Outcome::No(_)), "{before:?}");
+    assert_eq!(owner.says(thing, "@agent\nhold").await, Outcome::Ok);
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let act = say(thing, "@other\nsay later", How::Next);
+    let Act::Say { item, .. } = &act else { unreachable!() };
+    let item = *item;
+    assert_eq!(owner.act(act).await, Outcome::Ok);
+    assert_eq!(owner.act(Act::TakeBack { item }).await, Outcome::Ok);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let offered = ada.room().unwrap().agents;
+    let after = ada.says(thing, "@other\nsay no").await;
+    assert!(matches!(&after, Outcome::No(_)), "offered {offered:?}, answered {after:?}, before {before:?}");
+}
+
+/// Of the second reader: the person whom one chose left before the words went.
+#[tokio::test]
+async fn reader_words_for_a_person_who_just_left_start_no_agent() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let (id, ada) = house.guest(&mut owner, May::Write, See::All, "Pretend").await;
+    let (_, _ben) = house.guest(&mut owner, May::Write, See::All, "Ben").await;
+    owner.does(Act::Room(DoRoom::End { guest: id })).await;
+    drop(ada);
+    let said = owner.act(chooses(thing, "@Pretend\nsay thank you for coming", "Pretend", Called::Person(id))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    println!("READER {said:?}, asked {}", asked(&house));
+    assert_eq!(asked(&house), 0, "{}", house.log());
+}

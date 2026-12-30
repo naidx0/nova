@@ -801,3 +801,28 @@ fn a_guest_of_an_older_engine_sees_what_the_window_has_of_the_talk() {
     assert!(w.app.desk.room(w.talk).unwrap().agents.is_none());
     assert_eq!(w.rows("@"), ["Person: Owner", "Shared: guide.md"]);
 }
+
+/// Of the second reader: one goes to the beginning and calls somebody else too, letter by letter as the hand does it.
+#[test]
+fn reader_a_chosen_name_stays_itself_when_another_is_called_right_before_it() {
+    use rooms::Called;
+    let mut wrong = vec![];
+    for first in ["@Ada ", "@Ada, ", " ", "@Claude "] {
+        let mut w = World::new();
+        room_of(&mut w, &["Claude", "Ada"], None, vec![]);
+        let text = calls(&mut w, "@cl", "Person", "Claude", "say hello");
+        let mut typed = String::new();
+        for letter in first.chars() {
+            typed.push(letter);
+            w.app.desk.typed(w.talk, &format!("{typed}{text}"));
+        }
+        w.app.desk.send(w.talk, None);
+        w.rest();
+        let all = w.all[0].chosen.last().unwrap().clone();
+        let there = all.iter().any(|it| it.at == first.len() && matches!(it.is, Called::Person(_)));
+        if !there {
+            wrong.push(format!("{first:?} before {text:?}: {all:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
