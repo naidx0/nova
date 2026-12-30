@@ -1506,6 +1506,71 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
     }
 }
 
+/// A message that comes in the middle of steps parts them on the phone no more than on the desk: while it works, when the turn
+/// is over and shut, and when that is opened. One that waits can be cancelled in each of these.
+#[tokio::test]
+async fn on_the_phone_a_message_in_the_middle_of_steps_is_one_row_beside_them() {
+    use nova_model::{Body, Call, CallState, Ended, Item, ItemId, RunId, Said, Sent, ThingId, Tool, Who, Why};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 74);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let (thing, till, run): (ThingId, _, _) =
+        (serde_json::from_value(thread.clone()).unwrap(), ThingId::new(), Some(RunId::new()));
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let read = |target: &str| {
+        Body::Call(Call { tool: Tool::Read, target: target.into(), state: CallState::Done, ..Call::default() })
+    };
+    let said = |text: &str, sent| {
+        let by = Who::Agent(till);
+        Body::Said(Said { by, text: text.into(), files: vec![], pick: None, sent, answers: vec![], left_out: false })
+    };
+    let work = vec![
+        words("I look at the prices."),
+        read("a.ts"),
+        said("It is in pay.ts", Sent::Taken),
+        read("b.ts"),
+        said("Leave the tea", Sent::Waiting),
+        read("c.ts"),
+        read("d.ts"),
+        read("e.ts"),
+    ];
+    let over =
+        [work.clone(), vec![words("Done."), Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() })]]
+            .concat();
+    let mut hears = |phone: &mut Window, rev: u64, all: Vec<Body>| {
+        let one = |(n, body)| Item { id: ItemId::new(), thing, n, rev, at: n as i64 * 10_000, run, stands: None, body };
+        let items = (1..).zip(all).map(one).collect();
+        phone.desk.hear("web", Down::Items { thing, rev, items, older: Some(false), anew: true });
+    };
+    let sees = |phone: &mut Window| {
+        let rows = phone.screen()["rows"].as_array().unwrap().clone();
+        let passed: Vec<_> = rows.iter().filter(|it| it["passed"].is_array()).collect();
+        assert_eq!(passed.len(), 1, "{rows:?}");
+        let it = &passed[0]["passed"][0];
+        assert_eq!((&it["says"], &it["stands"]), (&json!("Leave the tea"), &json!("Not delivered yet")), "{it}");
+        assert!(it["cancels"].is_string(), "{it}");
+        rows
+    };
+    hears(&mut phone, 900, work);
+    let rows = sees(&mut phone);
+    let lines = rows.iter().filter(|it| it["line"].is_string()).count();
+    assert_eq!((lines, rows.iter().filter(|it| it["now"].is_array()).count()), (1, 1), "{rows:?}");
+    hears(&mut phone, 901, over);
+    phone.desk.stand(thing, u64::MAX);
+    let rows = sees(&mut phone);
+    let fold = rows.iter().find(|it| it["fold"].is_string()).unwrap_or_else(|| panic!("{rows:?}"));
+    phone.press(json!({"action":"unfold","thread":thread,"row":fold["id"]}));
+    let rows = sees(&mut phone);
+    let line = |it: &&Value| it["line"] == "Read 5 files";
+    assert_eq!(rows.iter().filter(line).count(), 1, "{rows:?}");
+}
+
 /// Who helps is one line on the phone. Each has a page of its own, where it is told something, and is stopped there.
 #[tokio::test]
 async fn a_helper_has_its_page_on_the_phone_and_is_told_and_stopped_there() {
