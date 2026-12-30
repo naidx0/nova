@@ -16247,7 +16247,16 @@ fn who_has_gone_quiet_is_called_that_in_the_list() {
 
 fn ran_on(w: &World, h: usize, model: &str, folder: &str) -> nova_model::Ran {
     let pick = nova_model::Pick { agent: "claude".into(), model: Some(model.into()), effort: None };
-    nova_model::Ran { at: 1, host: w.all[h].me.clone(), pick, model: None, folder: folder.into() }
+    nova_model::Ran {
+        at: 1,
+        host: w.all[h].me.clone(),
+        pick,
+        model: None,
+        folder: folder.into(),
+        lies: None,
+        rights: None,
+        account: None,
+    }
 }
 
 /// While all of them run where their session does, one line says it for all. As soon as one ran elsewhere, or nobody knows it
