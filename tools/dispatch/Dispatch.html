@@ -31,10 +31,12 @@ summary{cursor:pointer;color:var(--dim)}[hidden]{display:none!important}@media(m
 <script>
 const data=[{"job":"B-41","place":"Brookline","by":3,"desk":"Birch","rates":[["Coast",11,4],["Relay",16,2],["Summit",19,1]],"evidence":["Open","Open","Unavailable"]},{"job":"L-72","place":"Lakeland","by":2,"desk":"Slate","rates":[["Summit",18,2],["Coast",13,1],["Relay",10,3]],"evidence":["Open","Open","Closed"]},{"job":"R-08","place":"Ridgemont","by":4,"desk":"Pine","rates":[["Relay",14,3],["Summit",14,2],["Coast",24,1]],"evidence":["Unavailable","Unavailable","Unavailable"]},{"job":"H-13","place":"Hartwell","by":1,"desk":"Birch","rates":[["Coast",15,4],["Relay",17,3],["Summit",20,2]],"evidence":["Closed","Closed","Closed"]},{"job":"S-16","place":"Southport","by":2,"desk":"Pine","rates":[["Coast",18,2],["Summit",19,1],["Relay",14,2]],"evidence":["Closed","Closed","Open"]},{"job":"D-23","place":"Dover","by":2,"desk":"Slate","rates":[["Summit",14,3],["Relay",29,1],["Coast",16,2]],"evidence":["Unavailable","Unavailable","Open"]}], $=id=>document.getElementById(id), settings=new URLSearchParams(location.search)
 const store='dispatch-practice-01', initial=()=>({rows:{},sends:0,selected:0})
-let state=initial(), persisted=true
+let state=initial(), persisted=true, lastRead
 function restore(first=false){
   try{
     const raw=localStorage.getItem(store)
+    if(!first&&raw===lastRead)return
+    lastRead=raw
     const saved=raw===null?initial():JSON.parse(raw)
     if(!Number.isInteger(saved.selected)||!data[saved.selected]||
        !Number.isSafeInteger(saved.sends)||saved.sends<0||
@@ -45,20 +47,20 @@ function restore(first=false){
     persisted=true
   }catch{persisted=false}
 }
-restore()
+restore(true)
 addEventListener('storage',e=>{
-  if(persisted&&(e.key===store||e.key===null)){restore();paint()}
+  if(e.key===store||e.key===null){restore();paint()}
 })
 function update(change){
   const previous=JSON.stringify(draft())
-  if(persisted)restore()
+  restore()
   if(previous!==JSON.stringify(draft())){
     paint()
     $('summary').textContent='This job changed in another tab. Check the new choices first.'
     return
   }
   change()
-  try{localStorage.setItem(store,JSON.stringify(state));persisted=true}catch{persisted=false}
+  try{const value=JSON.stringify(state);localStorage.setItem(store,value);lastRead=value;persisted=true}catch{persisted=false}
   paint()
 }
 function item(){return data[state.selected]}
