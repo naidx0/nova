@@ -64,12 +64,10 @@ const FILES: [(&str, &str); 7] = [
         if (['#list', '#hidden'].includes(location.hash)) {
           const list = Object.assign(document.createElement('iframe'), { src: chrome.runtime.getURL('own.html') });
           const at = document.createElement('div');
-          list.onload = () => {
-            list.focus();
-            document.body.append(Object.assign(document.createElement('p'), { id: 'has', textContent: document.activeElement.localName }));
-          };
           document.body.append(at);
           (location.hash === '#list' ? at : at.attachShadow({ mode: 'closed' })).append(list);
+          list.focus();
+          document.body.append(Object.assign(document.createElement('p'), { id: 'has', textContent: document.activeElement.localName }));
         }
         chrome.runtime.sendMessage('who').then(async (said) => {
           const came = (what) => fetch(what).then(() => 'came', () => 'kept out');
@@ -386,8 +384,8 @@ fn what_an_extension_shows_in_a_page_is_not_there_for_an_agent() {
     let w = World::new(data.path());
     on(&w, &added(data.path()));
     w.pages.sites(vec![(site_of(&w.site.at("/")).expect("a site"), true)]);
-    // In a page of the agent's own such a frame stays empty. The person's own page, lent to it, has the names in it.
-    let page = w.open_as(Profile::Mine, "/count#list");
+    // Nova lets nothing of an extension load into it, so this holds also where that wall falls.
+    let page = w.open("/count#list");
     w.until("the extension to write", || hat(&w, page).is_some());
     w.wait(Duration::from_secs(1));
     let all = r#"look({ all: true }) + read() + readAll("p").join()"#;
@@ -401,7 +399,7 @@ fn what_an_extension_shows_in_a_page_is_not_there_for_an_agent() {
     let keys = |page| w.asks(page, r#"waitFor("css=#has"); say(read("css=#has")); key("Enter")"#);
     let (end, why, _) = keys(page);
     assert!(end == End::Failed && why.contains("the keyboard is in what an extension"), "{end:?} {why}");
-    let page = w.open_as(Profile::Mine, "/count#hidden");
+    let page = w.open("/count#hidden");
     w.until("the extension to write", || hat(&w, page).is_some());
     w.wait(Duration::from_secs(1));
     assert!(!w.does(page, &format!("return {all}")).contains("ords of its own"));
