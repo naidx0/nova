@@ -9,9 +9,12 @@ use crate::{sees::World, uses::later};
 const SECOND: Ms = 1_000;
 const MINUTE: Ms = 60 * SECOND;
 
-/// Three sessions, the last one in front, and somebody has been here for longer than ten minutes.
+/// Three sessions, the last one in front, and somebody has been here for longer than ten minutes. They know that Nova tidies.
 fn three() -> (World, [ThingId; 3]) {
     let mut w = World::new(1);
+    w.all[0].make_nova();
+    w.rest();
+    w.app.desk.tidy_after(12);
     let all = ["Till", "Shop", "Stock"].map(|name| w.thread(0, name));
     here(&mut w, 11);
     (w, all)
@@ -38,7 +41,7 @@ fn agents(w: &World) -> Vec<String> {
 }
 
 fn line(w: &World) -> Option<String> {
-    w.app.desk.tidied_line()
+    w.app.desk.went_away().map(|it| it.says)
 }
 
 #[test]
@@ -111,6 +114,21 @@ fn nothing_goes_while_somebody_types_or_has_the_pointer_over_the_list() {
     later(&mut w, 4 * SECOND);
     assert!(!w.app.desk.has_tab(View::Thing(till)));
     assert_eq!(line(&w).unwrap(), "Settled 1 session and closed 1 tab");
+}
+
+/// Whoever types in a page is heard by nobody here.
+#[test]
+fn nothing_goes_while_a_page_has_the_keyboard_and_the_window_is_in_front() {
+    let (mut w, [till, ..]) = three();
+    w.app.desk.page_has_keyboard(true);
+    goes(&mut w, till);
+    later(&mut w, MINUTE);
+    assert!(w.app.desk.has_tab(View::Thing(till)));
+    // They are in another program now.
+    w.app.desk.focus(false);
+    w.act();
+    later(&mut w, MINUTE);
+    assert!(!w.app.desk.has_tab(View::Thing(till)));
 }
 
 /// The list does not jump either: one without a tab stands there until then.
@@ -226,4 +244,38 @@ fn a_session_that_was_settled_in_another_way_leaves_its_tab_too() {
     w.rest();
     later(&mut w, MINUTE);
     assert!(w.app.desk.has_tab(View::Thing(stock)));
+}
+
+/// Whoever comes from an older Nova has never heard of it, and finds a hundred sessions gone.
+#[test]
+fn the_first_line_explains_itself_and_has_the_choice_beside_it() {
+    let mut w = World::new(1);
+    w.all[0].make_nova();
+    w.rest();
+    let [till, shop, _] = ["Till", "Shop", "Stock"].map(|name| w.thread(0, name));
+    here(&mut w, 11);
+    goes(&mut w, till);
+    later(&mut w, MINUTE);
+    let first = w.app.desk.went_away().unwrap();
+    let says = "Nova settled 1 session that you had not used for 12 hours and closed 1 tab. Nothing is deleted.";
+    assert_eq!((first.says.as_str(), first.never), (says, true));
+    // It is the same line until the person says something to it, also tomorrow.
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert_eq!(w.app.desk.went_away(), Some(first));
+    w.app.desk.tidy_after(0);
+    w.rest();
+    // What went can still come back.
+    let line = w.app.desk.went_away().unwrap();
+    assert_eq!((line.says.as_str(), line.never), ("Settled 1 session and closed 1 tab", false));
+    w.app.desk.bring_back_tidied();
+    w.app.desk.tidy_after(24);
+    w.rest();
+    here(&mut w, 1);
+    goes(&mut w, shop);
+    later(&mut w, MINUTE);
+    assert_eq!(
+        w.app.desk.went_away().unwrap(),
+        WentAway { says: "Settled 1 session and closed 1 tab".into(), never: false }
+    );
 }
