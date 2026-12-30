@@ -122,7 +122,10 @@ class Program:
             colours = len(last.resize((160, 100)).getcolors(20000) or [0] * 20000)
             there = {it: any(box["rect"][2] > 0 for box in line(f"tree {it}").get("nodes") or []) for it in ("#new-tab", "#settings")}
             row["true picture"] = whose == win.hwnd and user.IsWindow(whose) and colours > 20 and all(there.values())
-            if looks: last.save(looks)
+            row["later"] = ImageChops.difference(shots[0][1], last).getbbox()
+            if looks:
+                last.save(looks)
+                shots[0][1].save(looks.with_stem(f"{looks.stem}-first"))
             if not row["true picture"]: raise SystemExit(f"NOT A TRUE PICTURE: {colours} colours, {there}")
             return row
         finally:
@@ -290,7 +293,7 @@ def turns(programs, kinds, rounds, held={}):
                 row = it.measures(at, kind != "cold")
                 if kind == "cold": shutil.rmtree(it.at / at, ignore_errors=True)
                 rows.setdefault((kind, it.name), []).append(row)
-                print(f"{turn:3} {kind:10}{it.name:8}" + " ".join(f"{key} {row[key]:.0f}" for key in [*MARKS, "seen", "true"] if key in row) + f" cpu {row['cpu']:.2f} s, {row['MB']:.0f} MB, first picture {row['first']:.1%} from the last", flush=True)
+                print(f"{turn:3} {kind:10}{it.name:8}" + " ".join(f"{key} {row[key]:.0f}" for key in [*MARKS, "seen", "true"] if key in row) + f" cpu {row['cpu']:.2f} s, {row['MB']:.0f} MB, first picture {row['first']:.1%} from the last, in {row['later']}", flush=True)
     programs[0].slowed = 0
     return rows
 
@@ -348,6 +351,9 @@ def main():
             held = slower(turns(programs, kinds, ask.rounds, tenth), kinds)
             wrong = [f"{it}, and it is the same program" for it in same] + [f"{kind}: a tenth slower and not seen" for kind in kinds if not any(it.startswith(f"{kind}:") for it in held)]
             print("red when held back:", "; ".join(held))
+            # And when the first picture comes as soon as ever, but what it lacks a tenth later.
+            late = {key: [{**it, "true": it["true"] * 1.1} for it in them] if key[1] == "this" else them for key, them in rows.items()}
+            wrong += [f"{kind}: a true picture a tenth later and not seen" for kind in kinds if not any(it.startswith(f"{kind}:") for it in slower(late, kinds))]
             if wrong: raise SystemExit("THE BUDGET DOES NOT SEE IT: " + "; ".join(wrong))
             print("THE BUDGET SEES IT")
             return

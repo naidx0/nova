@@ -946,7 +946,8 @@ mod tests {
     /// Else what a window draws with would be missing, and it would wait for it.
     #[test]
     fn what_is_never_made_is_never_asked_for() {
+        use stencil_window::GpuPolicy as _;
         assert!(super::wishes().never_msaa);
-        assert_eq!(stencil_window::RenderOptions::default().msaa, 1);
+        assert_eq!(crate::lost::Lost::default().render_options().msaa, 1);
     }
 }

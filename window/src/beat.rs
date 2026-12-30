@@ -67,8 +67,9 @@ unsafe extern "system" fn flush() -> HRESULT {
     if std::thread::current().name() != Some(WAITS) {
         return real();
     }
-    let said = if rested() {
-        std::thread::sleep(Duration::from_secs_f64(apart() * AT_ONCE));
+    let one = apart();
+    let said = if rested(one) {
+        std::thread::sleep(Duration::from_secs_f64(one * AT_ONCE));
         HRESULT(0)
     } else if strikes() {
         KEPT.fetch_add(1, Ordering::Relaxed);
@@ -81,8 +82,8 @@ unsafe extern "system" fn flush() -> HRESULT {
 }
 
 /// Nothing was drawn for longer than a refresh. While pictures follow each other the kit asks again at once.
-fn rested() -> bool {
-    TOLD.get().is_some_and(|told| told.elapsed().as_secs_f64() > apart())
+fn rested(one: f64) -> bool {
+    TOLD.get().is_some_and(|told| told.elapsed().as_secs_f64() > one)
 }
 
 /// Waits for the next strike. One that comes at once counts for the kit as none, and it would sleep past the one after it
@@ -131,36 +132,48 @@ mod tests {
         assert_eq!(asks("another"), (answers, 0), "who wants to know that all is on the screen gets what it asked for");
     }
 
+    /// Windows does not always say how often the screen is drawn. An answer at once is none for the kit, which then slept a
+    /// whole refresh by its own clock at every picture, though the clock of the screen still struck.
+    #[test]
+    fn without_a_refresh_rate_no_picture_is_the_first_after_a_rest() {
+        TOLD.set(Instant::now().checked_sub(Duration::from_secs(1)));
+        assert!(rested(1.0 / 60.0));
+        assert!(!rested(0.0));
+    }
+
     /// Somebody types into a window that stands still. The picture before is long shown, and yet the key waited for the next
     /// strike, and for the one after it when that came at once: one refresh of the screen and more, before any work.
     #[test]
     fn the_first_picture_after_a_rest_waits_for_no_strike() {
         keep().unwrap();
-        if BEAT.get().is_none() || !crate::tests::has_screen() {
+        if !crate::tests::has_screen() || !strikes() {
             println!("NOT CHECKED: there is no screen here whose beat one could keep");
             return;
         }
         let one = apart();
         let asks = move || {
-            let mut waits: Vec<_> = (0..41)
-                .map(|n| {
-                    // Each time at another moment between two strikes.
-                    std::thread::sleep(std::time::Duration::from_secs_f64(one * (3.0 + f64::from(n) / 41.0)));
-                    let began = Instant::now();
-                    unsafe { DwmFlush() }.unwrap();
-                    began.elapsed().as_secs_f64() / one
-                })
-                .collect();
+            // Each time at another moment between two strikes.
+            let takes = |n: u32, waits: &dyn Fn()| {
+                std::thread::sleep(Duration::from_secs_f64(one * (3.0 + f64::from(n) / 41.0)));
+                let began = Instant::now();
+                waits();
+                began.elapsed().as_secs_f64() / one
+            };
+            let (mut struck, mut waits): (Vec<_>, Vec<_>) = (0..41)
+                .map(|n| (takes(n, &|| assert!(strikes())), takes(n, &|| unsafe { DwmFlush() }.unwrap())))
+                .unzip();
+            struck.sort_by(f64::total_cmp);
             waits.sort_by(f64::total_cmp);
             // And the one right after it keeps the beat: never two in one refresh.
             let again = Instant::now();
             let then: Vec<_> = (0..20).map(|_| unsafe { DwmFlush() }).collect();
             assert!(then.iter().all(Result::is_ok));
-            (waits[20], again.elapsed().as_secs_f64() / one)
+            (struck[20], waits[20], again.elapsed().as_secs_f64() / one)
         };
-        let (middle, twenty) = std::thread::Builder::new().name(WAITS.into()).spawn(asks).unwrap().join().unwrap();
+        let (strike, middle, twenty) =
+            std::thread::Builder::new().name(WAITS.into()).spawn(asks).unwrap().join().unwrap();
         assert!(twenty > 18.0, "20 pictures in the time of {twenty:.1}");
-        // The kit takes less than a quarter for no answer.
-        assert!((0.25..0.45).contains(&middle), "{middle:.2} of a refresh");
+        // The kit takes less than a quarter for no answer. And no fixed time: one is held against the other on this computer.
+        assert!(middle >= 0.25 && middle < strike * 0.75, "{middle:.2} of a refresh, and {strike:.2} until a strike");
     }
 }
