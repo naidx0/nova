@@ -338,6 +338,7 @@ impl Host {
                 "A program of that name is there, but it does not answer as this agent does.".into()
             }
             Is::Wrong => "Its program answers, but does not say whether somebody is signed in.".into(),
+            _ if info.signed_in == Some(true) && agent.help().no_model => nova_model::works_with(&info.models),
             _ if info.signed_in == Some(true) => "Its program answers, and says that you are signed in.".into(),
             _ => "Its program answers.".into(),
         };

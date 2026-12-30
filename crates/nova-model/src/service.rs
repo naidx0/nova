@@ -1,5 +1,7 @@
 //! What a person calls the plans and services that OMP signs in to. Its own names for them are made for programs.
 
+use crate::ModelInfo;
+
 /// Those that are not called as OMP writes them.
 const CALLED: [(&str, &str); 35] = [
     ("amazon-bedrock", "Bedrock"),
@@ -38,6 +40,23 @@ const CALLED: [(&str, &str); 35] = [
     ("zai", "Z.AI"),
     ("zai-coding-plan", "Z.AI"),
 ];
+
+/// Whose these models are, by how their ids begin and as one calls them, in the order of the models.
+pub fn services(models: &[ModelInfo]) -> Vec<(&str, String)> {
+    let mut all: Vec<(&str, String)> = vec![];
+    for (id, _) in models.iter().filter_map(|it| it.id.split_once('/')) {
+        if all.iter().all(|it| it.0 != id) {
+            all.push((id, service(id)));
+        }
+    }
+    all
+}
+
+/// What a look at an agent says that works with these models of others. One more plan changes nothing else of it.
+pub fn works_with(models: &[ModelInfo]) -> String {
+    let names: Vec<_> = services(models).into_iter().map(|it| it.1).collect();
+    format!("Its program answers, and works with {}.", names.join(", "))
+}
 
 /// "openai-codex" is ChatGPT. One that is not here is called by its own words: "some-plan" is "Some Plan".
 pub fn service(id: &str) -> String {

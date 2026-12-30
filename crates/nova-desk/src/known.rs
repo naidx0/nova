@@ -180,13 +180,7 @@ impl Use {
 
 /// Whose models it has now, by their ids and as one calls them. First comes the one that it begins with.
 pub fn used(agent: &AgentInfo) -> Vec<(&str, String)> {
-    let mut all: Vec<(&str, String)> = vec![];
-    for (id, _) in agent.models.iter().filter_map(|it| it.id.split_once('/')).filter(|_| takes_others(&agent.name)) {
-        if all.iter().all(|it| it.0 != id) {
-            all.push((id, nova_model::service(id)));
-        }
-    }
-    all
+    if takes_others(&agent.name) { nova_model::services(&agent.models) } else { vec![] }
 }
 
 /// The command that signs it out of one of them. `omp logout` would begin a talk.

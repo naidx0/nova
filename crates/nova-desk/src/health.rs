@@ -1,6 +1,6 @@
 //! How everything that a computer is connected to stands: what the last question to each part gave, and which are asked now.
 
-use crate::{Asked, Desk, Reach, Show, words};
+use crate::{Asked, Desk, Reach, Show, known::takes_others, words};
 use nova_model::{
     Act, ActId, AgentInfo, Get, Got, Ms, No, Outcome, Rights, Thing, ThingId,
     health::{Device, Health, Is, PATIENCE_MS, Part, Span, Used},
@@ -407,7 +407,7 @@ impl Desk {
                 breaks: vec![],
             },
         };
-        let (is, version) = (came.is, came.version.clone());
+        let (is, version, words) = (came.is, came.version.clone(), came.words.clone());
         let there = !matches!(is, Is::Missing | Is::Unused);
         if part == Part::Github && crate::connected::here(self) == Some(h) && self.taste.github != there {
             (self.taste.github, self.stale) = (there, true);
@@ -416,7 +416,9 @@ impl Desk {
         // What the boxes and the list of models go by is from before.
         // One that was taken out has none in the list, however often it is asked.
         let other = |it: &AgentInfo| !version.is_empty() && it.version.as_ref().is_some_and(|had| *had != version);
-        let before = |it: &AgentInfo| !agrees(is, it) || other(it) || !it.stuck.is_empty();
+        let plans =
+            |it: &AgentInfo| is == Is::Good && takes_others(&it.name) && words != nova_model::works_with(&it.models);
+        let before = |it: &AgentInfo| !agrees(is, it) || other(it) || plans(it) || !it.stuck.is_empty();
         if let Part::Agent(name) = &part
             && self.hosts[h].agents.iter().any(|it| it.name == *name && before(it))
         {
