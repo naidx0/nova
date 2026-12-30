@@ -13,7 +13,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Child, Command},
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -703,9 +702,12 @@ fn a_nova_that_comes_back_at_once_stays() {
 }
 
 /// What clears away after an earlier Nova takes the empty folder along, a moment later. Whoever opened Nova in that moment
-/// saw nothing of it.
+/// saw nothing of it. Not on a Mac: nothing clears away later there, and it calls a file in a folder that is just going an
+/// "Invalid argument".
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_folder_that_goes_in_this_moment_is_made_again() {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     let t = Try::new();
     let root = &t.home.places.root;
     let ends = AtomicBool::new(false);
