@@ -964,8 +964,9 @@ fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
         });
         let (words, mut lends) = (s.one(".talk-says"), Lends::default());
         if long {
-            // The talk says what the command is, and this line only since when. Others can still be longer than their place.
-            s.window.ui.set_text(words, &"Trying again after check the till, ".repeat(5));
+            // At the end of the talk this line says only since when, in few words. Further up it says the whole command.
+            s.window.ui.set_text(words, &"Running check the till and what was paid back, ".repeat(5));
+            s.window.ui.toggle_class(words, "brief", false);
         }
         s.run(600.0);
         let bare = lends_words(&mut s, &mut lends, words);
