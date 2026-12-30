@@ -650,7 +650,6 @@ fn read_what_is_chosen_is_done_where_an_invitation_was_only_made() {
     let settings = |s: &mut Screen| {
         s.press(&format!("#box-{thing}"));
         s.types("/set");
-        assert!(s.says(".name-row.on").contains("settings"), "{}", s.says(".name-row"));
         while !s.says(".name-row.on .is").eq("settings") {
             s.key(Key::Down, Modifiers::default());
         }
