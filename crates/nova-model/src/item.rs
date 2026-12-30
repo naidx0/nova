@@ -597,6 +597,7 @@ mod caller_tests {
             sent: Sent::Waiting,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         };
         let body = Body::Said(said.clone());
         let written = serde_json::to_value(&body).unwrap();
