@@ -417,7 +417,7 @@ def holds(program, kind, rounds=3, many=10):
                 words += f"say Over {count}."
                 does('click "#new-tab"', 'click ".pane.on .talk .field"', "commit " + json.dumps(words), 'click ".pane.on .send"')
                 end = time.time() + 20
-                while f"Over {count}." not in (stands := json.dumps(line("tree .pane.on .talk"), ensure_ascii=False).replace("\u00a0", " ")):
+                while f"Over {count}." not in (stands := json.dumps(line("tree .pane.on .answer"), ensure_ascii=False).replace("\u00a0", " ")):
                     if time.time() > end: raise SystemExit(f"it never said Over {count}. {stands[-1500:]}")
                     time.sleep(0.1)
                 time.sleep(0.4)

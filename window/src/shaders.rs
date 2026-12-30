@@ -122,6 +122,72 @@ fn holds(dir: &Path, kind: &str) -> bool {
     std::fs::read_dir(dir).into_iter().flatten().flatten().any(|it| it.path().extension().is_some_and(|e| e == kind))
 }
 
+/// A trial: at which step this program gets which memory.
+#[cfg(all(test, windows))]
+mod trial {
+    use std::fmt::Write;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Piece {
+        base: usize,
+        whole: usize,
+        first: u32,
+        part: u16,
+        size: usize,
+        state: u32,
+        may: u32,
+        kind: u32,
+    }
+
+    fn told(step: &str, all: &mut String) {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn VirtualQuery(at: usize, to: *mut Piece, size: usize) -> usize;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let (mut at, mut it, mut by) = (0, Piece::default(), std::collections::HashMap::<usize, usize>::new());
+        // SAFETY: it only looks, and writes no more than fits.
+        while unsafe { VirtualQuery(at, &mut it, size_of::<Piece>()) } != 0 {
+            if it.state == 0x1000 && it.kind == 0x20000 {
+                *by.entry(it.whole).or_default() += it.size;
+            }
+            at = it.base + it.size;
+        }
+        let small = by.values().filter(|it| **it == 65536).count();
+        let sum: usize = by.values().sum();
+        writeln!(all, "{step:40} {:.1} MB, {small} of 64 KB", sum as f64 / 1e6).unwrap();
+    }
+
+    #[test]
+    #[ignore = "a trial"]
+    fn trial_of_what_a_card_holds() {
+        let mut all = String::new();
+        told("begun", &mut all);
+        <stencil_effects::Effects as stencil_ui::Plugin>::register();
+        let dir = std::env::temp_dir().join("nova-test-shaders");
+        super::give(&dir);
+        stencil_ui::gfx::set_shader_cache(dir);
+        told("shaders given", &mut all);
+        let gpu = stencil_ui::gfx::Gpu::new().unwrap();
+        told("the card is open", &mut all);
+        gpu.warm();
+        told("warm, what the first picture needs", &mut all);
+        gpu.warm_background();
+        told("and all the rest", &mut all);
+        let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
+        told("a renderer", &mut all);
+        let mut doc = stencil_ui::Document::new();
+        doc.set_viewport(1000.0, 700.0, 1.0);
+        let body = doc.body();
+        doc.append_text(body, "Some words");
+        crate::tests::drawn(&mut doc, &gpu, &mut renderer);
+        told("a picture", &mut all);
+        crate::tests::notes("card-holds", &all);
+        println!("{all}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::keep;
