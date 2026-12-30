@@ -1,0 +1,285 @@
+//! A room may still receive queued words after silence. A computer can also answer and say no.
+use nova_link::{AWAY, Door, Local, Out, connect, open};
+use nova_model::{Down, Up};
+use std::time::Duration;
+use tokio::time::timeout;
+
+#[tokio::test(start_paused = true)]
+async fn a_full_window_still_gets_the_reason_when_its_own_write_breaks() {
+    use nova_link::{Later, Road, Stream};
+    use nova_model::{Host, HostId, PROTOCOL, StartId, ThingId};
+    use std::{io, sync::Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
+
+    struct Once(Mutex<Option<DuplexStream>>);
+    impl Road for Once {
+        fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
+            Box::pin(async {
+                let stream = self.0.lock().expect("lock").take().ok_or(io::ErrorKind::NotConnected)?;
+                Ok(Box::new(stream) as Box<dyn Stream>)
+            })
+        }
+    }
+    async fn say(pipe: &mut DuplexStream, down: &Down) {
+        let words = serde_json::to_vec(down).expect("message");
+        pipe.write_u32_le(words.len() as u32).await.expect("size");
+        pipe.write_all(&words).await.expect("message");
+    }
+    let (mut pipe, stream) = duplex(256);
+    let (up, mut down) = connect(Once(Mutex::new(Some(stream))), "full");
+    let n = pipe.read_u32_le().await.expect("hello");
+    let mut bytes = vec![0; n as usize];
+    pipe.read_exact(&mut bytes).await.expect("hello");
+    let host = Host {
+        id: HostId::new(),
+        name: "far".into(),
+        system: "test".into(),
+        laptop: false,
+        made: None,
+        version: "0".into(),
+    };
+    let welcome = Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() };
+    say(&mut pipe, &welcome).await;
+    let filled = down.max_capacity();
+    for _ in 1..filled {
+        say(&mut pipe, &Down::Devices(vec![])).await;
+    }
+    up.send(Up::Pages(vec![ThingId::new(); 100])).expect("the window speaks");
+    assert!(pipe.read_u32_le().await.expect("a pending write") > 256);
+    let bye = Down::Bye { words: "This visit has ended.".into() };
+    say(&mut pipe, &bye).await;
+    // All runnable tasks must yield before the paused clock advances.
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert_eq!(down.capacity(), 0);
+    drop(pipe);
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert_eq!(down.recv().await, Some(welcome));
+    for _ in 1..filled {
+        assert_eq!(down.recv().await, Some(Down::Devices(vec![])));
+    }
+    assert_eq!(timeout(Duration::from_secs(1), down.recv()).await.expect("missing Bye"), Some(bye));
+}
+
+#[tokio::test]
+async fn a_cut_and_an_explicit_refusal_reach_the_window_separately() {
+    let folder = tempfile::tempdir().expect("test folder");
+    let local = Local::of(folder.path()).expect("address");
+    let (_up, mut down) = connect(local.clone(), "tab");
+    timeout(Duration::from_secs(4), async {
+        assert_eq!(down.recv().await, Some(Down::Bye { words: AWAY.into() }));
+        let mut host = local.listen().expect("door");
+        let (mut ear, line, send) = open(host.next().await.expect("reconnect"));
+        let task = tokio::spawn(send);
+        assert!(matches!(ear.next::<Up>().await, Ok(Up::Hello { .. })));
+        let refused = Down::Bye { words: "This visit has ended.".into() };
+        assert_ne!(refused, Down::Bye { words: AWAY.into() });
+        line.send(Out::words(&refused).expect("refusal"));
+        assert_eq!(down.recv().await, Some(refused));
+        task.abort();
+    })
+    .await
+    .expect("both reports");
+}
+
+#[tokio::test(start_paused = true)]
+async fn returning_to_the_window_interrupts_backoff_and_a_stalled_dial() {
+    use nova_link::{Later, Road, Stream};
+    use std::{io, sync::Arc};
+    use tokio::sync::{Notify, mpsc};
+
+    struct Away(mpsc::UnboundedSender<()>, std::sync::atomic::AtomicBool);
+    impl Road for Away {
+        fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
+            Box::pin(async {
+                self.0.send(()).expect("attempt");
+                if self.1.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    return Err(io::ErrorKind::NotConnected.into());
+                }
+                std::future::pending().await
+            })
+        }
+    }
+    let (tx, mut attempts) = mpsc::unbounded_channel();
+    let wake = Arc::new(Notify::new());
+    let (_up, mut down) = nova_link::connect_waking(Away(tx, true.into()), "window", wake.clone());
+    assert!(matches!(down.recv().await, Some(Down::Bye { .. })));
+    assert_eq!(attempts.try_recv(), Ok(()));
+    for _ in 0..2 {
+        tokio::task::yield_now().await;
+        assert!(attempts.is_empty());
+        wake.notify_waiters();
+        tokio::task::yield_now().await;
+        assert_eq!(attempts.try_recv(), Ok(()));
+    }
+}
+
+/// A window whose host answers each dial with the next pipe, and nobody when there is none.
+mod breaks {
+    use super::*;
+    use nova_link::{Later, Road, Stream, connect_waking};
+    use nova_model::{Host, HostId, PROTOCOL, StartId, ThingId};
+    use std::{io, sync::Arc};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex},
+        sync::{Mutex, Notify, mpsc},
+        time::{Instant, sleep},
+    };
+
+    const PATIENCE: Duration = Duration::from_secs(2);
+
+    struct Pipes(Mutex<mpsc::UnboundedReceiver<DuplexStream>>, mpsc::UnboundedSender<()>);
+    impl Road for Pipes {
+        fn patience(&self) -> Duration {
+            PATIENCE
+        }
+
+        fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
+            Box::pin(async {
+                let _ = self.1.send(());
+                let stream = self.0.lock().await.recv().await.ok_or(io::ErrorKind::NotConnected)?;
+                Ok(Box::new(stream) as Box<dyn Stream>)
+            })
+        }
+    }
+
+    struct Far {
+        pipes: mpsc::UnboundedSender<DuplexStream>,
+        dials: mpsc::UnboundedReceiver<()>,
+        down: mpsc::Receiver<Down>,
+        wake: Arc<Notify>,
+        _up: mpsc::UnboundedSender<Up>,
+    }
+
+    impl Far {
+        fn new() -> Self {
+            let ((pipes, rx), (tx, dials), wake) =
+                (mpsc::unbounded_channel(), mpsc::unbounded_channel(), Arc::default());
+            let (_up, down) = connect_waking(Pipes(Mutex::new(rx), tx), "window", Arc::clone(&wake));
+            Self { pipes, dials, down, wake, _up }
+        }
+
+        async fn welcomes(&self) -> DuplexStream {
+            let (mut pipe, stream) = duplex(4096);
+            self.pipes.send(stream).expect("the window dials");
+            let n = pipe.read_u32_le().await.expect("hello");
+            pipe.read_exact(&mut vec![0; n as usize]).await.expect("hello");
+            let host = Host {
+                id: HostId::new(),
+                name: "far".into(),
+                system: "test".into(),
+                laptop: false,
+                made: None,
+                version: "0".into(),
+            };
+            let words = Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() };
+            let words = serde_json::to_vec(&words).expect("message");
+            pipe.write_u32_le(words.len() as u32).await.expect("size");
+            pipe.write_all(&words).await.expect("message");
+            pipe
+        }
+    }
+
+    fn away(down: Option<Down>) -> bool {
+        down == Some(Down::Bye { words: AWAY.into() })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_break_shorter_than_the_patience_is_never_called_away() {
+        let mut far = Far::new();
+        let pipe = far.welcomes().await;
+        assert!(matches!(far.down.recv().await, Some(Down::Welcome { .. })));
+        drop(pipe);
+        sleep(PATIENCE - Duration::from_millis(100)).await;
+        assert!(far.down.is_empty(), "nothing is said while it may be back at once");
+        let _pipe = far.welcomes().await;
+        assert!(matches!(far.down.recv().await, Some(Down::Welcome { .. })), "it came back before anybody was told");
+        sleep(2 * PATIENCE).await;
+        assert!(far.down.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn who_stays_away_is_called_away_once_when_the_patience_ends() {
+        let mut far = Far::new();
+        let pipe = far.welcomes().await;
+        assert!(matches!(far.down.recv().await, Some(Down::Welcome { .. })));
+        let broke = Instant::now();
+        drop(pipe);
+        assert!(away(far.down.recv().await));
+        let late = broke.elapsed();
+        assert!(late >= PATIENCE && late < PATIENCE + Duration::from_millis(100), "after {late:?}");
+        sleep(Duration::from_secs(120)).await;
+        assert!(far.down.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_line_on_which_nobody_answers_is_away_after_the_same_time() {
+        let mut far = Far::new();
+        let pipe = far.welcomes().await;
+        assert!(matches!(far.down.recv().await, Some(Down::Welcome { .. })));
+        drop(pipe);
+        let (_silent, stream) = duplex(4096);
+        far.pipes.send(stream).expect("the window dials");
+        let broke = Instant::now();
+        assert!(away(far.down.recv().await));
+        assert!(broke.elapsed() < PATIENCE + Duration::from_millis(100), "after {:?}", broke.elapsed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_press_dials_anew_also_before_anybody_was_told() {
+        let mut far = Far::new();
+        let pipe = far.welcomes().await;
+        assert!(matches!(far.down.recv().await, Some(Down::Welcome { .. })));
+        drop(pipe);
+        sleep(PATIENCE / 2).await;
+        while far.dials.try_recv().is_ok() {}
+        far.wake.notify_waiters();
+        sleep(Duration::from_millis(1)).await;
+        assert_eq!(far.dials.try_recv(), Ok(()));
+        assert!(far.down.is_empty());
+    }
+}
+
+/// Whoever taps again and again while a slow relay works must still get there.
+#[tokio::test(start_paused = true)]
+async fn presses_never_end_a_dial_that_is_on_its_way() {
+    use nova_link::{Later, Road, Stream};
+    use std::{
+        io,
+        sync::{Arc, Mutex},
+    };
+    use tokio::{
+        io::{AsyncReadExt, duplex},
+        sync::{Notify, mpsc},
+        time::{Instant, sleep},
+    };
+
+    struct Slow(Mutex<bool>, mpsc::UnboundedSender<tokio::io::DuplexStream>);
+    impl Road for Slow {
+        fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
+            Box::pin(async {
+                if std::mem::take(&mut *self.0.lock().expect("lock")) {
+                    return Err(io::ErrorKind::NotConnected.into());
+                }
+                sleep(Duration::from_secs(8)).await;
+                let (far, near) = duplex(4096);
+                let _ = self.1.send(far);
+                Ok(Box::new(near) as Box<dyn Stream>)
+            })
+        }
+    }
+    let ((tx, mut there), wake) = (mpsc::unbounded_channel(), Arc::new(Notify::new()));
+    let (_up, mut down) = nova_link::connect_waking(Slow(true.into(), tx), "window", wake.clone());
+    assert!(matches!(down.recv().await, Some(Down::Bye { .. })));
+    let began = Instant::now();
+    let taps = tokio::spawn(async move {
+        loop {
+            sleep(Duration::from_secs(1)).await;
+            wake.notify_waiters();
+        }
+    });
+    let mut far = timeout(Duration::from_secs(60), there.recv()).await.expect("nobody got there").expect("a line");
+    let hello = timeout(Duration::from_secs(1), far.read_u32_le()).await.expect("it is used at once");
+    assert!(hello.is_ok_and(|n| n > 0));
+    assert!(began.elapsed() <= Duration::from_secs(11), "there after {:?}", began.elapsed());
+    taps.abort();
+}
