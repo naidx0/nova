@@ -44,7 +44,7 @@ impl GpuPolicy for Lost {
     fn lost(&mut self, _: &GpuInfo, _: Option<&str>) {
         self.now = Some(match self.since.elapsed() < SOON {
             false => Now::Opens,
-            true if self.before > MOST => Now::Waits,
+            true if self.before < MOST => Now::Waits,
             true => Now::Asks,
         });
     }
@@ -103,7 +103,7 @@ pub fn reopens(nova: &mut Nova, row: u32) {
 fn again(me: &std::path::Path, row: u32) -> Command {
     let mut again = Command::new(me);
     again.args(words(std::env::args().skip(1)));
-    if row > 9 {
+    if row > 0 {
         again.env(ROW, row.to_string());
     }
     again

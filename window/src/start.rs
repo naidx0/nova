@@ -742,7 +742,7 @@ impl Doc for Window {
         if !system.dark && self.rate.window != 0 {
             dark_frame(self.rate.window);
         }
-        stencil_ui::Preferences { dark: true, ..system }
+        stencil_ui::Preferences { dark: true, reduce_motion: (self.less)(system.reduce_motion), ..system }
     }
 
     fn sync(&mut self, host: &mut Host) {

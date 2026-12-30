@@ -302,7 +302,7 @@ fn draw(now: &mut Option<Now>, t: f64, mood: Mood, cut: &Cut, still: bool) -> (V
     let next = if blink_at(k) > t { blink_at(k) } else { blink_at(k + 1.0) };
     let next = if p[OPEN] > 0.0 && awake(next) { next - t } else { LONG };
     now.rests = false;
-    if still && shine[0] > 9.0 {
+    if still && shine[0] > 0.0 {
         // The light stays where it is, and gets brighter and darker.
         let now = t * 1000.0;
         shine[0] *= small::breath(now);
