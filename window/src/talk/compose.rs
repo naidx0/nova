@@ -452,6 +452,9 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         .filter(|_| away.is_none() && now.is_some())
         .map_or_else(Vec::new, |_| nova.desk.waits_for_help(thing));
     let alone = crew.as_ref().is_some_and(|it| !it.says_more());
+    // At Nova nothing may stand there but the signs, and then the talk goes on beside them.
+    let bare =
+        nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none() && leads.is_none();
     let mut shining = None;
     // Keep the keyboard with the switch when it moves between the line and the sign.
     let held = doc.focused().filter(|it| doc.get_element_by_id(&crew::switch(thing)) == Some(*it));
@@ -469,7 +472,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                 </div>
             }
             if there {
-                <div class="talk-now" class:only-signs={nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none() && leads.is_none()}>
+                <div class="talk-now" class:only-signs={bare}>
                     if let Some((says, since)) = &away {
                         <div class="talk-does talk-gone" role="status">{|doc: &mut Document, at| signs::still(doc, at)}<span class="talk-since">{|doc: &mut Document, at| clock::short(doc, at, *since)}</span><span class="fades">{says}</span></div>
                     } else if let Some((since, says)) = now.as_ref().filter(|_| !helps.is_empty()) {
@@ -518,7 +521,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                         </button>
                     }
                     if crew.is_some() && (helps.is_empty() || !alone) || !going.is_empty() {
-                        <div class="over-signs">
+                        <div class="over-signs" class:glass={bare}>
                             if let Some(it) = crew.as_ref().filter(|_| helps.is_empty() || !alone) { {|doc: &mut Document, at| it.sign(doc, at, nova, thing, helps.is_empty())} }
                             {|doc: &mut Document, at| going.signs(doc, at, nova, thing)}
                         </div>
