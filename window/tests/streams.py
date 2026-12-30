@@ -3,7 +3,7 @@
     python window/tests/streams.py <nova-window.exe with --features measure> <the one before it> [--rounds 6]
 
 A pretended agent writes for ten seconds with a list, code and a table. For each round and program: pictures drawn, what one costs the
-thread that draws (middle, 19 of 20 within), and the seconds of all processors that the window took in that time.
+thread that draws (middle, 19 of 20 within), and the seconds of all processors that the window took in that time, and those of the engine behind it.
 """
 import argparse, os, pathlib, shutil, statistics, sys, tempfile, time, traceback
 
@@ -12,6 +12,16 @@ import psutil
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from hidden import Control
 from starts import Program, ends
+
+
+def seconds(all_):
+    return sum(it.user + it.system for it in (one.cpu_times() for one in all_))
+
+
+def engines(program, window):
+    """The same program runs once more without a window."""
+    same = lambda it: it and os.path.normcase(it) == os.path.normcase(str(program.exe))
+    return [it for it in psutil.process_iter(["exe"]) if same(it.info["exe"]) and it.pid != window]
 
 
 def streams(program):
@@ -23,11 +33,13 @@ def streams(program):
             if not (said := line(it)).get("ok"): raise SystemExit(f"{it}: {said}")
             time.sleep(0.5)
         line("perf reset")
-        before = run.cpu_times()
+        behind = engines(program, win.pid)
+        if not behind: raise SystemExit("no engine runs behind the window")
+        window, engine = seconds([run]), seconds(behind)
         time.sleep(8)
-        after, said = run.cpu_times(), line("perf")
+        window, engine, said = seconds([run]) - window, seconds(behind) - engine, line("perf")
         said = said.get("perf") or said
-        return {"pictures": said["frames"], "middle": said["cpu"]["p50"], "within": said["cpu"]["p95"], "cpu": after.user + after.system - before.user - before.system}
+        return {"pictures": said["frames"], "middle": said["cpu"]["p50"], "within": said["cpu"]["p95"], "window": window, "engine": engine}
     finally: ends(win.at)
 
 
