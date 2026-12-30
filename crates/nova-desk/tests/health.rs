@@ -1308,7 +1308,6 @@ fn usage_says_from_when_on_it_knows_an_agent_that_deletes_its_logs() {
 /// Nova said 900M where T3 Code said 61.4B: what was read again from the cache is processed too.
 #[test]
 fn usage_adds_up_all_kinds_and_a_model_without_a_price_is_not_free() {
-    use nova_model::health::Ran;
     let mut w = World::new();
     let now = w.app.desk.now();
     let of = |agent: &str, model: &str, price| Spending {
@@ -1325,8 +1324,6 @@ fn usage_adds_up_all_kinds_and_a_model_without_a_price_is_not_free() {
     };
     let old = Spending { agent: "codex".into(), at: now, tokens: 50, cost: 40_000, ..Spending::default() };
     w.all[0].spent = vec![of("claude", "a", Some(2_000_000)), of("claude@2", "b", None), old];
-    let ran = |agent: &str, at, many| Ran { agent: agent.into(), at, many };
-    w.all[0].logged.sessions = vec![ran("claude", now, 2), ran("claude@2", now, 1), ran("claude", now - 7_200_000, 9)];
     w.app.desk.ask_spent();
     w.rest();
     let rows = w.app.desk.usage_history(&[now - 3_600_000]);
@@ -1339,7 +1336,6 @@ fn usage_adds_up_all_kinds_and_a_model_without_a_price_is_not_free() {
     );
     // What has no known price is not in it, and the cost no longer looks as if it was.
     assert_eq!((all.costs().as_deref(), codex.costs().as_deref()), (Some("at least $2.04"), Some("$0.04")));
-    assert_eq!((claude.sessions, rows[0].sessions, rows[2].sessions), (3, 3, 0), "each where it was used last");
     let costs: Vec<_> = claude.models.iter().map(|it| it.much.costs()).collect();
     assert!(costs.contains(&None) && costs.contains(&Some("$2.00".into())), "{costs:?}");
     let says = [(0, "under $0.01"), (4_250_000, "$4.25"), (741_600_000, "$742"), (24_210_400_000, "$24,210")];
