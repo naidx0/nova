@@ -103,12 +103,21 @@ pub fn go(nova: &mut Nova, command: &str) {
 
 /// The same for the installer of this agent.
 pub fn goes(nova: &mut Nova, command: &str, brings: Option<String>) {
+    goes_with(nova, command, brings, None);
+}
+
+/// `then`: the session for whose sake it is.
+fn goes_with(nova: &mut Nova, command: &str, brings: Option<String>, then: Option<ThingId>) {
+    // Two sign-ins would wait for the same browser.
+    if change::goes_already(nova, command, then) {
+        return;
+    }
     looks(nova);
     if let Some(name) = &brings {
         control::set_failed(nova, name, None);
     }
     let it = goes_already(nova, command).unwrap_or_else(|| terminal::beside(nova, command.to_owned(), None));
-    nova.my::<Minute>().signs.push(Runs { terminal: it, command: command.into(), brings, over: None, then: None });
+    nova.my::<Minute>().signs.push(Runs { terminal: it, command: command.into(), brings, over: None, then });
 }
 
 /// Pressed twice it is one: its terminal is shown, and where that is over it runs there once more.
@@ -129,10 +138,7 @@ fn goes_already(nova: &mut Nova, command: &str) -> Option<ThingId> {
 
 /// A sign-in for the sake of this session, whose account has no plan. With what it brings the session goes on.
 pub fn goes_for(nova: &mut Nova, command: &str, thing: ThingId) {
-    go(nova, command);
-    if let Some(it) = nova.my::<Minute>().signs.last_mut() {
-        it.then = Some(thing);
-    }
+    goes_with(nova, command, None, Some(thing));
 }
 
 /// Its program and its sign-in in one go. One stays in Connections as long as there is nothing to do in the terminal.
