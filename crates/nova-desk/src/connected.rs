@@ -6,7 +6,7 @@
 
 use crate::adds::Adds;
 use crate::known;
-use crate::works::{self, Place, Where};
+use crate::works::{self, Place, Sum, Want, Where};
 use crate::{Desk, HERE, Reach, View, brings, words};
 use nova_model::{
     AgentInfo, Kind, Ms, Server, ServerId,
@@ -145,6 +145,8 @@ pub struct Connected {
     rows: Vec<Row>,
     /// Somebody is at the list, with the pointer or the keys: no row changes its group meanwhile.
     pub still: bool,
+    /// Those that the person signed in to: they go up at once, also under the pointer.
+    ups: Vec<Row>,
     /// The group in which each row stands.
     places: std::collections::HashMap<Row, Place>,
     /// Where each works at this moment, and which services are the same: worked out once for each `turn`.
@@ -304,6 +306,29 @@ impl Connected {
             (group, [agents, services].concat())
         };
         [Where::Here, Where::There, Where::SignIn].map(of).into_iter().filter(|it| !it.1.is_empty()).collect()
+    }
+
+    /// The person signed in to this one, so it takes its new place with the next picture, whoever is at the list.
+    pub fn goes_up(&mut self, d: &Desk, want: &Want) {
+        let same = works::Same::new(d);
+        let row = works::row_of(d, want);
+        self.ups.extend(row);
+        self.ups.extend(row.into_iter().flat_map(|row| same.like(row)));
+    }
+
+    /// The groups in numbers, and what one press can give this computer. Nothing with one computer.
+    pub fn sum(&self, d: &Desk) -> Option<Sum> {
+        if !works::several(d) {
+            return None;
+        }
+        let fresh = self.now.is_empty().then(|| works::Same::new(d));
+        let same = fresh.as_ref().unwrap_or(&self.same);
+        let own = |row: &Row| row.group() < 2 && !same.folds(*row);
+        let rows = self.there(d).into_iter().filter(own).map(|row| {
+            let place = works::place(d, same, row, self.places.get(&row).copied());
+            (row, place, works::says(self, d, same, row, place, self.alone(d, row)))
+        });
+        Some(works::sum(self, d, rows))
     }
 
     /// How a row stands, with what the other computers of the person give it.
@@ -598,7 +623,8 @@ impl Connected {
         let mut asks: Vec<_> = self.asks.take_if(|at| clock >= *at).map(|_| Row::GitHub).into_iter().collect();
         // Each comes to its place among those that are there already, and those stay.
         self.same = works::Same::new(d);
-        let has = |row: Row| self.still && self.rows.contains(&row);
+        let ups = std::mem::take(&mut self.ups);
+        let has = |row: Row| self.still && self.rows.contains(&row) && !ups.contains(&row);
         // Who is at the list keeps the row that they are at, until they leave. Then the one of this computer has its place.
         let kept = |row: Row| self.same.like(row).any(|it| has(it) && self.same.folds(it));
         let shows = |row: &Row| if self.same.folds(*row) { has(*row) } else { !kept(*row) };
@@ -638,7 +664,7 @@ impl Connected {
         }
         self.rows = rows;
         let mut places = std::mem::take(&mut self.places);
-        places.retain(|row, _| self.still && self.rows.contains(row));
+        places.retain(|row, _| self.still && self.rows.contains(row) && !ups.contains(row));
         for row in &self.rows {
             places.entry(*row).or_insert(self.now[row]);
         }

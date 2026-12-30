@@ -193,6 +193,13 @@ impl Two {
         self.list.turn(&self.app.desk, None, 101.0);
     }
 
+    /// Whoever signed in is asked again, as the window does while a sign-in runs.
+    fn asks_again(&mut self, name: &str) {
+        self.app.desk.look_again();
+        self.app.desk.check(MAC, Part::Agent(name.into()));
+        self.rest();
+    }
+
     fn arrives(&mut self) {
         let roads = if self.never { DESK } else { self.all.len() };
         loop {
@@ -766,7 +773,8 @@ fn what_works_through_the_other_computer_is_not_missing() {
         (Kind::Mailbox, Missing, Good, false),
         (Kind::Mailbox, Missing, Broken, true),
         (Kind::Program, Missing, Good, false),
-        (Kind::Program, Broken, Missing, false),
+        // It asks for a key, and its press takes one.
+        (Kind::Program, Broken, Missing, true),
         (Kind::GitHub, SignedOut, Good, true),
         (Kind::GitHub, SignedOut, Missing, true),
     ] {
@@ -824,7 +832,8 @@ fn what_one_signed_in_to_goes_up_also_under_the_pointer() {
     let here = two.set(MAC, Kind::Service, Good).unwrap();
     two.set(MAC, Kind::Agent("codex"), Good);
     two.set(MAC, Kind::Agent("grok"), Good);
-    two.rest();
+    two.asks_again("codex");
+    two.asks_again("grok");
     let of = |two: &Two, name: &str| {
         let at = two.all[MAC].agents.iter().position(|it| it.name == name).unwrap();
         two.list.groups(&two.app.desk).into_iter().find(|it| it.1.contains(&Line::Agent(at))).unwrap().0
@@ -855,6 +864,6 @@ fn one_that_is_wanted_is_found_again_after_it_came() {
     two.rest();
     assert!(!works::is_in(&two.app.desk, &want));
     two.set(MAC, Kind::Agent("codex"), Good);
-    two.rest();
+    two.asks_again("codex");
     assert!(works::is_in(&two.app.desk, &want));
 }
