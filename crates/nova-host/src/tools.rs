@@ -3929,12 +3929,13 @@ fn owed(w: &Write, is: impl Fn(&Owed) -> bool) -> Result<Vec<(ItemId, Owed)>> {
     Ok(all.map(|(id, it)| (ItemId(id), it)).collect())
 }
 
-/// What this one still waits for, though its turn is over: its commands, and those who owe it an answer themselves.
+/// What this one still waits for, though its turn is over: those who owe it an answer themselves, and its commands.
 fn still(w: &Write, thing: &Thing) -> Result<Vec<String>> {
-    let mut all = thing.commands.clone();
+    let mut all = vec![];
     for (_, it) in owed(w, |it| it.to == thing.id)? {
         all.extend(w.thing(it.from)?.as_ref().map(title));
     }
+    all.extend(thing.commands.iter().cloned());
     all.dedup();
     Ok(all)
 }

@@ -43,11 +43,20 @@ pub fn begin(w: &mut Write, owner: ThingId, id: Uuid, run: Option<RunId>, explic
     )
 }
 
+/// So many commands are named in a row and to whoever waits, each with so many letters: the row goes to every window.
+const NAMED: usize = 8;
+const LETTERS: usize = 99;
+
 /// The row is a view of the waits, never the authority for delivering an exit.
 pub fn pending(w: &Write, owner: ThingId) -> Result<Vec<String>> {
     let mut names = vec![];
+    let mut more = 0;
     for (id, wait) in w.all_kept::<Wait>(OPEN)? {
         if wait.owner != owner || wait.unknown || wait.server || wait.deferred {
+            continue;
+        }
+        if names.len() == NAMED {
+            more += 1;
             continue;
         }
         let name = if wait.explicit {
@@ -60,12 +69,14 @@ pub fn pending(w: &Write, owner: ThingId) -> Result<Vec<String>> {
             })
         };
         names.push(
-            name.filter(|it| !it.is_empty())
-                .map_or_else(|| nova_model::tools::short(id), |it| crate::words::clip(&crate::tools::plain(&it), 200)),
+            name.filter(|it| !it.is_empty()).map_or_else(
+                || nova_model::tools::short(id),
+                |it| crate::words::clip(&crate::tools::plain(&it), LETTERS),
+            ),
         );
-        if names.len() == 32 {
-            break;
-        }
+    }
+    if more > 0 {
+        names.push(format!("and {more} more"));
     }
     Ok(names)
 }

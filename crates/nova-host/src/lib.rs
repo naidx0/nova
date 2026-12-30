@@ -174,6 +174,8 @@ pub struct Limits {
     /// How long the program for a tab without a thread waits for the next word that is written there.
     pub soon: Duration,
     /// How long a command that a session waited for has ended before nothing more is expected: most agents wake by themselves.
+    /// It ends no work, only the wait for a program that says nothing any more: whoever asked hears "X is done.", and the
+    /// program may be let go. What is lost is a last word that it would have said later than that.
     pub wakes: Duration,
     /// How often the logs of agents are read on while nobody looks at them.
     pub logs: Duration,
