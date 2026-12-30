@@ -3,7 +3,7 @@
 
 use std::f64::consts::TAU;
 
-use super::cells::{EARLY, STAYS};
+use super::cells::EARLY;
 use super::{lent, under};
 use stencil_ui::color::Rgba;
 use stencil_ui::gfx::{Paint, Radii, Rect};
@@ -14,6 +14,9 @@ pub const STILL: f64 = 0.6;
 
 /// Milliseconds from bright over dark to bright, as long as the light over the words takes to come again.
 const BREATH: f64 = 2400.0;
+
+/// Milliseconds between two pictures of a breath.
+const STAYS: f64 = 125.0;
 
 /// In points, each way.
 pub const SIZE: f64 = 15.0;
@@ -58,7 +61,7 @@ pub fn breath(now: f64) -> f64 {
     0.5 + 0.5 * wave(now / BREATH)
 }
 
-/// When it is another one next: eight times a second, in the same pictures as the ring in the list.
+/// When it is another one next: eight times a second, all signs in the same pictures.
 pub fn next_breath(now: f64) -> f64 {
     (((now + EARLY) / STAYS).floor() + 1.0) * STAYS - EARLY
 }
