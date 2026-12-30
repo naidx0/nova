@@ -354,7 +354,11 @@ impl Guest {
                 }
                 Body::Shared(it) if it.is != SharedIs::Terminal || !it.open => it.from = None,
                 Body::Speaks(who) => *who = plain(who),
-                Body::Ended(it) => it.agent = nova_model::of_account(&it.agent).0.into(),
+                Body::Ended(it) => {
+                    it.agent = nova_model::of_account(&it.agent).0.into();
+                    // Where an agent read can be a place of the owner alone.
+                    it.read = None;
+                }
                 Body::Did(_) | Body::Unknown(_) => {
                     item.body = Body::Note("Only the owner can see this action.".into());
                 }
@@ -567,6 +571,7 @@ mod tests {
             goes_on: None,
             steered: None,
             offers: None,
+            read: Some(nova_model::sources::Read::default().into()),
         };
         let item = |body| Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body };
         let all = vec![item(Body::Said(said)), item(Body::Speaks(pick)), item(Body::Ended(ended))];
@@ -574,6 +579,22 @@ mod tests {
         let words = serde_json::to_string(&items).unwrap();
         assert!(!words.contains("claude@2"), "{words}");
         assert_eq!((words.matches("claude").count(), words.matches("opus").count()), (3, 3), "{words}");
+    }
+
+    /// Where an agent of the owner read can be a place of theirs alone.
+    #[test]
+    fn no_item_tells_a_guest_where_an_agent_read() {
+        use nova_model::{
+            Ended,
+            sources::{Kept, Page, Seen},
+        };
+        let thing = ThingId::new();
+        let mut kept = Kept::default();
+        kept.takes(Page::new(&Seen { address: "https://ours.example/plans".into(), ..Seen::default() }, 1));
+        let ended = Ended { read: Some(kept.since(0, &[1].into()).into()), ..Ended::default() };
+        let item = |body| Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body };
+        let (_, items) = guest(thing, 1).items(vec![item(Body::Ended(ended))]);
+        assert!(!serde_json::to_string(&items).unwrap().contains("ours.example"));
     }
 
     #[test]

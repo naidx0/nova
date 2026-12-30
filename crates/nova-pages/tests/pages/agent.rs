@@ -15,6 +15,10 @@ pub const ALL: &[(&str, fn())] = &[
         "an_agent_hears_what_broke_in_a_page_and_no_word_that_was_sent",
         an_agent_hears_what_broke_in_a_page_and_no_word_that_was_sent,
     ),
+    (
+        "what_an_agent_read_is_known_with_what_the_server_answered",
+        what_an_agent_read_is_known_with_what_the_server_answered,
+    ),
     ("no_site_writes_into_the_log_as_if_it_were_a_console", no_site_writes_into_the_log_as_if_it_were_a_console),
     (
         "an_agent_looks_at_a_form_fills_it_sends_it_and_reads_the_result",
@@ -50,6 +54,8 @@ pub const ALL: &[(&str, fn())] = &[
     ("an_old_number_is_refused", an_old_number_is_refused),
     ("a_press_that_lands_elsewhere_is_felt_by_nothing", a_press_that_lands_elsewhere_is_felt_by_nothing),
     ("a_password_is_never_told", a_password_is_never_told),
+    ("a_card_and_a_code_are_never_told", a_card_and_a_code_are_never_told),
+    ("a_card_is_never_told_however_a_shop_builds_its_fields", a_card_is_never_told_however_a_shop_builds_its_fields),
     ("whoever_follows_sees_what_the_agent_sees", whoever_follows_sees_what_the_agent_sees),
     ("a_picture_says_whether_one_signs_in_there", a_picture_says_whether_one_signs_in_there),
     ("a_cookie_stays_in_its_profile_also_after_a_restart", a_cookie_stays_in_its_profile_also_after_a_restart),
@@ -270,7 +276,7 @@ fn a_frame_from_another_site_is_seen_pressed_and_typed_into() {
     assert!(!w.look(page, false).contains("Card"), "the frame is far below");
     let said = w.does(page, r#"type("Card number", "4242"); press("Pay"); return readAll("css=#out")"#);
     assert_eq!(said, r#"["Paid with 4242"]"#);
-    assert!(w.look(page, false).contains("field \"Card number\" = \"4242\""), "now it is in sight");
+    assert!(w.look(page, false).contains("field \"Card number\" = \"(hidden)\""), "now it is in sight");
 }
 
 #[cfg_attr(windows, test)]
@@ -323,6 +329,35 @@ fn an_agent_hears_what_broke_in_a_page_and_no_word_that_was_sent() {
     // What was before stays theirs when the page goes on.
     let after = w.does(page, &format!("goto(\"{}\"); return log(\"all\")", w.site.at("/two")));
     assert!(after.contains("/two") && after.contains("404 style"), "{after}");
+}
+
+/// What the server answered comes before the words, and goes on with what a look read.
+#[cfg_attr(windows, test)]
+fn what_an_agent_read_is_known_with_what_the_server_answered() {
+    use nova_model::sources::{Print, Seen, Unread};
+    let (_data, w) = world();
+    let shut = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a port").port();
+    let page = w.open("/ferry?key=k7Qm2pXw9ZtR4vLs");
+    let read = |it: Answer| it.read.into_iter().map(|it| (it.status, it.no, it.print.is_empty())).collect::<Vec<_>>();
+    let look = w.ask(page, Want::Look { all: false, picture: false });
+    let is = Seen {
+        address: w.site.at("/ferry?key=k7Qm2pXw9ZtR4vLs"),
+        title: "/ferry".into(),
+        status: Some(200),
+        dated: "2026-05-14T10:00:00Z".into(),
+        first: w.site.at("/first"),
+        print: Print::of(crate::site::FERRY),
+        ..Seen::default()
+    };
+    assert_eq!(serde_json::to_value(&look.read).expect("words"), serde_json::json!([is]));
+    // A program reads three, and one of them twice.
+    let [gone, club] = ["/gone/ferry", "/club"].map(|it| w.site.at(it));
+    let program = format!("say(read()); say(read()); goto('{gone}'); say(read()); goto('{club}'); return read()");
+    let all = [(Some(200), None, false), (Some(404), None, true), (Some(200), Some(Unread::SignIn), true)];
+    assert_eq!(read(w.run(page, &program)), all);
+    // Where nobody answers there is no status.
+    let program = format!("try {{ goto('http://127.0.0.1:{shut}/x') }} catch {{ say('no') }} return 'x'");
+    assert_eq!(read(w.run(page, &program)), [(None, Some(Unread::NoAnswer), true)]);
 }
 
 /// A site can send whatever it likes from its own corner, so what it calls a console is taken from this computer alone.
@@ -778,6 +813,50 @@ fn a_password_is_never_told() {
     let page = w.open("/leaks");
     let all = w.does(page, r#"type("Password", "my cat & dog"); press("Send"); return look()"#);
     assert!(all.contains("p=(hidden)") && !all.contains("dog"), "{all}");
+}
+
+/// The number of the port can hold any three digits.
+fn without_port(w: &World, said: &str) -> String {
+    let site = w.site.at("");
+    said.replace(site.rsplit(':').next().expect("a port"), "")
+}
+
+/// Whoever filled it in, by script as a password manager does. What is no secret beside it is read as ever.
+#[cfg_attr(windows, test)]
+fn a_card_and_a_code_are_never_told() {
+    let (_data, w) = world();
+    let page = w.open("/till");
+    let all = w.does(
+        page,
+        r##"press("Fill"); say(look({ all: true })); say(read()); say(readAll("input").join());
+           for (const it of ["Card number", "Until", "CVC", "Code"]) say(read(it));
+           say(readAll('input[value^="4"]').length); press("Echo"); say(look({ all: true })); return read("css=#out")"##,
+    );
+    let all = without_port(&w, &all);
+    for secret in ["4111", "11 / 31", "737", "482913"] {
+        assert!(!all.contains(secret), "{secret}: {all}");
+    }
+    assert!(all.contains("Berlin"), "{all}");
+    assert!(all.ends_with("You wrote (hidden) and (hidden) and (hidden)"), "{all}");
+    let why = w.fails(page, "picture()");
+    assert!(why.contains("There is no picture"), "{why}");
+}
+
+/// In four boxes, without a name, with a word that only stands beside the field, and in the frame of another site.
+#[cfg_attr(windows, test)]
+fn a_card_is_never_told_however_a_shop_builds_its_fields() {
+    let (_data, w) = world();
+    let page = w.open("/shops");
+    let all = w.does(
+        page,
+        r#"waitFor("ends in 5556"); press("Fill"); say(look({ all: true })); say(read()); say(readAll("input").join(" "));
+           press("Pay"); say(look({ all: true })); return read()"#,
+    );
+    let all = without_port(&w, &all);
+    for secret in ["5555", "919", "4242", "4000", "0566"] {
+        assert!(!all.contains(secret), "{secret}: {all}");
+    }
+    assert!(["Berlin", "ends in 4444", "ends in 5556"].iter().all(|it| all.contains(it)), "{all}");
 }
 
 /// Only while somebody watches, at most two in a second, small, and with no password in it, also of a field that shows it.

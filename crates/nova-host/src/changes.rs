@@ -461,28 +461,55 @@ impl Host {
                             host.looks(move || mine.carry_out(it)).await
                         }
                         (Act::AddSkill { workspace, source }, _) => host.add_skill(it.id, *workspace, source).await,
+                        (Act::RemoveSkill { id, workspace, skill }, _) => {
+                            let (mine, id, workspace, skill) = (host.clone(), *id, *workspace, skill.clone());
+                            blocking(move || mine.remove_skill(id, workspace, &skill)).await
+                        }
+                        (Act::BringSkill { id, workspace }, _) => {
+                            let (mine, id, workspace) = (host.clone(), *id, *workspace);
+                            blocking(move || mine.bring_skill(id, workspace)).await
+                        }
                         _ => Err(no(NoCode::Invalid, acts::OLD)),
                     };
-                    let mut core = host.core();
-                    let noted = core.store.act(&it, |w| {
-                        done.map_err(Error::No)?;
-                        if let Act::AddSkill { workspace, .. } = it.act {
-                            crate::skills::received(w, it.id)?;
-                            crate::skills::changed(w, workspace)?;
-                            if let Some(project) = w.workspace(workspace)? {
-                                w.put_workspace(project)?;
+                    let noted = {
+                        let mut core = host.core();
+                        let noted = core.store.act(&it, |w| {
+                            done.map_err(Error::No)?;
+                            match it.act {
+                                Act::AddSkill { workspace, .. } => {
+                                    crate::skills::received(w, it.id)?;
+                                    crate::skills::changed(w, workspace)?;
+                                    if let Some(project) = w.workspace(workspace)? {
+                                        w.put_workspace(project)?;
+                                    }
+                                }
+                                Act::RemoveSkill { id, .. } => crate::skills::gone::went(&host, w, id)?,
+                                Act::BringSkill { id, .. } => crate::skills::gone::came(&host, w, id)?,
+                                _ => {}
                             }
-                        }
-                        Ok(())
-                    });
-                    match noted {
-                        Ok((outcome, made)) => {
+                            Ok(())
+                        });
+                        noted.map_err(failed).map(|(outcome, made)| {
                             if let Some(((), news)) = made {
                                 host.after(&mut core, news);
                             }
                             outcome
+                        })
+                    };
+                    let mine = host.clone();
+                    match (&it.act, noted) {
+                        (Act::BringSkill { id, .. }, Ok(Outcome::Ok)) => {
+                            let id = *id;
+                            let _ = spawn_blocking(move || mine.clear_skill(id)).await;
+                            Outcome::Ok
                         }
-                        Err(e) => Outcome::No(failed(e)),
+                        (Act::RemoveSkill { id, .. }, Err(no)) => {
+                            // Nobody would know that it is away.
+                            let id = *id;
+                            let _ = spawn_blocking(move || mine.takes_skill_back(id)).await;
+                            Outcome::No(no)
+                        }
+                        (_, noted) => noted.unwrap_or_else(Outcome::No),
                     }
                 }
             };

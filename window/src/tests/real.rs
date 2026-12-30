@@ -2,9 +2,10 @@
 //! compared with what Nova would have painted at that moment. Without a screen nothing is checked, and it says so.
 
 use std::num::NonZeroIsize;
+use std::sync::{Arc, Mutex};
 
 use stencil_ui::NodeId;
-use stencil_ui::gfx::{Gpu, Surface};
+use stencil_ui::gfx::{Gpu, Surface, with_next_picture};
 use stencil_window::Extension;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -14,7 +15,7 @@ use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetP
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
-use super::at_work::{agents, agents_under_much, turns_the_wheel};
+use super::at_work::{agents, turns_the_wheel};
 use super::{Screen, has_screen, notes, renders};
 use crate::signs::lent::{Lent, Signs};
 
@@ -32,6 +33,8 @@ struct Real {
     drawn: usize,
     /// When signs went to the system, by `clock`.
     went: Vec<f64>,
+    /// How long whoever shows the pictures waited for each of these, in milliseconds.
+    waited: Arc<Mutex<Vec<f64>>>,
 }
 
 /// Seconds of the clock by which the system shows its pictures.
@@ -130,7 +133,16 @@ impl Real {
         let titles = crate::clock::TITLES;
         s.jump((2.0 * titles - 1800.0 - s.now % titles) / 1000.0);
         let began = clock() - s.now / 1000.0;
-        let mut it = Self { s, signs: Signs::default(), surface: Some(surface), window, began, drawn: 0, went: vec![] };
+        let mut it = Self {
+            s,
+            signs: Signs::default(),
+            surface: Some(surface),
+            window,
+            began,
+            drawn: 0,
+            went: vec![],
+            waited: Arc::default(),
+        };
         it.lives(2500);
         Some(it)
     }
@@ -173,7 +185,8 @@ impl Real {
         let ui = &mut self.s.window.ui;
         let had = self.signs.out().len();
         Extension::<()>::updated(&mut self.signs, ui);
-        if self.signs.out().len() > had {
+        let goes = self.signs.out().len() > had;
+        if goes {
             self.went.push(clock());
         }
         let changed = self.signs.staged(Some(self.window.0 as isize), self.began);
@@ -182,7 +195,18 @@ impl Real {
         }
         let (gpu, renderer) = self.s.draws.as_mut().unwrap();
         ui.scene(gpu, renderer);
+        // Right before and right after what the signs have done then.
+        let from = Arc::new(Mutex::new(0.0));
+        if goes {
+            let from = from.clone();
+            with_next_picture(self.window.0 as isize, [Some(Box::new(move || *from.lock().unwrap() = clock())), None]);
+        }
         assert!(self.signs.goes_out(), "the system took them");
+        if goes {
+            let waited = self.waited.clone();
+            let ends = move || waited.lock().unwrap().push((clock() - *from.lock().unwrap()) * 1000.0);
+            with_next_picture(self.window.0 as isize, [Some(Box::new(ends)), None]);
+        }
         let (scale, ground) = (ui.scale, ui.canvas_color());
         let (scene, fonts) = ui.last_frame();
         renderer.render_surface(gpu, self.surface.as_mut().unwrap(), scene, fonts, scale, ground);
@@ -448,8 +472,31 @@ fn what_windows_needs_beside_nova() {
     notes("beside-nova", &told);
 }
 
+/// So many go from step to step, and in front one more does, under an answer that is longer than the window. `much`: how
+/// long that is, and for how many half minutes they go.
+fn agents_under_much(s: &mut Screen, others: usize, much: usize) {
+    s.window.rate.screen = 60.0;
+    // What stands over the box is another with each of them.
+    let steps = |many: usize, long: usize| {
+        let step = |k| format!("read {k}.ts\nsleep {long}\nrun npm test {k}\nsleep {long}\nran npm test {k} => ok\n");
+        (0..many).map(step).collect::<String>()
+    };
+    for n in 0..others {
+        s.say(&format!("say Begun {n}.\n{}wait", steps(6 * much, 2600)));
+        s.until("it works", |s| s.says(".answer").contains(&format!("Begun {n}.")));
+        s.press("#new-tab");
+    }
+    s.say(&(0..24 * much).map(|n| format!("say Line {n} is not as the one before.\n")).collect::<String>());
+    s.until("all is said", |s| {
+        s.window.nova.desk.running().len() == others && s.text().contains(&format!("Line {} ", 24 * much - 1))
+    });
+    s.say(&format!("{}wait", steps(12 * much, 1200)));
+    s.until("all at work", |s| s.window.nova.desk.running().len() == others + 1);
+    s.window.ui.blur();
+}
+
 /// How even a talk goes under the wheel while five agents go from step to step, by turns: Nova paints the signs, the system
-/// plays them. A thread of its own looks at the talk on the screen after each refresh, as a person does. GitHub has no graphics
+/// plays them, and something takes them back every two seconds. A thread of its own looks at the talk on the screen after each refresh, as a person does. GitHub has no graphics
 /// card, so only the one beside the other says something.
 #[test]
 #[ignore = "a measurement"]
@@ -488,13 +535,21 @@ fn how_even_a_talk_scrolls_while_agents_work() {
                     at
                 });
                 let (begins, first) = (clock(), nth);
+                let mut back = begins + 1.0;
                 while clock() - begins < LONG {
                     let due = first + ((clock() - begins) * 60.0) as usize;
                     while nth < due {
                         turns_the_wheel(&mut it.s, nth);
                         nth += 1;
                     }
+                    if n == 1 && clock() > back {
+                        it.s.window.rate.far = true;
+                        back += 2.0;
+                    }
                     it.picture();
+                    if it.signs.out().is_empty() {
+                        it.s.window.rate.far = n == 0;
+                    }
                     std::thread::sleep(std::time::Duration::from_millis(1));
                 }
                 ends.store(true, Ordering::Relaxed);
@@ -525,6 +580,12 @@ fn how_even_a_talk_scrolls_while_agents_work() {
             "| {kind} | {every:.1} | {middle:.1} | {most:.1} | {nearly:.1} | {worst:.1} | {went} | {usual:.1} | {longest:.1} |\n"
         );
     }
+    let mut waited = std::mem::take(&mut *it.waited.lock().unwrap());
+    let [many, middle, most, worst] =
+        [waited.len() as f64, nth(&mut waited, 0.5), nth(&mut waited, 0.95), nth(&mut waited, 1.0)];
+    told += &format!(
+        "\nWith each of {many} the picture waited, in ms: middle {middle:.1}, 19 of 20 {most:.1}, worst {worst:.1}.\n"
+    );
     println!("{told}");
     notes("scrolls-beside-agents", &told);
 }

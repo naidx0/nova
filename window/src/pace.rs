@@ -25,6 +25,12 @@ const HANDS: f64 = 1000.0;
 /// Somebody presses, writes, scrolls or only moves the pointer.
 struct Hand;
 
+/// When a hand last scrolled, wrote, pressed or dragged. To move the pointer alone is none of that.
+struct Busy(f64);
+
+/// So long after that it is still at work.
+const AT_WORK: f64 = 300.0;
+
 /// Nobody did for so long that the window rests. Nova's face goes still as late as that.
 const RESTS_AFTER: f64 = 30_000.0;
 struct Rests;
@@ -66,15 +72,27 @@ pub fn clock(doc: &Document) -> f64 {
 
 /// A hand moves something over this window that began in another one: the system tells that one alone of the pointer.
 pub fn moved(doc: &mut Document) {
-    doc.set_state(doc.root(), Hand);
+    let (root, now) = (doc.root(), doc.now);
+    doc.set_state(root, Hand);
+    doc.set_state(root, Busy(now));
+}
+
+/// Whether a hand is at work, and would see it when a picture comes late.
+pub fn busy(doc: &Document) -> bool {
+    let just = doc.state::<Busy>(doc.root()).is_some_and(|it| doc.now - it.0 < AT_WORK);
+    just || doc.input().pressed().is_some()
 }
 
 pub fn listen(doc: &mut Document) {
     use EventKind::*;
     let root = doc.root();
     for what in [PointerDown, PointerMove, PointerUp, Wheel, KeyDown, Input, DragOver, Magnify, Swipe] {
-        doc.on_capture_event(root, what, |doc, _| {
-            doc.set_state(doc.root(), Hand);
+        doc.on_capture_event(root, what, move |doc, _| {
+            if what == PointerMove {
+                doc.set_state(doc.root(), Hand);
+            } else {
+                moved(doc);
+            }
             // What waits longer at rest is due now.
             if rests(doc) {
                 doc.wake_at(doc.now);

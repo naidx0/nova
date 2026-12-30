@@ -742,6 +742,7 @@ pub(super) fn says_home(
     if when == Hurry::Instead || text.trim().is_empty() {
         return refuse(NoCode::Invalid, "It started you. You can tell it something, but not stop it.");
     }
+    crate::sources::carried(w, me.thing.id, it.by, text)?;
     if text.len() > crate::turn::LONG {
         return refuse(NoCode::Invalid, "This is too long to send. Put it in a file and name that.");
     }
@@ -922,9 +923,14 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
             .extend(acts::say(w, to, says.item, &says.text, &[], None, Who::Agent(says.by), says.how, |_| true)?);
         w.set_chain(to, Chain { hops: says.hops, ..w.chain(to)? })?;
     }
-    for item in news.items {
+    for mut item in news.items {
         let own = w.item(item.id)?.is_none_or(|old| old.thing == item.thing);
-        if own && mine(w, item.thing)?.is_some() {
+        if own && let Some(it) = mine(w, item.thing)? {
+            if let Body::Ended(end) = &mut item.body
+                && let Some(read) = &mut end.read
+            {
+                crate::sources::comes(w, item.thing, read, &called(&it.on))?;
+            }
             w.put_item(item)?;
         }
     }
