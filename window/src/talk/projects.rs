@@ -99,6 +99,13 @@ fn looks_for_gone(nova: &mut Nova) {
     });
 }
 
+/// The disk says that these are gone, and nothing more after that.
+#[cfg(test)]
+pub fn is_gone(nova: &mut Nova, names: &[&str]) {
+    let those = nova.desk.projects().iter().filter(|it| names.contains(&it.name)).map(|it| it.id).collect();
+    *nova.my() = Gone { those, asked: true };
+}
+
 /// What is in no project is in one that nobody chose, and that has no name in the box.
 pub fn chosen<'a>(paper: &Paper<'a>) -> Option<&'a str> {
     paper.project.filter(|it| *it != nova_desk::words::NO_PROJECT)
