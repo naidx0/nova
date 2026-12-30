@@ -1,6 +1,6 @@
 //! Starting and stopping it, as the person does.
 
-use crate::{Nova, Said, log, service, talk, update};
+use crate::{Nova, Said, keys, log, service, talk, update};
 use nova_setup::Brought;
 use std::{
     fs::{self, DirBuilder},
@@ -34,7 +34,7 @@ pub fn waits(nova: &Nova, seconds: u32) -> bool {
     talk::run(there).unwrap_or(false)
 }
 
-pub fn start(nova: &Nova) -> Said<ExitCode> {
+pub fn start(nova: &Nova, in_file: bool) -> Said<ExitCode> {
     let wrong = |e: std::io::Error| e.to_string();
     let home = &nova.home;
     let mut newer = false;
@@ -48,12 +48,16 @@ pub fn start(nova: &Nova) -> Said<ExitCode> {
         }
     }
     DirBuilder::new().recursive(true).mode(0o700).create(nova.data()).map_err(wrong)?;
+    let runs = talk::run(talk::is_there(nova.data()))?;
+    if runs && in_file {
+        return Err(format!("Nova runs with the keys it has. Stop it first: {} stop", name(nova)));
+    }
+    let keys = if runs { None } else { keys::ready(nova, in_file)? };
     fs::remove_file(nova.stopped())
         .or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
         .map_err(wrong)?;
     let now = home.now().map_err(wrong)?;
     let id = now.now.ok_or("Nova is not in its place. Get it anew.")?;
-    let runs = talk::run(talk::is_there(nova.data()))?;
     if runs && newer {
         return update::changes(nova, id.version, false);
     }
@@ -65,8 +69,11 @@ pub fn start(nova: &Nova) -> Said<ExitCode> {
     if !waits(nova, 90) {
         return Err(format!("Nova did not start. This is the end of its log:\n\n{}", log::last(nova, 8)));
     }
-    let version = home.now().ok().and_then(|it| it.now).map_or(id, |it| it).version;
+    let version = home.now().ok().and_then(|it| it.now).unwrap_or(id).version;
     println!("Nova {version} runs{}.", if runs { " already" } else { "" });
+    if let Some(keys) = keys {
+        println!("{keys}");
+    }
     if by_itself {
         println!("It starts again with this computer.");
     } else {

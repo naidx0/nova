@@ -5,6 +5,8 @@
 //! there is one. Everything that a window does stays with the window: this one never answers a question.
 
 #[cfg(target_os = "linux")]
+mod keys;
+#[cfg(target_os = "linux")]
 mod log;
 #[cfg(target_os = "linux")]
 mod off;
@@ -30,6 +32,7 @@ const HELP: &str = "\
 Nova without a window, for a server or a spare computer.
 
   nova start               start it, and again with each start of this computer
+        --keys-in-file     keep its keys in a file, when the key store here is shut
   nova stop                stop it now, until it is started again
   nova status              how it is, what works in it, and where its things lie
   nova pair                connect it to Nova on your own computer
@@ -39,6 +42,18 @@ Nova without a window, for a server or a spare computer.
   nova update [--now]      look for a newer one. Now: also when sessions work
   nova updates on|off      whether newer ones come by themselves
   nova off [--work]        take it off. Your work stays, unless you say so";
+
+/// Commands that other parts of Nova bring along: the first word, their lines in the help, and what does it with all the words
+/// after the first. One line here adds one. The words above are taken.
+#[cfg(target_os = "linux")]
+type More = (&'static str, &'static str, fn(Vec<String>) -> ExitCode);
+#[cfg(target_os = "linux")]
+const MORE: &[More] = &[];
+
+#[cfg(target_os = "linux")]
+fn help() -> String {
+    MORE.iter().fold(HELP.to_owned(), |all, (_, lines, _)| all + "\n" + lines)
+}
 
 /// A sentence for the person, which ends the program.
 #[cfg(target_os = "linux")]
@@ -99,8 +114,9 @@ pub fn program() -> ExitCode {
         ["pretend-server", ..] => return nova_host::program(args.into_iter()),
         // What a program is asked before it counts. This one has nothing to make ready.
         [nova_setup::SHADERS, ..] => return ExitCode::SUCCESS,
+        [first, ..] if let Some((_, _, does)) = MORE.iter().find(|it| it.0 == *first) => return does(rest.collect()),
         [] | ["help" | "--help" | "-h"] => {
-            println!("{HELP}");
+            println!("{}", help());
             return ExitCode::SUCCESS;
         }
         words => Nova::here().and_then(|nova| match words {
@@ -110,7 +126,8 @@ pub fn program() -> ExitCode {
             }
             ["serve"] => serve::serve(&nova, false),
             ["serve", serve::UNDER] => serve::serve(&nova, true),
-            ["start"] => start::start(&nova),
+            ["start"] => start::start(&nova, false),
+            ["start", keys::IN_FILE] => start::start(&nova, true),
             ["stop"] => start::stop(&nova),
             ["status"] => status::status(&nova),
             ["pair"] => pair::pair(&nova),
@@ -124,7 +141,7 @@ pub fn program() -> ExitCode {
             ["off", how @ ..] if how.iter().all(|it| ["--work", "--quiet"].contains(it)) => {
                 off::off(&nova, how.contains(&"--work"), how.contains(&"--quiet"))
             }
-            _ => Err(format!("Nova does not know this: {}\n\n{HELP}", words.join(" "))),
+            _ => Err(format!("Nova does not know this: {}\n\n{}", words.join(" "), help())),
         }),
     };
     done.unwrap_or_else(|why| {

@@ -6,7 +6,7 @@
 //! 2. When another version counts, this program becomes that one. So the service manager always sees the same one.
 //! 3. When this is the one, the engine runs here. It ends when it is stopped, or makes room for a newer Nova: then 1.
 
-use crate::{Nova, Said, log, talk, update};
+use crate::{Nova, Said, keys, log, talk, update};
 use nova_setup::{Counts, Fault, Trial};
 use std::{
     fs,
@@ -40,6 +40,18 @@ pub fn serve(nova: &Nova, under: bool) -> Said<ExitCode> {
     // What was cut off when somebody took it off with the work.
     nova.home.rest_goes(|_| Ok(())).map_err(wrong)?;
     hears_the_system(nova.data());
+    // After a start of the computer nobody may have opened it yet. No other computer could reach this one without the keys.
+    if !under && keys::shut(nova)? {
+        log::says("The key store of this computer is shut. Nova waits until somebody opens it.");
+        while keys::shut(nova)? {
+            for _ in 0..20 {
+                if ENDS.load(Ordering::Relaxed) || nova.stopped().exists() {
+                    return Ok(ExitCode::SUCCESS);
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+        }
+    }
     loop {
         nova.home.take().map_err(wrong)?;
         let counts = nova.home.counts_for(&nova.me, &["serve".into(), UNDER.into()]).map_err(wrong)?;

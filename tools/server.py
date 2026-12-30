@@ -243,7 +243,7 @@ def all_of_it(folder):
     is_so(refused.returncode == 1 and b"does not run as root" in refused.stderr, "root is refused")
     trial(folder, "0.1.0")
     said = nova("server", "start", program="/try/nova-0.1.0")
-    is_so("Nova 0.1 runs." in said, said)
+    is_so("Nova 0.1 runs." in said and "There is no key store for this user here" in said, said)
     nova("own", "start", program="/try/nova")
     is_so(nova("server", "status").startswith("Nova 0.1 runs."), "its state")
     is_so("runs already" in nova("server", "start"), "a second start changes nothing")

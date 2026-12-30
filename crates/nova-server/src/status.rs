@@ -1,6 +1,6 @@
 //! How it is, for a person and for a script: the exit code is 0 when it runs and 3 when it does not, as services say it.
 
-use crate::{Nova, Said, log, service, start::name, talk};
+use crate::{Nova, Said, keys, log, service, start::name, talk};
 use std::process::ExitCode;
 
 fn many(n: usize, what: &str) -> String {
@@ -44,11 +44,7 @@ pub fn status(nova: &Nova) -> Said<ExitCode> {
     println!("\nStarts with this computer:  {service}");
     println!("Newer versions come:        {}", if nova.home.looks() { "by themselves" } else { "not" });
     println!("Your work:                  {}", nova.data().display());
-    // Each is there once something is in it: how other computers know this one, and the keys of servers.
-    let keys = [nova.data().join("road/road.keys"), nova.data().join("servers.keys")];
-    let keys: Vec<_> = keys.iter().filter(|it| it.exists()).map(|it| it.display().to_string()).collect();
-    let keys = if keys.is_empty() { "none yet".into() } else { keys.join(" and ") + ", which only this user can read" };
-    println!("Its keys:                   {keys}");
+    println!("Its keys:                   {}", keys::said(nova));
     println!("Its log:                    {}", log::file(nova).display());
     Ok(ExitCode::from(if runs { 0 } else { 3 }))
 }

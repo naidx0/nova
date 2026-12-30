@@ -2838,19 +2838,23 @@ dependencies = [
 name = "nova-keys"
 version = "0.0.9"
 dependencies = [
+ "aes",
  "aes-gcm",
  "base64 0.22.1",
+ "cbc",
  "curve25519-dalek",
  "getrandom 0.4.4",
  "hkdf",
  "keyring",
  "objc2-core-foundation",
  "objc2-security",
+ "secret-service",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "windows-sys 0.61.2",
+ "zbus",
  "zeroize",
 ]
 
@@ -3016,6 +3020,7 @@ dependencies = [
  "iroh-relay",
  "nova-first",
  "nova-host",
+ "nova-keys",
  "nova-link",
  "nova-mcp",
  "nova-model",

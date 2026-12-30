@@ -1,6 +1,6 @@
 //! Taking it off this computer, with everything that it put there.
 
-use crate::{Nova, Said, pair, service, talk};
+use crate::{Nova, Said, keys, pair, service, talk};
 use std::{
     fs,
     io::{self, IsTerminal, Write},
@@ -38,6 +38,9 @@ pub fn off(nova: &Nova, work: bool, quiet: bool) -> Said<ExitCode> {
         talk::run(talk::stop(nova.data()))?;
     }
     service::goes(nova);
+    if work && let Err(why) = keys::gone(nova) {
+        println!("{why} What Nova kept in it stays there, under the name Nova.");
+    }
     nova.home.off(work, |_| Ok(())).map_err(|why| format!("Not all of it went: {why}. Say it once more: nova off"))?;
     println!("Nova is gone from this computer.");
     if !work {

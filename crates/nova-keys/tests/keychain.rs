@@ -4,9 +4,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Who names one of these talks to the keychain.
-const WAYS: [&str; 5] = ["keyring::", "keyring =", "SecItem", "SecKeychain", "-generic-password"];
-/// The store of Windows, and what takes over from an older Nova without a question.
-const MAY: [&str; 3] = ["nova-keys/src/store.rs", "nova-keys/src/older.rs", "nova-keys/Cargo.toml"];
+const WAYS: [&str; 6] =
+    ["keyring::", "keyring =", "SecItem", "SecKeychain", "-generic-password", "SecretService::connect"];
+/// The store of Windows, that of Linux, and what takes over from an older Nova without a question.
+const MAY: [&str; 4] =
+    ["nova-keys/src/store.rs", "nova-keys/src/linux/service.rs", "nova-keys/src/older.rs", "nova-keys/Cargo.toml"];
 
 fn code(line: &str) -> &str {
     line.split("//").next().unwrap_or_default().split(" #").next().unwrap_or_default()

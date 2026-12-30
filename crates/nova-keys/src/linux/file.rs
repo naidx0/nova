@@ -1,12 +1,10 @@
-//! The store of Linux: one file for each name, which only this user can read. A store of the desktop opens when somebody
-//! signs in at the screen, and a computer without one has nobody there. Any program of this user can read the file, as
-//! with the store of Windows.
+//! One file for each name, which only this user can read. Any program of this user can read it, as with the store of Windows.
 
 use std::collections::BTreeMap;
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -14,8 +12,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{Keys, NO_ANSWER, NO_ROOM};
 
-/// Everything below one name.
-pub struct SystemKeys(PathBuf);
+pub struct Kept(pub PathBuf);
 
 /// Each entry in base64.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -27,19 +24,9 @@ impl Drop for All {
     }
 }
 
-impl SystemKeys {
-    /// `name`: of ours is what stands between its points, as in `nova.sites.v1`.
-    pub fn new(name: &str, folder: &Path) -> Self {
-        Self(folder.join(name.split('.').nth(1).unwrap_or(name)).with_extension("keys"))
-    }
-
-    /// Where it lies, for the person to know.
-    pub fn file(&self) -> &Path {
-        &self.0
-    }
-
+impl Kept {
     /// Nobody else writes until this one is dropped.
-    fn alone(&self) -> Option<File> {
+    pub fn alone(&self) -> Option<File> {
         let folder = self.0.parent()?;
         DirBuilder::new().recursive(true).mode(0o700).create(folder).ok()?;
         let folder = File::open(folder).ok()?;
@@ -75,22 +62,14 @@ impl SystemKeys {
         File::open(self.0.parent()?).and_then(|folder| folder.sync_all()).ok()
     }
 
-    pub fn words(&self, of: &str) -> Result<Option<String>, String> {
-        let words = self.read(of)?.map(|bytes| String::from_utf8(bytes.to_vec()));
-        words.transpose().map_err(|_| NO_ANSWER.into())
-    }
-
-    pub fn put_words(&self, of: &str, words: &str) -> Result<(), String> {
-        self.write(of, words.as_bytes())
-    }
-
-    /// See the Mac's.
-    pub fn asks(&self, _of: &str) -> Result<(), String> {
-        Ok(())
+    /// From now on it is there, and what is in it stays.
+    pub fn begins(&self) -> Result<(), String> {
+        if self.0.exists() { Ok(()) } else { self.put(&All::default()).ok_or_else(|| NO_ROOM.into()) }
     }
 }
 
-impl Keys for SystemKeys {
+/// Whoever writes has `alone` before.
+impl Keys for Kept {
     fn read(&self, of: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         let all = self.all()?;
         let bytes = all.0.get(of).map(|it| BASE64.decode(it).map(Zeroizing::new));
@@ -102,7 +81,6 @@ impl Keys for SystemKeys {
     }
 
     fn write_all(&self, new: &[(String, Zeroizing<Vec<u8>>)]) -> Result<(), String> {
-        let _alone = self.alone().ok_or(NO_ROOM)?;
         let mut all = self.all()?;
         all.0.extend(new.iter().map(|(of, bytes)| (of.clone(), BASE64.encode(bytes))));
         self.put(&all).ok_or_else(|| NO_ROOM.into())
@@ -112,7 +90,6 @@ impl Keys for SystemKeys {
         if !self.0.exists() {
             return Ok(());
         }
-        let _alone = self.alone().ok_or(NO_ANSWER)?;
         let mut all = self.all()?;
         if all.0.remove(of).is_none() { Ok(()) } else { self.put(&all).ok_or_else(|| NO_ANSWER.into()) }
     }

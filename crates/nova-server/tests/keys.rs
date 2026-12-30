@@ -22,12 +22,22 @@ impl Try {
         Self { bus: Bus::new(at.path()), at }
     }
 
-    /// The exit code, and all that it said.
-    fn nova(&self, words: &str) -> (i32, String) {
+    fn run(&self, words: &str) -> Command {
         let mut run = Command::new(env!("CARGO_BIN_EXE_nova"));
         run.args(words.split(' ')).env("NOVA_SETUP_TRY", self.at.path());
         run.env("DBUS_SESSION_BUS_ADDRESS", &self.bus.address);
-        let done = run.output().unwrap();
+        run
+    }
+
+    /// Its key is made when somebody first wants to connect a computer. There is no relay here, so the code does not come.
+    fn makes_a_key(&self) {
+        let (code, said) = self.nova("pair");
+        assert!(code == 1 && said.contains("could not reach"), "{said}");
+    }
+
+    /// The exit code, and all that it said.
+    fn nova(&self, words: &str) -> (i32, String) {
+        let done = self.run(words).output().unwrap();
         let said = [done.stdout, done.stderr].map(|it| String::from_utf8(it).unwrap()).concat();
         (done.status.code().unwrap(), said)
     }
@@ -73,7 +83,7 @@ fn in_a_key_store_that_is_open_they_lie_there_and_in_no_file() {
     let store = Store::new(&it.bus, false);
     let said = it.well("start");
     assert!(!said.contains("file"), "{said}");
-    it.well("computers");
+    it.makes_a_key();
     assert_eq!(store.kept().len(), 1, "the key of this computer");
     assert!(!it.file().exists());
     let said = it.well("status");
@@ -96,7 +106,7 @@ fn a_key_store_that_is_shut_is_said_and_the_person_chooses() {
     // Open, it goes there. Shut again, it is no reason to begin with new keys.
     store.shuts(false);
     it.well("start");
-    it.well("computers");
+    it.makes_a_key();
     it.well("stop");
     store.shuts(true);
     let (code, said) = it.nova("start");
@@ -105,6 +115,6 @@ fn a_key_store_that_is_shut_is_said_and_the_person_chooses() {
     // The person says so.
     let said = it.well("start --keys-in-file");
     assert!(said.contains(&it.file().display().to_string()), "{said}");
-    it.well("computers");
+    it.makes_a_key();
     assert!(it.file().exists());
 }
