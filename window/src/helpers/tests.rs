@@ -270,6 +270,29 @@ fn a_list_of_before_says_once_that_nobody_knows_where_they_ran() {
     assert_eq!((s.all(".helpers-where").len(), s.each(".helpers-on .wide-name").len()), (0, 3));
 }
 
+/// One that only watches and one at the maker of its agent say that where the others say their computer, and on their pages.
+#[test]
+fn one_that_follows_and_one_in_the_cloud_say_so() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    turns(&mut s, &who[..1], 700, |it| it.follows = Some("DESKTOP".into()));
+    turns(&mut s, &who[1..2], 701, |it| (it.ran, it.cloud) = (vec![], true));
+    away(&mut s);
+    let says = |s: &Screen, what| s.each(&format!(".helpers-on .{what}-name"));
+    let long = says(&s, "wide");
+    assert!(long.contains(&"Follows DESKTOP".into()) && long.contains(&"Cloud".into()), "{long:?}");
+    assert!(says(&s, "short").contains(&"Follows".into()));
+    for wide in [1440.0, 860.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        s.still(&format!("follows-cloud-{wide}"));
+    }
+    chooses(&mut s, "Part 1");
+    assert_eq!(s.each(".helpers-how p")[0], "Follows DESKTOP");
+    s.still("follows-page");
+}
+
 /// Both stand on its page and in the hover over its line, in the order in which they ran.
 #[test]
 fn after_a_switch_both_models_stand_there_in_order() {

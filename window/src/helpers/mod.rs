@@ -16,6 +16,7 @@ use crate::start::Icon;
 use crate::talk::{Talk, crew};
 use crate::{glide, marks, rove};
 
+pub mod how;
 #[cfg(test)]
 mod tests;
 
@@ -242,9 +243,7 @@ impl Page {
                             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, &one.it)}</span>
                             <b class="fades">{&one.it.does}</b><span class="helpers-model fades">{one.ran.as_ref().unwrap_or(&one.model)}</span>
                         </div>
-                        <div class="helpers-how" role="group" aria-label="How it ran">
-                            for (n, (says, folder)) in how.iter().enumerate(), key = n { <p title={folder.clone()}>for (n, it) in says.iter().enumerate(), key = n { <span class="fades">{it}</span> }</p> }
-                        </div>
+                        {|doc: &mut Document, at| how::draw(doc, at, &how)}
                         <div ref={&mut talk} class="helpers-its"></div>
                     </div>
                 }
