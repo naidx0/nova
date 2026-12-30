@@ -4163,6 +4163,11 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=f574de6483338dfbb29744b2a08619036a838e52#f574de6483338dfbb29744b2a08619036a838e52"
 
 [[package]]
+name = "rune-patch"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=f574de6483338dfbb29744b2a08619036a838e52#f574de6483338dfbb29744b2a08619036a838e52"
+
+[[package]]
 name = "rune-sha"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=f574de6483338dfbb29744b2a08619036a838e52#f574de6483338dfbb29744b2a08619036a838e52"
@@ -4175,8 +4180,15 @@ dependencies = [
  "libc",
  "rune-http",
  "rune-json",
+ "rune-patch",
  "rune-sha",
+ "rune-zstd",
 ]
+
+[[package]]
+name = "rune-zstd"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=f574de6483338dfbb29744b2a08619036a838e52#f574de6483338dfbb29744b2a08619036a838e52"
 
 [[package]]
 name = "rusqlite"

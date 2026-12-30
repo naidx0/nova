@@ -40,6 +40,8 @@ windows = { version = "0.62", features = [
 ] }
 
 [dev-dependencies]
+# Makes the small files of an update, as `tools/pack.py` has them made.
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "f574de6483338dfbb29744b2a08619036a838e52", default-features = false, features = ["diff"] }
 tempfile = "3"
 
 [lints]

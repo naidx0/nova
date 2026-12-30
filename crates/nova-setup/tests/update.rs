@@ -4,8 +4,8 @@
 
 mod made;
 
-use made::inside;
-use nova_setup::{Entry, Home, List, No, Places, Reply, SYSTEM, Source, Trial, Version, get, public, signed};
+use made::{hex, inside};
+use nova_setup::{Entry, Home, List, No, PROGRAM, Places, Reply, SYSTEM, Source, Trial, Version, get, public, signed};
 use sha2::{Digest, Sha256};
 use std::{
     cell::Cell,
@@ -42,10 +42,6 @@ struct Try {
 
 fn now() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs()
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A program of a few pieces.
@@ -521,4 +517,253 @@ fn the_file_comes_from_the_folder_of_its_own_version() {
     let asked = asked.into_inner();
     assert_eq!(asked[0], format!("{from}latest.txt"));
     assert!(asked.len() > 1 && asked[1..].iter().all(|it| it == own), "{asked:?}");
+}
+
+/// The version that is installed in the tests of small files: half of it cannot be packed.
+fn before() -> Vec<u8> {
+    [made::noise(2_000_000, 1), vec![7; 1_500_000], Trial::note("0.2.0")].concat()
+}
+
+/// The one after it: some of it is different, and some of it lies elsewhere.
+fn after() -> Vec<u8> {
+    let mut it = before();
+    it[100_000..101_000].copy_from_slice(&made::noise(1000, 2));
+    it.splice(1_500_000..1_500_000, made::noise(64, 3));
+    it.truncate(it.len() - Trial::note("0.2.0").len());
+    [it, Trial::note("0.3.0")].concat()
+}
+
+const CHANGED: &str = "Nova-0.3.0-changed";
+const PACKED: &str = "Nova-0.3.0-packed";
+const RAW: &str = "Nova-0.3.0.exe";
+
+impl Try {
+    /// 0.2 is installed, and 0.3 is offered with its small files: what changed since the one that runs, and all of it, packed.
+    fn small(change: impl FnOnce(&Self, &mut Vec<serde_json::Value>)) -> Self {
+        let t = Self::new(Wrong::Nothing);
+        let first = made::program(t._temp.path(), "small-first", &before());
+        // Of the same version, and made later.
+        fs::remove_dir_all(t.home.places.root.join("versions")).unwrap();
+        fs::remove_file(t.home.places.root.join("now")).unwrap();
+        t.home.bring(&first, Version(0, 2, 0)).unwrap();
+        let raw = t.offer_this("0.3.0", &after(), |_| ());
+        let id = t.home.now().unwrap().now.unwrap();
+        let (at, none) = (t._temp.path().join("new"), t._temp.path().join("none"));
+        fs::create_dir(&none).unwrap();
+        let new = made::folder(&at, &after());
+        let whole = made::whole(&new.join(PROGRAM));
+        let one = |name: &str, from: Option<String>, bytes: Vec<u8>| {
+            fs::write(t.files.join(name), &bytes).unwrap();
+            serde_json::json!({"system": SYSTEM, "name": name, "size": bytes.len(), "sha256": hex(&Sha256::digest(&bytes)),
+                "whole": whole, "from": from})
+        };
+        let patch = |from| made::small(from, &new, &t._temp.path().join("patch"));
+        let mut small = vec![
+            one(PACKED, None, patch(&none)),
+            one(CHANGED, Some(id.to_string()), patch(t.home.program(id).parent().unwrap())),
+        ];
+        change(&t, &mut small);
+        t.signs(&raw, &serde_json::json!(small));
+        t
+    }
+
+    /// The list by hand, with what stands beside the raw files.
+    fn signs(&self, raw: &[u8], small: &serde_json::Value) {
+        let list = serde_json::json!({"version": "0.3.0", "made": now(), "small": small, "files": [
+            {"system": SYSTEM, "name": RAW, "size": raw.len(), "sha256": hex(&Sha256::digest(raw))}]});
+        fs::write(self.files.join("latest.txt"), signed(&serde_json::to_vec(&list).unwrap(), &self.key)).unwrap();
+    }
+
+    /// The names of the files that were asked for since the last time, each once for a row of requests.
+    fn asked_for(&self) -> Vec<String> {
+        let all = std::mem::take(&mut *self.asked.lock().unwrap());
+        let mut names: Vec<_> = all.iter().map(|it| it.split(' ').nth(1).unwrap()[1..].to_owned()).collect();
+        names.retain(|it| it != "latest.txt");
+        names.dedup();
+        names
+    }
+
+    /// 0.3 lies there whole, and nothing else that could be started.
+    fn has_it(&self, why: &str) {
+        let ready = self.home.now().unwrap().ready.unwrap_or_else(|| panic!("{why}: nothing is ready"));
+        assert_eq!(ready.version, Version(0, 3, 0), "{why}");
+        assert!(fs::read(inside(&self.home.program(ready))).unwrap() == after(), "{why}: it is another program");
+        assert_eq!(fs::read_dir(self.home.places.root.join("versions")).unwrap().count(), 2, "{why}");
+        assert_eq!(fs::read_dir(self.home.places.root.join("fetch")).unwrap().count(), 0, "{why}: something is left");
+    }
+}
+
+/// How many bytes came with the files, and `cuts`: each answer about this file ends before the byte with that number.
+struct Line<'a> {
+    came: std::rc::Rc<Cell<u64>>,
+    cuts: Vec<(&'a str, u64)>,
+}
+
+impl<'a> Line<'a> {
+    fn new(cuts: &[(&'a str, u64)]) -> Self {
+        Self { came: Default::default(), cuts: cuts.into() }
+    }
+
+    fn get(&self, url: &str, part: Option<(u64, u64)>) -> Result<Reply, String> {
+        let mut reply = get(url, part)?;
+        let name = url.rsplit('/').next().unwrap();
+        if name == "latest.txt" {
+            return Ok(reply);
+        }
+        if let Some((_, at)) = self.cuts.iter().find(|it| it.0 == name) {
+            reply.body = Box::new(reply.body.take(at.saturating_sub(part.map_or(0, |it| it.0))));
+        }
+        struct Counts(Box<dyn Read>, std::rc::Rc<Cell<u64>>);
+        impl Read for Counts {
+            fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
+                let n = self.0.read(to)?;
+                self.1.set(self.1.get() + n as u64);
+                Ok(n)
+            }
+        }
+        reply.body = Box::new(Counts(reply.body, self.came.clone()));
+        Ok(reply)
+    }
+}
+
+/// A new version was 169 MB on Windows, each time, whatever had changed.
+#[test]
+fn only_what_changed_comes_when_the_list_has_it_for_the_version_that_is_here() {
+    let t = Try::small(|_, _| ());
+    let line = Line::new(&[]);
+    assert_eq!(t.source.look(&t.home, &|url, part| line.get(url, part), &|_| ()), Ok(Some(Version(0, 3, 0))));
+    assert_eq!(t.asked_for(), [CHANGED]);
+    assert!(line.came.get() < 20_000, "{} bytes came for some thousand that changed", line.came.get());
+    t.has_it("what changed");
+}
+
+#[test]
+fn who_has_another_version_gets_all_of_it_packed() {
+    for other in ["0.1.9-01020304", "0.2.0-01020304"] {
+        let t = Try::small(|_, small| small[1]["from"] = other.into());
+        let line = Line::new(&[]);
+        assert_eq!(t.source.look(&t.home, &|url, part| line.get(url, part), &|_| ()), Ok(Some(Version(0, 3, 0))));
+        assert_eq!(t.asked_for(), [PACKED], "{other}");
+        assert!(line.came.get() < 2_100_000, "{} bytes came for what is 3.5 MB raw", line.came.get());
+        t.has_it(other);
+    }
+}
+
+/// Each way in which a small file can fail, and what is asked for then. The person hears of none.
+#[test]
+fn when_a_small_file_fails_the_next_larger_one_brings_the_new_version() {
+    let goes = |t: &Try, name: &str| fs::remove_file(t.files.join(name)).unwrap();
+    let rots = |t: &Try, name: &str| {
+        let file = t.files.join(name);
+        let mut bytes = fs::read(&file).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 1;
+        fs::write(file, bytes).unwrap();
+    };
+    // Signed as it is, and yet it makes nothing, or something else.
+    fn instead(t: &Try, small: &mut serde_json::Value, bytes: &[u8]) {
+        fs::write(t.files.join(small["name"].as_str().unwrap()), bytes).unwrap();
+        small["size"] = bytes.len().into();
+        small["sha256"] = hex(&Sha256::digest(bytes)).into();
+    }
+    let all: [(&str, &[(&str, u64)], &dyn Fn(&Try, &mut Vec<serde_json::Value>), &[&str]); 10] = [
+        ("no patch lies there", &[], &|t, _| goes(t, CHANGED), &[CHANGED, PACKED]),
+        (
+            "no small file lies there",
+            &[],
+            &|t, _| [CHANGED, PACKED].iter().for_each(|it| goes(t, it)),
+            &[CHANGED, PACKED, RAW],
+        ),
+        ("the patch is not what was signed", &[], &|t, _| rots(t, CHANGED), &[CHANGED, PACKED]),
+        ("both are not", &[], &|t, _| [CHANGED, PACKED].iter().for_each(|it| rots(t, it)), &[CHANGED, PACKED, RAW]),
+        ("the patch never comes to its end", &[(CHANGED, 900)], &|_, _| (), &[CHANGED, PACKED]),
+        ("no small file does", &[(CHANGED, 900), (PACKED, 1_200_000)], &|_, _| (), &[CHANGED, PACKED, RAW]),
+        ("the patch is none", &[], &|t, small| instead(t, &mut small[1], b"nonsense"), &[CHANGED, PACKED]),
+        (
+            "the patch makes another program",
+            &[],
+            &|t, small| {
+                let other = made::folder(&t._temp.path().join("other"), &before()[1000..]);
+                let id = t.home.now().unwrap().now.unwrap();
+                let bytes = made::small(t.home.program(id).parent().unwrap(), &other, &t._temp.path().join("wrong"));
+                instead(t, &mut small[1], &bytes);
+            },
+            &[CHANGED, PACKED],
+        ),
+        (
+            "what is here is no longer what was installed",
+            &[],
+            &|t, _| {
+                let file = inside(&t.home.program(t.home.now().unwrap().now.unwrap()));
+                let mut bytes = fs::read(&file).unwrap();
+                bytes[1_000_000] ^= 1;
+                fs::write(file, bytes).unwrap();
+            },
+            &[CHANGED, PACKED],
+        ),
+        ("a name that is an address", &[], &|_, small| small[1]["name"] = "../patch".into(), &[PACKED]),
+    ];
+    for (why, cuts, breaks, wants) in all {
+        let t = Try::small(breaks);
+        let line = Line::new(cuts);
+        let waits = std::cell::RefCell::new(vec![]);
+        let pause = |it: Duration| waits.borrow_mut().push(it.as_secs());
+        let came = t.source.watch(&t.home, &|url, part| line.get(url, part), &pause, &|_, _| ());
+        assert_eq!(came, Ok(Some(Version(0, 3, 0))), "{why}");
+        assert_eq!(t.asked_for(), wants, "{why}");
+        assert!(waits.take().iter().sum::<u64>() <= 6, "{why}: a person waits for it");
+        t.has_it(why);
+    }
+}
+
+/// A line that breaks says nothing against the small file: it goes on from the same byte, also an hour later.
+#[test]
+fn a_break_in_a_small_file_is_no_reason_for_a_larger_one() {
+    let t = Try::small(|_, _| ());
+    let gone = Cell::new(false);
+    let line = Line::new(&[(CHANGED, 900)]);
+    let breaks = |url: &str, part: Option<(u64, u64)>| {
+        if gone.get() {
+            return Err("nobody is there".into());
+        }
+        gone.set(url.ends_with(CHANGED));
+        line.get(url, part)
+    };
+    assert!(matches!(t.source.watch(&t.home, &breaks, &|_| (), &|_, _| ()), Err(No::Away(_))));
+    assert_eq!((t.asked_for(), line.came.get()), (vec![CHANGED.into()], 900));
+    let line = Line::new(&[]);
+    assert_eq!(t.source.look(&t.home, &|url, part| line.get(url, part), &|_| ()), Ok(Some(Version(0, 3, 0))));
+    let size = fs::metadata(t.files.join(CHANGED)).unwrap().len();
+    assert_eq!((t.asked_for(), line.came.get()), (vec![CHANGED.into()], size - 900), "no byte came twice");
+    t.has_it("after a break");
+}
+
+/// Else each look would begin with the small file that does not work, and throw away what came of the larger one.
+#[test]
+fn what_is_begun_of_a_larger_file_goes_on_there() {
+    let t = Try::small(|t, _| fs::write(t.files.join(CHANGED), "rot").unwrap());
+    let line = Line::new(&[(PACKED, 700_000)]);
+    let once = |line: &Line| t.source.look(&t.home, &|url, part| line.get(url, part), &|_| ());
+    assert!(matches!(once(&line), Err(No::Away(_))));
+    assert_eq!(t.asked_for(), [CHANGED, PACKED]);
+    let line = Line::new(&[]);
+    assert_eq!(once(&line), Ok(Some(Version(0, 3, 0))));
+    let size = fs::metadata(t.files.join(PACKED)).unwrap().len();
+    assert_eq!((t.asked_for(), line.came.get()), (vec![PACKED.into()], size - 700_000));
+    t.has_it("the packed one");
+}
+
+/// A list of a later Nova may say more of its small files than this one understands.
+#[test]
+fn small_files_that_it_does_not_understand_are_passed_over() {
+    let whole = |t: &Try| fs::read(t.files.join(RAW)).unwrap();
+    for small in
+        [serde_json::json!({"in": "another way"}), serde_json::json!([7, {"system": SYSTEM}]), serde_json::Value::Null]
+    {
+        let t = Try::small(|_, _| ());
+        t.signs(&whole(&t), &small);
+        assert_eq!(t.look(), Ok(Some(Version(0, 3, 0))), "{small}");
+        assert_eq!(t.asked_for(), [RAW], "{small}");
+        t.has_it("the raw one");
+    }
 }
