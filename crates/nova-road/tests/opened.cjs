@@ -110,6 +110,7 @@ test("the page of a helper says under its name how it ran each time, and nothing
     const lines = page.locator("#how p")
     assert.deepEqual(await lines.evaluateAll(all => all.map(it => [...it.children].map(it => it.textContent))), how)
     assert.equal(await lines.evaluateAll(all => all.flatMap(it => [...it.children]).filter(it => it.scrollWidth > it.clientWidth).length), 0)
+    assert.ok(await page.locator("#how").evaluate(it => it.scrollTop === 0 && it.scrollHeight <= it.clientHeight), "two runs are there whole")
     const [head, own, talk] = await page.evaluate(() => ["header", "#how", "#history"].map(it => document.querySelector(it).getBoundingClientRect().toJSON()))
     assert.ok(own.top >= head.bottom - 1 && talk.top >= own.bottom - 1, JSON.stringify([head, own, talk]))
     await shot(page, "how-it-ran")

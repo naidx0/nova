@@ -174,6 +174,8 @@ impl Desk {
                 Some(Lies::Copy) => Some("Its own copy".into()),
                 Some(Lies::Worktree) => Some(format!("Worktree {name}")),
                 _ if name.is_empty() => None,
+                // What Nova keeps for a session without a project is called by an id.
+                _ if name.parse::<nova_model::WorkspaceId>().is_ok() => Some(words::NO_PROJECT.into()),
                 _ => Some(format!("Folder {name}")),
             };
             let mut says = vec![self.ran_with(id, ran), format!("{}, {system}", self.names_of(&ran.host).0)];

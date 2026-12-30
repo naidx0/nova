@@ -110,6 +110,11 @@ header button {display:grid;place-items:center;width:44px;height:44px;border-rad
 header::after {content:"";position:absolute;z-index:1;inset:100% 0 auto;height:12px;background:linear-gradient(var(--page),transparent);pointer-events:none}
 #note,#notice,#error {padding:8px 20px;overflow-wrap:anywhere}
 #notice,#note {color:var(--quiet)}
+/* How a helper ran, under its name. Of many times the last ones are a short way down. */
+#how {flex:none;max-height:40dvh;overflow:hidden auto;padding:0 20px;font:var(--goes);color:var(--quiet)}
+#how:empty,main:has(#rows[hidden]) #how {display:none}
+#how p {display:flex;flex-wrap:wrap;gap:0 12px;margin:0 0 6px}
+#how span {max-width:100%;overflow-wrap:anywhere}
 #error {color:var(--alert)}
 #history,#list {flex:1;overflow:auto;min-height:0;overscroll-behavior:contain;scrollbar-width:none}
 .empty {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;height:100%;text-align:center;color:var(--quiet)}
@@ -426,7 +431,8 @@ time {flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
 #sheet .ways button {width:auto;min-height:44px;padding:0 16px;border-radius:22px;font:var(--name)}
 #sheet .ways button:first-child {background:var(--press)}
 #sheet .helper>button:first-child {display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:2px 10px;align-items:center;flex:1;min-width:0;min-height:56px;font:var(--name)}
-#sheet .helper>button>:nth-child(4) {grid-column:2/4}
+#sheet .helper>button>:nth-child(n+4) {grid-column:2/4}
+#sheet .helpers>.ran {display:block;padding:0 12px 6px 36px}
 .helper .clip>small {display:inline;margin-left:8px}
 #sheet .letters>button {display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:0 8px;align-items:baseline;min-height:56px;font:var(--name);font-weight:400;color:var(--quiet)}
 #sheet .letters>button>.clip:last-child {grid-column:2/-1}
