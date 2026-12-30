@@ -165,8 +165,8 @@ async fn a_server_started_in_a_terminal_that_rested_is_seen_at_once() {
     assert!(began.elapsed() < Duration::from_secs(8), "{:?} until it was seen", began.elapsed());
 }
 
-/// The shell shows the line before it starts anything, here a good while, so the look for that comes too early. And this server says
-/// nothing itself.
+/// The shell shows the line before it starts anything, here only when the look for that is over, so that one comes too early. And
+/// this server says nothing itself.
 #[tokio::test]
 async fn a_server_that_says_nothing_is_seen_as_soon_in_a_terminal_that_rested() {
     let mut it = Rest::new().await;
@@ -175,20 +175,25 @@ async fn a_server_that_says_nothing_is_seen_as_soon_in_a_terminal_that_rested() 
     std::fs::create_dir(&site).unwrap();
     std::fs::write(site.join("page.html"), "<title>Shop</title>").unwrap();
     let server = format!("{} pretend-server {} http", env!("CARGO_BIN_EXE_nova-host"), site.display());
+    let now = it.folder.path().join("now");
     let line = if cfg!(windows) {
-        format!("(for /l %i in (1,1,3000) do @rem) & {server} >nul 2>&1\r")
+        format!("for /l %i in (1,0,2) do @if exist {} {server} >nul 2>&1\r", now.display())
     } else {
-        format!("i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done; {server} >/dev/null 2>&1\r")
+        format!("while [ ! -e {} ]; do :; done; {server} >/dev/null 2>&1\r", now.display())
     };
     let runs = |w: &Window| w.jobs.iter().any(|it| it.terminal == Some(terminal) && !it.ports.is_empty());
     for time in 1..=3 {
         it.hour().await;
         let mut pane = Pane::open(it.folder.path(), terminal);
         pane.until("its screen", |it| it.copy.now.is_some()).await;
-        let began = std::time::Instant::now();
+        let was = LOOKED.load(SeqCst);
         pane.write(&line);
+        it.w.until("the look for what the shell shows", |_| LOOKED.load(SeqCst) > was).await;
+        std::fs::write(&now, "").unwrap();
+        let began = std::time::Instant::now();
         it.w.until("the server", runs).await;
         assert!(began.elapsed() < Duration::from_secs(8), "{time}: {:?} until it was seen", began.elapsed());
+        std::fs::remove_file(&now).unwrap();
         pane.write("\u{3}");
         it.w.until("that it ended", |w| !runs(w)).await;
     }
