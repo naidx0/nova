@@ -333,7 +333,8 @@ def all_of_it(folder):
     is_so("ok" in until("its words", lambda: {k.lower(): v for k, v in window.got.get(7, {}).items()}), f"the file came: {window.got}")
 
     step("the line breaks in the middle of work, for an hour by both clocks")
-    window.acts(says(thread, "say before\nsleep 4000\nsay after"))
+    # The work ends while the line is cut, and far enough behind the moment of the cut for a slow computer.
+    window.acts(says(thread, f"say before\nsleep {int((CUT - 1) * 1000)}\nsay after"))
     until("the first half", lambda: window.sees("before"))
     welcomes = window.welcomes
     docker("network", "disconnect", MINE, box("server"))
@@ -382,10 +383,20 @@ def all_of_it(folder):
 
     step("a newer Nova waits for the work, and then it runs")
     offers(folder, "0.2.0", "0.2.0")
-    window.acts(says(thread, "say works\nsleep 5000\nsay done with it"))
-    until("the first half", lambda: window.sees("works"))
-    said = nova("server", "update", seconds=120)
-    is_so("because 1 session works" in said and "Nova 0.2 runs." in said, said)
+    # The work ends only after the update said that it waits, so it is no matter how fast this computer is.
+    window.acts(says(thread, "say works\nask go on\nsay done with it"))
+    ask = until("the first half", lambda: [it for it in window.questions() if it["state"] == "open"])[0]
+    updates = subprocess.Popen(["docker", *within("server", DOOR["server"], "update")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    said = ""
+    while "because 1 session works" not in said:
+        line = updates.stdout.readline()
+        is_so(line, f"it waits: {said}")
+        said += line
+    time.sleep(2)
+    is_so(updates.poll() is None and "Nova 0.1 runs." in nova("server", "status"), "the one before runs as long as something works")
+    window.acts({"answer": {"ask": ask["id"], "answer": "allow"}})
+    said += updates.communicate(timeout=120)[0]
+    is_so(updates.returncode == 0 and "Nova 0.2 runs." in said, said)
     until("the second half", lambda: "done with it" in window.words())
     window.acts(says(thread, "say in the newer one"))
     until("an answer of it", lambda: "in the newer one" in window.words())
@@ -448,7 +459,7 @@ def programs(at):
 if __name__ == "__main__":
     ask = argparse.ArgumentParser(description=__doc__)
     ask.add_argument("--programs", help="the folder with the programs, built with the feature `pretend`")
-    ask.add_argument("--cut", type=float, default=6, help="for how many seconds the line is gone")
+    ask.add_argument("--cut", type=float, default=9, help="for how many seconds the line is gone")
     how = ask.parse_args()
     CUT, KEY, BEGAN, code = how.cut, os.urandom(32).hex(), time.monotonic(), 1
     os.chdir(ROOT)
