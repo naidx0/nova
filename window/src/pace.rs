@@ -238,14 +238,14 @@ impl Rate {
     ///
     /// Once nothing moves, what is new is drawn although nobody sees it. So it is right whenever the others go away, and
     /// nothing has to look for that.
-    pub fn hidden(&mut self, ui: &mut Document, works: impl FnOnce(&Document) -> bool) -> bool {
+    pub fn hidden(&mut self, ui: &mut Document, works: impl FnOnce() -> bool) -> bool {
         let looks = self.looked.is_none_or(|at| ui.now - at >= LOOKS);
         if looks || self.behind {
             self.behind = self.covers();
         }
         let was = self.hidden;
         self.hidden =
-            self.behind && (self.work.is_some() || if looks || !was { was && self.came || works(ui) } else { true });
+            self.behind && (self.work.is_some() || if looks || !was { was && self.came || works() } else { true });
         if looks || self.hidden != was {
             (self.looked, self.came) = (Some(ui.now), false);
             if self.hidden {
