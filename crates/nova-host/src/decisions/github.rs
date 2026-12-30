@@ -511,6 +511,10 @@ fn failed(it: &Value, id: &str, sha: &str, checks: &Value) -> Option<Found> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    };
 
     fn it() -> Value {
         json!({
@@ -617,7 +621,7 @@ mod tests {
     }
 
     /// GitHub as it stands, and what it was told.
-    struct Stands(Value, std::sync::Mutex<Vec<String>>);
+    struct Stands(Value, Mutex<Vec<String>>);
 
     impl Gh for Stands {
         fn say(&self, _: &Path, args: &[&str], _: &str) -> nova_changes::Result<nova_changes::Heard> {
@@ -626,15 +630,101 @@ mod tests {
         }
     }
 
-    fn at(stands: Value) -> GitHub<Stands> {
+    fn at<G: Gh>(gh: G) -> GitHub<G> {
         let zero = Duration::ZERO;
-        GitHub {
-            gh: Stands(stands, Default::default()),
-            folder: PathBuf::new(),
-            every: (zero, zero),
-            lasts: zero,
-            sign_in: "",
+        GitHub { gh, folder: PathBuf::new(), every: (zero, zero), lasts: zero, sign_in: "" }
+    }
+
+    /// GitHub with these talks. It gives what it is asked for and no more.
+    struct Talks {
+        all: Mutex<Vec<Value>>,
+        me: Mutex<&'static str>,
+        /// It says which there are, and then the line breaks.
+        breaks: AtomicBool,
+        /// So many bytes it said each time.
+        said: Mutex<Vec<usize>>,
+    }
+
+    impl Gh for Talks {
+        fn say(&self, _: &Path, args: &[&str], _: &str) -> nova_changes::Result<nova_changes::Heard> {
+            let (query, mut all) = (args[3], self.all.lock().unwrap().clone());
+            let by_id = query.contains("nodes(ids:");
+            if by_id {
+                all.retain(|it| query.contains(&it["id"].to_string()));
+            } else if !query.contains("body") {
+                all = all.iter().map(|it| json!({"id": it["id"], "updatedAt": it["updatedAt"]})).collect();
+            }
+            let me = *self.me.lock().unwrap();
+            let data =
+                if by_id { json!({"nodes": all}) } else { json!({"viewer": {"login": me}, "search": {"nodes": all}}) };
+            let breaks = by_id && self.breaks.load(Relaxed);
+            let out = if breaks { String::new() } else { json!({"data": data}).to_string() };
+            self.said.lock().unwrap().push(out.len());
+            Ok(nova_changes::Heard { code: breaks.into(), out, err: String::new() })
         }
+    }
+
+    /// Fifty of them, with fifteen answers each.
+    fn fifty() -> GitHub<Talks> {
+        let one = |n: usize| {
+            let said = |k: usize| json!({"id": format!("C{n}.{k}"), "body": "It is fast. ".repeat(40), "createdAt": "2026-10-01T10:00:00Z", "author": {"login": "bo"}});
+            json!({"id": format!("T{n}"), "url": format!("https://github.com/small/shop/issues/{n}"), "number": n, "title": "Search fix",
+                "body": "It looked in the wrong list.", "state": "OPEN", "createdAt": "2026-10-01T08:00:00Z", "updatedAt": "2026-10-01T10:00:00Z",
+                "author": {"login": "me"}, "repository": {"name": "shop"}, "comments": {"nodes": (0..15).map(said).collect::<Vec<_>>()}})
+        };
+        let all = Mutex::new((0..50).map(one).collect());
+        at(Talks { all, me: Mutex::new("me"), breaks: false.into(), said: Mutex::default() })
+    }
+
+    /// All fifty came whole every two minutes, also when nobody had said a word since. The last word of each is enough.
+    #[test]
+    fn an_hour_without_news_at_github_asks_for_no_talk_again() {
+        let github = fifty();
+        assert_eq!(github.brings().unwrap().len(), 50 * 16);
+        github.gh.said.lock().unwrap().clear();
+        let again: usize = (0..30).map(|_| github.brings().unwrap().len()).sum();
+        let said = github.gh.said.lock().unwrap();
+        let bytes: usize = said.iter().sum();
+        let hour = format!("{} questions, {bytes} bytes, {again} messages that were there", said.len());
+        println!("{hour}");
+        assert!(bytes < 150_000 && again == 30 * 50, "{hour}");
+    }
+
+    #[test]
+    fn what_changed_at_github_comes_with_the_next_look_and_all_of_it_for_another_sign_in() {
+        let github = fifty();
+        let looks = || github.brings().map(|all| all.len());
+        let last = || {
+            let all = github.brings().unwrap();
+            (all.len(), all.iter().rfind(|it| it.talk == "T7").unwrap().text.clone())
+        };
+        let changes = |time: &str, words: &str| {
+            let one = &mut github.gh.all.lock().unwrap()[7];
+            (one["updatedAt"], one["comments"]["nodes"][14]["body"]) = (time.into(), words.into());
+        };
+        assert_eq!((looks(), looks()), (Some(800), Some(50)), "nothing is new");
+
+        // The line breaks before its words are here.
+        changes("2026-10-01T11:00:00Z", "Is it fast?");
+        github.gh.breaks.store(true, Relaxed);
+        assert_eq!(looks(), None);
+        github.gh.breaks.store(false, Relaxed);
+        assert_eq!(last(), (65, "Is it fast?".into()));
+        assert_eq!(last(), (50, "Is it fast?".into()));
+
+        // It changes twice in one second, with a look in between.
+        let second = chrono::DateTime::from_timestamp_millis(nova_store::now()).unwrap().to_rfc3339();
+        changes(&second, "Is it?");
+        assert_eq!(last(), (65, "Is it?".into()));
+        changes(&second, "It is.");
+        assert_eq!(last(), (65, "It is.".into()));
+        nova_store::AHEAD.fetch_add(60_000, Relaxed);
+        assert_eq!((looks(), looks()), (Some(65), Some(50)));
+
+        *github.gh.me.lock().unwrap() = "bo";
+        assert_eq!((looks(), looks()), (Some(800), Some(50)), "somebody else is signed in");
+        nova_store::AHEAD.fetch_add(6 * 3_600_000, Relaxed);
+        assert_eq!((looks(), looks()), (Some(800), Some(50)), "six hours later");
     }
 
     #[test]
@@ -649,9 +739,10 @@ mod tests {
             ("MERGED", "abc", Value::Null, Err("It is not open any more.")),
         ] {
             let it = json!({"state": state, "headRefOid": head, "latestOpinionatedReviews": {"nodes": [mine, {"viewerDidAuthor": false, "state": "APPROVED", "commit": {"oid": "abc"}}]}});
-            assert_eq!(at(json!({"data": {"node": it}})).before(&out), is.map_err(Into::into), "{state} {head}");
+            let github = at(Stands(json!({"data": {"node": it}}), Mutex::default()));
+            assert_eq!(github.before(&out), is.map_err(Into::into), "{state} {head}");
         }
-        let github = at(json!({}));
+        let github = at(Stands(json!({}), Mutex::default()));
         github.answer(&out).unwrap();
         let told = github.gh.1.lock().unwrap().join(" ");
         assert!(told.contains("commitOID: $sha") && told.ends_with("-f id=PR_1 -f sha=abc"), "{told}");

@@ -605,10 +605,40 @@ async fn all_that_concerns_the_person_at_github_is_there_and_goes_when_it_is_clo
         seen.talks.iter().find(|it| it.title == "shop #7 Search fix").unwrap_or_else(|| panic!("{seen:?}")).clone();
     // Somebody asks something under what the person wrote.
     assert!(one.waits && one.who == "bo" && one.many == 2 && one.feed == "github", "{one:?}");
+    // They wait as before when the person takes back that it is not important, also with nothing new there.
+    for worth in [false, true] {
+        s.asked(AskBrain::Worth { talk: one.id, worth, always: false }).await;
+    }
+    s.asked(AskBrain::Now).await;
+    assert!(s.stream(Which::Open).await.talks.iter().any(|it| it.id == one.id && it.waits));
     says("MERGED", json!(day(1)));
     s.asked(AskBrain::Now).await;
     assert!(s.stream(Which::Open).await.talks.iter().all(|it| it.id != one.id));
     assert!(s.stream(Which::Done).await.talks.iter().any(|it| it.id == one.id));
+}
+
+/// Mostly nothing is new there. That is a look as well, and whoever has nothing there sees no such source.
+#[tokio::test]
+async fn a_look_at_github_without_news_counts_and_with_nothing_there_it_is_no_source() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let says = |involves: serde_json::Value| {
+        std::fs::write(at.join("gh.new"), json!({"data": {}, "involves": involves}).to_string()).unwrap();
+        std::fs::rename(at.join("gh.new"), at.join("gh.json")).unwrap();
+    };
+    says(json!([]));
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let looked = async |s: &mut Post| {
+        s.asked(AskBrain::Now).await;
+        let feeds = s.stream(Which::Open).await.feeds;
+        feeds.iter().find(|it| it.key == "github").map(|it| it.looked)
+    };
+    assert_eq!(looked(&mut s).await, None);
+    says(json!([{"id": "I7", "url": "https://github.com/small/shop/issues/7", "createdAt": "2026-12-01T08:00:00Z"}]));
+    let first = looked(&mut s).await;
+    assert!(first.is_some());
+    assert!(looked(&mut s).await > first);
 }
 
 #[tokio::test]
