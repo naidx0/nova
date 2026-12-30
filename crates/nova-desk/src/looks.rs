@@ -126,11 +126,12 @@ impl Desk {
         (all.len() > 1).then(|| all.join(", then "))
     }
 
-    /// How it ran, a line for each time that something of it was another one. Only what its engine wrote down.
-    pub fn how_it_ran(&self, id: ThingId) -> Vec<Vec<String>> {
+    /// How it ran, a line for each time that something of it was another one, with its whole folder. Only what its engine wrote
+    /// down.
+    pub fn how_it_ran(&self, id: ThingId) -> Vec<(Vec<String>, String)> {
         let Some(it) = self.thing(id) else { return vec![] };
         if it.ran.is_empty() && !it.busy() && it.on.is_none() {
-            return vec![vec![format!("How it ran: {}", words::NOT_KNOWN)]];
+            return vec![(vec![format!("How it ran: {}", words::NOT_KNOWN)], String::new())];
         }
         let ended = it.times.last.last().and_then(|it| it.until).filter(|_| !it.busy());
         let last = it.ran.len().saturating_sub(1);
@@ -158,7 +159,7 @@ impl Desk {
             says.extend(self.account_named(ran).map(|it| format!("Account {it}")));
             says.push(format!("Began {}", self.at_the_wall(ran.at)));
             says.extend(ends);
-            says
+            (says, ran.folder.clone())
         };
         it.ran.iter().enumerate().map(line).collect()
     }

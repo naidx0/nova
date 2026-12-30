@@ -16367,6 +16367,35 @@ fn where_none_of_them_has_a_record_one_line_says_it_for_all() {
     assert_eq!(says(&w), (None, [not(), not(), name]));
 }
 
+/// One that only watches says what, and one at the maker of its agent says that. Neither is ever counted as here.
+#[test]
+fn one_that_follows_and_one_in_the_cloud_never_ran_here() {
+    let mut w = World::new(1);
+    w.app = App::here(1, 1);
+    w.rest();
+    let t = w.thread(0, "The till");
+    let all = ["One", "Two"].map(|name| w.thread_behind(name));
+    let here = ran_on(&w, 0, "opus", "/shop");
+    for id in all {
+        w.all[0].change(id, |it| (it.from, it.ran, it.mark) = (Some(t), vec![here.clone()], Mark::Idle));
+    }
+    w.rest();
+    assert!(w.app.desk.all_ran_on(t).unwrap().starts_with("All on "));
+    let says = |w: &World| (w.app.desk.all_ran_on(t), all.map(|id| w.app.desk.where_it_ran(id).unwrap()));
+    let two = |long: &str, short: &str| (long.to_owned(), short.to_owned());
+    w.app.shows.clear();
+    w.all[0].change(all[0], |it| it.follows = Some("DESKTOP".into()));
+    w.rest();
+    assert_eq!((says(&w).0, &says(&w).1[0]), (None, &two("Follows DESKTOP", "Follows")));
+    assert!(w.app.shows.contains(&Show::Thing(t)), "the list is drawn again");
+    // It is known before it begins.
+    for mark in [Mark::Working { work: Work::Think }, Mark::Idle] {
+        w.all[0].change(all[1], |it| (it.ran, it.cloud, it.mark) = (vec![], true, mark));
+        w.rest();
+        assert_eq!((says(&w).0, &says(&w).1[1]), (None, &two("Cloud", "Cloud")));
+    }
+}
+
 /// A guest hears nothing of it, also not that it is not known.
 #[test]
 fn a_guest_sees_no_word_of_where_one_ran() {

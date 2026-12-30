@@ -363,7 +363,7 @@ fn the_page_of_a_helper_says_how_it_ran_each_time() {
             t.times.last = vec![times::Stretch { from: at, until: Some(at + 120_000), waits: false }];
         });
         w.rest();
-        w.app.desk.how_it_ran(thing).into_iter().map(|it| it.join(" | ")).collect::<Vec<_>>()
+        w.app.desk.how_it_ran(thing).into_iter().map(|it| it.0.join(" | ")).collect::<Vec<_>>()
     };
     let time = |more: Ms| nova_desk::words::hour(at + more);
     let one = format!(
@@ -380,6 +380,19 @@ fn the_page_of_a_helper_says_how_it_ran_each_time() {
     );
     assert_eq!(says(vec![first.clone(), then], Mark::Seen), [one, format!("{two} | Ended {}", time(120_000))]);
     assert_eq!(says(vec![], Mark::Seen), ["How it ran: Not known"], "from before this version");
+    w.all[0].change(thing, |t| (t.ran, t.follows) = (vec![first.clone()], Some("DESKTOP".into())));
+    w.rest();
+    let how = w.app.desk.how_it_ran(thing);
+    assert_eq!((how.len(), &*how[0].0.join(" | "), &*how[1].1), (2, "Follows DESKTOP", "/work/shop"));
+    w.all[0].change(thing, |t| (t.ran, t.follows, t.cloud) = (vec![], None, true));
+    w.rest();
+    assert_eq!(w.app.desk.how_it_ran(thing)[0].0.join(" | "), format!("Claude Code | Cloud | Ended {}", time(120_000)));
+    w.all[0].change(thing, |t| t.cloud = false);
+    let mut says = |all: Vec<Ran>, mark: Mark| {
+        w.all[0].change(thing, |t| (t.ran, t.mark) = (all, mark));
+        w.rest();
+        w.app.desk.how_it_ran(thing).into_iter().map(|it| it.0.join(" | ")).collect::<Vec<_>>()
+    };
     assert_eq!(says(vec![], Mark::Working { work: Work::Think }), [""; 0], "it has not begun");
     // What was not written down is left out.
     let bare = Ran { lies: None, rights: None, account: None, folder: String::new(), ..first };

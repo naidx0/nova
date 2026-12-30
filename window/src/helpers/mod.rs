@@ -215,10 +215,7 @@ impl Page {
         }
         let holds: HashMap<_, _> = all.iter().enumerate().map(|(n, it)| (it.to, n)).collect();
         let here = nova.desk.looked_at(of).and_then(|here| all.iter().find(|it| it.to == here));
-        let how: Vec<_> = here.map_or(vec![], |it| {
-            let folders = nova.desk.thing(it.to).into_iter().flat_map(|it| &it.ran).map(|it| it.folder.clone());
-            nova.desk.how_it_ran(it.to).into_iter().zip(folders.chain(std::iter::repeat(String::new()))).collect()
-        });
+        let how: Vec<_> = here.map_or(vec![], |it| nova.desk.how_it_ran(it.to));
         let was = self.talk.as_ref().map(|it| it.0);
         if here.is_some() && was.is_none() {
             self.slides = self.list != NodeId::default();
