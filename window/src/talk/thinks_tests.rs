@@ -54,8 +54,7 @@ fn what_it_says_between_two_steps_reads_like_an_answer() {
     assert_eq!(said, "We work on the till, and src/till/orders.ts is next.");
     let grey = s.says(".thinks-now");
     assert!(!grey.contains("We work on") && !grey.contains("They ask"), "{grey}");
-    let colour =
-        |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
+    let colour = |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
     let (bright, dim) = (colour(&s, ".row-answer p"), colour(&s, ".thinks-now"));
     assert_ne!(bright, dim);
     std::fs::write(s.folder().join("go"), "").unwrap();
@@ -64,12 +63,7 @@ fn what_it_says_between_two_steps_reads_like_an_answer() {
     s.until("its last words", |s| s.each(".answer") == ["All of it is done."] && !s.all(".took").is_empty());
     assert_ne!(colour(&s, ".row-answer p"), dim, "nothing that is said to a person is grey");
     opens_work(&mut s);
-    assert_eq!(
-        (s.each(".told-head").len(), s.says(".told-head").starts_with("Work on the till")),
-        (1, true),
-        "{}",
-        s.text()
-    );
+    assert_eq!((s.each(".told-head").len(), s.says(".told-head").starts_with("Work on the till")), (1, true), "{}", s.text());
     assert_eq!(colour(&s, ".told-head"), bright);
 }
 
@@ -192,11 +186,7 @@ fn rolls_up_in(wide: f32) {
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it is over", |s| ends(s) && !s.all(".took").is_empty());
     s.run(300.0);
-    assert!(
-        s.all(".row-work").is_empty() && !s.says(".talk-row:not(.row-mine)").contains("It asks once more"),
-        "{}",
-        s.text()
-    );
+    assert!(s.all(".row-work").is_empty() && !s.says(".talk-row:not(.row-mine)").contains("It asks once more"), "{}", s.text());
     opens_work(&mut s);
     assert!(s.says(".told-thought").contains("It asks once more"), "{}", s.text());
 }
@@ -551,9 +541,7 @@ fn pictures_of_many_thoughts() {
         "say I look at each part.\n{}hold\nsay Three parts ask twice.",
         (0..40).map(step).collect::<String>()
     ));
-    s.until("all steps", |s| {
-        s.says(".told-quiet").contains("Ran the tests") && s.says(".told-now").contains("part-38")
-    });
+    s.until("all steps", |s| s.says(".told-quiet").contains("Ran the tests") && s.says(".told-now").contains("part-38"));
     let sizes = [(1440.0, 900.0), (860.0, 900.0), (400.0, 900.0)];
     s.shots("many-now", &sizes, 500.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);

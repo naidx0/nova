@@ -1002,10 +1002,9 @@ impl Area for Talk {
             let row = doc.closest(line, ".in-story").is_some();
             row && doc.query_all_in(self.list, ".row-fold .took.open").is_ok_and(|it| !it.is_empty())
         };
-        let opened =
-            self.eye.opened.get().filter(|line| {
-                self.eye.follows.get() && doc.is_attached(*line) && (open(doc, *line) || reads(doc, *line))
-            });
+        let opened = self.eye.opened.get().filter(|line| {
+            self.eye.follows.get() && doc.is_attached(*line) && (open(doc, *line) || reads(doc, *line))
+        });
         self.eye.opened.set(opened);
         let up = !self.eye.follows.get() || opened.is_some();
         doc.toggle_class(self.at, "looks-up", up && end - y > FAR * part);
