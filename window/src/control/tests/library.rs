@@ -769,18 +769,18 @@ fn a_card_of_a_computer_that_is_away_says_so_and_opens_no_file_of_this_one() {
     for by_name in [false, true] {
         let (mut s, _) = talk();
         let mut all = things(&mut s, 3);
-        (all[0].thing, all[0].on) = (ThingId::new(), Some((HostId::new(), "Studio".into())));
+        (all[1].thing, all[1].on) = (ThingId::new(), Some((HostId::new(), "Studio".into())));
         library(&mut s, &all, 3);
-        assert!(s.says(".piece").contains("Studio"), "{}", s.says(".piece"));
+        assert!(s.each(".piece")[1].contains("Studio"), "{:?}", s.each(".piece"));
         s.until("the pictures of the others", |s| {
-            crate::files::tests::has_small(s, &format!("library-{}-", all[1].id.0))
+            crate::files::tests::has_small(s, &format!("library-{}-", all[0].id.0))
         });
-        assert!(!crate::files::tests::has_small(&s, &format!("library-{}-", all[0].id.0)), "it is not here");
+        assert!(!crate::files::tests::has_small(&s, &format!("library-{}-", all[1].id.0)), "it is not here");
         if by_name {
-            let id = all[0].id;
+            let id = all[1].id;
             super::super::library::opens_made(&mut s.window.nova, id);
         } else {
-            s.press_with(s.all(".piece-one")[0], PointerButton::Primary);
+            s.press_with(s.all(".piece-one")[1], PointerButton::Primary);
         }
         s.run(300.0);
         assert!(told(&s).contains("Studio is away"), "{by_name}: {}", told(&s));
@@ -835,7 +835,8 @@ fn what_cannot_be_drawn_has_its_sign_and_a_long_name_ends_in_its_card() {
             for part in [".piece-name", ".piece-about", ".piece-when", ".made-picture"] {
                 let it = s.part(card, part);
                 let it = s.rect(it);
-                assert!(it[0] + it[2] <= its[0] + its[2] + 1.0, "{part} of {n} at {wide}: {it:?} in {its:?}");
+                // One that fades reaches 8 further, and is gone there.
+                assert!(it[0] + it[2] <= its[0] + its[2] + 9.0, "{part} of {n} at {wide}: {it:?} in {its:?}");
             }
             if n < 3 {
                 let small = s.part(card, ".made-small");
