@@ -215,6 +215,10 @@ impl Page {
         }
         let holds: HashMap<_, _> = all.iter().enumerate().map(|(n, it)| (it.to, n)).collect();
         let here = nova.desk.looked_at(of).and_then(|here| all.iter().find(|it| it.to == here));
+        let how: Vec<_> = here.map_or(vec![], |it| {
+            let folders = nova.desk.thing(it.to).into_iter().flat_map(|it| &it.ran).map(|it| it.folder.clone());
+            nova.desk.how_it_ran(it.to).into_iter().zip(folders.chain(std::iter::repeat(String::new()))).collect()
+        });
         let was = self.talk.as_ref().map(|it| it.0);
         if here.is_some() && was.is_none() {
             self.slides = self.list != NodeId::default();
@@ -240,6 +244,9 @@ impl Page {
                             <button class="icon mid helpers-back" title="Back to the list" aria-label="Back to the list" on:click={press(move |n| sees(n, of))}><i:arrow-left/></button>
                             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, &one.it)}</span>
                             <b class="fades">{&one.it.does}</b><span class="helpers-model fades">{one.ran.as_ref().unwrap_or(&one.model)}</span>
+                        </div>
+                        <div class="helpers-how" role="group" aria-label="How it ran">
+                            for (n, (says, folder)) in how.iter().enumerate(), key = n { <p title={folder.clone()}>for (n, it) in says.iter().enumerate(), key = n { <span class="fades">{it}</span> }</p> }
                         </div>
                         <div ref={&mut talk} class="helpers-its"></div>
                     </div>

@@ -6,6 +6,11 @@
 .helpers-head b { flex: 0 1 auto; min-width: 0; font: var(--name); color: var(--words); }
 .helpers-head > .helpers-model { flex: 1; }
 .helpers-back { margin-left: -6px; }
+/* How it ran, a line for each time, each fact whole. */
+.helpers-how { flex: none; padding: 0 16px 8px 49px; font: var(--second); color: var(--words3); }
+.helpers-how:empty { padding: 0; }
+.helpers-how p { display: flex; flex-wrap: wrap; gap: 0 14px; margin: 0; }
+.helpers-how span { max-width: 100%; }
 /* The ring of the keyboard around the first one has its room. */
 .helpers-list { flex: 1; min-height: 0; padding: 8px 6px; }
 /* Of a hundred only those near the sight are laid out and drawn. */
