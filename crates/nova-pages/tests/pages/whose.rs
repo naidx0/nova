@@ -184,6 +184,8 @@ fn an_agent_that_gets_the_page_back_asks_before_it_goes_on_as_me() {
         w.pages.take(its);
         w.until("the page to be mine", || w.heard(its, |n| *n == News::AsPerson(true)));
         w.until("it is there", || w.heard(its, |n| matches!(n, News::Loaded { .. })));
+        // What the site keeps before I sign in is looked at when the form is seen, and that comes with a word of its own.
+        w.until("its form", || w.heard(its, |n| matches!(n, News::SignIn(Some(_)))));
     };
     // I looked and signed in nowhere: it has its own again.
     mine(&w);
