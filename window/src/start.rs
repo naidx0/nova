@@ -879,6 +879,7 @@ impl Doc for Window {
             over::rights::focus(&mut self.nova, focused)
         }
         self.nova.act(|desk| desk.focus(focused));
+        crate::pages::in_front(&mut self.nova, focused);
         if focused {
             crate::alerts::leave::looks(&mut self.nova);
             self.nova.retry_connections();

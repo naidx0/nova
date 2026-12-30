@@ -205,6 +205,19 @@ function line(row, press, thread) {
     return item
 }
 
+// The newest things that it does.
+function goes(now) {
+    const all = node("div")
+    all.append(...now.map(it => {
+        const item = node("div", it.wrong ? "step wrong" : "step"), head = button("", () => {})
+        head.disabled = true
+        head.append(it.wrong ? signs("cross") : "", node("span", "clip", it.says), node("span", "came", it.wrong))
+        item.append(head)
+        return item
+    }))
+    return all
+}
+
 // How it went, and an empty place while it goes on.
 function signs(sign) {
     return sign === "cross" ? icon("plus", "cross") : sign === "check" ? icon("check") : node("i")
@@ -365,6 +378,7 @@ function draw(row, old, view, press, open) {
         return item
     }
     if (row.line) return line(row, press, thread)
+    if (Array.isArray(row.now)) return goes(row.now)
     if (row.verb != null) return step(row, press, open, thread)
     if (row.passed || row.job) return passed(row, press, thread, open)
     if (row.made) return made(row, press, view)
