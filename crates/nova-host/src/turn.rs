@@ -67,6 +67,8 @@ pub enum Order {
     Stop,
     /// This command is to end, and nothing else.
     StopCall(ItemId),
+    /// Its turn is over, and these commands and terminals that it waited for are to end.
+    Ends(Vec<uuid::Uuid>),
     /// This message is in the running turn and not read yet. It is not to be.
     TakeBack(ItemId),
     /// It does not stop, so its program has to end.
@@ -1192,6 +1194,12 @@ impl Worker {
         let _ = self.host.write(Keep::Soon, |w| inside::stopping(w, call, send));
     }
 
+    fn ends(&self, all: Vec<uuid::Uuid>) {
+        all.iter().for_each(|id| self.stops_call(ItemId(*id)));
+        let (host, all) = (self.host.clone(), all.into_iter().map(ThingId).collect::<Vec<_>>());
+        self.host.spawn(async move { drop(host.stops_in(&all).await) });
+    }
+
     /// Said for the running turn while the program of that turn still starts.
     fn comes_early(&mut self, it: Attempt) {
         if !self.early.contains(&it) {
@@ -1452,6 +1460,7 @@ impl Worker {
                         self.early.clear();
                     }
                     Some(Order::Stop | Order::End) => self.early.clear(),
+                    Some(Order::Ends(all)) => self.ends(all),
                     Some(_) => {}
                     None if self.stays() => {}
                     None => return false,
@@ -1486,6 +1495,7 @@ impl Worker {
                 order = self.orders.recv() => match order {
                     Some(order) if order.wakes(&mut self.wants) => return true,
                     Some(Order::StopCall(call)) => self.stops_call(call),
+                    Some(Order::Ends(all)) => self.ends(all),
                     // Its turn is over, and nobody knows yet whether it was read.
                     Some(Order::TakeBack(item)) => {
                         if let Some((tell, live)) = self.takes_back(item).zip(self.live.as_ref()) {
@@ -1922,6 +1932,7 @@ impl Worker {
                         }
                         Some(Order::Look) if self.superseded() => return Started::Leave,
                         // It has heard of nothing yet.
+                        Some(Order::Ends(all)) => self.ends(all),
                         Some(Order::Look | Order::TakeBack(_) | Order::StopCall(_) | Order::Disallow | Order::Answer(..) | Order::Instead(..) | Order::Soon(_) | Order::NotSoon | Order::Settles(_)) => {}
                     },
                 }
@@ -2413,6 +2424,7 @@ impl Worker {
                     t.heard = Instant::now();
                     t.tell.push_back((Tell::Instead { key, words }, None));
                 }
+                Next::Order(Order::Ends(all)) => self.ends(all),
                 Next::Order(Order::StopCall(call)) => {
                     let part = self.live.as_ref().and_then(|live| live.inside.part(call)).or_else(|| t.part(call));
                     if part.is_some() {

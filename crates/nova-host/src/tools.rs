@@ -2261,7 +2261,8 @@ impl Host {
                 );
             }
             let mut orders = vec![];
-            if when == Hurry::Instead && to.busy() {
+            let works = to.busy() || !to.commands.is_empty();
+            if when == Hurry::Instead && works {
                 orders.extend(acts::perform(w, &Act::Stop { thing: to.id }, Who::Me, self.nova, true, |name| {
                     self.has(name)
                 })?);
@@ -2271,7 +2272,7 @@ impl Host {
                     return refuse(NoCode::Invalid, "There is nothing to say.");
                 }
                 did(w, &me, What::Stopped, Some(to.id), &to.name)?;
-                let came = if to.busy() { "is told to stop." } else { "was not at work." };
+                let came = if works { "is told to stop." } else { "was not at work." };
                 return Ok(((format!("{name} {came}"), None), orders));
             }
             let hops = w.chain(me.thing.id)?.hops + 1;

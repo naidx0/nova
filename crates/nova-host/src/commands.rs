@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 const OPEN: &str = "command-wait";
 const HELD: &str = "command-results";
-/// How a session stands when the person ended what it waited for.
-pub const STOPPED: &str = "is done: the person stopped what it waited for";
+/// How a session stands when somebody ended what it waited for.
+pub const STOPPED: &str = "is done: what it waited for was stopped";
 
 /// Before the names of what is waited for.
 pub const WAITS: &str = " still waits for: ";
@@ -119,7 +119,8 @@ pub fn cancel(w: &mut Write, id: Uuid) -> Result<()> {
 }
 
 fn drops(w: &mut Write, id: Uuid, how: &str) -> Result<()> {
-    let Some(wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(()) };
+    // That a call is a server stays known as long as it runs.
+    let Some(wait) = w.kept::<Wait>(OPEN, id)?.filter(|it| it.explicit || !it.server) else { return Ok(()) };
     ended(w, id)?;
     crate::tools::waits_no_more(w, wait.owner, how).map(drop)
 }
@@ -153,16 +154,22 @@ pub fn cancel_for(w: &mut Write, thing: ThingId, how: &str) -> Result<()> {
     Ok(())
 }
 
+/// What this session left running and waits for, or is about to end: its calls, and terminals that are to wake it. No server.
+pub fn left(w: &Write, owner: ThingId) -> Result<Vec<Uuid>> {
+    let all = w.all_kept::<Wait>(OPEN)?;
+    let calls = w.unfinished(owner)?.into_iter().filter(|it| match &it.body {
+        nova_model::Body::Call(call) => call.behind && call.state == nova_model::CallState::Running,
+        _ => false,
+    });
+    let calls = calls.map(|it| it.id.0).filter(|id| !all.iter().any(|(of, it)| of == id && it.server));
+    let terminals = all.iter().filter(|(_, it)| it.owner == owner && it.explicit && !it.server).map(|(id, _)| *id);
+    Ok(calls.chain(terminals).collect())
+}
+
 /// A terminal with an explicit wake still reports a natural exit, but never a server restart.
 pub fn server(w: &mut Write, id: Uuid) -> Result<()> {
     let Some(mut wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(()) };
-    if wait.unknown {
-        return Ok(());
-    }
-    if !wait.explicit {
-        return cancel(w, id);
-    }
-    if !wait.server {
+    if !wait.unknown && !wait.server {
         wait.server = true;
         w.keep(OPEN, id, Some(&wait))?;
         refresh(w, wait.owner)?;
@@ -218,13 +225,13 @@ pub fn received(w: &mut Write, owner: ThingId, item: ItemId) -> Result<()> {
 pub fn finish(w: &mut Write, id: Uuid, text: &str) -> Result<crate::acts::Then> {
     let Some(wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(None) };
     ended(w, id)?;
-    deliver(w, wait, text)
+    if wait.server && !wait.explicit { Ok(None) } else { deliver(w, wait, text) }
 }
 
 /// Losing sight of a command leaves the wait open. Once it is gone, only a real exit can correct it.
 pub fn notice(w: &mut Write, id: Uuid, text: &str, unknown: bool) -> Result<crate::acts::Then> {
     let Some(mut wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(None) };
-    if wait.unknown || (wait.warned && !unknown) {
+    if wait.unknown || (wait.warned && !unknown) || wait.server && !wait.explicit {
         return Ok(None);
     }
     wait.warned = true;
@@ -253,7 +260,8 @@ fn deliver(w: &mut Write, wait: Wait, text: &str) -> Result<crate::acts::Then> {
 pub fn interrupted(w: &mut Write, id: Uuid) -> Result<()> {
     let Some(wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(()) };
     let answered = w.thing(wait.owner)?.is_some_and(|it| !it.commands.is_empty());
-    drops(w, id, "is done. Exit status unknown")?;
+    ended(w, id)?;
+    crate::tools::waits_no_more(w, wait.owner, "is done. Exit status unknown")?;
     if !wait.unknown && !wait.server && w.thing(wait.owner)?.is_some_and(|it| !it.settled) {
         if answered && w.turn(wait.owner)?.is_none() {
             let note = format!("Exit status unknown for command {}.", nova_model::tools::short(id));

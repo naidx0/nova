@@ -3096,9 +3096,10 @@ impl Desk {
         all
     }
 
-    /// Whether one that works can be ended by itself.
+    /// Whether one that works, or waits for a command, can be ended by itself.
     pub fn can_stop(&self, id: ThingId) -> bool {
-        self.reaches(id) && self.thing(id).is_some_and(|t| t.busy() && (!t.inside || self.stops_helper(id).is_some()))
+        let runs = |t: &Thing| t.busy() || t.fares(Ms::MIN) == Fares::Waits;
+        self.reaches(id) && self.thing(id).is_some_and(|t| runs(t) && (!t.inside || self.stops_helper(id).is_some()))
     }
 
     /// The call that started this helper, when its program can end it by itself and it goes on.

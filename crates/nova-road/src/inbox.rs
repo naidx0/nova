@@ -162,8 +162,7 @@ impl Inbox {
                 Then::Nothing
             }
             Action::Halt { thread } => {
-                d.all_at_work().iter().find(|it| it.0 == thread)?;
-                d.stop(thread);
+                d.can_stop(thread).then(|| d.stop(thread))?;
                 Then::Nothing
             }
         })

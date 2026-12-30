@@ -412,7 +412,14 @@ pub fn perform(
         Act::Stop { thing } => {
             let mut row = thing_of(w, *thing)?;
             if !row.busy() {
-                return refuse(NoCode::Late, "Nothing is running here.");
+                // Its turn is over, and what it waits for ends.
+                let all = crate::commands::left(w, *thing)?;
+                if all.is_empty() {
+                    let still = "Nova cannot stop what still runs here.";
+                    return refuse(NoCode::Late, if row.waits() { still } else { "Nothing is running here." });
+                }
+                crate::commands::cancel_for(w, *thing, crate::commands::STOPPED)?;
+                return Ok(Some((*thing, Order::Ends(all))));
             }
             turn::nobody_goes_on(w, *thing)?;
             if row.waits || w.turn(*thing)?.is_none() {

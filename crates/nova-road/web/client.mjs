@@ -92,14 +92,14 @@ function answers() {
 function controls() {
     const answer = answers()
     const busy = failed || changing || adding || !!leaving || input.locked || !!current?.leaving
-    const state = [input.thread, input.saved, input.answering, draft.value, sentence.value, routine.saved, current?.running,
+    const state = [input.thread, input.saved, input.answering, draft.value, sentence.value, routine.saved, current?.running, current?.ends,
                    current?.room, current?.owner, page, reach(), busy, answer]
     if (box && state.every((value, index) => value === box[index])) return
     box = state
     const words = draft.value.trim().length > 0
     const read = !current?.owner && !["write", "ask"].includes(current?.room)
     const ask = current?.owner || current?.room === "ask" && reach() === "Here"
-    const stop = ask && current?.running && !words
+    const stop = ask && (current?.running || current?.ends) && !words
     draft.disabled = !input.thread
     draft.readOnly = busy || read
     draft.hidden = read && !draft.value && reach() !== "Here"

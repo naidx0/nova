@@ -72,7 +72,7 @@ pub fn in_head(nova: &Nova, id: ThingId) -> bool {
 
 pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
     let (Some(it), Some(entry)) = (nova.desk.thing(id), nova.desk.entry(id)) else { return };
-    let (settled, pinned, works) = (it.settled, it.pinned, matches!(entry.sign, Sign::Works(_)));
+    let (settled, pinned, works) = (it.settled, it.pinned, matches!(entry.sign, Sign::Works(_) | Sign::Waits));
     let (own, tool, talks) = (!guest(nova, id), is_tool(nova, id), matches!(it.kind, Kind::Thread { .. }));
     let pane = nova.desk.tab().map(|t| t.at);
     let beside = pane

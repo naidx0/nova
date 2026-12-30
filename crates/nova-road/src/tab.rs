@@ -911,6 +911,8 @@ pub fn view(desk: &Desk) -> Value {
         "settled":desk.put_by().into_iter().filter(|id| desk.thing(*id).is_some_and(|it| it.settled && matches!(it.kind, Kind::Thread { .. }))).collect::<Vec<_>>(),
         "current":current, "rows":rows, "helper":current.and_then(|id| helper(desk, id)),
         "running":current.and_then(|id|desk.thing(id)).is_some_and(|t|if t.inside { desk.stops_helper(t.id).is_some() } else { matches!(t.mark, Mark::Working{..} | Mark::Asks) }),
+        // It rests, and what it waits for can be ended.
+        "ends":current.is_some_and(|id| desk.can_stop(id) && desk.thing(id).is_some_and(|t| !t.inside && !t.busy())),
         "draft":current.map(|id|desk.paper(id).text).unwrap_or(""),
         "away":current.filter(|_| owner).and_then(|id| desk.settled_by(id)).map(|(back, name)| json!({"back":back, "is":words::SETTLED, "says":words::put_away(name)})),
         "also":current.and_then(|id| also(desk, id)),
