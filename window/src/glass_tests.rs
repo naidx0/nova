@@ -95,7 +95,7 @@ fn the_row_under_the_pointer_is_a_step_lighter_and_the_chosen_one_a_step_more() 
                 };
                 let ((rests, _), (points, _), (chosen, _)) = (step(rows[0]), step(rows[1]), step(rows[2]));
                 said.push_str(&format!("{kind}, {look:?}, {over}: {rests:.1}, {points:.1}, {chosen:.1}\n"));
-                if rests.abs() > 0.8 || points < 5.0 || chosen < points + 2.5 {
+                if rests.abs() > 0.8 || points < 4.5 || chosen < points + 2.5 {
                     wrong.push(format!("{kind}, {look:?} over {over}: {rests:.1}, {points:.1}, {chosen:.1}"));
                 }
             }

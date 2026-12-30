@@ -41,7 +41,7 @@
 /* Whatever it says, it keeps its size: the page over it would be laid out again. */
 .web-guides .page-makes { min-height: 162px; }
 .web-guides .page-makes .page-sign-acts { margin-top: auto; }
-.page-over-place { --pop-fill: var(--pop-over-web); position: absolute; inset: 0; pointer-events: none; }
+.page-over-place { position: absolute; inset: 0; pointer-events: none; }
 .page-overs { position: absolute; inset: 0; }
 /* It begins where the address does. */
 .page-offers { position: absolute; left: 108px; right: 42px; top: 4px; max-width: 760px; padding: 6px; border-radius: var(--r-sheet); pointer-events: auto; }
@@ -134,9 +134,9 @@
 .only-page .page-lies { border-radius: 0; }
 
 /* The blur of what lies over the window cannot see a page: that is no part of its picture. */
-.over-web { --pop-fill: var(--pop-over-web); --call-fill: var(--call-over-web); }
-/* On Windows, as soon as the kit has something of the page to blur. A white page is as dark in it as on a Mac. */
-.web-blurs { --pop-over-web: rgb(38 38 38 / 78%); --pop-filter: blur(24px) brightness(0.66); }
+/* On Windows, as soon as the kit has something of the page to blur, each kind is what it is everywhere. */
+.over-web:not(.web-blurs) { --frost-fill: var(--over-web); --pop-fill: var(--over-web); }
+.over-web:not(.web-blurs) :is(.call, .calls-more, .page-over-place .glass) { --clear-fill: var(--over-web); }
 
 /* A small page within an answer. It has no ground and no edge of its own, and only its height changes. */
 .inlay { position: relative; height: calc(var(--high, 220) * 1px); }

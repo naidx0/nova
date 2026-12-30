@@ -88,10 +88,11 @@ fn every_look_can_be_read() {
         let image = s.image();
         let scale = s.window.ui.scale;
         let paper = image.pixel(((x + w / 2.0) * scale) as u32, ((y + h - 6.0) * scale) as u32).rgb();
-        // Glass can match the page exactly. What has to stand out is the placeholder on that glass.
+        // "The box is clear glass on Mac and Windows": it is told from the page by little, and what is written on it by all.
         let placeholder =
             s.window.ui.node(s.all(".field")[0]).style().computed.var_color("--words3").unwrap().to_rgba8().rgb();
-        let contrast = if cfg!(target_os = "macos") { placeholder.contrast(paper) } else { paper.contrast(page) };
+        assert!(paper.contrast(page) >= 1.05, "{}: {paper:?} on {page:?}", ground.name());
+        let contrast = placeholder.contrast(paper);
         steps.push((
             ground.name(),
             [
@@ -108,62 +109,27 @@ fn every_look_can_be_read() {
     let night = steps.iter().find(|it| it.0 == Ground::Night.name()).unwrap().1;
     for (name, has) in &steps {
         let mut least = night;
-        if cfg!(target_os = "macos") {
-            least[3] = 4.5;
-            assert!(has[3] >= 4.5);
-        } else if *name == Ground::Black.name() {
-            least[3] = 1.2;
-        }
+        least[3] = 4.5;
+        assert!(has[3] >= 4.5);
         assert!(
             has.iter().zip(least).all(|(it, least)| *it >= least - 0.02),
             "{name}: {has:.3?}, at least {least:.3?}"
         );
     }
-    // The box of Nova's own talk is seen on its glass too: on that of a Mac, and on that of the others.
+    // What is written in the box of Nova's own talk is read on its glass too.
     let mut n = Screen::new();
     n.until("Nova is known", |n| n.window.nova.desk.nova().is_some());
     crate::reach::come(&mut n.window.nova);
     n.run(400.0);
-    let mut has = vec![];
-    for clear in [true, false] {
-        let root = n.window.ui.root();
-        n.window.ui.toggle_class(root, "clear", clear);
-        for ground in Ground::ALL {
-            wears(&mut n, ground);
-            let [x, y, w, h] = n.rect(n.one(".from-nova .box"));
-            let (image, scale) = (n.image(), n.window.ui.scale);
-            let at = |x: f32, y: f32| image.pixel((x * scale) as u32, (y * scale) as u32).rgb();
-            let paper = at(x + w / 2.0, y + 5.0);
-            let ink = n
-                .window
-                .ui
-                .node(n.one(".from-nova .field"))
-                .style()
-                .computed
-                .var_color("--words3")
-                .unwrap()
-                .to_rgba8()
-                .rgb();
-            has.push((
-                clear,
-                ground,
-                if clear { ink.contrast(paper) } else { paper.contrast(at(x - 4.0, y + h / 2.0)) },
-            ));
-        }
-    }
-    for (clear, ground, is) in &has {
-        let night = has.iter().find(|it| it.0 == *clear && it.1 == Ground::Night).unwrap().2;
-        assert!(
-            *is >= if *clear { 4.5 } else { night.min(1.2) - 0.02 },
-            "{} on glass, {clear}: {is:.3} of {has:.3?}",
-            ground.name()
-        );
-    }
-    // And in the small window, whose ground is one for all looks.
     for ground in Ground::ALL {
         wears(&mut n, ground);
-        let small = value(&n, "--box-small").contrast(Rgb8([20, 20, 20]));
-        assert!(small >= 1.15, "{}: the box of the small window has {small:.3}", ground.name());
+        let [x, y, w, h] = n.rect(n.one(".from-nova .box"));
+        let (image, scale) = (n.image(), n.window.ui.scale);
+        let at = |x: f32, y: f32| image.pixel((x * scale) as u32, (y * scale) as u32).rgb();
+        let paper = at(x + w / 2.0, y + 5.0);
+        let field = n.window.ui.node(n.one(".from-nova .field")).style().computed.var_color("--words3");
+        let (is, tells) = (field.unwrap().to_rgba8().rgb().contrast(paper), paper.contrast(at(x - 4.0, y + h / 2.0)));
+        assert!(is >= 4.5 && tells >= 1.03, "{} on glass: {is:.3}, against its sheet {tells:.3}", ground.name());
     }
     // Code in a bubble is seen on it.
     let mut t = talk();

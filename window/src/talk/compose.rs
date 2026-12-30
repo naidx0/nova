@@ -116,7 +116,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             {|doc: &mut Document, at| waits::draw(doc, at, nova, thing)}
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
         </div>
-        <div id={format!("paper-{thing}")} class="box glass" class:box-asks={(asked.open() || plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
+        <div id={format!("paper-{thing}")} class="box glass clear" class:box-asks={(asked.open() || plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
             // Enter on a button in it is no press on the paper: a menu that closes gives the keyboard back to that button.
             let root = doc.root();
             if !doc.has_class(root, "by-key") { focus(doc, &box_id(thing)); }
@@ -521,7 +521,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                         </button>
                     }
                     if crew.is_some() && (helps.is_empty() || !alone) || !going.is_empty() {
-                        <div class="over-signs" class:glass={bare}>
+                        <div class="over-signs" class:glass={bare} class:clear={bare}>
                             if let Some(it) = crew.as_ref().filter(|_| helps.is_empty() || !alone) { {|doc: &mut Document, at| it.sign(doc, at, nova, thing, helps.is_empty())} }
                             {|doc: &mut Document, at| going.signs(doc, at, nova, thing)}
                         </div>
@@ -576,7 +576,7 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             }
         </div>
         <div class="over-box">{|doc: &mut Document, at| { place = asked.draw(doc, at, nova, thing); place }}</div>
-        <div id={format!("paper-{thing}")} class="box glass looks-on" class:box-asks={asked.open()}>
+        <div id={format!("paper-{thing}")} class="box glass clear looks-on" class:box-asks={asked.open()}>
             <div ref={&mut places.edge} class="edge-place"></div>
             <div class="writes">
                 <textarea ref={&mut places.field} id={box_id(thing)} class="field" rows="1" placeholder={format!(" {}", words::ADD_TO_IT)} aria-label={called} disabled={from.is_none()}

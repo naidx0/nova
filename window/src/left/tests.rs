@@ -2749,8 +2749,7 @@ fn cost_of_scrolling_under_menus() {
             .split(':')
             .fold(0.0, |sum, part| sum * 60.0 + part.parse::<f64>().unwrap())
     };
-    let old =
-        ":root.clear { --pop-fill: rgb(76 76 76 / 40%); --pop-filter: blur(44px) saturate(0.5) brightness(0.34); }";
+    let old = ":is(.glass, .pop) { --pop-fill: rgb(76 76 76 / 40%); --pop-filter: blur(44px) saturate(0.5) brightness(0.34); }";
     let mut data = String::from("scene,filter,round,frame,work_ms,draw_ms,total_ms,cpu_batch_s,wall_batch_s\n");
     for (scene, scroll, menu) in [("answer", ".talk-scroll", ".names"), ("list", ".list", ".pop")] {
         let mut s = if scene == "list" { with(120, |_, it| it.mark = nova_model::Mark::Asks) } else { Screen::new() };
@@ -2782,7 +2781,7 @@ fn cost_of_scrolling_under_menus() {
                 if before {
                     old
                 } else {
-                    ":root.clear { --pop-fill: rgb(255 255 255 / 3.5%); --pop-filter: blur(8px) nova-glass(); }"
+                    ":is(.glass, .pop) { --pop-fill: rgb(255 255 255 / 3.5%); --pop-filter: blur(8px) nova-glass(); }"
                 },
             );
             s.run(400.0);

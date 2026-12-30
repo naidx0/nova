@@ -131,19 +131,15 @@ fn at_the_end_the_last_words_stand_free_above_the_box() {
     }
 }
 
-/// The full and floating composers share one material.
+/// The full and floating composers share one material: clear glass on both systems, as the owner of 0.0.10 wants it ("Windows
+/// doesn't show glass").
 #[test]
 fn a_session_and_nova_share_the_same_ground_of_the_box() {
-    // letters.rs says why Windows never has all of it.
-    let full = if cfg!(windows) { 0.997 } else { 1.0 };
     // Nova can float over a new tab that has a composer of its own.
     for (s, selector) in [(middle(""), ".box"), (novas(false), ".messenger .box")] {
         let ground = s.window.ui.node(s.one(selector)).style().computed.color(Property::BackgroundColor);
-        if cfg!(target_os = "macos") {
-            assert!(crate::glass_tests::glass(&s, s.one(selector)).1 && ground.a() <= 0.04);
-        } else {
-            assert_eq!((ground.to_rgba8().rgb().0, ground.a()), ([45; 3], full));
-        }
+        assert!(crate::glass_tests::glass(&s, s.one(selector)).1, "{selector}");
+        assert!((0.02..=0.04).contains(&ground.a()), "{selector}: {ground:?}");
     }
 }
 
@@ -722,21 +718,17 @@ fn reader_a_solid_box_is_seen_with_less_transparency() {
 #[test]
 fn solid_composer_stands_out_from_the_sheet_and_page() {
     for (mut s, selector) in [(middle(""), ".box"), (novas(false), ".from-nova .box")] {
-        let root = s.window.ui.root();
         s.window.ui.set_reduced_transparency(true);
-        for clear in [true, false] {
-            s.window.ui.toggle_class(root, "clear", clear);
-            for look in nova_desk::Ground::ALL {
-                s.window.nova.act(|d| _ = d.set("frame", look.key()));
-                s.run(400.0);
-                let [x, y, w, h] = s.rect(s.one(selector));
-                let at = [(x + w / 2.0, y + 6.0), (x - 5.0, y + h / 2.0)];
-                let dots = grounds(&mut s, ".talk-scroll", &at);
-                let ratio = dots[0].rgb().contrast(dots[1].rgb());
-                assert!(ratio >= 1.2, "{selector} {look:?} clear={clear} {ratio} {dots:?}");
-                if selector == ".from-nova .box" {
-                    s.shot(&format!("sheet-{look:?}-{clear}"));
-                }
+        for look in nova_desk::Ground::ALL {
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            s.run(400.0);
+            let [x, y, w, h] = s.rect(s.one(selector));
+            let at = [(x + w / 2.0, y + 6.0), (x - 5.0, y + h / 2.0)];
+            let dots = grounds(&mut s, ".talk-scroll", &at);
+            let ratio = dots[0].rgb().contrast(dots[1].rgb());
+            assert!(ratio >= 1.2, "{selector} {look:?} {ratio} {dots:?}");
+            if selector == ".from-nova .box" {
+                s.shot(&format!("sheet-{look:?}"));
             }
         }
     }
@@ -754,16 +746,15 @@ fn reader_what_nova_asks_is_no_slab_in_its_glass() {
         s.until("it asks", |s| !s.all(".messenger .question .pill").is_empty());
         s.over_nothing();
         s.run(600.0);
-        let clear = s.window.ui.has_class(s.window.ui.root(), "clear");
         let [x, y, w, h] = s.rect(s.one(".from-nova .question-place"));
         let sheet = s.rect(s.one(".from-nova"));
         let at = [(x + 2.0, y + h / 2.0), ((sheet[0] + x) / 2.0, y + h / 2.0), (x + w / 2.0, y + 2.0)];
         let dots = grounds(&mut s, ".none", &at);
         s.shot(&format!("slab-{look:?}"));
-        println!("READER {look:?} clear={clear} sheet {sheet:?} question {:?} dots {dots:?}", [x, y, w, h]);
-        said.push((look, clear, dots[0].rgb().contrast(dots[1].rgb()), dots));
+        println!("READER {look:?} sheet {sheet:?} question {:?} dots {dots:?}", [x, y, w, h]);
+        said.push((look, dots[0].rgb().contrast(dots[1].rgb()), dots));
     }
-    assert!(said.iter().all(|it| it.2 < 1.03), "{said:#?}");
+    assert!(said.iter().all(|it| it.1 < 1.03), "{said:#?}");
 }
 
 /// Nova's own talk with the sign of one page over its box, in every version: `NOVA_PICTURES=<folder>`.

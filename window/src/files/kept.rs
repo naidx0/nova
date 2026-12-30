@@ -87,7 +87,7 @@ pub fn pill(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
             if large {
                 <div class="glass kept-large" aria-hidden="true"><span class="made-picture"><i:{card::sign(&it.url)}/><span ref={&mut room} id={&id} class="made-small"></span></span></div>
             }
-            <div class="glass kept-pill" class:made-gone={gone}>
+            <div class="glass clear kept-pill" class:made-gone={gone}>
                 <button class="kept-go" disabled={gone} aria-label={if gone { format!("{}, {state}", it.name) } else { format!("Open {}", it.name) }} on:click={opens(move |n| { large_is(n, thing, false); follow(n, thing, &to); })}
                     on:pointerenter={move |doc: &mut Document, ev: &mut Event| rests(doc, ev.current, thing, true)}
                     on:pointerleave={move |doc: &mut Document, ev: &mut Event| rests(doc, ev.current, thing, false)}>

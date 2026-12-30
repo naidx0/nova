@@ -680,7 +680,8 @@ fn settings_have_room_and_quiet_glass_on_every_list() {
             assert_eq!([2.0 * x + w, 2.0 * y + h], [width, height]);
             let style = &s.window.ui.node(s.one(".from-foot-ways")).style().computed;
             let glass = style.color(Property::BackgroundColor);
-            let (fill, tint) = if cfg!(target_os = "macos") { (0.035, 1.0) } else { (0.38, 76.0 / 255.0) };
+            // The owner of 0.0.10: "Mac shows glass but too much now". One reads here for minutes: nearly solid on both systems.
+            let (fill, tint) = (0.88, 38.0 / 255.0);
             assert!((glass.a() - fill).abs() < 0.005 && (glass.r() - tint).abs() < 0.005, "{glass:?}");
             if width == 1440.0 {
                 // Compare the same point on the talk before and after opening the sheet.
@@ -718,20 +719,18 @@ fn settings_over_a_full_answer_keep_the_glass() {
     s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Start);
     s.run(350.0);
     s.shot("settings-talk");
-    // Blurred lines should show between controls without a sharp letter edge.
+    // "Save some of the glass", and here it is deep: the talk behind is a tone, and no line of it is a shape.
     let shot = s.image();
     let [_, top, _, h] = s.rect(s.one(".set"));
     let rows = top as usize + 24..(top + h) as usize - 24;
     // Right of the longest name and left of the widest choice.
     let range = rows.map(|y| shot.pixels[y * shot.width as usize + shot.width as usize / 2 + 50].0[1]);
     let (low, high) = (range.clone().min().unwrap(), range.clone().max().unwrap());
-    if cfg!(target_os = "macos") {
-        let all: Vec<_> = range.collect();
-        let step = all.windows(2).map(|it| it[0].abs_diff(it[1])).max().unwrap();
-        assert!(step <= 4 && high - low >= 6 && high <= 95, "from {low} to {high}, {step} in one pixel");
-    } else {
-        assert!(high - low >= 6 && high < 60, "the talk behind the glass ranges from {low} to {high}");
-    }
+    let all: Vec<_> = range.collect();
+    let step = all.windows(2).map(|it| it[0].abs_diff(it[1])).max().unwrap();
+    assert!(step <= 1 && high - low <= 6 && high < 60, "from {low} to {high}, {step} in one pixel");
+    let (fill, blur) = crate::glass_tests::glass(&s, s.one(".from-foot-ways"));
+    assert!(fill < 1.0 && blur, "it is still glass: {fill}, {blur}");
 }
 
 #[test]

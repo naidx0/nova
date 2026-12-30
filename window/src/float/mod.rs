@@ -549,6 +549,7 @@ impl Float {
             doc.set_layer_anchor_sizing(node, Some(place), sizing);
         } else if let Under::Face(name) = open.under {
             doc.add_class(node, &format!("from-{name}"));
+            doc.add_class(node, "deep");
         } else if view.is_none() {
             let class = match open.name {
                 yes::NAME => "yes-mid",

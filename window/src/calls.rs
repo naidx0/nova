@@ -498,9 +498,9 @@ impl Area for Cards {
                 on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| holds(n, false))}
                 on:keydown={|doc: &mut Document, ev: &mut Event| if ev.key == Some(Key::Escape) && !ev.is_prevented() { taken(ev); hand(doc, closes); }}>
                 for (what, it) in all.iter().take(MOST), key = format!("{what:?}") {
-                    <section class="glass call" class:thin={it.answers.is_empty()} class:call-gone={gone(*what)} aria-hidden={gone(*what).to_string()} exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| draw(doc, at, nova, *what, it)}</section>
+                    <section class="glass clear call" class:thin={it.answers.is_empty()} class:call-gone={gone(*what)} aria-hidden={gone(*what).to_string()} exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| draw(doc, at, nova, *what, it)}</section>
                 }
-                if !all.is_empty() { <button class="glass act calls-more" on:click={press(|n| if read(n, None) { n.act(|d| d.go(View::Control)) })}><span></span></button> }
+                if !all.is_empty() { <button class="glass clear act calls-more" on:click={press(|n| if read(n, None) { n.act(|d| d.go(View::Control)) })}><span></span></button> }
             </div>
         );
         // When one goes the others come up to its place, as everything that moves does.

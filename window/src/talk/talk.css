@@ -891,9 +891,8 @@
 .looks-when { flex: none; font: var(--second); color: var(--words3); }
 .looks-tell { flex: 0 1 auto; min-width: 0; }
 /* The faintest ink in the box must hold over a white picture. */
-/* No outline or shadow. Systems without clear glass keep the solid tone. */
+/* No outline or shadow. */
 .box { position: relative; border-radius: var(--r-box); box-shadow: none; --words2: var(--on-glass); }
-:where(:root:not(.clear)) .box { background: var(--box-ground); backdrop-filter: none; --words3: var(--gauge); }
 @media (prefers-reduced-transparency: reduce) { .box { background: var(--box-ground); backdrop-filter: none; } }
 .question-place:not(.glass) { background: var(--page); }
 .talk-now { --calm: var(--on-glass); --words2: var(--on-glass); }
@@ -1370,7 +1369,6 @@ a.named:hover { background: var(--pressed); }
 .messenger .talk-row:has(> .made-routine) + .talk-row:is(.row-answer, .row-work) { padding-top: 8px; }
 .over .talk-on-glass .question-in > * { margin: 0; }
 .over .talk-on-glass :is(.question-words, .question-answers) { padding-left: 0; padding-right: 0; }
-:where(:root:not(.clear) .over .talk-on-glass) .box { background: var(--box-small); }
 .folded .talk-scroll, .folded .question-place, .folded .to-end { display: none; }
 .talk-on-glass .asked { background: rgb(255 255 255 / 6%); }
 .messenger .asked .needs { display: none; }

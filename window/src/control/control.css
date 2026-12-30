@@ -7,7 +7,7 @@
   top: calc(50% - min(364px, 50vh - 40px)); height: min(728px, 100vh - 80px);
   border-radius: var(--r-box); overflow: hidden;
 }
-@media (prefers-reduced-transparency: reduce) { .from-foot-ways { --pop-fill: var(--raised); } }
+@media (prefers-reduced-transparency: reduce) { .from-foot-ways { background: var(--raised); } }
 /* On glass, what lies there lets it through as well, and grey words are a step lighter. */
 .centre.set { --side: 10px; --surface: var(--soft); --raised: var(--under); --kind: var(--under); --chosen: var(--soft); --picked: var(--soft-on); --pressed: var(--soft-on); --words3: var(--row-read); flex-direction: row; align-items: stretch; padding: 0; }
 .centre:focus-visible { outline: 0; }
