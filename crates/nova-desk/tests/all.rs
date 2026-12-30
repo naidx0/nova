@@ -27,6 +27,7 @@ mod saw;
 mod sees;
 mod shots;
 mod skills;
+mod sources;
 mod storm;
 mod swap;
 mod turns;
