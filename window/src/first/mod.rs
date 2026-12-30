@@ -343,14 +343,29 @@ fn installed(nova: &mut Nova) {
     terminal::then(nova, terminal, command);
 }
 
-/// What a check said that began when this sign-out was over. Of some only a talk says who is in, and a command that says nothing
-/// proves nothing. Nothing: it is still to come.
-fn heard(nova: &Nova, at: usize, it: &Runs, agent: &str) -> Option<Is> {
-    let part = Part::Agent(agent.into());
+/// What a talk said that was opened when this sign-out was over.
+#[derive(Clone, Copy, PartialEq)]
+enum Heard {
+    Waits,
+    In,
+    Out,
+    /// It said nothing about that.
+    Nothing,
+}
+
+/// Of some only a talk says who is in, and a command that says nothing proves nothing.
+fn heard(nova: &Nova, at: usize, it: &Runs, of: &AgentInfo) -> Heard {
+    let part = Part::Agent(of.name.clone());
     if !it.asked || nova.desk.checking(at, &part) {
-        return None;
+        return Heard::Waits;
     }
-    Some(nova.desk.health(at, &part).map_or(Is::Silent, |(_, it)| it.is))
+    match nova.desk.health(at, &part).map(|(_, it)| it.is) {
+        Some(Is::SignedOut) => Heard::Out,
+        // It answers. Whether somebody is in stands in the list, which is asked after that.
+        Some(Is::Good) if nova.desk.asks_agents(at) => Heard::Waits,
+        Some(Is::Good) if of.signed_in == Some(true) => Heard::In,
+        _ => Heard::Nothing,
+    }
 }
 
 /// A sign-out that did not work. Its terminal stays, with what it said, and the row says how it is.
@@ -363,27 +378,31 @@ fn not_signed_out(nova: &mut Nova) {
             return None;
         }
         let said = terminal::said(nova, it.terminal);
-        let is = heard(nova, at, it, &of.name);
-        let why = if is_kept(&said) {
-            did_not_sign_out(&of.label, &said)
-        } else if known::says_nobody(&of.name) {
-            (of.signed_in == Some(true) && went_wrong(&said)).then(|| did_not_sign_out(&of.label, &said))?
-        } else if went_wrong(&said) || is == Some(Is::Good) {
-            did_not_sign_out(&of.label, &said)
-        } else {
-            match is {
-                None if it.asked => return None,
-                None => String::new(),
-                Some(Is::SignedOut) if gone => String::new(),
-                Some(Is::SignedOut) => return None,
-                Some(_) => format!("Nova cannot tell whether {} signed out", of.label),
-            }
+        let is = if known::says_nobody(&of.name) { None } else { Some(heard(nova, at, it, of)) };
+        #[cfg(test)]
+        eprintln!(
+            "ENDED {gone} asked {} {:?} {:?} {:?}",
+            it.asked,
+            of.signed_in,
+            nova.desk.health(at, &Part::Agent(of.name.clone())),
+            nova.desk.asks_agents(at)
+        );
+        let wrong = match is {
+            None => of.signed_in == Some(true) && went_wrong(&said),
+            Some(is) => is == Heard::In || went_wrong(&said),
         };
-        Some((it.terminal, gone, of.name.clone(), is, why))
+        let why = match is {
+            _ if wrong || is_kept(&said) => Some(did_not_sign_out(&of.label, &said)),
+            Some(Heard::Nothing) => Some(format!("Nova cannot tell whether {} signed out", of.label)),
+            Some(Heard::Waits) if !it.asked => None,
+            Some(Heard::Out) if gone => None,
+            _ => return None,
+        };
+        Some((it.terminal, gone, of.name.clone(), it.asked, why))
     };
-    let Some((terminal, gone, agent, is, why)) = nova.see::<Minute>().signs.iter().find_map(ended) else { return };
+    let Some((terminal, gone, agent, asked, why)) = nova.see::<Minute>().signs.iter().find_map(ended) else { return };
     let part = Part::Agent(agent);
-    if why.is_empty() && is.is_none() {
+    if why.is_none() && !asked {
         // One that began before says nothing about this.
         if !nova.desk.checking(at, &part) {
             nova.act(|d| d.check(at, part.clone()));
@@ -393,10 +412,8 @@ fn not_signed_out(nova: &mut Nova) {
         return;
     }
     nova.my::<Minute>().signs.retain(|it| it.terminal != terminal);
-    if why.is_empty() {
-        return;
-    }
-    if is.is_none() {
+    let Some(why) = why else { return };
+    if !asked {
         nova.act(|d| d.check(at, part));
     }
     if gone {
@@ -418,7 +435,7 @@ fn signed(nova: &mut Nova) {
             let its = it.sign_in == *command || brings.as_ref() == Some(&it.name);
             let out = match known::says_nobody(&it.name) {
                 true => it.signed_in == Some(false),
-                false => heard(nova, at, runs, &it.name) == Some(Is::SignedOut),
+                false => heard(nova, at, runs, it) == Heard::Out,
             };
             its && it.signed_in == Some(true) || of_account(it, command) == Some(true) || leaves(it, command) && out
         }) || known::is_github(command)
