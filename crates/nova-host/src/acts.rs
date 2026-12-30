@@ -248,7 +248,7 @@ pub fn perform(
         }
         Act::Settle { id, settled, at } => {
             let mut row = thing_of(w, *id)?;
-            row.pressed(*settled, at.unwrap_or(w.now));
+            row.pressed(*settled, Thing::pressed_at(*at, w.now));
             row.shut = *settled && row.from.is_some() && !row.is_thread();
             w.put_thing(row)?;
             if *settled {
