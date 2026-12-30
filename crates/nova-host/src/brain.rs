@@ -966,7 +966,11 @@ impl Host {
     /// What a window asks. Only of the owner.
     pub async fn asked_of_inbox(self: &Arc<Self>, it: AskBrain) -> Result<GotBrain, No> {
         if let AskBrain::Now = it {
-            self.gather().await;
+            // What was not reached may be there again. The others do not wait for one that is not.
+            let ((), back) = tokio::join!(self.gather(), self.reaches_again());
+            if back {
+                self.gather().await;
+            }
             let host = self.clone();
             tokio::spawn(async move { host.judges().await });
             let last = self.inbox.with(|b| b.last_dream())?;
