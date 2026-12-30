@@ -652,26 +652,74 @@ mod tests {
 
     #[test]
     fn remote_files_from_two_talks_can_arrive_in_reverse_order() {
-        both_files(true);
+        two_files(Layout::Tabs, true);
     }
 
     #[test]
     fn remote_files_from_two_talks_can_arrive_in_order() {
-        both_files(false);
+        two_files(Layout::Tabs, false);
     }
 
-    fn both_files(reverse: bool) {
-        let (mut s, first) = far();
-        let second = ThingId::new();
+    #[test]
+    fn remote_files_in_split_panes_keep_their_own_sides() {
+        two_files(Layout::Split, false);
+        two_files(Layout::Split, true);
+    }
+
+    #[test]
+    fn remote_files_in_sidebar_visits_keep_both_sessions() {
+        two_files(Layout::Sidebar, false);
+        two_files(Layout::Sidebar, true);
+    }
+
+    #[test]
+    fn a_lost_connection_forgets_pending_file_opens() {
+        let (mut s, talk) = far();
         let n = &mut s.window.nova;
+        super::open(n, talk, "notes.md".into(), false);
+        assert_eq!(n.see::<Files>().far.opens.len(), 1);
+        n.hear("other", vec![Down::Bye { words: "Asleep".into() }]);
+        assert!(n.see::<Files>().far.opens.is_empty());
+    }
+
+    enum Layout {
+        Tabs,
+        Sidebar,
+        Split,
+    }
+
+    fn two_files(layout: Layout, reverse: bool) {
+        use nova_desk::{Hold, Onto, Side};
+        let (mut s, original) = far();
+        let (first, second) = (ThingId::new(), ThingId::new());
+        let n = &mut s.window.nova;
+        n.act(|d| {
+            let space = d.thing(original).unwrap().workspace;
+            let task = |id, name: &str| {
+                Row::Thing(Thing { rev: 2, ..Thing::new(id, space, Kind::Thread { pick: None }, name.into(), 2) })
+            };
+            d.hear(
+                "other",
+                Down::Rows { rev: 2, rows: vec![task(first, "Read"), task(second, "Compare")], anew: false },
+            );
+            if matches!(layout, Layout::Sidebar) {
+                d.visit(View::Thing(first));
+            } else {
+                d.go(View::Thing(first));
+            }
+            if matches!(layout, Layout::Split) {
+                let pane = d.tab().unwrap().pane_of(View::Thing(first)).unwrap();
+                d.put_down(Hold::Thing(second), Onto::Pane(pane, Side::Right));
+                d.focus_pane(pane);
+            }
+        });
+        assert_eq!(n.desk.front(), View::Thing(first));
         super::open(n, first, "notes.md".into(), false);
         let a = MINE + n.see::<Files>().far.asked;
-        n.act(|d| {
-            let space = d.thing(first).unwrap().workspace;
-            let task = Thing { rev: 2, ..Thing::new(second, space, Kind::Thread { pick: None }, "Compare".into(), 2) };
-            d.hear("other", Down::Rows { rev: 2, rows: vec![Row::Thing(task)], anew: false });
-            d.keep_tab(View::Thing(first));
-            d.go(View::Thing(second));
+        n.act(|d| match layout {
+            Layout::Split => d.focus_pane(d.tab().unwrap().pane_of(View::Thing(second)).unwrap()),
+            Layout::Sidebar => d.visit(View::Thing(second)),
+            Layout::Tabs => d.go(View::Thing(second)),
         });
         assert!(n.desk.has_tab(View::Thing(first)));
         assert_eq!(n.desk.front(), View::Thing(second));
@@ -692,13 +740,16 @@ mod tests {
         hear(n, b, Ok(Answer::File(reply)));
         let now = n.desk.front();
         assert_eq!(n.desk.thing(now.thing().unwrap()).unwrap().kind.file().as_deref(), Some(table));
+        assert_eq!(n.desk.talk_of(n.desk.tab().unwrap().at), Some(second));
         if reverse {
             first_arrives(n);
         }
         n.act(|d| d.go(View::Thing(first)));
         assert!(
             n.desk.tab().unwrap().panes().iter().any(|pane| {
-                pane.view.thing().and_then(|id| n.desk.thing(id)).and_then(|t| t.kind.file()).as_deref() == Some(AT)
+                n.desk.talk_of(pane.id) == Some(first)
+                    && pane.view.thing().and_then(|id| n.desk.thing(id)).and_then(|t| t.kind.file()).as_deref()
+                        == Some(AT)
             }),
             "the first talk lost its file"
         );
