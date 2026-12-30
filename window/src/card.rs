@@ -326,23 +326,37 @@ fn what_one_version_has_drawn_the_next_does_not_draw_again() {
     assert!(run.env(HERE, "1").env("LOCALAPPDATA", folder.path()).status().unwrap().success());
 }
 
-/// One core, and somebody else at work on it: what stands lowest there gets no turn for seconds. No fixed time: one is
-/// held against the other on the same computer.
+/// One core, and somebody else at work on it: what stands lowest there gets no turn for seconds. No time is measured: the one
+/// that leaves them low begins first, and still waits when the other has ended.
 #[test]
 fn it_draws_and_ends_while_one_that_leaves_them_low_still_waits() {
     use windows::Win32::System::Threading::{
         GetCurrentProcess, GetCurrentThread, GetThreadPriority, SetProcessAffinityMask, SetThreadAffinityMask,
-        SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+        SetThreadPriority, THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_IDLE,
     };
     const HERE: &str = "NOVA_TEST_ONE_CORE";
+    const LOW: &str = "NOVA_TEST_LOW";
     if let Ok(how) = std::env::var(HERE) {
         // SAFETY: this program, which needs no handle of its own.
         unsafe { SetProcessAffinityMask(GetCurrentProcess(), 1) }.unwrap();
+        // As a driver does it. What stands in for a card that is not there starts no such thread. A thread that has no
+        // turn is given a moment every few seconds, and it takes many of these.
+        let low = thread::spawn(|| {
+            // The word that it stands lowest from now on. Behind the next line it would wait for seconds to say it.
+            File::create(std::env::var_os(LOW).unwrap()).unwrap();
+            // SAFETY: as above, this thread.
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE) }.unwrap();
+            while stencil_window::perf::thread_cpu_ms() < 300.0 {
+                std::hint::spin_loop();
+            }
+        });
         if how == "leaves" {
-            return dots(false);
+            dots(false);
+            return low.join().unwrap();
         }
         let _ = std::fs::remove_file(note().unwrap());
         assert!(draws(false));
+        low.join().unwrap();
         return assert_eq!(nova_first::lifts(), 0, "some still stand lowest");
     }
     // SAFETY: as above, this thread.
@@ -359,7 +373,12 @@ fn it_draws_and_ends_while_one_that_leaves_them_low_still_waits() {
         let me = std::env::current_exe().unwrap();
         let mut run = Command::new(me);
         run.args(["--exact", "card::it_draws_and_ends_while_one_that_leaves_them_low_still_waits"]);
-        run.env(HERE, how).env("LOCALAPPDATA", folder.path()).stdout(Stdio::null()).spawn().unwrap()
+        run.env(HERE, how)
+            .env(LOW, folder.path().join(how))
+            .env("LOCALAPPDATA", folder.path())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap()
     };
     // The driver keeps what it compiled, so that only the waiting is left.
     assert!(run("lifts").wait().unwrap().success());
@@ -372,18 +391,20 @@ fn it_draws_and_ends_while_one_that_leaves_them_low_still_waits() {
                 std::hint::spin_loop();
             }
         });
-        let began = std::time::Instant::now();
-        let ended = run("lifts").wait();
-        let took = began.elapsed();
         let mut leaves = run("leaves");
-        thread::sleep(took * 3);
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while !folder.path().join("leaves").exists() && std::time::Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let ended = run("lifts").wait();
         let other = leaves.try_wait();
         over.store(true, Ordering::Relaxed);
         let _ = (leaves.kill(), leaves.wait());
         (ended, other)
     });
     assert!(ended.unwrap().success());
-    assert!(other.unwrap().is_none(), "three times as long was enough for the other one");
+    assert!(folder.path().join("leaves").exists(), "nothing stood lowest in the other one");
+    assert!(other.unwrap().is_none(), "the other one had its turn as well");
 }
 
 /// The line for it is in `build.rs`. Without it the window holds 12 MB more.

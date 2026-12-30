@@ -472,8 +472,8 @@ fn a_folder_is_there_at_once_or_after_a_word_of_its_name() {
     // A path goes on with what is there, and Escape changes nothing.
     s.press("[id^=project-]");
     s.types(&format!("{}/cof", s.folder().join("disk/code").display()));
-    s.run(64.0);
-    assert_eq!(rows(&s)[0], "coffee");
+    // What stood there stays until the disk answers.
+    s.until("the path was read", |s| rows(s)[0] == "coffee");
     s.key(Key::Escape, PLAIN);
     s.run(200.0);
     assert_eq!(project(&s), Some("tea shop"));
@@ -481,6 +481,8 @@ fn a_folder_is_there_at_once_or_after_a_word_of_its_name() {
     s.press("[id^=project-]");
     s.types("nothing is called so");
     assert_eq!(rows(&s).len(), 1);
+    // While the disk is walked it may still come, and nothing is lit.
+    s.until("the disk was walked", |s| !s.all(".folder-row.on").is_empty());
     s.key(Key::Enter, PLAIN);
     s.run(64.0);
     let (_, then) = s.window.nova.take_dialogs().pop().expect("the window of the system");
@@ -488,6 +490,30 @@ fn a_folder_is_there_at_once_or_after_a_word_of_its_name() {
     then(&mut s.window.nova, vec![coffee]);
     s.run(64.0);
     assert_eq!(project(&s), Some("coffee"));
+}
+
+/// Its folder is called something else, and as many folders as the list has lines begin with that very name.
+#[test]
+fn a_project_is_found_by_its_name_before_the_folders_of_the_disk() {
+    let mut s = Screen::with(|data| {
+        for n in 0..8 {
+            std::fs::create_dir_all(data.join(format!("disk/code/shop-{n}/.git"))).unwrap();
+        }
+        std::fs::create_dir_all(data.join("disk/code/backend/.git")).unwrap();
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let backend = data_folder(&s, "code/backend");
+    let shop = crate::talk::projects::of(&mut s.window.nova, &backend);
+    s.window.nova.act(|d| d.rename_project(shop, "Shop"));
+    s.until("its name", |s| s.window.nova.desk.project(shop).is_some_and(|it| it.name == "Shop"));
+    s.press("#new-project");
+    s.types("shop");
+    let rows = |s: &Screen| s.each(".sheet:not(.bye) .folder-name");
+    s.until("the disk was walked", |s| rows(s).len() >= 9);
+    assert_eq!(rows(&s)[0], "Shop", "{:?}", rows(&s));
+    s.key(Key::Enter, PLAIN);
+    s.run(200.0);
+    assert_eq!(project(&s), Some("Shop"));
 }
 
 #[test]
@@ -739,6 +765,140 @@ fn what_comes_and_goes_while_one_looks_moves_nothing_under_the_pointer() {
     s.over(box_);
     s.run(100.0);
     assert_eq!((s.all(".run").len(), s.each(".run .goes-first")[0].as_str()), (4, "Docs of the shop"));
+}
+
+/// The engine looks every two seconds what runs. A terminal got another row in that moment, and a press on it was lost.
+#[test]
+fn a_press_on_a_terminal_counts_also_when_it_turns_out_what_runs_there_meanwhile() {
+    use nova_model::{Job, JobId, JobKind, JobState};
+    let mut s = Screen::new();
+    s.say("say Hello");
+    s.until("it rests", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let talk = s.window.nova.here().unwrap();
+    s.press(".side-turns");
+    s.press("#new-terminal");
+    s.run(200.0);
+    let id = s.window.nova.desk.front().thing().unwrap();
+    s.window.nova.by_itself();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Jobs(vec![])));
+    s.press("[id^=\"adds-\"]");
+    s.run(200.0);
+    assert_ne!(s.window.nova.desk.front(), View::Thing(id));
+    let (x, y) = s.middle(s.one(".in-side .goes"));
+    let (pointer, button) = (stencil_ui::Pointer::default(), PointerButton::Primary);
+    s.does(InputEvent::PointerMove { x, y, pointer, mods: PLAIN });
+    s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods: PLAIN });
+    s.frame();
+    let job = Job {
+        id: JobId(uuid::Uuid::from_u128(1)),
+        thing: talk,
+        kind: JobKind::Command,
+        words: "npm run dev".into(),
+        folder: "/shop".into(),
+        call: None,
+        terminal: Some(id),
+        ports: vec![],
+        since: crate::nova::now(),
+        state: JobState::Runs,
+        settled: false,
+    };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Jobs(vec![job])));
+    s.frame();
+    assert_eq!(s.each(".in-side .goes-first"), ["npm run dev"]);
+    s.does(InputEvent::PointerUp { x, y, button, pointer, mods: PLAIN });
+    s.run(100.0);
+    assert_eq!(s.window.nova.desk.front(), View::Thing(id));
+}
+
+/// What begins while one points comes last, whatever it runs in. Else a press on the server ends on what the agent began.
+#[test]
+fn what_begins_while_one_points_comes_last_whatever_it_runs_in() {
+    use nova_model::{Down, Job, JobId, JobKind, JobState, Port};
+    let mut s = Screen::new();
+    s.say("say Hello");
+    s.until("it rests", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let talk = s.window.nova.here().unwrap();
+    s.press(".side-turns");
+    s.press("#new-terminal");
+    s.run(200.0);
+    let id = s.window.nova.desk.front().thing().unwrap();
+    s.window.nova.by_itself();
+    let job = |n: u128, words: &str, port: Option<u16>, terminal| Job {
+        id: JobId(uuid::Uuid::from_u128(n)),
+        thing: talk,
+        kind: if port.is_some() { JobKind::Server } else { JobKind::Command },
+        words: words.into(),
+        folder: "/shop".into(),
+        call: None,
+        terminal,
+        ports: port.map(|port| Port { port, page: None }).into_iter().collect(),
+        since: crate::nova::now() + n as i64,
+        state: JobState::Runs,
+        settled: false,
+    };
+    let server = job(1, "npm run dev", Some(5173), Some(id));
+    let command = job(2, "cargo watch -x test", None, None);
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(vec![server.clone()])));
+    s.press("[id^=\"adds-\"]");
+    s.run(200.0);
+    let line = s.one(".run .goes");
+    let was = s.rect(line);
+    s.over(line);
+    s.run(100.0);
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(vec![server, command])));
+    s.run(100.0);
+    assert_eq!(s.each(".run .goes-first"), ["npm run dev", "cargo watch -x test"], "under the hand");
+    assert_eq!(s.rect(line), was, "it moved under the hand");
+    let away = s.one(".answer");
+    s.over(away);
+    s.run(100.0);
+    assert_eq!(s.each(".run .goes-first"), ["npm run dev", "cargo watch -x test"], "at rest what listens is first");
+}
+
+/// Two terminals stand there, and under the hand it turns out what runs in the second. It stays the second.
+#[test]
+fn a_terminal_keeps_its_place_under_the_hand_when_it_turns_out_what_runs_there() {
+    use nova_model::{Down, Job, JobId, JobKind, JobState, Port};
+    let mut s = Screen::new();
+    s.say("say Hello");
+    s.until("it rests", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let talk = s.window.nova.here().unwrap();
+    s.press(".side-turns");
+    s.press("#new-terminal");
+    s.run(200.0);
+    s.press("[id^=\"adds-\"]");
+    s.press("#new-terminal");
+    s.run(200.0);
+    let second = s.window.nova.desk.front().thing().unwrap();
+    s.window.nova.by_itself();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(vec![])));
+    s.press("[id^=\"adds-\"]");
+    s.run(200.0);
+    assert_eq!(s.all(".run .goes").len(), 2, "{:?}", s.each(".run"));
+    let line = s.all(".run .goes")[0];
+    s.over(line);
+    s.run(100.0);
+    let server = Job {
+        id: JobId(uuid::Uuid::from_u128(1)),
+        thing: talk,
+        kind: JobKind::Server,
+        words: "npm run dev".into(),
+        folder: "/shop".into(),
+        call: None,
+        terminal: Some(second),
+        ports: vec![Port { port: 5173, page: None }],
+        since: crate::nova::now(),
+        state: JobState::Runs,
+        settled: false,
+    };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(vec![server])));
+    s.run(100.0);
+    let names = s.each(".run .goes-first");
+    assert_eq!((names.len(), names[1].as_str()), (2, "npm run dev"), "it keeps its place: {names:?}");
+    let away = s.one(".answer");
+    s.over(away);
+    s.run(100.0);
+    assert_eq!(s.each(".run .goes-first")[0], "npm run dev", "at rest what listens is first");
 }
 
 /// From the first of them that one sees to the end of the last.

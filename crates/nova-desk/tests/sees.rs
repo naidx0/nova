@@ -13715,6 +13715,14 @@ fn what_is_out_here_has_no_card_here_whatever_another_computer_says() {
     assert_eq!((told, w.claude()), (1, (2, false, vec![false, false])));
 }
 
+/// The agent's own program may still ask, so only Nova can say this of itself.
+#[test]
+fn bypass_says_who_asks_nothing() {
+    let all = nova_desk::settings::ways(Some(Rights::Reads)).map(|it| (it.rights, it.about)).collect::<Vec<_>>();
+    assert!(all.contains(&(Rights::All, "Nova asks nothing")), "{all:?}");
+    assert!(!all.iter().any(|it| it.1.starts_with("Nothing is asked")));
+}
+
 /// Devin stood there twice, "Install" and "Also set up", and nothing said that the second was on another computer.
 #[test]
 fn what_is_only_on_another_computer_is_said_with_the_name_of_that() {
@@ -13740,6 +13748,35 @@ fn what_is_only_on_another_computer_is_said_with_the_name_of_that() {
     assert_eq!(seats.joins.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["Devin"]);
     let besides: Vec<_> = seats.besides.iter().map(|it| it.says.clone()).collect();
     assert!(besides.contains(&format!("Devin on {on}")), "{besides:?}");
+}
+
+/// Whoever has two of one make never gives them names, and each asks to be let in as "Mac mini".
+#[test]
+fn two_computers_of_one_name_are_told_apart_wherever_one_is_named() {
+    let mut w = World::new(3);
+    for at in [0, 1] {
+        w.all[at].me.name = "Mac mini".into();
+    }
+    w.app = App::here(3, 1);
+    w.rest();
+    let named = |w: &World| w.app.desk.computers().iter().map(|it| it.name.to_owned()).collect::<Vec<_>>();
+    // In the order of their ids, as in one word, and so the same on every device.
+    let first = usize::from(w.all[1].me.id < w.all[0].me.id);
+    let mut all = ["Mac mini", "Mac mini 2", "PC 2"].map(String::from);
+    all[..2].rotate_left(first);
+    assert_eq!(named(&w), all);
+    assert_eq!(["Mini", "Mini 2"][usize::from(first != 0)], w.app.desk.nick(0));
+    let d = &w.app.desk;
+    assert_eq!((d.computer_of(0), d.computer_of(1)), (Some(&*all[0]), Some(&*all[1])));
+    // What is kept is known in the same way before they answer.
+    w.app.close_and_open(&mut w.all);
+    assert_eq!(named(&w), all);
+    w.rest();
+    // The number stays with its computer while the other one is away, also in a window that opens then.
+    w.away(first);
+    assert_eq!(named(&w), all);
+    w.app.close_and_open(&mut w.all);
+    assert_eq!(named(&w), all);
 }
 
 /// What agents may do was chosen again at the computer while this device was away. The choice from here comes too late.

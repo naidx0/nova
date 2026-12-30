@@ -26,7 +26,7 @@ pub const STILL: &str = "What you allowed in an agent\u{2019}s own settings stil
 const RIGHTS: [May; 4] = [
     May { rights: Rights::Asks, name: "Ask before commands", about: "You say yes first" },
     May { rights: Rights::Auto, name: "Auto", about: "Agents decide what to ask" },
-    May { rights: Rights::All, name: "Bypass", about: "Nothing is asked" },
+    May { rights: Rights::All, name: "Bypass", about: "Nova asks nothing" },
     May { rights: Rights::Reads, name: "Only read", about: "Nothing is changed" },
 ];
 
@@ -47,8 +47,8 @@ const PAGES: &str = "agents-pages";
 const OPENS: &str = "agents-open";
 pub const MAY: &str = "agents-may";
 pub const AGENTS_MAY: &str = "What agents may do";
-/// Whom Nova asks by itself, in few words, and then each of them.
-pub const TELLS_NOBODY: &str = "No telemetry. Asks only for updates and prices.";
+/// Where Nova goes by itself, in few words, and then each of them.
+pub const TELLS_NOBODY: &str = "No telemetry. Nova goes online for updates, prices and your own computers.";
 pub const ASKS_WHOM: &str = "GitHub for Nova and the list of prices, the makers, npm and PyPI for your agents. With a phone or another computer, a relay that cannot read it.";
 const VISITS: &str = "visits";
 pub const SIGN_INS: &str = "sign-ins";

@@ -701,6 +701,34 @@ fn a_nova_that_comes_back_at_once_stays() {
     );
 }
 
+/// What clears away after an earlier Nova takes the empty folder along, a moment later. Whoever opened Nova in that moment
+/// saw nothing of it. Not on a Mac: nothing clears away later there, and it calls a file in a folder that is just going an
+/// "Invalid argument".
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_folder_that_goes_in_this_moment_is_made_again() {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let t = Try::new();
+    let root = &t.home.places.root;
+    let ends = AtomicBool::new(false);
+    let failed: Vec<_> = std::thread::scope(|all| {
+        all.spawn(|| {
+            while !ends.load(Relaxed) {
+                let _ = fs::remove_dir(root);
+            }
+        });
+        let opens = |_| {
+            let done = t.home.clears(|_| Ok(()));
+            let _ = fs::remove_file(root.join("lock"));
+            done.err()
+        };
+        let failed = (0..20_000).filter_map(opens).collect();
+        ends.store(true, Relaxed);
+        failed
+    });
+    assert!(failed.is_empty(), "{} of 20000: {:?}", failed.len(), failed[0]);
+}
+
 /// The first Nova of a person is no news to them, and neither is one that they saw.
 #[test]
 fn a_newer_one_says_once_that_it_is_new() {

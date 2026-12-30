@@ -27,10 +27,21 @@ jobs:
         run: |
           mkdir -p ~/.cargo/bin
           case "$RUNNER_OS" in macOS) f=mac;; Windows) f=windows-tar;; *) f=linux;; esac
-          curl -LsSf https://get.nexte.st/0.9/$f | tar zxf - -C ~/.cargo/bin
+          curl -LsSf --retry 5 --retry-all-errors https://get.nexte.st/0.9/$f | tar zxf - -C ~/.cargo/bin
           cd ${{ matrix.at }} && rustc -V && cargo nextest --version
       - if: runner.os == 'Windows'
         run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
+      # The tests of nova-chrome work in it, and are for Windows alone.
+      # Its version is named, so that no morning brings another browser.
+      - if: matrix.at == '.' && runner.os == 'Windows'
+        shell: pwsh
+        # Its sandbox may not read what lies in the folder of a user, and then its part for the net dies in the middle of a page.
+        # Its own installer gives it these two rights as well.
+        run: |
+          npx --yes playwright@1.66.1 install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          icacls "$env:LOCALAPPDATA\ms-playwright" /grant "*S-1-15-2-1:(OI)(CI)(RX)" "*S-1-15-2-2:(OI)(CI)(RX)" /T /Q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: build and test
         working-directory: ${{ matrix.at }}
         env: { ONLY: "${{ matrix.only }}", WHAT: "${{ matrix.what }}" }

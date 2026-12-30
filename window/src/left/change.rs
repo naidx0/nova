@@ -5,7 +5,6 @@ use nova_desk::{Bundle, Hold, Left as Line, Onto, Show, Side, Sign, Strip, View,
 use nova_model::{Kind, ThingId, WorkspaceId, tools::short};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, Event, NodeId, ui};
-use stencil_window::system::{OpenDialog, Pick};
 
 use super::{Mine, OVER, leads, line_of};
 use crate::areas::Area;
@@ -195,13 +194,7 @@ pub fn list(nova: &mut Nova, at: Under) {
 
 /// The person chooses a folder, and a new session begins in it, in this group of theirs.
 fn add_folder(nova: &mut Nova, group: Option<String>) {
-    let dialog = OpenDialog { pick: Pick::Directories, ..OpenDialog::default() };
-    nova.choose(dialog, move |n, chosen| {
-        if let Some(path) = chosen.first() {
-            let project = crate::talk::projects::of(n, path);
-            super::begin(n, Some(project), group);
-        }
-    });
+    crate::talk::projects::open(nova, group);
 }
 
 /// Its name becomes a field with all of it chosen, there where it stands.

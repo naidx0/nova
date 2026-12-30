@@ -522,8 +522,16 @@ impl Page {
     }
 }
 
+/// How far the clock at the wall is ahead in a test that goes by the day.
+#[cfg(test)]
+thread_local!(pub static AHEAD: std::cell::Cell<Option<Ms>> = const { std::cell::Cell::new(None) });
+
 /// How far the clock at the wall is ahead here.
 pub fn wall() -> Ms {
+    #[cfg(test)]
+    if let Some(it) = AHEAD.get() {
+        return it;
+    }
     i64::from(chrono::Local::now().offset().local_minus_utc()) * 1_000
 }
 

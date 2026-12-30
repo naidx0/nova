@@ -143,7 +143,9 @@ pub fn apart(all: &[(Option<&str>, &str)]) -> Vec<String> {
             let free = |it: &String| is_free(&names, it);
             let numbered = (2..).map(|n| {
                 let end = format!(" {n}");
-                let room = NICK.max(word.chars().count()) - end.len();
+                // A whole name stays whole. One word gives up its end for the number.
+                let long = word.chars().count();
+                let room = if long > NICK { long } else { NICK - end.len() };
                 format!("{}{end}", word.chars().take(room).collect::<String>().trim_end())
             });
             let next = std::iter::once(word.to_owned()).chain(numbered).find(free);
@@ -171,6 +173,12 @@ fn same(a: &str, b: &str) -> bool {
         |it: &str| it.chars().filter(|it| it.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
     let (one, other) = (heard(a), heard(b));
     if one.is_empty() && other.is_empty() { a.trim() == b.trim() } else { one == other }
+}
+
+/// What a computer says that it is. A kind that only a newer version knows is none: then its name and its battery tell.
+pub fn known<'de, D: serde::Deserializer<'de>>(it: D) -> Result<Option<Kind>, D::Error> {
+    let said: Option<String> = Option::deserialize(it)?;
+    Ok(said.and_then(|said| Kind::ALL.into_iter().find(|kind| kind.key() == said)))
 }
 
 #[cfg(test)]
@@ -279,6 +287,12 @@ mod tests {
         assert_eq!(apart(&[(Some("🏠"), "Desktop"), (Some("🏢"), "Desktop"), desktop]), ["🏠", "🏢", "Desktop"]);
         assert_eq!(apart(&[(Some("🏠"), "Desktop"), (Some("🏠"), "MacBook")]), ["🏠", "🏠 2"]);
         assert_eq!(apart(&[]), [""; 0]);
+        let long = (None, "Workshop in the yard");
+        assert_eq!(
+            apart(&[long, long]),
+            ["Workshop in the yard", "Workshop in the yard 2"],
+            "a whole name stays whole"
+        );
     }
 
     #[test]

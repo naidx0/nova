@@ -414,7 +414,7 @@ pub struct Logged {
     /// Whose numbers are not all there, because its program deletes its logs after a while and nobody had read them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub begins: Vec<Begins>,
-    /// How many sessions there were, of Nova and elsewhere.
+    /// How many sessions there were, of Nova and elsewhere. Only a window of a version before this one shows it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sessions: Vec<Ran>,
 }

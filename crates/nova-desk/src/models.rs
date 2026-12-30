@@ -537,7 +537,11 @@ impl Desk {
     }
 
     fn pick_said(&self, thing: ThingId, pick: Option<Pick>) -> (String, String) {
-        let Some(pick) = pick else { return (words::CHOOSE_MODEL.into(), String::new()) };
+        let Some(pick) = pick else {
+            // In somebody else's room only the owner chooses.
+            let says = if self.is_guest(thing) { "" } else { words::CHOOSE_MODEL };
+            return (says.into(), String::new());
+        };
         let (name, effort) = self.pick_name(thing, &pick);
         let Some(real) = self.really(thing, &self.as_listed(self.host_for(thing), &pick)) else {
             return (name, effort);
@@ -689,7 +693,7 @@ impl Desk {
         last.sort_by_key(|i| (chosen != Some(*i), used[*i]));
         last.truncate(if all.iter().filter(|m| m.signed_in).count() > LONG { LAST } else { 0 });
         let (providers, asks) = (self.providers_in(thing), self.who_should(thing));
-        let known = |h: usize| (h, self.hosts[h].name.clone(), self.computer(h).made);
+        let known = |h: usize| (h, self.hosts[h].called.clone(), self.computer(h).made);
         let mut computers: Vec<_> = self.offering(thing).into_iter().map(known).collect();
         if computers.iter().all(|it| it.0 == self.home()) {
             computers.clear();

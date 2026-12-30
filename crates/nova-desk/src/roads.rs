@@ -64,6 +64,16 @@ impl Desk {
         all.iter().zip(names).find(|(h, _)| **h == at).map(|it| it.1).unwrap_or_default()
     }
 
+    /// Whole names in the same way, in the same order: "Mac mini" and "Mac mini 2". Once for each change, as every row asks.
+    pub(crate) fn tells_apart(&mut self) {
+        let mut all: Vec<usize> = (0..self.hosts.len()).filter(|h| !self.hosts[*h].over).collect();
+        // One that is at no road any more is still named by what is left of it here, after those that are.
+        all.sort_by_key(|h| (self.hosts[*h].road.is_none(), self.hosts[*h].id.is_none(), self.hosts[*h].id));
+        let names = all.iter().map(|h| (None, self.hosts[*h].name.trim())).collect::<Vec<_>>();
+        let names = nova_model::computer::apart(&names);
+        all.into_iter().zip(names).for_each(|(h, name)| self.hosts[h].called = name);
+    }
+
     /// The word for it when nobody gave it a name.
     fn word(&self, at: usize) -> String {
         let it = &self.hosts[at];
@@ -173,7 +183,9 @@ impl Desk {
         self.asked.retain(|_, (at, _)| *at != h);
         let host = &mut self.hosts[h];
         (host.reach, host.road, host.over) = (Reach::Away, None, true);
-        if let Some(id) = host.id.take() {
+        let id = host.id.take();
+        self.tells_apart();
+        if let Some(id) = id {
             self.taste.picks.remove(&id);
             self.forgets_came(id);
             self.forgets_habits_of(id);
