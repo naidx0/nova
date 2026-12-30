@@ -171,7 +171,7 @@ fn keeps(nova: &mut Nova, thing: ThingId) {
     nova.focus_box();
 }
 
-pub(super) fn removes(nova: &mut Nova, thing: ThingId, item: ItemId) {
+fn removes(nova: &mut Nova, thing: ThingId, item: ItemId) {
     if nova.act(|d| d.remove(thing, item)) {
         gone(nova, thing);
     }

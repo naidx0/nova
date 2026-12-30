@@ -210,7 +210,6 @@
 .is-ghost .bubble { opacity: 0.6; }
 /* The note ends where the bubble does. What comes under the pointer stands before it, so nothing makes room for that. */
 .is-ghost .arrives { flex-direction: row-reverse; }
-.is-ghost .arrives > span { padding-right: 14px; }
 .is-ghost .arrives .act:not(.reads-now) { opacity: 0; transition: opacity var(--changes) var(--lands); }
 .is-ghost:is(:hover, :focus-within) .arrives .act { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { :is(.row-mine, .row-said) .bubble, .is-ghost .arrives .act { transition: none; } }

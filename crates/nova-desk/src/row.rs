@@ -721,6 +721,8 @@ impl Chat {
                 said.open = self.is_open(slot.id);
                 if let Some(command) = self.holds.filter(|_| said.now).and_then(|id| self.item(id))
                     && let Body::Call(call) = &command.body
+                    // What is for a helper does not wait for that helper.
+                    && (said.to.is_none() || call.tool == Tool::Run)
                 {
                     said.note = Some(words::waits_behind(&words::short(&call.tool, &call.target)));
                 }

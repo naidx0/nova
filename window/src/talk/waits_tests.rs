@@ -1,7 +1,8 @@
 //! What waits at the box, with real presses and a real engine.
 
 use nova_desk::Desk;
-use stencil_ui::{Key, Modifiers, PointerButton};
+use stencil_ui::css::Property;
+use stencil_ui::{Key, Modifiers, NodeId, PointerButton, TextPos};
 
 use super::tests::thing;
 use crate::tests::Screen;
@@ -415,7 +416,7 @@ fn words_into_the_work_are_pale_in_the_talk_until_they_are_read() {
     let pale = |s: &Screen| s.each(".is-ghost .bubble");
     s.say("say Milk");
     assert_eq!((pale(&s), lines(&s).len()), (vec!["say Milk".to_owned()], 0), "from the press on");
-    s.until("its agent has it", |s| s.window.nova.desk.said_waiting(thing(s)).iter().any(|it| it.there));
+    s.until("its program has it", |s| s.log().contains("has say Milk"));
     assert_eq!((pale(&s), lines(&s).len()), (vec!["say Milk".to_owned()], 0));
     let row = s.one(".is-ghost");
     assert_eq!(s.all(".talk-row").last(), Some(&row), "at the end");
@@ -425,8 +426,40 @@ fn words_into_the_work_are_pale_in_the_talk_until_they_are_read() {
     s.until("it is in the box and nowhere else", |s| s.typed(".box .field") == "say Milk" && pale(s).is_empty());
     s.key(Key::Enter, Modifiers::default());
     s.until("it is on its way again", |s| pale(s).len() == 1);
+    // The window says so before the program has it, and one that is done by then reads it as its next turn.
+    s.until("its program has it again", |s| s.log().matches("has say Milk").count() == 2);
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it was read", |s| pale(s).is_empty() && s.says(".row-mine:has(.steered) .bubble") == "say Milk");
+}
+
+/// Read, only its paleness goes and the word under it is another one: that word ends where the one before ended.
+#[test]
+fn a_pale_one_becomes_a_full_one_in_its_place() {
+    let mut s = in_a_step();
+    s.say("say Milk");
+    s.until("its program has it", |s| s.log().contains("has say Milk"));
+    s.over_nothing();
+    s.run(500.0);
+    let paint = |s: &Screen, it: NodeId| s.window.ui.node(it).style().computed.number(Property::Opacity).unwrap_or(1.0);
+    // Where its letters end, and not the room beside them.
+    let ends = |s: &mut Screen, it: NodeId| {
+        let letters = *s.window.ui.children(it).last().unwrap();
+        let long = s.window.ui.text_content(letters).len();
+        let [from, to] = [0, long].map(|at| TextPos::new(&s.window.ui, letters, at));
+        s.window.ui.text_rects(from, to).iter().map(|it| it.x + it.w).fold(0.0, f32::max)
+    };
+    let (bubble, word) = (s.one(".is-ghost .bubble"), s.one(".is-ghost .arrives > span"));
+    assert!((0.5..0.8).contains(&paint(&s, bubble)), "pale and still read: {}", paint(&s, bubble));
+    let was = ends(&mut s, word);
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it was read", |s| !s.all(".row-mine .steered").is_empty());
+    s.run(500.0);
+    let word = s.one(".row-mine .steered");
+    let row = s.all(".row-mine").into_iter().find(|it| s.window.ui.text_content(*it).contains("Milk")).unwrap();
+    let bubble = s.window.ui.query_all_in(row, ".bubble").unwrap()[0];
+    assert_eq!(paint(&s, bubble), 1.0);
+    let is = ends(&mut s, word);
+    assert!(was > 0.0 && (was - is).abs() < 0.5, "{was} {is}");
 }
 
 /// "Change" brings it to the box, where it is written in, and done it stands in the talk again with its new words.
