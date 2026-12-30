@@ -2766,7 +2766,7 @@ fn a_skill_stands_in_the_list_and_is_switched_off_in_one_project() {
     });
     assert_eq!(s.each(".plug-head"), ["Skills", "Agents", "Computers", "Add a service"]);
     let own = s.each(".skill");
-    assert!(own[0].starts_with("hours-00") && own[0].ends_with("Only Shop"), "{own:?}");
+    assert!(own[0].starts_with("hours-00") && own[0].ends_with("Only in Shop"), "{own:?}");
     assert!(own[1].starts_with("notes") && s.all(".skill .plug-end .ico").len() == 2, "{own:?}");
     let notes = s.all(".skill .entry")[1];
     s.press_with(notes, PointerButton::Primary);
@@ -2912,6 +2912,214 @@ fn the_skill_of_a_plugin_says_which_one_it_came_with_and_names_no_folder() {
     let says = opened(&mut s, "cup");
     assert!(says.contains("Comes with the plugin tea") && !says.contains(".agents"), "{says}");
     assert_eq!(says.matches("Comes with").count(), 1, "{says}");
+}
+
+fn skill_names(s: &Screen) -> Vec<String> {
+    let name = |it: &NodeId| s.window.ui.text_content(s.part(*it, ".plug-what > b"));
+    s.all(".skill").iter().map(name).collect()
+}
+
+const REMOVES: &str = ".skill.open [data-does=\"remove\"]";
+
+#[test]
+fn a_skill_says_where_it_counts_and_goes_and_comes_back_in_the_same_place_with_one_press_each() {
+    let (mut s, work) = shop(2);
+    s.until("all", |s| s.all(".skill").len() == 3);
+    let state = |s: &Screen, name: &str| s.window.ui.text_content(s.part(skill_row(s, name), ".plug-end"));
+    assert_eq!(state(&s, "hours-00"), "Only in Shop");
+    assert_eq!(state(&s, "notes"), "On this computer, in all projects");
+    let folder = work.join(".agents/skills/hours-00");
+    let file = std::fs::read(folder.join("SKILL.md")).unwrap();
+    opened(&mut s, "hours-00");
+    s.until("what one can do", |s| s.all(REMOVES).len() == 1);
+    s.run(400.0);
+    let (says, top) = (s.says(".skill.open .plug-more"), s.rect(skill_row(&s, "hours-00"))[1]);
+    assert!(says.ends_with("Remove") && !says.contains("next commit"), "{says}");
+    s.press(REMOVES);
+    s.until("it is gone", |s| s.says(".need-chose") == "Removed");
+    assert!(!folder.exists());
+    s.run(400.0);
+    assert_eq!((s.says(".need-was"), s.says(".need-undo")), ("hours-00".into(), "Bring backZ".into()));
+    assert!((s.rect(s.one(".need-just"))[1] - top).abs() < 1.0, "where it stood");
+    assert_eq!(skill_names(&s), ["hours-01", "notes"]);
+    s.press(".need-undo");
+    s.until("it is back", |s| skill_names(s) == ["hours-00", "hours-01", "notes"] && s.all(".need-just").is_empty());
+    assert_eq!(std::fs::read(folder.join("SKILL.md")).unwrap(), file);
+    // Two go, and the key brings back the one that went last.
+    for name in ["hours-00", "notes"] {
+        opened(&mut s, name);
+        s.until("what one can do", |s| s.all(REMOVES).len() == 1);
+        s.run(400.0);
+        s.press(REMOVES);
+        s.until("it is gone", |s| s.all(".skill.open").is_empty() && !s.says(".need-chose").contains("Removing"));
+    }
+    assert_eq!(s.each(".need-was"), ["hours-00", "notes"]);
+    letter(&mut s, 'z');
+    s.until("the last one is back", |s| skill_names(s) == ["hours-01", "notes"]);
+    assert!(!folder.exists());
+    letter(&mut s, 'z');
+    s.until("and the one before", |s| skill_names(s).len() == 3 && s.all(".need-just").is_empty());
+}
+
+/// It is kept for thirty days, so it is still found when the page was left and Nova began anew.
+#[test]
+fn a_skill_that_went_earlier_is_found_at_the_end_of_the_list_and_overwrites_nothing() {
+    let (mut s, work) = shop(1);
+    s.until("both", |s| s.all(".skill").len() == 2);
+    assert!(s.all("#skills-gone").is_empty());
+    for name in ["hours-00", "notes"] {
+        opened(&mut s, name);
+        s.until("what one can do", |s| s.all(REMOVES).len() == 1);
+        s.run(400.0);
+        s.press(REMOVES);
+        s.until("it is gone", |s| s.all(".skill").len() + s.all(".need-just").len() == 2 && s.all(".skill.open").is_empty());
+    }
+    s.until("no more is there", |s| s.each(".need-chose") == ["Removed", "Removed"]);
+    assert!(s.all("#skills-gone").is_empty(), "they stand where they stood");
+    list(&mut s, "general");
+    list(&mut s, "connected");
+    s.until("they are at the end", |s| s.says("#skills-gone") == "Removed, 2");
+    assert!(s.all(".need-just").is_empty() && s.each(".plug-head")[0] == "Skills");
+    let mut s = s.again();
+    settings(&mut s, "connected");
+    s.until("also after a start", |s| s.says("#skills-gone") == "Removed, 2");
+    s.press("#skills-gone");
+    s.run(300.0);
+    assert!(s.says(".skills-gone").contains("30 days"), "{}", s.says(".skills-gone"));
+    assert_eq!(s.each(".skills-gone .need-was"), ["notes", "hours-00"], "the last one first");
+    assert!(s.all(".skills-gone kbd").is_empty(), "the key is for what went just now");
+    // By now somebody made another one with its name.
+    let new = "Another one with the name.";
+    cookbook::put(&work, "hours-00", new);
+    s.press_with(s.all(".skills-gone .need-undo")[1], PointerButton::Primary);
+    s.until("why not", |s| s.window.nova.note().is_some_and(|it| it.contains("stands in its place")));
+    let path = work.join(".agents/skills/hours-00/SKILL.md");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), cookbook::skill("hours-00", new));
+    s.until("both are shown", |s| hears(s, &format!("hours-00, {new}")) && s.all(".skills-gone .need-just").len() == 2);
+    s.press_with(s.all(".skills-gone .need-undo")[0], PointerButton::Primary);
+    s.until("the other one is back", |s| skill_names(s) == ["hours-00", "notes"]);
+    assert_eq!(s.each(".skills-gone .need-was"), ["hours-00"]);
+}
+
+#[test]
+fn one_in_the_git_of_its_project_says_whom_else_it_is_taken_from() {
+    let (mut s, work) = shop(1);
+    for args in [&["init", "-q"][..], &["add", "."]] {
+        assert!(std::process::Command::new("git").args(args).current_dir(&work).status().unwrap().success());
+    }
+    list(&mut s, "general");
+    list(&mut s, "connected");
+    s.until("both", |s| s.all(".skill").len() == 2);
+    let end = "This is a file of the project, so others lose it with your next commit.Remove";
+    opened(&mut s, "hours-00");
+    s.until("whose it is", |s| s.says(".skill.open .plug-more").ends_with(end));
+    let says = opened(&mut s, "notes");
+    assert!(!says.contains("commit") && says.ends_with("Remove"), "{says}");
+}
+
+/// The same skill can be on both, and it goes from one.
+#[test]
+fn with_two_computers_it_says_from_which_one_it_goes() {
+    use crate::devices::tests::{joined, screen};
+    let book = iroh::address_lookup::memory::MemoryLookup::new();
+    let mut a = screen("Desk", &book);
+    a.until("it is here", |s| s.window.nova.desk.nova().is_some());
+    let begins = |s: &mut Screen, name: &str| {
+        cookbook::put(s.folder(), "notes", "Take notes in one list.");
+        let work = s.folder().join(name);
+        std::fs::create_dir_all(&work).unwrap();
+        s.window.nova.act(|d| d.make_project(0, name, Some(work.to_string_lossy().into_owned())));
+        s.until("its project", |s| s.window.nova.desk.projects().iter().any(|it| it.name == name));
+    };
+    begins(&mut a, "Till");
+    let (mut b, _) = joined(&mut a, &book);
+    begins(&mut b, "Shop");
+    settings(&mut b, "connected");
+    b.until("one of each", |s| s.all(".skill").len() == 2);
+    let ends = b.each(".skill .plug-end");
+    let far = ends.iter().position(|it| it == "On Desk, in all projects").unwrap_or_else(|| panic!("{ends:?}"));
+    assert_eq!(ends[1 - far], "On this computer, in all projects");
+    let row = b.all(".skill")[far];
+    b.press_with(b.part(row, ".entry"), PointerButton::Primary);
+    b.until("what one can do", |s| s.says(REMOVES) == "Remove from Desk");
+    b.run(400.0);
+    b.press(REMOVES);
+    b.until("it is gone", |s| s.says(".need-chose") == "Removed from Desk");
+    let there = |s: &Screen| s.folder().join(".agents/skills/notes/SKILL.md").exists();
+    assert_eq!((there(&a), there(&b), b.all(".skill").len()), (false, true, 1));
+}
+
+/// Home, project, project in git and plugin, each open, and then gone.
+#[test]
+fn a_skill_that_is_open_or_gone_keeps_the_edges_of_the_page() {
+    let (mut s, _) = shop(1);
+    s.until("both", |s| s.all(".skill").len() == 2);
+    let holds = |s: &mut Screen, name: &str| {
+        for wide in WIDE {
+            s.window.ui.set_viewport(wide, 1400.0, 1.0);
+            s.run(400.0);
+            let page = s.one(".set-page");
+            s.one_edge(page, "nothing", &format!("{name} at {wide}"));
+        }
+        s.window.ui.set_viewport(1440.0, 1400.0, 1.0);
+        s.run(400.0);
+    };
+    opened(&mut s, "notes");
+    s.until("what one can do", |s| s.all(REMOVES).len() == 1);
+    holds(&mut s, "open");
+    s.press(REMOVES);
+    s.until("it is gone", |s| s.says(".need-chose") == "Removed");
+    holds(&mut s, "gone");
+    list(&mut s, "general");
+    list(&mut s, "connected");
+    s.until("at the end", |s| s.all("#skills-gone").len() == 1);
+    s.press("#skills-gone");
+    holds(&mut s, "earlier");
+}
+
+/// `NOVA_PICTURES=<folder>`: before and after, in Night and Ultra black, wide and narrow.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_skills_that_come_and_go() {
+    let shoots = |s: &mut Screen, name: &str| {
+        for dark in ["night", "black"] {
+            assert!(s.window.nova.act(|d| d.set("frame", dark)));
+            s.over_nothing();
+            s.shots(&format!("skills-{name}-{dark}"), &[(480.0, 900.0), (1440.0, 900.0)], 500.0);
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.run(400.0);
+    };
+    let (mut s, work) = shop(2);
+    let long = "receipts-of-the-whole-year-by-month-and-by-shop";
+    cookbook::put(&work, long, "Sort what was paid in every month by the shop and by the kind, and say what is missing.");
+    for args in [&["init", "-q"][..], &["add", ".agents/skills/hours-01"]] {
+        assert!(std::process::Command::new("git").args(args).current_dir(&work).status().unwrap().success());
+    }
+    with_plugin_skill(&mut s);
+    s.until("all", |s| s.all(".skill").len() == 5);
+    shoots(&mut s, "all");
+    for name in ["cup", "hours-01", "notes", long] {
+        opened(&mut s, name);
+        s.until("its lines", |s| name == "cup" || s.all(REMOVES).len() == 1);
+        shoots(&mut s, &format!("open-{}", &name[..3]));
+    }
+    for name in ["hours-01", long] {
+        if s.all(REMOVES).is_empty() || !s.says(".skill.open").starts_with(name) {
+            opened(&mut s, name);
+            s.until("its lines", |s| s.all(REMOVES).len() == 1);
+            s.run(400.0);
+        }
+        s.press(REMOVES);
+        s.until("it is gone", |s| s.all(".skill.open").is_empty() && !s.says(".need-chose").contains("Removing"));
+    }
+    shoots(&mut s, "removed");
+    list(&mut s, "general");
+    list(&mut s, "connected");
+    s.until("at the end", |s| s.all("#skills-gone").len() == 1);
+    shoots(&mut s, "earlier");
+    s.press("#skills-gone");
+    shoots(&mut s, "earlier-open");
 }
 
 /// 25 December: "General seems a little bit small, missing some information there."
