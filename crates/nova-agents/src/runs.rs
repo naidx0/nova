@@ -244,8 +244,13 @@ pub struct Look {
     doors: Doors,
 }
 
+/// How often the system was asked for all that runs. For tests.
+#[doc(hidden)]
+pub static LOOKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 impl Look {
     pub fn now() -> Self {
+        LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self {
             #[cfg(target_os = "macos")]
             asked: Instant::now(),

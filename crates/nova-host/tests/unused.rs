@@ -131,3 +131,107 @@ async fn words_that_were_typed_on_a_phone_without_a_line_bring_it_back_for_both(
     w.until("it is back", |w| !w.thing(old).settled).await;
     phone.until("it is back there too", |w| !w.thing(old).settled).await;
 }
+
+/// What is old and held by something is asked about for hours, and that costs next to nothing: no byte is written, and the
+/// system is not asked for all of its programs each time. The numbers for 2,000 sessions, an hour in twelve seconds, beside
+/// those of an engine that never puts anything away:
+/// `NOVA_TABLE=1 cargo nextest run --release -p nova-host -E 'test(costs_next_to_nothing)' --no-capture`.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_is_held_costs_next_to_nothing() {
+    use nova_agents::runs;
+    use nova_store::{Keep, Store};
+    use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+
+    let table = std::env::var_os("NOVA_TABLE").is_some();
+    let (many, tick, hour) = if table { (2_000, 100, 12_000) } else { (100, 5, 1_000) };
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("nova.db");
+    let mut runs = vec![];
+    {
+        let mut store = Store::open(&file).unwrap();
+        let space = WorkspaceId::new();
+        store
+            .write(Keep::Disk, |w| {
+                for n in 0..many {
+                    let mut it =
+                        Thing::new(ThingId::new(), space, Kind::Thread { pick: None }, format!("Orders {n}"), w.now);
+                    (it.settled, it.pinned, it.mark) = (n >= 50, n < 40, Mark::Seen);
+                    if (40..50).contains(&n) {
+                        runs.push(it.id);
+                    }
+                    w.put_thing(it)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    struct Ends(Vec<std::process::Child>);
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            for it in &mut self.0 {
+                let _ = it.kill();
+                let _ = it.wait();
+            }
+        }
+    }
+    let sleeps = |id: &ThingId| Command::new("sleep").arg("600").env(runs::SESSION, id.to_string()).spawn().unwrap();
+    let _programs = Ends(runs.iter().map(sleeps).collect());
+
+    let limits = Limits { tick: Duration::from_millis(tick), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[], limits);
+    let mut w = Window::open(folder.path());
+    uses(&w, vec![]);
+    let used = session(&mut w).await;
+    w.until("its name", |w| w.nova.is_some()).await;
+    let nova = w.nova.unwrap();
+    // The processor of this program in ms, and what it wrote.
+    let spent = || {
+        let stat = fs::read_to_string("/proc/self/stat").unwrap();
+        let part: Vec<u64> =
+            stat.rsplit(')').next().unwrap().split_whitespace().filter_map(|it| it.parse().ok()).collect();
+        let io = fs::read_to_string("/proc/self/io").unwrap();
+        let wrote = io.lines().find_map(|it| it.strip_prefix("write_bytes: ")).unwrap().parse::<u64>().unwrap();
+        // The letter of its state is no number, so these are the 14th and the 15th.
+        ((part[10] + part[11]) * 10, wrote)
+    };
+    let on_disk = || -> Vec<(PathBuf, u64, SystemTime)> {
+        let (mut all, mut folders) = (vec![], vec![folder.path().to_owned()]);
+        while let Some(at) = folders.pop() {
+            for it in fs::read_dir(at).unwrap().map(|it| it.unwrap()) {
+                let is = it.metadata().unwrap();
+                if is.is_dir() {
+                    folders.push(it.path())
+                } else {
+                    all.push((it.path(), is.len(), is.modified().unwrap()))
+                }
+            }
+        }
+        all.sort();
+        all
+    };
+    let mut asked = vec![];
+    for hours in [0, 12] {
+        w.ok(Act::Tidy { id: nova, tidy: Tidy { hours, at: 1 + Ms::from(hours) } }).await;
+        there(&mut w, used, 12).await;
+        later(13 * HOUR);
+        there(&mut w, used, 20).await;
+        // What the window said last is written.
+        w.wait(1_500).await;
+        let (before, kept, looks) = (spent(), on_disk(), runs::LOOKS.load(Relaxed));
+        w.wait(hour).await;
+        let (after, looks) = (spent(), runs::LOOKS.load(Relaxed) - looks);
+        if table {
+            println!(
+                "after {hours} hours: {} ms of processor, {} bytes, {looks} times all programs",
+                after.0 - before.0,
+                after.1 - before.1
+            );
+        }
+        assert_eq!(on_disk(), kept, "with {hours}");
+        asked.push(looks);
+    }
+    assert!(runs.iter().all(|it| !w.thing(*it).settled));
+    let looks = asked[1] - asked[0];
+    assert!((1..=6).contains(&looks), "{asked:?} times in an hour and more");
+}
