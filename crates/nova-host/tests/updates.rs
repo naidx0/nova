@@ -1700,6 +1700,27 @@ async fn a_command_that_a_session_left_running_is_not_ended_for_an_update() {
     there.until("1.1.0").await;
 }
 
+/// The same when the disk does not give the step that says for whom the command runs.
+#[tokio::test]
+async fn a_command_of_which_nobody_can_read_whose_it_is_is_not_ended_for_an_update() {
+    let mut there = There::new("", &[("1.1.0", 30, "")]);
+    let go = there.at("go").display().to_string();
+    there.limits.idle = Duration::from_secs(600);
+    let mut w = there.fresh("nova", LATER, "made", &[]).await;
+    assert_eq!(there.info(&mut w).await.version.as_deref(), Some("1.0.0"));
+    let thread = w.thread_with(pick_of("made")).await;
+    w.say(thread, &format!("runs {go}")).await;
+    w.ended(thread, 1).await;
+    let db = rusqlite::Connection::open(there.at("nova").join("nova.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    assert!(db.execute("UPDATE items SET json = 'broken'", []).unwrap() > 0);
+    w.send(Up::Get { id: 8, get: Get::Renew("made".into()) });
+    let words = "Version 1.1.0 comes as soon as nothing works with this one.";
+    w.until("it says why not now", |w| w.renewals.last().is_some_and(|it| it.stuck == words)).await;
+    assert!(!there.at("go.done").exists());
+    there.stays("1.0.0").await;
+}
+
 /// The time that a program has to start began while a newer one still took its place, so the message was not sent.
 #[tokio::test]
 async fn a_message_that_comes_while_the_program_is_changed_is_answered_by_the_newer_one() {
