@@ -955,3 +955,24 @@ fn of_server(
         </div>
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The words said "Another computer" and the sign beside them was a phone.
+    #[test]
+    fn a_computer_that_only_uses_this_one_has_the_sign_of_a_computer() {
+        let mut desk = Desk::open([], 0, [0; 16]);
+        desk.link(HERE);
+        let device = |at: u8, name: &str| nova_model::health::Device {
+            id: format!("{at:02x}").repeat(32),
+            name: name.into(),
+            here: false,
+            heard: 0,
+        };
+        desk.hear(HERE, nova_model::Down::Devices(vec![device(1, "iPhone"), device(2, "window")]));
+        let sign = |at: u8| picture(&desk, Row::Phone([at; 32]), None).0;
+        assert_eq!((sign(1), sign(2)), (Icon::Phone, marks::computer(Default::default())));
+    }
+}

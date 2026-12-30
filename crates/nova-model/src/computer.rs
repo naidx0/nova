@@ -279,6 +279,12 @@ mod tests {
         assert_eq!(apart(&[(Some("🏠"), "Desktop"), (Some("🏢"), "Desktop"), desktop]), ["🏠", "🏢", "Desktop"]);
         assert_eq!(apart(&[(Some("🏠"), "Desktop"), (Some("🏠"), "MacBook")]), ["🏠", "🏠 2"]);
         assert_eq!(apart(&[]), [""; 0]);
+        let long = (None, "Workshop in the yard");
+        assert_eq!(
+            apart(&[long, long]),
+            ["Workshop in the yard", "Workshop in the yard 2"],
+            "a whole name stays whole"
+        );
     }
 
     #[test]

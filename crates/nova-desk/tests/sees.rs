@@ -12981,6 +12981,33 @@ fn what_is_only_on_another_computer_is_said_with_the_name_of_that() {
     assert!(besides.contains(&format!("Devin on {on}")), "{besides:?}");
 }
 
+/// Whoever has two of one make never gives them names, and each asks to be let in as "Mac mini".
+#[test]
+fn two_computers_of_one_name_are_told_apart_wherever_one_is_named() {
+    let mut w = World::new(3);
+    for at in [0, 1] {
+        w.all[at].me.name = "Mac mini".into();
+    }
+    w.app = App::here(3, 1);
+    w.rest();
+    let named = |w: &World| w.app.desk.computers().iter().map(|it| it.name.to_owned()).collect::<Vec<_>>();
+    // In the order of their ids, as in one word, and so the same on every device.
+    let first = usize::from(w.all[1].me.id < w.all[0].me.id);
+    let mut all = ["Mac mini", "Mac mini 2", "PC 2"].map(String::from);
+    all[..2].rotate_left(first);
+    assert_eq!(named(&w), all);
+    assert_eq!(["Mini", "Mini 2"][usize::from(first != 0)], w.app.desk.nick(0));
+    let d = &w.app.desk;
+    assert_eq!((d.computer_of(0), d.computer_of(1)), (Some(&*all[0]), Some(&*all[1])));
+    // What is kept is known in the same way before they answer.
+    w.app.close_and_open(&mut w.all);
+    assert_eq!(named(&w), all);
+    w.rest();
+    // One of them goes, and the other has its name for itself again.
+    w.app.desk.forget_computer(&road(1));
+    assert_eq!(named(&w), ["Mac mini", "PC 2"]);
+}
+
 /// What agents may do was chosen again at the computer while this device was away. The choice from here comes too late.
 #[test]
 fn a_choice_of_rights_that_comes_too_late_says_so_and_shows_what_counts() {
