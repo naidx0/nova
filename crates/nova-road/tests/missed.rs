@@ -99,6 +99,8 @@ struct Window {
     /// How often its line broke, how many answers left a hole, and the most items of one answer.
     seen: [usize; 3],
     end: u64,
+    /// Pages that were asked for, their bytes, and those of the largest.
+    older: [usize; 3],
     /// These began anew, as when their engine started again before all of an answer was here. Nobody can stay there.
     void: HashSet<ThingId>,
 }
@@ -108,7 +110,7 @@ impl Window {
         let mut desk = Desk::open([], 1_750_000_000_000, [luck; 16]);
         desk.link("web");
         let (up, down) = nova_link::connect(road, "storm");
-        let mut it = Self { desk, up, down, seen: [0; 3], end: 0, void: HashSet::new() };
+        let mut it = Self { desk, up, down, seen: [0; 3], end: 0, older: [0; 3], void: HashSet::new() };
         it.says();
         it
     }
@@ -122,6 +124,12 @@ impl Window {
     }
 
     fn hears(&mut self, down: Down) {
+        if let Down::Got { got: Ok(Got::Older { items, .. }), .. } = &down
+            && !items.is_empty()
+        {
+            let bytes = serde_json::to_vec(&down).unwrap().len();
+            self.older = [self.older[0] + 1, self.older[1] + bytes, self.older[2].max(bytes)];
+        }
         match &down {
             Down::Bye { .. } => self.seen[0] += 1,
             Down::Items { items, older: Some(_), anew, .. } => {
@@ -400,4 +408,67 @@ fn after_long_breaks_a_talk_is_whole_and_who_reads_further_up_stays_there() {
         "{rounds} rounds: {breaks} breaks, {holes} holes, {stayed} looks at the row that is read, {most:?} items at most"
     );
     assert!(rounds < 12 || holes > 3 && stayed > 3, "nothing was left out, so nothing was tried");
+}
+
+/// Who read further up in a talk and comes back after 3,000 steps gets what lies between by itself. A phone gets it without
+/// what the steps said, and in pages that hold up nothing for longer than any other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_phone_that_missed_thousands_of_steps_gets_them_without_what_they_said() {
+    let folder = tempfile::tempdir().unwrap();
+    let (space, talk) = (WorkspaceId::new(), ThingId::new());
+    let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+    let steps = |store: &mut Store, all: std::ops::Range<usize>| {
+        let step = |n: usize| {
+            let out = format!("test part_{n} ... ok, it took {} ms\n", n * 37 % 911).repeat(30);
+            let target = format!("src/part_{n}.rs");
+            let call =
+                Call { tool: Tool::Run, target, result: "ok".into(), out, state: CallState::Done, ..Call::default() };
+            if n % 100 == 99 { Body::Ended(Ended { why: Why::Done, ..Ended::default() }) } else { Body::Call(call) }
+        };
+        let add = |w: &mut nova_store::Write| {
+            all.clone().try_for_each(|n| w.add(talk, ItemId::new(), None, step(n)).map(drop))
+        };
+        store.write(Keep::Soon, add).unwrap();
+    };
+    store
+        .write(Keep::Soon, |w| {
+            w.put_workspace(Workspace::new(space, "Work".into(), None, 1))?;
+            let kind = Kind::Thread { pick: Some(Pick { agent: "pretend".into(), model: None, effort: None }) };
+            w.put_thing(Thing::new(talk, space, kind, "Session".into(), 1)).map(drop)
+        })
+        .unwrap();
+    steps(&mut store, 0..300);
+    drop(store);
+    let engine = start(folder.path());
+    let mut both = [false, true].map(|less| {
+        let mut w = Window::new(Local::of(folder.path()).unwrap(), 1 + u8::from(less));
+        if less {
+            w.desk.asks_for_less();
+        }
+        w
+    });
+    for w in &mut both {
+        w.until("the list", |w| w.desk.thing(talk).is_some()).await;
+        w.desk.go(View::Thing(talk));
+        w.says();
+        w.until("the talk", |w| w.rows(talk).len() > 0).await;
+        w.rests(100).await;
+        w.desk.reads_above(talk, true);
+        w.older = [0; 3];
+    }
+    drop(engine);
+    steps(&mut Store::open(&folder.path().join("nova.db")).unwrap(), 300..3_300);
+    let _engine = start(folder.path());
+    let mut took = vec![];
+    for w in &mut both {
+        w.until("its end", |w| w.seen[1] > 0).await;
+        w.until("all that lay between", |w| w.desk.is_all_here(talk)).await;
+        w.rests(400).await;
+        took.push(w.older);
+    }
+    println!("pages, bytes and the largest page: a window {:?}, a phone {:?}", took[0], took[1]);
+    let [[_, all, _], [_, few, largest]] = took[..] else { panic!("two") };
+    assert!(few * 3 < all && largest < 100_000, "{took:?}");
+    let rows = |w: &Window| w.desk.talk(talk).map(|it| (it.id, it.inside, it.wrong)).collect::<Vec<_>>();
+    assert_eq!(rows(&both[0]), rows(&both[1]));
 }

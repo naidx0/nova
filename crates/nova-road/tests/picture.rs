@@ -457,3 +457,82 @@ fn a_phone_asks_for_all_that_a_step_said_when_it_is_opened() {
     }
     assert!(opened.len() > 100 && fetched > 20, "{} presses asked {fetched} times", opened.len());
 }
+
+/// An answer ends where it is long enough, and now and then there is none. What did not come is asked for again, or its row says
+/// where it is, and never that it is on its way for good.
+#[test]
+fn what_a_step_said_comes_in_several_answers_and_after_one_that_failed() {
+    let mut w = Seen::new();
+    w.app.desk.asks_for_less();
+    let space = w.all[0].spaces()[0];
+    let t = w.all[0].thread(space, "Long");
+    let out = |n: usize| (0..60).map(|line| format!("run {n} line {line}\n")).collect::<String>();
+    // Six times the same, so one row stands for all of them.
+    for n in 0..200 {
+        let target = if n < 6 { "cargo test".into() } else { format!("part {n}") };
+        let call = Call {
+            tool: Tool::Run,
+            state: CallState::Done,
+            result: "ok".into(),
+            target,
+            out: out(n),
+            ..Call::default()
+        };
+        w.all[0].add(t, Body::Call(call));
+    }
+    w.all[0].add(t, Body::Ended(Ended { why: Why::Done, ..Ended::default() }));
+    w.rest();
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    let row = |w: &Seen, says: &str| {
+        let (view, _) = tab::with_saved(&w.app.desk, &mut tab::Pictures::default(), &mut vec![]);
+        let all = view.whole()["rows"].as_array().unwrap().clone();
+        all.into_iter().find(|it| it["thing"].as_str().is_some_and(|it| it.contains(says)))
+    };
+    // Everything that stands for others is opened until the steps are there.
+    while row(&w, "cargo test").is_none() || row(&w, "part 8").is_none() {
+        let shut = |it: &nova_desk::Row| match it.is {
+            Is::Fold { open, .. } | Is::Chapter { open, .. } | Is::Rest { open, .. } | Is::Quiet { open, .. } => !open,
+            _ => false,
+        };
+        let id = w.app.desk.talk(t).find(shut).expect("something to open").id;
+        w.app.desk.unfold(t, id);
+        w.rest();
+    }
+    let id = |w: &Seen, says: &str| {
+        let of = |it: &nova_desk::Row| matches!(&it.is, Is::Work(it) if it.thing.contains(says));
+        w.app.desk.talk(t).find(of).expect("the step").id
+    };
+    // One item in each answer, as when what they said is long.
+    w.all[0].page = 1;
+    let several = id(&w, "cargo test");
+    w.app.desk.unfold(t, several);
+    w.rest();
+    let is = row(&w, "cargo test").unwrap();
+    let said = is["out"].as_str().unwrap();
+    assert!(is["comes"].is_null() && (0..6).all(|n| said.contains(&format!("run {n} line 0\n"))), "{is}");
+
+    w.all[0].refuses = true;
+    let one = id(&w, "part 8");
+    w.app.desk.unfold(t, one);
+    w.app.ups.clear();
+    w.rest();
+    let asked = |w: &Seen| {
+        w.app.ups.iter().filter(|up| matches!(up, Up::Get { get: Get::Older { count: 1.., .. }, .. })).count()
+    };
+    let is = row(&w, "part 8").unwrap();
+    assert_eq!(
+        (asked(&w), &is["comes"], &is["kept"]),
+        (1, &json!(59), &json!(true)),
+        "once, and it says where the rest is"
+    );
+    assert!(is["out"].as_str().unwrap().contains("run 8 line 59"));
+    w.all[0].refuses = false;
+    w.app.desk.unfold(t, one);
+    w.rest();
+    assert_eq!(asked(&w), 1, "nobody asks for a step that is shut");
+    w.app.desk.unfold(t, one);
+    w.rest();
+    let is = row(&w, "part 8").unwrap();
+    assert!(is["comes"].is_null() && is["out"].as_str().unwrap().contains("run 8 line 0\n"), "{is}");
+}

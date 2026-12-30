@@ -60,6 +60,8 @@ pub struct Engine {
     pub part: usize,
     /// It never gives more items than this at once, so that threads have holes and older pages without being long.
     pub page: usize,
+    /// It has no answer for who asks for older items.
+    pub refuses: bool,
     /// How often it left out what lies between what a window had and the newest page.
     pub holes: usize,
     /// Every message it took, also in a file that was put away since.
@@ -179,6 +181,7 @@ impl Engine {
             part: 1000,
             holes: 0,
             page: 1000,
+            refuses: false,
             taken: vec![],
             agents: vec![],
             hows: vec![],
@@ -599,6 +602,11 @@ impl Engine {
                     });
                     let got = got.ok_or(No { code: NoCode::Invalid, words: "Update Nova on this computer.".into() });
                     line.down.push_back(Down::Got { id, got });
+                    return true;
+                }
+                if self.refuses && matches!(get, Get::Older { count: 1.., .. }) {
+                    let no = No { code: NoCode::Failed, words: "The disk did not answer.".into() };
+                    line.down.push_back(Down::Got { id, got: Err(no) });
                     return true;
                 }
                 let got = match get {
