@@ -2,6 +2,7 @@
 
 mod world;
 
+mod books;
 mod both;
 mod copies;
 mod folder;

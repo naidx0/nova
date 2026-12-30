@@ -536,6 +536,68 @@ async fn back_with_the_one_before_its_program_hears_what_was_said_meanwhile() {
     assert!(t.of_a.none());
 }
 
+/// Nothing runs on in it, so its program ended when the other one came. The next one goes on with the old talk: what it is
+/// told at its start stays the same letter for letter, for Claude Code keeps to what it heard there first, some agents
+/// cannot be told anything there, and for all others their provider would read the whole talk anew.
+#[tokio::test]
+async fn whoever_goes_on_with_its_talk_hears_with_the_next_message_what_was_said_meanwhile() {
+    let mut t = at_work().await;
+    let (w, thing, a, b) = (&mut t.w, t.thing, of("a", "opus"), of("b", "sonnet"));
+    t.a.end(t.first, Why::Done).await;
+    w.ended(thing, 1).await;
+    w.ok(say_as(thing, "paint it blue", &b, How::Next).1).await;
+    t.of_b.next().await.answer("Blue it is.").await;
+    w.ended(thing, 2).await;
+
+    w.ok(say_as(thing, "and now?", &a, How::Next).1).await;
+    let mut p = t.of_a.next().await;
+    assert_eq!((p.resume.as_deref(), &p.about), (Some("a-talk"), &t.a.about));
+    let (key, text, _) = prompt(&mut p).await;
+    assert!(text.contains("Person: paint it blue") && text.contains("Agent: Blue it is."), "{text}");
+    assert!(!text.contains("I begin with the door."), "it knows that: {text}");
+    assert!(text.ends_with("This is for you now:\n\nand now?"), "where the old words end: {text}");
+    p.end(key, Why::Done).await;
+    w.ended(thing, 3).await;
+
+    w.ok(say_as(thing, "go on", &a, How::Next).1).await;
+    let (key, text, _) = prompt(&mut p).await;
+    assert_eq!(text, "go on", "it was told once");
+    p.end(key, Why::Done).await;
+    w.ended(thing, 4).await;
+    assert!(t.of_a.none());
+}
+
+/// A program takes all that stands behind `/` for its own words, and nothing for a command that does not begin with it. And
+/// a message that did not reach it took nothing there.
+#[tokio::test]
+async fn what_was_said_meanwhile_waits_for_a_message_that_can_bring_it() {
+    let mut t = at_work().await;
+    let (w, thing, a, b) = (&mut t.w, t.thing, of("a", "opus"), of("b", "sonnet"));
+    t.a.end(t.first, Why::Done).await;
+    w.ended(thing, 1).await;
+    w.ok(say_as(thing, "paint it blue", &b, How::Next).1).await;
+    t.of_b.next().await.answer("Blue it is.").await;
+    w.ended(thing, 2).await;
+
+    w.ok(say_as(thing, "/compact", &a, How::Next).1).await;
+    let mut p = t.of_a.next().await;
+    let (key, text, _) = prompt(&mut p).await;
+    assert_eq!(text, "/compact");
+    p.end(key, Why::Done).await;
+    w.ended(thing, 3).await;
+
+    // Its program ends before it said that it has it.
+    w.ok(say_as(thing, "and now?", &a, How::Next).1).await;
+    let told = p.hear().await;
+    assert!(matches!(&told, Tell::Say { text, .. } if text.contains("Blue it is.")), "{told:?}");
+    p.tell(Event::Gone(Why::Failed("it ended by itself".into()))).await;
+    w.ended(thing, 4).await;
+
+    w.ok(say_as(thing, "once more", &a, How::Next).1).await;
+    let (_, text, _) = prompt(&mut t.of_a.next().await).await;
+    assert!(text.contains("Agent: Blue it is.") && text.ends_with("\n\nonce more"), "{text}");
+}
+
 /// The old one is dead or alive, the engine is killed at any moment: the task goes on once, and no message is lost.
 #[tokio::test]
 async fn a_storm_of_choices_and_dead_engines_loses_nothing_and_answers_nothing_twice() {
@@ -853,7 +915,7 @@ async fn a_storm_of_switches_cuts_off_no_command_that_was_known_to_run() {
                 prompt(&mut t.a).await
             }
         };
-        assert_eq!((&*text, &pick), (TAKES_OVER, &last), "round {n}");
+        assert!(text.ends_with(TAKES_OVER) && pick == last, "round {n}: {text}");
         (now, at_it) = (key, pick);
     }
     assert!(handed > 10 && finished > 40, "{handed} switches, {finished} commands");

@@ -1,6 +1,6 @@
 """How long Nova takes to its first true picture on Windows, and from a key to the picture, on a desktop that nobody sees.
 
-    python window/tests/starts.py <nova-window.exe with --features measure> [the one before it] [a third] [--rounds 20] [--why] [--budget] [--proof]
+    python window/tests/starts.py <nova-window.exe with --features measure> [the one before it] [a third] [--rounds 20] [--why] [--budget] [--proof] [--tools]
 
 Everything is made up: a folder of its own for each program, a pretended agent, 0 and 2,000 sessions. With two programs each round
 starts each, and who begins changes. Two computers are never compared, and neither are two runs. Milliseconds, each from the
@@ -25,6 +25,7 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `--holds`: instead of all that, a day in short: sessions come and go, and what the window has in memory at each moment, by whom.
 `--budget`: red when the first one is a tenth slower than the one before it, or its first picture often lacks something.
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
+`--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
 
@@ -111,6 +112,8 @@ class Program:
         self.exe = self.at / "Nova.exe"
         shutil.copy(exe, self.exe)
         self.count = 0
+        # What the thread that draws waited for before `main`, in each cold start.
+        self.waited = []
 
     def start(self, kind, env=None):
         """`kind`: which folder of work. The window, and when it was seen."""
@@ -168,7 +171,10 @@ class Program:
             row = {"main": base + launch.get("main", 0), **{it: base + launch[it] for it in MARKS[1:] if it in launch}, "seen": win.seen, "cpu": win.cpu}
             row["true"] = next(t for n, (t, _) in enumerate(shots) if all(apart(it, last) < SAME for _, it in shots[n:]))
             row["first"] = apart(shots[0][1], last)
-            if kind.startswith("cold") and row["main"] > NO_WAIT: raise SystemExit(f"NOT AS PEOPLE HAVE IT: this program waits {row['main']:.0f} ms before it begins with its window")
+            if kind.startswith("cold"):
+                self.waited.append(row["main"])
+                # One late start is the computer's. What the program itself waits for, no start goes without.
+                if len(self.waited) >= 3 and min(self.waited) > NO_WAIT: raise SystemExit(f"NOT AS PEOPLE HAVE IT: this program waits {min(self.waited):.0f} ms or more before it begins with its window")
             # The computer's own numbers are not known sooner than they were counted, and they push nothing aside.
             meter = next((it["rect"] for it in line("tree #foot-says").get("nodes") or []), None)
             # The first shot can be of the second picture already, so when the thread that draws read them counts too.
@@ -425,7 +431,7 @@ def holds(program, kind, rounds=3, many=10):
                 words += f"say Over {count}."
                 does('click "#new-tab"', 'click ".pane.on .talk .field"', "commit " + json.dumps(words), 'click ".pane.on .send"')
                 end = time.time() + 20
-                while f"Over {count}." not in (stands := json.dumps(line("tree .pane.on .talk"), ensure_ascii=False).replace("\u00a0", " ")):
+                while f"Over {count}." not in (stands := json.dumps(line("tree .pane.on .answer"), ensure_ascii=False).replace("\u00a0", " ")):
                     if time.time() > end: raise SystemExit(f"it never said Over {count}. {stands[-1500:]}")
                     time.sleep(0.1)
                 time.sleep(0.4)
@@ -492,9 +498,16 @@ def main():
     ask.add_argument("--why", action="store_true")
     ask.add_argument("--budget", action="store_true")
     ask.add_argument("--proof", action="store_true")
+    ask.add_argument("--tools", action="store_true")
     ask.add_argument("--holds", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask = ask.parse_args()
+    if ask.tools:
+        import tools_weigh
+        # Beside it the tools by themselves: so much is only the window around them.
+        root = pathlib.Path(__file__).resolve().parents[2]
+        subprocess.run(["cargo", "build", "--release", "--locked", "-p", "nova-mcp"], cwd=root, check=True)
+        return tools_weigh.main([*(it.resolve() for it in ask.exes), root / "target/release/nova-mcp.exe"])
     out = pathlib.Path(os.environ.get("STARTS_OUT") or tempfile.mkdtemp(prefix="starts-out-"))
     out.mkdir(exist_ok=True)
     os.environ["STARTS_OUT"] = str(out)

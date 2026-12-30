@@ -190,6 +190,13 @@ pub struct Limits {
     pub calm: fn(f32) -> bool,
     /// Whether there is room for such a program.
     pub spare: fn() -> bool,
+    /// Whether this computer runs short of memory, when it did or did not at the last look. Then fewer programs stay ready.
+    pub short: fn(bool) -> bool,
+    /// And none of them stays without work for longer than this, unless somebody looks at it.
+    pub tight: Duration,
+    /// Something runs on for a program that does not say so itself: when the system is asked again. Each time all programs of
+    /// this computer are read.
+    pub again: Duration,
     /// How many more helpers there is room for beside so many. Two always work.
     pub helpers: fn(&mut load::Room, usize) -> Option<usize>,
     /// How the programs of the agents are kept up to date. Nothing: Nova never touches them.
@@ -236,6 +243,10 @@ impl Default for Limits {
             logs: Duration::from_secs(10 * 60),
             calm: logs::calm,
             spare: load::spare,
+            // Only the real engine asks: see `program`.
+            short: |_| false,
+            tight: Duration::from_secs(60),
+            again: Duration::from_secs(60),
             helpers: load::Room::fits,
             renews: None,
             awake: None,
@@ -340,6 +351,8 @@ struct Host {
     wanted: watch::Sender<bool>,
     /// Whose programs are there without work, the longest first. Told also when a window looks at something else.
     ready: watch::Sender<Vec<ThingId>>,
+    /// Memory was short at the last look, see `feels`.
+    short: AtomicBool,
     left: Notify,
     control: decisions::Control,
     pub(crate) inbox: brain::Inbox,
@@ -366,6 +379,8 @@ struct Host {
 struct Core {
     store: Store,
     windows: HashMap<u64, Window>,
+    /// What the windows on other computers have of the sessions that work.
+    told: nova_link::Told,
     steps: Steps,
     works: awake::Works,
     prints: prints::Prints,
@@ -427,6 +442,8 @@ struct Window {
     small: bool,
     watches: bool,
     short_times: bool,
+    /// It gets only what changed in a row: see `Core::told`.
+    changes: bool,
     open: HashSet<ThingId>,
     /// Pages that are alive there.
     pages: Vec<ThingId>,
@@ -537,6 +554,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         core: Mutex::new(Core {
             store,
             windows: HashMap::new(),
+            told: nova_link::Told::default(),
             steps: Steps::default(),
             works: Default::default(),
             prints: prints::Prints::default(),
@@ -580,6 +598,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         copying: Mutex::default(),
         wanted: watch::Sender::new(false),
         ready: watch::Sender::default(),
+        short: AtomicBool::new(false),
         left: Notify::new(),
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
@@ -877,7 +896,7 @@ async fn first(
 async fn listen(
     host: &Arc<Host>,
     id: u64,
-    nova_link::Greeting::Hello { protocol, window: name, short_times }: nova_link::Greeting,
+    nova_link::Greeting::Hello { protocol, window: name, short_times, changes }: nova_link::Greeting,
     ear: &mut Ear,
     line: &Line,
     (guest, device): From,
@@ -912,6 +931,7 @@ async fn listen(
         small: name == nova_model::SMALL,
         watches: false,
         short_times: short_times && device.is_some() && person.is_none(),
+        changes: changes && device.is_some() && person.is_none(),
         open: HashSet::new(),
         pages: vec![],
         keeps: None,
@@ -1256,6 +1276,9 @@ impl Host {
                 }
                 say_rows(line, since, rev, rows, anew);
                 window.watches = true;
+                if window.changes {
+                    core.told.forget();
+                }
                 if !guest {
                     say(line, &Down::Devices(core.devices.clone()));
                     say(line, &Down::Plans(core.plans.clone()));
@@ -2160,7 +2183,8 @@ impl Core {
         if !self.windows.values().any(&to) {
             return;
         }
-        let (mut full, mut short) = (None, None);
+        let (mut full, mut short, mut changed) = (None, None, None);
+        let told = &mut self.told;
         // What is said in a talk goes past a long list. What its row says stays behind it: see `say_ahead`.
         let talk = matches!(down, Down::Items { .. } | Down::Grow { .. });
         let words = |down| Out::words(down).map(|out| if talk { out.ahead() } else { out });
@@ -2170,7 +2194,9 @@ impl Core {
             } else if let Some(guest) = &mut window.guest {
                 guest.news(&window.line, down)
             } else {
-                let small = if window.short_times {
+                let small = if window.changes {
+                    changed.get_or_insert_with(|| told.tell(down)).as_ref()
+                } else if window.short_times {
                     short.get_or_insert_with(|| Out::short_times(down)).as_ref()
                 } else {
                     None

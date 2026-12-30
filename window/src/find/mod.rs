@@ -354,6 +354,7 @@ fn go(nova: &mut Nova, hit: Hit) {
         Hit::Made(id) => library::opens_made(nova, id),
         Hit::Do(it) => match it.does {
             Doable::Run(nova_desk::Command::Control) => control::front(nova),
+            Doable::Run(nova_desk::Command::Inbox) => return control::beside::come(nova),
             Doable::Run(command) => nova.act(|d| d.run(command)),
             Doable::CloseAll => nova.act(Desk::close_all),
             Doable::Terminal => {

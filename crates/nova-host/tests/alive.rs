@@ -1,0 +1,630 @@
+//! How many programs of agents live while nothing happens, for how long after their last use, and when one goes.
+#![allow(clippy::unwrap_used)]
+
+use crate::{desk, leave::Asks};
+
+use desk::{puppet::*, *};
+use nova_agents::{Agent, Event, Later, Session, Start, Tell};
+use nova_host::Limits;
+use nova_model::*;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+    time::{Duration, Instant},
+};
+use tokio::{sync::mpsc, time::timeout};
+
+/// One program: whose it is, when its last turn ended and when it went.
+struct Life {
+    agent: String,
+    rests: Instant,
+    gone: Option<Instant>,
+    resumed: bool,
+}
+
+type Lives = Arc<Mutex<Vec<Life>>>;
+
+/// An agent whose program lives as the real one does and whose turns are short. It says what it left running where the real
+/// one says it.
+struct Counted {
+    name: String,
+    says_left: bool,
+    lives: Lives,
+}
+
+impl Agent for Counted {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn says_what_it_left(&self) -> bool {
+        self.says_left
+    }
+
+    fn holds(&self, _: Rights) -> bool {
+        true
+    }
+
+    fn look(&self) -> Later<'_, AgentInfo> {
+        let can = Can { resume: true, ..Can::default() };
+        let (name, label) = (self.name.clone(), self.name.clone());
+        Box::pin(async move { AgentInfo { name, label, signed_in: Some(true), can, ..AgentInfo::default() } })
+    }
+
+    fn start(&self, start: Start) -> Later<'_, Session> {
+        Box::pin(async move {
+            let ((tell, mut told), (events, heard)) = (mpsc::channel(8), mpsc::channel(64));
+            let (now, lives, says_left) = (Instant::now(), self.lives.clone(), self.says_left);
+            let at = {
+                let mut all = lives.lock().unwrap();
+                let agent = self.name.clone();
+                all.push(Life { agent, rests: now, gone: None, resumed: start.resume.is_some() });
+                all.len() - 1
+            };
+            let _ = events.send(Event::Ready { resume: Some("a-talk".into()), model: None }).await;
+            tokio::spawn(async move {
+                while let Some(told) = told.recv().await {
+                    let Tell::Say { key, text, .. } = told else { continue };
+                    let _ = events.send(Event::Began(Some(key.clone()))).await;
+                    if text.contains("test it") {
+                        let call = Call { tool: Tool::Run, target: "cargo test".into(), ..Call::default() };
+                        for state in [CallState::Running, CallState::Done] {
+                            let call = Call { state, ..call.clone() };
+                            let _ = events.send(Event::Call { part: "c".into(), call }).await;
+                        }
+                    }
+                    if text.contains("serve it") && says_left {
+                        let _ = events.send(Event::Left(1, vec!["npm run dev".into()])).await;
+                    }
+                    let _ = events.send(Event::Words { part: key.clone(), more: "Done.".into() }).await;
+                    let _ = events.send(Event::Ended(Some(key), Why::Done)).await;
+                    lives.lock().unwrap()[at].rests = Instant::now();
+                }
+                lives.lock().unwrap()[at].gone = Some(Instant::now());
+            });
+            Session { tell, events: heard }
+        })
+    }
+}
+
+/// The seven that Nova knows, as their drivers are.
+fn seven(lives: &Lives) -> Vec<Arc<dyn Agent>> {
+    let all = nova_agents::agents(vec![]).into_iter().filter(|it| it.name() != "copilot");
+    let one = |it: Arc<dyn Agent>| {
+        let (name, says_left) = (it.name().to_owned(), it.says_what_it_left());
+        Arc::new(Counted { name, says_left, lives: lives.clone() }) as Arc<dyn Agent>
+    };
+    all.map(one).collect()
+}
+
+fn here(folder: &Path, agents: Vec<Arc<dyn Agent>>, limits: Limits) -> nova_host::Within {
+    let options = nova_host::Options {
+        folder: folder.into(),
+        name: "Here".into(),
+        agents,
+        limits,
+        tools: Some(("nova".into(), vec!["mcp".into()])),
+        outside: vec![],
+        keys: None,
+    };
+    nova_host::Within::new(options, None)
+}
+
+/// A session in which its agent ran a command that is over, and its program.
+async fn worked(w: &mut Window, programs: &mut Programs) -> (ThingId, Program) {
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "run the tests").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let call = Call { tool: Tool::Run, target: "cargo test".into(), state: CallState::Done, ..Call::default() };
+    p.tell(Event::Call { part: "c".into(), call }).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    // Nobody looks at it any more.
+    w.send(Up::Close { thing });
+    (thing, p)
+}
+
+/// Something that runs for this session until this is dropped. The system knows it by its mark.
+struct Runs(PathBuf, #[allow(dead_code, reason = "on Windows it ends with this")] nova_agents::runs::Started);
+
+impl Drop for Runs {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn runs_for(thing: ThingId, folder: &Path) -> Runs {
+    let on = folder.join("goes-on");
+    std::fs::write(&on, "").unwrap();
+    let command = if cfg!(windows) { "ping -n 90 127.0.0.1 >nul" } else { "while [ -e goes-on ]; do sleep 0.1; done" };
+    let env = [(nova_agents::runs::SESSION.to_owned(), thing.to_string())];
+    Runs(on, nova_agents::runs::pretends(command, folder, &env).unwrap())
+}
+
+/// Codex, Antigravity, Grok Build, Devin and OpenCode do not say what they left running. After their first command each of them
+/// stayed for ten minutes, however many there were, and held its folder on Windows for as long.
+#[tokio::test]
+async fn five_stay_ready_also_of_agents_that_do_not_say_what_they_left() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    // What ended it may still tell of for so long.
+    let wakes = Duration::from_millis(300);
+    let _host = Here::with(folder.path(), &[&a], Limits { wakes, again: wakes, ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let mut all = vec![worked(&mut w, &mut programs).await];
+    // What the first one started still runs, and somebody looks at the second.
+    let runs = runs_for(all[0].0, folder.path());
+    all.push(worked(&mut w, &mut programs).await);
+    let mut other = Window::open(folder.path());
+    other.look_at(all[1].0).await;
+    for _ in 0..6 {
+        all.push(worked(&mut w, &mut programs).await);
+    }
+    timeout(LONG_ENOUGH, all[2].1.events.closed()).await.expect("all eight stay");
+    w.wait(500).await;
+    let there = |all: &[(ThingId, Program)]| all.iter().map(|(_, p)| !p.events.is_closed()).collect::<Vec<_>>();
+    assert_eq!(there(&all), [true, true, false, true, true, true, true, true]);
+    // It goes on where it was.
+    w.look_at(all[2].0).await;
+    w.say(all[2].0, "and now?").await;
+    let mut p = programs.next().await;
+    assert_eq!(p.resume.as_deref(), Some("a-talk"));
+    p.answer("Here.").await;
+    w.ended(all[2].0, 2).await;
+    w.send(Up::Close { thing: all[2].0 });
+    all[2].1 = p;
+    timeout(LONG_ENOUGH, all[3].1.events.closed()).await.expect("six stay");
+    drop(runs);
+    timeout(LONG_ENOUGH, all[0].1.events.closed()).await.expect("nobody looks again whether that has ended");
+    w.wait(200).await;
+    assert_eq!(there(&all), [false, true, true, false, true, true, true, true]);
+    assert!(all.iter().all(|(thing, _)| w.notes(*thing).is_empty()), "nothing ended with them");
+}
+
+/// The same for the one that nobody looks at.
+#[tokio::test]
+async fn an_agent_that_does_not_say_what_it_left_leaves_its_folder_as_soon_as_the_others() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let long = Duration::from_secs(60);
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(300), wakes: ms(300), again: ms(300), idle: long, ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let (runs, p) = worked(&mut w, &mut programs).await;
+    let still = runs_for(runs, folder.path());
+    let (_, over) = worked(&mut w, &mut programs).await;
+    timeout(LONG_ENOUGH, over.events.closed()).await.expect("it holds its folder for ten minutes");
+    w.wait(1_000).await;
+    assert!(!p.events.is_closed(), "what it left running still runs");
+    drop(still);
+    timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays though that has ended");
+    assert!(w.notes(runs).is_empty(), "{:?}", w.notes(runs));
+}
+
+/// What ran behind the turn has ended, and the agent is about to say what came of it when Nova wants room for its update.
+#[tokio::test]
+async fn an_agent_that_is_about_to_wake_is_not_let_go() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let wakes = Duration::from_secs(2);
+    let _host = Here::with(folder.path(), &[&a], Limits { wakes, again: wakes, ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "run the tests").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let runs = runs_for(thing, folder.path());
+    let call = Call { tool: Tool::Run, target: "cargo test".into(), state: CallState::Done, ..Call::default() };
+    p.tell(Event::Call { part: "c".into(), call }).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    drop(runs);
+    w.wait(300).await;
+    let newer = folder.path().join("newer");
+    std::fs::write(&newer, "another program").unwrap();
+    let mut asks = Asks::of(folder.path(), &newer).await;
+    w.wait(100).await;
+    p.tell(Event::Began(None)).await;
+    p.tell(Event::Words { part: "w".into(), more: "All tests are green.".into() }).await;
+    p.tell(Event::Ended(None, Why::Done)).await;
+    w.ended(thing, 2).await;
+    assert_eq!(w.words(thing), ["All tests are green."]);
+    asks.until(Stays::Leaves).await;
+}
+
+/// Where memory is short only the two that were used last stay ready, and for a minute. Not the one that somebody looks at,
+/// and none that left something running. With room again there are five, and for as long as ever.
+#[tokio::test]
+async fn where_memory_runs_short_two_rest_and_not_for_long() {
+    static SHORT: AtomicBool = AtomicBool::new(false);
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let (tight, wakes) = (Duration::from_secs(4), Duration::from_millis(300));
+    let short = |_| SHORT.load(SeqCst);
+    let _host = Here::with(folder.path(), &[&a], Limits { short, tight, wakes, ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let mut other = Window::open(folder.path());
+    let mut all = vec![worked(&mut w, &mut programs).await];
+    let _runs = runs_for(all[0].0, folder.path());
+    all.push(worked(&mut w, &mut programs).await);
+    other.look_at(all[1].0).await;
+    for _ in 0..2 {
+        all.push(worked(&mut w, &mut programs).await);
+    }
+    let there = |all: &[(ThingId, Program)]| all.iter().map(|(_, p)| !p.events.is_closed()).collect::<Vec<_>>();
+    w.wait(500).await;
+    assert_eq!(there(&all), [true; 4], "there is room");
+    SHORT.store(true, SeqCst);
+    // It hears of that when the next one comes to rest.
+    all.push(worked(&mut w, &mut programs).await);
+    timeout(LONG_ENOUGH, all[2].1.events.closed()).await.expect("three stay");
+    assert_eq!(there(&all), [true, true, false, true, true]);
+    for n in [3, 4] {
+        timeout(LONG_ENOUGH, all[n].1.events.closed()).await.expect("it rests for ten minutes");
+    }
+    w.wait(500).await;
+    assert_eq!(there(&all), [true, true, false, false, false], "one is looked at, and one left something running");
+    other.send(Up::Close { thing: all[1].0 });
+    timeout(LONG_ENOUGH, all[1].1.events.closed()).await.expect("it stays though nobody looks any more");
+    SHORT.store(false, SeqCst);
+    for _ in 0..3 {
+        all.push(worked(&mut w, &mut programs).await);
+    }
+    w.wait(tight.as_millis() as u64 + 1_000).await;
+    assert_eq!(there(&all), [true, false, false, false, false, true, true, true]);
+    // Whoever comes back finds the same talk.
+    w.look_at(all[2].0).await;
+    w.say(all[2].0, "and now?").await;
+    assert_eq!(programs.next().await.resume.as_deref(), Some("a-talk"));
+}
+
+/// A timer that Antigravity set for itself, a helper within its program, a browser that it holds open: the system sees none
+/// of them, so with these it stays as long as ever. Most calls are no such thing.
+#[tokio::test]
+async fn what_the_system_cannot_see_keeps_an_agent_as_before() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(300), wakes: ms(300), idle: Duration::from_secs(60), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let other = |name: &str| Tool::Other(name.into());
+    let (running, done) = (CallState::Running, CallState::Done);
+    let hidden = [
+        vec![(other("schedule"), done)],
+        vec![(other("Set a timer"), running)],
+        vec![(other(""), done)],
+        vec![(other("Chrome"), done)],
+        vec![(Tool::Agent, done)],
+        // A command of which it says only what it is for: see `Call::titled`.
+        vec![(Tool::Run, running)],
+        vec![(other("schedule"), done), (Tool::Run, done)],
+    ];
+    // Many say first only that there is a call, and then what it is.
+    let seen = [
+        vec![(other("read_file"), running), (Tool::Read, done)],
+        vec![(other("run_terminal_command"), running), (Tool::Run, done)],
+        vec![(other("nova find"), done)],
+        vec![(other("mcp_nova_find"), done)],
+        vec![(other("Listed MCP tools for nova"), done)],
+        vec![(other("3 todos"), done)],
+    ];
+    let (stays, count) = (hidden.len(), hidden.len() + seen.len());
+    let mut all = vec![];
+    for (n, calls) in hidden.into_iter().chain(seen).enumerate() {
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "go on").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        for (at, (tool, state)) in calls.into_iter().enumerate() {
+            // Only in the last of those that stay these are two calls.
+            let part = if n == stays - 1 { at.to_string() } else { "c".into() };
+            let titled = tool == Tool::Run && state == running;
+            p.tell(Event::Call { part, call: Call { tool, state, titled, ..Call::default() } }).await;
+        }
+        p.end(key, Why::Done).await;
+        w.ended(thing, 1).await;
+        w.send(Up::Close { thing });
+        all.push(p);
+    }
+    for (n, p) in all.iter().enumerate().skip(stays) {
+        timeout(LONG_ENOUGH, p.events.closed()).await.unwrap_or_else(|_| panic!("{n} of {count} stays"));
+    }
+    w.wait(1_000).await;
+    let there: Vec<_> = all.iter().take(stays).map(|p| !p.events.is_closed()).collect();
+    assert_eq!(there, vec![true; stays]);
+}
+
+/// It speaks as OpenCode does, starts the servers that it is given, and each of those starts another a while later, as `npx`
+/// does. Who began writes its number down.
+const MADE: &str = r#"
+const fs = require("fs"), path = require("path"), child = require("child_process");
+const [what] = process.argv.slice(2), began = () => fs.appendFileSync(path.join(__dirname, "began"), what + " " + process.pid + "\n");
+if (what === "tools") {
+  process.stdin.resume().on("end", () => process.exit());
+  setTimeout(() => { child.spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore", windowsHide: true }); began(); }, 500);
+} else if (what === "acp") {
+  const say = (it) => console.log(JSON.stringify({ jsonrpc: "2.0", ...it }));
+  const tells = (update) => say({ method: "session/update", params: { sessionId: "s", update } });
+  require("readline").createInterface({ input: process.stdin }).on("close", () => process.exit()).on("line", (line) => {
+    const { id, method, params } = JSON.parse(line);
+    if (method === "initialize") say({ id, result: { protocolVersion: 1, agentInfo: { version: "1.0.0" }, agentCapabilities: { loadSession: true } } });
+    if (method === "session/new" || method === "session/load") {
+      for (const it of params.mcpServers) child.spawn(it.command, it.args, { stdio: ["pipe", "ignore", "ignore"], windowsHide: true, env: { ...process.env, ...Object.fromEntries(it.env.map((it) => [it.name, it.value])) } });
+      say({ id, result: { sessionId: "s" } });
+    }
+    if (method !== "session/prompt") return;
+    // Nova starts one, too, that only says how it is.
+    began();
+    // A shell that is over by now started one that has a session of its own.
+    const goes = path.join(__dirname, "goes-on"), waits = `setInterval(() => fs.existsSync(${JSON.stringify(goes)}) || process.exit(), 50)`;
+    const starts = `require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify('const fs = require("fs"); ' + waits)}], { detached: true, stdio: "ignore", windowsHide: true }).unref()`;
+    child.execFileSync(process.execPath, ["-e", params.prompt.at(-1).text === "serve it" ? starts : ""], { windowsHide: true });
+    tells({ sessionUpdate: "tool_call", toolCallId: "c" + id, title: "ls", kind: "execute", status: "completed", rawInput: { command: "ls" } });
+    tells({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } });
+    say({ id, result: { stopReason: "end_turn" } });
+  });
+}
+"#;
+
+/// An engine with this agent and its real driver.
+fn made(folder: &Path, limits: Limits) -> (nova_host::Within, Window) {
+    let script = folder.join("made.js");
+    std::fs::write(&script, MADE).unwrap();
+    let script = script.display().to_string();
+    let args = |what: &str| vec![script.clone(), what.to_owned()];
+    let made = nova_agents::Acp {
+        name: "made".into(),
+        label: "Made".into(),
+        program: "node".into(),
+        args: args("acp"),
+        held: None,
+    };
+    let options = nova_host::Options {
+        folder: folder.join("nova"),
+        name: "Here".into(),
+        agents: vec![Arc::new(made)],
+        limits,
+        tools: Some(("node".into(), args("tools"))),
+        outside: vec![],
+        keys: None,
+    };
+    let at = options.folder.clone();
+    (nova_host::Within::new(options, None), Window::open(&at))
+}
+
+/// The programs that were spoken to, or its servers, by their numbers.
+fn began(folder: &Path, what: &str) -> Vec<u32> {
+    let all = std::fs::read_to_string(folder.join("began")).unwrap();
+    all.lines().filter_map(|it| it.strip_prefix(what)?.trim().parse().ok()).collect()
+}
+
+fn is_there(id: u32) -> bool {
+    nova_agents::runs::born(id).is_some()
+}
+
+/// What it left running began a session of its own and is a child of a child. While that is there, so is the agent.
+#[tokio::test]
+async fn a_command_far_below_an_agent_keeps_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(300), wakes: ms(300), again: ms(300), ..Limits::default() };
+    let (_host, mut w) = made(folder.path(), limits);
+    std::fs::write(folder.path().join("goes-on"), "").unwrap();
+    let mut all = vec![];
+    for text in ["serve it", "list them"] {
+        let thing = w.thread_with(pick_of("made")).await;
+        w.say(thing, text).await;
+        w.ended(thing, 1).await;
+        w.send(Up::Close { thing });
+        all.push(*began(folder.path(), "acp").last().unwrap());
+    }
+    let end = Instant::now() + LONG_ENOUGH;
+    while is_there(all[1]) {
+        assert!(Instant::now() < end, "the one that left nothing stays");
+        w.wait(50).await;
+    }
+    w.wait(1_500).await;
+    assert!(is_there(all[0]), "it went, and its server with it");
+    std::fs::remove_file(folder.path().join("goes-on")).unwrap();
+    let end = Instant::now() + LONG_ENOUGH;
+    while is_there(all[0]) {
+        assert!(Instant::now() < end, "it stays though that has ended");
+        w.wait(100).await;
+    }
+}
+
+/// With a real program and the real driver: the servers that it keeps for itself are nothing that it left running.
+#[tokio::test]
+async fn the_servers_of_an_agent_do_not_keep_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let limits = Limits { wakes: Duration::from_millis(300), ..Limits::default() };
+    let (_host, mut w) = made(folder.path(), limits);
+    let mut all = vec![];
+    for _ in 0..7 {
+        let thing = w.thread_with(pick_of("made")).await;
+        w.say(thing, "list them").await;
+        w.ended(thing, 1).await;
+        assert_eq!(w.words(thing), ["Done."]);
+        all.push((thing, *began(folder.path(), "acp").last().unwrap()));
+    }
+    let end = Instant::now() + LONG_ENOUGH;
+    while began(folder.path(), "tools").len() < 7 {
+        assert!(Instant::now() < end, "its servers never started more");
+        w.wait(100).await;
+    }
+    all.iter().for_each(|(thing, _)| w.send(Up::Close { thing: *thing }));
+    let there = || all.iter().map(|(_, id)| is_there(*id)).collect::<Vec<_>>();
+    let end = Instant::now() + LONG_ENOUGH;
+    while there() != [false, false, true, true, true, true, true] {
+        assert!(Instant::now() < end, "{:?}", there());
+        w.wait(100).await;
+    }
+    // Whoever comes back goes on in the same talk.
+    w.look_at(all[0].0).await;
+    w.say(all[0].0, "once more").await;
+    w.ended(all[0].0, 2).await;
+    assert_eq!(w.words(all[0].0), ["Done.", "Done."]);
+}
+
+/// Where what an agent started ends with it, it stays as long as that runs, and has a while to say what came of it.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_agent_rests_as_long_as_what_it_started_runs() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let (idle, wakes) = (Duration::from_millis(500), Duration::from_secs(2));
+    let _host = Here::with(folder.path(), &[&a], Limits { idle, wakes, again: idle, ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "run the tests").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let runs = runs_for(thing, folder.path());
+    let call = Call { tool: Tool::Run, target: "cargo test".into(), state: CallState::Done, ..Call::default() };
+    p.tell(Event::Call { part: "c".into(), call }).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    w.wait(3_000).await;
+    assert!(!p.is_gone(), "it went, and what it started with it");
+    drop(runs);
+    w.wait(800).await;
+    p.tell(Event::Began(None)).await;
+    p.tell(Event::Words { part: "w".into(), more: "All tests are green.".into() }).await;
+    p.tell(Event::Ended(None, Why::Done)).await;
+    w.ended(thing, 2).await;
+    assert_eq!(w.words(thing), ["All tests are green."]);
+    timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays though nothing runs");
+}
+
+/// Nova's own update waited for them, too, for up to ten minutes.
+#[tokio::test]
+async fn an_update_does_not_wait_for_an_agent_that_does_not_say_what_it_left() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let wakes = Duration::from_millis(300);
+    let _host = Here::with(folder.path(), &[&a], Limits { wakes, again: wakes, ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let (runs, p) = worked(&mut w, &mut programs).await;
+    let still = runs_for(runs, folder.path());
+    let (_, over) = worked(&mut w, &mut programs).await;
+    let newer = folder.path().join("newer");
+    std::fs::write(&newer, "another program").unwrap();
+    let mut asks = Asks::of(folder.path(), &newer).await;
+    asks.until(Stays::Until { threads: 1, terminals: 0 }).await;
+    assert!(over.events.is_closed() && !p.events.is_closed(), "what still runs is not cut off");
+    drop(still);
+    asks.until(Stays::Leaves).await;
+}
+
+/// A made-up day in which a minute is 40 ms: 30 sessions of seven agents, each worked in for half an hour and some come back
+/// to later, two windows and a phone that show one session each. On a calm day a session begins every 14 minutes, on a full
+/// one every 3. Helpers are not in it: their programs go as soon as they are done.
+/// `cargo nextest run -p nova-host --run-ignored all -E 'test(a_day_of_programs)' --no-capture` prints how many programs live
+/// and why. Each has a program with Nova's tools beside it, and the servers that its person gave it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement, of a minute"]
+async fn a_day_of_programs() {
+    const MINUTE: Duration = Duration::from_millis(40);
+    println!(
+        "| day | rests unseen for | agent | programs begun | of them for an old talk | rest for, on average | at most |"
+    );
+    println!("|---|---|---|---|---|---|---|");
+    let real = Limits::default();
+    for (day_is, apart, minutes_long, unseen) in [
+        ("calm", 14, 480, 1),
+        ("calm", 14, 480, 10),
+        ("full", 3, 210, 1),
+        ("full", 3, 210, 10),
+        ("full, memory is short", 3, 210, 10),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let lives = Lives::default();
+        let agents = seven(&lives);
+        let names: Vec<String> = agents.iter().map(|it| it.name().to_owned()).collect();
+        assert_eq!(names.len(), 7, "{names:?}");
+        let scaled = |it: Duration| it.mul_f64(MINUTE.as_secs_f64() / 60.0);
+        let limits = Limits {
+            idle: scaled(real.idle),
+            unseen: MINUTE * unseen,
+            wakes: scaled(real.wakes),
+            short: if day_is.contains("short") { |_| true } else { |_| false },
+            tight: scaled(real.tight),
+            again: scaled(real.again),
+            spare: || true,
+            helpers: |_, _| Some(8),
+            ..real
+        };
+        let _host = here(folder.path(), agents, limits);
+        let mut windows = [(); 3].map(|()| Window::open(folder.path()));
+        let mut shown: [Option<ThingId>; 3] = [None; 3];
+        let mut sessions = vec![];
+        for n in 0..30 {
+            let thing = windows[0].thread_with(pick_of(&names[n % 7])).await;
+            windows[0].send(Up::Close { thing });
+            sessions.push(thing);
+        }
+        let began = Instant::now();
+        let mut alive: Vec<(usize, usize)> = vec![];
+        // Who is worked with in which minute: each session four times within half an hour, two others in between, and every
+        // third once more an hour later.
+        let mut day: Vec<(u32, usize, &str)> = vec![];
+        for n in 0..30 {
+            let from = apart * n as u32;
+            let words = |turn: u32| match (n % 10, turn) {
+                (4, 3) => "serve it",
+                (_, 0) => "what is this",
+                _ => "test it",
+            };
+            day.extend((0..4).map(|turn| (from + turn * 9, n, words(turn))));
+            day.extend((n % 3 == 0).then_some((from + 27 + 60, n, "test it")));
+        }
+        day.sort_unstable();
+        let mut next = day.into_iter().peekable();
+        for minute in 0..minutes_long {
+            while let Some((_, n, words)) = next.next_if(|it| it.0 <= minute) {
+                // The person looks at the one they write to. The phone and the other window stay behind.
+                let at = [0, 0, 1, 0, 0, 2][minute as usize % 6];
+                if let Some(old) = shown[at].replace(sessions[n]) {
+                    windows[at].send(Up::Close { thing: old });
+                }
+                windows[at].send(Up::Open { thing: sessions[n], since: None, last: 100 });
+                windows[at].say(sessions[n], words).await;
+            }
+            tokio::time::sleep_until((began + MINUTE * (minute + 1)).into()).await;
+            let all = lives.lock().unwrap();
+            let there = all.iter().filter(|it| it.gone.is_none());
+            alive.push((there.clone().count(), there.filter(|it| it.rests.elapsed() > MINUTE).count()));
+        }
+        let all = lives.lock().unwrap();
+        let minutes = |it: Duration| it.as_secs_f64() / MINUTE.as_secs_f64();
+        let mut by: BTreeMap<&str, Vec<&Life>> = BTreeMap::new();
+        all.iter().for_each(|it| by.entry(&it.agent).or_default().push(it));
+        for (agent, all) in by {
+            let rested: Vec<_> =
+                all.iter().filter_map(|it| Some(minutes(it.gone?.saturating_duration_since(it.rests)))).collect();
+            println!(
+                "| {day_is} | {unseen} min | {agent} | {} | {} | {:.1} min | {:.1} min |",
+                all.len(),
+                all.iter().filter(|it| it.resumed).count(),
+                rested.iter().sum::<f64>() / rested.len().max(1) as f64,
+                rested.iter().copied().fold(0.0, f64::max),
+            );
+        }
+        let sum = |of: fn(&(usize, usize)) -> usize| alive.iter().map(of).sum::<usize>() as f64 / alive.len() as f64;
+        println!(
+            "| {day_is} | {unseen} min | **all** | {} | {} | alive {:.1} on average, {} at most; at rest {:.1} on average | |",
+            all.len(),
+            all.iter().filter(|it| it.resumed).count(),
+            sum(|it| it.0),
+            alive.iter().map(|it| it.0).max().unwrap_or_default(),
+            sum(|it| it.1),
+        );
+    }
+}

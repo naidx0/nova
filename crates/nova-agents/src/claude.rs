@@ -95,6 +95,12 @@ impl Agent for Claude {
         true
     }
 
+    /// Since 2.1.265 it notes that text at the first message and sends its note each time, see `--system-prompt-snapshot`:
+    /// https://code.claude.com/docs/en/cli-reference
+    fn keeps_start(&self) -> bool {
+        true
+    }
+
     fn waits_unseen(&self) -> bool {
         true
     }

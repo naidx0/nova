@@ -52,6 +52,21 @@ pub fn spare() -> bool {
     system::now().is_none_or(|(_, used, all)| all - used >= 1.0) && system::battery().is_none_or(|full| full >= 20)
 }
 
+/// Whether this computer runs short of memory. `was`: it did at the last look. Where nobody can say it does not.
+pub fn short(was: bool) -> bool {
+    system::memory().is_some_and(|it| runs_short(was, it))
+}
+
+/// What is free and all there is, in bytes, and whether the system itself warns, where it has a word for that.
+type Memory = (u64, u64, Option<bool>);
+
+/// It begins at a tenth or 2 GB, whatever is less, or with the word of the system. It is over only with twice as much, for
+/// what goes makes room, and nothing is to come and go at the edge.
+fn runs_short(was: bool, (free, all, warns): Memory) -> bool {
+    let low = (all / 10).min(2 << 30);
+    warns.unwrap_or(free < low) || was && free < 2 * low
+}
+
 /// So many gigabytes and so much of the processor stay free when another helper begins.
 const FREE: (f32, f32) = (1.5, 0.1);
 /// What one will take, until that is seen: gigabytes, and processors.
@@ -153,6 +168,13 @@ mod system {
         Some((clock, all.saturating_sub(memory.ullAvailPhys) as f32 / GIGA, all as f32 / GIGA))
     }
 
+    pub fn memory() -> Option<super::Memory> {
+        let mut memory = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        // SAFETY: it lives until the call returns, and says how large it is.
+        let told = unsafe { GlobalMemoryStatusEx(&mut memory) != 0 };
+        told.then_some((memory.ullAvailPhys, memory.ullTotalPhys, None))
+    }
+
     /// How full the battery is, in hundredths. Nothing while the computer does not run on one.
     pub fn battery() -> Option<u8> {
         use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -225,6 +247,20 @@ mod system {
         Some((clock, (used * page) as f32 / GIGA, (whole * page) as f32 / GIGA))
     }
 
+    pub fn memory() -> Option<super::Memory> {
+        fn says<T: Default>(what: &std::ffi::CStr) -> Option<T> {
+            let (mut is, mut size) = (T::default(), size_of::<T>());
+            // SAFETY: a name that ends, and room for the one number that each of these is, with its size.
+            let told =
+                unsafe { libc::sysctlbyname(what.as_ptr(), (&raw mut is).cast(), &mut size, std::ptr::null_mut(), 0) };
+            (told == 0 && size == size_of::<T>()).then_some(is)
+        }
+        // 1 is as always, 2 a warning, and with 4 the system ends programs. The other says how many hundredths are free.
+        let warns = says::<i32>(c"kern.memorystatus_vm_pressure_level")? > 1;
+        let (level, all) = (says::<i32>(c"kern.memorystatus_level")?, says::<u64>(c"hw.memsize")?);
+        Some((all / 100 * u64::try_from(level).ok()?, all, Some(warns)))
+    }
+
     /// How full the battery is, in hundredths. Nothing while the computer does not run on one.
     pub fn battery() -> Option<u8> {
         let says = nova_first::output(std::process::Command::new("/usr/bin/pmset").args(["-g", "batt"])).ok()?;
@@ -277,12 +313,58 @@ mod system {
         None
     }
 
+    pub fn memory() -> Option<super::Memory> {
+        let says = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let of = |name: &str| {
+            let line = says.lines().find_map(|line| line.strip_prefix(name))?;
+            Some(line.split_whitespace().next()?.parse::<u64>().ok()? << 10)
+        };
+        Some((of("MemAvailable:")?, of("MemTotal:")?, None))
+    }
+
     pub fn battery() -> Option<u8> {
         None
     }
 
     pub fn net() -> Option<[u64; 2]> {
         None
+    }
+}
+
+#[cfg(test)]
+mod short_tests {
+    use super::*;
+
+    /// How it stands after each of these looks, in tenths of a gigabyte that are free.
+    fn stands(all: u64, warns: Option<bool>, looks: &[u64]) -> Vec<bool> {
+        let mut was = false;
+        let mut look = |free: &u64| {
+            was = runs_short(was, ((*free << 30) / 10, all << 30, warns));
+            was
+        };
+        looks.iter().map(&mut look).collect()
+    }
+
+    #[test]
+    fn memory_is_short_from_a_tenth_and_no_more_from_two() {
+        assert_eq!(stands(8, None, &[40, 9, 7, 9, 15, 17, 9, 7]), [false, false, true, true, true, false, false, true]);
+        // A large one has much left at a tenth.
+        assert_eq!(stands(64, None, &[60, 21, 19, 39, 41]), [false, false, true, true, false]);
+    }
+
+    #[test]
+    fn a_mac_says_itself_when_memory_is_short() {
+        assert_eq!(stands(16, Some(false), &[10, 1]), [false, false], "it presses what it can");
+        assert_eq!(stands(16, Some(true), &[60]), [true]);
+        assert!(
+            runs_short(true, (3 << 30, 16 << 30, Some(false))) && !runs_short(true, (4 << 30, 16 << 30, Some(false)))
+        );
+    }
+
+    #[test]
+    fn this_computer_says_how_much_is_free() {
+        let (free, all, _) = system::memory().unwrap();
+        assert!(free > 0 && free < all && all > 1 << 30, "{free} of {all}");
     }
 }
 

@@ -112,7 +112,7 @@ fn start<T: Send + 'static>(
 ) -> (mpsc::UnboundedSender<T>, mpsc::Receiver<Down>) {
     let (up, ups) = mpsc::unbounded_channel();
     let (downs, down) = mpsc::channel(256);
-    let hello = crate::Greeting::Hello { protocol: PROTOCOL, window: window.into(), short_times: true };
+    let hello = crate::Greeting::Hello { protocol: PROTOCOL, window: window.into(), short_times: true, changes: true };
     tasks::spawn(
         Client {
             road: Arc::new(road),
@@ -341,6 +341,7 @@ impl<R: Road, T: Send> Client<R, T> {
             }
         };
         let (mut ear, line, send) = open(stream);
+        let mut told = crate::Told::default();
         let mut welcomed = false;
         let hear = async {
             line.send(Out::words(&self.hello)?);
@@ -381,7 +382,7 @@ impl<R: Road, T: Send> Client<R, T> {
                     }
                     down = ear.frame() => {
                         // What this version has no words for is for a newer window. See `PROTOCOL`.
-                        let Some(down) = crate::brief::down(&down?) else { continue };
+                        let Some(down) = told.hear(&down?)? else { continue };
                         if matches!(down, Down::Bye { .. }) {
                             return Ok(Some(down));
                         }

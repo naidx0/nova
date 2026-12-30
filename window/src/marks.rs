@@ -88,6 +88,7 @@ pub fn view(nova: &Nova, view: View) -> Icon {
         View::Changes(_) => Icon::Diff,
         View::Plan(_) => Icon::Goal,
         View::Helpers(_) => Icon::Users,
+        View::Inbox(_) => Icon::Inbox,
         View::Windows(_) => Icon::Monitor,
         View::Allow(_) => Icon::Globe,
         view => of(nova, view.thing()),
@@ -133,6 +134,18 @@ pub fn maker(agent: &str) -> Option<Icon> {
         "opencode" => Icon::Opencode,
         _ => return None,
     })
+}
+
+/// The mark of what OMP can use, by its own word for it. Stencil makes OMP.
+pub fn service(id: &str) -> Icon {
+    match id {
+        "openai-codex" => Icon::Codex,
+        "anthropic" => Icon::Claude,
+        "xai-oauth" => Icon::Grok,
+        "github-copilot" => Icon::ServiceGithub,
+        "openrouter" => Icon::ServiceOpenrouter,
+        _ => Icon::Omp,
+    }
 }
 
 /// The same for a place that is never empty: a program that somebody added themselves has the sign of a talk.
