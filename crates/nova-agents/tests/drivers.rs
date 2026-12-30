@@ -3536,7 +3536,7 @@ async fn a_look_says_what_is_there() {
             tells_helper: name == "omp",
             slashes: true,
             names: ["claude", "codex"].contains(&name),
-            patient: ["claude", "codex"].contains(&name),
+            patient: ["claude", "codex", "omp"].contains(&name),
             // The rest is not for the program to say.
             ..Can::default()
         };
