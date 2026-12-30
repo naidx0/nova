@@ -38,6 +38,29 @@ fn begins_again(it: &Try, times: usize) -> Option<Child> {
     None
 }
 
+/// The programs that serve from this place.
+fn serve(it: &Try) -> usize {
+    let at = it.at.path().join("Programs/Nova").display().to_string();
+    let all = Command::new("pgrep").args(["-f", &format!("^{at}/.*nova serve")]).output().unwrap();
+    String::from_utf8(all.stdout).unwrap().lines().count()
+}
+
+/// The person says stop while one is just beginning. It has to be the last word.
+#[test]
+fn a_stop_holds_also_for_one_that_is_just_beginning() {
+    let it = Try::new();
+    it.well("start");
+    it.well("stop");
+    for n in 0..24 {
+        let _ = std::fs::remove_file(it.data().join("stopped"));
+        let mut serves = it.runs(&it.door(), "serve").spawn().unwrap();
+        sleep(Duration::from_millis(5 * n));
+        let said = it.well("stop");
+        assert!(serve(&it) == 0, "it says {said:?} and one runs on, begun {} ms before", 5 * n);
+        serves.wait().unwrap();
+    }
+}
+
 /// It answered once, so it counted for good. Then it dies each time, and nobody sits there.
 #[test]
 fn a_version_that_answers_and_then_dies_each_time_makes_room_for_the_one_before() {
