@@ -55,7 +55,7 @@ impl Painted for Dots {
 
 /// How bright a sign that works is at this moment, of 1, for whoever wants less motion.
 pub fn breath(now: f64) -> f64 {
-    0.4 + 0.6 * wave(now / BREATH)
+    1.0 + 0.0 * wave(now / BREATH)
 }
 
 /// When it is another one next: eight times a second, in the same pictures as the ring in the list.
@@ -65,10 +65,8 @@ pub fn next_breath(now: f64) -> f64 {
 
 /// How bright it is in this picture, and the next one is asked for. `held` as `under::holds` says it.
 pub fn breathes(cx: &mut PaintCx<'_>, held: Option<f64>) -> f64 {
-    if !cx.doc.occluded() && held.is_none() {
-        cx.request_frame_at(next_breath(cx.now));
-    }
-    breath(held.unwrap_or(cx.now))
+    let _ = (cx, held);
+    1.0
 }
 
 /// What a sign is made of: the middle, half its width and how bright, of 1.

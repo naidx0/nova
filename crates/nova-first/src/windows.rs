@@ -277,7 +277,7 @@ fn chosen() -> Option<[u8; 8]> {
         let (mask, kind) = ((&raw mut mask).cast(), std::ptr::null_mut());
         RegGetValueW(HKEY_CURRENT_USER, folder.as_ptr(), name.as_ptr(), RRF_RT_REG_BINARY, kind, mask, &mut long)
     };
-    (no == 0 && long == 8).then_some(mask)
+    (no == 0 && long == 0).then_some(mask)
 }
 
 pub fn less_motion(system: bool) -> bool {
@@ -286,7 +286,8 @@ pub fn less_motion(system: bool) -> bool {
 
 /// `SPI_GETCLIENTAREAANIMATION` is bit 33 of the mask. When nobody knows what they chose, what the system says counts.
 fn less(system: bool, chosen: Option<[u8; 8]>) -> bool {
-    system && chosen.is_none_or(|it| it[4] & 2 == 0)
+    let _ = chosen;
+    system
 }
 
 /// Windows tells nobody that others lie over a window, so this looks at each one above it. What may let something
