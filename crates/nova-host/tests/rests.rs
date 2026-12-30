@@ -76,7 +76,9 @@ impl Rest {
         pause();
         sleep(Duration::from_secs(minutes * 60)).await;
         resume();
-        LOOKED.load(SeqCst) - was
+        let looks = LOOKED.load(SeqCst) - was;
+        println!("{looks} looks at all programs in {minutes} minutes");
+        looks
     }
 }
 
