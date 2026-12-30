@@ -71,9 +71,21 @@ pub enum Job {
     },
 }
 
+/// Whether an extension of the person can show something in the pages of an agent.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Extensions {
+    /// In the person's own Chrome nobody says it, and what Nova's extension there lets through has only the slow question for it.
+    #[default]
+    Unknown,
+    None,
+    /// Also where it is off again: what it showed can stand there still.
+    Some,
+}
+
 /// The jobs, and how to wake the thread that does them.
 pub struct Jobs {
     list: Mutex<VecDeque<Job>>,
+    extensions: Mutex<Extensions>,
     #[cfg(test)]
     pub on_step: Box<dyn Fn(u64, bool) + Send + Sync>,
     wake: Box<dyn Fn() + Send + Sync>,
@@ -83,10 +95,24 @@ impl Jobs {
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
             list: Mutex::default(),
+            extensions: Mutex::default(),
             wake: Box::new(wake),
             #[cfg(test)]
             on_step: Box::new(|_, _| {}),
         }
+    }
+
+    /// Of a window of Nova's, which knows its extensions.
+    pub fn of_a_window(wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self { extensions: Mutex::new(Extensions::None), ..Self::new(wake) }
+    }
+
+    pub fn extensions(&self) -> Extensions {
+        *lock(&self.extensions)
+    }
+
+    pub fn have_extensions(&self) {
+        *lock(&self.extensions) = Extensions::Some;
     }
 
     pub fn push(&self, job: Job) {

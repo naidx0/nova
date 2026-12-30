@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::line::{Board, Line, No, Session, Step};
+use crate::line::{Board, Extensions, Line, No, Session, Step};
 
 /// More than this is not a look but a book.
 const MOST: usize = 15_000;
@@ -73,7 +73,7 @@ impl Numbers {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Room {
+struct Room {
     left: f64,
     top: f64,
     right: f64,
@@ -90,7 +90,7 @@ impl Room {
         }
     }
 
-    pub fn holds(self, x: f64, y: f64) -> bool {
+    fn holds(self, x: f64, y: f64) -> bool {
         self.left <= x && x <= self.right && self.top <= y && y <= self.bottom
     }
 
@@ -383,10 +383,83 @@ fn layout(line: &Line, session: &str) -> Step<HashMap<String, Value>> {
     Ok(documents)
 }
 
-/// Where an extension shows something of its own in what one program draws, as a password manager the names in a vault: by frame,
-/// as the window of that document has it. That is for the person alone. The engine tells nothing of these frames, so this goes
-/// by what they show, also where the extension hides the frame from the page.
-pub fn shown_by_extensions(line: &Line, session: &str) -> Step<Vec<(String, Room)>> {
+/// Whether an extension shows something of its own in what one program draws, as a password manager the names in a vault. That
+/// is for the person alone. The engine tells nothing of these frames, so this goes by what the page holds, also where the
+/// extension hides them from the site.
+pub fn extension_shows(line: &Line, session: &str) -> Step<bool> {
+    match line.shared.jobs().extensions() {
+        Extensions::None => return Ok(false),
+        Extensions::Some => {
+            // This takes no time on a large page, and says no nearly always. What it finds can be words of the site too.
+            let words = json!({ "query": "-extension://", "includeUserAgentShadowDOM": true });
+            let asks = || {
+                line.call(session, "DOM.enable", json!({}))?;
+                let found = line.call(session, "DOM.performSearch", words);
+                line.call(session, "DOM.disable", json!({}))?;
+                found
+            };
+            match asks() {
+                Ok(found) if found["resultCount"] == 0 => return Ok(false),
+                // Where it did not answer the slow question does.
+                Ok(_) | Err(No::Why(_)) => {}
+                Err(no) => return Err(no),
+            }
+        }
+        Extensions::Unknown => {}
+    }
+    Ok(!shown_by_extensions(line, session)?.is_empty())
+}
+
+/// Whether a press would land in such a thing. `chain`: the documents on its way with its place in each, from the inside out.
+pub fn extension_is_at(line: &Line, frames: &[Frame], chain: &[(usize, f64, f64)]) -> Step<bool> {
+    let has = line.shared.jobs().extensions();
+    if has == Extensions::None {
+        return Ok(false);
+    }
+    let mut asked: HashMap<&Session, Vec<(String, Room)>> = HashMap::new();
+    for (n, (at, x, y)) in chain.iter().enumerate() {
+        let frame = &frames[*at];
+        if has == Extensions::Unknown {
+            if !asked.contains_key(&frame.session) {
+                asked.insert(&frame.session, shown_by_extensions(line, &frame.session)?);
+            }
+            if asked[&frame.session].iter().any(|(id, room)| *id == frame.id && room.holds(*x, *y)) {
+                return Ok(true);
+            }
+            continue;
+        }
+        // The outermost that one program draws answers for all in it.
+        if chain.get(n + 1).is_some_and(|out| frames[out.0].session == frame.session) {
+            continue;
+        }
+        let moved = evaluate(line, &frame.session, frame.context, "[scrollX, scrollY]")?;
+        let [x, y] = [x + number(&moved[0]), y + number(&moved[1])].map(|it| it.round() as i64);
+        let there = json!({ "x": x, "y": y, "includeUserAgentShadowDOM": true });
+        let node = match line.call(&frame.session, "DOM.getNodeForLocation", there) {
+            Ok(it) => line.call(&frame.session, "DOM.describeNode", json!({ "backendNodeId": it["backendNodeId"] }))?,
+            // Nothing is there. What is pressed says so itself.
+            Err(No::Why(_)) => continue,
+            Err(no) => return Err(no),
+        };
+        let node = &node["node"];
+        let asks = node["attributes"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        if holds_a_document(node["nodeName"].as_str().unwrap_or_default()) && asks.into_iter().any(is_extension) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn is_extension(address: &str) -> bool {
+    address.split_once("://").is_some_and(|(scheme, _)| scheme.ends_with("-extension"))
+}
+
+fn holds_a_document(kind: &str) -> bool {
+    ["IFRAME", "FRAME", "OBJECT", "EMBED"].iter().any(|it| kind.eq_ignore_ascii_case(it))
+}
+
+/// Where, by frame, as the window of that document has it.
+fn shown_by_extensions(line: &Line, session: &str) -> Step<Vec<(String, Room)>> {
     let shot = match line.call(session, "DOMSnapshot.captureSnapshot", json!({ "computedStyles": [] })) {
         Ok(shot) => shot,
         Err(No::Why(_)) if !session.is_empty() => return Ok(vec![]),
@@ -399,16 +472,14 @@ fn frames_of_extensions(shot: &Value) -> Vec<(String, Room)> {
     let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let strings = list(&shot["strings"]);
     let word = |at: &Value| strings.get(at.as_u64()? as usize)?.as_str();
-    let theirs = |at: &Value| {
-        word(at).and_then(|it| it.split_once("://")).is_some_and(|(scheme, _)| scheme.ends_with("-extension"))
-    };
+    let theirs = |at: &Value| word(at).is_some_and(is_extension);
     let mut all = Vec::new();
     for document in list(&shot["documents"]) {
         let (nodes, layout) = (&document["nodes"], &document["layout"]);
         let (names, asks) = (list(&nodes["nodeName"]), list(&nodes["attributes"]));
         let is = |node: usize| {
             let kind = names.get(node).and_then(word).unwrap_or_default();
-            ["IFRAME", "FRAME", "OBJECT", "EMBED"].iter().any(|it| kind.eq_ignore_ascii_case(it))
+            holds_a_document(kind)
                 && asks
                     .get(node)
                     .and_then(Value::as_array)

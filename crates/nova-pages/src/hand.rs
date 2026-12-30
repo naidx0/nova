@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 use crate::line::{Job, Line, No, Session, Step, asks};
 use crate::log::Log;
 use crate::look::{
-    Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short, shown_by_extensions,
+    Frame, Thing, all_frames, evaluate, extension_is_at, extension_shows, frames, is_captcha, look, number, one_line,
+    short,
 };
 use crate::reads::{did_not_come, reads};
 use crate::signs::is_door;
@@ -759,12 +760,8 @@ impl Hand {
             _ => return Err(moved()),
         }
         // The names in a vault are the person's to press.
-        for (at, x, y) in &spot.chain {
-            let frame = &held.frames[*at];
-            let theirs = shown_by_extensions(&self.line, &frame.session)?;
-            if theirs.iter().any(|(id, room)| *id == frame.id && room.holds(*x, *y)) {
-                return Err(No::Why(format!("{NOTHING}: an extension of the person shows something there.")));
-            }
+        if extension_is_at(&self.line, &held.frames, &spot.chain)? {
+            return Err(No::Why(format!("{NOTHING}: an extension of the person shows something there.")));
         }
         self.before(held, self.arms(held, &spot))?;
         let begun = self.line.shared.board().begun;
@@ -1026,7 +1023,7 @@ impl Hand {
         for frame in frames(&self.line)? {
             // Without what an extension shows it can only be a part of the site's own.
             if evaluate(&self.line, &frame.session, frame.context, "nova.keysElsewhere()")? == true
-                && !shown_by_extensions(&self.line, &frame.session)?.is_empty()
+                && extension_shows(&self.line, &frame.session)?
             {
                 return Err("No key was pressed: the keyboard is in what an extension of the person shows.".into());
             }
@@ -1361,7 +1358,7 @@ impl Hand {
                 let _ = evaluate(&self.line, &frame.session, frame.context, &format!("nova.cover({on})"));
             }
         };
-        // Before and after: the page goes on meanwhile.
+        // This and the next, before and after: the page goes on meanwhile.
         let stands = || -> Step<bool> {
             let ask = |f: &Frame| evaluate(&self.line, &f.session, f.context, "nova.stands()");
             frames.iter().try_fold(false, |any, frame| Ok(any | (ask(frame)? != false)))
@@ -1375,15 +1372,21 @@ impl Hand {
             let mut sessions: Vec<_> = frames.iter().map(|it| &it.session).collect();
             sessions.sort_unstable();
             sessions.dedup();
-            sessions
-                .into_iter()
-                .try_fold(false, |any, it| Ok::<_, No>(any || !shown_by_extensions(&self.line, it)?.is_empty()))
+            for it in sessions {
+                if extension_shows(&self.line, it)? {
+                    return Err(No::from(
+                        "There is no picture: an extension of the person shows something on this page. read() works.",
+                    ));
+                }
+            }
+            Ok(())
         };
+        extension()?;
         cover(true);
-        let (before, signed, theirs) = (stands(), signs_in(), extension());
+        let (before, signed) = (stands(), signs_in());
         let shot = self.line.call("", "Page.captureScreenshot", params);
         let after = stands();
-        let theirs = theirs.and_then(|it| Ok(it || extension()?));
+        let came = extension();
         let sign_in = signs_in() || signed;
         self.line.record(|board| board.sign_in = Some(sign_in || board.sign_in == Some(true)));
         cover(false);
@@ -1393,11 +1396,7 @@ impl Hand {
                     .into(),
             );
         }
-        if theirs? {
-            return Err(
-                "There is no picture: an extension of the person shows something on this page. read() works.".into()
-            );
-        }
+        came?;
         Ok(shot?["data"].as_str().unwrap_or_default().to_owned())
     }
 
