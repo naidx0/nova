@@ -147,6 +147,15 @@ fn comes(sends: &str, of: &str, steps: usize, others: usize, seconds: u64) -> Ca
 /// and not to watch it come.
 #[test]
 fn who_comes_back_to_an_answer_that_grows_sees_all_that_is_there() {
+    return_to_answer(false);
+}
+
+#[test]
+fn the_first_picture_after_a_window_is_uncovered_has_the_whole_answer() {
+    return_to_answer(true);
+}
+
+fn return_to_answer(covered: bool) {
     let mut s = Screen::new();
     s.say("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
@@ -167,9 +176,23 @@ fn who_comes_back_to_an_answer_that_grows_sees_all_that_is_there() {
         s.run(1000.0);
     }
     sends(&mut s);
-    s.press("#new-tab");
-    let whole = sends(&mut s);
-    s.press(".tab:not(.on)");
+    let whole = if covered {
+        s.window.rate.covered = Some(|_| true);
+        s.run(300.0);
+        assert!(s.window.nova.unseen);
+        s.jump(240.0);
+        // A piece waiting for the very frame that brings this same chat back.
+        let whole = sends(&mut s);
+        s.window.rate.covered = Some(|_| false);
+        s.frame();
+        assert!(!s.window.nova.unseen);
+        whole
+    } else {
+        s.press("#new-tab");
+        let whole = sends(&mut s);
+        s.press(".tab:not(.on)");
+        whole
+    };
     let there = s.says(".answer").len();
     assert_eq!(there, whole - 1, "of {whole} letters {there} are there");
     // And from here on it comes as before.
