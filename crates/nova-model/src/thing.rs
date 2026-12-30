@@ -315,6 +315,34 @@ fn name<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
 }
 
 impl Thing {
+    /// A turn begins like this. Of what was before the first one stays, whatever comes later.
+    pub fn runs(&mut self, it: Ran) {
+        let same = |last: &Ran| (last.host.id, &last.pick, &last.folder) == (it.host.id, &it.pick, &it.folder);
+        if self.ran.last().is_some_and(same) {
+            return;
+        }
+        if self.ran.len() >= RAN {
+            self.ran.remove(1);
+        }
+        self.ran.push(it);
+    }
+
+    /// The program that is at it says which model answers.
+    pub fn runs_with(&mut self, model: &str, now: Ms) {
+        let Some(last) = self.ran.last_mut() else { return };
+        match &last.model {
+            None => last.model = Some(model.into()),
+            Some(said) if said != model => {
+                let next = Ran { at: now, model: Some(model.into()), ..last.clone() };
+                if self.ran.len() >= RAN {
+                    self.ran.remove(1);
+                }
+                self.ran.push(next);
+            }
+            Some(_) => {}
+        }
+    }
+
     /// A new one, in which nothing has happened yet.
     pub fn new(id: ThingId, workspace: WorkspaceId, kind: Kind, name: String, made: Ms) -> Self {
         Self {

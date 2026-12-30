@@ -252,6 +252,8 @@ impl Guest {
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     t.only = None;
+                    // On which computer it ran, in which folder and as whom before.
+                    t.ran = vec![];
                     // When the owner put it away, and which of their programs began it.
                     (t.settled_at, t.caller) = (None, None);
                     // It can hold what came before they did, or what only the owner may answer.
