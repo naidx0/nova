@@ -3146,6 +3146,7 @@ fn a_message_of_an_agent_that_nobody_heard_is_one_line_and_can_be_cancelled() {
         s.says(".row-hops .gave .pl-reads").contains("Please leave the other shops"),
         "it reads as words, not as output"
     );
+    assert_eq!(s.says(".hop-every"), "1 message");
     let (line, whole) = (s.one(".row-hops .work-head"), s.one(".row-hops .gave"));
     let ([_, y, _, h], [_, under, ..]) = (s.rect(line), s.rect(whole));
     let seen = s.window.ui.node(whole).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);

@@ -95,7 +95,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, it: &Talk) -> NodeId {
             <span class="hop-line">
                 for (id, says) in [((newest.id, newest.answer), &*newest.line)], key = id { <span class="hop-says fades" exit={ExitTransition::class("bye")}>{says}</span> }
             </span>
-            <span class="hop-when digits" class:hop-never={newest.is == Arrived::Never}>
+            <span class="hop-when digits" class:hop-never={newest.is == Arrived::Never} class:hop-ago={newest.is == Arrived::There && it.waits.is_none()}>
                 {newest.stands()}
                 if let Some(since) = it.waits { {|doc: &mut Document, at| clock::waits(doc, at, since)} }
                 if it.waits.is_none() && newest.is == Arrived::There && now() - newest.at >= LATER { {|doc: &mut Document, at| clock::ago(doc, at, newest.at)} }

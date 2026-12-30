@@ -229,6 +229,9 @@ fn turn_with_messages(s: &Screen, helper: ThingId, other: ThingId) -> Vec<Body> 
     for (at, body) in put.into_iter().rev() {
         all.insert(at, body);
     }
+    let (by, text) = (Who::Me, "The receipt and the till differ by a cent. Find out why.".into());
+    let mine = Said { by, text, files: vec![], pick: None, sent: Sent::Taken, answers: vec![], left_out: false };
+    all.insert(0, Body::Said(mine));
     all
 }
 
@@ -285,8 +288,14 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
             let (left, right) = (hops[0][0], hops[0][0] + hops[0][2]);
             let same = |it: &[f32; 4]| (it[0] - left).abs() < 0.6 && (it[0] + it[2] - right).abs() < 0.6;
             assert!(hops.iter().chain(&work).all(same), "{wide}: {hops:?} and {work:?}");
-            let many = of(&mut s, ".row-hops .hop-many");
-            assert!(many.iter().all(|it| it[0] + it[2] <= right + 0.6), "{wide}: {many:?} ends at {right}");
+            // Its words end there, and not the room around them that is lit under the hand.
+            let many = of(&mut s, ".row-hops .hop-many > *");
+            assert!(
+                many.len() == 2 && many.iter().all(|it| (it[0] + it[2] - right).abs() < 0.6),
+                "{wide}: {many:?} and {right}"
+            );
+            let says = of(&mut s, ".row-hops .hop-line");
+            assert!(says.iter().all(|it| it[2] > 60.0), "{wide}: nothing of its words is left: {says:?}");
             // Nothing in a row lies on something else there.
             for row in s.all(".row-hops .work-head") {
                 let ids: Vec<_> = [".hop-names", ".hop-line", ".hop-when", ".hop-all", ".hop-many"]
@@ -298,6 +307,15 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
                 let apart = parts.windows(2).all(|it| it[0].x + it[0].w <= it[1].x + 0.6);
                 assert!(apart, "{wide}: {parts:?}");
             }
+            s.press_with(s.all(".hop-many")[1], PointerButton::Primary);
+            s.run(400.0);
+            let (every, one) = (of(&mut s, ".hop-every"), of(&mut s, ".hop-one"));
+            assert!(
+                (every[0][0] + 10.0 - one[0][0]).abs() < 0.6 && every[0][2] < 160.0,
+                "{wide}: {every:?} under {one:?}"
+            );
+            s.press_with(s.all(".hop-many")[1], PointerButton::Primary);
+            s.run(400.0);
         }
     }
 }
@@ -310,7 +328,7 @@ fn pictures_of_messages_in_the_work_of_a_turn() {
     let all = turn_with_messages(&s, helper, other);
     for name in ["works", "works-messages", "shut", "opened", "opened-messages"] {
         match name {
-            "works" => puts(&mut s, all[..30].to_vec(), 60),
+            "works" => puts(&mut s, all[..31].to_vec(), 60),
             "shut" => {
                 s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
                 puts(&mut s, ends(all.clone()), 61);
@@ -318,7 +336,11 @@ fn pictures_of_messages_in_the_work_of_a_turn() {
                 s.window.nova.act(|d| d.stand(it, u64::MAX));
             }
             "opened" => s.press(".took"),
-            _ => s.press_with(s.all(".hop-many")[0], PointerButton::Primary),
+            _ => {
+                s.wheel(".talk-scroll", -100_000.0);
+                s.run(500.0);
+                s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
+            }
         }
         s.run(900.0);
         for look in ["black", "night", "dusk"] {

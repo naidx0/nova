@@ -372,11 +372,12 @@
 .hop-line > .hop-says { position: absolute; inset: 0; line-height: 22px; animation: hop-comes var(--slides) var(--lands); }
 .hop-line > .hop-says.bye { opacity: 0; transform: translateY(-20px); transition: transform var(--slides) var(--lands), opacity var(--slides) var(--lands); }
 @keyframes hop-comes { from { opacity: 0; transform: translateY(20px); } }
-.hop-many { flex: none; font: var(--second); color: var(--words3); }
+/* Its words end where the other figures do. */
+.hop-many { flex: none; margin-right: -10px; font: var(--second); color: var(--words3); }
 .hop-many:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--words); }
 .hop-never { color: var(--bad); }
 .hop-one + .hop-one { margin-top: 12px; }
-.hop-every { margin: 10px 0 0 -8px; font: var(--second); color: var(--words3); }
+.hop-every { width: max-content; margin: 10px 0 0 -10px; font: var(--second); color: var(--words3); }
 .hop-every:hover { color: var(--words); }
 .hop-by > .hop-all { margin-left: auto; }
 .hop-by { display: flex; align-items: center; gap: 10px; margin: 0; font: var(--second); color: var(--words3); }
@@ -435,7 +436,8 @@
     .hops .hop-names { max-width: 60%; }
     .hops .hop-names:has(+ .hop-more) { max-width: 40%; }
     .job .hop-all span { display: none; }
-    .hop-ago { display: none; }
+    /* Beside "Cancel" one knows that it waits, and its words need the room. */
+    .hop-ago, .hops .work-line:has(+ .hop-all) .hop-when { display: none; }
     .trace-row { height: 50px; }
     .trace-row .hop { display: grid; grid-template-columns: 15px 1fr auto; gap: 0 10px; }
     .trace-row .hop-names { grid-column: 2 / 4; max-width: none; }
