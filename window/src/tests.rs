@@ -3739,10 +3739,25 @@ fn the_letters_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
 fn what_the_glass_costs() {
     let long =
         "The till takes the order once now, and a second press while it is on its way does nothing.\\n\\n".repeat(60);
-    for (name, solid) in [("glass", ""), ("solid", ".box { backdrop-filter: none; }"), ("glass again", "")] {
+    // The strip that ends the talk above the row, and the mask that would do the same.
+    let bare = ".talk .box-above::before { display: none; }";
+    let mask =
+        format!("{bare} .talk .talk-scroll {{ mask-image: linear-gradient(to bottom, #000 80%, transparent 84%); }}");
+    let slab = ".talk .box-above::before { display: none; } .talk .talk-now { background: var(--page); }";
+    // The last two are what is drawn without a graphics card, now and in 0.0.10.
+    for (name, solid, sheet) in [
+        ("glass", false, ""),
+        ("glass without the strip", false, bare),
+        ("glass with a mask for the strip", false, &*mask),
+        ("solid", true, ""),
+        ("solid as in 0.0.10", true, slab),
+        ("solid again", true, ""),
+        ("solid as in 0.0.10 again", true, slab),
+    ] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-        s.window.ui.add_sheet("solid", solid);
+        s.window.lost.software = solid;
+        s.window.ui.add_sheet("other", sheet);
         s.say(&format!("say {long}\nhold"));
         s.until("it holds", |s| s.says(".answer").len() > 4000 && s.all(".talk-now").len() == 1);
         s.run(600.0);
