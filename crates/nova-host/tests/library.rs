@@ -199,7 +199,9 @@ async fn the_words_in_a_file_of_before_are_found_after_the_update() {
     let all = s.list().await;
     assert!(all.len() == 1 && !all[0].line.contains("harbour"), "{all:?}");
     host.kill();
+    // The Nova of before had looked at all of its talks already.
     let db = rusqlite::Connection::open(s.folder.path().join("nova.db")).unwrap();
+    db.execute("UPDATE kept SET json = ? WHERE kind = 'library'", [(all[0].at + 1_000_000).to_string()]).unwrap();
     db.execute_batch("DROP TABLE made_in").unwrap();
     drop(db);
     host.start_again();
