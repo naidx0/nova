@@ -72,7 +72,7 @@ components:
   box: { backgroundColor: "{colors.box-ground}", textColor: "{colors.words}", typography: "{typography.typed}", rounded: "{rounded.box}" }
   tab: { backgroundColor: "{colors.navigation}", textColor: "{colors.nav-meta}", typography: "{typography.tab}", rounded: "{rounded.tab}", height: "30px" }
   tab-chosen: { backgroundColor: "{colors.nav-chosen}", textColor: "{colors.words}" }
-  row: { backgroundColor: "{colors.navigation}", textColor: "{colors.nav-name}", typography: "{typography.row-name}", rounded: "{rounded.row}", height: "52px" }
+  row: { backgroundColor: "{colors.navigation}", textColor: "{colors.nav-name}", typography: "{typography.row-name}", rounded: "{rounded.row}", height: "56px" }
   row-chosen: { backgroundColor: "{colors.nav-chosen}", textColor: "{colors.words}" }
   answer: { backgroundColor: "{colors.pressed}", textColor: "{colors.words}", rounded: "{rounded.pill}", height: "28px" }
   answer-likely: { backgroundColor: "rgb(255 255 255 / 22%)", textColor: "{colors.words}" }
@@ -85,5 +85,9 @@ components:
 The native window tests compare these values with the theme in [tokens.css](window/src/tokens.css).
 
 There are four looks. Night uses the original gray frame, and its values are the ones above. Black is Night with a near-black frame. Dusk takes every ground, line and glass one step up together, and its quieter words and state colors with them. Ultra black takes every ground one step down. The code keeps the names of 0.0.7: `ultra` is Black, and `black` is Ultra black. [looks.css](window/src/looks.css) has the values of both, and in each look words have at least 4.5 to 1 and signs 3 to 1. Each frame surrounds every pane with one continuous color across the tabs, rail, gaps and footer. The conversation keeps its own background in every look. Keep the selected tab and row quieter than the composer. Selected names and headings use `words`, prose uses `answer`, and timestamps and footer details use `step`. The side list separates the session name, project and device with `nav-name`, `nav-meta` and `nav-quiet`. Working names use `nav-working`. State colors keep their meaning.
+
+A row of the side list is 36, 56 or 76 high, with one, two or three lines. Its sign stands at the left, in the middle of the row, and one that rests has a small plain dot there. The time stands at the end. Where a session is done, failed or needs the person, the sign says so and no word there repeats it. With three lines "Asks you" or "Failed" stands over the name. What the agent does at the moment is not in the list. Settled sessions have no dot and stand in the order in which they were settled, the last one on top.
+
+Those who help a session have one flat list beside its talk, without a head, groups or buttons. A line is 38 high: sign, name, agent with model, one word and the time. Only "Needs you" and "Failed" have a state color. A press opens that talk over the list as a talk like any other, and the arrow at the top left leads back. One that the session goes on without is "Set aside": in quiet words, without the red sign, and in no count of failures. It can start again from its own page.
 
 Center drawings in the answer column. A drawing wider than the column scrolls from its first item. Keep the controls beside the drawing and inside the column.
