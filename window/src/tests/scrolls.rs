@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton, ScrollPhase};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, ScrollPhase};
 use stencil_window::perf::thread_cpu_ms;
 
 use super::{Screen, notes};
@@ -57,10 +57,9 @@ fn long(turns: usize, others: usize) -> Screen {
 }
 
 /// What the hand does before the picture `n`.
-type Hand = fn(&mut Screen, usize);
+type Hand = fn(&mut Screen, NodeId, usize);
 
-fn wheel(s: &mut Screen, dy: f32, precise: bool) {
-    let talk = s.one(".pane.on .talk-scroll");
+fn wheel(s: &mut Screen, talk: NodeId, dy: f32, precise: bool) {
     let ((x, y), phase, mods) = (s.middle(talk), ScrollPhase::default(), Modifiers::default());
     s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise, phase, momentum: phase, mods });
 }
@@ -71,16 +70,15 @@ fn way(n: usize) -> f32 {
 }
 
 const HANDS: [(&str, Hand); 5] = [
-    ("nothing, it stands at the end", |_, _| {}),
-    ("a wheel, ten steps a second", |s, n| {
+    ("nothing, it stands at the end", |_, _, _| {}),
+    ("a wheel, ten steps a second", |s, talk, n| {
         if n.is_multiple_of(6) {
-            wheel(s, 100.0 * way(n), false);
+            wheel(s, talk, 100.0 * way(n), false);
         }
     }),
-    ("a touchpad", |s, n| wheel(s, 45.0 * way(n), true)),
-    ("a throw", |s, n| wheel(s, 400.0 * way(n), true)),
-    ("the bar at its side", |s, n| {
-        let talk = s.one(".pane.on .talk-scroll");
+    ("a touchpad", |s, talk, n| wheel(s, talk, 45.0 * way(n), true)),
+    ("a throw", |s, talk, n| wheel(s, talk, 400.0 * way(n), true)),
+    ("the bar at its side", |s, talk, n| {
         let [x, y, w, h] = s.rect(talk);
         let (pointer, mods, button) = (Pointer::default(), Modifiers::default(), PointerButton::Primary);
         let at = (x + w - 5.0, y + h * (0.95 - 0.9 * ((n % 240) as f32 / 120.0 - 1.0).abs()));
@@ -110,12 +108,14 @@ fn how_a_long_talk_scrolls() {
         let (mut works, mut draws, mut whole, mut went) = (vec![], vec![], vec![], 0.0);
         let (from, begins, mut next) = (Instant::now(), s.now, s.now);
         let ms = || from.elapsed().as_secs_f64() * 1000.0;
-        let talk = s.one(".pane.on .talk-scroll");
+        let (talk, list) = (s.one(".pane.on .talk-scroll"), s.one(".pane.on .talk-rows"));
+        let each = std::env::var_os("NOVA_EACH").is_some();
         for n in 0..seconds * 60 {
             next = (next + APART).max(begins + ms());
             std::thread::sleep(Duration::from_secs_f64((next - begins - ms()).max(0.0) / 1000.0));
             let (at, used, y) = (Instant::now(), thread_cpu_ms(), s.window.ui.node(talk).scroll.y);
-            hand(&mut s, n);
+            let had = s.window.ui.mounted_items(list);
+            hand(&mut s, talk, n);
             s.pictures.invalidate();
             s.goes_to_picture(next);
             let worked = thread_cpu_ms();
@@ -124,6 +124,16 @@ fn how_a_long_talk_scrolls() {
                 works.push(worked - used);
                 draws.push(thread_cpu_ms() - worked);
                 whole.push(at.elapsed().as_secs_f64() * 1000.0);
+                let has = s.window.ui.mounted_items(list);
+                let new = has.clone().filter(|it| !had.contains(it)).count();
+                if each && (new > 0 || worked - used > 4.0) {
+                    let gone = had.clone().filter(|it| !has.contains(it)).count();
+                    println!(
+                        "{name} {n}: {:.1} ms, {new} rows came, {gone} went, {} are there",
+                        worked - used,
+                        has.len()
+                    );
+                }
             }
             went += (s.window.ui.node(talk).scroll.y - y).abs();
         }
