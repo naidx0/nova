@@ -49,10 +49,6 @@ fn main() {
     match words[..] {
         ["usage", "--json"] => return println!("{}", limits()),
         ["models", "--json"] => return println!("{}", json!({"models": models()})),
-        ["config", "get", "disabledProviders", "--json"] => {
-            let off = fs::read_to_string("off").unwrap_or_else(|_| "[]".into());
-            return println!("{{\"key\": \"disabledProviders\", \"value\": {off}, \"type\": \"array\"}}");
-        }
         _ => {}
     }
     let start = start();
@@ -80,7 +76,7 @@ fn main() {
         again: 0,
         compact: Value::Null,
     };
-    if omp.settings()["disabledProviders"].is_null() {
+    if omp.settings()["retry"].is_null() {
         eprintln!("Error: the settings for this run are not there");
         std::process::exit(1);
     }
@@ -126,8 +122,8 @@ fn models() -> Value {
         draws,
         model("openrouter", "twin", "Twin"),
         model("deepseek", "twin", "Twin"),
-        // Plans of others, one where nobody can tell, and one that nobody knows.
-        model("anthropic", "claude", "Claude"),
+        // Plans, and one that nobody knows.
+        model("anthropic", "claude", "Claude Opus"),
         model("openai-codex", "gpt", "GPT"),
         model("google", "gemini", "Gemini"),
         model("from-the-future", "new", "New"),
@@ -558,11 +554,8 @@ impl Fake for Omp {
                 Self::reply(&line, json!({"cancelled": false}));
             }
             "set_model" => {
-                let who = &line["provider"];
-                if self.settings()["disabledProviders"].as_array()?.contains(who)
-                    || who != "ollama"
-                    || line["modelId"] == "gone"
-                {
+                let has = |it: &Value| it["provider"] == line["provider"] && it["id"] == line["modelId"];
+                if !["slow"].contains(&line["modelId"].as_str()?) && !models().as_array()?.iter().any(has) {
                     Self::fail(&line, "Model not found");
                     return None;
                 }
@@ -571,7 +564,7 @@ impl Fake for Omp {
                     std::thread::sleep(std::time::Duration::from_millis(300));
                 }
                 self.effort = line["thinkingLevel"].as_str().unwrap_or("").into();
-                Self::reply(&line, json!({"provider": "ollama", "id": self.model, "contextWindow": 1000}));
+                Self::reply(&line, json!({"provider": line["provider"], "id": self.model, "contextWindow": 1000}));
             }
             "set_thinking_level" => {
                 self.effort = line["level"].as_str()?.into();

@@ -3552,9 +3552,11 @@ async fn a_look_says_what_is_there() {
         }
         assert_eq!((info.signed_in, info.can), (Some(true), can), "{name}");
         let big = info.models.iter().find(|big| big.id == model(name, "big")).unwrap();
+        // It has several plans, and says which one this is of.
+        let label = if name == "omp" { "Ollama / Big" } else { "Big" };
         assert_eq!(
             (big.label.as_str(), &big.efforts[..]),
-            ("Big", &["low".to_owned(), "high".to_owned()][..]),
+            (label, &["low".to_owned(), "high".to_owned()][..]),
             "{name}"
         );
         if name == "codex" {
@@ -4302,49 +4304,51 @@ async fn that_it_thinks_without_words_and_asks_again_is_told() {
     }
 }
 
-/// A plan goes through its own program. OMP neither offers it nor gets to use it by itself, also for its helpers.
+/// The person signs in to it with what they have, and each of these plans can be chosen: before a model stands which one pays.
+/// First comes what it takes by itself. Its own list goes by letter, and a new talk began with whatever that put first.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn omp_gets_only_the_models_it_may_have() {
+async fn omp_uses_every_plan_that_somebody_signed_in_to_there() {
     let (name, program) = FAKES[3];
     let info = agent(name, program).look().await;
     let offered: Vec<_> = info.models.iter().map(|model| (model.id.as_str(), model.label.as_str())).collect();
-    let twins = [("openrouter/twin", "Twin (openrouter)"), ("deepseek/twin", "Twin (deepseek)")];
-    assert_eq!(offered, [&[("ollama/big", "Big"), ("ollama/small", "Small")][..], &twins].concat());
-
-    let barred = ["anthropic/claude", "openai-codex/gpt", "google/gemini", "from-the-future/new", "big"];
-    for model in barred {
-        let with = Pick { model: Some(model.into()), ..pick(name) };
+    let all = [
+        ("ollama/small", "Ollama / Small"),
+        ("ollama/big", "Ollama / Big"),
+        ("openrouter/twin", "OpenRouter / Twin"),
+        ("deepseek/twin", "DeepSeek / Twin"),
+        ("anthropic/claude", "Claude / Opus"),
+        ("openai-codex/gpt", "ChatGPT / GPT"),
+        ("google/gemini", "Gemini / Gemini"),
+        ("from-the-future/new", "From The Future / New"),
+    ];
+    assert_eq!((offered, info.signed_in), (all.to_vec(), Some(true)));
+    for (id, _) in all {
+        let with = Pick { model: Some(id.into()), ..pick(name) };
         let folder = Folder::new();
-        let start = Start { pick: with.clone(), ..plain(name, &folder.0) };
-        let first = agent(name, program).start(start).await.events.recv().await;
-        let words = |why: &Why| matches!(why, Why::Failed(words) if words.starts_with("Nova does not use"));
-        assert!(matches!(&first, Some(Event::Gone(why)) if words(why)), "{model}: {first:?}");
-        // Nor in the middle of a talk, which goes on with the model it had.
+        let session = agent(name, program).start(Start { pick: with.clone(), ..plain(name, &folder.0) }).await;
+        let mut begun = Talk::with(name, session, folder);
+        begun.say_to("about", with.clone()).await;
+        // And in the middle of a talk that began with another one.
         let mut talk = Talk::new(name, program).await;
-        talk.say_to("hello", with).await;
-        let lines = talk.turn().await;
-        assert!(lines.len() == 1 && lines[0].starts_with("ended Failed(\"Nova does not use"), "{model}: {lines:?}");
-        talk.say("about").await;
-        assert!(talk.turn().await.iter().any(|line| line.contains("model=small")), "{model}");
+        talk.say_to("about", with).await;
+        let expect = format!("model={}", id.split_once('/').unwrap().1);
+        for talk in [&mut begun, &mut talk] {
+            assert!(talk.turn().await.iter().any(|line| line.contains(&expect)), "{id}");
+        }
     }
 }
 
+/// What the person switched off there stays off, because Nova says nothing about it. It asked for that list before each talk,
+/// which took as long as the start of OMP itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn what_the_person_switched_off_in_omp_stays_off() {
+async fn omp_keeps_what_the_person_switched_off_there() {
     let (name, program) = FAKES[3];
-    let folder = Folder::new();
-    fs::write(folder.0.join("off"), r#"["groq", {"path": "~/x", "providers": ["openai"]}]"#).unwrap();
-    let session = agent(name, program).start(plain(name, &folder.0)).await;
-    let mut talk = Talk::with(name, session, folder);
+    let mut talk = Talk::new(name, program).await;
     talk.say("settings").await;
     let lines = talk.turn().await;
     let settings = lines.iter().find_map(|line| line.strip_prefix("words you said settings ")).expect("no settings");
     let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
-    let off = settings["disabledProviders"].as_array().unwrap();
-    for one in ["groq", "anthropic", "openai-codex", "github-copilot", "google"] {
-        assert!(off.contains(&one.into()), "{one}: {off:?}");
-    }
-    assert!(off.iter().any(|one| one["path"] == "~/x"), "{off:?}");
+    assert_eq!(settings["disabledProviders"], serde_json::Value::Null);
     assert_eq!(settings["retry"]["modelFallback"], false);
     // It asks with a page of HTML, and Nova's own tool does the same for all. A page that comes anyway gets a no.
     assert_eq!(settings["ask"]["enabled"], false);
