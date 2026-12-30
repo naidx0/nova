@@ -4,6 +4,7 @@
 use crate::{
     Desk, View,
     places::{Tab, TabId},
+    settings,
     words::many,
 };
 use nova_model::{Act, Kind, Ms, Thing, ThingId};
@@ -26,6 +27,16 @@ pub(crate) struct Hands {
     last: Option<Ms>,
     /// When the last few went.
     went: Ms,
+    /// A page has the keyboard, and nobody hears here what is typed there.
+    in_page: bool,
+}
+
+/// The line about what went by itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WentAway {
+    pub says: String,
+    /// It is the first one, so it explains itself, and "Never" stands beside it.
+    pub never: bool,
 }
 
 impl Desk {
@@ -38,10 +49,15 @@ impl Desk {
         hands.last = Some(self.now);
     }
 
+    pub fn page_has_keyboard(&mut self, has: bool) {
+        self.hands.in_page = has;
+    }
+
     /// When the next few may go. Nothing: none waits, or nobody is here, and whoever comes says so.
     pub(crate) fn tidies_next(&self) -> Option<Ms> {
         let last = self.hands.last.filter(|last| (0..AWAY).contains(&(self.now - last)))?;
-        let waits = !self.places.goes.is_empty() && !self.list.hold && !self.places.walks();
+        let still = !self.list.hold && !self.places.walks() && !(self.focus && self.hands.in_page);
+        let waits = still && !self.places.goes.is_empty();
         waits.then(|| (last + STILL).max(self.hands.came + FIRST).max(self.hands.went + NEXT))
     }
 
@@ -117,23 +133,33 @@ impl Desk {
     }
 
     /// One line about all of it. It stays until the person brings it back or closes the line, in whichever window.
-    pub fn tidied_line(&self) -> Option<String> {
+    pub fn went_away(&self) -> Option<WentAway> {
         let (gone, tabs) = self.tidied();
-        let sessions = format!("Settled {}", many(gone.len(), "session", "sessions"));
-        match (gone.len(), tabs) {
-            (0, _) => None,
-            (_, 0) => Some(sessions),
-            (_, tabs) => Some(format!("{sessions} and closed {}", many(tabs, "tab", "tabs"))),
+        if gone.is_empty() {
+            return None;
         }
+        let sessions = many(gone.len(), "session", "sessions");
+        let closed = if tabs == 0 { String::new() } else { format!(" and closed {}", many(tabs, "tab", "tabs")) };
+        let hours = self.tidies_after();
+        let never = !self.taste.knows_tidy && hours > 0;
+        let says = if never {
+            let long = settings::tidy_name(hours);
+            format!("Nova settled {sessions} that you had not used for {long}{closed}. Nothing is deleted.")
+        } else {
+            format!("Settled {sessions}{closed}")
+        };
+        Some(WentAway { says, never })
     }
 
     /// All of it is as it was. Whoever is somewhere stays there.
     pub fn bring_back_tidied(&mut self) {
+        self.taste.knows_tidy = true;
         self.tidied().0.into_iter().for_each(|id| self.press_settle(id, false));
     }
 
     /// The person closes the line. What went stays where it is, with the time at which it went.
     pub fn heard_of_tidied(&mut self) {
+        self.taste.knows_tidy = true;
         for id in self.tidied().0 {
             let at = self.thing(id).map(Thing::put_away);
             self.act(id.0, Act::Settle { id, settled: true, at });

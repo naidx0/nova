@@ -65,6 +65,11 @@ const BROWSERS: [(&str, &str, Browser); 3] =
 const TIDY: &str = "tidy";
 const AFTER: [(u32, &str); 6] =
     [(0, "Never"), (6, "6 hours"), (12, "12 hours"), (24, "1 day"), (72, "3 days"), (168, "1 week")];
+/// In the words of the setting.
+pub(crate) fn tidy_name(hours: u32) -> String {
+    let known = AFTER.iter().find(|it| it.0 == hours);
+    known.map_or_else(|| crate::words::many(hours as usize, "hour", "hours"), |it| it.1.into())
+}
 const MARKS: &str = "bookmarks-bar";
 pub const LEARNS: &str = "help-learns";
 const ON: &str = "on";

@@ -749,6 +749,9 @@ pub fn goes_along(nova: &mut Nova, to: &mut Nova, things: &[ThingId]) {
 pub struct Along(Vec<(ThingId, Page, Option<Rc<Pages>>)>);
 
 pub fn gives(nova: &mut Nova, to: &Post, things: &[ThingId]) -> Along {
+    if seen(nova).keyboard.is_some_and(|it| things.contains(&it)) {
+        nova.desk.page_has_keyboard(false);
+    }
     let from = web(nova);
     let mut all = vec![];
     for thing in things {
@@ -894,6 +897,7 @@ fn keyboard(doc: &Document, nova: &Nova) -> Option<ThingId> {
 /// Gives it to that page, or takes it back to the window.
 fn give_keyboard(nova: &mut Nova, to: Option<ThingId>, allow: Option<PageId>) {
     if seen(nova).keyboard != to || seen(nova).allows.keyboard != allow {
+        nova.desk.page_has_keyboard(to.is_some() || allow.is_some());
         let web = web(nova);
         (web.keyboard, web.allows.keyboard) = (to, allow);
         let id = to.and_then(|to| web.id(to)).or(allow);

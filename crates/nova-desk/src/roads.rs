@@ -119,6 +119,8 @@ impl Desk {
     }
 
     pub fn tidy_after(&mut self, hours: u32) {
+        self.taste.knows_tidy = true;
+        self.show(crate::Show::Tidied);
         let at = self.now.max(self.tidy().map_or(0, |it| it.at + 1));
         for id in self.own_novas().map(|(_, it)| it.id).collect::<Vec<_>>() {
             self.act(id.0, Act::Tidy { id, tidy: Tidy { hours, at } });

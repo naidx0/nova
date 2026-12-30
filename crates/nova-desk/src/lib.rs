@@ -144,6 +144,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use taste::Taste;
 pub use taste::{Ground, SHARED, SignIns};
+pub use unused::WentAway;
 use uuid::Uuid;
 
 /// Items a thread opens with, and how many a page before them has.

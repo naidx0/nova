@@ -27,6 +27,8 @@ use crate::start::Icon;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tidied_tests;
 mod yes;
 
 pub use yes::{Ask, Writes, Yes};
@@ -331,6 +333,8 @@ pub struct Float {
     from: Option<NodeId>,
     /// Where a note stands: the pane it is over, how high it is, and how far down.
     noted: Option<(Rect, f32, f32)>,
+    /// What went by itself, as long as nothing else is said there.
+    went: Option<nova_desk::WentAway>,
 }
 
 /// What a note must not lie over: whatever one presses or types into, a picture that the system draws over everything, and
@@ -465,7 +469,7 @@ impl Float {
     }
 
     pub fn new(window: NodeId) -> Self {
-        Self { window, sheet: None, top: None, hung: false, from: None, noted: None }
+        Self { window, sheet: None, top: None, hung: false, from: None, noted: None, went: None }
     }
 
     /// Over the foot of the window, under the pane that it is about or that is in front, where nothing is read. When the foot is full there, over that
@@ -586,7 +590,8 @@ impl Float {
 
 impl Area for Float {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
-        if news.any(|show| matches!(show, Show::Note(_))) {
+        if news.any(|show| matches!(show, Show::Note(_) | Show::Tidied)) {
+            self.went = nova.desk.went_away().filter(|_| nova.note().is_none() && !nova.small);
             let notes = ui!(retain doc, self.window =>
                 <div class="notes" role="status">
                     for words in nova.note().into_iter(), key = words.to_owned() {
@@ -599,6 +604,16 @@ impl Area for Float {
                                 if nova.warns_of_a_connection() { <button class="act page-way" on:click={press(|n| control::open(n, List::Connected))}>"Connections"</button> }
                                 <button class="icon" title="Close" aria-label="Close" on:click={press(Nova::heeds)}><i:x/></button>
                             }
+                        </p>
+                    }
+                    if let Some(it) = &self.went {
+                        <p id="tidied" class="glass note stays" exit={ExitTransition::class("bye")}>
+                            <span>{&it.says}</span>
+                            <button class="act page-way" on:click={press(|n| n.act(|d| d.bring_back_tidied()))}>"Bring back"</button>
+                            if it.never {
+                                <button class="act page-way" title="Never tidy up by itself" aria-label="Never tidy up by itself" on:click={press(|n| n.act(|d| d.tidy_after(0)))}>"Never"</button>
+                            }
+                            <button class="icon" title="Close" aria-label="Close" on:click={press(|n| n.act(|d| d.heard_of_tidied()))}><i:x/></button>
                         </p>
                     }
                 </div>
@@ -650,7 +665,7 @@ impl Area for Float {
     }
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
-        if nova.note().is_some() {
+        if nova.note().is_some() || self.went.is_some() {
             self.place_note(doc, nova);
         }
         self.goes_along(doc, nova);
