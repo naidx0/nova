@@ -246,6 +246,8 @@ impl Desk {
         }));
         let of = |group, it: &Thing| {
             let far = fits(&it.name, plain).filter(|_| it.id != thing && self.host_of(it.id.0) == Some(h))?;
+            #[cfg(test)]
+            tests::MADE.set(tests::MADE.get() + 1);
             let (id, it) = (it.id, self.entry(it.id)?);
             let (about, touched) = if group == "Open" { (&*it.line, None) } else { (it.project, Some(it.touched)) };
             Some(match it.kind.file() {
@@ -703,5 +705,59 @@ impl Desk {
         if !self.skills.contains_key(&at.0) {
             self.ask_skills(at.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nova_model::{Down, Host, HostId, PROTOCOL, Row, StartId};
+
+    // How many rows of sessions were made for the lists.
+    thread_local! { pub(super) static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+    fn thread(n: u128, name: &str, touched: Ms) -> Thing {
+        let id = |n| Uuid::from_u128(n);
+        Thing::new(ThingId(id(100 + n)), WorkspaceId(id(9)), Kind::Thread { pick: None }, name.into(), touched)
+    }
+
+    fn knows(all: impl IntoIterator<Item = Thing>) -> Desk {
+        let id = |n| Uuid::from_u128(n);
+        let mut desk = Desk::open([], 1_000, [7; 16]);
+        let host = Host {
+            id: HostId(id(1)),
+            name: "PC".into(),
+            system: "linux".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        };
+        desk.link("here");
+        desk.hear("here", Down::Welcome { protocol: PROTOCOL, host, start: StartId(id(2)), nova: ThingId(id(3)) });
+        desk.hear("here", Down::Rows { rev: 1, rows: all.into_iter().map(Row::Thing).collect(), anew: true });
+        desk.take();
+        desk
+    }
+
+    /// Only those rows are made that can stand in the list, and they are the best: by where the letters stand in the name,
+    /// then what was named last, then where something came last.
+    #[test]
+    fn of_many_sessions_only_the_best_are_made_into_rows() {
+        let many = (0..1_000).map(|n| thread(n, &format!("Wall {n}"), 500));
+        let few = [(1_000, "Wall by the sea", 700), (1_001, "Old wall", 900), (1_002, "Wall by the sea", 800)];
+        let few = few.map(|(n, name, touched)| thread(n, name, touched));
+        let mut desk = knows(many.chain(few));
+        desk.taste.named = vec!["@Wall 77".into()];
+        MADE.set(0);
+        let (_, all) = desk.offers(ThingId(Uuid::from_u128(100)), "see @wall").unwrap();
+        let all: Vec<_> = all.iter().map(|it| (&*it.name, it.touched)).collect();
+        let first = [("Wall 77", Some(500)), ("Wall by the sea", Some(800)), ("Wall by the sea", Some(700))];
+        assert_eq!(all[..3], first);
+        // The first of them is the one that asks.
+        assert_eq!(all[3..], ["Wall 1", "Wall 2", "Wall 3", "Wall 4", "Wall 5"].map(|it| (it, Some(500))));
+        // Behind a space only those count that have it in their name so, and these are not lost behind others.
+        let (_, all) = desk.offers(ThingId(Uuid::from_u128(100)), "see @old w").unwrap();
+        assert_eq!(all.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["Old wall"]);
+        assert!(MADE.get() <= 2 * ROWS[0], "{} rows made", MADE.get());
     }
 }
