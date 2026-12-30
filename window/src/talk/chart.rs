@@ -462,6 +462,23 @@ mod tests {
         })
     }
 
+    /// Beside the chart it is narrow: the line with the press keeps its whole name, and the slider says the effort.
+    #[test]
+    fn the_line_with_the_press_for_new_chats_keeps_its_whole_name_beside_the_chart() {
+        let mut s = opens(30);
+        let astra = s.window.nova.desk.choosing().unwrap().all.iter().position(|it| it.name.contains("Astra")).unwrap();
+        s.window.nova.act(|d| d.take_model(astra));
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+        s.press(".model");
+        s.run(400.0);
+        let first = s.all(".both .model-row")[0];
+        assert!(s.window.ui.text_content(first).ends_with("Use for new chats"), "{}", s.window.ui.text_content(first));
+        let (name, effort) = (s.part(first, ".models-name"), s.part(first, ".models-effort"));
+        assert_eq!(s.rect(effort)[2], 0.0, "the effort takes the room of the name");
+        assert!(s.window.ui.scroll_size(name).w <= s.window.ui.box_size(name).w + 0.5, "its name is cut");
+    }
+
     #[test]
     fn intelligence_index_beside_the_models() {
         let mut s = Screen::with(|data| {
