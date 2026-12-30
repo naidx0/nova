@@ -295,15 +295,18 @@ fn written(typed: &str) -> Option<PathBuf> {
     (!far && path.is_absolute()).then_some(path)
 }
 
-/// A pasted path is completed on the worker, including a test window's own home.
-pub fn completion(typed: &str, data: &Path, most: usize) -> Vec<PathBuf> {
+/// Where a path leads: the very folder, if it is there, and all that stands there for it. It is asked beside the window. A
+/// test has a home of its own.
+pub fn completion(typed: &str, data: &Path, most: usize) -> (Option<PathBuf>, Vec<PathBuf>) {
     let typed = unquote(typed);
     #[cfg(any(test, feature = "harness"))]
     let expanded = typed.strip_prefix('~').map(|rest| data.join("disk").join(rest.trim_start_matches(['/', '\\'])));
     #[cfg(any(test, feature = "harness"))]
     let typed = expanded.as_deref().and_then(Path::to_str).unwrap_or(typed);
     let _ = data;
-    at(typed).into_iter().chain(below(typed, most)).collect()
+    let its = at(typed);
+    let all = its.iter().cloned().chain(below(typed, most)).collect();
+    (its, all)
 }
 
 pub fn is_path(typed: &str) -> bool {

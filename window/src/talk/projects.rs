@@ -49,6 +49,7 @@ struct Typed {
     stood: Vec<Row>,
     group: Option<String>,
     paths: Vec<PathBuf>,
+    /// The disk has not answered yet. Until then no line is lit by itself, and Enter waits for the very path.
     pending: bool,
     enter: bool,
     requests: Option<std::sync::mpsc::Sender<String>>,
@@ -133,7 +134,7 @@ fn search(nova: &mut Nova, thing: Option<ThingId>, words: String) {
         std::thread::spawn(move || {
             while let Ok(first) = receive.recv() {
                 let words = receive.try_iter().last().unwrap_or(first);
-                let paths = folders::completion(&words, &data, MOST);
+                let (its, paths) = folders::completion(&words, &data, MOST);
                 let session = session.clone();
                 post.send(move |n| {
                     if !n.is_open(NAME)
@@ -145,10 +146,10 @@ fn search(nova: &mut Nova, thing: Option<ThingId>, words: String) {
                     let typed = n.my::<Typed>();
                     typed.paths = paths;
                     typed.pending = false;
+                    let waits = std::mem::take(&mut typed.enter);
                     stands(n);
-                    let typed = n.see::<Typed>();
-                    if typed.enter && !typed.paths.is_empty() {
-                        enter(n, thing);
+                    if let Some(path) = its.filter(|_| waits) {
+                        takes(n, thing, &Row::Folder(path));
                     }
                 });
             }
@@ -230,8 +231,11 @@ fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
 
 /// Which of them the keys are at. None when the chosen one went away: Enter opens no other in its place.
 fn lit(nova: &Nova, all: &[Row]) -> Option<usize> {
-    let chosen = nova.see::<Typed>().chosen.as_ref();
-    chosen.map_or(Some(0), |chosen| all.iter().position(|it| it == chosen))
+    let typed = nova.see::<Typed>();
+    match &typed.chosen {
+        Some(chosen) => all.iter().position(|it| it == chosen),
+        None => (!typed.pending).then_some(0),
+    }
 }
 
 fn is_here(nova: &Nova, it: &nova_desk::Project) -> bool {
@@ -367,17 +371,15 @@ fn step(nova: &mut Nova, thing: Option<ThingId>, by: isize) {
     let all = rows(nova, thing);
     let last = all.len() - 1;
     let at = lit(nova, &all).map_or(if by > 0 { 0 } else { last }, |at| at.saturating_add_signed(by).min(last));
-    nova.my::<Typed>().chosen = Some(all[at].clone());
+    let typed = nova.my::<Typed>();
+    (typed.chosen, typed.enter) = (Some(all[at].clone()), false);
 }
 
 fn enter(nova: &mut Nova, thing: Option<ThingId>) {
-    if nova.see::<Typed>().pending {
-        nova.my::<Typed>().enter = true;
-        return;
-    }
     let all = rows(nova, thing);
-    if let Some(at) = lit(nova, &all) {
-        takes(nova, thing, &all[at]);
+    match lit(nova, &all) {
+        Some(at) => takes(nova, thing, &all[at]),
+        None => nova.my::<Typed>().enter = nova.see::<Typed>().pending,
     }
 }
 
