@@ -140,6 +140,8 @@ pub struct Nova {
     confirms: Vec<Box<dyn FnOnce(&mut Self, bool)>>,
     /// Words that stream, on their way into their talk.
     pub flow: Flow,
+    /// The thread in front in the last picture.
+    reads: Option<ThingId>,
     disk: Option<Disk>,
     talks: HashMap<String, Talk>,
     /// Pages that would have opened in the person's own browser.
@@ -294,6 +296,7 @@ impl Nova {
             gave_back: false,
             confirms: vec![],
             flow: Flow::default(),
+            reads: None,
             disk: Some(Disk::start(lies, move |done| tells.send(move |nova| nova.kept(done, words::DISK_TYPED)))),
             talks: HashMap::new(),
             #[cfg(test)]
@@ -882,9 +885,11 @@ impl Nova {
     /// Before each picture. Gives when the next one is due though nothing happens.
     pub fn turn(&mut self) -> Option<f64> {
         self.desk.time(now());
-        for (road, down) in if self.unseen { self.flow.out() } else { self.flow.step(self.clock) } {
-            self.tells(&road, down);
-        }
+        let front = self.desk.front().thing();
+        let comes = std::mem::replace(&mut self.reads, front) != front;
+        let mut all = self.flow.out_of(|it| self.unseen || comes && Some(it) == front);
+        all.extend(self.flow.step(self.clock));
+        all.into_iter().for_each(|(road, down)| self.tells(&road, down));
         self.act(|_| ());
         reach::turn(self);
         files::comes(self);
