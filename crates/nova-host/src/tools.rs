@@ -997,6 +997,8 @@ impl Host {
                 .iter()
                 .filter(|t| !host.is_nova(t.id) && !t.inside)
                 .filter(|t| (me.nova || folder(t) == mine) && (!me.room || t.id == me.thing.id))
+                // Its own talk holds the words it looks for, and nothing would fit better.
+                .filter(|t| words.is_empty() || me.room || t.id != me.thing.id)
                 .collect();
             // Names and last words of others are in it.
             let shown = |out: &[String]| {

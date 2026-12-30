@@ -729,8 +729,8 @@ async fn a_thread_reaches_nothing_outside_its_project() {
         assert!(script.contains("find") || said.starts_with("No: "), "{script}: {said}");
     }
     assert_eq!((p.threads(), p.said(away).len(), p.w.memories.len()), (2, 1, 0));
-    // What was refused stands in the talk, too.
-    assert_eq!(p.w.all(one).filter(|i| matches!(&i.body, Body::Did(d) if d.no.is_some())).count(), 11);
+    // What was refused stands in the talk, too, and so does the search that found nothing but itself.
+    assert_eq!(p.w.all(one).filter(|i| matches!(&i.body, Body::Did(d) if d.no.is_some())).count(), 12);
     // And nothing stands there twice, first as done and then as refused.
     let read = |i: &&Item| matches!(&i.body, Body::Did(d) if d.what == What::Read && d.no.is_none());
     assert_eq!(p.w.all(one).filter(read).count(), 0);
