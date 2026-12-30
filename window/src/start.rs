@@ -250,6 +250,11 @@ pub fn folder(args: &[String]) -> Option<PathBuf> {
     told.or_else(|| setup::settles(args).then(setup::data).flatten()).or_else(home)
 }
 
+#[cfg(windows)]
+pub fn desktop_identity() -> stencil_platform::AppIdentity {
+    <Window as stencil_window::App>::identity()
+}
+
 /// The folder of the Nova that was set up, or else that one.
 fn work(args: &[String]) -> Option<PathBuf> {
     setup::here().map(setup::Here::data).or_else(|| folder(args))

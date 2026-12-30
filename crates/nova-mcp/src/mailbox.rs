@@ -118,10 +118,19 @@ pub(crate) fn own(host: &str) -> bool {
     host == "localhost" || host.parse().is_ok_and(|ip: std::net::IpAddr| ip.is_loopback())
 }
 
-fn dial(to: &str) -> Came<TcpStream> {
+fn connect_to<T, I: Iterator<Item = std::net::SocketAddr>>(
+    to: &str,
+    resolve: impl FnMut() -> io::Result<I>,
+    mut connect: impl FnMut(&std::net::SocketAddr, Duration) -> io::Result<T>,
+) -> Came<T> {
     let silent = || Fault::No(format!("Nothing answers at {to}."));
-    let mut all = to.to_socket_addrs().map_err(|_| silent())?;
-    let wire = all.find_map(|at| TcpStream::connect_timeout(&at, PATIENCE / 2).ok()).ok_or_else(silent)?;
+    let mut resolve = resolve;
+    let mut all = resolve().map_err(|_| silent())?;
+    all.find_map(|at| connect(&at, PATIENCE / 2).ok()).ok_or_else(silent)
+}
+
+fn dial(to: &str) -> Came<TcpStream> {
+    let wire = connect_to(to, || to.to_socket_addrs(), TcpStream::connect_timeout)?;
     wire.set_read_timeout(Some(PATIENCE))?;
     wire.set_write_timeout(Some(PATIENCE))?;
     Ok(wire)

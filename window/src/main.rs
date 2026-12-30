@@ -195,6 +195,8 @@ fn main() -> ExitCode {
             if !helps {
                 card::hold();
             }
+            #[cfg(windows)]
+            stencil_platform::set_app_identity(start::desktop_identity());
             start::main()
         }
     }
