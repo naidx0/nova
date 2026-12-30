@@ -1338,11 +1338,20 @@ impl Chat {
         all
     }
 
+    /// The stretch around `n`, and all of the work that goes on when it cuts that: this is one piece, also with those that were
+    /// put to work in it and with a look right before it that waits for its picture.
+    fn whole(&self, n: u64) -> (u64, u64) {
+        let (first, last) = self.stretch(n);
+        let Some(run) = self.run.filter(|it| it.0 <= last && first <= it.1) else { return (first, last) };
+        let look = run.0.checked_sub(1).filter(|n| self.at(*n).is_some_and(is_looking));
+        (look.map_or(run.0, |n| self.stretch(n).0).min(first), last.max(run.1))
+    }
+
     /// The stretch around `n`, with those before and after it whose lines can change with it.
     fn reach(&self, n: u64) -> (u64, u64) {
-        let (mut first, mut last) = self.stretch(n);
+        let (mut first, mut last) = self.whole(n);
         // The line that this begins with has its thoughts further up, too.
-        while let Some(more) = self.carried(first).last().map(|n| self.stretch(*n).0).filter(|n| *n < first) {
+        while let Some(more) = self.carried(first).last().map(|n| self.whole(*n).0).filter(|n| *n < first) {
             first = more;
         }
         let mut near = true;
@@ -1354,7 +1363,7 @@ impl Chat {
             if !near && self.carried(line).iter().all(|n| *n > last) {
                 break;
             }
-            (near, last) = (false, self.stretch(line).1);
+            (near, last) = (false, self.whole(line).1);
         }
         (first, last)
     }
@@ -3029,6 +3038,20 @@ mod tests {
         chat.take(vec![item(1, 1, Some(1), looks), item(2, 1, Some(1), thought), helps(1)]);
         chat.unfold(chat.slots[0].id);
         stands_once(&mut chat, vec![helps(2)]);
+    }
+
+    #[test]
+    fn a_look_behind_a_picture_stays_with_it_when_work_begins() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let look = |n, picture: &str| {
+            let mut body = put_to_work(n);
+            if let Body::Did(did) = &mut body {
+                (did.what, did.said, did.picture) = (What::Looked, None, Some(picture.into()));
+            }
+            item(n, 1, Some(1), body)
+        };
+        let runs = item(3, 1, Some(1), call(Tool::Web, CallState::Running));
+        stands_once(&mut chat, vec![look(1, "a.png"), look(2, ""), runs]);
     }
 
     /// Talks by chance, whole or with only their last pages. One that let go of its beginning says the same of itself as before,
