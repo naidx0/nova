@@ -1,0 +1,572 @@
+//! Words that stream arrive in jerks: nothing for a fifth of a second, then a whole line. Here they wait a moment and leave
+//! at one speed, word by word, so that a talk grows like something that is written and not like something that is thrown.
+//! The speed follows what waits, and slowly, so that a jerk is not seen in it.
+
+use std::collections::VecDeque;
+
+use nova_model::{Down, ItemId, Mark, Row, ThingId};
+
+/// So many seconds of words wait while they come evenly. More, and they leave faster; less, and slower.
+const HOLDS: f64 = 0.17;
+/// What follows words, like the end of an answer, waits for them, but no longer than this.
+const ENDS: f64 = 0.15;
+/// In this time the speed comes near what it should be.
+const TURNS: f64 = 0.12;
+/// Letters a second at the least, so that the last few do not drip.
+const LEAST: f64 = 120.0;
+/// A word is no more than so many letters of the way, or a long address would hold up what follows.
+const LONG: f64 = 16.0;
+/// Words leave this often at the most: each time their thought is laid out again. They fade in for 180 ms, in as many
+/// pictures (`pace.rs`), so nobody sees that they leave in fewer steps than 60.
+pub const STEP: f64 = 1.0 / 30.0;
+/// A picture that comes this much before they are due takes them along. The one after it would be late.
+const NEARLY: f64 = 0.005;
+/// A second counted in another way can be this much less.
+const HAIR: f64 = 0.000_002;
+/// A picture catches up with no more than this. What the computer stood still beyond it passes for nobody: else all that
+/// waited meanwhile would be there at once.
+const CATCHES: f64 = 0.05;
+
+enum Next {
+    /// Where they begin, and when the last of them came.
+    Words { item: ItemId, at: u64, text: String, came: f64 },
+    /// Until when it waits.
+    Other(Box<Down>, f64),
+}
+
+/// What waits of one thread, in its order.
+struct Line {
+    road: String,
+    thing: ThingId,
+    all: VecDeque<Next>,
+    /// Letters a second.
+    speed: f64,
+    /// Letters that could have left and were less than a word.
+    over: f64,
+}
+
+#[derive(Default)]
+pub struct Flow {
+    lines: Vec<Line>,
+    /// When words left last.
+    left: f64,
+    /// So long the computer stood still. Whatever waits here waits by a clock without it.
+    stood: f64,
+}
+
+impl Flow {
+    /// Takes words that stream, and what follows them in their thread. Anything else comes back at once, unless it is about
+    /// what waits here. When the link itself begins or ends, or its list does, all that waits comes before it.
+    pub fn take(&mut self, road: &str, all: Vec<Down>, clock: f64) -> Vec<Down> {
+        let clock = clock - self.stood;
+        let mut now = vec![];
+        for down in all {
+            match down {
+                Down::Grow { thing, item, at, text } => self.wait(road, thing, (item, at, text), clock, &mut now),
+                Down::Welcome { .. } | Down::Bye { .. } | Down::Rows { anew: true, .. } => {
+                    self.lines.extract_if(.., |it| it.road == road).for_each(|mut it| it.out(&mut now));
+                    now.push(down);
+                }
+                Down::Items { thing, .. } | Down::NotOpen { thing, .. } => {
+                    self.after(road, down, clock, &mut now, |it| it.thing == thing);
+                }
+                // What it did came right before it. If that waits, what the person sent would be gone until it is there.
+                Down::Done { .. } => self.after(road, down, clock, &mut now, |it| it.holds(|_| true)),
+                // How a thread is doing comes after what it said: else it asks, or is done, before one can read what.
+                Down::Rows { ref rows, .. } => {
+                    let rest: Vec<ThingId> = rows.iter().filter_map(rests).collect();
+                    self.after(road, down, clock, &mut now, |it| rest.contains(&it.thing) || it.holds(is_list));
+                }
+                // Whatever came after a list may count on it, as the answer does that says the list is whole.
+                other => self.after(road, other, clock, &mut now, |it| it.holds(is_list)),
+            }
+        }
+        now
+    }
+
+    /// What waits of these threads comes before it: the last of them keeps it at its end, and the others come out now.
+    fn after(&mut self, road: &str, down: Down, clock: f64, now: &mut Vec<Down>, before: impl Fn(&Line) -> bool) {
+        let mut last: Option<&mut Line> = None;
+        for line in self.lines.iter_mut().filter(|it| it.road == road && before(it)) {
+            if let Some(earlier) = last.replace(line) {
+                earlier.out(now);
+            }
+        }
+        match last {
+            Some(line) => line.all.push_back(Next::Other(Box::new(down), clock + ENDS)),
+            None => now.push(down),
+        }
+        self.lines.retain(|it| !it.all.is_empty());
+    }
+
+    fn wait(&mut self, road: &str, thing: ThingId, more: (ItemId, u64, String), clock: f64, now: &mut Vec<Down>) {
+        let (item, at, text) = more;
+        if self.lines.is_empty() {
+            // The first word after a silence need not wait for a step that began in it.
+            self.left = self.left.max(clock - STEP);
+        }
+        let place = self.lines.iter().position(|it| it.road == road && it.thing == thing);
+        let place = place.unwrap_or_else(|| {
+            self.lines.push(Line { road: road.into(), thing, all: VecDeque::new(), speed: 0.0, over: 0.0 });
+            self.lines.len() - 1
+        });
+        let line = &mut self.lines[place];
+        let same = line.all.iter_mut().rev().find_map(|it| match it {
+            Next::Words { item: id, at, text, came } if *id == item => Some((*at, text, came)),
+            _ => None,
+        });
+        match same {
+            Some((from, before, came)) if from + before.len() as u64 == at => {
+                before.push_str(&text);
+                *came = clock;
+            }
+            // What does not go on where the last piece ended is for the desk to judge, after what came before it.
+            Some(_) => {
+                self.lines.remove(place).out(now);
+                now.push(Down::Grow { thing, item, at, text });
+            }
+            None => line.all.push_back(Next::Words { item, at, text, came: clock }),
+        }
+    }
+
+    /// Nobody waits any more for what was asked of a page.
+    pub fn cut(&mut self, id: uuid::Uuid) {
+        let is = |it: &Next| matches!(it, Next::Other(down, _) if matches!(&**down, Down::Page(ask) if ask.id == id));
+        self.lines.iter_mut().for_each(|line| line.all.retain(|it| !is(it)));
+    }
+
+    /// The words of this item that are here and have not left yet.
+    pub fn waits(&self, id: ItemId) -> &str {
+        let mut all = self.lines.iter().flat_map(|it| &it.all);
+        all.find_map(
+            |it| if let Next::Words { item, text, .. } = it { (*item == id).then_some(&text[..]) } else { None },
+        )
+        .unwrap_or_default()
+    }
+
+    /// When the next words are due. Nothing while none wait. In the pictures that the kit draws what fades in: between them
+    /// each word would cost one of its own.
+    pub fn next(&self) -> Option<f64> {
+        let left = self.left + self.stood;
+        (!self.lines.is_empty()).then_some((left / STEP + 0.5).ceil() * STEP)
+    }
+
+    /// When a window that wakes so much later than it is asked has to be asked, so that it wakes for the very picture in which
+    /// what fades goes on. One picture later the words would need one of their own.
+    pub fn wakes(&self, later: f64) -> Option<f64> {
+        self.next().map(|it| it - later - HAIR)
+    }
+
+    /// All that waits, at once: nobody sees it come.
+    pub fn out(&mut self) -> Vec<(String, Down)> {
+        let mut all = vec![];
+        for mut line in self.lines.drain(..) {
+            let mut now = vec![];
+            line.out(&mut now);
+            all.extend(now.into_iter().map(|down| (line.road.clone(), down)));
+        }
+        all
+    }
+
+    /// What leaves at `clock`, each with its road.
+    pub fn step(&mut self, clock: f64) -> Vec<(String, Down)> {
+        if self.next().is_none_or(|next| clock < next - NEARLY) {
+            return vec![];
+        }
+        self.stood += (clock - self.stood - self.left - CATCHES).max(0.0);
+        let clock = clock - self.stood;
+        // A late picture catches up with what it missed.
+        let since = clock - self.left;
+        self.left = clock;
+        let mut all = vec![];
+        self.lines.retain_mut(|line| {
+            let mut now = vec![];
+            line.step(clock, since, &mut now);
+            all.extend(now.into_iter().map(|down| (line.road.clone(), down)));
+            !line.all.is_empty()
+        });
+        all
+    }
+}
+
+/// The thread of this row, unless it works.
+fn rests(row: &Row) -> Option<ThingId> {
+    if let Row::Thing(it) = row { Some(it.id).filter(|_| !matches!(it.mark, Mark::Working { .. })) } else { None }
+}
+
+fn is_list(down: &Down) -> bool {
+    matches!(down, Down::Rows { .. })
+}
+
+impl Line {
+    /// Something like this waits behind its words.
+    fn holds(&self, like: impl Fn(&Down) -> bool) -> bool {
+        self.all.iter().any(|it| matches!(it, Next::Other(down, _) if like(down)))
+    }
+
+    fn step(&mut self, clock: f64, since: f64, now: &mut Vec<Down>) {
+        let waits: usize =
+            self.all.iter().map(|it| if let Next::Words { text, .. } = it { text.len() } else { 0 }).sum();
+        let want = (waits as f64 / HOLDS).max(LEAST);
+        self.speed = if self.speed == 0.0 { want } else { self.speed + (want - self.speed) * (since / TURNS).min(1.0) };
+        // Each thing that waits behind words has its own time, and one speed has to do for all.
+        let (mut before, mut end) = (0, None);
+        for it in &self.all {
+            match it {
+                Next::Words { text, .. } => before += text.len(),
+                Next::Other(_, until) => {
+                    self.speed = self.speed.max(before as f64 / (until - clock).max(since));
+                    end = end.or(Some(*until));
+                }
+            }
+        }
+        let mut late = end.is_some_and(|until| until <= clock);
+        self.over += self.speed * since;
+        loop {
+            match self.all.pop_front() {
+                None => break,
+                Some(Next::Other(down, _)) => {
+                    now.push(*down);
+                    // Only what stands before it had to hurry.
+                    late = false;
+                }
+                Some(Next::Words { item, at, mut text, came }) => {
+                    // Something behind it: it grows no more.
+                    let whole = late || !self.all.is_empty() || clock - came >= HOLDS;
+                    let long = if late { text.len() } else { due(&text, &mut self.over, whole) };
+                    let rest = text.split_off(long);
+                    if long > 0 {
+                        now.push(Down::Grow { thing: self.thing, item, at, text });
+                    }
+                    if !rest.is_empty() {
+                        self.all.push_front(Next::Words { item, at: at + long as u64, text: rest, came });
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// All that waits, at once.
+    fn out(&mut self, now: &mut Vec<Down>) {
+        let thing = self.thing;
+        now.extend(self.all.drain(..).map(|it| match it {
+            Next::Words { item, at, text, .. } => Down::Grow { thing, item, at, text },
+            Next::Other(down, _) => *down,
+        }));
+    }
+}
+
+/// How much of these words can leave for so many letters of the way. Whole words, or one that grows at the end of a line
+/// could jump to the next. The last one may be only a part of one that is still coming: it leaves when its time is up.
+fn due(text: &str, over: &mut f64, whole: bool) -> usize {
+    // Chinese has no spaces.
+    let ends = |c: char| c.is_whitespace() || !c.is_ascii();
+    let mut long = 0;
+    while long < text.len() {
+        let end =
+            text[long..].find(ends).map(|at| long + at + text[long + at..].chars().next().map_or(0, char::len_utf8));
+        let Some(end) = end.or(whole.then_some(text.len())) else { break };
+        let costs = ((end - long) as f64).min(LONG);
+        if *over < costs {
+            return long;
+        }
+        *over -= costs;
+        long = end;
+    }
+    // Nothing is saved up for what is not here yet.
+    *over = 0.0;
+    long
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HERE: &str = "here";
+
+    fn say(flow: &mut Flow, id: (ThingId, ItemId), at: u64, text: &str, clock: f64) -> Vec<Down> {
+        flow.take(HERE, vec![Down::Grow { thing: id.0, item: id.1, at, text: text.into() }], clock)
+    }
+
+    fn text(down: &Down) -> &str {
+        if let Down::Grow { text, .. } = down { text } else { "" }
+    }
+
+    fn end(thing: ThingId) -> Down {
+        Down::Items { thing, rev: 2, items: vec![], older: None, anew: false }
+    }
+
+    /// When, and how many letters there were by then.
+    type Letters = Vec<(f64, usize)>;
+
+    /// Bursts as a real program sends them, 26 letters a tenth of a second, seen by a screen of so many pictures a second.
+    /// Gives the letters that left, those that came, and when the end was heard.
+    fn play(rate: f64) -> (Letters, Letters, f64) {
+        let (mut flow, id) = (Flow::default(), (ThingId::new(), ItemId::new()));
+        let words = "The reader takes a piece as soon as it is there and never waits for one. ".repeat(20);
+        let (mut came, mut left, mut from, mut next, mut n) = (vec![], vec![], 0, 1.0, 0);
+        let mut out = String::new();
+        for i in 0.. {
+            let clock = 1.0 + f64::from(i) / rate;
+            while next <= clock && from < words.len() {
+                let to = (from + [4, 31, 12, 47, 8, 20][n % 6]).min(words.len());
+                assert!(say(&mut flow, id, from as u64, &words[from..to], clock).is_empty());
+                came.push((clock, to));
+                (from, n, next) = (to, n + 1, next + [0.02, 0.19, 0.045, 0.12, 0.06, 0.09][n % 6]);
+                if to == words.len() {
+                    assert!(flow.take(HERE, vec![end(id.0)], clock).is_empty(), "the end waits for the words");
+                }
+            }
+            for (_, down) in flow.step(clock) {
+                let Down::Grow { at, text, .. } = down else {
+                    assert_eq!(out, words, "the end came before the words");
+                    return (left, came, clock);
+                };
+                assert_eq!(at as usize, out.len(), "nothing twice and nothing missing");
+                out.push_str(&text);
+                left.push((clock, out.len()));
+            }
+            assert!(clock < 100.0, "it never ends");
+        }
+        unreachable!()
+    }
+
+    #[test]
+    fn bursts_leave_at_one_speed_and_never_late() {
+        for rate in [60.0, 120.0] {
+            let (left, came, ended) = play(rate);
+            for (when, to) in &came {
+                let out = left.iter().find(|(_, out)| out >= to).unwrap().0;
+                assert!(out - when <= 0.45, "{to} came at {when:.3} and left at {out:.3}");
+            }
+            let waits: Vec<_> =
+                came.iter().map(|(when, to)| left.iter().find(|(_, out)| out >= to).unwrap().0 - when).collect();
+            let usual = waits.iter().sum::<f64>() / waits.len() as f64;
+            assert!(usual <= 0.19, "a word waits {usual:.3} s, which one feels as a slow answer");
+            assert!(ended - came.last().unwrap().0 <= ENDS + STEP + 1.5 / rate, "the end waits no longer than it says");
+            // As they came, one piece in three is 31 letters or more at once, and then nothing for a while.
+            let most = left.windows(2).map(|w| w[1].1 - w[0].1).max().unwrap();
+            assert!(most <= 16, "{most} letters at once");
+            let gap = left.windows(2).map(|w| w[1].0 - w[0].0).fold(0.0, f64::max);
+            assert!(gap < 0.09, "nothing for {gap:.3} s");
+            // In each fifth of a second about as much as in any other, but at the beginning and the end.
+            let by = |clock: f64| left.iter().rev().find(|(at, _)| *at <= clock).map_or(0, |it| it.1) as f64;
+            let (first, last) = (left[0].0 + 0.4, came.last().unwrap().0);
+            let speeds: Vec<_> = (0..)
+                .map(|n| first + 0.05 * f64::from(n))
+                .take_while(|at| at + 0.2 < last)
+                .map(|at| (by(at + 0.2) - by(at)) / 0.2)
+                .collect();
+            let usual = speeds.iter().sum::<f64>() / speeds.len() as f64;
+            let (slow, fast) =
+                (speeds.iter().copied().fold(f64::MAX, f64::min), speeds.iter().copied().fold(0.0, f64::max));
+            assert!(
+                slow > usual * 0.6 && fast < usual * 1.45,
+                "from {slow:.0} to {fast:.0} letters a second, usually {usual:.0}"
+            );
+        }
+    }
+
+    /// A busy computer makes 31 to 34 pictures a second, each a hair before the next words are due.
+    #[test]
+    fn a_late_picture_catches_up() {
+        for rate in [31.0, 32.0, 33.0, 34.0] {
+            let most = play(rate).0.windows(2).map(|w| w[1].1 - w[0].1).max().unwrap();
+            assert!(most <= 24, "{most} letters at once at {rate} pictures a second");
+        }
+    }
+
+    /// Half a minute of three parts in turn, as a step or the end of an answer parts them. `luck` says which pictures come
+    /// late and which pieces stand still in the engine and then come together. Gives the most letters at once in a picture
+    /// on its time and in a late one, and how many never came.
+    fn storm(mut luck: u64, late: u64, stall: u64) -> (usize, usize, usize) {
+        let mut of = |many: u64| {
+            luck ^= luck << 13;
+            luck ^= luck >> 7;
+            luck ^= luck << 17;
+            luck % many
+        };
+        let words = "The reader takes a piece as soon as it is there and never waits for one. ".repeat(100);
+        let (mut flow, thing, mut item) = (Flow::default(), ThingId::new(), ItemId::new());
+        let (mut came, mut next, mut until, mut from) = (vec![], 1.0, 0.0f64, 0);
+        for n in 0.. {
+            let to = (from + [4, 31, 12, 47, 8, 20][n % 6]).min(words.len());
+            if of(100) < stall {
+                until = next + 0.1 + of(400) as f64 / 1000.0;
+            }
+            came.push((until.max(next), from, to));
+            (from, next) = (to, next + [0.02, 0.19, 0.045, 0.12, 0.06, 0.09][n % 6]);
+            if to == words.len() {
+                break;
+            }
+        }
+        let (mut clock, mut before, mut n, mut begins, mut left) = (1.0, 1.0, 0, 0, 0);
+        let (mut usual, mut worst) = (0, 0);
+        while n < came.len() || flow.next().is_some() {
+            while let Some((_, from, to)) = came.get(n).filter(|it| it.0 <= clock) {
+                say(&mut flow, (thing, item), (from - begins) as u64, &words[*from..*to], clock);
+                n += 1;
+                if n % 9 == 0 {
+                    flow.take(HERE, vec![end(thing)], clock);
+                    (item, begins) = (ItemId::new(), *to);
+                }
+            }
+            let out: usize = flow.step(clock).iter().map(|(_, down)| text(down).len()).sum();
+            let most = if clock - before < 0.03 { &mut usual } else { &mut worst };
+            *most = out.max(*most);
+            left += out;
+            before = clock;
+            clock += if of(100) < late { 0.04 + of(250) as f64 / 1000.0 } else { 0.016 };
+        }
+        (usual, worst, words.len() - left)
+    }
+
+    /// What comes behind the end of a part was let go with it, all at once, also when the computer had nothing to do.
+    #[test]
+    fn the_end_of_one_part_does_not_throw_the_next() {
+        for luck in 1..200 {
+            let (usual, _, lost) = storm(luck, 0, 0);
+            // 16 with 60 steps a second. With 30 each carries the letters of two.
+            assert!(usual <= 32 && lost == 0, "{usual} letters at once, {lost} lost, luck {luck}");
+        }
+    }
+
+    /// Others build: one picture in twelve comes up to 290 ms late, and one piece in seven stands still for up to half a second.
+    #[test]
+    fn words_come_evenly_when_the_computer_is_full() {
+        for luck in 1..200 {
+            let (usual, worst, lost) = storm(luck, 8, 15);
+            // 40 with 60 steps a second, as above. A late picture has no more than before.
+            assert!(
+                usual < 80 && worst < 120 && lost == 0,
+                "{usual} letters at once, {worst} in a late picture, {lost} lost, luck {luck}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_word_that_is_not_whole_waits_for_its_end_or_its_time() {
+        let (mut flow, id) = (Flow::default(), (ThingId::new(), ItemId::new()));
+        say(&mut flow, id, 0, "one two thr", 1.0);
+        let mut seen = String::new();
+        let mut clock = 1.0;
+        while clock < 1.0 + HOLDS - STEP {
+            seen.extend(flow.step(clock).iter().map(|(_, down)| text(down)));
+            assert!(!seen.contains("th"), "{seen}");
+            clock += STEP;
+        }
+        assert_eq!(seen, "one two ");
+        for clock in [clock, 1.0 + HOLDS + STEP, 1.0 + HOLDS + 3.0 * STEP] {
+            seen.extend(flow.step(clock).iter().map(|(_, down)| text(down)));
+        }
+        assert_eq!(seen, "one two thr", "its time is up");
+        assert!(flow.next().is_none(), "and nothing is waited for");
+    }
+
+    /// A long address holds up nothing, and thousands of letters at once are there within a second.
+    #[test]
+    fn much_leaves_fast() {
+        for words in [format!("see https://example.com/{} and more ", "a".repeat(200)), "one two three ".repeat(400)] {
+            let (mut flow, id) = (Flow::default(), (ThingId::new(), ItemId::new()));
+            say(&mut flow, id, 0, &words, 1.0);
+            let (mut clock, mut seen) = (1.0, 0);
+            while flow.next().is_some() {
+                seen += flow.step(clock).iter().map(|(_, down)| text(down).len()).sum::<usize>();
+                clock += STEP;
+            }
+            assert!(seen == words.len() && clock < 2.0, "{seen} of {} at {clock}", words.len());
+        }
+    }
+
+    #[test]
+    fn what_is_not_words_never_overtakes_the_words_of_its_thread() {
+        let (mut flow, one, two) = (Flow::default(), (ThingId::new(), ItemId::new()), (ThingId::new(), ItemId::new()));
+        say(&mut flow, one, 0, "first words ", 1.0);
+        say(&mut flow, two, 0, "of another", 1.0);
+        let rows = Down::Rows { rev: 1, rows: vec![], anew: false };
+        assert_eq!(flow.take(HERE, vec![rows], 1.0).len(), 1, "a list has nothing to do with it");
+        assert!(flow.take(HERE, vec![end(one.0)], 1.0).is_empty(), "the end waits");
+        say(&mut flow, (one.0, ItemId::new()), 0, "and more ", 1.0);
+        let bye = |flow: &mut Flow| flow.take(HERE, vec![Down::Bye { words: "the end".into() }], 1.0);
+        let now = bye(&mut flow);
+        let [first, Down::Items { .. }, more, other, Down::Bye { .. }] = &now[..] else { panic!("{now:?}") };
+        assert_eq!([text(first), text(more), text(other)], ["first words ", "and more ", "of another"]);
+        assert!(flow.next().is_none(), "and nothing is waited for");
+    }
+
+    /// These threads are doing so.
+    fn list(rev: u64, all: &[(ThingId, Mark)]) -> Down {
+        let row = |(id, mark): &(ThingId, Mark)| {
+            let kind = nova_model::Kind::Thread { pick: None };
+            let mut it = nova_model::Thing::new(*id, nova_model::WorkspaceId::new(), kind, "Till".into(), 1);
+            it.mark = *mark;
+            Row::Thing(it)
+        };
+        Down::Rows { rev, rows: all.iter().map(row).collect(), anew: false }
+    }
+
+    /// What it is, and of which list.
+    fn kinds(all: &[Down]) -> Vec<String> {
+        let one = |it: &Down| match it {
+            Down::Grow { text, .. } => text.trim().to_owned(),
+            Down::Items { .. } => "items".into(),
+            Down::Rows { rev, .. } => format!("list {rev}"),
+            Down::Done { .. } => "done".into(),
+            _ => "other".into(),
+        };
+        all.iter().map(one).collect()
+    }
+
+    /// A question is written, and then the list says that this thread asks. For 150 ms there was "Needs you" without a question.
+    #[test]
+    fn a_thread_neither_asks_nor_rests_before_what_it_said_is_there() {
+        let works = Mark::Working { work: nova_model::Work::default() };
+        for mark in [Mark::Asks, Mark::Fresh, Mark::Stopped] {
+            let (mut flow, one) = (Flow::default(), (ThingId::new(), ItemId::new()));
+            say(&mut flow, one, 0, "the last words ", 1.0);
+            let still = flow.take(HERE, vec![list(1, &[(one.0, works), (ThingId::new(), mark)])], 1.0);
+            assert_eq!(kinds(&still), ["list 1"], "it works, and another one has no words here");
+            let got = Down::Got { id: 1, got: Ok(nova_model::Got::Older { items: vec![], older: false }) };
+            let now =
+                flow.take(HERE, vec![end(one.0), list(2, &[(one.0, mark)]), list(3, &[(one.0, works)]), got], 1.0);
+            assert_eq!(kinds(&now), [""; 0], "{mark:?}: it waits, and no later list and no answer overtakes it");
+            let mut all = vec![];
+            for n in 1..=12 {
+                all.extend(flow.step(1.0 + f64::from(n) / 60.0).into_iter().map(|it| it.1));
+            }
+            let all = kinds(&all);
+            let words = all.iter().position(|it| it == "items").expect("within 200 ms");
+            assert_eq!(all[words..], ["items", "list 2", "list 3", "other"], "{mark:?}: {all:?}");
+        }
+    }
+
+    #[test]
+    fn a_list_about_two_threads_waits_for_both_and_the_next_one_for_it() {
+        let ids = [ThingId::new(), ThingId::new()];
+        let mut flow = Flow::default();
+        for id in ids {
+            say(&mut flow, (id, ItemId::new()), 0, "words ", 1.0);
+        }
+        let mut all = flow.take(HERE, vec![end(ids[0]), end(ids[1])], 1.0);
+        assert!(all.is_empty());
+        all.extend(flow.take(HERE, vec![list(2, &[(ids[0], Mark::Fresh), (ids[1], Mark::Fresh)]), list(3, &[])], 1.0));
+        all.extend(flow.out().into_iter().map(|it| it.1));
+        assert_eq!(kinds(&all), ["words", "items", "words", "items", "list 2", "list 3"]);
+        // A list that begins anew makes void what was before, so all of that is heard first.
+        say(&mut flow, (ids[0], ItemId::new()), 0, "more ", 2.0);
+        assert!(flow.take(HERE, vec![end(ids[0]), list(4, &[(ids[0], Mark::Asks)])], 2.0).is_empty());
+        let anew = Down::Rows { rev: 5, rows: vec![], anew: true };
+        assert_eq!(kinds(&flow.take(HERE, vec![anew], 2.0)), ["more", "items", "list 4", "list 5"]);
+        assert!(flow.next().is_none());
+    }
+
+    #[test]
+    fn a_piece_that_does_not_fit_goes_to_the_desk_as_it_is() {
+        let (mut flow, id) = (Flow::default(), (ThingId::new(), ItemId::new()));
+        say(&mut flow, id, 0, "one ", 1.0);
+        let now = say(&mut flow, id, 9, "two", 1.0);
+        assert!(matches!(&now[..], [one, Down::Grow { at: 9, .. }] if text(one) == "one "), "{now:?}");
+        assert!(flow.next().is_none());
+    }
+}
