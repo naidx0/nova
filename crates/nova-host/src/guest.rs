@@ -369,8 +369,49 @@ mod tests {
             ..Thing::new(thing, WorkspaceId::new(), Kind::Thread { pick: None }, String::new(), 0)
         };
         let (_, rows) = guest.rows(&[Row::Thing(row)]);
-        let seen = rows.iter().find_map(|row| if let Row::Thing(t) = row { Some(t.commands.clone()) } else { None });
-        assert_eq!(seen, Some(vec![]), "what ran before the invitation is the owner's");
+        let seen = rows.iter().find_map(|row| if let Row::Thing(t) = row { Some(t.clone()) } else { None }).unwrap();
+        assert!(!format!("{seen:?}").contains("private-host"), "what ran before the invitation is the owner's");
+        assert_eq!(seen.fares(0), nova_model::Fares::Waits, "that it waits is no secret");
+        // The same of a session that rests, and of one whose program only says how much still runs.
+        for (runs, fares) in [(false, nova_model::Fares::Done), (true, nova_model::Fares::Waits)] {
+            let runs =
+                nova_model::Background { count: 1, names: vec!["deploy --to private-host".into()], serves: !runs };
+            let row = Thing {
+                mark: Mark::Fresh,
+                background: Some(runs),
+                ..Thing::new(thing, WorkspaceId::new(), Kind::Thread { pick: None }, String::new(), 0)
+            };
+            let (_, rows) = guest.rows(&[Row::Thing(row)]);
+            let seen =
+                rows.iter().find_map(|row| if let Row::Thing(t) = row { Some(t.clone()) } else { None }).unwrap();
+            assert!(!format!("{seen:?}").contains("private-host"), "{seen:?}");
+            assert_eq!(seen.fares(0), fares);
+        }
+        // What Nova says to the session itself names them, too.
+        let command = crate::tools::data("command", "deploy --to private-host\nthen more");
+        for (text, says) in [
+            (format!("Your command ended with exit code 3.\n{command}"), "Your command ended with exit code 3."),
+            (format!("{}\n{command}", nova_model::COMMAND_UNSEEN), nova_model::COMMAND_UNSEEN),
+            (
+                "It came.\n\n1a \"Builder\" still waits for: deploy --to private-host. It says:\n\nHalf is done".into(),
+                "It came.\n\n1a \"Builder\" still waits for a command. It says:\n\nHalf is done",
+            ),
+        ] {
+            let said = nova_model::Said {
+                by: Who::Agent(thing),
+                text,
+                files: vec![],
+                pick: None,
+                sent: nova_model::Sent::Taken,
+                answers: vec![],
+                left_out: false,
+            };
+            let (id, body) = (nova_model::ItemId::new(), Body::Said(said));
+            let item = Item { id, thing, n: 2, rev: 0, at: 0, run: None, stands: None, body };
+            let (_, items) = guest.items(vec![item]);
+            let Body::Said(said) = &items[0].body else { panic!("{items:?}") };
+            assert_eq!(said.text, says);
+        }
     }
 
     #[test]
