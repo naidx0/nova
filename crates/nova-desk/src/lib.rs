@@ -828,7 +828,7 @@ impl Desk {
                     if let Said::Draft(it) = &row {
                         self.drafts.entry(it.thing).or_default().insert(it.id);
                     }
-                    same::place(last.id, &row).map(|id| self.rows.insert(id, Held::new(h, row)));
+                    same::place(last.id, &row).map(|id| self.rows.insert(id, Held::new(h, held::lean(row))));
                 }
                 Err(_) => since = None,
             }
@@ -1036,6 +1036,7 @@ impl Desk {
                 host.half |= !host.there;
                 self.told = true;
                 rows.into_iter().for_each(|row| self.row_in(h, row, changed));
+                self.list_heard(h);
             }
             // Asked before it was known that another computer has it.
             Down::Items { thing, .. } | Down::NotOpen { thing, .. } | Down::Grow { thing, .. }
@@ -1067,6 +1068,7 @@ impl Desk {
                 } else {
                     chat.take(items);
                 }
+                chat.list_heard(self.hosts[h].since);
                 let back: Vec<_> = self.wants_back.iter().filter_map(|id| chat.item(*id)).cloned().collect();
                 if opened {
                     let rows = &self.rows;
@@ -1318,6 +1320,7 @@ impl Desk {
             slip.h = h;
             self.hand_over(h);
         }
+        let row = row.map(held::lean);
         match self.under.get_mut(&id) {
             Some(under) => {
                 *under = row;
@@ -1367,8 +1370,9 @@ impl Desk {
                 self.hosts[h].makes |= a.busy() && !b.busy();
                 if b.settled && !a.settled {
                     self.show(Show::Over(thing));
-                    // It was put away elsewhere, or by Nova.
-                    if matches!(b.kind, Kind::Page { .. } | Kind::Terminal { .. }) {
+                    // It was put away elsewhere, or by Nova. Not when the person opened it after that: this is no news then.
+                    let known = self.places.away.get(&thing) == Some(&b.put_away());
+                    if matches!(b.kind, Kind::Page { .. } | Kind::Terminal { .. }) && !known {
                         let was = self.places.now;
                         self.places.behind.remove(&thing);
                         self.places.take_out(&[thing], false);
@@ -1942,6 +1946,16 @@ impl Desk {
         if self.places.tab_of(view).is_some_and(|it| self.places.visited.is_some_and(|(id, _)| id == it.id)) {
             self.places.visited = None;
         }
+    }
+
+    /// Keeps in mind which pages and terminals are open although they are put away, for as long as they have a tab.
+    fn opened_away(&mut self) {
+        let open: HashSet<_> = self.places.tabs.iter().flat_map(Tab::views).filter_map(View::thing).collect();
+        let tool = |it: &&Thing| it.settled && matches!(it.kind, Kind::Page { .. } | Kind::Terminal { .. });
+        let away: Vec<_> =
+            open.iter().filter_map(|id| self.thing(*id)).filter(tool).map(|it| (it.id, it.put_away())).collect();
+        self.places.away.retain(|id, _| open.contains(id));
+        self.places.away.extend(away);
     }
 
     /// An empty new tab goes when the person has left it. From the Inbox, from Nova and from Usage they come back to it.
@@ -3398,6 +3412,13 @@ impl Desk {
         self.chat(thing).is_some_and(Chat::is_at_now)
     }
 
+    /// The list of this computer is heard up to there. What stands in it of the talks counts from now on.
+    fn list_heard(&mut self, h: usize) {
+        let since = self.hosts[h].since;
+        let here = |id: Uuid| self.rows.get(&id).is_none_or(|it| it.h == h);
+        self.chats.iter_mut().filter(|it| here(it.thing.0)).for_each(|it| it.list_heard(since));
+    }
+
     /// From where on the steps stand when the newest turn is put away, once that is over.
     pub fn ends_from(&self, thing: ThingId) -> Option<u64> {
         self.chat(thing)?.ends_from()
@@ -3793,6 +3814,7 @@ impl Desk {
             self.leaves_blank();
             self.follow_nova();
             self.two_sides();
+            self.opened_away();
             self.relist();
             self.regroup();
             // One that asks since just now.

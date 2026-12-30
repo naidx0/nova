@@ -32,13 +32,16 @@ type Make = unsafe extern "system" fn(
 static REAL: OnceLock<Make> = OnceLock::new();
 
 /// From now on a window that Windows gives no swapchain gets one of ours.
-pub fn stands_in(factory: &IDXGIFactory2) -> Result<()> {
-    if std::env::var_os("NOVA_PRESENTED").is_none() || REAL.get().is_some() {
+pub fn stands_in() -> Result<()> {
+    if REAL.get().is_some() {
         return Ok(());
     }
-    let table = std::ptr::from_ref(factory.vtable()).cast_mut();
-    // SAFETY: all factories share this table, which stays as long as the program, and no window opens yet.
-    unsafe { super::under::swap(std::ptr::addr_of_mut!((*table).CreateSwapChainForHwnd), make, &REAL) }
+    // SAFETY: a fresh one, only for the table that all of them share. It stays as long as the program, and no window opens yet.
+    unsafe {
+        let factory: IDXGIFactory2 = CreateDXGIFactory1()?;
+        let table = std::ptr::from_ref(factory.vtable()).cast_mut();
+        super::under::swap(std::ptr::addr_of_mut!((*table).CreateSwapChainForHwnd), make, &REAL)
+    }
 }
 
 /// Stands where the system's own call stood.

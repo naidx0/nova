@@ -18,7 +18,7 @@ pub use nova_model::Wrote as File;
 use nova_model::files::{self, FileKind, one_thing};
 use nova_model::{
     Ask, AskKind, AskState, Body, Call, CallState, Can, Changes, Copied, Ended, Fares, Fill, Item, ItemId, Ms,
-    NOT_ENDED, Plan, Sent, Since, Tail, ThingId, Tool, What, Who, Why, plain_line,
+    NOT_ENDED, Plan, Rev, Sent, Since, Tail, ThingId, Tool, What, Who, Why, plain_line,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -406,6 +406,9 @@ pub(crate) struct Chat {
     /// Below this place each of them stands where it stays as long as nothing below it changes.
     sure: u64,
     typed: Vec<Typed>,
+    /// When the last of them was said, and up to where the list has to be heard: its computer has it, and says a moment later
+    /// that the session works.
+    pub(crate) taken: Option<(Ms, Rev)>,
     /// The message that goes out now. All others that wait do so for something before them.
     pub goes: Option<ItemId>,
     /// The command that runs in the turn, which those that wait do so for.
@@ -1193,7 +1196,7 @@ impl Chat {
         match self.typed.last() {
             Some(typed) => typed.state == State::Going,
             None => {
-                works
+                (works || self.taken.is_some())
                     && (self.items.back().is_some_and(mine)
                         || self.late.iter().any(|it| Some(it.0) == self.items.back().map(|i| i.n)))
             }
@@ -1202,7 +1205,8 @@ impl Chat {
 
     /// When the last thing the person said was sent, while its engine has not answered.
     pub fn sent(&self) -> Option<Ms> {
-        self.typed.last().filter(|it| it.state == State::Going).map(|it| it.item.at)
+        let taken = || self.taken.filter(|_| self.said_last(false)).map(|it| it.0);
+        self.typed.last().filter(|it| it.state == State::Going).map(|it| it.item.at).or_else(taken)
     }
 
     pub fn made(&self, id: RowId) -> Option<&Made> {
@@ -1321,12 +1325,19 @@ impl Chat {
         self.refresh(if whole { 0 } else { *first }, if whole || arrived { u64::MAX } else { *last }, dirty, &[]);
     }
 
+    /// What its computer wrote with the message is in the list now, or nothing was.
+    pub(crate) fn list_heard(&mut self, since: Option<Since>) {
+        self.taken.take_if(|it| since.is_some_and(|since| since.rev >= it.1));
+    }
+
     /// Takes messages out of those that wait here when they are in the thread.
     fn arrived(&mut self) -> bool {
         let typed = std::mem::take(&mut self.typed);
-        let before = typed.len();
-        self.typed = typed.into_iter().filter(|t| self.place(t.item.id).is_none()).collect();
-        self.typed.len() < before
+        let (here, still): (Vec<_>, Vec<_>) = typed.into_iter().partition(|t| self.place(t.item.id).is_some());
+        self.typed = still;
+        let Some(last) = here.last() else { return false };
+        self.taken = self.item(last.item.id).map(|it| (last.item.at, it.rev));
+        true
     }
 
     /// A step stands closed until it is pressed.
