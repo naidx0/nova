@@ -442,7 +442,7 @@ fn is_work(item: &Item) -> bool {
     matches!(item.body, Body::Call(_) | Body::Thought { .. })
 }
 
-fn is_end(item: &Item) -> bool {
+pub(crate) fn is_end(item: &Item) -> bool {
     matches!(item.body, Body::Ended(_))
 }
 

@@ -172,7 +172,7 @@ impl Chat {
     /// What is still broken stands under a turn that is put away, also when its agent says that all is well.
     pub(crate) fn broken(&self, it: &Away) -> Vec<Told> {
         let steps: Vec<_> = (it.first..=it.last).filter(|n| self.is_away(*n, it)).filter_map(|n| self.at(n)).collect();
-        let wrong = still_wrong(steps.iter().copied());
+        let wrong = self.wrong_in(it);
         let bad: Vec<_> = steps.into_iter().filter(|i| wrong.contains(&i.id)).collect();
         let mut told = vec![];
         if let Some(first) = bad.first() {
@@ -181,12 +181,18 @@ impl Chat {
         told
     }
 
+    /// A message that got to the other session is no step, and all the same it puts one right that did not.
+    fn wrong_in(&self, it: &Away) -> HashSet<ItemId> {
+        let turn = || (it.first..).map_while(|n| self.at(n)).take_while(|i| !chat::is_end(i));
+        still_wrong(turn().filter(|i| self.is_away(i.n, it) || self.is_letter(i)).collect::<Vec<_>>().into_iter())
+    }
+
     /// All rows of what was put away in `it`, in their order.
     pub(crate) fn story(&self, it: &Away) -> Vec<Told> {
         let all = (it.first..=it.last).filter_map(|n| self.at(n));
         let all: Vec<_> = all.filter(|i| !is_blank(i) && !self.is_told(i) && !self.is_letter(i)).collect();
         let is_in = |i: &Item| self.is_away(i.n, it) && !decided(i);
-        let wrong = still_wrong(all.iter().copied().filter(|i| is_in(i)));
+        let wrong = self.wrong_in(it);
         let mut chapters: Vec<Vec<&Item>> = vec![vec![]];
         let (mut told, mut cut) = (vec![], false);
         for item in all {
