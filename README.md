@@ -38,6 +38,7 @@ You can also fetch `Nova.dmg` or `Nova.exe` from the [latest release](https://gi
 - **A canvas** on which you and an agent draw together.
 - **An inbox** for mail, messages, tickets and what your agents ask you.
 - **Routines** that run by themselves at the time you say.
+- **Other programs on your computer** can start sessions, if you let them: an editor, a script or a shortcut. Settings, General opens that and shows what each one did last. `new --help` after the name of the program says how.
 - **Your limits and your usage** for each plan, and your other computers and your phone.
 
 ### Comparing models
