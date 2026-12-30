@@ -292,7 +292,7 @@ fn cut_call(w: &mut Write, mut item: Item, which: impl FnOnce(&Call) -> bool) ->
     if call.state != CallState::Running || !which(call) {
         return Ok(false);
     }
-    if call.behind && call.tool == Tool::Run {
+    if call.behind && matches!(call.tool, Tool::Run | Tool::Agent) {
         crate::commands::interrupted(w, item.id.0)?;
     }
     call.state = CallState::CutOff;
