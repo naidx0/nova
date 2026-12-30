@@ -332,17 +332,28 @@ fn what_one_version_has_drawn_the_next_does_not_draw_again() {
 fn it_draws_and_ends_while_one_that_leaves_them_low_still_waits() {
     use windows::Win32::System::Threading::{
         GetCurrentProcess, GetCurrentThread, GetThreadPriority, SetProcessAffinityMask, SetThreadAffinityMask,
-        SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+        SetThreadPriority, THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_IDLE,
     };
     const HERE: &str = "NOVA_TEST_ONE_CORE";
     if let Ok(how) = std::env::var(HERE) {
         // SAFETY: this program, which needs no handle of its own.
         unsafe { SetProcessAffinityMask(GetCurrentProcess(), 1) }.unwrap();
+        // As a driver does it. What stands in for a card that is not there starts no such thread. A thread that has no
+        // turn is given a moment every few seconds, and it takes many of these.
+        let low = thread::spawn(|| {
+            // SAFETY: as above, this thread.
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE) }.unwrap();
+            while stencil_window::perf::thread_cpu_ms() < 300.0 {
+                std::hint::spin_loop();
+            }
+        });
         if how == "leaves" {
-            return dots(false);
+            dots(false);
+            return low.join().unwrap();
         }
         let _ = std::fs::remove_file(note().unwrap());
         assert!(draws(false));
+        low.join().unwrap();
         return assert_eq!(nova_first::lifts(), 0, "some still stand lowest");
     }
     // SAFETY: as above, this thread.
