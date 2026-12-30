@@ -30,6 +30,7 @@ struct List {
     at: usize,
     /// One went through it, with the keys or the hand: no row goes to another place until the next letter.
     held: bool,
+    adding: bool,
     /// How wide it stands there. 0: it does not yet.
     wide: f32,
     over: NodeId,
@@ -86,11 +87,26 @@ pub fn looks(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
     // Who went away from it is done with it, and it does not come again by itself.
     it.sign = it.sign.filter(|_| here);
     let before = &text[..caret];
-    let found = it.sign.filter(|_| still).and_then(|sign| nova.desk.offers(thing, before).filter(|it| it.0 == sign));
-    let mut all = found.map(|it| it.1).unwrap_or_default();
+    let sign = it.sign.filter(|_| still);
+    let room = nova.desk.room(thing).filter(|room| !room.alone());
+    let adding = sign.filter(|_| it.adding).and_then(|at| {
+        let (start, '@', typed) = nova_desk::sign(before)? else { return None };
+        (start == at).then_some((room?, typed))
+    });
+    it.adding = adding.is_some();
+    let mut all = if let Some((room, typed)) = adding {
+        nova.desk.room_names(room, typed, true)
+    } else {
+        sign.and_then(|at| nova.desk.offers(thing, before).filter(|it| it.0 == at)).map(|it| it.1).unwrap_or_default()
+    };
     let new = before != it.before || it.all.is_empty();
     it.held &= !new;
-    if it.held && !all.is_empty() {
+    if it.held && room.is_some() {
+        // Keep the order, but drop people and cards that left the room.
+        if all != it.all {
+            all.sort_by_cached_key(|one| it.all.iter().position(|was| same(was, one)).unwrap_or(usize::MAX));
+        }
+    } else if it.held && !all.is_empty() && nova.desk.room(thing).is_none() {
         // What came since stands under them, and none goes because another one is newer now.
         let mut stay = it.all.clone();
         for one in all {
@@ -107,6 +123,9 @@ pub fn looks(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
     // Other files can come while one chooses: the same row stays chosen, once somebody went to it.
     let was = it.all.get(it.at).filter(|_| !new && it.at > 0);
     it.at = was.and_then(|was| all.iter().position(|it| same(it, was))).unwrap_or(0);
+    if all.get(it.at).is_some_and(|o| o.is == Offered::Unavailable) {
+        it.at = all.iter().position(|o| o.is != Offered::Unavailable).unwrap_or(0);
+    }
     (it.all, it.before, it.wide) = (all, before.into(), wide);
     draw(doc, field, nova, thing);
     if new {
@@ -142,7 +161,7 @@ fn draw(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
             <div ref={&mut here} class="glass names scrolls" role="listbox" aria-label="What fits" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}
                 on:pointermove={move |doc: &mut Document, _: &mut Event| holds(doc, field)} on:wheel={move |doc: &mut Document, _: &mut Event| holds(doc, field)}>
                 for (i, it) in all.iter().enumerate(), key = i {
-                    <button id={row(i)} class="row name-row" class:on={i == at} class:apart={i > 0 && all[i - 1].group != it.group}
+                    <button id={row(i)} class="row name-row" disabled={it.is == Offered::Unavailable} class:on={i == at} class:apart={i > 0 && all[i - 1].group != it.group}
                         role="option" aria-selected={(i == at).to_string()} tabindex="-1" on:click={move |doc: &mut Document, _: &mut Event| takes(doc, field, thing, i)}>
                         if let Some(icon) = icon(nova, it) { <i:{icon}/> }
                         <span class="is fades">{&it.name}</span><span class="tells fades">{&it.about}if let Some(then) = it.touched { ", "{|doc: &mut Document, at| clock::brief(doc, at, then)} }</span><span class="whose">{&it.group}</span>
@@ -167,13 +186,39 @@ fn draw(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
     doc.set_layer_anchor(here, Some(place));
     doc.set_layer_light_dismiss(here, Some(paper));
     doc.on_layer_dismiss(here, move |doc| {
-        list(doc, field).into_iter().for_each(|it| it.sign = None);
-        hand(doc, move |n| n.later(move |doc, n| looks(doc, field, n, thing)));
+        dismiss(doc, field, thing);
     });
+}
+
+fn dismiss(doc: &mut Document, field: NodeId, thing: ThingId) {
+    let caret = doc.node(field).input().caret();
+    let active = doc.focused() == Some(field);
+    let Some(it) = list(doc, field) else { return };
+    if it.adding
+        && let Some(at) = it.sign
+        && active
+    {
+        it.adding = false;
+        it.held = false;
+        it.at = 0;
+        if at + 1 < caret {
+            doc.replace_misspelling(field, at + 1..caret, "");
+        }
+    } else {
+        it.sign = None;
+    }
+    hand(doc, move |n| n.later(move |doc, n| looks(doc, field, n, thing)));
 }
 
 /// Only what is named has a picture. What is done says what it is by its word.
 fn icon(nova: &Nova, it: &Offer) -> Option<Icon> {
+    match it.group.as_str() {
+        "Agent" => return Some(marks::agent(it.writes.trim_start_matches('@'))),
+        "Person" => return Some(Icon::Person),
+        "Shared" => return Some(Icon::FileText),
+        _ if it.is == Offered::AddAgent => return Some(Icon::Plus),
+        _ => {}
+    }
     if it.group == "Computer" {
         let its = nova.desk.own_computers().into_iter().find(|(_, computer)| computer.name == it.name);
         return Some(marks::computer(its.map(|it| it.1.made).unwrap_or_default()));
@@ -235,6 +280,10 @@ pub fn key(doc: &mut Document, ev: &Event, thing: ThingId) -> bool {
             let chip = Atoms::of(doc, field).last().map(|it| it.range.clone()).filter(|it| it.end + 1 == caret);
             return chip.is_some_and(|it| doc.replace_misspelling(field, it.start..caret, ""));
         }
+        Some(Key::Escape) if it.adding => {
+            dismiss(doc, field, thing);
+            return true;
+        }
         _ if many == 0 => return false,
         Some(Key::Down) => it.at = (at + 1) % many,
         Some(Key::Up) => it.at = (at + many - 1) % many,
@@ -243,6 +292,12 @@ pub fn key(doc: &mut Document, ev: &Event, thing: ThingId) -> bool {
             return true;
         }
         _ => return false,
+    }
+    for _ in 0..many {
+        if it.all[it.at].is != Offered::Unavailable {
+            break;
+        }
+        it.at = (it.at + if ev.key == Some(Key::Down) { 1 } else { many - 1 }) % many;
     }
     holds(doc, field);
     hand(doc, move |n| {
@@ -258,6 +313,18 @@ pub fn key(doc: &mut Document, ev: &Event, thing: ThingId) -> bool {
 fn takes(doc: &mut Document, field: NodeId, thing: ThingId, i: usize) {
     let input = doc.node(field).input();
     let (caret, more) = (input.caret(), input.value()[input.caret()..].starts_with(char::is_whitespace));
+    let Some(state) = list(doc, field) else { return };
+    match state.all.get(i).map(|o| &o.is) {
+        Some(Offered::Unavailable) => return,
+        Some(Offered::AddAgent) => {
+            state.adding = true;
+            state.held = false;
+            state.at = 0;
+            hand(doc, move |n| n.later(move |doc, n| looks(doc, field, n, thing)));
+            return;
+        }
+        _ => state.adding = false,
+    }
     let Some((sign, it)) = list(doc, field).and_then(|it| Some((it.sign.take()?, it.all.get(i)?.clone()))) else {
         return;
     };
@@ -267,6 +334,9 @@ fn takes(doc: &mut Document, field: NodeId, thing: ThingId, i: usize) {
         format!("{}{}", it.writes, if more { "" } else { " " })
     };
     hand(doc, move |n| {
+        if n.desk.room(thing).is_some() {
+            return;
+        }
         n.act(|d| d.takes(thing, &it));
         if it.is == Offered::Done
             && let Some(wish) = n.desk.act_of(thing, &it.writes)
@@ -412,4 +482,18 @@ pub fn sent(
             {&words[from(named.len())..]}
         </span>
     )
+}
+
+#[test]
+fn room_names_show_one_person() {
+    let s = crate::tests::Screen::new();
+    let person = Offer {
+        group: "Person".into(),
+        name: "Visitor".into(),
+        about: String::new(),
+        touched: None,
+        writes: "@Visitor".into(),
+        is: Offered::Word,
+    };
+    assert!(matches!(icon(&s.window.nova, &person), Some(mark) if !matches!(mark, Icon::Users)));
 }

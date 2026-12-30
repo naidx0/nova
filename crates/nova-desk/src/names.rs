@@ -54,6 +54,8 @@ pub enum Offered {
     Done,
     /// The new session begins on this computer.
     Sits(usize),
+    AddAgent,
+    Unavailable,
 }
 
 /// What Nova does when a message is only that. The window does it.
@@ -148,7 +150,11 @@ impl Desk {
     pub fn offers(&self, thing: ThingId, before: &str) -> Option<(usize, Vec<Offer>)> {
         let (at, sign, typed) = sign(before)?;
         // In a room the sign calls people. What is named already is not looked for again.
-        let room = self.room(thing).is_some() || self.hosts.get(self.host_for(thing)).is_none_or(crate::Host::room);
+        if let Some(room) = self.room(thing).filter(|r| !r.alone()) {
+            let all = self.room_names(room, typed, false);
+            return (sign == '@' && !all.is_empty()).then_some((at, all));
+        }
+        let room = self.hosts.get(self.host_for(thing)).is_none_or(crate::Host::room);
         if room || self.named(thing, before).iter().any(|it| it.0.start == at) {
             return None;
         }
