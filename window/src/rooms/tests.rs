@@ -667,7 +667,7 @@ fn read_what_is_chosen_is_done_where_an_invitation_was_only_made() {
     assert!(settings(&mut two.a), "after it: {}", two.a.window.ui.input_value(two.a.one(&format!("#box-{thing}"))));
 }
 
-fn two_cards(two: &mut Two) -> [ItemId; 2] {
+fn two_cards(two: &mut Two) -> [nova_model::ItemId; 2] {
     let thing = two.thing;
     ["first.md", "second.md"].map(|name| {
         let file = two.a.window.nova.data.join(name);
