@@ -4,7 +4,7 @@
 //! something else), `ponder <words>` (the same word by word), `notes <words>` (to the person between two steps, in the
 //! form of a thought, as Claude Code does it), `type <count>` (that many words, 5 ms apart),
 //! `stream <seconds>` (an answer with a list, code and a table, in bursts as the real ones send it; `\n` in `say` is a new
-//! line too; `stream <seconds> <large, lines, letters> <words, list, code, table>` sends in another way, and only that), `run <command>` (starts and goes on), `ran <command> => <what it
+//! line too; `stream <seconds> <large, lines, letters, fours, sixes, once> <words, list, code, table>` sends in another way, and only that), `run <command>` (starts and goes on), `ran <command> => <what it
 //! said>` (the same one ends; `<command> ## <why>` says what it is for), `prints <command> => <all it said until now>` (one that runs), `behind <command> => <what it said>` (runs on after the turn, until it is stopped), `serve <command>` (really
 //! starts it in the background, as an agent leaves a server behind), `holds <command>` (the same, but it ends with the agent's program), `read <a, b, c>` (those files, one after the other), `search <a, b>`, `plan <a, b, c>`, `ask <command>`,
 //! `edit <path> <words>` (writes that file, `\n` is a new line; `edit <path> <old> => <new>` changes words in it, and
@@ -1473,7 +1473,7 @@ impl Talk {
             ),
             _ => ("", ANSWER),
         };
-        let mut rest = "";
+        let (mut rest, mut n, mut stopped) = ("", 0, false);
         self.words("").await?;
         while Instant::now() < end {
             chance = chance.wrapping_mul(1_103_515_245).wrapping_add(12_345);
@@ -1482,6 +1482,14 @@ impl Talk {
                 "large" => (40 + next % 81, 250 + next as u64 / 128 % 351),
                 "lines" => (70 + next % 50, 1000),
                 "letters" => (4, 15),
+                // Close together, and then nothing: so it often looks behind a line.
+                "fours" => (18 + next % 23, if n % 4 == 3 { 500 } else { 16 }),
+                "sixes" => (12 + next % 20, if n % 6 == 5 { 700 } else { 30 }),
+                // As it is usually, with one stop.
+                "once" if !stopped && Instant::now() + Duration::from_secs(seconds / 2) > end => {
+                    stopped = true;
+                    (20, 1000)
+                }
                 _ => (4 + next % 44, [15, 20, 30, 45, 60, 90, 120, 190][next / 64 % 8]),
             };
             let mut more = std::mem::take(&mut begins).to_owned();
@@ -1499,6 +1507,7 @@ impl Talk {
             ));
             self.tell(Event::Words { part: format!("p{}", self.parts), more }).await?;
             self.rest(Some(ms)).await?;
+            n += 1;
         }
         Ok(())
     }
