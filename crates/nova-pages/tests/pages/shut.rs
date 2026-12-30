@@ -490,6 +490,7 @@ fn a_page_that_is_written_has_its_file_and_never_gets_lower() {
     let (_data, w) = world();
     let small = Small { html: "", style: "", letters: &[], wide: 640, whole: false, data: Some(r#"{"open":3}"#) };
     let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
+    w.until("it is there", || last(&w, id).is_some());
     let told = |html: &str| Told { html: Some(html.into()), ..Told::default() };
     let head =
         "<style>p{margin:0;height:{open}0px;overflow:hidden}</style><p style='height:{open}0px'>{open} still open</p>";
