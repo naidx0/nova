@@ -120,6 +120,8 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     // SAFETY: nothing else runs yet.
     unsafe { nova_first::heard() };
+    // SAFETY: as above.
+    unsafe { lost::heard() };
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // Another program at the door of the engine, or the person in a terminal. No window comes of it.
     if args.first().is_some_and(|it| nova_call::is_call(it)) {
@@ -186,13 +188,18 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            // The kit asks for them only before a real window, and compiles them for half a minute before any other.
+            // The kit asks for them only before a real window, and compiles them for half a minute before any other. A real one
+            // must not wait for them here: people's does not, and what is measured is to be true for them.
             #[cfg(feature = "harness")]
-            start::gpu();
+            if args.first().is_some_and(|it| ["shot", "serve", "audit", "film"].contains(&&**it)) {
+                start::gpu();
+            }
             #[cfg(windows)]
             if !helps {
                 card::hold();
             }
+            #[cfg(windows)]
+            stencil_platform::set_app_identity(start::desktop_identity());
             start::main()
         }
     }

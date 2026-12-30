@@ -51,7 +51,7 @@ mod tests {
     use std::path::Path;
 
     /// How each place moves that says of itself that it is open or not: so many in this file, and by what.
-    const FOLDS: [(&str, usize, &str); 29] = [
+    const FOLDS: [(&str, usize, &str); 30] = [
         ("changes/view.rs", 2, "the list: glide, .ch-rows"),
         ("control/came.rs", 2, "rolls"),
         ("control/connected.rs", 2, "rolls, and the list: glide"),
@@ -76,12 +76,13 @@ mod tests {
         ("plans/glass.rs", 1, "a sheet"),
         ("reach/mod.rs", 2, "a sheet"),
         ("setup/mod.rs", 1, "rolls"),
-        ("talk/crew.rs", 3, "rolls, and a sheet"),
+        ("talk/crew.rs", 2, "a sheet"),
         ("talk/going.rs", 1, "a sheet that gets higher: glide"),
         ("talk/head.rs", 1, "a menu"),
         ("talk/models.rs", 2, "rolls, and a sheet"),
         ("talk/passed.rs", 2, "rolls"),
-        ("talk/rows.rs", 12, "rolls, and rows that come: Talk::unfolds"),
+        ("talk/opened.rs", 6, "rolls, and rows that come: Talk::unfolds"),
+        ("talk/rows.rs", 7, "rolls, and rows that come: Talk::unfolds"),
         ("talk/sees.rs", 2, "rolls"),
         ("top/bundles.rs", 1, "the tabs"),
         ("usage/mod.rs", 2, "rolls"),

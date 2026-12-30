@@ -322,6 +322,7 @@ mod tests {
             wait: false,
             wake: false,
             take: false,
+            model: None,
         };
         assert_eq!(heard(line.as_bytes()), Heard::Call(json!("a"), want));
         let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find"}}"#;
@@ -446,6 +447,17 @@ mod tests {
     }
 
     /// Every tool in the list is one that the host knows, with the arguments it knows, and the other way round.
+    /// A session that stands alone is for the person, and one word of a plan takes all of it away.
+    #[test]
+    fn the_list_says_for_whom_a_session_stands_alone_and_when_a_plan_goes() {
+        let all = list(&[]);
+        let tool = |name: &str| all.iter().find(|it| it["name"] == name).unwrap();
+        let alone = &tool("start")["inputSchema"]["properties"]["alone"]["description"];
+        assert!(alone.as_str().unwrap().contains("For the person"), "{alone}");
+        let plan = &tool("plan")["description"];
+        assert!(plan.as_str().unwrap().contains("They want the whole plan gone: removed."), "{plan}");
+    }
+
     #[test]
     fn the_list_and_the_words_are_the_same() {
         let tools = list(&[NOVA.into()]);
@@ -477,8 +489,12 @@ mod tests {
                 "app"
             ]
         );
+        let start = tools.iter().find(|it| it["name"] == "start").unwrap();
+        for word in ["computer", "bring"] {
+            assert!(start["inputSchema"]["properties"][word].is_object(), "{word}: {start}");
+        }
         // Told by the answer of the tool, so that nobody reads them at each step.
-        let told = json!({"step": "x", "after": "x", "drop": true, "folder": "x", "copy": true, "agent": "x", "model": "x", "effort": "x"});
+        let told = json!({"step": "x", "after": "x", "drop": true, "folder": "x", "computer": "x", "copy": true, "agent": "x", "model": "x", "effort": "x"});
         for tool in &tools {
             let schema = &tool["inputSchema"];
             let mut given = serde_json::Map::new();

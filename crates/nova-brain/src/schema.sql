@@ -65,6 +65,15 @@ CREATE INDEX IF NOT EXISTS took_at ON took (at);
 
 CREATE TABLE IF NOT EXISTS dreams (at INTEGER PRIMARY KEY, came INTEGER NOT NULL, waits INTEGER NOT NULL, sorted INTEGER NOT NULL);
 
+-- What was learned of somebody from what the person did with their letters. `goes`: 1 they are important, 0 they are not, nothing
+-- when that was taken back, and then `never` anything again. `says`: the person is told. `since`: only what was done after that counted.
+CREATE TABLE IF NOT EXISTS habits (person INTEGER PRIMARY KEY, goes INTEGER, many INTEGER NOT NULL, why TEXT NOT NULL,
+    says INTEGER NOT NULL, never INTEGER NOT NULL DEFAULT 0, since INTEGER NOT NULL, at INTEGER NOT NULL);
+-- What the rules alone said of a talk where that which was learned said something else.
+CREATE TABLE IF NOT EXISTS ruled (talk INTEGER PRIMARY KEY, worth INTEGER NOT NULL, said INTEGER NOT NULL, why TEXT NOT NULL);
+-- Which talks an agent got from the person.
+CREATE TABLE IF NOT EXISTS given (talk INTEGER PRIMARY KEY, at INTEGER NOT NULL);
+
 -- What agents did and what was taken back, for the other computers of the person.
 CREATE TABLE IF NOT EXISTS backs (n INTEGER PRIMARY KEY AUTOINCREMENT, batch INTEGER NOT NULL, at INTEGER NOT NULL);
 

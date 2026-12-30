@@ -79,6 +79,7 @@ fn fill_with(folder: &Path, threads: usize, items: usize, among: usize) -> Thing
                     sent: Sent::Taken,
                     answers: vec![],
                     left_out: false,
+                    chosen: vec![],
                 }),
                 1..5 => Body::Words { text, done: true },
                 _ => Body::Call(Call {
@@ -136,7 +137,7 @@ async fn big_work_stays_quick() {
     find("river wind", 2);
     w.until("found", |w| w.got.len() == 2).await;
     time.lap("find two words that are everywhere", 5_000);
-    w.send(Up::Get { id: 3, get: Get::Older { thing, before: ITEMS as u64 / 2, count: 100 } });
+    w.send(Up::Get { id: 3, get: Get::Older { thing, before: ITEMS as u64 / 2, count: 100, light: false } });
     w.until("older", |w| w.got.len() == 3).await;
     time.lap("100 items out of the middle", 500);
 

@@ -415,12 +415,16 @@ fn home(nova: &mut Nova, thing: ThingId) {
     nova.focus_on(page_id(thing), None);
 }
 
+/// What is only proposed stands there to be read.
+fn only_read(nova: &Nova, thing: ThingId, field: Field) -> bool {
+    let Field::Step(id) = field else { return false };
+    nova.desk.plan(thing).and_then(|it| it.step(id)).is_some_and(Step::proposed)
+}
+
 /// To the place above or below.
 fn step_to(nova: &mut Nova, thing: ThingId, field: Field, down: bool) {
     let mut all = fields(nova, thing);
-    // What is only proposed stands there to be read.
-    let reads = |id: &StepId| nova.desk.plan(thing).and_then(|it| it.step(*id)).is_some_and(Step::proposed);
-    all.retain(|it| !matches!(it, Field::Step(id) if reads(id)));
+    all.retain(|it| !only_read(nova, thing, *it));
     let Some(at) = all.iter().position(|it| *it == field) else { return };
     let next = if down { all.get(at + 1) } else { at.checked_sub(1).and_then(|at| all.get(at)) };
     if let Some(next) = next {
@@ -474,9 +478,10 @@ fn enter(nova: &mut Nova, thing: ThingId, key: u32, from: usize, until: usize) {
 fn join(nova: &mut Nova, thing: ThingId, key: u32) {
     let Some(field) = nova.see::<Plans>().field(thing, key) else { return };
     let all = fields(nova, thing);
-    let Some(above) = all.iter().position(|it| *it == field).and_then(|at| at.checked_sub(1)).map(|at| all[at]) else {
-        return;
-    };
+    let Some(at) = all.iter().position(|it| *it == field) else { return };
+    // One writes on in the next above that can be written in, but words do not jump over a step.
+    let Some(up) = (0..at).rev().find(|up| !only_read(nova, thing, all[*up])) else { return };
+    let (above, beside) = (all[up], up + 1 == at);
     let text =
         |nova: &Nova, field| nova.see::<Plans>().line(thing, field).map_or(String::new(), |line| line.text.clone());
     let words = text(nova, field).trim().to_string();
@@ -485,7 +490,7 @@ fn join(nova: &mut Nova, thing: ThingId, key: u32) {
         nova.desk.plan(thing).and_then(|it| it.step(id)).is_some_and(|step| step.state == State::Todo)
     };
     match field {
-        Field::Step(_) if to_do(field) && (words.is_empty() || to_do(above)) => {
+        Field::Step(_) if to_do(field) && (words.is_empty() || beside && to_do(above)) => {
             let before = text(nova, above);
             write(nova, thing, field, String::new());
             hand_on(nova, thing, field, true);

@@ -60,11 +60,9 @@ impl Drop for Given<'_> {
 impl All {
     /// Until when the plan of this one is used up.
     fn full(&self, pick: &Pick, plans: &[Used]) -> Option<Ms> {
-        let model = pick.model.as_deref().unwrap_or_default().to_lowercase();
-        // Of a group of models each is named: "Claude and GPT".
-        let counts = |of: &str| of.is_empty() || of.to_lowercase().split(" and ").any(|it| model.contains(it));
+        let model = pick.model.as_deref().unwrap_or_default();
         let spans = plans.iter().filter(|it| it.agent == pick.agent).flat_map(|it| &it.spans);
-        let said = spans.filter(|it| it.percent >= 100 && counts(&it.model)).filter_map(|it| it.until);
+        let said = spans.filter(|it| it.percent >= 100 && it.counts(model)).filter_map(|it| it.until);
         let met = self.full.get(&(pick.agent.clone(), pick.model.clone())).copied();
         said.chain(met).filter(|until| *until > now()).max()
     }
@@ -111,7 +109,8 @@ fn begins_with(w: &Write, thing: ThingId) -> Result<Option<(ItemId, Pick)>> {
 fn before(w: &Write, thing: ThingId, item: ItemId) -> Result<Vec<Place>> {
     let Some(from) = w.thing(thing)?.and_then(|it| it.from) else { return Ok(vec![]) };
     let mut all = vec![];
-    for it in w.started_by(from)?.into_iter().filter(|it| it.id != thing && !it.inside && it.busy()) {
+    for it in w.started_by(from)?.into_iter().filter(|it| it.id != thing && !it.inside && it.on.is_none() && it.busy())
+    {
         let began = w.turn(it.id)?.is_some() || tools::latest_end(w, it.id)?.is_some();
         if let Some((first, pick)) = begins_with(w, it.id)?.filter(|it| !began && it.0 < item) {
             all.push((first, it.id, pick));
@@ -168,6 +167,13 @@ impl Swarm {
             Some(until) => _ = all.full.insert(key, until),
             None => _ = all.full.remove(&key),
         }
+    }
+}
+
+impl Swarm {
+    /// Until when the plan of this one is used up.
+    pub fn full(&self, pick: &Pick, plans: &[Used]) -> Option<Ms> {
+        self.all().full(pick, plans)
     }
 }
 

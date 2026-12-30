@@ -2011,6 +2011,31 @@ async fn a_command_that_prints_for_ever_holds_no_message_back() {
     }
 }
 
+/// Nobody says that it ended, and something else runs on beside it. Its own process counts, not all of them.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_without_a_word_ends_with_its_own_process() {
+    let one = |(name, program): (&'static str, &'static str)| async move {
+        let mut talk = Talk::new(name, program).await;
+        talk.say("ends one").await;
+        let all = talk.turn().await;
+        assert!(
+            all.iter().any(|line| line.starts_with("srv ") && line.ends_with("Running (behind)")),
+            "{name}: {all:?}"
+        );
+        let call = loop {
+            match talk.next().await {
+                Some(Event::Call { part, call }) if part == "srv" && call.state != CallState::Running => break call,
+                Some(_) => {}
+                None => panic!("{name} is gone"),
+            }
+        };
+        assert!(call.behind && call.exit_unknown, "{name}: nobody knows how it ended");
+    };
+    let [_, _, _, omp, devin, antigravity, _] = FAKES;
+    tokio::join!(one(omp), one(devin), one(antigravity));
+}
+
 /// It woke by itself, runs a command and says nothing. The host says that this turn is over; the command goes on behind it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_that_nobody_asked_for_is_over_when_the_host_says_so() {
@@ -2563,7 +2588,9 @@ async fn what_agents_may_do_is_said_in_the_words_of_each_program() {
         ("devin", ["accept-edits", "accept-edits", "ask"]),
         ("claude", ["bypassPermissions no=", "default files no=", "dontAsk no=Edit,Write,NotebookEdit"]),
         ("codex", [ITSELF, "untrusted workspace-write user", "never read-only"]),
-        ("omp", ["yolo no=", "write no=", "always-ask no=ast_edit,bash,browser,computer,edit,eval,write"]),
+        // Its helpers ask nobody. With a yes to one of them it moved a file. `lsp` runs the check of a whole project, and it
+        // counts that as reading.
+        ("omp", ["yolo no=", "write no=", "always-ask no=ast_edit,bash,browser,computer,edit,eval,lsp,task,write"]),
         (
             "grok",
             [
@@ -2828,6 +2855,33 @@ async fn an_old_talk_goes_on_without_being_told_again() {
         let lines = told(lines);
         assert_eq!(lines.len(), 3, "{name}: {lines:?}");
         assert!(lines[1].ends_with(&format!("resume={old}")), "{name}: {lines:?}");
+    }
+}
+
+/// Its program was let go while nobody needed it. The next one is told the same model, effort and rights as the first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_old_talk_goes_on_with_its_model_and_its_rights() {
+    for (name, program) in FAKES {
+        let old = if name == "codex" { "t1" } else { "s1" };
+        let pick = Pick { model: Some(model(name, "big")), effort: Some("high".into()), ..pick(name) };
+        let holds = [Rights::All, Rights::Asks, Rights::Reads].into_iter().filter(|it| agent(name, program).holds(*it));
+        for rights in holds {
+            let mut said = vec![];
+            for resume in [None, Some(old.to_owned())] {
+                let folder = Folder::new();
+                let start = Start { pick: pick.clone(), rights, resume, ..plain(name, &folder.0) };
+                let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+                talk.say_to("about", pick.clone()).await;
+                let about = told(talk.turn().await).swap_remove(1);
+                assert!(about.contains("model=big effort=high"), "{name}: {about}");
+                talk.say_to("rights", pick.clone()).await;
+                said.push(told(talk.turn().await));
+            }
+            assert_eq!(said[0], said[1], "{name}, {rights:?}");
+            // The one without a maker is told nothing of its rights.
+            let tells = said[0].iter().any(|line| line.starts_with("words "));
+            assert!(tells || name == "fake", "{name}, {rights:?}: {said:?}");
+        }
     }
 }
 
@@ -3410,6 +3464,53 @@ async fn a_plan_of_claude_is_known_as_one() {
     }
 }
 
+/// It sends the beginning. Whoever says yes to that has not read what is done then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plan_of_omp_is_there_to_be_read_whole() {
+    for (rights, answer, heard) in
+        [(Rights::All, Answer::Allow, "value=Approve and execute"), (Rights::Asks, Answer::Deny, "cancelled=true")]
+    {
+        let mut talk = of(FAKES[3], rights, "").await;
+        let (asked, said) = wants(&mut talk, "a plan", answer).await;
+        let Some(Event::Ask { kind, text, wants, .. }) = asked else { panic!("{rights:?}: nobody was asked") };
+        assert_eq!((wants, &*text), (Wants::Plan, "Approve plan \"Cache\" and start implementation?"), "{rights:?}");
+        let AskKind::Permission { target, always: false, .. } = kind else { panic!("{kind:?}") };
+        assert!(target.starts_with("# Plan\n1. Step") && target.ends_with("20. Step"), "{target}");
+        assert_eq!(said, heard);
+    }
+    // Where the file cannot be read there is only the beginning, and one hears that.
+    let mut talk = of(FAKES[3], Rights::Asks, "").await;
+    let (asked, _) = wants(&mut talk, "a lost plan", Answer::Deny).await;
+    let Some(Event::Ask { kind: AskKind::Permission { target, .. }, .. }) = asked else { panic!("{asked:?}") };
+    assert!(target.starts_with("# Plan\n1. Step"), "{target}");
+    assert!(
+        target.ends_with("11. Step\n…\n\nThis is only how it begins. Nova cannot read the file with all of it."),
+        "{target}"
+    );
+}
+
+/// Of the real one a helper ran a command that its session would have asked for (`docs/approval-mode.md` says the same).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn before_omp_starts_a_helper_one_reads_that_it_asks_nobody() {
+    // One order can start several, and it does so by default.
+    let two = r#"{"context": "A shop", "tasks": [{"name": "One", "agent": "task", "task": "Read the prices", "solutionSpace": "any"},
+        {"name": "Two", "agent": "task", "task": "Order the cups", "solutionSpace": "any"}]}"#;
+    for (order, says) in
+        [(r#"{"task": "Read the opening hours"}"#, "Read the opening hours"), (two, "Read the prices\nOrder the cups")]
+    {
+        let mut talk = of(FAKES[3], Rights::Asks, "").await;
+        talk.say(&format!("wants task {order}")).await;
+        let (text, kind) = loop {
+            if let Event::Ask { text, kind, .. } = talk.next().await.unwrap() {
+                break (text, kind);
+            }
+        };
+        assert_eq!(text, "Start another agent? It asks nobody before it runs a command.");
+        let AskKind::Permission { target, .. } = kind else { panic!("{kind:?}") };
+        assert_eq!(target, says);
+    }
+}
+
 #[test]
 fn a_command_that_opens_a_page_is_known() {
     let page = "http://localhost:3000/a?b=1&c=2";
@@ -3475,7 +3576,7 @@ async fn a_look_says_what_is_there() {
             tells_helper: name == "omp",
             slashes: true,
             names: ["claude", "codex"].contains(&name),
-            patient: ["claude", "codex"].contains(&name),
+            patient: ["claude", "codex", "omp"].contains(&name),
             // The rest is not for the program to say.
             ..Can::default()
         };
@@ -3491,9 +3592,11 @@ async fn a_look_says_what_is_there() {
         }
         assert_eq!((info.signed_in, info.can), (Some(true), can), "{name}");
         let big = info.models.iter().find(|big| big.id == model(name, "big")).unwrap();
+        // It has several plans, and says which one this is of.
+        let label = if name == "omp" { "Ollama / Big" } else { "Big" };
         assert_eq!(
             (big.label.as_str(), &big.efforts[..]),
-            ("Big", &["low".to_owned(), "high".to_owned()][..]),
+            (label, &["low".to_owned(), "high".to_owned()][..]),
             "{name}"
         );
         if name == "codex" {
@@ -3527,6 +3630,7 @@ fn what_nova_offers_is_what_the_driver_does() {
         let six = name != "fake";
         assert_eq!((can.holds_asks, can.holds_reads), (six, six && name != "antigravity"), "{name}");
         assert_eq!(can.holds_auto, six && name != "omp", "{name}");
+        assert_eq!(can.own_first, name == "claude", "{name}");
         assert_eq!(can.alone, ["claude", "codex", "omp"].contains(&name), "{name}");
         // Of Codex it hangs on a file: `codex_with_words_of_the_person_is_for_routines_and_not_for_rooms`.
         assert!(name == "codex" || can.rooms == ["claude", "omp"].contains(&name), "{name}");
@@ -3678,6 +3782,31 @@ async fn a_talk_says_who_is_signed_in_and_which_models_there_are() {
     }
 }
 
+/// Its command for that came with 1.5.28 and ends with 1 when nobody is. An older one does not know the command, and ends so
+/// too. Whoever works with a key is signed in nowhere and can work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn antigravity_says_that_nobody_is_signed_in_once_its_version_knows_the_word() {
+    let fake = FAKES.iter().find(|it| it.0 == "antigravity").unwrap().1;
+    let folder = Folder::new();
+    let own = folder.0.join(format!("agy{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(fake, &own).unwrap();
+    let it = agent("antigravity", &own.display().to_string());
+    for (version, out, is) in [
+        ("1.5.28", true, Some(false)),
+        ("1.6.5", true, Some(false)),
+        ("2.0.0", true, Some(false)),
+        ("1.5.27", true, None),
+        ("1.6.5", false, Some(true)),
+    ] {
+        fs::write(folder.0.join("version"), version).unwrap();
+        _ = fs::remove_file(folder.0.join("signed out"));
+        if out {
+            fs::write(folder.0.join("signed out"), "").unwrap();
+        }
+        assert_eq!(it.look().await.signed_in, is, "{version}, signed out: {out}");
+    }
+}
+
 /// A version is not a sign-in, and an account is never read out of anything.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_program_that_does_not_say_who_is_signed_in_is_not_taken_for_ready() {
@@ -3792,13 +3921,14 @@ async fn what_the_real_omp_sent_is_a_turn() {
     let mut talk = Talk::new(name, program).await;
     talk.say("seen omp").await;
     let lines = talk.turn().await;
-    assert_eq!(lines.len(), 5, "{lines:#?}");
-    assert_eq!((&*lines[0], &*lines[1]), ("began", "ready s1"));
+    // The second time with the model of these answers, which is another one than its state had named.
+    assert_eq!(lines.len(), 6, "{lines:#?}");
+    assert_eq!((&*lines[0], &*lines[1], &*lines[3]), ("began", "ready s1", "ready s1"));
     assert!(lines[2].starts_with("words I don't see a dedicated edit tool") && lines[2].ends_with("\n\nDone"));
     let (kept, thought) = (Some(0), Some(0));
     let (dollars, memory) = (None, Some((2496, 1000)));
     let spent = Spent { input: Some(2050), output: Some(446), cached: Some(0), kept, thought, dollars, memory };
-    assert_eq!((&*lines[3], &*lines[4]), (&*format!("spent {spent:?}"), "ended Done"));
+    assert_eq!((&*lines[4], &*lines[5]), (&*format!("spent {spent:?}"), "ended Done"));
 }
 
 /// What a real Claude Code told of a command behind its turn, of a helper in front and of one behind.
@@ -4236,49 +4366,136 @@ async fn that_it_thinks_without_words_and_asks_again_is_told() {
     }
 }
 
-/// A plan goes through its own program. OMP neither offers it nor gets to use it by itself, also for its helpers.
+/// The person signs in to it with what they have, and each of these plans can be chosen: before a model stands which one pays.
+/// First comes what it takes by itself. Its own list goes by letter, and a new talk began with whatever that put first.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn omp_gets_only_the_models_it_may_have() {
+async fn omp_uses_every_plan_that_somebody_signed_in_to_there() {
     let (name, program) = FAKES[3];
     let info = agent(name, program).look().await;
     let offered: Vec<_> = info.models.iter().map(|model| (model.id.as_str(), model.label.as_str())).collect();
-    let twins = [("openrouter/twin", "Twin (openrouter)"), ("deepseek/twin", "Twin (deepseek)")];
-    assert_eq!(offered, [&[("ollama/big", "Big"), ("ollama/small", "Small")][..], &twins].concat());
-
-    let barred = ["anthropic/claude", "openai-codex/gpt", "google/gemini", "from-the-future/new", "big"];
-    for model in barred {
-        let with = Pick { model: Some(model.into()), ..pick(name) };
+    let all = [
+        ("ollama/small", "Ollama / Small"),
+        ("ollama/big", "Ollama / Big"),
+        ("openrouter/twin", "OpenRouter / Twin"),
+        ("deepseek/twin", "DeepSeek / Twin"),
+        ("anthropic/claude", "Claude / Opus"),
+        ("openai-codex/gpt", "ChatGPT / GPT"),
+        ("google/gemini", "Gemini / Gemini"),
+        ("from-the-future/new", "From The Future / New"),
+    ];
+    assert_eq!((offered, info.signed_in), (all.to_vec(), Some(true)));
+    for (id, _) in all {
+        let with = Pick { model: Some(id.into()), ..pick(name) };
         let folder = Folder::new();
-        let start = Start { pick: with.clone(), ..plain(name, &folder.0) };
-        let first = agent(name, program).start(start).await.events.recv().await;
-        let words = |why: &Why| matches!(why, Why::Failed(words) if words.starts_with("Nova does not use"));
-        assert!(matches!(&first, Some(Event::Gone(why)) if words(why)), "{model}: {first:?}");
-        // Nor in the middle of a talk, which goes on with the model it had.
+        let session = agent(name, program).start(Start { pick: with.clone(), ..plain(name, &folder.0) }).await;
+        let mut begun = Talk::with(name, session, folder);
+        begun.say_to("about", with.clone()).await;
+        // And in the middle of a talk that began with another one.
         let mut talk = Talk::new(name, program).await;
-        talk.say_to("hello", with).await;
-        let lines = talk.turn().await;
-        assert!(lines.len() == 1 && lines[0].starts_with("ended Failed(\"Nova does not use"), "{model}: {lines:?}");
-        talk.say("about").await;
-        assert!(talk.turn().await.iter().any(|line| line.contains("model=small")), "{model}");
+        talk.say_to("about", with).await;
+        let expect = format!("model={}", id.split_once('/').unwrap().1);
+        for talk in [&mut begun, &mut talk] {
+            assert!(talk.turn().await.iter().any(|line| line.contains(&expect)), "{id}");
+        }
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn what_the_person_switched_off_in_omp_stays_off() {
-    let (name, program) = FAKES[3];
+/// The pretended OMP in a folder of its own. `own`: whom somebody signed in to there. `keys`: what lies in its environment.
+fn omp_with(own: &[&str], keys: &[&str]) -> (Folder, String) {
     let folder = Folder::new();
-    fs::write(folder.0.join("off"), r#"["groq", {"path": "~/x", "providers": ["openai"]}]"#).unwrap();
-    let session = agent(name, program).start(plain(name, &folder.0)).await;
-    let mut talk = Talk::with(name, session, folder);
+    let program = folder.0.join("omp").with_extension(std::env::consts::EXE_EXTENSION);
+    fs::copy(FAKES[3].1, &program).unwrap();
+    fs::write(folder.0.join("keys"), serde_json::json!({"own": own, "keys": keys}).to_string()).unwrap();
+    (folder, program.display().to_string())
+}
+
+/// With a key of Anthropic in the environment, or in the file `.env` of a project, it had all models of Claude and began with
+/// them. That looked like the plan of the person, and each word was paid by the key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_that_lies_around_never_looks_like_a_plan_in_omp() {
+    let all = ["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"];
+    let (chatgpt, gemini) = (("openai-codex/gpt", "ChatGPT / GPT"), ("google/gemini", "Gemini by key / Gemini"));
+    let (router, own_router) = ("OpenRouter by key / Twin", "OpenRouter / Twin");
+    for (own, keys, expect) in [
+        // First comes what somebody signed in to, whatever its program would take.
+        (&["openai-codex"][..], &all[..], vec![chatgpt, gemini, ("openrouter/twin", router)]),
+        (&["openai-codex", "openrouter"], &all, vec![("openrouter/twin", own_router), gemini, chatgpt]),
+        (&["openai-codex"], &all[..1], vec![chatgpt]),
+        (&["anthropic"], &all[..1], vec![("anthropic/claude", "Claude / Opus")]),
+        // Nobody is signed in to anything: this one is there, and its name says how it is paid.
+        (&[], &all[1..2], vec![gemini]),
+        (&[], &all[..1], vec![]),
+    ] {
+        let (_folder, program) = omp_with(own, keys);
+        let info = agent("omp", &program).look().await;
+        let mut offered: Vec<_> = info.models.iter().map(|it| (it.id.as_str(), it.label.as_str())).collect();
+        assert_eq!(offered.first(), expect.first(), "{own:?} {keys:?}");
+        let mut expect = expect;
+        offered.sort();
+        expect.sort();
+        assert_eq!((offered, info.signed_in), (expect.clone(), Some(!expect.is_empty())), "{own:?} {keys:?}");
+    }
+}
+
+/// Without a model of its own a session takes what its program begins with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_session_of_omp_begins_with_claude_by_a_key() {
+    for (own, expect) in [(&["openai-codex"][..], "model=gpt "), (&["anthropic"], "model=claude ")] {
+        let (folder, program) = omp_with(own, &["ANTHROPIC_API_KEY"]);
+        let start = Start { pick: Pick { model: None, ..pick("omp") }, ..plain("omp", &folder.0) };
+        let session = agent("omp", &program).start(start).await;
+        let mut talk = Talk::with("omp", session, folder);
+        talk.say_to("about", Pick { model: None, ..pick("omp") }).await;
+        let lines = talk.turn().await;
+        assert!(lines.iter().any(|it| it.contains(expect)), "{lines:?}");
+    }
+}
+
+/// A letter is read in the background, so nobody would see that a key paid for it. SuperGrok borrows that of xAI.
+#[tokio::test]
+async fn letters_are_read_by_a_plan_and_never_by_a_key_that_stands_in_for_it() {
+    let (_folder, program) = omp_with(&["openai-codex"], &["ANTHROPIC_API_KEY", "XAI_API_KEY"]);
+    let omp = agent("omp", &program);
+    for (model, so) in
+        [("openai-codex/gpt", true), ("xai/grok", true), ("anthropic/claude", false), ("xai-oauth/grok", false)]
+    {
+        assert_eq!(omp.read("Is this worth it?".into(), Some(model.into())).await.is_some(), so, "{model}");
+    }
+}
+
+/// Seen of the real one, 19.9.0: it finds no word that a file of Nova's takes out as a session begins, and a command of the
+/// agent still finds each. Blank ones would stand before those in the files `.env` of a project.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_of_omp_finds_no_key_for_a_plan_and_what_it_runs_finds_all_of_them() {
+    for guarded in [false, true] {
+        let folder = Folder::new();
+        let start = Start { guarded, ..plain("omp", &folder.0) };
+        let session = agent("omp", FAKES[3].1).start(start).await;
+        let mut talk = Talk::with("omp", session, folder);
+        talk.say("arguments").await;
+        let said = told(talk.turn().await).join("\n");
+        let runs = said.lines().filter_map(|it| fs::read_to_string(it.strip_prefix("--extension=")?).ok());
+        let runs: Vec<_> = runs.collect();
+        let has = |name: &str| runs.len() == 1 && runs[0].contains(name);
+        let all = ["ANTHROPIC_API_KEY", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_FOUNDRY_API_KEY", "XAI_API_KEY"];
+        assert!(all.into_iter().all(has), "{guarded}: {said}");
+        talk.say("blank words").await;
+        let said = told(talk.turn().await).join("\n");
+        assert!(said.contains("you said blank words []"), "{guarded}: {said}");
+    }
+}
+
+/// What the person switched off there stays off, because Nova says nothing about it. It asked for that list before each talk,
+/// which took as long as the start of OMP itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn omp_keeps_what_the_person_switched_off_there() {
+    let (name, program) = FAKES[3];
+    let mut talk = Talk::new(name, program).await;
     talk.say("settings").await;
     let lines = talk.turn().await;
     let settings = lines.iter().find_map(|line| line.strip_prefix("words you said settings ")).expect("no settings");
     let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
-    let off = settings["disabledProviders"].as_array().unwrap();
-    for one in ["groq", "anthropic", "openai-codex", "github-copilot", "google"] {
-        assert!(off.contains(&one.into()), "{one}: {off:?}");
-    }
-    assert!(off.iter().any(|one| one["path"] == "~/x"), "{off:?}");
+    assert_eq!(settings["disabledProviders"], serde_json::Value::Null);
     assert_eq!(settings["retry"]["modelFallback"], false);
     // It asks with a page of HTML, and Nova's own tool does the same for all. A page that comes anyway gets a no.
     assert_eq!(settings["ask"]["enabled"], false);
@@ -4382,31 +4599,30 @@ async fn omp_has_novas_tools_at_hand() {
             assert_eq!(config["mcp"]["namespaceThreshold"], 0, "{rights:?} {guarded}");
             // Nobody here sees the small pictures that a cheaper model would make of each long command.
             assert_eq!(config["async"]["widgets"], false, "{rights:?} {guarded}");
+            // A talk could read every other one on this computer and wake it, and nobody saw who spoke.
+            assert_eq!(config["task"]["crossInstance"], false, "{rights:?} {guarded}");
+            // It reports nothing before its own window asked, and nobody sees that one.
+            assert_eq!(config["dev"]["autoqa"], false, "{rights:?} {guarded}");
         }
     }
 }
 
-/// Who lets agents only read is not asked before each tool of Nova's own, which knows by itself what is allowed.
+/// Who lets agents only read is asked for nothing: Nova's own tools know by themselves what is allowed, and what else would
+/// change something is refused. One yes to it could hold for the whole session.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn omp_that_only_reads_uses_novas_tools_unasked() {
+async fn omp_that_only_reads_asks_nobody_and_changes_nothing() {
     let (name, program) = FAKES[3];
     let folder = Folder::new();
     let start = Start { rights: Rights::Reads, ..plain(name, &folder.0) };
     let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
-    for (tool, asks) in [("mcp__nova_show", false), ("mcp__shop_show", true)] {
-        talk.say(&format!("wants {tool} {{}}")).await;
-        let mut asked = false;
-        loop {
-            match talk.next().await.unwrap() {
-                Event::Ask { key, .. } => {
-                    asked = true;
-                    talk.tell(Tell::Answer { key, answer: Answer::Deny }).await;
-                }
-                Event::Ended(..) => break,
-                _ => {}
-            }
-        }
-        assert_eq!(asked, asks, "{tool}");
+    for (wants, heard) in [
+        ("mcp__nova_show {}", "words value=Approve"),
+        (r#"lsp {"action": "rename_file", "file": "a.rs", "new_name": "b.rs"}"#, "words value=Deny"),
+        (r#"mcp__shop_order {"n": 1}"#, "words value=Deny"),
+    ] {
+        talk.say(&format!("wants {wants}")).await;
+        let lines = talk.until(|line| line.starts_with("ended") || line.starts_with("ask ")).await;
+        assert!(lines.iter().any(|line| line == heard), "{wants}: {lines:?}");
     }
 }
 
@@ -4440,6 +4656,52 @@ async fn what_a_word_of_omp_answers_is_shown() {
     let mut talk = Talk::new(name, program).await;
     talk.say("/context").await;
     assert_eq!(told(talk.turn().await), ["began", "words The memory is small.", "ended Done"]);
+}
+
+/// The words of these came after the turn was over, and opened one of its own that nothing ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_word_of_omp_that_takes_its_time_ends_with_what_it_says_or_with_a_stop() {
+    let (name, program) = FAKES[3];
+    let mut talk = Talk::new(name, program).await;
+    talk.say("/compact soft keep the names").await;
+    let words = "words Soft-compacted. Tokens: 900 -> 300 (saved 600).";
+    assert_eq!(told(talk.turn().await), ["began", words, "ended Done"]);
+    talk.say("/handoff").await;
+    assert_eq!(told(talk.until(|line| line == "began").await), ["began"]);
+    talk.tell(Tell::Stop).await;
+    assert_eq!(told(talk.turn().await), ["ended Stopped"]);
+    talk.say("/context").await;
+    assert_eq!(told(talk.turn().await), ["began", "words The memory is small.", "ended Done"]);
+}
+
+/// Its next start knows nothing of what was said since.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn omp_says_when_it_cannot_save_a_talk() {
+    let (name, program) = FAKES[3];
+    let mut talk = Talk::new(name, program).await;
+    talk.say("unsaved").await;
+    let note = "note Session persistence failed: no space left";
+    assert_eq!(told(talk.turn().await), ["began", note, "ended Done"]);
+}
+
+/// By a word of its own, or because its agent wants to, it goes over to another one. That one answered the next message
+/// too, and what it cost stood under the name of the model that was chosen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_model_that_was_chosen_for_omp_answers_and_another_one_is_named() {
+    let (name, program) = FAKES[3];
+    let mut talk = Talk::new(name, program).await;
+    let mut names = vec![];
+    for words in ["hello", "/prewalk", "hello"] {
+        talk.say_to(words, Pick { model: Some("ollama/big".into()), ..pick(name) }).await;
+        loop {
+            match talk.next().await.expect("it is gone") {
+                Event::Ready { model, .. } => names.extend(model),
+                Event::Ended(..) => break,
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(names, ["ollama/big", "ollama/small", "ollama/big"]);
 }
 
 /// Its talk is asked for as it grows, and the helper has not ended before all of it is there.
@@ -4792,5 +5054,33 @@ async fn only_what_the_person_types_puts_a_file_or_a_skill_along() {
             let lines = talk.turn().await;
             assert!(lines.iter().any(|it| it.contains("loaded")), "{name}: {words}: {lines:?}");
         }
+    }
+}
+
+/// Of the third reader. "default" is said to be taken always, also by a program whose list has no such line any more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reader3_default_is_taken_without_a_line_of_its_own() {
+    let mut all = vec![];
+    for it in FAKES {
+        let mut talk = of(it, Rights::All, "").await;
+        talk.say_to("hello", Pick { model: Some("default".into()), ..pick(it.0) }).await;
+        let lines = talk.until(|line| line.starts_with("ended") || line.starts_with("gone")).await;
+        all.push(format!("{}: {}", it.0, lines.last().unwrap()));
+    }
+    assert!(all.iter().all(|it| it.ends_with("ended Done")), "{all:#?}");
+}
+
+/// Only Claude Code knows the word. The others are told no model at all, from the start and in the talk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn default_is_told_to_nobody_who_does_not_know_it() {
+    for (name, program) in FAKES.into_iter().filter(|it| it.0 != "claude") {
+        let default = Pick { model: Some("default".into()), ..pick(name) };
+        let folder = Folder::new();
+        let start = Start { pick: default.clone(), ..plain(name, &folder.0) };
+        let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+        talk.say_to("about", default).await;
+        let lines = talk.turn().await;
+        let told = lines.iter().find(|line| line.contains(" model=")).unwrap_or_else(|| panic!("{name}: {lines:?}"));
+        assert!(!told.contains("model=default"), "{name}: {told}");
     }
 }

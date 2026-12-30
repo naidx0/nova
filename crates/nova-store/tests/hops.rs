@@ -12,7 +12,16 @@ fn talk(w: &mut nova_store::Write, name: String, by: Option<ThingId>) -> ThingId
 }
 
 fn said(by: Who, text: String) -> Body {
-    Body::Said(Said { by, text, files: vec![], pick: None, sent: Sent::Taken, answers: vec![], left_out: false })
+    Body::Said(Said {
+        by,
+        text,
+        files: vec![],
+        pick: None,
+        sent: Sent::Taken,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    })
 }
 
 /// Forty sessions, some of them two deep, each with forty messages and five times as much of everything else.

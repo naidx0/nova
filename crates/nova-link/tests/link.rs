@@ -168,7 +168,7 @@ async fn after_a_break_it_asks_from_where_it_was_and_sends_unanswered_acts_again
     let mut host = Host::accept(&mut door, id).await;
     assert_eq!(host.hear().await, act(first));
     assert_eq!(host.hear().await, act(second));
-    let since = |start, rev| Some(Since { start, rev, half: None });
+    let since = |start, rev| Some(Since { start, rev, half: None, tail: None });
     let two = host.start;
     // It has the whole page: from another start of the same engine too it asks only for what is new (tests/resume.rs has the engine that does not know the place).
     assert_eq!(host.hear().await, Up::Open { thing, since: since(one, 9), last: 0 });

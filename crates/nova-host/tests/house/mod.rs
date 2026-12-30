@@ -1,7 +1,7 @@
 //! A real engine with somebody else at the door. The door is a pretend one: what the road says about a key is one id.
 #![allow(dead_code, clippy::unwrap_used)]
 
-use nova_host::{Limits, Options, Pretend, Within};
+use nova_host::{Limits, Options, Within};
 use nova_link::{Accepted, Door, Ear, Later, Line, Local, Out, Road, Stream};
 pub const LONG_ENOUGH: Duration = Duration::from_secs(20);
 
@@ -9,7 +9,7 @@ use nova_model::{
     rooms::{DoRoom, May, Room, See},
     *,
 };
-use std::{io, path::Path, sync::Arc, time::Duration};
+use std::{io, path::Path, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
 
 pub struct Other(mpsc::Receiver<Accepted>);
@@ -147,7 +147,7 @@ impl Seat {
 }
 
 pub fn say(thing: ThingId, text: &str, how: How) -> Act {
-    Act::Say { thing, item: ItemId::new(), text: text.into(), files: vec![], pick: None, how }
+    Act::Say { thing, item: ItemId::new(), text: text.into(), files: vec![], pick: None, how, chosen: vec![] }
 }
 
 pub struct House {
@@ -169,7 +169,7 @@ pub fn start(folder: &Path) -> (mpsc::Sender<Accepted>, Within) {
     let options = Options {
         folder: folder.into(),
         name: "The computer".into(),
-        agents: vec![Arc::new(Pretend { log: folder.join("pretend.log") })],
+        agents: nova_host::pretend_agents(folder),
         limits: Limits { hold: Duration::from_millis(400), ..Limits::default() },
         tools: Some((env!("CARGO_BIN_EXE_nova-host").into(), vec!["mcp".into(), folder.display().to_string()])),
         outside: vec![],
@@ -202,7 +202,14 @@ pub async fn here(folder: &Path) -> Seat {
 impl House {
     /// The owner sits in a thread with an agent in it.
     pub async fn new() -> (Self, Seat) {
+        Self::with(&[]).await
+    }
+
+    /// The same, with these agents beside the pretend one.
+    pub async fn with(more: &[&str]) -> (Self, Seat) {
         let (folder, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let more: Vec<_> = more.iter().map(|name| serde_json::json!({ "name": name, "label": name })).collect();
+        std::fs::write(folder.path().join("agents.json"), serde_json::json!(more).to_string()).unwrap();
         let (door, host) = start(folder.path());
         let mut owner = here(folder.path()).await;
         let (space, thread) = (WorkspaceId::new(), ThingId::new());

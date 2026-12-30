@@ -718,7 +718,7 @@ async fn a_late_exit_leaves_stopped_and_settled_sessions_alone() {
             assert_eq!(p.hear().await, Tell::StopCall("job".into()));
         }
         if case == "settled" {
-            w.ok(Act::Settle { id: thing, settled: true }).await;
+            w.ok(Act::Settle { id: thing, settled: true, at: None }).await;
         }
         if case == "resumed" {
             w.say(thing, "another turn").await;
@@ -799,6 +799,43 @@ async fn what_runs_behind_goes_on_after_the_turn_and_says_its_end() {
     w.ended(thing, 2).await;
     assert_eq!(state(&w), [(true, Done), (false, CutOff), (true, Done)], "said where it began, and once");
     w.assert_closed(it);
+}
+
+/// The end of a command is written where it began, and is no entry of its own: between two turns, and in the middle of the next.
+#[tokio::test]
+async fn what_ends_behind_its_turn_changes_in_its_place() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "start both").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let both = ["serve", "watch"].map(|it| Call { behind: true, ..runs(Tool::Run, it) });
+    for it in &both {
+        call(&p, &it.target, it).await;
+    }
+    p.words("w", "They run.").await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    let places = |w: &Window| -> Vec<_> {
+        w.all(thing).filter(|i| matches!(i.body, Body::Call(_))).map(|i| (i.n, i.id, i.run, i.at)).collect()
+    };
+    let states = |w: &Window| calls(w, thing).iter().map(|it| it.state).collect::<Vec<_>>();
+    let (began, whole) = (places(&w), w.all(thing).count());
+    use CallState::{Done, Running};
+    assert_eq!((began.len(), states(&w)), (2, vec![Running; 2]));
+    call(&p, "serve", &done(&both[0], "stopped by itself")).await;
+    w.until("the first end", |w| states(w) == [Done, Running]).await;
+    assert_eq!((places(&w), w.all(thing).count()), (began.clone(), whole), "between two turns");
+    w.say(thing, "and now?").await;
+    let key = p.begin().await;
+    call(&p, "watch", &done(&both[1], "")).await;
+    w.until("the second end", |w| states(w) == [Done; 2]).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    assert_eq!(places(&w), began, "in the middle of the next");
 }
 
 /// Nothing looks as if it still went on when its program is gone, or the host was killed under it.
@@ -891,7 +928,7 @@ async fn a_helper_in_front_is_stopped_and_the_turn_goes_on() {
     assert_eq!((w.thing(it).fares(0), w.ends(it)), (nova_model::Fares::Stopped { failed: false }, vec![Why::Stopped]));
     // "Go on without" is kept by the engine, also for a window that comes later.
     assert!(w.thing(it).undecided());
-    assert_eq!(w.act(Act::Settle { id: it, settled: true }).await, Outcome::Ok);
+    assert_eq!(w.act(Act::Settle { id: it, settled: true, at: None }).await, Outcome::Ok);
     drop(w);
     let mut w = Window::open(folder.path());
     w.look_at(thing).await;
@@ -976,7 +1013,16 @@ async fn words_for_a_helper_do_not_wait_for_another_of_its_name() {
     let text = nova_model::for_helpers(&["Count the tea"], true, "leave out the salt");
     for busy in [false, true] {
         let files = vec![format!("{}{}", nova_model::tools::HELPER, its(&w, busy)[0])];
-        w.ok(Act::Say { thing, item: ItemId::new(), text: text.clone(), files, pick: None, how: How::Next }).await;
+        w.ok(Act::Say {
+            thing,
+            item: ItemId::new(),
+            text: text.clone(),
+            files,
+            pick: None,
+            how: How::Next,
+            chosen: vec![],
+        })
+        .await;
     }
     p.end(key, Why::Done).await;
     for is in ["About your helper \"Count the tea\", which is done: leave out the salt", &text] {
@@ -1073,4 +1119,98 @@ async fn failed_lists_warn_once_and_keep_the_wait_for_unknown_and_real_exit() {
         assert_eq!(lines[0].state, update.state);
     }
     assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 4);
+}
+
+#[tokio::test]
+async fn command_wait_keeps_a_delivered_answer_across_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "check").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    call(&p, "job", &Call { behind: true, ..runs(Tool::Run, "check") }).await;
+    p.tell(Event::Left(1, vec!["check".into()])).await;
+    p.words("reply", "Here is the answer").await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    drop(w);
+    drop(host);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    w.until("its row", |w| w.things.contains_key(&thing)).await;
+    w.look_at(thing).await;
+    w.until("it is over", |w| w.thing(thing).fares(0) == Fares::Done && !w.notes(thing).is_empty()).await;
+    assert!(w.notes(thing).iter().any(|line| line.contains("Exit status unknown")), "{:?}", w.notes(thing));
+    assert!(w.words(thing).contains(&"Here is the answer"));
+    assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 1);
+}
+
+#[tokio::test]
+async fn failed_lists_warn_again_after_recovery() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "check").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let job = Call { behind: true, ..runs(Tool::Run, "check") };
+    call(&p, "job", &job).await;
+    p.tell(Event::Left(1, vec!["check".into()])).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    let notice = "Nova cannot see whether your command still runs.";
+    let unseen = Call { result: notice.into(), ..job.clone() };
+    for n in 2..=3 {
+        call(&p, "job", &unseen).await;
+        call(&p, "job", &unseen).await;
+        let Tell::Say { key, text, .. } = p.hear().await else { panic!("no notice") };
+        assert_eq!(text.matches(notice).count(), 1);
+        p.tell(Event::Began(Some(key.clone()))).await;
+        p.end(key, Why::Done).await;
+        w.ended(thing, n).await;
+        call(&p, "job", &job).await;
+    }
+    assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 3);
+}
+
+/// The list came back and failed again without end, and each time a turn began that the person pays for.
+#[tokio::test]
+async fn a_list_that_fails_again_and_again_wakes_nobody_without_end() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "check").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let job = Call { behind: true, ..runs(Tool::Run, "check") };
+    call(&p, "job", &job).await;
+    p.tell(Event::Left(1, vec!["check".into()])).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    let unseen = Call { result: "Nova cannot see whether your command still runs.".into(), ..job.clone() };
+    for n in 2..=3 {
+        call(&p, "job", &unseen).await;
+        let Tell::Say { key, .. } = p.hear().await else { panic!("no notice") };
+        p.tell(Event::Began(Some(key.clone()))).await;
+        p.end(key, Why::Done).await;
+        w.ended(thing, n).await;
+        call(&p, "job", &job).await;
+    }
+    for _ in 0..5 {
+        call(&p, "job", &unseen).await;
+        call(&p, "job", &job).await;
+    }
+    // Its real end is still said, and is the next thing that it hears.
+    let over = Call { state: CallState::Failed, report_exit: Some(3), ..job };
+    p.tell(Event::Left(0, vec![])).await;
+    call(&p, "job", &over).await;
+    let Tell::Say { text, .. } = p.hear().await else { panic!("nobody heard of its end") };
+    assert!(text.contains("exit code 3") && !text.contains("cannot see"), "{text}");
 }

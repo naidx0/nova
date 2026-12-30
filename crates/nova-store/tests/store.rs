@@ -41,6 +41,51 @@ fn text(item: &Item) -> &str {
     }
 }
 
+/// It is kept with the row, so it is there after a restart and on every other computer.
+#[test]
+fn a_row_keeps_when_it_was_settled_whatever_happens_in_it_then() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let one = thread(&mut store, "a");
+    let does = |store: &mut Store, does: fn(&mut Thing)| {
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        store.write(Keep::Soon, |w| w.change_thing(one, does)).unwrap();
+        store.write(Keep::Soon, |w| w.thing(one)).unwrap().0.unwrap()
+    };
+    let first = does(&mut store, |it| it.settle(true)).settled_at.expect("when it was put away");
+    assert_eq!(does(&mut store, |it| it.settle(true)).settled_at, Some(first), "it was settled already");
+    let late = does(&mut store, |it| (it.touched, it.line) = (it.touched + 9_000, "A helper is done".into()));
+    assert_eq!((late.settled_at, late.put_away()), (Some(first), first));
+    drop(store);
+    let mut store = Store::open(&file).unwrap();
+    assert_eq!(does(&mut store, |_| ()).settled_at, Some(first), "after a restart");
+    let back = does(&mut store, |it| it.settle(false));
+    assert_eq!((back.settled_at, back.put_away()), (None, back.touched));
+    assert!(does(&mut store, |it| it.settle(true)).settled_at.unwrap() > first, "the last press counts");
+}
+
+/// It was put away before anybody wrote down when.
+#[test]
+fn one_that_was_settled_before_stays_where_it_stood() {
+    let now = |it: &mut Thing| (it.settled, it.touched) = (true, 5);
+    let mut it = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Thread { pick: None }, "a".into(), 1);
+    now(&mut it);
+    let before = it.clone();
+    it.line = "Another word".into();
+    it.was_settled(Some(&before), 100);
+    assert_eq!((it.settled_at, it.put_away()), (None, 5));
+    it.touched = 50;
+    it.was_settled(Some(&before), 100);
+    assert_eq!(it.put_away(), 5);
+    // The same through the file, when only its name changes.
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    store.write(Keep::Soon, |w| w.put_thing(before.clone())).unwrap();
+    store.write(Keep::Soon, |w| w.change_thing(before.id, |it| it.name = "b".into())).unwrap();
+    let it = store.write(Keep::Soon, |w| w.thing(before.id)).unwrap().0.unwrap();
+    assert_eq!((&*it.name, it.settled_at, it.put_away()), ("b", None, 5));
+}
+
 #[test]
 fn what_changed_after_a_rev_is_what_a_window_that_was_away_gets() {
     let Place(_folder, file) = place();
@@ -102,6 +147,7 @@ fn starting_an_older_message_does_not_count_as_sending_a_new_draft() {
             sent,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     let before = store.rev();
@@ -218,6 +264,7 @@ fn check_rewritten_draft(legacy: bool, witness: bool) {
             sent,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     let (mut old, _) = store.write(Keep::Soon, |w| w.add(thing, ItemId::new(), None, message(Sent::Waiting))).unwrap();
@@ -306,6 +353,7 @@ fn a_plain_message_to_people_in_a_shared_thread_counts_on_first_upgrade() {
         sent: Sent::Taken,
         answers: vec![],
         left_out: false,
+        chosen: vec![],
     });
     let (item, _) = store.write(Keep::Soon, |w| w.add(thing, ItemId::new(), None, body)).unwrap();
     drop(store);
@@ -335,6 +383,7 @@ fn rewriting_the_next_message_cannot_turn_a_legacy_pick_change_into_a_send() {
             sent,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     let (mut first, _) = store
@@ -373,6 +422,7 @@ fn legacy_message(text: &str, agent: Option<&str>, sent: Sent) -> Body {
         sent,
         answers: vec![],
         left_out: false,
+        chosen: vec![],
     })
 }
 
@@ -719,9 +769,41 @@ fn a_thread_opens_at_its_end_and_gives_older_pages() {
         "5 never was in its page"
     );
     assert_eq!(places(&store.open_thread(thing, since, half(2, since), 0).unwrap()), [5]);
-    let from = |start| Some(Since { start, rev: 0, half: half(28, since) });
+    let from = |start| Some(Since { start, rev: 0, half: half(28, since), tail: None });
     assert_eq!(store.half(from(store.start())), half(28, since));
     assert_eq!(store.half(from(StartId::new())), None, "another copy of the file may lie there since");
+}
+
+#[test]
+fn who_missed_far_more_than_a_page_gets_the_newest_and_all_that_changed_of_what_they_have() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let thing = thread(&mut store, "long");
+    let ids: Vec<ItemId> = (1..=10).map(|n| words(&mut store, thing, &n.to_string(), true)).collect();
+    let since = store.rev();
+    let change = |w: &mut nova_store::Write| {
+        let mut item = w.item(ids[4])?.unwrap();
+        item.body = Body::Words { text: "5 again".into(), done: true };
+        w.put_item(item)
+    };
+    store.write(Keep::Soon, change).unwrap();
+    let tail = |n, last| Some(Tail { n, last });
+    let half = |n, rev| Some(Half { n, rev });
+    let opens = |store: &Store, since, half, tail| -> Vec<u64> {
+        store.open_from(thing, since, half, tail, 0).unwrap().iter().map(|i| i.n).collect()
+    };
+    (11..=16).for_each(|n| _ = words(&mut store, thing, &n.to_string(), true));
+    let all: Vec<u64> = [5].into_iter().chain(11..=16).collect();
+    assert_eq!(opens(&store, since, None, tail(10, 3)), all, "twice a page is no hole");
+    words(&mut store, thing, "17", true);
+    assert_eq!(opens(&store, since, None, tail(10, 3)), [5, 15, 16, 17]);
+    assert_eq!(opens(&store, since, None, None).len(), 8, "an older window says no tail and bears no hole");
+    assert_eq!(opens(&store, since, None, tail(10, 0)).len(), 8, "nor one that takes nothing");
+    assert_eq!(opens(&store, 0, None, tail(10, 3)), [0; 0], "what it has is void, and that is for it to find out");
+    // Broken off within that answer: before the page, and in it.
+    let then = store.rev();
+    assert_eq!(opens(&store, since, half(5, then), tail(10, 3)), [15, 16, 17]);
+    assert_eq!(opens(&store, since, half(16, then), tail(16, 3)), [17]);
 }
 
 /// Nobody knows what it costs.
@@ -1180,6 +1262,7 @@ fn what_is_found_is_shown_without_markdowns_marks() {
         sent: nova_model::Sent::Taken,
         answers: vec![],
         left_out: false,
+        chosen: vec![],
     });
     store.write(Keep::Soon, |w| w.add(pays, ItemId::new(), None, by_me)).unwrap();
     let find = store.finder().unwrap();
@@ -1571,6 +1654,7 @@ fn generated_message_markers_go_with_each_batch_of_deleted_items() {
                     sent: Sent::Taken,
                     answers: vec![],
                     left_out: false,
+                    chosen: vec![],
                 };
                 w.add(thing, id, None, Body::Said(said))?;
                 w.keep_draft_for(id)?;
@@ -1745,7 +1829,7 @@ fn a_write_that_changes_nothing_leaves_the_rev() {
     let refused = Do { id: ActId::new(), act: Act::Seen { id: ThingId::new() } };
     store.act(&refused, |_| Err::<(), _>(nova_store::no(NoCode::Late, "Too late.").into())).unwrap();
     assert_eq!(store.rev(), before);
-    let since = Since { start: store.start(), rev: store.rev(), half: None };
+    let since = Since { start: store.start(), rev: store.rev(), half: None, tail: None };
     drop(store);
     assert_eq!(Store::open(&file).unwrap().from(Some(since)).unwrap(), before);
 }

@@ -133,7 +133,19 @@
 /* A small page within an answer. It has no ground and no edge of its own, and only its height changes. */
 .inlay { position: relative; height: calc(var(--high, 220) * 1px); }
 .inlay-use { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.inlay.still-comes { --high: 24; }
 .inlay-hole { position: absolute; inset: 0; }
+/* Where there is room beside the words, three columns and a table of many take it on both sides alike. */
+@container pane (min-width: 1000px) { .md:not(.plain-md) .inlay.goes-wide { width: calc(100% + 200px); margin-left: -100px; } }
+@container pane (min-width: 1200px) { .md:not(.plain-md) .inlay.goes-wide { width: calc(100% + 280px); margin-left: -140px; } }
+@container pane (min-width: 1400px) { .md:not(.plain-md) .inlay.goes-wide { width: calc(100% + 400px); margin-left: -200px; } }
+/* Two ways to have it larger, on the line of its title. They come with the pointer, and stay where a page is longer than here. */
+.md:not(.plain-md) .has-page:not(:has(.part-title)) { padding-top: 16px; }
+.inlay-ways { position: absolute; right: 0; bottom: calc(100% + 4px); display: flex; gap: 2px; opacity: 0; transition: opacity var(--comes) var(--lands); }
+.has-page:is(:hover, :focus-within) .inlay-ways, :is(.inlay-long, .inlay-lives) > .inlay-ways { opacity: 1; }
+:is(.still-comes, .inlay-none) > .inlay-ways { display: none; }
+.inlay-long > .inlay-use { mask-image: linear-gradient(to bottom, #000 calc(100% - 64px), transparent); }
+.md:not(.plain-md) .inlay-lacks { margin: 8px 0 0; color: var(--words3); font: var(--second); }
 .inlay-lives .inlay-use { visibility: hidden; }
 .inlay-none { height: auto; }
 .inlay-none .inlay-use { display: none; }

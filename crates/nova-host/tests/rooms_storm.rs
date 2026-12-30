@@ -125,13 +125,21 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         4 => Act::Rename { id: thing, name: text() },
         5 => Act::Move { id: thing, workspace },
         6 => Act::Went { id: thing, url: "https://example.com".into(), title: text() },
-        7 => Act::Settle { id: thing, settled: true },
+        7 => Act::Settle { id: thing, settled: true, at: None },
         8 => Act::Delete { id: thing },
         9 => Act::Seen { id: thing },
         10 => {
             let files = if luck.to(2) == 0 { vec![] } else { vec!["/etc/hosts".into()] };
             let how = if luck.to(2) == 0 { How::Now } else { How::Next };
-            Act::Say { thing, item: ItemId::new(), text: format!("@agent\n{}", text()), files, pick: None, how }
+            Act::Say {
+                thing,
+                item: ItemId::new(),
+                text: format!("@agent\n{}", text()),
+                files,
+                pick: None,
+                how,
+                chosen: vec![],
+            }
         }
         11 => Act::TakeBack { item: ItemId(id) },
         65 => Act::Waiting {
@@ -309,7 +317,7 @@ const GETS: usize = 31;
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
     match n {
-        0 => Get::Older { thing, before: luck.to(1_000) as u64 + 1, count: 500 },
+        0 => Get::Older { thing, before: luck.to(1_000) as u64 + 1, count: 500, light: false },
         1 => Get::Find { text: SECRET.into(), count: 100 },
         2 => Get::Agents,
         3 => Get::Use(Use { proof: id.to_string(), id, want: Want::Find { words: SECRET.into() } }),
@@ -651,7 +659,7 @@ async fn the_time_that_a_no_takes_does_not_say_whether_something_is_there() {
     owner.does(Act::Make { id: other, workspace: house.space, kind: Kind::Room, name: None }).await;
     let item = ItemId::new();
     let text = "x".repeat(900 << 10);
-    owner.does(Act::Say { thing: other, item, text, files: vec![], pick: None, how: How::Next }).await;
+    owner.does(Act::Say { thing: other, item, text, files: vec![], pick: None, how: How::Next, chosen: vec![] }).await;
     let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
     let mut times = [vec![], vec![]];
     for n in 0..1_000 {

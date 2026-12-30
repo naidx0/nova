@@ -114,11 +114,22 @@ pub fn did(w: &mut Write, thing: ThingId, call: &Call) -> Result<()> {
     )
 }
 
+/// The name of a tool of Nova, as the programs write it: "nova ask", "mcp_nova_ask", "ask (nova MCP Server)".
+pub fn of_nova(name: &str) -> Option<&str> {
+    let begins = ["nova ", "mcp_nova_"].iter().find_map(|it| name.strip_prefix(it));
+    begins.or_else(|| name.strip_suffix(" (nova MCP Server)"))
+}
+
+/// Whether nothing of this tool can go on inside of the agent's program: one of Nova, or the agent's list of what it does.
+/// Any other could be a timer, or a browser that it holds open.
+pub fn leaves_nothing(name: &str) -> bool {
+    of_nova(name).is_some() || name.ends_with(" for nova") || name.to_lowercase().contains("todo")
+}
+
 /// Whether a tool of this name is one of a server that its own program knows. Nova's servers note it themselves.
 /// One without a name could be anything.
 fn is_strange(name: &str) -> bool {
-    let of_nova = || ["nova ", "mcp_nova_"].iter().find_map(|it| name.strip_prefix(it));
-    let tool = of_nova().or_else(|| name.strip_suffix(" (nova MCP Server)"));
+    let tool = of_nova(name);
     // Devin says so when it looks what there is.
     let own = tool.is_some_and(crate::tools::is_own) || name.ends_with(" for nova");
     let served = name.is_empty() || name.contains(' ') || name.starts_with("mcp_");

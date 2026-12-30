@@ -130,6 +130,8 @@ pub struct Rate {
     hidden: bool,
     /// Something came since the last look.
     pub came: bool,
+    /// Something came that no picture has yet.
+    news: bool,
 }
 
 impl Rate {
@@ -244,8 +246,12 @@ impl Rate {
             self.behind = self.covers();
         }
         let was = self.hidden;
+        self.news |= self.came;
+        // Signs are as the last picture had them, so what came since then is drawn before they count.
+        let works = |ui: &Document| works() || !self.news && crate::signs::at_work(ui);
         self.hidden =
-            self.behind && (self.work.is_some() || if looks || !was { was && self.came || works() } else { true });
+            self.behind && (self.work.is_some() || if looks || !was { was && self.came || works(ui) } else { true });
+        self.news &= self.hidden;
         if looks || self.hidden != was {
             (self.looked, self.came) = (Some(ui.now), false);
             if self.hidden {

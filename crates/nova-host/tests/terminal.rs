@@ -103,7 +103,7 @@ impl AsyncWrite for Short {
 
 /// On Windows its own shell: programs in Git Bash stop reading or crawl when much is typed at once, in any terminal
 /// (runtime 3.6.5, measured on a bare console).
-fn sh() -> Kind {
+pub(crate) fn sh() -> Kind {
     Kind::Terminal { shell: Some(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into()) }
 }
 
@@ -470,6 +470,59 @@ async fn the_end_of_a_command_of_nova_is_told_though_nobody_looks() {
     assert_eq!(nova.until(three, Does::Over).await, ["Four"]);
 }
 
+/// The command ended at the edge of the window, and what it said was taken for the rest of it: a sign-out that failed was one
+/// that worked.
+#[tokio::test]
+#[cfg(unix)]
+async fn what_a_command_says_is_told_however_wide_the_window_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let mut wrong = vec![];
+    for cols in 28..=38 {
+        let mut nova = Asks::open(folder.path(), &mut w, sh()).await;
+        let mut pane = Pane::by(Local::of(folder.path()).unwrap(), nova.1, Size { cols, rows: 24 });
+        pane.until("the prompt", |p| !p.screen().trim().is_empty()).await;
+        let id = Uuid::now_v7();
+        nova.runs(id, "echo one two three four five >&2");
+        let said = nova.until(id, Does::Over).await;
+        if said != ["one two three four five"] {
+            wrong.push((cols, said, pane.screen()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The prompt of a shell takes its row to the last place, and the cursor stands on the next one. An install, an update or a
+/// sign-out had run, and Nova went on saying that it works.
+#[tokio::test]
+#[cfg(unix)]
+async fn a_command_ends_where_the_prompt_is_as_wide_as_the_window() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let shell = folder.path().join("wide");
+    std::fs::write(&shell, format!("#!/bin/sh\nPS1='{}$ ' exec bash --norc --noprofile -i\n", "a".repeat(70))).unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let mut wrong = vec![];
+    for cols in [35, 36, 37, 72] {
+        let kind = Kind::Terminal { shell: Some(shell.display().to_string()) };
+        let mut nova = Asks::open(folder.path(), &mut w, kind).await;
+        let mut pane = Pane::by(Local::of(folder.path()).unwrap(), nova.1, Size { cols, rows: 24 });
+        pane.until("the prompt", |p| p.screen().contains('$')).await;
+        for (command, says) in [("echo one two", "one two"), ("/bin/echo three", "three")] {
+            let id = Uuid::now_v7();
+            nova.runs(id, command);
+            let said = tokio::time::timeout(std::time::Duration::from_secs(12), nova.until(id, Does::Over)).await;
+            if said.as_deref() != Ok(&[says.to_owned()]) {
+                wrong.push((cols, command, format!("{said:?}"), pane.screen()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// In the shell that a new terminal has there, in the two others, and in one whose profile left a program running, as an agent
 /// for keys. Git's is a small program that has the shell under it, so something always ran in it and nothing was ever typed.
 #[tokio::test(flavor = "multi_thread")]
@@ -556,6 +609,53 @@ async fn a_command_of_nova_says_that_it_asks_and_goes_on_with_the_answer() {
         pane.write("y\r");
         let said = nova.until(id, Does::Over).await;
         assert_eq!(said.last().map(String::as_str), Some("Done"), "the answer to a command is no command: {asks}");
+    }
+}
+
+/// The sign-in of a maker that asks for a key and shows it as it is typed, as most do.
+pub(crate) fn signs_in(folder: &Path) -> String {
+    let (name, by, asks) = if cfg!(windows) {
+        ("maker.cmd", "cmd /d /c", "@set /p key=Paste your key: \r\n@echo Thanks\r\n")
+    } else {
+        ("maker", "/bin/sh", "printf 'Paste your key: '; read key; echo Thanks\n")
+    };
+    let maker = folder.join(name);
+    std::fs::write(&maker, asks).unwrap();
+    format!("{by} {} login", maker.display())
+}
+
+/// The key is on the screen of the one who signs in, and in no file: neither of a shell where Nova typed the command, nor of a
+/// terminal that is the sign-in itself.
+#[tokio::test]
+async fn what_is_typed_into_a_sign_in_is_never_written_down() {
+    const KEY: &str = "sk-of-nobody-0123456789";
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let signs = signs_in(folder.path());
+    for itself in [false, true] {
+        let shell = if itself { Kind::Terminal { shell: Some(signs.clone()) } } else { sh() };
+        let nova = Asks::open(folder.path(), &mut w, shell).await;
+        let mut pane = Pane::open(folder.path(), nova.1);
+        if !itself {
+            nova.runs(Uuid::now_v7(), &signs);
+        }
+        pane.sees("Paste your key:").await;
+        pane.write(&format!("{KEY}\r"));
+        pane.sees("Thanks").await;
+        assert!(pane.screen().contains(KEY), "{}", pane.screen());
+        if !itself {
+            pane.write("exit\r");
+        }
+        let file = folder.path().join("terminals").join(format!("{}.json", nova.1));
+        let kept = loop {
+            let kept = std::fs::read_to_string(&file).unwrap_or_default();
+            if kept.contains("The shell has ended") {
+                break kept;
+            }
+            pane.wait(20).await;
+        };
+        assert!(!kept.contains(KEY), "itself: {itself}, {kept}");
     }
 }
 

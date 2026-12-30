@@ -24,6 +24,14 @@ const HELD: f64 = 1200.0;
 /// The box of this talk had the Escape that comes to the window now.
 struct Escapes(ThingId);
 
+/// The key that comes now was down already.
+struct Held(bool);
+
+/// For who hears it before the window does: whether it only says again that it is down.
+pub fn is_held(doc: &Document) -> bool {
+    doc.state::<Held>(doc.root()).is_some_and(|it| it.0)
+}
+
 /// From the box: once nothing is left that it closes, Escape is for the agent there.
 pub fn escapes(doc: &mut Document, thing: ThingId) {
     doc.set_state(doc.root(), Escapes(thing));
@@ -34,12 +42,16 @@ pub fn listen(doc: &mut Document) {
     // Before anything hears the key: a menu closes itself, and is gone when the same Escape comes here.
     let over = Rc::new(Cell::new(false));
     let lies = over.clone();
-    doc.on_capture_event(root, EventKind::KeyDown, move |doc, _| lies.set(doc.top_layer().is_some()));
     let down = Rc::new(Cell::new(None));
     let up = down.clone();
-    doc.on(root, EventKind::KeyDown, move |doc, ev| {
+    doc.on_capture_event(root, EventKind::KeyDown, move |doc, ev| {
+        lies.set(doc.top_layer().is_some());
         let was = down.replace(ev.key.map(|key| (key, doc.now)));
         let held = was.is_some_and(|(key, at)| Some(key) == ev.key && doc.now - at < HELD);
+        doc.set_state(doc.root(), Held(held));
+    });
+    doc.on(root, EventKind::KeyDown, move |doc, ev| {
+        let held = is_held(doc);
         let from = doc.take_state::<Escapes>(doc.root()).filter(|_| !held);
         // What lies over the window closes first, and the kit does that.
         if ev.key == Some(Key::Escape) && over.get() {
@@ -82,12 +94,15 @@ pub fn listen(doc: &mut Document) {
                 return;
             }
             return hand(doc, move |n| {
-                // It ends no turn: the agent hears that the window was taken.
-                if key.name == "escape" && windows::escape(n) {
+                // It ends no turn: the agent hears that the window was taken. Nor does what closes the Inbox beside it.
+                if key.name == "escape" && (windows::escape(n) || control::beside::escape(n)) {
                     return;
                 }
                 let stops = from.filter(|_| !n.desk.escape_closes());
                 does(n, key);
+                if command == Command::Control {
+                    control::front(n);
+                }
                 if let Some(Escapes(thing)) = stops {
                     n.act(|d| d.escape_in_box(thing));
                 }
@@ -161,6 +176,9 @@ pub fn does(nova: &mut Nova, key: DeskKey) {
     if command == Some(Command::Nova) {
         return reach::come(nova);
     }
+    if command == Some(Command::Inbox) {
+        return control::beside::come(nova);
+    }
     let was = nova.desk.front();
     if !nova.act(|d| d.press(key)) {
         return;
@@ -170,7 +188,18 @@ pub fn does(nova: &mut Nova, key: DeskKey) {
     let moved = nova.desk.front() != was;
     // Without room for one more session none begins, and then all stays as it is.
     let empty = matches!(command, Some(Command::New(_))) || moved && matches!(command, Some(Command::Split(_)));
-    if empty || moved && !nova.is_open(reach::NAME) { nova.shut() } else { nova.focus_box() }
+    if empty || moved && !nova.is_open(reach::NAME) {
+        nova.shut()
+    } else if !moved && was.thing().is_some_and(|it| control::beside::is_over(nova, it)) {
+        // The Inbox over the box keeps the keyboard when it has it, as it does at the side.
+        nova.later(|doc, _| {
+            if !control::beside::has_keys(doc) {
+                hand(doc, Nova::focus_box)
+            }
+        });
+    } else {
+        nova.focus_box()
+    }
 }
 
 /// A key as the desk names it, when it is one of those the desk may want. `writes`: a field has the keyboard.

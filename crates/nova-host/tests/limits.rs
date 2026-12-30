@@ -108,6 +108,7 @@ async fn a_thread_with_many_files_opens() {
         files: vec![file.clone(); count],
         pick: None,
         how: How::Next,
+        chosen: vec![],
     };
     let most = (1 << 20) / file.len();
     assert_eq!(w.no(with(most)).await, NoCode::Invalid, "a message has no limit");
@@ -236,7 +237,7 @@ async fn looking_for_files_holds_nobody_up() {
     is_taken.await.unwrap();
     let before = w.done.len();
     let (item, files) = (ItemId::new(), vec![file.display().to_string()]);
-    let act = Act::Say { thing: room, item, text: "look".into(), files, pick: None, how: How::Next };
+    let act = Act::Say { thing: room, item, text: "look".into(), files, pick: None, how: How::Next, chosen: vec![] };
     w.send(Up::Do(Do { id: ActId::new(), act }));
     for n in 0..20 {
         other.ok(Act::Rename { id: mine, name: format!("Name {n}") }).await;
@@ -285,7 +286,8 @@ async fn an_older_page_never_takes_words_back() {
     let raw = &mut Raw::open(folder.path()).await;
     raw.say(&Up::Open { thing, since: None, last: 9 });
     let (mut back, mut length) = (0, 0);
-    let ask = |raw: &Raw, id| raw.say(&Up::Get { id, get: Get::Older { thing, before: 1 << 30, count: 1 } });
+    let ask =
+        |raw: &Raw, id| raw.say(&Up::Get { id, get: Get::Older { thing, before: 1 << 30, count: 1, light: false } });
     for id in 0..20 {
         ask(raw, id);
     }

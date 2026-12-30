@@ -21,7 +21,7 @@ pub use tools::{Chain, Wait};
 pub use write::{Turn, Write};
 
 use nova_model::{
-    Act, Body, Do, Half, HostId, Item, ItemId, Ms, No, NoCode, Outcome, Rev, Row, Since, StartId, ThingId,
+    Act, Body, Do, Half, HostId, Item, ItemId, Ms, No, NoCode, Outcome, Rev, Row, Since, StartId, Tail, ThingId,
 };
 use pieces::{Piece, Pieces};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
@@ -128,6 +128,8 @@ pub struct News {
     pub rev: Rev,
     pub rows: Vec<Row>,
     pub items: Vec<Item>,
+    /// The kinds of which something was kept, or is kept no more. No window hears of these.
+    pub kept: Vec<String>,
 }
 
 /// Words that stream: whole in memory, `saved` bytes of them in their row, the rest in `pieces`.
@@ -480,15 +482,38 @@ impl Store {
     /// The newest `last` items, those that changed after `since` (unless 0), and, wherever they stand, those that stream and
     /// open questions. Oldest first. Of what `half` has already comes only what changed since then.
     pub fn open_thread(&self, thing: ThingId, since: Rev, half: Option<Half>, last: u32) -> Result<Vec<Item>> {
+        self.open_from(thing, since, half, None, last)
+    }
+
+    /// The same for a window that has it up to its `tail`. Of far more than a page behind that only the page comes.
+    pub fn open_from(
+        &self,
+        thing: ThingId,
+        since: Rev,
+        half: Option<Half>,
+        tail: Option<Tail>,
+        last: u32,
+    ) -> Result<Vec<Item>> {
         let Some(key) = write::key(&self.db, thing.0)? else { return Ok(vec![]) };
         let (low, high) = (key * PLACES, (key + 1) * PLACES);
         let end: Option<i64> =
             self.db.query_row("SELECT max(key) FROM items WHERE key > ? AND key < ?", [low, high], |r| r.get(0))?;
         // One lower bound: given two, SQLite starts at the first and walks the whole thread.
-        let from = (end.unwrap_or(low) - i64::from(last)).max(low) + 1;
+        let page = |last: u32| (end.unwrap_or(low) - i64::from(last)).max(low) + 1;
+        let place = |n: u64| low + i64::try_from(n).unwrap_or(PLACES).min(PLACES);
+        let mut from = page(last);
         let mut found = BTreeMap::new();
-        let had = half.map_or(low, |it| low + i64::try_from(it.n).unwrap_or(PLACES).min(PLACES));
+        let had = half.map_or(low, |it| place(it.n));
         let then = half.map_or(0, |it| it.rev);
+        // Up to here comes what changed: all before the page, or all that the window has when what is between is left out.
+        let mut until = i64::MAX;
+        if let Some(tail) = tail.filter(|it| since > 0 && it.last > 0) {
+            let has = place(tail.n);
+            // Not for a little more than a page: a hole costs whoever goes there a wait.
+            if end.unwrap_or(low) - has.max(had) > 2 * i64::from(tail.last) {
+                (from, until) = (from.min(page(tail.last)), has + 1);
+            }
+        }
         let mut newest =
             self.db.prepare_cached("SELECT json FROM items WHERE key >= ? AND key < ? AND (+key > ? OR +rev > ?)")?;
         for item in newest.query_map(params![from, high, had, then], column::<Item>)? {
@@ -496,7 +521,7 @@ impl Store {
             found.insert(item.n, item);
         }
         // Behind `had` only for who was there before the answer that broke off.
-        for (since, low, high) in [(then, low, from.min(had + 1)), (since, had, from)] {
+        for (since, low, high) in [(then, low, from.min(had + 1)), (since, had, from.min(until))] {
             if since > 0 {
                 let sql = "SELECT json FROM items WHERE key >> 32 = ? AND rev > ? AND +key > ? AND +key < ?";
                 for item in self.db.prepare_cached(sql)?.query_map(params![key, since, low, high], column::<Item>)? {

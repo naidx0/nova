@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use iroh::address_lookup::memory::MemoryLookup;
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr};
-use nova_host::{Limits, Options, Pretend, PretendKeys};
+use nova_host::{Limits, Options, PretendKeys};
 use nova_road::{Device, Identity, KeyStore, RelayMode};
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers};
 use tempfile::TempDir;
@@ -61,7 +61,7 @@ fn engine(data: &TempDir, name: &str, book: &MemoryLookup) {
     std::thread::spawn(move || {
         Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
             let device = device(&book).await;
-            let agents: Vec<Arc<dyn nova_agents::Agent>> = vec![Arc::new(Pretend { log: path.join("pretend.log") })];
+            let agents = nova_host::pretend_agents(&path);
             let mut words = ["--exact", "--ignored", "tests::the_tools_of_an_agent", "mcp"].map(String::from).to_vec();
             words.push(path.display().to_string());
             let options = Options {
@@ -567,4 +567,35 @@ fn only_the_computer_that_got_the_link_answers_for_it() {
     assert_eq!(left(&s), ["desk", "attic", "loft"], "the number of another one");
     hear(&mut s.window.nova, "attic", MINE + 2, ok());
     assert_eq!(left(&s), ["desk", "loft"]);
+}
+
+#[test]
+fn setup_here_starts_on_the_paired_computer_and_keeps_the_local_draft() {
+    let book = MemoryLookup::new();
+    let mut a = screen("Desk", &book);
+    let (mut b, road) = joined(&mut a, &book);
+    b.until("the question", |s| !s.all("#yes-no").is_empty());
+    b.press("#yes-no");
+    b.run(400.);
+    b.press("#settings-close");
+    b.run(400.);
+    let draft = b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
+    b.window.nova.act(|d| d.typed(draft, "Keep this here"));
+    b.run(300.);
+    connected(&mut b);
+    b.run(400.);
+    b.press("#setup-here");
+    b.run(300.);
+    b.choose("New session on Desk");
+    b.run(400.);
+    let desk = &b.window.nova.desk;
+    assert_eq!(desk.over(), nova_desk::Over::Nothing);
+    assert_eq!(desk.paper(draft).text, "Keep this here");
+    let new = desk.front().thing().unwrap();
+    assert_ne!(new, draft);
+    assert_eq!(desk.computer_for(new).unwrap().road, Some(road.as_str()));
+    b.say("say Done on the desk");
+    b.until("the answer", |s| s.says(".answer").contains("Done on the desk"));
+    let session = b.window.nova.here().unwrap();
+    a.until("the session ran there", |s| s.window.nova.desk.thing(session).is_some());
 }

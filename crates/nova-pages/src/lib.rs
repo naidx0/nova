@@ -13,6 +13,8 @@ mod hand;
 mod icon;
 #[cfg(test)]
 mod inside_tests;
+#[cfg(target_os = "linux")]
+mod lin;
 mod line;
 mod log;
 mod look;
@@ -34,13 +36,15 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+pub use lin::{Pages, Was, extends, hello_there};
 pub use log::Doing;
 #[cfg(target_os = "macos")]
 pub use mac::{Pages, Was, extends, hello_there, stays_dark, window_of};
 pub use nova_keys::{Keys, SystemKeys};
 pub use nova_model::{origin_of, site_of};
 pub use rests::{Free, Memory};
-pub use shut::{Shut, shut_in};
+pub use shut::{Shut, Small, Told, shut_in};
 pub use signs::{Agents, Form, HELLO, Hello, Logins, Offer, Opened, Secret};
 pub use starts::{Start, scheme};
 pub use times::{Load, Spent};
@@ -86,6 +90,8 @@ pub fn is_address(typed: &str) -> bool {
 
 /// The size of a page that nobody has in front of them.
 pub const OUT_OF_SIGHT: (i32, i32) = (1280, 800);
+/// The same for a small page of an answer, which stands in the talk as high as it is.
+pub const SMALL_OUT_OF_SIGHT: (i32, i32) = (1440, 1200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PageId(pub u32);

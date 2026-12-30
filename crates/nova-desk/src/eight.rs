@@ -74,7 +74,7 @@ impl Desk {
         let asking = self.helpers_asking(thing);
         let claim = |id| {
             let it = self.thing(id)?;
-            let calls = matches!(it.fares(self.now), Fares::Needs | Fares::Stopped { failed: true });
+            let calls = matches!(it.stands(self.now), Fares::Needs | Fares::Stopped { failed: true });
             let calls = calls || it.busy() && asking.contains(&id);
             Some((
                 id,

@@ -4,7 +4,10 @@
 use crate::desk;
 
 use desk::*;
-use nova_model::*;
+use nova_model::{
+    changes::{AskChanges, Became, GotChanges, Span},
+    *,
+};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command};
 
@@ -667,6 +670,36 @@ async fn an_existing_worktree_must_be_registered_to_this_project() {
     assert!(!shop.w.things.values().any(|it| matches!(it.name.as_str(), "Unrelated" | "Subfolder" | "Both")));
 }
 
+/// Undo makes the copy of a helper anew, and a window that has its changes in front asks for them in just that moment. What was
+/// opened then kept its files elsewhere: the copy never came to its end, and Undo failed with words of git.
+#[tokio::test]
+async fn who_looks_at_a_copy_that_comes_back_sees_all_of_it_and_harms_nothing() {
+    let mut shop = Shop::open().await;
+    let id = shop.helps("One", &one("once")).await;
+    shop.presses(id, true).await;
+    shop.until(id, "it is taken", |it| it.is == Copying::Taken).await;
+    assert_eq!(shop.pay(), charges("once(cart)"));
+    shop.only(0).await;
+
+    let holds = shop.room.path().join("nova/holds");
+    fs::write(&holds, "half a copy").unwrap();
+    shop.presses(id, false).await;
+    while !shop.copy(id).join(".git").exists() {
+        shop.w.wait(5).await;
+    }
+    let ask = AskChanges::Look { thing: id, span: Span::Folder };
+    shop.w.send(Up::Get { id: 1 << 40, get: Get::Changes(ask) });
+    shop.w.wait(400).await;
+    fs::remove_file(&holds).unwrap();
+    shop.until(id, "it is there again", |it| it.is != Copying::Returns).await;
+    let copy = shop.copied(id);
+    assert_eq!((&copy.is, &copy.stuck, &*shop.pay()), (&Copying::There, &None, PAY));
+    shop.w.until("what the window asked for", |w| !w.got.is_empty() || !w.no.is_empty()).await;
+    let Some(Got::Changes(GotChanges::Look(look))) = shop.w.got.last() else { panic!("{:?}", shop.w.no) };
+    let paths: Vec<_> = look.files.iter().map(|it| (&*it.path, it.became)).collect();
+    assert_eq!(paths, [("pay.ts", Became::Changed)], "what this one changed, as it is once all of it is there again");
+}
+
 /// Each that writes has a copy, one that only reads needs none, and its session brings all of it in with one call.
 #[tokio::test]
 async fn many_write_in_one_project_and_their_session_takes_all_of_it_at_once() {
@@ -708,4 +741,40 @@ async fn many_write_in_one_project_and_their_session_takes_all_of_it_at_once() {
         })
         .await;
     assert!(shop.pay().contains("same(cart)") && shop.pay().contains("other("), "{}", shop.pay());
+}
+
+#[tokio::test]
+async fn an_existing_worktree_that_disappeared_says_so() {
+    let mut shop = Shop::open().await;
+    let folder = worktree(&shop);
+    shop.git(&["worktree", "remove", folder.to_str().unwrap()]);
+    let ask = tool("start", json!({"name":"Gone", "words":"say ready", "folder":folder}));
+    let home = shop.home;
+    shop.w.say(home, &ask).await;
+    shop.w.ended(home, 1).await;
+    let log = told(&shop.room.path().join("nova"));
+    assert!(log.iter().any(|line| line.starts_with("tool start refused") && line.contains("gone")), "{log:?}");
+}
+
+#[tokio::test]
+async fn gate_a_worktree_that_goes_later_says_so_to_whoever_writes_there() {
+    let mut shop = Shop::open().await;
+    let folder = worktree(&shop);
+    let home = shop.home;
+    shop.w.say(home, &tool("start", json!({"name":"Writer", "words":"say ready", "folder":folder}))).await;
+    let writer = shop.named("Writer").await;
+    shop.w.ended(writer, 1).await;
+    shop.w.until("home rests", |w| !w.busy(home)).await;
+    shop.git(&["worktree", "remove", "--force", folder.to_str().unwrap()]);
+    shop.w.look_at(writer).await;
+    shop.w.say(writer, "say again").await;
+    shop.w.until("it says so", |w| !w.busy(writer) && w.thing(writer).mark == Mark::Stopped).await;
+    assert_eq!(shop.w.thing(writer).line, "The worktree folder is gone.");
+    let again = |w: &Window| {
+        w.all(writer).find_map(|it| match &it.body {
+            Body::Said(said) if said.text == "say again" => Some(said.sent),
+            _ => None,
+        })
+    };
+    assert_eq!(again(&shop.w), Some(Sent::Waiting), "the words are lost");
 }

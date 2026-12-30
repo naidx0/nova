@@ -121,7 +121,7 @@ impl Place {
     }
 
     async fn settle(&mut self, id: ThingId, settled: bool) {
-        self.w.ok(Act::Settle { id, settled }).await;
+        self.w.ok(Act::Settle { id, settled, at: None }).await;
     }
 }
 
@@ -223,6 +223,46 @@ async fn nothing_stops_before_its_agent_and_its_helpers_are_done() {
     std::fs::write(p.folder.path().join("go"), "").unwrap();
     p.w.until("then it stops", |_| !till.open()).await;
     assert!(p.w.thing(one).settled, "what its helper brought did not bring it back");
+}
+
+/// The order of the settled is that of the presses. The press says when it was, and what a helper brings later moves nothing.
+#[tokio::test]
+async fn a_settled_session_keeps_the_time_of_the_press_when_its_helper_ends() {
+    let mut p = Place::new().await;
+    let one = p.session("Till").await;
+    p.w.say(one, "tool start {\"name\": \"Hand\", \"words\": \"hold\"}").await;
+    p.w.until("a helper", |w| w.things.values().any(|it| it.name == "Hand" && matches!(it.mark, Mark::Working { .. })))
+        .await;
+    p.w.until("its turn is over", |w| w.ends(one).len() == 1).await;
+    // By the clock of a window that is minutes behind. As it comes over the wire.
+    let at = p.w.thing(one).made - 300_000;
+    let press = |at| serde_json::json!({"settle": {"id": one, "settled": true, "at": at}});
+    p.w.ok(serde_json::from_value(press(at)).unwrap()).await;
+    assert_eq!(p.w.thing(one).settled_at, Some(at));
+    p.w.ok(serde_json::from_value(press(at + 1)).unwrap()).await;
+    assert_eq!(p.w.thing(one).settled_at, Some(at), "it was settled already");
+    std::fs::write(p.folder.path().join("go"), "").unwrap();
+    p.w.until("it heard what its helper brought", |w| w.ends(one).len() == 2 && !w.busy(one)).await;
+    assert!(p.w.thing(one).settled);
+    assert_eq!(p.w.thing(one).settled_at, Some(at));
+}
+
+/// Computers differ by minutes, and by hours where somebody set the clock by hand. More than a day ahead is no time.
+#[tokio::test]
+async fn a_press_from_a_clock_that_is_far_ahead_gets_the_time_of_the_engine() {
+    let mut p = Place::new().await;
+    let one = p.session("Till").await;
+    p.w.say(one, "say Fine.").await;
+    p.w.until("its turn is over", |w| w.ends(one).len() == 1 && !w.busy(one)).await;
+    let hour = 3_600_000;
+    let now = p.w.thing(one).touched;
+    let press = |settled, at: i64| serde_json::json!({"settle": {"id": one, "settled": settled, "at": at}});
+    p.w.ok(serde_json::from_value(press(true, now + 5 * hour)).unwrap()).await;
+    assert_eq!(p.w.thing(one).settled_at, Some(now + 5 * hour), "hours are taken as they are");
+    p.w.ok(serde_json::from_value(press(false, now)).unwrap()).await;
+    p.w.ok(serde_json::from_value(press(true, now + 365 * 24 * hour)).unwrap()).await;
+    let at = p.w.thing(one).settled_at.unwrap();
+    assert!((now..now + hour).contains(&at), "{} days ahead", (at - now) / (24 * hour));
 }
 
 #[tokio::test]
@@ -337,7 +377,7 @@ async fn a_server_that_stops_on_a_full_disk_comes_back_with_undo() {
             let all = std::fs::metadata(&pad).unwrap().len();
             std::fs::File::options().write(true).open(&pad).unwrap().set_len(all - (left << 10)).unwrap();
         }
-        let put = p.w.act(Act::Settle { id: one, settled: true }).await;
+        let put = p.w.act(Act::Settle { id: one, settled: true, at: None }).await;
         if left.is_none() {
             crate::disk::fill(&pad);
         }
@@ -524,6 +564,24 @@ async fn a_late_exit_of_a_stopped_or_deleted_terminal_sends_nothing() {
     }
 }
 
+/// The session waits for what it opened there, so Stop in that session ends it.
+#[tokio::test]
+async fn stop_at_rest_ends_what_runs_in_a_terminal_for_it() {
+    let mut p = Place::new().await;
+    let one = p.session("Test").await;
+    let command = if cfg!(windows) { "$ ping -n 60 127.0.0.1" } else { "$ sleep 60" };
+    let ask = serde_json::json!({"what": command, "wake": true});
+    p.w.say(one, &format!("tool open {ask}")).await;
+    p.w.ended(one, 1).await;
+    p.w.until("it waits", |w| w.thing(one).fares(0) == Fares::Waits).await;
+    let terminal =
+        p.w.things.values().find(|it| it.from == Some(one) && matches!(it.kind, Kind::Terminal { .. })).unwrap().id;
+    p.w.ok(Act::Stop { thing: one }).await;
+    p.w.until("stopped", |w| w.thing(terminal).line == "Nova stopped it.").await;
+    assert_ne!(p.w.thing(one).fares(0), Fares::Waits);
+    assert_eq!(p.w.all(one).filter(|it| matches!(it.body, Body::Said(_))).count(), 1, "nobody wakes it for that");
+}
+
 /// What runs is needed, however long nobody looked at it.
 #[tokio::test]
 async fn a_terminal_that_an_agent_opened_stays_while_its_server_runs_and_stops_when_the_agent_says_so() {
@@ -564,22 +622,54 @@ async fn a_terminal_that_an_agent_opened_stays_while_its_server_runs_and_stops_w
     p.w.until("it is stopped", |_| !till.open()).await;
 }
 
-/// Nova ends a program that has had nothing to do for a while. What ended with it is named, and what goes on is not.
+/// Longer than an agent stays ready where nothing runs for it: see `idle` in `pretend::fill`.
+const RESTS: u64 = 8_000;
+
+/// Whoever comes back from a coffee finds the server that they had started. On Windows it would end with its agent, so there
+/// the agent stays, too.
 #[tokio::test]
-async fn what_ends_with_a_program_that_rests_is_named() {
+async fn a_server_goes_on_however_long_its_agent_rests() {
+    let mut p = Place::by(tempfile::tempdir().unwrap(), Engine::quick).await;
+    let blog = p.site("blog");
+    let one = p.session("Blog").await;
+    p.leaves(one, &blog).await;
+    p.w.send(Up::Close { thing: one });
+    p.w.wait(RESTS).await;
+    assert!(blog.open() && on(&p.w, one) == [blog.port()], "its server is gone");
+    p.w.look_at(one).await;
+    assert_eq!((p.w.notes(one), blog.starts()), (vec![], 1));
+}
+
+/// What a person stops or puts away is named. So is what ended with a program that Nova let go, on a Mac and on Linux: there
+/// some hold what they started, and others do not.
+#[tokio::test]
+async fn what_ends_with_an_agent_is_named() {
     let mut p = Place::by(tempfile::tempdir().unwrap(), Engine::quick).await;
     let (till, blog) = (p.site("till"), p.site("blog"));
     let (one, other) = (p.session("Till").await, p.session("Blog").await);
     p.leaves(other, &blog).await;
     p.w.say(one, &format!("holds {}\nsay It runs", till.command())).await;
     p.w.until("the server in the list", |w| on(w, one) == [till.port()]).await;
-    p.w.until("that it ended", |w| !w.notes(one).is_empty()).await;
-    let notes = p.w.notes(one);
-    assert!(notes.len() == 1 && notes[0].starts_with("Ended with it: "), "{notes:?}");
-    assert!(notes[0].contains("pretend-server"), "{notes:?}");
+    if cfg!(windows) {
+        p.w.wait(RESTS).await;
+        assert!(till.open() && p.w.notes(one).is_empty(), "nobody ended it: {:?}", p.w.notes(one));
+        let job = p.w.jobs.iter().find(|it| it.thing == one).unwrap().clone();
+        p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
+        p.w.until("it stands there as stopped", |w| {
+            w.jobs.iter().any(|it| it.id == job.id && it.state == JobState::Stopped)
+        })
+        .await;
+    } else {
+        p.w.until("that it ended", |w| !w.notes(one).is_empty()).await;
+        let notes = p.w.notes(one);
+        assert!(notes.len() == 1 && notes[0].starts_with("Ended with it: "), "{notes:?}");
+        assert!(notes[0].contains("pretend-server"), "{notes:?}");
+    }
     // Windows takes a program off its list a moment before it closes what that had open.
     p.w.until("its door is shut", |_| !till.open()).await;
     p.w.wait(1_000).await;
-    // On Windows whatever an agent starts goes with its program.
-    assert_eq!((blog.open(), p.w.notes(other).len()), if cfg!(windows) { (false, 1) } else { (true, 0) });
+    assert_eq!((blog.open(), p.w.notes(other)), (true, vec![]));
+    p.settle(other, true).await;
+    p.w.until("the line", |w| stopped_lines(w, other) == [format!("Stopped 1 server: {}", blog.port())]).await;
+    p.w.until("that is shut, too", |_| !blog.open()).await;
 }

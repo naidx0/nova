@@ -56,23 +56,24 @@ impl Plays {
         Some(Self { into, clip, sign })
     }
 
-    /// These one after the other, each for `each` seconds, round and round. `at`: where, in dots of the window. `began`: when
+    /// These one after the other, round and round. `times`: when each of them comes, in seconds, and last when the first one
+    /// comes again. `at`: where, in dots of the window. `began`: when
     /// the first one was there, by the clock of the system. `light`: how much of it shows.
-    pub fn turns(&self, all: &[Still], each: f64, at: Room, began: f64, light: f32) {
+    pub fn turns(&self, all: &[Still], times: &[f64], at: Room, began: f64, light: f32) {
         let images: Vec<_> = all.iter().filter_map(image).collect();
-        if images.is_empty() || images.len() != all.len() {
+        let whole = times.last().copied().unwrap_or_default();
+        if images.is_empty() || images.len() != all.len() || times.len() != all.len() + 1 || whole <= 0.0 {
             return self.hide();
         }
-        let many = images.len() as f64;
         let turns = CAKeyframeAnimation::animationWithKeyPath(Some(&NSString::from_str("contents")));
-        let times: Vec<_> = (0..=images.len()).map(|n| NSNumber::new_f64(n as f64 / many)).collect();
+        let times: Vec<_> = times.iter().map(|it| NSNumber::new_f64(it / whole)).collect();
         // SAFETY: pictures for contents, and one time more than there are of them, as this kind wants it.
         unsafe {
             turns.setValues(Some(&NSArray::from_retained_slice(&images)));
             turns.setCalculationMode(kCAAnimationDiscrete);
         }
         turns.setKeyTimes(Some(&NSArray::from_retained_slice(&times)));
-        turns.setDuration(each * many);
+        turns.setDuration(whole);
         turns.setRepeatCount(f32::INFINITY);
         self.goes(&turns, began, 30.0);
         self.lies(at, [0.0, 0.0, f64::from(at.wide()), f64::from(at.high())], light, Some(&images[0]), Some(&turns));

@@ -163,6 +163,25 @@ async fn left_alone_it_ends_and_every_word_keeps_it() {
     programs.next().await;
 }
 
+/// Memory runs short while somebody writes a long first message.
+#[tokio::test]
+async fn where_memory_is_short_it_waits_as_long_for_whoever_writes() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host =
+        Here::with(folder.path(), &[&a], Limits { short: |_| true, tight: Duration::from_millis(300), ..limits() });
+    let mut w = Window::open(folder.path());
+    let soon = tab(&mut w, pick_of("a")).await;
+    writes(&w, &soon);
+    let mut p = programs.next().await;
+    w.wait(1_000).await;
+    assert!(!p.is_gone(), "somebody still writes");
+    sends(&mut w, &soon, "hello").await;
+    p.answer("hello").await;
+    w.ended(soon.thing, 1).await;
+    assert!(programs.none(), "it had to start once more");
+}
+
 #[tokio::test]
 async fn none_waits_where_it_leaves_a_trace_or_there_is_no_room() {
     for (seen, spare) in [(true, true), (false, false)] {

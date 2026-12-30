@@ -742,9 +742,9 @@ async fn what_stands_at_a_limit_goes_on_after_a_turn_that_began_later_and_not_af
     w.say(second, "limit 90").await;
     let at = |w: &Window| w.decisions.iter().find(|d| d.id == it.id).map(|d| [full, second].map(|it| d.is_about(it)));
     w.until("the card is about both", |w| at(w) == Some([true, true])).await;
-    w.ok(Act::Settle { id: full, settled: true }).await;
+    w.ok(Act::Settle { id: full, settled: true, at: None }).await;
     w.until("and then about the one that is left", |w| at(w) == Some([false, true])).await;
-    w.ok(Act::Settle { id: full, settled: false }).await;
+    w.ok(Act::Settle { id: full, settled: false, at: None }).await;
     w.say(later, "say It works again").await;
     w.until("it goes on", |_| told(folder.path()).iter().any(|l| l.contains("Go on where you stopped."))).await;
 }
@@ -875,6 +875,152 @@ async fn an_agent_without_a_model_says_that_and_not_that_nobody_is_signed_in() {
     assert_eq!(it.choices[way(&it, "Sign in") as usize].does, Does::Open(sign));
 }
 
+/// What OMP says when the sign-in to a plan is over that a session works with.
+const ENDED: &str = "fail No API key found for stencil.\\n\\nUse /login, set an API key environment variable, \
+                     or create /x/agent.db";
+
+/// One that works with the plans of others: which of them it has, by the models that it has of them.
+fn has_plans(at: &Path, sign_in: &str, models: &[&str]) {
+    let all = json!([{"name": "made", "label": "Made up", "version": "1", "signed_in": !models.is_empty(),
+        "sign_in": sign_in, "no_model": true, "models": models}]);
+    fs::write(at.join("agents.new"), all.to_string()).unwrap();
+    fs::rename(at.join("agents.new"), at.join("agents.json")).unwrap();
+}
+
+fn of_made(model: &str) -> Pick {
+    Pick { agent: "made".into(), model: Some(model.into()), effort: None }
+}
+
+fn went_on(at: &Path) -> usize {
+    told(at).iter().filter(|l| l.contains("Go on where you stopped.")).count()
+}
+
+/// One of its plans can end while it works on with the others, or be the only one that it had. The press leads back to that
+/// very one, and not to the list of all there are.
+#[tokio::test]
+async fn a_plan_of_many_that_ended_is_signed_in_to_with_one_press_and_only_then_it_goes_on() {
+    for others in [&["openai-codex/fine"][..], &[]] {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        let command = if cfg!(windows) { "cmd /d /c echo In" } else { "echo In" };
+        has_plans(at, command, others);
+        let _host = Engine::start(at);
+        let mut w = Window::open(at);
+        let thing = w.thread_with(of_made("stencil/fine")).await;
+        w.say(thing, ENDED).await;
+        let it = card(&mut w, "Made up is signed out of Stencil").await;
+        assert_eq!(w.ends(thing), [Why::Failed("You are signed out of Stencil.".into())], "nobody types /login here");
+        assert!(it.why.ends_with("once you are signed in."), "{}", it.why);
+        let sign = Kind::Terminal { shell: Some(format!("{command} stencil")) };
+        assert_eq!(it.choices[way(&it, "Sign in") as usize].does, Does::Open(sign.clone()));
+        let up = nova_model::terminal::TerminalUp::Open {
+            size: nova_model::terminal::Size { cols: 80, rows: 24 },
+            front: true,
+            pen: None,
+        };
+        // A turn with another plan says nothing about this one.
+        if !others.is_empty() {
+            let other = w.thread_with(of_made("openai-codex/fine")).await;
+            w.say(other, "say It works").await;
+            w.ended(other, 1).await;
+        }
+        // It ended well, and OMP does not have the plan all the same.
+        let first = w.make(sign.clone()).await;
+        w.send(Up::Terminal { thing: first, up: up.clone() });
+        w.until("it ended", |w| w.things[&first].mark == Mark::Seen).await;
+        w.wait(500).await;
+        assert_eq!((went_on(at), open(&w).len()), (0, 1), "{others:?}");
+        has_plans(at, command, &[others, &["stencil/fine"]].concat());
+        let second = w.make(sign).await;
+        w.send(Up::Terminal { thing: second, up });
+        w.until("it goes on by itself", |_| went_on(at) == 1).await;
+        w.until("the terminal has nothing to say any more", |w| w.things[&second].settled).await;
+    }
+}
+
+/// OMP takes no sign-in for some, and a person can have made up others: there is only the key that its words are about.
+#[tokio::test]
+async fn a_key_that_is_missing_is_no_plan_that_one_could_sign_in_to() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    has_plans(at, "echo In", &["openai-codex/fine"]);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(of_made("my-own/fine")).await;
+    w.say(thing, &ENDED.replace("stencil", "my-own")).await;
+    let it = card(&mut w, "The agent could not go on").await;
+    assert!(it.why.starts_with("No API key found for my-own."), "{}", it.why);
+}
+
+/// The limit of one plan stops nobody who works with another, and a turn with another does not say that it is over: what
+/// went out again would be refused again.
+#[tokio::test]
+async fn what_stands_at_the_limit_of_one_plan_waits_for_that_plan_and_not_for_another() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    has_plans(at, "echo In", &["openai-codex/fine", "anthropic/fine"]);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let mut on = vec![];
+    for model in ["openai-codex/fine", "anthropic/fine", "openai-codex/fine"] {
+        on.push(w.thread_with(of_made(model)).await);
+    }
+    w.say(on[0], "limit 90").await;
+    let it = card(&mut w, "limit is reached").await;
+    w.say(on[1], "say Another plan works").await;
+    w.ended(on[1], 1).await;
+    w.wait(500).await;
+    assert_eq!((went_on(at), open(&w).len()), (0, 1), "it was sent into the same limit once more");
+    assert_eq!((&*it.title, &*it.choices[0].label), ("ChatGPT's limit is reached", "Go on then"));
+    w.say(on[2], "say The same plan works again").await;
+    w.until("it goes on", |_| went_on(at) == 1).await;
+    w.until("nobody has to help", |w| open(w).is_empty()).await;
+}
+
+/// Who chose no model works with the one that OMP takes by itself, and that is one of a plan as well.
+#[tokio::test]
+async fn a_session_without_a_model_of_its_own_waits_for_the_plan_that_answered_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    has_plans(at, "echo In", &["openai-codex/fine", "anthropic/fine"]);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let usual = Pick { model: None, ..of_made("") };
+    let mut on = vec![];
+    for pick in [usual.clone(), of_made("anthropic/fine"), usual] {
+        on.push(w.thread_with(pick).await);
+    }
+    w.say(on[0], "answers openai-codex/fine\nlimit 90").await;
+    let it = card(&mut w, "limit is reached").await;
+    w.say(on[1], "say Another plan works").await;
+    w.ended(on[1], 1).await;
+    w.wait(500).await;
+    assert_eq!((went_on(at), open(&w).len()), (0, 1), "it was sent into the same limit once more");
+    assert_eq!(it.title, "ChatGPT's limit is reached");
+    w.say(on[2], "answers openai-codex/fine\nsay The same plan works again").await;
+    w.until("it goes on", |_| went_on(at) == 1).await;
+    w.until("nobody has to help", |w| open(w).is_empty()).await;
+}
+
+/// A program that begins after the sign-in is over does not know the models of that plan at all, and says other words for it.
+#[tokio::test]
+async fn a_plan_that_ended_before_the_program_began_is_named_too() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    has_plans(at, "echo In", &["openai-codex/fine"]);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(of_made("stencil/fine")).await;
+    w.say(thing, "fail Model not found: stencil/fine").await;
+    let it = card(&mut w, "Made up is signed out of Stencil").await;
+    let sign = Kind::Terminal { shell: Some("echo In stencil".into()) };
+    assert_eq!(it.choices[way(&it, "Sign in") as usize].does, Does::Open(sign));
+    // One that is gone while the plan is there is no sign-in.
+    let other = w.thread_with(of_made("openai-codex/old")).await;
+    w.say(other, "fail Model not found: openai-codex/old").await;
+    card(&mut w, "The agent could not go on").await;
+}
+
 /// It ended, and the agent is still signed out: what it says is what one has to read.
 #[tokio::test]
 async fn the_terminal_of_a_sign_in_that_failed_stays() {
@@ -995,7 +1141,7 @@ async fn undoing_a_look_in_while_agents_are_checked_starts_nothing() {
 
     agents(true);
     w.ok(Act::Control(DoControl::LookIn { decision: it.id, workspace: shop })).await;
-    w.wait(250).await;
+    w.until("it looks at the agents", |_| told(folder.path()).iter().any(|it| it == "hangs")).await;
     w.ok(Act::Undo { decision: it.id }).await;
     w.until("undone", |w| titled(w, "Search fix").is_some_and(|d| d.state == Decided::Open)).await;
     w.wait(200).await;
@@ -1004,7 +1150,8 @@ async fn undoing_a_look_in_while_agents_are_checked_starts_nothing() {
 
     let started: Vec<_> = w.things.values().filter(|t| t.workspace == shop).collect();
     assert!(started.is_empty(), "undone decision still started a thread: {started:?}");
-    assert!(told(folder.path()).is_empty(), "undone decision still ran an agent: {:?}", told(folder.path()));
+    let ran: Vec<_> = told(folder.path()).into_iter().filter(|it| it != "hangs").collect();
+    assert!(ran.is_empty(), "undone decision still ran an agent: {ran:?}");
 }
 
 mod late_look {
@@ -1564,7 +1711,8 @@ mod late_look {
             Typed::OtherModel => {
                 let q = ItemId::new();
                 let (text, pick) = ("Q".into(), Some(other.clone()));
-                it.w.ok(Act::Say { thing: a, item: q, text, files: vec![], pick, how: How::Next }).await;
+                it.w.ok(Act::Say { thing: a, item: q, text, files: vec![], pick, how: How::Next, chosen: vec![] })
+                    .await;
                 Some(q)
             }
             Typed::Picked => None,

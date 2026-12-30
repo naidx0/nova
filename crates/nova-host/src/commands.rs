@@ -7,6 +7,14 @@ use uuid::Uuid;
 
 const OPEN: &str = "command-wait";
 const HELD: &str = "command-results";
+/// How a session stands when somebody ended what it waited for.
+pub const STOPPED: &str = "is done: what it waited for was stopped";
+
+/// Before the names of what is waited for.
+pub const WAITS: &str = " still waits for: ";
+const COMMAND: &str = "command";
+/// So often a session is woken because nobody can see its command. Each time is a turn that the person pays for.
+const WARNINGS: u8 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Wait {
@@ -19,58 +27,209 @@ struct Wait {
     unknown: bool,
     #[serde(default)]
     warned: bool,
+    /// How often its session was woken because nobody could see it.
+    #[serde(default)]
+    warnings: u8,
+    /// Its turn was stopped. It runs on, and nobody waits for it.
+    #[serde(default)]
+    quiet: bool,
+    /// It was told to end, and its end wakes nobody.
+    #[serde(default)]
+    stopped: bool,
 }
 
 pub fn begin(w: &mut Write, owner: ThingId, id: Uuid, run: Option<RunId>, explicit: bool) -> Result<()> {
-    if let Some(run) = run
-        && crate::turn::stopping(w, run)?
-    {
+    let quiet = run.map_or(Ok(false), |run| crate::turn::stopping(w, run))?;
+    if quiet && explicit {
         return Ok(());
     }
-    if w.thing(owner)?.is_none_or(|it| it.settled) {
+    if w.thing(owner)?.is_none_or(|it| it.settled) || w.kept::<Wait>(OPEN, id)?.is_some() {
         return Ok(());
     }
-    w.keep(
-        OPEN,
-        id,
-        Some(&Wait { owner, run, explicit, server: false, deferred: false, unknown: false, warned: false }),
-    )
+    let (server, deferred, unknown, warned, warnings, stopped) = Default::default();
+    let wait = Wait { owner, run, explicit, server, deferred, unknown, warned, warnings, quiet, stopped };
+    w.keep(OPEN, id, Some(&wait))
 }
 
+/// So many commands are named in a row and to whoever waits, each with so many letters: the row goes to every window.
+const NAMED: usize = 8;
+const LETTERS: usize = 99;
+
+/// The row is a view of the waits, never the authority for delivering an exit.
+pub fn pending(w: &Write, owner: ThingId) -> Result<Vec<String>> {
+    let mut names = vec![];
+    let mut more = 0;
+    for (id, wait) in w.all_kept::<Wait>(OPEN)? {
+        if wait.owner != owner || wait.unknown || wait.server || wait.deferred || wait.quiet {
+            continue;
+        }
+        if names.len() == NAMED {
+            more += 1;
+            continue;
+        }
+        let name = if wait.explicit {
+            // The terminal's name is the original command, its shell includes a platform wrapper.
+            w.thing(ThingId(id))?.map(|it| it.name)
+        } else {
+            w.item(ItemId(id))?.and_then(|it| match it.body {
+                nova_model::Body::Call(call) => Some(call.target),
+                _ => None,
+            })
+        };
+        names.push(
+            name.filter(|it| !it.is_empty()).map_or_else(
+                || nova_model::tools::short(id),
+                |it| crate::words::clip(&crate::tools::plain(&it), LETTERS),
+            ),
+        );
+    }
+    if more > 0 {
+        names.push(format!("and {more} more"));
+    }
+    Ok(names)
+}
+
+fn refresh(w: &mut Write, owner: ThingId) -> Result<()> {
+    if let Some(mut it) = w.thing(owner)?.filter(|it| !it.commands.is_empty()) {
+        it.commands = pending(w, owner)?;
+        w.put_thing(it)?;
+    }
+    Ok(())
+}
+
+/// For whoever may not see what the owner runs: that a session waits, and not for what.
+pub fn hide(it: &mut nova_model::Thing) {
+    it.commands = if it.waits() { vec!["a command".into()] } else { vec![] };
+}
+
+/// This command as what a session is told of it carries it.
+pub fn named(target: &str) -> String {
+    crate::tools::data(COMMAND, &crate::words::clip(target, 200))
+}
+
+/// What Nova tells a session of commands, without their lines.
+pub fn unnamed(text: &str) -> String {
+    let mark = format!(" from=\"{COMMAND}\">");
+    let is_named = |rest: &str| rest.lines().next().is_some_and(|it| it.starts_with("<data ") && it.ends_with(&mark));
+    if let Some((first, _)) = text.split_once('\n').filter(|(_, rest)| is_named(rest)) {
+        return first.into();
+    }
+    let line = |line: &str| match line.split_once(WAITS) {
+        Some((who, names)) => {
+            let ends =
+                [" It says:", " It said nothing."].into_iter().find(|it| names.ends_with(it)).unwrap_or_default();
+            format!("{who} still waits for a command.{ends}")
+        }
+        None => line.into(),
+    };
+    text.split('\n').map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// The command is over. Its session may go on now by itself, and says then what came of it. After Stop nothing more comes.
+pub fn ended(w: &mut Write, id: Uuid) -> Result<()> {
+    let Some(wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(()) };
+    w.keep::<Wait>(OPEN, id, None)?;
+    refresh(w, wait.owner)?;
+    if wait.stopped {
+        crate::tools::waits_no_more(w, wait.owner, STOPPED)?;
+    }
+    Ok(())
+}
+
+/// The person ends it. Whoever waits hears of that when it has ended.
+pub fn stop(w: &mut Write, id: Uuid, stopped: bool) -> Result<()> {
+    if let Some(mut wait) = w.kept::<Wait>(OPEN, id)?.filter(|it| it.stopped != stopped) {
+        wait.stopped = stopped;
+        w.keep(OPEN, id, Some(&wait))?;
+    }
+    Ok(())
+}
+
+/// Its session waits for it no more, and nothing comes of it.
 pub fn cancel(w: &mut Write, id: Uuid) -> Result<()> {
-    w.keep::<Wait>(OPEN, id, None)
+    drops(w, id, "is done")
+}
+
+fn drops(w: &mut Write, id: Uuid, how: &str) -> Result<()> {
+    // That a call is a server stays known as long as it runs.
+    let Some(wait) = w.kept::<Wait>(OPEN, id)?.filter(|it| it.explicit || !it.server) else { return Ok(()) };
+    ended(w, id)?;
+    crate::tools::waits_no_more(w, wait.owner, how).map(drop)
+}
+
+pub fn visible(w: &mut Write, id: Uuid) -> Result<()> {
+    if let Some(mut wait) =
+        w.kept::<Wait>(OPEN, id)?.filter(|wait| wait.warned && !wait.unknown && wait.warnings < WARNINGS)
+    {
+        wait.warned = false;
+        w.keep(OPEN, id, Some(&wait))?;
+    }
+    Ok(())
+}
+
+/// Its session waits for it no more. A call stays known as long as it runs: it may turn out to be a server.
+fn leaves(w: &mut Write, id: Uuid, mut wait: Wait, how: &str) -> Result<()> {
+    if wait.explicit {
+        return drops(w, id, how);
+    }
+    if wait.server || wait.quiet {
+        return Ok(());
+    }
+    wait.quiet = true;
+    w.keep(OPEN, id, Some(&wait))?;
+    refresh(w, wait.owner)?;
+    crate::tools::waits_no_more(w, wait.owner, how).map(drop)
 }
 
 pub fn cancel_run(w: &mut Write, run: RunId) -> Result<()> {
     for (id, wait) in w.all_kept::<Wait>(OPEN)? {
         if wait.run == Some(run) {
+            leaves(w, id, wait, "is done")?;
+        }
+    }
+    Ok(())
+}
+
+/// `how` it stands with the session now, for whoever was told that it waits.
+pub fn cancel_for(w: &mut Write, thing: ThingId, how: &str) -> Result<()> {
+    for (id, wait) in w.all_kept::<Wait>(OPEN)? {
+        if wait.owner == thing {
+            leaves(w, id, wait, how)?;
+        } else if id == thing.0 {
             cancel(w, id)?;
         }
     }
     Ok(())
 }
 
-pub fn cancel_for(w: &mut Write, thing: ThingId) -> Result<()> {
-    for (id, wait) in w.all_kept::<Wait>(OPEN)? {
-        if wait.owner == thing || id == thing.0 {
-            cancel(w, id)?;
-        }
+/// This session is gone, and with it all that is known of its commands.
+pub fn forget(w: &mut Write, thing: ThingId) -> Result<()> {
+    for (id, _) in w.all_kept::<Wait>(OPEN)?.into_iter().filter(|(_, it)| it.owner == thing) {
+        w.keep::<Wait>(OPEN, id, None)?;
     }
     Ok(())
+}
+
+/// What this session left running and waits for, or is about to end: its calls, and terminals that are to wake it. No server.
+pub fn left(w: &Write, owner: ThingId) -> Result<Vec<Uuid>> {
+    let all = w.all_kept::<Wait>(OPEN)?;
+    let calls = w.unfinished(owner)?.into_iter().filter(|it| match &it.body {
+        nova_model::Body::Call(call) => call.behind && call.state == nova_model::CallState::Running,
+        _ => false,
+    });
+    let calls = calls.map(|it| it.id.0).filter(|id| !all.iter().any(|(of, it)| of == id && it.server));
+    let terminals = all.iter().filter(|(_, it)| it.owner == owner && it.explicit && !it.server).map(|(id, _)| *id);
+    Ok(calls.chain(terminals).collect())
 }
 
 /// A terminal with an explicit wake still reports a natural exit, but never a server restart.
 pub fn server(w: &mut Write, id: Uuid) -> Result<()> {
     let Some(mut wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(()) };
-    if wait.unknown {
-        return Ok(());
-    }
-    if !wait.explicit {
-        return cancel(w, id);
-    }
-    if !wait.server {
+    if !wait.unknown && !wait.server {
         wait.server = true;
         w.keep(OPEN, id, Some(&wait))?;
+        refresh(w, wait.owner)?;
+        crate::tools::waits_no_more(w, wait.owner, "is done")?;
     }
     Ok(())
 }
@@ -121,19 +280,27 @@ pub fn received(w: &mut Write, owner: ThingId, item: ItemId) -> Result<()> {
 
 pub fn finish(w: &mut Write, id: Uuid, text: &str) -> Result<crate::acts::Then> {
     let Some(wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(None) };
-    cancel(w, id)?;
-    deliver(w, wait, text)
+    ended(w, id)?;
+    if wait.quiet || wait.stopped || wait.server && !wait.explicit { Ok(None) } else { deliver(w, wait, text) }
 }
 
 /// Losing sight of a command leaves the wait open. Once it is gone, only a real exit can correct it.
 pub fn notice(w: &mut Write, id: Uuid, text: &str, unknown: bool) -> Result<crate::acts::Then> {
     let Some(mut wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(None) };
-    if wait.unknown || (wait.warned && !unknown) {
+    if wait.quiet || wait.stopped {
+        return if unknown { ended(w, id).map(|()| None) } else { Ok(None) };
+    }
+    if wait.unknown || (wait.warned && !unknown) || wait.server && !wait.explicit {
         return Ok(None);
     }
     wait.warned = true;
+    wait.warnings += u8::from(!unknown);
     wait.unknown = unknown;
     w.keep(OPEN, id, Some(&wait))?;
+    if unknown {
+        refresh(w, wait.owner)?;
+        crate::tools::unknown_exit(w, wait.owner)?;
+    }
     deliver(w, wait, text)
 }
 
@@ -150,10 +317,29 @@ fn deliver(w: &mut Write, wait: Wait, text: &str) -> Result<crate::acts::Then> {
     crate::acts::next(w, owner, ItemId::new(), text, Who::Agent(owner))
 }
 
+fn is_helper(w: &Write, id: Uuid) -> Result<bool> {
+    let is =
+        |it: nova_model::Item| matches!(it.body, nova_model::Body::Call(call) if call.tool == nova_model::Tool::Agent);
+    Ok(w.item(ItemId(id))?.is_some_and(is))
+}
+
 pub fn interrupted(w: &mut Write, id: Uuid) -> Result<()> {
     let Some(wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(()) };
-    cancel(w, id)?;
+    let answered = w.thing(wait.owner)?.is_some_and(|it| !it.commands.is_empty());
+    ended(w, id)?;
+    if wait.quiet || wait.stopped {
+        return Ok(());
+    }
+    // A helper within its program has no exit code.
+    if is_helper(w, id)? {
+        return crate::tools::waits_no_more(w, wait.owner, "is done, and its own helper was cut off").map(drop);
+    }
+    crate::tools::waits_no_more(w, wait.owner, "is done. Exit status unknown")?;
     if !wait.unknown && !wait.server && w.thing(wait.owner)?.is_some_and(|it| !it.settled) {
+        if answered && w.turn(wait.owner)?.is_none() {
+            let note = format!("Exit status unknown for command {}.", nova_model::tools::short(id));
+            w.add(wait.owner, ItemId::new(), None, nova_model::Body::Note(note))?;
+        }
         let name = nova_model::tools::short(id);
         hold(w, wait.owner, &format!("Command {name} was interrupted before its exit code arrived."))?;
     }
@@ -168,7 +354,7 @@ pub fn restart(w: &mut Write, _orders: &mut Vec<(ThingId, Order)>) -> Result<()>
     for (id, _) in w.all_kept::<Wait>(OPEN)? {
         interrupted(w, id)?;
     }
-    Ok(())
+    crate::tools::owes_from_before(w)
 }
 
 #[cfg(test)]
@@ -220,7 +406,7 @@ mod tests {
                 _ => {
                     let id = if case == "owner" { owner } else { old };
                     for settled in [true, false] {
-                        act(w, Act::Settle { id, settled })?;
+                        act(w, Act::Settle { id, settled, at: None })?;
                     }
                 }
             }
@@ -366,7 +552,7 @@ mod tests {
                             pending = false;
                         }
                         5 if began && w.thing(term)?.is_some() => {
-                            act(w, Act::Settle { id: term, settled: true })?;
+                            act(w, Act::Settle { id: term, settled: true, at: None })?;
                             pending = false;
                         }
                         6 if began && w.thing(term)?.is_some() => {

@@ -1167,6 +1167,9 @@ fn words_are_found_counted_and_gone_through() {
     w.until("it is in sight", || w.js(&room, "scrollY > 500") == "true");
     w.pages.find(page, "whale");
     w.hears(page, &News::Found { at: 0, of: 0 });
+    w.js(&room, "document.body.insertAdjacentHTML('beforeend', '<p>Send it by e-mail</p>')");
+    w.pages.find(page, "e-mail");
+    w.hears(page, &News::Found { at: 1, of: 1 });
     // A path of a pattern is only words here.
     w.pages.find(page, "f.sh");
     w.clear();
@@ -1700,9 +1703,6 @@ fn with_memory_to_spare_every_tab_stays_as_it_is() {
     let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
     let tabs: Vec<_> = (0..8).map(|_| w.open_as(Profile::Mine, "/me")).collect();
     tabs.iter().for_each(|id| w.hears(*id, &News::Asleep(true)));
-    // The longest asleep first. On a full computer that is not the order in which they were opened.
-    let tabs: Vec<_> =
-        w.news.borrow().iter().filter(|(_, news)| *news == News::Asleep(true)).map(|(id, _)| *id).collect();
     w.wait(Duration::from_millis(500));
     w.clear();
     w.pages.place(tabs[0], room.place());
@@ -1713,6 +1713,8 @@ fn with_memory_to_spare_every_tab_stays_as_it_is() {
     w.clear();
     w.pages.place(tabs[0], None);
     w.hears(tabs[0], &News::Asleep(true));
+    // The ones used longest ago go first, one after the other.
+    w.until("its program ended", || w.pages.weighs(tabs[1]).is_none());
     w.pages.place(tabs[1], room.place());
     w.hears(tabs[1], &News::Loading);
 }

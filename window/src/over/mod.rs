@@ -520,6 +520,22 @@ pub fn calls(nova: &Nova) -> bool {
     both(|b| b.larges.last().is_none_or(|it| it.no == nova.no))
 }
 
+/// This window and those that are there, as numbers: the large ones, the one that was in front last at the end, or the small
+/// one when there is no other.
+pub fn there(nova: &Nova) -> (u32, Vec<u32>) {
+    // The large ones count from one.
+    const SMALL: u32 = 0;
+    let all: Vec<_> = both(|b| b.larges.iter().filter(|it| !it.gone).map(|it| it.no).collect());
+    (if nova.small { SMALL } else { nova.no }, if all.is_empty() { vec![SMALL] } else { all })
+}
+
+/// Every window has its turn, also one that is hidden.
+pub fn wakes() {
+    let all: Vec<_> =
+        both(|b| b.larges.iter().map(|it| &it.post).chain(b.small.as_ref().map(|it| &it.0)).cloned().collect());
+    all.into_iter().for_each(|it| it.send(|_| ()));
+}
+
 /// What another large window told the person, for the one that says it from now on.
 pub fn told_by_another(nova: &Nova) -> Option<alerts::Told> {
     both(|b| b.told.as_ref().filter(|it| it.0 != nova.no && !nova.small).map(|it| it.1.clone()))

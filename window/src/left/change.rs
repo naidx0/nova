@@ -1,7 +1,7 @@
 //! What can be done with a session, a group and the list itself: where the right button was pressed, and the name that
 //! becomes a field there where it stands.
 
-use nova_desk::{Bundle, Hold, Left as Line, Onto, Show, Side, Sign, Strip, View, words};
+use nova_desk::{Bundle, Hold, Left as Line, Lines, Onto, Show, Side, Strip, View, words};
 use nova_model::{Kind, ThingId, WorkspaceId, tools::short};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, Event, NodeId, ui};
@@ -70,13 +70,14 @@ pub fn in_head(nova: &Nova, id: ThingId) -> bool {
 }
 
 pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
-    let (Some(it), Some(entry)) = (nova.desk.thing(id), nova.desk.entry(id)) else { return };
-    let (settled, pinned, works) = (it.settled, it.pinned, matches!(entry.sign, Sign::Works(_)));
+    let Some(it) = nova.desk.thing(id) else { return };
+    let (settled, pinned, stops) = (it.settled, it.pinned, nova.desk.can_stop(id));
     let (own, tool, talks) = (!guest(nova, id), is_tool(nova, id), matches!(it.kind, Kind::Thread { .. }));
     let pane = nova.desk.tab().map(|t| t.at);
     let beside = pane
         .filter(|_| matches!(nova.desk.front(), View::Thing(front) if front != id && nova.desk.nova() != Some(front)));
-    let (named, group, bundled) = (can_name(nova, id), at.clone(), at.clone());
+    let (named, group, bundled, high) = (can_name(nova, id), at.clone(), at.clone(), at.clone());
+    let slim = super::slim(nova);
     let to = nova.desk.elsewhere(id).filter(|_| own).map(|(_, name)| name.to_owned());
     let (pin, pins) = if pinned { (Icon::Pinned, "Unpin") } else { (Icon::Pin, "Pin on top") };
     let (tick, settles) = if settled { (Icon::Undo, "Bring back") } else { (Icon::Settle, words::SETTLE) };
@@ -127,9 +128,11 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
                 n.tell(format!("It is in the project {name} now."));
             })
         }),
+        // A tile has no lines.
+        (!slim).then(|| item(Icon::List, LINES, move |n| lines(n, high.clone()))),
     ];
     let ends = [
-        works.then(|| item(Icon::Stop, words::STOP, move |n| n.act(|d| d.stop(id)))),
+        stops.then(|| item(Icon::Stop, words::STOP, move |n| n.act(|d| d.stop(id)))),
         own.then(|| item(tick, settles, move |n| n.act(|d| d.settle(id, !settled)))),
         (own && nova.desk.pending_changes(id))
             .then(|| item(Icon::Undo, "Forget what was not sent", move |n| n.act(|d| d.cancel_changes(id)))),
@@ -141,6 +144,16 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
     ];
     let all = in_groups([its.into(), place.into(), ends.into()]);
     nova.menu(at, "What to do with it", all);
+}
+
+/// As it is called in Settings, too. It holds for all of them.
+const LINES: &str = "Lines per session";
+
+fn lines(nova: &mut Nova, at: Under) {
+    let now = nova.desk.lines();
+    let all = [("One", Lines::One), ("Two", Lines::Two), ("Three", Lines::Three)];
+    let all = all.map(|(name, it)| choice(name, now == it, move |n| n.act(|d| d.show_lines(it))));
+    nova.menu(at, LINES, all.into());
 }
 
 /// What can be done with a group.
@@ -177,7 +190,7 @@ fn begin(nova: &mut Nova, with: Option<ThingId>) {
     name(nova, Named::Group(group));
 }
 
-/// What can be begun. How much a line says stands in Settings.
+/// What can be begun.
 pub fn list(nova: &mut Nova, at: Under) {
     let room = matches!(at, Under::Point(..));
     let mut all = vec![

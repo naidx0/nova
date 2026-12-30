@@ -7,7 +7,7 @@ import {Input, Sentence, invitation, replies} from "./input.mjs"
 import {draw} from "./draw.mjs"
 import {button, lower, node, sheet} from "./kit.mjs"
 import {computers} from "./list.mjs"
-import {came, closeCopy, fit, loader} from "./talk.mjs"
+import {came, closeCopy, fit, loader, placed} from "./talk.mjs"
 import {people, closeRoom} from "./room.mjs"
 
 const el = id => document.getElementById(id)
@@ -22,6 +22,7 @@ const send = el("send")
 const connect = el("connect")
 const input = new Input(command => worker.postMessage(command))
 loader(small => worker.postMessage({small}))
+placed(place => worker.postMessage({place}))
 const keeps = keep => new Sentence(text => worker.postMessage({keep, text}))
 const kept = {sentence:keeps("sentence"), replies:keeps("replies")}, routine = kept.sentence
 replies.keep = text => kept.replies.edit(text)
@@ -106,14 +107,14 @@ function answers() {
 function controls() {
     const answer = answers()
     const busy = failed || changing || adding || !!leaving || input.locked || !!current?.leaving
-    const state = [input.thread, input.saved, input.answering, draft.value, sentence.value, routine.saved, current?.running,
+    const state = [input.thread, input.saved, input.answering, draft.value, sentence.value, routine.saved, current?.running, current?.ends,
                    current?.room, current?.owner, page, reach(), busy, answer]
     if (box && state.every((value, index) => value === box[index])) return
     box = state
     const words = draft.value.trim().length > 0
     const read = !current?.owner && !["write", "ask"].includes(current?.room)
     const ask = current?.owner || current?.room === "ask" && reach() === "Here"
-    const stop = ask && current?.running && !words
+    const stop = ask && (current?.running || current?.ends) && !words
     draft.disabled = !input.thread
     draft.readOnly = busy || read
     draft.hidden = read && !draft.value && reach() !== "Here"
@@ -245,17 +246,23 @@ function unsent(text) {
     el("notice").after(show)
 }
 
+/** The view with what is another one than the last time. Of a long list only that stretch comes. A worker from before an
+    update sends all sessions. */
+function hears(view, changes) {
+    for (const list of ["rows", "threads"]) {
+        const {from, gone, fresh} = changes[list] ?? {}
+        if (!fresh) continue
+        const old = view?.[list] ?? []
+        changes[list] = old.slice(0, from).concat(fresh, old.slice(from + gone))
+    }
+    return {...view, ...changes}
+}
+
 let received, through = 0
 function live({view:changes, goes, note, ack, awake, words, copy, small}) {
     if (ack < through) return
     through = ack
-    // Only what is another than the last time.
-    if (changes.rows) {
-        const rows = [...received?.rows || []]
-        rows.splice(changes.rows.from, changes.rows.gone, ...changes.rows.fresh)
-        changes.rows = rows
-    }
-    const view = received = {...received, ...changes}
+    const view = received = hears(received, changes)
     // The change of session can arrive one redraw before the acknowledgement. Keep its deltas,
     // but never show the previous draft under the new heading.
     if (ack < input.serial && view.current !== input.thread) return
@@ -504,7 +511,8 @@ async function start(selected, kept) {
                 stop("Nova could not save this change. Copy your words before reopening this tab.")
             }
         }
-        worker.postMessage({profile, key, link, digits, selected:request.selected,
+        // `splices`: this page can take a part of the sessions. A worker sends all of them to one that does not say so.
+        worker.postMessage({profile, key, link, digits, selected:request.selected, splices:true,
                             install:navigator.standalone === false, inherited:fromBrowser?.sealed})
     } catch {
         cannotOpen()

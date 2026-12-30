@@ -1,6 +1,7 @@
 //! Every line the interface says by itself, in one place. Plain words, no em dashes, no middle dots.
 
 use crate::{Shape, Sign, chat::Helper};
+use nova_model::signals::{self, Means};
 use nova_model::times::HOUR;
 use nova_model::tools::{Did, Drawn, IN_FRONT, What, end_of};
 use nova_model::used::used as of_tool;
@@ -28,7 +29,7 @@ pub const PLAN: &str = "Plan";
 pub const OWN_LIST: &str = "The agent's list";
 pub const MAKE_PLAN: &str = "Make it a plan";
 pub const CHANGES: &str = "Changes";
-pub const HELPERS: &str = "Who helps";
+pub const HELPERS: &str = "Helpers";
 /// What one that did not get to its end hears when it is to try again: by itself, or through its session.
 pub const GO_ON_HELPER: &str = "You did not get to your end. Look at what is there and go on.";
 pub const LETS_GO_ON: &str = "Go on from where you were.";
@@ -150,6 +151,9 @@ pub const UNSEEN: &str = "new since you closed it";
 pub const OWN_WORDS: &str = "Or say it in your own words";
 /// The same where only a yes or a no counts.
 pub const INSTEAD: &str = "Or say what to do instead";
+/// The same, once there are words in the box.
+pub const YOUR_ANSWER: &str = "Your answer";
+pub const DO_THIS: &str = "Do this instead";
 pub const LATER_TODAY: &str = "Later today";
 pub const TOMORROW: &str = "Tomorrow";
 pub const OFF_THE_LIST: &str = "Take it off this list";
@@ -209,6 +213,7 @@ pub const NEWER_ROWS: &str = "Update Nova to see all of it";
 /// In the place of the model, until it is known who can answer.
 pub const LOOKS_FOR_AGENTS: &str = "Looking for your agents";
 pub const FIND_MODEL: &str = "Find a model";
+pub const FOR_NEW: &str = "Use for new chats";
 pub const FIND: &str = "Find anything";
 
 /// Where something counts, a project by its name.
@@ -426,6 +431,11 @@ pub fn verb(tool: &Tool, state: CallState) -> &'static str {
     }
 }
 
+/// Who was set aside had been asked all the same.
+pub(crate) fn verb_of(call: &Call) -> &'static str {
+    verb(&call.tool, if call.result == ASIDE { CallState::Failed } else { call.state })
+}
+
 /// Neither of them names anything that it has in hand.
 pub fn says_nothing(line: &str) -> bool {
     [WAITS, AT_WORK].contains(&line)
@@ -462,9 +472,16 @@ pub const THOUGHT: &str = "Thought";
 pub const HEARD: &str = "Heard from";
 pub const FAILED: &str = "failed";
 pub const HALTED: &str = "stopped";
+/// Of a helper that did not get to its end and is decided, alone and behind a number.
+pub const ASIDE: &str = "Set aside";
+pub const PUT_ASIDE: &str = "set aside";
 pub const CUT_OFF: &str = "cut off";
+/// Behind what is known of a turn whose beginning is not here.
+pub(crate) const MORE_BEFORE: &str = ", and more before";
 /// In the place of a thing that an agent only had by its number.
 pub const GONE: &str = "something that is not there";
+/// What came of a look for such a thing.
+pub const MISSING: &str = "not found";
 pub const NOT_ALLOWED: &str = "Not allowed";
 /// It wanted another browser, and got the page in Nova.
 pub const KEPT: &str = "Kept in Nova";
@@ -487,6 +504,7 @@ pub fn short(tool: &Tool, target: &str) -> String {
         }
         Tool::Read | Tool::Write => plugs::called(target).into(),
         Tool::Run => command(target),
+        Tool::Search => searched(target),
         Tool::Agent => nova_model::short_job(target.lines().next().unwrap_or("").trim()),
         Tool::Web => {
             let it = target.lines().next().unwrap_or("").trim();
@@ -496,13 +514,29 @@ pub fn short(tool: &Tool, target: &str) -> String {
     }
 }
 
+/// How much two sessions said to each other in one turn.
+pub fn messages(many: usize) -> String {
+    self::many(many, "message", "messages")
+}
+
+/// "the code for getApiKey". A pattern of signs says nothing to a person, so it is only "the code", and stands under the line.
+fn searched(target: &str) -> String {
+    let what = target.trim();
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-');
+    if what.contains(char::is_alphanumeric) && what.chars().all(plain) {
+        format!("the code for {what}")
+    } else {
+        "the code".into()
+    }
+}
+
 /// One thing that the agent does or did: "Running npm test". While it does not say yet on what: "Editing a file".
 pub fn line(call: &Call) -> String {
     if let Some(why) = purpose(call) {
         return why.into();
     }
     let thing = short(&call.tool, &call.target);
-    let verb = if call.is_in_nova() { KEPT } else { verb(&call.tool, call.state) };
+    let verb = if call.is_in_nova() { KEPT } else { verb_of(call) };
     let some = match call.tool {
         Tool::Read | Tool::Write => " a file",
         Tool::Run => " a command",
@@ -552,7 +586,7 @@ pub fn named(did: &Did) -> String {
     if let Some((_, rest)) = did.of_routine() {
         return rest.split_once(": ").map_or_else(|| rest.into(), |(when, what)| format!("{what}, {when}"));
     }
-    match &*did.name {
+    match did.called() {
         // The words of a letter, as they are.
         name if did.leads.is_some() => name.into(),
         name if end_of(name).is_some() => GONE.into(),
@@ -601,12 +635,17 @@ pub(crate) fn why(did: &Did) -> Option<&'static str> {
         () if has(&["did not answer in time"]) => "took too long",
         () if has(&["Nothing was drawn"]) => "a step was wrong",
         () if has(&["outside of your project", "in a folder of your project"]) => "outside its project",
-        () if has(&["There is no", "not there", "is no address"]) => "not found",
+        () if has(&["There is no", "not there", "is no address"]) => MISSING,
         () if has(&["http or https"]) => "not a web address",
         () if has(&["still open", "things here already", "things this turn"]) => "too many open",
         () if has(&["has ended"]) => "its turn was over",
         () => "did not work",
     })
+}
+
+/// It only looked for something, and that is not there. Nothing is broken by it, and nothing can put it right later.
+pub(crate) fn missed(did: &Did) -> bool {
+    matches!(did.what, What::Read | What::Looked) && why(did) == Some(MISSING)
 }
 
 /// Pages, files and terminals that were opened one after the other: "Opened Prices, Docs and 4 more".
@@ -672,11 +711,6 @@ fn of_a_kind(tool: &Tool, calls: &[&Call], counts: bool) -> String {
     format!("{verb} {}{figures}", many_of(tool, calls)).trim_start().into()
 }
 
-/// The same alone: "Ran 5 commands".
-pub fn kind_of_work(tool: &Tool, calls: &[&Call]) -> String {
-    capital(&of_a_kind(tool, calls, false))
-}
-
 /// What was done with Nova's own tools, those with one verb: "worked on shop.html 3 times", "told Till and 2 more".
 fn of_a_deed(all: &[&Did]) -> String {
     if all[0].what == What::Opened {
@@ -686,6 +720,12 @@ fn of_a_deed(all: &[&Did]) -> String {
     if all[0].what == What::Drew {
         return drew(all);
     }
+    let there: Vec<_> = all.iter().copied().filter(|it| !missed(it)).collect();
+    if there.is_empty() {
+        let times = if all.len() > 1 { format!(" {} times", all.len()) } else { String::new() };
+        return format!("looked for {GONE}{times}");
+    }
+    let all = &there[..];
     let mut names: Vec<_> = all.iter().map(|it| named(it)).collect();
     names.dedup();
     let more = match (names.len(), all.len()) {
@@ -1113,6 +1153,8 @@ pub struct Ends {
     pub over: usize,
     pub failed: usize,
     pub stopped: usize,
+    /// They did not get to their end, and that is decided.
+    pub aside: usize,
 }
 
 impl Ends {
@@ -1127,6 +1169,7 @@ impl Ends {
             over: self.over + usize::from(over),
             failed: self.failed + usize::from(over && it == Fares::Stopped { failed: true }),
             stopped: self.stopped + usize::from(over && it == Fares::Stopped { failed: false }),
+            aside: self.aside + usize::from(over && it == Fares::Aside),
         }
     }
 
@@ -1135,7 +1178,7 @@ impl Ends {
     }
 
     pub fn done(self) -> usize {
-        self.over - self.failed - self.stopped
+        self.over - self.failed - self.stopped - self.aside
     }
 
     /// "5 of 8 done"
@@ -1159,8 +1202,13 @@ impl Ends {
         (self.stopped > 0).then(|| format!("{} {HALTED}", self.stopped))
     }
 
+    /// "1 set aside"
+    fn put_aside(self) -> Option<String> {
+        (self.aside > 0).then(|| format!("{} {PUT_ASIDE}", self.aside))
+    }
+
     pub fn rest(self) -> impl Iterator<Item = String> {
-        self.broke().into_iter().chain(self.halted())
+        self.broke().into_iter().chain(self.halted()).chain(self.put_aside())
     }
 }
 
@@ -1184,7 +1232,7 @@ impl Stand {
                 Fares::Works | Fares::Quiet => sum.works += 1,
                 Fares::Waits => sum.waits += 1,
                 Fares::Done => sum.done += 1,
-                Fares::Stopped { .. } => {}
+                Fares::Stopped { .. } | Fares::Aside => {}
             }
             sum.ends = sum.ends.with(it, over);
             sum
@@ -1215,7 +1263,8 @@ impl Stand {
         ];
         let goes = goes.into_iter().flatten().filter(|_| !self.over());
         let took = took_them(took).filter(|_| self.over());
-        self.ends.broke().into_iter().chain(goes).chain(self.ends.halted()).chain(took).collect::<Vec<_>>().join(", ")
+        let over = self.ends.halted().into_iter().chain(self.ends.put_aside());
+        self.ends.broke().into_iter().chain(goes).chain(over).chain(took).collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -1371,6 +1420,15 @@ pub fn not_searched(away: &[&str]) -> Option<String> {
     Some(format!("{away} Only names and last lines from there are searched."))
 }
 
+/// Why something that was sent is not in the list. `old`: these computers cannot say what was sent.
+pub fn of_sent(sorting: bool, old: Vec<String>) -> Option<String> {
+    let has = if old.len() == 1 { "has" } else { "have" };
+    let old = (!old.is_empty()).then(|| format!("{} {has} an older Nova. What you sent there is not here.", and(old)));
+    let sorting = sorting.then(|| "Older mail is still being sorted.".to_owned());
+    let all: Vec<_> = sorting.into_iter().chain(old).collect();
+    (!all.is_empty()).then(|| all.join(" "))
+}
+
 pub fn are_away(all: Vec<String>) -> Option<String> {
     let are = if all.len() == 1 { "is" } else { "are" };
     (!all.is_empty()).then(|| format!("{} {are} away.", and(all)))
@@ -1507,8 +1565,33 @@ pub fn on_its_way_with(text: &str, heads: bool) -> (usize, Cow<'_, str>) {
     let (mut from, mut at, mut code, mut gap) = (0, 0, false, false);
     // Cards are one thing, whatever stands between them.
     let mut cards = 0_usize;
+    // How far in the words of the last thing of a list stand, and whether code is over that stands in none.
+    let (mut inside, mut apart, mut over) = (0, false, false);
     for line in text.split_inclusive('\n') {
         let words = line.trim();
+        let far = line.len() - line.trim_start_matches(' ').len();
+        if std::mem::take(&mut over) {
+            // Whatever follows it is something new, also the next number of a list that this code has ended.
+            if words.is_empty() {
+                over = true
+            } else if cards == 0 {
+                (from, inside) = (at, 0)
+            }
+        }
+        if !code && far == 0 {
+            let sign = line.trim_start_matches(|c: char| c.is_ascii_digit());
+            let digits = line.len() - sign.len();
+            if sign.starts_with(if digits > 0 { ['.', ')', ')'] } else { ['-', '*', '+'] })
+                && sign[1..].starts_with(' ')
+            {
+                inside = digits + 2;
+            } else if gap && !words.is_empty() {
+                inside = 0;
+            }
+        }
+        if words.starts_with("```") {
+            if code { over = apart } else { apart = far < inside.max(1) }
+        }
         if gap && !code && cards == 0 && !words.is_empty() && !line.starts_with([' ', '\t']) && !goes_on(words) {
             from = at
         }
@@ -1885,9 +1968,59 @@ pub(crate) fn pictures_in(text: &str) -> Vec<String> {
     text.split("![").skip(1).filter_map(to).collect()
 }
 
-/// The file citations an agent put in an answer. Leave the stored words intact.
+/// What an agent wrote for the app of its maker, as our own shapes: a file it names, what it did, and what one could say
+/// next. Leave the stored words intact.
 pub fn citations(text: &str, live: bool) -> Cow<'_, str> {
-    file_citations(text, live, false)
+    match signals::out(text, live, signal) {
+        Cow::Borrowed(text) => file_citations(text, live, false),
+        Cow::Owned(text) => Cow::Owned(file_citations(&text, live, false).into_owned()),
+    }
+}
+
+/// A quiet line says what the agent says that it did or saw, and leads nowhere.
+pub const DID: &str = "nova:did/";
+const SAY: &str = "nova:say/";
+
+fn signal(it: &signals::Signal) -> Option<String> {
+    if it.name == signals::FILE {
+        return None;
+    }
+    let link = |says: &str, to: &str| format!("[{}]({to})", link_name(says));
+    Some(match it.means() {
+        Means::Did { says, to: Some(to) } => link(&signals::its_word(&says), &encode(to, "()<> \"")),
+        Means::Did { says, to: None } => link(&signals::its_word(&says), &format!("{DID}change")),
+        Means::Saw(title) => link(&signals::its_word(title), &format!("{DID}page")),
+        Means::Lacks(says) => link(says, &format!("{DID}lacks")),
+        Means::Next { says, whole } => link(says, &format!("{SAY}{}", encode(whole, "%()<>[] \"\\`*_&#?\n"))),
+        Means::Comment { title, says, file, line } => {
+            let name = &file[name_in(file)..];
+            let place = line.map_or(String::new(), |it| format!(":{it}"));
+            let file = file.replace('\\', "/");
+            let safe =
+                !name.is_empty() && !scheme(&file) && !file.starts_with("//") && !file.contains(char::is_control);
+            let file = match safe {
+                true if drive(&file) => {
+                    link(&format!("{name}{place}"), &format!("file:///{}{place}", encode(&file, "()<> \"")))
+                }
+                true => link(&format!("{name}{place}"), &format!("{}{place}", encode(&file, "()<> \""))),
+                false => String::new(),
+            };
+            let title = if title.is_empty() { String::new() } else { format!("**{}**", link_name(title)) };
+            [&*file, &title, says].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(" ")
+        }
+        Means::Nothing => String::new(),
+    })
+}
+
+/// What a press on such a link writes in the box.
+pub fn offered(link: &str) -> Option<String> {
+    let mut rest = link.strip_prefix(SAY)?.bytes();
+    let mut all = vec![];
+    while let Some(b) = rest.next() {
+        let hex = |b: Option<u8>| (b? as char).to_digit(16);
+        all.push(if b == b'%' { (hex(rest.next())? * 16 + hex(rest.next())?) as u8 } else { b });
+    }
+    String::from_utf8(all).ok()
 }
 
 fn file_citations(text: &str, live: bool, copy: bool) -> Cow<'_, str> {
@@ -1988,20 +2121,48 @@ fn scheme(path: &str) -> bool {
 
 /// Whether what comes next stands in an example of code, where nothing is a link.
 fn in_code(before: &str) -> bool {
-    let fences = before
-        .lines()
-        .filter(|line| line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~"))
-        .count();
-    let line = before.rsplit('\n').next().unwrap_or("");
-    let mut open = 0;
-    for ticks in line.split(|c| c != '`').filter(|s| !s.is_empty()) {
-        if open == 0 {
-            open = ticks.len()
-        } else if open == ticks.len() {
-            open = 0
-        }
+    Examples::new(before).has(before.len())
+}
+
+/// The same for places of a text that come one after the other, so that no letter is read twice.
+struct Examples<'a> {
+    text: &'a str,
+    /// Read up to here, and where the line of that begins.
+    read: usize,
+    line: usize,
+    /// The lines before are within a fence.
+    fenced: bool,
+    /// So many ticks opened an example in this line.
+    open: usize,
+}
+
+impl<'a> Examples<'a> {
+    fn new(text: &'a str) -> Self {
+        Self { text, read: 0, line: 0, fenced: false, open: 0 }
     }
-    fences % 2 == 1 || open != 0
+
+    /// Never for a place before the last one, or between two ticks.
+    fn has(&mut self, at: usize) -> bool {
+        #[cfg(test)]
+        tests::READ.set(tests::READ.get() + at - self.read);
+        for (end, _) in self.text[self.read..at].match_indices('\n') {
+            self.fenced ^= fence(&self.text[self.line..self.read + end]);
+            (self.line, self.open) = (self.read + end + 1, 0);
+        }
+        for ticks in self.text[self.read.max(self.line)..at].split(|c| c != '`').filter(|s| !s.is_empty()) {
+            if self.open == 0 {
+                self.open = ticks.len()
+            } else if self.open == ticks.len() {
+                self.open = 0
+            }
+        }
+        self.read = at;
+        self.fenced ^ fence(&self.text[self.line..at]) || self.open != 0
+    }
+}
+
+fn fence(line: &str) -> bool {
+    line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~")
 }
 
 /// An agent names a helper by six letters, `d26ac5`, which say nothing to a person. `who` says how that one is called and which
@@ -2132,7 +2293,7 @@ pub fn short_address(url: &str) -> Option<String> {
 
 /// Protect spaces and quotes in file destinations before Markdown reads them. A drive needs a file URL.
 pub fn drives(text: &str) -> Cow<'_, str> {
-    let (mut out, mut done) = (String::new(), 0);
+    let (mut out, mut done, mut examples) = (String::new(), 0, Examples::new(text));
     for (at, _) in text.match_indices("](") {
         let pointed = text[at + 2..].starts_with('<');
         let begin = at + 2 + usize::from(pointed);
@@ -2147,7 +2308,7 @@ pub fn drives(text: &str) -> Cow<'_, str> {
             continue;
         }
         let path = encode(path, " \"");
-        if !windows && !is_file(&path) || in_code(&text[..at]) {
+        if !windows && !is_file(&path) || examples.has(at) {
             continue;
         }
         out += &text[done..begin];
@@ -2163,6 +2324,44 @@ pub fn drives(text: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // How many letters were read to know whether a link stands in an example.
+    thread_local! { pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+    /// An answer that is written is read again with each piece, so its links to files must not each read all before them.
+    #[test]
+    fn many_links_to_files_read_an_answer_once() {
+        for folder in [r"C:\work\nova", "/Users/me/my nova"] {
+            // Also all of them in one line.
+            for ends in ["\n\n", " "] {
+                let text = format!("It is in [upload.rs]({folder}/src/upload.rs) `now`.{ends}").repeat(1_000);
+                READ.set(0);
+                let out = drives(&text);
+                assert_eq!(out.matches("%20").count() + out.matches("file:///").count(), 1_000);
+                assert!(READ.get() <= text.len(), "{} letters read of {}", READ.get(), text.len());
+            }
+        }
+    }
+
+    /// `<` is a link that leads there, `#` the same in an example.
+    #[test]
+    fn a_link_to_a_file_in_an_example_stays_as_it_is() {
+        for says in [
+            "< `#` < ``a ` #`` <",
+            "`#\n< `#",
+            "<\n```\n#\n#\n```\n< `#` <",
+            "~~~rs\n# `#`\n~~~\n<",
+            "- <\n  ```\n  #\n  ```\n- < `#`\n<",
+            "```\r\n#\r\n```\r\n<",
+            "<\n```\n#\n#",
+            r"\`# ` <",
+            "< [it](C:/a",
+        ] {
+            let as_it_is = says.replace(['<', '#'], r"[it](C:\a b.rs)");
+            let leads = says.replace('<', "[it](file:///C:/a%20b.rs)").replace('#', r"[it](C:\a b.rs)");
+            assert_eq!(drives(&as_it_is), leads);
+        }
+    }
 
     /// Who waits for a place is at work in none of the words over a talk.
     #[test]

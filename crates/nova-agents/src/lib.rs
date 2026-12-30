@@ -62,6 +62,7 @@ pub fn can(agent: &dyn Agent, told: Can) -> Can {
         // No folder of this name is there, so nothing is written.
         accounts: agent.at(Path::new("")).is_some(),
         signs_out: agent.help().sign_out.is_some(),
+        own_first: agent.own_first(),
         ..told
     }
 }
@@ -100,6 +101,11 @@ pub trait Agent: Send + Sync {
         false
     }
 
+    /// Whether the first model of its list is the one that its program takes by itself.
+    fn own_first(&self) -> bool {
+        false
+    }
+
     /// Whether it can be `guarded`: it asks before it reads or runs anything beyond the folder. One that cannot does not
     /// work where others are in the room.
     fn keeps_to_the_folder(&self) -> bool {
@@ -122,9 +128,20 @@ pub trait Agent: Send + Sync {
         true
     }
 
+    /// Whether it takes that, and yet goes by what it was told at the start of the talk until all of it is summed up.
+    /// Only what was seen of the real one says yes.
+    fn keeps_start(&self) -> bool {
+        false
+    }
+
     /// Whether its program can wait for a first message that perhaps never comes, and then leaves nothing in its history.
     /// Only what was seen of the real one says yes.
     fn waits_unseen(&self) -> bool {
+        false
+    }
+
+    /// Whether it can work without a sign-in, and its command says all the same that nobody is signed in.
+    fn works_without(&self) -> bool {
         false
     }
 
