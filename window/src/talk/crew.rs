@@ -288,7 +288,6 @@ impl Crew {
     pub fn glass(&self, doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
         let keys: Vec<_> = self.all.iter().map(Helper::key).collect();
         let (stands, ends) = (self.stands(), Ends::helpers(&self.all));
-        let works = ends.all - ends.over;
         let since = self.all.iter().filter(|it| it.took.is_none()).map(|it| it.since).min();
         let steps: usize = self.all.iter().map(|it| it.steps as usize).sum();
         let files: usize = self.all.iter().filter_map(|it| it.copy.as_ref()).map(|it| it.changed as usize).sum();
@@ -873,20 +872,21 @@ fn stops(nova: &Nova, from: ThingId, it: &Helper) -> Option<Stops> {
 /// goes there.
 pub fn ways(doc: &mut Document, at: NodeId, id: ThingId, from: Option<ThingId>, next: &[&'static str]) -> NodeId {
     let (again, without) = (next[0], next.get(1).copied());
-    let goes = press(move |n| {
-        n.act_then_type(|d| {
-            d.again(id);
-            if let Some(from) = from {
-                d.go(View::Thing(from));
-            }
-        })
-    });
     ui!(retain doc, at =>
         <div class="looks-ways">
-            <button class="act bare" data-does="again" title={nova_desk::then(again)} on:click={goes}>{again}</button>
+            <button class="act bare" data-does="again" title={nova_desk::then(again)} on:click={opens(move |n| again_at(n, id, from))}>{again}</button>
             if let Some(says) = without { <button class="act bare" data-does="without" title={nova_desk::then(says)} on:click={press(move |n| n.act_then_type(|d| d.go_without(id)))}>{says}</button> }
         </div>
     )
+}
+
+fn again_at(nova: &mut Nova, id: ThingId, from: Option<ThingId>) {
+    nova.act_then_type(|d| {
+        d.again(id);
+        if let Some(from) = from {
+            d.go(View::Thing(from));
+        }
+    });
 }
 
 /// What now with one that failed, or that the person stopped.
