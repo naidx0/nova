@@ -1871,6 +1871,21 @@ mod failed_lists {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn output_is_not_list_recovery() {
+        let (mut agent, mut desk) = five_errors().await;
+        let out = json!({"method":"item/commandExecution/outputDelta","params":{"itemId":"job","delta":"output"}});
+        agent.hear(out, &mut desk);
+        assert_eq!(desk.going("job").expect("running").result, NOTICE);
+        reply(&mut agent, &mut desk, json!({"result":{"data":[{"processId":"term"}]}}));
+        assert!(desk.going("job").expect("running").result.is_empty());
+        for seconds in [2, 2, 4, 8] {
+            again(&mut agent, &mut desk, seconds).await;
+            reply(&mut agent, &mut desk, json!({"error":{"message":"unavailable again"}}));
+        }
+        assert_eq!(desk.going("job").expect("running").result, NOTICE);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn absent_twice() {
         let (mut agent, mut desk) = five_errors().await;
         reply(&mut agent, &mut desk, json!({"result":{"data":[]}}));
