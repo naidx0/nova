@@ -143,6 +143,37 @@ fn a_version_that_lasted_stays_whatever_ends_it_later() {
     }
 }
 
+/// The network takes everything and answers nothing. What is looked for then may not hold up the engine.
+#[test]
+fn a_network_that_answers_nothing_holds_no_start_up() {
+    let it = Try::new();
+    let deaf = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let public =
+        Command::new(env!("CARGO_BIN_EXE_pretend-sign")).arg("public").env("NOVA_SIGN", "07".repeat(32)).output();
+    let source =
+        format!("http://{}/\n{}", deaf.local_addr().unwrap(), String::from_utf8(public.unwrap().stdout).unwrap());
+    fs::write(it.at.path().join("source"), source).unwrap();
+    it.well("start");
+    let mut all = vec![];
+    for _ in 0..4 {
+        for (one, _) in serve(&it) {
+            ends(&one, "-KILL");
+        }
+        until("its end", || it.nova("status").0 == 3);
+        let begun = Instant::now();
+        all.push(it.runs(&it.door(), "serve").spawn().unwrap());
+        until("it runs", || it.nova("status").0 == 0);
+        assert!(begun.elapsed() < Duration::from_secs(20), "it took {:?}:\n{}", begun.elapsed(), it.log());
+    }
+    // It did ask, or this says nothing.
+    deaf.set_nonblocking(true).unwrap();
+    assert!(deaf.accept().is_ok());
+    it.well("stop");
+    for mut it in all {
+        it.wait().unwrap();
+    }
+}
+
 /// The first one ever has nobody before it. What mends it is looked for before the engine begins, and not after a minute that
 /// it never has.
 #[test]
