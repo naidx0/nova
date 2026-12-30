@@ -92,6 +92,9 @@ async fn bridge(blocked: u8) {
     reader.say(thread, script).expect("act while blocked");
     for _ in 0..6000 {
         advance(Duration::from_millis(100)).await;
+        // The relay is reached by real sockets, and they need real time. Without it a quick computer is through with the ten
+        // minutes in two seconds, before the relay has said a word.
+        std::thread::sleep(Duration::from_millis(1));
         for _ in 0..5 {
             tokio::task::yield_now().await;
         }
