@@ -23,6 +23,7 @@ mod look;
 mod mac;
 pub mod others;
 mod program;
+pub mod programs;
 mod rests;
 mod shut;
 mod signs;

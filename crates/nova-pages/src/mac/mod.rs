@@ -16,6 +16,7 @@ mod loading;
 mod log;
 mod page;
 mod pane;
+pub mod programs;
 mod rest;
 #[path = "../signing.rs"]
 mod signs;
