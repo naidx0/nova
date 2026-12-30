@@ -914,6 +914,7 @@ fn of_server(
     if it.login.is_none_or(|it| it == Login::Saved)
         && !matches!(stands.does, Some((_, Does::Look)))
         && it.works != Works::Trying
+        && !nova_desk::brings::changed(it)
     {
         first.push(way("try", "Try it again", move |n| change(n, |_, d| ask(d, Row::Server(id)))));
     }
