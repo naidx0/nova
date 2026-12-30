@@ -7,7 +7,7 @@ use nova_model::{
     Body, HostId, Person, PersonId, Who, Work, Workspace,
     rooms::{DoRoom, See, SharedIs},
 };
-use rooms::Grant;
+use rooms::{ANOTHER, Grant};
 use std::{
     io,
     sync::atomic::{AtomicBool, Ordering},
@@ -272,20 +272,22 @@ impl Guest {
             match &mut item.body {
                 Body::Said(said) => {
                     said.files.clear();
+                    said.answers.clear();
+                    if let Who::Agent(_) = said.by {
+                        said.text = crate::tools::untitled(&said.text, ANOTHER);
+                    }
                     said.by = match &said.by {
                         Who::Me => Who::Person(self.owner.clone()),
                         Who::Person(by) if by.id == self.id => Who::Me,
                         Who::Person(by) => Who::Person(by.clone()),
-                        Who::Agent(_) => {
-                            Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another agent".into() })
-                        }
+                        Who::Agent(_) => Who::Person(Person { id: PersonId(Uuid::nil()), name: ANOTHER.into() }),
                     };
                 }
                 // What a command printed can hold anything. That it ran is enough.
                 Body::Call(call) => {
                     call.out.clear();
                     call.at.clear();
-                    call.picture = None;
+                    (call.picture, call.helper) = (None, None);
                     if matches!(call.state, nova_model::CallState::Running | nova_model::CallState::CutOff) {
                         call.result.clear();
                     }
