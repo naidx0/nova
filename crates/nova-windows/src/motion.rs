@@ -12,7 +12,12 @@ pub fn still(on: bool) {
 
 /// Whether the person wants things to move.
 pub fn moves() -> bool {
-    !STILL.load(Relaxed) && crate::sys::moves()
+    !STILL.load(Relaxed) && (says_a_test() || crate::sys::moves())
+}
+
+/// A computer without a screen has all movement switched off, and nobody would see there whether Nova moves well.
+fn says_a_test() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("NOVA_MOVES").is_some()
 }
 
 /// A place, or half a size, in dots.
