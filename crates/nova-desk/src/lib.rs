@@ -818,7 +818,7 @@ impl Desk {
                     if let Said::Draft(it) = &row {
                         self.drafts.entry(it.thing).or_default().insert(it.id);
                     }
-                    same::place(last.id, &row).map(|id| self.rows.insert(id, Held::new(h, row)));
+                    same::place(last.id, &row).map(|id| self.rows.insert(id, Held::new(h, held::lean(row))));
                 }
                 Err(_) => since = None,
             }
@@ -1302,6 +1302,7 @@ impl Desk {
             slip.h = h;
             self.hand_over(h);
         }
+        let row = row.map(held::lean);
         match self.under.get_mut(&id) {
             Some(under) => {
                 *under = row;

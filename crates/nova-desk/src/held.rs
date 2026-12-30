@@ -7,7 +7,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::{Discriminant, discriminant};
 
-use nova_model::{Fares, InRow, Kind, Mark, Ms, Row, Thing, ThingId};
+use nova_model::{Decided, Fares, InRow, Kind, Mark, Ms, Row, Thing, ThingId};
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -16,6 +16,17 @@ pub(crate) struct Held {
     pub row: Row,
     /// Another one each time that it goes in.
     pub turn: u64,
+}
+
+/// As its computer says it. Of a letter that is done only its line is looked at, and there are more of them each day: what
+/// was written in it stays with its computer, which says it again when one takes that back.
+pub(crate) fn lean(mut row: Row) -> Row {
+    if let Row::Decision(it) = &mut row
+        && it.state != Decided::Open
+    {
+        (it.whole, it.draft) = Default::default();
+    }
+    row
 }
 
 impl Held {
@@ -406,7 +417,6 @@ mod tests {
     #[test]
     fn the_words_of_a_letter_that_is_done_are_not_read_from_what_was_kept() {
         let mut kept = serde_json::to_string(&Last { id: Some(HostId(id(1))), ..Last::default() }).unwrap();
-        use nova_model::Decided;
         for (n, state) in (2..).zip([Decided::Open, Decided::Passed { at: 1 }, Decided::Chosen { choice: 0, at: 1 }]) {
             let mut it = Decision::new(DecisionId(id(n)), "mail", "Hello", "", 1);
             (it.whole, it.draft, it.state) = ("word ".repeat(1_600), "Yes".into(), state);

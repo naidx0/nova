@@ -560,7 +560,7 @@ fn a_letter_that_is_done_leaves_its_words_with_its_computer() {
     assert_eq!(line(&w, first), ("Ada".into(), "Order 0".into(), "Done".into()));
     assert_eq!(w.app.desk.decision(ids[1]).unwrap().why, "On PAY-1");
     assert!(kept(&w) < 40 * 1_000, "{} bytes are kept", kept(&w));
-    // One of before, as its list was kept by the version that kept them all.
+    // The next window begins with what this one kept.
     w.app.close_and_open(&mut w.all);
     assert_eq!(has(&w, first), (false, false));
     w.rest();
