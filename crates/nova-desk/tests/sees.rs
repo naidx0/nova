@@ -6772,7 +6772,7 @@ fn a_helper_that_is_set_aside_after_the_turn_keeps_its_line_and_is_no_failure() 
     let lines = |w: &World| {
         let one = |it: Is| match it {
             Is::Quiet { says, figure, wrong, .. } => Some((says.to_owned(), figure.to_owned(), wrong)),
-            Is::Work(it) => Some((it.thing.to_string(), it.result.to_owned(), it.wrong.is_some())),
+            Is::Work(it) => Some((format!("{} {}", it.verb, it.thing), it.result.to_owned(), it.wrong.is_some())),
             _ => None,
         };
         w.rows(t).into_iter().filter_map(one).collect::<Vec<_>>()
@@ -6802,13 +6802,13 @@ fn a_helper_that_is_set_aside_after_the_turn_keeps_its_line_and_is_no_failure() 
     let id = w.app.desk.row_ids(t).map(|it| it.0).zip(w.rows(t)).find(|it| matches!(it.1, Is::Quiet { .. })).unwrap().0;
     w.app.desk.unfold(t, id);
     w.act();
-    let each = [line("Till", "Set aside", false), line("Bank", "Set aside", false)];
+    let each = [line("Asked Till", "Set aside", false), line("Asked Bank", "Set aside", false)];
     assert_eq!(lines(&w)[1..], each);
     w.app.desk.unfold(t, id);
     let fold = ids(&w)[w.rows(t).iter().position(|it| matches!(it, Is::Fold { .. })).unwrap()];
     w.app.desk.unfold(t, fold);
     w.act();
-    let phone = line("Phone", "", false);
+    let phone = line("Asked Phone", "", false);
     assert_eq!(lines(&w), [&each[..], &[phone]].concat());
     // One that works again and fails is a failure like any other.
     w.app.desk.unfold(t, fold);

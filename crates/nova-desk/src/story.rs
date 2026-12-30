@@ -145,13 +145,16 @@ struct Says {
 }
 
 impl Chat {
-    /// What is still broken stands under a turn that is put away, also when its agent says that all is well.
+    /// What is still broken stands under a turn that is put away, also when its agent says that all is well. Who failed there
+    /// and was set aside since keeps a line, which says that.
     pub(crate) fn broken(&self, it: &Away) -> Vec<Told> {
-        let steps = (it.first..=it.last).filter(|n| self.is_away(*n, it)).filter_map(|n| self.at(n));
-        let bad: Vec<_> = steps.filter(|i| self.wrong.contains(&i.id)).collect();
+        let steps = || (it.first..=it.last).filter(|n| self.is_away(*n, it)).filter_map(|n| self.at(n));
+        let bad = steps().filter(|i| self.wrong.contains(&i.id)).collect::<Vec<_>>();
         let mut told = vec![];
-        if let Some(first) = bad.first() {
-            self.quiet(&bad, true, (first.id, it.first), &[], &mut told);
+        for all in [bad, steps().filter(|i| is_aside(i)).collect()] {
+            if let Some(first) = all.first() {
+                self.quiet(&all, true, (first.id, it.first), &[], &mut told);
+            }
         }
         told
     }
@@ -373,10 +376,11 @@ impl Chat {
     /// One line in words for all of these, at the end of their stretch, and open all of them under it with these `thoughts`
     /// between them. `wrong`: it is only for what went wrong. Else it says so of those among them that nothing put right.
     fn quiet(&self, all: &[&Item], wrong: bool, (item, n): (ItemId, u64), thoughts: &[&Item], told: &mut Vec<Told>) {
-        let order = if wrong { ITEM + QUIET } else { ITEM + 2 * QUIET };
         if all.is_empty() {
             return;
         }
+        let aside = all.iter().all(|i| is_aside(i));
+        let order = if wrong && !aside { ITEM + QUIET } else { ITEM + 2 * QUIET };
         // Both can begin with the same step.
         let id = RowId { item, part: if wrong { Part::Kind } else { Part::Rest } };
         let ((mut says, mut figure), open) = (crate::deeds::quiet(all, wrong, &self.kept), self.is_open(id));
@@ -389,7 +393,10 @@ impl Chat {
             let many = things(&bad);
             figure = if many > 1 { format!("{many} {}", words::FAILED) } else { crate::kept::came_wrong(last) };
         }
-        let wrong = wrong || !bad.is_empty();
+        if aside {
+            figure = words::ASIDE.into();
+        }
+        let wrong = wrong && !aside || !bad.is_empty();
         let made = Made::Quiet { says, figure, wrong, reads: small(all, open), open };
         told.push(Told { n, order, id, inside: 2, made: Some(made), of: vec![] });
         if open {
@@ -403,6 +410,11 @@ impl Chat {
 /// The person has to do something about it, in the settings of their computer, and its row leads there.
 fn is_not_let(item: &Item) -> bool {
     call(item).is_some_and(|it| it.result == nova_model::NOT_LET)
+}
+
+/// Its helper did not get to its end, and that is decided.
+fn is_aside(item: &Item) -> bool {
+    call(item).is_some_and(|it| it.helper.is_some() && it.result == words::ASIDE)
 }
 
 /// A row of its own, where it happened.
