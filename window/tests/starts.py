@@ -25,7 +25,7 @@ from PIL import ImageChops
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from hidden import Control, Window, user
 
-MARKS = ["main", "driver", "gpu", "gpu_warm", "boot", "window", "gpu_joined", "renderer", "attached", "hooks", "frame", "interactive"]
+MARKS = ["main", "card", "driver", "gpu", "gpu_warm", "boot", "window", "gpu_joined", "renderer", "attached", "hooks", "frame", "interactive"]
 SHOWN = ["main", "boot", "window", "hooks", "frame", "seen", "true", "cpu", "MB"]
 # A tenth slower has to be red each time and not every second time, so the line is where the same program never comes.
 TOO_SLOW = 1.05

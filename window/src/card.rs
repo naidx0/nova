@@ -9,7 +9,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError, mpsc};
+use std::sync::{Mutex, OnceLock, PoisonError, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -23,8 +23,9 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R32G32B32A32_UINT, DXGI_SAMPLE_DESC,
 };
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1};
 use windows::Win32::System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
-use windows::core::PCSTR;
+use windows::core::{Interface, PCSTR};
 
 use crate::brought::{One, unpacked};
 
@@ -99,14 +100,17 @@ pub fn hold() {
 /// The driver of the card compiles a shader when something is drawn with it, and not before: 0.9 s at the first picture ever.
 /// It keeps them by the name of the program. So another one of this name draws a dot with each, and ends: only then the
 /// driver has let go of all of them. Whoever comes first starts it, the file that was opened or the window that it starts;
-/// the other one waits. A note says that it is done. A new driver begins anew, and then one first picture is slow again. A
-/// program with another name would do it for nobody.
+/// the other one waits. A note says that it is done, for this driver of this card. A program with another name would do it for
+/// nobody.
 pub fn ready() {
     if !named() {
         return;
     }
-    let Some(note) = note().filter(|it| !it.exists()) else { return };
-    beside(move || {
+    beside(|| {
+        // Asking which card it is loads what opening it needs too, and the thread that draws waits for neither.
+        let note = note().filter(|it| !it.exists());
+        stencil_window::perf::launch_mark("card");
+        let Some(note) = note else { return };
         let Ok(lock) = File::create(note.with_extension("lock")) else { return };
         if lock.lock().is_ok()
             && !note.exists()
@@ -128,15 +132,27 @@ fn card() -> String {
     if let Ok(it) = std::env::var("NOVA_TEST_CARD") {
         return it;
     }
-    String::new()
+    static IS: OnceLock<String> = OnceLock::new();
+    let ask = || -> windows::core::Result<String> {
+        // SAFETY: plain questions, and what they are asked of lives until the end of the block.
+        let (is, driver) = unsafe {
+            // The first one is the one that `device` opens.
+            let card = CreateDXGIFactory1::<IDXGIFactory1>()?.EnumAdapters1(0)?;
+            (card.GetDesc1()?, card.CheckInterfaceSupport(&IDXGIDevice::IID)?)
+        };
+        Ok(format!("{:x} {:x} {:x} {:x} {driver:x}", is.VendorId, is.DeviceId, is.SubSysId, is.Revision))
+    };
+    IS.get_or_init(|| ask().unwrap_or_default()).clone()
 }
 
-/// It goes by the shaders and not by the version: the driver keeps them from one to the next.
+/// It goes by the shaders and not by the version: the driver keeps them from one to the next. And by the driver: a new one
+/// begins with none.
 fn note() -> Option<PathBuf> {
     let folder = crate::start::shaders()?;
     std::fs::create_dir_all(&folder).ok()?;
-    let sum =
-        BROUGHT.iter().fold(0xcbf2_9ce4_8422_2325_u64, |all, b| (all ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+    let card = card();
+    let of = BROUGHT.iter().chain(card.as_bytes());
+    let sum = of.fold(0xcbf2_9ce4_8422_2325_u64, |all, b| (all ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
     Some(folder.join(format!("drawn-{sum:016x}")))
 }
 
