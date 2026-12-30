@@ -12,12 +12,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use nova_model::Ms;
-use nova_setup::{Fault, HANDED, Home, Id, No, Only, Places, Source, Start, Trial, Version, bytes, get, known_as};
+use nova_setup::{Fault, HANDED, Home, Id, No, Only, Places, Source, Start, Trial, Version, get, known_as};
 
-/// Where new versions come from: the folder with `latest.txt`, ending in `/`, and the public half of the key that signs
-/// it, in hex. Both empty: nobody is ever asked.
-const FROM: &str = "https://github.com/naidx0/nova/releases/latest/download/";
-const KEY: &str = "5344b17e1db87d1007933d85105b82814d387df5b7cf37011b4391af29f7ac3b";
 /// The first look for a new version leaves the start alone.
 const FIRST: Duration = Duration::from_secs(60);
 const AGAIN: Duration = Duration::from_secs(3600);
@@ -137,7 +133,7 @@ pub fn begin<O: Only>(args: &[String], only: impl Fn(&Places) -> O) -> Result<Be
     match trial.and_then(|t| t.fault) {
         Some(Fault::Ends) => return Ok(Begun::Done(ExitCode::FAILURE)),
         Some(Fault::NoWindow) => sleep(Duration::from_secs(3600)),
-        None => {}
+        Some(Fault::Dies) | None => {}
     }
     let id = home.now().ok().and_then(|now| now.now).ok_or("Nova is not in its place any more.")?;
     // They took it off with their work, that was cut off, and now they opened it again.
@@ -273,7 +269,7 @@ pub fn data() -> Option<PathBuf> {
 /// Whether new versions come by themselves. Nothing when there is no place they could come from.
 pub fn looks() -> Option<bool> {
     let home = &here()?.home;
-    source(home).map(|_| home.looks())
+    Source::of(home).map(|_| home.looks())
 }
 
 pub fn look_or_not() {
@@ -294,14 +290,6 @@ pub fn here() -> Option<&'static Here> {
     HERE.get()
 }
 
-/// In a try the folder of the try says it: two lines, the address and the key.
-fn source(home: &Home) -> Option<Source> {
-    let said = Places::is_try().then(|| std::fs::read_to_string(home.places.data.with_file_name("source")).ok());
-    let said = said.flatten().unwrap_or_else(|| format!("{FROM}\n{KEY}"));
-    let (from, key) = said.trim_end().split_once('\n')?;
-    Some(Source { from: from.into(), key: bytes(key)? })
-}
-
 /// One day of these, and the person hears of it: nothing new came. That the disk is full is said at once.
 fn refuses(no: &No) -> bool {
     !matches!(no, No::Away(_) | No::Older(_) | No::Full)
@@ -318,7 +306,7 @@ impl Line {
 
 /// A window opened during a download gets its result. One opened later starts a fresh check.
 pub fn look<T>(here: &Here, windows: Receiver<(T, bool)>, show: impl Fn(&T, Look, Option<Line>)) {
-    let Some(source) = source(&here.home) else { return };
+    let Some(source) = Source::of(&here.home) else { return };
     let Ok((mut window, check)) = windows.recv() else { return };
     if !check
         && !Places::is_try()

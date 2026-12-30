@@ -42,6 +42,14 @@ package.image-webp.opt-level = "s"
 package.png.opt-level = "s"
 package.zune-jpeg.opt-level = "s"
 
+# Nova without a window, `tools/pack.py`: it waits for people and agents nearly all the time, and is to be small.
+[profile.server]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
 # The engine of the phone page: it goes over the air, and what it does is small.
 [profile.phone]
 inherits = "release"

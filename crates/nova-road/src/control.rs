@@ -1,6 +1,6 @@
 //! Only this computer's window can ask its engine to pair. The remote stream never enters this listener.
 use crate::{
-    Device, Door, EndpointId, Identity, Invitation, KeyStore, Peer, RelayMode, Road, SystemStore,
+    Device, Door, EndpointId, Identity, Invitation, Invited, KeyStore, Peer, RelayMode, Road, SystemStore,
     dial::{JOIN_LIMIT, parse},
     exchange::refused,
     wire::gone,
@@ -22,7 +22,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy, sink, split},
     sync::{OnceCell, mpsc},
     task::{JoinHandle, JoinSet},
-    time::timeout,
+    time::{Instant, sleep, timeout},
 };
 use zeroize::Zeroizing;
 
@@ -30,6 +30,11 @@ const LIMIT: usize = 4096;
 const WAIT: Duration = Duration::from_secs(10);
 /// The engine itself is quick, but its key store can wait for a password in a window of the system.
 const OPENS: Duration = Duration::from_secs(45);
+
+/// How often somebody who waits for it is told what became of a code.
+const LOOKS: Duration = Duration::from_millis(300);
+/// The last try can be right and just be under way.
+const LAST: Duration = Duration::from_secs(5);
 
 /// What the window says of a key that an older Nova left in the keychain.
 pub const CLOSED: &str = "An older Nova kept the key of this Mac in the keychain, so your other computers cannot reach it now. Press Add a device and let the system open it once. If you say no, all of them have to be paired again.";
@@ -121,6 +126,23 @@ impl Control {
     async fn offer(&self, request: Ask) -> io::Result<Invitation> {
         let (Answer::Invitation(link, digits), _) = self.ask(request).await? else { return Err(refused(())) };
         Ok(Invitation { link, digits })
+    }
+
+    /// The same as [`Self::invite`], and later what became of it. The computer that uses it may be known already, so nobody can
+    /// see that in the list.
+    pub async fn invite_and_hear(&self) -> io::Result<(Invitation, impl Future<Output = Invited>)> {
+        let (Answer::Invitation(link, digits), mut pipe) = self.ask(Ask::Invite).await? else {
+            return Err(refused(()));
+        };
+        let hears = async move {
+            match read(&mut *pipe).await {
+                Ok(Answer::Paired(id)) => Invited::Used(id),
+                Ok(Answer::Refused) => Invited::Spent,
+                // Also when the engine is gone, or is an older one that says nothing more here.
+                _ => Invited::Gone,
+            }
+        };
+        Ok((Invitation { link, digits }, hears))
     }
 
     pub async fn cancel(&self) -> io::Result<()> {
@@ -223,6 +245,7 @@ enum Source {
         of: &'static str,
         /// Only by a relay, never directly.
         relayed: bool,
+        relays: RelayMode,
     },
     Pretend,
     Ready(Device),
@@ -274,13 +297,13 @@ impl Service {
         self.active
             .get_or_try_init(|| async {
                 let device = match &self.source {
-                    Source::Store { file, of, relayed } => {
+                    Source::Store { file, of, relayed, relays } => {
                         let (file, of) = (file.clone(), *of);
                         let who =
                             tokio::task::spawn_blocking(move || identity(&file, of, pressed)).await.map_err(gone)??;
                         let ways = Endpoint::builder(presets::Minimal);
                         let ways = if *relayed { ways.clear_ip_transports() } else { ways };
-                        who.bind(ways, RelayMode::Default).await?
+                        who.bind(ways, relays.clone()).await?
                     }
                     Source::Pretend => {
                         let who = Identity::open(Arc::new(Temporary::default()))?;
@@ -371,15 +394,44 @@ impl Service {
         Ok((answer, None))
     }
 
+    /// What became of the last code, in words that every version of this line knows.
+    async fn became(&self) -> io::Result<Answer> {
+        let device = self.get().await?;
+        let (mine, _) = device.invited()?;
+        let mut spent = None;
+        loop {
+            let (last, became) = device.invited()?;
+            match became {
+                _ if last != mine => return Ok(Answer::Done),
+                Invited::Used(id) => return Ok(Answer::Paired(id)),
+                Invited::Gone => return Ok(Answer::Done),
+                Invited::Spent if spent.get_or_insert_with(Instant::now).elapsed() >= LAST => {
+                    return Ok(Answer::Refused);
+                }
+                Invited::Spent | Invited::Open => sleep(LOOKS).await,
+            }
+        }
+    }
+
     async fn serve(&self, mut local: Box<dyn Stream>) -> io::Result<()> {
         let ask = timeout(WAIT, read(&mut *local)).await.map_err(gone)??;
+        let invites = matches!(ask, Ask::Invite);
         let (reply, remote) = match self.answer(ask).await {
             Ok(ok) => ok,
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => (Answer::Refused, None),
             Err(e) if e.to_string() == nova_keys::OLDER => (Answer::Closed, None),
             Err(_) => (Answer::Unavailable, None),
         };
+        let invites = invites && matches!(reply, Answer::Invitation(..));
         timeout(WAIT, send(&mut *local, reply)).await.map_err(gone)??;
+        if invites {
+            // A window closes this line at once, and then nobody waits for more.
+            let became = tokio::select! {
+                it = self.became() => it?,
+                _ = local.read_u8() => return Ok(()),
+            };
+            timeout(WAIT, send(&mut *local, became)).await.map_err(gone)??;
+        }
         if let Some(remote) = remote {
             forward(local, remote).await?;
         }
@@ -546,15 +598,21 @@ impl nova_link::Door for Managed {
 
 /// Pass this factory to the engine program. Local-only use never touches a key store or a relay.
 pub fn host(folder: &Path, pretend: bool) -> Option<Box<dyn nova_link::Door>> {
-    let source = if pretend { Source::Pretend } else { stored(folder, "nova.road.v1", false) };
+    let source = if pretend { Source::Pretend } else { stored(folder, "nova.road.v1", false, RelayMode::Default) };
     Some(Box::new(managed(folder, source)))
+}
+
+/// For a computer that others only reach over the net, as a server: it goes out to a relay and has no port open, neither to
+/// the world nor to its own network.
+pub fn host_relayed(folder: &Path, relays: RelayMode) -> Box<dyn nova_link::Door> {
+    Box::new(managed(folder, stored(folder, "nova.road.v1", true, relays)))
 }
 
 /// For a walk over two computers: its keys stay as those of a person do, but below a name of their own. A new folder with
 /// the usual one would take over what an older Nova of the person left in the keychain. `relayed`: only by a relay.
 /// It writes into `road/ways` how the open lines go, one each: whose, `true` by a relay, and the bytes that went and came.
 pub fn host_by(folder: &Path, relayed: bool) -> Option<Box<dyn nova_link::Door>> {
-    let mut door = managed(folder, stored(folder, "nova.road.walk", relayed));
+    let mut door = managed(folder, stored(folder, "nova.road.walk", relayed, RelayMode::Default));
     let (service, file) = (door.service.clone(), folder.join("road/ways"));
     let listens = door.start.take()?;
     door.start = Some(Box::pin(async {
@@ -583,8 +641,8 @@ async fn writes_ways(service: Arc<Service>, file: PathBuf) -> io::Result<()> {
     }
 }
 
-fn stored(folder: &Path, of: &'static str, relayed: bool) -> Source {
-    Source::Store { file: folder.join("road/profile"), of, relayed }
+fn stored(folder: &Path, of: &'static str, relayed: bool, relays: RelayMode) -> Source {
+    Source::Store { file: folder.join("road/profile"), of, relayed, relays }
 }
 
 impl Device {

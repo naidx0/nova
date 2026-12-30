@@ -67,6 +67,17 @@ pub enum Start {
     Gone,
 }
 
+/// What a Nova without a window is to do, see [`Home::counts_for`].
+#[derive(Debug)]
+pub enum Counts {
+    /// This very program is the one that counts.
+    Here,
+    /// This one is, and it is known to run.
+    Other(PathBuf),
+    /// A new one, which runs already and has said so. Whoever holds this waits for its end.
+    Tries(Child),
+}
+
 fn name(version: Version, sum: impl Into<[u8; 32]>) -> Id {
     let [a, b, c, d, ..] = sum.into();
     Id { version, sum: [a, b, c, d] }
@@ -388,59 +399,97 @@ impl Home {
             }
             // One at a time tries a new version. Whoever waited here looks again how it went.
             let _turn = self.lock("starting")?;
-            if self.now()? == now && self.attempt(id, args)? {
+            if self.now()? == now && self.attempt(id, args, &|| false)?.is_some() {
                 return Ok(Start::Gone);
             }
         }
     }
 
-    /// One start of a version that has not shown a window yet. True when somebody has a window now.
-    fn attempt(&self, id: Id, args: &[OsString]) -> io::Result<bool> {
+    /// The same for a program that nobody looks at. `told`: whether that one is to end, whatever is tried.
+    pub fn counts_for(&self, me: &Path, args: &[OsString], told: impl Fn() -> bool) -> io::Result<Counts> {
+        let own = self.own(&fs::canonicalize(me)?);
+        loop {
+            let now = self.now()?;
+            let id = now.now.ok_or(io::ErrorKind::NotFound)?;
+            if own == Own::Version(id) {
+                return Ok(Counts::Here);
+            }
+            if now.tried.is_none() {
+                return Ok(Counts::Other(system::exe(&self.program(id))));
+            }
+            let _turn = self.lock("starting")?;
+            if self.now()? == now
+                && let Some(child) = self.attempt(id, args, &told)?
+            {
+                return Ok(Counts::Tries(child));
+            }
+        }
+    }
+
+    /// One start of a version that has not shown a window yet. It gives that program when somebody has a window now.
+    fn attempt(&self, id: Id, args: &[OsString], told: &dyn Fn() -> bool) -> io::Result<Option<Child>> {
         let count = |by: fn(u32) -> u32| -> io::Result<Option<u32>> {
             let _lock = self.lock("lock")?;
             let mut now = self.now()?;
             let Some(tried) = now.tried.filter(|_| now.now == Some(id)).map(by) else { return Ok(None) };
             if tried > TRIES {
-                self.back(now, id)?;
+                self.back(now, id, went_back)?;
                 return Ok(None);
             }
             now.tried = Some(tried);
             self.write(&now)?;
             Ok(Some(tried))
         };
-        let Some(tried) = count(|n| n + 1)? else { return Ok(false) };
-        let Ok(mut child) = self.run(id, args) else { return Ok(false) };
+        let Some(tried) = count(|n| n + 1)? else { return Ok(None) };
+        let Ok(mut child) = self.run(id, args) else { return Ok(None) };
         // Somebody waits, so the second time it has half as long.
         let until = Instant::now() + self.places.shows / tried;
         loop {
             let ended = child.try_wait()?;
             let now = self.now()?;
             if now.now != Some(id) || now.tried.is_none() {
-                return Ok(true);
+                return Ok(Some(child));
             }
             if ended.is_some_and(|how| how.code() == Some(i32::from(HANDED))) {
                 count(|n| n.saturating_sub(1))?;
-                return Ok(true);
+                return Ok(Some(child));
+            }
+            let late = Instant::now() > until;
+            // The person or the system wants it to end, and that says nothing about this version.
+            if (ended.is_some() || late) && told() {
+                child.kill()?;
+                count(|n| n.saturating_sub(1))?;
+                return Ok(Some(child));
             }
             if ended.is_some() {
                 count(|_| TRIES + 1)?;
-                return Ok(false);
+                return Ok(None);
             }
-            if Instant::now() > until {
+            if late {
                 child.kill()?;
                 child.wait()?;
-                return Ok(false);
+                return Ok(None);
             }
             sleep(Duration::from_millis(20));
         }
     }
 
-    fn back(&self, mut now: Now, id: Id) -> io::Result<()> {
+    /// This one was there and did not last, so the one before it counts again. False when there is none, or another one counts.
+    pub fn gives_up(&self, id: Id, words: fn(Version, Version) -> String) -> io::Result<bool> {
+        let _lock = self.lock("lock")?;
+        let now = self.now()?;
+        if now.now != Some(id) || now.before.is_none() {
+            return Ok(false);
+        }
+        self.back(now, id, words).map(|()| true)
+    }
+
+    fn back(&self, mut now: Now, id: Id, words: fn(Version, Version) -> String) -> io::Result<()> {
         now.now = now.before.take().or(now.now);
         now.tried = None;
         now.bad = Some(id);
         if let Some(back) = now.now {
-            self.say(&went_back(id.version, back.version))?;
+            self.say(&words(id.version, back.version))?;
         }
         self.write(&now)
     }

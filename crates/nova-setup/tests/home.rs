@@ -6,7 +6,7 @@
 mod made;
 
 use made::inside;
-use nova_setup::{Home, Places, Trial};
+use nova_setup::{Counts, Home, Places, Trial};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::{
@@ -717,4 +717,55 @@ fn a_newer_one_says_once_that_it_is_new() {
     // One from before this was kept has only what counted before.
     fs::remove_file(t.home.places.root.join("seen")).unwrap();
     assert!(t.home.is_new().is_some());
+}
+
+/// On Linux a person writes `nova`, so its name lies where the shell looks. A program or a link of somebody else that has
+/// the name already stays, and Nova says how it is called instead.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_shell_finds_nova_by_its_name_and_the_name_of_another_program_stays_with_it() {
+    let mut t = Try::new();
+    let name = t.home.places.shortcuts.join("nova");
+    let file = t.file("0.1.0");
+    t.open(&file);
+    t.hears("settled 0.1");
+    assert_eq!(fs::read_link(&name).unwrap(), t.home.door());
+    t.close();
+    assert!(t.command(&t.home.door()).arg("off").status().unwrap().success());
+    assert!(fs::symlink_metadata(&name).is_err());
+
+    fs::write(&name, "of somebody else").unwrap();
+    t.open(&file);
+    t.wait("a second one", |t| t.log().matches("settled 0.1").count() == 2);
+    assert_eq!(fs::read_to_string(&name).unwrap(), "of somebody else");
+    t.close();
+    assert!(t.command(&t.home.door()).arg("off").status().unwrap().success());
+    assert_eq!(fs::read_to_string(&name).unwrap(), "of somebody else");
+}
+
+/// A server and a computer of today with another processor are not the same: a list has a program for each.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_list_names_the_processor_of_a_linux_as_well() {
+    assert_eq!(nova_setup::SYSTEM, format!("linux-{}", std::env::consts::ARCH));
+}
+
+/// Whoever has no window waits for the new version by itself: it gets its program, and nothing is started twice.
+#[test]
+fn one_without_a_window_is_told_which_program_counts_and_holds_the_new_one_that_it_tries() {
+    let t = Try::new();
+    let (first, second) = (t.file("0.1.0"), t.file("0.2.0 ends"));
+    let version = |of: &str| of.parse().unwrap();
+    t.home.bring(&inside(&first), version("0.1.0")).unwrap();
+    let one = t.home.program(t.home.now().unwrap().now.unwrap());
+    let args = ["serve".into()];
+    assert!(
+        matches!(t.home.counts_for(&inside(&first), &args, || false).unwrap(), Counts::Other(it) if it == inside(&one))
+    );
+    assert!(matches!(t.home.counts_for(&inside(&one), &args, || false).unwrap(), Counts::Here));
+    t.home.shown(&inside(&one)).unwrap();
+    t.home.bring(&inside(&second), version("0.2.0")).unwrap();
+    // It ends without a word, so the one before it counts again and nobody holds anything.
+    assert!(matches!(t.home.counts_for(&inside(&one), &args, || false).unwrap(), Counts::Here));
+    assert_eq!(t.home.is_bad(), Some(version("0.2.0")));
 }

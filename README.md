@@ -20,6 +20,12 @@ curl -fsSL https://github.com/naidx0/nova/releases/latest/download/install.sh | 
 irm https://github.com/naidx0/nova/releases/latest/download/install.ps1 | iex
 ```
 
+**A Linux server** or a spare computer, without a window. You work in it from Nova on your own computer: [how that goes](docs/server.md).
+
+```sh
+curl -fsSL https://github.com/naidx0/nova/releases/latest/download/install-server.sh | sh
+```
+
 No administrator and no account. The line fetches one file, checks its sum and opens Nova. New versions come by themselves; Settings, General turns that off.
 
 You can also fetch `Nova.dmg` or `Nova.exe` from the [latest release](https://github.com/naidx0/nova/releases/latest). Nova is not signed by Apple or Microsoft yet, so your computer warns you about a file from the browser. The line above avoids that.
@@ -54,7 +60,7 @@ Without a valid snapshot, Nova keeps using your custom `window/comparison.csv` i
 
 - Nova is not signed. See above.
 - Pages use the web engine of your system: WebKit on a Mac, WebView2 on Windows. Passkeys do not work in them yet.
-- Intel Macs and Linux are not supported.
+- Intel Macs are not supported, and on Linux there is no window.
 
 ## Your data
 
@@ -79,6 +85,7 @@ cargo run --locked --features harness -- --data /tmp/nova-try --pretend
 
 - `window/` draws the window. `DESIGN.md` says how it should look and move.
 - `crates/nova-host` runs the agents in a process of its own, `crates/nova-agents` speaks to each of them.
+- `crates/nova-server` is Nova without a window. `python3 tools/server.py` tries all of it in containers.
 - `crates/nova-desk` is what the window shows, without a pixel. Most tests are there: `cargo test -p nova-desk`.
 
 ## Licence
