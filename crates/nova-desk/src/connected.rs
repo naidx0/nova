@@ -339,15 +339,22 @@ impl Connected {
     fn of_server(&self, d: &Desk, it: &Server, row: Row) -> Stands {
         let mailbox = it.reach.mailbox();
         let title = mailbox.map_or_else(|| it.name.clone(), Into::into);
-        let at = d.host_of(it.id.0).filter(|at| Some(*at) != here(d));
+        let home = here(d);
+        let at = d.host_of(it.id.0).filter(|at| Some(*at) != home);
+        let mut local = None;
         if let Some(there) = at.and_then(|at| d.computer_of(at)).filter(|_| it.on && mailbox.is_none()) {
-            let same = |one: &&Server| one.reach == it.reach && d.host_of(one.id.0) == here(d);
             let signs = it.login.is_some_and(|login| login != Login::Saved);
-            if signs || !d.is_there(it) {
+            let away = !d.is_there(it);
+            let signed = it.login == Some(Login::Saved) && it.works == Works::Yes;
+            if (signs || away || signed)
+                && matches!(it.reach, NetReach::Address(_))
+                && home.is_some_and(|here| !d.all::<Server>().any(|(one, at)| at == here && one.reach == it.reach))
+            {
+                local = Some(("Sign in here too", Does::Here(it.id)));
+            }
+            if signs || away {
                 let about = if signs { format!("Signed out on {there}") } else { format!("{there} is away") };
-                let too = matches!(it.reach, NetReach::Address(_)) && !d.servers().iter().any(same);
-                let does = too.then_some(("Sign in here too", Does::Here(it.id)));
-                return stands(title, IDLE, about, does);
+                return stands(title, IDLE, about, local);
             }
         }
         if it.on && it.login.is_some_and(|login| login != Login::Saved) {
@@ -445,7 +452,7 @@ impl Connected {
             None if mailbox.is_none() && wants_key(&about) => ("Give it a key", Does::Key(it.id)),
             None => runs_with(&about).map_or(("Connect again", Does::Look), |(words, page)| (words, Does::Page(page))),
         });
-        stands(title, is, about, does)
+        stands(title, is, about, does.or(local))
     }
 
     /// Each part for real, all at the same time. `relay`: something comes to this computer from outside.

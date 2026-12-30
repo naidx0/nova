@@ -103,7 +103,9 @@ fn shape(thing: &Thing) -> serde_json::Result<Value> {
 }
 
 fn thing_of(mut value: Value) -> serde_json::Result<Thing> {
-    let last: Vec<Short> = serde_json::from_value(value["last"].take())?;
+    // What came over the line can be anything, and `value["last"]` panics at what is no object.
+    let last = value.get_mut("last").map(Value::take).unwrap_or_default();
+    let last: Vec<Short> = serde_json::from_value(last)?;
     let mut thing: Thing = serde_json::from_value(value)?;
     let long = |(from, long, waits): Short| Stretch { from, until: long.map(|it| from.wrapping_add(it)), waits };
     thing.times.last = last.into_iter().map(long).collect();
@@ -374,6 +376,42 @@ mod tests {
             }
         }
         assert!(sent * 2 < whole, "{sent} bytes in place of {whole}");
+    }
+
+    /// Another computer can send anything. Nothing of it ends Nova.
+    #[test]
+    fn broken_pieces_are_an_error_and_never_a_panic() {
+        let mut thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Thread { pick: None }, "one".into(), 100);
+        thing.times.last = vec![Stretch { from: 1, until: Some(2), waits: false }];
+        let whole = serde_json::json!({ "all": shape(&thing).unwrap() });
+        let of = |change: Value| serde_json::json!({ "of": [thing.id, thing.rev, change] });
+        let moved =
+            |gone: Value, stay: Value| of(serde_json::json!({ "last": { "gone": gone, "stay": stay, "then": [] } }));
+        let hear = |told: &mut Told, piece: &Value| {
+            told.hear(&serde_json::to_vec(&serde_json::json!({ "changed": [1, [piece]] })).unwrap())
+        };
+        let odd =
+            || ["[1]", "7", "\"words\"", "null", "true", "{}"].map(|it| serde_json::from_str::<Value>(it).unwrap());
+        let mut broken: Vec<Value> = odd().into_iter().map(|it| serde_json::json!({ "all": it })).collect();
+        // No change at all fits, and is none.
+        broken.extend(odd().into_iter().filter(|it| *it != serde_json::json!({})).map(of));
+        broken.extend(odd().into_iter().map(|it| of(serde_json::json!({ "last": it }))));
+        broken.extend(odd().into_iter().map(|it| of(serde_json::json!({ "times": it, "last": [[it]] }))));
+        broken.extend([
+            moved(u64::MAX.into(), 1.into()),
+            moved(1.into(), u64::MAX.into()),
+            moved(u64::MAX.into(), u64::MAX.into()),
+            moved(2.into(), 0.into()),
+            moved((-1).into(), 0.into()),
+            moved(1e300.into(), 0.into()),
+            of(serde_json::json!({ "not_there": null })),
+            of(serde_json::json!({ "last": null })),
+        ]);
+        for piece in broken {
+            let mut told = Told::default();
+            assert!(hear(&mut told, &whole).is_ok_and(|it| it.is_some()));
+            assert!(hear(&mut told, &piece).is_err(), "{piece}");
+        }
     }
 
     #[test]
