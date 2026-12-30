@@ -709,7 +709,7 @@ pub fn refused() -> Outcome {
 
 /// The agent that a message calls, as it was used here last, and where. Nothing: it is for the people.
 ///
-/// What was chosen is what it is, as long as it is `there`: a number that this room does not have, or that who says it may
+/// What was chosen is what it is, as long as it is `there`: a file that this room does not have, or that who says it may
 /// not see, counts as typed. What was typed is guessed: `@agent`, a whole name with more to it than an agent's word,
 /// the word of an agent that was used here, any whole name, and last an agent that is new here.
 fn called(
@@ -731,6 +731,8 @@ fn called(
         }
         let is_there = |is: &Called| match is {
             Called::Agent(name) => here(of_account(name).0),
+            // Words that were meant for a person call nobody, also when that person left.
+            Called::Person(_) => true,
             is => there.iter().any(|it| it.0 == *is),
         };
         let mut picked = chosen.iter().filter(|it| it.at == at && is_there(&it.is));
@@ -784,6 +786,16 @@ fn called(
     Ok(None)
 }
 
+/// Whom one can name in this thread and what: all people, and what is open there and came after this place. Nobody hears of
+/// what they cannot see by what becomes of a word.
+fn names(w: &Write, thing: ThingId, room: Option<&Room>, after: u64) -> Result<Vec<(Called, String)>> {
+    let Some(room) = room else { return Ok(vec![]) };
+    let shared = seen(w, thing, room.shared.clone(), after)?.into_iter().map(|it| (Called::Shared(it.id), it.name));
+    let people =
+        room.guests.iter().map(|g| &g.who).chain([&room.owner]).map(|it| (Called::Person(it.id), it.name.clone()));
+    Ok(shared.chain(people).collect())
+}
+
 /// Words in a thread. Where others are in it, too, they are for the people unless they call an agent.
 #[expect(clippy::too_many_arguments, reason = "it is what an `Act::Say` holds, and who says it")]
 pub fn say(
@@ -803,27 +815,26 @@ pub fn say(
     if by == Who::Me {
         to.spoke = to.spoke.map(|was| was + 1).max(Some(w.now));
     }
-    let Some(room) = shared_room(w, thing)? else {
-        return acts::say_to(w, to, item, text, files, pick, by, how, &[], here);
-    };
     // As they came they could be anything. Kept is what stands there, each once.
     let mut chosen: Vec<_> = chosen.iter().filter(|it| it.ends(text).is_some()).cloned().collect();
     chosen.sort_by_key(|it| it.at);
     let mut past = 0;
     chosen.retain(|it| it.at >= past && it.ends(text).inspect(|end| past = *end).is_some());
+    let room = shared_room(w, thing)?;
+    // Words for a person are none for the agent, also when that was the last one and just left.
+    if room.is_none() && !chosen.iter().any(|it| matches!(it.is, Called::Person(_))) {
+        return acts::say_to(w, to, item, text, files, pick, by, how, &[], here);
+    }
     let guest = may.is_some();
     let after = match &by {
         Who::Person(by) => grant(w, by.id)?.and_then(|g| g.cutoff(thing)).unwrap_or(u64::MAX),
         _ => 0,
     };
-    // Nobody hears of what they cannot see by what becomes of a word.
-    let shared = seen(w, thing, room.shared.clone(), after)?.into_iter().map(|it| (Called::Shared(it.id), it.name));
-    let people =
-        room.guests.iter().map(|g| &g.who).chain([&room.owner]).map(|it| (Called::Person(it.id), it.name.clone()));
-    let there: Vec<_> = shared.chain(people).collect();
+    let there = names(w, thing, room.as_ref(), after)?;
     if let Some((at, call)) = called(w, &to, text, &chosen, &there, guest, &here)? {
         if may.is_some_and(|may| may < May::Ask) {
-            let words = format!("You can write here, but not ask the agent. {} can let you.", room.owner.name);
+            let owner = room.map_or_else(|| "The owner".into(), |room| room.owner.name);
+            let words = format!("You can write here, but not ask the agent. {owner} can let you.");
             return refuse(NoCode::Forbidden, words);
         }
         let own = matches!(&to.kind, Kind::Thread { pick: Some(usual) } if usual.agent == call.agent);

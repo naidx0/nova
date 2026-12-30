@@ -710,8 +710,8 @@ async fn who_was_chosen_is_called_whatever_their_name_is() {
     assert_eq!(asked(&house), 1);
 }
 
-/// A number that is not in this room, or that this guest may not see, is no choice: the words count as typed, and the
-/// answer is the same for both.
+/// The number of a file that is not in this room, or that this guest may not see, is no choice: the words count as typed,
+/// and the answer is the same for both. One of a person calls nobody, whoever that was.
 #[tokio::test]
 async fn a_choice_that_the_room_does_not_have_counts_as_typed() {
     let (house, mut owner) = House::with(&["other"]).await;
@@ -729,23 +729,20 @@ async fn a_choice_that_the_room_does_not_have_counts_as_typed() {
     let (_, mut ben) = house.guest(&mut owner, May::Ask, See::FromNow, "Ben").await;
     shares(&mut owner).await;
     let [before, now] = put[..] else { panic!("{put:?}") };
-    let strange = [
-        Called::Shared(before),
-        Called::Shared(ItemId::new()),
-        Called::Person(PersonId::new()),
-        Called::Agent("nobody".into()),
-    ];
+    let strange = [Called::Shared(before), Called::Shared(ItemId::new()), Called::Agent("nobody".into())];
     for (n, is) in strange.into_iter().enumerate() {
         assert_eq!(ben.act(chooses(thing, &format!("@pretend\nsay strange {n}"), "pretend", is)).await, Outcome::Ok);
         ben.until_said(&format!("strange {n}")).await;
         ben.until_over().await;
         assert_eq!(asked(&house), n + 1, "{}", house.log());
     }
+    let nobody = chooses(thing, "@pretend\nsay gone", "pretend", Called::Person(PersonId::new()));
+    assert_eq!(ben.act(nobody).await, Outcome::Ok);
     // The one that came after them is what they chose, so no agent works.
     assert_eq!(ben.act(chooses(thing, "@pretend\nsay seen", "pretend", Called::Shared(now))).await, Outcome::Ok);
     // The owner sees all of it.
     assert_eq!(owner.act(chooses(thing, "@pretend\nsay seen", "pretend", Called::Shared(before))).await, Outcome::Ok);
-    assert_eq!(asked(&house), 4, "{}", house.log());
+    assert_eq!(asked(&house), 3, "{}", house.log());
 }
 
 #[tokio::test]
