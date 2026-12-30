@@ -539,6 +539,7 @@ impl Host {
         self.inbox
             .with(|b| {
                 b.projects(spaces.into_iter().map(|it| (it.id.to_string(), it.name)));
+                b.agents(self.agents.iter().map(|it| (it.name().into(), it.label())));
                 Ok(())
             })
             .map_err(why)?;

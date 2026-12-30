@@ -255,6 +255,7 @@ pub(crate) fn joins(w: &Connection, gone: i64, stays: i64) -> Result<()> {
 /// Names of what the person is at, each with the session that says so.
 pub(crate) struct AtWork<'a> {
     pub spaces: &'a HashMap<String, String>,
+    pub agents: &'a HashSet<String>,
     pub now: Ms,
     pub names: OnceCell<Vec<Name>>,
 }
@@ -273,8 +274,6 @@ const EVERYWHERE: &[&str] = &[
     "apple",
     "april",
     "august",
-    "claude",
-    "codex",
     "december",
     "desktop",
     "documents",
@@ -371,7 +370,8 @@ impl AtWork<'_> {
             let project = space.and_then(|it| self.spaces.get(&it)).map(|it| (plain(it), false));
             for (says, ticket) in named(&title).into_iter().chain(project) {
                 let long = says.chars().filter(|c| *c != ' ').count() >= NAME;
-                if (long || ticket) && !EVERYWHERE.contains(&says.trim()) && had.insert(says.clone()) {
+                let everywhere = EVERYWHERE.contains(&says.trim()) || self.agents.contains(&says);
+                if (long || ticket) && !everywhere && had.insert(says.clone()) {
                     all.push(Name { says, title: title.clone(), ticket });
                 }
             }

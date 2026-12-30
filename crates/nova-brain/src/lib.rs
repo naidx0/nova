@@ -673,7 +673,7 @@ impl Brain {
         let kind = talk_kind(&kinds);
         let agent = kind == Kind::Agent;
         let mut fresh = 0;
-        let at_work = learns::AtWork { spaces: &self.spaces, now, names: OnceCell::new() };
+        let at_work = learns::AtWork { spaces: &self.spaces, agents: &self.agents, now, names: OnceCell::new() };
         let mut answered = HashSet::new();
         for mut message in all {
             let it = message.as_ref();
