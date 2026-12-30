@@ -9,6 +9,8 @@ computer of GitHub that is thrown away: it makes a user and opens Remote Desktop
 import bisect, collections, json, os, pathlib, queue, re, secrets, shutil, socket, statistics, subprocess, sys, threading, time
 
 WHO, WIDE, HIGH = "novaafar", 1600, 1000
+COUNTS = ["Input Frames/Second", "Output Frames/Second", "Average Encoding Time", "Frames Skipped/Second - Insufficient Network Resources",
+    "Frames Skipped/Second - Insufficient Client Resources", "Frames Skipped/Second - Insufficient Server Resources"]
 MSYS = pathlib.Path(r"C:\msys64")
 
 
@@ -225,9 +227,13 @@ def main(exes):
             f"$p = New-ScheduledTaskPrincipal -UserId '{WHO}' -LogonType Interactive; "
             "Register-ScheduledTask -TaskName afar -Action $a -Principal $p | Out-Null; Start-ScheduledTask -TaskName afar")
     does("powershell", "-NoProfile", "-Command", asks)
+    # What Windows itself counts, by the same command that a person can give at a real computer.
+    counts = subprocess.Popen(["typeperf", *(rf"\RemoteFX Graphics(*)\{it}" for it in COUNTS), "-si", "1", "-f", "CSV", "-o", str(out / "counts.csv"), "-y"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     told, end = room / "told.txt", time.time() + 1800
     over = lambda: told.exists() and '"over"' in told.read_text(encoding="utf-8")
     while time.time() < end and client.poll() is None and not over(): time.sleep(0.5)
+    counts.kill()
     client.kill()
     client.wait()
     does("net", "user", WHO, "/delete", may=True)
