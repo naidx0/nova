@@ -880,7 +880,7 @@ fn choosing(desk: &Desk) -> Option<Value> {
                 let says: Vec<_> = [own.name.as_str(), &own.says].into_iter().filter(|it| !it.is_empty()).collect();
                 json!({"head":says.join(", ")})
             }
-            InList::Add | InList::Away(_) | InList::Asleep(_) => return None,
+            InList::Add => return None,
             InList::Last(n) => {
                 let effort = it
                     .effort_of_last(n)

@@ -8,7 +8,6 @@ use crate::sorts::{Groups, Named, parts};
 use crate::{
     Desk, Need, Reach, Show, View,
     acts::Slip,
-    list::Computer,
     usage::{date, model_name},
     words,
 };
@@ -84,19 +83,6 @@ pub struct Unlisted {
     pub says: String,
 }
 
-/// An agent on another computer of the person that is away now. Nobody can choose it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Asleep {
-    pub agent: String,
-    pub label: String,
-    /// The computer: its number, its short name, and what it is, for its sign.
-    pub at: usize,
-    pub nick: String,
-    pub made: nova_model::computer::Kind,
-    /// What is needed, for whoever presses it.
-    needs: String,
-}
-
 /// A key while the search has them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
@@ -123,10 +109,6 @@ pub struct Choosing {
     pub waits_for_list: bool,
     /// An agent that is not here yet can be had: the last line leads to all of them.
     pub more_agents: bool,
-    /// Those of each computer stand together.
-    pub asleep: Vec<Asleep>,
-    /// The one of them that was pressed, and says what is needed.
-    asked: Option<usize>,
     pub all: Vec<Model>,
     pub find: String,
     /// The one under the pointer or the keys: its row lights up.
@@ -166,10 +148,6 @@ pub enum InList {
     Unlisted,
     /// The way to the agents that are not here.
     Add,
-    /// A computer that is away, by the first of its agents.
-    Away(usize),
-    /// One of the agents there.
-    Asleep(usize),
     /// The name of a group.
     Head(usize),
     /// The line of a provider, which opens it.
@@ -399,22 +377,8 @@ impl Choosing {
                 rows.extend(inside);
             }
         }
-        let asleep =
-            self.asleep.iter().enumerate().filter(|(_, it)| !finds || fits(format!("{} {}", it.label, it.nick)));
-        let mut of = None;
-        for (i, it) in asleep {
-            if of.replace(it.at) != Some(it.at) {
-                rows.push(InList::Away(i));
-            }
-            rows.push(InList::Asleep(i));
-        }
         rows.extend((self.more_agents && !finds).then_some(InList::Add));
         rows
-    }
-
-    /// What one that sleeps says, once somebody pressed it.
-    pub fn needs(&self, i: usize) -> &str {
-        self.asleep.get(i).filter(|_| self.asked == Some(i)).map_or("", |it| &it.needs)
     }
 
     /// How many are under the line of this group.
@@ -785,40 +749,11 @@ impl Desk {
         self.agents_for(thing).iter().enumerate().filter(|(_, it)| it.version.is_some()).map(one).collect()
     }
 
-    /// The agents of the person's other computers that are away: a new chat could go there. Nothing of one that never said who
-    /// answers there, and nothing in a chat, which stays where it is.
-    fn asleep_for(&self, thing: ThingId) -> Vec<Asleep> {
-        let own = self.own_computers();
-        let h = self.host_for(thing);
-        if self.thing(thing).is_some() || own.iter().all(|it| it.0 != h) {
-            return vec![];
-        }
-        let away =
-            own.into_iter().filter(|(at, it)| *at != h && it.reach == Reach::Away && self.hosts[*at].id.is_some());
-        let of = |(at, it): (usize, Computer<'_>)| {
-            let (nick, trouble) = (self.nick(at), &self.hosts[at].trouble);
-            // One that answers and lets nobody in says why.
-            let lets_in = trouble.is_empty() || trouble == nova_model::AWAY;
-            let needs = if lets_in { words::has_to_be_on(&nick) } else { trouble.clone() };
-            let could = self.hosts[at].agents.iter().filter(|it| it.version.is_some() && it.signed_in != Some(false));
-            let one = |one: &AgentInfo| Asleep {
-                agent: one.name.clone(),
-                label: one.label.clone(),
-                at,
-                nick: nick.clone(),
-                made: it.made,
-                needs: needs.clone(),
-            };
-            could.map(one).collect::<Vec<_>>()
-        };
-        away.flat_map(of).collect()
-    }
-
     /// Why nothing stands in the list of one that works elsewhere: a copy here never shows the models of this computer.
     fn lacks_list(&self, thing: ThingId) -> Option<String> {
-        let on = self.works_on(self.thing(thing)?)?;
+        self.works_on(self.thing(thing)?)?;
         let known = self.models_on(thing).and_then(|h| self.agents_at(h));
-        known.is_none().then(|| words::models_elsewhere(&on.nick))
+        known.is_none().then(|| words::MODELS_ELSEWHERE.into())
     }
 
     /// What the top of the list says of one that has no line in it.
@@ -923,7 +858,6 @@ impl Desk {
             lacks,
             waits_for_list,
             more_agents,
-            asleep: self.asleep_for(thing),
             all,
             chosen,
             own,
@@ -944,11 +878,9 @@ impl Desk {
 
     /// One that is slow may be there now, or the one that was waited for. The list is otherwise as the person left it.
     pub(crate) fn models_came(&mut self) {
-        let of = |c: &Choosing| (self.offered_in(c.thing), self.providers_in(c.thing), self.asleep_for(c.thing));
+        let of = |c: &Choosing| (self.offered_in(c.thing), self.providers_in(c.thing));
         let all = self.choosing.as_ref().map(of);
-        let new = |c: &mut Choosing| {
-            all.is_some_and(|(all, providers, asleep)| c.all != all || c.providers != providers || c.asleep != asleep)
-        };
+        let new = |c: &mut Choosing| all.is_some_and(|(all, providers)| c.all != all || c.providers != providers);
         let Some(was) = self.choosing.take_if(|c| c.asks.is_some() || new(c)) else { return };
         self.choose_model_of(was.thing, was.waits);
         self.find_model(&was.find);
@@ -965,7 +897,6 @@ impl Desk {
         let (unfolded, open) = (was.unfolded.iter().filter_map(group).collect(), was.open.and_then(provider));
         let (kept, lit) = (model(was.kept), model(was.lit).or(c.lit));
         (c.unfolded, c.open, c.kept, c.lit) = (unfolded, open, kept, lit);
-        c.asked = was.asked.filter(|_| c.asleep == was.asleep);
         c.keeps();
     }
 
@@ -1103,18 +1034,10 @@ impl Desk {
         self.show(Show::Models);
     }
 
-    /// A press on an agent whose computer is away: it says there what is needed, and nothing is chosen.
-    pub fn ask_asleep(&mut self, i: usize) {
-        if let Some(c) = self.choosing.as_mut().filter(|c| i < c.asleep.len()) {
-            (c.asked, c.on, c.lit) = (Some(i), Some(InList::Asleep(i)), None);
-            self.show(Show::Models);
-        }
-    }
-
     /// Keys while the list is open. True when the key was for it: left and right move in the text once there is some.
     pub fn move_model(&mut self, key: Move) -> bool {
         let Some(c) = &self.choosing else { return false };
-        let rows: Vec<_> = c.rows().into_iter().filter(|it| !matches!(it, InList::Head(_) | InList::Away(_))).collect();
+        let rows: Vec<_> = c.rows().into_iter().filter(|it| !matches!(it, InList::Head(_))).collect();
         let now = c.at();
         let at = now.and_then(|now| rows.iter().position(|it| *it == now));
         match key {
@@ -1130,7 +1053,6 @@ impl Desk {
                 self.open_provider(n);
             }
             Move::Enter if let Some(InList::More(group)) = now => self.unfold_models(group),
-            Move::Enter if let Some(InList::Asleep(i)) = now => self.ask_asleep(i),
             Move::Enter if let Some(InList::Last(i)) = now => {
                 self.take_last(i);
                 self.close_models();

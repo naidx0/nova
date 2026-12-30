@@ -1220,11 +1220,6 @@ a.named:hover { background: var(--pressed); }
 .models-effort { flex: none; margin-left: 8px; color: var(--words3); }
 /* Beside the chart it is narrow. The slider says the effort, and its own line has the star. */
 .both .model-row:has(.models-new) :is(.models-effort, .model-star) { display: none; }
-/* On a computer that is away: there, and not to be chosen. */
-.models-all .models-asleep { gap: 0; height: 26px; }
-.models-away .ico, .models-asleep > .models-mark, .models-asleep > .models-name { opacity: 0.5; }
-.models-asleep > .models-name { flex: 0 1 auto; }
-.models-asleep > .models-needs { flex: 1 1 auto; margin-left: 10px; font: var(--second); color: var(--words); }
 .models-add { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0 10px; color: var(--words3); }
 .models-add .ico { flex: none; width: 16px; height: 16px; }
 .models-add:hover, .models-add.on { color: var(--words); }

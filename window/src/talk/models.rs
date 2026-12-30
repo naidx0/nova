@@ -222,7 +222,7 @@ impl Area for Models {
                 <div ref={&mut self.list} class="models-all scrolls" role="listbox" aria-label="Models"
                     // Who opens a provider goes on typing.
                     on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}>
-                    if all.iter().all(|it| matches!(it.0, InList::Head(_) | InList::Unlisted | InList::Add | InList::Away(_) | InList::Asleep(_))) {
+                    if all.iter().all(|it| matches!(it.0, InList::Head(_) | InList::Unlisted | InList::Add)) {
                         <p class="models-none" role="status">{if let Some(lacks) = &c.lacks {
                             lacks.clone()
                         } else if c.waits_for_list || c.find.is_empty() && nova.here().is_some_and(|it| nova.desk.looks_for_agents(it)) {
@@ -468,21 +468,6 @@ fn row_of(
                     <i:{marks::agent(&it.agent)} class="models-mark"/><span class="fades models-name">{&it.name}</span><span class="models-effort">{&it.effort}</span>
                     if !it.says.is_empty() { <span class="fades models-retires">{&it.says}</span> }
                 </div>
-            )
-        }
-        InList::Away(i) => {
-            let it = &c.asleep[i];
-            ui!(retain doc, at =>
-                <p class="head models-of models-away" title={format!("{} is away", it.nick)}><i:{marks::computer(it.made)}/><span class="fades">{&it.nick}</span></p>
-            )
-        }
-        InList::Asleep(i) => {
-            let it = &c.asleep[i];
-            ui!(retain doc, at =>
-                <button class="row models-asleep" class:on={on} tabindex="-1" role="option" aria-selected="false" aria-disabled="true" on:click={press(move |n| n.act(|d| d.ask_asleep(i)))}>
-                    <i:{marks::agent(&it.agent)} class="models-mark"/><span class="fades models-name">{&it.label}</span>
-                    <span class="fades models-needs" role="status">{c.needs(i)}</span>
-                </button>
             )
         }
         InList::Add => ui!(retain doc, at =>
