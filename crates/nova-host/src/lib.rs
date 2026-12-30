@@ -55,6 +55,7 @@ mod skills;
 mod swarm;
 pub mod takes;
 mod terminal;
+mod tidy;
 mod tools;
 mod turn;
 mod updates;
@@ -611,6 +612,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "saved words", save_words));
     running.spawn(loops::keeps(host.clone(), "steps", tell_steps));
     running.spawn(loops::keeps(host.clone(), "cleaning up", clear_away));
+    running.spawn(loops::keeps(host.clone(), "old files", tidy::keep));
     running.spawn(loops::keeps(host.clone(), "background commands", jobs::keep));
     running.spawn(loops::keeps(host.clone(), "updates", updates::keep));
     running.spawn(loops::keeps(host.clone(), "staying awake", awake::keep));
