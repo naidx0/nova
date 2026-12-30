@@ -1751,3 +1751,52 @@ fn rights(wants: &Value, desk: &Desk) -> String {
     }
     all.join(", ")
 }
+
+/// What a command that prints a lot costs, a piece at a time: `cargo test --release -p nova-agents --lib noisy -- --ignored --nocapture`.
+#[cfg(test)]
+mod noisy {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    #[ignore = "a measurement"]
+    fn noisy() {
+        for (what, piece) in [("line", 100), ("8 KB", 8 << 10)] {
+            for size in [100_usize << 10, 1 << 20, 10 << 20] {
+                let mut all = vec![];
+                for _ in 0..5 {
+                    let (mut speaks, mut desk) = (Speaks::default(), Desk::new(Folder::default()));
+                    speaks.thread = "t".into();
+                    let call = Call { tool: Tool::Run, target: "npm test".into(), ..Call::default() };
+                    speaks.prints.insert("c".into(), (call, String::new()));
+                    let delta = format!("{}\n", "a word of it ".repeat(piece / 13));
+                    let lines: Vec<_> = (0..size / delta.len()).map(|_| json!({"method": "item/commandExecution/outputDelta",
+                        "params": {"threadId": "t", "turnId": "u", "itemId": "c", "delta": delta}})).collect();
+                    let (many, began) = (lines.len(), Instant::now());
+                    for line in lines {
+                        speaks.hear(line, &mut desk);
+                    }
+                    let took = began.elapsed().as_secs_f64();
+                    let mut had = String::new();
+                    let began = Instant::now();
+                    for _ in 0..many {
+                        had.push_str(std::hint::black_box(&delta));
+                        if had.len() > KEPT { had.drain(..had.len() - KEPT / 2); }
+                    }
+                    let mut least = began.elapsed().as_secs_f64();
+                    let one = Instant::now();
+                    std::hint::black_box(words::said(&had));
+                    // Four a second is all that is told.
+                    least += one.elapsed().as_secs_f64();
+                    let told = desk.told().len();
+                    assert!(told > 0);
+                    all.push((took * 1e3, least * 1e3, many, told));
+                }
+                all.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let (took, least, many, told) = all[2];
+                println!("{} KB in pieces of a {what}: {many} pieces, {took:.1} ms ({:.1} to {:.1}), {:.1} us each, told {told}; only kept {least:.2} ms",
+                    size >> 10, all[0].0, all[4].0, took * 1e3 / many as f64);
+            }
+        }
+    }
+}
