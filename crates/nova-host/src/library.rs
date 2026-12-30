@@ -4,12 +4,12 @@
 use crate::{
     Host,
     decisions::{shared, topics},
-    foreign, memory,
+    disks, foreign, memory,
     tools::{Me, ago, did, plain, refuse},
     words,
 };
 use nova_model::{
-    Body, Came, ItemId, Made, Memory, Ms, NoCode, Piece, PieceId, RunId, ThingId, What,
+    Body, Came, Item, ItemId, Made, Memory, Ms, NoCode, Piece, PieceId, RunId, ThingId, What,
     files::{self, FileKind},
     tools::{Shape, short},
 };
@@ -27,10 +27,14 @@ use uuid::Uuid;
 const LOOKS: u64 = 4 << 20;
 const LINE: usize = 120;
 const NAME: usize = 80;
+/// So much of a file is looked through for a word.
+const WORDS: usize = 20_000;
 /// So many topics it has at most, and an agent may give it no more.
 const TOPICS: usize = 3;
 /// So many files beside the place where one lay are looked at.
 const NEAR: usize = 200;
+/// So many lines of a table are to be seen on a card.
+const ROWS: usize = 16;
 const KIND: &str = "library";
 
 /// A file as it is now: its mark and what is in it.
@@ -39,6 +43,8 @@ pub struct Seen {
     pub url: String,
     mark: String,
     line: String,
+    /// So that the person finds it by them.
+    words: String,
 }
 
 /// Reads it. Never while the store is held.
@@ -53,7 +59,42 @@ pub fn look(url: &str) -> Option<Seen> {
     } else {
         format!("{} {}", is.len(), sha1_smol::Sha1::from(&bytes).digest())
     };
-    Some(Seen { url: url.into(), mark, line: says(&path, &bytes) })
+    Some(Seen { url: url.into(), mark, line: says(&path, &bytes), words: words_in(&path, &bytes) })
+}
+
+/// The same, but for a file on a disk that does not answer.
+fn looks_soon(url: &str) -> Option<Seen> {
+    disks::there(Path::new(&files::file_path(url)?)).filter(|it| *it).and_then(|_| look(url))
+}
+
+/// The words of a file that has some, as far as they tell what it is about. No line that looks like a key.
+fn words_in(path: &Path, bytes: &[u8]) -> String {
+    let kind = FileKind::of(&path.to_string_lossy());
+    let text = match kind {
+        FileKind::Plug(plug) => (plug.says)(bytes).unwrap_or_default(),
+        FileKind::Markdown | FileKind::Table | FileKind::Text | FileKind::Page => String::from_utf8_lossy(bytes).into(),
+        _ => return String::new(),
+    };
+    let text = if kind == FileKind::Page { seen_of(&text) } else { text };
+    let text = words::clip(&text, WORDS);
+    text.lines().filter(|it| !memory::secret(it)).collect::<Vec<_>>().join("\n")
+}
+
+/// What one reads on a page: nothing between `<` and `>`, and nothing of its styles and programs.
+fn seen_of(page: &str) -> String {
+    // Letters of ASCII are as long when they are small, so a place in one is the same in the other.
+    let low = page.to_ascii_lowercase();
+    let (mut out, mut at) = (String::new(), 0);
+    while let Some(tag) = low[at..].find('<').map(|it| at + it) {
+        out += &page[at..tag];
+        out.push(' ');
+        let whole = ["script", "style"].into_iter().find(|it| low[tag + 1..].starts_with(it));
+        // One without an end goes on to the end of the page.
+        let end = whole.map_or(Some(tag), |it| low[tag..].find(&format!("</{it}")).map(|it| tag + it));
+        let Some(end) = end.and_then(|end| Some(end + low[end..].find('>')? + 1)) else { return out };
+        at = end;
+    }
+    out + &page[at..]
 }
 
 /// What is in it, in one line: how it calls itself and how it begins, or the names of its columns.
@@ -150,7 +191,8 @@ fn puts(w: &mut Write, from: (ThingId, ItemId, Ms), it: Seen) -> Result<()> {
         }
     }
     let new = piece(w, from, Made::File(it.url.clone()), name(&it.url), it.line)?;
-    w.makes(&it.mark, new)
+    w.makes(&it.mark, new)?;
+    w.reads(&it.url, &it.words)
 }
 
 /// A turn is over, and these came out of it.
@@ -175,6 +217,13 @@ pub fn shows(
     let is = Made::Shown { shape, title: title.into() };
     let new = piece(w, (thing, item, w.now), is, title.into(), line_of(columns))?;
     w.makes(&sha1_smol::Sha1::from(text).digest().to_string(), new)
+}
+
+/// How it stands in its talk. Of many rows a small picture shows the first.
+pub fn showed(it: Option<Item>) -> Option<String> {
+    let Body::Words { text, .. } = it?.body else { return None };
+    let table = text.starts_with("**");
+    Some(if table { text.lines().take(ROWS).collect::<Vec<_>>().join("\n") } else { text })
 }
 
 /// What the talks hold since this was looked at last: all of it the first time, and later what a Nova from before made that
@@ -211,20 +260,37 @@ pub async fn fill(host: Arc<Host>) {
                 }
             })?;
         }
-        host.write(Keep::Soon, |w| w.keep(KIND, Uuid::nil(), Some(&began)))
+        host.write(Keep::Soon, |w| w.keep(KIND, Uuid::nil(), Some(&began)))?;
+        // What a Nova from before wrote down, a few at a time. What cannot be read now, on a disk that is away, waits for the
+        // next start.
+        let mut before = i64::MAX;
+        loop {
+            let all = host.finds()?.unread(before, NEAR)?;
+            let Some((last, _)) = all.last() else { return Ok(()) };
+            before = *last;
+            let all: Vec<_> = all.iter().filter_map(|(_, url)| Some((looks_soon(url)?.words, url))).collect();
+            host.write(Keep::Soon, |w| all.iter().try_for_each(|(words, url)| w.reads(url, words)))?;
+        }
     })
     .await;
 }
 
 impl Host {
     /// What lies there now. One that is not where it was is looked for beside that place, by what is in it.
-    pub fn library(self: &Arc<Self>, count: usize) -> Result<Vec<Piece>> {
+    pub fn library(self: &Arc<Self>, after: Option<(Ms, PieceId)>, count: usize) -> Result<Vec<Piece>> {
         // A disk that is back.
         let lost = self.write(Keep::Soon, |w| w.lost())?;
-        for place in lost.iter().filter(|it| files::file_path(it).is_some_and(|it| Path::new(&it).exists())) {
+        for place in
+            lost.iter().filter(|it| files::file_path(it).is_some_and(|it| disks::there(Path::new(&it)) == Some(true)))
+        {
             self.write(Keep::Soon, |w| w.lies(place, true))?;
         }
-        let list = || self.finds().and_then(|it| it.library(self.nova, count));
+        let list = || {
+            self.finds().and_then(|it| match after {
+                Some(after) => it.library_after(self.nova, after, count),
+                None => it.library(self.nova, count),
+            })
+        };
         let (all, mut moved) = (list()?, false);
         for it in &all {
             let Made::File(url) = &it.is else { continue };
@@ -322,9 +388,12 @@ pub fn sees(w: &mut Write, thing: ThingId, it: &Piece) -> Result<()> {
 }
 
 /// Something is there. Of another computer its own window says so.
+/// A disk that does not answer has them still.
 pub fn lies(it: &Piece) -> bool {
     match &it.is {
-        Made::File(url) if it.on.is_none() => files::file_path(url).is_some_and(|it| Path::new(&it).exists()),
+        Made::File(url) if it.on.is_none() => {
+            files::file_path(url).is_some_and(|it| disks::there(Path::new(&it)) != Some(false))
+        }
         _ => true,
     }
 }
@@ -382,4 +451,46 @@ pub fn source(w: &Write, m: &Memory, folder: &Path) -> Result<Option<String>> {
         _ => None,
     };
     Ok(it.map(|it| format!("It came from: {} {}", short(it.id.0), plain(&it.name))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words_of(name: &str, text: &str) -> String {
+        words_in(Path::new(name), text.as_bytes())
+    }
+
+    /// The search shows where a word is. A key would be found by its beginning.
+    #[test]
+    fn no_line_that_looks_like_a_key_is_kept_for_the_search() {
+        let text = "Green tea\nThe password is winter\nsk-abcdefghijklmnop\nBlack tea";
+        assert_eq!(words_of("tea.md", text), "Green tea\nBlack tea");
+    }
+
+    #[test]
+    fn of_a_page_only_what_one_reads_is_kept_for_the_search() {
+        for page in [
+            "<style>p { color: red }</style><h1>Till</h1><script>let hidden = 1;</script><p>Open</p>",
+            "<STYLE>p { color: red }</STYLE><h1>Till</h1><SCRIPT>let hidden = 1;</SCRIPT><p>Open</p>",
+            "<h1>Till</h1><p>Open</p><script>let hidden = 1 > 0;",
+        ] {
+            let words = words_of("till.html", page);
+            assert_eq!(words.split_whitespace().collect::<Vec<_>>(), ["Till", "Open"], "{page}");
+        }
+    }
+
+    #[test]
+    fn of_a_long_table_a_small_picture_gets_the_first_rows() {
+        let shows = |text: String| {
+            let body = Body::Words { text, done: true };
+            let it =
+                Item { id: ItemId::new(), thing: ThingId::new(), n: 1, rev: 1, at: 1, run: None, stands: None, body };
+            showed(Some(it)).unwrap()
+        };
+        let table = format!("**Cups**\n{}", "| Green | 38 |\n".repeat(1_000));
+        assert_eq!(shows(table).lines().count(), ROWS);
+        let chart = format!("```chart\n{}```", "1\n".repeat(100));
+        assert_eq!(shows(chart.clone()), chart, "half a chart is none");
+    }
 }

@@ -309,10 +309,12 @@ fn get_kind(get: &Get) -> usize {
         Get::Logged { .. } => 27,
         Get::Runs { .. } => 28,
         Get::Seen { .. } => 29,
-        Get::Renew(_) => 30,
+        Get::Showed { .. } => 30,
+        Get::LibraryAfter(..) => 31,
+        Get::Renew(_) => 32,
     }
 }
-const GETS: usize = 31;
+const GETS: usize = 33;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -349,9 +351,11 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
             Get::Inbox(brain::AskBrain::Look(brain::Look { words: SECRET.into(), count: 9, ..brain::Look::default() }))
         }
         27 => Get::Logged { since: 0 },
+        31 => Get::LibraryAfter(0, PieceId(id)),
+        30 => Get::Showed { thing: own, id: ItemId(id) },
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
         29 => Get::Seen { thing: own, item: ItemId(id) },
-        30 => Get::Renew("pretend".into()),
+        32 => Get::Renew("pretend".into()),
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }
