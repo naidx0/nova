@@ -74,6 +74,7 @@ with tempfile.TemporaryDirectory() as folder:
                 ("plan", 1194, "390~plan=before,390~plan=before~open,390~plan=goes~open"),
                 ("settled", 724, "390~away=,320~away=With Opening hours for all shops, also those abroad".replace("shops,", "shops")),
                 ("aside", 724, "390~again,320~away=~again"),
+                ("gone", 1194, "390~gone~list,390~gone,390~gone~crew"),
                 ("more", 1124, "390~plan=goes~open~end,320~plan=unkind~open,390~plan=own~open~reach=Away"),
             ]:
                 chrome(f"{site}/frames.html?{frames}", f"--window-size={wide},844", "--force-device-scale-factor=1.5",

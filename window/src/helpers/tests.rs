@@ -133,9 +133,20 @@ fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
     s.run(400.0);
     turns(&mut s, &[who[1]], 701, |it| it.on = mini(Some(5)));
     s.run(300.0);
-    let line = s.window.ui.closest(s.one(".helpers-line .helper-on"), ".helpers-line").unwrap();
+    // Away it is one sign with its short name, in the place of its computer's name, and neither a word nor a second one.
+    let line = s.window.ui.closest(s.one(".helpers-on .gone"), ".helpers-line").unwrap();
     let says = s.window.ui.text_content(line);
-    assert!(says.contains("Away"), "{says}");
+    assert!(says.contains("Part 2") && says.contains("Mini") && !says.contains("Away"), "{says}");
+    assert!(s.all(".helpers-line .helper-on").is_empty(), "{says}");
+    assert_eq!(s.all(".helpers-line .gone").len(), 1);
+    s.shot("a-helper-away");
+    // All of them there: one line over the list names the computer, and the sign stands where the word is.
+    turns(&mut s, &who, 702, |it| it.on = mini(Some(5)));
+    s.run(300.0);
+    assert_eq!(s.all(".helpers-where").len(), 1);
+    assert_eq!(s.all(".helpers-word .gone").len(), 3);
+    assert!(s.each(".helpers-line").iter().all(|it| !it.contains("Away")), "{:?}", s.each(".helpers-line"));
+    s.shot("all-helpers-away");
 }
 
 /// Under the box of its talk stands the computer that it works on. This one has no numbers of that, and says so.

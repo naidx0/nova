@@ -14,7 +14,8 @@
 .foot-refused { flex: 0 1 auto; min-width: 0; padding: 0 14px 0 8px; color: var(--words2); }
 .foot-number:hover, .foot-number[aria-expanded="true"] { background: var(--under); }
 .foot-space { flex: 1; }
-.foot-away { flex: 0 1 auto; }
+/* As far from the numbers as they are from each other. */
+.foot-away { flex: 0 1 auto; margin-right: 8px; }
 /* Each is a pill with 8 at both ends, and 6 stand between two of them, here and under the box. */
 .foot-numbers { flex: none; display: flex; column-gap: 6px; }
 /* Where there is no room for all, they go one by one, the last
