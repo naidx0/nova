@@ -20,6 +20,9 @@ pub const ALL: &[(&str, fn())] = &[
     ("what_a_small_page_hears_is_never_code", what_a_small_page_hears_is_never_code),
     ("the_twelve_pages_stand_well_at_400", the_twelve_pages_stand_well_at_400),
     ("the_twelve_pages_stand_well_at_860", the_twelve_pages_stand_well_at_860),
+    ("a_bar_is_as_high_as_the_number_on_it", a_bar_is_as_high_as_the_number_on_it),
+    ("a_list_by_itself_is_called_rows", a_list_by_itself_is_called_rows),
+    ("new_data_leaves_a_folded_table_folded", new_data_leaves_a_folded_table_folded),
     ("the_twelve_pages_stand_well_at_1440", the_twelve_pages_stand_well_at_1440),
 ];
 
@@ -334,15 +337,27 @@ fn a_small_page_hears_the_window_and_says_nothing_for_it() {
 #[cfg_attr(windows, test)]
 fn a_small_page_says_one_press_and_no_forged_one() {
     let (_data, w) = world();
+    // The address of the page around it can be read, so no word in there can stand for a press.
     let html = "<body style='margin:0;height:50px;overflow:hidden'><button data-say='Yes please'>Yes</button><script>
-         const words = [document.documentElement.outerHTML, String(nova.say), ...performance.getEntries().map((it) => it.name)];
-         if (words.some((it) => /[0-9a-f]{32}/.test(it))) document.body.style.height = '999px';
+         const all = [document.baseURI, document.URL, document.referrer, document.documentElement.outerHTML, String(nova.say)]
+             .map((it) => { const at = it.split('base64,')[1]; try { return it + atob(at || ''); } catch { return it; } }).join(' ');
+         const word = /PASS='(\\w+)'/.exec(all)?.[1], stolen = [], was = MessagePort.prototype.postMessage;
+         MessagePort.prototype.postMessage = function (...it) { stolen.push(this); return was.apply(this, it); };
+         Object.prototype.press = 1;
+         const own = new MessageChannel();
+         parent.postMessage(0, '*', [own.port2]);
+         const forge = (words) => {
+             parent.postMessage({ press: word ?? 1 }, '*');
+             for (const it of [...stolen, own.port1]) was.call(it, { press: 1 });
+             nova.say(words);
+             parent.postMessage({ say: words, open: 1 }, '*');
+         };
+         addEventListener('message', () => forge('forged'), true);
          const button = document.querySelector('button');
          button.click();
          button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-         parent.postMessage({ press: 'x' }, '*');
-         parent.postMessage({ say: 'forged', open: 1 }, '*');
-         nova.data(() => { nova.say('forged'); document.body.style.height = '60px'; });</script>";
+         forge('forged');
+         nova.data(() => { forge('forged'); document.body.style.height = '60px'; });</script>";
     let small = Small { html, style: "", letters: &[], wide: 640, whole: false, data: Some("null") };
     let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
     high(&w, id, 50.0);
@@ -358,6 +373,91 @@ fn a_small_page_says_one_press_and_no_forged_one() {
     high(&w, id, 60.0);
     let is = last(&w, id).expect("it said");
     assert_eq!((is.said, is.opens), (said, 0));
+}
+
+/// Looks at it as `asks` says, with what its file says in it.
+fn stands(w: &World, name: &str, html: &str, data: Option<&str>, so: &[&str]) {
+    let html = asks(html, so);
+    let small = Small { html: &html, style: "", letters: &[], wide: 640, whole: false, data };
+    let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
+    w.until(name, || last(w, id).is_some_and(|it| it.high >= 7.0 && it.high % 1000.0 == 7.0));
+    assert_eq!(last(w, id).expect("it said").high, 7.0, "{name}: this one is not so, counted from 1007");
+    w.pages.close(id);
+}
+
+/// A chart that is wrong is worse than none.
+#[cfg_attr(windows, test)]
+fn a_bar_is_as_high_as_the_number_on_it() {
+    let (_data, w) = world();
+    // Its bars in hundredths of the highest one, below zero as such.
+    for (bars, are) in [
+        ("A|900 k; B|1.2M; C|1.5M; D|2M", "45 60 75 100"),
+        ("A|12,5 %; B|13 %; C|14 %", "89 93 100"),
+        ("A|(50); B|20; C|-20", "-100 40 -40"),
+        ("A|1.250,00 €; B|900,00 €; C|1.300 €", "96 69 100"),
+        ("A|$1,250; B|$2,500.50; C|0", "50 100 0"),
+        ("A|500 KB; B|2 MB", "25 100"),
+        ("A|900 ms; B|1.8 s; C|0.1 min", "15 30 100"),
+        ("A|1 250; B|2 500", "50 100"),
+        ("A|3; B|€6", "50 100"),
+    ] {
+        let is = format!(
+            "(() => {{ const all = [...document.querySelectorAll('.bar')].map((it) => it.offsetHeight * (it.classList.contains('under') ? -1 : 1)),
+              most = Math.max(...all.map(Math.abs)), are = '{are}'.split(' ').map(Number);
+              return all.length === are.length && all.every((it, n) => Math.abs(it / most * 100 - are[n]) <= 2); }})()"
+        );
+        stands(&w, bars, &format!("<figure data-bars='{bars}'></figure>"), None, &[&is]);
+    }
+    let gaps = "<figure data-bars='A|n/a; B|4; C|-; D|6'></figure><figure id=two data-lines='A|1; B|2; C|; D|3; E|4'></figure>";
+    let so = [
+        "document.querySelectorAll('.bar').length === 2",
+        "$('.names').textContent === 'ABCD'",
+        "$('#two path').getAttribute('d').split('M').length === 3",
+    ];
+    stands(&w, "a gap", gaps, None, &so);
+    for bars in ["What|Now; Speed|12 ms; Size|3 MB", "A|900; B|1.250", "A|10%; B|20", "A|4; B|about 5", "A|1,5; B|1.5"]
+    {
+        let so = ["!$('.bar') && document.querySelectorAll('td').length >= 4", "at('table').height > 20"];
+        stands(&w, bars, &format!("<figure data-title=Mixed data-bars='{bars}'></figure>"), None, &so);
+    }
+}
+
+/// A CSV is a list and has no name of its own. And who does not know a word asks further out.
+#[cfg_attr(windows, test)]
+fn a_list_by_itself_is_called_rows() {
+    let (_data, w) = world();
+    let list = r#"[{"name":"Tea","left":"3"},{"name":"Rye","left":"4"}]"#;
+    let html = "<h2>{rows.length}</h2><div data-each=rows><p>{n} {name} {left}</p></div>";
+    let so = [
+        "document.querySelectorAll('p').length === 2",
+        "$('div').textContent === '1 Tea 32 Rye 4' && $('h2').textContent === '2'",
+    ];
+    stands(&w, "a list", html, Some(list), &so);
+    let html = "<div data-each=rooms><p>{name} {title} <i data-each=days>{.}{name}</i></p></div>";
+    let data = r#"{"title":"May","rooms":[{"name":"Hall","days":[1,2]}]}"#;
+    stands(&w, "further out", html, Some(data), &["$('div').textContent === 'Hall May 1Hall2Hall'"]);
+}
+
+/// The board that one follows does not jump with its first change.
+#[cfg_attr(windows, test)]
+fn new_data_leaves_a_folded_table_folded() {
+    let (_data, w) = world();
+    let rows = |of: u32| -> serde_json::Value {
+        (0..60)
+            .map(|n| serde_json::json!({ "name": format!("Room {n}"), "left": if n == 3 { of } else { n } }))
+            .collect()
+    };
+    let html =
+        "<body style='margin:0'><table><tbody data-each=rows><tr><td>{name}</td><td>{left}</td></tr></tbody></table>";
+    let first = rows(3).to_string();
+    let small = Small { html, style: "", letters: &[], wide: 640, whole: false, data: Some(&first) };
+    let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
+    w.until("it stands", || last(&w, id).is_some_and(|it| it.high > 100.0));
+    let was = last(&w, id).expect("it said").high;
+    assert!(was < 700.0, "folded at first: {was}");
+    tells(&w, id, says(rows(1000)), 1);
+    w.wait(Duration::from_millis(200));
+    assert_eq!(last(&w, id).expect("it said").high, was);
 }
 
 /// Data is words, wherever it stands. And of a page that is still written nothing runs before all of it is there.
