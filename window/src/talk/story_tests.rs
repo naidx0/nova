@@ -235,7 +235,6 @@ fn a_helper_ends_where_the_other_steps_end() {
     s.run(600.0);
     // In a narrow window the steps leave the buttons in the corner their room, and so does it.
     for wide in [1440.0, 480.0] {
-        s.window.ui.add_sheet("out", ".row-work.under-work { padding-right: 28px !important; }");
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(600.0);
         let mut ends = |what: &str| {

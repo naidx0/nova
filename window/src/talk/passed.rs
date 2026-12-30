@@ -64,11 +64,11 @@ pub fn draw(
         <div class="work hops" class:just={all.iter().any(|it| now() - it.newest.at < JUST)}>
             for (it, place) in all.iter().map(|it| (it, it.place())), key = it.other.0 {
                 <div class="work-head">
-                    <button class="work-line" data-tab-thing={it.other.to_string()} on:click={move |doc: &mut Document, _ev: &mut Event| { _ = place; unfold(doc, _ev, thing, id) }}>
+                    <button class="work-line" data-tab-thing={it.other.to_string()} on:click={move |doc: &mut Document, _: &mut Event| press::open(doc, move |n| n.act_then_type(|d| d.go_to_talk(place)))}>
                         {|doc: &mut Document, at| one(doc, at, nova, it)}
                     </button>
                     // Each of several has its own beside its words.
-                    if let [late, ..] = &it.late[..] { {|doc: &mut Document, at| cancel(doc, at, late)} }
+                    if let [late] = &it.late[..] { {|doc: &mut Document, at| cancel(doc, at, late)} }
                     <button class="act bare hop-many digits" aria-expanded={open.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>{|doc: &mut Document, at| crate::count::bare(doc, at, &words::messages(it.many))}</button>
                 </div>
             }
