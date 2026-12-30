@@ -8,6 +8,8 @@
 pub mod accounts;
 mod agents;
 pub mod bar;
+#[cfg(test)]
+mod beside_tests;
 pub mod came;
 pub mod connect;
 pub mod connected;
