@@ -4420,13 +4420,19 @@ fn a_terminal_in_the_background_counts_with_the_commands() {
 /// A press, and not a picture more. The engine never had the pages of these tests. It says so a moment later, which on a busy
 /// computer is the next picture, and then they are as they were.
 fn press_and_look(s: &mut Screen, node: stencil_ui::NodeId) {
+    press_only(s, node);
+    s.frame();
+}
+
+/// The same without the picture after it, in which the engine is heard. It knows nothing of pages that a test made up: what a
+/// press asked of it holds until it says so.
+fn press_only(s: &mut Screen, node: stencil_ui::NodeId) {
     let (x, y) = s.middle(node);
     let (button, pointer, mods) = (PointerButton::Primary, Pointer::default(), Modifiers::default());
     s.does(InputEvent::PointerMove { x, y, pointer, mods });
     s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
     s.frame();
     s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
-    s.frame();
 }
 
 /// Four pages that the agent opened in an earlier turn. As the engine tells them: nobody has them in its hand.
@@ -4491,10 +4497,9 @@ fn pages_of_an_earlier_turn_are_no_activity_and_can_be_closed_there() {
     );
     assert!((s.rect(fold)[1] - stood[1]).abs() < 1.0, "it stays under the pointer");
     let end = s.all(".going-end")[1];
-    press_and_look(&mut s, end);
-    s.until("both of that address are closed for the engine too", |s| {
-        old[..2].iter().all(|it| s.window.nova.desk.thing(*it).is_none_or(|it| it.settled))
-    });
+    press_only(&mut s, end);
+    let closed = |it: &ThingId| s.window.nova.desk.thing(*it).is_none_or(|it| it.settled);
+    assert!(old[..2].iter().all(closed), "both of that address are closed for the engine too");
     s.until("they are out of the menu", |s| s.says(".going").contains("3 earlier pages"));
     assert!(!s.window.nova.desk.thing(old[2]).unwrap().settled);
 }
@@ -4559,8 +4564,8 @@ fn the_memory_of_web_pages_opens_to_each_page_where_one_goes_and_closes() {
     assert_eq!(rows(&s), ["Plums and pears300 MB".to_owned(), format!("Shop{named}")]);
     s.shot("monitor-pages");
     let end = s.one("#activity [aria-label='Close Shop']");
-    press_and_look(&mut s, end);
-    s.until("it is closed for the engine too", |s| s.window.nova.desk.thing(its).is_none_or(|it| it.settled));
+    press_only(&mut s, end);
+    assert!(s.window.nova.desk.thing(its).is_none_or(|it| it.settled), "it is closed for the engine too");
     assert!(s.window.nova.desk.paper(talk).stops, "its agent works on");
     s.until("it is closed", |s| rows(s) == ["Plums and pears300 MB"]);
     s.press("#activity button.foot-inner");
