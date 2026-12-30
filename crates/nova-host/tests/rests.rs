@@ -213,5 +213,6 @@ async fn github_is_asked_once_for_the_cards_and_the_inbox_and_seldom_when_nobody
     let was = asked(&it);
     it.hour().await;
     let signed_out = asked(&it) - was;
+    println!("{signed_in} times signed in, and {signed_out} signed out");
     assert!(signed_in <= 41 && signed_out <= 7, "{signed_in} times signed in, and {signed_out} signed out");
 }

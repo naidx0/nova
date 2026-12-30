@@ -35,6 +35,7 @@ impl PretendGh {
             lasts: Duration::from_millis(100),
             sign_in: "echo Welcome",
             had: Default::default(),
+            last: Default::default(),
         }
     }
 
@@ -139,7 +140,17 @@ impl Gh for PretendGh {
                 return said(0, "{}", "");
             }
             let by_id = query.contains("nodes(ids:");
+            // The cards and the Inbox in one question.
+            let both = query.contains("review-requested:@me");
             if by_id || query.contains("involves:@me") {
+                if does == "no" && both {
+                    let no = json!({"path": ["search"], "type": "RATE_LIMITED", "message": "API rate limit exceeded"});
+                    return said(
+                        1,
+                        &json!({"data": all["data"], "errors": [no]}).to_string(),
+                        "gh: API rate limit exceeded",
+                    );
+                }
                 if does == "no" {
                     let no = json!({"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]});
                     return said(1, &no.to_string(), "gh: API rate limit exceeded");
@@ -150,7 +161,10 @@ impl Gh for PretendGh {
                     // As there, another one with each change.
                     it.iter_mut().for_each(|it| it["updatedAt"] = it.to_string().into());
                 }
-                let data = if by_id { json!({"nodes": it}) } else { json!({"search": {"nodes": it}}) };
+                let mut data = if by_id { json!({"nodes": it}) } else { json!({"search": {"nodes": it}}) };
+                if let (true, Some(data), Some(more)) = (both, data.as_object_mut(), all["data"].as_object()) {
+                    data.extend(more.clone());
+                }
                 return said(0, &json!({"data": data}).to_string(), "");
             }
             if !query.starts_with("mutation") {
