@@ -195,7 +195,21 @@
 .bubble .seen { margin: 0 -6px 0; }
 .bubble .seen + p { margin-top: 8px; }
 .arrives { display: flex; align-items: center; gap: 4px; }
-.steered { display: flex; align-items: center; gap: 4px; }
+/* On its way into the work: it came out of the box and is pale until its agent has read it. What it says takes no room, so
+   nothing moves when that goes. */
+.row-mine .bubble { transition: opacity var(--changes) var(--lands); }
+.row-mine:is(.is-ghost, .was-ghost) .said { position: relative; }
+.row-mine.is-ghost .bubble { opacity: 0.55; animation: leaves-box var(--slides) var(--lands); }
+@keyframes leaves-box { from { opacity: 0; transform: translateY(64px); } }
+.row-mine:is(.is-ghost, .was-ghost) .under { position: absolute; top: calc(100% - 14px); right: 4px; height: 20px; padding: 0; white-space: nowrap; }
+/* The note ends where the bubble does. What comes under the pointer stands before it, and nothing makes room for that. */
+.is-ghost .arrives { flex-direction: row-reverse; }
+:is(.is-ghost, .was-ghost) .arrives > span { padding: 0 10px 0 4px; }
+.row-mine + .row-mine.is-ghost { padding-top: 14px; }
+.is-ghost .arrives .act { height: 20px; opacity: 0; transition: opacity var(--changes) var(--lands); }
+.is-ghost .arrives .reads-now, .is-ghost:hover .arrives .act, .is-ghost:focus-within .arrives .act { opacity: 1; }
+.was-read { animation: was-read 2.4s linear both; }
+@keyframes was-read { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
 .under { display: flex; align-items: center; gap: 4px; padding-top: 2px; font: var(--second); color: var(--words3); }
 .row-ended { padding-bottom: 18px; }
 .ended { padding: 6px 0; font: var(--second); color: var(--words3); }

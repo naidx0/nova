@@ -1200,6 +1200,8 @@ fn piece(doc: &mut Document, code: NodeId, text: &str) {
 
 fn said(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: RowId, it: &Message) -> NodeId {
     let item = id.item;
+    doc.toggle_class(node, "is-ghost", it.ghost);
+    doc.toggle_class(node, "was-ghost", it.note.as_deref() == Some(words::READ));
     let (words, open) = if nova.desk.nova() == Some(thing) { words::said_with(it.text) } else { (it.text, None) };
     let from = match it.by {
         Who::Me => None,
@@ -1273,14 +1275,13 @@ fn arrives(doc: &mut Document, at: NodeId, thing: ThingId, item: ItemId, it: &Me
     let own = !matches!(it.by, Who::Agent(_));
     ui!(retain doc, at =>
         <div class="arrives">
-            if it.note.as_deref() == Some(words::STEERED) {
-                <span class="steered" title={words::WHAT_STEERED}><i:redo class="small"/>{words::STEERED}</span>
-            } else {
-                <span>{it.note.as_deref()}</span>
-            }
+            <span class:was-read={it.note.as_deref() == Some(words::READ)}>{it.note.as_deref()}</span>
             if it.again { <button class="act bare" on:click={press(move |n| n.act(|d| d.send_again(thing, item)))}>{words::SEND_AGAIN}</button> }
-            if it.now { <button class="act bare" title={words::WHAT_NOW} on:click={press(move |n| n.act_then_type(|d| d.send_now(thing, item)))}>{words::SEND_NOW}</button> }
-            if it.back { <button class="act bare" on:click={press(move |n| if own { n.act_then_type(|d| d.take_back(thing, item)) } else { n.act(|d| d.take_back(thing, item)) })}>{it.back_says()}</button> }
+            if it.now { <button class="act bare" class:reads-now={it.ghost} title={words::WHAT_NOW} on:click={press(move |n| n.act_then_type(|d| d.send_now(thing, item)))}>{if it.ghost { words::READ_NOW } else { words::SEND_NOW }}</button> }
+            if it.back && it.ghost {
+                <button class="act bare" on:click={press(move |n| super::waits::edit(n, thing, item))}>"Change"</button>
+                <button class="act bare" on:click={press(move |n| super::waits::removes(n, thing, item))}>{words::TAKE_BACK}</button>
+            } else if it.back { <button class="act bare" on:click={press(move |n| if own { n.act_then_type(|d| d.take_back(thing, item)) } else { n.act(|d| d.take_back(thing, item)) })}>{it.back_says()}</button> }
         </div>
     )
 }

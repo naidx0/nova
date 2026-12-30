@@ -284,6 +284,9 @@ pub(crate) enum Made {
     },
 }
 
+/// So long a message says that it was read.
+const READ: Ms = 2_500;
+
 /// A message that the host has not taken yet.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Typed {
@@ -373,6 +376,14 @@ pub(crate) struct Chat {
     unread: BTreeSet<u64>,
     /// What stands at the box and not among the rows, in the order in which it goes.
     listed: Vec<ItemId>,
+    /// Those of them that stand there indeed. The others are on their way into the work, and stand at the end of the talk.
+    boxed: Vec<ItemId>,
+    /// What the person said into the work, as long as nobody has read it.
+    ghosts: Vec<ItemId>,
+    /// The one that the person changes in this window.
+    changing: Option<ItemId>,
+    /// Read since somebody asked last. Then since when that is known.
+    read: Vec<(ItemId, Option<Ms>)>,
     /// They or what they say are others than when somebody asked last.
     relisted: bool,
     /// The command that keeps it from reading what was said, and since when by the clock of this window.
@@ -711,22 +722,6 @@ impl Chat {
 
     pub fn at(&self, n: u64) -> Option<&Item> {
         self.items.get(usize::try_from(n.checked_sub(self.from())?).ok()?)
-    }
-
-    /// The person said this into the work, and its agent has read it there: between two steps, or the turn was cut for it.
-    pub fn steered(&self, id: ItemId) -> bool {
-        let Some(item) = self.item(id) else { return false };
-        let read = matches!(&item.body, Body::Said(it) if it.sent == Sent::Taken && !matches!(it.by, Who::Agent(_)));
-        // One that began its own turn has that right behind it, so nothing is gone through for it.
-        let cut = || {
-            let after = |n: &u64| self.at(*n);
-            let mut behind = (item.n + 1..).map_while(|n| after(&n)).skip_while(|it| it.run.is_none());
-            behind.next().filter(|it| it.run != item.run).is_some_and(|first| {
-                let end = (first.n..).map_while(|n| self.at(n)).find(|it| is_end(it));
-                end.is_some_and(|it| matches!(&it.body, Body::Ended(end) if end.steered == Some(id)))
-            })
-        };
-        read && (item.stands.is_some() || cut())
     }
 
     fn place(&self, id: ItemId) -> Option<usize> {
@@ -1516,9 +1511,17 @@ impl Chat {
         self.unread = unread;
         let listed = self.lists();
         self.relisted |= !listed.is_empty() || !self.listed.is_empty();
-        let was = std::mem::replace(&mut self.listed, listed);
+        let ghosts: Vec<_> = self.queued().into_iter().filter(|id| self.goes_in(*id)).collect();
+        let boxed = listed.iter().filter(|id| !ghosts.contains(id)).copied().collect();
+        self.listed = listed;
+        let had = std::mem::replace(&mut self.ghosts, ghosts);
+        let taken =
+            |id: &ItemId| matches!(self.item(*id).map(|it| &it.body), Some(Body::Said(it)) if it.sent == Sent::Taken);
+        let read: Vec<_> = had.into_iter().filter(|id| !self.ghosts.contains(id) && taken(id)).collect();
+        self.read.extend(read.into_iter().map(|id| (id, None)));
+        let was = std::mem::replace(&mut self.boxed, boxed);
         let other = |a: &[ItemId], b: &[ItemId]| a.iter().filter(|id| !b.contains(id)).copied().collect::<Vec<_>>();
-        let moved = [other(&was, &self.listed), other(&self.listed, &was)].concat();
+        let moved = [other(&was, &self.boxed), other(&self.boxed, &was)].concat();
         let thinks = self.thinks().map(|it| it.id);
         let thought = std::mem::replace(&mut self.thinks, thinks).filter(|it| Some(*it) != thinks);
         if dirty.iter().any(|n| *n < self.sure) {
@@ -1746,7 +1749,7 @@ impl Chat {
         }
         if last == u64::MAX {
             come(&mut new, last);
-            let typed = (END..).zip(self.typed.iter().filter(|it| !self.listed.contains(&it.item.id)));
+            let typed = (END..).zip(self.typed.iter().filter(|it| !self.boxed.contains(&it.item.id)));
             new.extend(typed.map(|(at, it)| slot(u64::MAX, at, it.item.id, Part::Item, !fresh.contains(&it.item.id))));
         }
         self.made.extend(now_made);
@@ -1805,7 +1808,12 @@ impl Chat {
         if !here.is_empty() && last != u64::MAX {
             self.refresh(u64::MAX, u64::MAX, &[], &here);
         }
-        let holds = self.commands().last().map(|it| it.id);
+        // A helper that the turn waits for keeps words waiting as a command does.
+        let step = |i: &&Item| {
+            matches!(&i.body, Body::Call(it)
+                if matches!(it.tool, Tool::Run | Tool::Agent) && it.state == CallState::Running && !it.behind)
+        };
+        let holds = self.turn().filter(step).max_by_key(|it| it.n).map(|it| it.id);
         if self.holds != holds {
             self.holds = holds;
             self.touch_names();
@@ -2150,14 +2158,49 @@ impl Chat {
 
     /// Its words are not in the talk: they are in the list there, or in the box again.
     fn is_at_the_box(&self, item: &Item) -> bool {
-        self.listed.contains(&item.id) || !self.nova && was_taken_back(item)
+        self.boxed.contains(&item.id) || !self.nova && was_taken_back(item)
+    }
+
+    /// Whether this one is said into the work and its agent reads it there. The words that one changes stand at the box.
+    fn goes_in(&self, id: ItemId) -> bool {
+        let Some(item) = self.typed_here(id).map(|it| &it.item).or_else(|| self.item(id)) else { return false };
+        let into = matches!(&item.body, Body::Said(it) if it.sent == Sent::Waiting) && item.run.is_none();
+        self.hears.can.is_none_or(|can| can.steer)
+            && self.changing != Some(id)
+            && !self.waiting.holds(id)
+            && (crate::acts::is_there(item) || into && item.stands.is_none())
+    }
+
+    pub(crate) fn is_ghost(&self, id: ItemId) -> bool {
+        self.ghosts.contains(&id)
+    }
+
+    /// The person changes this one here, or none any more.
+    pub(crate) fn changes(&mut self, item: Option<ItemId>) {
+        if std::mem::replace(&mut self.changing, item) != item {
+            self.refresh(u64::MAX, u64::MAX, &[], &[]);
+        }
+    }
+
+    /// Those that were read a moment ago say so, and no longer.
+    pub(crate) fn reads_now(&mut self, now: Ms) {
+        let new: Vec<_> =
+            self.read.iter_mut().filter(|it| it.1.is_none()).map(|it| (it.1 = Some(now), it.0).1).collect();
+        self.read.retain(|it| it.1.is_some_and(|at| now - at < READ));
+        new.into_iter().for_each(|id| self.touch(id));
+    }
+
+    pub(crate) fn was_read(&self, id: ItemId) -> bool {
+        self.read.iter().any(|it| it.0 == id)
     }
 
     /// What waits at the box. The first of a turn is no such one: it stands in the talk from the press on.
     fn lists(&self) -> Vec<ItemId> {
-        if self.nova {
-            return vec![];
-        }
+        if self.nova { vec![] } else { self.queued() }
+    }
+
+    /// All that the person said and nobody has read, in the order in which it goes.
+    fn queued(&self) -> Vec<ItemId> {
         let mut all: Vec<&Item> = self.unread.iter().filter_map(|n| self.at(*n)).collect();
         let runs = self.turn().any(|i| i.run.is_some() && !is_mine_unread(i));
         let held = all.iter().any(|i| self.waiting.holds(i.id));

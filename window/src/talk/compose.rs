@@ -251,11 +251,15 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                             hand(doc, move |n| fresh::step(n, thing, down));
                         }
                     }
-                    if ev.key == Some(Key::Enter) && !ev.mods.shift && !ev.mods.alt {
+                    if ev.key == Some(Key::Enter) && works && ev.mods.primary && ev.mods.shift && !ev.mods.alt {
+                        ev.prevent();
+                        let own = doc.state::<Answers>(ev.current).and_then(|it| it.own);
+                        hand(doc, move |n| send_as(n, thing, own, Some(How::Next)));
+                    } else if ev.key == Some(Key::Enter) && !ev.mods.shift && !ev.mods.alt {
                         ev.prevent();
                         let own = doc.state::<Answers>(ev.current).and_then(|it| it.own);
                         if works && ev.mods.primary {
-                            hand(doc, move |n| send_as(n, thing, own, Some(How::Next)));
+                            hand(doc, move |n| send_now(n, thing, own));
                         } else if new && ev.mods.primary {
                             open(doc, move |n| send_behind(n, thing));
                         } else {
@@ -673,13 +677,19 @@ pub fn send(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
     send_as(nova, thing, own, None);
 }
 
+/// It leaves the step that it is at and reads this.
+fn send_now(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
+    send(nova, thing, own);
+    nova.act(|d| d.sent_now(thing));
+}
+
 /// Out of a new tab, which stays as an empty one.
 fn send_behind(nova: &mut Nova, thing: ThingId) {
     nova.act(|d| d.begins_behind(thing, true));
     send_as(nova, thing, None, None);
 }
 
-/// `how`: with Enter into the work, and with Ctrl for when it is done.
+/// `how`: with Enter into the work, and with Ctrl and Shift for when it is done.
 pub fn send_as(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>, how: Option<How>) {
     voice::leaves(nova);
     if own.is_none() && names::acts(nova, thing) {

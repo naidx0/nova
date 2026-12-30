@@ -2764,8 +2764,17 @@ impl Desk {
                 it.note = Some(words::left_out(name));
             }
             self.reads(thing, row.id.item, it);
-            if it.note.is_none() && it.to.is_none() && self.chat(thing)?.steered(row.id.item) {
-                it.note = Some(words::STEERED.into());
+            let chat = self.chat(thing)?;
+            if chat.is_ghost(row.id.item)
+                && let Some(waits) = self.said_one(thing, row.id.item)
+            {
+                it.ghost = true;
+                if !it.again {
+                    it.note = Some(waits.away.unwrap_or(waits.short.unwrap_or(words::ON_ITS_WAY).into()));
+                }
+                (it.back, it.now) = (waits.changes, waits.now);
+            } else if it.note.is_none() && chat.was_read(row.id.item) {
+                it.note = Some(words::READ.into());
             }
         }
         Some(row)
@@ -2824,6 +2833,8 @@ impl Desk {
             let after = chat.held.filter(|(_, since)| since + MOVES <= self.now).map(|it| it.0);
             chat.hears(chat::Hears { can, after });
             let waiting = self.thing(self.chats[at].thing).map(|it| it.waiting.clone()).unwrap_or_default();
+            let now = self.now;
+            self.chats[at].reads_now(now);
             if self.chats[at].waits(&waiting) {
                 self.show(Show::Box(self.chats[at].thing));
             }

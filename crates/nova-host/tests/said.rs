@@ -887,6 +887,104 @@ async fn sent_now_it_goes_into_the_turn_when_its_agent_takes_it() {
     assert!(p.told.try_recv().is_err(), "nothing was stopped");
 }
 
+/// It is named while it still waits, or in the moment in which it is handed over. A step that runs would hold it up, so its
+/// program is asked for it back, and the turn makes way.
+#[tokio::test]
+async fn sent_now_a_step_does_not_hold_it_up_however_soon_that_is_said() {
+    for pause in [0, 0, 0, 1, 2, 5, 20] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", NONE);
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "first").await;
+        let mut p = programs.next().await;
+        let first = p.begin().await;
+        let (second, act) = say_now(thing, "second");
+        w.ok(act).await;
+        w.wait(pause).await;
+        w.ok(Act::SendNow { item: second }).await;
+        let told = p.hear().await;
+        let Tell::Steer { key, .. } = told else { panic!("{pause}: {told:?}") };
+        assert_eq!(p.hear().await, Tell::TakeBack { key: key.clone() }, "{pause}");
+        p.tell(Event::Steered { key, taken: false }).await;
+        assert_eq!(p.hear().await, Tell::Stop, "{pause}");
+        p.end(first, Why::Stopped).await;
+        let told = p.hear().await;
+        let Tell::Say { key, text, .. } = told else { panic!("{pause}: {told:?}") };
+        assert_eq!(text, "second", "{pause}");
+        p.tell(Event::Began(Some(key.clone()))).await;
+        p.end(key, Why::Done).await;
+        w.ended(thing, 2).await;
+        assert_eq!(w.sent(second), Some(Sent::Taken), "{pause}");
+    }
+}
+
+/// Claude Code moves a long command behind its turn and reads the words after that, within about a second. The turn is not
+/// stopped before, whether it can give words back or not, and whether it had them already when they were to be read now.
+#[tokio::test]
+async fn sent_now_its_program_has_the_time_to_move_a_command_behind_the_turn() {
+    let one = async |name: &'static str, pause: Option<u64>| {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new(name, NONE);
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let thing = w.thread_with(pick_of(name)).await;
+        w.say(thing, "first").await;
+        let mut p = programs.next().await;
+        let first = p.begin().await;
+        let (second, act) = say_now(thing, "second");
+        w.ok(act).await;
+        let mut told = None;
+        match pause {
+            Some(pause) => w.wait(pause).await,
+            None => told = Some(p.hear().await),
+        }
+        w.ok(Act::SendNow { item: second }).await;
+        let told = if let Some(told) = told { told } else { p.hear().await };
+        let Tell::Steer { key, .. } = told else { panic!("{name}, {pause:?}: {told:?}") };
+        w.wait(1_000).await;
+        assert!(p.told.try_recv().is_err(), "{name}, {pause:?}: it has its time");
+        p.tell(Event::Steered { key, taken: true }).await;
+        w.until("it was read", |w| w.sent(second) == Some(Sent::Taken)).await;
+        w.wait(1_000).await;
+        assert!(p.told.try_recv().is_err(), "{name}, {pause:?}: nothing is stopped for what was read");
+        p.end(first, Why::Done).await;
+        w.ended(thing, 1).await;
+        assert_eq!(w.ends(thing), [Why::Done], "{name}, {pause:?}");
+    };
+    for name in ["a", "keeps"] {
+        for pause in [Some(0), Some(1), Some(5), Some(20), None] {
+            one(name, pause).await;
+        }
+    }
+}
+
+/// One that never says that it read them, and cannot give them back, makes way when its time is over.
+#[tokio::test]
+async fn sent_now_a_turn_that_does_not_read_is_stopped_when_its_time_is_over() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("keeps", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("keeps")).await;
+    w.say(thing, "first").await;
+    let mut p = programs.next().await;
+    p.begin().await;
+    let (second, act) = say_now(thing, "second");
+    w.ok(act).await;
+    let told = p.hear().await;
+    assert!(matches!(told, Tell::Steer { .. }), "{told:?}");
+    let began = std::time::Instant::now();
+    w.ok(Act::SendNow { item: second }).await;
+    // A second press does not begin the time again.
+    w.wait(700).await;
+    w.ok(Act::SendNow { item: second }).await;
+    assert_eq!(p.hear().await, Tell::Stop);
+    let took = began.elapsed().as_millis();
+    assert!((1_400..2_100).contains(&took), "{took} ms");
+}
+
 /// How often it was told since it was asked last that its turn is over. A message may be on its way to it meanwhile.
 fn over(p: &mut Program) -> usize {
     let mut all = vec![];

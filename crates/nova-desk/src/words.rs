@@ -865,10 +865,11 @@ pub const READS_SOON: &str = "Reads it after this step";
 pub const AFTER_STEP: &str = "After this step";
 /// The same where nobody has seen yet when it reads.
 pub const SENT: &str = "Sent";
-/// Under one that was said into the work, once it is read.
-pub const STEERED: &str = "Steered";
-/// What that is.
-pub const WHAT_STEERED: &str = "It read this and went on";
+/// Under one that was said into the work, until it is read, and for a moment then.
+pub const ON_ITS_WAY: &str = "On its way";
+pub const READ: &str = "Read";
+/// What "Send now" is called there: it is sent, and a step keeps it from being read.
+pub const READ_NOW: &str = "Read now";
 /// What "Send now" does.
 pub const WHAT_NOW: &str = "It leaves this step and reads it";
 /// Under one that this command keeps it from.

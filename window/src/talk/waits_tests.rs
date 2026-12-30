@@ -398,3 +398,58 @@ fn film_of_what_waits_at_the_box() {
     films(&mut s);
     films(&mut s);
 }
+
+/// Sixty pictures a second, in a folder: `ffmpeg` makes the film. `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "a film"]
+fn film_of_words_on_their_way() {
+    let plays = serde_json::json!({
+        "Why is the receipt one cent off?": "between\nthink The till and the receipt round in two places.\nsay I read both places first, then I change the one that rounds twice.\nread src/till.ts, src/receipt.ts\nhold\nsay The receipt rounds each line and adds then. I put one function in the place of both.\nrun npm test\nwait",
+        "Leave the tests and look at the shop first": "say I leave the tests and look at the shop.\nrun npm run shop\nwait",
+    });
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("plays.json"), plays.to_string()).unwrap());
+    s.window.ui.set_viewport(1000.0, 760.0, 2.0);
+    s.say("Why is the receipt one cent off?");
+    s.until("it works", |s| s.says(".talk").contains("rounds twice"));
+    s.run(900.0);
+    let mut n = 0;
+    let mut rolls = |s: &mut Screen, seconds: f64| {
+        for _ in 0..(seconds * 60.0) as usize {
+            s.pictures.invalidate();
+            s.frame_at(s.now + 1000.0 / 60.0);
+            s.shot(&format!("ghost-{n:04}"));
+            n += 1;
+        }
+    };
+    let none = Modifiers::default();
+    let types = |s: &mut Screen, rolls: &mut dyn FnMut(&mut Screen, f64), text: &str| {
+        for part in text.split_inclusive(' ') {
+            s.types(part);
+            rolls(s, 0.07);
+        }
+        rolls(s, 0.25);
+    };
+    rolls(&mut s, 0.5);
+    types(&mut s, &mut rolls, "Look at the tax as well, it rounds too");
+    s.key(Key::Enter, none);
+    rolls(&mut s, 1.6);
+    types(&mut s, &mut rolls, "And write down in the notes what you changed");
+    s.key(Key::Enter, none);
+    rolls(&mut s, 1.6);
+    // The second is wanted back.
+    let last = *s.all(".row-mine.is-ghost").last().unwrap();
+    s.over(last);
+    rolls(&mut s, 0.8);
+    let back = *s.window.ui.query_all_in(last, ".arrives .act").unwrap().last().unwrap();
+    s.press_with(back, PointerButton::Primary);
+    rolls(&mut s, 1.4);
+    s.over_nothing();
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it was read", |s| s.all(".row-mine.is-ghost").is_empty());
+    rolls(&mut s, 3.4);
+    types(&mut s, &mut rolls, "Leave the tests and look at the shop first");
+    s.key(Key::Enter, Modifiers { primary: true, ..none });
+    rolls(&mut s, 0.8);
+    s.until("it left its step for it", |s| s.says(".talk").contains("I leave the tests"));
+    rolls(&mut s, 3.0);
+}

@@ -13538,3 +13538,40 @@ fn renaming_a_folder_alone_does_not_make_a_group() {
     w.rest();
     assert!(w.app.desk.own_groups().is_empty(), "{:?}", left(&w));
 }
+
+/// Words said into the work stand in the talk. Once a step does not make way for them they say so, and can be read now: a
+/// helper that the turn waits for keeps them as a command does.
+#[test]
+fn words_on_their_way_say_that_a_step_keeps_them() {
+    for tool in [Tool::Run, Tool::Agent] {
+        let (mut w, t, run) = at_work(true, true);
+        let call = Call { tool: tool.clone(), target: "npm test".into(), state: CallState::Running, ..Call::default() };
+        let step = w.all[0].item(t, run, Body::Call(call.clone()));
+        w.all[0].write(vec![], vec![step]);
+        let step = w.all[0].file.items[&t].last().unwrap().clone();
+        w.rest();
+        says_to(&mut w, t, "The milk.");
+        w.rest();
+        becomes(&mut w, t, "The milk.", run, Sent::Starting, Some(3));
+        let ghost = |w: &World| {
+            let all = w.rows(t);
+            all.iter().find_map(|it| {
+                if let Is::Said(it) = it
+                    && it.ghost
+                {
+                    Some((it.note.clone().unwrap(), it.now))
+                } else {
+                    None
+                }
+            })
+        };
+        assert_eq!(ghost(&w), Some(("On its way".to_owned(), false)), "{tool:?}: it may still make way");
+        assert!(w.app.desk.at_the_box(t).is_empty(), "it stands in one place");
+        w.app.now += 3_000;
+        w.act();
+        assert_eq!(ghost(&w), Some(("After this step".to_owned(), true)), "{tool:?}");
+        w.all[0].write(vec![], vec![Item { body: Body::Call(Call { state: CallState::Done, ..call }), ..step }]);
+        w.rest();
+        assert_eq!(ghost(&w), Some(("On its way".to_owned(), false)), "{tool:?}: it is over");
+    }
+}
