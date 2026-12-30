@@ -946,7 +946,16 @@ fn script(text: &str) -> String {
 }
 
 impl Talk {
+    /// Until nobody has it any more. As with the real ones, its end is heard once what it held is gone too.
     async fn go(mut self) {
+        self.works().await;
+        #[cfg(unix)]
+        for held in &mut self.held {
+            _ = held.kill().await;
+        }
+    }
+
+    async fn works(&mut self) {
         loop {
             let (key, text) = if self.waits.is_empty() {
                 match self.told.recv().await {
@@ -1271,8 +1280,10 @@ impl Talk {
                     self.words(&proof.unwrap_or_default()).await?;
                 }
                 "sleep" => self.rest(Some(count)).await?,
+                // Until the test says so, with a file of this name. More than one has a name each.
                 "hold" => {
-                    while !self.log.0.with_file_name("go").exists() {
+                    let name = if rest.is_empty() { "go" } else { rest };
+                    while !self.log.0.with_file_name(name).exists() {
                         self.rest(Some(20)).await?;
                     }
                 }
