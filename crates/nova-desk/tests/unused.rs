@@ -314,6 +314,23 @@ fn a_session_that_is_settled_by_hand_leaves_the_pages_that_the_person_opened() {
     assert!(w.app.desk.tab().unwrap().tools(pane).is_empty());
 }
 
+#[test]
+fn one_of_two_side_by_side_is_settled_and_the_person_stays_with_the_other() {
+    let (mut w, [tax, _, stock]) = three();
+    let site = Kind::Page { url: "https://shop.example".into(), profile: Profile::Mine };
+    w.app.desk.page_beside(stock, site, "Mine");
+    w.rest();
+    let mine = w.app.desk.tab().unwrap().views().into_iter().filter_map(View::thing).find(|it| *it != stock).unwrap();
+    let pane = w.app.desk.tab().unwrap().pane_of(View::Thing(stock)).unwrap();
+    w.app.desk.put_down(Hold::Thing(tax), Onto::Pane(pane, Side::Left));
+    w.rest();
+    let tab = w.app.desk.tab().unwrap().id;
+    w.app.desk.settle(stock, true);
+    w.rest();
+    assert_eq!((w.app.desk.tab().unwrap().id, w.app.desk.tab().unwrap().views()), (tab, vec![View::Thing(tax)]));
+    assert!(w.app.desk.has_tab(View::Thing(mine)));
+}
+
 /// The rows at which a talk begins where the person had read.
 fn back(w: &World) -> Vec<(ThingId, usize)> {
     let at = |it: &Show| if let Show::On { thing, row } = it { Some((*thing, *row)) } else { None };
