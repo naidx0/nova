@@ -811,12 +811,12 @@ async fn a_new_session_gets_its_project_and_model_and_one_looks_into_what_was_do
     assert_eq!(here["project"], "Print", "what stands under its name: {here}");
     let fold = screen["rows"].as_array().unwrap().iter().find(|it| it["fold"].is_string()).unwrap();
     phone.press(json!({"action":"unfold","thread":id,"row":fold["id"]}));
-    // Commands that stand together are one line first, which says what failed.
+    // What failed has a line of its own, which says how.
     let kind =
-        phone.screen()["rows"].as_array().unwrap().iter().find(|it| it["line"] == "Ran 2 commands").cloned().unwrap();
+        phone.screen()["rows"].as_array().unwrap().iter().find(|it| it["line"] == "Ran the tests").cloned().unwrap();
     assert_eq!(
         (&kind["result"], &kind["wrong"], &kind["inside"], &kind["open"]),
-        (&json!("1 failed"), &json!(true), &json!(1), &json!(false))
+        (&json!("2 failed"), &json!(true), &json!(2), &json!(false))
     );
     phone.press(json!({"action":"unfold","thread":id,"row":kind["id"]}));
     let of = |v: &Value| v["rows"].as_array().unwrap().iter().find(|it| it["thing"] == "npm test").cloned();
@@ -1344,6 +1344,7 @@ async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
     };
     open(&mut phone, &|it| it["fold"].is_string());
     open(&mut phone, &|it| it["line"] == "Build it");
+    open(&mut phone, &|it| it["line"] == "Built it");
     let rows = rows(&mut phone);
     println!("ROWS {}", json!(rows));
     let step = rows.iter().find(|it| it["thing"] == "npm run build").unwrap();

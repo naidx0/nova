@@ -1,4 +1,4 @@
-//! The work of an agent as one run: a head, its last five steps, and what came before them in one line.
+//! The work of an agent as it goes on: the newest three things that it does, and all that came before them in one line.
 
 use nova_model::{Body, Call, CallState, Down, Item, ItemId, Tool};
 
@@ -45,102 +45,94 @@ fn high(s: &mut Screen, what: &str, says: &str) -> f32 {
 
 const PICTURES: usize = 48;
 
-/// Its five lines stay as high for the hundredth step, and the head does not move while they pass.
+/// The line for all that came before, and the lines of what it does now.
+fn shown(s: &Screen) -> (String, usize) {
+    (s.says(".told-quiet"), s.all(".told-now:not(.bye)").len())
+}
+
+/// Its three lines stay as high for the hundredth step, and the line over them does not move while they pass.
 #[test]
-fn one_more_step_moves_the_others_up_and_not_the_head() {
+fn one_more_step_moves_the_others_up_and_not_the_line_over_them() {
     let (mut s, mut n) = works(9);
-    assert_eq!((s.all(".row-run").len(), s.says(".row-older"), s.all(".row-work").len()), (1, "+4".into(), 5));
-    let head = high(&mut s, ".row-run", "Working");
-    let mut from = high(&mut s, ".row-work", "part-8.ts");
+    assert_eq!((s.all(".row-live").len(), shown(&s)), (1, ("Read 6 files".into(), 3)));
+    let head = high(&mut s, ".told-quiet", "Read");
+    let mut from = high(&mut s, ".told-now:not(.bye)", "part-8.ts");
     for step in 9..12 {
         comes(&mut s, n, read(step));
         n += 1;
         let mut way = vec![];
         for _ in 0..PICTURES {
             s.moment();
-            assert!((high(&mut s, ".row-run", "Working") - head).abs() < 0.6);
-            way.push(high(&mut s, ".row-work", &format!("part-{}.ts", step - 1)));
+            assert!((high(&mut s, ".told-quiet", "Read") - head).abs() < 0.6);
+            way.push(high(&mut s, ".told-now:not(.bye)", &format!("part-{}.ts", step - 1)));
         }
         println!("{from} {way:?}");
         assert!((way[0] - from).abs() < 8.0, "it sets out from where it stood: {from} {way:?}");
         assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6 && it[0] - it[1] < 12.0), "in one movement: {way:?}");
         assert!(from - way[PICTURES - 1] > 20.0);
-        from = high(&mut s, ".row-work", &format!("part-{step}.ts"));
+        // A line stands for a moment before the next one comes.
+        s.run(400.0);
+        assert_eq!(shown(&s), (format!("Read {} files", step - 2), 3));
+        from = high(&mut s, ".told-now:not(.bye)", &format!("part-{step}.ts"));
     }
 }
 
-/// It speaks: the five go into their one line, and the words come up into the room in one movement.
+/// It speaks: the three go into their one line, and the words come up into the room in one movement.
 #[test]
 fn a_run_that_is_over_gives_its_room_back_in_one_movement() {
     let (mut s, n) = works(9);
-    let head = high(&mut s, ".row-run", "Working");
+    let head = high(&mut s, ".told-quiet", "Read 6 files");
     comes(&mut s, n, words("Now I know."));
     let mut way = vec![];
     for _ in 0..PICTURES {
         s.moment();
-        assert!((high(&mut s, ".row-rest", "Read 9 files") - head).abs() < 0.6, "its line stands where the head stood");
+        assert!((high(&mut s, ".told-quiet", "Read 9 files") - head).abs() < 0.6, "the line stands where it stood");
         way.push(high(&mut s, ".answer", "Now I know."));
     }
     println!("{head} {way:?}");
-    assert!(way[0] - way[PICTURES - 1] > 100.0, "it comes from below: {way:?}");
+    assert!(way[0] - way[PICTURES - 1] > 60.0, "it comes from below: {way:?}");
     assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6), "in one movement: {way:?}");
-    assert_eq!(s.all(".row-run, .row-older, .row-work").len(), 0);
+    assert_eq!(s.all(".row-live, .row-work").len(), 0);
 }
 
-/// The second step gives the first one a head. What is over both goes up for it, and the first step never goes down.
+/// The first line of what it does has the room of three, and of the line that counts what came before. So nothing makes room
+/// for the second one or for that line: not in a long talk, and not in one that does not fill its page.
 #[test]
-fn the_first_step_stays_where_it_is_when_it_gets_a_head() {
-    let (mut s, n) = works(1);
-    let was = high(&mut s, ".row-work", "part-0.ts");
-    comes(&mut s, n, read(1));
-    let mut way = vec![];
-    for _ in 0..PICTURES {
-        s.moment();
-        let scroll = s.one(".talk-scroll");
-        way.push([
-            high(&mut s, ".row-work", "part-0.ts"),
-            high(&mut s, ".row-run", "Working"),
-            s.window.ui.node(scroll).scroll.y,
-        ]);
+fn the_first_step_stays_where_it_is_until_the_fourth_comes() {
+    for long in [true, false] {
+        let (mut s, mut n) = if long {
+            works(1)
+        } else {
+            let mut s = Screen::new();
+            s.window.ui.set_viewport(1000.0, 700.0, 1.0);
+            s.window.rate.screen = 120.0;
+            s.say("say Good");
+            s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+            hears(&mut s, [words("I look."), read(0)]);
+            s.run(1200.0);
+            (s, 3)
+        };
+        let said = high(&mut s, ".answer", "I look.");
+        let was = high(&mut s, ".told-now:not(.bye)", "part-0.ts");
+        for step in 1..3 {
+            comes(&mut s, n, read(step));
+            n += 1;
+            for _ in 0..PICTURES * 2 {
+                s.moment();
+                let now = [high(&mut s, ".answer", "I look."), high(&mut s, ".told-now:not(.bye)", "part-0.ts")];
+                assert!((now[0] - said).abs() < 0.6 && (now[1] - was).abs() < 0.6, "{said} {was} {now:?}, long: {long}");
+            }
+        }
+        comes(&mut s, n, read(3));
+        for _ in 0..PICTURES * 2 {
+            s.moment();
+            assert!((high(&mut s, ".answer", "I look.") - said).abs() < 0.6, "what was said stays");
+        }
+        assert_eq!(shown(&s), ("Read part-0.ts".into(), 3));
+        // The newest three are where three stood, and the first one went up into its line.
+        let (line, first) = (high(&mut s, ".told-quiet", "part-0.ts"), high(&mut s, ".told-now:not(.bye)", "part-1.ts"));
+        assert!((first - was).abs() < 0.6 && was - line > 20.0 && was - line < 40.0, "{line} {first} {was}");
     }
-    println!("{was} {way:?}");
-    assert!((way[0][0] - was).abs() < 4.0, "{was} {way:?}");
-    assert!(way.windows(2).all(|it| it[1][0] <= it[0][0] + 0.6), "it goes up and never down: {way:?}");
-    s.run(600.0);
-    let (head, first) = (high(&mut s, ".row-run", "Working"), high(&mut s, ".row-work", "part-0.ts"));
-    assert!(first - head > 20.0 && first - head < 40.0, "{head} {first}");
-}
-
-/// A talk that does not fill its page has nowhere to go up to. What was said stays, and the step goes down once, in one
-/// movement, as its head comes.
-#[test]
-fn in_a_short_talk_the_first_step_goes_down_for_its_head_and_nothing_else_moves() {
-    let mut s = Screen::new();
-    s.window.ui.set_viewport(1000.0, 700.0, 1.0);
-    s.window.rate.screen = 120.0;
-    s.say("say Good");
-    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
-    hears(&mut s, [words("I look."), read(0)]);
-    s.run(1200.0);
-    let (said, was) = (high(&mut s, ".answer", "I look."), high(&mut s, ".row-work", "part-0.ts"));
-    let edge = |s: &mut Screen| {
-        let line = s.all(".row-work .work-line")[0];
-        s.window.ui.rect_now(line).raw().x
-    };
-    let mut aside = edge(&mut s);
-    comes(&mut s, 3, read(1));
-    let mut way = vec![was];
-    for _ in 0..PICTURES {
-        s.moment();
-        assert!((high(&mut s, ".answer", "I look.") - said).abs() < 0.6, "what was said stays");
-        way.push(high(&mut s, ".row-work", "part-0.ts"));
-        let x = edge(&mut s);
-        assert!(x > aside - 0.6 && x - aside < 13.0, "it goes in under its head, and does not jump: {aside} {x}");
-        aside = x;
-    }
-    let far = way[PICTURES] - was;
-    assert!(far > 20.0 && far < 40.0, "{way:?}");
-    assert!(way.windows(2).all(|it| it[1] > it[0] - 0.6 && it[1] - it[0] < far / 2.0), "in one movement: {way:?}");
 }
 
 /// Who reads further up sees nothing move while it works, and none when it is over.
@@ -173,7 +165,7 @@ fn with_less_movement_a_run_changes_in_one_picture() {
     s.window.ui.set_reduced_motion(true);
     s.run(100.0);
     comes(&mut s, n, read(9));
-    let way: Vec<_> = (0..12).map(|_| (s.moment(), high(&mut s, ".row-work", "part-9.ts")).1).collect();
+    let way: Vec<_> = (0..12).map(|_| (s.moment(), high(&mut s, ".told-now:not(.bye)", "part-9.ts")).1).collect();
     assert!(way[1..].iter().all(|it| (it - way[1]).abs() < 0.6), "{way:?}");
     comes(&mut s, n + 1, words("Now I know."));
     // Nothing moves, so nothing but the news itself asks for a picture, and the list builds what comes into sight one later.
@@ -188,26 +180,28 @@ fn a_helper_ends_where_the_other_steps_end() {
     let (mut s, n) = works(3);
     let (tool, target) = (Tool::Agent, "Check the prices".into());
     comes(&mut s, n, Body::Call(Call { tool, target, state: CallState::Done, ..Call::default() }));
+    // Those before it are in their line now, and this one stands under it.
+    comes(&mut s, n + 1, read(9));
     s.run(600.0);
     let mut ends = |what: &str| {
         let it = s.rect(s.all(what)[0]);
         it[0] + it[2]
     };
-    let (helper, step) = (ends(".row-work .helped"), ends(".row-work .work-head"));
+    let (helper, step) = (ends(".row-work .helped"), ends(".told-now:not(.bye)"));
     assert!((helper - step).abs() < 0.6, "{helper} and {step}");
 }
 
-/// The head opens into all steps, and so does what came before the last ones. The next press is as before.
+/// The line opens into all steps that it counts, and what goes on stands under them. The next press is as before.
 #[test]
-fn a_press_shows_all_steps_and_the_next_the_last_ones() {
+fn a_press_shows_all_steps_before_the_last_ones_and_the_next_puts_them_away() {
     let (mut s, _) = works(9);
-    for what in [".row-run .took", ".row-older .work-line"] {
-        s.press(what);
+    for _ in 0..2 {
+        s.press(".told-quiet");
         s.run(500.0);
-        assert_eq!((s.all(".row-work").len(), s.all(".row-older").len()), (9, 0), "{what}");
-        s.press(".row-run .took");
+        assert_eq!((s.all(".told-step").len(), shown(&s)), (6, ("Read 6 files".into(), 3)));
+        s.press(".told-quiet");
         s.run(500.0);
-        assert_eq!((s.all(".row-work").len(), s.says(".row-older")), (5, "+4".into()), "{what}");
+        assert_eq!((s.all(".told-step").len(), shown(&s)), (0, ("Read 6 files".into(), 3)));
     }
 }
 
