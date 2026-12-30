@@ -1,6 +1,6 @@
 # Nova without a window
 
-For a Linux server, or a spare computer that stays on. The agents work there, and you sit at Nova on your own Mac or Windows computer: you start sessions, watch them live, answer what they ask and get the work back. They go on while your own computer sleeps.
+For a Linux server, or a spare computer that stays on, with an x86 or an arm processor of 64 bits. The agents work there, and you sit at Nova on your own Mac or Windows computer: you start sessions, watch them live, answer what they ask and get the work back. They go on while your own computer sleeps.
 
 ## Put it there
 
