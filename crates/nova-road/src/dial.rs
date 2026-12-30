@@ -490,7 +490,15 @@ pub(crate) async fn enter<F: Future<Output = io::Result<()>>>(
                         }
                         // A slow path can outlast the wait for the proof or for Hello.
                         // Only an ordinary close is retryable. A refusal ends the call.
-                        Some(ConnectionError::ApplicationClosed(close)) => close.error_code.into_inner() == 0,
+                        Some(ConnectionError::ApplicationClosed(close)) if close.error_code.into_inner() != 0 => {
+                            let said = error.kind() == io::ErrorKind::PermissionDenied;
+                            return Err(if said {
+                                error
+                            } else {
+                                io::Error::new(io::ErrorKind::ConnectionRefused, error)
+                            });
+                        }
+                        Some(ConnectionError::ApplicationClosed(_)) => true,
                         _ => false,
                     };
                     if !retry || error.kind() == io::ErrorKind::PermissionDenied {
