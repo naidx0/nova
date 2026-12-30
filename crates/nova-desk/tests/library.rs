@@ -182,6 +182,35 @@ fn an_older_nova_that_has_no_older_ones_to_give_is_done_without() {
     w.rest();
     assert_eq!(w.whole().len(), 200 + 300);
     assert_eq!(w.app.desk.library_from(), None);
+    assert_eq!(w.app.desk.library_short(), Some("PC"), "it is said that there is more");
+    // It was updated meanwhile.
+    w.all[0].made_old = false;
+    w.again();
+    assert_eq!((w.whole().len(), w.app.desk.library_short()), (300 + 300, None));
+}
+
+/// With no more than one part there is nothing that an older one could keep back.
+#[test]
+fn an_older_nova_with_few_things_is_not_said_to_have_more() {
+    let mut w = World::new(&[(0..5).rev().collect()]);
+    w.all[0].made_old = true;
+    w.app.desk.ask_library();
+    w.rest();
+    assert_eq!((w.whole().len(), w.app.desk.library_short()), (5, None));
+}
+
+/// Of a computer that is away only the names are known here.
+#[test]
+fn it_is_said_whose_files_were_not_looked_through() {
+    let mut w = World::new(&[vec![1], vec![2]]);
+    let on = Some((HostId::new(), "Studio".to_owned()));
+    w.all[0].made[0].on = on;
+    w.app.desk.ask_library();
+    w.rest();
+    assert!(w.app.desk.find_misses().is_empty(), "nobody looks for anything");
+    w.app.desk.find_made("tea");
+    w.rest();
+    assert_eq!(w.app.desk.find_misses(), ["Studio"]);
 }
 
 /// Code is not shown, but what is older than it is.

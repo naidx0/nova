@@ -754,7 +754,7 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         Some(it @ (Key::Enter | Key::Escape | Key::Up | Key::Down | Key::Left | Key::Right)) => it,
         Some(Key::Char(c @ ('1'..='9' | 'X'))) => Key::Char(c),
         Some(Key::Delete | Key::Backspace) if here("#take-all") && !elsewhere => Key::Char('e'),
-        Some(Key::Char('/')) if set.is_none() && here("#find-came") => Key::Char('/'),
+        Some(Key::Char('/')) if set.is_none() && here("#find-came, #find-made") => Key::Char('/'),
         Some(Key::Char(c)) if "jkezuxls".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
         // Other letters are not for the box that is behind the settings.
         _ => return set.is_some() && matches!(ev.key, Some(Key::Char(_))),
@@ -765,9 +765,7 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         let more = ev.mods.shift;
         let piece = focused.and_then(|it| library::piece_of(doc, it));
         hand(doc, move |n| {
-            if let Some(piece) = piece {
-                library::stands_at(n, piece);
-            }
+            library::stands_at(n, piece);
             pressed(n, is, more)
         });
     }
@@ -1114,6 +1112,9 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         if nova.desk.find_due() {
             nova.act(Desk::find_again);
         }
+    }
+    if only != Some(Only::Library) || nova.desk.front() != View::Control {
+        library::closes(nova);
     }
     // What came in is asked for while it shows.
     let mut came = None;

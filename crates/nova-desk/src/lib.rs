@@ -373,6 +373,8 @@ pub(crate) struct Host {
     library_to: Option<own::Last>,
     /// The older ones are here, and are looked at once more from here on: some may be gone since.
     library_again: Option<own::Last>,
+    /// An older Nova is there. It has more, and cannot say what.
+    library_short: bool,
     /// What the engine found there for these words.
     found: (String, Vec<nova_model::Piece>),
     /// Something can have been made there that the other computers have to hear of.
@@ -1590,6 +1592,7 @@ impl Desk {
                 self.show(Show::Control);
             }
             (Asked::LibraryAfter(after), got) => {
+                self.hosts[h].library_short = matches!(&got, Err(no) if no.code == nova_model::NoCode::Invalid);
                 self.older_library_came(h, after, if let Ok(Got::Library(all)) = got { Some(all) } else { None });
                 self.show(Show::Control);
             }

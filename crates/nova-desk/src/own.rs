@@ -1,11 +1,11 @@
 //! What the person makes of Nova, and what Nova made for them. The first is the same on all their computers and goes the
 //! way of what is remembered; the second each computer gathers from its own talks.
 
-use crate::{Asked, Desk, Host};
+use crate::{Asked, Desk, Host, Reach};
 use nova_model::{Act, Get, ItemId, LIBRARY, Made, MemoryId, Ms, Piece, PieceId, Thing, ThingId};
 use std::{
     cmp::Reverse,
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     hash::{Hash, Hasher},
 };
 
@@ -62,6 +62,7 @@ impl Desk {
             Some((at, _)) if newest.is_some_and(|it| it >= at) => host.library_again = last,
             _ => (host.library_to, host.library_again) = (last, None),
         }
+        host.library_short &= last.is_some();
         self.library_between(h, Ms::MAX, last, all);
     }
 
@@ -151,6 +152,25 @@ impl Desk {
     pub fn library_waits(&self) -> Option<&str> {
         let waits = self.own_here().into_iter().find(|h| self.hosts[*h].library.is_none());
         waits.map(|h| &*self.hosts[h].name)
+    }
+
+    /// The first one that has more than its older Nova can say, by its name.
+    pub fn library_short(&self) -> Option<&str> {
+        self.own_here().into_iter().find(|h| self.hosts[*h].library_short).map(|h| &*self.hosts[h].name)
+    }
+
+    /// Those that are away while the person looks for something: of their files only the names are known here.
+    pub fn find_misses(&self) -> Vec<&str> {
+        if self.seeks_made.trim().is_empty() {
+            return vec![];
+        }
+        let away = |(h, it): (usize, &'_ Piece)| match &it.on {
+            Some((on, _)) => !self.hosts.iter().any(|host| host.id == Some(*on) && host.reach == Reach::Here),
+            None => self.hosts[h].reach != Reach::Here,
+        };
+        let all = self.library().into_iter().filter(|it| away(*it));
+        let names: BTreeSet<_> = all.map(|(h, it)| it.on.as_ref().map_or(&*self.hosts[h].name, |on| &on.1)).collect();
+        names.into_iter().collect()
     }
 
     fn gathers<'a>(&'a self, of: impl Fn(&'a Host) -> &'a [Piece]) -> Vec<(usize, &'a Piece)> {

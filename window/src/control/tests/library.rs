@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use nova_desk::View;
 use nova_model::{
-    Down, Got, HostId, ItemId, LIBRARY, Made, Ms, PROTOCOL, Piece, PieceId, Row, StartId, ThingId, files,
+    Down, Got, HostId, ItemId, LIBRARY, Made, Ms, No, NoCode, PROTOCOL, Piece, PieceId, Row, StartId, ThingId, files,
 };
 use stencil_ui::{InputEvent, Key, Modifiers, PointerButton, ScrollPhase};
 
@@ -845,6 +845,41 @@ fn what_cannot_be_drawn_has_its_sign_and_a_long_name_ends_in_its_card() {
             }
         }
     }
+}
+
+/// The other computer has an older Nova, which knows only the newest. That it has more is said, in one line.
+#[test]
+fn it_says_that_an_older_nova_has_more_than_it_can_show() {
+    let (mut s, _) = talk();
+    let all = things(&mut s, LIBRARY);
+    opens(&mut s);
+    studio(&mut s);
+    says(&mut s, all);
+    s.until("the cards", |s| !s.all(".piece").is_empty());
+    s.window.nova.act(|d| {
+        (1..5_000).for_each(|id| {
+            let no = No { code: NoCode::Invalid, words: "Update Nova on that computer.".into() };
+            d.hear("other", Down::Got { id, got: Err(no) });
+        })
+    });
+    s.run(300.0);
+    assert_eq!(s.says(".library-lacks"), "There is more on Studio. Update Nova there to see it.");
+    assert!(!s.all(".piece").is_empty(), "the newest stand there as before");
+}
+
+/// Its small pictures go with the page, and come again with it.
+#[test]
+fn closed_it_keeps_no_small_pictures() {
+    let (mut s, maker) = talk();
+    let all = things(&mut s, 30);
+    library(&mut s, &all, 30);
+    let any = |s: &Screen| crate::files::tests::has_small(s, "library-");
+    s.until("the pictures", any);
+    s.window.nova.act(|d| d.go_to(maker, None));
+    s.run(300.0);
+    assert!(!any(&s), "nobody sees them");
+    s.window.nova.act(|d| d.go(View::Control));
+    s.until("they are there again", any);
 }
 
 /// With the keys alone: to a card, into the search and a menu, and back to that card. Opened, one comes back to it, too.

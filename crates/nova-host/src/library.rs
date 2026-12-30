@@ -4,7 +4,7 @@
 use crate::{
     Host,
     decisions::{shared, topics},
-    foreign, memory,
+    disks, foreign, memory,
     tools::{Me, ago, did, plain, refuse},
     words,
 };
@@ -273,7 +273,9 @@ impl Host {
     pub fn library(self: &Arc<Self>, after: Option<(Ms, PieceId)>, count: usize) -> Result<Vec<Piece>> {
         // A disk that is back.
         let lost = self.write(Keep::Soon, |w| w.lost())?;
-        for place in lost.iter().filter(|it| files::file_path(it).is_some_and(|it| Path::new(&it).exists())) {
+        for place in
+            lost.iter().filter(|it| files::file_path(it).is_some_and(|it| disks::there(Path::new(&it)) == Some(true)))
+        {
             self.write(Keep::Soon, |w| w.lies(place, true))?;
         }
         let list = || {
@@ -376,9 +378,12 @@ pub fn sees(w: &mut Write, thing: ThingId, it: &Piece) -> Result<()> {
 }
 
 /// Something is there. Of another computer its own window says so.
+/// A disk that does not answer has them still.
 pub fn lies(it: &Piece) -> bool {
     match &it.is {
-        Made::File(url) if it.on.is_none() => files::file_path(url).is_some_and(|it| Path::new(&it).exists()),
+        Made::File(url) if it.on.is_none() => {
+            files::file_path(url).is_some_and(|it| disks::there(Path::new(&it)) != Some(false))
+        }
         _ => true,
     }
 }

@@ -24,6 +24,7 @@ use crate::start::Icon;
 
 /// So many stand beside the talk at first. With more there is a line to find one.
 const FEW: usize = 10;
+const FIND: &str = "find-made";
 /// So much is between two cards. `.pieces` has the same.
 const GAP: f32 = 16.0;
 /// Two stand beside each other, and from this width on four: then one more for each so much more. Never more than eight,
@@ -46,6 +47,8 @@ pub struct Library {
     chosen: Chosen,
     /// The card that the keys are at.
     at: Option<PieceId>,
+    /// The keyboard is at that card now, and not in the search, a menu or what was open meanwhile.
+    on: Cell<bool>,
     seen: RefCell<Option<Rc<Seen>>>,
     laid: RefCell<Option<Laid>>,
     /// What came meanwhile is wanted now.
@@ -95,9 +98,17 @@ fn types(nova: &mut Nova, text: &str) {
     });
 }
 
+/// From the search to the cards: to the one where the keys were, or the first.
+fn to_cards(nova: &mut Nova) {
+    if nova.see::<super::Mine>().0.borrow().shows_library() {
+        stands_at(nova, None);
+        walks(nova, Key::Down);
+    }
+}
+
 fn finds(doc: &mut Document, at: NodeId, page: &Page) -> NodeId {
     ui!(retain doc, at => <div class="centre-new">{|doc: &mut Document, at|
-        Entry { id: "find-made", name: "Find", begins: &page.library.find, secret: false, types: Some(types), enter: Rc::new(|_, _| ()), leave: None }.draw(doc, at)
+        Entry { id: FIND, name: "Find", begins: &page.library.find, secret: false, types: Some(types), enter: Rc::new(|n, _| to_cards(n)), leave: None }.draw(doc, at)
     }</div>)
 }
 
@@ -420,6 +431,10 @@ pub fn fit(doc: &mut Document, list: NodeId, nova: &Nova, page: &Page) {
 
 /// The keys go from card to card in two directions, and Enter opens. False: it is for somebody else.
 pub fn walks(nova: &mut Nova, key: Key) -> bool {
+    if key == Key::Char('/') {
+        nova.focus_on(FIND, None);
+        return true;
+    }
     let (now, to) = {
         let page = nova.see::<super::Mine>().0.borrow();
         let mine = &page.library;
@@ -437,6 +452,8 @@ pub fn walks(nova: &mut Nova, key: Key) -> bool {
         };
         let last = seen.all.len().saturating_sub(1);
         let to = now.map_or(0, |now| match now.checked_add_signed(by) {
+            // From elsewhere one comes back to it first.
+            _ if !mine.on.get() => now,
             Some(to) if to <= last => to,
             // The last row can be a short one.
             Some(_) if by > 1 && now / across < last / across => last,
@@ -466,10 +483,14 @@ pub fn piece_of(doc: &Document, it: NodeId) -> Option<PieceId> {
     doc.attr(it, "data-piece")?.text()?.parse().ok().map(PieceId)
 }
 
-/// The keyboard came to this one by a press or by Tab.
-pub fn stands_at(nova: &mut Nova, at: PieceId) {
-    let at = Some(at);
-    if nova.see::<super::Mine>().0.borrow().library.at != at {
+/// The keyboard is at this one, by a press or by Tab too, or at none.
+pub fn stands_at(nova: &mut Nova, at: Option<PieceId>) {
+    let had = {
+        let page = nova.see::<super::Mine>().0.borrow();
+        page.library.on.set(at.is_some());
+        page.library.at
+    };
+    if at.is_some() && had != at {
         change(nova, |page, _| page.library.at = at);
     }
 }
@@ -483,6 +504,18 @@ fn room_of(it: &Piece) -> String {
     format!("{ROOM}{}-{url}", it.id.0)
 }
 
+/// Nobody sees it any more: the small pictures go, and the list that was laid. Where one was stays.
+pub fn closes(nova: &mut Nova) {
+    let laid = {
+        let page = nova.see::<super::Mine>().0.borrow();
+        page.library.seen.take();
+        page.library.laid.take().is_some()
+    };
+    if laid {
+        shown::lets_go(nova, |id| id.starts_with(ROOM));
+    }
+}
+
 /// Beside Nova's talk.
 pub fn of_nova(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let many = nova.desk.library().iter().filter(|it| it.1.own).count();
@@ -494,6 +527,14 @@ pub fn of_nova(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
             <div>{|doc: &mut Document, at| few(doc, at, nova, page, all)}</div>
         </section>
     }</div>)
+}
+
+/// Why something that one looks for may not be there.
+fn lacks(d: &Desk) -> Vec<String> {
+    let short = d.library_short().map(|on| format!("There is more on {on}. Update Nova there to see it."));
+    let away = d.find_misses();
+    let away = (!away.is_empty()).then(|| format!("Did not look into files on {}, which is away.", away.join(", ")));
+    short.into_iter().chain(away).collect()
 }
 
 /// In the Inbox.
@@ -516,6 +557,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
                 list
             }}</div>
         }
+        for says in lacks(d), key = says.clone() { <p class="centre-none library-lacks">{&says}</p> }
         if let Some(on) = waits { <p class="centre-none library-waits">{format!("Looking on {on}")}</p> }
     </section>)
 }
@@ -557,9 +599,21 @@ pub fn name(it: &Piece) -> (String, &'static str) {
     (name, kind)
 }
 
+/// On which computer it lies, or the name of the one that has it and is not here.
+type Host = Result<usize, String>;
+
+/// Another one that is here can only say that there is such a thing.
+fn host_of(d: &Desk, h: usize, it: &Piece) -> Host {
+    it.on.as_ref().map_or(Ok(h), |on| d.host_of(it.thing.0).ok_or_else(|| on.1.clone()))
+}
+
 /// A file beside the talk that is in front there: Nova's, or that of the session it came from. What was only shown is
 /// in that session.
-fn goes(nova: &mut Nova, thing: ThingId, is: &Made, item: nova_model::ItemId, side: bool, host: Option<usize>) {
+fn goes(nova: &mut Nova, thing: ThingId, is: &Made, item: nova_model::ItemId, side: bool, host: Host) {
+    let host = match host {
+        Ok(host) => Some(host),
+        Err(away) => return nova.tell(format!("{away} is away")),
+    };
     match is {
         Made::File(url) => {
             // Nova can stand in for the maker only on the same computer.
@@ -582,10 +636,11 @@ fn goes(nova: &mut Nova, thing: ThingId, is: &Made, item: nova_model::ItemId, si
 
 /// Found by its name, it stands beside the session that made it.
 pub fn opens_made(nova: &mut Nova, id: nova_model::PieceId) {
-    let it =
-        nova.desk.library().into_iter().find(|it| it.1.id == id).map(|(h, it)| (h, it.thing, it.is.clone(), it.item));
-    if let Some((h, thing, is, item)) = it {
-        goes(nova, thing, &is, item, false, Some(h));
+    let d = &nova.desk;
+    let it = d.library().into_iter().find(|it| it.1.id == id);
+    let it = it.map(|(h, it)| (host_of(d, h, it), it.thing, it.is.clone(), it.item));
+    if let Some((host, thing, is, item)) = it {
+        goes(nova, thing, &is, item, false, host);
     }
 }
 
@@ -622,8 +677,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, side: 
         Made::Shown { .. } => Icon::Usage,
     };
     let (thing, item, is) = (it.thing, it.item, it.is.clone());
-    // A copy of another computer's list cannot tell us that the file is here.
-    let host = if it.on.is_none() { Some(h) } else { d.host_of(thing.0) };
+    let host = host_of(d, h, it);
     let on = it.on.as_ref().map(|it| it.1.clone());
     let from = Some(it.from.clone()).filter(|it| !it.is_empty()).into_iter().chain(on).collect::<Vec<_>>().join(", ");
     let place = if from.is_empty() { String::new() } else { format!("{from}, ") };
@@ -633,7 +687,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, side: 
     let (whole, folder, under) = (it.clone(), path.clone().filter(|_| here), more.clone());
     let node = ui!(retain doc, at =>
         <div class="piece made-upper">
-            <button ref={&mut button} class="piece-one" data-piece={it.id.0.to_string()} title={path.as_ref().map(|it| nova_desk::words::short_path(it))} on:click={opens(move |n| goes(n, thing, &is, item, side, host))}>
+            <button ref={&mut button} class="piece-one" data-piece={it.id.0.to_string()} title={path.as_ref().map(|it| nova_desk::words::short_path(it))} on:click={opens(move |n| goes(n, thing, &is, item, side, host.clone()))}>
                 <span class="made-picture"><i:{sign}/><span ref={&mut room} id={&id} class="made-small"></span></span>
                 <span class="piece-name fades">{&name}</span>
                 <span class="piece-about"><span class="piece-from fades">{&from}</span><span class="piece-when">{|doc: &mut Document, at| clock::brief(doc, at, it.at)}</span></span>
