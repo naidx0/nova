@@ -5627,6 +5627,21 @@ fn words_under_a_diagram_come_when_it_is_drawn_and_no_piece_follows() {
     }
 }
 
+/// Not "Failed" and not "cut off", also in a narrow window. `NOVA_PICTURES=<folder>`: in two widths.
+#[test]
+fn a_command_that_the_clock_ended_says_whose_clock_it_was() {
+    let mut s = talk(
+        "behind npm run check => 812 of 4000 looked at\novertime 120 npm run check\nran npm run build\nsay It was not done yet.",
+    );
+    let says = "Stopped after 2 hours by Claude Code's time limit";
+    s.until("it rests", |s| s.says(".answer").contains("not done yet") && !s.window.nova.desk.paper(thing(s)).works);
+    opens_work(&mut s);
+    s.until("whose clock", |s| s.text().contains(says));
+    assert!(!s.text().contains("ailed") && !s.text().contains("cut off"), "{}", s.text());
+    assert!(s.all(".over-sign").is_empty(), "it does not run on");
+    s.shots("clock", &[(860.0, 500.0), (480.0, 500.0)], 500.0);
+}
+
 /// Commands that only run on are one small sign. A press gives a small menu with each, its time and a stop of its own, and a
 /// press on one of them what it says.
 #[test]
