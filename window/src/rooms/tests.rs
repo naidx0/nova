@@ -983,3 +983,31 @@ fn room_names_nobody_is_chosen_when_the_last_guest_leaves_under_the_list() {
     s.run(48.0);
     assert!(s.all(".name-row.on").is_empty() && !s.says(".name-row").contains("Visitor"), "{}", s.says(".name-row"));
 }
+
+/// Of two that are written alike the first is marked and deleted. The box knows which one went, so the other stays itself.
+#[test]
+fn room_names_the_one_that_stays_is_itself_when_one_written_alike_is_deleted() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "pretend");
+    escape(&mut two.a);
+    let (s, thing) = (&mut two.a, two.thing);
+    s.press(&format!("#box-{thing}"));
+    s.types("@pre");
+    s.key(Key::Enter, Modifiers::default());
+    s.types("@pre");
+    s.key(Key::Down, Modifiers::default());
+    s.key(Key::Enter, Modifiers::default());
+    assert_eq!(in_box(s, thing), "@pretend @pretend ");
+    s.key(Key::Home, Modifiers::default());
+    for _ in 0..9 {
+        s.key(Key::Right, Modifiers { shift: true, ..Modifiers::default() });
+    }
+    s.key(Key::Backspace, Modifiers::default());
+    s.key(Key::End, Modifiers::default());
+    s.types("say it is for you");
+    assert_eq!(in_box(s, thing), "@pretend say it is for you");
+    s.key(Key::Enter, Modifiers::default());
+    two.there("the words", |s| s.text().contains("say it is for you"));
+    two.a.run(1_500.0);
+    assert!(two.a.all(".answer").is_empty(), "it was for the person: {}", two.a.text());
+}

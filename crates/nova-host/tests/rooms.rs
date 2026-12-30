@@ -835,3 +835,156 @@ async fn a_guest_who_comes_back_can_call_all_that_is_there_however_long_the_talk
     ben.until("the agent", |s| there(s).0 == ["other"]).await;
     ada.until("the end of one", |s| there(s).1 == ["guide.md"]).await;
 }
+
+// ---- What the second reader of #667 tried.
+
+fn many(thing: ThingId, text: &str, all: Vec<Chosen>) -> Act {
+    let mut act = say(thing, text, How::Next);
+    if let Act::Say { chosen, .. } = &mut act {
+        *chosen = all;
+    }
+    act
+}
+
+/// A choice counts only where `calls_at` finds a word, and not where it stands.
+#[tokio::test]
+async fn r667_a_choice_counts_wherever_it_stands() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let (person, mut ada) = house.guest(&mut owner, May::Write, See::All, "\u{1f98a} @agent").await;
+    let name = ada.room().unwrap().guests[0].who.name.clone();
+    let mut wrong = vec![];
+    let act = chooses(thing, &format!("@{name}\nsay to a person"), &name, Called::Person(person));
+    let out = owner.act(act).await;
+    assert_eq!(out, Outcome::Ok);
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    if asked(&house) != 0 {
+        wrong.push(format!("the person {name:?} was chosen and the agent was asked"));
+    }
+    let before = asked(&house);
+    let agent = Called::Agent("pretend".into());
+    for (n, text) in ["Hey@pretend\nsay a", "@pretend.md\nsay b", "...@pretend\nsay c"].into_iter().enumerate() {
+        let was = asked(&house);
+        let out = owner.act(chooses(thing, text, "pretend", agent.clone())).await;
+        for _ in 0..30 {
+            if asked(&house) > was {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        if asked(&house) == was {
+            wrong.push(format!("{n}: the agent was chosen in {text:?}, the answer was {out:?} and nobody was asked"));
+        }
+    }
+    let _ = (before, &mut ada);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Strange choices of a guest: nothing breaks and all count as typed.
+#[tokio::test]
+async fn r667_strange_choices_break_nothing() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let (id, mut ada) = house.guest(&mut owner, May::Write, See::All, "Ada").await;
+    let one = |at: usize, name: &str| Chosen { at, name: name.into(), is: Called::Person(id) };
+    let text = "\u{e9}\u{1f98a} hi @Ada and @Ada\nbye";
+    let at = text.find("@Ada").unwrap();
+    for all in [
+        vec![one(usize::MAX, "Ada")],
+        vec![one(usize::MAX - 1, "")],
+        vec![one(1, "Ada"), one(3, "Ada"), one(text.len(), "Ada"), one(text.len() + 1, "Ada")],
+        vec![one(at, "Ada and @Ada"), one(at, "Ada"), one(at, "Ada"), one(at + 9, "Ada")],
+        vec![one(at, ""), one(at, "Someone else"), one(at, "Ad")],
+        vec![one(at, "Ada"); 200],
+    ] {
+        assert_eq!(ada.act(many(thing, text, all)).await, Outcome::Ok);
+    }
+    let much = ada.act(many(thing, text, vec![one(at, "Ada"); 10_000])).await;
+    assert!(matches!(much, Outcome::No(_)), "{much:?}");
+    let begun = std::time::Instant::now();
+    let long = "@a ".repeat(21_000);
+    assert_eq!(ada.act(many(thing, &long, vec![one(at, "Ada"); 200])).await, Outcome::Ok);
+    println!("a message of only names took {:?}", begun.elapsed());
+    assert_eq!(asked(&house), 0);
+}
+
+/// Sent again, it goes to whom one chose.
+#[tokio::test]
+async fn r667_next_a_message_that_is_sent_again_goes_to_whom_it_named() {
+    let (house, mut owner) = House::with(&["other"]).await;
+    let thing = house.thread;
+    let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    owner.says(thing, "@agent\ntype 400").await;
+    let mut late = chooses(thing, "@other\nsay from the other", "other", Called::Agent("other".into()));
+    let Act::Say { item, .. } = &mut late else { panic!() };
+    let item = *item;
+    owner.does(late).await;
+    owner.does(Act::Stop { thing }).await;
+    owner
+        .until("not sent", |s| {
+            s.items().iter().any(|i| i.id == item && matches!(&i.body, Body::Said(it) if it.sent == Sent::NotSent))
+        })
+        .await;
+    owner.until_over().await;
+    owner.does(Act::SendAgain { item }).await;
+    ada.until_said("from the other").await;
+    let all = ada.items();
+    let Body::Said(said) = &all.iter().find(|i| i.id == item).unwrap().body else { panic!() };
+    assert_eq!(
+        (said.text.as_str(), said.pick.as_ref().unwrap().agent.as_str()),
+        ("@other\nsay from the other", "other")
+    );
+}
+
+/// The same words with their choices and without them, as they go after they came back into the box.
+#[tokio::test]
+async fn r667_the_same_words_without_their_choices_go_to_another_agent() {
+    let (house, mut owner) = House::with(&["other"]).await;
+    let thing = house.thread;
+    let (person, mut ada) = house.guest(&mut owner, May::Read, See::All, "Pretend").await;
+    let mut went = vec![];
+    for (n, with) in [true, false].into_iter().enumerate() {
+        let text = format!("@Pretend needs @other\nsay words {n}");
+        let all = vec![
+            Chosen { at: 0, name: "Pretend".into(), is: Called::Person(person) },
+            Chosen { at: 15, name: "other".into(), is: Called::Agent("other".into()) },
+        ];
+        assert_eq!(owner.act(many(thing, &text, if with { all } else { vec![] })).await, Outcome::Ok);
+        owner.until_said(&format!("words {n}")).await;
+        owner.until_over().await;
+        let said = |i: Item| if let Body::Said(it) = i.body { Some(it) } else { None };
+        went.push(owner.items().into_iter().filter_map(said).find(|it| it.text == text).unwrap().pick.unwrap().agent);
+    }
+    let _ = &mut ada;
+    assert_eq!(went, ["other", "other"]);
+}
+
+/// Of the second reader: the person whom one chose left before the words went.
+#[tokio::test]
+async fn reader_words_for_a_person_who_just_left_start_no_agent() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let (id, ada) = house.guest(&mut owner, May::Write, See::All, "Pretend").await;
+    let (_, _ben) = house.guest(&mut owner, May::Write, See::All, "Ben").await;
+    owner.does(Act::Room(DoRoom::End { guest: id })).await;
+    drop(ada);
+    let said = owner.act(chooses(thing, "@Pretend\nsay thank you for coming", "Pretend", Called::Person(id))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    println!("READER {said:?}, asked {}", asked(&house));
+    assert_eq!(asked(&house), 0, "{}", house.log());
+}
+
+/// The same, when nobody else is left: then it is no room any more, and the words are still for a person.
+#[tokio::test]
+async fn words_for_the_last_guest_who_left_start_no_agent() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let (id, ada) = house.guest(&mut owner, May::Write, See::All, "Pretend").await;
+    owner.does(Act::Room(DoRoom::End { guest: id })).await;
+    drop(ada);
+    let act = chooses(thing, "@Pretend\nsay thank you for coming", "Pretend", Called::Person(id));
+    assert_eq!(owner.act(act).await, Outcome::Ok);
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    assert_eq!(asked(&house), 0, "{}", house.log());
+    assert!(owner.items().iter().any(|i| matches!(&i.body, Body::Said(it) if it.text.contains("thank you"))));
+}
