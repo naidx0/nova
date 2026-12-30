@@ -272,6 +272,20 @@ fn what_goes_along_is_a_chip_and_no_word() {
     assert_eq!((paper.text, paper.files), ("make it wider", &[it.file()][..]));
 }
 
+/// Each file in a list of what was changed asks for its name with each picture.
+#[test]
+fn a_file_that_is_no_drawing_has_its_name_without_a_look_at_the_sessions() {
+    let w = World::new();
+    let desk = &w.app.desk;
+    let from = desk.rows_seen();
+    for (path, name) in
+        [("src/pay.rs", "pay.rs"), (r"C:\shop\open hours.md", "open hours.md"), ("Makefile", "Makefile")]
+    {
+        assert_eq!(desk.file_called(path), name);
+    }
+    assert_eq!(desk.rows_seen() - from, 0, "rows gone through");
+}
+
 #[test]
 fn a_name_that_two_files_have_stands_with_its_folder() {
     let mut w = World::new();
