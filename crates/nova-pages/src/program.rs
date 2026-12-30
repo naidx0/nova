@@ -100,6 +100,7 @@ pub fn answer(shared: &Shared, end: End) -> Answer {
             pictures: std::mem::take(&mut board.pictures),
             seen: board.shot.take(),
             sign_in: board.sign_in.take(),
+            read: Vec::new(),
         }
     })
 }
