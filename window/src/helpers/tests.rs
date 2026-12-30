@@ -299,7 +299,9 @@ fn after_a_switch_both_models_stand_there_in_order() {
         s.run(400.0);
         let how = s.each(".helpers-how p");
         assert_eq!(how.len(), 2, "{how:?}");
-        for (line, is) in how.iter().zip([["Opus 5.6", "Folder shop"], ["Sonnet 5.6", "Its own copy"]]) {
+        for (line, is) in
+            how.iter().zip([["Claude Code, Opus 5.6", "Folder shop"], ["Claude Code, Sonnet 5.6", "Its own copy"]])
+        {
             assert!(
                 is.iter().chain(&["DESKTOP, Windows", "Asks before commands"]).all(|it| line.contains(it)),
                 "{line}"
