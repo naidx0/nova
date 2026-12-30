@@ -100,6 +100,8 @@ pub enum Slot {
         unseen: bool,
     },
     Empty(String),
+    /// Why something is not in the list, under it.
+    Note(String),
     More,
     /// What agents finished lately.
     Done,
@@ -127,6 +129,7 @@ impl Slot {
             Self::Sorted(by, id) => (by, id).hash(&mut key),
             Self::Just(id) => id.hash(&mut key),
             Self::Habit(whom) => whom.hash(&mut key),
+            Self::Note(says) => says.hash(&mut key),
             Self::Offer(it) => it.key.hash(&mut key),
             it => it.is().hash(&mut key),
         }
@@ -253,9 +256,7 @@ fn parts<'a>(d: &'a Desk, page: &Page, all: Vec<(usize, &'a One)>) -> Vec<Part<'
     }
     let table = d.table();
     let due = |it: &Line<Slot>| match &it.is {
-        Slot::Talk { n, .. } => {
-            d.came().nth(*n).is_some_and(|it| it.stand != Stand::Done && it.answer_at.is_some_and(|at| at <= d.now()))
-        }
+        Slot::Talk { n, .. } => d.came().nth(*n).is_some_and(|it| d.is_unanswered(it)),
         _ => false,
     };
     let (mut due, lines): (Vec<_>, _) = lines.into_iter().partition(|it| page.is_sent(d) && due(it));
@@ -472,6 +473,9 @@ fn slots(d: &Desk, page: &Page, all: Vec<(usize, &One)>) -> Vec<Slot> {
         out.push(Slot::Works);
         return out;
     }
+    if !empty {
+        out.extend(d.knows_no_ways().map(Slot::Note));
+    }
     if page.asks_here() && !waits && came.stream().is_some() && d.table().sift.is_empty() {
         // Who has something to do is only asked for the mail, which is the most of it.
         let offers = d.fills().filter(|it| !it.1 && (empty || it.0.way == Way::Mailbox)).map(|it| it.0);
@@ -499,12 +503,14 @@ fn nothing(d: &Desk, waits: bool) -> String {
     if let Some(says) = sifts::nothing(d).filter(|_| came.stream().is_some()) {
         return says;
     }
-    let open = chosen.map_or(came.stream().map_or(0, |it| it.open), |it| it.open);
+    // Only what stands there: where the person wrote last it is in Sent.
+    let here = |it: &Feed| it.open.saturating_sub(it.sent);
+    let open = chosen.map_or_else(|| came.feeds().iter().map(here).sum(), here);
     match came.look.which {
         _ if came.stream().is_none() => "Looking everywhere",
         _ if !came.look.words.trim().is_empty() => "Nothing like it.",
         _ if waits => "Nothing needs you.",
-        _ if came.look.way.is_some() => "You sent nothing yet.",
+        _ if came.look.way.is_some() => return d.knows_no_ways().unwrap_or_else(|| "You sent nothing yet.".into()),
         Which::Open if came.feeds().iter().all(|it| it.kind == Kind::Agent) => "Nothing came in yet.",
         Which::Open if came.look.worth && open > 0 => {
             return format!("Nothing important. {open} more under {}.", came::EVERYTHING);
@@ -921,6 +927,7 @@ fn draws(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, slot: &Slot
                 <p class="table-goes">{|doc: &mut Document, at| { let it = it.clone(); clock::tells(doc, at, it.time.unwrap_or(0), move |ms| it.says(ms)) }}</p>
             } }
         </div>),
+        Slot::Note(says) => ui!(retain doc, host => <p class="came-sorted" role="status">{says}</p>),
         Slot::Done => agents::draw_done(doc, host, nova, page),
         Slot::Works => agents::draw(doc, host, nova, page),
         Slot::Offer(it) => offer(doc, host, it),

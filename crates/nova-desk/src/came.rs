@@ -4,7 +4,7 @@
 
 use crate::models::models;
 use crate::table::{Line, SPANS};
-use crate::{Asked, Desk, HERE, Need, Reach, Show};
+use crate::{Asked, Desk, HERE, Need, Reach, Show, words};
 use nova_model::{
     Decided, DecisionId, Get, Got, HostId, Ms, No, Pick, Server, ThingId,
     brain::{
@@ -306,6 +306,8 @@ struct Part {
     asks: Look,
     waits: bool,
     next: Ms,
+    /// It was asked for what was sent, and its Nova is of a time before that.
+    no_ways: bool,
     /// What is kept of it, and when that was asked for last.
     copy: Option<Copied>,
     asked: Option<Ms>,
@@ -354,6 +356,9 @@ fn moves(stream: &mut Stream, it: &Talk, to: Stand) {
     }
     if let Some(feed) = stream.feeds.iter_mut().find(|feed| feed.key == it.feed) {
         shifts(&mut feed.open, was, is);
+        if it.mine && matches!(it.kind, Kind::Mail | Kind::Message) {
+            shifts(&mut feed.sent, was, is);
+        }
         shifts(&mut feed.later, it.stand == Stand::Later, to == Stand::Later);
         shifts(&mut feed.new, it.stand == Stand::New, to == Stand::New);
         if it.worth {
@@ -574,10 +579,12 @@ impl Came {
                         if matches!(one.kind, Kind::Agent | Kind::Meeting) {
                             (one.open, one.worth) = (one.open + feed.open, one.worth + feed.worth);
                             (one.later, one.new) = (one.later + feed.later, one.new + feed.new);
+                            one.sent += feed.sent;
                         } else {
                             twice.push((one.open.min(feed.open), one.worth.min(feed.worth), one.later.min(feed.later)));
                             (one.open, one.worth) = (one.open.max(feed.open), one.worth.max(feed.worth));
                             (one.later, one.new) = (one.later.max(feed.later), one.new.max(feed.new));
+                            one.sent = one.sent.max(feed.sent);
                         }
                         (one.agents, one.asks) = (one.agents && feed.agents, one.asks && feed.asks);
                         one.looked = one.looked.min(feed.looked);
@@ -1174,7 +1181,18 @@ impl Desk {
 
     /// The computers that cannot say what was sent, in one line. Nothing: all of them do, or nobody looks for that.
     pub fn knows_no_ways(&self) -> Option<String> {
-        None
+        self.came.look.way?;
+        let old = |h: usize, on: HostId| {
+            let part = self.came.parts.iter().find(|it| it.on == on);
+            let kept = || part.and_then(|it| it.copy.as_ref()).is_some_and(|it| !it.stream.ways);
+            if self.away(h) { kept() } else { part.is_some_and(|it| it.no_ways) }
+        };
+        words::no_ways(self.own_came().into_iter().filter(|(h, on)| old(*h, *on)).map(|(h, _)| self.nick(h)).collect())
+    }
+
+    /// The person wrote last, it is time for an answer, and they did not say that none is needed.
+    pub fn is_unanswered(&self, it: &Talk) -> bool {
+        it.mine && matches!(it.stand, Stand::New | Stand::Seen) && it.answer_at.is_some_and(|at| at <= self.now)
     }
 
     /// Somebody wants to choose from the archive.
@@ -1860,6 +1878,7 @@ impl Desk {
                 (part.waits, part.next) = (false, next);
                 if let Ok(GotBrain::Stream(it)) = got {
                     let supported = part.asks.way.is_none() || it.ways;
+                    part.no_ways = !supported;
                     self.came_look(on, if supported { it } else { Stream::default() });
                     self.copies_came(h, on);
                 }

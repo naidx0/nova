@@ -54,6 +54,9 @@ pub struct Feed {
     /// How many of the open ones nobody has read.
     #[serde(default)]
     pub new: u32,
+    /// In how many of the open ones the person wrote last. They stand in Sent and not among what came.
+    #[serde(default, skip_serializing_if = "no_one")]
+    pub sent: u32,
     pub looked: Ms,
     /// What the site is called where its letters can be opened. Empty: nobody knows one, or the engine is older.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -124,6 +127,10 @@ pub struct Entry {
     pub mine: bool,
     pub at: Ms,
     pub text: String,
+}
+
+fn no_one(many: &u32) -> bool {
+    *many == 0
 }
 
 /// With these a letter begins. In more than one word: "Good morning Ada".
@@ -383,8 +390,12 @@ pub enum MailWay {
     NoAnswer,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Look {
+    /// Who asks has a place for what was sent. An older window says nothing of it: what came and what was sent are one
+    /// list for it, and nothing goes from there.
+    #[serde(default)]
+    pub ways: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub way: Option<MailWay>,
     #[serde(default)]
@@ -409,6 +420,24 @@ pub struct Look {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep: Option<i64>,
     pub count: u32,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            ways: true,
+            way: None,
+            words: String::new(),
+            feed: None,
+            which: Which::Open,
+            pile: None,
+            worth: false,
+            sift: Sift::default(),
+            days: vec![],
+            keep: None,
+            count: 0,
+        }
+    }
 }
 
 /// What one lets through. Of one kind any of them is enough, and every kind that says something has to fit.

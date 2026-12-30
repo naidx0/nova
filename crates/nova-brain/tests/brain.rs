@@ -1433,7 +1433,7 @@ fn mail_ways_direction_survives_reopening_and_a_late_model_answer() {
     drop(it);
     let file = folder.path().join("brain.db");
     let db = rusqlite::Connection::open(&file).unwrap();
-    db.execute_batch("DROP INDEX IF EXISTS talks_direction; DROP INDEX IF EXISTS talks_sent; ALTER TABLE talks DROP COLUMN mine; UPDATE talks SET stand = 0, waits = 1;").unwrap();
+    db.execute_batch("DROP TRIGGER count_added; DROP TRIGGER count_gone; DROP TRIGGER count_changed; DROP TABLE counts;\n         DROP INDEX IF EXISTS talks_direction; DROP INDEX IF EXISTS talks_sent; ALTER TABLE talks DROP COLUMN mine; UPDATE talks SET stand = 0, waits = 1;").unwrap();
     drop(db);
     let mut it = Brain::open(&file).unwrap();
     assert_eq!(it.cursor("mail").unwrap(), "cursor");
@@ -1672,7 +1672,7 @@ fn a_window_from_before_the_ways_keeps_what_the_person_answered() {
 
 /// "Nothing important. 3 more under Everything." is true only when they are there.
 #[test]
-fn what_the_person_wrote_last_is_not_counted_among_what_came() {
+fn how_many_of_the_open_ones_were_sent_is_known() {
     let (_folder, mut it) = brain();
     let all = [
         came("1", "answered", "ada@example.com", 2 * HOUR, "Is 300 g right?"),
@@ -1680,7 +1680,12 @@ fn what_the_person_wrote_last_is_not_counted_among_what_came() {
         came("3", "open", "bo@example.com", HOUR, "It is here."),
     ];
     it.put("mail", &all, None, NOW).unwrap();
-    let seen = self::all(&it);
-    let feed = seen.feeds.iter().find(|it| it.key == "mail").unwrap();
-    assert_eq!((seen.talks.len(), seen.open, seen.worth, feed.open, feed.worth), (1, 1, 1, 1, 1));
+    let sent = |it: &Brain| {
+        let feed = self::all(it).feeds.into_iter().find(|it| it.key == "mail").unwrap();
+        (feed.open, json!(feed)["sent"].as_u64())
+    };
+    assert_eq!(sent(&it), (2, Some(1)));
+    let id = mail_page(&it, "Sent", NOW, "").talks[0].id;
+    it.does(&[id], &DoTalk::Done, "you", NOW).unwrap();
+    assert_eq!(sent(&it), (1, None));
 }

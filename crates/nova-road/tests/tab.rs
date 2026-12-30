@@ -53,6 +53,7 @@ impl Window {
         Self { desk, up, down, saved, inbox: tab::Inbox::default() }
     }
     fn flush(&mut self) {
+        self.inbox.asks(&mut self.desk);
         let outputs = tab::takes(&mut self.desk);
         self.deliver(outputs);
     }
@@ -102,7 +103,7 @@ impl Window {
             }
         })
         .await
-        .unwrap_or_else(|_| panic!("still waiting for {label}"))
+        .unwrap_or_else(|_| panic!("still waiting for {label}: {}", self.screen()["inbox"]))
     }
 }
 
@@ -1924,6 +1925,10 @@ async fn what_the_person_sent_is_there_on_the_phone_too() {
     }
     let _host = workshop(dir.path());
     let mut phone = Window::new(dir.path(), Saved::new(), 61);
+    let screen = phone.until("the computer", |v| v["reach"] == "Here").await;
+    assert_eq!(screen["inbox"]["sent"], Value::Null, "nobody asked for it");
+    phone.desk.time(now);
+    phone.press(json!({"action":"sent", "on":true}));
     let screen =
         phone.until("what was sent", |v| v["inbox"]["sent"]["rows"].as_array().is_some_and(|it| !it.is_empty())).await;
     let sent = &screen["inbox"]["sent"];
@@ -1937,6 +1942,18 @@ async fn what_the_person_sent_is_there_on_the_phone_too() {
         (&sent["rows"][0]["url"], &sent["more"], &sent["note"]),
         (&json!("https://mail.example.com/2"), &json!(false), &Value::Null)
     );
+    // One press says that it needs no answer, and it is still there.
+    let first = json!({"action":"settled", "talk":sent["rows"][0]["talk"]});
+    phone.press(first.clone());
+    let screen = phone
+        .until("no answer needed", |v| {
+            v["inbox"]["sent"]["rows"].as_array().unwrap().iter().all(|it| it["due"] == false)
+        })
+        .await;
+    assert_eq!(screen["inbox"]["sent"]["rows"].as_array().unwrap().len(), 2);
+    assert!(!phone.takes(&first), "pressed twice");
+    phone.press(json!({"action":"sent", "on":false}));
+    assert_eq!(phone.screen()["inbox"]["sent"], Value::Null);
     // What needs the person does not hang on that look.
     assert_eq!(screen["inbox"]["count"][0], 0);
     let page = include_str!("../web/index.html");

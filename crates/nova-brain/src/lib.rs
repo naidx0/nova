@@ -234,6 +234,8 @@ const LETTERS: &str = "t.bulk = 1";
 const UPDATES: &str = "t.bulk = 0 AND (t.machine = 1 OR f.kind IN ('service', 'agent'))";
 /// Worth the person's time now. What mattered for a day is over by then, like a flight that was boarding.
 const WORTH: &str = "(t.waits = 1 OR t.worth = 1 AND (t.brief = 0 OR t.at > ?))";
+/// It is among what came. Where the person wrote last, it went out.
+const CAME: &str = "(t.mine = 0 OR f.kind NOT IN ('mail','message'))";
 const PEOPLE: &str = "t.bulk = 0 AND t.machine = 0 AND f.kind NOT IN ('service', 'agent')";
 
 /// Who stands in the line of it.
@@ -994,8 +996,9 @@ impl Brain {
         let mut all: Vec<Feed> = self
             .db
             .prepare_cached(
-                "SELECT key, kind, name, agents, looked, wrong, coalesce(o.many, 0), asks, coalesce(o.worth, 0), coalesce(o.later, 0), iif(kind = 'mail', place, ''), coalesce(o.new, 0) FROM feeds LEFT JOIN
-                 (SELECT feed, sum(n * (stand < 2)) AS many, sum(n * (stand = 2)) AS later, sum(n * (stand = 0)) AS new,
+                "SELECT key, kind, name, agents, looked, wrong, coalesce(o.many, 0), asks, coalesce(o.worth, 0), coalesce(o.later, 0), iif(kind = 'mail', place, ''), coalesce(o.new, 0),
+                 iif(kind IN ('mail','message'), coalesce(o.sent, 0), 0) FROM feeds LEFT JOIN
+                 (SELECT feed, sum(n * (stand < 2)) AS many, sum(n * (stand = 2)) AS later, sum(n * (stand = 0)) AS new, sum(n * (stand < 2 AND mine)) AS sent,
                   sum(n * (stand < 2 AND (waits OR worth AND NOT brief))) +
                   (SELECT count(*) FROM talks WHERE feed = c.feed AND stand < 2 AND waits = 0 AND worth = 1 AND brief = 1 AND at > ?) AS worth
                   FROM counts c GROUP BY feed) o ON o.feed = key WHERE away = 0 ORDER BY key",
@@ -1015,6 +1018,7 @@ impl Brain {
                     worth: r.get(8)?,
                     later: r.get(9)?,
                     new: r.get(11)?,
+                    sent: r.get(12)?,
                     site: r.get(10)?,
                     parts: vec![0; PARTS],
                 })
@@ -1103,9 +1107,8 @@ impl Brain {
                 ways.push(if way == MailWay::Received { "t.mine = 0" } else { "t.mine = 1" });
             }
         }
-        if look.way.is_none() && look.which == Which::Open && matching.is_none() {
-            // These hold what came. Where the person wrote last, it went out.
-            ways.push("(t.mine = 0 OR f.kind NOT IN ('mail','message'))");
+        if look.ways && look.way.is_none() && look.which == Which::Open && matching.is_none() {
+            ways.push(CAME);
         }
         if look.way == Some(MailWay::NoAnswer) {
             ways.push("t.answer_at <= ?");

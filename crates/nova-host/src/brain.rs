@@ -14,7 +14,7 @@ use nova_mcp::mailbox::{BRINGS, MARKS as MARKS_MAIL, PLACE, WHOLE_TALK, looked_f
 use nova_model::{
     Body, Decided, DecisionId, Does, Down, Gone, HostId, ItemId, MAIL, Ms, No, NoCode, Pick, Row, Sent, Server,
     ThingId, What, Who,
-    brain::{AskBrain, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, Talk, Which},
+    brain::{AskBrain, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, MailWay, Talk, Which},
     health::{QUARTER, Spending, Tokens, Used},
     servers::{Login, Works},
     tools::{Did, Sorted},
@@ -49,8 +49,8 @@ const PACKS: usize = 40;
 const ITEMS: u32 = 500;
 const WORDS: usize = 4 << 10;
 const MANY: usize = 5_000;
-/// What another computer keeps of this one: so many talks that are open and that are put off, of each so many of the last
-/// messages, and so many bytes of words.
+/// What another computer keeps of this one: so many talks that are open, as many that were sent, those that are put off, of
+/// each so many of the last messages, and so many bytes of words. What was sent has its own bytes: it takes none from the rest.
 const COPIES: u32 = 500;
 const PUT_OFF: u32 = 100;
 const LAST: usize = 8;
@@ -1115,7 +1115,12 @@ impl Host {
         let (mut stream, said) = self.inbox.with(|b| {
             let mut it = b.stream(&look(Which::Open, COPIES), now())?;
             it.talks.extend(b.stream(&look(Which::Later, PUT_OFF), now())?.talks);
-            let said = b.said(&it.talks.iter().map(|it| it.id).collect::<Vec<_>>(), LAST, COPIED)?;
+            let mut said = b.said(&it.talks.iter().map(|it| it.id).collect::<Vec<_>>(), LAST, COPIED)?;
+            let had: HashSet<_> = it.talks.iter().map(|it| it.id).collect();
+            let sent = Look { way: Some(MailWay::Sent), ..look(Which::Open, COPIES) };
+            let sent: Vec<_> = b.stream(&sent, now())?.talks.into_iter().filter(|it| !had.contains(&it.id)).collect();
+            said.extend(b.said(&sent.iter().map(|it| it.id).collect::<Vec<_>>(), LAST, COPIED)?);
+            it.talks.extend(sent);
             Ok((it, said))
         })?;
         self.inbox.carded(&letters, &mut stream.talks);

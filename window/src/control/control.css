@@ -771,6 +771,10 @@
   .rail-one { width: auto; gap: 7px; }
   .inbox-page { height: auto; min-height: 0; }
 }
+/* Beside another pane the first ones are only their signs, but for the one that shows: all of them stay in sight. */
+@container pane (max-width: 470px) {
+  .rail-part:first-child .rail-one:not(.on) .fades { display: none; }
+}
 /* What is read has the whole page where both would be too narrow. */
 @container pane (max-width: 1060px) {
   .mail-reads > .mail-table { display: none; }
