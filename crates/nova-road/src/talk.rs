@@ -350,13 +350,17 @@ mod tests {
         }
     }
 
-    /// A phone has no pointer that could stand on a number.
+    /// It leads to its page and says to whoever hears it what that is. Several beside each other have a place each.
     #[test]
     fn the_number_of_a_source_is_a_link_to_its_page_on_the_phone() {
-        let text = r"It runs [\[1\]](https://harbour.example/ferry?a=1%20b), gone \[4: not there\].";
+        let text = "It runs[1](https://harbour.example/ferry?a=1%20b \"nova:source The \\\"ferry\\\", harbour.example\")\
+                    [3](https://town.example/ \"nova:source Prices\"), gone[4](nova:did/source/Not%20there).";
         let html = read(text, false).concat();
-        let is = "<a class=\"goes\" href=\"https://harbour.example/ferry?a=1%20b\">[1]</a>, gone [4: not there].";
+        let is = "It runs<a class=\"cites\" data-at=\"0\" aria-label=\"Source 1, The &quot;ferry&quot;, harbour.example\" href=\"https://harbour.example/ferry?a=1%20b\">1</a>\
+                  <a class=\"cites\" data-at=\"1\" aria-label=\"Source 3, Prices\" href=\"https://town.example/\">3</a>, gone\
+                  <span class=\"cites\" data-at=\"0\" role=\"note\" aria-label=\"Source 4, Not there\">4</span>.";
         assert!(html.contains(is), "{html}");
+        assert!(!read("[x](https://a.example \"nova\")", false).concat().contains("cites"));
     }
 
     #[test]

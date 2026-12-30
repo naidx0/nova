@@ -59,26 +59,50 @@ fn an_answer_has_a_small_number_behind_what_it_has_from_a_page() {
     let mut w = World::new(1);
     let t = w.thread(0, "Ferry");
     answered(&mut w, t, TEXT, Some(read()));
-    let is = "It runs every 20 minutes\u{a0}[1](nova:source/1). One says 4 euros, the other one 6\u{a0}[1](nova:source/1) vs [3](nova:source/3).\n\n\
-              - Of all of them\u{a0}[1](nova:source/1) [3](nova:source/3)\n\
-              - The old page is gone\u{a0}[4](nova:did/source/Not%20there).\n\
-              - That one is made up\u{a0}[9](nova:did/source/Not%20read%20by%20Nova).\n\nTake `a[s1]`.";
+    let is = "It runs every 20 minutes[1](nova:source/1). One says 4 euros, the other one 6[1](nova:source/1)[3](nova:source/3).\n\n\
+              - Of all of them[1](nova:source/1)[3](nova:source/3)\n\
+              - The old page is gone[4](nova:did/source/Not%20there).\n\
+              - That one is made up[9](nova:did/source/Not%20read%20by%20Nova).\n\nTake `a[s1]`.";
     assert_eq!(drawn(&w, t), is, "the copy is the page that it copies, and only a source leads somewhere");
     let source = |n| w.app.desk.source(t, n).map(|it| it.address.clone());
     assert_eq!(source(3).as_deref(), Some("https://town.example/prices"));
     assert_eq!(source(9), None);
 }
 
-/// Nobody knows yet what a number stands for, and nothing says that it is wrong.
+/// A number has no room of its own, so the words around it stand as if it was not there, and none of them becomes something
+/// else for it.
 #[test]
-fn while_the_answer_comes_its_numbers_lead_nowhere() {
+fn a_number_changes_nothing_of_the_words_around_it() {
+    let one = "[1](nova:source/1)";
+    for (text, is) in [
+        ("It runs [s1], and well.", format!("It runs{one}, and well.")),
+        ("It runs. [s1] And well.", format!("It runs.{one} And well.")),
+        ("- [s1] says so", format!("- {one} says so")),
+        ("1. [s1] says so", format!("1. {one} says so")),
+        ("| a | [s1] |", format!("| a | {one} |")),
+        ("**So.** [s1]", format!("**So.**{one}")),
+        // With this sign before it, it would be a picture.
+        ("At last! [s1]", format!("At last\\!{one}")),
+        ("At last\\! [s1]", format!("At last\\!{one}")),
+        ("C:\\ [s1]", format!("C:\\\\{one}")),
+    ] {
+        let mut w = World::new(1);
+        let t = w.thread(0, "Ferry");
+        answered(&mut w, t, text, Some(read()));
+        assert_eq!(drawn(&w, t), is, "{text}");
+    }
+}
+
+/// Nobody knows yet what a number stands for.
+#[test]
+fn while_the_answer_comes_nothing_stands_for_its_numbers() {
     let mut w = World::new(1);
     let t = w.thread(0, "Ferry");
     let run = Some(RunId(w.all[0].id()));
     let item = w.all[0].item(t, run, Body::Words { text: "It runs [s2].".into(), done: true });
     w.all[0].write(vec![], vec![item]);
     w.rest();
-    assert_eq!(drawn(&w, t), "It runs\u{a0}[2](nova:did/source/).");
+    assert_eq!(drawn(&w, t), "It runs.");
 }
 
 #[test]
@@ -89,9 +113,9 @@ fn one_line_under_the_answer_says_what_was_read() {
     answered(&mut w, t, TEXT, Some(read()));
     let rows = w.rows(t);
     let [Is::Words { .. }, Is::Read { read: it, open: false }] = &rows[..] else { panic!("{rows:?}") };
-    assert_eq!(sources::pages_read(it), "3 pages read, 2 not");
+    assert_eq!(sources::pages_read(it), "2 pages, 2 disagree");
     let (row, told) = (w.app.desk.row(t, 1).unwrap(), (0..2).map(|at| w.app.desk.told(t, at).is_some()));
-    assert_eq!(told.collect::<Vec<_>>(), [false, true], "how long ago stands under the last of it");
+    assert_eq!(told.collect::<Vec<_>>(), [true, false], "how long ago stands under the words, and the list under that");
     let version = row.version;
     let id = row.id;
     w.app.desk.unfold(t, id);
@@ -109,8 +133,8 @@ fn one_line_under_the_answer_says_what_was_read() {
     }
     w.rest();
     let rows = w.rows(t);
-    assert!(matches!(&rows[2..], [Is::Words { .. }, Is::Read { .. }, Is::Made(_)]), "{rows:?}");
-    assert_eq!((2..5).filter(|at| w.app.desk.told(t, *at).is_some()).collect::<Vec<_>>(), [4]);
+    assert!(matches!(&rows[2..], [Is::Words { .. }, Is::Made(_), Is::Read { .. }]), "{rows:?}");
+    assert_eq!((2..5).filter(|at| w.app.desk.told(t, *at).is_some()).collect::<Vec<_>>(), [3]);
 }
 
 /// No source, no line: neither when nothing was read, nor when the answer names none of it, or only what was not there.
@@ -131,17 +155,18 @@ fn an_answer_that_names_no_source_has_no_line() {
     }
 }
 
+/// The pages that can be a source, a copy with the one that it copies.
 #[test]
-fn a_line_counts_only_what_was_read_for_this_answer() {
-    let of = |pages: Vec<Page>, before: Vec<u32>| {
-        sources::pages_read(&Read { pages, before, named: vec![1], ..Read::default() })
-    };
-    let one = || page(1, "https://a.example/", "A", "");
-    let no = || Page { no: Some(Unread::NoAnswer), ..page(2, "https://b.example/", "B", "") };
-    assert_eq!(of(vec![one()], vec![]), "1 page read");
-    assert_eq!(of(vec![one(), no()], vec![]), "1 page read, 1 not");
-    assert_eq!(of(vec![one()], vec![1]), "1 page read before");
-    assert_eq!(of(vec![one(), no()], vec![1]), "1 page not read");
+fn a_line_says_how_many_pages_and_how_many_disagree() {
+    let of =
+        |pages: Vec<Page>, against| sources::pages_read(&Read { pages, against, named: vec![1], ..Read::default() });
+    let one = |n| page(n, &format!("https://a{n}.example/"), "A", "");
+    let no = || Page { no: Some(Unread::NoAnswer), ..one(9) };
+    assert_eq!(of(vec![one(1)], vec![]), "1 page");
+    assert_eq!(of(vec![one(1), one(2), no()], vec![]), "2 pages");
+    assert_eq!(of(vec![one(1), Page { same: Some(1), ..one(2) }], vec![]), "1 page");
+    assert_eq!(of(vec![one(1), one(2), one(3), one(4)], vec![[1, 3]]), "4 pages, 2 disagree");
+    assert_eq!(of(vec![one(1), one(2), one(3), one(4)], vec![[1, 3], [1, 4]]), "4 pages, 3 disagree");
     assert_eq!(["2026-05-04", "2026-13-04", ""].map(sources::day), [Some("4 May 2026".to_owned()), None, None]);
 }
 
@@ -160,21 +185,15 @@ fn a_copied_answer_says_its_sources_in_words() {
     assert_eq!(w.app.desk.whole_answer(t, end).as_deref(), Some(is));
 }
 
-/// On a phone the numbers lead to the pages themselves, and what is read there says the same.
+/// On a phone the numbers lead to the pages themselves, each with what it is for whoever hears it.
 #[test]
-fn a_phone_has_the_same_numbers_and_the_same_line() {
+fn a_phone_has_the_same_numbers() {
     let mut w = World::new(1);
     let t = w.thread(0, "Ferry");
     answered(&mut w, t, "It runs [s2], gone [s4].", Some(read()));
     let row = w.app.desk.row(t, 0).unwrap();
     let Is::Words { text, .. } = row.is else { panic!("{row:?}") };
-    let is = "It runs\u{a0}[\\[1\\]](https://harbour.example/ferry), gone\u{a0}\\[4: not there\\].";
+    let is = "It runs[1](https://harbour.example/ferry \"nova:source The ferry, harbour.example, 14 May 2026, disagrees with 3\"), \
+              gone[4](nova:did/source/Not%20there).";
     assert_eq!(w.app.desk.with_links(t, row.id.item, text), is);
-    let all = sources::in_words(&Read { own: Own { many: 2, what: vec!["ferry prices".into()] }, ..read() });
-    let is = "1 and 3 say the opposite\n\
-              [1] The ferry, 14 May 2026: https://harbour.example/ferry\n    Same text: https://copies.example/ferry\n\
-              [3] Prices, 2 September 2026: https://town.example/prices\n\
-              [4] Not there: https://town.example/old/ferry\n[5] Needs a sign-in: https://club.example/ferry\n\
-              2 lookups by the agent itself. Nova did not see what came of them: ferry prices";
-    assert_eq!(all, is);
 }

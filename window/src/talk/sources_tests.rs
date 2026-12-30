@@ -5,7 +5,8 @@ use nova_model::{
     Body, Ended, Kind, Said, Sent, ThingId, Who, Why,
     sources::{Own, Page, Read, Unread},
 };
-use stencil_ui::{NodeId, PointerButton};
+use stencil_ui::css::Property;
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, TextPos};
 
 use super::tests::hears;
 use crate::tests::Screen;
@@ -87,16 +88,167 @@ fn pages(s: &Screen) -> Vec<(ThingId, String)> {
     s.window.nova.desk.things().filter_map(of).collect()
 }
 
+/// Nine sources, two of which say the opposite, and one that is not there.
+fn nine() -> (String, Read) {
+    let mut text = String::from("## The ferry to the island\n\n");
+    for n in 1..=9 {
+        text += &format!(
+            "The {n}. thing that somebody who goes there with children and bicycles wants to know is said here [s{n}], and it holds. "
+        );
+        text += if n % 3 == 0 {
+            "\n\n- A point of its own, which is quite long and goes on for more than a line when the window is small [s1, s2].\n\n"
+        } else {
+            ""
+        };
+    }
+    let mut pages: Vec<_> =
+        (1..=9).map(|n| page(n, &format!("https://site{n}.example/a"), &format!("Page {n}"), "")).collect();
+    pages.push(Page { no: Some(Unread::NotThere), ..page(10, "https://site10.example/a", "", "") });
+    (text, Read { pages, against: vec![[2, 7]], named: (1..=9).collect(), ..Read::default() })
+}
+
+/// The same words without a mark.
+fn plain(text: &str) -> String {
+    let (mut out, mut done) = (String::new(), 0);
+    for mark in nova_model::sources::marks(text) {
+        out += text[done..mark.at.start].trim_end_matches(' ');
+        done = mark.at.end;
+    }
+    out + &text[done..]
+}
+
+const SIZES: [(f32, f32); 3] = [(1440.0, 900.0), (860.0, 700.0), (400.0, 800.0)];
+
+/// Where each part of the last answer stands and how high it is, and where the talk goes on.
+fn stands(s: &mut Screen) -> Vec<[f32; 4]> {
+    let row = *s.all(".row-answer").last().unwrap();
+    let parts = s.window.ui.query_all_in(row, ".md, p, li, h2, .told").unwrap();
+    let mut all: Vec<_> = std::iter::once(row).chain(parts).map(|it| s.rect(it)).collect();
+    all.push(s.rect(s.one(".talk-end")));
+    all.iter().map(|it| it.map(|n| (n * 10.0).round() / 10.0)).collect()
+}
+
+fn seen(s: &Screen, at: NodeId) -> bool {
+    s.window.ui.node(at).style().computed.number(Property::Opacity).unwrap_or(1.0) > 0.5
+}
+
+/// The numbers that one sees.
+fn numbers(s: &Screen) -> Vec<String> {
+    let all = s.all(".answer .cites").into_iter().filter(|it| seen(s, *it));
+    all.map(|it| s.window.ui.text_content(it)).collect()
+}
+
+/// The pointer goes to the first letters of these words.
+fn points(s: &mut Screen, words: &str) {
+    let doc = &s.window.ui;
+    let mut left = s.all(".answer");
+    let node = loop {
+        let at = left.pop().expect("the words are there");
+        if !doc.node(at).is_text() {
+            left.extend(doc.children(at));
+        } else if doc.text_content(at).contains(words) {
+            break at;
+        }
+    };
+    let from = doc.text_content(node).find(words).unwrap();
+    let ends = [from, from + words.len()].map(|it| TextPos::new(doc, node, it));
+    let it = doc.text_rects(ends[0], ends[1])[0];
+    let (x, y, pointer, mods) = (it.x + 3.0, it.y + it.h * 0.6, Pointer::default(), Modifiers::default());
+    s.does(InputEvent::PointerMove { x, y, pointer, mods });
+    s.run(400.0);
+}
+
+/// "There's lots of all these numbers": of itself an answer shows none, and stands as if it had no source at all.
+#[test]
+fn an_answer_with_nine_sources_is_as_high_as_without_one() {
+    let (text, read) = nine();
+    let (mut with, mut without) = (answered(&text, Some(read)), answered(&plain(&text), None));
+    for (wide, high) in SIZES {
+        for s in [&mut with, &mut without] {
+            s.window.ui.set_viewport(wide, high, 1.0);
+            s.over_nothing();
+            s.run(600.0);
+        }
+        assert_eq!(stands(&mut with), stands(&mut without), "{wide}");
+        assert_eq!(numbers(&with), [""; 0], "{wide}");
+    }
+    assert_eq!(with.all(".read-one").len(), 0);
+}
+
+#[test]
+fn the_line_that_is_there_says_how_many_pages_and_whether_two_disagree() {
+    let mut s = answered(TEXT, Some(read()));
+    assert_eq!(
+        s.each(".row-newest .told .read-pages"),
+        ["3 pages, 2 disagree"],
+        "a copy counts with the page it copies"
+    );
+    let signs = s.all(".row-newest .told .read-sign").len();
+    assert!((1..=3).contains(&signs), "{signs}");
+    // It is as quiet as what stands beside it, and as high.
+    let [line, pages, took] =
+        [".row-newest .told", ".row-newest .read-pages", ".row-newest .took"].map(|it| s.all(it)[0]);
+    let colour = |s: &Screen, at| s.window.ui.node(at).style().computed.color(Property::Color);
+    assert_eq!(colour(&s, pages), colour(&s, took));
+    assert_eq!(s.rect(line)[3], 26.0);
+    let s = answered("It runs every 20 minutes [s1].", Some(Read { against: vec![], ..read() }));
+    assert_eq!(s.each(".row-newest .told .read-pages"), ["3 pages"]);
+}
+
+#[test]
+fn a_statement_under_the_pointer_shows_its_number_and_nothing_moves() {
+    let mut s = answered(TEXT, Some(read()));
+    let was = stands(&mut s);
+    for (words, shows) in [
+        ("It leaves every", &["1"][..]),
+        ("on Sundays", &["1", "6"]),
+        ("What it costs", &["1", "3"]),
+        ("6 euros", &["1", "3"]),
+        ("Bicycles", &["1"]),
+        ("The ferry to the island", &[]),
+        ("the club shows", &["5"]),
+        ("A night boat", &["9"]),
+    ] {
+        points(&mut s, words);
+        assert_eq!(numbers(&s), shows, "{words}");
+        assert_eq!(stands(&mut s), was, "nothing moves for it: {words}");
+    }
+    s.over_nothing();
+    s.run(400.0);
+    assert_eq!((numbers(&s), stands(&mut s)), (vec![], was));
+}
+
+/// It stands behind the last word of its statement, a little over the line, and two of them beside each other.
+#[test]
+fn a_number_stands_raised_behind_its_statement() {
+    let mut s = answered(TEXT, Some(read()));
+    for (wide, high) in SIZES {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(600.0);
+        points(&mut s, "What it costs");
+        let two: Vec<_> = s.all(".answer .cites").into_iter().filter(|it| seen(&s, *it)).collect();
+        let [a, b] = [s.rect(two[0]), s.rect(two[1])];
+        let words = s.all(".answer strong")[1];
+        let [x, y, w, h] = s.rect(words);
+        assert!((a[0] - x - w).abs() < 4.0, "{wide}: {a:?} behind {:?}", [x, y, w, h]);
+        assert!(a[1] < y + h * 0.4 && a[1] > y - 12.0, "{wide}: raised, {a:?} {:?}", [x, y, w, h]);
+        assert!(b[0] >= a[0] + a[2] - 1.0 && b[1] == a[1], "{wide}: beside each other, {a:?} {b:?}");
+        s.over_nothing();
+        s.run(300.0);
+    }
+}
+
 #[test]
 fn a_press_on_a_number_opens_the_page_where_it_stands() {
     let mut s = answered(TEXT, Some(read()));
     assert!(!s.text().contains("[s") && !s.text().contains("nova:"), "{}", s.text());
-    let there = |s: &Screen| s.all(".answer .cites:not(.cites-not)");
     let says: Vec<_> = s.each(".answer .cites:not(.cites-not)");
     assert_eq!(says, ["1", "1", "6", "1", "3", "1"], "a copy is the page that it copies");
-    let to = there(&s)[4];
+    points(&mut s, "What it costs");
+    let to = s.all(".answer .cites:not(.cites-not)")[4];
     s.over(to);
     s.run(400.0);
+    assert_eq!(numbers(&s), ["1", "3"], "on the way to it, it stays");
     assert_eq!(title(&s, to), "What it costs\ntown.example, 2 September 2026");
     s.press_with(to, PointerButton::Primary);
     s.until("the page", |s| pages(s).iter().any(|it| it.1 == "https://town.example/prices"));
@@ -116,59 +268,138 @@ fn a_number_that_is_no_source_leads_nowhere_and_says_why() {
     assert!(pages(&s).is_empty(), "{:?}", pages(&s));
 }
 
+/// One line each. Two that disagree stand next to each other and say so, and the numbers stand in the text as long.
 #[test]
-fn one_press_shows_which_pages_were_read_and_two_that_disagree_are_always_seen() {
+fn one_press_shows_which_pages_and_one_more_which_could_not_be_read() {
     let mut s = answered(TEXT, Some(read()));
-    assert_eq!(s.each(".read-line .fades"), ["4 pages read, 2 not"]);
-    let both = |s: &Screen| s.each(".read-against .read-one");
-    let opposite = ["1The ferry to the islandharbour.example14 May 2026", "3What it coststown.example2 September 2026"];
-    assert_eq!(both(&s), opposite, "without a press, each with its day");
-    assert!(s.all(".read-all").is_empty());
-    s.press(".read-line");
-    s.run(400.0);
-    assert_eq!(both(&s), opposite);
-    assert_eq!(
-        s.each(".read-all .read-one .read-when"),
-        ["14 May 2026", "Same text", "2 September 2026", "Not there", "Needs a sign-in"]
-    );
-    assert!(s.each(".read-all .read-site").contains(&"boats.example, on Laptop, with a sign-in".into()));
-    assert_eq!(
-        s.each(".read-all .read-head"),
-        ["Not read", "3 lookups by the agent itself. Nova did not see what came of them"]
-    );
-    let gone = s.all(".read-all .read-no")[0];
-    s.press_with(gone, PointerButton::Primary);
-    s.until("the page that is not there", |s| pages(s).iter().any(|it| it.1 == "https://town.example/old/ferry"));
-    s.press(".read-line");
-    s.run(400.0);
-    assert!(s.all(".read-all").is_empty());
+    let was = stands(&mut s);
+    assert!(s.all(".read-one").is_empty());
+    s.press(".row-newest .read-pages");
+    s.over_nothing();
+    s.run(600.0);
+    assert_eq!(s.each(".read-one .read-name"), ["The ferry to the island", "What it costs", "Boats on Sundays"]);
+    assert_eq!(s.each(".read-one .read-site"), ["harbour.example", "town.example", "boats.example"]);
+    assert_eq!(s.each(".read-one .read-against"), ["Disagrees, 14 May 2026", "Disagrees, 2 September 2026"]);
+    assert_eq!(numbers(&s).len(), 9, "{:?}", numbers(&s));
+    let now = stands(&mut s);
+    assert_eq!(now[..now.len() - 1], was[..was.len() - 1], "it opens under the line, and the words stay");
+    assert!(now.last().unwrap()[1] > was.last().unwrap()[1] + 80.0);
+    let highs: Vec<_> = s.all(".read-one").into_iter().map(|it| s.rect(it)[3]).collect();
+    assert!(highs.iter().all(|it| *it <= 28.0), "{highs:?}");
+    // What was not read.
+    assert_eq!(s.each(".read-rest"), ["2 could not be read, 3 looked up by the agent itself"]);
+    assert!(s.all(".read-no").is_empty());
+    s.press(".read-rest");
+    s.run(600.0);
+    assert_eq!(s.each(".read-no"), ["town.example/old/ferryNot there", "club.example/ferryNeeds a sign-in"]);
+    assert_eq!(s.each(".read-own"), ["ferry island price", "https://search.example/boats"]);
+    s.press(".read-one:last-child");
+    s.until("the page", |s| pages(s).iter().any(|it| it.1 == "https://boats.example/sunday"));
+    s.press(".row-newest .read-pages");
+    s.over_nothing();
+    s.run(600.0);
+    assert_eq!((s.all(".read-one").len(), numbers(&s)), (0, vec![]));
 }
 
 /// Without a source nothing stands under the answer, and it has as much room as ever.
 #[test]
 fn an_answer_without_a_source_has_no_line() {
     let s = answered("It runs every 20 minutes.", Some(Read { named: vec![], ..read() }));
-    assert!(s.all(".read-line").is_empty() && s.all(".cites").is_empty());
+    assert!(s.all(".read-pages").is_empty() && s.all(".cites").is_empty());
+}
+
+/// With the keys alone: a number shows while it has them, opens its page, and so does the list.
+#[test]
+fn the_keys_alone_reach_a_number_and_the_list() {
+    let mut s = answered(TEXT, Some(read()));
+    let none = Modifiers::default();
+    s.window.ui.focus(*s.all(".row-mine button, .row-mine").last().unwrap());
+    let mut met = vec![];
+    for _ in 0..60 {
+        s.key(Key::Tab, none);
+        s.run(200.0);
+        let Some(at) = s.window.ui.focused() else { continue };
+        if s.window.ui.has_class(at, "cites") {
+            assert!(seen(&s, at), "it shows while it has the keys");
+            met.push(s.window.ui.text_content(at));
+        } else if s.window.ui.has_class(at, "read-pages") {
+            break;
+        }
+    }
+    assert_eq!(met, ["1", "1", "6", "1", "3", "1"]);
+    assert_eq!(numbers(&s), [""; 0], "and goes with them");
+    s.key(Key::Enter, none);
+    s.run(600.0);
+    assert_eq!(s.all(".read-one").len(), 3);
+    s.key(Key::Tab, none);
+    s.run(200.0);
+    let at = s.window.ui.focused().unwrap();
+    assert!(s.window.ui.has_class(at, "read-one"), "the list is the next");
+    s.key(Key::Enter, none);
+    s.until("the page", |s| pages(s).iter().any(|it| it.1 == "https://harbour.example/ferry"));
+}
+
+/// Whoever hears the window hears what each number is and how many there are, with nothing opened.
+#[test]
+fn a_screen_reader_has_the_sources_without_opening_anything() {
+    use stencil_ui::a11y;
+    let mut s = answered(TEXT, Some(read()));
+    let tree = s.window.ui.accessibility_tree(None);
+    let hears = |at: NodeId| {
+        let (_, node) = tree.nodes.iter().find(|it| it.0 == a11y::node_id(at)).expect("the system has it");
+        node.label().unwrap_or_default().to_owned()
+    };
+    let says: Vec<_> = s.all(".answer .cites").into_iter().map(hears).collect();
+    assert_eq!(says[2], "Source 6, Boats on Sundays, boats.example");
+    assert_eq!(says[3], "Source 1, The ferry to the island, harbour.example, 14 May 2026, disagrees with 3");
+    assert_eq!(says[4], "Source 3, What it costs, town.example, 2 September 2026, disagrees with 1");
+    assert_eq!(says[6], "Source 4, Not there");
+    assert_eq!(hears(s.one(".row-newest .read-pages")), "3 pages, 2 disagree");
+}
+
+/// Words that somebody chose are those that they see.
+#[test]
+fn chosen_words_have_no_number_that_nobody_sees() {
+    let mut s = answered("It leaves every 20 minutes [s1], also on Sundays [s6].", Some(read()));
+    s.press(".row-newest .answer p");
+    assert_eq!(s.copies_all().trim(), "It leaves every 20 minutes, also on Sundays.");
 }
 
 /// Nothing of it stands beside the talk, however long a name is and however small the window.
 #[test]
 fn a_hundred_with_long_names_stay_in_their_talk() {
     let mut s = answered("It was built by those who go with it [s1 vs s98].", Some(many()));
-    for (wide, high) in [(1440.0, 900.0), (860.0, 700.0), (crate::stood::LEAST.w, crate::stood::LEAST.h)] {
+    assert_eq!(s.each(".row-newest .read-pages"), ["90 pages, 2 disagree"]);
+    for (wide, high) in SIZES.into_iter().chain([(crate::stood::LEAST.w, crate::stood::LEAST.h)]) {
         s.window.ui.set_viewport(wide, high, 1.0);
         s.run(400.0);
         if s.all(".read-all").is_empty() {
-            s.press(".read-line");
-            s.run(400.0);
+            s.press(".row-newest .read-pages");
+            s.run(600.0);
         }
+        assert_eq!(s.each(".read-one .read-name")[1][..4], *"98. ", "next to the one that it disagrees with");
         let [x, _, w, _] = s.rect(s.one(".read-for"));
-        for it in s.all(".read-one, .read-one > span") {
+        for it in s.all(".read-one, .read-one > span, .read-rest") {
             let [left, _, room, _] = s.rect(it);
             assert!(left >= x - 13.0 && left + room <= x + w + 13.0, "{wide}: {:?}", s.rect(it));
         }
         assert!(s.rect(s.one(".read-all"))[3] <= 361.0, "it scrolls by itself");
     }
+}
+
+/// In Nova's own talk it is the same.
+#[test]
+fn in_the_talk_of_nova_it_is_the_same() {
+    let mut s = super::tests::messenger();
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+    comes(&mut s, TEXT, Some(read()));
+    s.run(1_500.0);
+    assert_eq!(numbers(&s), [""; 0]);
+    points(&mut s, "Bicycles");
+    assert_eq!(numbers(&s), ["1"]);
+    s.press(".row-newest .read-pages");
+    s.run(600.0);
+    assert_eq!(s.all(".read-one").len(), 3);
 }
 
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`: in the four looks, wide and narrow, shut and open, a hundred with long names.
@@ -181,7 +412,7 @@ fn pictures_of_an_answer_with_its_sources() {
         let mut s = answered(text, Some(read));
         for open in [false, true] {
             if open {
-                s.press(".read-line");
+                s.press(".row-newest .read-pages");
                 s.run(400.0);
             }
             s.over_nothing();
@@ -206,14 +437,14 @@ fn pictures_of_sources_in_the_smallest_window_and_under_the_pointer() {
     for (name, text, read) in [("site", TEXT, read()), ("hundred", "It was built by them [s1 vs s98].", many())] {
         let mut s = answered(text, Some(read));
         s.shots(&format!("least-{name}-shut"), &[least], 400.0);
-        s.press(".read-line");
+        s.press(".row-newest .read-pages");
         s.shots(&format!("least-{name}-open"), &[least], 400.0);
     }
     let mut s = super::tests::messenger();
     s.until("it rests", |s| s.window.nova.desk.running().is_empty());
     comes(&mut s, TEXT, Some(read()));
     s.shots("nova-shut", &[(1440.0, 900.0)], 1_500.0);
-    s.press(".read-line");
+    s.press(".row-newest .read-pages");
     s.shots("nova-open", &[(1440.0, 900.0)], 400.0);
     let mut s = answered(TEXT, Some(read()));
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
@@ -238,7 +469,7 @@ fn photos_of_an_answer_with_its_sources() {
     comes(&mut s, TEXT, Some(read()));
     for open in [false, true] {
         if open {
-            s.press(".read-line");
+            s.press(".row-newest .read-pages");
         }
         s.over_nothing();
         for look in ["night", "ultra"] {
