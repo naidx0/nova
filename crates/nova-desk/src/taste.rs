@@ -88,8 +88,9 @@ impl Ground {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Taste {
-    /// Groups of the list that the person made and in which nothing is yet.
+    /// Presence is the original list of names. A time without a name records its removal.
     pub groups: BTreeSet<String>,
+    group_times: BTreeMap<String, Ms>,
     /// In which order the pages stood in the groups of tabs that were closed here.
     pub bundled: BTreeMap<String, Vec<ThingId>>,
     pub lines: Lines,
@@ -179,6 +180,16 @@ impl Was {
 }
 
 impl Taste {
+    pub fn set_group(&mut self, name: &str, present: bool, now: Ms) {
+        let when = self.group_times.get(name).map_or(now, |at| now.max(at.saturating_add(1)));
+        self.group_times.insert(name.into(), when);
+        if present {
+            self.groups.insert(name.into());
+        } else {
+            self.groups.remove(name);
+        }
+    }
+
     fn parts(&self) -> Map<String, Value> {
         if let Ok(Value::Object(all)) = serde_json::to_value(self) { all } else { Map::new() }
     }
@@ -188,6 +199,26 @@ impl Taste {
         let mut all = self.parts();
         all.extend(news.clone());
         let mut it: Self = serde_json::from_value(Value::Object(all)).ok()?;
+        // Older windows only send live names, at time zero. An omission is not a removal.
+        if news.contains_key("groups") {
+            if !news.contains_key("group_times") {
+                it.group_times.clear();
+            }
+            for name in self.group_times.keys().chain(&self.groups) {
+                let was = (self.group_times.get(name).copied().unwrap_or(0), self.groups.contains(name));
+                let got = (it.group_times.get(name).copied().unwrap_or(0), it.groups.contains(name));
+                if was > got {
+                    if let Some(&at) = self.group_times.get(name) {
+                        it.group_times.insert(name.clone(), at);
+                    }
+                    if was.1 {
+                        it.groups.insert(name.clone());
+                    } else {
+                        it.groups.remove(name);
+                    }
+                }
+            }
+        }
         // Both windows say these by themselves, and the later one is so.
         (it.looked, it.nova_seen) = (it.looked.max(self.looked), it.nova_seen.max(self.nova_seen));
         Some(it)
@@ -263,7 +294,11 @@ impl Desk {
             let bytes = serde_json::to_vec(&self.taste).unwrap_or_default();
             if bytes != self.taste_was.kept {
                 let was = self.taste_was.on_disk().parts();
-                let news = self.taste.parts().into_iter().filter(|(name, is)| was.get(name) != Some(is));
+                let parts = self.taste.parts();
+                let names = parts["groups"] != was["groups"] || parts["group_times"] != was["group_times"];
+                let news = parts.into_iter().filter(|(name, is)| {
+                    was.get(name) != Some(is) || names && matches!(name.as_str(), "groups" | "group_times")
+                });
                 self.taste_was.news.extend(news);
                 // The places are written without it next, so it has to be there before.
                 let now = std::mem::take(&mut self.taste_was.moves);
@@ -470,6 +505,28 @@ mod tests {
         assert_eq!(one.taste, other.taste);
         assert_eq!((one.taste.looked, one.taste.silent, one.lines()), (70, true, Lines::Three));
         assert_ne!(one.taste.size, None);
+    }
+
+    #[test]
+    fn two_windows_that_make_groups_at_once_keep_both_after_restart() {
+        let (mut one, mut other) = (open([]), open([]));
+        for desk in [&mut one, &mut other] {
+            kept(desk);
+            desk.shares(PIECE, &[]);
+        }
+        one.make_group("Winter");
+        other.make_group("Autumn");
+        let news = |desk: &mut Desk| {
+            kept(desk);
+            desk.shares(PIECE, &[]).unwrap()
+        };
+        let (a, b) = (news(&mut one), news(&mut other));
+        let disk = one.hear_shared(PIECE, &b);
+        assert_eq!(open([(PIECE.into(), disk.clone())]).own_groups(), ["Autumn", "Winter"]);
+        assert_eq!(disk, other.hear_shared(PIECE, &a));
+        one.drop_group("Winter");
+        other.hear_shared(PIECE, &news(&mut one));
+        assert_eq!(other.own_groups(), ["Autumn"]);
     }
 
     #[test]
