@@ -33,3 +33,4 @@
 .call-thin .call-line { flex: 1 1 0; margin-right: 0; color: var(--words2); }
 .call-field textarea { display: block; width: 100%; margin-top: 10px; padding: 7px 10px; border-radius: var(--r-row); background: var(--under); font: var(--interface); color: var(--words); resize: none; }
 .calls-more { align-self: flex-end; pointer-events: auto; font: var(--second); }
+.call, .calls-more { --clear-fill: var(--card-fill); }

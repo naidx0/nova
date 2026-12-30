@@ -755,3 +755,53 @@ fn film_of_the_light_of_a_row() {
         }
     }
 }
+
+/// What a picture costs while a list or Settings is open and the talk behind it moves, three times by turns. `NOVA_AMOUNT=1.35`
+/// lets more colour through Settings.
+/// `cargo test -- --ignored --exact --nocapture glass_tests::what_a_picture_costs_with_something_open`
+#[test]
+#[ignore = "a measurement, for a machine that is still"]
+fn what_a_picture_costs_with_something_open() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    let root = s.window.ui.root();
+    s.say(&format!("say {}\nhold", RECEIPT.repeat(12)));
+    s.until("it works", |s| s.says(".answer").len() > 2000 && !s.all(".talk-now").is_empty());
+    let states = [("nothing", None), ("the model list", Some(".model")), ("Settings", Some("#settings"))];
+    if let Ok(amount) = std::env::var("NOVA_AMOUNT") {
+        lets_through(&mut s, ("0.42", &amount));
+    }
+    let mut took: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
+    // The first turn only warms up.
+    for turn in 0..4 {
+        for system in ["windows", "mac"] {
+            s.window.ui.toggle_class(root, "clear", system == "mac");
+            for (name, opens) in states {
+                if let Some(it) = opens {
+                    s.press(it);
+                }
+                s.run(600.0);
+                let answer = s.one(".answer");
+                for n in 0..30 {
+                    // Something behind it is another each time, or the blur of before is kept.
+                    s.window.ui.set_style(answer, &format!("transform: translateY({}px)", n % 2 * 4));
+                    s.frame();
+                    let start = std::time::Instant::now();
+                    std::hint::black_box(s.image());
+                    if turn > 0 {
+                        let all = took.entry(format!("{system}, {name} open")).or_default();
+                        all.push(start.elapsed().as_secs_f64() * 1000.0);
+                    }
+                }
+                if opens.is_some() {
+                    s.key(Key::Escape, Modifiers::default());
+                    s.run(500.0);
+                }
+            }
+        }
+    }
+    for (name, mut all) in took {
+        all.sort_by(f64::total_cmp);
+        println!("{name}: {:.2} ms in the middle of {}, {:.2} at 95 of 100", all[45], all.len(), all[85]);
+    }
+}
