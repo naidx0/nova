@@ -33,21 +33,19 @@ impl Shelf {
     pub fn sweeps(&self, rests: &dyn Fn() -> bool) -> Result<u64> {
         let Some(tools) = (self.tools)() else { return no(NoCode::Failed, NO_GIT) };
         let Some(until) = SystemTime::now().checked_sub(YOUNG) else { return Ok(0) };
-        let all: Vec<PathBuf> = fs::read_dir(&self.home).into_iter().flatten().flatten().map(|it| it.path()).collect();
         // A copy has what it needs in the store of its project.
         let own = |it: &&PathBuf| it.join("objects").is_dir() && !it.join(OF).exists();
-        let one = |it: &PathBuf| self.sweeps_one(&tools.git, it, &all, until, rests).unwrap_or(0);
-        Ok(all.iter().filter(own).take_while(|_| rests()).map(one).sum())
+        let one = |it: &PathBuf| self.sweeps_one(&tools.git, it, until, rests).unwrap_or(0);
+        let homes = self.homes().or_else(|e| no(NoCode::Failed, e.to_string()))?;
+        Ok(homes.iter().filter(own).take_while(|_| rests()).map(one).sum())
     }
 
-    fn sweeps_one(
-        &self,
-        git: &Path,
-        own: &Path,
-        all: &[PathBuf],
-        until: SystemTime,
-        rests: &dyn Fn() -> bool,
-    ) -> Result<u64> {
+    /// What Nova has of each project and of each copy. All of them or none.
+    fn homes(&self) -> io::Result<Vec<PathBuf>> {
+        fs::read_dir(&self.home)?.map(|it| Ok(it?.path())).collect()
+    }
+
+    fn sweeps_one(&self, git: &Path, own: &Path, until: SystemTime, rests: &dyn Fn() -> bool) -> Result<u64> {
         let store = own.join("objects");
         // The repository can lie on a disk that is not there now. Then nobody knows what the trees have in them.
         let more = match fs::read_to_string(store.join("info/alternates")) {
@@ -68,7 +66,7 @@ impl Shelf {
             Program::new(git.path.clone(), own).run(&["init", "--quiet", "--bare", kind, "git.part"], b"")?;
             fs::rename(part, own.join("git")).or_else(|e| no(NoCode::Failed, e.to_string()))?;
         }
-        let Some(named) = self.named(own, all)?.filter(|_| rests()) else { return Ok(0) };
+        let Some(named) = self.named(own)?.filter(|_| rests()) else { return Ok(0) };
         let needed = below(&git, named)?;
         let goes = old.iter().filter(|it| !it.names.iter().any(|name| needed.contains(name)));
         Ok(goes.take_while(|_| rests()).map(|it| takes(&it.file, until)).sum())
@@ -76,19 +74,7 @@ impl Shelf {
 
     /// Everything that the books of this project and of its copies name, and more: whatever may be a name. None: one of them is in
     /// use or damaged.
-    fn named(&self, own: &Path, all: &[PathBuf]) -> Result<Option<HashSet<String>>> {
-        let store = own.join("objects").display().to_string();
-        let mut its = HashSet::new();
-        for it in all {
-            match fs::read_to_string(it.join(OF)) {
-                Ok(of) if of == store => _ = its.insert(it),
-                Err(e) if e.kind() == io::ErrorKind::NotFound && it == own => _ = its.insert(it),
-                Err(e) if !matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
-                    return Ok(None);
-                }
-                _ => {}
-            }
-        }
+    fn named(&self, own: &Path) -> Result<Option<HashSet<String>>> {
         let mut open: Vec<Arc<Book>> = vec![];
         for book in self.books.lock().unwrap_or_else(PoisonError::into_inner).values() {
             if !open.iter().any(|it| Arc::ptr_eq(it, book)) {
@@ -103,10 +89,27 @@ impl Shelf {
                 Err(TryLockError::Poisoned(it)) => it.into_inner(),
                 Err(TryLockError::WouldBlock) => return Ok(None),
             };
-            if its.contains(&inner.repo.own) {
-                held.push(inner);
+            held.push(inner);
+        }
+        // Only now: while the book of a project is held nobody makes a copy of it.
+        let store = own.join("objects").display().to_string();
+        let mut its = HashSet::new();
+        let Ok(homes) = self.homes() else { return Ok(None) };
+        for it in homes {
+            match fs::read_to_string(it.join(OF)) {
+                Ok(of) if of == store => _ = its.insert(it),
+                Err(e) if e.kind() == io::ErrorKind::NotFound && *it == *own => _ = its.insert(it),
+                Err(e) if !matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
+                    return Ok(None);
+                }
+                _ => {}
             }
         }
+        // It lay there a moment ago.
+        if !its.contains(own) {
+            return Ok(None);
+        }
+        held.retain(|inner| its.contains(&inner.repo.own));
         let mut names = HashSet::new();
         // The index of one that is closed is nobody's any more: `Repo::open` makes another one.
         for inner in &held {
@@ -116,14 +119,15 @@ impl Shelf {
             names.extend(ids(&state));
         }
         names.extend(self.looks.names());
-        for it in its {
+        for it in &its {
             // What was decided in it is lost, and nobody knows which states that were.
-            if it.join(BROKEN).exists() {
+            if !is_gone(&it.join(BROKEN)) {
                 return Ok(None);
             }
             match fs::read(it.join("state.json")) {
                 Ok(text) if serde_json::from_slice::<State>(&text).is_ok() => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                // One of a copy is there when the copy is whole. What half of one needs nobody knows.
+                Err(e) if e.kind() == io::ErrorKind::NotFound && *it == *own => {}
                 _ => return Ok(None),
             }
             // Whatever lies there: what turns added since may have a file of its own, and another Nova may have more of them.
@@ -181,15 +185,23 @@ fn old(git: &Program, store: &Path, until: SystemTime) -> Result<Vec<Old>> {
             continue;
         }
         // What was left when Nova ended right after it took the pack away.
-        if (is("idx") || is("rev")) && !file.with_extension("pack").exists() {
+        if (is("idx") || is("rev")) && is_gone(&file.with_extension("pack")) {
             all.push(Old { names: vec![], file });
             continue;
         }
         if !is("pack") {
             continue;
         }
+        // Outside of a repository git takes the names of any list for short ones and says no word. A pack is called by a name as
+        // long as those in it.
+        let long = file.file_stem().and_then(|it| it.to_str()?.strip_prefix("pack-")).map(str::len);
+        let kind = match long {
+            Some(40) => "--object-format=sha1",
+            Some(64) => "--object-format=sha256",
+            _ => continue,
+        };
         let Ok(index) = fs::read(file.with_extension("idx")) else { continue };
-        let said = git.run(&["show-index"], &index)?;
+        let said = git.run(&["show-index", kind], &index)?;
         let names =
             String::from_utf8_lossy(&said).lines().filter_map(|it| Some(it.split(' ').nth(1)?.into())).collect();
         all.push(Old { file, names });
@@ -197,11 +209,17 @@ fn old(git: &Program, store: &Path, until: SystemTime) -> Result<Vec<Old>> {
     Ok(all)
 }
 
+/// Not when nobody can say it.
+fn is_gone(file: &Path) -> bool {
+    file.try_exists().is_ok_and(|it| !it)
+}
+
 fn is_old(file: &Path, until: SystemTime) -> bool {
     fs::metadata(file).and_then(|it| it.modified()).is_ok_and(|it| it < until)
 }
 
-/// Looked at once more right before: somebody may need it since.
+/// Its age is looked at once more right before, and that has to stay: between `named`, which lets go of all books at its end, and
+/// this a turn can begin or a copy be made that needs it. Git finds it there, writes nothing, and makes it as young as now.
 fn takes(file: &Path, until: SystemTime) -> u64 {
     if !is_old(file, until) {
         return 0;
