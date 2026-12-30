@@ -394,7 +394,9 @@ A picture for the top | | left open";
 /// Commas, bars and lines of one's own, in any language.
 #[test]
 fn what_went_back_is_read_again_as_it_was() {
-    let it = form("title Der Anfang\nWo? | any of Paris, France; *Lyon, France; Nice\nWas noch? | words\nWeg \\| Pfad | *C:\\new");
+    let it = form(
+        "title Der Anfang\nWo? | any of Paris, France; *Lyon, France; Nice\nWas noch? | words\nWeg \\| Pfad | *C:\\new",
+    );
     let own = "Zuerst das, dann | das.\n\n  Und eingerückt; ja\n| nein |";
     let back = it.back(&given(&[&["Paris, France", "Nice"], &[own], &[r"C:\|new\"]]));
     assert_eq!(back.lines[0].is, "Paris, France; Nice");

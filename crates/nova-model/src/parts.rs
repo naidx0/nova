@@ -4,6 +4,8 @@
 //! Its few own words (`title`, `from`, `to`, `by`, `any of`, `a day`, `a file`) are English in every answer. Whatever else
 //! stands there, in whatever language, is words, and none of them is ever lost: what is not understood is shown as it is.
 
+use crate::rooms::AGENT;
+
 /// More lines than that nobody answers. What comes after them stands there as words.
 const MOST: usize = 40;
 
@@ -271,7 +273,8 @@ impl Number {
     }
 }
 
-/// What the person gave to a card of questions, as its agent reads it and as it is read again.
+/// What the person gave to a card of questions. It goes to the agent as words, a line for each question, and whoever draws the
+/// card reads it out of these words again. So nothing else has to go along, and who knows nothing of cards reads it as well.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Back {
     pub title: String,
@@ -280,6 +283,7 @@ pub struct Back {
     pub lines: Vec<Told>,
 }
 
+/// `Order until | 2027-03-18 | changed`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Told {
     pub asks: String,
@@ -298,33 +302,144 @@ pub enum How {
     Never,
 }
 
+/// As the agent reads it, in English like the other words of this grammar.
+const HOWS: [(How, &str); 5] = [
+    (How::Guessed, "as you guessed"),
+    (How::Changed, "changed"),
+    (How::Given, "answered"),
+    (How::Open, "left open"),
+    (How::Never, "Nova has no field for this"),
+];
+const NOT_NOW: &str = "Not now. Go on with what you guessed, where you can.";
+/// So a line begins that still belongs to the answer above it.
+const GOES_ON: &str = "  ";
+
 impl Form {
-    pub fn back(&self, _given: &[Vec<String>]) -> Back {
-        Back::default()
+    /// `given`: the answers to each question in their order, and nothing where one is left open.
+    pub fn back(&self, given: &[Vec<String>]) -> Back {
+        let told = |(at, it): (usize, &Question)| it.told(given.get(at).map_or(&[], Vec::as_slice));
+        Back { title: self.title.clone(), not_now: false, lines: self.questions().enumerate().map(told).collect() }
     }
 
     pub fn not_now(&self) -> Back {
-        Back::default()
+        Back { title: self.title.clone(), not_now: true, lines: vec![] }
     }
 
-    pub fn hears(&self, _back: &Back) -> bool {
-        false
+    /// Whether that is the answer to this one.
+    pub fn hears(&self, back: &Back) -> bool {
+        let names = || self.questions().map(Question::name);
+        uncalled(&self.title) == back.title
+            && (back.not_now || names().map(uncalled).eq(back.lines.iter().map(|it| uncalled(&it.asks))))
     }
 }
 
+/// In a room a message calls its agent first.
+fn uncalled(words: &str) -> &str {
+    words.strip_prefix('@').and_then(|it| it.strip_prefix(AGENT)?.strip_prefix(' ')).unwrap_or(words)
+}
+
 impl Question {
-    pub fn given(&self, _is: &str) -> Vec<String> {
-        vec![]
+    /// One that asks without a word has to be called something.
+    fn name(&self) -> &str {
+        if self.asks.is_empty() { "?" } else { &self.asks }
+    }
+
+    fn told(&self, given: &[String]) -> Told {
+        let given: Vec<_> = given.iter().map(|it| it.trim()).filter(|it| !it.is_empty()).collect();
+        let guess = self.field.guess();
+        let how = match () {
+            () if self.field == Field::Never => How::Never,
+            () if given.is_empty() => How::Open,
+            () if guess.is_empty() => How::Given,
+            () if given == guess => How::Guessed,
+            () => How::Changed,
+        };
+        let is = if how == How::Never { String::new() } else { given.join(self.between()).replace("\r\n", "\n") };
+        Told { asks: self.name().into(), is, how }
+    }
+
+    /// What stands between two answers. Where one of them can have a comma it is none.
+    fn between(&self) -> &'static str {
+        match &self.field {
+            Field::List { all, .. } if all.iter().any(|it| several(&it.name).len() > 1 || it.name.contains(';')) => {
+                "; "
+            }
+            _ => ", ",
+        }
+    }
+
+    /// The answers in what came back: those of its list, or the person's own words.
+    pub fn given(&self, is: &str) -> Vec<String> {
+        let own = || Some(is.to_owned()).filter(|it| !it.is_empty()).into_iter().collect();
+        let Field::List { all, .. } = &self.field else { return own() };
+        let by = self.between();
+        // The name that ends at each place, and where it began. One can have all of another one in it.
+        let mut names: Vec<Option<(usize, &str)>> = vec![None; is.len() + 1];
+        let mut starts = vec![0];
+        let mut at = 0;
+        while let Some(start) = starts.get(at).copied() {
+            at += 1;
+            for name in all.iter().map(|it| &*it.name).filter(|it| !it.is_empty() && is[start..].starts_with(*it)) {
+                let end = start + name.len();
+                let (rest, first) = (&is[end..], names[end].is_none());
+                if first && (rest.is_empty() || rest.starts_with(by)) {
+                    names[end] = Some((start, name));
+                    starts.extend(rest.strip_prefix(by).map(|_| end + by.len()));
+                }
+            }
+        }
+        let (mut found, mut end) = (vec![], is.len());
+        while let Some((start, name)) = names[end] {
+            found.push(name.to_owned());
+            let Some(before) = start.checked_sub(by.len()) else { break };
+            end = before;
+        }
+        found.reverse();
+        if found.is_empty() { own() } else { found }
     }
 }
 
 impl Back {
     pub fn says(&self) -> String {
-        String::new()
+        let safe = |it: &str| it.replace('|', r"\|").replace('\n', &format!("\n{GOES_ON}"));
+        let mut all: Vec<_> = Some(self.title.clone()).filter(|it| !it.is_empty()).into_iter().collect();
+        all.extend(self.not_now.then(|| NOT_NOW.to_owned()));
+        all.extend(self.lines.iter().map(|it| {
+            let is = if it.is.is_empty() { String::new() } else { safe(&it.is) + " " };
+            let how = HOWS.iter().find(|how| how.0 == it.how).map_or("", |it| it.1);
+            format!("{} | {is}| {how}", safe(&it.asks))
+        }));
+        all.join("\n")
     }
 
-    pub fn read(_words: &str) -> Option<Self> {
-        None
+    /// Nothing: these are words of a person like any others.
+    pub fn read(words: &str) -> Option<Self> {
+        let mut lines: Vec<String> = vec![];
+        for line in uncalled(words.trim()).lines() {
+            match (line.strip_prefix(GOES_ON), lines.last_mut()) {
+                (Some(more), Some(last)) => last.extend(["\n", more]),
+                _ => lines.push(line.into()),
+            }
+        }
+        let mut it = Self::default();
+        if lines.first().is_some_and(|it| it != NOT_NOW && cells(it).len() == 1) {
+            it.title = lines.remove(0);
+        }
+        if lines == [NOT_NOW] {
+            it.not_now = true;
+            return Some(it);
+        }
+        it.lines = lines.iter().map(|it| Told::read(it)).collect::<Option<Vec<_>>>()?;
+        (!it.lines.is_empty()).then_some(it)
+    }
+}
+
+impl Told {
+    fn read(line: &str) -> Option<Self> {
+        let [asks, is, how] = <[String; 3]>::try_from(cells(line)).ok()?;
+        let how = HOWS.iter().find(|it| it.1 == how)?.0;
+        let open = matches!(how, How::Open | How::Never);
+        (!asks.is_empty() && is.is_empty() == open).then_some(Self { asks, is, how })
     }
 }
 
@@ -377,7 +492,7 @@ pub fn several(part: &str) -> Vec<String> {
 pub fn star(words: &str) -> (bool, String) {
     let words = words.trim();
     let starred = words.strip_prefix('*').filter(|it| !it.is_empty() && (!it.starts_with('*') || it.starts_with("**")));
-    let Some(rest) = starred else { return (false, plain(words)) };
+    let Some(rest) = starred else { return (false, plain(words).trim().into()) };
     let mut rest = rest.trim_start().to_owned();
     // Whoever writes `*Total*` closes it. `5*` is a hotel.
     let closes = rest.char_indices().find(|(at, it)| {
@@ -389,7 +504,7 @@ pub fn star(words: &str) -> (bool, String) {
     if let Some((at, _)) = closes {
         rest.remove(at);
     }
-    (true, plain(&rest))
+    (true, plain(&rest).trim().into())
 }
 
 /// Without the signs around bold words and code.
