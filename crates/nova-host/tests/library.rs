@@ -195,8 +195,9 @@ async fn what_an_older_nova_made_is_in_it_after_the_update() {
 async fn the_words_in_a_file_of_before_are_found_after_the_update() {
     let (mut s, mut host) = Shop::new();
     let maker = s.session().await;
-    s.tell(maker, "quiet report.md # Tea in winter\\n\\nGreen sells best.\\n\\nThe harbour hotel asks for more.\\n\nsay In report.md.").await;
-    assert_eq!(s.list().await.len(), 1);
+    s.tell(maker, "quiet report.md # Tea in winter\\n\\nGreen sells best.\\n\\nBlack sells in the morning.\\n\\nMint is out of season, and nobody asked for it since the summer went, not even once a week.\\n\\nThe harbour hotel asks for more.\\n\nsay In report.md.").await;
+    let all = s.list().await;
+    assert!(all.len() == 1 && !all[0].line.contains("harbour"), "{all:?}");
     host.kill();
     let db = rusqlite::Connection::open(s.folder.path().join("nova.db")).unwrap();
     db.execute_batch("DROP TABLE made_in").unwrap();

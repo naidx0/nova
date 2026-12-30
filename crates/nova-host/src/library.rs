@@ -82,18 +82,19 @@ fn words_in(path: &Path, bytes: &[u8]) -> String {
 
 /// What one reads on a page: nothing between `<` and `>`, and nothing of its styles and programs.
 fn seen_of(page: &str) -> String {
-    let (mut out, mut rest) = (String::new(), page);
-    while let Some((before, tag)) = rest.split_once('<') {
-        out += before;
+    // Letters of ASCII are as long when they are small, so a place in one is the same in the other.
+    let low = page.to_ascii_lowercase();
+    let (mut out, mut at) = (String::new(), 0);
+    while let Some(tag) = low[at..].find('<').map(|it| at + it) {
+        out += &page[at..tag];
         out.push(' ');
-        let whole = ["script", "style"]
-            .into_iter()
-            .find(|it| tag.get(..it.len()).is_some_and(|its| its.eq_ignore_ascii_case(it)));
-        // One without an end goes on to the end of the page. Letters of ASCII are as long when they are small.
-        let end = whole.map_or(Some(0), |it| tag.to_ascii_lowercase().find(&format!("</{it}")));
-        rest = end.and_then(|end| tag[end..].split_once('>')).map_or("", |it| it.1);
+        let whole = ["script", "style"].into_iter().find(|it| low[tag + 1..].starts_with(it));
+        // One without an end goes on to the end of the page.
+        let end = whole.map_or(Some(tag), |it| low[tag..].find(&format!("</{it}")).map(|it| tag + it));
+        let Some(end) = end.and_then(|end| Some(end + low[end..].find('>')? + 1)) else { return out };
+        at = end;
     }
-    out + rest
+    out + &page[at..]
 }
 
 /// What is in it, in one line: how it calls itself and how it begins, or the names of its columns.

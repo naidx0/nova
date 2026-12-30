@@ -226,6 +226,19 @@ fn behind_a_part_that_is_only_code_it_goes_on() {
     assert_eq!(w.whole(), (0..10).rev().collect::<Vec<_>>());
 }
 
+/// The next part is empty: with that the other computer's older things can be shown, and the window has to look again.
+#[test]
+fn an_empty_last_part_lets_the_others_be_seen() {
+    let mut w = World::new(&[(1_000..1_200).rev().collect(), (0..5).rev().collect()]);
+    w.app.desk.ask_library();
+    w.rest();
+    assert_eq!(w.times().len(), 200, "between them there could be something");
+    let state = w.app.desk.library_state();
+    w.older();
+    assert_eq!((w.times().len(), w.app.desk.library_from()), (205, None));
+    assert_ne!(w.app.desk.library_state(), state);
+}
+
 /// A part that was asked for before the list began anew says nothing about the new one.
 #[test]
 fn a_part_of_the_list_of_before_is_not_put_into_the_new_one() {
