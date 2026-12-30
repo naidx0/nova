@@ -38,11 +38,12 @@ jobs:
           set -eo pipefail
           {
             python -m pip install -q pillow psutil
-            build() { (cd window && cargo build --release --locked --features measure) && cp window/target/release/nova-window.exe "$RUNNER_TEMP/$1.exe"; }
+            build() { (cd window; cargo build --release --locked --features measure); cp window/target/release/nova-window.exe "$RUNNER_TEMP/$1.exe"; }
             read -r first more <<< "$ONLY" || true
             exes=(window/target/release/nova-window.exe)
             if [[ "$first" =~ ^[0-9a-f]{7,40}$ ]]; then
-              git fetch -q --unshallow origin && git checkout -q "$first" && build before && git checkout -q "$GITHUB_SHA"
+              git fetch -q --unshallow origin
+              git checkout -q "$first"; build before; git checkout -q "$GITHUB_SHA"
               exes+=("$RUNNER_TEMP/before.exe")
             else more="$ONLY"; fi
             build this
