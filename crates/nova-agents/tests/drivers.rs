@@ -3804,13 +3804,14 @@ async fn what_the_real_omp_sent_is_a_turn() {
     let mut talk = Talk::new(name, program).await;
     talk.say("seen omp").await;
     let lines = talk.turn().await;
-    assert_eq!(lines.len(), 5, "{lines:#?}");
-    assert_eq!((&*lines[0], &*lines[1]), ("began", "ready s1"));
+    // The second time with the model of these answers, which is another one than its state had named.
+    assert_eq!(lines.len(), 6, "{lines:#?}");
+    assert_eq!((&*lines[0], &*lines[1], &*lines[3]), ("began", "ready s1", "ready s1"));
     assert!(lines[2].starts_with("words I don't see a dedicated edit tool") && lines[2].ends_with("\n\nDone"));
     let (kept, thought) = (Some(0), Some(0));
     let (dollars, memory) = (None, Some((2496, 1000)));
     let spent = Spent { input: Some(2050), output: Some(446), cached: Some(0), kept, thought, dollars, memory };
-    assert_eq!((&*lines[3], &*lines[4]), (&*format!("spent {spent:?}"), "ended Done"));
+    assert_eq!((&*lines[4], &*lines[5]), (&*format!("spent {spent:?}"), "ended Done"));
 }
 
 /// What a real Claude Code told of a command behind its turn, of a helper in front and of one behind.
