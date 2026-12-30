@@ -1226,7 +1226,8 @@ async fn a_look_from_before_the_sign_out_does_not_bring_the_old_account_back() {
     let mut w = Window::open(at);
     let before = w.got.len();
     w.send(Up::Get { id: 3, get: Get::Check(health::Part::Agent("other".into())) });
-    w.wait(300).await;
+    // One that begins after the sign-out hears what is so then, and that counts.
+    w.until("the look has begun", |_| told(at).iter().any(|it| it == "hangs")).await;
     w.ok(out()).await;
     is(false);
     w.until("the check", |w| w.got[before..].iter().any(|it| matches!(it, Got::Checked(_)))).await;
