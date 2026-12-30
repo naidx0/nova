@@ -1,0 +1,137 @@
+/* What the drawings add to Nova's own sheets, which `ways.html` reads as they are. "Today" needs only the first part. */
+@font-face { font-family: Geist; src: url(../../../assets/fonts/Geist.woff2); font-weight: 100 900; }
+html, body { margin: 0; width: max-content; min-width: 100%; }
+*, ::before, ::after { animation: none !important; transition: none !important; }
+/* A light is seldom over a name that works, so the picture shows it at rest. */
+.busy .name { background: none !important; color: var(--row-works) !important; }
+.what, .head, .act, .icon { cursor: default; }
+
+/* The window, as far as the list needs it. */
+.window { --theirs: 0px; position: relative; width: 1440px; height: 900px; }
+.window > .top { padding-right: 0; }
+.tabs { gap: 0; }
+.tab { width: 200px; }
+.badge { position: absolute; left: calc(50% + 4px); top: -1px; min-width: 16px; height: 14px; padding: 0 4px; border-radius: 7px; background: var(--ask); color: var(--on-white); font: var(--count); text-align: center; }
+.place { overflow: visible; }
+.theirs { margin-left: auto; display: flex; height: 48px; align-items: center; }
+.theirs i { width: 46px; display: grid; place-items: center; color: var(--words2); }
+.theirs svg { width: 11px; height: 11px; stroke: currentColor; fill: none; stroke-width: 1.1; }
+.pane { left: 0; top: 0; right: 0; bottom: 4px; box-shadow: inset 0 0 0 1px var(--pane-rim); display: block; }
+.panes { margin-top: 8px; }
+.pane-can { position: absolute; right: 8px; top: 8px; display: flex; align-items: center; height: 32px; padding: 0 2px; border-radius: 16px; background: #171717; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 9%); }
+.column { position: absolute; left: 50%; width: 704px; transform: translateX(-50%); }
+.mine { width: max-content; max-width: 88%; margin: 16px 12px 16px auto; padding: 9px 14px; border-radius: 18px; background: var(--raised); font: var(--talk); }
+.said { margin: 0 12px 12px; font: var(--talk); color: var(--answer); }
+.now-does { display: flex; align-items: center; gap: 10px; height: 28px; margin: 0 40px 8px; font: var(--interface); color: var(--words3); }
+.now-does .glyph { width: 16px; height: 16px; color: var(--words); }
+.say { position: relative; height: 88px; border-radius: 22px; background: var(--box-ground); font: var(--typed); color: var(--words3); padding: 12px 16px; }
+.say .with { position: absolute; left: 0; right: 0; bottom: 0; }
+.say .with { display: flex; align-items: center; height: 36px; padding: 0 8px 8px; }
+.say .with .act { font: var(--interface); }
+.say .model b { font-weight: 400; color: var(--words); }
+.say .hears path { fill: none; }
+.send { flex: none; width: 28px; height: 28px; margin-left: 4px; display: grid; place-items: center; border-radius: 50%; background: var(--words); color: var(--on-white); }
+.send i { width: 9px; height: 9px; border-radius: 2px; background: currentColor; }
+.foot-under-box { display: flex; align-items: center; gap: 6px; }
+.dock-place { position: absolute; left: 50%; width: 704px; bottom: 15px; transform: translateX(-50%); }
+.foot-under-box { margin: 3px 6px -11px; }
+.foot-number .words { color: var(--words2); }
+.foot-number.says-folder .words { color: var(--words); }
+.foot-says { display: flex; column-gap: 6px; }
+
+/* What all three have. */
+/* The colour of a project is where the plain dot is, and none is near blue, green or red, which say how something stands. It
+   says nothing that has to be known: the name of the project is on the card. */
+.calm { --amber: var(--bundle-0); --teal: var(--bundle-5); --pink: var(--bundle-2); --violet: var(--bundle-3); }
+.calm .stands .idle { width: 8px; height: 8px; margin: 3px; color: color-mix(in srgb, var(--of) 82%, var(--window)); }
+.calm .session.read:not(.on) .name { color: var(--words2); }
+.calm .calls-you .name { font: var(--row-name); color: var(--words); }
+.calm .end { gap: 8px; color: var(--quiet); }
+.calm .first:has(.crew) { gap: 6px; }
+.calm .end .pc { position: relative; flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--row-read); }
+.calm .end .pc .ico { width: 15px; height: 15px; }
+.pc.gone-pc .ico:first-child { opacity: .5; }
+.pc .moon { position: absolute; right: -3px; bottom: 0; width: 7px !important; height: 7px !important; }
+.calm .second { display: flex; align-items: center; height: 17px; font: var(--row-second); color: var(--row-read); }
+.calm .second > .fades { flex: 1; }
+.calm .asks .second { color: var(--ask-words); }
+.calm .wrong .second { color: var(--stopped); }
+.calm .what { gap: 3px; }
+/* Who helps, as the cells beside the box, half over each other. */
+.crew { display: flex; margin-right: 1px; }
+.crew .who { width: 14px; height: 14px; margin-left: -5px; }
+.crew .who svg { width: 14px !important; height: 14px !important; }
+.crew .who .under { inset: -1.5px; width: 17px !important; height: 17px !important; color: var(--ground, var(--window)); }
+.crew .who > .whole { color: var(--who); }
+.crew .who > .drawn { color: #151515; }
+.calm .session.on { --ground: var(--chosen); }
+/* A small ring that fills. */
+.ring { flex: none; width: 14px; height: 14px; transform: rotate(-90deg); }
+.ring circle { fill: none; stroke-width: 2.2; }
+.ring .all { stroke: rgb(255 255 255 / 20%); }
+.ring .part { stroke: var(--row-read); stroke-linecap: round; }
+.near .ring .part { stroke: var(--words); }
+.near .words { color: var(--words) !important; }
+.calm-foot .foot-number { gap: 7px; }
+.calm-foot .foot-number > .pc { position: relative; display: grid; }
+
+/* A. One line for each. Nothing moves, only what repeats itself is gone. */
+.way-a .session.two .what { gap: 3px; }
+
+/* B. Your turn first. What waits for the person lies together on one lighter ground. */
+.way-b .mine-now { margin: 0 0 6px; padding: 4px; border-radius: 14px; background: var(--raised); }
+.way-b .mine-now .what { padding: 0 8px 0 28px; }
+.way-b .mine-now .stands { left: 6px; width: 16px; height: 16px; top: calc(50% - 8px); }
+.way-b .mine-now .stands .ico { width: 16px; height: 16px; }
+.way-b .mine-now .session.on { background: var(--pressed); }
+.way-b .mine-now .session { border-radius: 11px; --ground: var(--raised); }
+.way-b .head.first-of { color: var(--words); font: var(--name); }
+.way-b .head { height: 30px; }
+
+/* C. By project. Its name stands once, with its colour, and all its signs stand in one column under it. */
+.way-c .project { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 12px 0 6px; border-radius: var(--r-row); color: var(--words); font: var(--name); }
+.way-c .letter, .letter { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; font: 600 11.5px/20px Geist; color: var(--of); background: color-mix(in srgb, var(--of) 20%, var(--window)); }
+.way-c .project .ico { width: 9px; height: 9px; color: var(--words3); margin-left: -2px; }
+.way-c .stands { left: 9px; }
+.way-c .what { padding-left: 34px; }
+.way-c .stands .idle { width: 6px; height: 6px; margin: 4px; color: var(--at-rest); }
+.way-c .sum { margin-left: auto; display: flex; align-items: center; gap: 5px; font: var(--row-second); color: var(--nav-quiet); }
+.way-c .sum .ico, .way-c .sum .glyph { width: 14px !important; height: 14px !important; margin: 0; }
+.way-c .sum .is-asks { color: var(--ask); } .way-c .sum .is-wrong { color: var(--stopped); } .way-c .sum .is-done { color: var(--good); }
+
+/* The pages that show the lists alone. */
+.sheet { display: flex; gap: 40px; padding: 36px 40px 40px; width: max-content; background: #000; }
+.sheet > section { width: 272px; }
+.sheet h2 { margin: 0 0 4px 8px; font: 500 20px/28px Geist; color: var(--words); }
+.sheet .tells { margin: 0 8px 20px; height: 54px; font: 400 13.5px/18px Geist; color: var(--words3); }
+.sheet .window { width: 272px; height: auto; display: block; border-radius: 16px; overflow: hidden; background: var(--window); padding-bottom: 8px; }
+.sheet .left { padding-bottom: 4px; }
+.sheet .left-rest { display: none; }
+.sheet .rest { max-height: none; padding-bottom: 0; }
+.sheet .list { padding-bottom: 8px; }
+.window:not(.whole) .left { height: auto; }
+
+/* Signs in place of words: today beside new. */
+.board { width: 1270px; padding: 36px 44px 44px; background: #000; }
+.board h2 { margin: 0 0 24px; font: 500 20px/28px Geist; color: var(--words); }
+.board .rows { display: grid; grid-template-columns: 200px 520px 420px; gap: 10px 20px; align-items: stretch; }
+.board .rows > b { font: 500 13.5px/18px Geist; color: var(--words3); padding: 0 0 4px 16px; }
+.board .rows > p { align-self: center; font: 500 14.5px/20px Geist; color: var(--words); }
+.board .rows > p small { display: block; font: 400 13.5px/18px Geist; color: var(--words3); }
+.board .cell { white-space: nowrap; position: relative; display: flex; align-items: center; min-height: 60px; padding: 8px 16px; border-radius: 14px; background: var(--window); color: var(--step); font: var(--gauge-foot); }
+.board .cell .foot-under-box { flex: 1; margin: 0; }
+.board .cell .foot-says { flex: 1; justify-content: flex-end; }
+.board .cell .window { width: 256px; height: auto; display: block; background: none; overflow: visible; }
+.board .cell .left { padding: 0; }
+.board .cell .line.holds .session { background: none; }
+.board .cell .line.holds .session.shown { background: var(--raised); }
+.tip { display: inline-block; padding: 7px 11px; border-radius: 10px; background: #232323; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 9%); font: 400 12.5px/16px Geist; color: var(--words); white-space: nowrap; }
+.pointed { display: flex; align-items: center; gap: 14px; }
+.pointed .spot { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 10px; background: var(--under); }
+.pointed .spot .pc { position: relative; display: grid; color: var(--row-read); }
+.several-of { display: flex; align-items: center; gap: 26px; font: var(--row-second); color: var(--row-read); }
+.several-of > span { display: flex; align-items: center; gap: 7px; }
+.several-of .pc { position: relative; display: grid; }
+.several-of .ico { width: 15px; height: 15px; }
+.can-shown .can { opacity: 1 !important; }
+.can-shown .first { mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent calc(100% - 58px)); }
