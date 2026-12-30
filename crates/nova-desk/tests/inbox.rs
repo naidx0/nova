@@ -813,6 +813,26 @@ fn all_that_needs_no_answer_goes_with_one_press_and_comes_back_with_one() {
     assert_eq!(open(&w).len(), 5, "all of them again, and a second press with nothing to clear changed nothing");
 }
 
+#[test]
+fn clearing_visible_news_keeps_other_news_and_drafts() {
+    let mut w = World::new();
+    let visible = w.put("linear", "Ada", "Visible news", |it| news(it, "issue 12"));
+    let hidden = w.put("linear", "Bo", "Hidden news", |it| news(it, "issue 13"));
+    let draft = w.put(MAIL, "Grace", "On Tuesday?", |it| it.draft = "Yes, on Tuesday.".into());
+    let mut t = Through::default();
+    w.wait(&mut t, 300);
+    let need = |id| At::Need(Need::Decision(id));
+    let shown = [need(visible), need(draft)].into_iter().collect();
+    assert_eq!(t.clears_in(&w.app.desk, &shown), [visible]);
+    t.clear_in(&mut w.app.desk, &shown);
+    w.wait(&mut t, 1);
+    let open = |w: &World, id| w.app.desk.came_in().iter().any(|it| it.id == id);
+    assert!(!open(&w, visible));
+    assert!(open(&w, hidden) && open(&w, draft));
+    w.key(&mut t, Go::TakeBack);
+    assert!([visible, hidden, draft].into_iter().all(|id| open(&w, id)));
+}
+
 fn left(w: &World) -> Vec<&str> {
     let all =
         w.app.desk.needs().iter().map(|need| if let Need::Decision(id) = need { *id } else { panic!("{need:?}") });

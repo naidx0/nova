@@ -457,7 +457,7 @@ fn made_of(d: &Desk, page: &Page) -> u64 {
             }
         }
         page.through.justs().for_each(|it| it.hash(&mut of));
-        page.through.clears(d).is_empty().hash(&mut of);
+        page.through.clears(d).hash(&mut of);
     }
     page.groups(d).is_empty().hash(&mut of);
     if page.later {
@@ -467,6 +467,20 @@ fn made_of(d: &Desk, page: &Page) -> u64 {
         d.fills().for_each(|it| it.1.hash(&mut of));
     }
     of.finish()
+}
+
+fn shown_asks<'a>(slots: impl Iterator<Item = &'a Slot>) -> HashSet<Asked> {
+    slots
+        .filter_map(|slot| match slot {
+            Slot::Asks(at) => Some(*at),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(super) fn clear_asks(d: &mut Desk, page: &mut Page) {
+    let shown = shown_asks(lines(d, page).all.iter());
+    page.through.clear_in(d, &shown);
 }
 
 fn slots(d: &Desk, page: &Page, all: Vec<(usize, &One)>) -> Vec<Slot> {
@@ -487,8 +501,8 @@ fn slots(d: &Desk, page: &Page, all: Vec<(usize, &One)>) -> Vec<Slot> {
     // It stands at the first head of what needs nothing, when there is something that it takes.
     let waits = page.only == Some(Only::Waits);
     let takes = |line: &Line<Slot>| !line.needs && !matches!(line.is, Slot::Asks(_));
-    let some =
-        page.asks_here() && !page.through.clears(d).is_empty() || parts.iter().any(|it| it.lines.iter().any(takes));
+    let shown = shown_asks(parts.iter().flat_map(|part| part.lines.iter().map(|line| &line.is)));
+    let some = !page.through.clears_in(d, &shown).is_empty() || parts.iter().any(|it| it.lines.iter().any(takes));
     let mut may = some
         && came.look.which == Which::Open
         && came.look.words.trim().is_empty()
