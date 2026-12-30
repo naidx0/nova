@@ -425,6 +425,29 @@ fn its_keys_are_changed_in_settings_and_it_is_switched_off_there() {
     assert!(!kept(&s).on && s.all("#over-keys").is_empty());
 }
 
+/// The box has a step to its ground in each look, whatever lies below: over a black program it is lighter, over a white one the
+/// ground comes up to it.
+#[test]
+fn the_box_is_seen_over_a_black_and_over_a_white_program() {
+    let mut s = small(&Screen::new());
+    let mut wrong = vec![];
+    for (below, least) in [("#000", 1.15), ("#fff", 1.08)] {
+        s.window.ui.replace_sheet("below", &format!("html, body:has(> .over) {{ background: {below}; }}"));
+        for look in nova_desk::Ground::ALL {
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            s.run(400.0);
+            let [x, y, w, h] = s.rect(s.one(".box"));
+            let (image, scale) = (s.image(), s.window.ui.scale);
+            let at = |x: f32, y: f32| image.pixel((x * scale) as u32, (y * scale) as u32).rgb();
+            let (paper, ground) = (at(x + w / 2.0, y + 5.0), at(x - 4.0, y + h / 2.0));
+            if paper.contrast(ground) < least {
+                wrong.push(format!("{look:?} over {below}: {paper:?} on {ground:?}, {:.3}", paper.contrast(ground)));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_the_small_window() {
