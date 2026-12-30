@@ -228,6 +228,7 @@ fn a_long_talk_follows_delivery_without_a_second_slide() {
         let scroll = s.one(".talk-scroll");
         assert!(s.window.ui.node(scroll).scroll.y > 0.0);
         let last = *s.all(".waits-one").last().unwrap();
+        let was = s.window.ui.rect_now(last).raw().y;
         if hidden {
             s.window.rate.covered = Some(|_| true);
             s.run(400.0);
@@ -247,6 +248,8 @@ fn a_long_talk_follows_delivery_without_a_second_slide() {
         }
         assert_eq!(lines(&s), ["say Two"]);
         assert_eq!(s.one(".waits-one"), last);
+        let now = s.window.ui.rect_now(last).raw().y;
+        assert!((was - now).abs() < 14.0, "hidden {hidden}, from {was} to {now}");
         for _ in 0..40 {
             let by = crate::glide::off(&s.window.ui, last).y;
             assert!(by.abs() < 0.5, "hidden {hidden}, extra slide of {by}");
@@ -256,6 +259,23 @@ fn a_long_talk_follows_delivery_without_a_second_slide() {
         assert!(line[1] + line[3] <= s.rect(s.one(".dock"))[1]);
         s.goes_on("second");
     }
+}
+
+/// The answer gains a line in the same layout that drops the middle bubble.
+#[test]
+fn a_removal_still_glides_when_the_answer_grows() {
+    let mut s = at_work(&["say One", "say Two", "say Three"]);
+    let nodes = s.all(".waits-one");
+    let (list, scroll) = (s.one(".waits-all"), s.one(".talk-scroll"));
+    let doc = &mut s.window.ui;
+    let was = doc.rect_now(nodes[2]).raw().y;
+    doc.remove(nodes[1]);
+    doc.set_style(list, "margin-top: 20px");
+    let end = doc.rect(nodes[2]).raw().y;
+    assert!(was - end > 30.0);
+    super::waits::moves(doc, list, scroll);
+    let by = crate::glide::off(doc, nodes[2]).y;
+    assert!((end + by - was).abs() < 1.0, "from {was} to {end} with {by}");
 }
 
 /// However many wait, the conversation keeps its full viewport and its only scrollbar.
