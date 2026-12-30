@@ -190,7 +190,7 @@ fn who_answers_as_nova_is_chosen_on_the_glass_and_the_glass_stays() {
     );
     // A press on another one takes it, and Escape puts away the list alone.
     let was = s.window.nova.desk.pick_of(nova(&s)).unwrap();
-    let other = s.all(".reach-models .model-row:not(.on) .model-one")[0];
+    let other = s.all(".reach-models .model-one[aria-selected=false]")[0];
     s.press_with(other, stencil_ui::PointerButton::Primary);
     let now = s.window.nova.desk.pick_of(nova(&s)).unwrap();
     assert_ne!((was.agent, was.model), (now.agent, now.model));

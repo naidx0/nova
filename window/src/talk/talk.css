@@ -1208,15 +1208,35 @@ a.named:hover { background: var(--pressed); }
 .models-all { flex-grow: 0; flex-shrink: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 4px; scroll-padding: 24px 0; mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 20px), transparent); padding-bottom: 14px; }
 .models.short .models-all { max-height: 272px; }
 .models-part { flex: none; }
-/* Each provider is a line. Only what the open one offers scrolls, so that the others stay in sight. */
-.lines .models-all { mask-image: none; padding-bottom: 0; }
-.lines .models-part { min-height: 0; transition: min-height var(--unrolls) var(--lands); }
-.lines .models-part.open { flex: 0 1 auto; min-height: 118px; display: flex; flex-direction: column; }
-/* It ends where the room ends, or what lies below that could not be reached. */
-.lines .models-part.open > .rolls { flex: 0 1 auto; min-height: 0; align-items: stretch; }
-.lines .rolled { display: flex; flex-direction: column; }
-.lines .models-its { min-height: 0; padding-bottom: 12px; mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent); }
-.models:not(.lines) .models-its { overflow: visible; }
+/* Each provider is a line, and all of it is one list that scrolls. It keeps its height, so the field stays under the hands.
+   The line of the open one stays on top while one is among its models. */
+.lines .models-all { flex-basis: 400px; scroll-padding: 36px 0 20px; mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent); }
+.lines .models-its { padding-bottom: 8px; }
+.lines .models-provider.open { position: sticky; top: 0; z-index: 1; }
+.lines .models-its.covered { mask-image: linear-gradient(to bottom, transparent var(--covered), #000 calc(var(--covered) + 24px)); }
+/* Who answers now. Its second line is there with one way too, so that nothing below it moves. */
+.models-now { padding-bottom: 6px; }
+.models-all .models-is { gap: 0; height: 26px; padding: 0 0 0 10px; cursor: default; }
+.models-is > .models-name { flex: 0 1 auto; font: var(--name); color: var(--words); }
+.models-rest { flex: 1; }
+.models-effort { flex: none; margin-left: 8px; color: var(--words3); }
+/* Beside the chart it is narrow. The slider says the effort, and its own line has the star. */
+.both .models-is:has(.models-new) :is(.models-effort, .model-star) { display: none; }
+.models-ways { display: flex; flex-wrap: wrap; gap: 4px; min-height: 26px; padding: 0 10px 0 36px; }
+.models-way { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 6px; height: 26px; color: var(--words3); }
+.models-switch { padding-left: 26px; }
+.models-switch > .models-way { padding: 0 10px; border-radius: var(--r-row); }
+.models-switch > .models-way.is { background: var(--soft-on); color: var(--words); }
+button.models-way:hover, button.models-way.on { background: var(--under); color: var(--words); }
+.models-room { flex: none; color: var(--words3); }
+/* On a computer that is away: there, and not to be chosen. */
+.models-all .models-asleep { gap: 0; height: 26px; }
+.models-away .ico, .models-asleep > .models-mark, .models-asleep > .models-name { opacity: 0.5; }
+.models-asleep > .models-name { flex: 0 1 auto; }
+.models-asleep > .models-needs { flex: 1 1 auto; margin-left: 10px; font: var(--second); color: var(--words); }
+.models-add { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0 10px; color: var(--words3); }
+.models-add .ico { flex: none; width: 16px; height: 16px; }
+.models-add:hover, .models-add.on { color: var(--words); }
 .models-its .model-one { padding-left: 36px; }
 .models-its .models-of { padding-left: 36px; }
 .models-name { flex: 0 1 auto; }
@@ -1243,13 +1263,15 @@ a.named:hover { background: var(--pressed); }
 .model-star svg { width: 16px; height: 16px; }
 .model-row:hover .model-star, .model-star.on, .model-star:focus-visible { opacity: 1; }
 .model-star:hover { color: var(--words); }
+/* The bar of the list lies over its right end. */
+.models-all .model-star { margin-right: 4px; }
 /* Its program cannot be told what the person lets agents do, so it would not answer. */
 .models-rests { flex: none; margin-left: auto; padding-right: 10px; color: var(--words3); }
 .head.models-of .ico { flex: none; width: 13px; height: 13px; color: var(--words2); }
-.head.models-computer .ico { width: 16px; height: 16px; }
-.models-more { color: var(--words3); }
-.models-more .arrow { display: grid; place-items: center; width: 12px; height: 12px; }
-.models-more.open .arrow { transform: rotate(90deg); }
+/* As bright as a name, and its sign is in the row of the signs. */
+.models-more .arrow { flex: none; display: grid; place-items: center; width: 12px; height: 12px; transition: transform var(--unrolls) var(--lands); }
+.models-more.open .arrow { transform: rotate(180deg); }
+.models-its .models-more { padding-left: 12px; gap: 22px; }
 
 /* Up is better at work, right costs more. The names say how high it is, and its field has all that is left. */
 .chart { position: relative; flex: none; width: clamp(340px, 100% - 288px, 400px); display: flex; flex-direction: column; padding-left: 40px; color: var(--words3); font: var(--second); }
@@ -1263,6 +1285,8 @@ a.named:hover { background: var(--pressed); }
 .by-meta { --by: var(--meta); }
 .by-amazon { --by: var(--amazon); }
 .chart-field { flex: 1 1 160px; min-height: 0; position: relative; border-radius: var(--r-row); background: var(--under); }
+/* In the middle, for the computer whose models nobody measured. */
+.chart-none { position: absolute; left: 0; right: 0; top: 50%; margin-top: -8px; text-align: center; }
 .chart-best { position: absolute; left: 0; top: 0; width: 50%; height: 50%; padding: 7px 10px; border-radius: 10px 0 0; background: rgb(31 184 92 / 8%); }
 .chart-left { position: absolute; right: 100%; padding-right: 8px; margin-top: -8px; }
 .chart-under { position: absolute; top: 100%; width: 40px; margin: 3px 0 0 -20px; text-align: center; }

@@ -1871,7 +1871,7 @@ impl App {
             link.old.clear();
             self.desk.time(self.now);
             let road = self.road(at);
-            self.desk.hear(&road, Down::Bye { words: "Nova's engine is not answering.".into() });
+            self.desk.hear(&road, Down::Bye { words: nova_model::AWAY.into() });
         }
     }
 

@@ -231,6 +231,16 @@ pub fn in_project(name: &str) -> String {
     if name == NO_PROJECT { "Without a project".into() } else { format!("In {name}") }
 }
 
+/// Of an agent whose computer sleeps.
+pub fn has_to_be_on(computer: &str) -> String {
+    format!("{computer} has to be on")
+}
+
+/// In the list of a helper that works where this window does not reach.
+pub fn models_elsewhere(computer: &str) -> String {
+    format!("It works on {computer}. Its models are chosen there.")
+}
+
 pub fn no_model(find: &str) -> String {
     format!("No model is called \"{find}\".")
 }

@@ -1,7 +1,7 @@
 //! The list of who answers, for somebody with six providers and eighty models of them.
 
 use serde_json::{Value, json};
-use stencil_ui::{Key, Modifiers, NodeId, PointerButton};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton, ScrollPhase};
 
 use crate::tests::Screen;
 
@@ -89,7 +89,7 @@ const SIX: [(&str, &str, &str, &[&str]); 6] = [
 const FAR: &str = "SWE-1.9 Flash";
 pub const SIZES: [(f32, f32); 3] = [(1440.0, 900.0), (860.0, 700.0), (480.0, 900.0)];
 
-fn agents(change: impl Fn(&mut Value)) -> Value {
+pub fn agents(change: impl Fn(&mut Value)) -> Value {
     let one = |(name, label, starts, models): (&str, &str, &str, &[&str])| {
         let models: Vec<_> = models
             .iter()
@@ -141,9 +141,18 @@ fn in_sight(s: &mut Screen, what: &str, says: &str) -> Option<NodeId> {
     let it = s.all(what).into_iter().find(|it| s.window.ui.text_content(*it).starts_with(says))?;
     let ([_, y, _, h], [_, top, _, high]) = (s.rect(it), s.rect(s.one(".models-all")));
     let sees = |top: f32, high: f32| h > 0.0 && y >= top - 0.5 && y + h <= top + high + 0.5;
-    // What a provider offers scrolls in its own part of the list.
-    let its = s.window.ui.closest(it, ".models-its").map(|its| s.rect(its));
-    (sees(top, high) && its.is_none_or(|[_, top, _, high]| sees(top, high))).then_some(it)
+    // The line of the open one covers what is under it.
+    let part = s.window.ui.closest(it, ".models-its").and_then(|its| s.window.ui.closest(its, ".models-part"));
+    let line = part.map(|part| s.window.ui.children(part)[0]).map(|line| s.rect(line));
+    (sees(top, high) && line.is_none_or(|[_, line, _, high]| y >= line + high - 0.5)).then_some(it)
+}
+
+/// The same after the list was scrolled as far as it takes.
+fn scrolled_to(s: &mut Screen, what: &str, says: &str) -> Option<NodeId> {
+    let it = s.all(what).into_iter().find(|it| s.window.ui.text_content(*it).starts_with(says))?;
+    s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Nearest);
+    s.run(48.0);
+    in_sight(s, what, says)
 }
 
 /// From the open box to a model of the last provider, as with a pointer: presses, turns of the wheel, and how long Nova takes
@@ -168,20 +177,16 @@ fn walks(s: &mut Screen) -> (usize, usize, f64) {
             return (presses + 1, turns, s.now - began);
         }
         let line = if opened { None } else { in_sight(s, ".models-provider", "Devin") };
-        // What waits under a line of its own is the last of them.
-        let more = || s.all(".models-more").last().map(|it| s.window.ui.text_content(*it)).unwrap_or_default();
-        let more = if opened || line.is_some() { None } else { Some(more()) };
-        let more = more.filter(|it| !it.is_empty()).and_then(|it| {
-            let last = *s.all(".models-more").last().unwrap();
-            in_sight(s, ".models-more", &it).filter(|it| *it == last)
-        });
+        // It is not one of the first four of its provider.
+        let more = s.each(".models-more").first().is_some_and(|it| it != "Show fewer");
+        let more = if opened && more { in_sight(s, ".models-more", "Show") } else { None };
         if let Some(it) = line.or(more) {
             did.push(format!("presses {} at {:?}", s.window.ui.text_content(it), s.rect(it)));
             s.press_with(it, PointerButton::Primary);
             (presses, opened) = (presses + 1, true);
             s.run(400.0);
         } else {
-            s.wheel(if opened && !s.all(".models-its").is_empty() { ".models-its" } else { ".models-all" }, 100.0);
+            s.wheel(".models-all", 100.0);
             turns += 1;
             assert!(turns < 60, "never there: {}", s.says(".models"));
         }
@@ -214,7 +219,9 @@ fn all_six_providers_are_seen_at_once_in_every_window() {
         let lines = s.each(".models-provider");
         assert_eq!(lines.len(), 6, "{wide}: {lines:?}");
         for (_, label, _, _) in SIX {
-            assert!(in_sight(&mut s, ".models-provider", label).is_some(), "{wide}: {label} has to be looked for");
+            // Under what answers now and what was used last a low window has no room for all six: a little scrolling shows them.
+            let sees = if high < 800.0 { scrolled_to } else { in_sight };
+            assert!(sees(&mut s, ".models-provider", label).is_some(), "{wide}: {label} has to be looked for");
         }
         // It works, so that there is a newer one is nothing for here. That Nova needs one nobody can say.
         assert_eq!(lines[2], format!("{}{}", SIX[2].1, SIX[2].3.len()), "{wide}: its name and how many it offers");
@@ -222,8 +229,11 @@ fn all_six_providers_are_seen_at_once_in_every_window() {
         assert!(!s.says(".models").to_lowercase().contains("older"), "{wide}");
         // What was used last stands on top.
         let last = s.each(".models-all .model-one");
-        assert!(last[0].starts_with("Opus 5.6") && last[1..3] == ["GPT-6.2 Sol", "Kimi K3"], "{wide}: {last:?}");
-        // The last one opens in its place, and still all six are seen. The others make room as it unrolls, and not at once.
+        assert!(
+            last[..2] == ["GPT-6.2 SolHigh", "Kimi K3High"] && s.says(".models-is .models-name") == "Opus 5.6",
+            "{wide}: {last:?}"
+        );
+        // The last one opens and goes up, so that what it offers is there. The others go as it unrolls, and not at once.
         let first = s.all(".models-provider")[0];
         let mut stood = vec![s.rect(first)[1]];
         s.tap(".models-part:last-child .models-opens");
@@ -237,31 +247,30 @@ fn all_six_providers_are_seen_at_once_in_every_window() {
             "{wide}: they jump: {stood:?}"
         );
         s.run(100.0);
-        assert!(s.each(".models-its .model-one").iter().any(|it| it.starts_with(FAR)), "{wide}: {}", s.says(".models"));
         assert!(
             in_sight(&mut s, ".models-its .model-one", "SWE-2 Flash").is_some(),
             "{wide}: what it offers is hidden"
         );
-        // What does not fit scrolls, down to the last of them.
-        let [_, top, _, high_its] = s.rect(s.one(".models-its"));
-        assert!(
-            top + high_its <= y + h,
-            "{wide}: what it offers ends at {} and the sheet at {}",
-            top + high_its,
-            y + h
-        );
+        let more = in_sight(&mut s, ".models-more", "Show 10 more");
+        s.press_with(more.expect("the way to the others is in sight"), PointerButton::Primary);
+        s.run(400.0);
+        assert!(s.each(".models-its .model-one").iter().any(|it| it.starts_with(FAR)), "{wide}: {}", s.says(".models"));
+        // It is one list: the wheel goes down to the last of them, and the line of the open one stays on top.
         for _ in 0..12 {
-            s.wheel(".models-its", 100.0);
+            s.wheel(".models-all", 100.0);
         }
         s.run(300.0);
         let last = *s.all(".models-its .model-one").last().unwrap();
-        assert!(s.window.ui.text_content(last).starts_with("SWE-1"));
-        let ([_, ly, _, lh], [_, ty, _, th]) = (s.rect(last), s.rect(s.one(".models-its")));
+        assert_eq!(s.window.ui.text_content(last).trim(), "SWE-1", "{wide}: the last of them is there");
+        let ([_, ly, _, lh], [_, ty, _, th]) = (s.rect(last), s.rect(s.one(".models-all")));
         assert!(ly + lh <= ty + th + 0.5, "{wide}: the last model cannot be reached");
-        // A low window has no room for that and what one of them offers. Then the list scrolls.
-        for (_, label, _, _) in SIX.iter().filter(|_| high >= 900.0) {
-            assert!(in_sight(&mut s, ".models-provider", label).is_some(), "{wide}: {label} went out of sight");
+        assert!(in_sight(&mut s, ".models-provider", "Devin").is_some(), "{wide}: whose models are these?");
+        // And back up to the others.
+        for _ in 0..12 {
+            s.wheel(".models-all", -100.0);
         }
+        s.run(300.0);
+        assert!(in_sight(&mut s, ".models-provider", "Claude Code").is_some(), "{wide}");
         let [_, y, _, h] = s.rect(s.one(".models .slider"));
         assert!(y + h <= high - 8.0, "{wide}: the effort is out of sight");
         // While one types it stands as it stood.
@@ -310,8 +319,8 @@ fn a_model_that_is_gone_is_changed_for_the_next_one_with_one_press() {
     s.run(500.0);
     let line = ".pane.on [data-does=\"next\"]";
     assert!(s.says(".pane.on .talk-held").contains("GPT-6 Luna retired on 1 January"), "{}", s.says(".pane.on"));
-    for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
-        s.window.nova.act(|d| _ = d.set("frame", ground));
+    for look in nova_desk::Ground::ALL.map(nova_desk::Ground::key) {
+        s.window.nova.act(|d| _ = d.set("frame", look));
         s.shots(&format!("retired-{look}"), &SIZES, 400.0);
     }
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
@@ -320,6 +329,169 @@ fn a_model_that_is_gone_is_changed_for_the_next_one_with_one_press() {
     s.run(500.0);
     assert!(s.says(".pane.on .model").contains("GPT-6.2 Sol"), "{}", s.says(".pane.on .model"));
     assert!(s.all(line).is_empty(), "nothing is left to change");
+}
+
+/// Forty models of one agent. What one opened is on top, the keys go through all of them without one that hides behind the
+/// line of their agent, and to go on in a list never moves the field.
+#[test]
+fn a_long_list_is_one_that_scrolls_and_says_whose_models_these_are() {
+    let mut s = screen(|_| ());
+    for (wide, high) in SIZES {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        s.press(".model");
+        s.run(500.0);
+        assert!(s.all(".models-its").is_empty(), "{wide}: each is one line");
+        let field = s.rect(s.one(".models-field"));
+        let omp = scrolled_to(&mut s, ".models-provider", "OMP").unwrap();
+        let opens = s.part(omp, ".models-opens");
+        s.press_with(opens, PointerButton::Primary);
+        s.run(500.0);
+        let [_, top, _, room] = s.rect(s.one(".models-all"));
+        let line = |s: &mut Screen| s.rect(s.one(".models-provider.open"));
+        // Four and the way to the others fit under it, so it stays where it was pressed.
+        assert!(in_sight(&mut s, ".models-provider", "OMP").is_some(), "{wide}: whose models are these?");
+        assert!(in_sight(&mut s, ".models-its .model-one", "Llama 5 Scout").is_some(), "{wide}");
+        assert_eq!((s.all(".models-its .model-one").len(), s.says(".models-more")), (4, "Show 36 more".into()));
+        for n in 0..40 {
+            s.key(Key::Down, Modifiers::default());
+            s.run(32.0);
+            if n == 4 {
+                assert!(s.window.ui.has_class(s.one(".models-more"), "on"), "{wide}: the keys pass it by");
+                s.key(Key::Enter, Modifiers::default());
+                s.run(400.0);
+            }
+            let on = s.one(".model-row.on");
+            let ([_, y, _, h], held) = (s.rect(on), line(&mut s));
+            assert!(
+                y >= held[1] + held[3] - 0.5 && y + h <= top + room + 0.5,
+                "{wide}: number {n} at {y} is hidden: the line {held:?}, the list {top} {room}"
+            );
+        }
+        assert!((line(&mut s)[1] - top).abs() < 1.0, "{wide}: its line is on top");
+        // The bar of the list has the last 10 of it, and a star keeps 8 from that.
+        let star = s.part(s.one(".model-row.on"), ".model-star svg");
+        let ([x, _, w, _], star) = (s.rect(s.one(".models-all")), s.rect(star));
+        assert!(x + w - star[0] - star[2] >= 18.0, "{wide}: {star:?} in {x} {w}");
+        assert_eq!(s.rect(s.one(".models-field")), field, "{wide}: the field moves");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+    }
+}
+
+/// "We should only show so many models. Maybe four. Just make it obvious." As bright as a name, and the first that comes stands
+/// where one pressed.
+#[test]
+fn decided_an_opened_provider_shows_four_and_the_others_come_where_one_presses() {
+    let mut s = screen(|_| ());
+    for (wide, high) in SIZES {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        s.press(".model");
+        s.run(500.0);
+        let omp = scrolled_to(&mut s, ".models-provider", "OMP").unwrap();
+        let opens = s.part(omp, ".models-opens");
+        s.press_with(opens, PointerButton::Primary);
+        s.run(500.0);
+        let few = s.each(".models-its .model-one");
+        // The one that was used stands among them, in the order of its provider.
+        assert_eq!(few, ["Llama 5 Scout", "Llama 5 Maverick", "Qwen 4 Coder", "Kimi K3"], "{wide}");
+        let line = in_sight(&mut s, ".models-more", "Show 36 more").expect("it is in sight");
+        let name = s.part(s.all(".models-its .model-row")[0], ".models-name");
+        let color = |it| s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
+        assert_eq!(color(line), color(name), "{wide}: as bright as a name");
+        let words = s.part(line, ".models-more-says");
+        assert!((s.rect(words)[0] - s.rect(name)[0]).abs() < 1.0, "{wide}: its words begin with the names");
+        let stood = s.rect(line);
+        s.press_with(line, PointerButton::Primary);
+        s.run(500.0);
+        let all = s.all(".models-its .model-row");
+        assert_eq!((all.len(), s.says(".models-more").as_str()), (40, "Show fewer"), "{wide}");
+        let first = s.rect(all[4]);
+        assert!((first[1] - stood[1]).abs() < 1.0, "{wide}: {first:?}, and one pressed at {stood:?}");
+        // The way back is at their end, and stays in sight as they go.
+        for _ in 0..14 {
+            s.wheel(".models-all", 100.0);
+        }
+        s.run(300.0);
+        let line = in_sight(&mut s, ".models-more", "Show fewer").expect("after the last of them");
+        s.press_with(line, PointerButton::Primary);
+        s.run(500.0);
+        assert_eq!(s.each(".models-its .model-one"), few, "{wide}");
+        assert!(in_sight(&mut s, ".models-more", "Show 36 more").is_some(), "{wide}: it went out of sight");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+    }
+}
+
+/// What a turn of the wheel, a key and a letter cost in a list of forty models of one agent, each picture as a screen of 120
+/// a second has it. `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "numbers to look at"]
+fn measures_of_a_long_list_of_models() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
+    let mut s = screen(|_| ());
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.window.rate.screen = 120.0;
+    s.run(400.0);
+    s.press(".model");
+    s.run(500.0);
+    s.window.nova.act(|d| d.open_provider(4));
+    s.run(500.0);
+    s.press(".models-more");
+    s.run(500.0);
+    s.image();
+    let mut out = String::new();
+    let mut says = |name: &str, mut all: Vec<f64>| {
+        all.sort_by(f64::total_cmp);
+        let at = |part: f64| all[((all.len() - 1) as f64 * part) as usize];
+        out += &format!(
+            "{name}: {} pictures, p50 {:.2}, p95 {:.2}, most {:.2} ms\n",
+            all.len(),
+            at(0.5),
+            at(0.95),
+            at(1.0)
+        );
+    };
+    let list = s.one(".models-all");
+    let (x, y) = s.middle(list);
+    let mut all = vec![];
+    for n in 0..240 {
+        let dy = if n / 60 % 2 == 0 { 14.0 } else { -14.0 };
+        s.does(InputEvent::Wheel {
+            x,
+            y,
+            dx: 0.0,
+            dy,
+            precise: true,
+            phase: ScrollPhase::default(),
+            momentum: ScrollPhase::default(),
+            mods: Modifiers::default(),
+        });
+        let it = s.moment();
+        all.push(it.works + it.draws);
+    }
+    says("wheel", all);
+    let mut all = vec![];
+    for n in 0..120 {
+        if n % 3 == 0 {
+            let (key, mods) = (Key::Down, Modifiers::default());
+            s.does(InputEvent::KeyDown { key, mods, repeat: false, physical: stencil_ui::Physical::default() });
+        }
+        let it = s.moment();
+        all.push(it.works + it.draws);
+    }
+    says("keys", all);
+    let mut all = vec![];
+    for letter in ["k", "i", "m", "i", " ", "f", "a", "s", "t"] {
+        s.does(InputEvent::Text(letter.into()));
+        for _ in 0..4 {
+            let it = s.moment();
+            all.push(it.works + it.draws);
+        }
+    }
+    says("letters", all);
+    std::fs::write(folder.join("models-speed.txt"), out).unwrap();
 }
 
 /// Sixty pictures a second, in a folder: `ffmpeg` makes the film, as slow as one wants.
@@ -345,6 +517,8 @@ fn film_of_the_models() {
     rolls(&mut s, 30);
     s.tap(".models-part:last-child .models-opens");
     rolls(&mut s, 30);
+    s.tap(".models-more");
+    rolls(&mut s, 30);
     s.types("gpt");
     rolls(&mut s, 30);
     s.key(Key::Escape, Modifiers::default());
@@ -355,8 +529,8 @@ fn film_of_the_models() {
 #[ignore = "pictures and a count"]
 fn pictures_of_six_providers_and_eighty_models() {
     let mut s = screen(states);
-    for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
-        s.window.nova.act(|d| _ = d.set("frame", ground));
+    for look in nova_desk::Ground::ALL.map(nova_desk::Ground::key) {
+        s.window.nova.act(|d| _ = d.set("frame", look));
         for (wide, high) in SIZES {
             s.window.ui.set_viewport(wide, high, 2.0);
             s.run(400.0);
@@ -444,8 +618,11 @@ fn a_session_begins_with_its_model_and_nothing_else_to_choose() {
 
 fn takes(s: &mut Screen, name: &str) {
     let all = s.all(".models-all .model-one");
-    let it = all.into_iter().find(|it| s.window.ui.text_content(*it) == name).unwrap();
-    s.press_with(it, PointerButton::Primary);
+    let it = all.into_iter().find(|it| {
+        let its = s.part(*it, ".models-name");
+        s.window.ui.text_content(its) == name
+    });
+    s.press_with(it.unwrap(), PointerButton::Primary);
     s.run(400.0);
 }
 
@@ -623,4 +800,241 @@ fn pictures_of_the_model_for_new_chats() {
         s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Plans(vec![used(10)])));
         s.run(300.0);
     }
+}
+
+/// As their programs say it: the same model by the short name of one and with a road in front in another.
+fn ways() -> Value {
+    let one = |id: &str, label: &str, is: Option<&str>| json!({"name": id, "label": label, "is": is, "efforts": ["low", "medium", "high"]});
+    json!([
+        {"name": "claude", "label": "Claude Code", "version": "1.0.0", "signed_in": true, "models": [
+            one("opus[1m]", "Opus 5.6 (1M context)", Some("claude-opus-5-6[1m]")),
+            one("sonnet", "Sonnet 5.6", Some("claude-sonnet-5-6")),
+            one("haiku", "Haiku 5.5", Some("claude-haiku-5-5")),
+        ]},
+        {"name": "codex", "label": "Codex", "version": "1.0.0", "signed_in": true, "models": [
+            one("gpt-6.2-sol", "GPT-6.2 Sol", None), one("gpt-6.2-luna", "GPT-6.2 Luna", None),
+        ]},
+        {"name": "grok", "label": "Grok Build", "version": "1.0.0", "signed_in": true, "models": [one("grok-5", "Grok 5", None)]},
+        {"name": "omp", "label": "OMP", "version": "1.0.0", "signed_in": true, "models": [
+            one("openai-codex/gpt-6.2-sol", "ChatGPT / GPT-6.2 Sol", None),
+            one("anthropic/claude-opus-5-6", "Claude / Opus 5.6", None),
+        ]},
+        {"name": "opencode", "label": "OpenCode", "version": "1.0.0", "signed_in": true, "models": [
+            one("openai/gpt-6.2-sol", "OpenAI / GPT-6.2 Sol", None),
+        ]},
+    ])
+}
+
+fn with_ways() -> Screen {
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        std::fs::write(data.join("agents.json"), ways().to_string()).unwrap();
+    });
+    s.until("who is here", |s| {
+        s.window.nova.desk.agents_at(0).is_some_and(|all| all.len() > 4 && all.iter().all(|it| !it.silent()))
+    });
+    s.window.nova.act(|d| d.begin_with(0, "codex"));
+    new_chat(&mut s);
+    s
+}
+
+/// The box says it, whatever it is that one presses.
+fn box_says(s: &Screen) -> (String, String) {
+    let d = &s.window.nova.desk;
+    d.pick_words(s.window.nova.here().unwrap())
+}
+
+#[test]
+fn two_presses_lead_to_the_same_model_in_another_agent() {
+    let mut s = with_ways();
+    for (wide, high) in SIZES {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        s.press(".model");
+        s.run(400.0);
+        assert_eq!(
+            (s.says(".models-is .models-name"), s.says(".models-way.is")),
+            ("GPT-6.2 Sol".into(), "Codex".into()),
+            "{wide}"
+        );
+        assert_eq!(s.each("button.models-way"), ["OMP, ChatGPT", "OpenCode, OpenAI"], "{wide}");
+        let below = s.rect(s.all(".models-part:not(:first-child) .models-of")[0]);
+        for it in s.all(".models-way") {
+            let ([x, _, w, _], [left, _, room, _]) = (s.rect(it), s.rect(s.one(".models-all")));
+            assert!(x >= left && x + w <= left + room, "{wide}: it goes over the edge");
+        }
+        s.press_with(s.all("button.models-way")[0], PointerButton::Primary);
+        s.run(400.0);
+        let pick = s.window.nova.desk.pick_of(s.window.nova.here().unwrap()).unwrap();
+        assert_eq!((&*pick.agent, pick.model.as_deref()), ("omp", Some("openai-codex/gpt-6.2-sol")), "{wide}");
+        assert_eq!(s.each("button.models-way"), ["Codex", "OpenCode, OpenAI"], "{wide}: and back");
+        let now = s.rect(s.all(".models-part:not(:first-child) .models-of")[0]);
+        assert_eq!(now, below, "{wide}: what is below moves");
+        s.press_with(s.all("button.models-way")[0], PointerButton::Primary);
+        s.run(200.0);
+        // One without a second way: nothing below moves either.
+        let sonnet =
+            s.all(".model-one").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("Sonnet 5.6")).unwrap();
+        s.press_with(sonnet, PointerButton::Primary);
+        s.run(400.0);
+        assert_eq!((s.each("button.models-way").len(), s.says(".models-way.is")), (0, "Claude Code".into()), "{wide}");
+        assert_eq!(s.rect(s.all(".models-part:not(:first-child) .models-of")[0]), below, "{wide}");
+        s.key(Key::Escape, Modifiers::default());
+        s.window.nova.act(|d| d.begin_with(0, "codex"));
+        new_chat(&mut s);
+    }
+}
+
+#[test]
+fn the_switch_says_before_the_press_that_a_talk_may_have_less_room() {
+    let mut s = with_ways();
+    s.window.nova.act(|d| d.begin_with(0, "claude"));
+    new_chat(&mut s);
+    s.press(".model");
+    s.run(400.0);
+    assert_eq!(s.each("button.models-way"), ["OMP, Claudemaybe less than 1M memory"]);
+}
+
+/// With the keys alone from the box to the one used before, and also with less motion.
+#[test]
+fn the_pair_that_i_used_before_comes_back_with_the_keys_alone() {
+    let mut s = with_ways();
+    for (agent, id, step) in [("claude", "sonnet", 0), ("grok", "grok-5", 2)] {
+        let thing = s.window.nova.here().unwrap();
+        s.window.nova.act(|d| {
+            d.choose_model(thing);
+            let i = d
+                .choosing()
+                .unwrap()
+                .all
+                .iter()
+                .position(|it| it.agent == agent && it.id.as_deref() == Some(id))
+                .unwrap();
+            d.take_model(i);
+            d.take_effort(step);
+            d.close_models();
+        });
+        s.say("say Hello");
+        s.until("its session", |s| s.window.nova.desk.thing(thing).is_some());
+        let over = |it: &nova_model::Thing| matches!(it.mark, nova_model::Mark::Fresh | nova_model::Mark::Seen);
+        s.until("its answer", |s| s.window.nova.desk.thing(thing).is_some_and(over));
+    }
+    s.press(".model");
+    s.run(400.0);
+    let last = s.all(".models-part .model-one")[0];
+    assert_eq!(s.window.ui.text_content(last), "Sonnet 5.6Low");
+    s.key(Key::Down, Modifiers::default());
+    s.key(Key::Enter, Modifiers::default());
+    s.run(400.0);
+    assert!(s.all(".models").is_empty());
+    assert_eq!(box_says(&s), ("Sonnet 5.6".into(), "Low".into()));
+}
+
+/// "Desk", with two agents, was here and is away now.
+fn desk_sleeps(s: &mut Screen) {
+    use nova_model::{Down, Got};
+    let agents: Vec<nova_model::AgentInfo> = s
+        .window
+        .nova
+        .desk
+        .agents_at(0)
+        .unwrap()
+        .iter()
+        .filter(|it| matches!(&*it.name, "grok" | "omp"))
+        .cloned()
+        .collect();
+    s.window.nova.act(|d| {
+        let now = d.now();
+        crate::crowd::elsewhere(d, "desk", "Desk", false, 0..1, 1, now);
+        (1..500).for_each(|id| d.hear("desk", Down::Got { id, got: Ok(Got::Agents(agents.clone())) }));
+        d.hear("desk", Down::Bye { words: nova_model::AWAY.into() });
+    });
+}
+
+/// A press on an agent whose computer is away says there what is needed. Nothing is chosen, and nothing moves.
+#[test]
+fn who_is_on_a_computer_that_sleeps_stands_at_the_end_and_cannot_be_chosen() {
+    let mut s = with_ways();
+    desk_sleeps(&mut s);
+    for (wide, high) in SIZES {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        let before = box_says(&s);
+        s.press(".model");
+        s.run(400.0);
+        assert_eq!(
+            (s.says(".models-away"), s.each(".models-asleep")),
+            ("Desk".into(), vec!["Grok Build".into(), "OMP".into()]),
+            "{wide}"
+        );
+        assert!(s.each(".models-needs").iter().all(String::is_empty), "{wide}: no sentence before one asks");
+        let it = scrolled_to(&mut s, ".models-asleep", "OMP").unwrap();
+        let stood = s.rect(it);
+        s.press_with(it, PointerButton::Primary);
+        s.run(400.0);
+        let it = s.all(".models-asleep")[1];
+        assert_eq!((s.window.ui.text_content(it), s.rect(it)), ("OMPDesk has to be on".into(), stood), "{wide}");
+        let (name, needs) = (s.part(it, ".models-name"), s.part(it, ".models-needs"));
+        assert!(s.rect(needs)[0] - s.rect(name)[0] - s.rect(name)[2] < 24.0, "{wide}: it stands beside the name");
+        assert!(!s.all(".models").is_empty(), "{wide}: the list stays");
+        s.key(Key::Up, Modifiers::default());
+        s.key(Key::Enter, Modifiers::default());
+        s.run(100.0);
+        assert_eq!(s.each(".models-asleep"), ["Grok BuildDesk has to be on", "OMP"], "{wide}: by the keys too");
+        assert_eq!(box_says(&s), before, "{wide}: somebody else was chosen");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+    }
+}
+
+/// Before anybody said what there is, the top stands, and the list comes under it.
+#[test]
+fn the_last_line_opens_all_agents_and_the_top_stays_when_the_list_comes() {
+    let mut s = with_ways();
+    s.press(".model");
+    s.run(400.0);
+    let top = [".models", ".models-field", ".models-is"].map(|it| s.rect(s.one(it)));
+    // One more model comes while one looks.
+    let mut all = ways();
+    all[2]["models"].as_array_mut().unwrap().push(json!({"name": "grok-6", "label": "Grok 6"}));
+    std::fs::write(s.folder().join("agents.new"), all.to_string()).unwrap();
+    std::fs::rename(s.folder().join("agents.new"), s.folder().join("agents.json")).unwrap();
+    s.window.nova.act(|d| d.look_again());
+    s.until("the new model", |s| s.each(".model-one").contains(&"Grok 6".into()));
+    assert_eq!([".models", ".models-field", ".models-is"].map(|it| s.rect(s.one(it))), top);
+    s.key(Key::Up, Modifiers::default());
+    s.run(200.0);
+    assert!(s.window.ui.has_class(s.one(".models-add"), "on"), "up from the first is the last");
+    s.key(Key::Enter, Modifiers::default());
+    s.until("all agents", |s| s.all(".models").is_empty() && s.text().contains("Not on this computer"));
+}
+
+/// The four looks, each size, and what there can be to say. `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_same_model_in_several_agents() {
+    let mut s = with_ways();
+    desk_sleeps(&mut s);
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        for (wide, high) in SIZES {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(400.0);
+            s.press(".model");
+            s.run(500.0);
+            s.shot(&format!("ways-{}-{wide}", look.key()));
+            s.key(Key::Up, Modifiers::default());
+            s.key(Key::Up, Modifiers::default());
+            s.key(Key::Enter, Modifiers::default());
+            s.run(400.0);
+            s.shot(&format!("ways-{}-{wide}-end", look.key()));
+            s.key(Key::Escape, Modifiers::default());
+            s.run(400.0);
+        }
+    }
+    s.window.nova.act(|d| d.begin_with(0, "claude"));
+    new_chat(&mut s);
+    s.press(".model");
+    s.run(500.0);
+    s.shot("ways-room-480");
 }
