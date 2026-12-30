@@ -52,8 +52,6 @@
 .now-on-columns { display: flex; gap: 0 8px; }
 .now-on-column { flex: 1 1 0; min-width: 0; }
 @container pane (max-width: 639px) { .now-on-columns { flex-direction: column; } .now-on-column { flex: none; } }
-/* What it is called goes before whose it is. */
-.now-on .goes-second { flex-basis: 0; min-width: 0; }
 .now-on-more { display: flex; margin: 4px auto 0; color: var(--words3); }
 .now-on-more:hover { color: var(--words); }
 /* What one goes on with is quieter than what waits. */

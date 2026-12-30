@@ -25,6 +25,8 @@ const EVERY: f64 = 5.0;
 const RESTS: f64 = 60.0;
 /// An answer that did not come by then is lost: its engine went away in between.
 const LOST: f64 = 20.0;
+/// The first picture takes several turns, and is there by then.
+const FIRST: f64 = 0.1;
 
 #[derive(Clone, Debug, PartialEq)]
 enum One {
@@ -104,6 +106,8 @@ pub struct Going {
     asked: u64,
     out: bool,
     at: Option<f64>,
+    /// When the first question may go out: whoever presses Nova waits for the first picture, and not for this.
+    begins: Option<f64>,
     held: Option<Held>,
     /// The new tabs where one sees all of them, and those with room for one column only.
     open: HashSet<ThingId>,
@@ -134,16 +138,24 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         return None;
     }
     let (clock, it) = (nova.clock, nova.see::<Going>());
+    let begins = it.begins.unwrap_or(clock + FIRST);
+    if clock < begins {
+        nova.quiet::<Going>().begins = Some(begins);
+        return Some(begins);
+    }
     let pause = if nova.rests { RESTS } else { EVERY };
     let due = it.at.map_or(0.0, |at| at + if it.out { LOST } else { pause });
     if clock < due {
-        return Some(due);
+        // A wake that is ordered comes, also when nobody sees the window by then. An answer is mostly there at once, so for
+        // the one that is lost none is ordered far ahead.
+        let next = clock + EVERY - (clock - it.at.unwrap_or(clock)) % EVERY;
+        return Some(if it.out { due.min(next) } else { due });
     }
     let it = nova.my::<Going>();
     (it.asked, it.out, it.at) = (it.asked + 1, true, Some(clock));
     let id = MINE + it.asked;
     nova.ask_road(HERE, Up::Get { id, get: Get::Running });
-    Some(clock + LOST)
+    Some(clock + EVERY)
 }
 
 /// What went on a minute ago is nothing for whoever comes back.

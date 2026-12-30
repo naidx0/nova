@@ -345,23 +345,6 @@ fn no_new_tab_in_sight_costs_nothing() {
     rests(&mut s, "all of them are closed");
 }
 
-/// In two columns there is no room for all: whose it is gives way, and what it is called stays whole.
-#[test]
-fn what_it_is_called_goes_before_whose_it_is() {
-    let mut s = Screen::new();
-    let cups = begins(&mut s, "Cups in the list", "wait");
-    fresh(&mut s);
-    let wide = |s: &mut Screen, many: u16| {
-        let others = (1..=many).map(|it| runs(&format!("s{it}"), Some((4000 + it, "")), None)).collect();
-        hears(s, vec![job(2, cups, "cargo watch -x test", None)], others);
-        let name =
-            s.all(".now-on .goes-first").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("cargo"));
-        s.rect(name.expect("the command"))[2]
-    };
-    let whole = wide(&mut s, 0);
-    assert!((wide(&mut s, 5) - whole).abs() < 6.0, "{} of {whole}", wide(&mut s, 5));
-}
-
 /// Also beside the longest name: when it was, or its port, stands at the right, one under the other.
 #[test]
 fn a_long_name_moves_no_port_out_of_its_line() {
