@@ -130,6 +130,7 @@ fn fill(folder: &Path, lines: usize) -> Vec<ThingId> {
 fn engine(mut args: impl Iterator<Item = String>) -> ExitCode {
     let folder = args.next().unwrap();
     let at = Path::new(&folder).to_owned();
+    std::fs::write(at.join("pid"), std::process::id().to_string()).unwrap();
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_millis(5));
@@ -360,7 +361,8 @@ async fn measure(args: impl Iterator<Item = String>) {
         count.row("a long talk is deleted").await;
     } else {
         // Ended by hand and not with force, so that whoever counts can write it down.
-        let _ = Command::new("pkill").args(["-TERM", "-f", &format!("held engine {}", folder.display())]).status();
+        let id = std::fs::read_to_string(folder.join("pid")).unwrap();
+        let _ = Command::new("kill").args(["-TERM", &id]).status();
         tokio::time::sleep(Duration::from_secs(20)).await;
     }
 }

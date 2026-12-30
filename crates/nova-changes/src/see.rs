@@ -61,13 +61,16 @@ struct Held {
     used: Instant,
 }
 
+/// What was asked for, and what it shows if that is still here.
+type Used = ((ThingId, Span), Option<Arc<Shown>>);
+
 impl Looks {
     fn all(&self) -> MutexGuard<'_, Vec<Held>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Somebody reads in it: what they asked for, and what it shows if that is still here.
-    fn used(&self, root: &Path, id: &str) -> Option<((ThingId, Span), Option<Arc<Shown>>)> {
+    /// Somebody reads in it.
+    fn used(&self, root: &Path, id: &str) -> Option<Used> {
         let mut all = self.all();
         let at = all.iter().position(|it| it.id == id && it.root == root)?;
         let mut it = all.remove(at);
