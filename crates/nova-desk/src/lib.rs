@@ -150,6 +150,8 @@ pub const HERE: &str = "here";
 const PAGE: u32 = 100;
 /// How many a page has on the way to something far back. An engine never gives more at once, whatever its version.
 const FAR: u32 = 500;
+/// And when the page before was light: it holds up nothing that comes behind it for longer than a usual one.
+const LIGHT: u32 = 250;
 /// So many at once fill a hole in a talk: whoever reads before it waits for all of them.
 const FILLS: u32 = 500;
 /// From so many who help on they are a swarm: one sees how far it is, and not what each of them does.
@@ -429,7 +431,7 @@ impl Host {
 }
 
 /// Any question does to learn that everything asked for before it is here: its answer cannot overtake the others.
-const NOTHING: Get = Get::Older { thing: ThingId(Uuid::nil()), before: 0, count: 0 };
+const NOTHING: Get = Get::Older { thing: ThingId(Uuid::nil()), before: 0, count: 0, light: false };
 
 enum Asked {
     Fence,
@@ -437,6 +439,8 @@ enum Asked {
     Agents,
     Open,
     Older(ThingId),
+    /// All of a few steps of which only the end is here.
+    Whole(ThingId),
     /// The next page of the hole behind what the person reads, before this place.
     Between(ThingId, u64),
     Find,
@@ -573,6 +577,8 @@ pub struct Desk {
     told: bool,
     /// The session that one went to from the messages of this work.
     came_by: Option<(ThingId, ThingId)>,
+    /// See `asks_for_less`.
+    less: bool,
     /// See `finishes_no_words`.
     unfinished: bool,
     list: List,
@@ -884,6 +890,11 @@ impl Desk {
     /// Nothing is offered here while one types, but behind a sign. So the names of all files can wait until there is one.
     pub fn finishes_no_words(&mut self) {
         self.unfinished = true;
+    }
+
+    /// Over a slow line it asks for what steps said only where somebody opens them.
+    pub fn asks_for_less(&mut self) {
+        self.less = true;
     }
 
     /// The app starts a new link on this road.
@@ -1663,6 +1674,11 @@ impl Desk {
             (Asked::SignIn(_), Ok(_)) => self.say_note("Update Nova on this computer to sign in."),
             (Asked::Hops(work, before), got) => self.letters_came(work, before, got),
             (Asked::Check(part), got) => self.checked(h, id, part, got),
+            (Asked::Whole(thing), got) => {
+                let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) else { return };
+                chat.take_whole(if let Ok(Got::Older { items, .. }) = got { items } else { vec![] });
+                self.show(Show::Chat(thing));
+            }
             (Asked::Older(thing), got) => {
                 let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) else { return };
                 chat.paging = false;
@@ -3366,6 +3382,11 @@ impl Desk {
         }
     }
 
+    /// So many lines of what this row tells are not here, and whether they could not be had. They come once it is open.
+    pub fn lines_to_come(&self, thing: ThingId, row: RowId) -> (usize, bool) {
+        self.chat(thing).map_or((0, false), |it| it.lines_to_come(row))
+    }
+
     /// The command that runs in a thread or what is thought there, and what it has printed until now.
     pub fn prints(&self, thing: ThingId) -> Option<(&str, &str)> {
         self.around(thing).now?;
@@ -3491,12 +3512,16 @@ impl Desk {
 
     /// False: it was not asked, because its computer is away or an answer is still on its way.
     fn ask_older(&mut self, thing: ThingId, count: u32) -> bool {
+        self.asks_older(thing, count, false)
+    }
+
+    fn asks_older(&mut self, thing: ThingId, count: u32, light: bool) -> bool {
         let Some(h) = self.host_of(thing.0).filter(|h| self.hosts[*h].reach == Reach::Here) else { return false };
         let ready = |c: &Chat| c.thing == thing && c.loaded() && c.older() && !c.paging;
         let Some(at) = self.chats.iter().position(ready) else { return false };
         let before = self.chats[at].from();
         self.chats[at].paging = true;
-        self.ask(h, Asked::Older(thing), Get::Older { thing, before, count });
+        self.ask(h, Asked::Older(thing), Get::Older { thing, before, count, light });
         true
     }
 
@@ -3512,9 +3537,10 @@ impl Desk {
 
     fn fill_hole(&mut self, h: usize, thing: ThingId) {
         let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing && c.open && !c.filling) else { return };
-        let Some(before) = chat.hole(FILLS) else { return };
+        let count = if self.less { LIGHT } else { FILLS };
+        let Some(before) = chat.hole(count) else { return };
         chat.filling = true;
-        self.ask(h, Asked::Between(thing, before), Get::Older { thing, before, count: FILLS });
+        self.ask(h, Asked::Between(thing, before), Get::Older { thing, before, count, light: self.less });
     }
 
     /// How wide the person made the list at the left.
@@ -3806,10 +3832,21 @@ impl Desk {
         for chat in &mut self.chats {
             if chat.loaded() && !chat.coming() && !chat.paging && sight.contains(&chat.thing) && chat.misses() {
                 chat.sought = chat.from();
-                cut.push(chat.thing);
+                cut.push((chat.thing, if chat.light { LIGHT } else { PAGE }));
             }
         }
-        cut.into_iter().for_each(|it| self.scrolled_up(it));
+        for (thing, count) in cut {
+            self.asks_older(thing, count, self.less);
+        }
+        let slow = if self.less { self.chats.len() } else { 0 };
+        for at in 0..slow {
+            let thing = self.chats[at].thing;
+            if let Some(h) = self.host_of(thing.0).filter(|h| self.hosts[*h].reach == Reach::Here)
+                && let Some((before, count)) = self.chats[at].wants_whole()
+            {
+                self.ask(h, Asked::Whole(thing), Get::Older { thing, before, count, light: false });
+            }
+        }
         for chat in &mut self.chats {
             let thing = chat.thing;
             let splices = chat.splices();

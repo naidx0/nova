@@ -60,6 +60,8 @@ pub struct Engine {
     pub part: usize,
     /// It never gives more items than this at once, so that threads have holes and older pages without being long.
     pub page: usize,
+    /// It has no answer for who asks for older items.
+    pub refuses: bool,
     /// How often it left out what lies between what a window had and the newest page.
     pub holes: usize,
     /// Every message it took, also in a file that was put away since.
@@ -179,6 +181,7 @@ impl Engine {
             part: 1000,
             holes: 0,
             page: 1000,
+            refuses: false,
             taken: vec![],
             agents: vec![],
             hows: vec![],
@@ -601,17 +604,25 @@ impl Engine {
                     line.down.push_back(Down::Got { id, got });
                     return true;
                 }
+                if self.refuses && matches!(get, Get::Older { count: 1.., .. }) {
+                    let no = No { code: NoCode::Failed, words: "The disk did not answer.".into() };
+                    line.down.push_back(Down::Got { id, got: Err(no) });
+                    return true;
+                }
                 let got = match get {
                     Get::Bring { name, last, .. } => Got::Brought(last.then(|| format!("/there/{name}"))),
-                    Get::Older { thing, before, count } => {
+                    Get::Older { thing, before, count, light } => {
                         let all = self.file.items.get(&thing).map_or(&[][..], |i| &i[..]);
-                        let items: Vec<Item> = all
+                        let mut items: Vec<Item> = all
                             .iter()
                             .rev()
                             .filter(|i| i.n < before)
                             .take(self.page.min(count as usize))
                             .cloned()
                             .collect();
+                        if light {
+                            items.iter_mut().for_each(Item::cut);
+                        }
                         Got::Older { older: items.last().is_some_and(|i| i.n > 1), items }
                     }
                     Get::Agents => Got::Agents(self.agents.clone()),
@@ -1611,6 +1622,8 @@ pub struct App {
     lives: u8,
     seed: u64,
     here: bool,
+    /// It is a phone, and asks for less.
+    pub less: bool,
 }
 
 pub fn road(at: usize) -> String {
@@ -1647,6 +1660,7 @@ impl App {
             now: 1_000_000,
             lives: 0,
             seed,
+            less: false,
         };
         app.begin(roads);
         app
@@ -1657,6 +1671,9 @@ impl App {
         let mut luck = [self.lives; 16];
         luck[8..].copy_from_slice(&self.seed.to_le_bytes());
         self.desk = Desk::open(self.disk.clone(), self.now, luck);
+        if self.less {
+            self.desk.asks_for_less();
+        }
         self.links = (0..roads).map(|_| Link { away: true, ..Link::default() }).collect();
         self.mirror.clear();
         for at in 0..roads {

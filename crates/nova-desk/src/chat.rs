@@ -147,6 +147,10 @@ pub struct Command<'a> {
 
 /// So many colours the signs of helpers have.
 const INKS: usize = 10;
+/// A page with fewer letters than this is light.
+const FEW: usize = 40_000;
+/// So many steps lie together.
+const TOGETHER: u64 = 8;
 /// So many items of the newest turn are asked for by themselves. A line says that there are more.
 const AHEAD: usize = 1_500;
 
@@ -285,6 +289,8 @@ pub(crate) enum Made {
     },
     /// The lines of a file that it changed.
     Change {
+        /// The places of the steps that changed it.
+        places: Vec<u64>,
         path: String,
         out: String,
         changes: Changes,
@@ -370,6 +376,12 @@ pub(crate) struct Chat {
     pub paging: bool,
     /// Before which item a page was last asked for because the newest turn began there.
     pub(crate) sought: u64,
+    /// The last older page said little.
+    pub(crate) light: bool,
+    /// All of these steps is on its way, and no other is asked for until then.
+    fetches: Vec<ItemId>,
+    /// And of these it could not be had. They are asked for when somebody opens them once more.
+    refused: HashSet<ItemId>,
     /// A turn begins with this item, since it let go of all before it.
     begins: u64,
     pub trouble: Option<String>,
@@ -587,6 +599,16 @@ fn words_of(body: &mut Body) -> Option<&mut String> {
     }
 }
 
+/// So many lines of what it said are not here.
+fn is_cut_by(item: &Item) -> usize {
+    if let Body::Call(it) = &item.body { it.cut as usize } else { 0 }
+}
+
+/// The letters in it that can be many.
+fn says_much(item: &Item) -> usize {
+    if let Body::Call(it) = &item.body { it.out.len() + it.target.len() } else { length(item) }
+}
+
 fn length(item: &Item) -> usize {
     match &item.body {
         Body::Words { text, .. } | Body::Thought { text, .. } => text.len(),
@@ -631,6 +653,8 @@ impl Chat {
         if self.coming() {
             self.since = None;
         }
+        self.fetches.clear();
+        self.refused.clear();
         (self.open, self.asked, self.paging, self.gap, self.sought) = (false, 0, false, false, 0);
         self.filling = false;
     }
@@ -895,6 +919,7 @@ impl Chat {
     pub fn take_older(&mut self, items: Vec<Item>) {
         self.paging = false;
         let first = self.from();
+        self.light = items.iter().map(says_much).sum::<usize>() < FEW;
         for item in items {
             if item.n + 1 == self.from() {
                 let newer = |mine: &Item| (mine.rev, length(mine)) >= (item.rev, length(&item));
@@ -906,6 +931,60 @@ impl Chat {
             self.items.push_front(item);
         }
         self.changed(&(self.from()..first).collect::<Vec<_>>(), false);
+    }
+
+    /// The places of the steps whose words stand in this row once it is open.
+    fn told_in(&self, id: RowId) -> Vec<u64> {
+        match self.made(id) {
+            Some(Made::Again(places, _)) => places.clone(),
+            Some(Made::Change { places, .. }) => places.clone(),
+            None if id.part == Part::Item => self.item(id.item).map(|i| i.n).into_iter().collect(),
+            _ => vec![],
+        }
+    }
+
+    /// So many lines of what this row tells are not here, and whether some of them could not be had.
+    pub(crate) fn lines_to_come(&self, id: RowId) -> (usize, bool) {
+        let cut = self.told_in(id).into_iter().filter_map(|n| self.at(n)).filter(|i| is_cut_by(i) > 0);
+        cut.fold((0, false), |(lines, no), i| (lines + is_cut_by(i), no || self.refused.contains(&i.id)))
+    }
+
+    /// The steps that somebody has open and of which only the end is here: those before this place, and how many. The newest
+    /// come first, and a few that lie together in one question.
+    pub(crate) fn wants_whole(&mut self) -> Option<(u64, u32)> {
+        if !self.fetches.is_empty() || !self.loaded() || self.unfolded.is_empty() {
+            return None;
+        }
+        let wants = |n: &u64| self.at(*n).is_some_and(|i| is_cut_by(i) > 0 && !self.refused.contains(&i.id));
+        let all = self.unfolded.iter().flat_map(|id| self.told_in(*id));
+        let mut all: Vec<_> = all.filter(wants).collect();
+        all.sort_unstable();
+        let last = *all.last()?;
+        all.retain(|n| n + TOGETHER > last);
+        self.fetches = all.iter().filter_map(|n| self.at(*n)).map(|i| i.id).collect();
+        Some((last + 1, (last + 1 - all[0]) as u32))
+    }
+
+    /// Only what was asked for. What lies between is shut, and stays the row that it was. An answer can end before all of it,
+    /// so the rest is asked for again, as long as something came.
+    pub(crate) fn take_whole(&mut self, items: Vec<Item>) {
+        let asked = std::mem::take(&mut self.fetches);
+        let mut new = vec![];
+        for item in items.into_iter().filter(|it| asked.contains(&it.id)) {
+            if let Some(place) = self.place(item.id)
+                && is_cut_by(&self.items[place]) > is_cut_by(&item)
+                && item.rev >= self.items[place].rev
+            {
+                new.push(item.n);
+                self.items[place] = item;
+            }
+        }
+        if new.is_empty() {
+            new.extend(asked.iter().filter_map(|id| Some(self.item(*id)?.n)));
+            self.refused.extend(asked);
+        }
+        new.sort_unstable();
+        self.changed(&new, false);
     }
 
     /// More words for an item. False when they do not fit, so that the thread has to be asked for again.
@@ -993,6 +1072,9 @@ impl Chat {
         let open: Vec<_> = ids.filter(|id| self.unfolded.contains(id)).collect();
         if open.is_empty() {
             self.unfolded.insert(id);
+            for id in self.told_in(id).into_iter().filter_map(|n| Some(self.at(n)?.id)).collect::<Vec<_>>() {
+                self.refused.remove(&id);
+            }
         }
         open.iter().for_each(|id| _ = self.unfolded.remove(id));
         // So does a kind, and what is open in it does not stay behind.

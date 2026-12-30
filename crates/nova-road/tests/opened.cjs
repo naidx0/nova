@@ -81,3 +81,21 @@ test("a long thought is read to its end", async t => {
     })
     assert.deepEqual(it, {says:whole, cut:[0, 0]})
 })
+
+test("a step that is opened says that its words come, and keeps the height that they need", async t => {
+    const all = n => Array.from({length:n}, (_, i) => "line " + i).join("\n")
+    const heights = []
+    for (const [n, changed] of [[6, false], [60, false], [6, true]]) for (const comes of [n - 1, undefined]) {
+        const row = {id:"1", verb:"Ran", thing:"the tests", line:changed ? "src/total.ts" : undefined, lines:changed ? [1, 1] : undefined,
+            open:true, changed, comes, kept:n === 60, out:comes ? "line " + (n - 1) : all(n)}
+        const page = await talks(t, [row, {id:"2", line:"Built it", open:false}])
+        const [height, says] = await page.evaluate(() => {
+            const out = document.querySelector("#history pre.out")
+            return [out.offsetHeight, out.textContent]
+        })
+        assert.equal(says.includes(n === 60 ? "The rest is on your computer" : "The rest is on its way"), !!comes)
+        assert.ok(says.includes("line " + (n - 1)), "what is here already stands there")
+        heights.push(height)
+    }
+    assert.deepEqual([heights[0], heights[2], heights[4]], [heights[1], heights[3], heights[5]])
+})

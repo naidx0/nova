@@ -320,7 +320,17 @@ impl Chat {
             };
             let out = all.iter().filter_map(|i| call(i)).map(|it| it.out.trim_end()).filter(|it| !it.is_empty());
             let out = out.collect::<Vec<_>>().join("\n");
-            row(all[0], Made::Change { path: (*path).into(), out, changes, open: opened(all[0]) }, all);
+            row(
+                all[0],
+                Made::Change {
+                    places: all.iter().map(|i| i.n).collect(),
+                    path: (*path).into(),
+                    out,
+                    changes,
+                    open: opened(all[0]),
+                },
+                all,
+            );
         }
         left.sort_by_key(|i| i.n);
         strip(&seen, |n| self.turn_began(n), told);

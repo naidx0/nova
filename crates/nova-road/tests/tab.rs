@@ -665,7 +665,7 @@ async fn only_the_original_engine_gets_the_project_its_memory_and_the_rights() {
             w.desk.hear("web", down);
             if welcome {
                 w.flush();
-                let get = Get::Older { thing: ThingId(Default::default()), before: 0, count: 0 };
+                let get = Get::Older { thing: ThingId(Default::default()), before: 0, count: 0, light: false };
                 w.up.send(Up::Get { id: u64::MAX, get }).unwrap();
             }
         }
