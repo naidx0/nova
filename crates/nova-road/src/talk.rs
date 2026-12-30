@@ -177,6 +177,13 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         Is::Speaks(who) => json!({"note":desk.speaker(thread, who).name}),
     };
     shown["id"] = json!(name(row.id));
+    // The page keeps the room for them.
+    if shown["open"] == true {
+        let (comes, kept) = desk.lines_to_come(thread, row.id);
+        if comes > 0 {
+            (shown["comes"], shown["kept"]) = (json!(comes), json!(kept));
+        }
+    }
     if row.inside > 0 {
         shown["inside"] = json!(row.inside);
         // While it works a step that failed says so quietly, once another one put it right.

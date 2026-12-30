@@ -503,11 +503,20 @@ impl Screen {
         shown.then(|| Cursor { row: at.line.0.max(0) as u16, col: at.column.0 as u16, shape, blinks: style.blinking })
     }
 
-    /// The row with the cursor: its number, what stands in it, and how many columns are before the cursor.
+    /// The row with the cursor: its number, what stands in it, and how many columns are before the cursor. A prompt that takes
+    /// its row to the last place puts the cursor on the next one. It stands behind that prompt all the same.
     pub fn stands_at(&self) -> (u64, String, u16) {
         let at = self.term.grid().cursor.point;
-        let row = row::row(&self.term.grid()[at.line], self.term.colors());
-        (self.history.end() + at.line.0.max(0) as u64, row.text.trim_end().to_owned(), at.column.0 as u16)
+        let n = self.history.end() + at.line.0.max(0) as u64;
+        let of = |line| row::row(&self.term.grid()[line], self.term.colors());
+        let row = of(at.line);
+        if at.column.0 == 0 && at.line.0 > 0 && row.text.trim_end().is_empty() {
+            let above = of(at.line - 1);
+            if above.wraps {
+                return (n, above.text.trim_end().to_owned(), self.size().cols);
+            }
+        }
+        (n, row.text.trim_end().to_owned(), at.column.0 as u16)
     }
 
     fn modes(&self) -> Modes {

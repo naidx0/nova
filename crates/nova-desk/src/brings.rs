@@ -96,7 +96,7 @@ pub fn says(it: &Server) -> Option<String> {
 }
 
 fn reads(one: &Brings) -> bool {
-    matches!(one.went, Went::Well | Went::Lacks(_))
+    one.went.reads()
 }
 
 /// Something comes from there: the first thing it asks for did not go wrong.

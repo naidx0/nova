@@ -326,7 +326,7 @@ async fn a_break_between_two_parts_of_the_list_leaves_nothing_out() {
     std::fs::rename(&copy, &file).unwrap();
     host.kill_and_start();
     let mut raw = Raw::open(folder.path()).await;
-    raw.say(&Up::Watch { since: Some(Since { start, rev, half: None }) });
+    raw.say(&Up::Watch { since: Some(Since { start, rev, half: None, tail: None }) });
     let mut all = rows;
     while !has(&all, first) {
         match timeout(Duration::from_secs(3), raw.hear()).await {
@@ -381,7 +381,7 @@ async fn a_reply_goes_past_a_list_that_is_longer_than_what_may_wait_for_one_wind
         match timeout(LONG_ENOUGH, ear.next::<Down>()).await.expect("no word").unwrap() {
             Down::Rows { rows: some, .. } => {
                 if rows == 0 {
-                    say(Up::Get { id: 7, get: Get::Older { thing, before: 5, count: 1 } });
+                    say(Up::Get { id: 7, get: Get::Older { thing, before: 5, count: 1, light: false } });
                 }
                 rows += some.len();
             }
@@ -401,7 +401,7 @@ async fn who_asks_and_never_reads_is_not_heard_for_ever() {
     let folder = tempfile::tempdir().unwrap();
     let thing = long_list(folder.path());
     let _host = Engine::start(folder.path());
-    let old = Up::Get { id: 7, get: Get::Older { thing, before: 20, count: 20 } };
+    let old = Up::Get { id: 7, get: Get::Older { thing, before: 20, count: 20, light: false } };
     // The list is 10 MB, and each of those answers 0.5 MB.
     for (asks, most) in [(Up::Watch { since: None }, 12), (old, 45)] {
         let (_from, mut to) = tokio::io::split(greets(folder.path()).await);

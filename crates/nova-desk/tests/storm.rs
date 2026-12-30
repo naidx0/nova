@@ -30,7 +30,7 @@ fn after_any_storm_the_desk_equals_a_fresh_one() {
         let work: Vec<_> = (0..threads)
             .map(|t| {
                 scope.spawn(move || {
-                    let mut sum = [0; 4];
+                    let mut sum = [0; 5];
                     for seed in (first..first + rounds).filter(|s| s % threads == t) {
                         match std::panic::catch_unwind(|| round(seed)) {
                             Ok(did) => sum.iter_mut().zip(did).for_each(|(s, d)| *s += d),
@@ -45,16 +45,16 @@ fn after_any_storm_the_desk_equals_a_fresh_one() {
             })
             .collect();
         let sums: Vec<_> = work.into_iter().map(|w| w.join().unwrap()).collect();
-        let [steps, sent, deaths, breaks] = [0, 1, 2, 3].map(|i| sums.iter().map(|s| s[i]).sum::<usize>());
+        let [steps, sent, deaths, breaks, holes] = [0, 1, 2, 3, 4].map(|i| sums.iter().map(|s| s[i]).sum::<usize>());
         println!(
-            "seeds {first} to {}: {steps} steps, {sent} messages, {deaths} windows killed, {breaks} breaks, {:.1} s",
+            "seeds {first} to {}: {steps} steps, {sent} messages, {deaths} windows killed, {breaks} breaks, {holes} holes, {:.1} s",
             first + rounds - 1,
             begun.elapsed().as_secs_f64()
         );
     });
 }
 
-fn round(seed: u64) -> [usize; 4] {
+fn round(seed: u64) -> [usize; 5] {
     let mut rng = Rng(seed);
     let count = 1 + rng.to(3);
     let mut computers: Vec<_> = (0..count).map(|at| Engine::new(&format!("PC {at}"), seed * 8 + at as u64)).collect();
@@ -118,8 +118,9 @@ fn round(seed: u64) -> [usize; 4] {
             assert!(!there, "the person was taken away from {thing}");
         }
     }
+    let holes = computers.iter().map(|it| it.holes).sum();
     end(app, computers, &sent, &mut rng, seed, keeps);
-    [steps, sent.len(), deaths, breaks]
+    [steps, sent.len(), deaths, breaks, holes]
 }
 
 /// The person does something.
@@ -171,7 +172,11 @@ fn person(app: &mut App, rng: &mut Rng, sent: &mut Vec<String>, drafts: &mut usi
                 desk.unfold(t, fold);
             }
         }
-        (12, _, Some(t)) => desk.scrolled_up(t),
+        (12, _, Some(t)) => {
+            desk.scrolled_up(t);
+            // Not by the dice: the storms stay those that they were.
+            desk.reads_above(t, sent.len().is_multiple_of(2));
+        }
         (16, _, Some(t)) => {
             if let Some(from) = desk.stands_from(t, rng.to(desk.rows(t).max(1))) {
                 desk.stand(t, from);

@@ -7,7 +7,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::{Discriminant, discriminant};
 
-use nova_model::{Fares, InRow, Kind, Mark, Ms, Row, Thing, ThingId};
+use nova_model::{Decided, Fares, InRow, Kind, Mark, Ms, Row, Thing, ThingId};
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -16,6 +16,17 @@ pub(crate) struct Held {
     pub row: Row,
     /// Another one each time that it goes in.
     pub turn: u64,
+}
+
+/// As its computer says it. Of a letter that is done only its line is looked at, and there are more of them each day: what
+/// was written in it stays with its computer, which says it again when one takes that back.
+pub(crate) fn lean(mut row: Row) -> Row {
+    if let Row::Decision(it) = &mut row
+        && it.state != Decided::Open
+    {
+        (it.whole, it.draft) = Default::default();
+    }
+    row
 }
 
 impl Held {
@@ -400,5 +411,21 @@ mod tests {
         let rows = Desk::open([("host-1".into(), kept.into_bytes())], 2, [7; 16]).rows;
         assert_eq!(rows.all.len(), 100);
         assert!(rows.all.capacity() < 500, "room for {} rows", rows.all.capacity());
+    }
+
+    /// A version before this one kept all of its words.
+    #[test]
+    fn the_words_of_a_letter_that_is_done_are_not_read_from_what_was_kept() {
+        let mut kept = serde_json::to_string(&Last { id: Some(HostId(id(1))), ..Last::default() }).unwrap();
+        for (n, state) in (2..).zip([Decided::Open, Decided::Passed { at: 1 }, Decided::Chosen { choice: 0, at: 1 }]) {
+            let mut it = Decision::new(DecisionId(id(n)), "mail", "Hello", "", 1);
+            (it.whole, it.draft, it.state) = ("word ".repeat(1_600), "Yes".into(), state);
+            kept += "\n";
+            kept += &serde_json::to_string(&Row::Decision(it)).unwrap();
+        }
+        let desk = Desk::open([("host-1".into(), kept.into_bytes())], 2, [7; 16]);
+        let with = |it: &&Decision| !it.whole.is_empty() && !it.draft.is_empty();
+        assert_eq!(desk.decisions().count(), 3);
+        assert_eq!(desk.decisions().filter(with).map(|it| &it.state).collect::<Vec<_>>(), [&Decided::Open]);
     }
 }

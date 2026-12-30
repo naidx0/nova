@@ -257,7 +257,15 @@ impl Patch {
         it.text = text;
         it.name_parts();
         it.count();
+        // It may stay for a while, and both grew in steps that double them.
+        it.text.shrink_to_fit();
+        it.rows.shrink_to_fit();
         Ok(it)
+    }
+
+    /// The bytes that it takes in memory, as far as they grow with the change.
+    pub fn size(&self) -> usize {
+        self.text.len() + self.rows.len() * size_of::<Row>() + self.moved.len() * 2 * size_of::<(usize, usize)>()
     }
 
     fn count(&mut self) {

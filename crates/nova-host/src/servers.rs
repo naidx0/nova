@@ -27,7 +27,7 @@ use nova_mcp::{
 };
 use nova_model::{
     Got, Ms, No, NoCode, Row, Server, ServerId, ThingId, WorkspaceId,
-    servers::{AskServer, DoServer, Login, MAIL_ADDRESS, May, Patience, Reach, Ready, Tool, WANTS_KEY, Went, Works},
+    servers::{AskServer, DoServer, Login, MAIL_ADDRESS, May, Patience, Reach, Ready, Tool, WANTS_KEY, Works},
 };
 use nova_store::{Error, Keep, Result, Write, no};
 use serde_json::Value;
@@ -220,11 +220,11 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
             if !on && it.login == Some(Login::Waiting) {
                 sign_in::needed(w, &mut it, &Fault::SignIn.words())?;
             }
+            (it.trying, it.loading) = (None, false);
             // Who switches it on wants to know whether it works.
             if *on && !it.on {
-                it.works = Works::Trying;
+                it.is_tried_anew();
             }
-            (it.trying, it.loading) = (None, false);
             it.on = *on;
         }
         DoServer::SwitchIn { workspace, on, .. } => {
@@ -257,7 +257,7 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
         }
         DoServer::Try { .. } => {
             if it.login != Some(Login::Waiting) {
-                (it.works, it.trying, it.loading) = (Works::Trying, None, false);
+                it.is_tried_anew();
             }
         }
         DoServer::SignOut { .. } => {
@@ -358,7 +358,12 @@ impl Host {
         if looked.get(&id).is_none_or(|at| at.elapsed() > AGAIN) {
             looked.insert(id, Instant::now());
             drop(looked);
-            _ = self.write(Keep::Soon, |w| perform(w, &DoServer::Try { id }));
+            // Nobody pressed, so what went wrong stands until something answers.
+            _ = self.write(Keep::Soon, |w| {
+                let Some(mut it) = w.server(id)?.filter(|it| it.login != Some(Login::Waiting)) else { return Ok(()) };
+                (it.works, it.trying, it.loading) = (Works::Trying, None, false);
+                w.put_server(it)
+            });
         }
     }
 
@@ -504,7 +509,10 @@ impl Host {
                 writes: same.is_some_and(|it| it.writes),
                 presses: same.is_some_and(|it| it.presses),
                 apart: same.is_some_and(|it| it.apart),
-                brings: same.map(|it| it.brings.clone()).unwrap_or_default(),
+                brings: same
+                    .map(|it| it.brings.clone())
+                    .filter(|all| all.iter().all(|it| it.went.reads()))
+                    .unwrap_or_default(),
                 trying: one.on.then(|| (now, now + self.servers.patience.start as nova_model::Ms)),
                 loading: false,
                 made: same.map_or(now, |it| it.made),
@@ -652,10 +660,6 @@ impl Host {
                     let comes = Which::of(&now).is_some();
                     now.mail = (comes || offers_mail(&server.tools)).then(|| now.mail.unwrap_or(comes));
                     now.works = Works::Yes;
-                    // What went wrong before is not so until it is read again.
-                    if tried.is_some() && now.brings.iter().any(|it| !matches!(it.went, Went::Well | Went::Lacks(_))) {
-                        now.brings.clear();
-                    }
                     w.keep(TOOLS, it.id.0, Some(&server.tools))?;
                 }
                 Err(Fault::SignIn) => {

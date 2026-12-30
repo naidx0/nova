@@ -638,7 +638,7 @@ impl Desk {
             let wants = if let AskKind::Permission { target, .. } = &ask.kind { target } else { "" };
             return Some(WaitsFor { short: words::waits_for_you(ask), text: &ask.text, wants });
         }
-        let known = !has_items(&it.kind) || self.chat(it.id).is_some_and(|c| c.open && c.loaded() && !c.coming());
+        let known = !has_items(&it.kind) || self.is_all_here(it.id);
         Some(WaitsFor { short: if known { words::A_QUESTION } else { "" }, text: &it.line, wants: "" })
     }
 

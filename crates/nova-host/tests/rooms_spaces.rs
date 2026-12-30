@@ -43,7 +43,10 @@ impl Visitor {
     /// Until everything that was on its way is here.
     async fn settles(&mut self) {
         let id = uuid::Uuid::now_v7().as_u128() as u64;
-        self.seat.up(&Up::Get { id, get: Get::Older { thing: ThingId(uuid::Uuid::nil()), before: 0, count: 0 } });
+        self.seat.up(&Up::Get {
+            id,
+            get: Get::Older { thing: ThingId(uuid::Uuid::nil()), before: 0, count: 0, light: false },
+        });
         while !matches!(self.seat.hear().await.unwrap(), Down::Got { id: got, .. } if got == id) {}
     }
 
@@ -96,7 +99,7 @@ impl Visitor {
         };
         while let Some(before) = hole(&found) {
             let id = uuid::Uuid::now_v7().as_u128() as u64;
-            self.seat.up(&Up::Get { id, get: Get::Older { thing, before, count: 40 } });
+            self.seat.up(&Up::Get { id, get: Get::Older { thing, before, count: 40, light: false } });
             let items = loop {
                 match self.seat.hear().await.unwrap() {
                     Down::Got { id: got, got: Ok(Got::Older { items, .. }) } if got == id => break items,
