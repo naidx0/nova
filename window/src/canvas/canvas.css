@@ -65,7 +65,7 @@
 /* It stands over the bar's end of the pane, so that one sees the drawing beside it. */
 .canvas-keys { position: absolute; right: 16px; top: 16px; bottom: 76px; width: 340px; max-width: calc(100% - 32px); max-height: 720px; border-radius: 16px; overflow-y: auto; }
 .canvas-list { position: relative; padding: 8px 6px 12px; }
-.canvas-list .settings-line { min-height: 34px; padding-top: 2px; padding-bottom: 2px; }
+.canvas-list .canvas-key { min-height: 34px; padding-top: 2px; padding-bottom: 2px; }
 .canvas-shut { position: absolute; right: 8px; top: 8px; z-index: 1; }
 
 .canvas-decides { position: absolute; display: flex; align-items: center; gap: 4px; height: 44px; padding: 6px 6px 6px 14px; border-radius: 14px; color: var(--words); font: var(--interface); white-space: nowrap; transform: translateX(-50%); }

@@ -3306,8 +3306,11 @@ fn a_turn_that_ends_while_one_begins_to_look_stays_put_away() {
         w.rows(t).iter().filter_map(is).collect::<Vec<_>>()
     };
     assert_eq!(folds(&w), [false]);
-    w.app.desk.stand(t, from);
-    w.act();
+    // The window measures more than once for one picture, and each time it asks.
+    for _ in 0..2 {
+        w.app.desk.stand(t, from);
+        w.act();
+    }
     let fold =
         (0..w.app.desk.rows(t)).filter_map(|at| w.app.desk.row(t, at)).find(|it| matches!(it.is, Is::Fold { .. }));
     w.app.desk.unfold(t, fold.expect("its line").id);

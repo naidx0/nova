@@ -212,7 +212,17 @@ pub fn there(w: &mut Write, grant: &Grant) -> Result<There> {
     for id in grant.sessions() {
         let Some(after) = grant.cutoff(id) else { continue };
         let shared = room(w, id)?.map(|room| room.shared).unwrap_or_default();
-        all.insert(id, (names_of(&used(w, id)?, after), came_after(w, id, shared, after)?));
+        let mut agents = names_of(&used(w, id)?, after);
+        // Their row of the session does not say who answers now. Who may ask can call that one, also before anybody did.
+        if after > 0
+            && grant.may >= May::Ask
+            && let Some(Kind::Thread { pick: Some(pick) }) = w.thing(id)?.map(|it| it.kind)
+        {
+            let usual = of_account(&pick.agent).0;
+            agents.retain(|it| it != usual);
+            agents.insert(0, usual.into());
+        }
+        all.insert(id, (agents, came_after(w, id, shared, after)?));
     }
     Ok(all)
 }
