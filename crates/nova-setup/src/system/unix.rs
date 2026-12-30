@@ -1,7 +1,4 @@
-use crate::{
-    Made, Places, Version,
-    now::{patient, whole},
-};
+use crate::{Made, Places, Version, now::patient};
 use rustix::process::{Pid, Signal, kill_process};
 use std::{
     fs, io,
@@ -78,8 +75,12 @@ pub fn copy(from: &Path, bytes: &[u8], to: &Path) -> io::Result<()> {
     if from.is_dir() {
         return same(from, to);
     }
-    whole(to, bytes)?;
-    fs::set_permissions(to, fs::Permissions::from_mode(0o755))
+    // The right to run first. The power can go right behind its name, and then nobody would mend it.
+    nova_first::puts(to, bytes, |part| {
+        fs::set_permissions(part, fs::Permissions::from_mode(0o755))?;
+        fs::File::open(part)?.sync_all()?;
+        patient(|| fs::rename(part, to))
+    })
 }
 
 /// Makes `to` the same program. A folder cannot take the place of another one in one step, so the old one steps aside
