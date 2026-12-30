@@ -1340,6 +1340,19 @@ fn a_folder_makes_no_group_and_what_begins_in_it_goes_into_the_one_that_was_pres
     assert_eq!(s.all(".group").len(), 1, "{:?}", s.each(".group"));
 }
 
+/// In the empty room of the list, with the right button.
+fn opens_a_folder(s: &mut Screen) {
+    super::change::list(&mut s.window.nova, crate::float::Under::Point(60.0, 150.0));
+    s.run(200.0);
+    s.choose("Open a folder");
+    s.run(200.0);
+}
+
+/// What it offers, from top to bottom.
+fn folders(s: &Screen) -> Vec<String> {
+    s.each(".sheet:not(.bye) .folder-name")
+}
+
 /// More repositories lie on the disk than the list has lines, and the folder one worked in last is none.
 #[test]
 fn a_folder_is_opened_from_the_list_with_where_one_worked_last_on_top() {
@@ -1358,16 +1371,46 @@ fn a_folder_is_opened_from_the_list_with_where_one_worked_last_on_top() {
     s.run(200.0);
     s.say("say Hello");
     s.until("an answer", |s| s.says(".answer").contains("Hello"));
-    super::change::list(&mut s.window.nova, crate::float::Under::Point(60.0, 150.0));
-    s.run(200.0);
-    s.choose("Open a folder");
-    let rows = |s: &Screen| s.each(".sheet:not(.bye) .folder-name");
-    s.until("the disk was walked", |s| rows(s).len() >= 9);
-    let all = rows(&s);
+    opens_a_folder(&mut s);
+    s.until("the disk was walked", |s| folders(s).len() >= 9);
+    let all = folders(&s);
     assert_eq!(all[0], "taxes", "{all:?}");
     assert!(all[1..8].iter().all(|it| it.starts_with("clone-")), "{all:?}");
     let once: std::collections::HashSet<_> = all.iter().collect();
     assert_eq!(once.len(), all.len(), "none stands twice: {all:?}");
+}
+
+/// The disk is walked while one looks at what was found the last time, and the newest is found last.
+#[test]
+fn what_is_found_later_stands_below_and_the_chosen_folder_stays_chosen() {
+    let mut s = Screen::with(|data| {
+        for name in ["one", "two"] {
+            std::fs::create_dir_all(data.join(format!("disk/code/{name}/.git"))).unwrap();
+        }
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    // The first time they stand as they are found, and then in their order.
+    let mut before = vec![];
+    for _ in 0..2 {
+        opens_a_folder(&mut s);
+        s.until("both", |s| folders(s).len() == 3);
+        before = folders(&s);
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+    }
+    std::fs::create_dir_all(s.folder().join("disk/code/late/.git")).unwrap();
+    // After a while the disk is walked again.
+    s.jump(31.0);
+    opens_a_folder(&mut s);
+    s.key(Key::Down, Modifiers::default());
+    s.until("the new one", |s| folders(s).len() == 4);
+    let all = folders(&s);
+    assert_eq!((&all[..2], &*all[2]), (&before[..2], "late"), "no line went away from under the hand");
+    assert_eq!(s.says(".folder-row.on .folder-name"), before[1]);
+    s.key(Key::Enter, Modifiers::default());
+    s.run(200.0);
+    let here = s.window.nova.here().unwrap();
+    assert_eq!(s.window.nova.desk.paper(here).project, Some(&*before[1]));
 }
 
 /// The same with Cmd+T first: the new tab knows where one stood when it was opened.
