@@ -74,6 +74,21 @@ test("one short line says what happened and that Nova goes on by itself", () => 
     assert.ok(all.every(it => it.length <= 52 && !/[·–—]/.test(it)))
 })
 
+test("the key is held only as long as there is something to go on with", () => {
+    const time = clock(), again = new Again(time)
+    const request = {key:"the key"}
+    const went = []
+    again.request = request
+    again.waits(() => went.push(again.request), true)
+    again.now()
+    assert.deepEqual(went, [request], "a cut line goes on with it")
+    again.waits(() => went.push(again.request), true)
+    again.end()
+    time.goes(60000)
+    assert.equal(again.request, undefined)
+    assert.equal(went.length, 1)
+})
+
 test("only a cut line is tried again, and never a refusal or a program that does not run", () => {
     assert.ok(cut("cut") && cut(new TypeError("Failed to fetch")) && cut(new TypeError("Load failed")))
     for (const it of [null, undefined, "refused", Error("Nova cannot open the saved computers."),

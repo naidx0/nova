@@ -263,7 +263,6 @@ function live({view:changes, goes, note, ack, awake, words, copy, small}) {
     if (main.hidden) {
         clearTimeout(waiting)
         again.end()
-        request = undefined
         sentence.value = words.sentence ?? ""
         replies.all = JSON.parse(words.replies ?? "{}")
         document.body.append(el("error"))
@@ -380,10 +379,9 @@ async function ready(retry = false) {
 }
 
 /** The line was cut: the same goes on by itself, with the key and the digits that it has. */
-let request
 function holds() {
     tells()
-    again.waits(() => start(undefined, request), online)
+    again.waits(() => start(undefined, again.request), online)
 }
 
 async function cannotOpen(others, isCut) {
@@ -393,10 +391,12 @@ async function cannotOpen(others, isCut) {
     if (current) return stop("Nova stopped saving. Copy any unsaved words before reopening this tab.")
     try {
         // It may have got as far as a device of its own, which goes on without the invitation.
+        const {request} = again
         if (request?.link && devices(await read(db)) > request.devices) request.link = request.digits = ""
         await ready(true)
+        if (!isCut || el("link").value) again.end()
         if (el("link").value) return
-        if (isCut && request) {
+        if (again.request) {
             relay &&= undefined
             invite(false)
             el("retry").hidden = false
@@ -405,13 +405,13 @@ async function cannotOpen(others, isCut) {
             if (others) el("others").append(computers(others, start))
             return holds()
         }
-        again.end()
         if (others?.length && el("invite").hidden) {
             el("error").textContent = "Nova couldn’t open this computer. Try again or choose another computer below."
             connect.textContent = "Try again"
             el("others").append(computers(others, start))
         } else el("error").textContent = "Nova could not connect. Check your passkey and the invitation, then try again."
     } catch {
+        again.end()
         stop("Nova cannot read this device's saved work.")
     }
 }
@@ -448,12 +448,11 @@ async function start(selected, kept) {
     connect.disabled = el("retry").hidden = true
     connect.textContent = "Connecting"
     el("error").textContent = ""
-    request = undefined
     try {
         const saved = await read(db)
         const fromBrowser = !saved.size && !link && home
         const {profile, key} = kept || await unlock(fromBrowser ? home.profile : saved.get("credential"))
-        request = {profile, key, link, digits, selected:kept ? kept.selected : selected, devices:devices(saved)}
+        const request = again.request = {profile, key, link, digits, selected:kept ? kept.selected : selected, devices:devices(saved)}
         if (link && !online) return cannotOpen(undefined, true)
         worker = new Worker("worker.mjs", {type:"module"})
         worker.onerror = event => {
