@@ -443,9 +443,9 @@ fn a_list_by_itself_is_called_rows() {
 fn new_data_leaves_a_folded_table_folded() {
     let (_data, w) = world();
     let rows = |of: u32| -> serde_json::Value {
-        (0..60)
-            .map(|n| serde_json::json!({ "name": format!("Room {n}"), "left": if n == 3 { of } else { n } }))
-            .collect()
+        let all =
+            (0..60).map(|n| serde_json::json!({ "name": format!("Room {n}"), "left": if n == 3 { of } else { n } }));
+        serde_json::json!({ "rows": all.collect::<Vec<_>>() })
     };
     let html =
         "<body style='margin:0'><table><tbody data-each=rows><tr><td>{name}</td><td>{left}</td></tr></tbody></table>";

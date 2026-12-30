@@ -340,7 +340,19 @@ mod tests {
         std::fs::write(&file, format!("[{}1]", "1,".repeat(MOST as usize))).unwrap();
         s.until("that it is too long", |s| line(s) == "rooms.json is too long for a page.");
         // A page with nothing in it was drawn before, so nobody draws it again.
-        s.until("nothing of it", |s| tiny::holds(&s.window.ui, s.one(".inlay")).as_deref() == Some("null"));
+        let holds = |s: &Screen| tiny::holds(&s.window.ui, s.one(".inlay")).unwrap();
+        s.until("nothing of it", |s| holds(s) == "null");
+        std::fs::write(&file, r#"{"title":"July"}"#).unwrap();
+        s.until("July", |s| holds(s).contains("July"));
+        // Many a file is looked at after it, and it is followed all the same.
+        for n in 0..60 {
+            s.window.nova.see::<Watch>().looks(&s.window.nova, &format!("file:///nowhere/{n}.md"));
+        }
+        std::fs::write(&file, r#"{"title":"August"}"#).unwrap();
+        s.until("August", |s| holds(s).contains("August"));
+        std::fs::remove_file(&file).unwrap();
+        s.until("that it is gone", |s| line(s) == "rooms.json is not in the folder of this session.");
+        assert_eq!(holds(&s), "null", "no number stands there that is not true any more");
     }
 
     #[test]
@@ -420,6 +432,10 @@ mod tests {
         s.until("the file", |s| {
             web_of(s).open[&it].whole.as_ref().unwrap().data.as_ref().is_some_and(|it| it.contains("June"))
         });
+        // It is not there any more: the page forgets it, and one reads why.
+        std::fs::remove_file(works(&s).join("rooms.json")).unwrap();
+        s.until("why", |s| s.says(".page-line-top").contains("rooms.json is not in the folder of this session."));
+        assert_eq!(web_of(&s).open[&it].whole.as_ref().unwrap().data.as_deref(), Some("null"));
     }
 
     #[test]
