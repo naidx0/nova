@@ -1649,6 +1649,72 @@ async fn a_helper_that_failed_can_try_again_or_be_left_out_on_the_phone() {
     assert!(!tab::act(&mut phone.desk, &again.to_string()), "a late press is no second one");
 }
 
+/// Who was set aside starts again, once: from its own page, which leads to its session then. One that is done offers nothing.
+#[tokio::test]
+async fn a_helper_that_was_set_aside_starts_again_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 46);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let id = phone.screen()["current"].clone();
+    let script = "help t asks Explore | The till | Look.\nhelp p asks Explore | The prices | Look.\nhelp t fail It is shut.\nhelp p done Fine.\nsay That is all.";
+    phone.press(json!({"action":"edit","thread":id,"text":script}));
+    phone.press(json!({"action":"send","thread":id}));
+    let one = |v: &Value| v["helping"]["all"].as_array().is_some_and(|it| it.len() == 1);
+    let screen = phone.until("one failed", |v| shows(v, "That is all.") && v["running"] == false && one(v)).await;
+    let helper = screen["helping"]["all"][0]["thread"].clone();
+    let goes_on = |on: &Value, without: bool| json!({"action":"goes_on","thread":on,"helper":helper,"without":without});
+    phone.press(goes_on(&id, true));
+    phone.until("without it", |v| v["helping"].is_null()).await;
+    assert!(!tab::act(&mut phone.desk, &goes_on(&id, true).to_string()), "it is set aside already");
+    phone.press(json!({"action":"open","thread":helper}));
+    let page = phone.until("its page", |v| v["current"] == helper && v["helper"].is_object()).await;
+    assert_eq!((&page["away"]["is"], &page["away"]["again"]), (&json!("Set aside"), &json!("Start it again")));
+    assert_eq!(page["away"]["back"], Value::Null, "it is not settled, so nothing brings it back");
+    phone.press(goes_on(&helper, false));
+    phone
+        .until("its session was told, and is in front", |v| {
+            v["current"] == id && v["rows"].as_array().unwrap().iter().any(|it| it["passed"][0]["says"] == "Try again")
+        })
+        .await;
+    assert!(!tab::act(&mut phone.desk, &goes_on(&id, false).to_string()), "a late press is no second one");
+    phone.press(json!({"action":"open","thread":helper}));
+    let page = phone.until("its page", |v| v["current"] == helper).await;
+    assert_eq!(page["away"], Value::Null, "it was told");
+    let done = page["threads"].as_array().unwrap().iter().find(|it| it["name"] == "The prices").unwrap()["id"].clone();
+    phone.press(json!({"action":"open","thread":done}));
+    assert_eq!(phone.until("the other page", |v| v["current"] == done).await["away"], Value::Null);
+}
+
+/// A helper with a session of its own is settled by that. Its line over the box has the way back and the way on.
+#[tokio::test]
+async fn a_helper_with_its_own_session_that_was_set_aside_starts_again_on_the_phone() {
+    use nova_model::{Mark, Row, ThingId};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 46);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    let mut all = vec![];
+    for name in ["The shop", "The bank"] {
+        phone.press(json!({"action":"new"}));
+        let id = phone.screen()["current"].clone();
+        phone.press(json!({"action":"edit","thread":id,"text":format!("say {name}")}));
+        phone.press(json!({"action":"send","thread":id}));
+        phone.until("it answered", |v| shows(v, name) && v["running"] == false).await;
+        all.push(id);
+    }
+    let [of, bank]: [ThingId; 2] = [0, 1].map(|at| serde_json::from_value(all[at].clone()).unwrap());
+    let mut it = phone.desk.thing(bank).unwrap().clone();
+    (it.rev, it.from, it.mark, it.settled) = (it.rev + 1, Some(of), Mark::Stopped, true);
+    phone.desk.hear("web", Down::Rows { rev: 0, rows: vec![Row::Thing(it)], anew: false });
+    let page = phone.until("its page", |v| v["current"] == all[1] && v["away"].is_object()).await;
+    assert_eq!((&page["away"]["back"], &page["away"]["again"]), (&all[1], &json!("Start it again")));
+    phone.press(json!({"action":"goes_on","thread":all[1],"helper":all[1],"without":false}));
+    let page = phone.screen();
+    assert_eq!((&page["current"], &page["away"]), (&all[1], &Value::Null), "it is at it again");
+}
+
 /// Leave can be given for more than once on the phone, and of several answers one can take more than one.
 #[tokio::test]
 async fn a_question_on_the_phone_takes_a_yes_for_always_and_several_answers() {
