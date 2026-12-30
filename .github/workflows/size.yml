@@ -1,21 +1,46 @@
-# For a time, for issue 724: what words that stream cost in a Windows program that is built in another way.
+# For a time, for issue 724: how large the Windows program is now, and whether it loses anything by that.
 name: size
 on: { push: { branches: ["naid/light-updates"], paths: [".github/workflows/size.yml"] } }
 permissions: { contents: read, actions: read }
-concurrency: { group: "size-6-${{ github.ref }}", cancel-in-progress: true }
+concurrency: { group: "size-7-${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: "0", MSYS_NO_PATHCONV: "1", MSYS2_ARG_CONV_EXCL: "*" }
 jobs:
-  streams:
+  # Those that are built already: Nova's own window and all of the engine for size, and as it was.
+  own:
     runs-on: windows-2025
     timeout-minutes: 60
-    strategy: { fail-fast: false, matrix: { seen: ["1", ""] } }
-    name: streams seen=${{ matrix.seen }}
-    env: { NOVA_SEEN: "${{ matrix.seen }}" }
     steps:
       - run: git config --global core.autocrlf false; git config --global core.longpaths true
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
-        with: { pattern: "size-*", path: exes, merge-multiple: true, run-id: 52784211230, github-token: "${{ github.token }}" }
+        with: { name: size-own, path: exes, run-id: 52792902082, github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v5
+        with: { name: size-now, path: exes, run-id: 52792296843, github-token: "${{ github.token }}" }
       - run: |
           python -m pip install -q pillow psutil
-          python window/tests/streams.py exes/small.exe exes/now.exe --rounds 10
+          python window/tests/streams.py exes/own.exe exes/now.exe --rounds 15
+  last:
+    runs-on: windows-2025
+    timeout-minutes: 240
+    steps:
+      - run: git config --global core.autocrlf false; git config --global core.longpaths true
+      - uses: actions/checkout@v5
+      - name: build
+        working-directory: window
+        run: |
+          export CARGO_TARGET_DIR='D:\nova-built'
+          cargo fetch --locked || cargo fetch --locked
+          date -u +%s > /tmp/began
+          cargo build --profile packed --locked --features measure -Ztrim-paths --config 'profile.packed.trim-paths="all"' --bin nova-window
+          echo "BUILT in $(( $(date -u +%s) - $(cat /tmp/began) )) s"
+          mkdir out && cp /d/nova-built/packed/nova-window.exe out/last.exe
+          gzip -9 -c out/last.exe | wc -c; ls -l out
+      - uses: actions/upload-artifact@v4
+        with: { name: "size-last", path: window/out, retention-days: 7 }
+      - uses: actions/download-artifact@v5
+        with: { name: size-now, path: exes, run-id: 52792296843, github-token: "${{ github.token }}" }
+      - run: |
+          python -m pip install -q pillow psutil
+          python window/tests/streams.py window/out/last.exe exes/now.exe --rounds 15
+          python window/tests/starts.py window/out/last.exe exes/now.exe --rounds 20
