@@ -811,12 +811,13 @@ async fn a_stop_that_comes_twice_leaves_the_words_after_it() {
     it.wire.mend();
     until_told(&it, 1, "Only this").await;
     it.wire.no_done.store(false, SeqCst);
+    let dialed = it.wire.dialed.load(SeqCst);
     it.wire.hiccup();
-    until(&mut near, "what came of it", |s| came(s, it.boss).len() == 2).await;
-    assert!(came(&near, it.boss)[1].contains("Only this"), "{:?}", came(&near, it.boss));
-    let row = until_row(&mut far, id, "it rests there", |it| !it.busy() && it.line != "One").await;
+    until_row(&mut near, id, "it works still", Thing::busy).await;
+    let row = until_row(&mut far, id, "it rests there", |it| ["Only this", "Stopped"].contains(&&*it.line)).await;
     assert_eq!((row.mark, &*row.line), (Mark::Fresh, "Only this"));
     assert!(!it.told(1).contains("Never this"));
+    assert!(it.wire.dialed.load(SeqCst) > dialed, "the orders went there again");
 }
 
 /// What the last words of helper `n` can be: its own, or those with which it went on after its engine ended.
