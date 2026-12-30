@@ -380,7 +380,7 @@ fn the_next_plan_of_omp_is_under_the_box_until_the_first_session() {
     s.run(300.0);
     let menu = s.all(".pop:not(.closing) .mi");
     let says = menu[..2].iter().map(|it| s.window.ui.text_content(*it)).collect::<Vec<_>>();
-    assert_eq!(says, ["ChatGPTSigned in", "ClaudeYour plan"]);
+    assert_eq!(says, ["ChatGPTSigned in", USES[2]]);
     s.press_with(menu[1], stencil_ui::PointerButton::Primary);
     s.until("the sign-in", |s| typed(s).contains("\nWelcome anthropic\n"));
     let folder = s.folder().to_owned();
