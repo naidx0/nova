@@ -4924,7 +4924,7 @@ pub fn told(
         } else {
             memory::fits(w, &host.me(w, thing)?, agent, &said.text, &mut told)?;
             if thing == host.nova {
-                told.text += &own::changed(w, thing)?;
+                told.text += &own::changed(w, thing, agent)?;
             }
             told.text += &whereabouts::changed(host, w, thing, agent, around)?;
             told.text += &host.lends.told(thing);
@@ -5288,7 +5288,7 @@ pub fn about(
     let mut told = memory::Text::of(text);
     memory::starts(w, &me, agent, goes_on, &mut told)?;
     if me.nova {
-        told.text += &own::begins(w, thing)?;
+        told.text += &own::begins(w, thing, agent, goes_on)?;
     }
     Ok(told)
 }

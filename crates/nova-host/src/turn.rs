@@ -9,7 +9,7 @@ use crate::{
     changes::{self, Diary},
     decisions, errands, foreign, goals, health, inside,
     inside::Inside,
-    jobs, library, made, memory, place, rooms, routines, skills, tools, waiting, whereabouts, windows, words,
+    jobs, library, made, memory, own, place, rooms, routines, skills, tools, waiting, whereabouts, windows, words,
 };
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
@@ -967,7 +967,7 @@ fn shortened(host: &Arc<Host>, thing: ThingId, note: &str) -> Result<()> {
         memory::forgot(w, thing)?;
         whereabouts::forgot(w, thing)?;
         if thing == host.nova {
-            return Ok(());
+            return own::forgot(w, thing);
         }
         w.add(thing, ItemId::new(), None, Body::Note(note.into())).map(drop)
     })
