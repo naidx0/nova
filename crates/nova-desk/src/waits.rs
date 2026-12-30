@@ -123,8 +123,9 @@ impl Desk {
             }
             _ => None,
         };
-        // Said here with new words, and its computer has not answered yet.
-        let kept = self.kept_here(thing, id);
+        // Said here with new words, and its computer has not answered yet, or its agent has the old ones.
+        let agreed = held.filter(|it| it.item == id && !it.read).and_then(Held::agreed);
+        let kept = self.kept_here(thing, id).or(agreed);
         Some(Waits {
             item: id,
             text: kept.map_or(&said.text, |it| &it.text),

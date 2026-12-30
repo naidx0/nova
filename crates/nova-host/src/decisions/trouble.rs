@@ -15,7 +15,7 @@ use nova_model::{
 };
 use nova_store::{Keep, Result, Turn, Write};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 use uuid::Uuid;
 
 pub(super) const SOURCE: &str = "trouble";
@@ -23,6 +23,8 @@ const GO_ON_THEN: &str = "Go on then";
 /// Which agent's card a thread waits at.
 const WAITS: &str = "waits";
 const CURRENT: &str = "trouble-current";
+/// Whose cards are about one of the plans that an agent works with, by the names that they have here.
+const PLANS: &str = "trouble-plans";
 
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
@@ -38,6 +40,12 @@ fn waiting(w: &Write, thing: ThingId) -> Result<Option<DecisionId>> {
     }))
 }
 
+/// One that works with the plans of others stands still for one of them, and works on with the rest: "omp/stencil".
+fn of_plan(agent: &str, plan: &str) -> String {
+    format!("{agent}/{plan}")
+}
+
+/// `agent`: or one of its plans.
 fn current(w: &Write, agent: &str) -> Result<DecisionId> {
     let first = of_agent(agent);
     Ok(w.kept(CURRENT, first.0)?.unwrap_or(first))
@@ -49,13 +57,17 @@ const NOT_HERE: &str = "is not installed on this computer";
 const OFFLINE: &str = "No connection to the model. Is this computer online?";
 const NO_MODEL: &str = "Your plan does not open this model, or it is gone.";
 const OUT: &str = "You are signed out.";
+const OUT_OF: &str = "You are signed out of ";
 
 /// An agent speaks to somebody at its own prompt: of sockets, `/login` and `/model`. What a person here can do something
 /// about is said in plain words, everything else as it came.
-pub fn plain(words: &str) -> &str {
+pub fn plain(words: &str) -> Cow<'_, str> {
     let low = words.to_lowercase();
     let has = |all: &[&str]| all.iter().any(|it| low.contains(it));
-    if has(&["run /login", "claude auth login"]) {
+    if let Some(plan) = ended(words) {
+        return format!("{OUT_OF}{}.", nova_model::service(plan)).into();
+    }
+    let plain = if has(&["run /login", "claude auth login"]) {
         OUT
     } else if has(&["unable to connect to api (", "check your internet connection", "error sending request"]) {
         OFFLINE
@@ -65,7 +77,14 @@ pub fn plain(words: &str) -> &str {
         nova_model::ANOTHER_ACCOUNT
     } else {
         words
-    }
+    };
+    plain.into()
+}
+
+/// The plan whose sign-in is over, as OMP says that. Of a key that one gave it in another way these words are right.
+fn ended(words: &str) -> Option<&str> {
+    let plan = words.strip_prefix("No API key found for ")?.split_whitespace().next()?;
+    plan.strip_suffix('.').filter(|plan| nova_model::has_sign_in(plan))
 }
 
 /// The model is there, but not for a program as old as this one.
@@ -172,6 +191,17 @@ pub struct Stopped {
     run: Option<RunId>,
     #[serde(default)]
     target: Option<Target>,
+}
+
+impl Stopped {
+    /// Whose plan was to answer, where an agent works with those of others. Who chose no model has the one that answered.
+    fn plan(&self, thread: &Thing) -> Option<String> {
+        let now = if let Kind::Thread { pick } = &thread.kind { pick.as_ref() } else { None };
+        let pick = self.target.as_ref().map(|it| &it.pick).or(now)?;
+        let answers = thread.answers.as_ref().filter(|it| it.agent == nova_model::of_account(&self.agent).0);
+        let model = pick.model.as_deref().or_else(|| answers?.model.as_deref())?;
+        nova_model::plan_of(model).map(Into::into)
+    }
 }
 
 const REFUSED: &str = "refused";
@@ -330,20 +360,33 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         let gone = matches!(&it.why, Why::Failed(words) if words.contains(NOT_HERE));
         let again = (Way::new("Try again", Does::Back), Deed::Resume);
         let leave = (Way::new(LEAVE, Does::Back), Deed::Nothing);
-        let agent_card =
-            |w: &mut Write, title: &str, then, until, ways| with_agent(w, &it, &thing.name, title, then, until, ways);
-        if out {
+        let plan = it.plan(&thing).filter(|_| help.no_model);
+        let agent_card = |w: &mut Write, plan: Option<&str>, title: &str, then, until, ways| {
+            let whose = plan.map_or_else(|| it.agent.clone(), |plan| of_plan(&it.agent, plan));
+            with_agent(w, &it, &whose, title, then, until, ways)
+        };
+        // It may have others, and works on with them.
+        let over = matches!(&it.why, Why::Failed(words) if words == OUT || words.starts_with(OUT_OF));
+        // One that began after that does not know its models.
+        let unknown = matches!(&it.why, Why::Failed(words) if words.starts_with("Model not found: "));
+        let has = |plan: &str| info.iter().any(|i| nova_model::services(&i.models).iter().any(|it| it.0 == plan));
+        let over = over || unknown && plan.as_deref().is_some_and(|plan| !has(plan));
+        let ended = plan.as_deref().filter(|plan| (out || over) && nova_model::has_sign_in(plan));
+        if out || ended.is_some() {
             // Its own words know where its program is: an app that was opened from the Dock has none of them on its way.
             let own = info.as_ref().map(|i| i.sign_in.clone()).filter(|it| !it.is_empty());
-            let sign = own
-                .or(help.sign_in)
-                .map(|c| (Way::new("Sign in", Does::Open(Kind::Terminal { shell: Some(c) })), Deed::Nothing));
-            let (title, then) = if help.no_model {
+            let sign = own.or(help.sign_in).map(|c| {
+                let shell = Some(ended.map_or_else(|| c.clone(), |plan| format!("{c} {plan}")));
+                (Way::new("Sign in", Does::Open(Kind::Terminal { shell })), Deed::Nothing)
+            });
+            let (title, then) = if let Some(plan) = ended {
+                (format!("{label} is signed out of {}", nova_model::service(plan)), "once you are signed in")
+            } else if help.no_model {
                 (format!("{label}{NO_MODEL_YET}"), ONCE_THERE)
             } else {
                 (format!("{label} is not signed in"), "once you are signed in")
             };
-            return agent_card(w, &title, then, None, sign.into_iter().chain([again, leave]).collect());
+            return agent_card(w, ended, &title, then, None, sign.into_iter().chain([again, leave]).collect());
         }
         if gone {
             let get = help.get.map(|url| {
@@ -351,6 +394,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             });
             return agent_card(
                 w,
+                None,
                 &format!("{label} is not on this computer"),
                 "when you try again",
                 None,
@@ -363,7 +407,9 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
                 None => again,
             };
             let then = if first.0.label == GO_ON_THEN { "then, once you press it here" } else { "when you try again" };
-            return agent_card(w, "The plan's limit is reached", then, until, vec![first, leave]);
+            let whose = plan.as_deref().map_or_else(|| "The plan".into(), nova_model::service);
+            let title = format!("{whose}'s limit is reached");
+            return agent_card(w, plan.as_deref(), &title, then, until, vec![first, leave]);
         }
         let refused = w.kept::<Refused>(REFUSED, it.thing.0)?.filter(|refused| refused.key == it.agent);
         refuses_no_more(w, it.thing)?;
@@ -538,11 +584,11 @@ pub fn chose(w: &mut Write, thing: ThingId, does: &Does) -> Result<()> {
     Ok(())
 }
 
-/// One card for all threads that this agent leaves standing.
+/// One card for all threads that this agent, or this one of its plans, leaves standing.
 fn with_agent(
     w: &mut Write,
     it: &Stopped,
-    name: &str,
+    whose: &str,
     title: &str,
     then: &str,
     until: Option<i64>,
@@ -550,12 +596,15 @@ fn with_agent(
 ) -> Result<()> {
     // A chosen card still owns its waits and Undo, even when the same agent fails again. One that is over by itself
     // owns nothing, and stands again.
-    let mut id = current(w, &it.agent)?;
+    let mut id = current(w, whose)?;
     let mut before = w.decision(id)?;
     if before.as_ref().is_some_and(|card| matches!(card.state, Decided::Chosen { .. } | Decided::Handled { .. })) {
         id = DecisionId::new();
-        w.keep(CURRENT, of_agent(&it.agent).0, Some(&id))?;
+        w.keep(CURRENT, of_agent(whose).0, Some(&id))?;
         before = None;
+    }
+    if whose != it.agent {
+        w.keep(PLANS, of_agent(whose).0, Some(&whose))?;
     }
     let open = before.as_ref().is_some_and(|card| card.state == Decided::Open);
     let Behind { mut waits, mut targets, .. } = if open { behind(w, id)? } else { Behind::default() };
@@ -567,7 +616,8 @@ fn with_agent(
     waits.push((it.thing, it.items.clone()));
     let made = before.map_or(w.now, |b| w.now.max(b.made.saturating_add(1)));
     let mut card = Decision::new(id, SOURCE, title, String::new(), made);
-    stand_at(&mut card, &waits, name, then);
+    let name = w.thing(it.thing)?.map(|it| it.name).unwrap_or_default();
+    stand_at(&mut card, &waits, &name, then);
     card.until = until;
     card.holds = true;
     let (choices, deeds) = ways.into_iter().unzip();
@@ -647,13 +697,17 @@ pub fn pass(w: &mut Write, id: DecisionId) -> Result<()> {
 }
 
 /// An agent got through a turn that began at this time, so whatever kept others of it from working before is over. One that
-/// had begun already when a limit was reached says nothing about it: they would send at once and be refused again.
-pub fn went_well(w: &mut Write, agent: &str, began: i64) -> Result<()> {
-    let id = current(w, agent)?;
-    if w.decision(id)?.is_some_and(|card| card.state == Decided::Open && card.made <= began) {
-        let behind = behind(w, id)?;
-        pass(w, id)?;
-        recover(w, id, &behind, None)?;
+/// had begun already when a limit was reached says nothing about it: they would send at once and be refused again. Nor does
+/// one with this model say anything about another plan that the agent works with.
+pub fn went_well(w: &mut Write, agent: &str, model: Option<&str>, began: i64) -> Result<()> {
+    let plan = model.and_then(nova_model::plan_of).map(|plan| of_plan(agent, plan));
+    for whose in [Some(agent), plan.as_deref()].into_iter().flatten() {
+        let id = current(w, whose)?;
+        if w.decision(id)?.is_some_and(|card| card.state == Decided::Open && card.made <= began) {
+            let behind = behind(w, id)?;
+            pass(w, id)?;
+            recover(w, id, &behind, None)?;
+        }
     }
     Ok(())
 }
@@ -757,8 +811,9 @@ pub(super) fn recover(
 
 /// A terminal in which somebody signed in has ended.
 pub fn terminals(host: &Arc<Host>) -> Result<()> {
-    let all = host.sign_ins();
+    let mut all = host.sign_ins();
     host.write(Keep::Soon, |w| {
+        all.extend(w.all_kept(PLANS)?.into_iter().map(|(_, whose)| whose));
         for agent in &all {
             let Some(card) = w.decision(current(w, agent)?)?.filter(|card| card.state == Decided::Open) else {
                 continue;
@@ -789,7 +844,7 @@ pub fn terminals(host: &Arc<Host>) -> Result<()> {
     })
 }
 
-/// `terminal`: it ended well, so it has nothing to say once the agent is signed in.
+/// `agent`: or one of its plans. `terminal`: it ended well, so it has nothing to say once the agent is signed in.
 pub async fn signed_in(
     host: &Arc<Host>,
     id: Uuid,
@@ -797,9 +852,14 @@ pub async fn signed_in(
     terminal: Option<ThingId>,
     asked: Option<i64>,
 ) -> Result<()> {
-    let info = match host.agent_of(agent) {
-        Some(agent) => Some(host.look(&*agent, crate::By::Person).await),
-        None => None,
+    let (name, plan) = agent.split_once('/').map_or((agent, None), |(name, plan)| (name, Some(plan)));
+    let there = match host.agent_of(name) {
+        Some(agent) => {
+            let info = host.look(&*agent, crate::By::Person).await;
+            let has = |plan| nova_model::services(&info.models).iter().any(|it| it.0 == plan);
+            info.signed_in == Some(true) && plan.is_none_or(has)
+        }
+        None => false,
     };
     host.write(Keep::Disk, |w| {
         if !matches!(w.kept::<Errand>(ERRAND, id)?, Some(Errand::SignedIn { agent: who, terminal: end, asked: made })
@@ -813,7 +873,7 @@ pub async fn signed_in(
         if card.0 != id || w.decision(card)?.is_none_or(|it| it.state != Decided::Open) {
             return Ok(());
         }
-        if info.is_none_or(|i| i.signed_in != Some(true)) {
+        if !there {
             return Ok(());
         }
         // Somebody may have started something else in it since.

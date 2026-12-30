@@ -81,6 +81,69 @@ fn start(name: &str, words: &str) -> String {
     format!("tool start {{\"words\": \"{words}\", \"name\": \"{name}\"}}\n")
 }
 
+fn mini(away: Option<i64>) -> Option<Box<nova_model::afar::On>> {
+    let host = nova_model::Host {
+        id: nova_model::HostId::new(),
+        name: "Mac mini".into(),
+        system: "macos".into(),
+        laptop: false,
+        made: None,
+        version: String::new(),
+    };
+    Some(Box::new(nova_model::afar::On { host, nick: None, away, lost: false }))
+}
+
+/// One that works on another computer has the sign of that before its time, in the list of the helpers and in the list of
+/// the sessions. The names and the words of all of them stay in line.
+#[test]
+fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    assert!(s.all(".helper-on").is_empty(), "beside this one nobody has a sign");
+    turns(&mut s, &[who[1]], 700, |it| it.on = mini(None));
+    s.run(300.0);
+    let signs = s.all(".helpers-line .helper-on");
+    assert_eq!(signs.len(), 1);
+    let line = s.window.ui.closest(signs[0], ".helpers-line").unwrap();
+    assert!(s.window.ui.text_content(line).contains("Part 2"));
+    let title = |s: &Screen, it| s.window.ui.attr(it, "title").and_then(|it| it.text().map(|it| it.into_owned()));
+    assert_eq!(title(&s, signs[0]).as_deref(), Some("Mac mini"));
+    let drawn = s.rect(s.one(".helpers-line .helper-on .ico"));
+    assert_eq!(drawn[2..], [16.0, 16.0], "the size that it is drawn for");
+    let time = s.rect(s.all(".helpers-line .helper-time")[1]);
+    assert!(drawn[0] + drawn[2] <= time[0], "{drawn:?} before {time:?}");
+    for part in [".helpers-line .helpers-name", ".helpers-line .helpers-word"] {
+        let all: Vec<_> = s.all(part).into_iter().map(|it| s.rect(it)[0]).collect();
+        assert!(all.len() == 3 && all.iter().all(|it| *it == all[0]), "{part} in one column: {all:?}");
+    }
+    let entry = s.window.nova.desk.entry(who[1]).unwrap();
+    assert_eq!((entry.on, entry.nick.as_str()), ("Mac mini", "Mini"));
+    s.shot("a-helper-elsewhere");
+    turns(&mut s, &[who[1]], 701, |it| it.on = mini(Some(5)));
+    s.run(300.0);
+    let line = s.window.ui.closest(s.one(".helpers-line .helper-on"), ".helpers-line").unwrap();
+    let says = s.window.ui.text_content(line);
+    assert!(says.contains("Away"), "{says}");
+}
+
+/// Under the box of its talk stands the computer that it works on. This one has no numbers of that, and says so.
+#[test]
+fn under_the_box_of_a_helper_elsewhere_stands_its_computer() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    turns(&mut s, &[who[1]], 700, |it| it.on = mini(None));
+    s.window.nova.act(|d| d.go(View::Thing(who[1])));
+    s.run(400.0);
+    let button = format!("[id=\"says-computers-{}\"]", who[1]);
+    assert_eq!(s.says(&format!("{button} .fades")), "Mac mini");
+    s.press(&button);
+    s.run(200.0);
+    assert_eq!(s.says(".note:not(.bye)"), "It works on Mac mini");
+    assert!(s.all(".foot-more").is_empty(), "nothing opens that would be empty");
+}
+
 /// A line has a sign, a name, the agent with its model, one word and the time. In a line there is nothing else to press, and what
 /// the list is called stands in its tab alone.
 #[test]
@@ -273,16 +336,31 @@ fn the_list_goes_only_when_the_talk_covers_it() {
     assert_eq!(shows(&s), 0.0);
 }
 
+/// Later than all that the engine says of them itself.
+const LATER: u64 = 1 << 40;
+
 /// What one began to write to one comes back with it. Who begins, asks or ends meanwhile takes nobody's place.
 #[test]
 fn half_typed_words_come_back_with_their_helper() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1600.0, 900.0, 1.0);
-    let (_, who) = parts(&mut s, 5);
+    // The engine knows all of them. What one types to somebody whom it does not know is gone soon, as with a session that
+    // was deleted elsewhere.
+    let all: String = (1..=5).map(|n| start(&format!("Part {n}"), "wait")).collect();
+    s.say(&format!("{all}say They are at it."));
+    let of = thing(&s);
+    s.until("all are there", |s| s.window.nova.desk.helpers_of(of).len() == 5 && s.says(".answer").contains("at it."));
+    super::sees(&mut s.window.nova, of);
+    s.run(400.0);
+    let id = |n: usize| {
+        let mut all = s.window.nova.desk.things().filter(|it| it.from == Some(of));
+        all.find(|it| it.name == format!("Part {n}")).unwrap().id
+    };
+    let who: Vec<_> = (1..=5).map(id).collect();
     chooses(&mut s, "Part 2");
     s.types("The bl");
-    turns(&mut s, &who[..2], 700, done);
-    turns(&mut s, &who[4..], 701, |it| it.mark = Mark::Asks);
+    turns(&mut s, &who[..2], LATER, done);
+    turns(&mut s, &who[4..], LATER + 1, |it| it.mark = Mark::Asks);
     s.run(300.0);
     assert_eq!((here(&s), field(&s, who[1])), ("Part 2".into(), "The bl".into()));
     s.press(".helpers-back");

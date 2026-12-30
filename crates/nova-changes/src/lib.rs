@@ -2,7 +2,7 @@
 //!
 //! `repo` remembers how a folder looked, `patch` says what is different between two such moments, `lines` who wrote what,
 //! `steps` what that means, `edit` makes the bytes of a file with some lines put back, `act` does what the person asks,
-//! `out` commits and sends.
+//! `out` commits and sends, `noted` writes down what is remembered.
 //! All work goes through git's own program. Everything here may take long: call it where nothing waits for it.
 
 mod act;
@@ -12,6 +12,7 @@ mod edit;
 mod git;
 mod goal;
 mod lines;
+mod noted;
 mod out;
 mod patch;
 pub mod pull;
@@ -25,23 +26,25 @@ pub use patch::is_picture;
 pub use repo::LARGE;
 
 use git::no;
+use noted::{Jobs, Note, Pen};
 use nova_model::{ItemId, Ms, NO_GIT, NoCode, RunId, ThingId, Wrote, changes::Pull, files};
 use repo::{Moment, Repo, now};
-use see::Shown;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
+    time::Duration,
 };
 
 /// Jobs and steps back that are remembered for one folder.
 const JOBS: usize = 100;
 const BACK: usize = 200;
-/// Looks that stay in memory: what a window reads line by line.
+/// Looks of one folder that are known by their name: what a window reads line by line.
 const LOOKS: usize = 6;
+/// So many bytes of them stay in memory beside the last one, of all folders together. One of a new lock file has millions.
+const HOLDS: usize = 8 << 20;
 /// So many files that a command wrote are told at the end of a turn. More than that nobody reads there.
 const WROTE: usize = 500;
 
@@ -73,8 +76,29 @@ pub struct Shelf {
     books: Mutex<HashMap<PathBuf, Arc<Book>>>,
     /// Git looks at these for the first time. Whoever wants another folder does not wait for it.
     opening: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+    copies: Mutex<Copies>,
+    /// One of them is whole now, or gone.
+    settled: Condvar,
+    looks: Arc<see::Looks>,
     /// Whether git here can bring back what changed in a copy.
     merges: OnceLock<bool>,
+}
+
+/// Those that are just made or cleared away, by where they lie, and how often that was begun.
+#[derive(Default)]
+struct Copies {
+    going: HashSet<PathBuf>,
+    begun: u64,
+}
+
+/// As long as this lives a copy is not whole, and only who has it opens that.
+struct Alone<'a>(&'a Shelf, PathBuf);
+
+impl Drop for Alone<'_> {
+    fn drop(&mut self) {
+        self.0.copies.lock().unwrap_or_else(PoisonError::into_inner).going.remove(&self.1);
+        self.0.settled.notify_all();
+    }
 }
 
 impl Shelf {
@@ -85,41 +109,79 @@ impl Shelf {
             tools: Box::new(tools),
             books: Mutex::default(),
             opening: Mutex::default(),
+            copies: Mutex::default(),
+            settled: Condvar::new(),
+            looks: Arc::default(),
             merges: OnceLock::new(),
         }
     }
 
     /// The book of the repository that this folder is in. Two folders of one repository have the same.
     pub fn book(&self, folder: &Path) -> Result<Arc<Book>> {
+        self.opens(folder, false)
+    }
+
+    /// `makes`: for who makes this copy or clears it away. All others wait until it is whole: half of one looks like a folder of
+    /// its own, whose files Nova would keep and look for elsewhere.
+    fn opens(&self, folder: &Path, makes: bool) -> Result<Arc<Book>> {
+        let half = |it: &mut Copies| !makes && folder.ancestors().any(|at| it.going.contains(at));
         let known = || {
             let book = self.books.lock().unwrap_or_else(PoisonError::into_inner).get(folder).cloned();
             book.filter(|b| b.still_there(folder))
         };
-        if let Some(book) = known() {
+        loop {
+            let copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
+            let begun = self.settled.wait_while(copies, half).unwrap_or_else(PoisonError::into_inner).begun;
+            if let Some(book) = known() {
+                return Ok(book);
+            }
+            let opening =
+                self.opening.lock().unwrap_or_else(PoisonError::into_inner).entry(folder.into()).or_default().clone();
+            let _alone = opening.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(book) = known() {
+                return Ok(book);
+            }
+            let Some(tools) = (self.tools)() else { return no(NoCode::Failed, NO_GIT) };
+            let repo = if folder.is_dir() {
+                Repo::open(folder, &tools.git, &self.home)
+            } else {
+                no(NoCode::Missing, format!("The folder {} is not there.", folder.display()))
+            };
+            let mut books = self.books.lock().unwrap_or_else(PoisonError::into_inner);
+            // One was begun meanwhile, so this may be what lay there before.
+            if self.copies.lock().unwrap_or_else(PoisonError::into_inner).begun != begun {
+                continue;
+            }
+            let repo = repo?;
+            let same = books.values().find(|b| b.root == repo.root && b.is_repo == repo.git_dir.is_some()).cloned();
+            let book = same.unwrap_or_else(|| Arc::new(Book::new(repo, tools.gh, self.looks.clone())));
+            books.insert(folder.into(), book.clone());
             return Ok(book);
         }
-        let opening =
-            self.opening.lock().unwrap_or_else(PoisonError::into_inner).entry(folder.into()).or_default().clone();
-        let _alone = opening.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(book) = known() {
-            return Ok(book);
-        }
-        let Some(tools) = (self.tools)() else { return no(NoCode::Failed, NO_GIT) };
-        if !folder.is_dir() {
-            return no(NoCode::Missing, format!("The folder {} is not there.", folder.display()));
-        }
-        let repo = Repo::open(folder, &tools.git, &self.home)?;
-        let mut books = self.books.lock().unwrap_or_else(PoisonError::into_inner);
-        let same = books.values().find(|b| b.root == repo.root && b.is_repo == repo.git_dir.is_some()).cloned();
-        let book = same.unwrap_or_else(|| Arc::new(Book::new(repo, tools.gh)));
-        books.insert(folder.into(), book.clone());
-        Ok(book)
+    }
+
+    /// Nobody else opens the copy that lies here until this goes.
+    fn alone(&self, at: &Path) -> Alone<'_> {
+        let copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut copies =
+            self.settled.wait_while(copies, |it| it.going.contains(at)).unwrap_or_else(PoisonError::into_inner);
+        copies.going.insert(at.into());
+        copies.begun += 1;
+        Alone(self, at.into())
     }
 
     /// The book that this look was made from.
     pub fn with(&self, look: &str) -> Result<Arc<Book>> {
+        let of = self.looks.of(look);
         let books = self.books.lock().unwrap_or_else(PoisonError::into_inner);
-        books.values().find(|b| b.known(look).is_ok()).cloned().map_or_else(|| no(NoCode::Late, see::OLD), Ok)
+        let book = of.and_then(|(root, is_repo)| books.values().find(|b| b.of() == (&root, is_repo)).cloned());
+        book.map_or_else(|| no(NoCode::Late, see::OLD), Ok)
+    }
+
+    /// Lets go of the looks in which nobody read for so long. They are made again for whoever reads on. Whether others are
+    /// still in memory.
+    pub fn rests(&self, after: Duration) -> bool {
+        self.looks.rests(after)
     }
 }
 
@@ -128,8 +190,8 @@ pub struct Book {
     pub root: PathBuf,
     is_repo: bool,
     inner: Mutex<Inner>,
-    /// Reading goes on while something else is worked out. Last used at the end.
-    looks: Mutex<Vec<Arc<Shown>>>,
+    /// Reading goes on while something else is worked out. Those of all books.
+    looks: Arc<see::Looks>,
     /// The pull request as GitHub told it last.
     pull: Mutex<Option<Pull>>,
 }
@@ -138,6 +200,7 @@ struct Inner {
     repo: Repo,
     gh: Option<Arc<dyn Gh>>,
     state: State,
+    pen: Pen,
     /// Turns that go on now. One without an end that is not among them was cut off.
     going: HashSet<RunId>,
     /// Git knows who commits. Asked until it does.
@@ -148,11 +211,12 @@ struct Inner {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct State {
+    /// Another name each time that all of it is written.
+    whole: uuid::Uuid,
     stage: uuid::Uuid,
     /// Counts what was decided, so that two looks with other decisions have other names.
     turn: u64,
-    /// Oldest first.
-    jobs: Vec<Job>,
+    jobs: Jobs,
     /// Of the last turn of these nobody knows how the folder was before.
     missed: Vec<ThingId>,
     /// Parts by their id, whole or some of their lines.
@@ -201,7 +265,10 @@ impl State {
 struct Job {
     run: RunId,
     thing: ThingId,
+    /// Without `raw` in memory: `Jobs::before` gives it.
     before: Moment,
+    #[serde(skip)]
+    lay: u32,
     /// Nothing while it runs, or when the host died in it.
     after: Option<Moment>,
     steps: Vec<Step>,
@@ -245,17 +312,8 @@ struct Before {
 }
 
 impl Book {
-    fn new(repo: Repo, gh: Option<Arc<dyn Gh>>) -> Self {
-        let file = repo.own.join("state.json");
-        // One that cannot be read is put aside: what was decided is lost, no work is.
-        let mut state = match fs::read(&file).map(|b| serde_json::from_slice(&b)) {
-            Ok(Ok(state)) => state,
-            Ok(Err(_)) => {
-                let _ = fs::rename(&file, repo.own.join("state.broken.json"));
-                State::default()
-            }
-            Err(_) => State::default(),
-        };
+    fn new(repo: Repo, gh: Option<Arc<dyn Gh>>, looks: Arc<see::Looks>) -> Self {
+        let mut state = State::read(&repo.own);
         if !state.stage.is_nil() {
             let _ = fs::remove_dir_all(state.parts(&repo));
         }
@@ -264,10 +322,21 @@ impl Book {
         Self {
             root,
             is_repo,
-            inner: Mutex::new(Inner { repo, gh, state, going: HashSet::new(), named: Default::default() }),
-            looks: Mutex::default(),
+            inner: Mutex::new(Inner {
+                repo,
+                gh,
+                state,
+                pen: Pen::default(),
+                going: HashSet::new(),
+                named: Default::default(),
+            }),
+            looks,
             pull: Mutex::default(),
         }
+    }
+
+    fn of(&self) -> see::Of<'_> {
+        (&self.root, self.is_repo)
     }
 
     /// Whether git would still say the same of this folder: that the nearest `.git` above it is the one of this book.
@@ -289,21 +358,18 @@ impl Book {
     /// A turn is about to begin: remembers how everything lies now.
     pub fn begins(&self, thing: ThingId, run: RunId) -> Result<()> {
         let mut it = self.inner();
-        let before = it.repo.moment();
-        it.state.missed.retain(|other| *other != thing);
-        let before = match before {
+        let before = match it.repo.moment() {
             Ok(before) => before,
             Err(e) => {
+                it.state.missed.retain(|other| *other != thing);
                 it.state.missed.push(thing);
                 it.save()?;
                 return Err(e);
             }
         };
         it.going.insert(run);
-        it.state.jobs.push(Job { run, thing, before, after: None, steps: vec![], late: false });
-        let many = it.state.jobs.len().saturating_sub(JOBS);
-        it.state.jobs.drain(..many);
-        it.save()
+        let begins = it.state.begins(thing, run, before);
+        it.note(vec![begins], true)
     }
 
     /// The agent said that it changed something. Without a path it did not say what: then git is asked.
@@ -325,40 +391,33 @@ impl Book {
                 changed.into_iter().filter(|(path, id)| !known(path, id)).map(|(path, _)| path).collect()
             }
         };
+        let mut notes = vec![];
         for path in paths {
             let first = !it.state.jobs[job].steps.iter().any(|s| s.path == path);
             let was = if first { it.repo.in_tree(&before, &path) } else { None };
             let (is, why) = (it.repo.version(&path), why.trim().to_owned());
-            it.state.jobs[job].steps.push(Step { item, at: now(), path, was, is, why });
+            notes.push(Note::Step(run, Step { item, at: now(), path, was, is, why }));
         }
-        it.save()
+        it.note(notes, false)
     }
 
     /// This turn was at work already when it was noted how the folder was.
     pub fn late(&self, run: RunId) {
-        let mut it = self.inner();
-        it.state.jobs.iter_mut().filter(|j| j.run == run).for_each(|j| j.late = true);
-        let _ = it.save();
+        let _ = self.inner().note(vec![Note::Late(run)], false);
     }
 
     /// The turn is over. Gives what is different though no step says so: a command wrote it.
     pub fn ends(&self, run: RunId) -> Result<Vec<Wrote>> {
         let mut it = self.inner();
         it.going.remove(&run);
-        let Some(job) = it.state.jobs.iter().rposition(|j| j.run == run) else { return Ok(vec![]) };
-        let after = it.repo.moment()?;
-        let done = &mut it.state.jobs[job];
-        let same = done.before.tree == after.tree && done.before.large == after.large;
-        if same && (done.late || done.steps.is_empty()) {
-            let job = it.state.jobs.remove(job);
-            if job.late {
-                it.state.missed.push(job.thing);
-            }
-            return it.save().map(|()| vec![]);
+        let there = |it: &Inner| it.state.jobs.iter().rposition(|j| j.run == run);
+        if there(&it).is_none() {
+            return Ok(vec![]);
         }
-        done.after = Some(after);
-        it.save()?;
-        it.wrote(&it.state.jobs[job])
+        let after = it.repo.moment()?;
+        it.note(vec![State::ends(run, after)], true)?;
+        // One that changed nothing is not remembered.
+        there(&it).map_or(Ok(vec![]), |job| it.wrote(&it.state.jobs[job]))
     }
 }
 
@@ -407,16 +466,10 @@ impl Inner {
     }
 
     fn save(&mut self) -> Result<()> {
-        let many = self.state.undo.len().saturating_sub(BACK);
-        self.state.undo.drain(..many);
-        let file = self.repo.own.join("state.json");
-        let part = self.repo.own.join("state.part");
-        let write = || {
-            let mut to = fs::File::create(&part)?;
-            to.write_all(&serde_json::to_vec(&self.state)?)?;
-            to.sync_all()?;
-            fs::rename(&part, &file)
-        };
-        write().or_else(|e: std::io::Error| no(NoCode::Failed, format!("Nova could not write down what changed: {e}")))
+        self.state.write(&self.repo.own, &mut self.pen)
+    }
+
+    fn note(&mut self, notes: Vec<Note>, sure: bool) -> Result<()> {
+        self.state.note(&self.repo.own, &mut self.pen, notes, sure)
     }
 }

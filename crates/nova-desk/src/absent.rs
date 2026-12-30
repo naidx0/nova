@@ -56,9 +56,15 @@ impl Desk {
         })
     }
 
-    /// The one that this is on.
+    /// The one that this is on. Of a copy it is also the one on which that works: from here nothing goes there until it is
+    /// back, and nothing waits for that.
     pub fn absent_from(&self, thing: ThingId) -> Option<Absent> {
-        let mut it = self.absent(self.host_of(thing.0)?)?;
+        let h = self.host_of(thing.0)?;
+        let Some(mut it) = self.absent(h) else {
+            let it = self.thing(thing)?;
+            let (seen, on) = it.on.as_ref()?.away.zip(self.works_on(it))?;
+            return Some(Absent { nick: on.nick, made: on.made, seen, engine: false, waits: false, why: String::new() });
+        };
         it.waits |= self.room(thing).is_some_and(|room| room.may() >= May::Write);
         Some(it)
     }

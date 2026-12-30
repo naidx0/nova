@@ -5,12 +5,13 @@ use nova_desk::{Computer, Leads, Round, Shape, View, words};
 use nova_model::{Along, Answer, AskId, How, Letter, ThingId, begins_large, rooms::May, routines, tools::ROUTINE};
 use stencil_kit::MenuItem;
 use stencil_ui::input::FieldIdentity;
-use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ui};
+use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, PointerButton, ui};
 use stencil_window::system::OpenDialog;
 
 use super::ask::{self, Asked};
 use super::crew::{self, Crew};
 use super::{given, goal, going::Going, helps, names, prints, sees, swap, voice, waits};
+use crate::control::beside;
 use crate::float::Under;
 use crate::keys::here;
 use crate::left::change::guest;
@@ -110,7 +111,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         if !asked.open() { <div>{|doc: &mut Document, at| crate::over::rights::line(doc, at, nova, thing)}</div> }
         if !asked.open() { <div>{|doc: &mut Document, at| crate::first::wrong(doc, at, nova, thing)}</div> }
         {|doc: &mut Document, at| above(doc, at, nova, thing, asked)}
-        if says { <p class="now-ready" role="status">if let Some(ready) = &ready { <span>{ready}</span> }</p> }
+        if says { <p class="now-ready" role="status"><span class:comes={ready.is_none()}>{ready.unwrap_or_default()}</span></p> }
         <div ref={&mut place} class:over-box={!said}>
             {|doc: &mut Document, at| waits::draw(doc, at, nova, thing)}
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
@@ -291,6 +292,8 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                     }
                 }
                 {|doc: &mut Document, at| reach::along(doc, at, nova, thing)}
+                // At the left, where it moves nothing as it comes.
+                if let Some(says) = asked.says(nova, thing) { <span class="agents-come is-answer fades" role="status">{says}</span> }
                 <span class="with-grows"></span>
                 if own && nova.desk.looks_for_agents(thing) {
                     <span class="agents-come fades" role="status">{words::LOOKS_FOR_AGENTS}</span>
@@ -382,7 +385,10 @@ pub(super) fn leads(nova: &Nova, thing: ThingId) -> Option<Leads> {
 /// One line without a ground: what it does this moment, the step of the plan it is at, and at the right end a sign for who
 /// helps, for pages and for commands that run on. Nothing to say: nothing there.
 fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &Asked) -> NodeId {
-    if asked.open() || plans::stands(nova, thing).is_some() {
+    // The Inbox, unless something else was opened in the same place meanwhile.
+    let inbox = beside::is_over(nova, thing) && !nova.is_open_in_box(thing);
+    let asks = asked.open() || plans::stands(nova, thing).is_some();
+    if asks && !inbox {
         // What stands there says enough of its own, but not what a second Escape does.
         return ui!(retain doc, at =>
             <div class="box-above">
@@ -395,6 +401,8 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     // Nova says it in its talk.
     let now = nova.desk.at_work(thing).filter(|_| nova.desk.nova() != Some(thing));
     let now = now.map(|(since, says)| match sees::doing(nova, thing) {
+        // The talk says what it does, and here stands how long.
+        _ if nova.desk.is_at_now(thing) && !words::is_its_own(&says) => (since, words::AT_WORK.to_owned()),
         Some(does) if !words::is_its_own(&says) => (since, does.to_owned()),
         _ => (since, says),
     });
@@ -447,7 +455,9 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         || goal.is_some()
         || crew.is_some()
         || !going.is_empty();
-    let watched = crew.as_ref().filter(|_| crew::shown(nova, thing));
+    // What asks stands under the Inbox, and says enough of its own.
+    let there = if asks { nova.desk.asks_stop(thing) } else { there };
+    let watched = crew.as_ref().filter(|_| crew::shown(nova, thing) && !inbox);
     // While it only waits for who helps the line is about them, and their sign does not say it a second time.
     let helps = crew
         .as_ref()
@@ -459,13 +469,18 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let held = doc.focused().filter(|it| doc.get_element_by_id(&crew::switch(thing)) == Some(*it));
     let row = ui!(retain doc, at =>
         <div class="box-above" on:pointerenter={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, None)} on:pointerleave={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, Some(false))}>
-            if there {
-                <div class="over-view glass" class:open={watched.is_some() || nova.is_open_in_box(thing)}>
+            if there || inbox {
+                <div class="over-view glass" class:over-alone={!there} class:open={inbox || watched.is_some() || nova.is_open_in_box(thing)}>
                     <div class="over-in">
                         for it in watched.into_iter(), key = 0 { <div class="over-crew" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| it.glass(doc, at, nova, thing)}</div> }
+                        // The right button is for its lines. Else the box asks too, at the same place, and that closes their menu.
+                        for _ in inbox.then_some(()), key = 1 { <div id={beside::host(thing)} class="over-crew over-inbox" exit={ExitTransition::class("bye")}
+                            on:pointerdown={|_: &mut Document, ev: &mut Event| if ev.button == PointerButton::Secondary { ev.stop() }}></div> }
                         <div class="over-slot"></div>
                     </div>
                 </div>
+            }
+            if there {
                 <div class="talk-now" class:only-signs={nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none() && leads.is_none()}>
                     if let Some(it) = away.as_ref().filter(|it| !it.engine) {
                         <div class="talk-does talk-gone" role="status">{|doc: &mut Document, at| signs::gone(doc, at, it, true)}if it.waits { <span class="fades">{words::WAITS_HERE}</span> }</div>

@@ -269,11 +269,6 @@ pub struct GpuOptions {
 	/// device opened but could not present to the app's window (OpenGL
 	/// or OpenGL ES leaves out both).
 	pub without:          Option<gpu::Api>,
-	/// Nova: phase 2 ([`Gpu::warm_background`]) begins once the first frame
-	/// is on the card and run, or after three seconds. Beside it,
-	/// it takes every core and the driver's own threads from the one picture
-	/// somebody waits for. Only for who draws a frame: others would wait.
-	pub first_frame_first: bool,
 	/// Nova: no renderer here ever asks for MSAA, so phase 2 builds none of
 	/// its pipelines. One that asks after all builds them then.
 	pub never_msaa:       bool,
@@ -289,8 +284,6 @@ pub struct Gpu {
 	pub info:                    Arc<GpuInfo>,
 	/// [`GpuOptions::split_frame_data`], for its renderers.
 	pub(crate) split_frame_data: Option<bool>,
-	/// Nova: [`GpuOptions::first_frame_first`].
-	first_frame_first:           bool,
 	/// Nova: [`GpuOptions::never_msaa`].
 	never_msaa:                  bool,
 	/// The pipelines every renderer on the device starts from, the registered
@@ -1593,9 +1586,6 @@ impl Gpu {
 			pipes.sync_custom_inner(&self.device, false);
 			pipes.clone()
 		};
-		if self.first_frame_first {
-			pipes.after_first_frame(&self.device);
-		}
 		pipes.warm_rest(&self.device, !self.never_msaa);
 	}
 
@@ -1774,7 +1764,7 @@ impl Gpu {
 		#[cfg(target_os = "linux")] opening: Option<fn(&gpu::AdapterInfo)>,
 	) -> Result<Self, Error> {
 		let split_frame_data = options.split_frame_data;
-		let (first_frame_first, never_msaa) = (options.first_frame_first, options.never_msaa);
+		let never_msaa = options.never_msaa;
 		let picked = pick(desc, options).await?;
 		let Picked { first, rest, cpu, cpu_missing, .. } = picked;
 		#[cfg(target_os = "linux")]
@@ -1854,7 +1844,6 @@ impl Gpu {
 			device,
 			info: Arc::new(info),
 			split_frame_data,
-			first_frame_first,
 			never_msaa,
 			pipelines: Arc::default(),
 			#[cfg(target_os = "linux")]
@@ -1881,7 +1870,6 @@ impl Gpu {
 			device: self.device.background(),
 			info: Arc::clone(&self.info),
 			split_frame_data: self.split_frame_data,
-			first_frame_first: self.first_frame_first,
 			never_msaa: self.never_msaa,
 			pipelines: Arc::clone(&self.pipelines),
 			#[cfg(target_os = "linux")]

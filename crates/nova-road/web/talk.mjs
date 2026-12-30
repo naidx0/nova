@@ -14,9 +14,19 @@ const ended = () => bottom &&= history.scrollTop >= put || follow()
 history.addEventListener("scroll", () => {
     bottom = follow()
     down.hidden = history.scrollHeight - history.clientHeight - history.scrollTop < 400
+    places()
     if (history.scrollTop < 600) older?.()
 }, {passive:true})
 down.onclick = end
+/** The desk hears whether somebody reads further up: then it keeps that place when much was missed. */
+let stands, tell
+export const placed = to => tell = to
+function places() {
+    const thread = shownNow?.current, above = !bottom
+    if (!thread || stands?.thread === thread && stands.above === above) return
+    stands = {thread, above}
+    tell?.(stands)
+}
 export function fit() {
     const draft = el("draft"), stay = ended(), at = draft.scrollTop
     draft.style.height = "auto"
@@ -175,6 +185,19 @@ export function looks(view, press) {
     if (key !== wanted && view.reach === "Here" && press("prints", {thread:view.current, calls})) wanted = key
 }
 
+/** What came out of a step, or the lines of a change with their colours. */
+function came_out(row) {
+    const out = node("pre", "out")
+    // Until all of it is here it says so in the first of the lines whose room it keeps.
+    if (row.comes) {
+        out.style.minHeight = `min(46vh, ${(row.comes + row.out.split("\n").length) * 20 + 24}px)`
+        out.append(node("span", "comes", row.kept ? "The rest is on your computer" : "The rest is on its way"))
+    }
+    if (row.changed) out.append(...row.out.split("\n").map(line => node("span", {"+":"added", "-":"less", "@":"where"}[line[0]], line + "\n")))
+    else out.append(row.out)
+    return out
+}
+
 function step(row, press, open, thread) {
     const item = node("div", row.wrong ? "step wrong" : "step")
     const head = button("", () => row.thread ? open(row.thread) : press("unfold", {thread, row:row.id}))
@@ -186,9 +209,7 @@ function step(row, press, open, thread) {
     if (!row.open || row.bare) return item
     if (row.whole) item.append(node("pre", "whole", row.whole))
     if (row.out) {
-        const out = node("pre", "out")
-        if (row.changed) out.append(...row.out.split("\n").map(line => node("span", {"+":"added", "-":"less", "@":"where"}[line[0]], line + "\n")))
-        else out.textContent = row.out
+        const out = came_out(row)
         item.append(out)
         requestAnimationFrame(() => { if (!row.changed) out.scrollTop = out.scrollHeight })
     } else if (!row.whole && !row.live) item.append(node("small", "", "Nothing came out of it"))
@@ -198,11 +219,29 @@ function step(row, press, open, thread) {
 // What stands for others: work that stands together, a chapter, steps of a kind, or how many more there are.
 function line(row, press, thread) {
     const item = node("div", row.wrong ? "step wrong" : "step"), head = button("", () => press("unfold", {thread, row:row.id}))
-    head.ariaExpanded = String(row.open)
+    if (row.bare) head.disabled = true
+    else head.ariaExpanded = String(row.open)
     if (row.sign) head.append(signs(row.sign))
     head.append(node("span", "clip", row.line), node("span", "came", row.result), ...lines(row.lines), row.folds ? icon("open", "arrow") : "")
     item.append(head)
+    // A thought has as much room as it needs. One reads on in it with the page.
+    if (row.whole) item.append(node("pre", "whole thought", row.whole))
+    if (row.out) item.append(came_out(row))
+    if (row.more) item.append(node("small", "", "The rest is on your computer"))
     return item
+}
+
+// The newest things that it does.
+function goes(now) {
+    const all = node("div")
+    all.append(...now.map(it => {
+        const item = node("div", it.wrong ? "step wrong" : "step"), head = button("", () => {})
+        head.disabled = true
+        head.append(it.wrong ? signs("cross") : "", node("span", "clip", it.says), node("span", "came", it.wrong))
+        item.append(head)
+        return item
+    }))
+    return all
 }
 
 // How it went, and an empty place while it goes on.
@@ -229,6 +268,11 @@ function passed(row, press, thread, open) {
         if (it.stands) {
             const how = node("small", "under", it.stands)
             if (it.cancels) how.append(button("Cancel", () => press("take_back", {thread, item:it.cancels})))
+            item.append(how)
+        }
+        for (const late of it.late ?? []) {
+            const how = node("small", "under", late.says)
+            how.append(button("Cancel", () => press("take_back", {thread, item:late.cancels})))
             item.append(how)
         }
     }
@@ -365,6 +409,7 @@ function draw(row, old, view, press, open) {
         return item
     }
     if (row.line) return line(row, press, thread)
+    if (Array.isArray(row.now)) return goes(row.now)
     if (row.verb != null) return step(row, press, open, thread)
     if (row.passed || row.job) return passed(row, press, thread, open)
     if (row.made) return made(row, press, view)
@@ -644,4 +689,6 @@ export function talk(view, thread, press, open, changed) {
         found.scrollIntoView({block:"center"})
     } else if (stay) end()
     else if (line?.isConnected) history.scrollTop += line.getBoundingClientRect().top - top
+    if (changed) stands = undefined
+    places()
 }

@@ -67,6 +67,7 @@ self.onmessage = async ({data}) => {
             if (data === null) return tab.drawn()
             if (data.attention) return tab.attention(data.attention.wake, data.attention.reading)
             if (data.small) return tab.small(JSON.stringify(data.small))
+            if (data.place) return tab.place(data.place.thread, data.place.above)
             if (texts.includes(data.keep)) {
                 await place.keep("desk/phone-" + data.keep, data.text ? new TextEncoder().encode(data.text) : undefined)
                 return postMessage({saved:data.keep})
@@ -109,7 +110,7 @@ self.onmessage = async ({data}) => {
         }
         const own = navigator.userAgent.match(/\b(iPhone|iPad|Android)\b/)?.[1] ?? "Phone"
         postMessage({connected:false})
-        tab = await begin(saved.device, saved.parts, link, digits, relay, own)
+        tab = await begin(saved.device, saved.parts, link, digits, relay, own, data.splices)
     } catch (error) {
         if (!records) return postMessage({failed:true, cut:error === "cut"})
         const others = await alternatives(records, data.key, !!data.link, data.selected).catch(() => [])

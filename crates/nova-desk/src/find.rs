@@ -1,6 +1,6 @@
 //! One search over all that this window knows and every computer that is here, and what a press on a link does.
 
-use crate::{Asked, Command, Desk, Over, Reach, Show, View, words};
+use crate::{Asked, Command, Desk, FAR, Out, Over, PAGE, Reach, Show, View, words};
 use nova_model::{Found, Get, ItemId, Kind, Profile, Thing, ThingId, files, tools};
 use std::{
     cmp::Reverse,
@@ -26,6 +26,10 @@ pub(crate) enum Seek {
     Item(ItemId),
     /// The message that this line quotes.
     Wish(ItemId),
+    /// A message between sessions, by the name that it has on both sides.
+    Said(ItemId),
+    /// The same item as `Item`, and seen whole.
+    Open(ItemId),
 }
 
 pub(crate) struct Place {
@@ -154,30 +158,62 @@ impl Desk {
     /// Opens a thread at this item. When the row is there, `Show::At` says which one it is.
     pub fn go_to(&mut self, thing: ThingId, item: Option<ItemId>) {
         self.visit(View::Thing(thing));
-        self.seek = item.map(|item| (thing, Seek::Item(item)));
+        self.seek = item.map(|item| (thing, Seek::Item(item), PAGE));
+    }
+
+    /// The same for a message between sessions, by the name that it has on both sides. It is not looked for further up.
+    pub(crate) fn go_to_said(&mut self, thing: ThingId, said: Option<ItemId>) {
+        self.visit(View::Thing(thing));
+        self.seek = said.map(|said| (thing, Seek::Said(said), PAGE));
+    }
+
+    /// There it is seen whole, also when another row says it.
+    pub(crate) fn go_to_open(&mut self, thing: ThingId, item: Option<ItemId>) {
+        self.visit(View::Thing(thing));
+        self.seek = item.map(|item| (thing, Seek::Open(item), PAGE));
     }
 
     /// To the person's own message that this line of Nova's talk quotes.
     pub fn go_to_wish(&mut self, thing: ThingId, quote: ItemId) {
         self.visit(View::Thing(thing));
-        self.seek = Some((thing, Seek::Wish(quote)));
+        self.seek = Some((thing, Seek::Wish(quote), PAGE));
     }
 
     /// One step nearer to the item the person wants to see.
     pub(crate) fn step_to(&mut self) {
-        let Some((thing, seek)) = self.seek else { return };
+        let Some((thing, seek, count)) = self.seek else { return };
+        // Its row can be a new one then, and is told before anybody goes there.
+        if let Seek::Open(item) = seek
+            && let Some(chat) = self.chats.iter_mut().find(|it| it.thing == thing && it.loaded() && !it.coming())
+            && let Some(row) = chat.opens(item)
+        {
+            chat.unfold(row);
+            let splices = chat.splices();
+            self.outs.extend(splices.into_iter().map(|splice| Out::Show(Show::Rows { thing, splice })));
+        }
         let gone = self.front() != View::Thing(thing);
-        let Some(chat) = self.chat(thing).filter(|c| !gone && c.loaded() && !c.coming()) else {
+        let Some(chat) = self.chat(thing).filter(|c| !gone && c.loaded() && !c.lacks()) else {
             self.seek = self.seek.filter(|_| !gone);
             return;
         };
         let (item, session) = match seek {
-            Seek::Item(item) => (Some(item), None),
+            Seek::Item(item) | Seek::Open(item) => (Some(item), None),
+            Seek::Said(said) => (chat.said_as(said), None),
             Seek::Wish(quote) => chat.quoted(quote).unwrap_or_default(),
         };
         match item.and_then(|item| chat.row_of(item)) {
-            None if chat.older() => return self.scrolled_up(thing),
-            Some(row) => self.show(Show::At { thing, row }),
+            None if matches!(seek, Seek::Said(_)) => {}
+            None if chat.older() => {
+                // Most are near. One that is not in the first page is far, and each page costs the way there and back.
+                if self.ask_older(thing, count) {
+                    self.seek = Some((thing, seek, FAR));
+                }
+                return;
+            }
+            Some(row) => {
+                self.reads_above(thing, true);
+                self.show(Show::At { thing, row });
+            }
             // It quotes no message, only what the work was called.
             None => session.into_iter().for_each(|it| self.go(View::Thing(it))),
         }

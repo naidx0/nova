@@ -1,6 +1,6 @@
 //! How everything that a computer is connected to stands: what the last question to each part gave, and which are asked now.
 
-use crate::{Asked, Desk, Reach, Show, words};
+use crate::{Asked, Desk, Reach, Show, known::takes_others, words};
 use nova_model::{
     Act, ActId, AgentInfo, Get, Got, Ms, No, Outcome, Rights, Thing, ThingId,
     health::{Device, Health, Is, PATIENCE_MS, Part, Span, Used},
@@ -36,7 +36,7 @@ fn agrees(is: Is, it: &AgentInfo) -> bool {
 impl Desk {
     /// Asks this part of a computer for real, unless that is being done. `at` is its place in `computers`.
     pub fn check(&mut self, at: usize, part: Part) {
-        if self.checking(at, &part) {
+        if self.checking(at, &part) || self.lists_anew(at, &part) {
             return;
         }
         self.check_now(at, part);
@@ -51,6 +51,16 @@ impl Desk {
         let it = self.hosts[at].health.entry(part).or_default();
         (it.asked, it.id) = (Some(self.now), id);
         self.show(Show::Control);
+    }
+
+    /// The last check of this agent said something else than the list, which is asked since. A check now would make that
+    /// answer too old, and on a slow computer it would always be.
+    fn lists_anew(&self, at: usize, part: &Part) -> bool {
+        let last = self.hosts[at].health.get(part).filter(|_| matches!(part, Part::Agent(_)));
+        let since = |last: u64| {
+            self.asked.iter().any(|(id, (h, asked))| *h == at && *id > last && matches!(asked, Asked::Agents))
+        };
+        last.is_some_and(|it| since(it.id))
     }
 
     /// Whether an answer is still to come.
@@ -407,7 +417,7 @@ impl Desk {
                 breaks: vec![],
             },
         };
-        let (is, version) = (came.is, came.version.clone());
+        let (is, version, words) = (came.is, came.version.clone(), came.words.clone());
         let there = !matches!(is, Is::Missing | Is::Unused);
         if part == Part::Github && crate::connected::here(self) == Some(h) && self.taste.github != there {
             (self.taste.github, self.stale) = (there, true);
@@ -416,7 +426,12 @@ impl Desk {
         // What the boxes and the list of models go by is from before.
         // One that was taken out has none in the list, however often it is asked.
         let other = |it: &AgentInfo| !version.is_empty() && it.version.as_ref().is_some_and(|had| *had != version);
-        let before = |it: &AgentInfo| !agrees(is, it) || other(it) || !it.stuck.is_empty();
+        let whose = is == Is::Good && words.starts_with(nova_model::WORKS_WITH);
+        let plans = |it: &AgentInfo| whose && takes_others(&it.name) && words != nova_model::works_with(&it.models);
+        // The talk of this check said who is in.
+        let heard =
+            |it: &AgentInfo| is == Is::Good && it.signed_in.is_none() && crate::known::says_who_in_a_talk(&it.name);
+        let before = |it: &AgentInfo| !agrees(is, it) || other(it) || plans(it) || heard(it) || !it.stuck.is_empty();
         if let Part::Agent(name) = &part
             && self.hosts[h].agents.iter().any(|it| it.name == *name && before(it))
         {

@@ -55,6 +55,16 @@ pub struct Held {
     /// The message that its agent was told to leave out, whose words `item` has now. Who holds it may still say that one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<ItemId>,
+    /// It was done with these words before and is open once more. Whoever leaves it as it is leaves these.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<Words>,
+}
+
+impl Held {
+    /// The new words that somebody was done with, and that are not in the message yet.
+    pub fn agreed(&self) -> Option<&Words> {
+        if self.done { Some(&self.draft) } else { self.kept.as_ref() }
+    }
 }
 
 /// A window that changes a message says so at least three times in this time. After it any other may go on with the draft.
@@ -88,4 +98,42 @@ pub enum DoWaiting {
     Join { item: ItemId, with: ItemId },
     /// What was taken back waits again, where it stood.
     Back { item: ItemId },
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// As 0.0.10 knows it.
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Before {
+        item: ItemId,
+        by: Uuid,
+        at: Ms,
+        draft: Words,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        done: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        read: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<ItemId>,
+    }
+
+    #[test]
+    fn what_an_older_one_wrote_is_read_as_before_and_it_reads_what_this_one_writes() {
+        let words = |text: &str| Words { text: text.into(), ..Words::default() };
+        for done in [false, true] {
+            let (item, by, draft) = (ItemId(Uuid::from_u128(1)), Uuid::from_u128(2), words("The oat milk"));
+            let old = Before { item, by, at: 3, draft: draft.clone(), done, read: false, was: None };
+            let wrote = serde_json::to_string(&old).unwrap();
+            let mut new: Held = serde_json::from_str(&wrote).unwrap();
+            assert_eq!((new.agreed(), &new.kept), (done.then_some(&draft), &None));
+            // Nothing of it is written where nothing was kept.
+            assert_eq!(serde_json::to_string(&new).unwrap(), wrote);
+            new.kept = Some(words("The milk of oats"));
+            let wrote = serde_json::to_string(&new).unwrap();
+            assert_eq!(serde_json::from_str::<Before>(&wrote).unwrap(), old);
+        }
+    }
 }

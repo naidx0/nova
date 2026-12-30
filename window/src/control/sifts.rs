@@ -2,7 +2,7 @@
 //! tick that takes all of it. The engine looks for it and counts (`nova_model::brain::Sift`).
 
 use nova_desk::Desk;
-use nova_desk::table::{SPANS, Sifted, Span, TOGETHER};
+use nova_desk::table::{Column, SPANS, Sifted, Span, TOGETHER};
 use nova_model::brain::{Feed, Which};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, ExitTransition, NodeId, ui};
@@ -182,7 +182,8 @@ fn items(nova: &Nova) -> Vec<MenuItem> {
         sift.not_feeds.iter().map(|it| line(feed(d, it), true, many(&sifts.not_feeds, it), One::NotFeed(it.clone())));
     let hidden: Vec<_> = people.chain(not).collect();
     let places = sources(nova, &ways::sources(nova));
-    let mut all: Vec<_> = [("From", from), ("Source", places), ("When", when), ("Computer", on), ("Hidden", hidden)]
+    let whom = table::called(d, Column::From);
+    let mut all: Vec<_> = [(whom, from), ("Source", places), ("When", when), ("Computer", on), ("Hidden", hidden)]
         .into_iter()
         .filter(|it| !it.1.is_empty())
         .map(|(name, all)| MenuItem::submenu(name, all))

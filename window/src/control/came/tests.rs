@@ -945,7 +945,7 @@ fn what_i_sent_stands_apart_and_first_what_nobody_answered() {
     s.until("what went", |s| s.all(".mail-one").len() == 4);
     assert_eq!(s.each(".rail-one.on"), ["Sent"]);
     assert_eq!(s.each(".table-part h3"), ["No answer yet", "Today"]);
-    assert_eq!(s.each(".mail-one .mail-who"), ["To Ada", "To Bo", "To Dan", "To elif@example.com"]);
+    assert_eq!(s.each(".mail-one .mail-who"), ["Ada", "Bo", "Dan", "elif@example.com"]);
     assert!(s.all(".mail-dot, #clear-all, .mail-waits").is_empty());
     // In the least window, and beside another pane where less is left, all of these places are in sight.
     for wide in [crate::stood::LEAST.w, 360.0, 320.0] {
@@ -1061,6 +1061,55 @@ fn pictures_of_received_sent_and_no_answer_yet() {
     }
     s.until("nobody owes an answer", |s| s.each(".table-part h3").first().is_some_and(|it| it != "No answer yet"));
     takes(&mut s, "sent");
+}
+
+/// "From" stood over what went out, and each of its lines began with "To". The address ran into the mailbox beside it.
+#[test]
+fn in_sent_the_column_says_to_and_an_address_ends_before_its_mailbox() {
+    let mut s = Screen::with(|data| {
+        week(data, 12);
+        let sent = |n: usize, who: &str| Came {
+            ext: format!("sent {n}"),
+            talk: format!("sent {n}"),
+            title: "Labels".into(),
+            mine: true,
+            seen: true,
+            to: vec![format!("{who}@example.com")],
+            at: crate::nova::now() - n as Ms * HOUR,
+            text: "The file is at the printer.".into(),
+            ..Came::default()
+        };
+        let all = [sent(1, "bo"), sent(2, "elif"), sent(3, "orders.and.questions.of.the.orchard")];
+        Brain::open(&data.join("brain.db")).unwrap().put("ada", &all, None, crate::nova::now()).unwrap();
+    });
+    opens(&mut s);
+    s.press("#way-everything");
+    s.until("what came", |s| s.all(".mail-one").len() > 3);
+    let heads = |s: &Screen| s.each(".table-head .table-of .table-sort");
+    assert_eq!(heads(&s), ["From", "About", "When"]);
+    s.press("#way-sent");
+    s.until("what went", |s| s.all(".mail-one").len() == 3);
+    assert_eq!(heads(&s), ["To", "About", "When"]);
+    let whom = ["bo@example.com", "elif@example.com", "orders.and.questions.of.the.orchard@example.com"];
+    assert_eq!(s.each(".mail-one .mail-who"), whom);
+    for size in ["100", "125"] {
+        s.window.nova.act(|d| _ = d.set("size", size));
+        for wide in [1440.0, 1180.0, 1000.0, 860.0, 700.0, 480.0] {
+            s.window.ui.set_viewport(wide, 900.0, 1.0);
+            s.run(300.0);
+            for row in s.all(".mail-one") {
+                let (who, at) = (s.part(row, ".mail-who"), s.part(row, ".mail-at"));
+                let ([x, _, w, _], at) = (s.rect(who), s.rect(at));
+                assert!(w > 0.0 && at[2] > 0.0, "{wide} at {size}: both are there");
+                assert!(at[0] - x - w >= 6.0, "{wide} at {size}: {} between them", at[0] - x - w);
+            }
+        }
+    }
+    s.window.nova.act(|d| _ = d.set("size", "100"));
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.press("#way-everything");
+    s.until("what came again", |s| s.all(".mail-one").len() > 3);
+    assert_eq!(heads(&s), ["From", "About", "When"]);
 }
 
 /// A long address does not fit at the left. Who points at it reads all of it, and which key leads there.
@@ -3199,6 +3248,63 @@ fn a_conversation_has_room_in_a_narrow_window() {
     }
 }
 
+/// The names had a column of fixed width, and the person's own ones began further in: "Nine m" was all that was left of one.
+#[test]
+fn folded_messages_begin_at_one_edge_and_say_what_was_said() {
+    const LONG: &str = "The harbour master of the whole northern shore";
+    let mut s = Screen::with(|data| {
+        boat(data);
+        let now = crate::nova::now();
+        let long = Came {
+            ext: "long".into(),
+            talk: "boat".into(),
+            title: "The boat for the week in May".into(),
+            handle: "harbour@example.com".into(),
+            name: LONG.into(),
+            at: now - 50 * HOUR,
+            text: "Place 14 is nine metres long and has water and light.".into(),
+            ..Came::default()
+        };
+        Brain::open(&data.join("brain.db")).unwrap().put("ada", &[long], None, now).unwrap();
+    });
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 3);
+    let row = row_of(&s, "The boat");
+    s.press_with(row, PointerButton::Primary);
+    s.until("all of them", |s| s.all(".mail-old").len() == 7);
+    for wide in [1440.0, 860.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        let edge = s.rect(s.all(".mail-old .mail-face")[0])[0];
+        for row in s.all(".mail-old") {
+            let [face, name, first] = [".mail-face", "b", ".mail-first"].map(|it| {
+                let part = s.part(row, it);
+                s.rect(part)
+            });
+            let says = s.window.ui.text_content(row);
+            assert!((face[0] - edge).abs() < 1.0, "{wide}, {says}: begins at {} and not at {edge}", face[0]);
+            assert!(name[2] <= 133.0, "{wide}, {says}: a name of {}", name[2]);
+            let gap = first[0] - name[0] - name[2];
+            assert!((0.0..=20.0).contains(&gap), "{wide}, {says}: {gap} after the name");
+            // "You" is short, so nearly all of the line is for what was said.
+            assert!(!says.starts_with("MeYou") || name[2] < 60.0, "{wide}, {says}: a name of {}", name[2]);
+        }
+    }
+    // Unfolded it stands at the right as before, and the same press folds it again.
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(400.0);
+    let own = s.all(".mail-earlier.mine .mail-old")[0];
+    let folded = s.rect(own);
+    s.press_with(own, PointerButton::Primary);
+    s.run(600.0);
+    let (row, face) = (s.rect(own), s.part(own, ".mail-face"));
+    let (face, was) = (s.rect(face), s.rect(s.one(".mail-earlier.mine.opens .mail-was")));
+    assert!((row[0] - folded[0]).abs() < 1.0, "what one presses stays under the pointer: {row:?} {folded:?}");
+    let whole = folded[2] - 10.0;
+    assert!((face[0] - row[0] - 0.22 * whole - 14.0).abs() < 2.0, "{face:?} {row:?}");
+    assert!((was[0] + was[2] - row[0] - whole).abs() < 2.0 && was[0] > row[0] + 0.2 * whole, "{was:?} {row:?}");
+}
+
 /// A conversation, closed and open, and the menu of a line: `NOVA_PICTURES=<folder>`.
 #[test]
 #[ignore = "pictures to look at"]
@@ -3685,7 +3791,11 @@ fn a_row_in_the_talk_leads_to_the_letter_it_names_and_to_a_page_of_nova() {
     all.extend(names.iter().map(|(who, title)| (&**who, &**title, true)));
     let mut s = Screen::with(|data| letters(data, &all));
     s.say("say Good");
-    s.until("it rests", |s| s.says(".answer").contains("Good"));
+    // What its real turn still sends would take the place of what is made up here.
+    s.until("it rests", |s| {
+        let here = s.window.nova.desk.front().thing().unwrap();
+        s.says(".answer").contains("Good") && !s.window.nova.desk.paper(here).works
+    });
     let row = |leads: &str, name: &str| {
         let did = serde_json::json!({"what": "opened", "thing": null, "name": name, "no": null, "leads": leads});
         Body::Did(serde_json::from_value::<Did>(did).unwrap())
@@ -3694,10 +3804,10 @@ fn a_row_in_the_talk_leads_to_the_letter_it_names_and_to_a_page_of_nova() {
     let leads = |s: &mut Screen, words: &str, name: &str| {
         s.window.nova.act(|d| d.go(talk));
         s.run(300.0);
-        crate::talk::tests::hears(s, [row(words, name)]);
+        crate::talk::tests::hears(s, [row(words, name), Body::Words { text: "There it is.".into(), done: true }]);
         if s.all(".work-line").is_empty() {
-            s.press(".steps-more");
-            s.run(400.0);
+            // Shut, one that was opened stands in the line of its work.
+            crate::talk::tests::opens_work(s);
         }
         let line =
             s.all(".work-line").into_iter().find(|it| s.window.ui.text_content(*it).contains(name)).expect("its row");
@@ -3821,7 +3931,7 @@ fn pictures_of_what_an_agent_opened() {
                 Body::Words { text: "Cleo asks when you want the plums. The order waits.".into(), done: true },
             ],
         );
-        s.press(".steps-more");
+        s.press(".told-quiet");
         s.run(600.0);
         assert_eq!(s.all(".work-line").len(), 3);
         s.shots(&format!("open-rows-{look}"), &sizes, 600.0);

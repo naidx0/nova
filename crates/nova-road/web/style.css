@@ -158,10 +158,11 @@ header::after {content:"";position:absolute;z-index:1;inset:100% 0 auto;height:1
 .settled {display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;height:59px;padding:0 20px;overflow:hidden;font:var(--goes);color:var(--quiet)}
 .settled button {min-height:44px;min-width:44px;color:var(--ink)}
 #away {height:44px;padding:0 6px 0 12px}
+#lacks {min-height:44px;padding:4px 6px 4px 12px}
 #away i {flex:none;width:16px;height:16px}
 #away b {flex:none;font-weight:500;color:var(--ink)}
-#away span {flex:1}
-#away button {flex:none;padding:0 10px}
+#away span,#lacks span {flex:1}
+#away button,#lacks button {flex:none;padding:0 10px}
 /* What one is done with has its place at the foot. */
 #sessions>.foot {position:sticky;bottom:0;margin-top:auto;padding-bottom:var(--foot);background:var(--page);box-shadow:0 -10px 14px var(--page)}
 #sessions>.foot+* {scroll-margin-top:50vh}
@@ -325,13 +326,14 @@ th {font:var(--goes);color:var(--quiet)}
 .step>button:active,.changed:active,.worked:active {background:none;color:var(--ink)}
 .step>button>:nth-child(2) {flex:0 1000 auto;color:var(--hint)}
 .step .came {flex:none;max-width:55%;margin-left:auto;color:var(--hint)}
-.wrong .came,.less {color:var(--alert)}
+.wrong .came,.step.wrong .came,.less {color:var(--alert)}
 .added {color:var(--good)}
 .step pre {max-height:46vh}
+.step pre.thought {max-height:none}
 .step pre+pre {margin-top:6px}
 #history .last {margin:-6px 0 8px;padding:0;background:none;border-radius:0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--hint)}
 .step pre span {display:block;white-space:pre}
-pre .where {color:var(--hint)}
+pre :is(.where,.comes) {color:var(--hint)}
 /* A turn that was opened: its chapters, and what is in one a step to the right. */
 [data-inside="1"]:is(.wrong,:has(>[aria-expanded=true]))>button>i+.clip {color:var(--ink)}
 .step .cross {rotate:45deg;color:var(--alert)}
@@ -465,7 +467,7 @@ time {flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
 #names [data-sign=terminal] {mask-image:url(icons/terminal.svg)}
 #names [data-sign=library] {mask-image:url(icons/library.svg)}
 #names [data-sign=inbox] {mask-image:url(icons/email.svg)}
-#names [data-sign=memory] {mask-image:url(icons/brain.svg)}
+#names [data-sign=memory] {mask-image:url(icons/memories.svg)}
 #names [data-sign=plan] {mask-image:url(icons/checklist-sharp.svg)}
 #names [data-sign=helper] {mask-image:url(icons/group-outline-sharp.svg)}
 #names [data-sign=window] {mask-image:url(icons/monitor.svg)}

@@ -126,6 +126,7 @@ const CHOSEN: &[(&str, &str)] = &[
     ("sound-file", "carbon/headphones"),
     ("canvas", "own/canvas"),
     ("library", "own/library"),
+    ("memories", "own/memories"),
     ("box", "own/box"),
     ("draw-arrow", "own/arrow"),
     ("words", "own/words"),

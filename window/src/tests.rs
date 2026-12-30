@@ -287,6 +287,11 @@ impl Screen {
         screen
     }
 
+    /// The pretend agent goes on behind its `hold` of this name.
+    pub fn goes_on(&self, name: &str) {
+        std::fs::write(self.folder().join(name), "").unwrap();
+    }
+
     /// One picture.
     pub fn frame(&mut self) {
         // Its engine may have said something, which wakes a real window.
@@ -916,6 +921,104 @@ fn this_may_happen_before_the_first_picture_and_no_more() {
     assert_eq!(asked, [""; 0], "asked of the engine");
 }
 
+/// Who can answer was known when the window closed. It stands in the first picture of the next one, whole, and does not fade
+/// in as what is new does.
+#[test]
+fn the_first_picture_has_the_agents_of_the_last_time() {
+    let mut s = Screen::new();
+    s.until("who answers", |s| s.text().contains("Pretend is ready"));
+    let Screen { window, data, .. } = s;
+    drop(window);
+    let mut s = Screen { window: open(&data, false, 1), now: 0.0, data, pictures: FrameState::default(), draws: None };
+    s.frame();
+    assert_eq!(s.says(".now-ready"), "Pretend is ready");
+    assert!(s.says(".box").contains("fine"), "and its model: {}", s.says(".box"));
+    let title = |s: &mut Screen| {
+        let scale = s.window.ui.scale;
+        let [x, y, w, h] = s.rect(s.one(".now-ready")).map(|it| (it * scale) as usize);
+        let all = s.image();
+        let line = |y: usize| all.pixels[y * all.width as usize..][x..x + w].to_vec();
+        (y..y + h).flat_map(line).collect::<Vec<_>>()
+    };
+    let first = title(&mut s);
+    s.run(1500.0);
+    assert!(title(&mut s) == first, "it still comes in the first picture");
+}
+
+/// Who could answer the last time stands there at once. One that is gone since goes from the line, and nothing else moves.
+#[test]
+fn an_agent_that_is_gone_goes_from_the_first_picture_without_a_jump() {
+    let tells = |data: &std::path::Path, names: &[(&str, &str)]| {
+        let one = |(name, label): &(&str, &str)| serde_json::json!({"name": name, "label": label, "version": "2.1.300", "signed_in": true});
+        let all = serde_json::Value::Array(names.iter().map(one).collect());
+        std::fs::write(data.join("agents.json"), all.to_string()).unwrap();
+    };
+    // And the one that pretends.
+    let two = [("claude", "Claude Code"), ("antigravity", "Antigravity")];
+    for wide in [1440.0, 480.0] {
+        let mut s = Screen::with(|data| tells(data, &two));
+        s.until("who answers", |s| s.says(".now-ready") == "Pretend, Claude Code and Antigravity are ready");
+        let Screen { window, data, .. } = s;
+        drop(window);
+        let mut s =
+            Screen { window: open(&data, false, 1), now: 0.0, data, pictures: FrameState::default(), draws: None };
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.frame();
+        assert_eq!(s.says(".now-ready"), "Pretend, Claude Code and Antigravity are ready");
+        s.shot(&format!("names-{wide}"));
+        let stands = |s: &mut Screen| [".now-ready", ".box"].map(|it| s.rect(s.one(it)));
+        let first = stands(&mut s);
+        tells(s.folder(), &[]);
+        s.window.nova.act(|d| d.look_again());
+        s.until("the others are gone", |s| s.says(".now-ready") == "Pretend is ready");
+        assert_eq!(stands(&mut s), first, "in a window of {wide}");
+        s.run(1500.0);
+        assert_eq!(stands(&mut s), first, "and later, in a window of {wide}");
+    }
+}
+
+/// The window opens and what one left stands there with its words. Its engine is asked while the window is still being made: whoever
+/// asks with the first picture has the answer in the second.
+#[test]
+fn the_first_picture_has_the_words_of_the_session_and_nothing_moves_after_it() {
+    let mut s = Screen::new();
+    let lines: Vec<_> = (0..90).map(|n| format!("say Line {n}.")).collect();
+    s.does(InputEvent::Text(lines.join("\n")));
+    s.key(Key::Enter, Modifiers::default());
+    s.until("the last line", |s| s.says(".answer").contains("Line 89."));
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+    s.run(500.0);
+    let thing = s.window.nova.desk.front().thing().unwrap();
+    let data = s.data.clone();
+    drop(s);
+    let mut window = open(&data, false, 1);
+    let opens = window
+        .nova
+        .asked
+        .iter()
+        .filter(|up| matches!(up, nova_model::Up::Open { thing: it, .. } if *it == thing))
+        .count();
+    assert_eq!(opens, 1, "asked while nothing is drawn yet: {:?}", window.nova.asked);
+    let until = Instant::now() + Duration::from_secs(20);
+    while window.nova.desk.rows(thing) == 0 {
+        assert!(Instant::now() < until, "the engine never answered");
+        std::thread::sleep(Duration::from_millis(5));
+        window.nova.listen();
+    }
+    let mut s = Screen { window, now: 0.0, data, pictures: FrameState::default(), draws: None };
+    let stands = |s: &mut Screen| {
+        let all = s.all(".talk-row");
+        all.into_iter().map(|it| (s.window.ui.text_content(it), s.rect(it))).collect::<Vec<_>>()
+    };
+    s.frame();
+    let first = stands(&mut s);
+    assert!(first.iter().any(|(words, _)| words.contains("Line 89.")), "in the first picture: {}", s.text());
+    s.run(1500.0);
+    assert_eq!(stands(&mut s), first, "nothing fills in and nothing moves");
+    let opens = s.window.nova.asked.iter().filter(|up| matches!(up, nova_model::Up::Open { .. })).count();
+    assert_eq!(opens, 1, "and it was asked once");
+}
+
 /// It waits for what these threads make, and beside a busy build those for what has time get no turn.
 #[cfg(target_os = "macos")]
 #[test]
@@ -1262,7 +1365,7 @@ fn the_bar_to_scroll_is_lighter_than_what_it_lies_on() {
 #[test]
 fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
-    const OWN: &str = " account-one call-in canvas-asks canvas-color centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
+    const OWN: &str = " told-file told-head told-line told-quiet told-service account-one call-in canvas-asks canvas-color centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
         given-picture goes helper helpers-line hit kept-go key-leads kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-opens more-tabs need-mark need-opens need-part need-words new nova-tile on-air opened-go over-fold page-address \
         part-colour part-day part-hour part-only part-open part-pick pl-goes place plug-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
@@ -2222,15 +2325,20 @@ fn the_light_over_the_words_stays_the_same_from_the_press_to_the_answer() {
             };
             Some((at[0].x.resolve(&Default::default()), s.says(".talk-says"), it))
         };
-        let mut all = vec![];
-        for at in 0..900 {
+        let (mut all, mut words) = (vec![], std::collections::BTreeSet::new());
+        // Its engine works in real time, and on a busy computer the answer takes more pictures than these.
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut at = 0;
+        while at < 900 || words.len() < 2 && Instant::now() < end {
             if at == 400 {
                 std::fs::write(s.folder().join("go"), "").unwrap();
             }
+            at += 1;
             s.now += 0.5;
             let now = s.now;
             s.frame_at(now);
             let now = looks(&s);
+            words.extend(now.as_ref().map(|it| it.1.clone()));
             let new = all.last() != Some(&now);
             if new && (now.is_some() || !all.is_empty()) {
                 all.push(now);
@@ -3264,6 +3372,12 @@ fn a_session_is_called_a_session_wherever_a_person_reads_it() {
             } else if path.ends_with("nova-desk/src/does.rs") {
                 // Only the search reads it: whoever still types the old word finds a new session.
                 &["new session chat agent page browser thread"][..]
+            } else if path.ends_with("nova-desk/src/command.rs") {
+                // What the programs of others are given is read there, and nothing of it is said.
+                &["--test-threads", "--threads", "cargo +nightly test -p till adds -- --nocapture --test-threads=1"][..]
+            } else if path.ends_with("nova-road/src/picture.rs") {
+                // The name of a part of the page on the phone, between its two programs.
+                &["threads"][..]
             } else {
                 &[]
             };
@@ -3295,7 +3409,7 @@ fn names_have_their_room_where_there_is_room() {
     let (pill, key) = (s.all(".act.pill")[0], s.all(".act.pill kbd")[0]);
     let words = s.window.ui.children(pill)[0];
     let ([x, ..], [kx, _, kw, _], [wx, ..]) = (s.rect(pill), s.rect(key), s.rect(words));
-    assert_eq!((kx - x, wx - kx - kw), (5.0, 9.0), "the number is a key before what it answers");
+    assert_eq!((kx - x, wx - kx - kw), (10.0, 10.0), "the number is a key before what it answers");
     let there: Vec<_> = s.all(".act.pill").into_iter().map(|it| s.rect(it)[3]).collect();
     s.press("#new-tab");
     begin(&mut s, "called Clear out old builds\nask rm -r builds");
@@ -3322,9 +3436,47 @@ fn names_have_their_room_where_there_is_room() {
     let here = s.all(".need-answer");
     let (key, words) = (s.part(here[0], "kbd"), s.part(here[0], ".need-answer-words > span"));
     let ([x, ..], [kx, _, kw, _], [wx, ..]) = (s.rect(here[0]), s.rect(key), s.rect(words));
-    assert_eq!((kx - x, wx - kx - kw), (5.0, 9.0), "its number, too");
+    assert_eq!((kx - x, wx - kx - kw), (10.0, 10.0), "its number, too");
     let here: Vec<_> = here.into_iter().map(|it| s.rect(it)[3]).collect();
     assert_eq!(here, there, "as high as in the session, with what it means in the same line");
+}
+
+/// The sign of "Sent" was black on black: its drawing did not say that it takes the colour of the words beside it.
+#[test]
+fn each_drawing_takes_the_colour_of_its_words() {
+    // The hand of an agent has colours of its own, and those of a service get theirs in `build.rs`.
+    let own = ["services", "hand.svg"];
+    let (mut left, mut seen, mut black) =
+        (vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons")], 0, vec![]);
+    while let Some(it) = left.pop() {
+        if own.contains(&&*it.file_name().unwrap().to_string_lossy()) {
+            continue;
+        }
+        if it.is_dir() {
+            left.extend(it.read_dir().unwrap().map(|it| it.unwrap().path()));
+        } else if it.extension().is_some_and(|it| it == "svg") {
+            seen += 1;
+            // Without a word about it a shape has the colour of what it is in, and in nothing it is black.
+            let (drawing, mut fills) = (std::fs::read_to_string(&it).unwrap(), vec![String::new()]);
+            for tag in drawing.split('<').skip(1).filter_map(|it| Some(it.split_once('>')?.0)) {
+                let name = tag.split(|c: char| c.is_whitespace() || c == '/').next().unwrap();
+                if tag.starts_with('/') {
+                    fills.pop();
+                } else if !tag.starts_with(['?', '!']) {
+                    let says = tag.split_once(" fill=\"").and_then(|it| it.1.split_once('"')).map(|it| it.0.to_owned());
+                    let fill = says.unwrap_or_else(|| fills.last().unwrap().clone());
+                    let shape = ["path", "circle", "ellipse", "rect", "line", "polyline", "polygon"].contains(&name);
+                    if shape && !["currentColor", "none"].contains(&&*fill) {
+                        black.push(it.clone());
+                    }
+                    if !tag.ends_with('/') {
+                        fills.push(fill);
+                    }
+                }
+            }
+        }
+    }
+    assert!(seen > 80 && black.is_empty(), "{seen} seen, and black for ever: {black:?}");
 }
 
 /// The card of a number at the foot had no ground once its glass had another name: the words lay bare on the talk.
@@ -3548,6 +3700,18 @@ fn a_hint_grows_with_everything() {
     };
     let [one, two] = [hint(100), hint(200)];
     assert!(one[1] > 15.0 && (0..2).all(|n| (two[n] / one[n] - 2.0).abs() < 0.05), "{one:?} and {two:?}");
+}
+
+/// Its letters lie in a texture of the graphics card. On Windows that had its full size from the first letter on: 21 MB, two
+/// thirds of all that a small window holds there.
+#[test]
+fn the_letters_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
+    let mut s = Screen::new();
+    s.say("say **The till** was read `twice` today 🙂 and *closed* at six.");
+    s.until("its words", |s| s.says(".answer").contains("at six."));
+    s.draw();
+    let holds = s.draws.as_ref().unwrap().1.memory(0).glyphs;
+    assert!(holds > 4 + 1 && holds < 6 << 20, "{holds} bytes for a few lines");
 }
 
 /// What the glass of the box and of what lies over it costs in a picture, against the same without: the talk moves under it.

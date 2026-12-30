@@ -14,12 +14,14 @@ const PLACES: [&str; 8] = ["box", "page", "terminal", "models", "menu", "setting
 
 /// What is in front after a key, how many tabs and halves there are, what lies over them, and where the keyboard is. Two
 /// tabs were there, `it` in front of `other`, and `closed` was closed.
-const DOES: [(&str, &str); 25] = [
+const DOES: [(&str, &str); 26] = [
     ("Ctrl+T", "new, 3 tabs, 1 half, keys in it"),
     ("Ctrl+Shift+T", "closed, 3 tabs, 1 half, keys in it"),
     ("Ctrl+W", "other, 1 tab, 1 half, keys in it"),
     ("Ctrl+E", "other, 1 tab, 1 half, keys in it, settled"),
     ("Ctrl+0", "inbox, 2 tabs"),
+    // Over the box of the session, which stays in front.
+    ("Ctrl+I", "it, 2 tabs, 1 half, keys in it"),
     ("Ctrl+,", "it, 2 tabs, 1 half, Settings, keys there"),
     // Nobody waits.
     ("Ctrl+Shift+A", "it, 2 tabs, 1 half, keys in it"),
@@ -138,7 +140,7 @@ impl World {
             letter => Key::Char(letter.chars().next().unwrap().to_ascii_lowercase()),
         };
         // Ctrl and a letter is the shell's, and Nova's with Shift.
-        let shells = place == "terminal" && !MAC && ["W", "E", "J", "K", "B"].contains(name);
+        let shells = place == "terminal" && !MAC && ["W", "E", "I", "J", "K", "B"].contains(name);
         let mods = Modifiers {
             primary: held.contains(&"Ctrl") || MAC && held.contains(&"Alt"),
             shift: held.contains(&"Shift") || shells,
@@ -217,18 +219,26 @@ fn but(place: &str, keys: &str) -> Option<String> {
         // Where one stays, so does it. Nova stays beside what one goes to, so that one can say "this one".
         (
             "settings",
-            "Ctrl+Shift+A" | "Ctrl+B" | "Ctrl+Shift+Enter" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-",
+            "Ctrl+I" | "Ctrl+Shift+A" | "Ctrl+B" | "Ctrl+Shift+Enter" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+="
+            | "Ctrl+-",
         ) => over("Settings"),
-        ("find", "Ctrl+Shift+A" | "Ctrl+B" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-") => over("Find"),
+        ("find", "Ctrl+I" | "Ctrl+Shift+A" | "Ctrl+B" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-") => {
+            over("Find")
+        }
         (
             "models",
             "Ctrl+Shift+A" | "Ctrl+B" | "Ctrl+Shift+Enter" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-",
         ) => over("Models").replace("there", "in it"),
-        ("nova", keys) if !["Ctrl+T", "Ctrl+D", "Ctrl+Shift+D", "Ctrl+,", "Ctrl+K", "Escape"].contains(&keys) => {
+        ("nova", keys)
+            if !["Ctrl+T", "Ctrl+D", "Ctrl+Shift+D", "Ctrl+,", "Ctrl+K", "Ctrl+I", "Escape"].contains(&keys) =>
+        {
             over("Nova")
         }
         // The page grows, and not the window.
         ("page", "Ctrl+=" | "Ctrl+-" | "Ctrl+0") => rests.into(),
+        // Letters lean there, and a page has no box: the whole Inbox opens from a terminal.
+        ("page", "Ctrl+I") => rests.into(),
+        ("terminal", "Ctrl+I") => "inbox, 2 tabs".into(),
         // It ends what the shell reads.
         ("terminal", "Ctrl+D") if !MAC => rests.into(),
         _ => return None,

@@ -8,7 +8,7 @@ use nova_model::{
     does::{self, ALONE, READS, TOOL},
     files::{self, Files, fits},
     plugs,
-    rooms::Called,
+    rooms::{Called, is_drive},
     servers::Works,
     tools::{COMPUTER, Deed, DoHere, NAMED, Place, ROUTINE},
 };
@@ -150,6 +150,11 @@ fn ends(rest: &str) -> bool {
     !(c.is_alphanumeric() || "_-/\\".contains(c)) && !(c == '.' && next.next().is_some_and(char::is_alphanumeric))
 }
 
+/// Behind a space one mostly writes on. It counts only where it stands in the name itself. `low`: in small letters.
+fn has(name: &str, low: &str) -> bool {
+    !low.contains(' ') || name.to_lowercase().contains(low)
+}
+
 impl Desk {
     /// The list for a box with these words before its caret, and where the sign stands. Nothing when nothing fits.
     pub fn offers(&self, thing: ThingId, before: &str) -> Option<(usize, Vec<Offer>)> {
@@ -164,7 +169,8 @@ impl Desk {
             return None;
         }
         let (plain, low) = (files::words(typed).0, typed.to_lowercase());
-        let mut groups = if sign == '@' { self.to_name(thing, &plain) } else { self.to_do(thing, &plain, at == 0) };
+        let mut groups =
+            if sign == '@' { self.to_name(thing, &plain, &low) } else { self.to_do(thing, &plain, at == 0) };
         if sign == '@'
             && let Some(id) = self.project_of(thing)
             && let Some(Ok(list)) = self.skills(id)
@@ -193,8 +199,7 @@ impl Desk {
             );
         }
         for group in &mut groups {
-            // Behind a space one mostly writes on. It counts only where it stands in the name itself.
-            group.retain(|(_, it)| !low.contains(' ') || it.name.to_lowercase().contains(&low));
+            group.retain(|(_, it)| has(&it.name, &low));
             group.sort_by_key(|(far, it)| {
                 (*far, self.taste.named.iter().position(|used| *used == it.writes).unwrap_or(USED))
             });
@@ -222,7 +227,7 @@ impl Desk {
 
     /// Nova, sessions, files and folders, what Nova can do, projects and what is open, all on the computer of its agent,
     /// because only there it can read them. Then the other computers.
-    fn to_name(&self, thing: ThingId, plain: &str) -> Vec<Vec<(usize, Offer)>> {
+    fn to_name(&self, thing: ThingId, plain: &str, low: &str) -> Vec<Vec<(usize, Offer)>> {
         let h = self.host_for(thing);
         let offer = |far, group: &str, name: &str, about: &str, called: &str, what| {
             let (group, name, about) = (group.into(), name.into(), about.into());
@@ -255,8 +260,10 @@ impl Desk {
                 format!("{}/{path}", files.folder),
             ))
         }));
-        let of = |group, it: &Thing| {
-            let far = fits(&it.name, plain).filter(|_| it.id != thing && self.host_of(it.id.0) == Some(h))?;
+        let far = |it: &Thing| fits(&it.name, plain).filter(|_| it.id != thing && self.host_of(it.id.0) == Some(h));
+        let of = |group, far, it: &Thing| {
+            #[cfg(test)]
+            tests::MADE.set(tests::MADE.get() + 1);
             let (id, it) = (it.id, self.entry(it.id)?);
             let (about, touched) = if group == "Open" { (&*it.line, None) } else { (it.project, Some(it.touched)) };
             Some(match it.kind.file() {
@@ -269,10 +276,18 @@ impl Desk {
         };
         let tabs: HashSet<_> = self.places.tabs.iter().flat_map(Tab::views).filter_map(View::thing).collect();
         let tool = |kind: &Kind| matches!(kind, Kind::Terminal { .. } | Kind::Page { .. });
-        let mut things: Vec<_> = self.things().collect();
-        things.sort_by_key(|it| (Reverse(it.touched), it.id));
-        let open = things.iter().filter(|it| tabs.contains(&it.id) && tool(&it.kind));
-        let sessions = things.iter().filter(|it| it.is_thread() && !self.unlisted(it.id));
+        let mut open: Vec<_> = tabs.iter().filter_map(|id| self.thing(*id)).filter(|it| tool(&it.kind)).collect();
+        open.sort_unstable_by_key(|it| (Reverse(it.touched), it.id));
+        // No more than the list has room for, in the order that `offers` gives them: a row costs more than a look at a name.
+        let is = |it: &&Thing| it.is_thread() && !self.unlisted(it.id) && has(&it.name, low);
+        let ranked = self.things().filter(is).filter_map(|it| {
+            let far = far(it)?;
+            let used = self.taste.named.iter().position(|used| used.strip_prefix('@') == Some(&it.name));
+            Some((far, used.unwrap_or(USED), Reverse(it.touched), it.id))
+        });
+        let mut sessions: Vec<_> = ranked.collect();
+        sessions.sort_unstable();
+        sessions.truncate(ROWS[0]);
         let projects = self.projects().into_iter().filter(|it| self.host_of(it.id.0) == Some(h));
         let projects = projects.filter_map(|it| {
             let folder = it.folder?;
@@ -303,12 +318,12 @@ impl Desk {
         });
         vec![
             nova.into_iter().collect(),
-            sessions.filter_map(|it| of("Session", it)).collect(),
+            sessions.into_iter().filter_map(|(far, .., id)| of("Session", far, self.thing(id)?)).collect(),
             found,
             self.tools(thing, plain),
             self.connectors(thing, plain),
             projects.collect(),
-            open.filter_map(|it| of("Open", it)).collect(),
+            open.into_iter().filter_map(|it| of("Open", far(it)?, it)).collect(),
             computers.collect(),
         ]
     }
@@ -546,7 +561,8 @@ impl Desk {
             let rest = &text[at + 1..];
             let long = |what: &String| {
                 let of = |name: &str| {
-                    (rest.starts_with(name) && ends(&rest[name.len()..])).then_some(name.len()).filter(|it| *it > 0)
+                    let behind = rest.strip_prefix(name)?;
+                    (!name.is_empty() && ends(behind) && !is_drive(name, behind)).then_some(name.len())
                 };
                 if let Some((.., name)) = does::chosen(what) {
                     return of(name);
@@ -592,10 +608,12 @@ impl Desk {
     /// What a file is called to a person. A drawing has the name that its tab has. In a list of what was changed it stands
     /// by its place in the project, and that has to be the only one that ends so.
     pub fn file_called<'a>(&'a self, path: &'a str) -> &'a str {
-        let plug = plugs::of(path).is_some();
+        if plugs::of(path).is_none() {
+            return plugs::called(path);
+        }
         let ends = |it: &str| std::path::Path::new(it).ends_with(path);
         let one = |is: &dyn Fn(&Thing) -> bool| {
-            let mut open = self.things().filter(|it| plug && is(it)).map(|it| &*it.name);
+            let mut open = self.things().filter(|it| is(it)).map(|it| &*it.name);
             open.next().filter(|_| open.next().is_none())
         };
         one(&|it| it.kind.file().is_some_and(|it| ends(&it)))
@@ -706,13 +724,69 @@ impl Desk {
             return;
         }
         // Behind a new sign one looks for what the agent has just written.
-        let begins = self.slips.get(&thing.0).is_some_and(|it| it.text.ends_with('@'));
-        if begins || self.names.get(&at).is_none_or(|it| self.now - it.0 >= OLD[0]) {
+        let says = |is: fn(&str) -> bool| self.slips.get(&thing.0).is_some_and(|it| is(&it.text));
+        let begins = says(|it| it.ends_with('@'));
+        let wanted = !self.unfinished || says(|it| it.contains('@'));
+        if begins || wanted && self.names.get(&at).is_none_or(|it| self.now - it.0 >= OLD[0]) {
             self.names.entry(at.clone()).or_default().0 = self.now;
             self.ask(h, Asked::Names(thing, at.clone()), Get::Names { workspace: at.0, thing: from });
         }
         if !self.skills.contains_key(&at.0) {
             self.ask_skills(at.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nova_model::{Down, Host, HostId, PROTOCOL, Row, StartId};
+
+    // How many rows of sessions were made for the lists.
+    thread_local! { pub(super) static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+    fn thread(n: u128, name: &str, touched: Ms) -> Thing {
+        let id = |n| Uuid::from_u128(n);
+        Thing::new(ThingId(id(100 + n)), WorkspaceId(id(9)), Kind::Thread { pick: None }, name.into(), touched)
+    }
+
+    fn knows(all: impl IntoIterator<Item = Thing>) -> Desk {
+        let id = |n| Uuid::from_u128(n);
+        let mut desk = Desk::open([], 1_000, [7; 16]);
+        let host = Host {
+            id: HostId(id(1)),
+            name: "PC".into(),
+            system: "linux".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        };
+        desk.link("here");
+        desk.hear("here", Down::Welcome { protocol: PROTOCOL, host, start: StartId(id(2)), nova: ThingId(id(3)) });
+        desk.hear("here", Down::Rows { rev: 1, rows: all.into_iter().map(Row::Thing).collect(), anew: true });
+        desk.take();
+        desk
+    }
+
+    /// Only those rows are made that can stand in the list, and they are the best: by where the letters stand in the name,
+    /// then what was named last, then where something came last.
+    #[test]
+    fn of_many_sessions_only_the_best_are_made_into_rows() {
+        let many = (0..1_000).map(|n| thread(n, &format!("Wall {n}"), 500));
+        let few = [(1_000, "Wall by the sea", 700), (1_001, "Old wall", 900), (1_002, "Wall by the sea", 800)];
+        let few = few.map(|(n, name, touched)| thread(n, name, touched));
+        let mut desk = knows(many.chain(few));
+        desk.taste.named = vec!["@Wall 77".into()];
+        MADE.set(0);
+        let (_, all) = desk.offers(ThingId(Uuid::from_u128(100)), "see @wall").unwrap();
+        let all: Vec<_> = all.iter().map(|it| (&*it.name, it.touched)).collect();
+        let first = [("Wall 77", Some(500)), ("Wall by the sea", Some(800)), ("Wall by the sea", Some(700))];
+        assert_eq!(all[..3], first);
+        // The first of them is the one that asks.
+        assert_eq!(all[3..], ["Wall 1", "Wall 2", "Wall 3", "Wall 4", "Wall 5"].map(|it| (it, Some(500))));
+        // Behind a space only those count that have it in their name so, and these are not lost behind others.
+        let (_, all) = desk.offers(ThingId(Uuid::from_u128(100)), "see @old w").unwrap();
+        assert_eq!(all.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["Old wall"]);
+        assert!(MADE.get() <= 2 * ROWS[0], "{} rows made", MADE.get());
     }
 }
