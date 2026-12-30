@@ -76,10 +76,9 @@ impl Desk {
     /// here knows for sure.
     fn bar_goes(&self) -> impl Iterator<Item = (TabId, Ms)> {
         let long = if self.nova().is_some() { Ms::from(self.tidies_after()) * 60 * 60_000 } else { 0 };
-        let seen = self.in_sight();
         self.places.tabs.iter().filter(move |_| long > 0).filter_map(move |tab| {
             let views = tab.views();
-            let stays = |it: &View| seen.contains(it) || !self.is_of_bar(*it) || !self.sleeps_empty(*it);
+            let stays = |it: &View| !self.is_of_bar(*it) || !self.sleeps_empty(*it);
             if self.places.now == Some(tab.id) || views.iter().any(stays) {
                 return None;
             }
@@ -100,7 +99,7 @@ impl Desk {
     fn sleeps_empty(&self, view: View) -> bool {
         let Some(id) = view.thing() else { return false };
         let words = self.has_draft(id) || self.slips.get(&id.0).is_some_and(crate::Slip::has_words);
-        let free = |it: &Thing| !it.pinned && !it.settled && !self.hands.awake.contains(&id) && !self.is_used(id);
+        let free = |it: &Thing| !it.pinned && !self.hands.awake.contains(&id) && !self.is_used(id);
         !words && (matches!(view, View::New(_)) || self.thing(id).is_some_and(free))
     }
 

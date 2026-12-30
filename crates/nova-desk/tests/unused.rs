@@ -503,3 +503,40 @@ fn the_first_line_says_so_too_when_only_pages_went() {
     let says = "Nova closed 1 tab that you had not used for 12 hours. Nothing is deleted.";
     assert_eq!((it.says.as_str(), it.never), (says, true));
 }
+
+#[test]
+fn no_tab_of_the_bar_goes_that_is_in_front_belongs_to_a_session_or_holds_words() {
+    let (mut w, all, stock) = bar(&["front", "its", "alone"]);
+    let [front, its, alone] = all[..] else { panic!() };
+    w.all[0].change(stock, |it| it.mark = Mark::Asks);
+    let idle = w.thread(0, "Idle");
+    w.all[0].change(its, |it| it.with = Some(idle));
+    // It stands for itself, and an agent is at it.
+    w.all[0].change(alone, |it| (it.from, it.with) = (Some(stock), Some(alone)));
+    let [empty, words] = ["", "Call the shop"].map(|text| {
+        w.app.desk.new_tab(Strip::Agent);
+        let view = w.app.desk.front();
+        w.app.desk.typed(view.thing().unwrap(), text);
+        w.rest();
+        view
+    });
+    w.app.desk.go(View::Thing(front));
+    w.rest();
+    night(&mut w);
+    assert_eq!(open(&w, &all), [true, true, true]);
+    assert!(w.app.desk.has_tab(words) && !w.app.desk.has_tab(empty));
+}
+
+#[test]
+fn nothing_of_the_bar_goes_before_the_choice_of_the_person_is_known() {
+    let mut w = World::new(1);
+    let stock = w.thread(0, "Stock");
+    let new = w.app.desk.new_tab(Strip::Browser);
+    w.app.desk.start(new, Kind::Page { url: "https://news.example".into(), profile: Profile::Mine }, "News");
+    w.rest();
+    let page = w.app.desk.front();
+    w.app.desk.go(View::Thing(stock));
+    here(&mut w, 1);
+    night(&mut w);
+    assert!(w.app.desk.has_tab(page));
+}
