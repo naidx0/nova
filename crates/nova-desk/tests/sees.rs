@@ -14067,6 +14067,11 @@ fn where_the_helpers_ran_is_said_once_or_by_each() {
     ran(&mut w, two, vec![there, here.clone()], Mark::Idle);
     assert_eq!((w.app.desk.all_ran_on(t), says(&w, two)), (None, Some(name)));
 
+    // Nothing else in the row changed, and whoever shows it draws it again.
+    w.app.shows.clear();
+    ran(&mut w, two, vec![here.clone()], Mark::Idle);
+    assert!(w.app.shows.contains(&Show::Thing(t)) && w.app.shows.contains(&Show::Thing(two)), "{:?}", w.app.shows);
+
     // A computer that this window does not know has the name that it had then.
     let mut old = here.clone();
     (old.host.id, old.host.name) = (nova_model::HostId::new(), "DESKTOP".into());
