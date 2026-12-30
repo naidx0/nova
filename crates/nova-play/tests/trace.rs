@@ -1,31 +1,27 @@
 use std::process::Command;
 
-#[test]
-fn two_matches_then_a_pass_are_never_a_short_incident() {
+/// A failure that a replay does not show again is the player's problem, and no shorter day is made of it.
+fn unstable(steps: &str, plant: &str, stage: &str) {
     let out = Command::new(env!("CARGO_BIN_EXE_nova-play"))
-        .args(["trace", "17", "host", "36:2:0:Answer", "mute-twice"])
+        .args(["trace", "17", "host", steps, plant])
         .output()
-        .expect("two hits and one miss");
+        .expect("trace of a fault that comes and goes");
     let log = String::from_utf8(out.stderr).expect("explanation");
     assert_eq!(out.status.code(), Some(2), "{log}");
     assert!(log.contains("FAIL silent"), "{log}");
-    assert!(log.contains("player original replay passed"), "{log}");
-    assert!(log.contains("check nova-play trace 17 host 36:2:0:Answer mute-twice"), "{log}");
+    assert!(log.contains(&format!("player {stage} replay passed")), "{log}");
+    assert!(log.contains(&format!("check nova-play trace 17 host 36:2:0:Answer {plant}")), "{log}");
     assert!(!String::from_utf8_lossy(&out.stdout).contains("minimal="));
 }
 
 #[test]
+fn two_matches_then_a_pass_are_never_a_short_incident() {
+    unstable("36:2:0:Answer", "mute-twice", "original");
+}
+
+#[test]
 fn a_candidate_that_passes_its_replay_stops_the_search() {
-    let out = Command::new(env!("CARGO_BIN_EXE_nova-play"))
-        .args(["trace", "17", "host", "36:2:0:Answer,37:0:1:Move", "flicker"])
-        .output()
-        .expect("lost a warning once in the shorter day");
-    let log = String::from_utf8(out.stderr).expect("explanation");
-    assert_eq!(out.status.code(), Some(2), "{log}");
-    assert!(log.contains("FAIL silent"), "{log}");
-    assert!(log.contains("player candidate replay passed"), "{log}");
-    assert!(log.contains("check nova-play trace 17 host 36:2:0:Answer flicker"), "{log}");
-    assert!(!String::from_utf8_lossy(&out.stdout).contains("minimal="));
+    unstable("36:2:0:Answer,37:0:1:Move", "flicker", "candidate");
 }
 
 #[test]
@@ -48,16 +44,7 @@ fn a_press_survives_a_change_to_the_catalog_and_a_late_answer_has_a_notice() {
 
 #[test]
 fn a_one_off_failure_is_the_players_problem_and_keeps_both_results() {
-    let out = Command::new(env!("CARGO_BIN_EXE_nova-play"))
-        .args(["trace", "17", "host", "36:2:0:Answer", "mute-once"])
-        .output()
-        .expect("trace of a one-off fault");
-    let log = String::from_utf8(out.stderr).expect("explanation");
-    assert_eq!(out.status.code(), Some(2), "{log}");
-    assert!(log.contains("FAIL silent"), "{log}");
-    assert!(log.contains("player original replay passed"), "{log}");
-    assert!(log.contains("nova-play trace 17 host 36:2:0:Answer mute-once"), "{log}");
-    assert!(!String::from_utf8_lossy(&out.stdout).contains("minimal="));
+    unstable("36:2:0:Answer", "mute-once", "original");
 }
 
 #[test]
@@ -75,14 +62,17 @@ fn an_inbox_question_stays_answerable_while_two_other_threads_wait_for_the_netwo
 
 #[test]
 fn while_i_am_away_i_move_a_thread_on_the_other_computer() {
-    for day in ["cut", "move"] {
-        let out = Command::new(env!("CARGO_BIN_EXE_nova-play"))
-            .args(["trace", "241", day, "170:0:1:Move"])
-            .output()
-            .expect("ask the other computer to move a thread");
-        let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success(), "{log}");
-        assert!(log.contains(&format!("tried {day} Move")), "{log}");
+    // The second thread is moved at its own computer, and the others hear of it when they are back.
+    for (seed, step) in [("241", "170:0:1:Move"), ("17", "74:1:1:Move")] {
+        for day in ["cut", "move"] {
+            let out = Command::new(env!("CARGO_BIN_EXE_nova-play"))
+                .args(["trace", seed, day, step])
+                .output()
+                .expect("move a thread");
+            let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(out.status.success(), "{log}");
+            assert!(log.contains(&format!("tried {day} Move")), "{log}");
+        }
     }
 }
 
