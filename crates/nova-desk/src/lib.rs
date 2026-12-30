@@ -3137,9 +3137,9 @@ impl Desk {
         all
     }
 
-    /// Whether one that works, or waits for a command, can be ended by itself.
+    /// Whether one that works, or waits for a command, can be ended by itself. What it left is not a guest's to end.
     pub fn can_stop(&self, id: ThingId) -> bool {
-        let runs = |t: &Thing| t.busy() || t.fares(Ms::MIN) == Fares::Waits;
+        let runs = |t: &Thing| t.busy() || t.fares(Ms::MIN) == Fares::Waits && !self.is_guest(id);
         self.reaches(id) && self.thing(id).is_some_and(|t| runs(t) && (!t.inside || self.stops_helper(id).is_some()))
     }
 
