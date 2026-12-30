@@ -158,6 +158,94 @@ fn the_line_lies_over_nothing_that_can_be_pressed() {
     WALL.set(None);
 }
 
+/// Somebody sits there for so many minutes, by the clocks of the window and of its engine, and says something in the
+/// session in front once a minute. `at`: how far both are ahead, in minutes.
+fn sits(s: &mut Screen, begun: i64, at: &mut i64, minutes: i64) {
+    for _ in 0..minutes {
+        *at += 1;
+        WALL.set(Some(begun + *at * 60_000));
+        s.over_nothing();
+        s.say(&format!("clock {at}"));
+        s.run(100.0);
+        s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+        // This engine looks each 200 ms. More than one of these minutes between two looks is a leap of its clock.
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+/// So many sessions, each opened once, and then a night in which only the last one is used.
+fn a_night(s: &mut Screen, many: usize, more: &str) -> (Vec<ThingId>, i64, i64) {
+    let mut all = vec![];
+    for n in 0..many {
+        s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
+        s.window.nova.focus_box();
+        s.run(100.0);
+        s.say(&format!("say Order {n} is paid{more}"));
+        s.until("its answer", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
+        all.push(s.window.nova.desk.front().thing().unwrap());
+    }
+    let (begun, mut at) = (now(), 0);
+    sits(s, begun, &mut at, 12);
+    at += 13 * 60;
+    sits(s, begun, &mut at, 1);
+    (all, begun, at)
+}
+
+/// Nothing here is played: the engine decides, tells the window, and hears what the person does with it.
+#[test]
+fn an_engine_puts_away_what_lay_there_for_a_night_and_brings_it_back() {
+    let mut s = Screen::new();
+    let (all, begun, mut at) = a_night(&mut s, 3, "");
+    assert!(all.iter().all(|it| has_tab(&s, *it)), "in the morning all of it stands there");
+    sits(&mut s, begun, &mut at, 14);
+    s.until("both are put away", |s| all[..2].iter().all(|it| s.window.nova.desk.thing(*it).unwrap().settled));
+    // Whoever comes back sees what stood there first, and then hands have to rest.
+    for _ in 0..5 {
+        later(&mut s, 5_000);
+    }
+    assert!(!has_tab(&s, all[0]) && !has_tab(&s, all[1]) && has_tab(&s, all[2]));
+    assert!(s.says(LINE).starts_with("Nova settled 2 sessions"), "{}", s.says(LINE));
+    // The window is closed, and opened again.
+    let mut s = s.again();
+    s.until("the line", |s| !s.all(LINE).is_empty());
+    let back = s.all(&format!("{LINE} .act"))[0];
+    s.press_with(back, PointerButton::Primary);
+    s.until("the engine has them back", |s| {
+        all.iter().all(|it| s.window.nova.desk.thing(*it).is_some_and(|it| !it.settled && !it.tidied))
+    });
+    s.run(400.0);
+    assert!(all.iter().all(|it| has_tab(&s, *it)) && s.all(LINE).is_empty());
+    WALL.set(None);
+}
+
+/// `cargo nextest run --run-ignored all -E 'test(what_twenty_sessions_hold)' --no-capture`: what is alive in the heap of this
+/// program, which is the window and its engine, before and after twenty sessions went. Nothing is drawn, so there is nothing
+/// of the graphics in it.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "a measurement"]
+fn what_twenty_sessions_hold() {
+    let holds = || {
+        // SAFETY: it only counts.
+        let it = unsafe { libc::mallinfo2() };
+        (it.uordblks + it.hblkhd) as f64 / 1_000_000.0
+    };
+    let mut s = Screen::new();
+    let begins = holds();
+    let (all, begun, mut at) = a_night(&mut s, 21, "\nflood 40");
+    let before = holds();
+    println!("empty {begins:.1} MB, a night later with 21 sessions {before:.1} MB");
+    // Three in each look, and the window takes three at once.
+    sits(&mut s, begun, &mut at, 30);
+    for _ in 0..20 {
+        later(&mut s, 5_000);
+    }
+    let left = all.iter().filter(|it| has_tab(&s, **it)).count();
+    println!("{left} tab is left: {:.1} MB, {}", holds(), s.says(LINE));
+    assert_eq!(left, 1);
+    WALL.set(None);
+}
+
 /// `NOVA_PICTURES=<folder>`: the first line, the one after it, and the setting, in every look.
 #[test]
 #[ignore = "pictures to look at"]
