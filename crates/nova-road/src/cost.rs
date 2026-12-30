@@ -70,10 +70,12 @@ impl Cost {
             let (name, folder) = (format!("Project {at}"), Some(format!("/work/project-{at}")));
             Row::Workspace(Workspace { id: WorkspaceId(id(2_000_000 + at)), rev: 1, name, folder, closed: false, made: T, skills_off: vec![] })
         });
-        let rows = spaces.chain((0..sessions).map(|at| thing(at, 1, 0))).collect();
+        let nova = Thing::new(ThingId(id(3)), WorkspaceId(id(2_000_000)), Kind::Thread { pick: None }, "Nova".into(), T);
+        let rows = spaces.chain([Row::Thing(Thing { rev: 1, ..nova })]).chain((0..sessions).map(|at| thing(at, 1, 0))).collect();
         desk.hear("web", Down::Rows { rev: 1, rows, anew: true });
         desk.take();
-        let last = talk + 2;
+        // No hole, or the desk shows only what is after it.
+        let last = talk / 4 * 4 + 1;
         let mut it = Self { desk, inbox: Default::default(), shown: Value::Null, page: vec![], ack: 0, rev: last, last, len: 0 };
         // The fence: the list is whole.
         for n in 1..40 {
@@ -104,8 +106,50 @@ impl Cost {
     pub fn bye(&mut self) {
         self.desk.hear("web", Down::Bye { words: nova_link::AWAY.into() });
     }
+    /// The line is back: the computer greets, says the one session that changed, and answers that this was all.
+    pub fn back(&mut self, step: usize) {
+        match step {
+            0 => self.bye(),
+            1 => {
+                let host = Host { id: HostId(id(1)), name: "PC".into(), system: "macos".into(), laptop: false, made: None, version: "1".into() };
+                self.desk.hear("web", Down::Welcome { protocol: PROTOCOL, host, start: StartId(id(2)), nova: ThingId(id(3)) });
+            }
+            2 => self.step(),
+            _ => (1..400).for_each(|n| self.desk.hear("web", Down::Got { id: n, got: Err(no()) })),
+        }
+    }
     pub fn takes(&mut self) -> usize {
         tab::takes(&mut self.desk).iter().map(|it| if let nova_desk::Out::Keep { bytes: Some(it), .. } = it { it.len() } else { 0 }).sum()
+    }
+    /// The names of what the desk says is another one now.
+    pub fn told(&mut self) -> Vec<String> {
+        tab::takes(&mut self.desk).iter().map(|it| match it {
+            nova_desk::Out::Show(it) => format!("{it:?}").split(['(', '{']).next().unwrap_or("").trim().to_owned(),
+            nova_desk::Out::Keep { name, .. } => format!("Keep {name:.5}"),
+            nova_desk::Out::Say { .. } => "Say".into(),
+        }).collect()
+    }
+    /// One more letter in the box, by the way that the page's words take.
+    pub fn letter(&mut self) {
+        self.rev += 1;
+        self.desk.time(T + self.rev as i64 * 250);
+        let was = self.desk.paper(session(0)).text.to_owned();
+        let message = json!({"action":"edit", "thread":session(0), "text":format!("{was}a"), "was":was}).to_string();
+        let mut draft = tab::Draft::default();
+        draft.shown(&self.desk);
+        assert!(tab::act(&mut self.desk, &message) || draft.finish(&mut self.desk, &message));
+    }
+    pub fn part(&mut self, which: usize) -> usize {
+        tab::part(&self.desk, which).as_array().map_or(0, Vec::len)
+    }
+    pub fn quick(&mut self, which: usize) -> String {
+        let at = session(1 + self.rev as usize % 2);
+        let view = match which {
+            0 => tab::quick_grow(&self.desk, &mut self.shown),
+            1 => tab::quick_tail(&self.desk, &mut self.shown),
+            _ => tab::quick_step(&self.desk, &mut self.shown, at),
+        };
+        json!({"ack":self.ack, "awake":1, "view":view}).to_string()
     }
     pub fn view(&mut self) -> Value {
         let (mut view, _) = tab::with_saved(&self.desk, &mut self.page);

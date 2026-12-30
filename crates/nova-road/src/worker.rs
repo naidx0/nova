@@ -319,6 +319,14 @@ impl Bench {
     pub fn turn(&mut self) -> String {
         self.0.turn()
     }
+    pub fn letter(&mut self) {
+        self.0.letter();
+    }
+    /// The ceiling: 0 only the row that grows, 1 only its last part, 2 only the line that changed.
+    pub fn quick(&mut self, which: usize) -> String {
+        self.0.takes();
+        self.0.quick(which)
+    }
     pub fn bye(&mut self) -> usize {
         self.0.bye();
         self.0.takes()

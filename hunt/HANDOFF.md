@@ -1,6 +1,6 @@
 # Hunt: the phone page
 
-Base: `next` at 76b8f4328. Measuring code only, never to be joined. **Only sizes are measured so far. No time has been measured.**
+Base: `next` at 76b8f4328. Measuring code only, never to be joined. **The numbers are in `REPORT.md`. This is how it stood before them.**
 
 ## What is here
 - `crates/nova-road/src/cost.rs`: a made-up account (nine of ten sessions settled, three at work) in the phone's own desk, and one

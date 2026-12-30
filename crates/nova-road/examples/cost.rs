@@ -1,4 +1,4 @@
-//! MEASURING ONLY: cargo run --release -p nova-road --example cost
+//! MEASURING ONLY: cargo run --release -p nova-road --example cost -- sessions|talk|answer [size..]
 #![allow(dead_code, clippy::unwrap_used)]
 #[path = "../src/cost.rs"]
 mod cost;
@@ -7,53 +7,92 @@ mod tab;
 use cost::Cost;
 use std::{hint::black_box, time::Instant};
 
+const TIMES: usize = 9;
+
 fn mid(mut all: Vec<f64>) -> String {
     all.sort_by(f64::total_cmp);
-    format!("{:9.3} ({:.3}..{:.3})", all[all.len() / 2], all[0], all[all.len() - 1])
+    format!("{:.3} ({:.3}..{:.3})", all[all.len() / 2], all[0], all[all.len() - 1])
+}
+fn time<T>(all: &mut Vec<f64>, does: impl FnOnce() -> T) -> T {
+    let t = Instant::now();
+    let out = black_box(does());
+    all.push(t.elapsed().as_secs_f64() * 1e3);
+    out
 }
 fn runs(name: &str, it: &mut Cost, does: impl Fn(&mut Cost)) {
-    let (mut hear, mut view, mut news, mut bytes) = (vec![], vec![], vec![], vec![]);
-    for _ in 0..9 {
-        let t = Instant::now();
-        does(it);
-        it.takes();
-        hear.push(t.elapsed().as_secs_f64() * 1e3);
-        let t = Instant::now();
-        let v = it.view();
-        view.push(t.elapsed().as_secs_f64() * 1e3);
-        let t = Instant::now();
-        let out = it.news(v);
-        news.push(t.elapsed().as_secs_f64() * 1e3);
-        bytes.push(black_box(out).len() as f64);
+    does(it);
+    println!("  {name}: the desk says {:?}", it.told());
+    it.turn();
+    let (mut hear, mut take, mut view, mut news, mut whole, mut bytes) = (vec![], vec![], vec![], vec![], vec![], vec![]);
+    for _ in 0..TIMES {
+        time(&mut whole, || {
+            time(&mut hear, || does(it));
+            time(&mut take, || it.takes());
+            let v = time(&mut view, || it.view());
+            bytes.push(time(&mut news, || it.news(v)).len());
+        });
     }
-    println!("{name:44} hear {} view {} news {} bytes {:.0}", mid(hear), mid(view), mid(news), { bytes.sort_by(f64::total_cmp); bytes[4] });
+    bytes.sort_unstable();
+    println!("    ALL {} = hear {} + take {} + view {} + news {}; {} bytes", mid(whole), mid(hear), mid(take), mid(view), mid(news), bytes[TIMES / 2]);
 }
+fn parts(it: &mut Cost) {
+    for (which, name) in ["sessions", "rows", "copy", "left", "settled", "rest"].into_iter().enumerate() {
+        let (mut all, mut n) = (vec![], 0);
+        for _ in 0..TIMES {
+            n = time(&mut all, || it.part(which));
+        }
+        print!("    part {name} [{n}] {};", mid(all));
+    }
+    println!();
+}
+fn quick(name: &str, it: &mut Cost, which: usize, does: impl Fn(&mut Cost)) {
+    it.turn();
+    let (mut all, mut bytes) = (vec![], 0);
+    for _ in 0..TIMES {
+        time(&mut all, || {
+            does(it);
+            it.takes();
+            bytes = it.quick(which).len();
+        });
+    }
+    println!("    CEILING {name}: {}; {bytes} bytes", mid(all));
+}
+const MORE: &str = "twenty letters more ";
 fn main() {
-    println!("ms, middle (least..most) of 9");
-    for sessions in [100, 2_000, 20_000] {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let sizes: Vec<usize> = args[1..].iter().map(|it| it.parse().unwrap()).collect();
+    println!("ms, middle (least..most) of {TIMES}");
+    for size in sizes {
+        let (sessions, talk, answer) = match &*args[0] {
+            "sessions" => (size, 40, 1_000),
+            "talk" => (100, size as u64, 1_000),
+            _ => (100, 40, size),
+        };
         let t = Instant::now();
-        let mut it = Cost::new(sessions, 40, 1_000);
-        let made = t.elapsed();
+        let mut it = Cost::new(sessions, talk, answer);
+        let made = t.elapsed().as_millis();
+        let t = Instant::now();
         let first = it.turn();
+        println!("== {sessions} sessions, talk {talk}, answer {answer}: made {made} ms, first turn {} ms {} bytes, {} rows shown", t.elapsed().as_millis(), first.len(), it.desk.rows(cost::session(0)));
         let v: serde_json::Value = serde_json::from_str(&first).unwrap();
-        println!("== {sessions} sessions: made {made:?}, first view {} bytes, threads {}, rows {}, reach {}", first.len(), v["view"]["threads"].as_array().unwrap().len(), v["view"]["rows"]["fresh"].as_array().unwrap().len(), v["view"]["reach"]);
-        runs("  one fragment of 20 letters", &mut it, |it| it.grow("twenty letters more "));
-        runs("  one step of another session", &mut it, Cost::step);
-        let t = Instant::now();
-        it.bye();
-        let kept = it.takes();
-        println!("  connection gone: {:?}, keeps {kept} bytes", t.elapsed());
-    }
-    for talk in [40, 400, 4_000] {
-        let mut it = Cost::new(100, talk, 1_000);
-        let first = it.turn();
-        println!("== talk of {talk} items: first view {} bytes, rows {}", first.len(), it.desk.rows(cost::session(0)));
-        runs("  one fragment of 20 letters", &mut it, |it| it.grow("twenty letters more "));
-    }
-    for answer in [1_000, 10_000, 50_000, 200_000] {
-        let mut it = Cost::new(100, 40, answer);
-        it.turn();
-        println!("== answer of {answer} bytes");
-        runs("  one fragment of 20 letters", &mut it, |it| it.grow("twenty letters more "));
+        println!("  reach {}, owner {}, last row {:.300}", v["view"]["reach"], v["view"]["owner"], v["view"]["rows"]["fresh"].as_array().unwrap().iter().map(|r| r.to_string()).collect::<Vec<_>>().join("\n    "));
+        parts(&mut it);
+        runs("one piece", &mut it, |it| it.grow(MORE));
+        runs("one step of another session", &mut it, Cost::step);
+        runs("one letter", &mut it, Cost::letter);
+        quick("piece, only its row", &mut it, 0, |it| it.grow(MORE));
+        quick("piece, only its last part", &mut it, 1, |it| it.grow(MORE));
+        quick("step, only its line", &mut it, 2, Cost::step);
+        if args[0] == "sessions" {
+            let mut whole = vec![];
+            for _ in 0..TIMES {
+                time(&mut whole, || (0..4).for_each(|n| { it.back(n); it.turn(); }));
+            }
+            println!("  gone and back, four turns: {}; list of {} sessions still whole", mid(whole), it.part(0));
+            it.step();
+            let (mut all, mut kept) = (vec![], 0);
+            time(&mut all, || { it.bye(); kept = it.takes(); });
+            println!("  connection gone: {} ms, keeps {kept} bytes", mid(all));
+        }
     }
 }

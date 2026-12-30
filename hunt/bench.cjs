@@ -20,7 +20,7 @@ module.exports.open = async function (cfg, {cpu = 6, root = process.env.ROOT} = 
                     // As the browser would do before the next picture: styles and places.
                     document.body.offsetHeight
                     const t2 = performance.now()
-                    requestAnimationFrame(() => setTimeout(() => drawn.push({js:t1 - t0, layout:t2 - t1, frame:performance.now() - t0})))
+                    requestAnimationFrame(() => setTimeout(() => drawn.push({upto:event.data?.upto, at:performance.timeOrigin + performance.now(), js:t1 - t0, layout:t2 - t1, frame:performance.now() - t0})))
                 }
             }
         }
@@ -44,7 +44,7 @@ module.exports.open = async function (cfg, {cpu = 6, root = process.env.ROOT} = 
     await page.waitForFunction(() => !document.querySelector("main").hidden && drawn.length, null, {timeout:200000})
     ready.shown = Date.now() - began
     await page.waitForTimeout(500)
-    const take = () => page.evaluate(async () => { heard.length = 0; line.postMessage({log:1}); const {log} = await hear("log"); return {log, drawn:drawn.splice(0)} })
+    const take = () => page.evaluate(async () => { heard.length = 0; line.postMessage({log:1}); const {log, busy} = await hear("log"); return {busy, log, drawn:drawn.splice(0)} })
     const first = await take()
     const runs = async (name, what, times = 7) => {
         await take()

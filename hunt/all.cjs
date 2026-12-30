@@ -20,7 +20,7 @@ const mem = async it => { await it.cdp.send("HeapProfiler.collectGarbage"); retu
         console.log("  gone:", JSON.stringify(await it.page.evaluate(async () => { line.postMessage({bye:1}); return hear("bye") })))
         await it.close()
     }
-    if (which === "talk") for (const talk of [40, 400, 4000]) {
+    if (which === "talk") for (const talk of [100, 1000, 10000]) {
         const it = await open({sessions:100, talk, answer:1000}, {cpu})
         about(talk + " items", it)
         console.log("  ", await mem(it))
@@ -30,13 +30,56 @@ const mem = async it => { await it.cdp.send("HeapProfiler.collectGarbage"); retu
         await scroll(it)
         await it.close()
     }
-    if (which === "answer") for (const answer of [1000, 10000, 50000, 200000]) {
-        const it = await open({sessions:100, talk:40, answer}, {cpu})
-        about("answer of " + answer, it)
+    if (which === "skips") for (const talk of [100, 1000]) for (const skips of [false, true]) {
+        const it = await open({sessions:100, talk, answer:1000, fast:true, skips}, {cpu})
+        about(`${talk} items, ${skips ? "CEILING: rows out of sight left out" : "page as today"}`, it)
+        await it.runs("one fragment", {grow:"twenty letters more "})
+        await type(it)
+        await scroll(it)
+        await it.close()
+    }
+    // An answer that comes: 20 pieces a second for 5 s, and each second one step of another session.
+    if (which === "stream") for (const [sessions, talk, answer] of [[100, 100, 1000], [500, 100, 1000], [2000, 100, 1000], [100, 100, 20000]]) for (const fast of [false, true]) {
+        const it = await open({sessions, talk, answer, fast}, {cpu})
+        const ratio = Math.max(1, mid1(await it.page.evaluate(async () => {
+            const all = []
+            for (let n = 0; n < 5; n++) {
+                const t = performance.now()
+                let x = 0
+                for (let i = 0; i < 2e7; i++) x += i % 7
+                const p = performance.now() - t + x * 0
+                line.postMessage({spin:1})
+                all.push(p / (await hear("spun")).spun)
+            }
+            return all
+        })))
+        await it.take()
+        const before = await metrics(it)
+        const sent = await it.page.evaluate(async ratio => {
+            line.postMessage({slow:ratio})
+            const sent = [], t0 = performance.now()
+            for (let i = 0; i < 100; i++) {
+                line.postMessage({grow:"twenty letters more "}); sent.push(performance.timeOrigin + performance.now())
+                if (i % 20 === 10) line.postMessage({step:1})
+                await new Promise(r => setTimeout(r, Math.max(0, t0 + (i + 1) * 50 - performance.now())))
+            }
+            await new Promise(r => setTimeout(r, 1500))
+            return sent
+        }, ratio)
+        const {log, drawn, busy} = await it.take(), after = await metrics(it)
+        const lag = sent.map((at, n) => (drawn.find(d => d.upto > n)?.at ?? NaN) - at), s = lag.filter(Number.isFinite).sort((a, b) => a - b)
+        console.log(`${sessions} sessions, talk ${talk}, answer ${answer}, ${fast ? "CEILING" : "today  "}: worker ${ratio.toFixed(1)}x slower; piece to picture ${mid(lag)} ms, 19 of 20 within ${s[Math.floor(s.length * .95)].toFixed(0)}; ${drawn.length} pictures in 5 s; worker busy ${(busy / 50).toFixed(0)} %, page ${((after - before) * 1000 / 50).toFixed(0)} %`)
+        await it.close()
+    }
+    if (which === "answer") for (const fast of [false, true]) for (const answer of [1000, 10000, 50000]) {
+        const it = await open({sessions:100, talk:40, answer, fast}, {cpu})
+        about((fast ? "CEILING, " : "") + "answer of " + answer, it)
         await it.runs("one fragment", {grow:"twenty letters more "})
         await it.close()
     }
 })().catch(e => { console.error(e); process.exit(1) })
+const mid1 = all => all.sort((a, b) => a - b)[all.length >> 1]
+const metrics = async it => { await it.cdp.send("Performance.enable"); return (await it.cdp.send("Performance.getMetrics")).metrics.find(m => m.name === "TaskDuration").value }
 async function type(it) {
     await it.page.focus("#draft")
     await it.take()

@@ -990,6 +990,61 @@ pub fn news(shown: &mut Value, view: Value) -> Value {
     Value::Object(new)
 }
 
+/// MEASURING ONLY. The parts of `view`, each alone: the sessions, the rows, the copy for reading, all else.
+#[allow(dead_code)]
+pub fn part(desk: &Desk, which: usize) -> Value {
+    let id = desk.front().thing().expect("a talk");
+    match which {
+        0 => {
+            let mut seen = std::collections::HashSet::new();
+            let all = desk.threads().iter().chain(desk.settled()).copied().filter(|id| seen.insert(*id));
+            json!(all.filter_map(|id| thread(desk, id)).collect::<Vec<_>>())
+        }
+        1 => json!((0..desk.rows(id)).filter_map(|i| talk::row(desk, id, May::Ask, i)).collect::<Vec<_>>()),
+        2 => json!(capture(desk, desk.nova().expect("a host"), id).map(|it| it.len())),
+        3 => json!(desk.left().iter().filter_map(|line| left(desk, line)).collect::<Vec<_>>()),
+        4 => json!(desk.put_by().into_iter().filter(|id| desk.thing(*id).is_some_and(|it| it.settled)).collect::<Vec<_>>()),
+        _ => json!([at_work(desk, id).map(|it| it.1), helping(desk, id), runs(desk, id), plan(desk, id), letters(desk, id)]),
+    }
+}
+
+/// MEASURING ONLY, the ceiling: what one more piece of the answer needs, when only the row that grows is made again.
+#[allow(dead_code)]
+pub fn quick_grow(desk: &Desk, shown: &mut Value) -> Value {
+    let id = desk.front().thing().expect("a talk");
+    let at = desk.rows(id) - 1;
+    let row = talk::row(desk, id, May::Ask, at).expect("a row");
+    let mut fresh = row.clone();
+    fresh["html"] = json!(talk::read(row["text"].as_str().unwrap_or_default(), true));
+    fresh["text"].take();
+    let rows = shown["rows"].as_array_mut().expect("rows");
+    let last = rows.len() - 1;
+    rows[last] = row;
+    json!({"rows":{"from":last, "gone":1, "fresh":[fresh]}, "now":at_work(desk, id)})
+}
+
+/// MEASURING ONLY, the ceiling: the same, and of the answer only the part that is not finished. All above the last empty line
+/// that stands outside a list or a block of code was sent before.
+#[allow(dead_code)]
+pub fn quick_tail(desk: &Desk, _: &mut Value) -> Value {
+    let id = desk.front().thing().expect("a talk");
+    let row = desk.row(id, desk.rows(id) - 1).expect("a row");
+    let Is::Words { text, live } = row.is else { panic!("not words") };
+    let from = text[..text.len().saturating_sub(1)].rfind("\n\n").map_or(0, |at| at + 2);
+    let tail = desk.by_name(id, &words::citations(&text[from..], live)).to_string();
+    json!({"tail":{"id":talk::name(row.id), "html":talk::read(&tail, true)}, "now":at_work(desk, id)})
+}
+
+/// MEASURING ONLY, the ceiling: what one changed session needs, when only its line is made again.
+#[allow(dead_code)]
+pub fn quick_step(desk: &Desk, shown: &mut Value, id: ThingId) -> Value {
+    let new = thread(desk, id).expect("a line");
+    let all = shown["threads"].as_array_mut().expect("threads");
+    let at = all.iter().position(|it| it["id"] == new["id"]).expect("known");
+    all[at] = new.clone();
+    json!({"threads":{"from":at, "gone":1, "fresh":[new]}})
+}
+
 /// The copy holds what was said and is finished, also while the agent works on. Never combine it with a received page.
 pub fn with_saved(desk: &Desk, saved: &mut Vec<u8>) -> (Value, bool) {
     let mut screen = view(desk);

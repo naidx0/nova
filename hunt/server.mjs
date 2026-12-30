@@ -10,6 +10,20 @@ export function serve(root, cfg, real) {
         if (!real && path === "worker.mjs") return readFileSync(new URL("bench.worker.mjs", import.meta.url))
         if (path === "vault.mjs") return Buffer.from(readFileSync(join(root, path), "utf8").replace("export async function unlock(", `export async function unlock() { return {profile:{version:1}, key:await crypto.subtle.generateKey({name:"AES-GCM", length:256}, false, ["encrypt", "decrypt"])} }\nasync function unlock_(`))
         const file = join(root, path)
+        // The ceiling: the browser leaves out what is not in sight.
+        if (cfg.skips && path === "style.css") return Buffer.concat([readFileSync(file), Buffer.from("\n#history>*{content-visibility:auto;contain-intrinsic-size:auto 80px}\n")])
+        // The ceiling: the page puts single lines and the last part of an answer in their places.
+        if (cfg.fast && path === "client.mjs") return Buffer.from(readFileSync(file, "utf8").replace("if (changes.rows) {", `if (changes.threads?.fresh) {
+            const threads = [...received.threads]
+            threads.splice(changes.threads.from, changes.threads.gone, ...changes.threads.fresh)
+            changes.threads = threads
+        }
+        if (changes.tail) {
+            const rows = [...received.rows], last = rows.at(-1)
+            rows[rows.length - 1] = {...last, html:[...last.html.slice(0, -changes.tail.html.length), ...changes.tail.html]}
+            changes.rows = rows
+            delete changes.tail
+        } else if (changes.rows) {`))
         return existsSync(file) ? readFileSync(file) : null
     }
     const server = http.createServer((req, res) => {
