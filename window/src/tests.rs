@@ -2164,7 +2164,7 @@ fn the_light_over_the_words_goes_on_where_it_is_when_an_answer_comes() {
     let mut all = vec![looks(&s)];
     std::fs::write(s.folder().join("go"), "").unwrap();
     // The clock of the window hardly goes while the other program answers, however long that takes.
-    let end = std::time::Instant::now() + Duration::from_secs(20);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let mut after = 0;
     while after < 100 {
         assert!(std::time::Instant::now() < end, "the answer never came: {:?}", all.last());
@@ -2175,7 +2175,7 @@ fn the_light_over_the_words_goes_on_where_it_is_when_an_answer_comes() {
         if all.last() != Some(&now) {
             all.push(now);
         }
-        std::thread::sleep(Duration::from_millis(2));
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
     let back = all.windows(2).find(|it| it[1].0 < it[0].0 - 0.01 || it[1].0 > it[0].0 + 1.0);
     assert!(back.is_none(), "it jumped: {back:?}");
@@ -2219,10 +2219,10 @@ fn the_light_is_not_seen_again_when_shorter_words_come_as_it_leaves() {
         }
         let before = looks(&s);
         std::fs::write(s.folder().join("go"), "").unwrap();
-        let end = std::time::Instant::now() + Duration::from_secs(20);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while s.says(".talk-says") == nova_desk::words::WAITS {
             assert!(std::time::Instant::now() < end, "the answer never came");
-            std::thread::sleep(Duration::from_millis(2));
+            std::thread::sleep(std::time::Duration::from_millis(2));
             s.now += 0.01;
             let now = s.now;
             s.frame_at(now);
@@ -2277,7 +2277,7 @@ fn the_light_over_the_words_stays_the_same_from_the_press_to_the_answer() {
             if new && (now.is_some() || !all.is_empty()) {
                 all.push(now);
             }
-            std::thread::sleep(Duration::from_millis(1));
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
         let mut said: Vec<_> = all.iter().map(|it| it.as_ref().map(|it| (&*it.1, it.2))).collect();
         said.dedup();

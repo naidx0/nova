@@ -125,6 +125,8 @@ pub struct Nova {
     warning: Option<(&'static str, bool)>,
     /// For the disk and the engines, in the order the desk said it.
     todo: VecDeque<Out>,
+    /// What the desk said before the first turn, besides what went to the engine at once.
+    early: Vec<Out>,
     /// The first of them is on its way to the disk, and nothing goes on before it is there. Hears when that is so.
     writing: Option<Receiver<bool>>,
     /// Folders of what a window that is gone left to this one. Each goes when all of it is on the disk here.
@@ -205,8 +207,18 @@ impl Nova {
         #[cfg(feature = "measure")]
         stencil_window::perf::launch_mark("called");
         nova.link(HERE, |hear| Talk::start_as(name, engine, hear));
+        nova.asks_early();
         nova.focus_box();
         Ok(nova)
+    }
+
+    /// Asks for what is in sight while the window is still being made, so that the first picture has it. Everything else the desk
+    /// says waits for the first turn, as ever.
+    fn asks_early(&mut self) {
+        let (asks, rest) = self.desk.take().into_iter().partition(|out| matches!(out, Out::Say { .. }));
+        self.early = rest;
+        self.todo.extend::<Vec<_>>(asks);
+        self.work();
     }
 
     /// With what it kept, and no computer yet.
@@ -271,6 +283,7 @@ impl Nova {
             way: None,
             warning: None,
             todo: VecDeque::new(),
+            early: vec![],
             writing: None,
             left_here: vec![],
             at_once: false,
@@ -880,7 +893,7 @@ impl Nova {
         let lent = windows::turn(self);
         let voice = talk::voice::turn(self);
         let digits = rooms::turn(self);
-        let mut outs = std::collections::VecDeque::from(self.desk.take());
+        let mut outs: VecDeque<_> = std::mem::take(&mut self.early).into_iter().chain(self.desk.take()).collect();
         while let Some(out) = outs.pop_front() {
             match out {
                 Out::Show(Show::Note(words)) => self.tell(words),
@@ -1049,6 +1062,7 @@ impl Nova {
         pages::leave(self);
         crate::files::leave(self);
         self.act(Desk::leave);
+        self.todo.extend(std::mem::take(&mut self.early));
         self.todo.extend(self.desk.take());
         let Some(disk) = self.disk.take() else { return };
         if self.still > 0 {

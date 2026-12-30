@@ -18,7 +18,7 @@ start of the process:
 
 `cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
-`--budget`: red when the first one is a tenth slower than the one before it.
+`--budget`: red when the first one is a tenth slower than the one before it, or its first picture is seldom the right one.
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 """
 import argparse, collections, json, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
@@ -39,6 +39,8 @@ TOO_SLOW = 1.05
 SAME = 0.004
 # And nothing else in the first picture: a word is ten times as much.
 CARET = 0.0002
+# In so many starts the session that is in front stands in the first picture with its words.
+RIGHT = 0.95
 # The frame of the window, which a picture of it can have around what Nova draws.
 EDGE = 10
 
@@ -134,7 +136,9 @@ class Program:
             row["first"] = apart(shots[0][1], last)
             # The computer's own numbers are not known sooner than they were counted, and they push nothing aside.
             meter = next((it["rect"] for it in line("tree #foot-says").get("nodes") or []), None)
-            row["right"] = float(apart(without(shots[0][1], meter), without(last, meter)) < CARET)
+            # The first shot can be of the second picture already, so what the thread that draws read also counts by its time.
+            late = row.get("read", 0) > row["frame"]
+            row["right"] = float(not late and apart(without(shots[0][1], meter), without(last, meter)) < CARET)
             row["MB"] = psutil.Process(win.pid).memory_info().private / 1e6
             # Painted: many colours. Content: what a person writes into is there. The same window: no other came instead.
             colours = len(last.resize((160, 100)).getcolors(20000) or [0] * 20000)
@@ -332,6 +336,10 @@ def slower(rows, kinds):
             print(f"{kind:10} {key:6} {middle(was):7.0f} before, {middle(now):7.0f} now: {ratio:.3f}")
             what = "the first picture" if key == "frame" else "the true one"
             if ratio > TOO_SLOW: bad.append(f"{kind}: {ratio:.2f} times as long to {what}")
+        now, was = (statistics.mean(it["right"] for it in rows[kind, name]) for name in ("this", "before"))
+        print(f"{kind:10} right  {was:7.2f} before, {now:7.2f} now")
+        # Only there is a session in front.
+        if kind == "warm-2000" and now < RIGHT: bad.append(f"{kind}: the first picture was the right one in {now:.0%} of the starts")
     return bad
 
 
@@ -378,6 +386,10 @@ def main():
             # And when the first picture comes as soon as ever, but what it lacks a tenth later.
             late = {key: [{**it, "true": it["true"] * 1.1} for it in them] if key[1] == "this" else them for key, them in rows.items()}
             wrong += [f"{kind}: a true picture a tenth later and not seen" for kind in kinds if not any(it.startswith(f"{kind}:") for it in slower(late, kinds))]
+            # And when the words are missing in one more of the first pictures than may be.
+            few = int(ask.rounds * (1 - RIGHT) + 1.001)
+            lacks = {key: [{**it, "right": float(n >= few)} for n, it in enumerate(them)] if key[1] == "this" else them for key, them in rows.items()}
+            if "warm-2000" in kinds and not any("the right one" in it for it in slower(lacks, kinds)): wrong.append("words that are missing at first and not seen")
             if wrong: raise SystemExit("THE BUDGET DOES NOT SEE IT: " + "; ".join(wrong))
             print("THE BUDGET SEES IT")
             return
