@@ -437,3 +437,55 @@ async fn a_yes_that_was_given_there_is_asked_again_here() {
     assert!(!row.allowed && row.on.is_none(), "{row:?}");
     until_told(&it, 0, "rights Asks").await;
 }
+
+/// Before the press it stands beside the name of a computer where the project is missing or in another state. The same project
+/// is found by its repository, and a question that needs no files needs no folder.
+#[tokio::test]
+async fn it_is_said_before_the_press_where_the_project_is_not_the_same() {
+    let (it, mut near, _far) = Two::new().await;
+    let begins = |name: &str, words: &str| tool("start", json!({"name": name, "words": words}));
+    asks(&mut near, it.boss, &begins("Asks", "say Only a question\nwait")).await;
+    let asks_only = helper(&mut near, it.boss, "Asks").await.id;
+    asks(&mut near, it.boss, &begins("Writes", "edit new.txt here\nsay Written\nwait")).await;
+    let writes = helper(&mut near, it.boss, "Writes").await.id;
+    near.open(writes);
+    until(&mut near, "it wrote", |s| answers(s).contains("Written")).await;
+    let (url, there) = ("git@example.com:acme/shop.git", it.shop(1));
+    let head = |at: &Path| {
+        let out = Command::new("git").current_dir(at).args(["rev-parse", "HEAD"]).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let was = head(&there);
+    let commit = ["-c", "user.name=P", "-c", "user.email=p@example.com", "commit", "-q", "--allow-empty", "-m", "More"];
+    let cases: [(&[&[&str]], &[&[&str]], Option<&str>); 5] = [
+        (&[], &[], None),
+        (
+            &[&["remote", "set-url", "origin", "https://example.com/acme/other.git"]],
+            &[&["remote", "set-url", "origin", url]],
+            Some("does not have this project"),
+        ),
+        (
+            &[&["checkout", "-q", "-b", "till"]],
+            &[&["checkout", "-q", "main"]],
+            Some("the project is on the branch till there"),
+        ),
+        (&[&["checkout", "-q", "--detach"]], &[&["checkout", "-q", "main"]], Some("the project is on no branch there")),
+        (&[&commit], &[&["reset", "-q", "--hard", &was]], Some("the project is at another commit there")),
+    ];
+    for (before, after, why) in cases {
+        before.iter().for_each(|it| git(&there, it));
+        for (id, why) in [(writes, why), (asks_only, None)] {
+            let all = places(&mut near, id).await;
+            let all: Vec<_> = all.iter().map(|it| (&*it.name, it.why.as_deref())).collect();
+            assert_eq!(all, [("Laptop", None), ("Desk", why)], "{before:?}");
+        }
+        after.iter().for_each(|it| git(&there, it));
+    }
+    it.wire.cut();
+    let is_away = async {
+        while places(&mut near, writes).await.iter().all(|it| it.why.as_deref() != Some("away")) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    timeout(LONG_ENOUGH, is_away).await.expect("Desk is away");
+}
