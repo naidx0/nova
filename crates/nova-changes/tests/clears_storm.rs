@@ -12,7 +12,10 @@ use std::{
     fmt::{Debug, Write},
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
 };
 use world::*;
 
@@ -49,7 +52,7 @@ struct Storm {
     w: World,
     lies: Lies,
     root: PathBuf,
-    shelf: Shelf,
+    shelf: Arc<Shelf>,
     luck: Luck,
     count: usize,
     runs: Vec<RunId>,
@@ -95,7 +98,7 @@ impl Storm {
             run(&root, &["config", "user.name", "Kim"]);
             run(&root, &["config", "user.email", "kim@example.com"]);
         }
-        let shelf = shelf(&room.join("other"), None);
+        let shelf = Arc::new(shelf(&room.join("other"), None));
         let luck = Luck(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let (runs, copies, said) = (vec![], vec![], vec![]);
         let mut it =
@@ -261,7 +264,7 @@ impl Storm {
             },
             // The next engine.
             _ => {
-                self.shelf = shelf(&self.w.room.path().join("other"), None);
+                self.shelf = Arc::new(shelf(&self.w.room.path().join("other"), None));
                 if matches!(self.lies, Lies::Older) {
                     self.forgets();
                 }
@@ -318,12 +321,33 @@ impl Storm {
         self.says("folder", &there);
     }
 
+    /// All that lies there is old, and while somebody turns, copies, throws away or takes over, it is cleared again and again.
+    fn steps_beside_it(&mut self) {
+        ages(&self.w.room.path().join("other"));
+        let (shelf, over) = (self.shelf.clone(), Arc::new(AtomicBool::new(false)));
+        let ends = over.clone();
+        let beside = std::thread::spawn(move || {
+            let mut went = 0;
+            while !ends.load(SeqCst) {
+                went += shelf.sweeps(&|| true).unwrap();
+            }
+            went
+        });
+        self.step();
+        over.store(true, SeqCst);
+        self.went += beside.join().unwrap();
+    }
+
     fn goes(mut self, steps: usize) -> (Vec<String>, u64) {
         // A hundred are remembered. From here on the oldest are forgotten.
         (0..98).for_each(|_| self.turn());
         for n in 0..steps {
             self.said.push(format!("step {n}"));
-            self.step();
+            if self.clears {
+                self.steps_beside_it()
+            } else {
+                self.step()
+            }
             if self.clears {
                 ages(&self.w.room.path().join("other"));
                 self.went += self.shelf.sweeps(&|| true).unwrap();

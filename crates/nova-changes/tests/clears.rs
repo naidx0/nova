@@ -5,7 +5,7 @@
 use crate::world;
 
 use nova_changes::{Book, Shelf};
-use nova_model::{RunId, changes::*};
+use nova_model::{RunId, ThingId, changes::*};
 use std::{
     collections::BTreeSet,
     fs,
@@ -32,6 +32,24 @@ impl Kept {
         let shelf = shelf(&w.room.path().join("other"), None);
         let book = shelf.book(&w.root).unwrap();
         Self { w, shelf, book }
+    }
+
+    /// Git names what lies here by 64 signs and not by 40.
+    fn with_long_names() -> Self {
+        let mut w = World::new();
+        w.root = w.room.path().join("long");
+        fs::create_dir(&w.root).unwrap();
+        w.git(&["init", "-q", "--object-format=sha256"]);
+        w.git(&["config", "user.name", "Kim"]);
+        w.git(&["config", "user.email", "kim@example.com"]);
+        w.write("a.txt", "old\n");
+        w.git(&["add", "-A"]);
+        w.git(&["commit", "-qm", "First"]);
+        Self::of(w)
+    }
+
+    fn packs(&self) -> usize {
+        self.files().iter().filter(|it| it.extension().is_some_and(|it| it == "pack")).count()
     }
 
     fn turn(&self, path: &str, text: impl AsRef<[u8]>) -> RunId {
@@ -175,13 +193,75 @@ fn a_large_file_that_nobody_needs_goes_too() {
     let it = Kept::new();
     it.w.write("film.bin", text(1, 9_000_000));
     it.book.look_ahead();
-    let packs = |it: &Kept| it.files().iter().filter(|it| it.extension().is_some_and(|it| it == "pack")).count();
-    assert_eq!(packs(&it), 1);
+    assert_eq!(it.packs(), 1);
     it.w.write("film.bin", "short\n");
     it.book.look_ahead();
     it.ages();
     assert!(it.shelf.sweeps(&|| true).unwrap() > 4_000_000);
-    assert_eq!(packs(&it), 0);
+    assert_eq!(it.packs(), 0);
+}
+
+/// Outside of a repository git reads the list of a pack as one with short names, and says no word when they are long. The first
+/// clearing is there before Nova has such a repository of its own.
+#[test]
+fn a_large_file_that_a_turn_names_stays_also_where_git_has_long_names() {
+    let it = Kept::with_long_names();
+    it.w.write("film.bin", text(1, 9_000_000));
+    let run = it.turn("film.bin", "short\n");
+    assert_eq!(it.packs(), 1);
+    it.ages();
+    it.shelf.sweeps(&|| true).unwrap();
+    assert_eq!(it.packs(), 1, "a step back needs it");
+    let look = it.book.look(it.w.thing, Span::Job(run), "").unwrap();
+    it.book.put_back(it.w.thing, Span::Job(run), &all(&look.files[0])).unwrap();
+    assert_eq!(fs::read_to_string(it.w.root.join("film.bin")).unwrap(), text(1, 9_000_000));
+}
+
+/// Which copies there are nobody knows then, and none is not the answer.
+#[cfg(unix)]
+#[test]
+fn where_the_list_of_all_projects_cannot_be_read_nothing_goes() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let it = Kept::new();
+    (0..110).for_each(|n| _ = it.turn("a.txt", text(n, 2_000)));
+    it.ages();
+    let (home, was) = (it.w.room.path().join("other/nova"), it.size());
+    let may = |how: u32| fs::set_permissions(&home, fs::Permissions::from_mode(how)).unwrap();
+    let first = std::cell::Cell::new(true);
+    let rests = || {
+        // It could be read when the clearing began.
+        if first.replace(false) {
+            may(0o311);
+        }
+        true
+    };
+    let went = it.shelf.sweeps(&rests).unwrap();
+    may(0o755);
+    assert_eq!((went, it.size()), (0, was));
+}
+
+/// Nova ran for weeks and knows the project as it is, so git writes nothing anew for a copy. That is made right after the clearing
+/// began, and then the project goes on.
+#[test]
+fn what_a_copy_needs_that_is_made_while_it_goes_on_stays() {
+    let it = Kept::new();
+    it.w.write("mine.txt", "of the person\n");
+    it.book.look_ahead();
+    it.ages();
+    let (at, first) = (it.w.room.path().join("copies/one"), std::cell::Cell::new(true));
+    let rests = || {
+        if first.replace(false) {
+            it.shelf.copy(&it.w.root, &at).unwrap();
+            it.w.write("mine.txt", "of the person, later\n");
+            it.book.look_ahead();
+        }
+        true
+    };
+    it.shelf.sweeps(&rests).unwrap();
+    assert!(!first.get());
+    fs::write(at.join("mine.txt"), "of the person\nand of the helper\n").unwrap();
+    assert_eq!(it.shelf.changed(&at).unwrap().0, 1);
+    assert!(it.shelf.take(&at, ThingId::new(), "Helper").is_ok());
 }
 
 #[test]
@@ -293,6 +373,10 @@ fn where_something_is_damaged_or_cannot_be_read_all_of_it_stays() {
         fs::remove_dir(&file).unwrap();
         fs::rename(book.join("away"), &file).unwrap();
     }
+    // Nova ended while it made this copy. What the half of it needs nobody knows.
+    fs::rename(copy.join("state.json"), copy.join("away")).unwrap();
+    assert_eq!((clears(), it.size()), (0, was), "half a copy");
+    fs::rename(copy.join("away"), copy.join("state.json")).unwrap();
     assert!(clears() > 0);
 }
 
