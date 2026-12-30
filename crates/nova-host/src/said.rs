@@ -4,8 +4,8 @@
 
 use crate::{By, Host, Last, health, lock, tools};
 use nova_agents::{Agent, Opened};
-use nova_model::{AgentInfo, ModelInfo, Ms, Slash, of_account};
-use nova_store::{Keep, now};
+use nova_model::{AgentInfo, Listed, ModelInfo, Ms, Slash, ThingId, WorkspaceId, of_account};
+use nova_store::{Keep, Write, now};
 use serde::{Deserialize, Serialize};
 use std::{env, path::PathBuf, sync::Arc};
 use tokio::time::Instant;
@@ -20,6 +20,8 @@ struct Said {
     version: String,
     signed_in: bool,
     models: Vec<ModelInfo>,
+    /// The project whose talk named them. Nothing: they were heard in none.
+    of: Option<WorkspaceId>,
 }
 
 /// Behind `/`, in one folder.
@@ -65,7 +67,9 @@ impl Host {
         if info.signed_in == Some(false) || info.says_who && info.signed_in.is_some() {
             return info;
         }
-        let known = self.said(name);
+        // Each sign-in keeps its own.
+        let key = self.key_in_use(name);
+        let known = self.said(&key);
         let was = known.as_ref().map(|it| it.signed_in);
         // A program can keep a sign-in that is worth nothing any more. Its last talk knew better.
         if info.signed_in.is_some() && was != Some(false) && !info.models.is_empty() {
@@ -80,13 +84,18 @@ impl Host {
         if opens && said.is_none() && matches!(by, By::Person | By::Update) {
             return info;
         }
-        let said = said.and_then(|it| Some(Said { version, signed_in: it.signed_in?, models: it.models }));
+        let said = said.and_then(|it| {
+            Some(Said { version: version.clone(), signed_in: it.signed_in?, models: it.models, of: None })
+        });
         if let Some(said) = &said {
-            self.says(name, said);
+            self.says(&key, said);
         }
         let Some(said) = said.or(known) else { return info };
-        let models = if info.models.is_empty() { said.models } else { info.models };
-        AgentInfo { signed_in: Some(said.signed_in), models, ..info }
+        if !info.models.is_empty() {
+            return AgentInfo { signed_in: Some(said.signed_in), ..info };
+        }
+        let listed = said.of.filter(|_| said.version == version).map_or(Listed::Unknown, Listed::In);
+        AgentInfo { signed_in: Some(said.signed_in), models: said.models, listed, ..info }
     }
 
     /// One that says nothing in a talk is not asked in one again before the person does something.
@@ -98,8 +107,8 @@ impl Host {
         it
     }
 
-    /// A talk of the person has said it.
-    pub(crate) fn hears_who(self: &Arc<Self>, agent: &str, signed_in: bool, models: Vec<ModelInfo>) {
+    /// A talk of the person has said it, that of this thread.
+    pub(crate) fn hears_who(self: &Arc<Self>, thing: ThingId, agent: &str, signed_in: bool, models: Vec<ModelInfo>) {
         if !models.is_empty() {
             lock(&self.models).insert(agent.into(), models.clone());
         }
@@ -117,8 +126,13 @@ impl Host {
         }
         let known = self.said(agent).unwrap_or_default();
         let version = lock(&self.versions).get(name).cloned().filter(|it| !it.is_empty());
-        let models = if models.is_empty() { known.models.clone() } else { models };
-        let said = Said { version: version.unwrap_or_else(|| known.version.clone()), signed_in, models };
+        let (models, of) = if models.is_empty() {
+            (known.models.clone(), known.of)
+        } else {
+            let project = |w: &mut Write| Ok(w.thing(thing)?.map(|it| it.workspace));
+            (models, self.write(Keep::Soon, project).ok().flatten())
+        };
+        let said = Said { version: version.unwrap_or_else(|| known.version.clone()), signed_in, models, of };
         if said != known {
             self.says(agent, &said);
         }
@@ -151,7 +165,7 @@ impl Host {
         }
         let Some(it) = self.says_in_a_talk(agent, folder, true).await else { return known.all };
         if it.signed_in == Some(false) {
-            self.hears_who(agent.name(), false, vec![]);
+            self.hears_who(ThingId::default(), agent.name(), false, vec![]);
             return known.all;
         }
         let it = Behind { version: version.unwrap_or_default(), at: now(), all: it.slashes };

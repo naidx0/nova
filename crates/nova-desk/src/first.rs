@@ -1,11 +1,13 @@
 //! What stands in the way of the first answer: no agent on this computer, or one that nobody signed in to. The vendor's own
 //! command takes it out of the way.
 
-use nova_model::health::Is;
-use nova_model::{AgentInfo, ThingId};
+use nova_model::health::{Is, Span};
+use nova_model::{AgentInfo, DEFAULT, Listed, Ms, Pick, ThingId, of_account};
 
 use crate::known::{Known, Use, first_six, known, signs_in, signs_in_itself, takes_others, under};
-use crate::{Desk, Reach, words};
+use crate::sorts::Named;
+use crate::usage::model_name;
+use crate::{Desk, Reach, models, words};
 
 /// Why the agent that would answer here cannot, and what the one button does.
 #[derive(Clone, Debug, PartialEq)]
@@ -335,10 +337,25 @@ impl Desk {
     /// What is wrong with the agent that would answer here.
     pub fn wrong(&self, thing: ThingId) -> Option<Wrong> {
         let pick = self.pick_of(thing)?;
-        let agent = self.agents(thing)?.iter().find(|it| it.name == pick.agent).filter(|it| !answers(it))?;
+        let agent = self.agents(thing)?.iter().find(|it| it.name == pick.agent);
         let here = self.at_hand(thing);
         let place =
             if here { "this computer" } else { self.computer_of(self.host_for(thing)).unwrap_or("that computer") };
+        let Some(agent) = agent.filter(|it| !answers(it)) else {
+            // A session that is there says these itself.
+            if self.thing(thing).is_some() {
+                return None;
+            }
+            let name = agent.map_or_else(|| self.maker(of_account(&pick.agent).0), |it| it.label.clone());
+            let says = match agent {
+                Some(it) => match self.no_more(thing, it, &pick) {
+                    Some(says) => says,
+                    None => format!("is at its limit until {}", self.used_up(self.host_for(thing), &pick)?),
+                },
+                None => format!("is not on {place}"),
+            };
+            return Some(Wrong { says: format!("{name} {says}"), press: "Choose another", next: None });
+        };
         let out = agent.is() == Is::SignedOut;
         let next = could(agent).filter(|_| here);
         let says = match (out, here) {
@@ -353,6 +370,46 @@ impl Desk {
             false => "Install",
         });
         Some(Wrong { says: format!("{} {says}", agent.label), press, next })
+    }
+
+    /// The model is not among those of its program. That it is gone only its maker can say, and with one that comes after it
+    /// `retired` does. Else it is only not in the list, and a list of another project or sign-in says nothing here.
+    fn no_more(&self, thing: ThingId, agent: &AgentInfo, pick: &Pick) -> Option<String> {
+        let model = pick.model.as_ref().filter(|it| !agent.models.is_empty() && *it != DEFAULT)?;
+        // The same one can have another id in the list than when it was chosen.
+        let all = models::models(std::slice::from_ref(agent));
+        let there = Named::find(&all, &agent.name, model).is_some();
+        let kin = || all.iter().any(|it| Named::of_model(it).family == Named::of(model).family);
+        if there || self.retired(thing).is_some() {
+            return None;
+        }
+        let ours = match agent.listed {
+            Listed::Unknown => false,
+            Listed::Program => true,
+            Listed::In(project) => self.project_of(thing) == Some(project),
+        };
+        match agent.retires.iter().find(|it| it.model == *model) {
+            Some(it) if it.at <= self.now => Some(format!("no longer offers {}", model_name(model))),
+            // It says its day in the list.
+            Some(_) => None,
+            // "opus[1m]" says no number, so an "Opus 5.6" in the list can be that one.
+            None if Named::of(model).version.is_empty() && kin() => None,
+            None => ours.then(|| format!("does not list {} now", model_name(model))),
+        }
+    }
+
+    /// Nothing is left of the plan that this one would use: when there is again.
+    fn used_up(&self, h: usize, pick: &Pick) -> Option<String> {
+        let (key, pick) = (self.in_use(h, &pick.agent), self.as_listed(h, pick));
+        let id = pick.model.as_deref().unwrap_or_default();
+        let agent = self.hosts.get(h)?.agents.iter().find(|it| it.name == pick.agent);
+        // Its short name can be one that says nothing.
+        let is = agent.and_then(|it| it.models.iter().find(|it| it.id == id)?.is.as_deref()).unwrap_or(id);
+        let counts = |it: &Span| it.counts(id) || it.counts(is);
+        let plan = self.plans_at(h).into_iter().find(|it| it.agent == key)?;
+        let full = plan.spans.iter().filter(|it| it.percent >= 100 && counts(it));
+        let (until, minutes) = full.filter_map(|it| Some((it.until?, it.minutes.unwrap_or(0)))).max()?;
+        Some(self.about(until, Ms::from(minutes) * 60_000))
     }
 
     /// The same for one that somebody is bringing here, until it can answer.

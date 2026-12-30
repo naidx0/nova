@@ -36,6 +36,7 @@ mod made;
 mod memory;
 mod opened;
 mod own;
+mod picks;
 mod place;
 mod plans;
 #[cfg(feature = "pretend")]
@@ -66,8 +67,9 @@ mod words;
 use nova_agents::Agent;
 use nova_link::{Accepted, Door, Ear, Line, Local, Out};
 use nova_model::{
-    Act, AgentInfo, Can, Decision, DecisionId, Do, Does, Down, Get, Gone, Got, Item, ItemId, Kind, MakeRoom, Mark, Ms,
-    No, NoCode, Outcome, PROTOCOL, PersonId, Rev, Row, Soon, StartId, Thing, ThingId, Up, Way, Who, WorkspaceId,
+    Act, AgentInfo, Can, Decision, DecisionId, Do, Does, Down, Get, Gone, Got, Item, ItemId, Kind, Listed, MakeRoom,
+    Mark, Ms, No, NoCode, Outcome, PROTOCOL, PersonId, Rev, Row, Soon, StartId, Thing, ThingId, Up, Way, Who,
+    WorkspaceId,
 };
 use nova_model::{
     LIBRARY,
@@ -119,6 +121,10 @@ thread_local! {
     /// A single-threaded walk can time a write before any batching or encoding.
     pub static WRITTEN: std::cell::Cell<Option<fn(Written)>> = const { std::cell::Cell::new(None) };
 }
+
+/// How often the loops for helpers elsewhere went round: the one for all, and that of each line.
+#[cfg(feature = "pretend")]
+pub static ROUNDS: [std::sync::atomic::AtomicUsize; 2] = [const { std::sync::atomic::AtomicUsize::new(0) }; 2];
 
 pub struct Options {
     /// Everything this host keeps is in here. One host per folder.
@@ -195,6 +201,8 @@ pub struct Limits {
     pub well: Duration,
     /// All programs that run on this computer.
     pub programs: fn() -> Vec<takes::Program>,
+    /// How often it is looked whether a computer that was taken away is paired again, while one has helpers of here.
+    pub paired: Duration,
 }
 
 impl Default for Limits {
@@ -230,6 +238,7 @@ impl Default for Limits {
             room: 20 << 30,
             well: Duration::from_secs(10 * 60),
             programs: takes::programs,
+            paired: Duration::from_secs(60),
         }
     }
 }
@@ -306,6 +315,10 @@ struct Host {
     lends: windows::Lends,
     /// Something came that a call of our tools may wait for.
     answers: Notify,
+    /// Something changed that a helper on another computer may be about.
+    afar: Notify,
+    /// There is one at all, so what a row says can matter to them.
+    has_afar: AtomicBool,
     /// The last use of each page and terminal that an agent opened, since this engine started.
     used: Mutex<HashMap<ThingId, opened::Last>>,
     changes: changes::Changes,
@@ -354,6 +367,8 @@ struct Core {
     entered: u64,
     workers: HashMap<ThingId, mpsc::UnboundedSender<Order>>,
     receipts: HashSet<(ItemId, nova_model::RunId)>,
+    /// These work on another computer: no program of this one is theirs.
+    far: HashSet<ThingId>,
     /// What was kept while somebody still had to tell what they had kept before it. See `Host::after`.
     late: Vec<News>,
     /// Somebody tells it now.
@@ -474,6 +489,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     tell_of_damage(&mut store).map_err(|e| e.to_string())?;
     // A test says with this file that a person begins here.
     let nova = nova_of(&mut store, !private || folder.join("first-start").exists()).map_err(|e| e.to_string())?;
+    let far = store.write(Keep::Soon, |w| tools::afar::all(w)).map_err(|e| e.to_string())?.0;
     let mut door = Local::of(&folder).and_then(|l| l.listen()).map_err(cannot)?;
 
     let is_open = store.write(Keep::Soon, |w| door::is_open(w)).map_err(|e| e.to_string())?.0;
@@ -520,6 +536,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             entered: 0,
             workers: HashMap::new(),
             receipts: HashSet::new(),
+            far,
             late: vec![],
             tells: Default::default(),
             work: watch::Sender::default(),
@@ -548,6 +565,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         accounts: Mutex::default(),
         lends: windows::Lends::default(),
         answers: Notify::new(),
+        afar: Notify::new(),
+        has_afar: AtomicBool::new(false),
         used: Mutex::default(),
         changes: changes::Changes::new(&folder, private),
         copying: Mutex::default(),
@@ -596,6 +615,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "questions", decisions::errands));
     running.spawn(loops::keeps(host.clone(), "routines", routines::keep));
     running.spawn(loops::keeps(host.clone(), "helpers", swarm::keep));
+    running.spawn(loops::keeps(host.clone(), "helpers elsewhere", tools::afar::keep));
     running.spawn(loops::keeps(host.clone(), "connections", servers::keep));
     running.spawn(loops::keeps(host.clone(), "the load", load::tell));
     running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
@@ -832,12 +852,14 @@ async fn first(
     if near && let Ok(room) = serde_json::from_slice::<MakeRoom>(&first) {
         return host.asked_to_leave(room, ear, line).await;
     }
-    if !near
-        && from.0.is_none()
-        && from.1.is_some()
-        && let Ok(request) = serde_json::from_slice::<nova_model::servers::Across>(&first)
-    {
-        return host.serve_tools(request, ear, line, active).await;
+    // Another computer of the same person.
+    if !near && from.0.is_none() && from.1.is_some() {
+        if let Ok(request) = serde_json::from_slice::<nova_model::servers::Across>(&first) {
+            return host.serve_tools(request, ear, line, active).await;
+        }
+        if let Ok(nova_model::afar::Between::Helpers(what)) = serde_json::from_slice(&first) {
+            return host.serve_helpers(what, ear, line, active).await;
+        }
     }
     if let Ok(hello) = serde_json::from_slice(&first) {
         listen(host, id, hello, ear, line, from, active).await;
@@ -1459,9 +1481,13 @@ impl Host {
             }
             Get::Names { workspace, thing } => {
                 tokio::task::spawn_blocking(move || {
-                    let folder = host.write(Keep::Soon, |w| match w.thing(thing)?.and_then(|it| it.works) {
-                        Some(works) => Ok(works.into()),
-                        None => tools::folder_of(&host, w, workspace),
+                    let folder = host.write(Keep::Soon, |w| {
+                        let it = w.thing(thing)?;
+                        it.as_ref().map_or(Ok(()), tools::afar::lies_here)?;
+                        match it.and_then(|it| it.works) {
+                            Some(works) => Ok(works.into()),
+                            None => tools::folder_of(&host, w, workspace),
+                        }
                     });
                     let names = |at: PathBuf| Got::Names(Files::bare(at.display().to_string(), tools::names(&at)));
                     give(folder.map(names).map_err(failed));
@@ -1591,6 +1617,7 @@ impl Host {
                 tokio::task::spawn_blocking(move || {
                     let folders = host.write(Keep::Soon, |w| {
                         let Some(it) = w.thing(thing)? else { return Ok(vec![]) };
+                        tools::afar::lies_here(&it)?;
                         let beside = it.kind.file().and_then(|it| Some(PathBuf::from(it).parent()?.to_owned()));
                         let works = it.works.clone().map(PathBuf::from);
                         Ok(beside.into_iter().chain(works).chain([tools::works_in(&host, w, &it)?]).collect())
@@ -1735,7 +1762,8 @@ impl Host {
         let sign_in = agent.help().sign_in.unwrap_or_default();
         match timeout(LOOK, agent.look()).await {
             Ok(info) => {
-                let mut info = self.with_said(agent, info, by).await;
+                let listed = if info.models.is_empty() { Listed::Unknown } else { Listed::Program };
+                let mut info = self.with_said(agent, AgentInfo { listed, ..info }, by).await;
                 info.can = nova_agents::can(agent, info.can);
                 lock(&self.models).insert(agent.name().into(), info.models.clone());
                 lock(&self.versions).insert(agent.name().into(), info.version.clone().unwrap_or_default());
@@ -1778,6 +1806,8 @@ impl Host {
         let mut core = self.core();
         let ((busy, orders), news) = core.store.write(Keep::Disk, |w| {
             let mut busy = w.busy()?;
+            let far = tools::afar::all(w)?;
+            busy.retain(|it| !far.contains(it));
             // Between two turns a goal has no open item or turn to wake its worker.
             for it in w.copied()? {
                 if it.goal.is_some_and(|goal| goal.is == nova_model::Stage::Works) && !busy.contains(&it.id) {
@@ -1806,6 +1836,9 @@ impl Host {
 
     /// Hands something to the worker of a thread, and starts one when there is none.
     fn order(self: &Arc<Self>, core: &mut Core, thing: ThingId, order: Order) {
+        if core.far.contains(&thing) {
+            return;
+        }
         if matches!(order, Order::Stop) {
             self.answers.notify_waiters();
         }
@@ -1929,7 +1962,7 @@ impl Core {
 
     /// Gives every window what it watches. One that is too far behind has to start again: it must not hold up others.
     fn tell(&mut self, news: News) {
-        let News { rev, mut rows, mut items } = news;
+        let News { rev, mut rows, mut items, .. } = news;
         self.works.hear(&rows);
         self.door.hear(&rows, &items);
         let waits = |w: &Window| w.guest.as_ref().is_some_and(|g| g.grant.waits());

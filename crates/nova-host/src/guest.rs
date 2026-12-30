@@ -2,6 +2,7 @@
 //! for them is left out here, before there are any bytes: no name, no count, no place where something was.
 
 use super::*;
+use crate::accounts::plain;
 use nova_link::Stream;
 use nova_model::{
     Body, HostId, Person, PersonId, Who, Work, Workspace,
@@ -246,6 +247,11 @@ impl Guest {
                         let then = self.grant.since(t.id);
                         only_since(&mut t, then);
                     }
+                    // With which sign-in of the owner somebody answers is theirs.
+                    if let Kind::Thread { pick: Some(pick) } = &mut t.kind {
+                        *pick = plain(pick);
+                    }
+                    t.answers = t.answers.as_ref().map(plain);
                     t.times.later = None;
                     // It counts what was said before they came, too.
                     (t.fill, t.at_it, t.spoke) = (None, None, None);
@@ -254,6 +260,8 @@ impl Guest {
                     t.only = None;
                     // When the owner put it away, and which of their programs began it.
                     (t.settled_at, t.caller) = (None, None);
+                    // Which computers the owner has, too.
+                    t.on = None;
                     // It can hold what came before they did, or what only the owner may answer.
                     t.line = match t.mark {
                         Mark::Working { work, .. } => match work {
@@ -276,6 +284,7 @@ impl Guest {
                 Row::Thing(t) if self.terminals.contains(&t.id) => {
                     let mut t = t.clone();
                     (t.from, t.with, t.group, t.pinned, t.rev, t.line) = (None, None, None, false, rev, String::new());
+                    t.on = None;
                     t.workspace = space;
                     visible.push(Row::Thing(t));
                 }
@@ -313,6 +322,7 @@ impl Guest {
             match &mut item.body {
                 Body::Said(said) => {
                     said.files.clear();
+                    said.pick = said.pick.as_ref().map(plain);
                     if !matches!(&said.by, Who::Person(by) if by.id == self.id) {
                         said.chosen.clear();
                     }
@@ -337,7 +347,8 @@ impl Guest {
                     }
                 }
                 Body::Shared(it) if it.is != SharedIs::Terminal || !it.open => it.from = None,
-                Body::Speaks(who) => who.agent = nova_model::of_account(&who.agent).0.into(),
+                Body::Speaks(who) => *who = plain(who),
+                Body::Ended(it) => it.agent = nova_model::of_account(&it.agent).0.into(),
                 Body::Did(_) | Body::Unknown(_) => {
                     item.body = Body::Note("Only the owner can see this action.".into());
                 }
@@ -407,6 +418,19 @@ mod tests {
 
     const CAME: Ms = 10 * nova_model::times::HOUR;
 
+    /// Another computer of the owner.
+    fn another() -> nova_model::afar::On {
+        let host = nova_model::Host {
+            id: HostId(Uuid::from_u128(7)),
+            name: "The owner's tower".into(),
+            system: "linux".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        };
+        nova_model::afar::On { host, nick: Some("Tower".into()), away: None, lost: false }
+    }
+
     /// Every field stands here by its name, so that a new one asks what a guest may know of it.
     #[test]
     fn no_field_of_the_row_tells_a_guest_what_was_before_they_came() {
@@ -430,6 +454,7 @@ mod tests {
             spoke: Some(CAME - 1),
             settled_at: Some(CAME - 1),
             caller: Some(nova_model::Caller { id: nova_model::CallerId::new(), name: "The early secret".into() }),
+            on: Some(Box::new(another())),
             ..Thing::new(id, WorkspaceId::new(), Kind::Thread { pick: Some(pick) }, "The early secret".into(), 1)
         };
         was.touched = CAME - 1;
@@ -444,7 +469,7 @@ mod tests {
         #[rustfmt::skip]
         let Thing {
             id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
-            call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
+            on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
             works, branch, copy, goal, lasting, nick, face, unnamed, renews, browser, differs, before, only, waiting,
             settled_at, caller,
@@ -457,6 +482,7 @@ mod tests {
         assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));
+        assert_eq!(on, None, "which computers the owner has is theirs");
         assert_eq!((lasting, nick, face, differs, before), (vec![], None, None, vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty());
         assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));
@@ -479,10 +505,51 @@ mod tests {
 
         // Whoever sees all gets all of this.
         let (got, space) = row(0, &was);
-        assert_eq!((&got.kind, &got.name, &got.asked), (&was.kind, &was.name, &was.asked));
+        assert_eq!((&got.name, &got.asked), (&was.name, &was.asked));
+        // Who answers, but not with which sign-in of the owner.
+        let bare = Pick { agent: "claude".into(), model: Some("opus".into()), effort: Some("high".into()) };
+        assert_eq!((got.kind, got.answers), (Kind::Thread { pick: Some(bare.clone()) }, Some(bare)));
         assert_eq!((got.mark, got.limit, got.made, got.touched), (was.mark, was.limit, 1, CAME - 1));
-        assert_eq!((got.times, got.answers, space), (was.times, was.answers, Some(1)));
+        assert_eq!((got.times, space), (was.times, Some(1)));
         assert_eq!((got.role, got.steps, got.part, got.did, got.again), (was.role, 7, was.part, was.did, was.again));
+        assert_eq!(got.on, None, "that is not of before, it is of the owner");
+    }
+
+    /// How many sign-ins the owner has, and with which one a turn went, is theirs. Agent and model are not.
+    #[test]
+    fn no_item_tells_a_guest_which_sign_in_answered() {
+        use nova_model::{Ended, Pick, Said, Sent, Why};
+        let thing = ThingId::new();
+        let pick = Pick { agent: "claude@2".into(), model: Some("opus".into()), effort: Some("high".into()) };
+        let said = Said {
+            by: Who::Me,
+            text: "Hello".into(),
+            files: vec![],
+            pick: Some(pick.clone()),
+            sent: Sent::Taken,
+            answers: vec![],
+            left_out: false,
+            chosen: vec![],
+        };
+        let ended = Ended {
+            why: Why::Done,
+            took: 1,
+            spent: None,
+            model: Some("opus".into()),
+            agent: "claude@2".into(),
+            wrote: vec![],
+            made: vec![],
+            sites: vec![],
+            goes_on: None,
+            steered: None,
+            offers: None,
+        };
+        let item = |body| Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body };
+        let all = vec![item(Body::Said(said)), item(Body::Speaks(pick)), item(Body::Ended(ended))];
+        let (_, items) = guest(thing, 1).items(all);
+        let words = serde_json::to_string(&items).unwrap();
+        assert!(!words.contains("claude@2"), "{words}");
+        assert_eq!((words.matches("claude").count(), words.matches("opus").count()), (3, 3), "{words}");
     }
 
     #[test]

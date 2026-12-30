@@ -683,8 +683,9 @@
 .who-helps .helper-role { display: none; }
 .crew-opened .helper { background: var(--soft); }
 .who-helps .helper-now { flex: 1; min-width: 0; order: 1; }
-.who-helps .helper-time { order: 2; }
+.who-helps :is(.helper-on, .helper-time) { order: 2; }
 .who-helps .helper-end { top: 4px; }
+.helper-on { flex: none; align-self: center; display: flex; color: var(--words3); }
 .helper-time { flex: none; font: var(--second); color: var(--words3); text-align: right; }
 /* What it did last stands behind that only when it has room for all of it. */
 .silent .helper-step { display: flex; flex-wrap: wrap; gap: 0 10px; height: 18px; overflow: hidden; }
@@ -843,6 +844,7 @@ a.named:hover { background: var(--pressed); }
 .swapping ~ .model .model-name { color: var(--words); }
 .swap-to { flex: none; color: var(--words3); }
 .act.switch-now { margin: 0 6px; }
+.switch-waits { flex: none; margin: 0 6px; color: var(--words3); white-space: nowrap; }
 @container pane (max-width: 560px) { .swap-now .swap-name { display: none; } }
 @container pane (max-width: 480px) { .with:has(.switch-now) .model .effort { display: none; } }
 /* Where the project and the computer stand in the box too, how hard it thinks is said in its menu alone. */
@@ -1116,6 +1118,7 @@ a.named:hover { background: var(--pressed); }
 .models-all > :first-child > .model-row { margin-top: 12px; }
 .models-none { padding: 14px 10px; font: var(--second); color: var(--on-glass); }
 .model-one { flex: 1; min-width: 0; display: flex; align-items: center; height: 26px; padding-left: 10px; }
+.act.bare.models-new { flex: none; height: 24px; }
 .model-result { flex: none; display: flex; align-items: center; gap: 10px; font: var(--second); color: var(--words3); }
 .model-index { min-width: 18px; text-align: right; color: var(--words2); }
 .model-row.on .model-index { color: var(--words); }

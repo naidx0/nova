@@ -225,6 +225,14 @@ pub struct Span {
     pub until: Option<Ms>,
 }
 
+impl Span {
+    /// Whether it counts the model that its program calls so. Of a group each is named.
+    pub fn counts(&self, model: &str) -> bool {
+        let model = model.to_lowercase();
+        self.model.is_empty() || self.model.to_lowercase().split(" and ").any(|it| model.contains(it))
+    }
+}
+
 /// How fast a model was here: so much it wrote in so much time of its own, in which nothing ran and nobody was asked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pace {

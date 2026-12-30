@@ -342,6 +342,8 @@ struct Running {
     theirs: HashSet<String>,
     /// What runs, the newest last, each with its line in the list.
     calls: Vec<(String, Work, String)>,
+    /// Which of them are tools of Nova.
+    ours: HashMap<String, String>,
     asks: HashMap<AskId, String>,
     plan: Option<ItemId>,
     spent: Option<Spent>,
@@ -824,6 +826,11 @@ pub fn waits_for(w: &mut Write, thing: ThingId, who: &Pick) -> Result<bool> {
 
 fn takes_over(item: &Item) -> bool {
     matches!(&item.body, Body::Said(said) if said.sent == Sent::Waiting && said.takes_over(item.thing))
+}
+
+/// Somebody else is to go on with what is at work here.
+pub fn is_handed_over(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(w.unfinished(thing)?.iter().any(takes_over))
 }
 
 /// Another one goes on with the task that is at work in a thread, or that stands still at the limit of a plan. It is one
@@ -1553,7 +1560,7 @@ impl Worker {
                         host.rests(thing, true);
                     }
                     Some(Event::Serves(serves)) => drop(self.serves(serves)),
-                    Some(Event::Who { signed_in, models }) => host.hears_who(&live.agent, signed_in, models),
+                    Some(Event::Who { signed_in, models }) => host.hears_who(self.thing, &live.agent, signed_in, models),
                     Some(Event::Used(spans, plan)) => host.core().used(&live.agent, spans, plan),
                     Some(Event::Fill(fill)) => drop(host.write(Keep::Soon, |w| fills(w, self.thing, fill))),
                     Some(Event::Shortened) => shortened(&host, self.thing, SHORTENED).unwrap_or_default(),
@@ -1878,7 +1885,9 @@ impl Worker {
                         match session.events.recv().await {
                             Some(Event::Ready { resume, model }) => return Ok((session, resume, model)),
                             Some(Event::Gone(why)) => return Err(why),
-                            Some(Event::Who { signed_in, models }) => host.hears_who(agent.name(), signed_in, models),
+                            Some(Event::Who { signed_in, models }) => {
+                                host.hears_who(thing, &pick.agent, signed_in, models)
+                            }
                             None => return Err(Why::CutOff),
                             Some(_) => {}
                         }
@@ -2127,10 +2136,16 @@ impl Worker {
             w.set_turn(self.thing, Some(&turn))?;
             let who = message.as_ref().map(|(.., pick)| pick).or(self.live.as_ref().map(|live| &live.pick)).cloned();
             // What is known of its memory is about the one before.
-            let other = w.kept::<Pick>(SPOKE, self.thing.0)?.is_some_and(|before| before.agent != agent);
+            let before = w.kept::<Pick>(SPOKE, self.thing.0)?;
+            let other = before.as_ref().is_some_and(|before| before.agent != agent);
+            let switched =
+                |who: &Pick| before.as_ref().is_some_and(|it| (&it.agent, &it.model) != (&who.agent, &who.model));
             windows::over(w, self.thing, false)?;
             if let Some(mut it) = w.thing(self.thing)? {
                 it.at_it = who.as_ref().map(accounts::plain);
+                if who.as_ref().is_some_and(switched) {
+                    it.answers = None;
+                }
                 if other {
                     it.fill = None;
                 }
@@ -2242,6 +2257,7 @@ impl Worker {
             parts: HashMap::new(),
             theirs: HashSet::new(),
             calls: vec![],
+            ours: HashMap::new(),
             asks: HashMap::new(),
             plan: None,
             spent: None,
@@ -2345,7 +2361,10 @@ impl Worker {
                         // Nobody is there any more: what waits needs a new one.
                         self.let_go();
                     }
+                    let calls = matches!(event, Some(Event::Call { .. } | Event::Ask { .. }));
                     match event.map_or(Ok(Some(Why::CutOff)), |event| self.event(&mut t, event)) {
+                        // A switch may have waited for the tool that is through now.
+                        Ok(None) if calls && t.now.is_some() => self.steer(&mut t),
                         Ok(None) => {}
                         Ok(Some(why)) => {
                             host.plan_after(&t.agent);
@@ -2674,7 +2693,7 @@ impl Worker {
             Event::NotBack(key) => self.not_back(&key, Some(t))?,
             Event::Spent(spent) => t.spent = Some(spent),
             Event::Used(spans, plan) => host.core().used(&t.agent, spans, plan),
-            Event::Who { signed_in, models } => host.hears_who(&t.agent, signed_in, models),
+            Event::Who { signed_in, models } => host.hears_who(thing, &t.agent, signed_in, models),
             Event::Fill(fill) => host.write(Keep::Soon, |w| fills(w, thing, fill))?,
             Event::Forbidden(is) => {
                 let agent = is.then(|| of_account(&t.agent).0.to_owned());
@@ -2782,6 +2801,12 @@ impl Worker {
                         t.calls.push((part.clone(), work, line))
                     }
                     None => {}
+                }
+                match &call.tool {
+                    Tool::Other(name) if let Some(name) = crate::foreign::of_nova(name) => {
+                        t.ours.insert(part.clone(), name.into());
+                    }
+                    _ => _ = t.ours.remove(&part),
                 }
                 // The host writes its own line about what it was asked.
                 if tools::is_ours(&call.tool) {
@@ -3132,6 +3157,46 @@ impl Worker {
         }
     }
 
+    /// Somebody is to take over, and which one the row says: a later choice can be there before the order of an earlier one.
+    fn switched_again(&mut self, t: &mut Running) {
+        if t.now.is_some_and(|(now, there)| there || self.priority(now).is_some()) {
+            return;
+        }
+        let all = self.host.write(Keep::Soon, |w| w.unfinished(self.thing)).unwrap_or_default();
+        if let Some(attempt) = all.iter().find(|it| takes_over(it)).map(Attempt::of) {
+            t.steers.retain(|it| it.id != attempt.id);
+            (self.first, t.now) = (Some(attempt), Some((attempt, false)));
+        }
+    }
+
+    /// Whether its turn waits for a tool: a stop would end that in the middle, and what it did would be lost. One that waits
+    /// for a yes does nothing yet.
+    fn a_tool_runs(&self, t: &Running) -> bool {
+        let runs = |w: &mut Write| {
+            let mut asked = vec![];
+            for id in t.asks.keys() {
+                if let Some(Body::Ask(Ask { kind: AskKind::Permission { target, .. }, .. })) =
+                    w.item(ItemId(id.0))?.map(|it| it.body)
+                {
+                    asked.push(target);
+                }
+            }
+            // One that only holds the line for an answer loses nothing: that comes as the next message.
+            let held = w.waits_of(self.thing)?.iter().any(|it| it.held);
+            let waits = |part: &str| t.ours.get(part).is_some_and(|it| it == "ask" || it == "say" && held);
+            for (part, ..) in t.calls.iter().filter(|it| !waits(&it.0)) {
+                let item = t.call(part).map_or(Ok(None), |id| w.item(id))?;
+                let Some(Body::Call(call)) = item.map(|it| it.body) else { return Ok(true) };
+                match asked.iter().position(|it| *it == call.target) {
+                    Some(at) => _ = asked.remove(at),
+                    None => return Ok(true),
+                }
+            }
+            Ok(false)
+        };
+        !t.calls.is_empty() && self.host.write(Keep::Soon, runs).unwrap_or(true)
+    }
+
     /// Hands messages into the running turn, when it has begun and the agent can take them. Else they wait their turn.
     fn steer(&mut self, t: &mut Running) {
         if t.runs == Runs::Nothing || t.stopped.is_some() || t.shortens.is_some() {
@@ -3149,9 +3214,14 @@ impl Worker {
             }
         }
         let who = self.live.as_ref().map(|live| live.pick.clone());
+        self.switched_again(t);
         if let Some((attempt, false)) = t.now {
             let id = attempt.id;
             match self.priority(attempt) {
+                Some(said)
+                    if said.takes_over(self.thing)
+                        && said.pick.as_ref().map(|it| self.resolved(it)) != who
+                        && self.a_tool_runs(t) => {}
                 Some(said) if said.pick.as_ref().map(|it| self.resolved(it)) != who => {
                     // A switch can still be withdrawn. Only end_turn knows whether it stands.
                     t.goes_on = (!said.takes_over(self.thing)).then_some(id);
@@ -3211,8 +3281,11 @@ impl Worker {
             }
         }
         if let Some((attempt, false)) = t.now {
-            if self.priority(attempt).is_some() {
-                t.stops_for(attempt.id);
+            if let Some(said) = self.priority(attempt) {
+                // Whoever takes over waits for a tool, and is looked at again when that is through.
+                if !said.takes_over(self.thing) {
+                    t.stops_for(attempt.id);
+                }
             } else {
                 (self.first, t.now) = (None, None);
             }
@@ -3574,6 +3647,7 @@ impl Running {
         self.writes = (Duration::ZERO, Instant::now());
         self.parts.clear();
         self.calls.clear();
+        self.ours.clear();
         self.asks.clear();
     }
 

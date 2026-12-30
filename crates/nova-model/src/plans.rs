@@ -44,6 +44,13 @@ pub struct Plan {
     pub made: Ms,
 }
 
+/// Another computer. It is known by its id: the name is what it was called when the step was written.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Elsewhere {
+    pub host: crate::HostId,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     pub id: StepId,
@@ -62,6 +69,9 @@ pub struct Step {
     /// Its helper works in a copy of the project that nobody else is in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub copy: bool,
+    /// Its helper works on this other computer of the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<Elsewhere>,
     pub state: State,
     /// Start was pressed with this in it: it begins as soon as nothing holds it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -332,6 +342,7 @@ impl Step {
             by: By::Here,
             folder: String::new(),
             copy: false,
+            on: None,
             state: State::Todo,
             due: false,
             then: None,
@@ -356,6 +367,11 @@ impl Step {
     /// Whatever others do in the project, it is not in their way.
     pub fn apart(&self) -> bool {
         self.copy && self.by != By::Here
+    }
+
+    /// The other computer on which it is done.
+    pub fn elsewhere(&self) -> Option<crate::HostId> {
+        self.on.as_ref().filter(|_| self.by != By::Here).map(|it| it.host)
     }
 
     /// Words that count from now on. One that has begun remembers what it began with.
@@ -520,7 +536,7 @@ impl Plan {
         if let Some(other) = works.clone().find(|it| step.by == By::Here && it.by == By::Here) {
             return Some(Holds::Here(other.id));
         }
-        let apart = |it: &Step| self.together || it.apart() || step.apart();
+        let apart = |it: &Step| self.together || it.apart() || step.apart() || it.elsewhere() != step.elsewhere();
         if let Some(other) = works.find(|it| !apart(it) && same_folder(&it.folder, &step.folder)) {
             return Some(Holds::Folder(other.id));
         }

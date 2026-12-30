@@ -111,6 +111,8 @@ impl Desk {
                 DoAccount::Use { account, .. } => {
                     all.uses.clone_from(account);
                     info.signed_in = all.get(account).and_then(|it| it.signed_in);
+                    // Its models are those of the one before until it says its own.
+                    info.listed = nova_model::Listed::Unknown;
                 }
                 DoAccount::Remove { account, .. } => all.all.retain(|it| it.id != *account),
             }

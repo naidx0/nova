@@ -122,6 +122,8 @@ pub struct Helper {
     pub part: String,
     /// Which of the signs is its own: its place among all that ever helped this session.
     pub who: usize,
+    /// It works on another computer than whoever sent it: what that is, for its sign, and its name.
+    pub on: Option<(nova_model::computer::Kind, String)>,
     /// Its computer is away: how one says that, and when it was last heard.
     pub away: Option<(String, Ms)>,
 }
@@ -1204,9 +1206,12 @@ impl Chat {
     /// Steps that stand only from here on. Those before it are put away, and stay so: `from` was asked for a moment ago, and
     /// a turn that nobody looked at may have ended since.
     pub fn stand(&mut self, from: u64) {
-        let over = |n: &u64| self.at(*n).is_some_and(is_end);
-        let away = if self.stands == u64::MAX && from != u64::MAX { (from..self.end()).rev().find(over) } else { None };
-        let from = away.map_or(from, |end| end + 1);
+        let away = if self.stands == u64::MAX {
+            self.items.iter().rev().find(|i| is_end(i)).map_or(0, |end| end.n + 1)
+        } else {
+            self.stands
+        };
+        let from = from.max(away);
         let was = std::mem::replace(&mut self.stands, from);
         if was < from && was < self.end() {
             self.refresh(was, from.min(self.end()) - 1, &[], &[]);

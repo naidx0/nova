@@ -158,6 +158,51 @@ async fn an_engine_that_dies_while_it_answers_sends_nothing_twice() {
     assert_eq!(linear.shop.times("call create_comment"), 1);
 }
 
+/// The person took the service away while an answer was on its way there. Nobody can ask it any more, so nobody waits.
+#[tokio::test]
+async fn an_answer_whose_service_is_gone_is_on_its_way_no_longer() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let mut host = Engine::start(at);
+    let mut w = Window::open(at);
+    let (linear, id, card) = linear(&mut w, at).await;
+    may(&mut w, id, May::Presses).await;
+    linear.shop.behave("only-listed\nhang-write");
+    w.ok(says(card, "Yes, at four")).await;
+    w.until("it is on its way", |_| linear.shop.times("call create_comment") == 1).await;
+    w.ok(Act::Server(DoServer::Drop { id })).await;
+    host.kill();
+    host.start_again();
+    let mut w = Window::open(at);
+    let unknown = "Nobody can say whether your words were sent";
+    w.until("it says so", |w| w.decisions.iter().any(|it| it.title == unknown)).await;
+    assert!(one(&w, unknown).why.starts_with("Yes, at four\n"), "{}", one(&w, unknown).why);
+    assert!(w.decisions.iter().all(|it| !it.busy), "{:?}", w.decisions);
+    assert_eq!(linear.shop.times("call create_comment"), 1);
+}
+
+/// The service said no, clearly, and after that nothing more. That it was taken away then does not make this unknown.
+#[tokio::test]
+async fn an_answer_that_was_refused_before_its_service_is_gone_was_not_sent() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let (linear, id, card) = linear(&mut w, at).await;
+    may(&mut w, id, May::Presses).await;
+    linear.shop.behave("only-listed\nslow-call");
+    w.ok(says(card, "Yes, at four")).await;
+    w.until("it is on its way", |_| linear.shop.times("call create_comment") == 1).await;
+    let looks = linear.shop.times("call list_comments");
+    linear.shop.behave("only-listed\nrefuses-calls");
+    w.until("Nova looks and hears nothing", |_| linear.shop.times("call list_comments") > looks + 1).await;
+    w.ok(Act::Server(DoServer::Drop { id })).await;
+    let ended = |w: &Window| w.decisions.iter().find(|it| it.source == "trouble").map(|it| it.title.clone());
+    w.until("it says so", |w| ended(w).is_some()).await;
+    assert_eq!(ended(&w).unwrap(), "Your words were not sent");
+    assert_eq!(linear.shop.times("call create_comment"), 1);
+}
+
 #[tokio::test]
 async fn there_is_no_answer_where_nova_does_not_know_the_tool_or_it_destroys() {
     let folder = tempfile::tempdir().unwrap();

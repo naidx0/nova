@@ -40,7 +40,7 @@ impl Desk {
 
     /// Its agent works on another computer than the one that the person sits at, or will.
     pub fn is_far(&self, thing: ThingId) -> bool {
-        self.host_for(thing) != self.home()
+        self.host_for(thing) != self.home() || self.thing(thing).is_some_and(|it| it.on.is_some())
     }
 
     /// Where this file lies here, when it is not on the computer of this talk: one chose another computer after it.
@@ -74,15 +74,19 @@ impl Desk {
         }
         let Some(it) = self.gifts.remove(&id) else { return };
         self.show(Show::Box(it.thing));
+        let mut files = self.paper(it.thing).files.to_vec();
         match got {
             Ok(Got::Brought(Some(path))) => {
                 self.given.insert(path.clone(), (it.h, it.from));
-                let mut files = self.paper(it.thing).files.to_vec();
                 files.push(path);
-                self.attach(it.thing, files);
             }
-            Err(no) => self.say_note(&no.words),
-            Ok(_) => {}
+            // It stands at the box again, and the message stays there with it.
+            Err(no) => {
+                self.say_note(&no.words);
+                files.push(it.from);
+            }
+            Ok(_) => return,
         }
+        self.attach(it.thing, files);
     }
 }

@@ -600,6 +600,27 @@ fn workshop(dir: &Path) -> Within {
     Within::new(options, None)
 }
 
+const SEVEN: [(&str, &str); 7] = [
+    ("claude", "Claude Code"),
+    ("codex", "Codex"),
+    ("antigravity", "Antigravity"),
+    ("grok", "Grok Build"),
+    ("omp", "OMP"),
+    ("devin", "Devin"),
+    ("opencode", "OpenCode"),
+];
+
+/// They are not real either, and each has two models and two efforts. `without`: this one is signed out.
+fn list_seven(dir: &Path, without: &str) {
+    let one = |(name, label): (&str, &str)| {
+        let model = |n| json!({"name":format!("{label} {n}"), "efforts":["low", "high"], "usual":"high"});
+        json!({"name":name, "label":label, "version":"1.0.0", "signed_in":name != without, "models":[model(1), model(2)]})
+    };
+    // In one step, so that nobody reads half of it.
+    std::fs::write(dir.join("agents.new"), json!(SEVEN.map(one)).to_string()).unwrap();
+    std::fs::rename(dir.join("agents.new"), dir.join("agents.json")).unwrap();
+}
+
 /// The engine dies before it hears the window. A new database at its address belongs to another host.
 #[tokio::test]
 async fn only_the_original_engine_gets_the_project_its_memory_and_the_rights() {
@@ -847,6 +868,170 @@ async fn a_new_session_gets_its_project_and_model_and_one_looks_into_what_was_do
     }
     phone.until("nothing runs on", |v| v["runs"].is_null()).await;
     assert!(!phone.takes(&stop), "once is enough");
+}
+
+/// A press in the list on the phone is for that chat, at once and after the page was closed. "Use for new chats on this phone" is there, too:
+/// the computer keeps its own.
+#[tokio::test]
+async fn a_model_chosen_on_the_phone_is_for_that_chat_until_one_press_makes_it_mine() {
+    let dir = tempfile::tempdir().unwrap();
+    list_seven(dir.path(), "");
+    let options = Options {
+        folder: dir.path().into(),
+        name: "Workshop".into(),
+        limits: Limits::default(),
+        agents: nova_host::pretend_agents(dir.path()),
+        tools: None,
+        outside: vec![],
+        keys: None,
+    };
+    let _host = Within::new(options, None);
+    let mut phone = Window::new(dir.path(), Saved::new(), 44);
+    phone.until("who can answer", |v| v["reach"] == "Here").await;
+    let new = |phone: &mut Window| {
+        phone.press(json!({"action":"new"}));
+        let screen = phone.screen();
+        (screen["current"].clone(), screen["model"].clone())
+    };
+    let takes = |phone: &mut Window, thread: &Value, name: &str, effort: usize| {
+        phone.press(json!({"action":"models","thread":thread}));
+        let all = &phone.desk.choosing().unwrap().all;
+        let n = all.iter().position(|it| it.name == name).unwrap();
+        phone.press(json!({"action":"model","n":n,"name":name}));
+        phone.press(json!({"action":"effort","step":effort}));
+        phone.screen()
+    };
+    let mut luck = 45;
+    // The first one is mine, because nobody said another one.
+    let (first, _) = new(&mut phone);
+    // Each program says its models by itself, and one of them is the last.
+    let all_said = async |phone: &mut Window| {
+        let said = |it: &nova_model::AgentInfo| !it.models.is_empty();
+        while !phone.desk.agents_at(0).is_some_and(|all| all.len() > SEVEN.len() && all.iter().all(said)) {
+            let down = phone.down.recv().await.unwrap();
+            phone.desk.hear("web", down);
+            phone.flush();
+        }
+    };
+    timeout(Duration::from_secs(20), all_said(&mut phone)).await.expect("the models of all seven");
+    let mut own = json!(["Claude Code 1", "High"]);
+    takes(&mut phone, &first, "Claude Code 1", 1);
+    phone.press(json!({"action":"edit","thread":first,"text":"say Good morning"}));
+    phone.press(json!({"action":"send","thread":first}));
+    phone.until("an answer", |v| shows(v, "Good morning") && v["running"] == false).await;
+    for (_, label) in SEVEN {
+        let (chat, begins) = new(&mut phone);
+        assert_eq!(begins, own, "{label}: a new one begins with mine");
+        let (name, chosen) = (format!("{label} 2"), json!([format!("{label} 2"), "Low"]));
+        let screen = takes(&mut phone, &chat, &name, 0);
+        assert_eq!(
+            (&screen["model"], &screen["choosing"]["for_new"]),
+            (&chosen, &json!("Use for new chats on this phone"))
+        );
+        phone.press(json!({"action":"edit","thread":chat,"text":format!("say Hello {label}")}));
+        assert_eq!(new(&mut phone).1, own, "{label}: only that chat has the other one");
+        // The page is closed and opened again, before the first message and after it.
+        for sent in [false, true] {
+            if sent {
+                phone.press(json!({"action":"open","thread":chat}));
+                phone.press(json!({"action":"send","thread":chat}));
+                let said = format!("Hello {label}");
+                phone.until("an answer", |v| shows(v, &said) && v["running"] == false).await;
+            }
+            phone.desk.leave();
+            phone.flush();
+            phone = Window::new(dir.path(), phone.saved, luck);
+            luck += 1;
+            phone.until("the list again", |v| v["reach"] == "Here").await;
+            phone.press(json!({"action":"open","thread":chat}));
+            phone.until("its model", |v| v["model"] == chosen).await;
+            assert_eq!(new(&mut phone).1, own, "{label}: also tomorrow, sent: {sent}");
+        }
+        // One press, and it is mine. Then there is nothing to press.
+        phone.press(json!({"action":"open","thread":chat}));
+        phone.press(json!({"action":"models","thread":chat}));
+        phone.press(json!({"action":"for_new"}));
+        assert_eq!(phone.screen()["choosing"]["for_new"], Value::Null, "{label}: it is");
+        assert!(!phone.takes(&json!({"action":"for_new"})));
+        own = chosen;
+        assert_eq!(new(&mut phone).1, own, "{label}");
+    }
+    // Mine is signed out: the box says so, and takes no other one.
+    let lacks = phone.screen()["lacks"].clone();
+    assert_eq!(lacks, Value::Null);
+    list_seven(dir.path(), "opencode");
+    // While one of them is slow the answer is that of the look before: a window asks again, and so does this one.
+    let wrong = async |phone: &mut Window| {
+        loop {
+            phone.desk.look_again();
+            phone.flush();
+            let came = tokio::time::sleep(Duration::from_millis(50));
+            tokio::pin!(came);
+            while let Some(down) = tokio::select! { it = phone.down.recv() => it, () = &mut came => None } {
+                phone.desk.hear("web", down);
+                phone.flush();
+            }
+            let screen = phone.screen();
+            if screen["lacks"].is_string() {
+                return screen;
+            }
+        }
+    };
+    let screen = timeout(Duration::from_secs(20), wrong(&mut phone)).await.expect("what is wrong");
+    assert_eq!((&screen["lacks"], &screen["model"]), (&json!("OpenCode is not signed in on that computer"), &own));
+}
+
+/// Its program lists "default" only until another line is the same model.
+#[tokio::test]
+async fn whoever_has_the_default_sees_the_line_of_that_model_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let lists = |first: &str| {
+        let models = [first, "Sonnet"].map(|it| json!({"name":it, "efforts":["low", "high"]}));
+        let all = json!([{"name":"claude", "label":"Claude Code", "version":"1.0.0", "signed_in":true, "can":{"own_first":true}, "models":models}]);
+        std::fs::write(dir.path().join("agents.new"), all.to_string()).unwrap();
+        std::fs::rename(dir.path().join("agents.new"), dir.path().join("agents.json")).unwrap();
+    };
+    lists("default");
+    let options = Options {
+        folder: dir.path().into(),
+        name: "Workshop".into(),
+        limits: Limits::default(),
+        agents: nova_host::pretend_agents(dir.path()),
+        tools: None,
+        outside: vec![],
+        keys: None,
+    };
+    let _host = Within::new(options, None);
+    let mut phone = Window::new(dir.path(), Saved::new(), 44);
+    let first = async |phone: &mut Window, name: &str| {
+        loop {
+            let is =
+                |all: &[nova_model::AgentInfo]| all.iter().any(|it| it.models.first().is_some_and(|it| it.id == name));
+            if phone.desk.agents_at(0).is_some_and(is) {
+                return;
+            }
+            phone.desk.look_again();
+            phone.flush();
+            while let Ok(Some(down)) = timeout(Duration::from_millis(50), phone.down.recv()).await {
+                phone.desk.hear("web", down);
+                phone.flush();
+            }
+        }
+    };
+    phone.until("the computer", |v| v["reach"] == "Here").await;
+    timeout(Duration::from_secs(20), first(&mut phone, "default")).await.expect("its list");
+    phone.desk.begin_with(0, "claude");
+    phone.press(json!({"action":"new"}));
+    assert_eq!(phone.screen()["model"], json!(["default", "High"]));
+    lists("Opus 5.6");
+    timeout(Duration::from_secs(20), first(&mut phone, "Opus 5.6")).await.expect("its other list");
+    let screen = phone.screen();
+    assert_eq!((&screen["model"], &screen["lacks"]), (&json!(["Opus 5.6", "High"]), &Value::Null));
+    phone.press(json!({"action":"models","thread":screen["current"]}));
+    let screen = phone.screen();
+    let on: Vec<_> = screen["choosing"]["rows"].as_array().unwrap().iter().filter(|it| it["on"] == true).collect();
+    assert_eq!(on.iter().map(|it| &it["name"]).collect::<Vec<_>>(), ["Opus 5.6"]);
+    assert_eq!(screen["choosing"]["for_new"], Value::Null, "new chats begin with it already");
 }
 
 #[tokio::test]

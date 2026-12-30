@@ -3590,6 +3590,7 @@ fn what_nova_offers_is_what_the_driver_does() {
         let six = name != "fake";
         assert_eq!((can.holds_asks, can.holds_reads), (six, six && name != "antigravity"), "{name}");
         assert_eq!(can.holds_auto, six && name != "omp", "{name}");
+        assert_eq!(can.own_first, name == "claude", "{name}");
         assert_eq!(can.alone, ["claude", "codex", "omp"].contains(&name), "{name}");
         // Of Codex it hangs on a file: `codex_with_words_of_the_person_is_for_routines_and_not_for_rooms`.
         assert!(name == "codex" || can.rooms == ["claude", "omp"].contains(&name), "{name}");
@@ -4969,5 +4970,33 @@ async fn only_what_the_person_types_puts_a_file_or_a_skill_along() {
             let lines = talk.turn().await;
             assert!(lines.iter().any(|it| it.contains("loaded")), "{name}: {words}: {lines:?}");
         }
+    }
+}
+
+/// Of the third reader. "default" is said to be taken always, also by a program whose list has no such line any more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reader3_default_is_taken_without_a_line_of_its_own() {
+    let mut all = vec![];
+    for it in FAKES {
+        let mut talk = of(it, Rights::All, "").await;
+        talk.say_to("hello", Pick { model: Some("default".into()), ..pick(it.0) }).await;
+        let lines = talk.until(|line| line.starts_with("ended") || line.starts_with("gone")).await;
+        all.push(format!("{}: {}", it.0, lines.last().unwrap()));
+    }
+    assert!(all.iter().all(|it| it.ends_with("ended Done")), "{all:#?}");
+}
+
+/// Only Claude Code knows the word. The others are told no model at all, from the start and in the talk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn default_is_told_to_nobody_who_does_not_know_it() {
+    for (name, program) in FAKES.into_iter().filter(|it| it.0 != "claude") {
+        let default = Pick { model: Some("default".into()), ..pick(name) };
+        let folder = Folder::new();
+        let start = Start { pick: default.clone(), ..plain(name, &folder.0) };
+        let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+        talk.say_to("about", default).await;
+        let lines = talk.turn().await;
+        let told = lines.iter().find(|line| line.contains(" model=")).unwrap_or_else(|| panic!("{name}: {lines:?}"));
+        assert!(!told.contains("model=default"), "{name}: {told}");
     }
 }

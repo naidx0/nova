@@ -181,8 +181,9 @@ impl Agent for Omp {
         })
     }
 
-    fn start(&self, start: Start) -> Later<'_, Session> {
+    fn start(&self, mut start: Start) -> Later<'_, Session> {
         Box::pin(async move {
+            start.pick = ModelInfo::as_listed(&[], false, start.pick);
             let program = find(&self.program);
             let files = match Files::new(start.tools.as_ref(), start.rights, start.guarded) {
                 Ok(files) => files,
@@ -511,6 +512,7 @@ impl Speak for Speaks {
     }
 
     fn say(&mut self, text: String, files: Vec<PathBuf>, pick: Pick, desk: &mut Desk) {
+        let pick = ModelInfo::as_listed(&[], false, pick);
         if let Some(word) = words::loosens("omp", &text, false) {
             return desk.refused(Why::Failed(words::not_passed_on(&word, LABEL)));
         }

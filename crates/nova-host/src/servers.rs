@@ -6,7 +6,7 @@
 //! **A key lies in the credential store of the system and nowhere else.** Before it goes there its name is noted, so that
 //! an engine that dies in the middle leaves none behind.
 
-mod across;
+pub(crate) mod across;
 mod paste;
 mod plugin;
 mod search;

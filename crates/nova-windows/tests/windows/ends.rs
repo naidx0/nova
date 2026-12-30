@@ -1,11 +1,12 @@
 //! How it ends: taken, given back, lent no more, closed, killed, hung. What has to come before what is asked here; how
 //! many milliseconds that takes is measured on a quiet computer, by `screen` and by the walk `window`.
 
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use nova_windows::*;
-use windows::Win32::Foundation::{HWND, WPARAM};
-use windows::Win32::System::Threading::{OpenThread, ResumeThread, SuspendThread, THREAD_SUSPEND_RESUME};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
@@ -27,6 +28,27 @@ fn watch() -> HWND {
         GetWindowThreadProcessId(it, Some(&mut process));
         assert_eq!(process, std::process::id(), "it is our own");
         it
+    }
+}
+
+/// Asks that thread to stand still, and it goes on once `LATE` is free again.
+const STAND: u32 = WM_APP + 700;
+static LATE: Mutex<()> = Mutex::new(());
+static STANDS: AtomicBool = AtomicBool::new(false);
+static OWN: AtomicIsize = AtomicIsize::new(0);
+
+/// Hears for the window of that thread, and lets all else through to its own.
+unsafe extern "system" fn stands(hwnd: HWND, says: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if says == STAND {
+        STANDS.store(true, SeqCst);
+        drop(LATE.lock().unwrap_or_else(PoisonError::into_inner));
+        STANDS.store(false, SeqCst);
+        return LRESULT(0);
+    }
+    // SAFETY: what the window had before, kept as it was given.
+    unsafe {
+        let own = std::mem::transmute::<isize, WNDPROC>(OWN.load(SeqCst));
+        CallWindowProcW(own, hwnd, says, w, l)
     }
 }
 
@@ -234,19 +256,24 @@ fn nothing_is_done_before_the_person_is_heard_however_late_that_is() {
     }
     let (w, it) = (World::new(), Specimen::new("old", &[]));
     let id = w.windows.lend(it.id()).unwrap();
-    // SAFETY: stops one thread of this program, and lets it go on.
-    let watcher = unsafe {
-        OpenThread(THREAD_SUSPEND_RESUME, false, GetWindowThreadProcessId(watch(), None)).expect("its session")
-    };
+    let watcher = watch();
+    // SAFETY: the window is of this program and stays for as long as the test.
+    unsafe {
+        OWN.store(GetWindowLongPtrW(watcher, GWLP_WNDPROC), SeqCst);
+        SetWindowLongPtrW(watcher, GWLP_WNDPROC, stands as *const () as isize);
+    }
+    // It stands between two messages, where it holds nothing. Stopped from outside it can be just taking memory, and then
+    // nobody in this program gets any.
     let late = |by: Duration| {
         let before = saves(&it).len();
-        // SAFETY: as above.
-        unsafe { SuspendThread(watcher) };
+        let late = LATE.lock().unwrap_or_else(PoisonError::into_inner);
+        // SAFETY: a message to a window of this program.
+        unsafe { PostMessageW(Some(watcher), STAND, WPARAM(0), LPARAM(0)) }.expect("it is told");
+        until("who watches stands still", || STANDS.load(SeqCst).then_some(()));
         let answer = w.start(id, "press('Save')");
         std::thread::sleep(by);
         assert_eq!(saves(&it).len(), before, "nothing is done while nobody hears");
-        // SAFETY: as above.
-        unsafe { ResumeThread(watcher) };
+        drop(late);
         answer.recv_timeout(Duration::from_secs(20)).expect("an answer")
     };
     let answer = late(Duration::from_secs(4));

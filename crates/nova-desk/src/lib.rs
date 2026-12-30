@@ -1225,9 +1225,19 @@ impl Desk {
         if gone && let Some(named) = &mut self.hosts[h].named {
             named.remove(&id);
         }
+        // The same session as another computer has it: the one on which it works counts, and not a copy of it.
+        let copied = |row: &Said| matches!(row, Said::Thing(it) if it.on.is_some());
+        let held = self.rows.get(&id).filter(|it| it.h != h && !self.hosts[it.h].over);
+        let itself = held.is_some_and(|it| copied(&it.row)) && !gone && !copied(&row);
+        if held.is_some_and(|it| !copied(&it.row)) && copied(&row) {
+            if let Some(named) = &mut self.hosts[h].named {
+                named.remove(&id);
+            }
+            return;
+        }
         // An old copy of what is known already. In another history the first word about a row counts, whatever its rev.
         let mine = self.under.get(&id).map(Option::as_ref).unwrap_or_else(|| self.rows.get(&id).map(|r| &r.row));
-        if !first && !gone && mine.is_some_and(|mine| mine.rev() > row.rev()) {
+        if !first && !gone && !itself && mine.is_some_and(|mine| mine.rev() > row.rev()) {
             return;
         }
         if self.hosts[h].there
@@ -1344,6 +1354,11 @@ impl Desk {
                 // Its group stands in the row of tabs, also when another computer put it there.
                 if a.group != b.group && b.kind.is_site() {
                     self.show(Show::Tabs);
+                }
+                if a.on != b.on {
+                    // Its computer came, went away or has another name, and whom it helps says so too.
+                    self.stale = true;
+                    [Some(thing), b.from].into_iter().flatten().for_each(|it| self.show(Show::Thing(it)));
                 }
                 if a.at_it != b.at_it {
                     self.show(Show::Box(thing));
@@ -1488,8 +1503,9 @@ impl Desk {
     fn heard_renewal(&mut self, h: usize, it: nova_model::Renewal) {
         let mut agents = self.hosts[h].agents.clone();
         let Some(agent) = agents.iter_mut().find(|agent| agent.name == it.agent) else { return };
-        if !it.models.is_empty() {
-            agent.models = it.models;
+        if !it.models.is_empty() && agent.models != it.models {
+            // It does not say where they were heard.
+            (agent.models, agent.listed) = (it.models, nova_model::Listed::Unknown);
         }
         let other = agent.version.as_ref() != Some(&it.version);
         agent.version = Some(it.version);
@@ -3043,8 +3059,12 @@ impl Desk {
 
     /// How one says that its computer is away, and since when. Of this one only the engine can be.
     pub fn gone_from(&self, thing: ThingId) -> Option<(String, Ms)> {
-        let h = self.host_of(thing.0).filter(|h| self.away(*h))?;
-        let it = &self.hosts[h];
+        let h = self.host_of(thing.0)?;
+        let far = self.thing(thing).and_then(|it| it.on.as_ref()?.away.zip(self.works_on(it)));
+        if let Some((seen, on)) = far.filter(|_| !self.away(h)) {
+            return Some((format!("{} is away", on.name), seen));
+        }
+        let it = self.hosts.get(h).filter(|_| self.away(h))?;
         let says =
             if it.road.as_deref() == Some(HERE) { words::ENGINE_AWAY.into() } else { format!("{} is away", it.name) };
         Some((says, it.seen))
@@ -3162,12 +3182,25 @@ impl Desk {
         words::answer_copy(text, live, |id| self.helper_name(thing, id))
     }
 
+    /// Where it works, when whoever sent it is on another computer.
+    fn far_from_sender(&self, it: &Thing) -> Option<(nova_model::computer::Kind, String)> {
+        if let Some(on) = self.works_on(it) {
+            return Some((on.made, on.name.into()));
+        }
+        let h = self.host_of(it.id.0)?;
+        self.host_of(it.from?.0).filter(|from| *from != h)?;
+        let on = self.computer(h);
+        Some((on.made, on.name.into()))
+    }
+
     /// What its own row says of it.
     fn filled(&self, it: &mut Helper) {
         {
             let Some(t) = it.thing.and_then(|id| self.thing(id)) else { return };
+            // Who is at it stays that until its turn ends, also when another one is chosen by now.
             let picked = if let Kind::Thread { pick } = &t.kind { pick.as_ref() } else { None };
-            let replied = t.answers.as_ref();
+            let picked = t.at_it.as_ref().filter(|_| t.busy()).or(picked);
+            let replied = t.answers.as_ref().filter(|it| picked.is_none_or(|who| who.agent == it.agent));
             let effort =
                 replied.and_then(|it| it.effort.as_deref()).or_else(|| picked.and_then(|it| it.effort.as_deref()));
             let model = replied
@@ -3182,6 +3215,7 @@ impl Desk {
             it.asked = t.call.map(|it| it.0).or(it.asked);
             (it.steps, it.busy) = (t.steps, matches!(t.mark, Mark::Working { work } if work != Work::Think));
             it.part = hops::part_of(t).unwrap_or_default().into();
+            it.on = self.far_from_sender(t);
             it.who = self.who(t);
             let stands = t.stands(Ms::MIN);
             it.stands = Some((stands, t.quiet_from()));

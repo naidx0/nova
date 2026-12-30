@@ -8,7 +8,7 @@ use crate::{
     Host,
     acts::{self, Then},
     foreign,
-    tools::{marked, plain, refuse},
+    tools::{afar, marked, plain, refuse},
     words,
 };
 use nova_link::Line;
@@ -212,7 +212,17 @@ pub fn there(w: &mut Write, grant: &Grant) -> Result<There> {
     for id in grant.sessions() {
         let Some(after) = grant.cutoff(id) else { continue };
         let shared = room(w, id)?.map(|room| room.shared).unwrap_or_default();
-        all.insert(id, (names_of(&used(w, id)?, after), came_after(w, id, shared, after)?));
+        let mut agents = names_of(&used(w, id)?, after);
+        // Their row of the session does not say who answers now. Who may ask can call that one, also before anybody did.
+        if after > 0
+            && grant.may >= May::Ask
+            && let Some(Kind::Thread { pick: Some(pick) }) = w.thing(id)?.map(|it| it.kind)
+        {
+            let usual = of_account(&pick.agent).0;
+            agents.retain(|it| it != usual);
+            agents.insert(0, usual.into());
+        }
+        all.insert(id, (agents, came_after(w, id, shared, after)?));
     }
     Ok(all)
 }
@@ -733,6 +743,10 @@ pub fn does(w: &mut Write, me: PersonId, act: &Act, nova: ThingId, here: impl Fn
             if text.len() > LONG || chosen.len() > CHOSEN {
                 return refuse(NoCode::Invalid, "This is too long for one message.");
             }
+            // An agent of this computer would answer in its place.
+            if afar::is_far(w, *thing)? {
+                return refuse(NoCode::Forbidden, afar::NO_GUESTS);
+            }
             begins(w, *thing)?;
             if self::grant(w, me)?.and_then(|g| g.cutoff(*thing)).is_some_and(|after| after >= PENDING) {
                 return refuse(NoCode::Invalid, EARLIER);
@@ -844,7 +858,8 @@ fn called(
 /// what they cannot see by what becomes of a word.
 fn names(w: &Write, thing: ThingId, room: Option<&Room>, after: u64) -> Result<Vec<(Called, String)>> {
     let Some(room) = room else { return Ok(vec![]) };
-    let shared = came_after(w, thing, room.shared.clone(), after)?.into_iter().map(|it| (Called::Shared(it.id), it.name));
+    let shared =
+        came_after(w, thing, room.shared.clone(), after)?.into_iter().map(|it| (Called::Shared(it.id), it.name));
     let people =
         room.guests.iter().map(|g| &g.who).chain([&room.owner]).map(|it| (Called::Person(it.id), it.name.clone()));
     Ok(shared.chain(people).collect())

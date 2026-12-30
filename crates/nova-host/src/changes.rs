@@ -202,6 +202,7 @@ impl Host {
     pub fn folder_of(self: &Arc<Self>, thing: ThingId) -> Result<PathBuf, No> {
         let found = self.write(Keep::Soon, |w| {
             let Some(thing) = w.thing(thing)? else { return Ok(None) };
+            tools::afar::lies_here(&thing)?;
             // What was taken over is in the project.
             let copy = thing.copy.as_ref().filter(|it| it.there());
             copy.map_or_else(|| tools::project_in(self, w, &thing), |copy| Ok(copy.folder.clone().into())).map(Some)
@@ -221,6 +222,7 @@ impl Host {
         thing: ThingId,
     ) -> nova_store::Result<Option<(PathBuf, Option<String>)>> {
         let Some(it) = w.thing(thing)?.filter(Thing::is_thread) else { return Ok(None) };
+        tools::afar::lies_here(&it)?;
         let folder =
             it.works.as_ref().map_or_else(|| tools::project_in(self, w, &it), |works| Ok(PathBuf::from(works)))?;
         Ok(Some((folder, it.branch)))

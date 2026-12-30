@@ -707,14 +707,19 @@ impl Host {
         let files = read::meetings(&folder).map_err(|_| format!("The folder {} cannot be read.", folder.display()))?;
         let had = self.inbox.with(|b| b.cursor(MEETINGS)).map_err(why)?;
         let mut had: HashMap<String, Ms> = serde_json::from_str(&had).unwrap_or_default();
+        let mut unread = None;
         for (file, written) in files {
             let name = file.strip_prefix(&folder).unwrap_or(&file).to_string_lossy().replace('\\', "/");
             if had.get(&name) == Some(&written) {
                 continue;
             }
+            // What was read of it before stays, and the next look tries again.
+            let Ok(text) = fs::read(&file) else {
+                unread.get_or_insert(name);
+                continue;
+            };
             // One that is not words is passed over, until it is written anew.
-            let text = fs::read(&file).map(|it| String::from_utf8_lossy(&it).into_owned()).unwrap_or_default();
-            let all = read::meeting(&folder, &file, written, &text);
+            let all = read::meeting(&folder, &file, written, &String::from_utf8_lossy(&text));
             had.insert(name.clone(), written);
             let cursor = serde_json::to_string(&had).unwrap_or_default();
             self.inbox
@@ -724,7 +729,7 @@ impl Host {
                 })
                 .map_err(why)?;
         }
-        Ok(())
+        unread.map_or(Ok(()), |name| Err(format!("{name} cannot be read.")))
     }
 
     fn from_messages(&self) -> Result<(), String> {

@@ -212,6 +212,11 @@ pub fn known(agent: &str) -> Option<&'static Known> {
     KNOWN.iter().find(|k| k.agent == agent)
 }
 
+/// As people call it, also while no computer has it.
+pub fn label(agent: &str) -> Option<&'static str> {
+    known(agent).map(|it| it.label).or_else(|| (agent == "opencode").then_some("OpenCode"))
+}
+
 /// Where one gets an agent that no installer of its maker brings everywhere: OpenCode has none for Windows.
 pub fn page(agent: &str) -> Option<&'static str> {
     match agent {

@@ -2,6 +2,7 @@
 
 mod accounts;
 mod act;
+pub mod afar;
 mod along;
 pub mod brain;
 pub mod changes;
