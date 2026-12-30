@@ -145,7 +145,8 @@ fn search(nova: &mut Nova, thing: Option<ThingId>, words: String) {
     }
 }
 
-/// The list starts with repositories. A session starts with the project it already has.
+/// What stands there. The list starts with repositories, a session with the project it already has, and a name with the
+/// projects that are called so. The system's own is always last.
 fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
     let query = nova.see::<Typed>();
     let typed = query.words.trim();
@@ -159,44 +160,39 @@ fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
         let at = last.entry(it.workspace).or_insert(it.touched);
         *at = it.touched.max(*at);
     }
+    // The newest first, and then the one that was used last.
     projects.reverse();
-    let now = thing.and_then(|id| nova.desk.project_of(id));
-    projects.sort_by_key(|it| (Some(it.id) != now, Reverse(last.get(&it.id).copied())));
-    let folders = nova.see::<Folders>();
-    let mut found = Vec::new();
-    if typed.is_empty() && thing.is_none() {
-        found.extend(folders.recent(MOST).map(PathBuf::from));
-    } else if !typed.is_empty() && far(nova, thing).is_none() {
-        if folders::is_path(typed) {
-            found.clone_from(&query.paths);
-        } else {
-            found.extend(folders.find(typed, MOST).into_iter().map(PathBuf::from));
-        }
-    }
-    let mut all = vec![];
-    for path in found {
+    let now = thing.filter(|_| typed.is_empty()).and_then(|id| nova.desk.project_of(id));
+    projects.sort_by_key(|it| (now.is_some_and(|now| it.id != now), Reverse(last.get(&it.id).copied())));
+    // One that is a project already is that one.
+    let line = |path: &Path| {
         let is = |it: &&nova_desk::Project| {
             it.folder.is_some_and(|folder| same(folder, &path.to_string_lossy())) && is_here(nova, it)
         };
-        let row = projects.iter().find(is).map_or_else(|| Row::Folder(path.clone()), |it| Row::Project(it.id));
-        if !all.contains(&row) {
+        projects.iter().find(is).map_or_else(|| Row::Folder(path.into()), |it| Row::Project(it.id))
+    };
+    let folders = nova.see::<Folders>();
+    let mut found = vec![];
+    if typed.is_empty() {
+        if thing.is_none() {
+            found.extend(folders.recent(MOST).map(|it| line(Path::new(it))));
+        }
+        found.extend(projects.iter().map(|it| Row::Project(it.id)));
+    } else {
+        found.extend(query.paths.iter().map(|it| line(it)));
+        let plain = words(typed).0;
+        let fits = projects.iter().filter(|it| !plain.is_empty() && fits(it.name, &plain).is_some());
+        found.extend(fits.take(MOST).map(|it| Row::Project(it.id)));
+        if far(nova, thing).is_none() && !folders::is_path(typed) {
+            found.extend(folders.find(typed, MOST).into_iter().map(|it| line(Path::new(it))));
+        }
+    }
+    let most = if typed.is_empty() && thing.is_some() { usize::MAX } else { MOST };
+    let mut all = vec![];
+    for row in found {
+        if all.len() < most && !all.contains(&row) {
             all.push(row);
         }
-    }
-    let plain = words(typed).0;
-    let indexed = all.len();
-    for it in projects {
-        if (typed.is_empty() || !plain.is_empty() && fits(it.name, &plain).is_some())
-            && !all[..indexed].contains(&Row::Project(it.id))
-        {
-            all.push(Row::Project(it.id));
-        }
-        if all.len() >= MOST && (thing.is_none() || !typed.is_empty()) {
-            break;
-        }
-    }
-    if thing.is_none() || !typed.is_empty() {
-        all.truncate(MOST);
     }
     all.push(Row::System);
     all
