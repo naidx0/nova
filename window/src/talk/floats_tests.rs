@@ -640,3 +640,20 @@ fn reader_what_nova_asks_is_no_slab_in_its_glass() {
     }
     assert!(said.iter().all(|it| it.2 < 1.03), "{said:#?}");
 }
+
+/// Nova's own talk with the sign of one page over its box, in every version: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_novas_lone_sign() {
+    let mut s = novas(true);
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    let nova = s.window.nova.desk.nova().unwrap();
+    let page = crate::pages::tests::left_there(&mut s, nova, &["https://shop.example/"])[0];
+    s.window.nova.act(|d| d.put_behind(page));
+    for (look, key) in [("night", "night"), ("ultra-black", "black")] {
+        s.window.nova.act(|d| _ = d.set("frame", key));
+        s.over_nothing();
+        s.run(500.0);
+        s.still(&format!("{look}-lone-sign"));
+    }
+}

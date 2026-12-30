@@ -315,9 +315,11 @@ fn doc_background(s: &mut Screen, node: NodeId, paper: &str) {
 #[ignore = "pictures to look at"]
 fn pictures_of_the_kinds_of_glass() {
     let picture = evening();
-    for (look, key) in [("night", "night"), ("ultra-black", "black")] {
+    let looks = [("night", "night"), ("ultra-black", "black")];
+    let sizes = [("wide", 1440.0, 900.0), ("narrow", 860.0, 700.0)];
+    for ((look, key), (size, wide, high)) in looks.into_iter().flat_map(|it| sizes.map(|size| (it, size))) {
         let mut s = Screen::new();
-        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.window.ui.set_viewport(wide, high, 2.0);
         s.window.nova.act(|d| _ = d.set("frame", key));
         s.run(400.0);
         // A turn before it, and this one goes on, with helpers and a command at the end of the line.
@@ -328,7 +330,7 @@ fn pictures_of_the_kinds_of_glass() {
             s.all(".answer").len() > 1 && !s.all(".talk-now").is_empty() && !s.all(".step-now").is_empty()
         });
         s.run(900.0);
-        let shot = |s: &mut Screen, name: &str| s.still(&format!("{look}-{name}"));
+        let shot = |s: &mut Screen, name: &str| s.still(&format!("{look}-{size}-{name}"));
         s.over_nothing();
         shot(&mut s, "end");
         s.wheel(".talk-scroll", -330.0);
