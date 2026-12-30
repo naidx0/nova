@@ -9,9 +9,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PROGRAMS = ["nova", "pretend-relay", "pretend-window", "pretend-sign"]
-IMAGE, WEB = "debian:stable-slim", "python:3-alpine"
+IMAGE, WEB = "buildpack-deps:stable-curl", "python:3-alpine"
 MINE = f"nova-try-{os.getpid()}"
 HOUR = 3_600_000
+ARM = os.uname().machine in ("aarch64", "arm64")
+PUBLISHED = "nova-linux-aarch64" if ARM else "nova-linux-x86_64"
 # The server lies in one folder, with a list of versions of its own. The other one lies where Nova lies with people.
 TRY = "/home/nova/try"
 WORK = {"server": f"{TRY}/app.trysequence.nova", "own": "/home/nova/.local/share/app.trysequence.nova"}
@@ -215,8 +217,7 @@ def trial(folder, says):
 
 def offers(folder, version, says):
     program = trial(folder, says)
-    system = "linux-aarch64" if os.uname().machine in ("aarch64", "arm64") else "linux-x86_64"
-    entry = {"system": system, "name": program.name, "size": program.stat().st_size,
+    entry = {"system": PUBLISHED.removeprefix("nova-"), "name": program.name, "size": program.stat().st_size,
              "sha256": hashlib.sha256(program.read_bytes()).hexdigest()}
     listed = json.dumps({"version": version, "made": int(time.time()), "files": [entry]}).encode()
     signed = subprocess.run([folder / "pretend-sign"], input=listed, capture_output=True, check=True,
@@ -241,8 +242,14 @@ def all_of_it(folder):
     step("root is refused, and an ordinary user starts it with one line")
     refused = docker("exec", box("server"), "/try/nova", "start", ok=False)
     is_so(refused.returncode == 1 and b"does not run as root" in refused.stderr, "root is refused")
-    trial(folder, "0.1.0")
-    said = nova("server", "start", program="/try/nova-0.1.0")
+    first = trial(folder, "0.1.0").rename(folder / PUBLISHED)
+    (folder / "SHA256SUMS").write_text(f"{'0' * 64}  {PUBLISHED}\n")
+    line = "curl -fsS http://127.0.0.1:8000/install-server.sh | NOVA_FROM=http://127.0.0.1:8000 sh 2>&1"
+    said = until("the place it is fetched from", lambda: shell("server", line, ok=False))
+    is_so("not the one that was published. Nothing was installed." in said, said)
+    is_so(shell("server", f"ls -d {TRY}/Programs ~/.nova-install* 2>/dev/null", ok=False) == "", "nothing is there")
+    (folder / "SHA256SUMS").write_text(f"{hashlib.sha256(first.read_bytes()).hexdigest()}  {PUBLISHED}\n")
+    said = shell("server", line)
     is_so("Nova 0.1 runs." in said and "There is no key store for this user here" in said, said)
     nova("own", "start", program="/try/nova")
     is_so(nova("server", "status").startswith("Nova 0.1 runs."), "its state")
@@ -432,6 +439,7 @@ if __name__ == "__main__":
                 if not shutil.which("strip") or subprocess.run(["strip", "-o", folder / it.name, it]).returncode:
                     shutil.copy(it, folder / it.name)
                 (folder / it.name).chmod(0o755)
+            shutil.copy(ROOT / "install/install-server.sh", folder)
             all_of_it(folder)
             step("all of it is as it should be")
             code = 0
