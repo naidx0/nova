@@ -4,12 +4,15 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::others::from_file;
 
 /// The clock of a disk goes in steps, on some of two seconds.
 const STEP: Duration = Duration::from_secs(2);
+
+/// So long somebody may take in the other browser.
+const LONG: Duration = Duration::from_secs(10 * 60);
 
 /// How large a file is and when it was written.
 type Stands = (u64, SystemTime);
@@ -18,6 +21,7 @@ type Stands = (u64, SystemTime);
 pub struct Fresh {
     folder: PathBuf,
     since: SystemTime,
+    ends: Instant,
     /// Those that were there. One that goes away leaves its name to the next.
     before: HashSet<OsString>,
     /// How each new one stood at the last look, and whether it was read like that.
@@ -38,7 +42,12 @@ impl Fresh {
         let since = SystemTime::now() - STEP;
         let before = std::fs::read_dir(folder).ok()?.map(|it| it.map(|it| it.file_name()));
         let before = before.collect::<Result<_, _>>().ok()?;
-        Some(Self { folder: folder.into(), since, before, now: HashMap::new() })
+        Some(Self { folder: folder.into(), since, ends: Instant::now() + LONG, before, now: HashMap::new() })
+    }
+
+    /// Nobody waits for it any more.
+    pub fn is_over(&self) -> bool {
+        false
     }
 
     /// To be asked again and again. Each file once, and once more when it has changed since. Of all others only the name is
@@ -188,6 +197,45 @@ mod tests {
         let mut fresh = Fresh::from_now(folder.path()).unwrap();
         std::fs::write(elsewhere.path().join("mine.csv"), TWO).unwrap();
         std::os::unix::fs::symlink(elsewhere.path().join("mine.csv"), folder.path().join("mine.csv")).unwrap();
+        assert_eq!(all(&mut fresh), []);
+    }
+
+    /// What one saved for something else is nobody's to read, and neither is what lay there.
+    #[cfg(unix)]
+    #[test]
+    fn no_other_file_is_opened() {
+        use std::os::unix::fs::MetadataExt;
+        let folder = here();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let write = |name: &str| {
+            let file = folder.path().join(name);
+            std::fs::write(&file, TWO).unwrap();
+            let times = std::fs::FileTimes::new().set_accessed(old);
+            std::fs::File::options().write(true).open(&file).unwrap().set_times(times).unwrap();
+            file
+        };
+        let mut closed = vec![write("before.csv")];
+        let mut fresh = Fresh::from_now(folder.path()).unwrap();
+        closed.extend(["letter.txt", "picture.png", "new.csv.crdownload"].map(write));
+        let opened = write("new.csv");
+        assert_eq!(all(&mut fresh), came(&folder, "new.csv", 2).into_iter().collect::<Vec<_>>());
+        for file in &closed {
+            assert_eq!(std::fs::metadata(file).unwrap().atime(), 1_000_000, "{file:?} was read");
+        }
+        assert_ne!(std::fs::metadata(opened).unwrap().atime(), 1_000_000, "a reading is seen here");
+    }
+
+    #[test]
+    fn after_ten_minutes_nobody_looks_any_more() {
+        let folder = here();
+        let mut fresh = Fresh::from_now(folder.path()).unwrap();
+        assert!(!fresh.is_over());
+        std::fs::write(folder.path().join("Chrome Passwords.csv"), TWO).unwrap();
+        assert_eq!(fresh.looks(), None);
+        fresh.ends -= Duration::from_secs(9 * 60);
+        assert!(!fresh.is_over());
+        fresh.ends -= Duration::from_secs(60);
+        assert!(fresh.is_over());
         assert_eq!(all(&mut fresh), []);
     }
 
