@@ -928,7 +928,7 @@ impl ModelInfo {
 }
 
 /// From the least to the most, as the programs call them. "xhigh" ends in "high", so whoever looks at an end begins with the last.
-const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+pub const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// What an agent's program can do. What it cannot is said, never pretended.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

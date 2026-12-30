@@ -34,6 +34,7 @@ mod made;
 mod memory;
 mod opened;
 mod own;
+mod picks;
 mod place;
 mod plans;
 #[cfg(feature = "pretend")]

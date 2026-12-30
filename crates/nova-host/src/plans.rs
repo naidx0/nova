@@ -1054,11 +1054,10 @@ fn fields(host: &Host, me: &Me, step: &mut Step, one: &WantStep) -> Result<()> {
     let (agent, model, effort) = (given(one.agent.clone()), given(one.model.clone()), given(one.effort.clone()));
     let usual = if let Kind::Thread { pick: Some(pick) } = &me.thing.kind { Some(pick.agent.clone()) } else { None };
     if agent.is_some() || model.is_some() || effort.is_some() {
+        let (agent, model, effort) = host.names((agent, model, effort))?;
+        let effort = effort.map(|it| it.to_lowercase());
         let named = agent.is_some();
         let Some(agent) = agent.or(usual) else { return refuse(NoCode::Invalid, "Say which agent.") };
-        if !host.has(&agent) {
-            return refuse(NoCode::Invalid, format!("There is no agent {} here.", plain(&agent)));
-        }
         step.by = By::Helper(Some(host.meant(Pick { agent, model, effort }, named)?));
     } else if let Some(helper) = one.helper {
         match (&step.by, helper) {

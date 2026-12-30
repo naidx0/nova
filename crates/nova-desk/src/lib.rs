@@ -3149,8 +3149,10 @@ impl Desk {
     fn filled(&self, it: &mut Helper) {
         {
             let Some(t) = it.thing.and_then(|id| self.thing(id)) else { return };
+            // Who is at it stays that until its turn ends, also when another one is chosen by now.
             let picked = if let Kind::Thread { pick } = &t.kind { pick.as_ref() } else { None };
-            let replied = t.answers.as_ref();
+            let picked = t.at_it.as_ref().filter(|_| t.busy()).or(picked);
+            let replied = t.answers.as_ref().filter(|it| picked.is_none_or(|who| who.agent == it.agent));
             let effort =
                 replied.and_then(|it| it.effort.as_deref()).or_else(|| picked.and_then(|it| it.effort.as_deref()));
             let model = replied
