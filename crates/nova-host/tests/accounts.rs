@@ -1297,16 +1297,30 @@ async fn the_program_that_waits_in_a_new_tab_goes_with_the_old_account() {
 
 /// Nova types the command that signs out in a new terminal, as the window has it do. What came of it.
 async fn types(at: &Path, w: &mut Window) -> Vec<String> {
+    let mut asks = begins(at, w, "echo Goodbye").await;
+    asks.0.over(asks.1).await
+}
+
+/// The same of a command that takes longer: who hears of it, and its name.
+async fn begins(at: &Path, w: &mut Window, command: &str) -> (Typed, uuid::Uuid) {
     let shell = Some(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into());
     let (terminal, id) = (w.make(Kind::Terminal { shell }).await, uuid::Uuid::new_v4());
     let mut own = Raw::open(at).await;
     own.say(&Up::Watch { since: None });
-    own.say(&Up::Get { id: 9, get: Get::Runs { thing: terminal, id, command: "echo Goodbye".into() } });
-    loop {
-        if let Down::Does { id: of, is: terminal::Does::Over, said, .. } = own.hear().await
-            && of == id
-        {
-            return said;
+    own.say(&Up::Get { id: 9, get: Get::Runs { thing: terminal, id, command: command.into() } });
+    (Typed(own), id)
+}
+
+struct Typed(Raw);
+
+impl Typed {
+    async fn over(&mut self, id: uuid::Uuid) -> Vec<String> {
+        loop {
+            if let Down::Does { id: of, is: terminal::Does::Over, said, .. } = self.0.hear().await
+                && of == id
+            {
+                return said;
+            }
         }
     }
 }
@@ -1334,6 +1348,31 @@ async fn what_begins_before_the_command_is_typed_is_not_signed_out() {
         w.ended(thing, 1).await;
         assert_eq!(types(at, &mut w).await, ["Goodbye"]);
     }
+}
+
+/// It was still starting while the command ran, and may have read the old sign-in before.
+#[tokio::test]
+async fn a_program_that_starts_while_the_command_runs_does_not_go_on_with_the_old_account() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let naps = if cfg!(windows) { "ping -n 5 127.0.0.1 >nul & echo " } else { "sleep 4; echo " };
+    one_with(at, serde_json::json!({"models": ["slow"], "sign_in": format!("{naps}login")}));
+    fs::write(at.join("go"), "").unwrap();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(Pick { model: Some("slow".into()), ..other() }).await;
+    says(&mut w, thing, "say One").await;
+    w.ok(out()).await;
+    fs::remove_file(at.join("go")).unwrap();
+    let (mut typed, id) = begins(at, &mut w, &format!("{naps}logout")).await;
+    w.wait(1_500).await;
+    w.say(thing, "say Two").await;
+    w.until("it starts", |_| starts(at).len() == 2).await;
+    assert_eq!(typed.over(id).await, ["logout"]);
+    fs::write(at.join("go"), "").unwrap();
+    w.ended(thing, 2).await;
+    says(&mut w, thing, "say Three").await;
+    assert_eq!(starts(at).len(), 3);
 }
 
 /// Somebody looked between the yes and the command, and "signed in" was kept as the last word: no check opened a talk again.
