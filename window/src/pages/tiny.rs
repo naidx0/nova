@@ -262,11 +262,22 @@ fn stand(doc: &mut Document, nova: &Nova, at: NodeId, wide: f32) {
     }
 }
 
-/// This page at this width, which it has also while it is out of sight.
+/// Another look, and all pages with it: of each the old picture stays until the new one is there.
+pub fn looks_anew(doc: &mut Document, nova: &Nova) {
+    // The new colours count from here on.
+    doc.rect_now(doc.root());
+    for at in doc.query_all(".inlay").unwrap_or_default() {
+        if let Some(wide) = doc.state::<Wide>(at).map(|it| it.0) {
+            stand(doc, nova, at, wide);
+        }
+    }
+}
+
+/// This page at this width, which it has also while it is out of sight, and in these colours.
 fn key_of(doc: &Document, at: NodeId) -> Option<Key> {
     let wide = doc.box_size(at).w.round() as u32;
     let mut key = DefaultHasher::new();
-    (&doc.state::<Wrote>(at)?.0, wide).hash(&mut key);
+    (&doc.state::<Wrote>(at)?.0, wide, style(doc, at)).hash(&mut key);
     (wide > 0).then(|| key.finish())
 }
 

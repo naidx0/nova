@@ -101,7 +101,7 @@ pub use seat::clears;
 pub use seat::listen;
 pub use seat::{Seats, backdrop};
 pub use small::{no_wider, small};
-pub use tiny::{begins as tiny_begins, stands as tiny_stands};
+pub use tiny::{begins as tiny_begins, looks_anew, stands as tiny_stands};
 pub use typed::{completes, turns_down, without};
 pub use view::{MENU, Page as Body, SHEET, again, has_line, is_tool, line, runs};
 pub use wishes::{listens, live};
