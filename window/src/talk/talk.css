@@ -1206,7 +1206,8 @@ a.named:hover { background: var(--pressed); }
 .models-field { flex: 1; min-width: 0; font: var(--work); color: var(--words); }
 .models-field::placeholder { color: var(--words2); }
 .models-all { flex-grow: 0; flex-shrink: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 4px; scroll-padding: 24px 0; mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 20px), transparent); padding-bottom: 14px; }
-.models.short .models-all { max-height: 272px; }
+/* Also in the small window over other programs it ends under the bar. */
+.models.short .models-all { max-height: min(272px, calc(100vh - 260px)); }
 .models-part { flex: none; }
 /* Each provider is a line, and all of it is one list that scrolls. It keeps its height, so the field stays under the hands.
    The line of the open one stays on top while one is among its models. */
@@ -1225,9 +1226,11 @@ a.named:hover { background: var(--pressed); }
 .models-ways { display: flex; flex-wrap: wrap; gap: 4px; min-height: 26px; padding: 0 10px 0 36px; }
 .models-way { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 6px; height: 26px; color: var(--words3); }
 .models-switch { padding-left: 26px; }
-.models-switch > .models-way { padding: 0 10px; border-radius: var(--r-row); }
+.models-switch > .models-way { height: 26px; gap: 6px; padding: 0 10px; border-radius: var(--r-row); }
 .models-switch > .models-way.is { background: var(--soft-on); color: var(--words); }
-button.models-way:hover, button.models-way.on { background: var(--under); color: var(--words); }
+.models-switch > .act.bare.models-way { justify-content: flex-start; color: var(--words3); }
+.models-switch > .act.bare.models-way > .fades { margin-right: -8px; }
+.models-switch > .act.bare.models-way:is(:hover, .on) { background: var(--under); color: var(--words); }
 .models-room { flex: none; color: var(--words3); }
 /* On a computer that is away: there, and not to be chosen. */
 .models-all .models-asleep { gap: 0; height: 26px; }

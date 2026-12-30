@@ -432,7 +432,7 @@ fn now(doc: &mut Document, at: NodeId, c: &Choosing, ways: &[InList], on: Option
             <div class="models-ways" class:models-switch={!ways.is_empty()} role="group" aria-label="Where it runs">
                 <span class="models-way is" aria-current="true"><span class="fades">{&it.whose}</span></span>
                 for i in ways.iter().copied(), key = c.way(i) {
-                    <button class="models-way" class:on={on == Some(InList::Same(i))} tabindex="-1" title={format!("Go on with {} in {}", it.name, c.way(i))}
+                    <button class="act bare models-way" class:on={on == Some(InList::Same(i))} tabindex="-1" title={format!("Go on with {} in {}", it.name, c.way(i))}
                         on:click={press(move |n| takes(n, i))}><span class="fades">{c.way(i)}</span>if !c.room_there(i).is_empty() { <span class="models-room">{c.room_there(i)}</span> }</button>
                 }
             </div>
