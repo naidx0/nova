@@ -125,9 +125,32 @@ impl State {
 
     /// Adds these and writes only them. `sure`: a power cut cannot undo it.
     pub fn note(&mut self, own: &Path, pen: &mut Pen, notes: Vec<Note>, sure: bool) -> Result<()> {
+        let mut lines = vec![];
+        let told = notes.iter().try_for_each(|note| {
+            serde_json::to_writer(&mut lines, &Line { after: self.whole, note })?;
+            lines.write_all(b"\n")
+        });
         notes.into_iter().for_each(|it| self.adds(it));
-        let _ = sure;
-        self.write(own, pen)
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let more = pen.lines + lines.len() as u64;
+        if !pen.follows || more > pen.whole.max(ROOM) {
+            return self.write(own, pen);
+        }
+        let add = || {
+            told?;
+            let mut to = File::options().create(true).append(true).open(own.join(LINES))?;
+            to.write_all(&lines)?;
+            if sure { to.sync_data() } else { Ok(()) }
+        };
+        let done: io::Result<()> = add();
+        if done.is_err() {
+            // Half a line may stand there now. Nothing can follow that, so all of it is written anew.
+            return self.write(own, pen);
+        }
+        pen.lines = more;
+        Ok(())
     }
 }
 
@@ -142,10 +165,9 @@ mod tests {
     use std::{path::PathBuf, process::Command, sync::Arc};
 
     /// All of it but the names that it gets anew each time.
-    fn all(state: &State) -> serde_json::Value {
-        let mut all = serde_json::to_value(state).unwrap();
-        all.as_object_mut().unwrap().retain(|name, _| !matches!(&**name, "whole" | "stage"));
-        all
+    fn all(state: &State) -> String {
+        let [whole, parts] = [state.whole, state.stage].map(|it| it.to_string());
+        serde_json::to_string(state).unwrap().replace(&whole, "").replace(&parts, "")
     }
 
     fn moment(tree: usize) -> Moment {
@@ -162,7 +184,7 @@ mod tests {
     }
 
     /// A state that was written whole, then some turns. With each what is remembered after it.
-    fn turns(own: &Path) -> (State, Pen, Vec<serde_json::Value>) {
+    fn turns(own: &Path) -> (State, Pen, Vec<String>) {
         let (mut state, mut pen) = (State::default(), Pen::default());
         state.kept.insert("a part".into(), Some(vec![1, 2]));
         state.write(own, &mut pen).unwrap();
@@ -187,7 +209,7 @@ mod tests {
     fn lines_that_were_cut_off_anywhere_give_a_state_that_there_was() {
         let own = tempfile::tempdir().unwrap();
         let (_, _, then) = turns(own.path());
-        assert!(then[0]["kept"]["a part"].is_array());
+        assert!(then[0].contains("a part"));
         let at = own.path().join(LINES);
         let lines = fs::read(&at).unwrap();
         assert_eq!(lines.iter().filter(|it| **it == b'\n').count(), then.len() - 1, "each is a line of its own");
