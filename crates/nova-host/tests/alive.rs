@@ -10,7 +10,10 @@ use nova_model::*;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
     time::{Duration, Instant},
 };
 use tokio::{sync::mpsc, time::timeout};
@@ -202,6 +205,52 @@ async fn an_agent_that_does_not_say_what_it_left_leaves_its_folder_as_soon_as_th
     drop(still);
     timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays though that has ended");
     assert!(w.notes(runs).is_empty(), "{:?}", w.notes(runs));
+}
+
+/// Where memory is short only the two that were used last stay ready, and for a minute. Not the one that somebody looks at,
+/// and none that left something running. With room again there are five, and for as long as ever.
+#[tokio::test]
+async fn where_memory_runs_short_two_rest_and_not_for_long() {
+    static SHORT: AtomicBool = AtomicBool::new(false);
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let (tight, wakes) = (Duration::from_secs(4), Duration::from_millis(300));
+    let short = |_| SHORT.load(SeqCst);
+    let _host = Here::with(folder.path(), &[&a], Limits { short, tight, wakes, ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let mut other = Window::open(folder.path());
+    let mut all = vec![worked(&mut w, &mut programs).await];
+    let _runs = runs_for(all[0].0, folder.path());
+    all.push(worked(&mut w, &mut programs).await);
+    other.look_at(all[1].0).await;
+    for _ in 0..2 {
+        all.push(worked(&mut w, &mut programs).await);
+    }
+    let there = |all: &[(ThingId, Program)]| all.iter().map(|(_, p)| !p.events.is_closed()).collect::<Vec<_>>();
+    w.wait(500).await;
+    assert_eq!(there(&all), [true; 4], "there is room");
+    SHORT.store(true, SeqCst);
+    // It hears of that when the next one comes to rest.
+    all.push(worked(&mut w, &mut programs).await);
+    timeout(LONG_ENOUGH, all[2].1.events.closed()).await.expect("three stay");
+    assert_eq!(there(&all), [true, true, false, true, true]);
+    for n in [3, 4] {
+        timeout(LONG_ENOUGH, all[n].1.events.closed()).await.expect("it rests for ten minutes");
+    }
+    w.wait(500).await;
+    assert_eq!(there(&all), [true, true, false, false, false], "one is looked at, and one left something running");
+    other.send(Up::Close { thing: all[1].0 });
+    timeout(LONG_ENOUGH, all[1].1.events.closed()).await.expect("it stays though nobody looks any more");
+    SHORT.store(false, SeqCst);
+    for _ in 0..3 {
+        all.push(worked(&mut w, &mut programs).await);
+    }
+    w.wait(tight.as_millis() as u64 + 1_000).await;
+    assert_eq!(there(&all), [true, false, false, false, false, true, true, true]);
+    // Whoever comes back finds the same talk.
+    w.look_at(all[2].0).await;
+    w.say(all[2].0, "and now?").await;
+    assert_eq!(programs.next().await.resume.as_deref(), Some("a-talk"));
 }
 
 /// A timer that Antigravity set for itself, a helper within its program, a browser that it holds open: the system sees none

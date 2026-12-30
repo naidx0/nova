@@ -190,6 +190,10 @@ pub struct Limits {
     pub calm: fn(f32) -> bool,
     /// Whether there is room for such a program.
     pub spare: fn() -> bool,
+    /// Whether this computer runs short of memory, when it did or did not at the last look. Then fewer programs stay ready.
+    pub short: fn(bool) -> bool,
+    /// And none of them stays without work for longer than this, unless somebody looks at it.
+    pub tight: Duration,
     /// How many more helpers there is room for beside so many. Two always work.
     pub helpers: fn(&mut load::Room, usize) -> Option<usize>,
     /// How the programs of the agents are kept up to date. Nothing: Nova never touches them.
@@ -236,6 +240,9 @@ impl Default for Limits {
             logs: Duration::from_secs(10 * 60),
             calm: logs::calm,
             spare: load::spare,
+            // Only the real engine asks: see `program`.
+            short: |_| false,
+            tight: Duration::from_secs(60),
             helpers: load::Room::fits,
             renews: None,
             awake: None,
