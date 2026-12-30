@@ -1346,7 +1346,8 @@ fn a_sentence_from_outside_waits_until_i_keep_it() {
     alt(&mut s, '1');
     assert_eq!(lane(&s, "Needs you"), "");
     assert!(!apart(&mut s).iter().any(|it| it.starts_with("In progress")));
-    assert!(s.says(".centre").contains("Nothing needs you."), "{}", s.says(".centre"));
+    // The list of what came in is asked for only now.
+    s.until("nothing needs me", |s| s.says(".centre").contains("Nothing needs you."));
     memory(&mut s);
     // Both answers stand there at once, and so does what it had read.
     assert!(s.says(".knows-from").contains(&format!("after it had read {read}")), "{}", s.says(".centre"));

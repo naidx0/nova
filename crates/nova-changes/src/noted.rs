@@ -166,7 +166,7 @@ impl State {
         let mut state: Self = match fs::read(&at).map(|it| serde_json::from_slice(&it)) {
             Ok(Ok(state)) => state,
             Ok(Err(_)) => {
-                let _ = fs::rename(&at, own.join("state.broken.json"));
+                let _ = fs::rename(&at, own.join(crate::BROKEN));
                 return Self::default();
             }
             Err(_) => return Self::default(),
