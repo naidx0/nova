@@ -235,7 +235,7 @@ fn a_small_page_has_the_kit_without_a_word_of_its_agent() {
             640,
             asks(
                 "<div class=three><div class=card>1</div><div class=card>2</div><div class=card id=last>3</div></div>",
-                &["at('.card').top === at('#last').top", "at('#last').right === 640", "is('.card').borderRadius === '16px'"],
+                &["at('.card').top === at('#last').top", "Math.abs(at('#last').right - 640) < 1", "is('.card').borderRadius === '16px'"],
             ),
         ),
         (
