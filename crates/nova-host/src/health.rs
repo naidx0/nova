@@ -75,6 +75,11 @@ pub fn rights(w: &Write) -> Result<Rights> {
     Ok(w.kept(RIGHTS, Uuid::nil())?.unwrap_or_default())
 }
 
+/// Whether what an agent may do can depend on what is kept of this kind.
+pub fn is_of_rights(kind: &str) -> bool {
+    [RIGHTS, HERE, DIFFERS].contains(&kind)
+}
+
 /// What counts for this agent in a session without a choice of its own.
 fn usual(w: &Write, agent: &str) -> Result<Rights> {
     let all = w.kept::<Vec<AgentMay>>(DIFFERS, Uuid::nil())?.unwrap_or_default();

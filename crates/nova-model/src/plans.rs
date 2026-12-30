@@ -369,6 +369,11 @@ impl Step {
         self.copy && self.by != By::Here
     }
 
+    /// The other computer on which it is done.
+    pub fn elsewhere(&self) -> Option<crate::HostId> {
+        self.on.as_ref().filter(|_| self.by != By::Here).map(|it| it.host)
+    }
+
     /// Words that count from now on. One that has begun remembers what it began with.
     fn words(&mut self, words: &str) {
         let words = words.trim();
@@ -531,7 +536,7 @@ impl Plan {
         if let Some(other) = works.clone().find(|it| step.by == By::Here && it.by == By::Here) {
             return Some(Holds::Here(other.id));
         }
-        let apart = |it: &Step| self.together || it.apart() || step.apart();
+        let apart = |it: &Step| self.together || it.apart() || step.apart() || it.elsewhere() != step.elsewhere();
         if let Some(other) = works.find(|it| !apart(it) && same_folder(&it.folder, &step.folder)) {
             return Some(Holds::Folder(other.id));
         }

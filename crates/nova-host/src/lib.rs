@@ -119,6 +119,10 @@ thread_local! {
     pub static WRITTEN: std::cell::Cell<Option<fn(Written)>> = const { std::cell::Cell::new(None) };
 }
 
+/// How often the loops for helpers elsewhere went round: the one for all, and that of each line.
+#[cfg(feature = "pretend")]
+pub static ROUNDS: [std::sync::atomic::AtomicUsize; 2] = [const { std::sync::atomic::AtomicUsize::new(0) }; 2];
+
 pub struct Options {
     /// Everything this host keeps is in here. One host per folder.
     pub folder: PathBuf,
@@ -307,6 +311,8 @@ struct Host {
     answers: Notify,
     /// Something changed that a helper on another computer may be about.
     afar: Notify,
+    /// There is one at all, so what a row says can matter to them.
+    has_afar: AtomicBool,
     /// The last use of each page and terminal that an agent opened, since this engine started.
     used: Mutex<HashMap<ThingId, opened::Last>>,
     changes: changes::Changes,
@@ -547,6 +553,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         lends: windows::Lends::default(),
         answers: Notify::new(),
         afar: Notify::new(),
+        has_afar: AtomicBool::new(false),
         used: Mutex::default(),
         changes: changes::Changes::new(&folder, private),
         copying: Mutex::default(),
@@ -1925,7 +1932,7 @@ impl Core {
 
     /// Gives every window what it watches. One that is too far behind has to start again: it must not hold up others.
     fn tell(&mut self, news: News) {
-        let News { rev, mut rows, mut items } = news;
+        let News { rev, mut rows, mut items, .. } = news;
         self.works.hear(&rows);
         let waits = |w: &Window| w.guest.as_ref().is_some_and(|g| g.grant.waits());
         if rows.iter().any(|row| matches!(row, Row::Room(_) | Row::Gone(Gone::Thing(_))))

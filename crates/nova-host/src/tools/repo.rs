@@ -72,7 +72,7 @@ pub fn of(folder: &Path) -> Option<Repo> {
     };
     let own = address.rsplit(['/', ':']).next().map(|it| it.trim_end_matches(".git").to_owned());
     let name = own.filter(|it| !it.is_empty()).or_else(|| Some(top.file_name()?.to_string_lossy().into_owned()))?;
-    Some(Repo { is, address, name, branch: crate::place::branch(folder) })
+    Some(Repo { is, address, name, branch: crate::place::branch(folder), commit: word(&["rev-parse", "HEAD"]) })
 }
 
 /// A file that is gone again whatever happens.

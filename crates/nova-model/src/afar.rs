@@ -30,6 +30,9 @@ pub struct Repo {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The commit that lies there now. Nothing: it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
 }
 
 /// The first word on a line about helpers that one of the person's computers has on another. An older Nova does not know it
@@ -64,6 +67,10 @@ pub enum Helps {
         /// The oldest order that still waits for its answer. What was done before it is asked for no more.
         #[serde(default)]
         open: Option<Uuid>,
+        /// Messages that had come there, of which nothing came back yet. `true`: all counts that was done since. When one of
+        /// the two goes back to an older copy, nothing else would say it.
+        #[serde(default)]
+        waits: Vec<(ItemId, bool)>,
     },
 }
 
@@ -87,6 +94,8 @@ pub struct There {
     /// The branch that lies there of the repository that was asked for. Nothing: it is not there. An empty one: no branch.
     #[serde(default)]
     pub branch: Option<String>,
+    #[serde(default)]
+    pub commit: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -207,10 +216,16 @@ pub enum FromWorker {
 pub struct FarNews {
     pub items: Vec<Item>,
     pub things: Vec<Thing>,
+    /// These were deleted there.
     pub gone: Vec<ThingId>,
+    /// Of these, and of these messages, nothing is known there, as after it went back to an older copy.
+    pub unknown: Vec<ThingId>,
+    pub unheard: Vec<ItemId>,
     pub came: Vec<FarCame>,
     pub said: Vec<Says>,
     pub steps: Vec<FarStep>,
+    /// What from outside is in these talks. It counts before the items that stand here.
+    pub outside: Vec<(ThingId, String)>,
     pub nick: Option<String>,
     pub rev: Option<Rev>,
 }

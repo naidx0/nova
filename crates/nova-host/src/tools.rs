@@ -2998,9 +2998,14 @@ impl Host {
     /// After each write, under the same lock: the windows hear of it, threads that got a message look at it, and whoever
     /// waited for a thread that now rests or is gone gets what came of it.
     pub fn after(self: &Arc<Self>, core: &mut Core, news: News) {
+        // Those that wait there write as well, so what only looked must not wake them.
+        let of_afar = !news.rows.is_empty() && self.has_afar.load(Ordering::Relaxed)
+            || news.kept.iter().any(|kind| afar::looks_at(kind));
         core.late.push(news);
         self.tells_late(core);
-        self.afar.notify_waiters();
+        if of_afar {
+            self.afar.notify_waiters();
+        }
     }
 
     /// In the order in which it was kept, also what is kept while something is told.
