@@ -147,6 +147,7 @@ pub fn look(nova: &mut Nova, known: Vec<PathBuf>) {
                 post.send(move |n| {
                     let done = over.then_some(n.clock);
                     *n.my::<Folders>() = Folders { walks: !over, done, ..it };
+                    super::projects::stands(n);
                 });
             }
         });

@@ -38,11 +38,15 @@ enum Row {
     System,
 }
 
-/// What is typed, and which line the keys are at.
+/// What is typed, and what stands there for it.
 #[derive(Default)]
 struct Typed {
     words: String,
-    at: usize,
+    thing: Option<ThingId>,
+    /// The line that the keys went to. Before that it is the first one.
+    chosen: Option<Row>,
+    /// These keep their places while the words are the same.
+    stood: Vec<Row>,
     group: Option<String>,
     paths: Vec<PathBuf>,
     pending: bool,
@@ -64,7 +68,8 @@ fn looks_for_gone(nova: &Nova) {
         let gone = Gone(all.into_iter().filter(|(_, path)| !path.is_dir()).map(|it| it.0).collect());
         post.send(move |n: &mut Nova| {
             if *n.see::<Gone>() != gone {
-                *n.my() = gone
+                *n.my() = gone;
+                stands(n);
             }
         });
     });
@@ -91,26 +96,34 @@ pub fn open(nova: &mut Nova, group: Option<String>) {
 }
 
 fn show(nova: &mut Nova, thing: Option<ThingId>, under: Under, place: String, group: Option<String>) {
-    *nova.my() = Typed { group, ..Typed::default() };
+    *nova.my() = Typed { thing, group, ..Typed::default() };
     if far(nova, thing).is_none() {
         let here = nova.desk.projects().into_iter().filter(|it| is_here(nova, it));
         let known = here.filter_map(|it| it.folder.map(PathBuf::from)).collect();
         folders::look(nova, known);
         looks_for_gone(nova);
     }
+    stands(nova);
     nova.sheet(under, NAME, move |_, at, _| Box::new(Chooser { at, thing, place: place.clone(), first: true }));
+}
+
+/// What stands there now keeps its place: no line changes under the hand of the person, and what is found later comes below.
+pub fn stands(nova: &mut Nova) {
+    let mut all = rows(nova, nova.see::<Typed>().thing);
+    all.pop();
+    nova.quiet::<Typed>().stood = all;
 }
 
 fn search(nova: &mut Nova, thing: Option<ThingId>, words: String) {
     let path = folders::is_path(&words) && far(nova, thing).is_none();
     let typed = nova.my::<Typed>();
     typed.words = words;
-    typed.at = 0;
+    (typed.chosen, typed.stood) = (None, vec![]);
     typed.paths.clear();
     typed.pending = path;
     typed.enter = false;
     if !path {
-        return;
+        return stands(nova);
     }
     if typed.requests.is_none() {
         let (send, receive) = std::sync::mpsc::channel::<String>();
@@ -132,6 +145,8 @@ fn search(nova: &mut Nova, thing: Option<ThingId>, words: String) {
                     let typed = n.my::<Typed>();
                     typed.paths = paths;
                     typed.pending = false;
+                    stands(n);
+                    let typed = n.see::<Typed>();
                     if typed.enter && !typed.paths.is_empty() {
                         enter(n, thing);
                     }
@@ -193,14 +208,30 @@ fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
         }
     }
     let most = if typed.is_empty() && thing.is_some() { usize::MAX } else { MOST };
-    let mut all = vec![];
+    let mut best = vec![];
     for row in found {
-        if all.len() < most && !all.contains(&row) {
+        if best.len() < most && !best.contains(&row) {
+            best.push(row);
+        }
+    }
+    let stood = query.stood.iter().filter_map(|row| match row {
+        Row::Folder(path) => Some(line(path)),
+        Row::Project(id) => projects.iter().any(|it| it.id == *id).then(|| row.clone()),
+        Row::System => None,
+    });
+    let mut all = vec![];
+    for row in stood.chain(best).chain([Row::System]) {
+        if !all.contains(&row) {
             all.push(row);
         }
     }
-    all.push(Row::System);
     all
+}
+
+/// Which of them the keys are at. None when the chosen one went away: Enter opens no other in its place.
+fn lit(nova: &Nova, all: &[Row]) -> Option<usize> {
+    let chosen = nova.see::<Typed>().chosen.as_ref();
+    chosen.map_or(Some(0), |chosen| all.iter().position(|it| it == chosen))
 }
 
 fn is_here(nova: &Nova, it: &nova_desk::Project) -> bool {
@@ -231,10 +262,10 @@ impl Area for Chooser {
         }
         let (thing, typed, place) = (self.thing, nova.see::<Typed>(), &*self.place);
         let mut all = rows(nova, thing);
-        let at = typed.at.min(all.len() - 1);
+        let at = lit(nova, &all);
         let last = all.len() - 1;
         all.pop();
-        let (mut field, mut lit) = (NodeId::default(), None);
+        let (mut field, mut seen) = (NodeId::default(), None);
         ui!(retain doc, self.at =>
             <div class="folders" on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev, thing)}>
                 <label class="types models-find"><i:search/>
@@ -244,8 +275,8 @@ impl Area for Chooser {
                 <div class="folders-all scrolls" role="listbox" aria-label={NAME}>
                     for (i, row) in all.iter().enumerate(), key = key(row) {
                         <div>{|doc: &mut Document, host| {
-                            let node = one(doc, host, nova, (thing, place), row, i == at);
-                            if i == at { lit = Some(node); }
+                            let node = one(doc, host, nova, (thing, place), row, at == Some(i));
+                            if at == Some(i) { seen = Some(node); }
                             node
                         }}</div>
                     }
@@ -253,14 +284,14 @@ impl Area for Chooser {
                         <p class="models-none">{if far(nova, thing).is_some() { "No project has this name.".into() } else { nova.see::<Folders>().says() }}</p>
                     }
                 </div>
-                <div class="folders-system">{|doc: &mut Document, host| one(doc, host, nova, (thing, place), &Row::System, at == last)}</div>
+                <div class="folders-system">{|doc: &mut Document, host| one(doc, host, nova, (thing, place), &Row::System, at == Some(last))}</div>
             </div>
         );
         if std::mem::take(&mut self.first) {
             doc.focus(field);
         }
-        if let Some(lit) = lit.filter(|_| news.own::<Typed>()) {
-            doc.scroll_into_view(lit, ScrollBlock::Nearest);
+        if let Some(seen) = seen.filter(|_| news.own::<Typed>()) {
+            doc.scroll_into_view(seen, ScrollBlock::Nearest);
         }
     }
 }
@@ -333,9 +364,10 @@ fn keys(doc: &mut Document, ev: &mut Event, thing: Option<ThingId>) {
 }
 
 fn step(nova: &mut Nova, thing: Option<ThingId>, by: isize) {
-    let last = rows(nova, thing).len() - 1;
-    let typed = nova.my::<Typed>();
-    typed.at = typed.at.min(last).saturating_add_signed(by).min(last);
+    let all = rows(nova, thing);
+    let last = all.len() - 1;
+    let at = lit(nova, &all).map_or(if by > 0 { 0 } else { last }, |at| at.saturating_add_signed(by).min(last));
+    nova.my::<Typed>().chosen = Some(all[at].clone());
 }
 
 fn enter(nova: &mut Nova, thing: Option<ThingId>) {
@@ -344,8 +376,9 @@ fn enter(nova: &mut Nova, thing: Option<ThingId>) {
         return;
     }
     let all = rows(nova, thing);
-    let at = nova.see::<Typed>().at.min(all.len() - 1);
-    takes(nova, thing, &all[at]);
+    if let Some(at) = lit(nova, &all) {
+        takes(nova, thing, &all[at]);
+    }
 }
 
 fn takes(nova: &mut Nova, thing: Option<ThingId>, row: &Row) {
