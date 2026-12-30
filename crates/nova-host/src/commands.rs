@@ -38,7 +38,7 @@ pub fn begin(w: &mut Write, owner: ThingId, id: Uuid, run: Option<RunId>, explic
     if quiet && explicit {
         return Ok(());
     }
-    if w.thing(owner)?.is_none_or(|it| it.settled) {
+    if w.thing(owner)?.is_none_or(|it| it.settled) || w.kept::<Wait>(OPEN, id)?.is_some() {
         return Ok(());
     }
     let (server, deferred, unknown, warned, stopped) = Default::default();
@@ -308,12 +308,22 @@ fn deliver(w: &mut Write, wait: Wait, text: &str) -> Result<crate::acts::Then> {
     crate::acts::next(w, owner, ItemId::new(), text, Who::Agent(owner))
 }
 
+fn is_helper(w: &Write, id: Uuid) -> Result<bool> {
+    let is =
+        |it: nova_model::Item| matches!(it.body, nova_model::Body::Call(call) if call.tool == nova_model::Tool::Agent);
+    Ok(w.item(ItemId(id))?.is_some_and(is))
+}
+
 pub fn interrupted(w: &mut Write, id: Uuid) -> Result<()> {
     let Some(wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(()) };
     let answered = w.thing(wait.owner)?.is_some_and(|it| !it.commands.is_empty());
     ended(w, id)?;
     if wait.quiet || wait.stopped {
         return Ok(());
+    }
+    // A helper within its program has no exit code.
+    if is_helper(w, id)? {
+        return crate::tools::waits_no_more(w, wait.owner, "is done, and its own helper was cut off").map(drop);
     }
     crate::tools::waits_no_more(w, wait.owner, "is done. Exit status unknown")?;
     if !wait.unknown && !wait.server && w.thing(wait.owner)?.is_some_and(|it| !it.settled) {

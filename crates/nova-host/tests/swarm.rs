@@ -3558,7 +3558,7 @@ async fn one_whose_own_helper_goes_on_gives_its_last_answer() {
     p.end(key, Why::Done).await;
     let first = hears(&mut boss).await;
     assert!(first.contains("still waits for: Look at the tests"), "{first}");
-    assert_eq!(w.thing(one).fares(0), Fares::Waits);
+    w.until("its row says that it waits", |w| w.thing(one).fares(0) == Fares::Waits).await;
     rests(&mut w, &boss).await;
     p.tell(Event::Call { part: "look".into(), call: Call { state: CallState::Done, ..look } }).await;
     p.tell(Event::Left(0, vec![])).await;

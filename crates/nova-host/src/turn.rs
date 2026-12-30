@@ -522,7 +522,11 @@ fn end_turn(
 
 /// What the agent left running has ended with its program. It may have promised to come back when that is done.
 fn left_ended(w: &mut Write, thing: ThingId) -> Result<()> {
-    let answered = w.turn(thing)?.is_none() && w.thing(thing)?.is_some_and(|it| !it.commands.is_empty());
+    // Of each command that it waited for that is said by itself.
+    let runs = |it: Item| matches!(it.body, Body::Call(call) if call.behind && call.tool == Tool::Run && call.state == CallState::Running);
+    let answered = w.turn(thing)?.is_none()
+        && w.thing(thing)?.is_some_and(|it| !it.commands.is_empty())
+        && w.unfinished(thing).unwrap_or_default().into_iter().any(runs);
     // Of a damaged thread nobody can read what ran. Its worker says so, and the others start all the same.
     let _ = inside::cut(w, thing, |call| call.behind);
     // Words that went to one of its helpers between two turns: no end of a turn says what became of them.
@@ -3110,7 +3114,7 @@ impl Worker {
         }
         let Some(live) = &mut self.live else { return Ok(()) };
         let starts = call.behind
-            && call.tool == Tool::Run
+            && matches!(call.tool, Tool::Run | Tool::Agent)
             && call.state == CallState::Running
             && live.inside.item(&part).is_none();
         let keep = if starts { Keep::Disk } else { Keep::Soon };
@@ -3629,6 +3633,13 @@ fn background_call(host: &Arc<Host>, live: &mut Live, thing: ThingId, part: &str
     let unseen = call.state == CallState::Running && call.result == nova_model::COMMAND_UNSEEN;
     if (call.state == CallState::Running && !unseen) || call.tool != Tool::Run {
         return host.write(Keep::Soon, |w| {
+            // A helper within its program is known before it goes on behind the turn.
+            if call.tool == Tool::Agent && call.state == CallState::Running {
+                let run = w.turn(thing)?.map(|it| it.run);
+                crate::commands::begin(w, thing, id.0, run, false)?;
+            } else if call.tool == Tool::Agent {
+                crate::commands::ended(w, id.0)?;
+            }
             // Stop did not end it, so whoever waits for it waits.
             if call.result == nova_model::NOT_ENDED {
                 crate::commands::stop(w, id.0, false)?;
