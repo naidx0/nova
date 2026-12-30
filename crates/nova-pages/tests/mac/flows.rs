@@ -48,6 +48,7 @@ all! {
     glass_lies_between_the_pages_and_the_picture_and_moves_at_once,
     an_empty_page_and_the_window_behind_it_stay_the_color_of_the_pane,
     what_a_person_presses_in_a_small_page_is_said_as_text,
+    probe_of_keys_in_a_small_page,
     a_press_on_a_small_page_counts_before_it_is_there_and_it_stays_as_it_was_left,
     the_person_presses_and_types_in_it_and_the_window_hears_that,
     novas_chords_never_reach_the_page,
@@ -2901,6 +2902,48 @@ fn what_a_person_presses_in_a_small_page_is_said_as_text() {
     w.mouse(&room, NSEventType::LeftMouseUp, (60.0, 40.0));
     let said = |n: &News| matches!(n, News::Title(t) if Shut::read(t).is_some_and(|it| it.said == (1, "Two <b>rooms</b>\n& false undefined".into())));
     w.until("it was said", || w.heard(id, said));
+}
+
+/// For one run: what of a key comes to a small page. Its height is 100 and one bit for each.
+fn probe_of_keys_in_a_small_page() {
+    let html = "<body style='margin:0;overflow:hidden'><button data-say='Yes please'>Yes</button><script>
+        let bits = 0; const has = (n) => { bits |= n; document.body.style.height = 100 + bits + 'px'; }; has(0);
+        document.querySelector('button').addEventListener('focus', () => has(1));
+        addEventListener('keydown', (it) => { has(2); if (it.isTrusted && it.key === 'Enter') has(4); if (navigator.userActivation?.isActive) has(8); }, true);
+        addEventListener('click', () => { has(16); if (navigator.userActivation?.isActive) has(32); }, true);</script>";
+    for (name, tabs, keyboard) in
+        [("one", 1, false), ("two", 2, false), ("three", 3, false), ("one, key window", 1, true)]
+    {
+        let data = tempfile::tempdir().expect("a folder");
+        let w = if keyboard { World::with_keyboard(data.path()) } else { World::new(data.path()) };
+        let id = w.pages.open(ACCOUNT, &shut_in(html, "", &[], 640).expect("it is short"));
+        w.until("the small page", || crate::shut::last(&w, id).is_some_and(|it| it.high == 100.0));
+        let room = Room::new(&w, [0.0, 0.0, 1000.0, 800.0]);
+        w.draws();
+        w.pages.place(id, room.place());
+        w.pages.keyboard(Some(id));
+        w.wait(Duration::from_millis(300));
+        let is = |what: &str| {
+            w.wait(Duration::from_millis(400));
+            let it = crate::shut::last(&w, id).expect("it said");
+            let ask = "document.activeElement?.tagName + ' ' + navigator.userActivation?.isActive + ' ' + typeof line + ' ' + (typeof pressed === 'undefined' ? '' : pressed)";
+            println!(
+                "PROBE {name}: {what}: bits {:b}, said {:?}, around: {}",
+                it.high as u32 - 100,
+                it.said,
+                w.js(&room, &format!("({ask})"))
+            );
+        };
+        for n in 0..tabs {
+            w.touch(id, crate::site::Touch::Key("Tab".into()));
+            is(&format!("tab {n}"));
+        }
+        w.touch(id, crate::site::Touch::Key("Enter".into()));
+        is("enter");
+        w.pages.press(id, (20.0, 12.0));
+        is("press");
+    }
+    panic!("PROBE has ended");
 }
 
 /// Steps, as an agent writes them: a press goes on by one, and the other one says at which it stands.
