@@ -207,6 +207,9 @@ impl Copied {
 
     /// What that one would give for this look, as far as it is known here.
     fn finds(&self, look: &Look, names: &Names, now: Ms) -> Vec<One> {
+        if look.way.is_some() && !self.stream.ways {
+            return vec![];
+        }
         let words = look.words.trim().to_lowercase();
         let hit = |it: &Talk| {
             let fits = |mine: bool| match look.way {
@@ -214,17 +217,17 @@ impl Copied {
                 Some(MailWay::Sent) => mine,
                 _ => true,
             };
-            let matches = |body: &str| {
-                let text = format!("{} {} {body}", it.title, it.who).to_lowercase();
+            let matches = |body: &str, who: &str| {
+                let text = format!("{} {who} {body}", it.title).to_lowercase();
                 words.split_whitespace().all(|word| text.contains(word))
             };
             let said = self.said.iter().find(|said| said.0 == it.id);
             said.into_iter()
                 .flat_map(|it| &it.1)
-                .filter(|e| fits(e.mine) && matches(&e.text))
+                .filter(|e| fits(e.mine) && matches(&e.text, &e.who))
                 .max_by_key(|e| (e.at, e.id))
-                .map(|e| e.mine)
-                .or_else(|| (fits(it.mine) && matches(&it.line)).then_some(it.mine))
+                .map(|e| (e.mine, e.who.clone()))
+                .or_else(|| (fits(it.mine) && matches(&it.line, &it.who)).then(|| (it.mine, it.who.clone())))
         };
         let is = |it: &&Talk| {
             look.feed.as_ref().is_none_or(|key| *key == it.feed)
@@ -249,7 +252,9 @@ impl Copied {
             .filter_map(|it| {
                 let mut it = it.clone();
                 if !words.is_empty() {
-                    it.hit_mine = Some(hit(&it)?);
+                    let (mine, who) = hit(&it)?;
+                    it.hit_mine = Some(mine);
+                    it.hit_who = Some(who);
                 }
                 Some(it)
             })
@@ -292,6 +297,7 @@ struct Part {
     on: HostId,
     /// Without its talks.
     stream: Option<Stream>,
+    cached: bool,
     talks: Vec<One>,
     /// What that is the answer to.
     look: Look,
@@ -483,12 +489,40 @@ impl Came {
             (0..self.parts.len()).filter(|n| is_on(&self.parts[*n]) && (!some || now(&self.parts[*n]))).collect();
         let mut at = vec![0; self.parts.len()];
         let away = |n: usize| own.iter().any(|(on, _, away)| *away && *on == self.parts[n].on);
+        // An answered search can be empty because the other person has already replied.
+        let live: Vec<_> = shown
+            .iter()
+            .copied()
+            .filter(|&n| self.look.way.is_some() && !away(n) && !self.parts[n].cached && now(&self.parts[n]))
+            .filter_map(|n| self.parts[n].stream.as_ref())
+            .flat_map(|it| &it.feeds)
+            .filter(|feed| feed.wrong.is_empty())
+            .collect();
+        let covered = |n: usize, key: &str| {
+            let part = &self.parts[n];
+            (part.cached || away(n))
+                && live.iter().any(|feed| {
+                    feed.key == key
+                        || part.stream.as_ref().is_some_and(|it| {
+                            it.feeds.iter().any(|old| {
+                                old.key == key
+                                    && old.kind == feed.kind
+                                    && !old.name.is_empty()
+                                    && old.name.eq_ignore_ascii_case(&feed.name)
+                            })
+                        })
+                })
+        };
         let (mut order, mut places) = (vec![], HashMap::new());
         let mut had: HashMap<u64, usize> = HashMap::new();
         loop {
             let next = |n: usize| Some((stands(&self.parts[n].look, self.parts[n].talks.get(at[n])?), n));
             let Some((_, n)) = shown.iter().filter_map(|n| next(*n)).min() else { break };
             let (one, this) = (&self.parts[n].talks[at[n]], (n as u32, at[n] as u32));
+            if !live.is_empty() && covered(n, &one.feed) {
+                at[n] += 1;
+                continue;
+            }
             // The same letter of the same mailbox is one line, and a computer that is there answers for it.
             let line = match had.get(&one.same).filter(|_| one.same != 0) {
                 Some(line) => {
@@ -1243,6 +1277,7 @@ impl Desk {
             }
             let Some(copy) = &it.copy else { continue };
             it.talks = copy.finds(&its, &names, self.now);
+            it.cached = true;
             it.stream = Some(copy.beside());
             it.look = look.clone();
             filled = true;
@@ -1639,6 +1674,7 @@ impl Desk {
                 part.puts(&it, Stand::Seen, &names);
                 if let Some(copy) = &part.copy {
                     (part.talks, part.look) = (copy.finds(&its, &names, self.now), look);
+                    part.cached = true;
                     part.stream = Some(copy.beside());
                 }
             }
@@ -1759,7 +1795,12 @@ impl Desk {
             was.feeds.iter_mut().zip(looked).for_each(|(feed, at)| feed.looked = at);
             was == it
         };
-        let news = others || part.talks != talks || part.look != part.asks || !part.stream.as_ref().is_some_and(same);
+        let news = part.cached
+            || others
+            || part.talks != talks
+            || part.look != part.asks
+            || !part.stream.as_ref().is_some_and(same);
+        part.cached = false;
         if !news {
             part.stream = Some(it);
             return;
@@ -1813,7 +1854,8 @@ impl Desk {
                 let Some(part) = self.came.part(on).filter(|it| it.query == id) else { return };
                 (part.waits, part.next) = (false, next);
                 if let Ok(GotBrain::Stream(it)) = got {
-                    self.came_look(on, it);
+                    let supported = part.asks.way.is_none() || it.ways;
+                    self.came_look(on, if supported { it } else { Stream::default() });
                     self.copies_came(h, on);
                 }
             }

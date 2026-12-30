@@ -155,6 +155,14 @@ pub(crate) fn answer_at(text: &str, at: i64) -> Option<i64> {
         return None;
     }
     let mut parts = words.split([',', '!', '.', '\n']).map(str::trim).filter(|part| !part.is_empty());
+    // A thank-you followed by a signature of up to three words also closes the conversation.
+    let mut signed = parts.clone();
+    if matches!(signed.next(), Some("thanks" | "thank you" | "many thanks" | "thanks a lot" | "thank you very much"))
+        && signed.next().is_some_and(|name| name.split_whitespace().count() <= 3)
+        && signed.next().is_none()
+    {
+        return None;
+    }
     if parts.all(|part| closes.contains(&part) || part.starts_with("thanks for ") || part.starts_with("thank you for "))
     {
         return None;

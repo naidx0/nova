@@ -88,6 +88,9 @@ pub struct Talk {
     /// Author of the newest matching entry, which can differ from the latest writer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hit_mine: Option<bool>,
+    /// Author of the matching entry, which can precede the latest one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_who: Option<String>,
     pub stand: Stand,
     /// Somebody waits for a word of the person.
     pub waits: bool,
@@ -283,6 +286,9 @@ pub fn counted(many: usize) -> String {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stream {
+    /// This engine understands Received, Sent and No Answer.
+    #[serde(default)]
+    pub ways: bool,
     pub feeds: Vec<Feed>,
     pub talks: Vec<Talk>,
     /// There are more like these.

@@ -307,7 +307,13 @@ impl Desk {
         let works = session.as_ref().is_some_and(|it| matches!(it.sign, Sign::Works(_)));
         Line {
             is,
-            who: if it.who.is_empty() { feed } else { &it.who }.into(),
+            who: match it.hit_mine {
+                Some(true) => "You",
+                Some(false) => it.hit_who.as_deref().filter(|name| !name.is_empty()).unwrap_or(feed),
+                None if it.who.is_empty() => feed,
+                None => &it.who,
+            }
+            .into(),
             title: title.into(),
             about: about.into(),
             source: feed.into(),

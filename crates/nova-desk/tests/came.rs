@@ -1217,3 +1217,46 @@ fn a_letter_in_a_box_does_not_need_its_line() {
     let along = w.along(&w.sessions()[0]);
     assert!(along[0].tells.contains("The plums are ripe.") && along[0].tells.contains("> About: Of the Studio"));
 }
+
+#[test]
+fn mail_review_a_sent_match_says_you() {
+    let w = World::new(1);
+    let it = Talk { hit_mine: Some(true), ..talk(1, "Proof", 1) };
+    assert_eq!(w.app.desk.line_of_talk((), &it, "Mail").who, "You");
+}
+
+#[test]
+fn mail_review_older_engines_cannot_supply_direction() {
+    use nova_model::brain::MailWay;
+    let mut w = World::new(1);
+    w.all[0].came_old = true;
+    for way in [MailWay::Received, MailWay::Sent, MailWay::NoAnswer] {
+        w.app.desk.look_for(|it| it.way = Some(way));
+        w.looks();
+        assert!(w.shows().is_empty());
+    }
+}
+
+#[test]
+fn mail_review_an_online_mailbox_supersedes_a_cached_question() {
+    let mut w = World::new(2);
+    w.all[0].came.clear();
+    w.all[1].came = vec![Talk {
+        feed: "slack".into(),
+        kind: Kind::Message,
+        mine: true,
+        answer_at: Some(1),
+        ..talk(1, "Ready?", 1)
+    }];
+    w.all[1].feeds = vec!["slack".into()];
+    w.laptop_sleeps();
+    w.begins_without_the_laptop();
+    w.app.desk.hear(&road(1), Down::Bye { words: "Away".into() });
+    w.app.desk.look_for(|it| it.way = Some(nova_model::brain::MailWay::NoAnswer));
+    w.without_the_laptop();
+    assert_eq!(w.shows(), ["Ready?"]);
+    w.all[0].feeds = vec!["slack".into()];
+    w.app.desk.look_at_came();
+    w.without_the_laptop();
+    assert!(w.shows().is_empty());
+}

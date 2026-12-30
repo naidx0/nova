@@ -64,9 +64,10 @@ fn what_comes_twice_is_there_once_and_who_waits_stands_first() {
     assert_eq!(it.cursor("mail").unwrap(), "2");
     let parts = &seen.feeds.iter().find(|it| it.key == "mail").unwrap().parts;
     assert!(parts.len() == PARTS && parts.iter().sum::<u32>() == 2 && parts[PARTS - 1] == 1 && parts[PARTS - 2] == 1);
-    // The person answers, and nobody waits any more.
+    // The reply moves the conversation to Sent, and nobody waits any more.
     it.put("mail", &[mine("3", "paper", HOUR, "Yes, it is. Shall I bring some?")], None, NOW).unwrap();
-    let seen = all(&it);
+    assert_eq!(which(&it, Which::Open), ["About news"]);
+    let seen = mail_page(&it, "Sent", NOW, "");
     assert!(
         seen.waits == 0
             && seen.talks.iter().any(|it| it.title == "About paper" && it.many == 2 && it.stand == Stand::Seen)
@@ -880,16 +881,20 @@ fn what_is_worth_the_persons_time_is_told_by_the_mailbox_and_by_whom_they_know()
         Came { aside: true, ..marked(true, came("8", "advert", "shop@example.com", 9 * HOUR, "Half the price.")) },
     ];
     it.put("mail", &letters, None, NOW).unwrap();
-    assert_eq!(worth(&it), ["About bank", "About friend", "About known", "About stand", "About stranger"]);
+    // The totals span both lists. Only incoming conversations appear in Open.
+    assert_eq!(worth(&it), ["About bank", "About friend", "About known", "About stranger"]);
+    let sent = mail_page(&it, "Sent", NOW, "");
+    assert_eq!(sent.talks.len(), 1);
+    assert!(sent.talks[0].worth && sent.talks[0].title == "About stand");
     // The view of what is worth it has just these, its number too, and the words that are looked for find all.
     let look = |worth, words: &str| {
         let look = Look { worth, words: words.into(), count: 50, ..Look::default() };
         it.stream(&look, NOW).unwrap()
     };
     let first = look(true, "");
-    assert_eq!((first.talks.len(), first.worth, first.open), (5, 5, 9));
+    assert_eq!((first.talks.len() + sent.talks.len(), first.worth, first.open), (5, 5, 9));
     assert_eq!((first.feeds.iter().find(|it| it.key == "mail").map(|it| (it.worth, it.open))), Some((5, 9)));
-    assert_eq!((look(false, "").talks.len(), look(true, "tips").talks.len()), (9, 1));
+    assert_eq!((look(false, "").talks.len() + sent.talks.len(), look(true, "tips").talks.len()), (9, 1));
     let why = |title: &str| all(&it).talks.into_iter().find(|it| it.title == title).unwrap().why;
     assert_eq!((&*why("About list"), &*why("About stranger")), ("It went to many at once", ""));
 }
@@ -940,7 +945,10 @@ fn what_the_person_called_not_important_waits_for_nobody_when_it_is_read_again()
     let talk = it.waiting().unwrap()[0].id;
     it.is_worth(talk, false, false).unwrap();
     it.put("mail", &[asks("1", 9 * HOUR), asks("2", HOUR)], None, NOW).unwrap();
-    assert_eq!((it.waiting().unwrap().len(), worth(&it)), (0, vec!["About hall".to_string()]));
+    assert_eq!((it.waiting().unwrap().len(), worth(&it)), (0, vec![]));
+    let sent = mail_page(&it, "Sent", NOW, "");
+    assert_eq!(sent.talks.len(), 1);
+    assert!(sent.talks[0].worth && sent.talks[0].title == "About hall");
     // They change their mind, and it can wait for them again.
     it.is_worth(talk, true, false).unwrap();
     it.put("mail", &[asks("3", 0)], None, NOW).unwrap();
@@ -1356,9 +1364,9 @@ fn a_failed_import_stops_at_that_message_and_the_whole_talk_can_be_tried_again()
 fn mail_ways_sent_never_counts_as_news() {
     let (_folder, mut it) = brain();
     assert_eq!(it.put("mail", &[mine("a", "one", 0, "Your call?")], None, NOW).unwrap(), 0);
-    let id = all(&it).talks[0].id;
+    let id = mail_page(&it, "Sent", NOW, "").talks[0].id;
     it.does(&[id], &DoTalk::New, "you", NOW).unwrap();
-    let seen = all(&it);
+    let seen = mail_page(&it, "Sent", NOW, "");
     assert_eq!(seen.talks[0].stand, Stand::Seen);
     assert_eq!(seen.waits, 0);
     assert_eq!(json!(seen.talks[0])["mine"], true);
@@ -1418,18 +1426,18 @@ fn mail_ways_direction_survives_reopening_and_a_late_model_answer() {
     it.put("mail", &[mine("b", "one", 0, "The proof is ready.")], None, NOW).unwrap();
     let verdict = json!({"letters":[{"n":1,"worth":false}]});
     assert_eq!(it.judges(&verdict, &shown).unwrap(), 0);
-    let id = all(&it).talks[0].id;
+    let id = mail_page(&it, "Sent", NOW, "").talks[0].id;
     it.does(&[id], &DoTalk::Later(NOW + HOUR), "you", NOW).unwrap();
     it.wake(NOW + HOUR).unwrap();
-    assert_eq!(all(&it).talks[0].stand, Stand::Seen);
+    assert_eq!(mail_page(&it, "Sent", NOW, "").talks[0].stand, Stand::Seen);
     drop(it);
     let file = folder.path().join("brain.db");
     let db = rusqlite::Connection::open(&file).unwrap();
-    db.execute_batch("DROP INDEX IF EXISTS talks_direction; ALTER TABLE talks DROP COLUMN mine; UPDATE talks SET stand = 0, waits = 1;").unwrap();
+    db.execute_batch("DROP INDEX IF EXISTS talks_direction; DROP INDEX IF EXISTS talks_sent; ALTER TABLE talks DROP COLUMN mine; UPDATE talks SET stand = 0, waits = 1;").unwrap();
     drop(db);
     let mut it = Brain::open(&file).unwrap();
     assert_eq!(it.cursor("mail").unwrap(), "cursor");
-    let page = all(&it);
+    let page = mail_page(&it, "Sent", NOW, "");
     assert_eq!((page.waits, page.talks[0].stand), (0, Stand::Seen));
     assert_eq!(json!(page.talks[0])["mine"], true);
     it.gone("mail", &[], &["b".into()]).unwrap();
@@ -1486,11 +1494,112 @@ fn mail_ways_sent_folder_confirms_an_alias_in_either_order() {
             let copy = Came { mine, ..came("a", "thread", "alias", HOUR, "Ready?") };
             it.put("mail", &[copy], None, NOW).unwrap();
         }
-        let talk = &all(&it).talks[0];
+        let talk = &mail_page(&it, "Sent", NOW, "").talks[0];
         assert_eq!(talk.stand, Stand::Seen);
         assert_eq!(json!(talk)["mine"], true);
         assert!(it.talk(talk.id).unwrap().0[0].mine);
     }
+}
+
+#[test]
+fn mail_review_search_limit_is_per_direction() {
+    for own in [false, true] {
+        let (_folder, mut it) = brain();
+        let messages = (0..=2000).map(|n| Came {
+            mine: if n == 0 { own } else { !own },
+            ..came(&n.to_string(), "thread", "other", n, "Quartz")
+        });
+        it.put_messages("mail", messages, None, NOW).unwrap();
+        assert_eq!(mail_page(&it, if own { "Sent" } else { "Received" }, NOW, "Quartz").talks.len(), 1);
+    }
+}
+
+#[test]
+fn mail_review_counts_follow_wake_undo_and_joins() {
+    let (_folder, mut it) = brain();
+    let db = rusqlite::Connection::open(it.file()).unwrap();
+    let check = || {
+        let rows = |sql: &str| {
+            db.prepare(sql)
+                .unwrap()
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        let dims = "feed,stand,waits,bulk,machine,worth,brief";
+        assert_eq!(
+            rows(&format!("SELECT json_array({dims}),n FROM counts WHERE n<>0 ORDER BY 1")),
+            rows(&format!("SELECT json_array({dims}),count(*) FROM talks GROUP BY {dims} ORDER BY 1"))
+        );
+    };
+    it.put("mail", &[mine("a", "one", 0, "Ready?")], None, NOW).unwrap();
+    let id = mail_page(&it, "Sent", NOW, "").talks[0].id;
+    it.does(&[id], &DoTalk::Later(NOW + HOUR), "you", NOW).unwrap();
+    it.wake(NOW + HOUR).unwrap();
+    check();
+    let batch = it.does(&[id], &DoTalk::Done, "you", NOW).unwrap();
+    it.undo(batch, None).unwrap();
+    check();
+    let reply = judged("b", "two", "other", HOUR, "Ready?");
+    it.put("mail", std::slice::from_ref(&reply), None, NOW).unwrap();
+    it.joins(id, &[reply], NOW).unwrap();
+    assert_eq!(mail_page(&it, "Sent", NOW, "").talks[0].stand, Stand::Seen);
+    check();
+}
+
+#[test]
+fn mail_review_removing_a_reply_restores_the_original_flags() {
+    for auto in [true, false] {
+        for sent_bulk in [false, true] {
+            let (_folder, mut it) = brain();
+            it.put(
+                "mail",
+                &[
+                    Came { bulk: sent_bulk, ..mine("a", "one", HOUR, "Ready?") },
+                    Came {
+                        auto: auto && !sent_bulk,
+                        bulk: !auto && !sent_bulk,
+                        ..came("b", "one", "other", 0, "Later")
+                    },
+                ],
+                None,
+                NOW,
+            )
+            .unwrap();
+            it.gone("mail", &[], &["b".into()]).unwrap();
+            assert_eq!(mail_page(&it, "NoAnswer", NOW, "").talks.is_empty(), sent_bulk);
+        }
+    }
+}
+
+#[test]
+fn mail_review_alias_search_is_independent_of_order() {
+    for first in [true, false] {
+        let (_folder, mut it) = brain();
+        for own in [first, !first] {
+            let copy = if own { mine("a", "one", 0, "Ready?") } else { came("a", "one", "quartz", 0, "Ready?") };
+            it.put("mail", &[copy], None, NOW).unwrap();
+        }
+        assert!(mail_page(&it, "Sent", NOW, "quartz").talks.is_empty());
+    }
+}
+
+#[test]
+fn mail_review_matching_author_is_not_the_last_author() {
+    let (_folder, mut it) = brain();
+    it.put("mail", &[came("a", "one", "first", HOUR, "Quartz"), came("b", "one", "second", 0, "Gold")], None, NOW)
+        .unwrap();
+    assert_eq!(json!(mail_page(&it, "Received", NOW, "Quartz").talks[0])["hit_who"], "first");
+}
+
+#[test]
+fn mail_review_signed_thanks_close_a_conversation() {
+    let (_folder, mut it) = brain();
+    for text in ["Thanks, AB", "Thank you!\nAB CD", "Many thanks, AB CD EF"] {
+        it.put("mail", &[mine(text, text, 50 * HOUR, text)], None, NOW).unwrap();
+    }
+    assert!(mail_page(&it, "NoAnswer", NOW, "").talks.is_empty());
 }
 
 /// Whom it went to is named, a cleared conversation is still there, and the other lists hold only what came.
@@ -1522,4 +1631,17 @@ fn what_was_sent_names_whom_and_stays_when_it_is_cleared() {
     it.put("mail", &[came("5", "plums", "ada@example.com", HOUR, "Yes.")], None, NOW).unwrap();
     assert_eq!(which(&it, Which::Open), ["About plums", "About till"]);
     assert_eq!(sent(&it).len(), 1);
+}
+
+#[test]
+fn mail_ways_received_hit_keeps_the_sent_question_and_its_author_distinct() {
+    let (_folder, mut it) = brain();
+    let messages = [came("a", "paper", "Ada", HOUR, "Quartz"), mine("b", "paper", 0, "Ready?")];
+    it.put("mail", &messages, None, NOW).unwrap();
+    let page = mail_page(&it, "Received", NOW, "Quartz");
+    let row = &page.talks[0];
+    assert_eq!(
+        (row.mine, row.answer_at, row.hit_mine, row.hit_who.as_deref()),
+        (true, Some(NOW), Some(false), Some("ada"))
+    );
 }

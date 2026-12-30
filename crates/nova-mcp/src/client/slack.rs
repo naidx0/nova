@@ -265,7 +265,7 @@ impl Address {
         // The same post may be in several searches. Keep standalone posts too, even without a reply.
         for what in [format!("with:<@{me}>"), "to:me".into(), format!("<@{me}>"), "from:me".into()] {
             let (found, rest) = self.finds(&format!("{what} after:{day}"), MOST).await?;
-            more |= rest;
+            more |= rest && what != "from:me";
             let news = found.into_iter().filter(|(it, _)| at(text(it, "ts")) >= since);
             all.extend(news.map(|it| ((it.1.clone(), text(&it.0, "ts").to_owned()), it)));
         }

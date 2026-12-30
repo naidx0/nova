@@ -66,8 +66,6 @@ const TURNS: &str = "
          old.worth, old.why, old.brief, old.mine, old.answer_at) IS NOT
         (new.stand, new.until, new.at, new.many, new.person, new.line, new.title, new.waits, new.bulk, new.url, new.thing, new.topic,
          new.worth, new.why, new.brief, new.mine, new.answer_at) BEGIN SELECT turned(); END;
-    CREATE TEMP TRIGGER quiet AFTER UPDATE ON main.talks WHEN new.mine AND (new.stand = 0 OR new.waits)
-        BEGIN UPDATE talks SET stand = max(stand, 1), waits = 0 WHERE id = new.id; END;
     CREATE TEMP TRIGGER e1 AFTER INSERT ON main.entries BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER e2 AFTER DELETE ON main.entries BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER e3 AFTER UPDATE OF text, mine ON main.entries WHEN old.text <> new.text OR old.mine <> new.mine BEGIN SELECT turned(); END;
@@ -297,6 +295,7 @@ fn talk(row: &rusqlite::Row<'_>) -> Result<Talk> {
         mine: row.get(18)?,
         answer_at: row.get(19)?,
         hit_mine: None,
+        hit_who: None,
         stand: stand(row.get(8)?),
         waits: row.get(9)?,
         bulk: row.get(10)?,
@@ -365,22 +364,34 @@ fn entry_goes(w: &Transaction<'_>, id: i64) -> Result<()> {
 
 /// It says what its last message says. With none it goes.
 fn latest(w: &Transaction<'_>, talk: i64) -> Result<()> {
-    let last: Option<(Ms, String, bool)> = w
-        .prepare_cached("SELECT at, text, mine FROM entries WHERE talk = ? ORDER BY at DESC, id DESC LIMIT 1")?
-        .query_row([talk], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+    let last = w
+        .prepare_cached(
+            "SELECT at, text, mine, bulk, machine FROM entries WHERE talk = ? ORDER BY at DESC, id DESC LIMIT 1",
+        )?
+        .query_row([talk], |r| {
+            Ok((
+                r.get::<_, Ms>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+                r.get::<_, Option<bool>>(3)?,
+                r.get::<_, Option<bool>>(4)?,
+            ))
+        })
         .optional()?;
-    let Some((at, text, mine)) = last else {
+    let Some((at, text, mine, bulk, machine)) = last else {
         return talk_goes(w, talk);
     };
     let title: String = w.query_row("SELECT title FROM talks WHERE id = ?", [talk], |r| r.get(0))?;
     let words = preview::line(&text, &title);
     w.prepare_cached(
-        "UPDATE talks SET many = (SELECT count(*) FROM entries WHERE talk = ?1), waits = CASE WHEN line = ?3 THEN waits ELSE 0 END,
-         at = ?2, line = ?3, mine = ?4, answer_at = CASE WHEN ?4 AND NOT bulk AND NOT machine THEN ?5 END,
+        "UPDATE talks SET many = (SELECT count(*) FROM entries WHERE talk = ?1), stand = max(stand, ?4),
+         waits = waits AND NOT ?4 AND line = ?3,
+         at = ?2, line = ?3, mine = ?4, bulk = coalesce(?6, bulk), machine = coalesce(?7, machine),
+         answer_at = CASE WHEN ?4 AND NOT ?6 AND NOT ?7 AND feed IN (SELECT key FROM feeds WHERE kind IN ('mail','message')) THEN ?5 END,
          person = (SELECT person FROM entries WHERE talk = ?1 AND mine = 0 ORDER BY at DESC, id DESC LIMIT 1)
          WHERE id = ?1",
     )?
-    .execute(params![talk, at, words, mine, mine.then(|| rules::answer_at(&text, at)).flatten()])
+    .execute(params![talk, at, words, mine, mine.then(|| rules::answer_at(&text, at)).flatten(), bulk, machine])
     .map(drop)
 }
 
@@ -460,6 +471,18 @@ impl Brain {
                  UPDATE talks SET answer_at = (SELECT answer_at(text, at) FROM entries WHERE talk = talks.id
                      ORDER BY at DESC, id DESC LIMIT 1)
                  WHERE mine AND NOT bulk AND NOT machine AND feed IN (SELECT key FROM feeds WHERE kind IN ('mail','message'));
+                 COMMIT;",
+            )?;
+        }
+        // Before this only the latest letter had flags. Unknown letters stay out of No Answer until fetched.
+        if db
+            .query_row("SELECT count(*) = 0 FROM pragma_table_info('entries') WHERE name = 'bulk'", [], |r| r.get(0))?
+        {
+            db.execute_batch(
+                "BEGIN; ALTER TABLE entries ADD COLUMN bulk INTEGER;
+                 ALTER TABLE entries ADD COLUMN machine INTEGER;
+                 UPDATE entries SET (bulk, machine) = (SELECT bulk, machine FROM talks WHERE id = entries.talk)
+                 WHERE id IN (SELECT (SELECT id FROM entries WHERE talk = talks.id ORDER BY at DESC, id DESC LIMIT 1) FROM talks);
                  COMMIT;",
             )?;
         }
@@ -648,19 +671,22 @@ impl Brain {
                     w.last_insert_rowid()
                 }
             };
+            let robot = it.auto || machine(&it.handle);
             let new = w
                 .prepare_cached(
-                    "INSERT INTO entries (talk, feed, ext, person, mine, at, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                    "INSERT INTO entries (talk, feed, ext, person, mine, at, text, bulk, machine) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                      ON CONFLICT (feed, ext) DO NOTHING",
                 )?
-                .execute(params![id, feed, it.ext, who, it.mine, it.at, text])?
+                .execute(params![id, feed, it.ext, who, it.mine, it.at, text, it.bulk, robot])?
                 > 0;
             // A copy from the inbox may have an alias. The Sent folder is stronger evidence in either order.
+            let mut corrected = false;
             if !new && kind == Kind::Mail {
                 let (mine, at): (bool, Ms) = w
                     .prepare_cached("SELECT mine, at FROM entries WHERE feed = ? AND ext = ?")?
                     .query_row(params![feed, it.ext], |r| Ok((r.get(0)?, r.get(1)?)))?;
                 if it.mine && !mine {
+                    corrected = true;
                     w.prepare_cached("UPDATE entries SET mine = 1, person = NULL WHERE feed = ? AND ext = ?")?
                         .execute(params![feed, it.ext])?;
                 }
@@ -673,8 +699,8 @@ impl Brain {
             let it = message.as_ref();
             let text = cut(&it.text, LONG);
             let other = !new
-                && w.prepare_cached("UPDATE entries SET text = ?3 WHERE feed = ?1 AND ext = ?2 AND text <> ?3")?
-                    .execute(params![feed, it.ext, text])?
+                && w.prepare_cached("UPDATE entries SET text = ?3, bulk = ?4, machine = ?5 WHERE feed = ?1 AND ext = ?2 AND (text, bulk, machine) IS NOT (?3, ?4, ?5)")?
+                    .execute(params![feed, it.ext, text, it.bulk, robot])?
                     > 0;
             let mut whom = None;
             if new && it.mine && !agent {
@@ -715,7 +741,6 @@ impl Brain {
             };
             let mut ruled = None;
             if new || latest || now_stands.is_some() {
-                let robot = it.auto || machine(&it.handle);
                 let answer_at = if latest && it.mine && matches!(kind, Kind::Mail | Kind::Message) && !it.bulk && !robot
                 {
                     rules::answer_at(text, it.at)
@@ -733,7 +758,7 @@ impl Brain {
                     "UPDATE talks SET many = many + ?2, url = coalesce(?3, url), thing = coalesce(?4, thing), space = coalesce(?5, space),
                      bulk = CASE WHEN ?10 THEN ?6 ELSE bulk END, machine = CASE WHEN ?10 THEN ?7 ELSE machine END,
                      title = CASE WHEN ?8 = '' OR NOT ?10 THEN title ELSE ?8 END,
-                     stand = coalesce(?9, stand), until = CASE WHEN ?9 IS NULL THEN until END,
+                     stand = max(coalesce(?9, stand), CASE WHEN ?10 THEN ?20 ELSE mine END), until = CASE WHEN ?9 IS NULL THEN until END,
                      at = CASE WHEN ?10 AND ?15 THEN ?11 ELSE at END, person = CASE WHEN ?10 THEN coalesce(?12, person, ?22) ELSE coalesce(person, ?22) END,
                      line = CASE WHEN ?10 THEN ?13 ELSE line END, mine = CASE WHEN ?10 THEN ?20 ELSE mine END,
                      answer_at = CASE WHEN ?10 THEN ?21 ELSE answer_at END,
@@ -776,7 +801,7 @@ impl Brain {
             if had.is_some_and(|it| it.3) {
                 w.prepare_cached(&format!("{INDEX} WHERE e.talk = ? ORDER BY e.at DESC LIMIT 200"))?.execute([id])?;
             }
-            if new || other {
+            if new || other || corrected {
                 w.prepare_cached(&format!("{INDEX} WHERE e.feed = ? AND e.ext = ?"))?.execute([feed, &it.ext])?;
             }
             fresh += usize::from(new && !it.mine);
@@ -846,7 +871,7 @@ impl Brain {
         }
         if !from.is_empty() {
             from.iter().chain([&id]).try_for_each(|it| latest(&w, *it))?;
-            w.execute("UPDATE talks SET waits = ?2 WHERE id = ?1", params![id, newest.1])?;
+            w.execute("UPDATE talks SET waits = ?2 AND NOT mine WHERE id = ?1", params![id, newest.1])?;
         }
         w.commit()
     }
@@ -1035,7 +1060,7 @@ impl Brain {
 
     /// What was put away until now is there again.
     pub fn wake(&mut self, now: Ms) -> Result<usize> {
-        self.db.execute("UPDATE talks SET stand = 0, until = NULL WHERE stand = 2 AND until <= ?", [now])
+        self.db.execute("UPDATE talks SET stand = mine, until = NULL WHERE stand = 2 AND until <= ?", [now])
     }
 
     /// The first word when it is the name of a place or of a kind of them, and what is looked for there.
@@ -1183,14 +1208,14 @@ impl Brain {
             return Ok(String::new());
         }
         let direction = match look.way {
-            Some(MailWay::Received) => "WHERE e.mine = 0",
-            Some(MailWay::Sent) => "WHERE e.mine = 1",
+            Some(MailWay::Received) => "AND e.mine = 0",
+            Some(MailWay::Sent) => "AND e.mine = 1",
             _ => "",
         };
         Ok(format!(
-            "WITH hits AS MATERIALIZED (SELECT e.talk, e.mine, e.at, e.id FROM
-             (SELECT rowid FROM words WHERE words MATCH ? ORDER BY rowid DESC LIMIT 2000) w
-             JOIN entries e ON e.id = w.rowid {direction}) "
+            "WITH hits AS MATERIALIZED (SELECT e.talk, e.mine, e.at, e.id, e.person FROM
+             words CROSS JOIN entries e ON e.id = words.rowid
+             WHERE words MATCH ? {direction} ORDER BY words.rowid DESC LIMIT 2000) "
         ))
     }
 
@@ -1211,7 +1236,8 @@ impl Brain {
         } else {
             Cow::Owned(TALK.replace(
                 " FROM talks",
-                ", (SELECT mine FROM hits WHERE talk = t.id ORDER BY at DESC, id DESC LIMIT 1) FROM talks",
+                ", (SELECT mine FROM hits WHERE talk = t.id ORDER BY at DESC, id DESC LIMIT 1),
+                   (SELECT name FROM people WHERE id = (SELECT person FROM hits WHERE talk = t.id ORDER BY at DESC, id DESC LIMIT 1)) FROM talks",
             ))
         };
         let sql = format!("{hits}{select} WHERE {ways} AND ({fits} OR t.id = ?) ORDER BY {order} LIMIT ?");
@@ -1224,6 +1250,7 @@ impl Brain {
                 let mut it = talk(row)?;
                 if !hits.is_empty() {
                     it.hit_mine = Some(row.get(21)?);
+                    it.hit_who = row.get(22)?;
                 }
                 Ok(it)
             })?
@@ -1231,6 +1258,7 @@ impl Brain {
         let more = talks.len() > count;
         talks.truncate(count);
         let mut many = Stream {
+            ways: true,
             feeds: self.feeds(now)?,
             talks,
             more,
@@ -1549,7 +1577,7 @@ impl Brain {
                     .execute(params![batch, talk, stand, until])?;
                 if later == 0 {
                     w.prepare_cached(
-                        "UPDATE talks SET stand = ?2, until = ?3 WHERE id = ?1 AND stand = coalesce(?4, stand)",
+                        "UPDATE talks SET stand = max(?2, mine), until = ?3 WHERE id = ?1 AND stand = coalesce(?4, stand)",
                     )?
                     .execute(params![talk, stand, until, set.0])?;
                 }
