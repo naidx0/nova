@@ -75,9 +75,15 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
 pub fn moves(doc: &mut Document, glass: NodeId) {
     let Some(place) = doc.parent(glass) else { return };
     let lines = doc.query_all_in(glass, ".waits-one").unwrap_or_default();
+    let was = doc.take_state::<Stood>(glass).unwrap_or_default();
+    // Reveal an arrival once, even when the list is already at its height limit.
+    if !lines.iter().copied().eq(was.0.iter().map(|it| it.0))
+        && let Some(&line) = lines.iter().rev().find(|line| !was.0.iter().any(|it| it.0 == **line))
+    {
+        doc.scroll_into_view_within(line, glass, ScrollBlock::Nearest);
+    }
     let now: Vec<_> = lines.iter().map(|it| (*it, doc.offset_in(*it, glass).y, doc.box_size(*it).h)).collect();
     let high = doc.box_size(place).h;
-    let was = doc.take_state::<Stood>(glass).unwrap_or_default();
     let grew = high - was.1;
     // What comes with a key is there at once. What is read goes by itself, whoever typed last.
     let still = doc.reduced_motion || grew > 0.0 && doc.has_class(doc.root(), "by-key");
