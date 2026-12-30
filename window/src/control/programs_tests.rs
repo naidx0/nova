@@ -72,6 +72,7 @@ fn a_program_comes_in_is_seen_and_loses_it_all_with_one_press() {
     s.until("who asks", |s| !s.all(".program-asks").is_empty());
     let says = s.says(".program-asks");
     assert!(says.contains("My editor") && says.contains(&code), "{says}");
+    assert!(says.contains("neither your Inbox nor your connected services"), "who says yes does not read what it gets: {says}");
     press(&mut s, ".program-asks .program-yes");
     let Reply::Key { key, .. } = takes(&mut s, &asks) else { panic!("no key came") };
     s.until("it is in", |s| s.all(".program-one").len() == 1 && s.all(".program-asks").is_empty());
