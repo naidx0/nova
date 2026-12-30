@@ -655,6 +655,7 @@ impl Doc for Window {
         self.ui.toggle_class(self.root, "unseen", hidden);
         self.ui.toggle_class(self.root, "no-light", self.rate.slow(self.ui.now));
         (self.nova.unseen, self.nova.undrawn) = (self.rate.behind, hidden);
+        self.nova.rests = crate::pace::rests(&self.ui);
         if self.nova.unseen {
             plugs::hurries(&self.nova);
         }

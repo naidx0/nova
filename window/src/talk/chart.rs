@@ -764,15 +764,16 @@ mod tests {
         let mut s = with_table(|data| std::fs::write(data.join("agents.json"), crowd(many).to_string()).unwrap());
         s.until("a model", |s| !s.all(".model").is_empty());
         s.press(".model");
-        s.until("its dots", |s| !s.all(".chart-dot").is_empty());
-        s.run(200.0);
         let is = |s: &Screen, it| {
             s.window
                 .ui
                 .attr(it, "aria-label")
                 .is_some_and(|it| it.text().is_some_and(|it| it.starts_with("Opus 5.6, High")))
         };
-        let opus = s.all(".chart-dot").into_iter().find(|it| is(&s, *it)).unwrap();
+        let opus = |s: &Screen| s.all(".chart-dot").into_iter().find(|it| is(s, *it));
+        s.until("its dot", |s| opus(s).is_some());
+        s.run(200.0);
+        let opus = opus(&s).unwrap();
         s.press_with(opus, PointerButton::Primary);
         s.window.nova.act(|d| d.take_effort(2));
         s.over_nothing();

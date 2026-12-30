@@ -150,9 +150,10 @@ fn who_comes_back_to_an_answer_that_grows_sees_all_that_is_there() {
     let mut s = Screen::new();
     s.say("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    let thing = s.window.nova.here().unwrap();
+    assert_eq!(s.window.nova.flow.agent(thing), Some("pretend"), "it knows whose words these are");
     s.window.nova.by_itself();
     hears(&mut s, [Body::Words { text: "It begins. ".into(), done: false }]);
-    let thing = s.window.nova.here().unwrap();
     let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
     let line = "The reader takes a piece as soon as it is there and never waits for a second one of them. ";
     let mut long = "It begins. ".len();
@@ -272,4 +273,27 @@ fn what_is_marked_stays_so_while_the_answer_grows() {
     s.window.nova.hear(nova_desk::HERE, vec![Down::Grow { thing, item, at: begins.len() as u64, text }]);
     s.until("all of it", |s| s.says(".answer").contains("over yet"));
     assert_eq!(stencil_ui::input::selection_text(&s.window.ui), "Payments");
+}
+
+/// Of a link the first word of its name is there before the others, and its address comes last.
+#[test]
+fn a_link_that_is_not_whole_yet_is_pressed() {
+    let mut s = Screen::new();
+    s.say("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    s.window.nova.by_itself();
+    let begins = "Not [the hours](gone/hours.md) but [the";
+    hears(&mut s, [Body::Words { text: begins.into(), done: false }]);
+    let thing = s.window.nova.here().unwrap();
+    let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
+    let ((x, y), button) = (s.middle(s.one(".answer a.link-comes")), PointerButton::Primary);
+    let (pointer, mods) = (Pointer::default(), Modifiers::default());
+    s.does(InputEvent::PointerMove { x, y, pointer, mods });
+    s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+    let text = " notes](gone/notes.md) and more".into();
+    s.window.nova.hear(nova_desk::HERE, vec![Down::Grow { thing, item, at: begins.len() as u64, text }]);
+    s.until("its address", |s| s.all(".answer a.link-comes").is_empty() && s.says(".answer").contains("more"));
+    s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    s.run(64.0);
+    assert!(s.text().contains("notes.md is not there"), "the press was lost: {}", s.says(".answer"));
 }

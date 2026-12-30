@@ -7,7 +7,7 @@ use crate::{
     Host,
     acts::perform,
     loops,
-    tidy::{Around, Piece, Programs, stays},
+    stays::{Around, Piece, Programs, stays},
     uses,
 };
 use nova_agents::runs;

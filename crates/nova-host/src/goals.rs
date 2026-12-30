@@ -170,7 +170,7 @@ pub fn fails(w: &mut Write, thing: ThingId, why: &str) -> Result<()> {
 fn turns_to(w: &mut Write, thing: ThingId, when: impl Fn(&Goal) -> bool, to: Stage) -> Result<()> {
     let Some(mut it) = w.thing(thing)? else { return Ok(()) };
     let Some(goal) = it.goal.as_mut().filter(|goal| when(goal)) else { return Ok(()) };
-    goal.is = to;
+    (goal.is, goal.since) = (to, None);
     w.put_thing(it)
 }
 
@@ -354,9 +354,24 @@ impl Host {
         Ok(None)
     }
 
+    /// Since when its command runs now, or that it does not.
+    pub fn goal_runs(self: &Arc<Self>, thing: ThingId, since: Option<Ms>) -> Result<()> {
+        self.write(Keep::Soon, |w| {
+            let Some(mut it) = w.thing(thing)? else { return Ok(()) };
+            let Some(goal) = it.goal.as_mut().filter(|goal| goal.since != since) else { return Ok(()) };
+            // Stopped meanwhile it has no time any more.
+            if since.is_some() && goal.is != Stage::Works {
+                return Ok(());
+            }
+            goal.since = since;
+            w.put_thing(it)
+        })
+    }
+
     /// It has run. What got worse goes back, and then comes the end, a question or the next turn.
     pub fn goal_came(self: &Arc<Self>, thing: ThingId, out: String, code: Option<i32>, took: Ms) -> Result<()> {
         let Some((it, mut goal, mut behind)) = self.write(Keep::Soon, |w| at(w, thing))? else { return Ok(()) };
+        goal.since = None;
         let plan = self.plan_of(&it);
         behind.uses(plan.as_ref());
         let ok = code == Some(0);

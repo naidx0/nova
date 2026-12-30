@@ -621,6 +621,9 @@ impl Terminal {
                 self.copies();
                 self.changed();
                 self.types();
+                if let Some(host) = self.host.upgrade() {
+                    host.terminal_shows(self.thing);
+                }
                 bytes.clear();
                 if let Some(live) = &self.live {
                     let _ = live.empty.send(bytes);
