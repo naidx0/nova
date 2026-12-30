@@ -369,10 +369,7 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
     let (on, off): (Vec<&In>, Vec<&In>) = it.projects.iter().partition(|p| p.on);
     let (state, place) = match (id, &on[..]) {
         (SkillId::Project(_), [one]) => (connected::only(&one.name), place),
-        (SkillId::Home(_), [_, ..]) if off.is_empty() => {
-            let on = if place.is_empty() { "this computer" } else { place };
-            (format!("On {on}, in all projects"), "")
-        }
+        (SkillId::Home(_), [_, ..]) if off.is_empty() => ("In all projects".into(), place),
         _ => {
             let on: Vec<_> = on.iter().map(|p| &*p.name).collect();
             let off: Vec<_> = off.iter().map(|p| &*p.name).collect();
