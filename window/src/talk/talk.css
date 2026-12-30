@@ -368,6 +368,19 @@
 .hop-names { flex: 0 1 auto; max-width: 45%; color: var(--words2); }
 .hop-more { flex: none; margin-left: -2px; color: var(--words2); }
 .hop-says { flex: 1 1 0; }
+.hop-line { position: relative; flex: 1 1 0; min-width: 0; height: 22px; overflow: hidden; }
+.hop-line > .hop-says { position: absolute; inset: 0; line-height: 22px; animation: hop-comes var(--slides) var(--lands); }
+.hop-line > .hop-says.bye { opacity: 0; transform: translateY(-20px); transition: transform var(--slides) var(--lands), opacity var(--slides) var(--lands); }
+@keyframes hop-comes { from { opacity: 0; transform: translateY(20px); } }
+.hop-many { flex: none; font: var(--second); color: var(--words3); }
+.hop-many:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--words); }
+.hop-never { color: var(--bad); }
+.hop-one + .hop-one { margin-top: 12px; }
+.hop-every { margin: 10px 0 0 -8px; font: var(--second); color: var(--words3); }
+.hop-every:hover { color: var(--words); }
+.hop-by > .hop-all { margin-left: auto; }
+.hop-by { display: flex; align-items: center; gap: 10px; margin: 0; font: var(--second); color: var(--words3); }
+.hop-when:empty { display: none; }
 .hop-when { flex: none; display: flex; gap: 5px; margin-left: auto; font: var(--second); color: var(--words3); }
 .hop-when .clock { min-width: 11em; text-align: left; }
 .hops .work-line { flex: 1; width: 100%; }
@@ -504,10 +517,7 @@
 :is(.thought, .thinks-now) .answer .md :is(h1, h2, h3, h4, .titled, .leads, strong, em, code:not(.link-to)) { color: inherit; }
 /* What it thinks now, where its answer will stand. The newest lines are in sight. */
 .thinks-now { display: flex; padding: 3px 0 11px; color: var(--words3); cursor: default; }
-.thinks-now > .ico { flex: none; width: 15px; height: 15px; margin-top: 3.5px; opacity: 0; transition: opacity var(--comes) var(--lands); }
-.thinks-now.has-words > .ico { opacity: 1; }
 .thinks-now:not(.has-words) { padding: 0; }
-.thinks-now:not(.has-words) > .ico { display: none; }
 .thinks-clip { position: relative; flex: 1; min-width: 0; height: var(--high, 0px); overflow: hidden; }
 .thinks-clip.goes-up { mask-image: linear-gradient(to bottom, transparent, #000 22px); }
 .thinks-now.open .thinks-clip { mask-image: none; }

@@ -308,7 +308,7 @@ pub fn rail(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
         </div>
         <h3 class="rail-head">"Kept"</h3>
         <div class="rail-part">
-            <div>{|doc: &mut Document, at| place(doc, at, &Place { id: "came-memory".into(), name: "Memory", site: "", many: knows, on: apart(Only::Memory), title: "What Nova knows".into(), wrong: false }, icon(Icon::Brain), |n| part(n, Only::Memory, Which::Open))}</div>
+            <div>{|doc: &mut Document, at| place(doc, at, &Place { id: "came-memory".into(), name: "Memory", site: "", many: knows, on: apart(Only::Memory), title: "What Nova knows".into(), wrong: false }, icon(Icon::Memories), |n| part(n, Only::Memory, Which::Open))}</div>
             <div>{|doc: &mut Document, at| place(doc, at, &Place { id: "came-library".into(), name: "Library", site: "", many: 0, on: apart(Only::Library), title: String::new(), wrong: false }, icon(Icon::Folder), |n| part(n, Only::Library, Which::Open))}</div>
         </div>
     </nav>)

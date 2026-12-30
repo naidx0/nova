@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use crate::{
     View,
     chat::{Chat, File, Made, Part, RowId, State, read_picture, was_stopped},
-    hops::Passed,
+    hops::Talk,
     words,
 };
 use nova_model::{
@@ -36,10 +36,9 @@ pub enum Is<'a> {
         live: bool,
     },
     Work(Line<'a>),
-    /// What agents said to each other. `whole`: all of it, where it was heard. A press opens that.
+    /// What agents said to each other in one turn, a line for each other session that stands here. Open it has all of it.
     Passed {
-        all: Vec<Passed<'a>>,
-        whole: &'a str,
+        all: Vec<Talk<'a>>,
         open: bool,
     },
     /// Those that one turn put on some work, as `Desk::job` tells. A press opens it.
@@ -335,7 +334,8 @@ fn wants<'a>(tool: &'a Tool, target: &'a str) -> Line<'a> {
     Line {
         tool: Some(tool),
         verb: words::verb(tool, CallState::Running),
-        thing: words::short(tool, target),
+        // Who is asked for leave sees what it is for.
+        thing: if *tool == Tool::Search { target.into() } else { words::short(tool, target) },
         whole: target,
         ..Line::default()
     }
@@ -684,8 +684,8 @@ impl Chat {
             None => match &item.body {
                 Body::Ended(ended) if slot.id.part == Part::Made => Is::Made(ended),
                 _ => {
-                    let letters = if self.nova { None } else { crate::hops::told(item, self.is_open(slot.id)) };
-                    letters.unwrap_or_else(|| is(item, self.thing, sending(item), wall))
+                    let talks = self.talks_at(item, self.is_open(slot.id));
+                    talks.unwrap_or_else(|| is(item, self.thing, sending(item), wall))
                 }
             },
         };

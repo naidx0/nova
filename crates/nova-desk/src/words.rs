@@ -493,12 +493,29 @@ pub fn short(tool: &Tool, target: &str) -> String {
         }
         Tool::Read | Tool::Write => plugs::called(target).into(),
         Tool::Run => command(target),
+        Tool::Search => searched(target),
         Tool::Agent => nova_model::short_job(target.lines().next().unwrap_or("").trim()),
         Tool::Web => {
             let it = target.lines().next().unwrap_or("").trim();
             without_scheme(it).unwrap_or(it).into()
         }
         _ => by_name(target.lines().next().unwrap_or("").trim()),
+    }
+}
+
+/// How much two sessions said to each other in one turn.
+pub fn messages(many: usize) -> String {
+    self::many(many, "message", "messages")
+}
+
+/// "the code for getApiKey". A pattern of signs says nothing to a person, so it is only "the code", and stands under the line.
+fn searched(target: &str) -> String {
+    let what = target.trim();
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-');
+    if what.contains(char::is_alphanumeric) && what.chars().all(plain) {
+        format!("the code for {what}")
+    } else {
+        "the code".into()
     }
 }
 

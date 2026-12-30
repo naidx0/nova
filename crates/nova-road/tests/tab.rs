@@ -1541,8 +1541,8 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
     assert_eq!(
         passed,
         [
-            json!({"answer":false, "between":"To Reads the till", "says":"Say where it charges twice"}),
-            json!({"answer":true, "between":"From a session that is gone", "says":"In pay.ts, line 41"}),
+            // What it asked and the answer are one line with the newest of the two. It is gone, and still has its name.
+            json!({"answer":true, "between":"Reads the till", "says":"In pay.ts, line 41", "stands":"2 messages"}),
             json!({"answer":false, "between":"To Till, Prices", "more":"and 1 more", "says":"Leave out the tea"}),
         ]
     );
@@ -1612,7 +1612,9 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
         [(902, Sent::Waiting, "Not delivered yet", json!(id)), (903, Sent::TakenBack, "Cancelled", Value::Null)]
     {
         phone.desk.hear("web", Down::Items { thing, rev, items: vec![late(rev, sent)], older: None, anew: false });
-        let row = phone.screen()["rows"].as_array().unwrap().last().unwrap().clone();
+        // In the row of all that this one wrote in the turn.
+        let rows = phone.screen()["rows"].as_array().unwrap().clone();
+        let row = rows.iter().find(|it| it["passed"][0]["between"] == "Reads the till").unwrap();
         assert_eq!((&row["passed"][0]["stands"], &row["passed"][0]["cancels"]), (&json!(stands), &cancels), "{row}");
     }
 }

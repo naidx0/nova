@@ -1363,23 +1363,16 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
     w.all[0].write(vec![], vec![asked]);
     w.all[0].add(a, told(ids[1], "The same again", false));
     w.rest();
-    let all = |w: &World, thing| -> Vec<(bool, ThingId, ThingId, String, Arrived)> {
+    // The row of a talk with another session, with what was said last, how much that was and whether an answer is waited for.
+    let all = |w: &World, thing| -> Vec<(ThingId, String, usize, bool)> {
         w.rows(thing)
             .into_iter()
             .filter_map(|it| if let Is::Passed { all, .. } = it { Some(all) } else { None })
             .flatten()
-            .map(|it| (it.answer, it.from, it.to, it.line.into_owned(), it.is))
+            .map(|it| (it.other, it.newest.line.to_string(), it.many, it.waits.is_some()))
             .collect()
     };
-    let line = |answer, from, to, line: &str, is| (answer, from, to, line.to_owned(), is);
-    assert_eq!(
-        all(&w, a),
-        [
-            line(false, a, b, "Is the gift price rounded?", Arrived::Waits),
-            line(false, a, b, "The same again", Arrived::There)
-        ],
-        "two messages are never one line"
-    );
+    assert_eq!(all(&w, a), [(b, "The same again".into(), 2, true)], "two messages are one row that counts them");
     let answers = vec![
         Answered { to: ids[0], from: b, last: None, why: Some(Why::Done), line: "Yes, in cart.ts".into() },
         Answered { to: ids[1], from: b, last: None, why: None, line: "Gone".into() },
@@ -1400,10 +1393,17 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
     asked.body = told(ids[0], "Is the gift price rounded?", false);
     w.all[0].write(vec![], vec![asked]);
     w.rest();
-    assert_eq!(all(&w, a)[0].4, Arrived::There, "it waits no more");
+    assert_eq!(all(&w, a), [(b, "Gone".into(), 4, false)], "it waits no more");
+    // Open it has all of them, in their order.
+    let row = (0..).map(|at| w.app.desk.row(a, at).unwrap()).find(|it| matches!(it.is, Is::Passed { .. })).unwrap().id;
+    w.app.desk.unfold(a, row);
+    w.act();
+    let rows = w.rows(a);
+    let open =
+        rows.iter().find_map(|it| if let Is::Passed { all, open: true } = it { Some(&all[0].all) } else { None });
     assert_eq!(
-        all(&w, a)[2..],
-        [line(true, b, a, "Yes, in cart.ts", Arrived::There), line(true, b, a, "Gone", Arrived::There)]
+        open.unwrap().iter().map(|it| (it.0.answer, &*it.0.line)).collect::<Vec<_>>(),
+        [(false, "Is the gift price rounded?"), (false, "The same again"), (true, "Yes, in cart.ts"), (true, "Gone")]
     );
     // The other talk. What it was told first is its order, and stands there in full.
     let said = |text: &str| {
@@ -1421,13 +1421,16 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
     w.all[0].add(b, said("Check all prices"));
     w.all[0].add(b, said("**Is the gift price rounded?**\nLook in cart.ts"));
     w.rest();
-    assert_eq!(all(&w, b), [line(false, a, b, "Is the gift price rounded?", Arrived::There)]);
+    assert_eq!(all(&w, b), [(a, "Is the gift price rounded?".into(), 1, false)]);
     assert!(matches!(&w.rows(b)[0], Is::Said(it) if it.text == "Check all prices"));
     let id = w.app.desk.row(b, 1).unwrap().id;
     w.app.desk.unfold(b, id);
     w.act();
-    assert!(matches!(&w.rows(b)[1], Is::Passed { whole, open: true, .. } if whole.contains("Look in cart.ts")));
-    // One that nobody heard yet is the same line. The person cancels it: nothing of it comes into their box.
+    assert!(
+        matches!(&w.rows(b)[1], Is::Passed { all, open: true } if all[0].all[0].1.contains("Look in cart.ts")),
+        "all of its words"
+    );
+    // One that nobody heard yet is in the same row. The person cancels it: nothing of it comes into their box.
     let late = Body::Said(Said {
         by: Who::Agent(a),
         text: "And look in till.ts".into(),
@@ -1440,19 +1443,180 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
     let id = w.all[0].add(b, late);
     w.rest();
     let last = |w: &World| {
-        if let Is::Passed { all, .. } = w.rows(b).pop().unwrap() {
-            (all[0].is, all[0].cancels(), all[0].stands())
+        if let Is::Passed { all, .. } = &w.rows(b)[1] {
+            (all[0].newest.is, all[0].late.first().map(|it| it.id), all[0].newest.stands(), all[0].many)
         } else {
             panic!("{:?}", w.rows(b))
         }
     };
-    assert_eq!(last(&w), (Arrived::Late, true, "Not delivered yet"));
+    assert_eq!(last(&w), (Arrived::Late, Some(id), "Not delivered yet", 2));
     assert_eq!(w.app.desk.follows_at(b), None, "beside Cancel stands no second button");
     w.app.desk.take_back(b, id);
     w.act();
     w.rest();
-    assert_eq!(last(&w), (Arrived::Cancelled, false, "Cancelled"));
+    assert_eq!(last(&w), (Arrived::Cancelled, None, "Cancelled", 2));
     assert_eq!(w.app.desk.paper(b).text, "", "they are no words of the person");
+}
+
+/// A question waits until its own answer is here, an answer is there with all of its words, and each message that nobody heard
+/// yet can be cancelled by itself, also one of a helper whose row says all else.
+#[test]
+fn an_answer_ends_its_question_and_stands_whole_and_what_waits_can_be_cancelled_one_by_one() {
+    use nova_model::{Answered, Sending, tools::short};
+    let mut w = World::new(1);
+    let (a, b, c) = (w.thread(0, "Checkout"), w.thread(0, "Till"), w.thread(0, "Prices"));
+    w.app.desk.go(View::Thing(a));
+    w.act();
+    let step = |what, thing, id, line: &str, waits| {
+        Body::Did(tools::Did {
+            sign_in: None,
+            drew: None,
+            sorted: None,
+            leads: None,
+            shown: false,
+            what,
+            thing: Some(thing),
+            name: "Till".into(),
+            no: None,
+            picture: None,
+            set: None,
+            said: Some(Sending { id, line: line.into(), waits }),
+        })
+    };
+    let said = |by, text: String, sent, answers| {
+        Body::Said(Said { by: Who::Agent(by), text, files: vec![], pick: None, sent, answers, left_out: false })
+    };
+    let row = |w: &World, of: ThingId| {
+        let rows =
+            w.rows(a).into_iter().filter_map(|it| if let Is::Passed { all, .. } = it { Some(all) } else { None });
+        rows.flatten().find(|it| it.other == of).map(|it| {
+            let whole: Vec<_> = it.all.iter().map(|it| it.1.to_owned()).collect();
+            (it.waits, it.late.iter().map(|it| it.id).collect::<Vec<_>>(), whole)
+        })
+    };
+    let ids: Vec<ItemId> = (0..3).map(|_| ItemId(w.all[0].id())).collect();
+    w.all[0].add(a, Body::Words { text: "I ask.".into(), done: true });
+    w.all[0].add(a, step(tools::What::Asked, b, ids[0], "Where does it round?", true));
+    w.all[0].now += 5_000;
+    w.all[0].add(a, step(tools::What::Asked, c, ids[1], "And the gifts?", true));
+    w.rest();
+    assert!(row(&w, b).unwrap().0.is_some() && row(&w, c).unwrap().0.is_some(), "both wait");
+    // Both answers come in one message, and a third question is still open.
+    let text = format!(
+        "{} \"Till\" is done. It says:\n\npong\n\nDetails of it.\n\n{} \"Prices\" is done. It said nothing.",
+        short(b.0),
+        short(c.0)
+    );
+    let answer = |to, from, line: &str| Answered { to, from, last: None, why: Some(Why::Done), line: line.into() };
+    w.all[0].add(a, said(a, text, Sent::Taken, vec![answer(ids[0], b, "pong"), answer(ids[1], c, "")]));
+    w.all[0].now += 5_000;
+    let third = w.all[0].now;
+    w.all[0].add(a, step(tools::What::Asked, c, ids[2], "Are you there?", true));
+    w.rest();
+    assert_eq!((row(&w, b).unwrap().0, row(&w, c).unwrap().0), (None, Some(third)));
+    let first =
+        (0..).map(|at| w.app.desk.row(a, at).unwrap()).find(|it| matches!(it.is, Is::Passed { .. })).unwrap().id;
+    w.app.desk.unfold(a, first);
+    w.act();
+    let whole = |w: &World, of| row(w, of).unwrap().2;
+    assert!(whole(&w, b).contains(&"pong\n\nDetails of it.".to_owned()), "{:?}", whole(&w, b));
+    // Two of the same one that nobody heard yet.
+    let late: Vec<_> =
+        ["Wait with it.", "No, go on."].map(|it| w.all[0].add(a, said(b, it.into(), Sent::Waiting, vec![]))).into();
+    w.rest();
+    assert_eq!(row(&w, b).unwrap().1, late);
+    w.app.desk.take_back(a, late[0]);
+    w.act();
+    w.rest();
+    assert_eq!(row(&w, b).unwrap().1, late[1..]);
+    // A helper has its own row. What it says and nobody heard yet stands beside that, and goes there once it was heard.
+    let d = w.thread(0, "Letters");
+    w.app.desk.go(View::Thing(a));
+    let order = ItemId(w.all[0].id());
+    w.all[0].add(a, step(tools::What::Helper, d, order, "Look at the letters", false));
+    let id = w.all[0].add(a, said(d, "May I?".into(), Sent::Waiting, vec![]));
+    w.rest();
+    assert_eq!(row(&w, d).unwrap().1, [id]);
+    let mut heard = w.all[0].file.items[&a].iter().find(|it| it.id == id).unwrap().clone();
+    heard.body = said(d, "May I?".into(), Sent::Taken, vec![]);
+    w.all[0].write(vec![], vec![heard]);
+    w.rest();
+    assert_eq!(row(&w, d), None);
+}
+
+/// Two hundred messages in an hour, while it works: they are one row, no piece of work begins with one, and each is found.
+#[test]
+fn whatever_another_session_writes_the_work_goes_on_as_one() {
+    let mut w = World::new(1);
+    let (a, b, c) = (w.thread(0, "Checkout"), w.thread(0, "Prices"), w.thread(0, "Till"));
+    w.app.desk.go(View::Thing(a));
+    w.act();
+    let step = |n: usize| {
+        let (target, state) = (format!("src/part{n}.ts"), CallState::Done);
+        Body::Call(Call { tool: Tool::Read, target, state, ..Call::default() })
+    };
+    let said = |by: ThingId, n: usize| {
+        let (by, text, sent) = (Who::Agent(by), format!("Word {n}\nand more of it"), Sent::Taken);
+        Body::Said(Said { by, text, files: vec![], pick: None, sent, answers: vec![], left_out: false })
+    };
+    w.all[0].add(a, Body::Words { text: "I look at it.".into(), done: true });
+    for n in 0..20 {
+        w.all[0].add(a, step(n));
+    }
+    w.rest();
+    let had = w.rows(a).len();
+    let ids: Vec<(ThingId, ItemId)> = (0..200)
+        .map(|n| {
+            w.all[0].now += 18_000;
+            let by = if n % 5 == 3 { c } else { b };
+            let id = w.all[0].add(a, said(by, n));
+            w.all[0].add(a, step(20 + n));
+            if n % 60 == 7 {
+                w.all[0].add(a, Body::Note(SHORTENED.into()));
+            }
+            w.rest();
+            (by, id)
+        })
+        .collect();
+    let talks = |w: &World| -> Vec<(ThingId, String, usize)> {
+        let rows =
+            w.rows(a).into_iter().filter_map(|it| if let Is::Passed { all, .. } = it { Some(all) } else { None });
+        rows.flatten().map(|it| (it.other, it.newest.line.to_string(), it.many)).collect()
+    };
+    let all = [(b, "Word 199".to_owned(), 160), (c, "Word 198".into(), 40)];
+    assert_eq!((w.rows(a).len(), talks(&w)), (had + 2, all.to_vec()));
+    // Where the words of one are, whichever that is, with all of them.
+    for (by, id) in ids.iter().step_by(23) {
+        let row = w.found(a, *id).unwrap();
+        assert!(matches!(&w.rows(a)[row], Is::Passed { all, .. } if all[0].other == *by), "{row}");
+    }
+    // The same rows as a window has that sees it for the first time, also once the turn is over and put away.
+    w.all[0].add(a, Body::Words { text: "Done.".into(), done: true });
+    w.all[0].add(a, Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+    w.rest();
+    w.app.desk.stand(a, u64::MAX);
+    w.act();
+    let is = |w: &World| w.rows(a).iter().map(|it| format!("{it:?}")).collect::<Vec<_>>();
+    let mine = is(&w);
+    assert_eq!(talks(&w), all);
+    assert_eq!(w.rows(a).iter().filter(|it| matches!(it, Is::Fold { .. })).count(), 1, "{mine:?}");
+    w.app.link_anew(&mut w.all, 0);
+    w.rest();
+    assert_eq!(is(&w), mine);
+}
+
+/// The words of a search are for a person. A pattern of signs stands under the line.
+#[test]
+fn no_pattern_of_a_search_stands_in_a_line() {
+    let line = |target: &str, state| {
+        nova_desk::words::line(&Call { tool: Tool::Search, target: target.into(), state, ..Call::default() })
+    };
+    let (runs, done) = (CallState::Running, CallState::Done);
+    assert_eq!(line("getApiKey", runs), "Searching the code for getApiKey");
+    assert_eq!(line("gift price", done), "Searched the code for gift price");
+    for signs in [r"apiKey\.resolve|getApiKey", r"\bown\b", "round(", "**/*.rs", "", "\\"] {
+        assert_eq!((line(signs, runs), line(signs, done)), ("Searching the code".into(), "Searched the code".into()));
+    }
 }
 
 /// Several that one turn put on some work are one block in the talk: how many are done, and the last two messages that have no
@@ -9317,13 +9481,15 @@ fn what_a_thread_waited_for_is_one_quiet_line() {
         };
         w.all[0].add(t, Body::Said(said));
         w.rest();
-        let at = w.rows(t).len() - 1;
+        // What another session says has its row before the work it came into.
+        let rows = w.rows(t);
+        let at = rows.iter().position(|it| matches!(it, Is::Passed { .. })).unwrap_or(rows.len() - 1);
         let id = w.app.desk.row(t, at).unwrap().id;
         w.app.desk.unfold(t, id);
         w.act();
         match w.app.desk.row(t, at).unwrap().is {
             Is::Work(it) => (format!("{} {} {}", it.verb, it.thing, it.result), it.out.into_owned()),
-            Is::Passed { whole, .. } => ("a message".into(), whole.to_owned()),
+            Is::Passed { all, .. } => ("a message".into(), all[0].all[0].1.to_owned()),
             other => panic!("{other:?}"),
         }
     };

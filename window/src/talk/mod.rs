@@ -79,6 +79,8 @@ mod ask_tests;
 #[cfg(test)]
 mod opened_tests;
 #[cfg(test)]
+mod passed_tests;
+#[cfg(test)]
 mod plain_tests;
 mod slider;
 #[cfg(test)]

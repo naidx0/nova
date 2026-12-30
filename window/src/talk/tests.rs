@@ -3051,7 +3051,7 @@ fn a_row_is_never_wider_than_the_talk_and_its_count_is_whole() {
     assert!(wide.iter().all(|it| (it - wide[0]).abs() < 0.6), "cut: {wide:?}");
 }
 
-/// What another agent sends is one line, with whose it is and its beginning, and a press shows all of it.
+/// What another agent sends is one line, with whose it is and its beginning, and a press on how much it is shows all of it.
 #[test]
 fn a_message_of_another_agent_is_one_line_and_opens() {
     let mut s = talk("say The first one");
@@ -3077,7 +3077,7 @@ fn a_message_of_another_agent_is_one_line_and_opens() {
     let line = s.one(".row-hops .work-line");
     let says = s.window.ui.text_content(line);
     assert!(
-        says.contains("From ") && says.contains("Line 1 of what it found out") && !says.contains("Line 2"),
+        says.contains("The first one") && says.contains("Line 1 of what it found out") && !says.contains("Line 2"),
         "{says}"
     );
     assert_eq!(s.rect(line)[3], 28.0);
@@ -3092,7 +3092,9 @@ fn a_message_of_another_agent_is_one_line_and_opens() {
     assert!(s.all(".row-hops .gave").is_empty());
     let line = s.one(".row-hops .work-line");
     let was = s.rect(line)[1];
-    s.press_with(line, PointerButton::Primary);
+    let many = s.one(".row-hops .hop-many");
+    assert_eq!(s.window.ui.text_content(many), "1 message");
+    s.press_with(many, PointerButton::Primary);
     s.run(300.0);
     assert!(s.says(".row-hops .gave").contains("Line 9 of what it found out"), "{}", s.says(".row-hops"));
     assert_eq!(s.rect(s.one(".row-hops .work-line"))[1], was, "it opens under the pointer");
@@ -3114,9 +3116,9 @@ fn waits_for_it() -> (Screen, nova_model::ThingId, nova_model::ThingId) {
         d.rename(from, "Opening hours");
         d.go(nova_desk::View::Thing(busy));
     });
-    // The talk that one leaves has a line of its own, "To …".
+    // The talk that one leaves has a row of its own.
     s.until("it is here", |s| {
-        s.all(".row-hops .work-line").len() == 1 && s.says(".row-hops").contains("From Opening hours")
+        s.all(".row-hops .work-line").len() == 1 && s.says(".row-hops").contains("Opening hours")
     });
     s.run(500.0);
     (s, busy, from)
@@ -3130,14 +3132,15 @@ fn a_message_of_an_agent_that_nobody_heard_is_one_line_and_can_be_cancelled() {
     assert_eq!(s.rect(line)[3], 28.0);
     let says = s.says(".row-hops");
     assert!(
-        says.contains("From Opening hours")
+        says.contains("Opening hours")
             && says.contains("The harbour shop closes")
             && says.contains("Not delivered yet"),
         "{says}"
     );
     let buttons: Vec<_> = s.all(".row-hops button.act").into_iter().map(|it| s.window.ui.text_content(it)).collect();
-    assert_eq!(buttons, ["Cancel"], "neither Take back nor Send now");
-    s.press_with(line, PointerButton::Primary);
+    assert_eq!(buttons, ["Cancel", "1 message"], "neither Take back nor Send now");
+    let many = s.one(".row-hops .hop-many");
+    s.press_with(many, PointerButton::Primary);
     s.run(300.0);
     assert!(
         s.says(".row-hops .gave .pl-reads").contains("Please leave the other shops"),
@@ -3163,7 +3166,7 @@ fn a_message_of_an_agent_that_nobody_heard_is_one_line_and_can_be_cancelled() {
 fn pictures_of_a_message_that_waits() {
     let (mut s, _, _) = waits_for_it();
     s.shots("hop-waits", &[(900.0, 900.0), (1500.0, 900.0)], 500.0);
-    let line = s.one(".row-hops .work-line");
+    let line = s.one(".row-hops .hop-many");
     s.press_with(line, PointerButton::Primary);
     s.shots("hop-open", &[(900.0, 900.0), (1500.0, 900.0)], 500.0);
     let cancel = s.one(".row-hops .hop-all");
@@ -6259,7 +6262,11 @@ fn who_was_stopped_is_not_counted_as_done() {
                 .iter()
                 .all(|says| s.each(".row-hops .hop-says").iter().any(|it| it == says))
         });
-        s.until("one way to all", |s| s.each(".hop-all").len() == 1 && s.says(".hop-all").ends_with(" messages"));
+        // The messages of one session are open on a press, and the way to all of them stands under those.
+        s.run(400.0);
+        s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
+        s.until("a way to all", |s| s.says(".hop-every").ends_with(" messages"));
+        s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
         // What they bring begins a turn of the session. They stay all the same, until the person begins something.
         s.until("it has heard of all", |s| {
             s.says(".job-name").starts_with("1 of 3") && s.window.nova.desk.running().is_empty()
@@ -6309,9 +6316,12 @@ fn the_messages_of_a_block_are_its_own_and_all_of_the_session_are_one_press_away
         format!("tool start {}\n", serde_json::json!({"words": format!("say {name} is right."), "name": name}))
     };
     let mut s = talk(&format!("{}{}say Two are on it.", start("Prices"), start("Till")));
-    // The last line of the talk is that of an answer now, and there the way leads to all: it stands once.
-    s.until("both answered", |s| s.each(".hop-all") == ["All 4 messages"] && s.window.nova.desk.running().is_empty());
+    // Under the messages of one of them, once they are open, the way leads to all.
+    s.until("both answered", |s| s.all(".hop-many").len() == 2 && s.window.nova.desk.running().is_empty());
+    s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
+    s.until("a way to all", |s| s.says(".hop-every") == "All 4 messages");
     let waits = serde_json::json!({"words": "wait", "name": "Letter"});
+    s.window.nova.focus_box();
     s.say(&format!("tool start {waits}\nsay One more."));
     s.until("the new block has its own", |s| s.each(".job .hop-all") == ["1 message"]);
     s.run(400.0);

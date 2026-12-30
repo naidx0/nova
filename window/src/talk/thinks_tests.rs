@@ -310,6 +310,7 @@ fn a_heading_comes_word_by_word_with_its_sign() {
     s.say("think **Asking\nsleep 2000\nthink  once is enough**\nhold");
     in_time(&mut s, "its first word", |s| s.says(".thinks-words") == "Asking");
     assert!(!s.all(".thinks-now.has-words").is_empty() && !s.all(".thinks-words strong").is_empty());
+    assert!(s.all(".thinks-now .ico").is_empty(), "a thought has no sign");
     s.until("all of it", |s| s.says(".thinks-words") == "Asking once is enough");
     let mut s = Screen::new();
     s.say("think **\nhold");
@@ -396,8 +397,9 @@ fn the_place_of_a_thought_opens_with_its_first_word() {
 #[test]
 fn a_press_shows_all_of_a_thought() {
     let mut s = Screen::new();
-    s.say(&format!("{}\nhold", TURN.lines().next().unwrap()));
-    s.until("all of it", |s| s.says(".thinks-now").contains("page that shows them"));
+    let more = "It asks for them once more there, too. ".repeat(6);
+    s.say(&format!("{} {more}The end.\nhold", TURN.lines().next().unwrap()));
+    s.until("all of it", |s| s.says(".thinks-now").contains("The end."));
     s.run(400.0);
     let low = s.rect(s.one(".thinks-now"))[3];
     s.press(".thinks-now");
