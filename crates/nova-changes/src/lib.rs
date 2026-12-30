@@ -157,6 +157,9 @@ struct Inner {
     named: std::sync::atomic::AtomicBool,
 }
 
+/// What was put aside because it could not be read.
+const BROKEN: &str = "state.broken.json";
+
 /// What outlives the host, in one file.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -264,7 +267,7 @@ impl Book {
         let mut state = match fs::read(&file).map(|b| serde_json::from_slice(&b)) {
             Ok(Ok(state)) => state,
             Ok(Err(_)) => {
-                let _ = fs::rename(&file, repo.own.join("state.broken.json"));
+                let _ = fs::rename(&file, repo.own.join(BROKEN));
                 State::default()
             }
             Err(_) => State::default(),

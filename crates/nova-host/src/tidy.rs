@@ -29,10 +29,12 @@ pub async fn keep(host: Arc<Host>) {
             sleep(if works { FIRST } else { LOOKS }).await;
             continue;
         }
-        let folder = host.folder.clone();
+        let here = host.clone();
         // What cannot go now is tried again tomorrow.
-        let clears =
-            move || left(&folder).iter().for_each(|it| _ = fs::remove_file(it).or_else(|_| fs::remove_dir_all(it)));
+        let clears = move || {
+            let _ = here.changes.shelf.clears(&|| here.core().works.all.is_empty());
+            left(&here.folder).iter().for_each(|it| _ = fs::remove_file(it).or_else(|_| fs::remove_dir_all(it)));
+        };
         let _ = spawn_blocking(clears).await;
         // One that cannot be written is no reason to begin again at once.
         let _ = fs::write(done, "");
