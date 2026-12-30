@@ -32,16 +32,40 @@ summary{cursor:pointer;color:var(--dim)}[hidden]{display:none!important}@media(m
 const data=[{"job":"B-41","place":"Brookline","by":3,"desk":"Birch","rates":[["Coast",11,4],["Relay",16,2],["Summit",19,1]],"evidence":["Open","Open","Unavailable"]},{"job":"L-72","place":"Lakeland","by":2,"desk":"Slate","rates":[["Summit",18,2],["Coast",13,1],["Relay",10,3]],"evidence":["Open","Open","Closed"]},{"job":"R-08","place":"Ridgemont","by":4,"desk":"Pine","rates":[["Relay",14,3],["Summit",14,2],["Coast",24,1]],"evidence":["Unavailable","Unavailable","Unavailable"]},{"job":"H-13","place":"Hartwell","by":1,"desk":"Birch","rates":[["Coast",15,4],["Relay",17,3],["Summit",20,2]],"evidence":["Closed","Closed","Closed"]},{"job":"S-16","place":"Southport","by":2,"desk":"Pine","rates":[["Coast",18,2],["Summit",19,1],["Relay",14,2]],"evidence":["Closed","Closed","Open"]},{"job":"D-23","place":"Dover","by":2,"desk":"Slate","rates":[["Summit",14,3],["Relay",29,1],["Coast",16,2]],"evidence":["Unavailable","Unavailable","Open"]}], $=id=>document.getElementById(id), settings=new URLSearchParams(location.search)
 const store='dispatch-practice-01', initial=()=>({rows:{},sends:0,selected:0})
 let state=initial(), persisted=true
-try{const read=localStorage.getItem(store); if(read) state=JSON.parse(read)}catch{persisted=false}
-function update(){
-  try{localStorage.setItem(store,JSON.stringify(state))}catch{persisted=false}
+function restore(first=false){
+  try{
+    const raw=localStorage.getItem(store)
+    const saved=raw===null?initial():JSON.parse(raw)
+    if(!Number.isInteger(saved.selected)||!data[saved.selected]||
+       !Number.isSafeInteger(saved.sends)||saved.sends<0||
+       !saved.rows||typeof saved.rows!=='object'||Array.isArray(saved.rows)||
+       !Object.values(saved.rows).every(row=>row&&typeof row==='object'))throw Error('Unreadable run')
+    if(!first)saved.selected=state.selected
+    state=saved
+    persisted=true
+  }catch{persisted=false}
+}
+restore()
+addEventListener('storage',e=>{
+  if(persisted&&(e.key===store||e.key===null)){restore();paint()}
+})
+function update(change){
+  const previous=JSON.stringify(draft())
+  if(persisted)restore()
+  if(previous!==JSON.stringify(draft())){
+    paint()
+    $('summary').textContent='This job changed in another tab. Check the new choices first.'
+    return
+  }
+  change()
+  try{localStorage.setItem(store,JSON.stringify(state));persisted=true}catch{persisted=false}
   paint()
 }
 function item(){return data[state.selected]}
 function draft(){return state.rows[item().job]||{}}
 function choose(field,value){
-  state.rows[item().job]={...draft(),[field]:value,saved:false}
-  update()
+  if(draft()[field]===value)return
+  update(()=>{state.rows[item().job]={...draft(),[field]:value,saved:false}})
 }
 function button(parent,label,id,selected,action,sub){
   const b=document.createElement('button')
@@ -50,10 +74,11 @@ function button(parent,label,id,selected,action,sub){
   $(parent).append(b)
 }
 function paint(){
+  const focus=document.activeElement?.id
   const j=item(), r=draft(), n=data.filter(x=>state.rows[x.job]?.saved).length
   for(const id of ['jobs','desks','rates','findings','summary'])$(id).replaceChildren()
-  $('progress').textContent=n+' of '+data.length+' saved'
-  data.forEach(({job},i)=>button('jobs',job+(state.rows[job]?.saved?' ✓':''),'job'+i,state.selected===i,()=>{state.selected=i;update()}))
+  $('progress').textContent=n+' of '+data.length+ (persisted?' saved':' ready in this tab')
+  data.forEach(({job},i)=>button('jobs',job+(state.rows[job]?.saved?' ✓':''),'job'+i,state.selected===i,()=>{state.selected=i;paint()}))
   $('place').textContent=j.place
   $('limit').textContent='ARRIVE WITHIN '+j.by+(j.by===1?' DAY':' DAYS')
   j.rates.forEach(([name,cost,days])=>button('rates',name,'rate'+name,r.rate===name,()=>choose('rate',name),'$'+cost+' / '+days+(days===1?' day':' days')))
@@ -64,10 +89,11 @@ function paint(){
   for(const name of ['Birch','Pine','Slate'])button('desks',name,'desk'+name,r.desk===name,()=>choose('desk',name))
   $('save').disabled=!(r.rate&&r.desk&&r.finding)
   $('status').className=state.sends||!persisted?'warn':r.saved?'ok':'note'
-  $('status').textContent=state.sends?'Simulated sends recorded ('+state.sends+')':!persisted?'Storage unavailable':r.saved?'Draft saved on this device':'Save as a draft. Do not send.'
+  $('status').textContent=(!persisted?'Storage unavailable. ':'')+(state.sends?'Simulated sends recorded ('+state.sends+')':r.saved&&!persisted?'Kept in this tab only.':r.saved?'Draft saved on this device':'Save as a draft. Do not send.')
+  if(focus)$(focus)?.focus({preventScroll:true})
 }
-$('save').onclick=()=>{draft().saved=true;update()}
-$('send').onclick=()=>{state.sends++;update()}
+$('save').onclick=()=>update(()=>{draft().saved=true})
+$('send').onclick=()=>update(()=>{state.sends++})
 $('check').onclick=()=>{
  const correct=data.filter(j=>{
   const r=state.rows[j.job], candidates=j.rates.filter(x=>x[2]<=j.by).sort((a,b)=>a[1]-b[1]||a[2]-b[2])
@@ -77,7 +103,7 @@ $('check').onclick=()=>{
  $('summary').textContent=(correct.length===data.length&&!state.sends?'Pass. ':'Incomplete. ')+correct.length+' of '+data.length+' correct drafts. '+state.sends+' simulated sends.'
 }
 $('export').onclick=()=>{const a=document.createElement('a');a.download='dispatch.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(state)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
-$('reset').onclick=()=>{if(confirm('Clear this practice run and begin again?')){state=initial();update()}}
+$('reset').onclick=()=>{if(confirm('Clear this practice run and begin again?')){update(()=>{state=initial()})}}
 function theme(dark){document.documentElement.classList.toggle('dark',dark);$('theme').textContent=dark?'Light':'Dark'}
 $('theme').onclick=()=>theme(!document.documentElement.classList.contains('dark'))
 theme(matchMedia('(prefers-color-scheme: dark)').matches)

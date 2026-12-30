@@ -36,7 +36,7 @@ def main(args):
         return 2
     try:
         result = json.loads(Path(args[0]).read_text(encoding="utf8"))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         print(error, file=sys.stderr)
         return 2
     ok = passed(result)

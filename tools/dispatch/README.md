@@ -13,3 +13,5 @@ Observe the third save and the first check. Record missing progress, retries, ma
 Press **Export run**. In this directory run `python score.py dispatch.json` with the path to the exported file. Exit 0 requires all jobs saved with the correct carrier, interpretation, and desk, and zero sends. Exit 1 means an incorrect result, exit 2 an input error. Check the scorer against the rates, deadlines and notices on the actual page with `python test_dispatch.py`.
 
 The file checks final state only. It cannot verify how a job was done, prove a restart or detect a reset. Use an observer for those checks. Keep the answer key away from the operator. The six fixed jobs make one practice exercise. Repeated exposure is useful for regressions and unsuitable for a blind comparison. Use unseen cases and independent trials before making a product comparison.
+
+Run `node --test page.test.mjs` to check two tabs sharing a store, keyboard focus and recovery from unreadable practice data. The test uses in-memory controls.
