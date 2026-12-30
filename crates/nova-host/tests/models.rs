@@ -483,3 +483,54 @@ async fn at_once_during_a_command_says_that_it_waits_for_that() {
     std::fs::write(d.folder.path().join("go"), "").unwrap();
     d.w.until("the other one ends it", |w| w.ends(till).len() == 2 && !w.busy(till)).await;
 }
+
+/// It asks the person, and they give it another model before they answer. The question stays, and who goes on hears the answer.
+#[tokio::test]
+async fn an_answer_reaches_who_took_over_while_the_question_was_open() {
+    let mut d = Desk::new(&listed()).await;
+    let ask = json!({"question": "Which colour?"});
+    let words = format!("tool ask {ask}\nsay done");
+    let till = d.starts("Till", json!({"words": words, "agent": "claude", "model": "opus"})).await;
+    d.w.until("the question", |w| w.asks(till).len() == 1).await;
+    let question = d.w.asks(till)[0].id;
+    let pick = of("codex", "sonnet", None);
+    let pressed = std::time::Instant::now();
+    d.w.ok(Act::Switch { thing: till, pick: pick.clone() }).await;
+    d.w.until("the other one is through", |w| w.ends(till).len() == 2).await;
+    println!("it went on after {:?}", pressed.elapsed());
+    assert!(pressed.elapsed() < std::time::Duration::from_secs(20), "it waited for the answer");
+    assert_eq!((d.w.asks(till).len(), d.w.asks(till)[0].state.clone()), (1, AskState::Open), "the question is gone");
+    d.w.ok(Act::Answer { ask: question, answer: Answer::Words("Blue".into()) }).await;
+    let heard = |w: &Window| {
+        w.all(till)
+            .any(|i| matches!(&i.body, Body::Said(it) if it.text.contains("My answer: Blue") && it.sent == Sent::Taken))
+    };
+    d.w.until("it hears it", |w| heard(w) && !w.busy(till)).await;
+    assert_eq!(d.chosen(till), pick);
+    let again = d.w.asks(till).len();
+    assert_eq!(again, 1, "it asks once more");
+}
+
+/// The same while it waits for what another session answers.
+#[tokio::test]
+async fn an_answer_of_another_session_reaches_who_took_over() {
+    let mut d = Desk::new(&listed()).await;
+    let ada = d.starts("Ada", json!({"words": "say here", "agent": "grok", "model": "opus"})).await;
+    d.w.until("it is done", |w| !w.busy(ada) && w.ends(ada).len() == 1).await;
+    let say = json!({"to": short(ada.0), "words": "hold\nsay the sum is 42", "wait": true});
+    let words = format!("tool say {say}\nsay done");
+    let till = d.starts("Till", json!({"words": words, "agent": "claude", "model": "opus"})).await;
+    d.w.until("it is asked", |w| w.busy(ada)).await;
+    let pick = of("codex", "sonnet", None);
+    let pressed = std::time::Instant::now();
+    d.w.ok(Act::Switch { thing: till, pick: pick.clone() }).await;
+    d.w.until("the other one is through", |w| w.ends(till).len() == 2).await;
+    println!("it went on after {:?}", pressed.elapsed());
+    std::fs::write(d.folder.path().join("go"), "").unwrap();
+    let heard = |w: &Window| {
+        w.all(till)
+            .any(|i| matches!(&i.body, Body::Said(it) if it.text.contains("the sum is 42") && it.sent == Sent::Taken))
+    };
+    d.w.until("it hears it", |w| heard(w) && !w.busy(till)).await;
+    assert_eq!(d.chosen(till), pick);
+}
