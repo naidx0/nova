@@ -1,6 +1,6 @@
 //! The program of an agent keeps one sign-in, and another one is to take its place: it signs out and in by itself, behind one
-//! question that says how that ended. Its terminal is seen only by who wants to see it. Which programs are so, their drivers
-//! say: they have no further account, and a command to sign out.
+//! question that says how that ended. Its terminal is seen only by who wants to see it, or where its program asks in there.
+//! Which programs are so, their drivers say: they have no further account, and a command to sign out.
 
 use std::rc::Rc;
 
