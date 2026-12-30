@@ -13538,3 +13538,87 @@ fn renaming_a_folder_alone_does_not_make_a_group() {
     w.rest();
     assert!(w.app.desk.own_groups().is_empty(), "{:?}", left(&w));
 }
+
+/// An agent went on for hours without this window. At the end one sees the newest at once, and who reads further up does not
+/// lose the place: what came meanwhile stands below it, without a hole. Either way a question is seen, wherever it stands.
+#[test]
+fn after_a_long_break_the_end_shows_the_newest_and_who_reads_further_up_stays_there() {
+    for above in [false, true] {
+        let mut w = World::new(1);
+        w.all[0].page = 10;
+        let t = w.thread(0, "Long");
+        let line = |n: usize| Body::Words { text: format!("Line {n}"), done: true };
+        let ids: Vec<_> = (0..30).map(|n| w.all[0].add(t, line(n))).collect();
+        w.rest();
+        let had: Vec<_> = w.app.desk.row_ids(t).map(|it| it.0).collect();
+        w.app.desk.reads_above(t, above);
+
+        w.away(0);
+        let mut old = w.all[0].file.items[&t].iter().find(|it| it.id == ids[3]).unwrap().clone();
+        old.body = line(300);
+        w.all[0].write(vec![], vec![old]);
+        let ask = w.asks(0, t, "Which one?");
+        (31..100).for_each(|n| _ = w.all[0].add(t, line(n)));
+        let mut seen = vec![];
+        while w.app.step(&mut w.all, 0, &mut w.rng) {
+            w.act();
+            let asked = w.app.desk.questions(t).iter().any(|it| it.id == ask);
+            let here: Vec<_> = w.app.desk.row_ids(t).map(|it| it.0).collect();
+            assert!(!above || here.starts_with(&had[..3]), "the place is lost");
+            seen.push((asked, here.len()));
+        }
+        w.rest();
+        assert_eq!(w.all[0].holes, 1);
+        // With the first answer, and not when all of it is there.
+        let first = seen.iter().find(|it| it.0).expect("a question that nobody sees");
+        assert!(first.1 < 40, "{seen:?}");
+        let texts = |w: &World| -> Vec<String> {
+            let text = |it: Is| if let Is::Words { text, .. } = it { Some(text.to_owned()) } else { None };
+            w.rows(t).into_iter().filter_map(text).collect()
+        };
+        assert_eq!(texts(&w).last().unwrap(), "Line 99");
+        assert_eq!(texts(&w).len(), if above { 99 } else { 10 });
+        assert_eq!(w.app.desk.around(t).older, !above);
+        while w.app.desk.around(t).older {
+            w.app.desk.scrolled_up(t);
+            w.rest();
+        }
+        let whole: Vec<_> = (0..30).chain(31..100).map(|n| format!("Line {}", if n == 3 { 300 } else { n })).collect();
+        assert_eq!(texts(&w), whole, "above: {above}");
+    }
+}
+
+/// What was missed is still on its way when the person goes to the end: there the newest counts.
+#[test]
+fn who_goes_to_the_end_does_not_wait_for_what_lies_between() {
+    let mut w = World::new(1);
+    w.all[0].page = 10;
+    let t = w.thread(0, "Long");
+    let line = |n: usize| Body::Words { text: format!("Line {n}"), done: true };
+    (0..30).for_each(|n| _ = w.all[0].add(t, line(n)));
+    w.rest();
+    w.app.desk.reads_above(t, true);
+    w.away(0);
+    (30..200).for_each(|n| _ = w.all[0].add(t, line(n)));
+    let last = |w: &World| w.rows(t).last() == Some(&Is::Words { text: "Line 199", live: false });
+    // Up to the first page of what lies between.
+    while w.app.desk.rows(t) < 40 && w.app.step(&mut w.all, 0, &mut w.rng) {
+        w.act();
+        if w.all[0].holes > 0
+            && w.app.ups.iter().any(|up| matches!(up, Up::Get { get: Get::Older { count: 500, .. }, .. }))
+        {
+            break;
+        }
+    }
+    assert!(!last(&w));
+    w.app.desk.reads_above(t, false);
+    w.act();
+    assert!(last(&w) && w.app.desk.around(t).older);
+    w.rest();
+    assert!(last(&w) && w.app.desk.rows(t) == 10);
+    while w.app.desk.around(t).older {
+        w.app.desk.scrolled_up(t);
+        w.rest();
+    }
+    assert_eq!(w.app.desk.rows(t), 200);
+}

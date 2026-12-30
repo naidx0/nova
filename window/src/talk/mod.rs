@@ -209,6 +209,8 @@ struct Eye {
     room: Cell<f32>,
     /// Where it stood last. Only who goes up from there leaves the end.
     y: Cell<f32>,
+    /// What the desk heard of `follows`: who reads further up keeps the place when much was missed.
+    told: Cell<Option<bool>>,
 }
 
 /// Where in the talk a thought stood that goes, and how far it is held from its place in the page for that.
@@ -330,6 +332,10 @@ impl Talk {
                         }
                         if !ev.anchored {
                             seen.follows.set(follows);
+                        }
+                        let follows = seen.follows.get();
+                        if seen.told.replace(Some(follows)) != Some(follows) {
+                            soon(doc, move |n| n.act(|d| d.reads_above(thing, !follows)));
                         }
                         if y < NEAR && most > 0.0 {
                             soon(doc, move |n| if n.desk.around(thing).older { n.act(|d| d.scrolled_up(thing)) });

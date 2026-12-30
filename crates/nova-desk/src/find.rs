@@ -156,7 +156,7 @@ impl Desk {
     pub(crate) fn step_to(&mut self) {
         let Some((thing, seek)) = self.seek else { return };
         let gone = self.front() != View::Thing(thing);
-        let Some(chat) = self.chat(thing).filter(|c| !gone && c.loaded() && !c.coming()) else {
+        let Some(chat) = self.chat(thing).filter(|c| !gone && c.loaded() && !c.lacks()) else {
             self.seek = self.seek.filter(|_| !gone);
             return;
         };
@@ -166,7 +166,10 @@ impl Desk {
         };
         match item.and_then(|item| chat.row_of(item)) {
             None if chat.older() => return self.scrolled_up(thing),
-            Some(row) => self.show(Show::At { thing, row }),
+            Some(row) => {
+                self.reads_above(thing, true);
+                self.show(Show::At { thing, row });
+            }
             // It quotes no message, only what the work was called.
             None => session.into_iter().for_each(|it| self.go(View::Thing(it))),
         }

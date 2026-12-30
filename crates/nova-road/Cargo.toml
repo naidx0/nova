@@ -58,6 +58,7 @@ serde_json.workspace = true
 # Real engines and windows, a private folder for each, and a network that exists only here.
 nova-host = { path = "../nova-host", features = ["pretend"] }
 nova-mcp = { path = "../nova-mcp" }
+nova-store = { path = "../nova-store" }
 nova-desk = { path = "../nova-desk" }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 tempfile = "3"
