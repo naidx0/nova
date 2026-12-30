@@ -7,7 +7,7 @@ mod tab;
 #[path = "../../nova-desk/tests/world/mod.rs"]
 mod world;
 
-use nova_desk::{Desk, View};
+use nova_desk::{Desk, Is, View};
 use nova_model::*;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -124,6 +124,43 @@ fn a_piece_of_an_answer_makes_its_own_row_and_no_session() {
     assert_eq!(news["rows"]["fresh"].as_array().unwrap().len(), 1, "{news}");
     assert_eq!(rows, 1, "only the row that grew is made");
     assert!(sessions <= 3, "{sessions} sessions made for one piece of an answer: only those that work can be another");
+}
+
+/// Steps stand deeper than what is said, also while their turn goes on.
+#[test]
+fn a_piece_of_an_answer_makes_no_step_anew() {
+    let mut phone = Phone::new(5, 3);
+    let (thing, run) = (session(0), Some(RunId(id(4))));
+    let step = |n: u64, tool, target: &str| {
+        let (target, out) = (target.into(), "+one line".into());
+        let changes = (tool == Tool::Write).then_some(Changes { files: 1, added: 1, removed: 0 });
+        (n, Body::Call(Call { tool, target, out, changes, state: CallState::Done, took: Some(900), ..Call::default() }))
+    };
+    let service = Tool::Other("mcp__gmail__search".into());
+    let words = |n, done| (n, Body::Words { text: "So".into(), done });
+    let ended = (8, Body::Ended(Ended { why: Why::Done, ..Ended::default() }));
+    let first = [words(1, true), step(2, Tool::Read, "a.ts"), step(3, Tool::Write, "b.ts"), step(4, service, "till")];
+    let more = [step(5, Tool::Run, "npm test"), words(6, true), words(7, true), ended, step(9, Tool::Read, "c.ts")];
+    let all = first.into_iter().chain(more).chain([step(10, Tool::Run, "npm test"), words(11, false)]);
+    let item =
+        |(n, body)| Item { id: ItemId(id(3_000_000 + n as usize)), thing, n, rev: 9, at: T, run, stands: None, body };
+    let items = all.map(item).collect();
+    phone.desk.hear("web", Down::Items { thing, rev: 9, items, older: Some(false), anew: true });
+    // The turn before is open, and so are the lines in it.
+    for _ in 0..3 {
+        let shut =
+            |is: &Is| matches!(is, Is::Fold { open, .. } | Is::Chapter { open, .. } | Is::Quiet { open, .. } if !open);
+        let all: Vec<_> = phone.desk.talk(thing).filter(|it| shut(&it.is)).map(|it| it.id).collect();
+        all.into_iter().for_each(|row| phone.desk.unfold(thing, row));
+    }
+    phone.turn();
+    phone.piece(11);
+    phone.turn();
+    phone.piece(11);
+    let (_, (_, rows)) = phone.turn();
+    let deep = phone.desk.talk(thing).filter(|it| it.inside > 0).count();
+    assert!(deep >= 5, "only {deep} rows stand deeper");
+    assert_eq!(rows, 1, "only the row that grew is made, of {}", phone.desk.rows(thing));
 }
 
 #[test]
@@ -276,18 +313,17 @@ fn an_answer_does_not_say_its_question_again_once_that_stands_above_it() {
         left_out: false,
         chosen: vec![],
     });
-    // Of the newest turn the desk asks for all by itself, and this one is over.
-    let over = Body::Ended(Ended { why: Why::Done, ..Ended::default() });
-    let items = vec![item(3, said), item(4, words("Blue it is.")), item(5, over), item(6, words("One more thing."))];
+    let items = vec![item(3, said), item(4, words("Blue it is."))];
     phone.desk.hear("web", Down::Items { thing, rev: 9, items, older: Some(true), anew: true });
     all_is_here(&mut phone.desk);
-    let [kept, _] = both(&mut phone);
-    assert_eq!(kept["rows"][0]["to"], "Which colour?");
+    // The desk asks for the beginning of a turn by itself, with the next thing that it wants.
     phone.desk.scrolled_up(thing);
     let asked = tab::takes(&mut phone.desk).into_iter().find_map(|out| match out {
         nova_desk::Out::Say { up: Up::Get { id, get: Get::Older { .. } }, .. } => Some(id),
         _ => None,
     });
+    let [kept, _] = both(&mut phone);
+    assert_eq!(kept["rows"][0]["to"], "Which colour?");
     let ask = Body::Ask(Ask {
         id: AskId(id(8_002)),
         kind: AskKind::Choice { options: vec![], many: false, free: true },
