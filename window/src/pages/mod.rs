@@ -85,7 +85,7 @@ use crate::setup;
 use crate::talk::sees;
 
 pub use behind::{large, lines, rests, shows};
-pub use brings::{brings, ends, imported, marked, marks};
+pub use brings::{brings, ends, first_setup, imported, marked, marks, setup};
 pub use does::{opens as says_why, was_slow};
 pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};
 pub use glass::{meet, shown, tells};

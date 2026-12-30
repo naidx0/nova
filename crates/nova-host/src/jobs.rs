@@ -293,7 +293,8 @@ impl Host {
     pub async fn goes_on(self: &Arc<Self>, thing: ThingId) -> bool {
         let host = self.clone();
         let looks = move || {
-            let is = |it: &Ran| !it.near || host.write(Keep::Soon, |w| sought(w, it)).is_ok_and(|it| it.is_some());
+            // What cannot be read may be a command.
+            let is = |it: &Ran| !it.near || host.write(Keep::Soon, |w| sought(w, it)).map_or(true, |it| it.is_some());
             let look = runs::Look::now();
             !look.is_whole() || runs::all_in(&look).iter().any(|it| it.session == thing.0 && is(it))
         };

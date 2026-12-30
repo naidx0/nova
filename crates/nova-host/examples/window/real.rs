@@ -1,12 +1,4 @@
-//! By hand: a real agent works in a window that is lent to it, in the real host.
-//!
-//!     python tools/real.py -- <target>/debug/examples/window.exe <a program's window by its name> <what to do in it>
-//!
-//! An empty folder and one short turn. It prints what the agent wrote, what the window answered and how long that took,
-//! nothing about the program or its sign-in.
-#![allow(clippy::unwrap_used)]
-
-#[path = "../tests/desk/mod.rs"]
+#[path = "../../tests/desk/mod.rs"]
 mod desk;
 
 use desk::*;
@@ -15,7 +7,7 @@ use nova_windows::{Ask, End, News, Want, Windows, meant};
 use std::{path::Path, sync::mpsc::channel, time::Duration, time::Instant};
 
 #[tokio::main]
-async fn main() {
+pub async fn main() {
     let mut args = std::env::args().skip(1);
     let (name, task) = (args.next().expect("which window?"), args.next().expect("what to do?"));
     let place = tempfile::Builder::new().prefix("nova-window-real-").tempdir().unwrap();
