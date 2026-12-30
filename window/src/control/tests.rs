@@ -1524,8 +1524,10 @@ fn update_is_offered_only_for_a_newer_one_that_is_known_and_with_both_numbers() 
     }
     tells(s.folder(), "agents.json", &six("1.1.0"));
     s.window.nova.act(nova_desk::Desk::look_again);
-    s.until("all six again", |s| hears(s, "Devin, 1.0.0, 1.1.0 is there"));
-    for (at, label) in (1..).zip(["Claude Code", "Codex", "Antigravity", "Grok Build", "Devin", "OMP"]) {
+    let all = ["Claude Code", "Codex", "Antigravity", "Grok Build", "Devin", "OMP"];
+    // Each comes when it has answered.
+    s.until("all six again", |s| all.iter().all(|it| hears(s, &format!("{it}, 1.0.0, 1.1.0 is there"))));
+    for (at, label) in (1..).zip(all) {
         assert!(hears(&s, &format!("{label}, 1.0.0, 1.1.0 is there")), "{:?}", rows(&s));
         assert_eq!(offers(&s, at), "Update");
     }
