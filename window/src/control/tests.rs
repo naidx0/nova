@@ -10,6 +10,7 @@ use super::cookbook;
 use super::orchard::{Orchard, allow, deny};
 use crate::tests::Screen;
 
+pub mod memory;
 mod zero;
 
 fn letter(s: &mut Screen, letter: char) {
@@ -5013,7 +5014,7 @@ fn many_known(s: &mut Screen) {
 fn pictures_of_many_memories() {
     let mut s = Screen::new();
     many_known(&mut s);
-    for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
+    for (ground, look) in [("night", "night"), ("ultra", "ultra"), ("black", "black")] {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         for (wide, high) in [(1440.0, 900.0), (480.0, 900.0)] {
             s.window.ui.set_viewport(wide, high, 1.0);
