@@ -285,3 +285,67 @@ fn after_any_storm_in_the_first_list_a_window_has_what_a_fresh_one_has() {
         runtime.enable_all().start_paused(true).build().expect("runtime").block_on(storm(seed));
     }
 }
+
+/// Whoever opens Nova on a new device looks for what they worked on last, and that stands at the end of the list.
+#[tokio::test(start_paused = true)]
+async fn the_newest_sessions_and_their_project_come_before_the_long_list() {
+    let net = weak(92);
+    let (host, all) = filled(&net, 2_000).await;
+    let client = device(&net, 1).await;
+    let (up, mut down) = connect(host.pair(&client).await, "score");
+    up.send(Up::Watch { since: None }).expect("line");
+    up.send(Up::Get { id: 1, get: NOTHING }).expect("line");
+    let mut parts = vec![];
+    timeout(Duration::from_secs(120), async {
+        loop {
+            match down.recv().await.expect("line") {
+                Down::Rows { rows, anew, .. } => {
+                    assert_eq!(anew, parts.is_empty(), "only the first begins anew");
+                    parts.push(rows);
+                }
+                Down::Got { id: 1, .. } => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the list comes");
+    let first: HashSet<_> = parts[0].iter().filter_map(Row::id).collect();
+    assert!(all[1_970..].iter().all(|it| first.contains(&it.0)), "the last thirty are not in the first part");
+    assert!(parts[0].len() <= 60, "{} rows are no quick start", parts[0].len());
+    assert!(parts[0].iter().any(|it| matches!(it, Row::Workspace(it) if it.name == "Work")));
+    // A window keeps from each part the last `rev` in it. These are ahead of their place, so they may not count.
+    assert_eq!(Half::of_rows(&parts[0]).map(|it| it.rev), Some(0));
+    let rest: Vec<_> = parts[1..].iter().flatten().collect();
+    assert!(rest.is_sorted_by_key(|it| it.rev()) && all.iter().all(|it| rest.iter().any(|row| row.id() == Some(it.0))));
+    drop((up, down));
+    host.end().await;
+    client.close().await;
+}
+
+/// It has only the newest when the line breaks, and one of them is deleted before it is back.
+#[tokio::test(start_paused = true)]
+async fn a_newest_session_that_goes_while_the_line_is_down_does_not_stay() {
+    let net = weak(93);
+    let (host, all) = filled(&net, 2_000).await;
+    let client = device(&net, 1).await;
+    let mut far = Window::new(host.pair(&client).await, Saved::new(), 7);
+    far.until(|w| w.desk.things().next().is_some()).await.expect("the first part");
+    net.cut();
+    let had = listed(&far);
+    let id = *all[1_900..].iter().rev().find(|it| had.contains_key(it)).expect("one of the newest");
+    assert!(had.len() < 300 && !far.listed);
+    let other = Other::new(host.dir.path());
+    other.act(Act::Delete { id });
+    other.done().await;
+    runs(&mut far, 40_000).await;
+    net.restore();
+    far.until(|w| w.listed && w.here() && w.agents).await.expect("the list");
+    let now = listed(&far);
+    assert!(!now.contains_key(&id), "a deleted session stays");
+    assert!(all.iter().filter(|it| **it != id).all(|it| now.contains_key(it)));
+    drop(far);
+    other.reads.abort();
+    host.end().await;
+    client.close().await;
+}
