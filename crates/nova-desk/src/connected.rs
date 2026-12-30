@@ -353,7 +353,11 @@ impl Connected {
                 local = Some(("Sign in here too", Does::Here(it.id)));
             }
             if signs || away {
-                let about = if signs { format!("Signed out on {there}") } else { format!("{there} is away") };
+                let about = if signs {
+                    format!("Signed out on {there}")
+                } else {
+                    at.and_then(|at| d.absent(at)).map_or_else(|| format!("{there} is away"), |it| it.says())
+                };
                 return stands(title, IDLE, about, local);
             }
         }
