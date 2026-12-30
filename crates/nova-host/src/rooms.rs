@@ -34,7 +34,7 @@ const SHARED: &str = "shared";
 /// Who was asked in a thread, and up to where of it that is known.
 const USED: &str = "used in room";
 /// The words of a message that begins with a name and not with the word that called its agent.
-const NAMED: &str = "named";
+const NAMED: &str = "begins with somebody";
 /// How long they can be, in bytes, and how many there can be at once.
 const COPY: usize = 1 << 20;
 const COPIES: usize = 100;
@@ -876,10 +876,7 @@ pub fn say(
         // Only the owner's box says with which model. Another agent that is called once does not become the usual one.
         let pick = if own && !guest { pick.or(Some(call)) } else { Some(call) };
         let restore = (!own || guest).then(|| to.kind.clone());
-        // Its agent is told all of the words when they begin with somebody else.
-        if asked(text) != text && at != text.len() - text.trim_start().len() {
-            w.keep(NAMED, item.0, Some(&text))?;
-        }
+        names_first(w, item, text, Some(at))?;
         let then = acts::say_to(w, to, item, text, files, pick, by, how, &chosen, here)?;
         if let Some(kind) = restore {
             w.change_thing(thing, |it| it.kind = kind)?;
@@ -930,9 +927,30 @@ pub fn asked(text: &str) -> &str {
     }
 }
 
+/// Its agent is told all of the words when they begin with somebody else. `at`: where it is called in them.
+fn names_first(w: &mut Write, item: ItemId, text: &str, at: Option<usize>) -> Result<()> {
+    let other = asked(text) != text && at != Some(text.len() - text.trim_start().len());
+    w.keep(NAMED, item.0, other.then_some(&true))
+}
+
+/// The words of a message that waits became others, or stand in another one now.
+pub fn reworded(w: &mut Write, thing: ThingId, item: ItemId, said: &Said) -> Result<()> {
+    let (Some(room), Some(it)) = (room(w, thing)?, w.thing(thing)?) else { return Ok(()) };
+    let there = names(w, thing, Some(&room), sees_from(w, thing, &said.by)?)?;
+    // Who it goes to is decided: only that one's name is a call.
+    let own = |name: &str| said.pick.as_ref().is_some_and(|it| of_account(&it.agent).0 == of_account(name).0);
+    let at = match called(w, &it, &said.text, &said.chosen, &there, false, &own) {
+        Ok(call) => call.filter(|it| own(&it.1.agent)).map(|it| it.0),
+        // It is with its agent already, whatever these words would be answered now.
+        Err(Error::No(_)) => None,
+        Err(e) => return Err(e),
+    };
+    names_first(w, item, &said.text, at)
+}
+
 /// The same for a message, which can begin with a name that called nobody.
 pub fn asks_for<'a>(w: &Write, item: ItemId, text: &'a str) -> Result<&'a str> {
-    let named = asked(text) != text && w.kept::<String>(NAMED, item.0)?.is_some_and(|it| it == text);
+    let named = asked(text) != text && w.kept::<bool>(NAMED, item.0)?.is_some();
     Ok(if named { text } else { asked(text) })
 }
 

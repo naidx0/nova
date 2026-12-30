@@ -1174,9 +1174,12 @@ async fn words_that_begin_with_somebody_are_told_whole_however_they_were_changed
     let by = uuid::Uuid::from_u128(7);
     let words = |text: &str| nova_model::waiting::Words { text: text.into(), files: vec![], pick: None };
     // From the agent to a person, and the other way round.
-    for (n, (was, now)) in
-        [("@agent look", "@Zoe Smith wants @agent"), ("@Zoe Smith wants @agent", "@agent look")].into_iter().enumerate()
-    {
+    let all = [
+        ("@agent look", "@Zoe Smith wants @agent"),
+        ("@Zoe Smith wants @agent", "@agent look"),
+        ("@agent look", "@somebody wants @agent"),
+    ];
+    for (n, (was, now)) in all.into_iter().enumerate() {
         let mut late = say(thing, &format!("{was}\nsay no"), How::Next);
         let Act::Say { item, .. } = &mut late else { panic!() };
         let item = *item;
@@ -1187,7 +1190,8 @@ async fn words_that_begin_with_somebody_are_told_whole_however_they_were_changed
         ada.until_said(&n.to_string()).await;
         let log = house.log();
         let told = log.lines().filter(|l| l.starts_with("say ")).last().unwrap();
-        assert_eq!((told.contains("@Zoe Smith wants @agent"), told.contains("@agent look")), (n == 0, false), "{told}");
+        let whole = ["@Zoe Smith wants @agent", "@somebody wants @agent"].iter().any(|it| told.contains(it));
+        assert_eq!((whole, told.contains("@agent look")), (n != 1, false), "{told}");
     }
 }
 
