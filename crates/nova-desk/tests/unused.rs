@@ -540,3 +540,32 @@ fn nothing_of_the_bar_goes_before_the_choice_of_the_person_is_known() {
     night(&mut w);
     assert!(w.app.desk.has_tab(page));
 }
+
+#[test]
+fn a_page_of_the_bar_that_is_open_again_is_no_longer_among_those_that_went() {
+    let (mut w, all, stock) = bar(&["news", "maps", "mail"]);
+    night(&mut w);
+    assert_eq!(line(&w).unwrap(), "Closed 3 tabs");
+    w.app.desk.go(View::Thing(all[0]));
+    w.rest();
+    assert_eq!(line(&w).unwrap(), "Closed 2 tabs");
+    w.app.desk.run(Command::Close);
+    w.rest();
+    assert_eq!(line(&w).unwrap(), "Closed 2 tabs", "the person closed that one");
+    // Also beside a session.
+    w.app.desk.go(View::Thing(stock));
+    let pane = w.app.desk.tab().unwrap().panes()[0].id;
+    w.app.desk.put_down(Hold::Thing(all[1]), Onto::Pane(pane, Side::Right));
+    w.rest();
+    assert_eq!(line(&w).unwrap(), "Closed 1 tab");
+    w.app.desk.shut_tool(View::Thing(all[1]));
+    w.rest();
+    assert_eq!(line(&w).unwrap(), "Closed 1 tab");
+    // Or it was pulled out of the list onto the bar.
+    w.app.desk.put_down(Hold::Thing(all[2]), Onto::Strip(None));
+    w.rest();
+    assert_eq!((open(&w, &all), line(&w)), (vec![false, false, true], None));
+    w.app.desk.run(Command::Close);
+    w.rest();
+    assert_eq!((open(&w, &all), line(&w)), (vec![false, false, false], None));
+}
