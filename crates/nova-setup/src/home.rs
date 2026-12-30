@@ -399,19 +399,35 @@ impl Home {
             }
             // One at a time tries a new version. Whoever waited here looks again how it went.
             let _turn = self.lock("starting")?;
-            if self.now()? == now && self.attempt(id, args)? {
+            if self.now()? == now && self.attempt(id, args)?.is_some() {
                 return Ok(Start::Gone);
             }
         }
     }
 
     /// The same for a program that nobody looks at.
-    pub fn counts_for(&self, _me: &Path, _args: &[OsString]) -> io::Result<Counts> {
-        Err(io::ErrorKind::Unsupported.into())
+    pub fn counts_for(&self, me: &Path, args: &[OsString]) -> io::Result<Counts> {
+        let own = self.own(&fs::canonicalize(me)?);
+        loop {
+            let now = self.now()?;
+            let id = now.now.ok_or(io::ErrorKind::NotFound)?;
+            if own == Own::Version(id) {
+                return Ok(Counts::Here);
+            }
+            if now.tried.is_none() {
+                return Ok(Counts::Other(self.program(id)));
+            }
+            let _turn = self.lock("starting")?;
+            if self.now()? == now
+                && let Some(child) = self.attempt(id, args)?
+            {
+                return Ok(Counts::Tries(child));
+            }
+        }
     }
 
-    /// One start of a version that has not shown a window yet. True when somebody has a window now.
-    fn attempt(&self, id: Id, args: &[OsString]) -> io::Result<bool> {
+    /// One start of a version that has not shown a window yet. It gives that program when somebody has a window now.
+    fn attempt(&self, id: Id, args: &[OsString]) -> io::Result<Option<Child>> {
         let count = |by: fn(u32) -> u32| -> io::Result<Option<u32>> {
             let _lock = self.lock("lock")?;
             let mut now = self.now()?;
@@ -424,28 +440,28 @@ impl Home {
             self.write(&now)?;
             Ok(Some(tried))
         };
-        let Some(tried) = count(|n| n + 1)? else { return Ok(false) };
-        let Ok(mut child) = self.run(id, args) else { return Ok(false) };
+        let Some(tried) = count(|n| n + 1)? else { return Ok(None) };
+        let Ok(mut child) = self.run(id, args) else { return Ok(None) };
         // Somebody waits, so the second time it has half as long.
         let until = Instant::now() + self.places.shows / tried;
         loop {
             let ended = child.try_wait()?;
             let now = self.now()?;
             if now.now != Some(id) || now.tried.is_none() {
-                return Ok(true);
+                return Ok(Some(child));
             }
             if ended.is_some_and(|how| how.code() == Some(i32::from(HANDED))) {
                 count(|n| n.saturating_sub(1))?;
-                return Ok(true);
+                return Ok(Some(child));
             }
             if ended.is_some() {
                 count(|_| TRIES + 1)?;
-                return Ok(false);
+                return Ok(None);
             }
             if Instant::now() > until {
                 child.kill()?;
                 child.wait()?;
-                return Ok(false);
+                return Ok(None);
             }
             sleep(Duration::from_millis(20));
         }

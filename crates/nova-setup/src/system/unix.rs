@@ -2,6 +2,7 @@ use crate::{
     Made, Places, Version,
     now::{patient, whole},
 };
+use rustix::process::{Pid, Signal, kill_process};
 use std::{
     fs, io,
     os::unix::fs::PermissionsExt,
@@ -132,16 +133,43 @@ pub fn runs_on() -> String {
     format!("macOS {version}").trim_end().to_owned()
 }
 
-/// The system finds what lies in the Applications folder by itself, with its links.
-pub fn place(_: &Places, _: &Path, _: Version, _: bool) -> io::Result<()> {
-    Ok(())
+/// Under this name the shell finds the door on Linux. One that is not ours stays as it is.
+fn name(places: &Places) -> PathBuf {
+    places.shortcuts.join(PROGRAM)
 }
 
-pub fn displace(_: &Places, _: &Path) -> io::Result<()> {
-    Ok(())
+/// The system finds what lies in the Applications folder of a Mac by itself, with its links.
+pub fn place(places: &Places, door: &Path, _: Version, _: bool) -> io::Result<()> {
+    if cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    fs::create_dir_all(&places.shortcuts)?;
+    let made = std::os::unix::fs::symlink(door, name(places));
+    made.or_else(|e| if e.kind() == io::ErrorKind::AlreadyExists { Ok(()) } else { Err(e) })
+}
+
+pub fn displace(places: &Places, door: &Path) -> io::Result<()> {
+    let name = name(places);
+    if cfg!(target_os = "macos") || fs::read_link(&name).ok().as_deref() != Some(door) {
+        return Ok(());
+    }
+    fs::remove_file(name)
+}
+
+/// Every other program that runs from this folder: its number and its file. A small Linux has no `ps`, so its own list
+/// is read. A file that was replaced since has a word behind its name there.
+#[cfg(target_os = "linux")]
+pub fn running(root: &Path) -> Vec<(u32, PathBuf)> {
+    let Ok(root) = fs::canonicalize(root) else { return vec![] };
+    let all = fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|it| {
+        let process = it.file_name().to_str()?.parse().ok()?;
+        Some((process, fs::read_link(it.path().join("exe")).ok()?))
+    });
+    all.filter(|(process, exe)| *process != std::process::id() && exe.starts_with(&root)).collect()
 }
 
 /// Every other program that runs from this folder: its number and its file.
+#[cfg(not(target_os = "linux"))]
 pub fn running(root: &Path) -> Vec<(u32, PathBuf)> {
     let Ok(root) = fs::canonicalize(root) else { return vec![] };
     let Ok(list) = nova_first::output(Command::new("/bin/ps").args(["-axo", "pid=,comm="])) else { return vec![] };
@@ -155,17 +183,17 @@ pub fn running(root: &Path) -> Vec<(u32, PathBuf)> {
 
 /// Asks them to end, and ends what is still there after `patience`.
 pub fn end(root: &Path, patience: Duration) {
-    let tell = |how: &str| {
-        for (process, _) in running(root) {
-            let _ = nova_first::status(Command::new("/bin/kill").arg(how).arg(process.to_string()));
+    let tell = |how: Signal| {
+        for process in running(root).into_iter().filter_map(|it| Pid::from_raw(i32::try_from(it.0).ok()?)) {
+            let _ = kill_process(process, how);
         }
     };
-    tell("-TERM");
+    tell(Signal::TERM);
     let until = std::time::Instant::now() + patience;
     while !running(root).is_empty() && std::time::Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
-    tell("-KILL");
+    tell(Signal::KILL);
 }
 
 pub const GOES: &str = "Nova.gone";

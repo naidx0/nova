@@ -67,8 +67,10 @@ pub const SYSTEM: &str = if cfg!(all(windows, target_arch = "x86_64")) {
     "macos-aarch64"
 } else if cfg!(target_os = "macos") {
     "macos-x86_64"
+} else if cfg!(target_arch = "aarch64") {
+    "linux-aarch64"
 } else {
-    "linux"
+    "linux-x86_64"
 };
 
 /// Why nothing changed. Each is one line for the person.
