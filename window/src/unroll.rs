@@ -1,0 +1,117 @@
+//! What comes and goes under the one that was pressed. Its place opens and closes a bit in every picture, and what stands
+//! below goes along. Pressed again half way it turns round from where it is: it is the same place with the same things in it.
+//! A key and whoever wants less motion have it at once. Everything that folds uses this, and a list that holds only what is in
+//! sight goes by `glide::along`.
+
+use stencil_ui::{Document, ExitTransition, NodeId, ScrollBlock, ui};
+
+/// Longer than `--unrolls`, so that the last picture is in it.
+const LONG: f64 = 220.0;
+
+struct Open(bool);
+
+/// This one is to stay in sight while something in it unrolls, and until when.
+struct Keeps(NodeId, Option<f64>);
+
+/// `draws` is asked only for what is open. What closes keeps what it showed until its place has.
+pub fn rolls(doc: &mut Document, at: NodeId, open: bool, draws: impl Fn(&mut Document, NodeId) -> NodeId) -> NodeId {
+    let node = ui!(retain doc, at =>
+        <div class="rolls" class:opens={open}>
+            if open { <div class="rolled" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| draws(doc, at)}</div> }
+        </div>
+    );
+    if doc.state::<Open>(node).is_some_and(|it| it.0 != open) {
+        crate::glide::rolled(doc);
+    }
+    doc.set_state(node, Open(open));
+    node
+}
+
+/// It was opened near the edge of what one sees: all of it comes into sight as it unrolls.
+pub fn keeps(doc: &mut Document, node: NodeId) {
+    let root = doc.root();
+    doc.set_state(root, Keeps(node, None));
+    doc.scroll_into_view(node, ScrollBlock::Nearest);
+}
+
+/// With every picture, once everything has its place.
+pub fn fit(doc: &mut Document) {
+    let (root, now) = (doc.root(), doc.now);
+    let Some(it) = doc.state_mut::<Keeps>(root) else { return };
+    let (node, until) = (it.0, *it.1.get_or_insert(now + LONG));
+    if now > until || !doc.is_attached(node) {
+        doc.take_state::<Keeps>(root);
+        return;
+    }
+    doc.scroll_into_view(node, ScrollBlock::Nearest);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    /// How each place moves that says of itself that it is open or not: so many in this file, and by what.
+    const FOLDS: [(&str, usize, &str); 29] = [
+        ("changes/view.rs", 2, "the list: glide, .ch-rows"),
+        ("control/came.rs", 2, "rolls"),
+        ("control/connected.rs", 2, "rolls, and the list: glide"),
+        ("control/itself.rs", 2, "rolls"),
+        ("control/library.rs", 1, "rolls"),
+        ("control/looks.rs", 1, "a sheet"),
+        ("control/row.rs", 1, "rolls"),
+        (
+            "control/table.rs",
+            1,
+            "at once: only the lines in sight are built, and `glide` does not know such a list yet",
+        ),
+        ("files/card.rs", 3, "the talk: Talk::unfolds"),
+        ("foot/mod.rs", 1, "a sheet"),
+        ("foot/sheet.rs", 1, "rolls"),
+        ("left/mod.rs", 4, "rolls, and the list: glide::slide"),
+        ("pages/does.rs", 1, "rolls"),
+        ("pages/extensions.rs", 1, "rolls"),
+        ("pages/signed.rs", 1, "rolls"),
+        ("panes/mod.rs", 1, "a menu"),
+        ("plans/view.rs", 3, "the page: glide, .pl-in, and a sheet"),
+        ("plans/glass.rs", 1, "a sheet"),
+        ("reach/mod.rs", 2, "a sheet"),
+        ("setup/mod.rs", 1, "rolls"),
+        ("talk/crew.rs", 2, "a sheet"),
+        ("talk/going.rs", 1, "a sheet that gets higher: glide"),
+        ("talk/head.rs", 1, "a menu"),
+        ("talk/models.rs", 2, "rolls, and a sheet"),
+        ("talk/passed.rs", 2, "rolls"),
+        ("talk/rows.rs", 12, "rolls, and rows that come: Talk::unfolds"),
+        ("talk/sees.rs", 2, "rolls"),
+        ("top/bundles.rs", 1, "the tabs"),
+        ("usage/mod.rs", 2, "rolls"),
+    ];
+
+    /// "Everything should be smooth." A place that is not in the table came later, and nobody has said how it moves.
+    #[test]
+    fn of_all_that_folds_it_is_known_how_it_moves() {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let (mut left, mut found) = (vec![from.clone()], vec![]);
+        while let Some(at) = left.pop() {
+            for it in std::fs::read_dir(at).unwrap().map(|it| it.unwrap().path()) {
+                let name = it.strip_prefix(&from).unwrap().to_string_lossy().replace('\\', "/");
+                if it.is_dir() {
+                    left.push(it);
+                } else if name.ends_with(".rs") && !name.contains("tests") && name != "unroll.rs" {
+                    let many = std::fs::read_to_string(&it).unwrap().matches("aria-expanded=").count();
+                    found.extend((many > 0).then_some((name, many)));
+                }
+            }
+        }
+        found.sort();
+        let mut known: Vec<_> = FOLDS.iter().map(|it| (it.0.to_owned(), it.1)).collect();
+        known.sort();
+        assert!(found.len() > 20, "it looks at the code: {found:?}");
+        assert_eq!(found, known, "say in FOLDS how a new one moves: with `unroll::rolls` where it can");
+        // What says that it uses the piece does.
+        for (name, _, how) in FOLDS.iter().filter(|it| it.2.starts_with("rolls")) {
+            let code = std::fs::read_to_string(from.join(name)).unwrap();
+            assert!(code.contains("rolls(doc, at, "), "{name}: {how}");
+        }
+    }
+}
