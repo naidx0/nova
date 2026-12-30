@@ -1,0 +1,400 @@
+//! Commands whose completion belongs to a session.
+
+use crate::{terminal, turn::Order};
+use nova_model::{ItemId, RunId, ThingId};
+use nova_store::{Result, Write};
+use uuid::Uuid;
+
+const OPEN: &str = "command-wait";
+const HELD: &str = "command-results";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Wait {
+    owner: ThingId,
+    run: Option<RunId>,
+    explicit: bool,
+    server: bool,
+    deferred: bool,
+    #[serde(default)]
+    unknown: bool,
+    #[serde(default)]
+    warned: bool,
+}
+
+pub fn begin(w: &mut Write, owner: ThingId, id: Uuid, run: Option<RunId>, explicit: bool) -> Result<()> {
+    if let Some(run) = run
+        && crate::turn::stopping(w, run)?
+    {
+        return Ok(());
+    }
+    if w.thing(owner)?.is_none_or(|it| it.settled) {
+        return Ok(());
+    }
+    w.keep(
+        OPEN,
+        id,
+        Some(&Wait { owner, run, explicit, server: false, deferred: false, unknown: false, warned: false }),
+    )
+}
+
+pub fn cancel(w: &mut Write, id: Uuid) -> Result<()> {
+    w.keep::<Wait>(OPEN, id, None)
+}
+
+pub fn cancel_run(w: &mut Write, run: RunId) -> Result<()> {
+    for (id, wait) in w.all_kept::<Wait>(OPEN)? {
+        if wait.run == Some(run) {
+            cancel(w, id)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn cancel_for(w: &mut Write, thing: ThingId) -> Result<()> {
+    for (id, wait) in w.all_kept::<Wait>(OPEN)? {
+        if wait.owner == thing || id == thing.0 {
+            cancel(w, id)?;
+        }
+    }
+    Ok(())
+}
+
+/// A terminal with an explicit wake still reports a natural exit, but never a server restart.
+pub fn server(w: &mut Write, id: Uuid) -> Result<()> {
+    let Some(mut wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(()) };
+    if wait.unknown {
+        return Ok(());
+    }
+    if !wait.explicit {
+        return cancel(w, id);
+    }
+    if !wait.server {
+        wait.server = true;
+        w.keep(OPEN, id, Some(&wait))?;
+    }
+    Ok(())
+}
+
+pub fn defer(w: &mut Write, owner: ThingId, deferred: bool) -> Result<()> {
+    for (id, mut wait) in w.all_kept::<Wait>(OPEN)? {
+        if wait.owner == owner && wait.deferred != deferred {
+            wait.deferred = deferred;
+            w.keep(OPEN, id, Some(&wait))?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Held {
+    lines: Vec<String>,
+    offered: Option<(ItemId, usize)>,
+}
+
+fn hold(w: &mut Write, owner: ThingId, text: &str) -> Result<()> {
+    let mut held = w.kept::<Held>(HELD, owner.0)?.unwrap_or_default();
+    held.lines.push(text.into());
+    w.keep(HELD, owner.0, Some(&held))
+}
+
+/// Preparing a prompt is not a receipt. Stop may still get there first.
+pub fn append(w: &mut Write, owner: ThingId, item: ItemId, text: &mut String) -> Result<()> {
+    if let Some(mut held) = w.kept::<Held>(HELD, owner.0)? {
+        text.push_str("\n\n");
+        text.push_str(&held.lines.join("\n"));
+        held.offered = Some((item, held.lines.len()));
+        w.keep(HELD, owner.0, Some(&held))?;
+    }
+    Ok(())
+}
+
+pub fn received(w: &mut Write, owner: ThingId, item: ItemId) -> Result<()> {
+    if let Some(mut held) = w.kept::<Held>(HELD, owner.0)?
+        && let Some((id, count)) = held.offered.take()
+        && id == item
+    {
+        held.lines.drain(..count);
+        w.keep(HELD, owner.0, (!held.lines.is_empty()).then_some(&held))?;
+    }
+    Ok(())
+}
+
+pub fn finish(w: &mut Write, id: Uuid, text: &str) -> Result<crate::acts::Then> {
+    let Some(wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(None) };
+    cancel(w, id)?;
+    deliver(w, wait, text)
+}
+
+/// Losing sight of a command leaves the wait open. Once it is gone, only a real exit can correct it.
+pub fn notice(w: &mut Write, id: Uuid, text: &str, unknown: bool) -> Result<crate::acts::Then> {
+    let Some(mut wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(None) };
+    if wait.unknown || (wait.warned && !unknown) {
+        return Ok(None);
+    }
+    wait.warned = true;
+    wait.unknown = unknown;
+    w.keep(OPEN, id, Some(&wait))?;
+    deliver(w, wait, text)
+}
+
+fn deliver(w: &mut Write, wait: Wait, text: &str) -> Result<crate::acts::Then> {
+    use nova_model::Who;
+    let owner = wait.owner;
+    if w.thing(owner)?.is_none_or(|it| it.settled) {
+        return Ok(None);
+    }
+    if wait.deferred {
+        hold(w, owner, text)?;
+        return Ok(None);
+    }
+    crate::acts::next(w, owner, ItemId::new(), text, Who::Agent(owner))
+}
+
+pub fn interrupted(w: &mut Write, id: Uuid) -> Result<()> {
+    let Some(wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(()) };
+    cancel(w, id)?;
+    if !wait.unknown && !wait.server && w.thing(wait.owner)?.is_some_and(|it| !it.settled) {
+        let name = nova_model::tools::short(id);
+        hold(w, wait.owner, &format!("Command {name} was interrupted before its exit code arrived."))?;
+    }
+    Ok(())
+}
+
+pub fn restart(w: &mut Write, _orders: &mut Vec<(ThingId, Order)>) -> Result<()> {
+    for (id, owner) in w.all_kept::<ThingId>(terminal::WAKE)? {
+        w.keep::<ThingId>(terminal::WAKE, id, None)?;
+        begin(w, owner, id, None, true)?;
+    }
+    for (id, _) in w.all_kept::<Wait>(OPEN)? {
+        interrupted(w, id)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{acts, terminal};
+    use nova_model::*;
+    use nova_store::{Keep, Store, Turn};
+
+    fn at_the_press(case: &str) -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let mut store = Store::open(&folder.path().join("nova.db"))?;
+        store.write(Keep::Disk, |w| {
+            let (owner, old, new) = (ThingId::new(), ThingId::new(), ThingId::new());
+            let space = WorkspaceId::new();
+            w.put_workspace(Workspace::new(space, "Work".into(), None, w.now))?;
+            let kind = Kind::Thread { pick: Some(Pick { agent: "a".into(), model: None, effort: None }) };
+            let mut thread = Thing::new(owner, space, kind.clone(), "Work".into(), w.now);
+            thread.mark = Mark::Working { work: Work::Run };
+            w.put_thing(thread)?;
+            let run = RunId::new();
+            w.set_turn(owner, Some(&Turn { run, agent: "a".into(), at: w.now }))?;
+            let act = |w: &mut Write, a| acts::perform(w, &a, Who::Me, ThingId::new(), true, |_| true).map(drop);
+            for id in [old, new] {
+                if case == "call" {
+                    let call = Call { tool: Tool::Run, state: CallState::Running, behind: true, ..Call::default() };
+                    w.add(owner, ItemId(id.0), Some(run), Body::Call(call))?;
+                } else {
+                    let kind = Kind::Terminal { shell: Some("check".into()) };
+                    w.put_thing(Thing::new(id, space, kind, "check".into(), w.now))?;
+                }
+            }
+            begin(w, owner, old.0, Some(RunId::new()), case != "call")?;
+            if case == "call" {
+                begin(w, owner, new.0, Some(run), false)?;
+            }
+            match case {
+                "stop" => act(w, Act::Stop { thing: owner })?,
+                "call" => act(w, Act::StopCall { thing: owner, call: ItemId(old.0) })?,
+                "delete" => act(w, Act::Delete { id: owner })?,
+                "restart" => {
+                    w.set_turn(owner, None)?;
+                    w.change_thing(owner, |it| it.mark = Mark::Idle)?;
+                    let mut orders = vec![];
+                    restart(w, &mut orders)?;
+                    assert!(orders.is_empty());
+                    assert!(w.newest(owner, 0, 10)?.is_empty());
+                }
+                _ => {
+                    let id = if case == "owner" { owner } else { old };
+                    for settled in [true, false] {
+                        act(w, Act::Settle { id, settled, at: None })?;
+                    }
+                }
+            }
+            let owner = if case == "delete" {
+                let other = ThingId::new();
+                w.put_thing(Thing::new(other, space, kind, "Again".into(), w.now))?;
+                other
+            } else {
+                owner
+            };
+            if case != "call" {
+                begin(w, owner, new.0, Some(RunId::new()), true)?;
+            }
+            assert!(terminal::report(w, new, Some("new"))?.is_some(), "{case}");
+            assert!(terminal::report(w, old, Some("old"))?.is_none(), "{case}");
+            assert!(terminal::report(w, new, Some("twice"))?.is_none(), "{case}");
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_late_exit_at_the_press_stop() -> Result<()> {
+        at_the_press("stop")
+    }
+
+    #[test]
+    fn a_late_exit_at_the_press_call() -> Result<()> {
+        at_the_press("call")
+    }
+
+    #[test]
+    fn a_late_exit_at_the_press_owner() -> Result<()> {
+        at_the_press("owner")
+    }
+
+    #[test]
+    fn a_late_exit_at_the_press_terminal() -> Result<()> {
+        at_the_press("terminal")
+    }
+
+    #[test]
+    fn a_late_exit_at_the_press_delete() -> Result<()> {
+        at_the_press("delete")
+    }
+
+    #[test]
+    fn a_late_exit_at_the_press_restart() -> Result<()> {
+        at_the_press("restart")
+    }
+
+    #[test]
+    fn a_late_exit_of_an_explicit_server_reports_only_a_natural_end() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let mut store = Store::open(&folder.path().join("nova.db"))?;
+        store.write(Keep::Disk, |w| {
+            let owner = ThingId::new();
+            let space = WorkspaceId::new();
+            let kind = Kind::Thread { pick: Some(Pick { agent: "a".into(), model: None, effort: None }) };
+            w.put_workspace(Workspace::new(space, "Work".into(), None, w.now))?;
+            w.put_thing(Thing::new(owner, space, kind, "Work".into(), w.now))?;
+            let [natural, lost, ordinary] = [ThingId::new(), ThingId::new(), ThingId::new()];
+            for id in [natural, lost, ordinary] {
+                begin(w, owner, id.0, None, true)?;
+                if id != ordinary {
+                    server(w, id.0)?;
+                }
+            }
+            assert!(terminal::report(w, natural, Some("ended with exit code 0"))?.is_some());
+            assert!(terminal::report(w, natural, Some("again"))?.is_none());
+            let mut orders = vec![];
+            restart(w, &mut orders)?;
+            assert!(orders.is_empty());
+            let mut text = String::new();
+            let item = ItemId::new();
+            append(w, owner, item, &mut text)?;
+            assert!(text.contains(&nova_model::tools::short(ordinary.0)));
+            assert!(!text.contains(&nova_model::tools::short(lost.0)));
+            received(w, owner, item)?;
+            let mut next = String::new();
+            append(w, owner, ItemId::new(), &mut next)?;
+            assert!(next.is_empty());
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    #[test]
+    fn command_storm() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("nova.db");
+        let mut store = Store::open(&path)?;
+        let mut seed = 73u32;
+        for round in 0..128 {
+            let (owner, term, space, run) = (ThingId::new(), ThingId::new(), WorkspaceId::new(), RunId::new());
+            let mut order = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+            for at in 1..order.len() {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                order.swap(at, seed as usize % (at + 1));
+            }
+            let pick = |agent: &str| Pick { agent: agent.into(), model: None, effort: None };
+            store.write(Keep::Disk, |w| {
+                w.put_workspace(Workspace::new(space, "Work".into(), None, w.now))?;
+                w.put_thing(Thing::new(owner, space, Kind::Thread { pick: Some(pick("a")) }, "Work".into(), w.now))?;
+                Ok(())
+            })?;
+            let (mut pending, mut told, mut began) = (false, false, false);
+            for action in order {
+                if action == 7 {
+                    drop(store);
+                    store = Store::open(&path)?;
+                }
+                store.write(Keep::Disk, |w| {
+                    let act =
+                        |w: &mut Write, a| acts::perform(w, &a, Who::Me, ThingId::new(), true, |_| true).map(drop);
+                    match action {
+                        0 => {
+                            let mut it = Thing::new(
+                                term,
+                                space,
+                                Kind::Terminal { shell: Some("check".into()) },
+                                "check".into(),
+                                w.now,
+                            );
+                            it.from = Some(owner);
+                            w.put_thing(it)?;
+                            w.set_turn(owner, Some(&Turn { run, agent: "a".into(), at: w.now }))?;
+                            begin(w, owner, term.0, Some(run), true)?;
+                            pending = true;
+                            began = true;
+                        }
+                        1 | 2 if began => {
+                            terminal::report(w, term, Some("ended with exit code 3"))?;
+                            told |= pending;
+                            pending = false;
+                        }
+                        3 if began => {
+                            crate::turn::stops(w, owner)?;
+                            pending = false;
+                        }
+                        4 if began => {
+                            terminal::report(w, term, None)?;
+                            pending = false;
+                        }
+                        5 if began && w.thing(term)?.is_some() => {
+                            act(w, Act::Settle { id: term, settled: true, at: None })?;
+                            pending = false;
+                        }
+                        6 if began && w.thing(term)?.is_some() => {
+                            act(w, Act::Delete { id: term })?;
+                            pending = false;
+                        }
+                        7 => {
+                            let mut orders = vec![];
+                            restart(w, &mut orders)?;
+                            assert!(orders.is_empty(), "restart began work: {order:?}");
+                            pending = false;
+                        }
+                        8 => w.change_thing(owner, |it| it.kind = Kind::Thread { pick: Some(pick("b")) })?,
+                        9 => {
+                            acts::next(w, owner, ItemId::new(), "continue", Who::Me)?;
+                        }
+                        _ => {}
+                    }
+                    let reports = w
+                        .newest(owner, 0, 20)?
+                        .into_iter()
+                        .filter(|i| matches!(&i.body, Body::Said(s) if s.text.contains("exit code 3")))
+                        .count();
+                    assert_eq!(reports, usize::from(told), "round {round}, {order:?}, at {action}");
+                    Ok(())
+                })?;
+            }
+        }
+        Ok(())
+    }
+}

@@ -1119,6 +1119,19 @@ fn the_list_says_what_it_learned_from_what_was_cleared_and_takes_it_back() {
     assert!(s.all(".came-sorted").is_empty(), "and it stays so");
 }
 
+/// In the first minutes of a day they were of two days, and the lists of the tests had one head more.
+#[test]
+fn letters_of_the_last_minutes_are_of_one_day_also_after_midnight() {
+    let wall = super::super::wall();
+    crate::nova::WALL.set(Some((crate::nova::now() + wall).div_euclid(DAY) * DAY - wall + 90_000));
+    let all = [("Cleo", "Plums", true), ("Di", "Pears", true), ("Bo", "Apples", true)];
+    let mut s = Screen::with(|data| letters(data, &all));
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 3);
+    assert_eq!(s.each(".table-part h3"), ["Today"]);
+    crate::nova::WALL.set(None);
+}
+
 /// The broker of the picture stood there seven times.
 #[test]
 fn several_letters_of_one_sender_are_one_line_that_unfolds() {

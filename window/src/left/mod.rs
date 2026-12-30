@@ -17,6 +17,7 @@ use crate::areas::Area;
 use crate::float::Under;
 use crate::news::News;
 use crate::nova::Nova;
+use crate::once::once;
 use crate::press::{hand, open, press, soon, taken};
 use crate::start::Icon;
 use crate::{clock, float, glide, marks, moving, pages, reach, rooms, rove, signs, top};
@@ -386,7 +387,7 @@ fn visible(doc: &mut Document, host: NodeId, nova: &Nova, lines: &[Line]) -> Nod
         }
         (hash.finish(), u64::from(height))
     });
-    doc.sync_items(list, ItemSelection::Widget, keys, |i, _| match lines[i] {
+    doc.sync_items(list, ItemSelection::Widget, once(keys), |i, _| match lines[i] {
         Line::One(_) | Line::In(_) => height as f32 + gap,
         _ => 40.0,
     });
@@ -427,7 +428,7 @@ fn long(doc: &mut Document, host: NodeId, nova: &Nova, all: &[ThingId]) -> NodeI
         id.hash(&mut hash);
         (hash.finish(), u64::from(height))
     });
-    doc.sync_items(list, ItemSelection::Widget, keys, |_, _| height as f32 + 2.0);
+    doc.sync_items(list, ItemSelection::Widget, once(keys), |_, _| height as f32 + 2.0);
     doc.set_item_overscan(list, 2);
     let naming =
         nova.see::<Mine>().naming.as_ref().and_then(|name| all.iter().position(|id| *name == Named::Session(*id)));

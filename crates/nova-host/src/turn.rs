@@ -165,8 +165,8 @@ struct Live {
     skill_revision: Option<uuid::Uuid>,
     skills: Arc<[SkillFile]>,
     rights: Rights,
-    /// It knows of something that is not allowed any more. The next message goes to a new one.
-    outdated: bool,
+    /// As it was when it began, see `TAKEN_BACK`.
+    taken_back: u64,
     /// Lets it use Nova's own tools, as long as it is there.
     pass: Option<tools::Pass>,
     /// The name that Nova made of the first words, as long as its program may have a better one.
@@ -182,6 +182,14 @@ struct Live {
 }
 
 impl Live {
+    fn serving(&mut self, host: &Arc<Host>, serves: bool) -> Result<()> {
+        if serves {
+            host.write(Keep::Disk, |w| self.inside.servers(w))?;
+        }
+        self.runs.serves = serves;
+        Ok(())
+    }
+
     /// So many things run on in it.
     fn runs(&mut self, count: usize, names: &[String]) {
         self.left = Some(count);
@@ -354,11 +362,13 @@ pub(super) fn stop_boundary(w: &Write, run: RunId) -> Result<Option<u64>> {
 
 /// What waits up to `last` does not go out after it.
 pub(super) fn stop_run(w: &mut Write, run: RunId, last: u64) -> Result<()> {
+    crate::commands::cancel_run(w, run)?;
     w.keep(STOP_RUN, run.0, Some(&last))
 }
 
 /// All that is at the agent: what runs, and a message behind a turn of its own.
 pub(super) fn stops(w: &mut Write, thing: ThingId) -> Result<()> {
+    crate::commands::cancel_for(w, thing)?;
     let handed = |it: Item| match &it.body {
         Body::Said(said) if said.sent == Sent::Starting => it.run,
         _ => None,
@@ -404,6 +414,9 @@ fn end_turn(
     let goes_on =
         |n: u64, at: Ms| goes_on || boundary.map_or_else(|| stop.is_some_and(|stop| at >= stop), |last| n > last);
     let hands_on = ended.goes_on.is_some();
+    if matches!(ended.why, Why::Failed(_) | Why::Limit { .. } | Why::CutOff) && !hands_on {
+        crate::commands::defer(w, thing, true)?;
+    }
     let stopped = ended.why == Why::Stopped && !hands_on;
     let mut waits = next.is_some();
     let behind = w.last(thing)?;
@@ -629,6 +642,13 @@ pub fn broke(w: &mut Write, nova: ThingId, thing: ThingId, before: Option<Attemp
 type Allowed = Vec<(String, Tool, String)>;
 const ALLOWED: &str = "allowed";
 const MOST: usize = 500;
+/// How often the person took that back in a thread. A program can know a yes itself, so one that began before the last time
+/// begins no turn any more. Words into a turn that it does already still reach it.
+const TAKEN_BACK: &str = "taken-back";
+
+fn taken_back(w: &Write, thing: ThingId) -> Result<u64> {
+    Ok(w.kept(TAKEN_BACK, thing.0)?.unwrap_or_default())
+}
 
 pub fn allow(w: &mut Write, thing: ThingId, tool: &Tool, target: &str, wants: nova_model::Wants) -> Result<()> {
     // Its program keeps also what Nova cannot.
@@ -645,6 +665,8 @@ pub fn allow(w: &mut Write, thing: ThingId, tool: &Tool, target: &str, wants: no
 
 pub fn disallow(w: &mut Write, thing: ThingId) -> Result<()> {
     w.change_thing(thing, |it| it.allowed = false)?;
+    let times = taken_back(w, thing)? + 1;
+    w.keep(TAKEN_BACK, thing.0, Some(&times))?;
     w.keep::<Allowed>(ALLOWED, thing.0, None)
 }
 
@@ -1024,7 +1046,6 @@ impl Worker {
                         self.leaves();
                         return Ok(());
                     }
-                    Some(Order::Disallow) => self.live.iter_mut().for_each(|live| live.outdated = true),
                     Some(Order::Goes(done)) => _ = done.send(false),
                     Some(_) if !self.host.goal_is_due(thing) => return Ok(()),
                     Some(_) => {}
@@ -1072,7 +1093,10 @@ impl Worker {
     fn lets_go(&mut self) -> Option<Session> {
         let gone = self.live.take()?;
         if self.aside.is_empty() {
-            let _ = self.host.write(Keep::Soon, |w| left_ended(w, self.thing));
+            let _ = self.host.write(Keep::Soon, |w| {
+                gone.inside.forget_unknown(w)?;
+                left_ended(w, self.thing)
+            });
         } else {
             self.lost(&gone);
         }
@@ -1131,11 +1155,7 @@ impl Worker {
                 false
             }
             Some(Event::Call { part, call }) => {
-                if live.inside.item(&part).is_some() {
-                    let _ = self
-                        .host
-                        .write(Keep::Soon, |w| live.inside.call(w, (thing, RunId::new()), None, &part, clipped(call)));
-                }
+                let _ = background_call(&self.host, live, thing, &part, call);
                 false
             }
             Some(Event::Left(count, names)) => {
@@ -1144,7 +1164,7 @@ impl Worker {
                 false
             }
             Some(Event::Serves(serves)) => {
-                live.runs.serves = serves;
+                let _ = live.serving(&self.host, serves);
                 false
             }
             // Something has ended, and it would say what came of it. That is not its talk now.
@@ -1288,7 +1308,9 @@ impl Worker {
 
     /// Whether all that runs on are servers.
     fn serves(&mut self, serves: bool) -> Result<()> {
-        self.live.iter_mut().for_each(|live| live.runs.serves = serves);
+        if let Some(live) = &mut self.live {
+            live.serving(&self.host, serves)?;
+        }
         self.runs_on()
     }
 
@@ -1483,15 +1505,14 @@ impl Worker {
                         }
                         let _ = done.send(goes);
                     }
-                    // What it left running goes on.
-                    Some(Order::Disallow) if live.left != Some(0) => live.outdated = true,
                     Some(Order::Settles(done)) => {
                         self.live = None;
                         self.aside.clear();
                         let _ = host.write(Keep::Soon, |w| jobs::put_away(w, thing));
                         let _ = done.send(());
                     }
-                    Some(Order::Disallow) => self.let_go(),
+                    // Else what it left running goes on, until the next message.
+                    Some(Order::Disallow) if live.left == Some(0) => self.let_go(),
                     Some(Order::Leave) | None => self.leaves(),
                     Some(_) => {}
                 },
@@ -1676,10 +1697,11 @@ impl Worker {
         if agent.program().is_some_and(nova_agents::process::is_out) {
             return no(format!("Nova does not use {name} here. Add it in Connections, or choose another agent."));
         }
-        let Ok((table, (skill_revision, off), chosen, alone)) = host.write(Keep::Soon, |w| {
+        let Ok((table, (skill_revision, off), chosen, alone, taken_back)) = host.write(Keep::Soon, |w| {
             let (table, skills) = (rooms::table(w, self.thing)?, skills::settings(w, self.thing)?);
             health::shows_here(w, self.thing)?;
-            Ok((table, skills, health::rights_with(w, self.thing, Some(&pick.agent))?, routines::alone(w, self.thing)?))
+            let rights = health::rights_with(w, self.thing, Some(&pick.agent))?;
+            Ok((table, skills, rights, routines::alone(w, self.thing)?, taken_back(w, self.thing)?))
         }) else {
             return no("Nova could not read its file.".into());
         };
@@ -1718,8 +1740,9 @@ impl Worker {
                 && l.table == table
                 && l.skill_revision == skill_revision
                 && l.rights == rights
+                && l.taken_back == taken_back
         };
-        if !began && !since && self.live.as_ref().is_some_and(|l| !l.outdated && same(l)) {
+        if !began && !since && self.live.as_ref().is_some_and(same) {
             let early = self.live.as_mut().and_then(|l| if soon.is_none() { l.early.take() } else { None });
             let Some(early) = early else { return Started::Yes };
             // Its thread is there now. What is remembered can be something else than when it was told.
@@ -1922,6 +1945,8 @@ impl Worker {
                     }
                     let says_left = agent.says_what_it_left();
                     let agent = pick.agent.clone();
+                    // Taken back while it started counts as before it: nobody has asked it anything yet.
+                    let taken_back = host.write(Keep::Soon, |w| self::taken_back(w, self.thing)).unwrap_or(taken_back);
                     self.live = Some(Live {
                         session,
                         agent,
@@ -1938,7 +1963,7 @@ impl Worker {
                         skill_revision,
                         skills,
                         rights,
-                        outdated: false,
+                        taken_back,
                         pass,
                         named: None,
                         at: None,
@@ -2072,9 +2097,9 @@ impl Worker {
 
     /// What stands before a message because of the skills in it, and its files.
     fn goes_along(&self, said: &Said) -> (String, Vec<PathBuf>) {
-        // A guest calls none, and neither does what somebody else is quoted with.
+        // A guest or another program calls none, and neither does what somebody else is quoted with.
         let own: Vec<_> = said.text.lines().filter(|it| !it.trim_start().starts_with('>')).collect();
-        let own = if matches!(said.by, Who::Person(_)) { String::new() } else { own.join("\n") };
+        let own = if matches!(said.by, Who::Person(_) | Who::Caller(_)) { String::new() } else { own.join("\n") };
         let skills = self.live.as_ref().map(|it| skills::asked_for(&it.skills, &own)).unwrap_or_default();
         (skills, said.files.iter().filter(|it| !it.starts_with(NAMED)).map(Into::into).collect())
     }
@@ -2254,7 +2279,7 @@ impl Worker {
                             let run = t.message.filter(|_| says).map_or(t.run, |it| it.1);
                             let stops = matches!(tell, Tell::Stop)
                                 || matches!(&tell, Tell::Answer { key, .. } if key == nova_agents::END_PROGRAM);
-                            let goes = host.goes(self.thing, attempt, run, stops, || {
+                            let goes = host.goes(self.thing, attempt.map(|it| (it, live.rights)), run, stops, || {
                                 if let (Tell::Steer { key, .. }, Some(attempt)) = (&tell, attempt) {
                                     live.steering.insert(key.clone(), Steering { attempt, run: t.run, until: None, back: false, now: false, helper: false });
                                 }
@@ -2421,7 +2446,8 @@ impl Worker {
                 Next::Order(Order::Name) => self.wants.name = true,
                 // Something began there meanwhile, so it is not put away yet.
                 Next::Order(Order::Soon(_) | Order::NotSoon | Order::Settles(_)) => {}
-                Next::Order(Order::Disallow) => self.live.iter_mut().for_each(|live| live.outdated = true),
+                // It is a new one that gets the next message, see `TAKEN_BACK`.
+                Next::Order(Order::Disallow) => {}
                 Next::Order(Order::Goes(done)) => _ = done.send(false),
                 Next::Order(Order::End) => {
                     t.stopped.get_or_insert_with(now);
@@ -2554,6 +2580,7 @@ impl Worker {
         }
         host.puts_away(self.thing, t.run, ended.why == Why::Done);
         host.look_at_jobs();
+        crate::loops::held(&host, "ends", || self.thing.to_string());
         true
     }
 
@@ -2942,9 +2969,11 @@ impl Worker {
                 }
                 self.host.write(Keep::Soon, |w| live.inside.hear(w, &part, *event))?;
             }
-            Event::Call { part, call } if call.behind && live.inside.item(&part).is_some() => {
-                let at = (self.thing, RunId::new());
-                self.host.write(Keep::Soon, |w| live.inside.call(w, at, None, &part, clipped(call)))?;
+            Event::Call { part, call }
+                if call.behind
+                    && (call.report_exit.is_some() || call.exit_unknown || live.inside.item(&part).is_some()) =>
+            {
+                background_call(&self.host, live, self.thing, &part, call)?;
             }
             event => return Ok(Some(event)),
         }
@@ -2975,14 +3004,23 @@ impl Worker {
             self.host.sees(&live.folder, known, &mut call);
         }
         let Some(live) = &mut self.live else { return Ok(()) };
-        let item = self.host.write(Keep::Soon, |w| {
+        let starts = call.behind
+            && call.tool == Tool::Run
+            && call.state == CallState::Running
+            && live.inside.item(&part).is_none();
+        let keep = if starts { Keep::Disk } else { Keep::Soon };
+        let item = self.host.write(keep, |w| {
             // Of several the one that began last. When none runs, it thinks about what came of them.
             let (work, line) = t.calls.last().map_or((Work::Think, words::AT_WORK), |(_, work, line)| (*work, line));
             t.mark(w, self.thing, work, Some(line.into()))?;
             if known.is_none() {
                 hush(w, self.thing, None)?;
             }
-            live.inside.call(w, (self.thing, t.run), known, &part, call.clone())
+            let item = live.inside.call(w, (self.thing, t.run), known, &part, call.clone())?;
+            if starts {
+                crate::commands::begin(w, self.thing, item.0, Some(t.run), false)?;
+            }
+            Ok(item)
         })?;
         if let (Some(diary), Some(live)) = (&mut t.diary, &self.live) {
             diary.call(&self.host, &live.folder, self.thing, item, &call);
@@ -3202,7 +3240,7 @@ impl Worker {
         if live.steering.contains_key(&key) {
             return false;
         }
-        host.goes(self.thing, Some(attempt), run, false, || {
+        host.goes(self.thing, Some((attempt, live.rights)), run, false, || {
             let steering = Steering { attempt, run, until: None, back: false, now: false, helper: true };
             live.steering.insert(key.clone(), steering);
             room.send(Tell::ToHelper { key, part, text: text.to_owned() });
@@ -3304,6 +3342,9 @@ impl Worker {
             if held && matches!(got, Got::Read) {
                 waiting::was_read(w, self.thing, &item)?;
             }
+            if matches!(got, Got::Read) && !helper {
+                crate::commands::received(w, self.thing, id)?;
+            }
             crate::plans::receipt(w, item, sent, replay)?;
             then = if held && !matches!(got, Got::Read) {
                 waiting::came_back(w, self.thing, id, matches!(got, Got::LeftOut))?
@@ -3346,7 +3387,7 @@ impl Host {
     fn goes(
         self: &Arc<Self>,
         thing: ThingId,
-        attempt: Option<Attempt>,
+        attempt: Option<(Attempt, Rights)>,
         run: RunId,
         stop: bool,
         send: impl FnOnce(),
@@ -3356,8 +3397,13 @@ impl Host {
             if w.thing(thing)?.is_none() || (!stop && stopping(w, run)?) {
                 return Ok(false);
             }
-            let Some(Attempt { id: item, rev }) = attempt else { return Ok(true) };
+            let Some((Attempt { id: item, rev }, has)) = attempt else { return Ok(true) };
             let Some(message) = w.item(item)?.filter(|it| it.rev == rev) else { return Ok(false) };
+            if matches!(&message.body, Body::Said(it) if matches!(it.by, Who::Caller(_)))
+                && !self.counts(w, thing, has)?
+            {
+                return Ok(false);
+            }
             if !claim(w, message, run, true)? {
                 return Ok(false);
             }
@@ -3371,6 +3417,16 @@ impl Host {
             }
         })
         .unwrap_or(false)
+    }
+
+    /// Whether the program that has the turn was started with the rights that count now. Another program on this computer
+    /// says nothing into one that was started with others: its words wait for the next turn.
+    fn counts(&self, w: &Write, thing: ThingId, has: Rights) -> Result<bool> {
+        let Some(turn) = w.turn(thing)? else { return Ok(false) };
+        let (name, _) = of_account(&turn.agent);
+        let Some(agent) = self.agents.iter().find(|it| it.name() == name) else { return Ok(false) };
+        let guarded = rooms::table(w, thing)?.is_some() || routines::alone(w, thing)?;
+        Ok(nova_agents::told(&**agent, health::rights_with(w, thing, Some(name))?, guarded) == has)
     }
 
     fn shows(&self, thing: ThingId) -> bool {
@@ -3406,10 +3462,46 @@ fn take(w: &mut Write, item: Option<ItemId>, sent: Sent) -> Result<()> {
         && let Body::Said(said) = &mut item.body
         && matches!(said.sent, Sent::Starting | Sent::Unsure)
     {
+        if sent == Sent::Taken && said.by == Who::Me {
+            crate::commands::received(w, item.thing, item.id)?;
+        }
         said.sent = sent;
         w.put_item(item)?;
     }
     Ok(())
+}
+
+fn background_call(host: &Arc<Host>, live: &mut Live, thing: ThingId, part: &str, call: Call) -> Result<()> {
+    let Some(id) = live.inside.item(part) else { return Ok(()) };
+    let unseen = call.state == CallState::Running && call.result == nova_model::COMMAND_UNSEEN;
+    if (call.state == CallState::Running && !unseen) || call.tool != Tool::Run {
+        return host
+            .write(Keep::Soon, |w| live.inside.call(w, (thing, RunId::new()), None, part, clipped(call)).map(drop));
+    }
+    let unknown = call.exit_unknown;
+    let report = call.report_exit.filter(|_| matches!(call.state, CallState::Done | CallState::Failed));
+    let text = report
+        .map(|code| format!("Your command ended with exit code {code}."))
+        .or_else(|| unknown.then(|| "Your command ended. Exit status unknown.".to_owned()))
+        .or_else(|| unseen.then(|| nova_model::COMMAND_UNSEEN.to_owned()))
+        .map(|line| {
+            let command = tools::data("command", &words::clip(&call.target, 200));
+            format!("{line}\n{command}")
+        });
+    host.change(|w| {
+        live.inside.call(w, (thing, RunId::new()), None, part, clipped(call))?;
+        let next = if let Some(text) = text {
+            if unknown || unseen {
+                crate::commands::notice(w, id.0, &text, unknown)?
+            } else {
+                crate::commands::finish(w, id.0, &text)?
+            }
+        } else {
+            crate::commands::cancel(w, id.0)?;
+            None
+        };
+        Ok(((), next.into_iter().collect()))
+    })
 }
 
 /// As much of a call as is kept.

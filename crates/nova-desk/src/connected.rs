@@ -295,14 +295,17 @@ impl Connected {
             Row::Computer(at) => of_computer(d, at, row),
             Row::Way => stands("The way to your phone", BAD, "the relay cannot be reached", Some(LOOK)),
             Row::Phone(id) => {
-                let id: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
-                let it = here(d).and_then(|here| d.devices_at(here).iter().find(|it| it.id == id));
-                let about = match it {
-                    Some(it) if it.here => "here".into(),
-                    Some(it) if it.heard > 0 => format!("last heard {}", d.at_the_wall(it.heard)),
-                    _ => "not heard yet".into(),
+                let it = phone(d, id);
+                let (is, about) = match it {
+                    Some(it) if it.here => (GOOD, "here".into()),
+                    Some(it) if it.heard > 0 => (GOOD, format!("last heard {}", d.at_the_wall(it.heard))),
+                    // Nobody knows yet that it works.
+                    _ => (IDLE, "not heard yet".into()),
                 };
-                stands(device(it.map_or("", |it| &it.name)), GOOD, about, None)
+                let called = |id: &Phone| (None, device(phone(d, *id).map_or("", |it| &it.name)));
+                let names = nova_model::computer::apart(&self.phones.iter().map(called).collect::<Vec<_>>());
+                let at = self.phones.iter().position(|it| *it == id);
+                stands(at.map_or(called(&id).1, |at| &names[at]), is, about, None)
             }
             Row::Server(id) => d.server(id).map(|it| self.of_server(d, it, row)).unwrap_or_default(),
             Row::GitHub => {
@@ -485,7 +488,9 @@ impl Connected {
                 Row::Computer(_) => count(&mut computers, "Computer"),
                 Row::Way => "The way outside".into(),
                 Row::Phone(_) => {
-                    all.push(format!("{}: {}", count(&mut phones, "Phone"), self.stands(d, row).about));
+                    let name =
+                        if is_phone(d, row) { count(&mut phones, "Phone") } else { count(&mut computers, "Computer") };
+                    all.push(format!("{}: {}", name, self.stands(d, row).about));
                     continue;
                 }
                 Row::Server(_) => count(&mut servers, "Server"),
@@ -616,6 +621,17 @@ fn runs_with(why: &str) -> Option<(&'static str, &'static str)> {
 const LOOK: (&str, Does) = ("Look again", Does::Look);
 
 pub const STARTS: &str = if cfg!(windows) { "starts with Windows" } else { "starts with your Mac" };
+
+/// What this computer knows of a device that uses it.
+fn phone(d: &Desk, id: Phone) -> Option<&nova_model::health::Device> {
+    let id: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+    d.devices_at(here(d)?).iter().find(|it| it.id == id)
+}
+
+/// Whether this is a phone, and no window of Nova on another computer.
+pub fn is_phone(d: &Desk, row: Row) -> bool {
+    matches!(row, Row::Phone(id) if phone(d, id).is_none_or(|it| it.name != "window"))
+}
 
 /// What a device calls itself.
 fn device(name: &str) -> &str {

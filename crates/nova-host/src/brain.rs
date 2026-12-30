@@ -1220,6 +1220,12 @@ impl Host {
         if me.room {
             return refuse(NoCode::Forbidden, "Others are in this room, so its agent does not see the person's inbox.");
         }
+        if me.program.is_some() {
+            return refuse(
+                NoCode::Forbidden,
+                "Another program started this session, so it does not see the person's inbox.",
+            );
+        }
         self.mailboxes();
         // It finds what the person sees as a card.
         self.from_cards();

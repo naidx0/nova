@@ -1,5 +1,7 @@
-"""The "Issue:" and "Test:" lines of a commit message, as the jobs of cloud.yml. What it does not know stops the run.
+"""The "Issue:", "Times:", "Test:" and "Look:" lines of a commit message, as the jobs of cloud.yml. What it does not know stops the run.
 
+`Look: windows:window:test(name)` runs these with a folder for the pictures that they make, also those that only run when they are asked
+for, and keeps the folder with the run.
 `Test: windows:start:<commit> [words of window/tests/starts.py]` builds that commit and this one and measures how they start, by turns
 in one job. `<commit>..<commit>` measures the second one instead of this. Without a commit it is this one alone.
 `Test: windows:kit:test(name)` runs the tests of `window/vendor/stencil-gfx`."""
@@ -8,13 +10,20 @@ import json, re, sys
 ON = {"mac": "macos-15", "windows": "windows-2025", "linux": "ubuntu-24.04"}
 NO_LINUX = "--exclude nova-windows --exclude nova-pages --exclude nova-chrome --lib --bins --tests"
 # These ask what git, the shell and the way to open a program do on a Mac.
-NOT_ON_LINUX = "to_see_what_goes_out_starts_no_program_that_the_folder_names|taking_it_off_leaves_the_work|a_killed_engine_leaves_no_shell_and_nothing_that_it_started|a_command_of_nova_is_never_mixed_with_what_a_person_types"
+NOT_ON_LINUX = "to_see_what_goes_out_starts_no_program_that_the_folder_names|a_killed_engine_leaves_no_shell_and_nothing_that_it_started|a_command_of_nova_is_never_mixed_with_what_a_person_types"
 
 
 def jobs(text):
     out = []
-    for line in re.findall(r"^Test:\s*(\S.*?)\s*$", text, re.M):
+    # So often each test runs, one after the other: to see whether it is steady.
+    times = re.findall(r"^Times:\s*(.*?)\s*$", text, re.M)
+    if times and not (len(times) == 1 and re.fullmatch(r"[1-9]\d?", times[0])):
+        sys.exit(f"not a number of times, 1 to 99: {', '.join(times)}")
+    for kind, line in re.findall(r"^(Test|Look):\s*(\S.*?)\s*$", text, re.M):
         on, part, only = (line.split(":", 2) + ["", ""])[:3]
+        look = kind == "Look"
+        if look and not (part == "window" and only):
+            sys.exit(f"not something that makes pictures: {line}")
         if (on, part) == ("windows", "start"):
             if not re.fullmatch(r"([0-9a-f]{7,40}(\.\.[0-9a-f]{7,40})?)?( ?--?[a-z]+( [\w,-]+)?)*", only):
                 sys.exit(f"not a start that can be measured: {line}")
@@ -27,8 +36,10 @@ def jobs(text):
             what += " " + NO_LINUX
             only = f"({only or 'all()'}) - test(/({NOT_ON_LINUX})$/)"
         if part == "kit": what = "--lib --features custom-gpu"
+        if times:
+            what += f" --stress-count {times[0]}"
         at = {"engine": ".", "window": "window", "kit": "window/vendor/stencil-gfx"}[part]
-        out.append({"name": f"{on} {part} {len(out) + 1}", "on": ON[on], "at": at, "what": what, "only": only or "all()"})
+        out.append({"name": f"{on} {part} {len(out) + 1}", "on": ON[on], "at": at, "what": what, "only": only or "all()", "look": look})
     return out
 
 

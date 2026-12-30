@@ -12,9 +12,9 @@ use crate::{
 };
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
-    Act, ActId, AskId, Browser, DecisionId, Do, DoAccount, DoControl, DoDraft, DoWaiting, DraftId, Get, How, ItemId,
-    Kind, Lent, LentId, Memory, MemoryId, NoCode, PageAnswer, PersonId, RoutineId, RuleId, RunId, ServerId, Soon,
-    ThingId, Up, Use, Want, Yours,
+    Act, ActId, AskId, Browser, CallerId, DecisionId, Do, DoAccount, DoControl, DoDoor, DoDraft, DoWaiting, DraftId,
+    Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, NoCode, PageAnswer, PersonId, RoutineId, RuleId, RunId,
+    ServerId, Soon, ThingId, Up, Use, Want, Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -190,6 +190,18 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let one = DoAccount::Remove { agent: "pretend".into(), account: "9".into() };
             return send(act(Act::Account(one)), missing);
         }
+        // Only at that computer itself can one open it or give more. This link is of another device.
+        DoorOpen => return send(act(Act::Door(DoDoor::Open(true))), ended),
+        DoorLet => {
+            let it = DoDoor::Let { id: CallerId::new(), may: nova_model::Rights::Asks };
+            return send(act(Act::Door(it)), ended);
+        }
+        DoorNo => return send(act(Act::Door(DoDoor::No { id: CallerId::new() })), missing),
+        DoorMay => {
+            let it = DoDoor::May { id: CallerId::new(), may: nova_model::Rights::Asks };
+            return send(act(Act::Door(it)), ended);
+        }
+        DoorEnd => return send(act(Act::Door(DoDoor::End { id: CallerId::new() })), missing),
         Pin => desk.pin(thread(), true),
         Pick => return send(act(Act::Pick { id: work.thread, pick: fine() }), None),
         Switch => return send(act(Act::Switch { thing: work.thread, pick: fine() }), None),
@@ -416,6 +428,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     model: None,
                     effort: None,
                     project: None,
+                    folder: None,
                     alone: false,
                     copy: false,
                     part: None,
@@ -425,7 +438,13 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         ToolOpen => {
             return send(
-                tool(Want::Open { what: "https://example.invalid/".into(), side: None, read: false, asked: false }),
+                tool(Want::Open {
+                    what: "https://example.invalid/".into(),
+                    side: None,
+                    read: false,
+                    asked: false,
+                    wake: false,
+                }),
                 ended,
             );
         }

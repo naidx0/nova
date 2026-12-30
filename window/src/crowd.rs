@@ -260,6 +260,9 @@ fn what_is_done_is_settled_with_one_key_each() {
 /// What ended while nobody was there stands on top and apart from what one has seen.
 #[test]
 fn after_lunch_the_inbox_says_what_ended_meanwhile() {
+    // It is noon here. In the last half hour of a day all of it would be of the day before.
+    const HOUR: i64 = 3_600_000;
+    crate::control::AHEAD.set(Some(12 * HOUR - crate::nova::now().rem_euclid(24 * HOUR)));
     let mut s = Screen::new();
     s.until("agents", |s| s.all(".agents-come").is_empty());
     begin(&mut s, "Bakery stock", Some("Before lunch"), "say Baked.");

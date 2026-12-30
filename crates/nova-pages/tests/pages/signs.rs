@@ -40,6 +40,7 @@ pub const ALL: &[(&str, fn())] = &[
         what_a_careless_site_shows_is_hidden_in_words_and_pictures,
     ),
     ("what_a_site_writes_down_at_once_is_hidden_too", what_a_site_writes_down_at_once_is_hidden_too),
+    ("what_a_script_fills_in_and_sends_is_hidden_too", what_a_script_fills_in_and_sends_is_hidden_too),
     ("no_file_holds_the_name_or_the_password", no_file_holds_the_name_or_the_password),
 ];
 
@@ -579,6 +580,19 @@ fn what_a_site_writes_down_at_once_is_hidden_too() {
         });
         h.w.until("its new address", || h.at(page, "p="));
     }
+    let told: Vec<_> = h.w.news.borrow().iter().map(|it| format!("{it:?}")).filter(|it| leaks(it)).collect();
+    assert!(told.is_empty(), "{told:?}");
+}
+
+/// A password manager may write into the field and send the form at once, both by script. Then no field says a word.
+#[cfg_attr(windows, test)]
+fn what_a_script_fills_in_and_sends_is_hidden_too() {
+    let (_data, h) = here();
+    let page = h.w.open_as(Profile::Mine, "/sends-itself");
+    h.w.looks(page);
+    h.w.until("the form", || h.form(page).is_some());
+    h.w.touch(page, Touch::Key("Tab".into()));
+    h.w.until("the next page", || h.at(page, "p="));
     let told: Vec<_> = h.w.news.borrow().iter().map(|it| format!("{it:?}")).filter(|it| leaks(it)).collect();
     assert!(told.is_empty(), "{told:?}");
 }

@@ -106,21 +106,56 @@
     return all.find((el) => /username/.test(el.autocomplete || "")) ||
       (pass && (all.find((el) => el.type === "email") || all.filter((el) => el.compareDocumentPosition(pass) & 4).at(-1)));
   };
-  const signs = (what, times = 0) => {
-    if (globalThis.novaSigns) novaSigns(JSON.stringify(what));
-    // The engine gives us the way to say it a moment after the document began.
-    else if (times < 60) setTimeout(() => signs(what, times + 1), times < 30 ? 10 : 100);
+  // The engine of Windows gives us the way to say it a moment after the document began. Until then it all waits here, in its
+  // order.
+  const unsaid = [];
+  const allSaid = () => {
+    while (unsaid.length && globalThis.novaSigns) novaSigns(JSON.stringify(unsaid.shift()));
+    return !unsaid.length;
+  };
+  const again = (times) => setTimeout(() => { if (!allSaid() && times < 60) again(times + 1); }, times < 30 ? 10 : 100);
+  const signs = (what) => {
+    unsaid.push(what);
+    if (!allSaid() && unsaid.length === 1) again(0);
+  };
+  // What is not said by then goes with the document, and a site can put a secret into the next address as soon as it hears of
+  // it. So where Nova is about to listen the site hears of it behind Nova, and after three seconds in any case.
+  const waits = new Set();
+  const behindNova = (e, goes) => {
+    const el = inner(e);
+    if (!globalThis.novaComes || window !== top || !e.isTrusted || !secrets().length || allSaid()) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (waits.has(el)) return;
+    waits.add(el);
+    const end = performance.now() + 3000;
+    const look = () => {
+      if (!allSaid() && performance.now() < end) return setTimeout(look, 10);
+      if (unsaid.length) globalThis.novaComes = false;
+      waits.delete(el);
+      if (el.isConnected) goes(el);
+    };
+    look();
   };
   // The site can show them from the moment they are written, and nobody may have looked at this page. When it goes is too
   // late, and so is Enter: the address of the next one can be there before the word of it. So Nova knows them letter by
   // letter, and only what they are at last is kept.
-  addEventListener("input", (e) => { if (inner(e).localName === "input" && isSecret(inner(e))) signs({ writes: secrets() }); }, true);
+  addEventListener("input", (e) => {
+    if (inner(e).localName !== "input" || !isSecret(inner(e))) return;
+    signs({ writes: secrets() });
+    behindNova(e, (el) => el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true })));
+  }, true);
   const hide = () => {
     const hides = secrets();
     if (hides.length) signs({ hides });
   };
   addEventListener("change", (e) => { if (inner(e).localName === "input" && isSecret(inner(e))) hide(); }, true);
-  addEventListener("submit", hide, true);
+  addEventListener("submit", (e) => {
+    hide();
+    behindNova(e, (form) => form.requestSubmit(e.submitter?.isConnected ? e.submitter : null));
+  }, true);
+  // One that a script sends is no `submit`, and what a script wrote into it was no `input`.
+  addEventListener("formdata", hide, true);
   addEventListener("pagehide", hide);
   // Where passwords for programs are made, one stands there as four groups of four letters. Which site it is Nova asks itself.
   const makes = () => window === top && /^(\/u\/\d+)?\/apppasswords\/?$/.test(location.pathname);

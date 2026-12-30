@@ -27,10 +27,10 @@ export function entry(thread, open, gone) {
 export function computers(others, choose) {
     const items = document.createDocumentFragment()
     items.append(node("h2", "", "Other computers"))
-    for (const {id, name} of others) {
+    for (const {id, name, made} of others) {
         const item = button("", () => choose(id), "computer")
         item.type = "button"
-        item.append(node("i", "computer-is"), node("span", "clip", name))
+        item.append(node("i", `computer-is ${made ?? ""}`), node("span", "clip", name))
         items.append(item)
     }
     return items

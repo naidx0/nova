@@ -14,6 +14,7 @@ use nova_desk::table::{self, COLUMNS, Column, HEADS, Line, NEEDS, Part, State, T
 use nova_desk::through::{At as Asked, Go};
 use nova_desk::{Button, Desk, Need, Press, View, words};
 use nova_model::brain::{DoTalk, Feed, Kind, MailWay, Stand, Which};
+use nova_model::times::HOUR;
 use nova_model::{MAIL, Ms, Pick, ThingId};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, NodeId, PointerButton, Tag, ui};
@@ -26,6 +27,7 @@ use crate::grip::grip;
 use crate::marks;
 use crate::moving;
 use crate::nova::Nova;
+use crate::once::once;
 use crate::pages::End;
 use crate::press::{self, item, press, soon};
 use crate::signs;
@@ -262,11 +264,17 @@ fn parts<'a>(d: &'a Desk, page: &Page, all: Vec<(usize, &'a One)>) -> Vec<Part<'
     };
     let (mut due, lines): (Vec<_>, _) = lines.into_iter().partition(|it| page.is_sent(d) && due(it));
     due.sort_by_key(|it| it.at);
-    let mut parts = table::parts(lines, table.sorts, table.together, d.now(), super::wall());
+    let mut parts = table::parts(lines, table.sorts, table.together, d.now(), wall(d));
     if !due.is_empty() {
         parts.insert(0, Part { name: "No answer yet".into(), lines: due });
     }
     parts
+}
+
+/// How far the clock at the wall is ahead, by which the lines come under their days.
+fn wall(d: &Desk) -> Ms {
+    // It is always noon in a test. Else the letters of the last minutes are of two days when it runs around midnight.
+    if cfg!(test) { 12 * HOUR - d.now().rem_euclid(24 * HOUR) } else { super::wall() }
 }
 
 /// Whether what an agent or a card asks fits what one lets through. The engine knows the others.
@@ -396,7 +404,7 @@ pub fn lines(d: &Desk, page: &Page) -> Rc<Lines> {
 fn made_of(d: &Desk, page: &Page) -> u64 {
     let (mut of, look, table) = (DefaultHasher::new(), &d.came().look, d.table());
     (d.came_stands(), &look.words, &look.feed, look.worth, format!("{:?}", look.which)).hash(&mut of);
-    (&table.sift, table.sorts, table.together, table::day_of(d.now(), super::wall())).hash(&mut of);
+    (&table.sift, table.sorts, table.together, table::day_of(d.now(), wall(d))).hash(&mut of);
     (page.plain, format!("{:?}", page.only), &page.unfolded, came::open_card(d, page)).hash(&mut of);
     page.through.hides.len().hash(&mut of);
     if page.asks_here() {
@@ -870,7 +878,7 @@ fn list(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page) -> NodeId {
     if page.drawn.borrow().as_ref().is_none_or(|(at, had)| *at != list || !Rc::ptr_eq(had, &lines)) {
         let slots = &lines.all;
         WALKED.set(WALKED.get() + slots.len() as u64);
-        doc.sync_items(list, ItemSelection::Widget, slots.iter().map(|it| (it.key(), 0)), |i, _| slots[i].high());
+        doc.sync_items(list, ItemSelection::Widget, once(slots.iter().map(|it| (it.key(), 0))), |i, _| slots[i].high());
         doc.set_item_overscan(list, 4);
         page.drawn.replace(Some((list, lines.clone())));
     }

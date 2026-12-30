@@ -3830,6 +3830,70 @@ fn pictures_of_connections() {
     shot(&mut s, "6-foot-closed");
 }
 
+/// Every page of the settings from its head to its foot, wide and narrow, in the lightest and the darkest look:
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "needs a graphics card, and somebody who looks"]
+fn pictures_of_the_settings() {
+    settings_into(&std::path::PathBuf::from(std::env::var("NOVA_PICTURES").unwrap()));
+}
+
+fn settings_into(folder: &std::path::Path) {
+    let one = |name: &str, label: &str, version: Option<&str>, signed_in: Option<bool>| json!({"name": name, "label": label, "version": version, "signed_in": signed_in, "sign_in": "echo login"});
+    let agents = json!([
+        one("claude", "Claude Code", Some("2.1.300"), Some(true)),
+        one("codex", "Codex", Some("0.179.0"), Some(false)),
+        json!({"name": "opencode", "label": "OpenCode", "version": "1.2.0", "says_who": false}),
+        one("grok", "Grok Build", None, None),
+    ]);
+    let mut s = Screen::with(|data| {
+        tells(data, "agents.json", &agents);
+        tells(data, "gh.json", &json!({"does": "well", "data": {}}));
+    });
+    connected(&mut s);
+    // Two phones of one name, and a computer that only uses this one.
+    let device = |at: u8, name: &str| nova_model::health::Device {
+        id: format!("{at:02x}").repeat(32),
+        name: name.into(),
+        here: false,
+        heard: 0,
+    };
+    s.window.nova.desk.hear(
+        nova_desk::HERE,
+        nova_model::Down::Devices(vec![device(1, "iPhone"), device(2, "window"), device(3, "iPhone")]),
+    );
+    super::change(&mut s.window.nova, |page, _| {
+        (page.connected.phones, page.connected.every) = ([1, 2, 3].map(|at| [at; 32]).into(), true);
+    });
+    s.run(800.0);
+    for (_, name, _) in super::SETTINGS {
+        list(&mut s, name);
+        for look in ["dusk", "black"] {
+            s.window.nova.act(|d| d.set("frame", look));
+            for wide in [1440.0, 560.0] {
+                s.window.ui.set_viewport(wide, 900.0, 1.0);
+                s.run(700.0);
+                let mut last = vec![];
+                for down in 0..8_u8 {
+                    let page = s.one(".centre-scroll");
+                    s.window.ui.scroll_to(page, 0.0, f32::from(down) * 560.0, stencil_ui::ScrollBehavior::Auto);
+                    s.run(200.0);
+                    let at = folder.join(format!("settings-{name}-{look}-{wide}-{down}.png"));
+                    s.picture(&at);
+                    let now = std::fs::read(&at).unwrap();
+                    if now == last {
+                        std::fs::remove_file(&at).unwrap();
+                        break;
+                    }
+                    last = now;
+                }
+            }
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.run(300.0);
+    }
+}
+
 /// One small question says what it is and what Nova gets. No changes nothing. After yes nothing covers the service's own page,
 /// and what cannot be reached says so where one said yes.
 #[test]
@@ -4901,11 +4965,27 @@ fn general_says_that_there_is_no_telemetry_and_whom_nova_asks() {
     s.press("#settings");
     s.run(400.0);
     let line = s.one("#tells-nobody");
-    assert_eq!(s.window.ui.text_content(line), "No telemetry. Asks only for updates and prices.");
+    let says = "No telemetry. Nova goes online for updates, prices and your own computers.";
+    assert_eq!(s.window.ui.text_content(line), says);
     let whom = s.window.ui.attr(line, "title").and_then(|it| Some(it.text()?.into_owned())).unwrap();
     for one in ["GitHub", "npm", "PyPI", "relay"] {
         assert!(whom.contains(one), "{whom}");
     }
+}
+
+/// "In every program" stood right over "Nova over every program".
+#[test]
+fn no_heading_of_the_keys_says_what_its_line_says() {
+    let mut s = Screen::new();
+    settings(&mut s, "keys");
+    s.run(400.0);
+    let words =
+        |s: &Screen, what: &str| -> Vec<_> { s.all(what).iter().map(|it| s.window.ui.text_content(*it)).collect() };
+    let (heads, lines) = (words(&s, ".settings-keys h3"), words(&s, ".settings-keys .settings-line"));
+    assert_eq!(heads.len(), 3);
+    // The first one stands right over that line.
+    let end = heads[0].split(' ').skip(1).collect::<Vec<_>>().join(" ");
+    assert!(end.is_empty() || !lines[0].contains(&end), "{} and {}", heads[0], lines[0]);
 }
 
 #[test]

@@ -944,9 +944,9 @@ pub fn view(desk: &Desk) -> Value {
         })
         .collect();
     json!({
-        "computer":computers.first().map(|c|c.name),
-        // For its sign: the short name, what it is, and when it was here last. A guest hears nothing of that.
-        "which":desk.own_computers().first().filter(|_| owner).map(|(at, c)| json!({"nick":desk.nick(*at), "made":c.made.key(), "seen":c.seen})), "status":computers.first().map(|c|&c.words),
+        "computer":computers.first().map(|c|c.name), "made":computers.first().map(|c|c.made.key()), "status":computers.first().map(|c|&c.words),
+        // For the sign of one that is away: the short name, what it is, and when it was here last. A guest hears nothing of that.
+        "which":desk.own_computers().first().filter(|_| owner).map(|(at, c)| json!({"nick":desk.nick(*at), "made":c.made.key(), "seen":c.seen})),
         "owner":owner, "room":room, "people":people, "guest":guest,
         "unsent":guest && current.is_some_and(|id|unsent(desk,id)),
         "model":current.filter(|id|owner && !inside(desk, *id)).map(|id| desk.pick_words(id)),

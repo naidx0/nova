@@ -33,7 +33,7 @@ pub const TOOLS: &str = include_str!("tools.json");
 /// Those that only the main agent gets.
 pub const MORE: &str = include_str!("more.json");
 /// What the host says behind the folder about who gets the list.
-pub use nova_model::does::{ALONE, NOVA, READS, ROOM, refused};
+pub use nova_model::does::{ALONE, NOVA, PROGRAM, READS, ROOM, refused};
 /// The newest version of the protocol that this was tried with. An agent that speaks an older one gets that one.
 const PROTOCOL: &str = "2025-11-25";
 const KNOWN: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", PROTOCOL];
@@ -391,6 +391,17 @@ mod tests {
         assert_eq!(call("remember", json!({"instead": "9f3ab2"})), Want::Forget { what: "9f3ab2".into() });
         assert!(matches!(call("remember", json!({"instead": "9f3ab2", "words": "Now so"})), Want::Remember { .. }));
         assert!(matches!(call("use_tool", json!({"tool": "a/goal"})), Want::UseTool { .. }));
+    }
+
+    #[test]
+    fn an_existing_worktree_can_be_named_by_an_ordinary_session() {
+        let tools = list(&[]);
+        let start = tools.iter().find(|it| it["name"] == "start").unwrap();
+        assert_eq!(start["inputSchema"]["properties"]["copy"]["type"], "boolean");
+        assert_eq!(start["inputSchema"]["properties"]["folder"]["type"], "string");
+        let given = json!({"start": {"words":"check", "folder":"checkout"}});
+        let want: Want = serde_json::from_value(given).unwrap();
+        assert_eq!(serde_json::to_value(want).unwrap()["start"]["folder"], "checkout");
     }
 
     #[test]
