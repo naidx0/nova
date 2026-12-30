@@ -183,11 +183,10 @@ pub fn gpu() -> GpuOptions {
     wishes()
 }
 
-/// What Nova asks of the graphics card. On Windows the first picture goes first: beside it the kit made every other shader, on
-/// each core. And nothing here is drawn with more than one sample for a point (`render_options`): the kit made each shader for
-/// that too, at every start, and no driver keeps what is never drawn.
+/// What Nova asks of the graphics card. Nothing here is drawn with more than one sample for a point (`render_options`): the
+/// kit made each shader for that too, at every start, and no driver keeps what is never drawn.
 fn wishes() -> GpuOptions {
-    GpuOptions { first_frame_first: cfg!(windows), never_msaa: true, ..GpuOptions::default() }
+    GpuOptions { never_msaa: true, ..GpuOptions::default() }
 }
 
 /// What is done once, without a window. `all`, or what the first picture needs, because somebody waits: on Windows this
@@ -199,8 +198,7 @@ pub fn shaders_made(all: bool) -> Result<(), String> {
         return Ok(());
     }
     keeps_shaders();
-    // No window waits here, so there is no first picture to wait for.
-    crate::shaders::make(GpuOptions { first_frame_first: false, ..wishes() }, all)
+    crate::shaders::make(wishes(), all)
 }
 
 fn keeps_shaders() {
@@ -948,11 +946,24 @@ impl Drop for Window {
 
 #[cfg(test)]
 mod tests {
-    /// Somebody waits for the first picture, and a program without a window draws none and would wait for nothing.
+    /// A picture leaves out each effect that is not made yet. All of them were begun only once the first picture was out, or
+    /// after three seconds without one: so the first one of an open talk had no words.
+    #[cfg(windows)]
     #[test]
-    fn only_a_window_on_windows_lets_its_first_picture_go_first() {
-        assert_eq!(super::wishes().first_frame_first, cfg!(windows));
-        assert!(!stencil_window::GpuOptions::default().first_frame_first);
+    fn the_effects_are_made_beside_the_first_picture_and_not_after_it() {
+        // With the shaders that Nova brings, as in a window.
+        crate::tests::gpu();
+        let takes = |options| {
+            let gpu = stencil_ui::gfx::Gpu::with_options(options).unwrap();
+            gpu.warm();
+            let from = std::time::Instant::now();
+            // Nobody draws anything here.
+            gpu.warm_background();
+            from.elapsed()
+        };
+        takes(super::wishes());
+        let (kits, ours) = (takes(stencil_window::GpuOptions::default()), takes(super::wishes()));
+        assert!(ours < kits + std::time::Duration::from_secs(2), "{ours:?}, and the kit alone takes {kits:?}");
     }
 
     /// Else what a window draws with would be missing, and it would wait for it.
