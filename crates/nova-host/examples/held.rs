@@ -147,6 +147,15 @@ fn engine(mut args: impl Iterator<Item = String>) -> ExitCode {
     nova_host::program([folder, "--pretend".into(), "--quick".into()].into_iter())
 }
 
+/// The programs that it started and that still run.
+fn children(pid: u32, all: &[nova_host::takes::Program]) -> usize {
+    if !cfg!(target_os = "linux") {
+        return all.iter().filter(|it| it.parent == pid).count();
+    }
+    let said = Command::new("ps").args(["--ppid", &pid.to_string(), "-o", "pid="]).output().unwrap();
+    String::from_utf8(said.stdout).unwrap().lines().count()
+}
+
 struct Count<'a> {
     folder: &'a Path,
     pid: u32,
@@ -167,21 +176,22 @@ impl Count<'_> {
         let all: Vec<_> = told.split(' ').map(mega).collect();
         let status = std::fs::read_to_string(format!("/proc/{}/status", self.pid)).unwrap_or_default();
         let of = |name: &str| {
-            let line = status.lines().find_map(|it| it.strip_prefix(name)).unwrap_or(" 0");
-            line.split_whitespace().next().unwrap().parse::<f64>().unwrap()
+            let line = status.lines().find_map(|it| it.strip_prefix(name))?;
+            line.split_whitespace().next()?.parse::<f64>().ok()
         };
-        let children = Command::new("ps").args(["--ppid", &self.pid.to_string(), "-o", "pid="]).output().unwrap();
+        // Linux says it itself. For the others Nova asks, as it does for the page that shows what takes the computer.
+        let programs = (nova_host::Limits::default().programs)();
+        let mine = programs.iter().find(|it| it.id == self.pid).map_or(0.0, |it| it.bytes as f64 / 1e6);
         println!(
-            "| {what} | {:.2} | {:+.2} | {:.1} | {:.2} | {:.1} | {:.0} | {:.0} | {:.0} | {} |",
+            "| {what} | {:.2} | {:+.2} | {:.1} | {:.2} | {:.1} | {:.0} | {:.0} | {} |",
             all[0],
             all[0] - self.last,
             all[1],
             all[2],
             all[3],
-            of("RssAnon:") / 1e3,
-            of("RssFile:") / 1e3,
-            of("Threads:"),
-            String::from_utf8(children.stdout).unwrap().lines().count()
+            of("RssAnon:").map_or(mine, |it| it / 1e3),
+            of("Threads:").unwrap_or_default(),
+            children(self.pid, &programs)
         );
         self.last = all[0];
     }
@@ -273,15 +283,18 @@ async fn measure(args: impl Iterator<Item = String>) {
     let ids = fill(folder, lines);
     // `HELD_BY`: a program that starts it, as `heaptrack -o <file>`.
     let by = std::env::var("HELD_BY").unwrap_or_default();
-    let mut starts =
-        by.split_whitespace().map(str::to_owned).chain([std::env::current_exe().unwrap().display().to_string()]);
-    let mut command = Command::new(starts.next().unwrap());
-    command.args(starts).arg("engine").env("SHELL", "/bin/sh");
-    let host = Engine::launch(command, folder, &[]);
+    let start = || {
+        let me = std::env::current_exe().unwrap().display().to_string();
+        let mut words = by.split_whitespace().map(str::to_owned).chain([me]);
+        let mut command = Command::new(words.next().unwrap());
+        command.args(words).arg("engine").env("SHELL", "/bin/sh");
+        Engine::launch(command, folder, &[])
+    };
+    let host = start();
     println!(
-        "| When | asked, MB | since the line before | peak, MB | SQLite, MB | its peak, MB | resident, MB | files in memory, MB | threads | programs |"
+        "| When | asked, MB | since the line before | peak, MB | SQLite, MB | its peak, MB | resident, MB | threads | programs |"
     );
-    println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|");
     let mut count = Count { folder, pid: host.pid(), last: 0.0 };
     let rest = Duration::from_secs(12);
     // It is there when it answers.
@@ -331,7 +344,21 @@ async fn measure(args: impl Iterator<Item = String>) {
     drop(w);
     tokio::time::sleep(rest).await;
     count.row("all windows are closed").await;
-    if !by.is_empty() {
+    if by.is_empty() {
+        // The first start put every talk into the Inbox. This is every other one.
+        drop(host);
+        let host = start();
+        count.pid = host.pid();
+        drop(Raw::open(folder).await);
+        tokio::time::sleep(rest).await;
+        count.row("started again").await;
+        let mut w = Window::open(folder);
+        w.until("every row", |w| w.things.len() > SESSIONS).await;
+        w.look_at(ids[0]).await;
+        w.ok(Act::Delete { id: ids[0] }).await;
+        w.wait(rest.as_millis() as u64).await;
+        count.row("a long talk is deleted").await;
+    } else {
         // Ended by hand and not with force, so that whoever counts can write it down.
         let _ = Command::new("pkill").args(["-TERM", "-f", &format!("held engine {}", folder.display())]).status();
         tokio::time::sleep(Duration::from_secs(20)).await;
