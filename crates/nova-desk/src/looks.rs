@@ -126,6 +126,12 @@ impl Desk {
         (all.len() > 1).then(|| all.join(", then "))
     }
 
+    /// How it ran, a line for each time that something of it was another one. Only what its engine wrote down.
+    pub fn how_it_ran(&self, id: ThingId) -> Vec<Vec<String>> {
+        _ = id;
+        vec![]
+    }
+
     fn ran_like(&self, id: ThingId, ran: &Ran, moved: bool, other: bool) -> String {
         let label =
             || self.agents(id).into_iter().flatten().find(|it| it.name == ran.pick.agent).map(|it| it.label.clone());
