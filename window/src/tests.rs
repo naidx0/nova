@@ -1436,7 +1436,7 @@ fn twenty_signs_with_less_motion_are_few_pictures_and_none_where_nobody_sees_the
         s.window.ui.set_occluded(away);
         s.frame();
         // What was ordered before still comes. Where the processor draws, all movement takes ten times as long as it lasts.
-        let (first, then) = if less { (12.0, 20.0) } else { (1.0, 4.0) };
+        let (first, then) = if less { (12.0, 10.0) } else { (1.0, 3.0) };
         costs(&mut s, away, first);
         let it = costs(&mut s, away, then);
         println!(
