@@ -105,7 +105,7 @@ pub fn clears(nova: &mut Nova) {
     change(nova, |page, d| {
         let ids: Vec<_> = talks(d, page).into_iter().filter(|it| !d.is_waiting(it.1)).map(|it| it.1.id).collect();
         if page.asks_here() {
-            page.through.clear(d);
+            table::clear_asks(d, page);
         }
         if !ids.is_empty() {
             let says = format!("{} that needed no answer", words::many(ids.len(), "thing", "things"));

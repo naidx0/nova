@@ -710,9 +710,37 @@ impl Through {
             .collect()
     }
 
+    pub fn clears_in(&self, d: &Desk, shown: &HashSet<At>) -> Vec<DecisionId> {
+        if shown.is_empty() {
+            return vec![];
+        }
+        let eligible: HashSet<_> = self.clears(d).into_iter().collect();
+        self.waiting(d)
+            .into_iter()
+            .filter(|row| at_of(row).is_some_and(|at| shown.contains(&at)))
+            .flatten()
+            .filter_map(|need| match need {
+                Need::Decision(id) if eligible.contains(&id) => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// All of it is done with one press, and comes back with one.
     pub fn clear(&mut self, d: &mut Desk) {
         let all = self.clears(d);
+        self.clear_decisions(d, all);
+    }
+
+    pub fn clear_in(&mut self, d: &mut Desk, shown: &HashSet<At>) {
+        let all = self.clears_in(d, shown);
+        self.clear_decisions(d, all);
+    }
+
+    fn clear_decisions(&mut self, d: &mut Desk, all: Vec<DecisionId>) {
+        if all.is_empty() {
+            return;
+        }
         let Some(first) = self.rows(d).into_iter().find_map(|row| match row {
             Row::At(at) if self.needs(d, at).iter().any(|it| all.iter().any(|id| *it == Need::Decision(*id))) => {
                 Some(at)
