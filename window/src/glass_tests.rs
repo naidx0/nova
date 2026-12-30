@@ -378,6 +378,50 @@ fn each_kind_is_solid_for_who_wants_less_transparency() {
     }
 }
 
+/// "Solid, all three": somebody wants less transparency, no graphics card draws it, or it is seen over Remote Desktop. While
+/// words stream there nothing in the window blurs, so a picture costs what it cost with the solid box of 0.0.10. And when that
+/// is over the glass is there again.
+#[test]
+fn all_glass_is_solid_where_nothing_may_blur_and_comes_back() {
+    let card = |software| stencil_ui::gfx::GpuInfo {
+        name: "a card".into(),
+        backend: "Direct3D 11",
+        driver: String::new(),
+        software,
+        cpu: false,
+        cpu_missing: false,
+    };
+    // On Windows a plain ground is a hair less than whole: `letters`.
+    let full = if cfg!(windows) { 0.997 } else { 1.0 };
+    for why in ["somebody wants it", "no graphics card", "from afar"] {
+        let mut s = Screen::new();
+        s.say("say The till takes the order once now.\nhold");
+        s.until("it works", |s| s.says(".answer").contains("once now") && !s.all(".talk-now").is_empty());
+        s.types("/");
+        for on in [true, false] {
+            match why {
+                "somebody wants it" => {
+                    let says = stencil_ui::Preferences { reduce_transparency: on, ..Default::default() };
+                    let follows = stencil_window::Doc::preferences(&mut s.window, says);
+                    s.window.ui.set_preferences(follows);
+                }
+                "no graphics card" => stencil_window::GpuPolicy::opened(&mut s.window.lost, &card(on)),
+                _ => s.window.rate.far = on,
+            }
+            s.run(400.0);
+            let blur = s.all(".window *").into_iter().filter(|it| glass(&s, *it).1).count();
+            assert_eq!(blur == 0, on, "{why}, {on}: {blur} things blur what lies behind them");
+            for (kind, class) in KINDS {
+                let (behind, rows) = sheet_of(&mut s, class);
+                s.run(32.0);
+                let (fill, blur) = glass(&s, s.window.ui.parent(rows[0]).unwrap());
+                assert_eq!(fill >= full && !blur, on, "{why}, {on}, {kind}: {fill}, {blur}");
+                s.window.ui.remove(behind);
+            }
+        }
+    }
+}
+
 #[test]
 fn each_kind_keeps_the_hue_at_a_picture_edge() {
     let mut s = Screen::new();

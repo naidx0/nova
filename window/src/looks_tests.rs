@@ -129,7 +129,7 @@ fn every_look_can_be_read() {
         let paper = at(x + w / 2.0, y + 5.0);
         let field = n.window.ui.node(n.one(".from-nova .field")).style().computed.var_color("--words3");
         let (is, tells) = (field.unwrap().to_rgba8().rgb().contrast(paper), paper.contrast(at(x - 4.0, y + h / 2.0)));
-        assert!(is >= 4.5 && tells >= 1.03, "{} on glass: {is:.3}, against its sheet {tells:.3}", ground.name());
+        assert!(is >= 4.5 && tells >= 1.05, "{} on glass: {is:.3}, against its sheet {tells:.3}", ground.name());
     }
     // Code in a bubble is seen on it.
     let mut t = talk();
