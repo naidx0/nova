@@ -8,6 +8,7 @@ use crate::terminal::pane::Pane;
 use desk::*;
 use nova_host::{LOOKED, Limits, Options};
 use nova_model::{Act, JobState, Kind, ThingId, Up, WorkspaceId, terminal as term};
+use serde_json::json;
 use std::{path::Path, sync::atomic::Ordering::SeqCst, time::Duration};
 use tokio::time::{pause, resume, sleep};
 
@@ -191,4 +192,26 @@ fn ends(program: &str) {
         std::process::Command::new("/bin/kill").args(["-9", program]).output()
     };
     assert!(done.unwrap().status.success(), "{program} was there");
+}
+
+/// `gh` is a program that starts, asks and ends. It was asked for the cards and once more for the Inbox.
+#[tokio::test]
+async fn github_is_asked_once_for_the_cards_and_the_inbox_and_seldom_when_nobody_is_signed_in() {
+    let mut it = Rest::new().await;
+    let asked = |it: &Rest| std::fs::read_to_string(it.folder.path().join("gh.asked")).unwrap().lines().count();
+    let nobody = json!({"data": {"asked": {"nodes": []}, "mine": {"nodes": []}}, "involves": []});
+    let says = |it: &Rest, what: &serde_json::Value| {
+        std::fs::write(it.folder.path().join("gh.json"), what.to_string()).unwrap();
+    };
+    says(&it, &nobody);
+    let was = asked(&it);
+    it.hour().await;
+    let signed_in = asked(&it) - was;
+    // They sign out: the first look after that says so.
+    says(&it, &json!({"does": "out"}));
+    it.hour().await;
+    let was = asked(&it);
+    it.hour().await;
+    let signed_out = asked(&it) - was;
+    assert!(signed_in <= 41 && signed_out <= 7, "{signed_in} times signed in, and {signed_out} signed out");
 }
