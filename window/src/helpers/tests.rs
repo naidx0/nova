@@ -285,6 +285,35 @@ fn after_a_switch_both_models_stand_there_in_order() {
     chooses(&mut s, "Part 1");
     assert_eq!(s.says(".helpers-talk:not(.bye) .helpers-head .helpers-model"), both);
     s.still("ran-as-both");
+
+    // Under its name stands how it ran each time, and nothing of it is cut, however narrow.
+    turns(&mut s, &who[..1], 702, |it| {
+        for ran in &mut it.ran {
+            (ran.lies, ran.rights) = (Some(nova_model::Lies::Project), Some(nova_model::Rights::Asks));
+        }
+        it.ran[1].folder = format!("/nova/copies/{}", it.id);
+        it.ran[1].lies = Some(nova_model::Lies::Copy);
+    });
+    for wide in [1600.0, 860.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        let how = s.each(".helpers-how p");
+        assert_eq!(how.len(), 2, "{how:?}");
+        for (line, is) in how.iter().zip([["Opus 5.6", "Folder shop"], ["Sonnet 5.6", "Its own copy"]]) {
+            assert!(
+                is.iter().chain(&["DESKTOP, Windows", "Asks before commands"]).all(|it| line.contains(it)),
+                "{line}"
+            );
+        }
+        let all = s.rect(s.one(".helpers-how"));
+        let head = s.rect(s.one(".helpers-head"));
+        assert!(all[1] >= head[1] + head[3] - 0.6 && all[3] < 120.0, "{all:?} under {head:?}");
+        for it in s.all(".helpers-how span") {
+            let it = s.rect(it);
+            assert!(it[0] >= all[0] && it[0] + it[2] <= all[0] + all[2] + 0.6, "{wide}: {it:?} in {all:?}");
+        }
+        s.still(&format!("how-it-ran-{wide}"));
+    }
 }
 
 /// With forty at work nobody presses forty times. The way stands behind the last line, and only while more than one is at work.
