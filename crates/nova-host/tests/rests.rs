@@ -150,6 +150,39 @@ async fn a_window_that_comes_after_a_long_rest_sees_what_runs_now() {
     assert!(LOOKED.load(SeqCst) > was, "it has the list of up to a minute ago");
 }
 
+/// A Nova that was killed in the middle leaves a packed project or a copy of all talks, and nobody ever took those away.
+#[tokio::test]
+async fn in_an_hour_of_rest_goes_what_a_killed_nova_left() {
+    let mut it = Rest::new().await;
+    let day = std::time::SystemTime::now() - Duration::from_secs(30 * 24 * 3_600);
+    let makes = |at: std::path::PathBuf, old: bool| {
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, "left").unwrap();
+        if old {
+            std::fs::File::options().write(true).open(&at).unwrap().set_modified(day).unwrap();
+        }
+        at
+    };
+    let (at, name) = (it.folder.path(), "0123456789abcdef0123456789abcdef");
+    let old = [makes(at.join(format!("brought/.{name}.bundle")), true)];
+    let new = [
+        makes(at.join(format!("brought/.{}.bundle", name.replace('0', "1"))), false),
+        makes(at.join("brought/mine.bundle"), true),
+    ];
+    #[cfg(unix)]
+    let old = {
+        // What the person says in it is in there, so it is the first that should go.
+        let copy = std::env::temp_dir().join(format!("nova-check-{}", uuid::Uuid::now_v7().as_fields().0));
+        std::fs::create_dir(&copy).unwrap();
+        std::fs::write(copy.join("nova.db"), "talks").unwrap();
+        std::fs::File::open(&copy).unwrap().set_modified(day).unwrap();
+        old.into_iter().chain([copy]).collect::<Vec<_>>()
+    };
+    it.hour().await;
+    assert!(old.iter().all(|it| !it.exists()), "{old:?} stay for ever");
+    assert!(new.iter().all(|it| it.exists()), "somebody may still need one of {new:?}");
+}
+
 /// By its number, as anybody on this computer can.
 fn ends(program: &str) {
     let done = if cfg!(windows) {
