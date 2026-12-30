@@ -109,7 +109,7 @@ fn a_helper_elsewhere_has_the_sign_of_that_computer() {
     assert_eq!(it.nick, "Mini");
     // The phone and the line under the box ask for these.
     let it = app.desk.computer_for(far).unwrap();
-    assert_eq!((it.name, it.made, it.reach), ("Mac mini", Kind::Mini, nova_desk::Reach::Here));
+    assert_eq!((it.name, it.made, it.reach), ("Mac mini", computer::Kind::Mini, nova_desk::Reach::Here));
     let runs = |desk: &Desk, id| desk.numbers_of(id).into_iter().find(|it| it.key == "computers").unwrap().words;
     assert_eq!((runs(&app.desk, far), runs(&app.desk, near)), ("Mac mini".into(), "PC".into()));
     let on = |desk: &Desk, id| desk.helpers_of(boss).into_iter().find(|it| it.thing == Some(id)).unwrap().on;
