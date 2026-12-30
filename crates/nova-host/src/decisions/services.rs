@@ -1,19 +1,20 @@
 //! What came in at the services that the person connected: what is assigned to them and said to them in Linear, what is
 //! said to them in Notion, new errors in Sentry, deployments that failed in Vercel, what was written to them in Slack.
 //!
-//! **Fixed calls, and no model.** Each service has its few tools here, by name. To look, one is called only when it says
-//! that it reads and when Nova knows all that it must be told. What an answer means follows from the public descriptions of
-//! these tools: what is not understood is left out and never guessed. Something is changed there only by a press of the
-//! person, with one more tool that Nova knows by its name.
+//! **Fixed calls, and no model.** Each service has its few tools in `known`, by name. To look, one is called only when it
+//! says that it reads and when Nova knows all that it must be told. What an answer means follows from the public
+//! descriptions of these tools: what is not understood is left out and never guessed. Something is changed there only by a
+//! press of the person, with one more tool that Nova knows by its name.
 
 use super::{
     Deed,
     calls::{Calls, body, given, link, text, words},
-    letters,
+    letters, lock,
     outside::{Cannot, Found, Out, Seen, Source, There, clean},
 };
 use crate::Host;
-use nova_mcp::client::{Client, Fault, allowed};
+use known::{Call, SAID};
+use nova_mcp::client::{Client, Fault};
 use nova_model::{
     DONE_THERE, Decision, DecisionId, Does, Ms, QUIET, Rule, SETTLED, SOLVED, START, Server, ServerId, Way,
     begins_large,
@@ -25,16 +26,21 @@ use serde_json::{Value, json};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
-    sync::{Arc, Weak},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
+mod known;
+
 /// So many of a kind in one look, the newest.
 const MOST: usize = 100;
 /// So many issues, pages or projects are looked into in one look.
 const INTO: usize = 10;
+/// Linear gives so many issues at once, and Nova asks for so many comments with each.
+const PAGE: usize = 50;
+const TALK: usize = 20;
 const MINUTE: Ms = 60 * 1000;
 const DAY: Ms = 24 * 60 * 60 * 1000;
 /// What was there for longer when one connected is no news.
@@ -139,7 +145,7 @@ struct Came {
 }
 
 /// Where the person's words or their press go: on an issue or a page, below what somebody said there.
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct To {
     service: ServerId,
     on: String,
@@ -151,10 +157,18 @@ struct To {
     /// Where its data lies.
     #[serde(default)]
     region: Option<String>,
+    /// Never kept: what was kept with other tools goes to the same place, and is looked up with each press.
+    #[serde(skip)]
+    its: Option<Its>,
 }
 
-/// Under these names an answer has what was said.
-const SAID: &[&str] = &["comments", "nodes", "results", "discussions", "messages"];
+/// What the tools of Linear call an issue since December 2026, where a person says `SHOP-25` and `In Progress`.
+#[derive(Clone, Debug, PartialEq)]
+struct Its {
+    id: String,
+    states: HashMap<String, String>,
+}
+
 /// How an error in Sentry and what was said in Notion can stand.
 const OPEN: &str = "unresolved";
 const OVER: &str = "resolved";
@@ -194,11 +208,15 @@ pub struct Service {
     every: Duration,
     which: Which,
     calls: Calls,
+    me: Me,
 }
+
+/// Who is signed in at a server, as long as the same line to it stands. After another sign-in it is another line.
+type Me = Mutex<HashMap<ServerId, (Weak<Client>, String)>>;
 
 impl Service {
     pub fn new(host: Weak<Host>, every: Duration, which: Which) -> Self {
-        Self { host, every, which, calls: Calls::default() }
+        Self { host, every, which, calls: Calls::default(), me: Me::default() }
     }
 
     async fn read(&self, host: &Arc<Host>, it: &Server, memory: &Memory) -> Result<Read, String> {
@@ -206,6 +224,7 @@ impl Service {
         let (since, brings) = (memory.first - NEW, RefCell::default());
         let asks = Asks {
             calls: &self.calls,
+            me: &self.me,
             which: self.which,
             it,
             client: &client,
@@ -259,14 +278,9 @@ impl Service {
         }
         Handle::current().block_on(async {
             let client = self.calls.client(&host, &it).await?;
-            let (which, brings) = (self.which, RefCell::default());
-            does(
-                Asks { calls: &self.calls, which, it: &it, client: &client, since: 0, last: 0, missed: &[], brings },
-                to,
-                text,
-            )
-            .await
-            .map_err(Fault::words)
+            let (calls, me, which, brings) = (&self.calls, &self.me, self.which, RefCell::default());
+            let asks = Asks { calls, me, which, it: &it, client: &client, since: 0, last: 0, missed: &[], brings };
+            does(asks, to, text).await.map_err(Fault::words)
         })
     }
 }
@@ -309,6 +323,7 @@ impl Source for Service {
     fn answer(&self, out: &Out) -> Result<(), String> {
         let went = self.there(out, true, async |asks, to, text| {
             let sets = matches!(out, Out::Set { .. });
+            let to = asks.finds(to, sets.then_some(text)).await?;
             let (name, given) =
                 if sets { asks.sets(&to, text) } else { asks.answers(&to, text) }.ok_or_else(strange)?;
             let went = asks.calls.call(asks.it, asks.client, name, &given).await;
@@ -331,9 +346,19 @@ impl Source for Service {
 
     fn happened(&self, out: &Out, before: usize) -> Result<There, String> {
         self.there(out, false, async |asks, to, text| {
-            Ok(match out {
-                Out::Set { .. } => (asks.state(&to).await? == text).into(),
-                _ => (times(&asks.sees(&to.on).await?.1, text) > before).into(),
+            let by_view = asks.by_view();
+            // It was taken from them meanwhile, so nobody can look there any more.
+            if by_view && asks.one(&to.on).await?.is_none() {
+                return Ok(There::Unknown);
+            }
+            if matches!(out, Out::Set { .. }) {
+                return Ok((asks.state(&to).await? == text).into());
+            }
+            let (came, all) = asks.sees(&to.on).await?;
+            Ok(match times(&all, text) > before {
+                // It can be among those that did not come.
+                false if by_view && came["page"]["hasMore"] != false => There::Unknown,
+                is => is.into(),
             })
         })
     }
@@ -441,9 +466,10 @@ fn news(mine: &mut Memory, it: &Came, begins: bool) -> bool {
 
 struct Asks<'a> {
     calls: &'a Calls,
+    me: &'a Me,
     which: Which,
     it: &'a Server,
-    client: &'a Client,
+    client: &'a Arc<Client>,
     /// Older things are no news.
     since: Ms,
     /// What was not touched since then was looked into already.
@@ -467,137 +493,129 @@ fn is_now(state: &str) -> Fault {
 }
 
 impl Asks<'_> {
-    async fn need(&self, what: &str, names: &[&str], must: &[&str], knows: &[(&str, Value)]) -> Result<Value, Fault> {
-        self.ask(what, names, must, knows).await?.ok_or_else(strange)
+    async fn need(&self, call: &Call, knows: &[(&str, Value)]) -> Result<Value, Fault> {
+        self.ask(call, knows).await?.ok_or_else(strange)
     }
 
-    /// Calls the first of these tools that is there, reads, and can be told one of `must`, when there is something that it
-    /// must know. The names are without what stands between their words. `what`: what it brings, in our own word.
-    async fn ask(
-        &self,
-        what: &str,
-        names: &[&str],
-        must: &[&str],
-        knows: &[(&str, Value)],
-    ) -> Result<Option<Value>, Fault> {
-        let Some((name, given)) = self.fits(names, |tool| allowed(tool, true), must, knows) else {
-            let named: Vec<_> =
-                names.iter().filter_map(|name| self.client.tools.iter().find(|it| called(it, name))).collect();
-            let reads = named.iter().find(|tool| allowed(tool, true));
-            let went = match reads {
-                _ if named.is_empty() => Went::NoTool,
-                None => Went::Changes,
-                Some(tool) => Went::Wants(unknown(tool, must, knows)),
-            };
-            self.went(what, reads.or(named.first()).and_then(|tool| tool["name"].as_str()), went);
-            return Ok(None);
+    /// Calls the first tool that fits. How that went is told.
+    async fn ask(&self, call: &Call, knows: &[(&str, Value)]) -> Result<Option<Value>, Fault> {
+        let (name, given) = match self.fits(call, knows) {
+            Ok(fits) => fits,
+            Err((tool, went)) => {
+                self.went(call.what, tool, went);
+                return Ok(None);
+            }
         };
         let came = self.calls.call(self.it, self.client, name, &given).await;
         match &came {
-            Ok(_) => self.went(what, Some(name), Went::Well),
-            Err(Fault::Says(_) | Fault::Lost(_)) => self.went(what, Some(name), Went::Refused),
+            Ok(_) => self.went(call.what, Some(name), Went::Well),
+            Err(Fault::Says(_) | Fault::Lost(_)) => self.went(call.what, Some(name), Went::Refused),
             // The row asks for the sign-in.
             Err(Fault::SignIn) => {}
         }
         came.map(|came| Some(body(&came)))
     }
 
-    /// The first of these tools that is there and may be taken, with what it is told.
-    fn fits(
-        &self,
-        names: &[&str],
-        may: fn(&Value) -> bool,
-        must: &[&str],
-        knows: &[(&str, Value)],
-    ) -> Option<(&str, Value)> {
-        names.iter().find_map(|name| {
-            let tool = self.client.tools.iter().find(|tool| may(tool) && called(tool, name))?;
-            let mut told = must.is_empty();
-            let given = given(tool, |name, about| {
-                let value = knows.iter().find(|(known, _)| *known == name)?.1.clone();
-                told |= must.contains(&name);
-                Some(match (about["type"].as_str(), &value) {
-                    (Some("string"), Value::Number(n)) => n.to_string().into(),
-                    (Some("array"), Value::String(_)) => json!([value]),
-                    _ => value,
-                })
-            })?;
-            told.then(|| (tool["name"].as_str().unwrap_or_default(), given))
+    /// The first of its tools that is there, may be taken and takes what Nova knows, with what it is told. Else the one that
+    /// came nearest, and what is in the way.
+    fn fits(&self, call: &Call, knows: &[(&str, Value)]) -> Result<(&str, Value), (Option<&str>, Went)> {
+        let tools = &self.client.tools;
+        let named: Vec<&Value> =
+            call.names.iter().flat_map(|name| tools.iter().filter(move |tool| called(tool, name))).collect();
+        let may: Vec<&Value> = named.iter().copied().filter(|tool| call.may(tool)).collect();
+        let fit = may.iter().find_map(|tool| Some((tool["name"].as_str()?, told(tool, call, knows)?)));
+        fit.ok_or_else(|| match (may.first(), named.first()) {
+            (Some(tool), _) => (tool["name"].as_str(), Went::Wants(unknown(tool, call, knows))),
+            (None, Some(tool)) => (tool["name"].as_str(), Went::Changes),
+            (None, None) => (None, Went::NoTool),
         })
+    }
+
+    /// The same for what is only offered. A tool that is there and wants what Nova does not know is told: else a button
+    /// would be gone from one day to the next, and nobody would know why.
+    fn offers(&self, call: &Call, knows: &[(&str, Value)]) -> Option<(&str, Value)> {
+        let fits = self.fits(call, knows);
+        if let Err((tool, went @ Went::Wants(_))) = &fits {
+            self.went(call.what, *tool, went.clone());
+        }
+        fits.ok()
     }
 
     /// The tool that puts the person's words there. None that says that it destroys something, and none that must be told
     /// what Nova does not know.
     fn answers(&self, to: &To, text: &str) -> Option<(&str, Value)> {
-        let (names, on): (&[&str], _) = match self.which {
-            Which::Linear => (&["savecomment", "createcomment"], "issueid"),
-            Which::Notion => (&["notioncreatecomment", "createcomment"], "pageid"),
-            Which::Slack => (&["slacksay"], "place"),
+        let (call, on) = match self.which {
+            Which::Linear => (&known::linear::ANSWER, "issueid"),
+            Which::Notion => (&known::notion::ANSWER, "pageid"),
+            Which::Slack => (&known::slack::ANSWER, "place"),
             _ => return None,
         };
         let rich = json!([{"type": "text", "text": {"content": text}}]);
         let mut knows = vec![(on, to.on.as_str().into()), ("richtext", rich)];
+        // Nobody says in public how it is told to answer below a comment, so the words stand on the issue itself.
+        knows.extend(to.its.iter().map(|its| ("target", json!({"type": "Issue", "id": its.id}))));
         knows.extend(["body", "content", "markdown", "text"].map(|name| (name, text.into())));
         if let Some(under) = &to.under {
             knows.extend(["parentid", "discussionid"].map(|name| (name, under.as_str().into())));
         }
-        self.fits(names, |tool| tool["annotations"]["destructiveHint"] != true, &[on], &knows)
-            .filter(|(_, given)| given.to_string().contains(&Value::from(text).to_string()))
+        self.offers(call, &knows).filter(|(_, given)| given.to_string().contains(&Value::from(text).to_string()))
     }
 
     fn on(&self, on: &str, name: &str) -> To {
-        To { service: self.it.id, on: on.into(), name: clean(name, 80), under: None, said: None, region: None }
+        let (service, on, name) = (self.it.id, on.into(), clean(name, 80));
+        To { service, on, name, under: None, said: None, region: None, its: None }
     }
 
     /// Where an answer to this goes, when one can.
-    fn to(&self, on: &str, name: &str, said: Option<&Said>) -> Option<To> {
+    fn to(&self, on: To, said: Option<&Said>) -> Option<To> {
         // In Linear what stands alone has its answers below itself.
         let own = |it: &Said| (self.which == Which::Linear).then(|| it.id.clone());
         let under = said.and_then(|it| it.under.clone().or_else(|| own(it)));
         let said = said.map(|it| (it.id.clone(), clean(&it.text, TITLE)));
-        let to = To { under, said, ..self.on(on, name) };
+        let to = To { under, said, ..on };
         self.answers(&to, "words").is_some().then_some(to)
     }
 
-    /// The one tool that gives this thing that state. It may say that it destroys something: the state is one that Nova
-    /// read there, and the same tool puts it back. It has to take both, which thing and which state.
+    /// The one tool that gives this thing that state. It has to take both, which thing and which state.
     fn sets(&self, to: &To, state: &str) -> Option<(&str, Value)> {
-        let (on, state) = (Value::from(&*to.on), Value::from(state));
+        let (on, called) = (Value::from(&*to.on), Value::from(state));
         let under = to.under.as_deref().map(Value::from);
-        let (names, mut knows): (&[&str], _) = match self.which {
-            Which::Linear => (&["saveissue", "updateissue"], vec![("id", on), ("state", state)]),
-            Which::Sentry => {
-                let mut args = vec![("issueid", on), ("organizationslug", under?)];
-                args.extend((state == LEFT).then(|| ("ignoremode", "untilEscalating".into())));
-                args.push(("status", state));
-                (&["updateissue"], args)
+        let (call, mut knows) = match (self.which, &to.its) {
+            (Which::Linear, None) => (&known::linear::SET, vec![("id", on), ("state", called)]),
+            // The tool says whether it takes the id of a state or its name.
+            (Which::Linear, Some(its)) => {
+                let by_id = json!({"id": its.states.get(state)?});
+                (&known::linear::SET, vec![("id", its.id.as_str().into()), ("state", by_id), ("state", called)])
             }
-            Which::Notion => (
-                &["notionsetdiscussionresolved", "setdiscussionresolved"],
-                vec![("discussionid", under?), ("resolved", (state == OVER).into())],
-            ),
-            Which::Vercel | Which::Slack => return None,
+            (Which::Sentry, _) => {
+                let knows = vec![("issueid", on), ("organizationslug", under?), ("status", called)];
+                if state == LEFT {
+                    (&known::sentry::QUIET, [knows, vec![("ignoremode", "untilEscalating".into())]].concat())
+                } else {
+                    (&known::sentry::SET, knows)
+                }
+            }
+            (Which::Notion, _) => {
+                (&known::notion::SET, vec![("discussionid", under?), ("resolved", (state == OVER).into())])
+            }
+            (Which::Vercel | Which::Slack, _) => return None,
         };
-        let required = knows.len();
         knows.extend(to.region.as_deref().map(|url| ("regionurl", url.into())));
-        self.fits(names, |_| true, &[], &knows).filter(|(_, given)| {
-            let keys = given.as_object().into_iter().flat_map(|it| it.keys());
-            knows[..required].iter().all(|(name, _)| keys.clone().any(|key| words(key).concat() == *name))
-        })
+        self.offers(call, &knows)
     }
 
     /// The call that says how it stands there.
     fn looks(&self, to: &To) -> Option<(&str, Value)> {
-        let (names, on): (&[&str], _) = match self.which {
-            Which::Linear => (&["getissue"], "id"),
-            Which::Sentry => (&["getissuedetails"], "issueid"),
-            Which::Notion => (&["notiongetcomments", "getcomments"], "pageid"),
+        let (call, on) = match self.which {
+            Which::Linear => (&known::linear::ONE, "id"),
+            Which::Sentry => (&known::sentry::ONE, "issueid"),
+            Which::Notion => (&known::notion::COMMENTS, "pageid"),
             Which::Vercel | Which::Slack => return None,
         };
         let known = [("organizationslug", &to.under), ("regionurl", &to.region)];
         let known = known.into_iter().filter_map(|(name, it)| Some((name, it.as_deref()?.into())));
         let knows: Vec<_> = known.chain([(on, to.on.as_str().into())]).collect();
-        self.fits(names, |tool| allowed(tool, true), &[on], &knows)
+        self.offers(call, &knows)
     }
 
     /// How it stands there now, as the service calls that. What was said and is settled is not listed any more, or says so.
@@ -611,6 +629,9 @@ impl Asks<'_> {
             }
             return Ok(if its.any(|it| !it.over) { OPEN } else { OVER }.into());
         }
+        if self.by_view() {
+            return person(&self.mine(&to.on).await?, &["status"]).ok_or_else(|| self.unread());
+        }
         let (name, given) = self.looks(to).ok_or_else(strange)?;
         let came = body(&self.calls.call(self.it, self.client, name, &given).await?);
         let it = if came["issue"].is_object() { &came["issue"] } else { &came };
@@ -622,7 +643,8 @@ impl Asks<'_> {
     fn can(&self, came: Came, to: &To, was: &str, all: &[(&'static str, &str)]) -> Came {
         let does = |state: &str| self.sets(to, state).is_some();
         let Ok(url) = serde_json::to_string(to) else { return came };
-        if was.is_empty() || self.looks(to).is_none() || !does(was) {
+        // What came with the list says how it stands, and so does the next one.
+        if was.is_empty() || to.its.is_none() && self.looks(to).is_none() || !does(was) {
             return came;
         }
         let act = |state: &str| Out::Set { url: url.clone(), was: was.into(), to: state.into(), back: false };
@@ -631,20 +653,17 @@ impl Asks<'_> {
         Came { there: (!acts.is_empty()).then(|| (to.service, to.name.clone())), acts, ..came }
     }
 
-    /// What a team in Linear calls an issue that somebody is at, and one that is done.
-    async fn steps(&self, team: &str) -> Vec<(&'static str, String)> {
-        let knows = ["team", "teamid"].map(|name| (name, Value::from(team)));
-        let tool = self.fits(&["listissuestatuses"], |tool| allowed(tool, true), &["team", "teamid"], &knows);
-        let Some((name, given)) = tool else { return vec![] };
-        let all = self.calls.call(self.it, self.client, name, &given).await.map(|it| body(&it)).unwrap_or_default();
-        let all = list(&all, &["statuses", "states", "nodes", "results"]);
-        let named = |label, kind: &str, usual: &str| {
-            let mut of = all.iter().filter(|it| it["type"] == kind).filter_map(|it| text(it, &["name"]));
-            let first = of.next()?;
-            let is = |name: &String| name.to_lowercase().contains(usual);
-            Some((label, if is(&first) { first } else { of.find(is).unwrap_or(first) }))
+    /// All that an issue of this team in Linear can stand at.
+    async fn states(&self, team: &str) -> Vec<Value> {
+        let (call, knows) = if self.by_view() {
+            let scope = json!({"type": "Team", "id": team});
+            (&known::linear::OPTIONS, vec![("field", "state".into()), ("scope", scope)])
+        } else {
+            (&known::linear::STATES, vec![("team", team.into()), ("teamid", team.into())])
         };
-        [named(START, "started", "progress"), named(DONE_THERE, "completed", "done")].into_iter().flatten().collect()
+        let Some((name, given)) = self.offers(call, &knows).filter(|_| !team.is_empty()) else { return vec![] };
+        let all = self.calls.call(self.it, self.client, name, &given).await.map(|it| body(&it)).unwrap_or_default();
+        list(&all, call.list).into_iter().cloned().collect()
     }
 
     /// What it said is no answer to the question. So nobody knows how it stands there.
@@ -657,7 +676,7 @@ impl Asks<'_> {
         let (came, all) = self.said(on).await?.ok_or_else(strange)?;
         let read = match came.as_str().or(came["text"].as_str()) {
             Some(text) => text.contains("<comment") || text.contains("<discussion"),
-            None => is_list(&came, SAID),
+            None => is_list(&came, SAID) || is_list(&came, known::linear::THERE.list),
         };
         if read { Ok((came, all)) } else { Err(self.unread()) }
     }
@@ -666,28 +685,31 @@ impl Asks<'_> {
     async fn said(&self, on: &str) -> Result<Option<(Value, Vec<Said>)>, Fault> {
         if self.which == Which::Notion {
             let knows = [("pageid", on.into()), ("includeallblocks", true.into())];
-            let said = self.need("comments", &["notiongetcomments", "getcomments"], &["pageid"], &knows).await?;
+            let call = &known::notion::COMMENTS;
+            let said = self.need(call, &knows).await?;
             let all = comments(&said);
             let marked = said.as_str().or(said["text"].as_str()).is_some_and(|it| it.contains("<comment "));
-            if all.is_empty() && (marked || !list(&said, &["results", "comments", "discussions"]).is_empty()) {
+            if all.is_empty() && (marked || !list(&said, call.list).is_empty()) {
                 self.strange("comments", "comments");
             }
             return Ok(Some((said, all)));
         }
         if self.which == Which::Slack {
             let knows = [("place", on.into()), ("since", (now() - 10 * MINUTE).into())];
-            let said = self.need("messages", &["slackread"], &["place"], &knows).await?;
-            let all = list(&said, &["messages"]).into_iter().filter_map(Said::of).collect();
+            let said = self.need(&known::slack::TALK, &knows).await?;
+            let all = list(&said, known::slack::TALK.list).into_iter().filter_map(Said::of).collect();
             return Ok(Some((said, all)));
         }
-        let must = ["issueid", "issue", "id"];
+        if self.by_view() {
+            let said = self.mine(on).await?["comments"].take();
+            let all = threads(&said);
+            return Ok(Some((said, all)));
+        }
+        let call = &known::linear::COMMENTS;
         let mut knows = vec![("limit", MOST.into()), ("orderby", "createdAt".into())];
-        knows.extend(must.map(|name| (name, on.into())));
-        let names = ["listcomments", "listissuecomments"];
-        let Some(came) = self.ask("comments", &names, &must, &knows).await? else { return Ok(None) };
-        let needs: [&[&str]; 3] = [&["id"], &["body", "text", "content"], &["createdAt", "created_at"]];
-        let all = self.listed("comments", &came, SAID, &needs, &[&["author", "user", "createdBy"]]);
-        let all = all.into_iter().filter_map(Said::of).collect();
+        knows.extend(call.must.iter().map(|name| (*name, on.into())));
+        let Some(came) = self.ask(call, &knows).await? else { return Ok(None) };
+        let all = self.listed(call, &came).into_iter().filter_map(Said::of).collect();
         Ok(Some((came, all)))
     }
 
@@ -713,26 +735,18 @@ impl Asks<'_> {
         }
     }
 
-    /// The list in an answer, by one of these names. Each of `needs` and `has` is something that Nova reads of one, first in
-    /// our own word: what none of them has is told. One without what it `needs` cannot come in.
-    fn listed<'a>(
-        &self,
-        what: &str,
-        of: &'a Value,
-        names: &[&str],
-        needs: &[&[&str]],
-        has: &[&[&str]],
-    ) -> Vec<&'a Value> {
-        let all = list(of, names);
+    /// The list in an answer. What Nova reads of one and none of them has is told.
+    fn listed<'v>(&self, call: &Call, of: &'v Value) -> Vec<&'v Value> {
+        let (what, all) = (call.what, list(of, call.list));
         if all.is_empty() {
-            if !is_list(of, names) {
+            if !is_list(of, call.list) {
                 self.strange(what, what);
             }
             return all;
         }
         let nobody = |keys: &&&[&str]| !all.iter().any(|it| keys.iter().any(|key| !it[*key].is_null()));
         let lacks = |of: &[&[&str]]| of.iter().filter(nobody).map(|keys| keys[0].into()).collect::<Vec<String>>();
-        let (needs, has) = (lacks(needs), lacks(has));
+        let (needs, has) = (lacks(call.needs), lacks(call.has));
         if !needs.is_empty() {
             self.but(what, Went::Strange([needs, has].concat()));
         } else if !has.is_empty() {
@@ -752,39 +766,134 @@ impl Asks<'_> {
         self.went(what, tool.as_deref(), went);
     }
 
-    async fn linear(&self) -> Result<Read, Fault> {
-        let knows = [
-            ("assignee", "me".into()),
-            ("assigneeid", "me".into()),
-            ("orderby", "updatedAt".into()),
-            ("limit", MOST.into()),
-            ("includearchived", false.into()),
-        ];
-        let issues = match self.ask("issues", &["listissues"], &["assignee", "assigneeid"], &knows).await? {
-            Some(issues) => issues,
-            None => {
-                let had = self.brings.take();
-                let mine = self.ask("issues", &["listmyissues"], &[], &knows).await?;
-                if mine.is_none() {
-                    self.brings.replace(had);
-                }
-                mine.ok_or_else(strange)?
-            }
+    /// Linear is asked for its issues by a view, and for that one has to know who the person is. An older one is asked as ever.
+    fn by_view(&self) -> bool {
+        let has = |it: &Value| {
+            known::linear::VIEW.names.iter().any(|name| called(it, name))
+                && it["inputSchema"]["properties"]["view"].is_object()
         };
-        let has: [&[&str]; 3] =
-            [&["state", "statusType", "stateType"], &["updatedAt", "updated_at", "createdAt", "created_at"], &["url"]];
-        let needs: [&[&str]; 2] = [&["id", "identifier"], &["title"]];
-        let issues = self.listed("issues", &issues, &["issues", "nodes", "results"], &needs, &has);
+        self.which == Which::Linear
+            && self.fits(&known::linear::ISSUES, &assigned()).is_err()
+            && self.fits(&known::linear::ME, &[]).is_ok()
+            && self.client.tools.iter().any(has)
+    }
+
+    /// The id of who is signed in. It is asked for once on each line.
+    async fn myself(&self) -> Result<String, Fault> {
+        let of = Arc::downgrade(self.client);
+        if let Some((_, me)) = lock(self.me).get(&self.it.id).filter(|it| it.0.ptr_eq(&of)) {
+            return Ok(me.clone());
+        }
+        let came = self.need(&known::linear::ME, &[]).await?;
+        let Some(me) = text(&came["user"], &["id"]) else {
+            self.strange("me", "id");
+            return Err(strange());
+        };
+        lock(self.me).insert(self.it.id, (of, me.clone()));
+        Ok(me)
+    }
+
+    /// The issues of the person with all that was said on them, those that were touched last first, and whether these are
+    /// all. `until`: this one is enough.
+    async fn view(&self, until: Option<&str>) -> Result<(Vec<Value>, bool), Fault> {
+        let call = &known::linear::VIEW;
+        let view = json!({"type": "User", "userId": self.myself().await?, "facet": "assigned"});
+        let order = Value::from("updatedAt");
+        let mut knows = vec![("view", view), ("limit", PAGE.into()), ("orderby", order), ("select", everything())];
+        let came = self.need(call, &knows).await?;
+        let mut all: Vec<Value> = self.listed(call, &came).into_iter().cloned().collect();
+        let (mut more, mut from) = (came["page"]["hasMore"].clone(), all.len());
+        let found = |all: &[Value]| until.is_some_and(|on| all.iter().any(|it| it["identifier"] == on));
+        while more == true && from < MOST && !found(&all) {
+            // The answer says `offset`. Only a tool that takes that word, too, can be asked for what comes after.
+            knows.push(("offset", from.into()));
+            let Ok((name, given)) = self.fits(call, &knows) else { break };
+            if given["offset"] != from {
+                break;
+            }
+            let came = match self.calls.call(self.it, self.client, name, &given).await {
+                Ok(came) => body(&came),
+                Err(Fault::SignIn) => return Err(Fault::SignIn),
+                Err(_) => break,
+            };
+            let next = list(&came, call.list);
+            if came["page"]["offset"] != from || next.is_empty() {
+                break;
+            }
+            (more, from) = (came["page"]["hasMore"].clone(), from + next.len());
+            // One that was touched in between moved the others on.
+            let new: Vec<_> =
+                next.into_iter().filter(|it| all.iter().all(|had| had["id"] != it["id"])).cloned().collect();
+            all.extend(new);
+            knows.pop();
+        }
+        if more == true {
+            self.but("issues", Went::Lacks(vec![format!("issues beyond the newest {from}")]));
+        }
+        Ok((all, more == false))
+    }
+
+    /// This issue, when it is still one of theirs.
+    async fn one(&self, on: &str) -> Result<Option<Value>, Fault> {
+        Ok(self.view(Some(on)).await?.0.into_iter().find(|it| it["identifier"] == on))
+    }
+
+    async fn mine(&self, on: &str) -> Result<Value, Fault> {
+        let gone = || Fault::Says(format!("Nova does not find {} among your issues any more.", clean(on, 40)));
+        self.one(on).await?.ok_or_else(gone)
+    }
+
+    /// What goes there now, with what the tools call it. `state`: it shall stand so.
+    async fn finds(&self, to: To, state: Option<&str>) -> Result<To, Fault> {
+        if !self.by_view() {
+            return Ok(to);
+        }
+        let it = self.mine(&to.on).await?;
+        let states = if state.is_some() { self.states(&team_of(&it)).await } else { vec![] };
+        let its = Its::of(&it, &states);
+        if let Some(state) = state.filter(|state| its.as_ref().is_none_or(|its| !its.states.contains_key(*state))) {
+            return Err(Fault::Says(format!("Linear has no {} for it now.", clean(state, 40))));
+        }
+        Ok(To { its, ..to })
+    }
+
+    async fn linear(&self) -> Result<Read, Fault> {
+        let by_view = self.by_view();
+        let (issues, whole) = if by_view {
+            self.view(None).await?
+        } else {
+            let came = match self.ask(&known::linear::ISSUES, &assigned()).await? {
+                Some(issues) => issues,
+                None => {
+                    let had = self.brings.take();
+                    let mine = self.ask(&known::linear::MY_ISSUES, &assigned()).await?;
+                    if mine.is_none() {
+                        self.brings.replace(had);
+                    }
+                    mine.ok_or_else(strange)?
+                }
+            };
+            let all: Vec<Value> = self.listed(&known::linear::ISSUES, &came).into_iter().cloned().collect();
+            let whole = all.len() < MOST && is_list(&came, known::linear::ISSUES.list);
+            (all, whole)
+        };
+        let me = if by_view { Some(self.myself().await?) } else { None };
+        // It brings the comments, too.
+        let tool = self.brings.borrow().iter().find(|it| it.what == "issues").and_then(|it| it.tool.clone());
         let mut read = Read::default();
-        if issues.len() < MOST {
+        if whole {
             read.whole.push("issue");
         }
-        let (mut open, mut steps) = (vec![], HashMap::new());
-        for it in issues {
+        let (mut open, mut teams) = (vec![], HashMap::new());
+        for it in &issues {
+            // It went to somebody else in this moment.
+            if text(&it["assignee"], &["id"]).is_some_and(|who| me.as_ref().is_some_and(|me| *me != who)) {
+                continue;
+            }
             let state = text(it, &["statusType", "stateType"]).or_else(|| text(&it["state"], &["type"]));
-            let team = person(it, &["team", "teamId"]).unwrap_or_default();
-            if !steps.contains_key(&team) {
-                steps.insert(team.clone(), if team.is_empty() { vec![] } else { self.steps(&team).await });
+            let team = if by_view { team_of(it) } else { person(it, &["team", "teamId"]).unwrap_or_default() };
+            if !teams.contains_key(&team) {
+                teams.insert(team.clone(), self.states(&team).await);
             }
             let kind = state.as_deref().unwrap_or_default();
             let (Some(id), Some(title)) = (text(it, &["identifier", "id"]), text(it, &["title"])) else { continue };
@@ -796,8 +905,11 @@ impl Asks<'_> {
             let made = time(it, &["createdAt", "created_at"]).unwrap_or(self.since);
             let touched = time(it, &["updatedAt", "updated_at"]).unwrap_or(made);
             let url = link(it, &["url"]);
+            let its = if by_view { Its::of(it, &teams[&team]) } else { None };
+            let on = To { its, ..self.on(&id, &id) };
             // One that somebody is at already is not begun once more.
-            let acts = steps[&team].iter().filter(|(label, _)| *label != START || kind != "started");
+            let steps = steps(&teams[&team]);
+            let acts = steps.iter().filter(|(label, _)| *label != START || kind != "started");
             let acts: Vec<_> = acts.map(|(label, state)| (*label, &**state)).collect();
             let came = Came {
                 key: format!("issue {}", url.as_deref().map_or(&*id, page)),
@@ -807,16 +919,20 @@ impl Asks<'_> {
                 // One that was made long ago can have been given to them just now.
                 at: if self.last == 0 { made } else { now() },
                 url: url.clone(),
-                to: self.to(&id, &id, None),
+                to: self.to(on.clone(), None),
                 ..Came::default()
             };
-            read.all.push(self.can(
-                came,
-                &self.on(&id, &id),
-                &person(it, &["status", "state"]).unwrap_or_default(),
-                &acts,
-            ));
-            open.push((touched, id, title, url, person(it, &["assignee"])));
+            read.all.push(self.can(came, &on, &person(it, &["status", "state"]).unwrap_or_default(), &acts));
+            let Some(me) = &me else {
+                open.push((touched, id, title, url, person(it, &["assignee"])));
+                continue;
+            };
+            self.went("comments", tool.as_deref(), Went::Well);
+            self.listed(&known::linear::THERE, &it["comments"]);
+            if it["comments"]["page"]["hasMore"] == true {
+                self.but("comments", Went::Lacks(vec![format!("comments beyond {TALK} of an issue")]));
+            }
+            self.talks(&mut read, &on, &title, url.as_ref(), me, &threads(&it["comments"]));
         }
         // At first the newest, later one after the other. Then those that did not load before.
         let from = if self.last == 0 { self.since } else { self.last };
@@ -840,43 +956,51 @@ impl Asks<'_> {
                 read.missed.push(id);
                 continue;
             };
-            read.keeps.extend(
-                all.iter().map(|it| it.keeps(&id, &format!("{id} {title}"), &it.who, it.who == me, url.as_ref())),
-            );
-            for it in all.iter().filter(|it| it.who != me && it.at >= self.since) {
-                let who = if it.who.is_empty() { "Linear" } else { &it.who };
-                let came = it.came(who, &format!("{id} {title}"), it.url.as_ref().or(url.as_ref()));
-                read.all.push(Came { to: self.to(&id, &id, Some(it)), ..came });
-            }
+            self.talks(&mut read, &self.on(&id, &id), &title, url.as_ref(), &me, &all);
         }
         Ok(read)
     }
 
+    /// What was said on this issue. `me` is who the person is there, by name or by id.
+    fn talks(&self, read: &mut Read, on: &To, title: &str, url: Option<&String>, me: &str, all: &[Said]) {
+        let about = format!("{} {title}", on.on);
+        for it in all {
+            let mine = it.who == me || it.by == me;
+            // Settled, it asks nothing.
+            read.keeps.push(nova_brain::Came {
+                seen: it.over,
+                asks: it.over.then_some(false),
+                ..it.keeps(&on.on, &about, &it.who, mine, url)
+            });
+            if it.over {
+                read.past.push(format!("said {}", it.id));
+            } else if !mine && it.at >= self.since {
+                let who = if it.who.is_empty() { "Linear" } else { &it.who };
+                let came = it.came(who, &about, it.url.as_ref().or(url));
+                read.all.push(Came { to: self.to(on.clone(), Some(it)), ..came });
+            }
+        }
+    }
+
     async fn notion(&self) -> Result<Read, Fault> {
-        let me = self
-            .need("me", &["notiongetusers", "getusers", "notiongetself", "getself"], &[], &[("userid", "self".into())])
-            .await?;
+        let me = self.need(&known::notion::ME, &[("userid", "self".into())]).await?;
         let me = list(&me, &["results", "users"]).first().map_or_else(|| me.clone(), |it| (*it).clone());
         let Some(me) = text(&me, &["id", "user_id"]) else {
             self.strange("me", "id");
             return Err(strange());
         };
-        let people = self.ask("people", &["notiongetusers", "getusers"], &[], &[("pagesize", MOST.into())]).await;
+        let people = self.ask(&known::notion::PEOPLE, &[("pagesize", MOST.into())]).await;
         let people = without(people)?.unwrap_or_default();
         let people: HashMap<String, String> = self
-            .listed("people", &people, &["results", "users"], &[], &[&["id", "user_id"], &["name"]])
+            .listed(&known::notion::PEOPLE, &people)
             .into_iter()
             .filter_map(|it| Some((bare(&text(it, &["id", "user_id"])?), text(it, &["name"])?)))
             .collect();
         let knows =
             [("query", "".into()), ("filters", json!({"edited_by_user_ids": ["me"]})), ("pagesize", INTO.into())];
-        let pages = self.need("pages", &["notionsearch", "search"], &["filters"], &knows).await?;
+        let pages = self.need(&known::notion::PAGES, &knows).await?;
         let (mut read, mut away) = (Read::default(), false);
-        for it in self
-            .listed("pages", &pages, &["results", "pages"], &[&["id"], &["url"]], &[&["title", "name"]])
-            .into_iter()
-            .take(INTO)
-        {
+        for it in self.listed(&known::notion::PAGES, &pages).into_iter().take(INTO) {
             let (Some(id), Some(url)) = (text(it, &["id"]), link(it, &["url"])) else { continue };
             let title = text(it, &["title", "name"]).unwrap_or_default();
             for it in self.said_unless(&mut away, &id).await?.iter().flat_map(|it| &it.1) {
@@ -892,7 +1016,7 @@ impl Asks<'_> {
                     continue;
                 }
                 let who = people.get(&bare(&it.who)).map_or("Notion", |name| name);
-                let came = Came { to: self.to(&id, &title, Some(it)), ..it.came(who, &title, Some(&url)) };
+                let came = Came { to: self.to(self.on(&id, &title), Some(it)), ..it.came(who, &title, Some(&url)) };
                 let at = To { under: it.under.clone(), ..self.on(&id, &title) };
                 read.all.push(self.can(came, &at, OPEN, &[(SETTLED, OVER)]));
             }
@@ -901,7 +1025,7 @@ impl Asks<'_> {
     }
 
     async fn sentry(&self) -> Result<Read, Fault> {
-        let all = self.need("organizations", &["findorganizations", "listorganizations"], &[], &[]).await?;
+        let all = self.need(&known::sentry::ORGANIZATIONS, &[]).await?;
         let mut read = Read { whole: vec!["error"], ..Read::default() };
         let all = organizations(&all);
         if all.is_empty() {
@@ -918,12 +1042,10 @@ impl Asks<'_> {
                 ("limit", (MOST / 2).into()),
             ];
             knows.extend(region.as_deref().map(|url| ("regionurl", Value::from(url))));
-            let all = self
-                .need("errors", &["listissues", "searchissues"], &["query", "naturallanguagequery"], &knows)
-                .await?;
+            let all = self.need(&known::sentry::ERRORS, &knows).await?;
             let errors = errors(&all);
             let heads =
-                all.as_str().map_or(!list(&all, &["issues", "results", "data"]).is_empty(), |it| it.contains("\n## "));
+                all.as_str().map_or(!list(&all, known::sentry::ERRORS.list).is_empty(), |it| it.contains("\n## "));
             if errors.is_empty() && heads {
                 self.strange("errors", "errors");
             } else if !errors.is_empty() && errors.iter().all(|it| it.at == 0) {
@@ -942,9 +1064,9 @@ impl Asks<'_> {
     }
 
     async fn vercel(&self) -> Result<Read, Fault> {
-        let teams = self.need("teams", &["listteams"], &[], &[]).await?;
+        let teams = self.need(&known::vercel::TEAMS, &[]).await?;
         let mut read = Read { whole: vec!["deployment"], ..Read::default() };
-        let teams = self.listed("teams", &teams, &["teams"], &[&["id", "slug"]], &[]);
+        let teams = self.listed(&known::vercel::TEAMS, &teams);
         if teams.is_empty() {
             // Everybody there has one.
             self.strange("teams", "teams");
@@ -952,25 +1074,13 @@ impl Asks<'_> {
         for team in teams.into_iter().take(INTO) {
             let Some(id) = text(team, &["id", "slug"]) else { continue };
             let knows = [("teamid", Value::from(id)), ("limit", MOST.into()), ("since", self.since.into())];
-            let projects = self.need("projects", &["listprojects"], &["teamid"], &knows).await?;
-            for project in
-                self.listed("projects", &projects, &["projects"], &[&["id"]], &[&["name"]]).into_iter().take(2 * INTO)
-            {
+            let projects = self.need(&known::vercel::PROJECTS, &knows).await?;
+            for project in self.listed(&known::vercel::PROJECTS, &projects).into_iter().take(2 * INTO) {
                 let Some(id) = text(project, &["id"]) else { continue };
                 let name = text(project, &["name"]).unwrap_or_else(|| "Vercel".into());
-                let all = self
-                    .need(
-                        "deployments",
-                        &["listdeployments"],
-                        &["projectid"],
-                        &[&knows[..], &[("projectid", id.into())]].concat(),
-                    )
-                    .await?;
-                let needs: [&[&str]; 2] = [&["id", "uid"], &["state", "readyState"]];
-                let failed = failed(
-                    &self.listed("deployments", &all, &["deployments"], &needs, &[&["created", "createdAt"]]),
-                    &name,
-                );
+                let call = &known::vercel::DEPLOYMENTS;
+                let all = self.need(call, &[&knows[..], &[("projectid", id.into())]].concat()).await?;
+                let failed = failed(&self.listed(call, &all), &name);
                 read.keeps.extend(failed.iter().map(|it| it.keeps("vercel", it.at)));
                 read.all.extend(failed);
             }
@@ -983,9 +1093,8 @@ impl Asks<'_> {
 impl Asks<'_> {
     async fn slack(&self) -> Result<Read, Fault> {
         let knows = [("since", self.since.max(now() - STANDS).into())];
-        let came = self.need("messages", &["slackforme"], &["since"], &knows).await?;
-        let needs: [&[&str]; 4] = [&["id"], &["place"], &["body"], &["createdAt"]];
-        let mut all = self.listed("messages", &came, &["messages"], &needs, &[&["author"], &["url"]]);
+        let came = self.need(&known::slack::FOR_ME, &knows).await?;
+        let mut all = self.listed(&known::slack::FOR_ME, &came);
         all.sort_by_key(|it| time(it, &["createdAt"]));
         let mut read = Read::default();
         if came["more"] != true {
@@ -1015,7 +1124,7 @@ impl Asks<'_> {
             read.all.push(Came {
                 key: format!("said {place} {}", said.id),
                 line: if direct { "To you alone".into() } else { clean(&format!("In {name}"), TITLE) },
-                to: self.to(&place, &name, Some(&said)),
+                to: self.to(self.on(&place, &name), Some(&said)),
                 ..came
             });
         }
@@ -1023,12 +1132,104 @@ impl Asks<'_> {
     }
 }
 
-/// What a tool must be told and Nova does not know under that name. When that is nothing: what Nova has to tell it.
-fn unknown(tool: &Value, must: &[&str], knows: &[(&str, Value)]) -> Vec<String> {
-    let all = tool["inputSchema"]["required"].as_array().into_iter().flatten().filter_map(Value::as_str);
-    let known = |name: &&str| knows.iter().any(|(known, _)| *known == words(name).concat());
+/// What Nova tells Linear to get what is given to the person, where they can be called `me`.
+fn assigned() -> [(&'static str, Value); 5] {
+    [
+        ("assignee", "me".into()),
+        ("assigneeid", "me".into()),
+        ("orderby", "updatedAt".into()),
+        ("limit", MOST.into()),
+        ("includearchived", false.into()),
+    ]
+}
+
+/// All that Nova reads of an issue in Linear. Its tool brings only what it was asked for.
+fn everything() -> Value {
+    json!({"id": true, "identifier": true, "title": true, "url": true, "status": true, "statusType": true,
+        "createdAt": true, "updatedAt": true, "assignee": true, "creator": true, "team": true,
+        "comments": {"limit": TALK, "select": {"id": true, "body": true, "author": true, "createdAt": true, "url": true,
+            "isResolved": true, "replies": {"select": {"id": true, "body": true, "author": true, "createdAt": true}}}}})
+}
+
+fn team_of(issue: &Value) -> String {
+    text(&issue["team"], &["id"]).unwrap_or_default()
+}
+
+/// What a team in Linear calls an issue that somebody is at, and one that is done.
+fn steps(all: &[Value]) -> Vec<(&'static str, String)> {
+    let named = |label, kind: &str, usual: &str| {
+        let is = |it: &&Value| text(it, &["stateType", "type"]).is_some_and(|it| it == kind);
+        let mut of = all.iter().filter(is).filter_map(|it| person(it, &["name"]));
+        let first = of.next()?;
+        let is = |name: &String| name.to_lowercase().contains(usual);
+        Some((label, if is(&first) { first } else { of.find(is).unwrap_or(first) }))
+    };
+    [named(START, "started", "progress"), named(DONE_THERE, "completed", "done")].into_iter().flatten().collect()
+}
+
+impl Its {
+    /// Of two states with one name nobody knows which is meant, so there is none.
+    fn of(issue: &Value, states: &[Value]) -> Option<Self> {
+        let all: Vec<_> = states.iter().filter_map(|it| Some((person(it, &["name"])?, text(it, &["id"])?))).collect();
+        let only = |name: &str| all.iter().filter(|it| it.0 == name).count() == 1;
+        let states = all.iter().filter(|it| only(&it.0)).cloned().collect();
+        Some(Self { id: text(issue, &["id"])?, states })
+    }
+}
+
+/// What this tool is told. Nothing: it must be told more than Nova knows, or it does not take what has to be said.
+fn told(tool: &Value, call: &Call, knows: &[(&str, Value)]) -> Option<Value> {
+    let mut had = vec![];
+    let given = given(tool, |name, about| {
+        let value = knows.iter().filter(|(known, _)| *known == name).find_map(|(_, value)| shaped(about, value))?;
+        had.push(name.to_owned());
+        Some(value)
+    })?;
+    let has = |name: &&str| had.iter().any(|it| it == name);
+    ((call.must.is_empty() || call.must.iter().any(has)) && call.all.iter().all(has)).then_some(given)
+}
+
+/// This value as the tool says that it takes it. Nothing: it takes another kind.
+fn shaped(about: &Value, value: &Value) -> Option<Value> {
+    let kinds = kinds(about);
+    let is = |kind: &str| kinds.as_ref().is_none_or(|all| all.contains(&kind));
+    match value {
+        Value::Number(_) if is("number") || is("integer") => Some(value.clone()),
+        Value::Number(n) => is("string").then(|| n.to_string().into()),
+        Value::String(_) if is("string") => Some(value.clone()),
+        Value::String(_) => is("array").then(|| json!([value])),
+        Value::Bool(_) => is("boolean").then(|| value.clone()),
+        Value::Array(_) => is("array").then(|| value.clone()),
+        Value::Object(_) => is("object").then(|| value.clone()),
+        Value::Null => None,
+    }
+}
+
+/// The kinds that a tool takes there. Nothing: it does not say so in a way that Nova reads.
+fn kinds(about: &Value) -> Option<Vec<&str>> {
+    match &about["type"] {
+        Value::String(one) => Some(vec![one]),
+        Value::Array(all) => all.iter().map(Value::as_str).collect(),
+        _ => {
+            let any = about["anyOf"].as_array().or(about["oneOf"].as_array())?;
+            Some(any.iter().map(kinds).collect::<Option<Vec<_>>>()?.concat())
+        }
+    }
+}
+
+/// What a tool must be told and Nova does not know under that name, or only as something of another kind. When that is
+/// nothing: what Nova has to tell it.
+fn unknown(tool: &Value, call: &Call, knows: &[(&str, Value)]) -> Vec<String> {
+    let schema = &tool["inputSchema"];
+    let known = |name: &&str| {
+        let of = |(known, value): &(&str, Value)| {
+            *known == words(name).concat() && shaped(&schema["properties"][*name], value).is_some()
+        };
+        knows.iter().any(of)
+    };
+    let all = schema["required"].as_array().into_iter().flatten().filter_map(Value::as_str);
     let all: Vec<String> = all.filter(|name| !known(name)).map(|name| clean(name, 80)).collect();
-    if all.is_empty() { must.iter().map(|name| (*name).into()).collect() } else { all }
+    if all.is_empty() { call.must.iter().chain(call.all).map(|name| (*name).into()).collect() } else { all }
 }
 
 fn is_list(of: &Value, names: &[&str]) -> bool {
@@ -1102,6 +1303,8 @@ fn bare(id: &str) -> String {
 struct Said {
     id: String,
     who: String,
+    /// The id of who that is, where the service says it.
+    by: String,
     at: Ms,
     text: String,
     url: Option<String>,
@@ -1120,11 +1323,12 @@ impl Said {
                 .or_else(|| text(&it["created_by"], &["id"]))
                 .or_else(|| text(&it["user"], &["id"]))
                 .unwrap_or_default(),
+            by: text(&it["author"], &["id"]).unwrap_or_default(),
             at: time(it, &["createdAt", "created_at", "created_time", "datetime"]).unwrap_or(0),
             text: text(it, &["body", "text", "plain_text", "content"])?,
             url: link(it, &["url"]),
             under: text(it, &["parentId", "parent_id", "discussion_id"]),
-            over: it["resolved"] == true,
+            over: it["resolved"] == true || it["isResolved"] == true,
             id,
         })
     }
@@ -1201,13 +1405,26 @@ fn issue(it: &Value, id: &str, title: &str, over: bool, since: Ms) -> nova_brain
 
 /// Whether the tool has this name, whatever stands between its words.
 fn called(tool: &Value, name: &str) -> bool {
-    words(tool["name"].as_str().unwrap_or_default()).concat() == name
+    let its = tool["name"].as_str().unwrap_or_default().chars();
+    its.filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).eq(name.chars())
+}
+
+/// What stands in an issue of Linear: each comment, and the answers below it. Those are settled along with it, and are
+/// found where it is.
+fn threads(of: &Value) -> Vec<Said> {
+    let one = |it: &Value| {
+        let (under, over, url) = (text(it, &["id"]), it["isResolved"] == true, link(it, &["url"]));
+        let below = list(&it["replies"], &["items"]).into_iter().filter_map(Said::of);
+        let below = below.map(|it| Said { under: under.clone(), over, url: it.url.clone().or(url.clone()), ..it });
+        Said::of(it).into_iter().chain(below).collect::<Vec<_>>()
+    };
+    list(of, known::linear::THERE.list).into_iter().flat_map(one).collect()
 }
 
 /// Comments as JSON, or as marked text: `<comment id=".." user=".." datetime="..">Is this right?</comment>`.
 fn comments(of: &Value) -> Vec<Said> {
     let Some(marked) = of.as_str().or(of["text"].as_str()) else {
-        let all = list(of, &["results", "comments", "discussions"]);
+        let all = list(of, known::notion::COMMENTS.list);
         return all
             .iter()
             .flat_map(|it| if it["comments"].is_array() { list(it, &["comments"]) } else { vec![*it] })
@@ -1231,7 +1448,8 @@ fn comments(of: &Value) -> Vec<Said> {
         let at = at(&has(&["datetime", "created-time", "created", "timestamp"])?)?;
         // Two in one place at the same moment are the same.
         let id = has(&["id", "url"]).unwrap_or_else(|| format!("{} {at}", bare(&who)));
-        Some(Said { id, who, at, text: letters::unmarked(words).trim().into(), under: under.clone(), url: None, over })
+        let text = letters::unmarked(words).trim().into();
+        Some(Said { id, who, by: String::new(), at, text, under: under.clone(), url: None, over })
     };
     let parts: Vec<&str> = marked.split("<comment").collect();
     parts.windows(2).map(|it| (it[0], it[1])).filter_map(one).filter(|it| !it.text.is_empty()).collect()
