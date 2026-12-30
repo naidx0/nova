@@ -1991,7 +1991,8 @@ impl Worker {
         }
         match live.left {
             Some(left) => left == 0,
-            None => !self.host.goes_on(self.thing).await,
+            // Its own helpers run within it, and the system does not see them.
+            None => !live.inside.any() && !self.host.goes_on(self.thing).await,
         }
     }
 
