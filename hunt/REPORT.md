@@ -76,7 +76,7 @@ Every 2 minutes with a window, every 10 without. `g_round`:
 
 Somebody who asked the engine a tiny thing all the time waited 0.45 ms in the middle with and without rounds. With rounds at 20,000
 sessions the longest waits were 64 and 63 ms, then about 45 ms, one or so for each round. So: one hitch of some 50 ms in two minutes for
-very few people, and nothing at 2,000. Cheap to mend (read only cards and servers, through a finder), but no 10x that anyone feels.
+very few people, and nothing at 2,000. No 10x that anyone feels. Others already work on these reads, so nothing is proposed here.
 A new inbox reads 20,000 sessions in about 13 s, once. #677 changes `from_agents`, so this would also collide.
 
 ## 4. A terminal that rests: nothing on Linux, open on Mac and Windows
@@ -98,6 +98,8 @@ From about 3 % of a core on it would be worth it.
   20,000 sessions and 2 GB: 95 ms a minute (0.16 %), 8.3 MB read, 2 KB written, nearly all of it the two rounds.
   At most 15 to 19 programs or threads begun a minute on the whole computer, no matter whose. Wakeups of that run do not count: the
   counter lost threads that had ended, and is mended since. The run did not include `gh`, updates or a real agent.
+  It was built with the feature `pretend` but had none of the pretend agents, whose test files cost about 2 % of a core at rest. Another
+  lane saw 20 ms in 60 s for the real engine, which fits.
 - **Logs are read once.** At 2 GB neither a restart (309 ms) nor one line more read the 2 GB again: 257 MB went through the calls in each, the
   same as with nothing new, and nearly all of it was the temporary index of 1. With the other SQL 10 MB are left. Confirmed.
 - **The first read of the logs:** 100 MB in 0.14 s, 2 GB in 4.2 s and four questions, once.
