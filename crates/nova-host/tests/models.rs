@@ -31,7 +31,7 @@ fn listed() -> Vec<Value> {
 }
 
 struct Desk {
-    _host: Engine,
+    host: Engine,
     w: Window,
     boss: ThingId,
     folder: tempfile::TempDir,
@@ -55,7 +55,7 @@ impl Desk {
         }
         let boss = w.thread_with(pick("fine")).await;
         w.look_at(boss).await;
-        Self { _host: host, w, boss, folder }
+        Self { host, w, boss, folder }
     }
 
     /// The boss uses this tool. Gives what it heard, and not what came of a helper in between.
@@ -304,4 +304,105 @@ async fn a_helper_starts_with_what_people_call_its_agent_and_model() {
     }
     let said = d.uses("start", json!({"name": "None", "words": "say ok", "agent": "Copilot"})).await;
     assert!(said.contains("There is no agent Copilot here. There are: pretend, claude, codex"), "{said}");
+}
+
+/// What its program called the model before is no name for the one that is chosen now.
+#[tokio::test]
+async fn who_answered_before_is_not_who_works_after_a_switch() {
+    let mut d = Desk::new(&listed()).await;
+    let given = json!({"words": "answers claude-opus-5-6\nsay ok", "agent": "claude", "model": "opus"});
+    let till = d.starts("Till", given).await;
+    d.w.until("it is done", |w| !w.busy(till) && w.ends(till).len() == 1).await;
+    assert_eq!(d.w.thing(till).answers, Some(of("claude", "claude-opus-5-6", None)));
+    d.uses("say", json!({"to": "Till", "model": "high"})).await;
+    assert_eq!(d.w.thing(till).answers, Some(of("claude", "claude-opus-5-6", None)), "it is the same one");
+    d.uses("say", json!({"to": "Till", "model": "sonnet"})).await;
+    d.w.until("nobody answered yet", |w| w.thing(till).answers.is_none()).await;
+    // The same while it is at work, from the next turn on.
+    d.uses("say", json!({"to": "Till", "words": "answers claude-sonnet-5-6\nhold"})).await;
+    d.w.until("its name", |w| w.thing(till).answers == Some(of("claude", "claude-sonnet-5-6", None))).await;
+    d.uses("say", json!({"to": "Till", "model": "haiku"})).await;
+    d.uses("say", json!({"to": "Till", "words": "say ok\nwait", "when": "next"})).await;
+    assert_eq!(d.w.thing(till).answers, Some(of("claude", "claude-sonnet-5-6", None)));
+    std::fs::write(d.folder.path().join("go"), "").unwrap();
+    d.w.until("the next turn", |w| w.thing(till).at_it == Some(of("claude", "haiku", None))).await;
+    assert_eq!(d.w.thing(till).answers, None);
+}
+
+/// Switches among all of them at any moment, while tools run and, from half of it on, while a stop is on its way and the
+/// engine dies.
+#[tokio::test]
+async fn a_storm_of_switches_during_tools_and_stops_loses_nothing_and_ends_at_the_last_choice() {
+    let mut d = Desk::new(&listed()).await;
+    let (folder, thing) = (d.folder.path().to_owned(), d.w.thread_with(of("claude", "opus", None)).await);
+    d.w.look_at(thing).await;
+    let mut luck = std::env::var("STORM").map_or(7, |it| it.parse::<u64>().unwrap());
+    let mut dice = |n: u64| {
+        luck = luck.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (luck >> 33) % n
+    };
+    let (mut all, mut last, mut switches): (Vec<(ItemId, String)>, _, _) = (vec![], of("claude", "opus", None), 0);
+    let calls = |w: &Window| {
+        let of = |i: &Item| if let Body::Call(it) = &i.body { Some((it.target.clone(), it.state)) } else { None };
+        w.all(thing).filter_map(of).collect::<Vec<_>>()
+    };
+    let open = |w: &Window, item| w.sent(item).is_none_or(|sent| matches!(sent, Sent::Waiting | Sent::Starting));
+    for hard in [false, true] {
+        for round in 0..40 {
+            let n = all.len();
+            let act = match dice(if hard { 6 } else { 5 }) {
+                0 | 1 => {
+                    let (item, text) = (ItemId::new(), format!("say round {n}."));
+                    let script = format!("{text}\nrun make {n}\nsleep 40\nran make {n} => made {n}\nsay over");
+                    let how = if dice(2) == 0 { How::Now } else { How::Next };
+                    all.push((item, text));
+                    Act::Say { thing, item, text: script, files: vec![], pick: Some(last.clone()), how }
+                }
+                5 => Act::Stop { thing },
+                it => {
+                    let model = ["opus", "sonnet"][dice(2) as usize];
+                    last = of(ALL[dice(7) as usize].0, model, None);
+                    if it == 2 {
+                        Act::Pick { id: thing, pick: last.clone() }
+                    } else {
+                        switches += 1;
+                        Act::Switch { thing, pick: last.clone() }
+                    }
+                }
+            };
+            d.w.send(Up::Do(Do { id: ActId::new(), act }));
+            d.w.wait(dice(80)).await;
+            if hard && round % 13 == 12 {
+                d.host.kill_and_start();
+            }
+        }
+        d.w.until("rest", |w| !w.busy(thing) && all.iter().all(|(item, _)| !open(w, *item))).await;
+        if !hard {
+            let cut: Vec<_> = calls(&d.w).into_iter().filter(|it| it.1 != CallState::Done).collect();
+            // Only one that began in the moment in which the stop was on its way to its program.
+            assert!(cut.len() * 4 <= calls(&d.w).len(), "a switch ends tools: {cut:?}");
+            // Of a message that was taken over before its tool began the next one goes on with what was said so far.
+            assert!(calls(&d.w).len() > 5, "{}", all.len());
+            assert!(all.iter().all(|(item, _)| d.w.sent(*item) == Some(Sent::Taken)), "nothing said is lost");
+        }
+        assert_eq!(d.chosen(thing), last);
+    }
+    d.w.assert_closed(thing);
+    let mut ran: Vec<_> = calls(&d.w).into_iter().map(|it| it.0).filter(|it| it.starts_with("make ")).collect();
+    let count = ran.len();
+    ran.sort();
+    ran.dedup();
+    assert_eq!(ran.len(), count, "a tool ran twice");
+    for (item, text) in &all {
+        let into = |line: &String| line.starts_with(&format!("steer {text}"));
+        let times = times_told(&folder, text) + told(&folder).iter().filter(|line| into(line)).count();
+        let sent = d.w.sent(*item).unwrap();
+        assert!(if sent == Sent::Taken { times == 1 } else { times <= 1 }, "{text} {sent:?} was told {times} times");
+        assert!(sent != Sent::NotSent || times == 0, "{text}");
+    }
+    let took =
+        d.w.all(thing).filter(|i| matches!(&i.body, Body::Said(it) if it.takes_over(thing) && it.sent == Sent::Taken));
+    let took = took.count();
+    println!("{} messages, {count} tools, {switches} pressed, {took} took over", all.len());
+    assert!(took > 0 && took <= switches, "{took} of {switches}");
 }

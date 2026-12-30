@@ -1,6 +1,6 @@
 use crate::world::{App, Engine, Rng};
 use nova_desk::{Desk, Left, View};
-use nova_model::{Mark, ThingId};
+use nova_model::{Kind, Mark, Pick, ThingId, Work};
 
 /// Checking the visible rows must not scan unrelated sessions for a possible question each time.
 #[test]
@@ -77,4 +77,42 @@ fn independent_threads_and_pinned_nova_workers_keep_their_lines() {
     app.settle(&mut [host], &mut Rng(1));
     assert!(listed(&app.desk, alone));
     assert!(listed(&app.desk, pinned));
+}
+
+fn of(agent: &str, model: &str, effort: Option<&str>) -> Pick {
+    Pick { agent: agent.into(), model: Some(model.into()), effort: effort.map(Into::into) }
+}
+
+/// Its session gave it another model. Who is at work stands there until its turn ends, and the choice of the person for new
+/// chats is theirs alone.
+#[test]
+fn the_line_of_a_helper_names_the_model_it_works_with_and_a_switch_leaves_the_choice_for_new_chats() {
+    let mut host = Engine::new("PC", 7);
+    host.calm = true;
+    let space = host.space("Shop");
+    let nova = host.make_nova();
+    let (mine, helper) = (host.thread(space, "Mine"), host.thread(space, "Check the order"));
+    host.change(helper, |t| {
+        (t.from, t.mark) = (Some(nova), Mark::Working { work: Work::Think });
+        t.kind = Kind::Thread { pick: Some(of("claude", "opus", Some("low"))) };
+        t.at_it = Some(of("claude", "opus", Some("low")));
+        t.answers = Some(of("claude", "opus", None));
+    });
+    let mut app = App::new(1, 1);
+    let mut hosts = [host];
+    let mut rng = Rng(1);
+    app.settle(&mut hosts, &mut rng);
+    app.desk.pick(mine, of("claude", "fable", Some("high")));
+    let fresh = |desk: &Desk| desk.pick_of(ThingId::new());
+    let chosen = fresh(&app.desk);
+    assert_eq!(chosen, Some(of("claude", "fable", Some("high"))));
+    let by = |app: &App| app.desk.helpers_of(nova)[0].by.clone();
+    assert_eq!(by(&app), "Opus Low");
+    hosts[0].change(helper, |t| t.kind = Kind::Thread { pick: Some(of("codex", "sol", Some("high"))) });
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(by(&app), "Opus Low", "it is still at it");
+    hosts[0].change(helper, |t| (t.at_it, t.mark) = (None, Mark::Fresh));
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(by(&app), "sol High", "from now on this one answers");
+    assert_eq!(fresh(&app.desk), chosen);
 }
