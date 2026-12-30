@@ -446,6 +446,7 @@ pub async fn run_with_door(options: Options, other: Option<Box<dyn Door>>) -> Re
 
 async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -> Result<(), String> {
     leave::begins();
+    nova_store::lap("run begins");
     let Options { folder, name, agents, limits, tools, mut outside, keys } = options;
     let cannot = |e: std::io::Error| format!("Nova cannot use its folder {}: {e}", folder.display());
     fs::create_dir_all(&folder).map_err(cannot)?;
@@ -467,9 +468,11 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     tell_of_damage(&mut store).map_err(|e| e.to_string())?;
     // A test says with this file that a person begins here.
     let nova = nova_of(&mut store, !private || folder.join("first-start").exists()).map_err(|e| e.to_string())?;
-    let mut door = Local::of(&folder).and_then(|l| l.listen()).map_err(cannot)?;
+    nova_store::lap("nova row");
+        let mut door = Local::of(&folder).and_then(|l| l.listen()).map_err(cannot)?;
 
-    let (tasks, mut wanted) = mpsc::unbounded_channel();
+    nova_store::lap("door listens");
+        let (tasks, mut wanted) = mpsc::unbounded_channel();
     let host = Arc::new(Host {
         me: nova_model::Host {
             id: store.host(),
@@ -558,16 +561,20 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         errands: AtomicBool::new(true),
         _lock: lock,
     });
+    nova_store::lap("host made (brain.db too)");
     host.clean_plugins();
     host.programs();
     host.core().read_devices();
     host.core().read_plans();
-    // Before anyone looks: what was cut off says so, and what waits goes on.
+    nova_store::lap("devices, plans, plugins");
+        // Before anyone looks: what was cut off says so, and what waits goes on.
     host.pick_up().map_err(|e| e.to_string())?;
 
-    servers::cut(&host);
+    nova_store::lap("picked up");
+        servers::cut(&host);
 
-    let mut running = JoinSet::new();
+    nova_store::lap("servers cut");
+        let mut running = JoinSet::new();
     running.spawn(loops::keeps(host.clone(), "saved words", save_words));
     running.spawn(loops::keeps(host.clone(), "steps", tell_steps));
     running.spawn(loops::keeps(host.clone(), "cleaning up", clear_away));
@@ -591,7 +598,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         let name = format!("news of {}", source.name());
         running.spawn(loops::keeps(host.clone(), name, move |host| decisions::watch(host, source.clone())));
     }
-    // An accept can already have taken a connection when another door or a worker wakes up.
+    nova_store::lap("loops spawned");
+        // An accept can already have taken a connection when another door or a worker wakes up.
     let (give, mut windows) = mpsc::channel(8);
     if let Some(mut other) = other {
         let give = give.clone();
@@ -858,7 +866,8 @@ async fn listen(
             Some(guest)
         }
     };
-    let own = Down::Welcome { protocol: PROTOCOL, host: host.me.clone(), start: host.start, nova: host.nova };
+    nova_store::lap("hello heard");
+        let own = Down::Welcome { protocol: PROTOCOL, host: host.me.clone(), start: host.start, nova: host.nova };
     say(line, &guest.as_ref().map_or(own, |g| g.welcome(host)));
     let person = guest.as_ref().map(|g| g.id);
     let mut window = Window {
@@ -1131,21 +1140,25 @@ impl Host {
         match up {
             Up::Watch { since } => {
                 // Before the lock: whoever has the jobs may wait for it.
-                let jobs = self.all_jobs();
+                nova_store::lap("watch heard");
+        let jobs = self.all_jobs();
                 // Held until this window watches: what waits for the person cannot change unheard in between.
                 let waits = self.inbox.waits();
                 let core = &mut *self.core();
+                nova_store::lap("watch: has the lock");
                 let Some(window) = core.windows.get_mut(&id) else { return Ok(()) };
                 // A guest's numbers are only good for one connection, and there is little to say again.
                 let half = if guest { None } else { core.store.half(since) };
                 let since = if guest { 0 } else { core.store.from(since)? };
                 let mut rows = core.store.rows(half.map_or(since, |it| it.rev.max(since)))?;
-                let mut rev = core.store.rev();
+                nova_store::lap("watch: rows read");
+        let mut rev = core.store.rev();
                 if let Some(guest) = &mut window.guest {
                     (rev, rows) = guest.rows(&rows);
                 }
                 say_rows(line, since, rev, rows, since == 0 && half.is_none());
-                window.watches = true;
+                nova_store::lap("watch: rows written to line");
+        window.watches = true;
                 if !guest {
                     say(line, &Down::Devices(core.devices.clone()));
                     say(line, &Down::Plans(core.plans.clone()));

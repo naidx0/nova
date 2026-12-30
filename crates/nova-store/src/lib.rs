@@ -148,6 +148,16 @@ pub struct Store {
     aside: Option<PathBuf>,
 }
 
+/// MEASURE ONLY: with NOVA_T each part says when it was over, in microseconds of the clock on the wall.
+pub fn lap(what: &str) {
+    use std::io::Write as _;
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("NOVA_T").is_some());
+    if *ON {
+        let at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_micros());
+        _ = writeln!(std::io::stderr(), "LAP {at} {what}");
+    }
+}
+
 impl Store {
     /// Opens the file, or makes it. One that is damaged is put aside under another name and a new one is made.
     pub fn open(file: &Path) -> Result<Self> {
@@ -183,9 +193,11 @@ impl Store {
     }
 
     fn try_open(file: &Path) -> Result<Self> {
+        lap("open begins");
         let mut db = Connection::open(file)?;
         db.busy_timeout(Duration::from_secs(5))?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        lap("open: first read (log recovered)");
         if version > VERSION {
             return Err(Error::Newer);
         }
@@ -199,6 +211,7 @@ impl Store {
         // What is deleted is overwritten, not only given free.
         db.pragma_update(None, "secure_delete", true)?;
         db.set_prepared_statement_cache_capacity(64);
+        lap("open: pragmas");
         let tx = db.transaction()?;
         let upgrade =
             version != 0 && !tx.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'message_revs'")?.exists([])?;
@@ -206,6 +219,7 @@ impl Store {
         let names = "SELECT count(*) < 2 FROM sqlite_schema WHERE name IN ('sessions', 'talks_named')";
         let no_names: bool = tx.query_row(names, [], |r| r.get(0))?;
         tx.execute_batch(include_str!("schema.sql"))?;
+        lap("open: schema");
         if no_names {
             tx.execute("INSERT OR IGNORE INTO sessions SELECT resume, thing FROM talks WHERE resume IS NOT NULL", [])?;
             // A new file misses none.
@@ -250,6 +264,7 @@ impl Store {
                 }
             }
         }
+        lap("open: backfills");
         if version == 0 {
             tx.execute("INSERT INTO host VALUES (?, 0)", [HostId::new().0])?;
             tx.pragma_update(None, "user_version", VERSION)?;
@@ -261,11 +276,16 @@ impl Store {
         tx.execute("INSERT INTO starts VALUES (?, NULL)", [start.0])?;
         tx.execute("UPDATE host SET rev = rev + ?", [SKIP])?;
         let (host, rev) = tx.query_row("SELECT id, rev FROM host", [], |r| Ok((HostId(r.get(0)?), r.get(1)?)))?;
+        lap("open: starts and rev");
         tx.execute("DELETE FROM acts WHERE at < ?", [now() - 90 * 24 * 3600 * 1000])?;
+        lap("open: old acts");
         kinds::sums_given(&tx, now())?;
+        lap("open: sums given");
         // Touches what a start needs, so that damage there shows now and not in the middle of the work.
         tx.query_row("SELECT count(*), (SELECT count(*) FROM items WHERE open = 1) FROM rows", [], |_| Ok(()))?;
+        lap("open: counts");
         tx.commit()?;
+        lap("open: commit");
         let (pieces, left) = Pieces::open(&PathBuf::from(format!("{}-words", file.display())))?;
         let growing = HashMap::new();
         let mut store =
@@ -273,6 +293,7 @@ impl Store {
         // Damage to one item must not cost the others. It says so itself when it is opened.
         let _ = store.take_in(left);
         store.growing.clear();
+        lap("open: words taken in");
         Ok(store)
     }
 

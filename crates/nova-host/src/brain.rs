@@ -341,6 +341,7 @@ fn used_up(plans: &[Used], key: &str, model: &str, now: Ms) -> bool {
 impl Host {
     /// Everything once. What goes wrong in one place holds up no other, and stands at that place.
     async fn gather(self: &Arc<Self>) {
+        nova_store::lap("gather begins");
         let _one = self.inbox.looks.lock().await;
         let host = self.clone();
         let done = spawn_blocking(move || {
@@ -352,6 +353,7 @@ impl Host {
             ] {
                 // One that breaks holds up none of the others.
                 let done = catch_unwind(AssertUnwindSafe(|| does(&host)));
+                nova_store::lap(&format!("gathered {feed:?}"));
                 let wrong = done.unwrap_or_else(|_| Err("Nova could not read it.".into())).err().unwrap_or_default();
                 if !feed.is_empty() {
                     _ = host.inbox.with(|b| b.looked(feed, now(), &wrong));
@@ -362,7 +364,9 @@ impl Host {
         self.from_mail().await;
         _ = self.inbox.with(|b| b.wake(now()));
         self.says_waits(false);
+        nova_store::lap("gather: waits said");
         self.dreams().await;
+        nova_store::lap("gather done");
     }
 
     /// What the rules leave open goes to the model that the person chose, many letters at once and each only once. At a limit,

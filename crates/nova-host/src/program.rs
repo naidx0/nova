@@ -30,7 +30,8 @@ pub fn program_with_door(
         crate::pretend_server::run(&args[1..]);
         return ExitCode::SUCCESS;
     }
-    let Some(folder) = args.first().filter(|a| !a.starts_with("--")).map(PathBuf::from) else {
+    nova_store::lap("program begins");
+        let Some(folder) = args.first().filter(|a| !a.starts_with("--")).map(PathBuf::from) else {
         eprintln!("host <folder>");
         return ExitCode::FAILURE;
     };
@@ -79,6 +80,7 @@ pub fn program_with_door(
         unsafe { std::env::set_var("HISTFILE", "") };
         crate::pretend::fill(&mut options, has("--quick"));
     }
+    nova_store::lap("options (computer name, agents)");
     nova_first::brings();
     let done = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)

@@ -183,8 +183,10 @@ pub async fn fill(host: Arc<Host>) {
     _ = tokio::task::spawn_blocking(move || -> Result<()> {
         let began = now();
         let since = host.write(Keep::Soon, |w| w.kept::<Ms>(KIND, Uuid::nil()))?;
+        nova_store::lap("library begins");
         let finder = host.finds()?;
         let all = finder.made_since(since.unwrap_or(0), host.nova)?;
+        nova_store::lap(&format!("library read, {} things", all.len()));
         // Only of its last time one knows what was in it: that is how it lies there now.
         let last: HashMap<_, _> = all.iter().enumerate().map(|(n, it)| (place(it.0, &it.3), n)).collect();
         for (n, (thing, item, at, is)) in all.into_iter().enumerate() {
@@ -211,6 +213,7 @@ pub async fn fill(host: Arc<Host>) {
                 }
             })?;
         }
+        nova_store::lap("library done");
         host.write(Keep::Soon, |w| w.keep(KIND, Uuid::nil(), Some(&began)))
     })
     .await;
