@@ -8258,6 +8258,7 @@ fn what_stands_first_in_a_talk_leaves_the_buttons_their_room() {
         sent: Sent::Taken,
         answers: vec![],
         left_out: false,
+        chosen: vec![],
     });
     for (what, first) in [
         ("words", words(format!("{LONG}\n\n{LONG}"))),
