@@ -393,6 +393,10 @@ impl Mark {
 
 /// In an example of code nothing is one.
 pub fn marks(text: &str) -> Vec<Mark> {
+    // It is asked for each answer in sight, and most name nothing.
+    if !text.contains('[') {
+        return vec![];
+    }
     let (mut all, mut next, mut fence) = (vec![], 0, None);
     for line in text.split_inclusive('\n') {
         let from = next;
