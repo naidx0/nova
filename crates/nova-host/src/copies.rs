@@ -25,7 +25,7 @@ const GONE: &str = "Its copy is not there any more.";
 pub const CLASH: &str = "Others changed the same lines, so nothing of yours is in the project yet.";
 
 /// Whether this row wants something of the disk: its helper came to rest just now, or its copy has to go.
-fn is_due(thing: &Thing, copy: &Copied) -> bool {
+pub fn is_due(thing: &Thing, copy: &Copied) -> bool {
     match copy.is {
         Copying::ToCome => false,
         Copying::There => !thing.busy() && copy.counted != rests(thing),

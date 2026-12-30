@@ -541,6 +541,11 @@ impl Copied {
         self.is == Copying::There && (self.changed > 0 || self.stuck.is_some() || !self.left.is_empty())
     }
 
+    /// Its changes are on their way.
+    pub fn moves(&self) -> bool {
+        matches!(self.is, Copying::Goes(_) | Copying::Returns)
+    }
+
     /// All of it is in the project, and one can still take it back.
     pub fn undoes(&self) -> bool {
         self.is == Copying::Taken && self.changed > 0 && self.taken.is_some()

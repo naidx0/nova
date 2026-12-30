@@ -77,6 +77,11 @@ impl Grant {
         }
     }
 
+    /// Somebody came by it, or still can.
+    fn holds(&self, now: Ms) -> bool {
+        self.came.is_some() || (0..UNUSED).contains(&(now - self.made))
+    }
+
     /// Somewhere they wait for an answer to be over.
     pub fn waits(&self) -> bool {
         self.sessions().any(|id| self.cutoff(id).is_some_and(|after| after >= PENDING))
@@ -107,7 +112,7 @@ impl Grant {
 
 pub fn grant(w: &Write, guest: PersonId) -> Result<Option<Grant>> {
     let grant: Option<Grant> = w.kept(GRANT, guest.0)?;
-    Ok(grant.filter(|g| g.came.is_some() || (0..UNUSED).contains(&(w.now - g.made))))
+    Ok(grant.filter(|g| g.holds(w.now)))
 }
 
 pub fn room(w: &Write, thing: ThingId) -> Result<Option<Room>> {
@@ -117,6 +122,25 @@ pub fn room(w: &Write, thing: ThingId) -> Result<Option<Room>> {
 /// Of a thread that others are in, too.
 fn shared_room(w: &Write, thing: ThingId) -> Result<Option<Room>> {
     Ok(room(w, thing)?.filter(|room| !room.alone()))
+}
+
+/// Whether others see one of these, or somebody was invited to one and can still come. Also what the owner put into the
+/// room of another session.
+pub fn has_any(w: &Write, things: &HashSet<ThingId>) -> Result<bool> {
+    let mut talks = HashSet::new();
+    for (_, grant) in w.all_kept::<Grant>(GRANT)? {
+        if grant.holds(w.now) {
+            talks.extend(grant.sessions());
+        }
+    }
+    for talk in things.iter().chain(&talks) {
+        let Some(room) = shared_room(w, *talk)? else { continue };
+        let put = |it: &Shared| it.open && it.from.is_some_and(|from| things.contains(&from));
+        if things.contains(talk) || room.shared.iter().any(put) {
+            return Ok(true);
+        }
+    }
+    Ok(!talks.is_disjoint(things))
 }
 
 /// What an agent in a room may know of the talk: what comes after this place. Nothing: it is no room.

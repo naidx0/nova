@@ -244,6 +244,11 @@ impl Look {
             doors: Doors::now(),
         }
     }
+
+    /// Whether this one was there. When not even who asks was, the system did not say what runs.
+    pub fn sees(&self, id: u32) -> bool {
+        self.procs.iter().any(|it| it.id == id)
+    }
 }
 
 /// All that runs for sessions now.

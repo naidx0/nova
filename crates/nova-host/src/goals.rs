@@ -174,6 +174,11 @@ fn turns_to(w: &mut Write, thing: ThingId, when: impl Fn(&Goal) -> bool, to: Sta
     w.put_thing(it)
 }
 
+/// Its agent looks for the command, works towards it, or only the person can go on.
+pub fn is_on(it: &Thing) -> bool {
+    it.goal.as_ref().is_some_and(|it| matches!(it.is, Stage::Wished | Stage::Asks(_) | Stage::Works))
+}
+
 /// How a session looks between two turns of one.
 pub fn waiting(w: &Write, thing: ThingId) -> Result<Option<(Mark, String)>> {
     let works = w.thing(thing)?.and_then(|it| it.goal).is_some_and(|it| it.is == Stage::Works);

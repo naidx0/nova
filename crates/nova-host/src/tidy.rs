@@ -3,10 +3,12 @@
 //!
 //! A session, all that work for it, and the pages and terminals beside them are one piece: one part stays, all stay.
 
-use crate::{opened::Needed, terminal::Shell};
+use crate::{
+    Core, Host, copies::is_due, foreign, goals, jobs, opened::Needed, plans, rooms, routines, terminal::Shell,
+};
 use nova_agents::runs;
-use nova_model::ThingId;
-use nova_store::Write;
+use nova_model::{Kind, Mark, PlanId, Thing, ThingId};
+use nova_store::{Result, Write};
 use std::collections::HashSet;
 
 /// Why a session stays.
@@ -54,8 +56,17 @@ pub struct Programs {
 }
 
 impl Programs {
-    pub fn of(_: &runs::Look, _: &[Shell]) -> Option<Self> {
-        Some(Self::default())
+    /// Nothing: the system did not say what runs.
+    pub fn of(look: &runs::Look, shells: &[Shell]) -> Option<Self> {
+        if !look.sees(std::process::id()) {
+            return None;
+        }
+        let sessions = runs::all_in(look).into_iter().map(|it| ThingId(it.session)).collect();
+        // A shell that is not in the look may have begun after it.
+        let runs = |it: &&Shell| {
+            !it.plain || !look.sees(it.program.0) || runs::within(look, it.thing.0, it.program, false).is_some()
+        };
+        Some(Self { sessions, terminals: shells.iter().filter(runs).map(|it| it.thing).collect() })
     }
 }
 
@@ -73,9 +84,189 @@ pub struct Around<'a> {
     pub lent: HashSet<ThingId>,
 }
 
-/// Why this session stays, or nothing: it may go. Nobody looks for a reason yet.
-pub fn stays(_: &Write, _: &Around, _: ThingId) -> Option<Stays> {
-    None
+/// A session with all that goes with it.
+struct Piece {
+    /// The session first, then those that work for it.
+    talks: Vec<Thing>,
+    /// What was opened for them and what the person put beside them.
+    tools: Vec<Thing>,
+}
+
+impl Piece {
+    fn of(w: &Write, id: ThingId) -> Result<Self> {
+        let (mut talks, mut tools) = (vec![], vec![]);
+        for id in jobs::with_helpers(w, id)? {
+            talks.extend(w.thing(id)?);
+            tools.extend(w.belong_to(id)?.into_iter().filter(|it| !it.is_thread() && it.with.or(it.from) == Some(id)));
+        }
+        Ok(Self { talks, tools })
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Thing> {
+        self.talks.iter().chain(&self.tools)
+    }
+
+    fn has(&self, ids: &HashSet<ThingId>) -> bool {
+        self.all().any(|it| ids.contains(&it.id))
+    }
+}
+
+/// Why this session stays, or nothing: it may go. Asked in the write that puts it away, so nothing comes in between.
+pub fn stays(w: &Write, around: &Around, id: ThingId) -> Option<Stays> {
+    looks(w, around, id).unwrap_or(Some(Stays::Unsure))
+}
+
+fn looks(w: &Write, around: &Around, id: ThingId) -> Result<Option<Stays>> {
+    let Some(own) = w.thing(id)? else { return Ok(Some(Stays::Other)) };
+    // A helper goes with its session. One that Nova started for the person is one of theirs.
+    let helps = own.from.filter(|from| *from != around.nova).map(|from| w.thing(from)).transpose()?.flatten();
+    if id == around.nova || own.settled || own.inside || !own.is_thread() || helps.is_some() {
+        return Ok(Some(Stays::Other));
+    }
+    let piece = Piece::of(w, id)?;
+    if piece.tools.iter().any(|it| !matches!(it.kind, Kind::Page { .. } | Kind::Terminal { .. })) {
+        return Ok(Some(Stays::Unsure));
+    }
+    for (is, why) in ROWS {
+        if is(w, around, &piece)? {
+            return Ok(Some(*why));
+        }
+    }
+    Ok(None)
+}
+
+type Is = fn(&Write, &Around, &Piece) -> Result<bool>;
+
+/// One line for each reason, and one test for each line.
+const ROWS: &[(Is, Stays)] = &[
+    (works, Stays::Works),
+    (asks, Stays::Asks),
+    (waits, Stays::Waits),
+    (later, Stays::Later),
+    (goal, Stays::Goal),
+    (unread, Stays::Unread),
+    (failed, Stays::Failed),
+    (words, Stays::Words),
+    (program, Stays::Runs),
+    (hand, Stays::Hand),
+    (seen, Stays::Seen),
+    (page, Stays::Page),
+    (changes, Stays::Changes),
+    (shared, Stays::Shared),
+    (routine, Stays::Routine),
+    (pinned, Stays::Pinned),
+];
+
+/// `piece.talks.iter().any`, for a question that can fail.
+fn any(talks: &[Thing], is: impl Fn(&Thing) -> Result<bool>) -> Result<bool> {
+    talks.iter().map(is).find(|it| !matches!(it, Ok(false))).unwrap_or(Ok(false))
+}
+
+fn works(w: &Write, _: &Around, piece: &Piece) -> Result<bool> {
+    // A turn, a message on its way, a call that is not over, and what an agent left running.
+    let busy = w.busy()?;
+    Ok(piece.all().any(|it| matches!(it.mark, Mark::Working { .. }) || busy.contains(&it.id)))
+}
+
+fn asks(w: &Write, _: &Around, piece: &Piece) -> Result<bool> {
+    let cards = w.open_decisions()?;
+    if piece.all().any(|it| it.mark == Mark::Asks || cards.iter().any(|card| card.is_about(it.id))) {
+        return Ok(true);
+    }
+    any(&piece.talks, |it| {
+        let plan = w.plan(PlanId::of(it.id))?.filter(|plan| !plan.gone);
+        Ok(plan.is_some_and(|plan| plan.steps.iter().any(|step| !step.wishes.is_empty())))
+    })
+}
+
+fn waits(w: &Write, _: &Around, piece: &Piece) -> Result<bool> {
+    let errands = w.errands()?;
+    let told = |it: &Thing| errands.iter().any(|one| one.thing == Some(it.id) && !one.state.over());
+    if piece.all().any(|it| it.waits() || it.background.is_some() || told(it)) {
+        return Ok(true);
+    }
+    any(&piece.talks, |it| {
+        Ok(!w.waits_of(it.id)?.is_empty() || !w.waits_upon(it.id)?.is_empty() || w.at_work_for(it.id)? > 0)
+    })
+}
+
+fn later(w: &Write, _: &Around, piece: &Piece) -> Result<bool> {
+    let limit = |it: &Thing| it.limit.is_some_and(|it| it.until.is_none_or(|until| until > w.now));
+    Ok(piece.talks.iter().any(|it| it.again.is_some() || limit(it)))
+}
+
+fn goal(w: &Write, _: &Around, piece: &Piece) -> Result<bool> {
+    any(&piece.talks, |it| Ok(goals::is_on(it) || plans::is_on(w, it.id)?))
+}
+
+fn unread(w: &Write, _: &Around, piece: &Piece) -> Result<bool> {
+    // What a helper came to is in the answer of its session. Of one that the person wrote to they want to hear themselves.
+    let wrote = |it: &Thing| -> Result<bool> { Ok(it.spoke.is_some() || !foreign::mine(w, it.id)?.is_empty()) };
+    let own = piece.talks.first().map(|it| it.id);
+    any(&piece.talks, |it| Ok(it.mark == Mark::Fresh && (Some(it.id) == own || wrote(it)?)))
+}
+
+fn failed(_: &Write, _: &Around, piece: &Piece) -> Result<bool> {
+    let Some((own, helpers)) = piece.talks.split_first() else { return Ok(true) };
+    Ok(own.mark == Mark::Stopped || helpers.iter().any(Thing::undecided))
+}
+
+fn words(w: &Write, _: &Around, piece: &Piece) -> Result<bool> {
+    any(&piece.talks, |it| Ok(!it.waiting.is_empty() || w.drafts(it.id)?.iter().any(|it| !it.text.trim().is_empty())))
+}
+
+fn program(_: &Write, around: &Around, piece: &Piece) -> Result<bool> {
+    Ok(around.programs.is_none_or(|it| piece.has(&it.sessions) || piece.has(&it.terminals)))
+}
+
+fn hand(_: &Write, around: &Around, piece: &Piece) -> Result<bool> {
+    let page = |it: &Thing| matches!(it.kind, Kind::Page { .. }) && around.needed.runs.contains(&it.id);
+    Ok(piece.has(&around.lent) || piece.tools.iter().any(page))
+}
+
+fn seen(_: &Write, around: &Around, piece: &Piece) -> Result<bool> {
+    Ok(piece.has(&around.open) || piece.has(&around.needed.person))
+}
+
+fn page(_: &Write, around: &Around, piece: &Piece) -> Result<bool> {
+    Ok(piece.has(&around.pages))
+}
+
+fn changes(_: &Write, _: &Around, piece: &Piece) -> Result<bool> {
+    // Nobody has looked yet at what the last turn changed: then it may be something.
+    let holds = |it: &Thing| {
+        it.copy.as_ref().is_some_and(|copy| copy.waits() || copy.moves() || copy.there() && is_due(it, copy))
+    };
+    Ok(piece.talks.iter().any(holds))
+}
+
+fn shared(w: &Write, _: &Around, piece: &Piece) -> Result<bool> {
+    let ids: HashSet<_> = piece.all().map(|it| it.id).collect();
+    rooms::has_any(w, &ids)
+}
+
+fn routine(w: &Write, _: &Around, piece: &Piece) -> Result<bool> {
+    let runs: Vec<_> = w.routines()?.iter().filter_map(routines::runs).collect();
+    Ok(piece.talks.iter().any(|it| runs.contains(&it.id)))
+}
+
+fn pinned(_: &Write, _: &Around, piece: &Piece) -> Result<bool> {
+    Ok(piece.all().any(|it| it.pinned))
+}
+
+impl Core {
+    /// What the engine and its windows know now, beside the store.
+    pub fn around<'a>(&self, host: &Host, needed: &'a Needed, programs: Option<&'a Programs>) -> Around<'a> {
+        let windows = || self.windows.values();
+        Around {
+            nova: host.nova,
+            needed,
+            programs,
+            open: windows().flat_map(|it| it.open.iter().copied()).collect(),
+            pages: windows().flat_map(|it| it.pages.iter().copied()).collect(),
+            lent: host.lends.whose().into_iter().chain(host.terminals.waited_for()).collect(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -91,8 +282,6 @@ mod tests {
         routines::{Came, Run, When},
         waiting::Waiting,
     };
-    use nova_model::{Kind, Thing};
-    use nova_store::Result;
     use nova_store::{Keep, Store, Turn, Wait};
     use uuid::Uuid;
 
