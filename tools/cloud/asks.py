@@ -4,7 +4,7 @@ import json, re, sys
 ON = {"mac": "macos-15", "windows": "windows-2025", "linux": "ubuntu-24.04"}
 NO_LINUX = "--exclude nova-windows --exclude nova-pages --exclude nova-chrome --lib --bins --tests"
 # These ask what git, the shell and the way to open a program do on a Mac.
-NOT_ON_LINUX = "to_see_what_goes_out_starts_no_program_that_the_folder_names|taking_it_off_leaves_the_work|a_killed_engine_leaves_no_shell_and_nothing_that_it_started|a_command_of_nova_is_never_mixed_with_what_a_person_types"
+NOT_ON_LINUX = "to_see_what_goes_out_starts_no_program_that_the_folder_names|a_killed_engine_leaves_no_shell_and_nothing_that_it_started|a_command_of_nova_is_never_mixed_with_what_a_person_types"
 
 
 def jobs(text):

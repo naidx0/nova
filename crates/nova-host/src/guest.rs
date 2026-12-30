@@ -243,6 +243,8 @@ impl Guest {
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     t.only = None;
+                    // Which programs the owner lets in, too.
+                    t.caller = None;
                     // It can hold what came before they did, or what only the owner may answer.
                     t.line = match t.mark {
                         Mark::Working { work, .. } => match work {
@@ -303,6 +305,9 @@ impl Guest {
                         Who::Person(by) => Who::Person(by.clone()),
                         Who::Agent(_) => {
                             Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another agent".into() })
+                        }
+                        Who::Caller(_) => {
+                            Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another program".into() })
                         }
                     };
                 }
@@ -405,6 +410,7 @@ mod tests {
             account: Some("claude@2".into()),
             at_it: Some(pick.clone()),
             spoke: Some(CAME - 1),
+            caller: Some(nova_model::Caller { id: nova_model::CallerId::new(), name: "The early secret".into() }),
             ..Thing::new(id, WorkspaceId::new(), Kind::Thread { pick: Some(pick) }, "The early secret".into(), 1)
         };
         was.touched = CAME - 1;
@@ -422,6 +428,7 @@ mod tests {
             call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
             works, branch, copy, goal, lasting, nick, face, unnamed, renews, browser, differs, before, only, waiting,
+            caller,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
         assert_eq!(space, Some(CAME));
@@ -430,6 +437,7 @@ mod tests {
         assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));
+        assert_eq!(caller, None);
         assert_eq!((lasting, nick, face, differs, before), (vec![], None, None, vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty());
         assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));

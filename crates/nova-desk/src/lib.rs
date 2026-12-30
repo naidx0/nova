@@ -19,6 +19,7 @@ mod chat;
 pub mod connected;
 mod control;
 mod does;
+pub mod door;
 mod drafts;
 mod eight;
 mod errands;
@@ -353,6 +354,8 @@ pub(crate) struct Host {
     there: bool,
     pub agents: Vec<AgentInfo>,
     pub devices: Vec<Device>,
+    /// The door for other programs there. Nothing until it said so, or it is from before there was one.
+    pub door: Option<nova_model::door::Door>,
     rights: Option<Rights>,
     /// The last press on them, until it is done.
     lets: Option<health::Lets>,
@@ -970,6 +973,10 @@ impl Desk {
                 if let Some((at, soon, _)) = self.soon.clone().filter(|(at, ..)| *at == h) {
                     self.tell(at, Up::Soon(Some(soon)));
                 }
+            }
+            Down::Door(door) => {
+                self.hosts[h].door = Some(door);
+                self.show(Show::Control);
             }
             Down::Devices(all) => {
                 self.hosts[h].devices = all;

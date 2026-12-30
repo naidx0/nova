@@ -68,6 +68,18 @@ impl Invitation {
     }
 }
 
+/// What became of the last code that was made here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Invited {
+    /// Somebody can still use it, or is just being let in.
+    Open,
+    Used(EndpointId),
+    /// Its tries are used up. The last one may just be right.
+    Spent,
+    /// Its time is over, it was taken back, or this engine never made one.
+    Gone,
+}
+
 struct Offer {
     thread: Option<ThingId>,
     verifier: Verifier,
@@ -125,6 +137,8 @@ struct Book {
     // A removal must also affect the snapshot waiting to be published by the current writer.
     saving: Option<Record>,
     offer: Option<Offer>,
+    /// Who used the last one.
+    used: Option<EndpointId>,
     requested: u64,
     live: Vec<Weak<Live>>,
     /// Also those on which no stream is open now. The kit keeps to the way of any that is left.
@@ -135,7 +149,7 @@ impl Book {
     fn cancel(&mut self) -> u64 {
         // Registration may still be running in a worker.
         self.requested = self.requested.wrapping_add(1);
-        self.offer = None;
+        (self.offer, self.used) = (None, None);
         self.requested
     }
 
@@ -186,8 +200,15 @@ impl Record {
 
 impl Access {
     pub fn new(identity: Identity) -> Arc<Self> {
-        let book =
-            Book { record: identity.record, saving: None, offer: None, requested: 0, live: vec![], lines: vec![] };
+        let book = Book {
+            record: identity.record,
+            saving: None,
+            offer: None,
+            used: None,
+            requested: 0,
+            live: vec![],
+            lines: vec![],
+        };
         Arc::new(Self {
             store: identity.store,
             removed: Mutex::new(identity.removed),
@@ -292,6 +313,19 @@ impl Access {
         }
         book.offer = Some(Offer { thread, verifier, left: TRIES, start: Instant::now(), wall: SystemTime::now() });
         Ok(Invitation { link, digits })
+    }
+
+    /// What became of the last code, and which one that was: a newer one takes the place of the one before.
+    pub fn invited(&self) -> io::Result<(u64, Invited)> {
+        let book = locked(&self.book)?;
+        let became = match (&book.offer, book.used) {
+            (_, Some(id)) => Invited::Used(id),
+            _ if book.saving.is_some() => Invited::Open,
+            (Some(it), _) if it.valid(it.verifier.id) && it.left > 0 => Invited::Open,
+            (Some(it), _) if it.valid(it.verifier.id) => Invited::Spent,
+            _ => Invited::Gone,
+        };
+        Ok((book.requested, became))
     }
 
     pub fn cancel(&self) -> io::Result<u64> {
@@ -423,6 +457,7 @@ impl Access {
                 peer(&mut next.peers, id).outgoing = true;
             }
         }
+        let used = if let Change::Allow(id, _) = what { Some((id, book.requested)) } else { None };
         book.saving = Some(next.clone());
         drop(book);
         let mut result = next.save(self.store.as_ref());
@@ -449,6 +484,11 @@ impl Access {
         let current = book.saving.take().ok_or_else(|| refused(()))?;
         result?;
         book.record = current;
+        if let Some((id, requested)) = used
+            && requested == book.requested
+        {
+            book.used = Some(id);
+        }
         Ok(())
     }
 }

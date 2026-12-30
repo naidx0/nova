@@ -2,8 +2,8 @@
 //! what the engine knows; the rest is left out. It stands in the start of a session and stays there letter for letter, or
 //! the provider reads the whole talk anew. What changed since goes once with the next message.
 
-use crate::{Host, browser, health, lock, rooms, routines, servers, tools::plain};
-use nova_mcp::refused;
+use crate::{Host, browser, door, health, lock, rooms, routines, servers, tools::plain};
+use nova_mcp::{PROGRAM, refused};
 use nova_model::{
     Ms, Pick, Rights, ThingId, of_account,
     servers::Works,
@@ -130,12 +130,15 @@ impl Host {
         let theirs = w.servers()?.into_iter().filter(|it| space.is_some_and(|space| servers::enabled(it, space)));
         let mut services: Vec<_> = theirs.filter(|it| it.works == Works::Yes).map(|it| plain(&it.name)).collect();
         services.sort();
+        // What is only for the person is none of another program's.
+        let theirs = door::behind(w, thing)?.is_none();
+        services.retain(|_| theirs);
         Ok(Facts {
             who: around.who.clone(),
             devices: around.devices.clone(),
             // What nobody sits at may less, and hears that with its order.
             rights: if routines::alone(w, thing)? { "" } else { may(health::rights_of(w, thing)?) }.into(),
-            inbox: around.inbox.clone(),
+            inbox: if theirs { around.inbox.clone() } else { String::new() },
             services: some(services, SERVICES),
             web: if browser::any(w, self.nova)? { ANY } else { "" }.into(),
         })
@@ -161,7 +164,7 @@ fn begins(computer: &str, system: &str, who: &[&str], it: &Facts) -> String {
     }
     if !refused(who, "open") {
         text += &format!("\n{}", if it.web.is_empty() { BROWSER } else { &it.web });
-        if it.rights != FREE {
+        if it.rights != FREE && !who.contains(&PROGRAM) {
             text += &format!(" {SIGNED_IN}");
         }
     }
