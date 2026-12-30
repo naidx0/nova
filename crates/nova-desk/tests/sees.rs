@@ -7301,6 +7301,82 @@ fn the_line_over_helpers_counts_no_failure_that_is_decided() {
     }
 }
 
+/// The turn is over and put away, and what failed still stands under its line. Setting that aside leaves the line where it is,
+/// and it says so in place of the failure.
+#[test]
+fn a_helper_that_is_set_aside_after_the_turn_keeps_its_line_and_is_no_failure() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Uploads");
+    let run = Some(RunId(w.all[0].id()));
+    let mut all = vec![];
+    for name in ["Till", "Bank", "Phone"] {
+        let bad = name != "Phone";
+        let it = w.thread_behind(name);
+        let mark = if bad { Mark::Stopped } else { Mark::Idle };
+        w.all[0].change(it, |it| (it.from, it.inside, it.mark) = (Some(t), true, mark));
+        let state = if bad { CallState::Failed } else { CallState::Done };
+        let call = Call { tool: Tool::Agent, target: name.into(), helper: Some(it), state, ..Call::default() };
+        let item = w.all[0].item(t, run, Body::Call(call));
+        w.all[0].write(vec![], vec![item]);
+        all.push(it);
+    }
+    let ends = Ended { why: Why::Done, took: 9_000, ..Ended::default() };
+    for body in [Body::Words { text: "That is all.".into(), done: true }, Body::Ended(ends)] {
+        let item = w.all[0].item(t, run, body);
+        w.all[0].write(vec![], vec![item]);
+    }
+    w.app.desk.go(View::Thing(t));
+    w.app.desk.stand(t, u64::MAX);
+    w.rest();
+    let lines = |w: &World| {
+        let one = |it: Is| match it {
+            Is::Quiet { says, figure, wrong, .. } => Some((says.to_owned(), figure.to_owned(), wrong)),
+            Is::Work(it) => Some((format!("{} {}", it.verb, it.thing), it.result.to_owned(), it.wrong.is_some())),
+            _ => None,
+        };
+        w.rows(t).into_iter().filter_map(one).collect::<Vec<_>>()
+    };
+    let line = |says: &str, figure: &str, wrong| (says.to_owned(), figure.to_owned(), wrong);
+    let ids = |w: &World| w.app.desk.row_ids(t).map(|it| it.0).collect::<Vec<_>>();
+    assert_eq!(lines(&w), [line("Asked 2 helpers", "failed", true)]);
+
+    // One of two: the other one still failed.
+    w.app.desk.settle(all[0], true);
+    for when in ["at once", "when the engine has it"] {
+        w.act();
+        let both = [line("Asked an agent: Bank", "failed", true), line("Asked an agent: Till", "Set aside", false)];
+        assert_eq!(lines(&w), both, "{when}");
+        w.rest();
+    }
+    // The last one: nothing under it moves.
+    let stood = ids(&w).len();
+    w.app.desk.settle(all[1], true);
+    for when in ["at once", "when the engine has it"] {
+        w.act();
+        assert_eq!(lines(&w), [line("Asked 2 helpers", "Set aside", false)], "{when}");
+        w.rest();
+    }
+    assert_eq!(ids(&w).len(), stood - 1);
+    // Its line opens into each of them, and so does the whole turn, where they stand once.
+    let id = w.app.desk.row_ids(t).map(|it| it.0).zip(w.rows(t)).find(|it| matches!(it.1, Is::Quiet { .. })).unwrap().0;
+    w.app.desk.unfold(t, id);
+    w.act();
+    let each = [line("Asked Till", "Set aside", false), line("Asked Bank", "Set aside", false)];
+    assert_eq!(lines(&w)[1..], each);
+    w.app.desk.unfold(t, id);
+    let fold = ids(&w)[w.rows(t).iter().position(|it| matches!(it, Is::Fold { .. })).unwrap()];
+    w.app.desk.unfold(t, fold);
+    w.act();
+    let phone = line("Asked Phone", "", false);
+    assert_eq!(lines(&w), [&each[..], &[phone]].concat());
+    // One that works again and fails is a failure like any other.
+    w.app.desk.unfold(t, fold);
+    w.app.desk.settle(all[0], false);
+    w.rest();
+    let both = [line("Asked an agent: Till", "failed", true), line("Asked an agent: Bank", "Set aside", false)];
+    assert_eq!(lines(&w), both);
+}
+
 /// It opens by itself while they work, and folds when the window says that nobody is disturbed. What the person chose stays,
 /// also after a restart.
 #[test]

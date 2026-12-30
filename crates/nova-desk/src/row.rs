@@ -424,7 +424,7 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             } else if call.is_in_nova() {
                 words::KEPT
             } else {
-                words::verb(&call.tool, call.state)
+                words::verb_of(call)
             },
             changes: words::lines_of(call),
             live: call.state == CallState::Running,
