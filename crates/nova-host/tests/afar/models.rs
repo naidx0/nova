@@ -2,6 +2,7 @@
 
 use super::*;
 use nova_agents::Agent;
+use nova_model::tools::What;
 
 /// An agent that only one of the two computers has.
 struct Named {
@@ -166,6 +167,33 @@ async fn a_model_that_only_that_computer_has_is_not_refused_here() {
 
 const BOTH: [&[&str]; 2] = [&["opus", "sonnet"], &["opus", "sonnet"]];
 
+/// A helper on the other computer that works with opus, and whoever started it rests again.
+async fn till(it: &Two, near: &mut Seat, far: &mut Seat, words: &str) -> ThingId {
+    near.open(it.boss);
+    let given = json!({"name": "Till", "words": words, "computer": "desk", "agent": "claude", "model": "opus"});
+    asks(near, it.boss, &tool("start", given)).await;
+    let there = helper(far, it.boss, "Till").await.id;
+    until_row(near, it.boss, "the boss rests", |it| !it.busy() || it.line.starts_with("Waits for")).await;
+    there
+}
+
+fn model(it: &Thing) -> Option<String> {
+    chosen(it).and_then(|it| it.model)
+}
+
+/// What stands in this talk of another model.
+fn changed(seat: &Seat, thing: ThingId) -> Vec<String> {
+    let mut all = BTreeMap::new();
+    for it in seat.items().into_iter().filter(|it| it.thing == thing) {
+        if let Body::Did(did) = it.body
+            && did.what == What::Changed
+        {
+            all.insert(it.id, did.name);
+        }
+    }
+    all.into_values().collect()
+}
+
 /// That computer has just begun, or no window was open on it since: it has not asked its agents yet.
 #[tokio::test]
 async fn a_computer_that_has_just_begun_knows_the_names_of_its_models() {
@@ -206,4 +234,39 @@ async fn a_computer_that_has_just_begun_knows_the_names_of_its_models() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// There is no such model there, so who works goes on as before.
+#[tokio::test]
+async fn a_model_that_is_missing_there_stops_nobody() {
+    let (it, mut near, mut far) = with_claude([&["opus", "sonnet"], &["opus"]]).await;
+    let there = till(&it, &mut near, &mut far, "say begun\nwait").await;
+    until_row(&mut near, there, "it works", |it| it.busy() && it.at_it.is_some()).await;
+    let say = json!({"to": there.0, "words": "say more", "model": "sonnet", "when": "instead"});
+    asks(&mut near, it.boss, &tool("say", say)).await;
+    until(&mut near, "no", |s| answers(s).contains("keeps its model: claude has no model sonnet")).await;
+    let row = until_row(&mut near, there, "it works on", |it| it.busy()).await;
+    assert_eq!(model(&row).as_deref(), Some("opus"));
+    assert_eq!(model(&rows(&far)[&there]).as_deref(), Some("opus"));
+    assert!(!it.told(1).contains("say more"));
+    until_row(&mut near, it.boss, "the boss rests", |it| !it.busy() || it.line.starts_with("Waits for")).await;
+    // Nor does its talk say that something was changed.
+    assert_eq!(changed(&near, it.boss), Vec::<String>::new());
+}
+
+/// Another model at once, in the middle of its work there.
+#[tokio::test]
+async fn at_once_another_model_goes_on_there() {
+    let (it, mut near, mut far) = with_claude(BOTH).await;
+    let there = till(&it, &mut near, &mut far, "say begun\nwait").await;
+    until_row(&mut near, there, "it works", |it| it.busy() && it.at_it.is_some()).await;
+    asks(&mut near, it.boss, &tool("say", json!({"to": there.0, "model": "sonnet", "when": "instead"}))).await;
+    until(&mut near, "what came of it", |s| answers(s).contains("goes on with sonnet")).await;
+    until_row(&mut far, there, "sonnet goes on there", |it| model(it).as_deref() == Some("sonnet") && !it.busy()).await;
+    until_row(&mut near, there, "and here", |it| model(it).as_deref() == Some("sonnet") && !it.busy()).await;
+    until(&mut near, "the result", |s| came(s, it.boss).len() == 1).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    until_row(&mut near, it.boss, "the boss rests", |it| !it.busy()).await;
+    assert_eq!(came(&near, it.boss).len(), 1);
+    assert_eq!(changed(&near, it.boss), ["Till to sonnet"]);
 }
