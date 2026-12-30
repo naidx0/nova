@@ -107,6 +107,8 @@ pub struct Window {
     asked: Option<DialogId>,
     /// Whether the person wants less movement, where the system says so.
     pub less: fn(bool) -> bool,
+    /// The system says less movement, for the person or for a session alone.
+    says_less: bool,
     /// Nova's sign in the bar of the system.
     menus: stencil_window::Menus,
     /// What the line about updates in the Mac's menu was made for.
@@ -437,7 +439,9 @@ impl Window {
             #[cfg(windows)]
             has_card: false,
             lost: Lost::default(),
-            less: nova_first::less_motion,
+            // A test does not go by how this computer is set.
+            less: if cfg!(test) { |system| system } else { nova_first::less_motion },
+            says_less: false,
             asked: None,
             menus: if small { over::sign() } else { stencil_window::Menus::default() },
             #[cfg(target_os = "macos")]
@@ -587,11 +591,16 @@ impl Doc for Window {
         if self.rate.screen == 0.0 {
             self.rate.screen = 120.0;
         }
+        // The kit asks when the system says another thing. A session of Remote Desktop says the same, whatever the person
+        // chooses in it.
+        if self.says_less {
+            self.ui.set_reduced_motion((self.less)(true));
+        }
         self.rate.set(&mut self.ui);
         self.drawing = true;
         self.nova.clock = self.ui.now / 1000.0;
         let desk = &self.nova.desk;
-        let hidden = self.rate.hidden(&mut self.ui, || !desk.all_at_work().is_empty());
+        let hidden = self.rate.hidden(&mut self.ui, |ui| !desk.all_at_work().is_empty() || crate::signs::at_work(ui));
         // The kit stops what runs by itself only on a Mac.
         self.ui.toggle_class(self.root, "unseen", hidden);
         self.ui.toggle_class(self.root, "no-light", self.rate.slow(self.ui.now));
@@ -742,6 +751,7 @@ impl Doc for Window {
         if !system.dark && self.rate.window != 0 {
             dark_frame(self.rate.window);
         }
+        self.says_less = system.reduce_motion;
         stencil_ui::Preferences { dark: true, reduce_motion: (self.less)(system.reduce_motion), ..system }
     }
 

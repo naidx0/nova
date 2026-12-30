@@ -112,6 +112,10 @@ impl Face {
         Self { mood, form, edge: form.edge(), now: None, ground: VarColor::default() }
     }
 
+    pub fn at_work(&self) -> bool {
+        matches!(self.mood, Mood::Works | Mood::Thinks)
+    }
+
     /// What Nova is at, and its shape. True when one of them is another one.
     pub fn set(&mut self, mood: Mood, form: Form) -> bool {
         if form != self.form {

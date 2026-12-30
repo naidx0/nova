@@ -44,6 +44,12 @@ pub struct Gleam {
     pub turns: bool,
 }
 
+impl Gleam {
+    pub fn at_work(&self) -> bool {
+        matches!(self.goes, Goes::Round(_))
+    }
+}
+
 /// How far the light is, from 0 to 1, and in how many milliseconds it moves next. None: never again.
 pub fn far(goes: Goes, light: f64, now: f64) -> (Option<f64>, Option<f64>) {
     let (since, again) = match goes {
