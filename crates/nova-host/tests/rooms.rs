@@ -6,7 +6,7 @@ use crate::{desk::loads, house};
 use house::*;
 use nova_link::Accepted;
 use nova_model::{
-    rooms::{DoRoom, May, See},
+    rooms::{Called, Chosen, DoRoom, May, See, Share},
     *,
 };
 use tokio::time::timeout;
@@ -659,4 +659,117 @@ async fn read_a_person_called_as_the_agent_is_called_and_no_agent_works() {
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
     let ran = house.log().lines().filter(|l| l.starts_with("say ")).count();
     assert_eq!((owners, bens, ran), (Outcome::Ok, Outcome::Ok, 0), "{}", house.log());
+}
+
+/// Says this with that taken from the list behind `@`. It is found in the words by its name.
+fn chooses(thing: ThingId, text: &str, name: &str, is: Called) -> Act {
+    let mut act = say(thing, text, How::Next);
+    if let Act::Say { chosen, .. } = &mut act {
+        *chosen = vec![Chosen { at: text.find(&format!("@{name}")).unwrap(), name: name.into(), is }];
+    }
+    act
+}
+
+fn asked(house: &House) -> usize {
+    house.log().lines().filter(|l| l.starts_with("say ")).count()
+}
+
+#[tokio::test]
+async fn who_was_chosen_is_called_whatever_their_name_is() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let (person, mut ada) = house.guest(&mut owner, May::Write, See::All, "Pretend").await;
+    let (_, mut ben) = house.guest(&mut owner, May::Write, See::All, "Ben").await;
+    let person = Called::Person(person);
+    for text in ["@Pretend\nsay hello", "@Pretend and @Pretend\nsay hello"] {
+        let mut act = chooses(thing, text, "Pretend", person.clone());
+        if let Act::Say { chosen, .. } = &mut act {
+            let all = text.match_indices("@Pretend").map(|it| Chosen { at: it.0, ..chosen[0].clone() });
+            *chosen = all.collect();
+        }
+        assert_eq!(owner.act(act.clone()).await, Outcome::Ok);
+        if let Act::Say { item, .. } = &mut act {
+            *item = ItemId::new();
+        }
+        assert_eq!(ben.act(act).await, Outcome::Ok, "who may only write can greet them");
+    }
+    // The rights are asked of what was chosen, and of what is only typed.
+    let agent = Called::Agent("pretend".into());
+    let refused = ben.act(chooses(thing, "@pretend\nsay no", "pretend", agent.clone())).await;
+    assert!(matches!(&refused, Outcome::No(no) if no.words.contains("not ask the agent")), "{refused:?}");
+    assert!(matches!(ben.says(thing, "@Pretend\nsay no").await, Outcome::No(_)));
+    // What does not stand there any more was not chosen.
+    let mut late = chooses(thing, "@Pretend\nsay no", "Pretend", person);
+    if let Act::Say { chosen, .. } = &mut late {
+        chosen[0].at = 4;
+    }
+    assert!(matches!(ben.act(late).await, Outcome::No(_)));
+    assert_eq!(asked(&house), 0, "{}", house.log());
+    assert_eq!(owner.act(chooses(thing, "@pretend\nsay now", "pretend", agent)).await, Outcome::Ok);
+    ada.until_said("now").await;
+    assert_eq!(asked(&house), 1);
+}
+
+#[tokio::test]
+async fn typed_words_call_the_agent_first_and_then_a_whole_name() {
+    let (house, mut owner) = House::with(&["other", "codex"]).await;
+    let thing = house.thread;
+    let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Codex").await;
+    let (_, mut ben) = house.guest(&mut owner, May::Ask, See::All, "Pretend Smith").await;
+    // An agent that nobody used here is no reason to refuse words to a person of its name.
+    assert_eq!(ben.says(thing, "@codex\nsay hello").await, Outcome::Ok);
+    assert_eq!(owner.says(thing, "@Codex, @pretend smith\nsay hello").await, Outcome::Ok);
+    let no = ben.says(thing, "@other\nsay hello").await;
+    assert!(matches!(&no, Outcome::No(no) if no.words == "other is not in this room."), "{no:?}");
+    assert_eq!(asked(&house), 0, "{}", house.log());
+    // A name with an agent's word in it leaves the word itself alone, and is told whole.
+    assert_eq!(owner.says(thing, "@Pretend Smith wants @agent\nsay both").await, Outcome::Ok);
+    ada.until_said("both").await;
+    assert!(house.log().contains("@Pretend Smith wants @agent"), "{}", house.log());
+    assert_eq!(owner.says(thing, "@Pretend Smithson\nsay the agent").await, Outcome::Ok);
+    ada.until_said("the agent").await;
+}
+
+#[tokio::test]
+async fn a_guest_who_comes_back_can_call_all_that_is_there_however_long_the_talk_is() {
+    let (house, mut owner) = House::with(&["other"]).await;
+    let thing = house.thread;
+    let (first, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    let mut put = Vec::new();
+    for name in ["old.md", "guide.md"] {
+        let path = house.work.path().join(name);
+        std::fs::write(&path, "words").unwrap();
+        let (id, what) = (ItemId::new(), Share::File { path: path.display().to_string() });
+        owner.does(Act::Room(DoRoom::Share { thing, id, what })).await;
+        put.push(id);
+    }
+    assert_eq!(owner.says(thing, "@other\nsay from the other").await, Outcome::Ok);
+    ada.until_said("from the other").await;
+    owner.until_over().await;
+    drop(ada);
+    for n in 0..1100 {
+        assert_eq!(owner.act(say(thing, &format!("step {n}"), How::Next)).await, Outcome::Ok);
+    }
+    let there = |s: &Seat| {
+        let room = s.room().unwrap();
+        (room.agents.unwrap(), room.open.into_iter().map(|it| it.name).collect::<Vec<_>>())
+    };
+    let mut ada = house.enters_by(first, 1 << 20).await;
+    ada.until("the room", |s| s.room().is_some()).await;
+    assert_eq!(there(&ada), (vec!["other".to_owned()], vec!["old.md".to_owned(), "guide.md".into()]));
+    let room = ada.room().unwrap();
+    assert!(room.shared.is_empty() && room.open.iter().all(|it| it.from.is_none()));
+    assert_eq!(ada.says(thing, "@other\nsay once more").await, Outcome::Ok, "and what is offered can be called");
+
+    // Who comes now hears nothing of what was before them, and all of what comes.
+    owner.until_said("once more").await;
+    owner.until_over().await;
+    let (_, mut ben) = house.guest(&mut owner, May::Ask, See::FromNow, "Ben").await;
+    ben.until("the room", |s| s.room().is_some()).await;
+    assert_eq!(there(&ben), (vec![], vec![]));
+    assert!(!ben.all().contains("guide.md"), "{}", ben.all());
+    owner.does(Act::Room(DoRoom::Unshare { thing, id: put[0] })).await;
+    assert_eq!(owner.says(thing, "@other\nsay for all").await, Outcome::Ok);
+    ben.until("the agent", |s| there(s).0 == ["other"]).await;
+    ada.until("the end of one", |s| there(s).1 == ["guide.md"]).await;
 }

@@ -638,8 +638,14 @@ fn room_names_distinguish_two_people_and_the_agent_keeps_its_word() {
         s.key(Key::Enter, Modifiers::default());
         assert_eq!(s.window.ui.input_value(s.one(&format!("#box-{thing}"))), words);
     }
-    two.a.say("say agent replied");
+    // Who was chosen is who is meant, so nobody works. The same word typed by hand is that of the agent.
+    two.a.say("say a person hears");
+    two.there("the words", |s| s.text().contains("a person hears"));
+    assert!(!two.a.says(".answer").contains("a person hears"));
+    two.a.press(&format!("#box-{thing}"));
+    two.a.say("@Pretend say agent replied");
     two.there("agent wins", |s| s.says(".answer").contains("agent replied"));
+    assert!(!two.b.says(".answer").contains("a person hears"));
 }
 
 /// Second reader: an invitation was made and nobody came, so its owner is alone and has the whole list.
@@ -740,4 +746,240 @@ fn read_a_message_that_ends_with_the_agent_is_sent_by_enter() {
     s.run(300.0);
     let left = s.window.ui.input_value(s.one(&format!("#box-{thing}"))).to_owned();
     assert_eq!((left.as_str(), s.all(".name-row").len()), ("", 0));
+}
+
+fn in_box(s: &Screen, thing: ThingId) -> String {
+    s.window.ui.input_value(s.one(&format!("#box-{thing}"))).to_owned()
+}
+
+/// The upper and the lower edge of the list, where they are drawn.
+fn edges(s: &mut Screen) -> [f32; 2] {
+    let r = s.window.ui.rect(s.one(".names")).raw();
+    [r.y, r.y + r.h]
+}
+
+#[test]
+fn room_names_all_agents_stand_behind_the_letters_that_found_them() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Visitor");
+    escape(&mut two.a);
+    let (s, thing) = (&mut two.a, two.thing);
+    s.press(&format!("#box-{thing}"));
+    s.types("@add");
+    assert_eq!(s.sees(".name-row.on .is"), ["Add an agent"]);
+    s.key(Key::Enter, Modifiers::default());
+    s.run(48.0);
+    assert_eq!((in_box(s, thing).as_str(), s.sees(".name-row .is")), ("@", vec!["Pretend".to_owned()]));
+    s.key(Key::Enter, Modifiers::default());
+    assert_eq!(in_box(s, thing), "@Pretend ");
+}
+
+/// `@agent` says all that it has to, also beside somebody whose name begins with it.
+#[test]
+fn room_names_the_word_agent_is_whole_beside_a_name_that_begins_with_it() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Agent Smith");
+    escape(&mut two.a);
+    let (s, thing) = (&mut two.a, two.thing);
+    s.press(&format!("#box-{thing}"));
+    s.types("say it works @agent");
+    assert_eq!((s.sees(".name-row .is"), s.all(".name-row.on").len()), (vec!["Agent Smith".to_owned()], 0));
+    s.key(Key::Enter, Modifiers::default());
+    s.until("the answer of the agent", |s| s.says(".answer").contains("it works"));
+    assert_eq!(in_box(s, thing), "");
+    // Who wants the person goes there.
+    s.types("@agent");
+    s.key(Key::Down, Modifiers::default());
+    s.key(Key::Enter, Modifiers::default());
+    assert_eq!(in_box(s, thing), "@Agent Smith ");
+}
+
+#[test]
+fn room_names_nobody_stands_in_for_the_one_that_went() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Visitor");
+    escape(&mut two.a);
+    let thing = two.thing;
+    let cards = two_cards(&mut two);
+    let s = &mut two.b;
+    s.press(&format!("#box-{thing}"));
+    s.types("look at @");
+    s.key(Key::Down, Modifiers::default());
+    s.key(Key::Down, Modifiers::default());
+    assert_eq!(s.says(".name-row.on .is"), "second.md");
+    two.a.window.nova.act(|d| d.unshare(thing, cards[1]));
+    two.there("the second went", |s| !s.says(".name-row").contains("second.md"));
+    let s = &mut two.b;
+    assert_eq!((s.all(".name-row").len(), s.all(".name-row.on").len()), (3, 0));
+    s.key(Key::Enter, Modifiers::default());
+    s.run(300.0);
+    assert_eq!((in_box(s, thing).as_str(), s.all(".names").len()), ("", 0));
+    two.here("the words as they were written", |s| s.text().contains("look at @"));
+    // The only one that fitted went: the list goes, and the words stay for the box.
+    let s = &mut two.b;
+    s.types("read @fir");
+    assert_eq!(s.sees(".name-row.on .is"), ["first.md"]);
+    two.a.window.nova.act(|d| d.unshare(thing, cards[0]));
+    two.there("the list went", |s| s.all(".names").is_empty());
+    let s = &mut two.b;
+    s.key(Key::Enter, Modifiers::default());
+    s.run(300.0);
+    assert_eq!(in_box(s, thing), "");
+    two.here("these too", |s| s.text().contains("read @fir"));
+}
+
+#[test]
+fn room_names_a_row_that_cannot_be_chosen_never_holds_enter() {
+    let mut two = Two::with(|data| {
+        std::fs::write(data.join("agents.json"), crate::able_tests::agents(&[]).to_string()).unwrap();
+    });
+    two.comes(&["#may-ask"], "Visitor");
+    escape(&mut two.a);
+    let (s, thing) = (&mut two.a, two.thing);
+    s.press(&format!("#box-{thing}"));
+    s.types("@add");
+    s.key(Key::Enter, Modifiers::default());
+    s.until("both kinds of agent", |s| !s.all(".name-row:disabled").is_empty());
+    let name = s.sees(".name-row:disabled .is")[0].clone();
+    s.types(&name);
+    assert_eq!((s.sees(".name-row .is"), s.all(".name-row.on").len()), (vec![name], 0));
+    s.key(Key::Enter, Modifiers::default());
+    s.run(300.0);
+    assert_eq!((in_box(s, thing).as_str(), s.all(".names").len()), ("", 0));
+}
+
+#[test]
+fn room_names_who_is_renamed_keeps_their_row() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Visitor");
+    escape(&mut two.a);
+    let thing = two.thing;
+    two_cards(&mut two);
+    let s = &mut two.b;
+    s.press(&format!("#box-{thing}"));
+    s.types("@");
+    s.key(Key::Down, Modifiers::default());
+    assert_eq!(s.says(".name-row.on .is"), "Owner");
+    two.a.window.nova.act(|d| d.call_me(thing, "Zoe"));
+    two.there("the new name", |s| s.says(".name-row").contains("Zoe"));
+    let s = &mut two.b;
+    assert_eq!(s.sees(".name-row .is"), ["Pretend", "Zoe", "second.md", "first.md"]);
+    assert_eq!(s.says(".name-row.on .is"), "Zoe");
+    s.key(Key::Enter, Modifiers::default());
+    assert_eq!(in_box(s, thing), "@Zoe ");
+}
+
+/// Neither edge moves under the hand: who came is reached by going down, and who went leaves their place empty.
+#[test]
+fn room_names_no_edge_moves_when_one_comes_or_goes() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Visitor");
+    escape(&mut two.a);
+    let thing = two.thing;
+    let cards = two_cards(&mut two);
+    let s = &mut two.b;
+    s.press(&format!("#box-{thing}"));
+    s.types("@");
+    s.run(48.0);
+    let row = s.all(".name-row")[1];
+    s.over(row);
+    let before = edges(s);
+    two.a.window.nova.act(|d| d.unshare(thing, cards[1]));
+    two.there("the second went", |s| !s.says(".name-row").contains("second.md"));
+    assert_eq!(edges(&mut two.b), before, "one went");
+    let file = two.a.window.nova.data.join("third.md");
+    std::fs::write(&file, "third").unwrap();
+    two.a.window.nova.act(|d| d.put_in(thing, Share::File { path: file.display().to_string() }));
+    two.there("the third", |s| s.says(".name-row").contains("third.md"));
+    let s = &mut two.b;
+    assert_eq!(edges(s), before, "one came");
+    // With the keys alone it comes into sight.
+    s.key(Key::Up, Modifiers::default());
+    assert_eq!(s.says(".name-row.on .is"), "third.md");
+    let at = s.window.ui.rect(s.one(".name-row.on")).raw();
+    assert!(before[0] <= at.y + 0.5 && at.y + at.h <= before[1] + 0.5, "{at:?} in {before:?}");
+    // The next letter makes it as high as what fits.
+    s.types("third");
+    s.run(48.0);
+    assert_eq!(s.sees(".name-row .is"), ["third.md"]);
+    let now = edges(s);
+    assert!(now[1] - now[0] < before[1] - before[0], "{now:?} {before:?}");
+}
+
+fn hundred_files(s: &mut Screen, thing: ThingId) {
+    let d = &mut s.window.nova.desk;
+    let road = d.road_of(thing).unwrap().to_owned();
+    let mut room = d.room(thing).unwrap().clone();
+    let one = |n: usize| Shared {
+        id: nova_model::ItemId::new(),
+        is: nova_model::rooms::SharedIs::File,
+        name: format!("a file with a long name for its place {n:03}.md"),
+        from: None,
+        open: true,
+    };
+    room.open = (0..100).map(one).collect();
+    room.rev += 1;
+    s.window.nova.act(|d| {
+        d.hear(&road, nova_model::Down::Rows { rev: room.rev, rows: vec![nova_model::Row::Room(room)], anew: false });
+    });
+    s.run(48.0);
+}
+
+#[test]
+fn room_names_a_hundred_files_stay_inside_a_narrow_window() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Visitor");
+    let (s, thing) = (&mut two.b, two.thing);
+    hundred_files(s, thing);
+    s.window.ui.set_viewport(400.0, 700.0, 1.0);
+    s.run(400.0);
+    s.press(&format!("#box-{thing}"));
+    s.types("@");
+    s.run(48.0);
+    assert_eq!(s.all(".name-row").len(), 102);
+    let list = s.window.ui.rect(s.one(".names")).raw();
+    assert!(list.x >= 0.0 && list.x + list.w <= 400.0 && list.y >= 0.0 && list.y + list.h <= 700.0, "{list:?}");
+    s.key(Key::Up, Modifiers::default());
+    s.run(48.0);
+    let last = s.window.ui.rect(s.one(".name-row.on")).raw();
+    assert!(list.y <= last.y + 0.5 && last.y + last.h <= list.y + list.h + 0.5, "{last:?} in {list:?}");
+    let name = s.says(".name-row.on .is");
+    s.key(Key::Enter, Modifiers::default());
+    assert_eq!(in_box(s, thing), format!("@{name} "));
+}
+
+#[test]
+#[ignore = "offscreen room picker pictures"]
+fn room_names_narrow_pictures() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Visitor");
+    let (s, thing) = (&mut two.b, two.thing);
+    hundred_files(s, thing);
+    s.window.ui.set_viewport(400.0, 700.0, 2.0);
+    s.run(400.0);
+    s.press(&format!("#box-{thing}"));
+    s.types("@");
+    for ground in ["night", "black"] {
+        s.window.nova.act(|d| d.set("frame", ground));
+        s.shots(&format!("names-narrow-{ground}"), &[(400.0, 700.0)], 400.0);
+        assert_eq!(s.all(".name-row").len(), 102);
+    }
+}
+
+#[test]
+fn room_names_nobody_is_chosen_when_the_last_guest_leaves_under_the_list() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Visitor");
+    escape(&mut two.a);
+    let thing = two.thing;
+    let s = &mut two.a;
+    s.press(&format!("#box-{thing}"));
+    s.types("@");
+    s.key(Key::Down, Modifiers::default());
+    assert_eq!(s.says(".name-row.on .is"), "Visitor");
+    two.b.window.nova.act(|d| d.leave_room(thing));
+    two.here("the guest left", |s| s.window.nova.desk.room(thing).is_none_or(|it| it.alone()));
+    let s = &mut two.a;
+    s.run(48.0);
+    assert!(s.all(".name-row.on").is_empty() && !s.says(".name-row").contains("Visitor"), "{}", s.says(".name-row"));
 }
