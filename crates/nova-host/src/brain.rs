@@ -33,6 +33,7 @@ use std::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicI64, Ordering::Relaxed},
     },
+    time::{Duration, Instant},
 };
 use tokio::{sync::Notify, task::spawn_blocking, time::timeout};
 use uuid::Uuid;
@@ -314,6 +315,29 @@ impl Inbox {
             }
             Err(why) => Err(no(NoCode::Failed, why.clone())),
         }
+    }
+}
+
+/// What is there from before gets sorted in pieces of so many talks, and in between everybody else has a turn.
+const PIECE: usize = 200;
+const BREATH: Duration = Duration::from_millis(20);
+
+/// Each piece is whole by itself, so it goes on wherever this computer was switched off.
+pub async fn sorts_old(host: Arc<Host>) {
+    let mut said = Instant::now();
+    loop {
+        let one = host.clone();
+        let more = spawn_blocking(move || one.inbox.with(|b| b.sorts_old(PIECE))).await;
+        let more = matches!(more, Ok(Ok(true)));
+        // The windows ask for all of it again each time.
+        if !more || said.elapsed() > Duration::from_secs(2) {
+            host.says_waits(false);
+            said = Instant::now();
+        }
+        if !more {
+            return;
+        }
+        tokio::time::sleep(BREATH).await;
     }
 }
 

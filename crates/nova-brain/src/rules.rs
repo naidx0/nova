@@ -118,9 +118,13 @@ fn asks(text: &str) -> Asks {
 /// No answer yet is only for mail and messages the person wrote last. A direct question is due at once,
 /// otherwise after 48 hours. Ignore quoted history, signatures, links, lists and automatic messages. A short
 /// acknowledgement, thanks or closing answer needs no reply. A fresh question takes precedence over a sign-off.
-pub(crate) fn answer_at(text: &str, at: i64) -> Option<i64> {
+/// `whom`: to how many it went. Where nobody knows that, or it was several, only a question waits for anybody.
+pub(crate) fn answer_at(text: &str, at: i64, whom: Option<i64>) -> Option<i64> {
     if asks(text).any {
         return Some(at);
+    }
+    if whom.is_none_or(|many| many > 1) {
+        return None;
     }
     let own = own(text).to_lowercase();
     let words = own.trim_matches(|c: char| !c.is_alphanumeric());

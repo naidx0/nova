@@ -1433,7 +1433,7 @@ fn mail_ways_direction_survives_reopening_and_a_late_model_answer() {
     drop(it);
     let file = folder.path().join("brain.db");
     let db = rusqlite::Connection::open(&file).unwrap();
-    db.execute_batch("DROP TRIGGER count_added; DROP TRIGGER count_gone; DROP TRIGGER count_changed; DROP TABLE counts;\n         DROP INDEX IF EXISTS talks_direction; DROP INDEX IF EXISTS talks_sent; ALTER TABLE talks DROP COLUMN mine; UPDATE talks SET stand = 0, waits = 1;").unwrap();
+    db.execute_batch("DROP TRIGGER count_added; DROP TRIGGER count_gone; DROP TRIGGER count_changed; DROP TABLE counts;\n         DROP TRIGGER entry_added; DROP TRIGGER entry_gone; DROP TRIGGER entry_moved; DROP INDEX talks_unknown;\n         DROP INDEX IF EXISTS talks_direction; DROP INDEX IF EXISTS talks_sent; ALTER TABLE talks DROP COLUMN mine;\n         ALTER TABLE talks DROP COLUMN known; UPDATE talks SET stand = 0, waits = 1;").unwrap();
     drop(db);
     let mut it = Brain::open(&file).unwrap();
     sorts(&mut it);

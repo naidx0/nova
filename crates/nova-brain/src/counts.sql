@@ -1,8 +1,19 @@
+-- An older Nova can write into this file, too, and knows nothing of who wrote last. So the file itself says it: what came is
+-- never hidden in Sent, and the rest is worked out anew.
+CREATE INDEX IF NOT EXISTS talks_unknown ON talks(at) WHERE known = 0;
+CREATE TRIGGER IF NOT EXISTS entry_added AFTER INSERT ON entries BEGIN
+    UPDATE talks SET mine = new.mine, answer_at = NULL, known = 0 WHERE id = new.talk AND at <= new.at;
+END;
+CREATE TRIGGER IF NOT EXISTS entry_gone AFTER DELETE ON entries BEGIN
+    UPDATE talks SET known = 0 WHERE id = old.talk AND at <= old.at;
+END;
+CREATE TRIGGER IF NOT EXISTS entry_moved AFTER UPDATE OF talk ON entries BEGIN
+    UPDATE talks SET known = 0 WHERE id IN (old.talk, new.talk);
+END;
 -- A page carries the totals of all sources. Count each combination once, in the transaction that changed it.
 CREATE INDEX IF NOT EXISTS talks_direction ON talks(mine, at) WHERE stand < 2;
 CREATE INDEX IF NOT EXISTS talks_sent ON talks(at) WHERE mine = 1;
 CREATE INDEX IF NOT EXISTS talks_brief ON talks(feed, at) WHERE stand < 2 AND waits = 0 AND worth = 1 AND brief = 1;
-CREATE INDEX IF NOT EXISTS entries_received ON entries(feed, at) WHERE mine = 0;
 CREATE TABLE IF NOT EXISTS counts (
     feed TEXT, stand INTEGER, waits INTEGER, bulk INTEGER, machine INTEGER, worth INTEGER, brief INTEGER, mine INTEGER, n INTEGER,
     PRIMARY KEY (feed, stand, waits, bulk, machine, worth, brief, mine)

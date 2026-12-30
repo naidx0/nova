@@ -296,6 +296,9 @@ pub struct Stream {
     /// This engine understands Received, Sent and No Answer.
     #[serde(default)]
     pub ways: bool,
+    /// Of what is from before that it still works out who wrote last. Until then it stands among what came.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sorting: bool,
     pub feeds: Vec<Feed>,
     pub talks: Vec<Talk>,
     /// There are more like these.
