@@ -16,7 +16,7 @@ use stencil_kit::components::MenuChild;
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, ui};
 use stencil_window::system::{OpenDialog, Pick};
 
-use super::folders::{self, Folders, Leads};
+use super::folders::{self, Asked, Folders, Leads};
 use crate::areas::Area;
 use crate::float::Under;
 use crate::left::{self, change};
@@ -31,6 +31,8 @@ pub const NAME: &str = "Folders";
 const MOST: usize = 8;
 /// A disk that has not answered by then may never do it.
 const SLOW: Duration = Duration::from_millis(300);
+/// After this a path is tried again that could not be asked for, because the disk did not answer for others.
+const AGAIN: Duration = Duration::from_secs(1);
 #[cfg(target_os = "macos")]
 const SYSTEM: &str = "Choose in Finder";
 #[cfg(windows)]
@@ -69,19 +71,27 @@ struct Typed {
 }
 
 /// The projects whose folders are gone.
-#[derive(Default, PartialEq)]
-struct Gone(HashSet<WorkspaceId>);
+#[derive(Default)]
+struct Gone {
+    those: HashSet<WorkspaceId>,
+    /// The disk has not said it yet. It is asked once at a time.
+    asked: bool,
+}
 
 /// A disk that is away takes long to say so, so nobody waits for this one.
-fn looks_for_gone(nova: &Nova) {
+fn looks_for_gone(nova: &mut Nova) {
+    if std::mem::replace(&mut nova.quiet::<Gone>().asked, true) {
+        return;
+    }
     let all = nova.desk.projects().into_iter().filter(|it| is_here(nova, it));
     let all: Vec<_> = all.filter_map(|it| Some((it.id, PathBuf::from(it.folder?)))).collect();
     let post = nova.post();
     std::thread::spawn(move || {
-        let gone = Gone(all.into_iter().filter(|(_, path)| !path.is_dir()).map(|it| it.0).collect());
+        let those: HashSet<_> = all.into_iter().filter(|(_, path)| !path.is_dir()).map(|it| it.0).collect();
         post.send(move |n: &mut Nova| {
-            if *n.see::<Gone>() != gone {
-                *n.my() = gone;
+            n.quiet::<Gone>().asked = false;
+            if n.see::<Gone>().those != those {
+                n.my::<Gone>().those = those;
             }
         });
     });
@@ -133,8 +143,8 @@ fn search(nova: &mut Nova, thing: Option<ThingId>, words: String) {
         let (send, receive) = channel();
         typed.requests = Some(send);
         let session = typed.session.clone();
-        let (post, data) = (nova.post(), nova.data.clone());
-        std::thread::spawn(move || asks_the_disk(&receive, &session, &post, &data, thing));
+        let (post, data, asked) = (nova.post(), nova.data.clone(), nova.see::<Asked>().clone());
+        std::thread::spawn(move || asks_the_disk(&receive, &session, &post, &data, &asked, thing));
     }
     let typed = nova.see::<Typed>();
     if let Some(send) = &typed.requests {
@@ -143,17 +153,51 @@ fn search(nova: &mut Nova, thing: Option<ThingId>, words: String) {
 }
 
 /// One path after the other, the last one that was typed. One that does not answer holds up no other.
-fn asks_the_disk(receive: &Receiver<String>, session: &Arc<()>, post: &Post, data: &Path, thing: Option<ThingId>) {
+fn asks_the_disk(
+    receive: &Receiver<String>,
+    session: &Arc<()>,
+    post: &Post,
+    data: &Path,
+    asked: &Asked,
+    thing: Option<ThingId>,
+) {
     let waits = |n: &Nova, session: &Arc<()>| {
         let typed = n.see::<Typed>();
         n.is_open(NAME) && typed.pending && Arc::ptr_eq(session, &typed.session)
     };
-    while let Ok(first) = receive.recv() {
+    let is_slow = || {
+        let of = session.clone();
+        post.send(move |n| {
+            if waits(n, &of) {
+                n.my::<Typed>().slow = true;
+            }
+        });
+    };
+    // One that could not be asked yet.
+    let mut held: Option<String> = None;
+    loop {
+        let first = match &held {
+            None => receive.recv().ok(),
+            Some(words) => match receive.recv_timeout(AGAIN) {
+                Err(RecvTimeoutError::Timeout) => Some(words.clone()),
+                new => new.ok(),
+            },
+        };
+        let Some(first) = first else { return };
         let words = receive.try_iter().last().unwrap_or(first);
+        let Some(question) = asked.may(&words, data) else {
+            if held.replace(words).is_none() {
+                is_slow();
+            }
+            continue;
+        };
+        held = None;
         let (over, answered) = channel::<()>();
         let (answers, of, data) = (post.clone(), session.clone(), data.to_owned());
         std::thread::spawn(move || {
+            question.goes_down();
             let Leads { its, missing, all } = folders::completion(&words, &data, MOST);
+            drop(question);
             answers.send(move |n| {
                 if !waits(n, &of) || n.see::<Typed>().words != words {
                     return;
@@ -173,12 +217,7 @@ fn asks_the_disk(receive: &Receiver<String>, session: &Arc<()>, post: &Post, dat
             drop(over);
         });
         if answered.recv_timeout(SLOW) == Err(RecvTimeoutError::Timeout) {
-            let of = session.clone();
-            post.send(move |n| {
-                if waits(n, &of) {
-                    n.my::<Typed>().slow = true;
-                }
-            });
+            is_slow();
         }
     }
 }
@@ -192,7 +231,7 @@ fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
         Some(id) => nova.desk.projects_near(id),
         None => nova.desk.projects().into_iter().filter(|it| it.folder.is_some() && is_here(nova, it)).collect(),
     };
-    projects.retain(|it| !nova.see::<Gone>().0.contains(&it.id));
+    projects.retain(|it| !nova.see::<Gone>().those.contains(&it.id));
     let mut last: HashMap<_, _> = HashMap::new();
     // The lists of the desk leave out what stands in a tab, and that is where one works. A helper and a run of a routine work
     // where nobody has to have been.

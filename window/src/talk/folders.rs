@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use nova_model::files::{Files, file_path, names, words};
@@ -321,6 +322,17 @@ fn unmasked(typed: &str) -> String {
     std::iter::from_fn(|| all.next().and_then(|it| if it == '\\' { all.next() } else { Some(it) })).collect()
 }
 
+/// The same in the home of a test.
+fn whole<'a>(typed: &'a str, data: &Path) -> Cow<'a, str> {
+    let typed = meant(typed);
+    #[cfg(any(test, feature = "harness"))]
+    if let Some(rest) = typed.strip_prefix('~') {
+        return data.join("disk").join(rest.trim_start_matches(['/', '\\'])).to_string_lossy().into_owned().into();
+    }
+    let _ = data;
+    typed
+}
+
 /// Where a path leads.
 #[derive(Debug, Default)]
 pub struct Leads {
@@ -332,14 +344,9 @@ pub struct Leads {
     pub all: Vec<PathBuf>,
 }
 
-/// It is asked beside the window. A test has a home of its own.
+/// It is asked beside the window.
 pub fn completion(typed: &str, data: &Path, most: usize) -> Leads {
-    let typed = &*meant(typed);
-    #[cfg(any(test, feature = "harness"))]
-    let expanded = typed.strip_prefix('~').map(|rest| data.join("disk").join(rest.trim_start_matches(['/', '\\'])));
-    #[cfg(any(test, feature = "harness"))]
-    let typed = expanded.as_deref().and_then(Path::to_str).unwrap_or(typed);
-    let _ = data;
+    let typed = &*whole(typed, data);
     let leads = |typed: &str| {
         let its = at(typed);
         // One works in the folder of a file.
@@ -351,6 +358,46 @@ pub fn completion(typed: &str, data: &Path, most: usize) -> Leads {
     };
     let found = leads(typed);
     if cfg!(not(windows)) && found.all.is_empty() && typed.contains('\\') { leads(&unmasked(typed)) } else { found }
+}
+
+/// The paths that a disk is asked for and has not answered yet. They outlive the sheet: a disk that is away holds each thread
+/// until it is back.
+#[derive(Clone, Default)]
+pub struct Asked(Arc<Mutex<Vec<Weak<Mutex<PathBuf>>>>>);
+
+/// One of them, until this is dropped.
+pub struct Question {
+    path: PathBuf,
+    /// The folder on the way there that has not answered.
+    at: Arc<Mutex<PathBuf>>,
+}
+
+impl Asked {
+    /// None while so many wait at a folder that this path lies below, or for others beside it.
+    pub fn may(&self, typed: &str, data: &Path) -> Option<Question> {
+        const MOST: usize = 4;
+        let path = written(&whole(typed, data)).unwrap_or_default();
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|it| it.strong_count() > 0);
+        let waits = |at: &Path| path.starts_with(at) || path.parent() == at.parent();
+        let those = all.iter().filter_map(Weak::upgrade);
+        if those.filter(|it| waits(&it.lock().unwrap_or_else(|e| e.into_inner()))).count() >= MOST {
+            return None;
+        }
+        let at = Arc::new(Mutex::new(path.clone()));
+        all.push(Arc::downgrade(&at));
+        Some(Question { path, at })
+    }
+}
+
+impl Question {
+    /// One folder after the other, so it is known which one does not answer.
+    pub fn goes_down(&self) {
+        for folder in self.path.ancestors().collect::<Vec<_>>().into_iter().rev() {
+            *self.at.lock().unwrap_or_else(|e| e.into_inner()) = folder.into();
+            let _ = folder.is_dir();
+        }
+    }
 }
 
 pub fn is_path(typed: &str) -> bool {
