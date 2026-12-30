@@ -992,47 +992,29 @@ fn left_shortly_after_each_other(w: &World, room: &Room) -> [PageId; 4] {
     tabs
 }
 
-/// Only to find out: tabs that are left so long after they were opened, on a machine that has much to do. Always red, so that
-/// what was printed is told.
-#[test]
-fn zz_tabs_left_while_they_load() {
+/// Only to find out: many at once, on a machine that has much to do. What was printed is told of a red one.
+fn crowd() {
     let (_data, w) = world();
-    let room = Room::new(w.window);
-    w.pages.has_memory(world::roomy);
     let ends = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    for _ in 0..std::thread::available_parallelism().map_or(4, |it| it.get()) {
-        let ends = ends.clone();
-        std::thread::spawn(move || {
-            while !ends.load(std::sync::atomic::Ordering::Relaxed) {
+    let does = ends.clone();
+    // Now and then all of a processor, as programs that start beside it want it.
+    std::thread::spawn(move || {
+        while !does.load(std::sync::atomic::Ordering::Relaxed) {
+            let from = std::time::Instant::now();
+            while from.elapsed() < Duration::from_millis(700) {
                 std::hint::black_box((0..10_000_u64).sum::<u64>());
             }
-        });
-    }
-    let mut all = vec![];
-    for after in [0, 50, 150, 300, 600, 1_200] {
-        for _ in 0..3 {
-            let tab = w.open_as(Profile::Mine, "/me");
-            w.pages.place(tab, room.place([0, 0, 700, 500], 1.0, false));
-            w.wait(Duration::from_millis(after));
-            println!("LEFT {after} {tab:?}");
-            eprintln!("LEFT {after} {tab:?}");
-            w.pages.place(tab, None);
-            all.push((after, tab, std::time::Instant::now(), None));
+            std::thread::sleep(Duration::from_millis(300));
         }
-    }
-    let from = std::time::Instant::now();
-    while from.elapsed() < Duration::from_secs(55) && all.iter().any(|it| it.3.is_none()) {
-        w.breathe();
-        for (_, tab, left, slept) in &mut all {
-            if slept.is_none() && w.heard(*tab, |n| *n == News::Asleep(true)) {
-                *slept = Some(left.elapsed().as_secs_f64());
-            }
-        }
-    }
+    });
+    left_shortly_after_each_other(&w, &Room::new(w.window));
     ends.store(true, std::sync::atomic::Ordering::Relaxed);
-    let all: Vec<_> = all.iter().map(|(after, tab, _, slept)| (*after, *tab, *slept)).collect();
-    panic!("SLEPT {all:?}");
 }
+
+macro_rules! crowds {
+    ($($name:ident)*) => { $(#[test] fn $name() { crowd() })* };
+}
+crowds!(zz_a zz_b zz_c zz_d zz_e zz_f zz_g zz_h zz_i);
 
 /// Each that sleeps does it every half minute, and `until` waits for less.
 fn looks_at_the_memory(w: &World) {
