@@ -1,6 +1,8 @@
 //! A new tab in the side of a session begins with what runs in that session, and quiet below it what else can be opened.
 
-use nova_desk::{View, words};
+use std::collections::HashSet;
+
+use nova_desk::{Entry, View, words};
 use nova_model::{Job, JobState, ThingId};
 use stencil_ui::{Document, Event, NodeId, ui};
 use stencil_window::system::OpenDialog;
@@ -114,29 +116,47 @@ fn rows(nova: &Nova, new: ThingId, talk: ThingId) -> Vec<(&Job, bool)> {
     all
 }
 
-pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, talk: ThingId) -> NodeId {
-    let jobs = rows(nova, new, talk);
+/// What has a line of its own there.
+enum One<'a> {
+    /// And whether it is still there.
+    Job(&'a Job, bool),
+    /// A terminal of which nobody knows yet what runs in it.
+    Shell(ThingId, Entry<'a>),
+}
+
+/// All of them, each with what it is known by. A terminal keeps its line and its place when it turns out what runs there: a
+/// press that begins on the one before that ends on the same.
+fn all(nova: &Nova, new: ThingId, talk: ThingId) -> Vec<(uuid::Uuid, One<'_>)> {
+    let (jobs, tools) = (rows(nova, new, talk), nova.desk.tools_of(talk));
     let in_job = |id: &ThingId| jobs.iter().any(|(it, _)| it.terminal == Some(*id));
-    let shells: Vec<_> =
-        nova.desk.tools_of(talk).into_iter().filter(|it| terminal::runs(nova, *it) && !in_job(it)).collect();
+    let shells: Vec<_> = tools.iter().filter(|it| terminal::runs(nova, **it) && !in_job(it)).copied().collect();
+    let mut seen = HashSet::new();
+    let mut all: Vec<_> = vec![];
+    for (it, there) in jobs {
+        // Two can run in one terminal, one of them behind.
+        let first = it.terminal.filter(|id| seen.insert(*id));
+        all.push((first, first.map_or(it.id.0, |id| id.0), One::Job(it, there)));
+    }
+    all.extend(shells.into_iter().filter_map(|id| Some((Some(id), id.0, One::Shell(id, nova.desk.entry(id)?)))));
+    all.sort_by_key(|(terminal, ..)| terminal.map(|id| tools.iter().position(|it| *it == id)));
+    all.into_iter().map(|(_, key, it)| (key, it)).collect()
+}
+
+pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, talk: ThingId) -> NodeId {
+    let all = all(nova, new, talk);
     let here = nova.desk.is_here(talk);
     let made: Vec<String> =
         nova.desk.wrote_last(talk).into_iter().take(if here { MADE } else { 0 }).map(str::to_owned).collect();
-    let none = jobs.is_empty() && shells.is_empty();
     let mut line = NodeId::default();
     let node = ui!(retain doc, at =>
         <div class="in-side">
-            if !none {
+            if !all.is_empty() {
                 <div class="lasts runs" role="group" aria-label="Runs here"
                     on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| still(n, Some((new, talk))))}
                     on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| still(n, None))}>
                     <h3 class="head">"Runs here"</h3>
-                    for (it, there) in jobs.iter().copied(), key = it.id.0 {
-                        <div class="run">{|doc: &mut Document, at| job(doc, at, nova, (new, talk), it, there)}</div>
-                    }
-                    for (id, it) in shells.iter().filter_map(|id| Some((*id, nova.desk.entry(*id)?))), key = id.0 {
-                        <div class="run">{|doc: &mut Document, at| pages::leads(doc, at, false, |doc, at| sign(doc, at, Icon::Terminal),
-                            [it.name, terminal::began(nova, id).unwrap_or("")], pages::End::Ago(it.touched), goes(new, View::Thing(id)))}</div>
+                    for (key, it) in all.iter(), key = *key {
+                        <div class="run">{|doc: &mut Document, at| row(doc, at, nova, (new, talk), it)}</div>
                     }
                 </div>
             }
@@ -190,7 +210,15 @@ fn reads(nova: &mut Nova, new: ThingId, talk: ThingId, file: &str) {
 }
 
 /// What it is called, where it listens, since when, and under the pointer the one thing to do with it.
-fn job(doc: &mut Document, at: NodeId, nova: &Nova, (new, talk): (ThingId, ThingId), it: &Job, there: bool) -> NodeId {
+fn row(doc: &mut Document, at: NodeId, nova: &Nova, (new, talk): (ThingId, ThingId), it: &One) -> NodeId {
+    let (it, there) = match it {
+        One::Job(it, there) => (*it, *there),
+        One::Shell(id, it) => {
+            let names = [it.name, terminal::began(nova, *id).unwrap_or("")];
+            let to = Some(goes(new, View::Thing(*id)));
+            return drawn(doc, at, (it.name, false), Icon::Terminal, names, pages::End::Ago(it.touched), to, None);
+        }
+    };
     // A server that shows no page is not offered as one.
     let page = it.ports.iter().find(|port| port.page.is_some());
     let name =
@@ -216,16 +244,36 @@ fn job(doc: &mut Document, at: NodeId, nova: &Nova, (new, talk): (ThingId, Thing
         (.., Some(call)) => Some(opens(move |n: &mut Nova| n.act(|d| d.go_to(talk, Some(call))))),
         _ => None,
     };
-    let still = to.is_none();
     let (id, on) = (it.id, it.state == JobState::Stopped);
-    let does = if on { "Start again" } else { "Stop" };
+    let does = (there && it.state != JobState::Stopping).then(|| (on, press(move |n| n.act(|d| d.turn_job(talk, id, on)))));
     let icon = if page.is_some() { Icon::Globe } else { Icon::Terminal };
+    drawn(doc, at, (&it.words, !there || on), icon, [&name, &port], when, to, does)
+}
+
+/// `does`: whether that starts it again, else it stops it.
+#[allow(clippy::too_many_arguments)]
+fn drawn(
+    doc: &mut Document,
+    at: NodeId,
+    (title, over): (&str, bool),
+    icon: Icon,
+    names: [&str; 2],
+    when: pages::End,
+    to: Option<Press>,
+    does: Option<(bool, Press)>,
+) -> NodeId {
+    let still = to.is_none();
+    let to = to.unwrap_or_else(|| press(|_| ()));
     ui!(retain doc, at =>
-        <div class="run-line" class:run-over={!there || on} title={it.words.clone()}>
-            <div class="run-goes" class:run-still={still}>{|doc: &mut Document, at| pages::leads(doc, at, false, |doc, at| sign(doc, at, icon), [&name, &port], when.clone(), to.clone().unwrap_or_else(|| press(|_| ())))}</div>
-            if there && it.state != JobState::Stopping {
-                <button class="icon small run-does" title={does} aria-label={format!("{does} {name}")} on:click={press(move |n| n.act(|d| d.turn_job(talk, id, on)))}><i:{if on { Icon::RefreshCw } else { Icon::Stop }}/></button>
+        <div class="run-line" class:run-over={over} title={title.to_owned()}>
+            <div class="run-goes" class:run-still={still}>{|doc: &mut Document, at| pages::leads(doc, at, false, |doc, at| sign(doc, at, icon), names, when.clone(), to.clone())}</div>
+            if let Some((on, does)) = &does {
+                <button class="icon small run-does" title={turns(*on)} aria-label={format!("{} {}", turns(*on), names[0])} on:click={does.clone()}><i:{if *on { Icon::RefreshCw } else { Icon::Stop }}/></button>
             }
         </div>
     )
+}
+
+fn turns(on: bool) -> &'static str {
+    if on { "Start again" } else { "Stop" }
 }
