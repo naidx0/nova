@@ -192,11 +192,46 @@ impl Door for Gate {
     }
 }
 
+/// An agent with this name and only these models. It works as the pretend one does.
+struct Other(String, Vec<String>, Pretend);
+
+impl nova_agents::Agent for Other {
+    fn name(&self) -> &str {
+        &self.0
+    }
+
+    fn look(&self) -> nova_agents::Later<'_, AgentInfo> {
+        Box::pin(async {
+            let model =
+                |id: &String| ModelInfo { id: id.clone(), label: id.clone(), efforts: vec![], usual: None, is: None };
+            AgentInfo { name: self.0.clone(), models: self.1.iter().map(model).collect(), ..self.2.look().await }
+        })
+    }
+
+    fn holds(&self, _: Rights) -> bool {
+        true
+    }
+
+    fn start(&self, start: nova_agents::Start) -> nova_agents::Later<'_, nova_agents::Session> {
+        self.2.start(start)
+    }
+}
+
+/// The pretend one, and those that a file beside its log names with their models.
+fn agents(folder: &Path) -> Vec<Arc<dyn nova_agents::Agent>> {
+    let works = || Pretend { log: folder.join("pretend.log") };
+    let more: BTreeMap<String, Vec<String>> =
+        std::fs::read(folder.join("others.json")).map(|it| serde_json::from_slice(&it).unwrap()).unwrap_or_default();
+    let mut all: Vec<Arc<dyn nova_agents::Agent>> = vec![Arc::new(works())];
+    all.extend(more.into_iter().map(|(name, models)| Arc::new(Other(name, models, works())) as _));
+    all
+}
+
 fn engine(folder: &Path, name: &str, wire: Option<Arc<Wire>>) -> (mpsc::Sender<Accepted>, Within) {
     let options = Options {
         folder: folder.into(),
         name: name.into(),
-        agents: vec![Arc::new(Pretend { log: folder.join("pretend.log") })],
+        agents: agents(folder),
         limits: Limits {
             hold: Duration::from_secs(2),
             paired: Duration::from_millis(300),
@@ -1045,6 +1080,34 @@ async fn a_step_that_goes_elsewhere_later_has_no_copy_either() {
     assert!(!plan(&near).unwrap().steps[0].copy);
 }
 
+/// A plan from before that was said can still have one. Its step stops with the reason and nobody begins there.
+#[tokio::test]
+async fn a_step_from_before_that_has_a_copy_elsewhere_stops() {
+    let (mut it, mut near, _far) = Two::new().await;
+    near.open(it.boss);
+    let steps = json!([{"words": "say Made it", "helper": true, "computer": "Desk"}]);
+    asks(&mut near, it.boss, &tool("plan", json!({"title": "Till", "steps": steps}))).await;
+    until(&mut near, "the plan", |s| plan(s).is_some()).await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy()).await;
+    let mut before = plan(&near).unwrap();
+    drop(near);
+    it.ends(0);
+    before.steps[0].copy = true;
+    let mut store = nova_store::Store::open(&it.folders[0].path().join("nova.db")).unwrap();
+    store.write(nova_store::Keep::Disk, |w| w.put_plan(before)).unwrap();
+    drop(store);
+    it.starts(0);
+    let mut near = it.seat(0).await;
+    near.open(it.boss);
+    until(&mut near, "the plan of before", |s| plan(s).is_some_and(|it| it.steps[0].copy)).await;
+    near.does(Act::Plan(plan(&near).unwrap().start())).await;
+    let over = |s: &Seat| matches!(plan(s).unwrap().steps[0].state, plans::State::Done | plans::State::Stopped(_));
+    until(&mut near, "it is over", over).await;
+    let state = plan(&near).unwrap().steps[0].state.clone();
+    assert!(matches!(&state, plans::State::Stopped(why) if why.contains("can have no copy of its own")), "{state:?}");
+    assert!(!it.told(1).contains("Made it"), "somebody began there");
+}
+
 /// Nobody could tell what it did there from what it would do here, so it stops with the reason.
 #[tokio::test]
 async fn a_step_does_not_begin_on_another_state_of_the_branch() {
@@ -1825,4 +1888,143 @@ async fn a_storm_does_each_stop_word_answer_and_right_once() {
     for n in 0..EACH {
         assert!(at("rights Reads") < at(&format!("say Last Rests {n}")));
     }
+}
+
+/// Both computers with these agents beside the pretend one.
+async fn with_agents(here: serde_json::Value, there: serde_json::Value) -> (Two, Seat, Seat) {
+    let (mut it, near, far) = Two::new().await;
+    drop((near, far));
+    for (which, all) in [(0, here), (1, there)] {
+        it.ends(which);
+        std::fs::write(it.folders[which].path().join("others.json"), all.to_string()).unwrap();
+    }
+    it.starts(1);
+    it.starts(0);
+    let (mut near, mut far) = (it.seat(0).await, it.seat(1).await);
+    // Their models are known only when each was looked at.
+    for seat in [&mut near, &mut far] {
+        let knows = |s: &Seat| {
+            s.heard.iter().any(|it| {
+                matches!(it, Down::Got { got: Ok(Got::Agents(all)), .. } if all.iter().all(|it| !it.models.is_empty()))
+            })
+        };
+        let looks = async {
+            while !knows(seat) {
+                seat.up(&Up::Get { id: 9_999, get: Get::Agents });
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                while timeout(Duration::from_millis(20), seat.hear()).await.is_ok() {}
+            }
+        };
+        timeout(LONG_ENOUGH, looks).await.expect("their models");
+    }
+    near.open(it.boss);
+    (it, near, far)
+}
+
+/// The person stops it while another model still waits for the line. A stop here withdraws that too, so nobody goes on there.
+#[tokio::test]
+async fn a_stop_also_withdraws_a_switch_that_waits_for_the_line() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Count", "deaf\nsay One\nwait")).await;
+    let id = helper(&mut far, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it works", |it| it.busy() && it.line == "Writing the answer").await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy() || it.line.starts_with("Waits for")).await;
+    it.wire.cut();
+    let other = json!({"to": id.0, "model": "low", "when": "instead"});
+    asks(&mut near, it.boss, &tool("say", other)).await;
+    let told = |s: &Seat| ["goes on with", "is to work with"].iter().any(|it| answers(s).contains(it));
+    until(&mut near, "it is told", told).await;
+    does_at_last(&mut near, Act::Stop { thing: id }).await;
+    it.wire.mend();
+    until_row(&mut near, id, "it is stopped", |it| !it.busy()).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut far = it.seat(1).await;
+    let row = until_row(&mut far, id, "there", |_| true).await;
+    assert!(!row.busy(), "{:?} {}", row.mark, row.line);
+    assert_eq!(
+        it.told(1).matches("\nstart ").count() + usize::from(it.told(1).starts_with("start ")),
+        1,
+        "{}",
+        it.told(1)
+    );
+}
+
+/// A step names only a model, as `start` can: here and there it is one of another agent.
+#[tokio::test]
+async fn a_step_elsewhere_finds_the_agent_of_a_model_as_one_here_does() {
+    let all = json!({"codex": ["sol"]});
+    let (it, mut near, _far) = with_agents(all.clone(), all).await;
+    let steps = json!([
+        {"words": "say Here", "helper": true, "model": "sol", "needs": []},
+        {"words": "say There", "helper": true, "model": "sol", "computer": "Desk", "needs": []},
+    ]);
+    asks(&mut near, it.boss, &tool("plan", json!({"title": "Till", "steps": steps}))).await;
+    until(&mut near, "the plan", |s| plan(s).is_some()).await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy()).await;
+    near.does(Act::Plan(plan(&near).unwrap().start())).await;
+    let over = |it: &plans::Step| matches!(it.state, plans::State::Done | plans::State::Stopped(_));
+    until(&mut near, "both are over", |s| plan(s).unwrap().steps.iter().all(over)).await;
+    let states: Vec<_> = plan(&near).unwrap().steps.iter().map(|it| it.state.clone()).collect();
+    assert_eq!(states, [plans::State::Done, plans::State::Done]);
+}
+
+/// The same with a helper on this computer, to compare.
+#[tokio::test]
+async fn a_stop_here_withdraws_a_switch() {
+    let (it, mut near, _far) = Two::new().await;
+    near.open(it.boss);
+    let what = json!({"name": "Count", "words": "deaf\nsay One\nwait"});
+    asks(&mut near, it.boss, &tool("start", what)).await;
+    let id = helper(&mut near, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it works", |it| it.busy() && it.line == "Writing the answer").await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy() || it.line.starts_with("Waits for")).await;
+    let before = it.told(0).matches("start ").count();
+    near.does(Act::Switch {
+        thing: id,
+        pick: Pick { agent: "pretend".into(), model: None, effort: Some("low".into()) },
+    })
+    .await;
+    near.does(Act::Stop { thing: id }).await;
+    until_row(&mut near, id, "it is stopped", |it| !it.busy()).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!it.told(0).contains("Go on with this task"), "{before}");
+}
+
+/// Calls a tool as the boss, by hand, so that the same call can come a second time as after a line that broke.
+async fn calls(it: &Two, proof: &str, id: ActId, want: serde_json::Value) -> Result<Got, No> {
+    let mut seat = it.seat(0).await;
+    seat.up(&json!({"get": {"id": 7, "get": {"use": {"proof": proof, "id": id, "want": want}}}}));
+    loop {
+        if let Down::Got { got, .. } = seat.hear().await.unwrap() {
+            return got;
+        }
+    }
+}
+
+async fn proves(it: &Two, near: &mut Seat) -> String {
+    near.open(it.boss);
+    asks(near, it.boss, "proof\nwait").await;
+    let words = |s: &Seat| {
+        s.items().into_iter().find_map(|i| match i.body {
+            Body::Words { text, .. } if text.len() == 32 => Some(text),
+            _ => None,
+        })
+    };
+    until(near, "its proof", |s| words(s).is_some()).await;
+    words(near).unwrap()
+}
+
+/// The line of the agent breaks while the other computer is still asked, and the same `start` comes again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_start_that_comes_again_is_done_once() {
+    let (it, mut near, mut far) = Two::new().await;
+    let proof = proves(&it, &mut near).await;
+    let (id, want) = (ActId::new(), json!({"start": {"words": "say Counted", "name": "Count", "computer": "Desk"}}));
+    let (one, other) = tokio::join!(calls(&it, &proof, id, want.clone()), calls(&it, &proof, id, want));
+    assert!(one.is_ok() && other.is_ok(), "{one:?} {other:?}");
+    let row = helper(&mut far, it.boss, "Count").await;
+    until_row(&mut near, row.id, "it is done", |it| !it.busy() && it.line == "Counted").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(it.told(1).matches("say Counted").count(), 1, "{}", it.told(1));
 }
