@@ -375,8 +375,13 @@ fn the_first_tab_leads_from_codex_to_omp_and_from_omp_to_codex() {
     let not_here = |name: &str, label: &str| json!({"name": name, "label": label, "version": null});
     let gpt = &["openai-codex/gpt-6.2-sol"];
     for (here, other, ready, offered) in [
-        (codex(true), not_here("omp", "OMP"), "Codex is ready", "takes all your plans"),
-        (omp(Some("19.9.0"), gpt), not_here("codex", "Codex"), "OMP is ready", "goes with a ChatGPT plan"),
+        (codex(true), not_here("omp", "OMP"), "Codex is ready", "OMP, not on this computer, takes all your plans"),
+        (
+            omp(Some("19.9.0"), gpt),
+            not_here("codex", "Codex"),
+            "OMP is ready",
+            "Codex, not on this computer, goes with a ChatGPT plan",
+        ),
     ] {
         let mut s = Screen::with(|data| {
             std::fs::write(data.join("absent"), "").unwrap();
@@ -388,7 +393,7 @@ fn the_first_tab_leads_from_codex_to_omp_and_from_omp_to_codex() {
             s.run(300.0);
             s.choose("The maker's own program");
         }
-        s.until("the other one can be had", |s| s.each("[id^=\"program-\"]").iter().any(|it| it.contains(offered)));
+        s.until("the other one can be had", |s| crate::control::tests::hears(s, offered));
         assert!(s.each("[data-does=\"does\"]").iter().any(|it| it == "Install"), "{}", s.says(".plugs"));
     }
 }
@@ -1013,7 +1018,7 @@ fn omp_from_the_connections_asks_in_its_row_what_it_is_to_use() {
             assert_eq!(says, "Choose");
             does(&mut s.window.nova);
         }
-        s.until("the question", |s| s.each(".pop:not(.closing) .mi").len() == 7);
+        s.until("the question", |s| s.each(".pop:not(.closing) .mi").len() == 8);
         assert!(!typed(&s).contains("Welcome"));
         let gpt = s.all(".pop:not(.closing) .mi")[0];
         s.press_with(gpt, stencil_ui::PointerButton::Primary);

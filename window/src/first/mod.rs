@@ -317,8 +317,8 @@ fn signing(nova: &Nova) -> bool {
     let waits = |of: &AgentInfo, command: &str| {
         of_account(of, command) == Some(false)
             || of.sign_in == command && of.signed_in == Some(false)
-            || leaves(of, command) && of.signed_in != Some(false) && known::says_nobody(&of.name)
             || known::is_so(of, command) == Some(false)
+            || leaves(of, command) && of.signed_in != Some(false) && known::says_nobody(&of.name)
     };
     let open = |it: ThingId| nova.desk.thing(it).is_some_and(|it| !it.settled);
     nova.see::<Minute>()
@@ -452,8 +452,8 @@ fn signed(nova: &mut Nova) {
             };
             its && it.signed_in == Some(true)
                 || of_account(it, command) == Some(true)
-                || leaves(it, command) && out
                 || known::is_so(it, command) == Some(true)
+                || leaves(it, command) && out
         }) || known::is_github(command)
             && asked(&nova.desk, Row::GitHub).is_some_and(|(_, it)| it.is == Is::Good);
         let closed = nova.desk.thing(*id).is_none_or(|it| it.settled);
@@ -745,8 +745,8 @@ fn begun(nova: &Nova) -> Option<Vec<String>> {
     let of = |it: &Runs| {
         let is = |of: &&AgentInfo| {
             [&of.sign_in, &of.renew].contains(&&it.command)
-                || leaves(of, &it.command) && known::says_nobody(&of.name)
                 || known::is_so(of, &it.command).is_some()
+                || leaves(of, &it.command) && known::says_nobody(&of.name)
         };
         let own = || agents.iter().find(is).map(|of| of.name.clone());
         Some((it.brings.clone().or_else(own)?, it.terminal))
@@ -775,8 +775,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     let (due, end) = nova.see::<Looks>().0?;
     let clock = nova.clock;
     // Nothing comes about while it is the person who is asked.
-    let looks = stuck(nova) && !asks_what(nova) || signing(nova) || change::runs(nova) || control::waits(nova);
-    if clock >= end || !looks {
+    let waits = stuck(nova) && !asks_what(nova) || signing(nova) || change::runs(nova) || control::waits(nova);
+    if clock >= end || !waits {
         nova.my::<Looks>().0 = None;
         return None;
     }

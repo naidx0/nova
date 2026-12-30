@@ -1411,7 +1411,7 @@ fn rows(s: &Screen) -> Vec<String> {
     of_rows(s, "aria-label")
 }
 
-fn hears(s: &Screen, words: &str) -> bool {
+pub fn hears(s: &Screen, words: &str) -> bool {
     rows(s).iter().any(|it| it == words)
 }
 
