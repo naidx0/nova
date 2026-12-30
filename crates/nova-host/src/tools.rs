@@ -7,9 +7,9 @@
 use crate::{
     Core, Host, acts, can, copies, decisions, errands, foreign, goals, health,
     history::History,
-    library, memory, opened, own, plans, rooms, routines,
+    library, memory, opened, own, picks, plans, rooms, routines,
     show::show,
-    turn::Order,
+    turn::{self, Order},
     visits,
     whereabouts::{self, Around},
     windows::WindowCall,
@@ -788,8 +788,8 @@ impl Host {
                 self.takes_all(thing).await.map(only)
             }
             Want::Say { to, take: true, .. } => self.takes_over(thing, &to).await.map(only),
-            Want::Say { to, words, when, wait, wake, .. } => {
-                self.tell_other(active_call()?, &to, &words, (when, wait, wake)).await.map(only)
+            Want::Say { to, words, when, wait, wake, model, .. } => {
+                self.tell_other(active_call()?, &to, &words, (when, wait, wake), given(model)).await.map(only)
             }
             Want::Start { .. } => self.start_other(active_call()?, it.want).map(only),
             Want::Plan { .. } => self.plan(thing, it.id, it.want).map(only),
@@ -2119,6 +2119,7 @@ impl Host {
         to: &str,
         text: &str,
         (when, wait, wake): (Hurry, bool, bool),
+        model: Option<String>,
     ) -> Result<String> {
         let (thing, item) = (who.thing, ItemId(who.call));
         // What to answer, and to whom the call holds the line.
@@ -2129,6 +2130,14 @@ impl Host {
                 None => self.hears(w, &me, to, when == Hurry::Instead)?,
             };
             let name = title(&to);
+            let mut orders = vec![];
+            if let Some(model) = &model {
+                let (text, order) = self.switches(w, &me, &to, model, (item, text, when == Hurry::Instead))?;
+                orders.extend(order);
+                if let Some(text) = text {
+                    return Ok(((text, None), orders));
+                }
+            }
             if to.id == me.thing.id {
                 return refuse(NoCode::Invalid, "This session is you.");
             }
@@ -2157,8 +2166,7 @@ impl Host {
                     format!("{name} is settled: the person is done with it. Do not ask it; read tells what it came to. Only if nobody else can know, say it with wake."),
                 );
             }
-            let mut orders = vec![];
-            if when == Hurry::Instead && to.busy() {
+            if when == Hurry::Instead && to.busy() && model.is_none() {
                 orders.extend(acts::perform(w, &Act::Stop { thing: to.id }, Who::Me, self.nova, true, |name| {
                     self.has(name)
                 })?);
@@ -2179,7 +2187,8 @@ impl Host {
             if hops > HOPS {
                 return Ok(((too_often(w, &me, &to, item, text)?, None), vec![]));
             }
-            let how = if when == Hurry::Now { How::Now } else { How::Next };
+            // Behind a switch at once they go into what the new one goes on with.
+            let how = if when == Hurry::Now || model.is_some() { How::Now } else { How::Next };
             orders.extend(acts::say(w, to.id, item, text, &[], None, Who::Agent(me.thing.id), how, |name| {
                 self.has(name)
             })?);
@@ -2212,6 +2221,48 @@ impl Host {
                 title(&to)
             ),
         })
+    }
+
+    /// Another model answers in a helper of this session from its next turn, or goes on there `at_once`. Without words that is
+    /// all, and it says what became of it.
+    fn switches(
+        &self,
+        w: &mut Write,
+        me: &Me,
+        to: &Thing,
+        model: &str,
+        (item, text, at_once): (ItemId, &str, bool),
+    ) -> Result<(Option<String>, acts::Then)> {
+        let name = title(to);
+        if to.from != Some(me.thing.id) {
+            return refuse(NoCode::Forbidden, format!("{name} is no helper of yours, so its model stays."));
+        }
+        let Kind::Thread { pick: Some(now) } = &to.kind else {
+            return refuse(NoCode::Invalid, "Nobody answers there.");
+        };
+        let pick = self.means(now, model)?;
+        let goes_on = at_once && (w.turn(to.id)?.is_some() || to.limit.is_some());
+        let is = picks::called(&pick);
+        let said = text.trim().is_empty().then(|| {
+            let how =
+                if goes_on { format!("goes on with {is}.") } else { format!("works with {is} from its next turn.") };
+            format!("{name} {how}")
+        });
+        let id = if said.is_some() { item } else { ItemId::new() };
+        // The same call once more.
+        if w.item(item)?.is_some() {
+            return Ok((said, None));
+        }
+        did_as(w, me, id, What::Changed, Some(to.id), &format!("{} to {is}", to.name))?;
+        let act = if at_once {
+            Act::Switch { thing: to.id, pick: pick.clone() }
+        } else {
+            Act::Pick { id: to.id, pick: pick.clone() }
+        };
+        let then = acts::perform(w, &act, Who::Agent(me.thing.id), self.nova, true, |name| self.has(name))?;
+        // Nobody else is to answer what waits there.
+        let moves = !at_once && turn::waits_for(w, to.id, &pick)?;
+        Ok((said, then.or_else(|| moves.then_some((to.id, Order::Look)))))
     }
 
     /// The same for all its helpers that are done, one after the other: what clashes holds up none of the others.
@@ -2841,6 +2892,15 @@ impl Host {
         let others = || self.agents.iter().map(|it| it.name()).filter(|name| *name != pick.agent);
         let other = |name: &str| ModelInfo::meant(models.get(name)?, Pick { agent: name.into(), ..pick.clone() });
         if let Some(it) = others().filter(|_| !named).find_map(other) {
+            return Ok(it);
+        }
+        let pool = |name: &str| models.get(name).and_then(|all| picks::nearly(all, model).map(|it| it.id.clone()));
+        let near = pool(&pick.agent).map(|id| (pick.agent.clone(), id));
+        let near = near.or_else(|| others().filter(|_| !named).find_map(|name| Some((name.to_owned(), pool(name)?))));
+        if let Some((agent, id)) = near
+            && let Some(all) = models.get(&agent)
+            && let Some(it) = ModelInfo::meant(all, Pick { agent, model: Some(id), effort: pick.effort.clone() })
+        {
             return Ok(it);
         }
         // Claude Code calls one "haiku" and takes its whole name as well.

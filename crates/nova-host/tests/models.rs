@@ -184,10 +184,10 @@ async fn nobody_switches_the_model_of_a_session_that_is_no_helper_of_theirs() {
         let said = d.uses("say", json!({"to": to, "model": "sonnet", "words": "say hello"})).await;
         assert!(said.contains("is no helper of yours, so its model stays."), "{said}");
     }
-    let said = d.uses("say", json!({"to": "Mine", "model": "sonnet-99", "words": "say hello"})).await;
+    let said = d.uses("say", json!({"to": "Mine", "model": "mistral", "words": "say hello"})).await;
     assert!(
         said.contains(
-            "claude has no model sonnet-99. It has: opus (low, medium, high); sonnet (low, medium, high); haiku."
+            "claude has no model mistral. It has: opus (low, medium, high); sonnet (low, medium, high); haiku."
         ),
         "{said}"
     );
