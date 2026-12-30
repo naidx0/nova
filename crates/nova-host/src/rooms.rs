@@ -13,8 +13,8 @@ use crate::{
 };
 use nova_link::Line;
 use nova_model::{
-    Act, Body, Do, Down, How, Item, ItemId, Kind, Mark, Ms, No, NoCode, Outcome, Person, PersonId, Pick, RoomId, Row,
-    Said, Sent, Thing, ThingId, Who, WorkspaceId,
+    Act, Body, Do, How, Item, ItemId, Kind, Mark, Ms, No, NoCode, Outcome, Person, PersonId, Pick, RoomId, Row, Said,
+    Sent, Thing, ThingId, Who, WorkspaceId,
     rooms::{AGENT, DoRoom, Guest, May, Room, See, Share, Shared, SharedIs, calls},
 };
 use nova_store::{Error, Keep, Result, Store, Write, no};
@@ -472,7 +472,7 @@ impl Host {
                     Err(e) => Outcome::No(crate::failed(e)),
                 }
             };
-            crate::say(&line, &Down::Done { id: it.id, outcome });
+            crate::say_done(&line, it.id, outcome);
         });
     }
 
