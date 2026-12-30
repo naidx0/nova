@@ -777,3 +777,196 @@ fn files_that_two_talks_there_name_each_come_beside_their_own() {
         assert_eq!(beside, [file]);
     }
 }
+
+/// One walk, with the same presses in each version of Nova: what a person sees when a helper on another computer is stopped,
+/// that computer goes away and the work is to go on, when something there waits for a yes, and when they press on a step.
+/// What a version does not have is not pressed, and the picture shows what stands there instead.
+#[test]
+fn pictures_of_a_helper_that_goes_on_elsewhere() {
+    let looks = |s: &mut Screen, name: &str| {
+        for look in ["night", "black"] {
+            s.window.nova.act(|d| d.set("frame", look));
+            s.shots(&format!("go-{name}-{look}"), &[(860.0, 900.0), (1440.0, 900.0)], 700.0);
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.run(400.0);
+    };
+    let book = MemoryLookup::new();
+    let (mut a, off) = screen_that_ends("Desk", &book);
+    let (mut b, road) = joined(&mut a, &book);
+    b.until("whether the other one may, too", |s| !s.all("#yes").is_empty());
+    b.press("#yes");
+    b.until("the question is over", |s| s.says(".yes-done") == "Done");
+    b.run(1_500.0);
+    b.press("#settings-close");
+    b.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let helper = |s: &Screen, of| s.window.nova.desk.helpers_of(of).first().and_then(|it| it.thing);
+
+    // It waits for a window of the Desk.
+    let borrow = "tool borrow {\\\"window\\\": \\\"Invoices\\\", \\\"why\\\": \\\"The numbers are only there.\\\"}";
+    b.say(&format!("tool start {{\"computer\": \"Desk\", \"name\": \"Clerk\", \"words\": \"{borrow}\"}}"));
+    let asks = b.window.nova.here().unwrap();
+    b.until("it is there", |s| helper(s, asks).is_some());
+    let clerk = helper(&b, asks).unwrap();
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(clerk)));
+    b.until("what it asks", |s| s.text().contains("May I use the window \"Invoices\"?"));
+    b.run(1_000.0);
+    looks(&mut b, "yes");
+    b.window.nova.act(|d| d.stop(clerk));
+    b.run(1_000.0);
+
+    // It has four of six parts.
+    let six = "say One costs 1 euro\\nplan +One, Two, Three, Four, Five, Six\\nsay Two costs 2 euros\\nplan +One, +Two, \
+               Three, Four, Five, Six\\nsay Three costs 3 euros\\nplan +One, +Two, +Three, Four, Five, Six\\nsay Four \
+               costs 4 euros\\nplan +One, +Two, +Three, +Four, Five, Six\\nhold";
+    b.press("#new-tab");
+    b.run(400.0);
+    b.say(&format!("tool start {{\"computer\": \"Desk\", \"name\": \"Prices\", \"words\": \"{six}\"}}"));
+    let boss = b.window.nova.here().unwrap();
+    b.until("it is there", |s| helper(s, boss).is_some());
+    let first = helper(&b, boss).unwrap();
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(first)));
+    b.until("four are done", |s| s.text().contains("Four costs 4 euros"));
+    b.run(1_000.0);
+    looks(&mut b, "works");
+    b.window.nova.act(|d| d.stop(first));
+    b.until("it is stopped", |s| s.text().contains("You stopped it."));
+    b.run(1_000.0);
+    looks(&mut b, "stopped");
+    off.send(()).unwrap();
+    b.until("the Desk is away", |s| s.text().contains("Desk is away"));
+    b.run(1_000.0);
+    looks(&mut b, "away");
+    if !b.all("[data-does=\"elsewhere\"]").is_empty() {
+        b.press("[data-does=\"elsewhere\"]");
+        b.run(400.0);
+        b.choose("Laptop");
+        b.until("the rest is done here", |s| {
+            let next = s.window.nova.here().filter(|it| *it != first);
+            next.and_then(|it| s.window.nova.desk.thing(it)).is_some_and(|it| !it.busy() && it.line.contains("Six"))
+        });
+        b.window.nova.act(|d| d.go(nova_desk::View::Thing(first)));
+        b.run(1_000.0);
+    }
+    looks(&mut b, "after");
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(boss)));
+    b.run(1_000.0);
+    looks(&mut b, "session");
+    drop(b);
+
+    // Two steps on a computer that is there: a page with a sign-in, and a window that was lent there.
+    _ = road;
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let (space, talk, page) = ("2".repeat(8), "3".repeat(8), "4".repeat(8));
+    let id = |it: &str| format!("{it}-0000-7000-8000-000000000000");
+    let row = |it: &str, name: &str, kind: nova_model::Kind| {
+        let [it, space] = [it, &space].map(|it| id(it).parse::<uuid::Uuid>().unwrap());
+        let (it, space) = (nova_model::ThingId(it), nova_model::WorkspaceId(space));
+        nova_model::Thing { rev: 1, ..nova_model::Thing::new(it, space, kind, name.into(), 1) }
+    };
+    let thread = row(&talk, "Review", nova_model::Kind::Thread { pick: None });
+    let (talk, url) = (thread.id, "https://bank.example/".to_owned());
+    let bank = row(&page, "Bank", nova_model::Kind::Page { url, profile: nova_model::Profile::Mine });
+    let bank = nova_model::Thing { from: Some(talk), with: Some(talk), ..bank };
+    let project = nova_model::Workspace::new(bank.workspace, "Shop".into(), None, 1);
+    let rows = vec![
+        nova_model::Row::Workspace(nova_model::Workspace { rev: 1, ..project }),
+        nova_model::Row::Thing(thread),
+        nova_model::Row::Thing(bank.clone()),
+    ];
+    let host = nova_model::Host {
+        id: nova_model::HostId::new(),
+        name: "Studio".into(),
+        system: "macos".into(),
+        laptop: false,
+        made: None,
+        version: "1".into(),
+    };
+    let did = |name: &str, thing, leads: Option<String>| {
+        nova_model::Body::Did(nova_model::tools::Did {
+            what: nova_model::tools::What::Read,
+            thing,
+            name: name.into(),
+            no: None,
+            picture: None,
+            sign_in: thing.map(|_| true),
+            set: None,
+            drew: None,
+            said: None,
+            sorted: None,
+            leads,
+            shown: false,
+        })
+    };
+    let bodies = [
+        did("Bank", Some(bank.id), None),
+        did("Order form", None, Some(format!("window:{}", id("55555555")))),
+        nova_model::Body::Words { text: "There it is.".into(), done: true },
+        nova_model::Body::Ended(nova_model::Ended {
+            why: nova_model::Why::Done,
+            took: 34_000,
+            ..nova_model::Ended::default()
+        }),
+    ];
+    let (at, run) = (crate::nova::now() - 600_000, Some(nova_model::RunId::new()));
+    let items = bodies.into_iter().zip(1..).map(|(body, n)| nova_model::Item {
+        id: nova_model::ItemId::new(),
+        thing: talk,
+        n,
+        rev: 5,
+        at: at + n as i64,
+        run,
+        stands: None,
+        body,
+    });
+    let items: Vec<_> = items.collect();
+    s.window.nova.act(|d| {
+        let (start, nova) = (nova_model::StartId::new(), nova_model::ThingId::new());
+        d.link("other");
+        d.hear("other", nova_model::Down::Welcome { protocol: nova_model::PROTOCOL, host, start, nova });
+        d.hear("other", nova_model::Down::Rows { rev: 1, rows, anew: true });
+        for id in 1..99 {
+            let no = nova_model::No { code: nova_model::NoCode::Missing, words: String::new() };
+            d.hear("other", nova_model::Down::Got { id, got: Err(no) });
+        }
+        d.go(nova_desk::View::Thing(talk));
+    });
+    s.run(48.0);
+    s.window.nova.act(|d| {
+        d.hear("other", nova_model::Down::Items { thing: talk, rev: 5, items, older: Some(false), anew: true });
+        d.stand(talk, u64::MAX);
+    });
+    s.run(400.0);
+    s.press(".took");
+    s.run(400.0);
+    for all in [".told-head[aria-expanded=\"false\"]", ".told-quiet"] {
+        if let Some(it) = s.all(all).first().copied() {
+            s.press_with(it, stencil_ui::PointerButton::Primary);
+            s.run(400.0);
+        }
+    }
+    for (step, name) in [("Bank", "page"), ("Order form", "window")] {
+        let lines = s.all(":is(.work-line, .told-line)");
+        let line = lines.into_iter().find(|it| s.window.ui.text_content(*it).contains(step));
+        s.window.nova.asked.clear();
+        s.press_with(line.unwrap_or_else(|| panic!("no {step} in {}", s.text())), stencil_ui::PointerButton::Primary);
+        s.run(100.0);
+        // Studio did it, where it was asked.
+        let asked = s.window.nova.asked.iter().filter_map(|it| {
+            let it = serde_json::to_value(it).unwrap();
+            it["get"]["get"]["show"].is_object().then(|| it["get"]["id"].clone())
+        });
+        if let Some(id) = asked.last() {
+            let got = serde_json::json!({"got": {"id": id, "got": {"Ok": {"shown": null}}}});
+            s.window.nova.hear("other", vec![serde_json::from_value(got).unwrap()]);
+        }
+        s.run(300.0);
+        for look in ["night", "black"] {
+            s.window.nova.act(|d| d.set("frame", look));
+            s.shots(&format!("go-step-{name}-{look}"), &[(860.0, 900.0), (1440.0, 900.0)], 200.0);
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.run(400.0);
+    }
+}
