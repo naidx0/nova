@@ -189,6 +189,88 @@ fn no_letter_of_the_talk_comes_through_what_stands_at_the_box() {
     assert!(said.lines().all(|it| it.contains(": 0 of ")), "{said}");
 }
 
+/// The owner of 0.0.10: in the black look "a dark slab stands behind the row over the box". The row has no ground, and as high
+/// as it is there is nothing but the page from one side of the pane to the other: no word behind it, and none cut off beside it.
+#[test]
+fn the_row_over_the_box_stands_on_the_page_and_no_word_of_the_talk_beside_or_behind_it() {
+    let mut wrong = vec![];
+    for (name, then) in [("holds", "\nhold"), ("streams", "")] {
+        let mut s = middle("\nhold");
+        s.window.ui.set_viewport(900.0, 700.0, 2.0);
+        s.window.ui.add_sheet("bare", ".talk-now > * { visibility: hidden; }");
+        for look in nova_desk::Ground::ALL {
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            s.run(400.0);
+            if then.is_empty() {
+                // Words come into the same answer, and it moves behind the row by some lines.
+                s.wheel(".talk-scroll", 7.0);
+            }
+            let row = s.one(".talk-now");
+            let own = s.window.ui.node(row).style().computed.color(Property::BackgroundColor).a();
+            let ([x, _, w, _], [_, y, _, h]) = (s.rect(s.one(".talk")), s.rect(row));
+            let image = s.image();
+            s.shot(&format!("row-{name}-{}", look.key()));
+            let page = crate::start::page_ground(look);
+            let off = crate::tests::dots(&image, [x, y, w, h]).iter().filter(|it| it.0[0].abs_diff(page) > 1).count();
+            if off > 0 || own > 0.0 {
+                wrong
+                    .push(format!("{name}, {look:?}: {off} dots at the row are not the page, its own ground is {own}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The words of a talk stand in one column, with the row and the box over them. Whoever presses along the row, also between
+/// two things in it, is at none of what lies behind: "its Copy button least of all".
+#[test]
+fn a_press_along_the_row_over_the_box_reaches_nothing_that_lies_behind_it() {
+    let works = {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(900.0, 700.0, 1.0);
+        send(&mut s, "say The first receipt comes back.".into());
+        s.until("the first answer", |s| {
+            s.says(".answer").contains("comes back") && s.window.nova.desk.running().is_empty()
+        });
+        send(&mut s, format!("say {}\nhold", "One line of the second answer.\\n\\n".repeat(40)));
+        s.until("the second one", |s| s.says(".answer").len() > 1000 && !s.all(".talk-now").is_empty());
+        s
+    };
+    let nova = {
+        let mut s = novas(false);
+        let nova = s.window.nova.desk.nova().unwrap();
+        let page = crate::pages::tests::left_there(&mut s, nova, &["https://shop.example/"])[0];
+        s.window.nova.act(|d| d.put_behind(page));
+        s
+    };
+    for (name, mut s, talk) in [("works", works, ".talk"), ("nova", nova, ".messenger")] {
+        s.run(900.0);
+        let row = s.one(&format!("{talk} .talk-now"));
+        // The Copy of an answer comes right behind the row.
+        let copy = s.all(&format!("{talk} .told-copy"))[0];
+        let ((_, from), (_, to)) = (s.middle(copy), s.middle(row));
+        s.wheel(&format!("{talk} .talk-scroll"), from - to);
+        s.run(600.0);
+        let ((x, at), [left, y, wide, high]) = (s.middle(copy), s.rect(s.one(&format!("{talk} .box-above"))));
+        assert!((at - to).abs() < 4.0, "{name}: Copy at {at}, the row at {to}");
+        while s.clipboard().is_some() {}
+        let mut lit = vec![];
+        let steps = (0..(wide / 9.0) as usize).map(|n| left + 2.0 + n as f32 * 9.0).chain([x]);
+        for (x, y) in steps.flat_map(|x| [y + 1.0, at, y + high + 4.0].map(|y| (x, y))) {
+            let hit = s.window.ui.hit_test(x, y).unwrap();
+            if s.window.ui.closest(hit, ".talk-scroll").is_some() {
+                lit.push((x as i32, y as i32));
+            }
+            // What is in the row does what it says. All between is for nothing.
+            if s.window.ui.closest(hit, "button, .box").is_none() {
+                s.press_at(x, y, stencil_ui::PointerButton::Primary);
+                assert_eq!(s.clipboard(), None, "{name}: copied at {x}, {y}");
+            }
+        }
+        assert!(lit.is_empty(), "{name}: the talk behind takes the pointer at {lit:?}");
+    }
+}
+
 /// At Nova's own box, where nothing fades before it, it lay half on the box.
 #[test]
 fn the_way_back_to_the_end_stands_right_over_the_box() {
