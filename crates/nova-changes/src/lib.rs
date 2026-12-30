@@ -2,7 +2,7 @@
 //!
 //! `repo` remembers how a folder looked, `patch` says what is different between two such moments, `lines` who wrote what,
 //! `steps` what that means, `edit` makes the bytes of a file with some lines put back, `act` does what the person asks,
-//! `out` commits and sends.
+//! `out` commits and sends, `noted` writes down what is remembered.
 //! All work goes through git's own program. Everything here may take long: call it where nothing waits for it.
 
 mod act;
