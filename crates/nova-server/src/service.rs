@@ -45,17 +45,24 @@ fn lingers(nova: &Nova) -> PathBuf {
     nova.data().join("lingers")
 }
 
+/// By the number of the user: without it the system asks who is signed in here, and after `su` that is nobody.
 fn lets_it_stay(nova: &Nova) -> bool {
     let is = || {
         let said =
             nova_first::output(Command::new("loginctl").args(["show-user", "--property=Linger", "--value"]).arg(me()));
         said.is_ok_and(|it| it.stdout.starts_with(b"yes"))
     };
-    is() || asks("loginctl", &["enable-linger"]) && is() && fs::write(lingers(nova), "").is_ok()
+    is() || asks("loginctl", &["enable-linger", &me()]) && is() && fs::write(lingers(nova), "").is_ok()
 }
 
 fn me() -> String {
     rustix::process::getuid().as_raw().to_string()
+}
+
+/// What somebody with more rights can do about it that it does not start by itself.
+pub fn more() -> Option<String> {
+    let it = file().is_some() && Path::new("/run/systemd/system").is_dir();
+    it.then(|| format!("Somebody who may use sudo can change that: sudo loginctl enable-linger {}", me()))
 }
 
 /// Whether it starts again with this computer.
@@ -102,7 +109,7 @@ pub fn goes(nova: &Nova) {
     let _ = fs::remove_file(file);
     let _ = user(&["daemon-reload"]);
     if lingers(nova).exists() {
-        let _ = asks("loginctl", &["disable-linger"]);
+        let _ = asks("loginctl", &["disable-linger", &me()]);
         let _ = fs::remove_file(lingers(nova));
     }
 }
