@@ -497,11 +497,51 @@ mod tests {
 
         // Whoever sees all gets all of this.
         let (got, space) = row(0, &was);
-        assert_eq!((&got.kind, &got.name, &got.asked), (&was.kind, &was.name, &was.asked));
+        assert_eq!((&got.name, &got.asked), (&was.name, &was.asked));
+        // Who answers, but not with which sign-in of the owner.
+        let bare = Pick { agent: "claude".into(), model: Some("opus".into()), effort: Some("high".into()) };
+        assert_eq!((got.kind, got.answers), (Kind::Thread { pick: Some(bare.clone()) }, Some(bare)));
         assert_eq!((got.mark, got.limit, got.made, got.touched), (was.mark, was.limit, 1, CAME - 1));
-        assert_eq!((got.times, got.answers, space), (was.times, was.answers, Some(1)));
+        assert_eq!((got.times, space), (was.times, Some(1)));
         assert_eq!((got.role, got.steps, got.part, got.did, got.again), (was.role, 7, was.part, was.did, was.again));
         assert_eq!(got.on, None, "that is not of before, it is of the owner");
+    }
+
+    /// How many sign-ins the owner has, and with which one a turn went, is theirs. Agent and model are not.
+    #[test]
+    fn no_item_tells_a_guest_which_sign_in_answered() {
+        use nova_model::{Ended, Pick, Said, Sent, Why};
+        let thing = ThingId::new();
+        let pick = Pick { agent: "claude@2".into(), model: Some("opus".into()), effort: Some("high".into()) };
+        let said = Said {
+            by: Who::Me,
+            text: "Hello".into(),
+            files: vec![],
+            pick: Some(pick.clone()),
+            sent: Sent::Taken,
+            answers: vec![],
+            left_out: false,
+            chosen: vec![],
+        };
+        let ended = Ended {
+            why: Why::Done,
+            took: 1,
+            spent: None,
+            model: Some("opus".into()),
+            agent: "claude@2".into(),
+            wrote: vec![],
+            made: vec![],
+            sites: vec![],
+            goes_on: None,
+            steered: None,
+            offers: None,
+        };
+        let item = |body| Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body };
+        let all = vec![item(Body::Said(said)), item(Body::Speaks(pick)), item(Body::Ended(ended))];
+        let (_, items) = guest(thing, 1).items(all);
+        let words = serde_json::to_string(&items).unwrap();
+        assert!(!words.contains("claude@2"), "{words}");
+        assert_eq!((words.matches("claude").count(), words.matches("opus").count()), (3, 3), "{words}");
     }
 
     #[test]
