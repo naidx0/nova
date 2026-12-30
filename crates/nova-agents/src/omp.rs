@@ -316,8 +316,9 @@ const OF_NOVA: [&str; 4] = ["model", "switch", "modelpreset", "session"];
 const FOR_THE_TALK: &str = "for this session";
 /// Its tool for a browser of its own.
 const ITS: &str = "browser";
-/// Its tools that change files or run something. The person can have switched on that it uses the computer.
-const CHANGES: [&str; 7] = ["bash", "eval", "browser", "computer", "write", "edit", "ast_edit"];
+/// Its tools that change files or run something. The person can have switched on that it uses the computer. Its helpers ask
+/// nobody, whatever they do.
+const CHANGES: [&str; 8] = ["bash", "eval", "browser", "computer", "write", "edit", "ast_edit", "task"];
 
 /// With nobody there, or with others: nothing of what the person wrote, allowed or added for themselves, and nothing that
 /// the folder brings to run. Its helpers have no way to ask, so all they do would be refused: it works without them.
