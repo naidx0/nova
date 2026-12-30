@@ -909,8 +909,11 @@ async fn sent_now_out_of_the_waiting_ones_it_does_not_wait_for_the_step_that_run
         if name == "a" {
             assert_eq!(p.hear().await, Tell::TakeBack { key: key.clone() });
             p.tell(Event::Steered { key, taken: false }).await;
+            assert_eq!(p.hear().await, Tell::Stop);
+        } else {
+            assert_eq!(p.hear().await, Tell::Stop);
+            p.tell(Event::Steered { key, taken: false }).await;
         }
-        assert_eq!(p.hear().await, Tell::Stop, "{name}");
         p.end(first, Why::Stopped).await;
         let told = p.hear().await;
         let Tell::Say { key, text, .. } = told else { panic!("{name}: {told:?}") };
