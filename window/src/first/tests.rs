@@ -116,6 +116,7 @@ fn one_press_brings_the_agent_and_its_sign_in_and_then_the_box_is_there() {
     assert_eq!(s.window.ui.focused(), Some(field), "one can say what to do");
     assert_eq!(s.says(".now-ready"), "Codex is ready");
     assert_eq!(s.rect(s.one(".now-ready"))[1], line);
+    assert!(s.all("#adds-plan").is_empty(), "there is no second plan for it");
     assert!(s.rect(s.one(".now-ready"))[1] < s.rect(s.one(".box"))[1]);
     s.say("say One");
     s.until("an answer", |s| s.says(".answer").contains("One"));
@@ -315,6 +316,7 @@ fn omp_comes_while_one_chooses_what_it_is_to_use() {
     assert!(s.says(".minute-does").starts_with("Installing OMP"), "{}", s.says(".minute"));
     s.press("#uses-xai-oauth");
     assert_eq!(minute(&s), ["Installing OMP", "Another plan"]);
+    assert_eq!(s.says(".minute-why"), "About 400 MB", "why that takes its time");
     // It is taken back, and OMP comes all the same.
     s.press(".minute-other");
     assert_eq!((minute(&s).len(), s.all(".pane.install-output .term").len()), (USES.len(), 1));
@@ -336,6 +338,35 @@ fn omp_comes_while_one_chooses_what_it_is_to_use() {
     assert_eq!(s.says(".now-ready"), "OMP is ready");
     s.say("say One");
     s.until("an answer", |s| s.says(".answer").contains("One"));
+}
+
+/// It takes all plans, and the first minute brings one. The next one was three presses away, behind Connections.
+#[test]
+fn the_next_plan_of_omp_is_under_the_box_until_the_first_session() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let (gpt, opus) = ("openai-codex/gpt-6.2-sol", "anthropic/claude-opus-5-6");
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(data, &omp(Some("19.9.0"), &[gpt]));
+    });
+    s.until("who can answer", |s| s.says(".now-ready") == "OMP is ready");
+    s.press("#adds-plan");
+    s.run(300.0);
+    let menu = s.all(".pop:not(.closing) .mi");
+    let says = menu[..2].iter().map(|it| s.window.ui.text_content(*it)).collect::<Vec<_>>();
+    assert_eq!(says, ["ChatGPTSigned in", "ClaudeYour plan"]);
+    s.press_with(menu[1], stencil_ui::PointerButton::Primary);
+    s.until("the sign-in", |s| typed(s).contains("\nWelcome anthropic\n"));
+    let folder = s.folder().to_owned();
+    agents(&folder, &omp(Some("19.9.0"), &[gpt, opus]));
+    s.window.window_focus(true);
+    s.until("its terminal goes", |s| s.all(".term").is_empty());
+    assert_eq!(s.all("#adds-plan").len(), 1, "there may be a third one");
+    s.say("say One");
+    s.until("an answer", |s| s.says(".answer").contains("One"));
+    s.press("#new-tab");
+    s.run(300.0);
+    assert!(!s.all(".kinds").is_empty() && s.all("#adds-plan").is_empty(), "one knows the way by now");
 }
 
 /// Its installer may be done before anybody said it. Then nothing is typed and nothing went wrong.
@@ -1078,6 +1109,14 @@ fn pictures() {
     let mut s = Screen::with(|data| agents(data, &codex(true)));
     s.until("who can answer", |s| !s.says(".now-ready").is_empty());
     shows(&mut s, "ready");
+    let mut s = Screen::with(|data| {
+        nobody(data);
+        agents(data, &omp(Some("19.9.0"), &["openai-codex/gpt-6.2-sol"]));
+    });
+    s.until("who can answer", |s| !s.all("#adds-plan").is_empty());
+    shows(&mut s, "ready-omp");
+    let mut s = Screen::with(|data| agents(data, &codex(true)));
+    s.until("who can answer", |s| !s.says(".now-ready").is_empty());
     s.say("say One");
     s.until("an answer", |s| s.says(".answer").contains("One"));
     std::fs::write(s.folder().join("signed-out"), "").unwrap();

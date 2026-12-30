@@ -373,6 +373,23 @@ mod tests {
         }
     }
 
+    /// Windows PowerShell draws a bar for each piece that comes, and the download waits for that. The installers of the others
+    /// switch it off themselves. That of OMP does not, and it brings the most.
+    #[cfg(windows)]
+    #[test]
+    fn omp_comes_without_the_bar_that_holds_up_its_download() {
+        let place = tempfile::tempdir().unwrap();
+        let script = place.path().join("install.ps1");
+        // It loads in a function, as that of OMP does.
+        std::fs::write(&script, "function Loads { \"the bar: $ProgressPreference\" }\nLoads\n").unwrap();
+        let line = known("omp").unwrap().windows;
+        let line = line.replace("irm https://omp.sh/install.ps1", &format!("Get-Content -Raw '{}'", script.display()));
+        // Nova types it into a PowerShell, which reads it first.
+        let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &line]).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(said.contains("the bar: SilentlyContinue"), "{line}: {said} {}", String::from_utf8_lossy(&out.stderr));
+    }
+
     /// The terminal in which it runs is folded, and what Nova types next is the sign-in.
     #[cfg(unix)]
     #[test]
