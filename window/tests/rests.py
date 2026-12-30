@@ -9,8 +9,10 @@ One Nova of each program, a pretended agent, and the clocks that people have (th
     ms         milliseconds of one processor, from the cycles that Windows counts for each program
     woken      how often Windows gave a processor to one of its threads
     writes     how often it handed something to the disk or to a pipe, and `KB` how much
+
+Under each stand its threads that were woken most, by the name that they have, with the same two numbers.
 """
-import ctypes, json, os, pathlib, sys, time
+import ctypes, json, os, pathlib, struct, sys, time
 
 import psutil
 from hidden import Control, kernel, user, w
@@ -19,6 +21,8 @@ for f, a, r in [
     (kernel.OpenProcess, [w.DWORD, w.BOOL, w.DWORD], w.HANDLE), (kernel.CloseHandle, [w.HANDLE], w.BOOL),
     (kernel.QueryProcessCycleTime, [w.HANDLE, w.LPVOID], w.BOOL), (user.DestroyWindow, [w.HWND], w.BOOL), (user.ShowWindow, [w.HWND, ctypes.c_int], w.BOOL),
     (user.CreateWindowExW, [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, *[ctypes.c_int] * 4, w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID], w.HWND),
+    (kernel.OpenThread, [w.DWORD, w.BOOL, w.DWORD], w.HANDLE), (kernel.QueryThreadCycleTime, [w.HANDLE, w.LPVOID], w.BOOL),
+    (kernel.GetThreadDescription, [w.HANDLE, w.LPVOID], ctypes.c_long), (kernel.LocalFree, [w.LPVOID], w.LPVOID),
     (user.PeekMessageW, [w.LPVOID, w.HWND, w.UINT, w.UINT, w.UINT], w.BOOL), (user.DispatchMessageW, [w.LPVOID], w.LPARAM),
 ]:
     f.argtypes, f.restype = a, r
@@ -44,6 +48,31 @@ def pace():
 def counts(it):
     io = it.io_counters()
     return {"ms": cycles(it.pid), "woken": it.num_ctx_switches().voluntary, "writes": io.write_count, "KB": io.write_bytes / 1000}
+
+
+def threads(pid):
+    """Each thread of it: its name, how often it was given a processor, and its cycles."""
+    size, needs = 1 << 20, w.ULONG()
+    while True:
+        room = ctypes.create_string_buffer(size)
+        said = ctypes.windll.ntdll.NtQuerySystemInformation(5, room, size, ctypes.byref(needs)) & 0xFFFFFFFF
+        if said != 0xC0000004: break
+        size *= 2
+    if said: raise SystemExit(f"Windows does not say which threads there are: {said:#x}")
+    at, all = 0, {}
+    while True:
+        # SYSTEM_PROCESS_INFORMATION has 256 bytes, and behind it one SYSTEM_THREAD_INFORMATION of 80 for each thread.
+        behind, many = struct.unpack_from("<II", room, at)
+        if struct.unpack_from("<Q", room, at + 80)[0] == pid:
+            for one in range(at + 256, at + 256 + 80 * many, 80):
+                tid, woken = struct.unpack_from("<Q", room, one + 48)[0], struct.unpack_from("<I", room, one + 64)[0]
+                if not (handle := kernel.OpenThread(0x0800, False, tid)): continue
+                name, took = ctypes.c_wchar_p(), ctypes.c_uint64()
+                if kernel.GetThreadDescription(handle, ctypes.byref(name)) >= 0: said = name.value; kernel.LocalFree(name)
+                kernel.QueryThreadCycleTime(handle, ctypes.byref(took)); kernel.CloseHandle(handle)
+                all[tid] = (said or "-", woken, took.value)
+        if not behind: return all
+        at += behind
 
 
 def engine(at, window):
@@ -87,8 +116,10 @@ def rest(programs, seconds, states):
             if state == "terminal": presses(win.port, 'click "#new-tab"', 'click "#new-terminal"')
             if state == "server":
                 presses(win.port, 'click "#new-tab"', 'click ".pane.on .talk .field"', f'commit "serve {pathlib.Path(sys.executable).as_posix()} -m http.server 0 --bind 127.0.0.1"', "key Enter")
-            time.sleep(25)
+            # Half a minute after the last hand the window itself rests (`window/src/pace.rs`).
+            time.sleep(45)
             them = {"engine": engine(at, win.pid), **({"window": psutil.Process(win.pid)} if win.pid else {})}
+            had = {who: threads(it.pid) for who, it in them.items()}
             began, was = time.time(), {who: counts(it) for who, it in them.items()}
             while time.time() - began < seconds:
                 # It has a place on this thread, so this thread has to hear what Windows says to it.
@@ -101,6 +132,10 @@ def rest(programs, seconds, states):
                 row = {key: (now[key] - was[who][key]) / hours / (ms if key == "ms" else 1) for key in SHOWN}
                 rows.append((state, who, program.name, row))
                 print(f"{state:10}{who:8}{program.name:8}" + " ".join(f"{key} {row[key]:,.0f}" for key in SHOWN), flush=True)
+                # One that ended meanwhile is in no list, and one that began has all that it did in it.
+                each = [(name, woken - had[who].get(tid, (0, 0, 0))[1], took - had[who].get(tid, (0, 0, 0))[2]) for tid, (name, woken, took) in threads(it.pid).items()]
+                for name, woken, took in sorted(each, key=lambda it: -it[1])[:6]:
+                    if woken: print(f"{'':12}{name[:28]:30}ms {took / hours / ms:,.0f} woken {woken / hours:,.0f}", flush=True)
         if win.pid: win.end()
     print(f"\nOne hour in which nobody does anything, counted for {seconds} s each. {len(psutil.pids())} programs ran there.")
     print(f"{'':26}" + "".join(f"{it:>12}" for it in SHOWN))
