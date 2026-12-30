@@ -1430,9 +1430,13 @@ impl Worker {
                     && live.accepted.is_none_or(|at| at <= Instant::now())
             };
             // Somebody was told that it waits for a command. That has ended, and it may wake now with what came of it.
-            let owes = self.live.as_ref().is_some_and(|live| live.left.is_none_or(|left| left == 0))
-                && Instant::now() < wakes
-                && host.write(Keep::Soon, |w| tools::owes(w, thing)).unwrap_or(false);
+            // Something else may run on, say a server.
+            let none = self.live.as_ref().is_some_and(|live| live.left.is_none_or(|left| left == 0));
+            let owes = |w: &mut Write| {
+                let over = none || w.thing(thing)?.is_some_and(|it| it.commands.is_empty());
+                Ok(over && tools::owes(w, thing)?)
+            };
+            let owes = self.live.is_some() && Instant::now() < wakes && host.write(Keep::Soon, owes).unwrap_or(false);
             if helps && !owes && self.live.as_ref().is_some_and(over) && self.orders.is_empty() {
                 self.let_go();
             }
@@ -1463,7 +1467,10 @@ impl Worker {
                     Some(Order::Ends(all)) => self.ends(all),
                     Some(_) => {}
                     None if self.stays() => {}
-                    None => return false,
+                    None => {
+                        host.nothing_comes(thing);
+                        return false;
+                    }
                 }
                 continue;
             }
@@ -3471,6 +3478,10 @@ fn background_call(host: &Arc<Host>, live: &mut Live, thing: ThingId, part: &str
     let unseen = call.state == CallState::Running && call.result == nova_model::COMMAND_UNSEEN;
     if (call.state == CallState::Running && !unseen) || call.tool != Tool::Run {
         return host.write(Keep::Soon, |w| {
+            // Stop did not end it, so whoever waits for it waits.
+            if call.result == nova_model::NOT_ENDED {
+                crate::commands::stop(w, id.0, false)?;
+            }
             if call.tool == Tool::Run && call.result.is_empty() {
                 crate::commands::visible(w, id.0)?;
             }

@@ -255,11 +255,13 @@ pub fn perform(
                 // Its helpers are away with it, so nothing of them is asked any more either.
                 let all = jobs::with_helpers(w, *id)?;
                 all.iter().try_for_each(|it| tools::owed_no_more(w, *it))?;
-                for it in all {
+                for it in all.iter().copied() {
                     crate::commands::cancel_for(w, it, "is done")?;
                     decisions::helped(w, it)?;
                     decisions::learn::settles(w, it)?;
                 }
+                // Who is not away with it and was told that it waits hears that this is over.
+                all.iter().try_for_each(|it| tools::says_no_more(w, *it, "is done"))?;
             }
             if thing_of(w, *id)?.is_thread() {
                 jobs::settled(w, *id, *settled)?;
@@ -278,8 +280,9 @@ pub fn perform(
                 turn::disallow(w, id)?;
                 foreign::forget(w, id)?;
                 all.extend(w.started_by(id)?.into_iter().filter(|it| it.inside).map(|it| it.id));
-                crate::commands::cancel_for(w, id, "is done")?;
                 tools::owes_no_more(w, id)?;
+                crate::commands::cancel_for(w, id, "is done")?;
+                crate::commands::forget(w, id)?;
                 w.delete_thing(id)?;
             }
             return Ok(Some((*id, Order::Leave)));
@@ -420,7 +423,7 @@ pub fn perform(
                     let still = "Nova cannot stop what still runs here.";
                     return refuse(NoCode::Late, if row.waits() { still } else { "Nothing is running here." });
                 }
-                crate::commands::cancel_for(w, *thing, crate::commands::STOPPED)?;
+                all.iter().try_for_each(|id| crate::commands::stop(w, *id, true))?;
                 return Ok(Some((*thing, Order::Ends(all))));
             }
             turn::nobody_goes_on(w, *thing)?;
@@ -444,7 +447,8 @@ pub fn perform(
                 }
                 // No turn will end to withdraw the queue. A later message gets its own chance.
                 let open = w.unfinished(*thing)?;
-                let mut rest = open.is_empty();
+                // A command that it left ends by itself, with or without it.
+                let mut rest = open.iter().all(|it| matches!(&it.body, Body::Call(call) if call.behind));
                 for item in open {
                     if matches!(&item.body, Body::Said(said) if said.sent == Sent::Waiting) {
                         // A retry can still point at the previous attempt's end.
@@ -454,6 +458,7 @@ pub fn perform(
                 }
                 if rest {
                     rests(w, *thing)?;
+                    tools::says_no_more(w, *thing, "was stopped by the person")?;
                 }
                 return Ok(Some((*thing, Order::Stop)));
             }
@@ -480,7 +485,7 @@ pub fn perform(
             if thing_of(w, *thing)?.inside {
                 return refuse(NoCode::Invalid, "It is a command of a helper. Stop the one who asked for it.");
             }
-            crate::commands::ended(w, call.0)?;
+            crate::commands::stop(w, call.0, true)?;
             return Ok(Some((*thing, Order::StopCall(*call))));
         }
         Act::Job { thing, .. } => {

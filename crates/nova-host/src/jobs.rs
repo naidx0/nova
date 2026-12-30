@@ -222,6 +222,11 @@ fn causes(w: &Write, thing: ThingId, all: &[&Ran], was: &Causes, seen: Rev) -> R
 }
 
 /// A page that answers there says its title.
+/// By what a session may wait for it.
+fn waited(job: &Job) -> impl Iterator<Item = uuid::Uuid> + use<> {
+    job.call.map(|it| it.0).into_iter().chain(job.terminal.map(|it| it.0))
+}
+
 fn title(port: u16) -> Option<String> {
     let doors = [SocketAddr::from(([127, 0, 0, 1], port)), SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port))];
     let mut line = doors.iter().find_map(|it| TcpStream::connect_timeout(it, Duration::from_millis(200)).ok())?;
@@ -371,7 +376,9 @@ impl Host {
         if !std::mem::replace(&mut known.read, true) {
             known.jobs.clone_from(&kept);
         }
-        known.ends.retain(|_, (until, _)| *until > Instant::now());
+        // Nothing could end these. They run on, and whoever waits for them waits.
+        let stay: Vec<_> = known.ends.iter().filter(|(_, it)| it.0 <= Instant::now()).map(|(id, _)| *id).collect();
+        known.ends.retain(|id, _| !stay.contains(id));
         let mut jobs: Vec<Job> = vec![];
         let mut ran = HashMap::new();
         for (it, terminal) in all {
@@ -463,6 +470,10 @@ impl Host {
             .into_iter()
             .filter(|it| known.pages.get(it).is_none_or(|(page, times)| page.is_none() && *times < 5))
             .collect();
+        let stay: Vec<_> = known.jobs.iter().filter(|it| stay.contains(&it.id)).flat_map(waited).collect();
+        if !stay.is_empty() {
+            let _ = self.write(Keep::Soon, |w| stay.iter().try_for_each(|id| crate::commands::stop(w, *id, false)));
+        }
         if !over.is_empty() {
             let _ = self.write(Keep::Soon, |w| over.iter().try_for_each(|id| w.keep::<Job>(STOPPED, id.0, None)));
         }
@@ -533,11 +544,8 @@ impl Host {
             if self
                 .write(Keep::Disk, |w| {
                     ends.iter().try_for_each(|it| {
-                        if let Some(call) = it.call {
-                            crate::commands::ended(w, call.0)?;
-                        }
-                        if let Some(term) = it.terminal {
-                            crate::commands::cancel(w, term.0)?;
+                        for id in waited(it) {
+                            crate::commands::stop(w, id, true)?;
                         }
                         w.keep(STOPPED, it.id.0, Some(it))
                     })
@@ -581,6 +589,9 @@ impl Host {
         let mut told = vec![];
         while let Some(it) = work.join_next().await {
             let Ok((over, was)) = it else { continue };
+            if over {
+                let _ = self.write(Keep::Disk, |w| waited(&was).try_for_each(|id| crate::commands::ended(w, id)));
+            }
             let known = &mut *self.jobs();
             if let Some(job) = known.jobs.iter_mut().find(|it| it.id == was.id) {
                 if over {

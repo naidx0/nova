@@ -273,7 +273,11 @@ pub fn turn_ends(w: &mut Write, nova: ThingId, run: RunId, from: Ms) -> Result<(
     for (id, words) in brought {
         let Some(it) = w.errand(id)?.filter(|it| it.state == Stands::AtIt && it.touched < w.now) else { continue };
         let thing = it.thing.map_or(Ok(None), |thing| w.thing(thing))?;
-        let busy = thing.as_ref().is_some_and(Thing::busy);
+        // Or it owes the last answer still, because something runs on there.
+        let busy = match &thing {
+            Some(it) => it.busy() || crate::tools::owes(w, it.id)?,
+            None => false,
+        };
         let words = thing.filter(|_| several).map_or(words, |it| it.line);
         // A question is for the person, and only Nova knows whether it waits with it.
         if !busy && !words.trim().is_empty() && !last.trim_end().ends_with('?') {
