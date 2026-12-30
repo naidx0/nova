@@ -163,3 +163,47 @@ async fn a_model_that_only_that_computer_has_is_not_refused_here() {
     until(&mut near, "an answer", |s| answers(s) != before).await;
     assert!(!answers(&near).contains("no model"), "{}", answers(&near));
 }
+
+const BOTH: [&[&str]; 2] = [&["opus", "sonnet"], &["opus", "sonnet"]];
+
+/// That computer has just begun, or no window was open on it since: it has not asked its agents yet.
+#[tokio::test]
+async fn a_computer_that_has_just_begun_knows_the_names_of_its_models() {
+    let (mut it, mut near, far) = with_claude(BOTH).await;
+    near.open(it.boss);
+    drop(far);
+    let mut wrong = vec![];
+    for (n, (mut given, (model, effort))) in [
+        (json!({"agent": "claude", "model": "sonnet"}), ("sonnet", None)),
+        (json!({"agent": "claude", "model": "sonnet high"}), ("sonnet", Some("high"))),
+        (json!({"agent": "Claude Sonnet High"}), ("sonnet", Some("high"))),
+        (json!({"agent": "sonnet"}), ("sonnet", None)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        it.ends(1);
+        it.starts(1);
+        let mut far = it.seat(1).await;
+        let name = format!("Till {n}");
+        let said = given.to_string();
+        for (key, is) in [("name", &*name), ("words", "say One"), ("computer", "desk")] {
+            given[key] = json!(is);
+        }
+        let refused = |s: &Seat| answers(s).matches("no agent").count() + answers(s).matches("has no model").count();
+        let before = refused(&near);
+        asks(&mut near, it.boss, &tool("start", given)).await;
+        let over = |s: &Seat| refused(s) > before || answers(s).contains(&format!("\"{name}\" on Desk"));
+        until(&mut near, "an answer", over).await;
+        until_row(&mut near, it.boss, "the boss rests", |it| !it.busy()).await;
+        if refused(&near) > before {
+            wrong.push(format!("{said}: refused: {}", answers(&near).lines().last().unwrap()));
+            continue;
+        }
+        let pick = chosen(&helper(&mut far, it.boss, &name).await).unwrap();
+        if (&*pick.agent, pick.model.as_deref(), pick.effort.as_deref()) != ("claude", Some(model), effort) {
+            wrong.push(format!("{said}: {pick:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
