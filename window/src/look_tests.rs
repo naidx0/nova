@@ -432,6 +432,37 @@ fn filling_in_a_password() {
     });
 }
 
+/// 6: the extension of a password manager that has nothing without its program, before it is added from a file.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_password_manager_that_needs_its_program() {
+    let own = tempfile::tempdir().unwrap();
+    let words = json!({
+        "manifest_version": 3, "name": "KeePassXC-Browser", "version": "1", "host_permissions": ["<all_urls>"],
+        "permissions": ["nativeMessaging", "notifications", "cookies"]
+    });
+    std::fs::write(own.path().join("manifest.json"), words.to_string()).unwrap();
+    let makes = || {
+        let mut s = starts(|_| ());
+        talks(&mut s);
+        page(&mut s);
+        super::web(&mut s.window.nova).extensions.there = true;
+        s
+    };
+    each("06-password", makes, |it| {
+        it.opens(List::Connected);
+        it.to(&["#extension"]);
+        assert!(it.press(&["#extension"]));
+        it.to(&["#extension-file"]);
+        assert!(it.press(&["#extension-file"]));
+        let (_, then) = it.s.window.nova.take_dialogs().pop().expect("a window for files");
+        then(&mut it.s.window.nova, vec![own.path().into()]);
+        it.s.until("it is read", |s| !s.all("[aria-label='Add it, KeePassXC-Browser']").is_empty());
+        it.to(&["[aria-label='Add it, KeePassXC-Browser']"]);
+        it.shot("5-manager");
+    });
+}
+
 /// 7: somebody is new here, with two other browsers.
 #[test]
 #[ignore = "pictures to look at"]
