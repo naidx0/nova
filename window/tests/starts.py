@@ -307,6 +307,13 @@ def slower(rows, kinds):
     return bad
 
 
+def same_picture(out, kinds):
+    """Where the two pictures at rest differ. The meter of the computer in the footer always does, and the caret may."""
+    for kind in kinds:
+        one, other = (Image.open(out / f"{kind}-{name}.png").convert("RGB") for name in ("this", "before"))
+        print(f"{kind:10} picture at rest: {apart(one, other) * 100:.3f} % differs, all of it in {ImageChops.difference(one, other).getbbox()} of {one.size}")
+
+
 def main():
     ask = argparse.ArgumentParser()
     ask.add_argument("exes", nargs="+", type=pathlib.Path)
@@ -352,6 +359,7 @@ def main():
         table(rows, names)
         (out / "rows.json").write_text(json.dumps([[*key, them] for key, them in rows.items()]))
         bad = slower(rows, kinds) if len(programs) == 2 else []
+        if len(programs) == 2: same_picture(out, kinds)
         if ask.why:
             why(programs[0], ask.exes[0].resolve(), "warm")
         if ask.budget and bad: raise SystemExit("TOO SLOW: " + "; ".join(bad))
