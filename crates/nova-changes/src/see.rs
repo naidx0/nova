@@ -51,8 +51,12 @@ pub(crate) fn became(files: &[FileChange]) -> Uuid {
 #[derive(Default)]
 pub(crate) struct Looks(Mutex<Vec<Held>>);
 
+/// A folder, and whether that was a repository. One that got its git later has another book.
+pub(crate) type Of<'a> = (&'a Path, bool);
+
 struct Held {
     root: PathBuf,
+    is_repo: bool,
     id: String,
     asked: (ThingId, Span),
     became: Uuid,
@@ -64,15 +68,21 @@ struct Held {
 /// What was asked for, and what it shows if that is still here.
 type Used = ((ThingId, Span), Option<Arc<Shown>>);
 
+impl Held {
+    fn of(&self) -> Of<'_> {
+        (&self.root, self.is_repo)
+    }
+}
+
 impl Looks {
     fn all(&self) -> MutexGuard<'_, Vec<Held>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Somebody reads in it.
-    fn used(&self, root: &Path, id: &str) -> Option<Used> {
+    fn used(&self, of: Of, id: &str) -> Option<Used> {
         let mut all = self.all();
-        let at = all.iter().position(|it| it.id == id && it.root == root)?;
+        let at = all.iter().position(|it| it.id == id && it.of() == of)?;
         let mut it = all.remove(at);
         it.used = Instant::now();
         let found = (it.asked, it.shown.clone());
@@ -80,17 +90,25 @@ impl Looks {
         Some(found)
     }
 
-    fn put(&self, root: &Path, asked: (ThingId, Span), shown: &Arc<Shown>) {
+    fn put(&self, of: Of, asked: (ThingId, Span), shown: &Arc<Shown>) {
         let id = &shown.look.id;
         let mut all = self.all();
-        all.retain(|it| it.id != *id || it.root != root);
-        let (root, became) = (root.to_owned(), became(&shown.files));
-        if all.iter().filter(|it| it.root == root).count() >= LOOKS
-            && let Some(first) = all.iter().position(|it| it.root == root)
+        all.retain(|it| it.id != *id || it.of() != of);
+        let (root, is_repo, became) = (of.0.to_owned(), of.1, became(&shown.files));
+        if all.iter().filter(|it| it.of() == of).count() >= LOOKS
+            && let Some(first) = all.iter().position(|it| it.of() == of)
         {
             all.remove(first);
         }
-        all.push(Held { root, id: id.clone(), asked, became, shown: Some(shown.clone()), used: Instant::now() });
+        all.push(Held {
+            root,
+            is_repo,
+            id: id.clone(),
+            asked,
+            became,
+            shown: Some(shown.clone()),
+            used: Instant::now(),
+        });
         // The newest stays, however large it is.
         let mut left = HOLDS;
         for it in all.iter_mut().rev().skip(1) {
@@ -103,13 +121,13 @@ impl Looks {
     }
 
     /// What the files were in it.
-    pub fn became(&self, root: &Path, id: &str) -> Option<Uuid> {
-        self.all().iter().find(|it| it.id == id && it.root == root).map(|it| it.became)
+    pub fn became(&self, of: Of, id: &str) -> Option<Uuid> {
+        self.all().iter().find(|it| it.id == id && it.of() == of).map(|it| it.became)
     }
 
     /// The folder that it is of.
-    pub fn root(&self, id: &str) -> Option<PathBuf> {
-        self.all().iter().find(|it| it.id == id).map(|it| it.root.clone())
+    pub fn of(&self, id: &str) -> Option<(PathBuf, bool)> {
+        self.all().iter().find(|it| it.id == id).map(|it| (it.root.clone(), it.is_repo))
     }
 
     /// Nothing is left of this folder.
@@ -269,7 +287,7 @@ impl Book {
         // What cannot be read is in no tree, and is said all the same.
         let not = format!("{:?}{:?}", now.locked, now.closed);
         let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("{id}{steps}{there}{not}").as_bytes()).simple().to_string();
-        if let Some((_, Some(known))) = self.looks.used(&self.root, &id) {
+        if let Some((_, Some(known))) = self.looks.used(self.of(), &id) {
             return Ok(known);
         }
         let mut shown = inner.see(id, span, before, now, job)?;
@@ -278,13 +296,13 @@ impl Book {
             shown.look.notes.insert(0, MISSED.into());
         }
         let shown = Arc::new(shown);
-        self.looks.put(&self.root, (thing, span), &shown);
+        self.looks.put(self.of(), (thing, span), &shown);
         Ok(shown)
     }
 
     /// One that was let go is made again: what it was made from lies in git. Where that is another one now it is an old one.
     pub(crate) fn known(&self, look: &str) -> Result<Arc<Shown>> {
-        match self.looks.used(&self.root, look) {
+        match self.looks.used(self.of(), look) {
             Some((_, Some(shown))) => return Ok(shown),
             Some(((thing, span), None)) => {
                 let shown = self.shown(thing, span)?;

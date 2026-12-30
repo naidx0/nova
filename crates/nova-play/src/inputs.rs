@@ -285,7 +285,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(act(Act::Know(Box::new(it))), None);
         }
         Unknown => return send(act(Act::Unknown(json!({"future_change":{}}))), invalid),
-        GetOlder => return send(get(Get::Older { thing, before: 20, count: 5 }), None),
+        GetOlder => return send(get(Get::Older { thing, before: 20, count: 5, light: false }), None),
         GetFind => return send(get(Get::Find { text: "Stock".into(), count: 10 }), None),
         GetAgents => return send(get(Get::Agents), None),
         GetPlans => return send(get(Get::Plans), None),

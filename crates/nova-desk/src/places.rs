@@ -714,6 +714,9 @@ pub(crate) struct Places {
     /// goes on out of sight.
     pub behind: BTreeSet<ThingId>,
     pub watches: BTreeMap<ThingId, bool>,
+    /// The pages and terminals in tabs that were put away already when the person opened them, and since when.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub away: BTreeMap<ThingId, Ms>,
     /// How wide Nova's glass, the same way.
     pub nova_wide: Option<u16>,
     /// How wide what Nova does by itself, beside its talk. Nothing is as it comes, and 0 is shut.

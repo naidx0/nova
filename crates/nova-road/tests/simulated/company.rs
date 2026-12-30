@@ -480,3 +480,6 @@ async fn a_megabyte_of_text_on_a_slow_line_survives_a_move_at_both_ends() {
     drop(new);
     host.end().await;
 }
+
+#[path = "phone.rs"]
+mod phone;

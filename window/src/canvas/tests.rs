@@ -3340,12 +3340,15 @@ fn a_drawing_stays_when_its_file_cannot_be_read_any_more() {
         s.until("it is there for good", |_| way.fast().1 == 0);
         let gone = if folder { Gone::folder(&mut s, thing, &work) } else { Gone::file(&file) };
         let stands = |s: &Screen| by_name(&s.window.ui, thing).is_some();
-        let says = |s: &Screen| s.window.nova.note().unwrap_or_default().to_owned();
-        s.until("it was looked at", |s| !stands(s) || says(s).contains("The drawing stays here"));
+        // Nova tries at once to keep it, and why that fails can take the place of the first word before the next picture.
+        let said = |s: &Screen, words: &str| s.window.nova.notes.iter().position(|it| it.ends_with(words));
+        let stays = |s: &Screen| said(s, "The drawing stays here, and Nova goes on trying.");
+        s.until("it was looked at", |s| !stands(s) || stays(s).is_some());
         assert!(stands(&s), "the sheet is gone: {}", s.text());
-        assert!(says(&s).ends_with("The drawing stays here, and Nova goes on trying."), "{}", says(&s));
         let why = if folder { "a file stands where its folder should be" } else { "a folder stands in its place" };
-        s.until("it is said why", |s| says(s).contains(&format!("cannot be saved: {why}.")));
+        let why = format!("cannot be saved: {why}. Nova goes on trying.");
+        s.until("it is said why", |s| s.window.nova.note().is_some_and(|it| it.ends_with(&why)));
+        assert!(stays(&s) < said(&s, &why), "{:?}", s.window.nova.notes);
 
         draws(&mut s, "Box", (600.0, 200.0), (800.0, 320.0));
         // It is looked at again and again meanwhile.

@@ -122,9 +122,9 @@ impl Shelf {
 
     /// The book that this look was made from.
     pub fn with(&self, look: &str) -> Result<Arc<Book>> {
-        let root = self.looks.root(look);
+        let of = self.looks.of(look);
         let books = self.books.lock().unwrap_or_else(PoisonError::into_inner);
-        let book = root.and_then(|root| books.values().find(|b| b.root == root).cloned());
+        let book = of.and_then(|(root, is_repo)| books.values().find(|b| b.of() == (&root, is_repo)).cloned());
         book.map_or_else(|| no(NoCode::Late, see::OLD), Ok)
     }
 
@@ -280,6 +280,10 @@ impl Book {
             looks,
             pull: Mutex::default(),
         }
+    }
+
+    fn of(&self) -> see::Of<'_> {
+        (&self.root, self.is_repo)
     }
 
     /// Whether git would still say the same of this folder: that the nearest `.git` above it is the one of this book.
