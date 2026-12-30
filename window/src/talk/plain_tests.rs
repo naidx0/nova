@@ -345,6 +345,7 @@ fn every_card_in_novas_talk_has_the_edges_of_a_bubble() {
 #[ignore = "pictures to look at"]
 fn pictures_of_the_cards_in_novas_talk() {
     let mut s = with_cards();
+    s.asks_first();
     for asks in ["", "When?", "Build it"] {
         if !asks.is_empty() {
             s.say(asks);
