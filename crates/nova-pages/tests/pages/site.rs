@@ -360,10 +360,6 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             }
         )),
         "/thinks-again" => page("<h1>Shop</h1><a href=/never?a onclick=\"setTimeout(()=>{stop();document.title='called back'},400)\">On</a><button onclick=\"const o=window.open('/never?b');setTimeout(()=>o.stop(),900)\">New</button>"),
-        "/mute" => {
-            std::thread::sleep(Duration::from_secs(900));
-            page("")
-        }
         "/late-word" => {
             std::thread::sleep(Duration::from_secs(50));
             page("<h1>Late</h1>")

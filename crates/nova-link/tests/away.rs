@@ -72,7 +72,6 @@ async fn a_cut_and_an_explicit_refusal_reach_the_window_separately() {
         let task = tokio::spawn(send);
         assert!(matches!(ear.next::<Up>().await, Ok(Up::Hello { .. })));
         let refused = Down::Bye { words: "This visit has ended.".into() };
-        assert_ne!(refused, Down::Bye { words: AWAY.into() });
         line.send(Out::words(&refused).expect("refusal"));
         assert_eq!(down.recv().await, Some(refused));
         task.abort();

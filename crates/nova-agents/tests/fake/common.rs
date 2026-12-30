@@ -35,11 +35,6 @@ pub fn home(word: &str) -> Option<bool> {
     Some(home.join("in").exists())
 }
 
-/// Whose tools `about` tells of: a file names another server.
-pub fn server() -> String {
-    fs::read_to_string("server").unwrap_or_else(|_| "nova".into())
-}
-
 /// It is told to leave something out, and does not take that: a file says so.
 #[allow(dead_code, reason = "others give the words back")]
 pub fn no_back(said: &str) -> bool {

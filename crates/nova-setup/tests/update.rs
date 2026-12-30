@@ -14,7 +14,7 @@ use std::{
     net::TcpListener,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 use tempfile::TempDir;
 
@@ -217,22 +217,24 @@ fn a_newer_one_is_fetched_in_pieces_and_waits_beside_the_one_that_runs() {
 #[test]
 fn a_newer_one_gets_ready_before_it_is_offered_and_holds_up_nobody() {
     let t = Try::new(Wrong::Nothing);
+    let (home, at) = (&t.home, t._temp.path());
     // SAFETY: only this test starts a program that reads it.
-    unsafe { std::env::set_var("LITTLE_TAKES", "1500") };
+    unsafe { std::env::set_var("LITTLE_WAITS", at) };
     let little = fs::read(env!("CARGO_BIN_EXE_little-nova")).unwrap();
     t.offer_this("0.3.0", &[little, Trial::note("0.3.0")].concat(), |_| ());
     std::thread::scope(|s| {
         let look = s.spawn(|| t.look());
-        let until = Instant::now() + Duration::from_secs(10);
-        while fs::read_dir(t.home.places.root.join("versions")).unwrap().count() < 2 {
-            assert!(Instant::now() < until, "it never came");
+        while !at.join("began").exists() {
+            assert!(!look.is_finished(), "it never got ready");
             std::thread::sleep(Duration::from_millis(5));
         }
-        std::thread::sleep(Duration::from_millis(300));
         // Whatever changes something here, as the start of a window does.
-        let before = Instant::now();
-        assert!(!t.home.take().unwrap(), "it was offered before it was ready");
-        assert!(before.elapsed() < Duration::from_millis(700), "a window had to wait: {:?}", before.elapsed());
+        let (say, taken) = std::sync::mpsc::channel();
+        s.spawn(move || say.send(home.take().unwrap()));
+        let taken = taken.recv_timeout(Duration::from_secs(20));
+        // First this, or a fault would keep all of them waiting.
+        fs::write(at.join("go"), "").unwrap();
+        assert_eq!(taken, Ok(false), "a window had to wait, or it was offered before it was ready");
         assert_eq!(look.join().unwrap(), Ok(Some(Version(0, 3, 0))));
     });
     let it = t.home.now().unwrap().ready.unwrap();
