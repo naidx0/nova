@@ -75,7 +75,8 @@ impl Desk {
         }
         match it.ran.last() {
             Some(ran) => Some(self.names_of(&ran.host)),
-            None => (!it.busy()).then(|| (words::NOT_KNOWN.into(), words::NOT_KNOWN.into())),
+            // The owner's engine tells a guest nothing of it.
+            None => (!it.busy() && !self.is_guest(id)).then(|| (words::NOT_KNOWN.into(), words::NOT_KNOWN.into())),
         }
     }
 
@@ -86,7 +87,8 @@ impl Desk {
         }
     }
 
-    /// Over the list of helpers: all of them ran on the computer of their session, and nowhere else before.
+    /// Over the list of helpers: all of them ran on the computer of their session, and nowhere else before. Or nobody has a
+    /// record, as right after the update, and that too is the same for all.
     pub fn all_ran_on(&self, of: ThingId) -> Option<String> {
         let h = self.host_of(of.0)?;
         let home = self.thing(of)?.ran.last().map(|it| it.host.id).or(self.hosts[h].id)?;
@@ -96,6 +98,10 @@ impl Desk {
             let on = it.on.iter().map(|it| it.host.id);
             !it.ran.is_empty() && it.ran.iter().map(|it| it.host.id).chain(on).all(|it| it == home)
         };
+        if begun.iter().all(|it| it.ran.is_empty() && self.works_on(it).is_none()) {
+            let they = if begun.len() == 1 { "it" } else { "they" };
+            return (!begun.is_empty() && !self.is_guest(of)).then(|| format!("Where {they} ran is not known"));
+        }
         let host = &begun.first()?.ran.first()?.host;
         if !begun.iter().all(there) {
             return None;
