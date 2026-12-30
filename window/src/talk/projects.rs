@@ -226,12 +226,13 @@ fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
             found.extend(folders.recent(2 * MOST).map(|it| line(Path::new(it))));
         }
         found.extend(projects[used..].iter().map(|it| Row::Project(it.id)));
-    } else {
+    } else if folders::is_path(typed) {
         found.extend(query.paths.iter().map(|it| line(it)));
+    } else {
         let plain = words(typed).0;
         let fits = projects.iter().filter(|it| !plain.is_empty() && fits(it.name, &plain).is_some());
         found.extend(fits.take(MOST).map(|it| Row::Project(it.id)));
-        if far(nova, thing).is_none() && !folders::is_path(typed) {
+        if far(nova, thing).is_none() {
             found.extend(folders.find(typed, MOST).into_iter().map(|it| line(Path::new(it))));
         }
     }
