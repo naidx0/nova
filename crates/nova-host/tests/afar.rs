@@ -27,6 +27,9 @@ use tokio::{
     time::timeout,
 };
 
+/// What of these computers meets the other pieces of Nova.
+mod models;
+
 /// The way from the first computer to the second. It can be cut, and mended.
 struct Wire {
     door: Mutex<Option<mpsc::Sender<Accepted>>>,
@@ -185,11 +188,18 @@ impl Door for Gate {
     }
 }
 
-fn engine(folder: &Path, name: &str, wire: Option<Arc<Wire>>) -> (mpsc::Sender<Accepted>, Within) {
+fn engine(
+    folder: &Path,
+    name: &str,
+    wire: Option<Arc<Wire>>,
+    more: &[Arc<dyn nova_agents::Agent>],
+) -> (mpsc::Sender<Accepted>, Within) {
+    let mut agents: Vec<Arc<dyn nova_agents::Agent>> = vec![Arc::new(Pretend { log: folder.join("pretend.log") })];
+    agents.extend(more.iter().cloned());
     let options = Options {
         folder: folder.into(),
         name: name.into(),
-        agents: vec![Arc::new(Pretend { log: folder.join("pretend.log") })],
+        agents,
         limits: Limits { hold: Duration::from_secs(2), ..Limits::default() },
         tools: Some((env!("CARGO_BIN_EXE_nova-host").into(), vec!["mcp".into(), folder.display().to_string()])),
         outside: vec![],
@@ -204,6 +214,7 @@ struct Two {
     work: tempfile::TempDir,
     wire: Arc<Wire>,
     names: [String; 2],
+    more: [Vec<Arc<dyn nova_agents::Agent>>; 2],
     hosts: [Option<Within>; 2],
     boss: ThingId,
     space: WorkspaceId,
@@ -217,7 +228,16 @@ impl Drop for Two {
 
 impl Two {
     async fn new() -> (Self, Seat, Seat) {
+        Self::called(["Laptop", "Desk"], |_, _| vec![]).await
+    }
+
+    /// `more`: the agents that one of them has beside the pretend one, given which it is and its folder.
+    async fn called(
+        names: [&str; 2],
+        more: impl Fn(usize, &Path) -> Vec<Arc<dyn nova_agents::Agent>>,
+    ) -> (Self, Seat, Seat) {
         let folders = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let more = [0, 1].map(|which| more(which, folders[which].path()));
         let wire = Arc::new(Wire {
             door: Mutex::default(),
             up: AtomicBool::new(true),
@@ -233,7 +253,8 @@ impl Two {
             folders,
             work: tempfile::tempdir().unwrap(),
             wire,
-            names: ["Laptop".into(), "Desk".into()],
+            names: names.map(Into::into),
+            more,
             hosts: [None, None],
             boss: ThingId::new(),
             space: WorkspaceId::new(),
@@ -258,7 +279,7 @@ impl Two {
 
     fn starts(&mut self, which: usize) {
         let wire = (which == 0).then(|| self.wire.clone());
-        let (door, host) = engine(self.folders[which].path(), &self.names[which], wire);
+        let (door, host) = engine(self.folders[which].path(), &self.names[which], wire, &self.more[which]);
         if which == 1 {
             *self.wire.door.lock().unwrap() = Some(door);
         } else {
@@ -804,7 +825,7 @@ async fn at_rest_nothing_goes_round() {
     const SOME: Duration = Duration::from_secs(5);
     let rounds = || nova_host::ROUNDS.each_ref().map(|it| it.load(SeqCst));
     let folder = tempfile::tempdir().unwrap();
-    let (_door, alone) = engine(folder.path(), "Alone", None);
+    let (_door, alone) = engine(folder.path(), "Alone", None, &[]);
     let seat = house::here(folder.path()).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     let before = rounds();
