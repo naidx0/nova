@@ -9,7 +9,8 @@ asleep, the five closed. In MB, 1 MB is 1,000,000 bytes:
     reserved   what the program asked for, also what does not lie in RAM (`private`)
 
 Whose a process is goes by who started it and never by its name alone: other programs have WebView2 as well. What was once seen as
-ours is looked at until the end, so also one whose parent is gone.
+ours is looked at until the end, so also one whose parent is gone. WebView2 can be started by the system in our place, and then no
+parent tells it. Those are ours that work in the folder that was made for this one start, and how many were found so is said.
 
 Nova is asked nothing about its pages. Each page of this test tells its server twice a second that it runs. One that says so is live. One
 that says nothing any more while its tab is there sleeps, or was let go, and which of the two its own program tells: that is there or not.
@@ -48,45 +49,53 @@ class Site(http.server.BaseHTTPRequestHandler):
 class Part:
     """All that this Nova runs. `seen`: every process that was ever its own, by number and birth, for Windows gives a number again."""
     def __init__(self, win, data):
-        self.window, self.data, self.seen = psutil.Process(win.pid), str(data), {}
+        self.window, self.data, self.seen, self.lacks = psutil.Process(win.pid), str(data), {}, set()
 
     def looks(self):
         for it in psutil.process_iter():
             try:
+                if it.pid == self.window.pid: continue
                 # The engine lives on when a window closes, so it need not be a child of this one.
-                if it.pid != self.window.pid and "host" in it.cmdline()[1:2] and self.data in " ".join(it.cmdline()): self.keeps(it, "engine")
+                if it.name().lower() in ("nova.exe", "msedgewebview2.exe") and any(self.data in word for word in it.cmdline()): self.keeps(it, "folder")
             except psutil.Error: pass
         # Also the children of one whose parent has ended.
-        for root in [self.window, *(it for it, _ in list(self.seen.values()))]:
-            try:
-                for it in root.children(recursive=True): self.keeps(it)
-            except psutil.Error: pass
+        for root in [self.window, *(it for it, *_ in list(self.seen.values()))]:
+            try: them = root.children(recursive=True)
+            except psutil.NoSuchProcess: continue
+            except psutil.Error as why: self.lacks.add(f"the children of one: {type(why).__name__}"); continue
+            for it in them: self.keeps(it, "parent")
 
-    def keeps(self, it, what=None):
+    def keeps(self, it, by):
         try:
             key = (it.pid, it.create_time())
-            if key in self.seen: return
-            if not what:
-                words = it.cmdline()
-                kind = next((word[7:] for word in words if word.startswith("--type=")), "browser")
-                if kind == "renderer" and "--extension-process" in words: kind = "extension"
-                what = kind if it.name().lower() == "msedgewebview2.exe" else "other"
-            self.seen[key] = (it, what)
-        except psutil.Error: pass
+            if key in self.seen:
+                self.seen[key][2].add(by)
+                return
+            name = it.name().lower()
+            try: words = it.cmdline()
+            except psutil.AccessDenied: words = []; self.lacks.add("the words of one that was started")
+            if name == "msedgewebview2.exe":
+                what = next((word[7:] for word in words if word.startswith("--type=")), "browser" if words else "unknown")
+                if what == "renderer" and "--extension-process" in words: what = "extension"
+            else: what = "engine" if "host" in words[1:2] else "other"
+            self.seen[key] = (it, what, {by})
+        except psutil.NoSuchProcess: pass
+        except psutil.Error as why: self.lacks.add(f"one that was started: {type(why).__name__}")
 
     def holds(self):
         """By part: how many processes, own and reserved. And what could not be read."""
         self.looks()
-        rows, lacks = {it: [0, 0.0, 0.0] for it in ("window", "engine", "webview", "other")}, []
-        kinds, self.pages = collections.Counter(), []
-        for it, what in [(self.window, "window"), *self.seen.values()]:
+        rows, lacks = {it: [0, 0.0, 0.0] for it in ("window", "engine", "webview", "other")}, list(self.lacks)
+        kinds, self.pages, self.alone, self.others = collections.Counter(), [], 0, collections.Counter()
+        for it, what, by in [(self.window, "window", ()), *self.seen.values()]:
             try:
                 if not it.is_running(): continue
                 is_ = it.memory_full_info()
             except psutil.NoSuchProcess: continue
             except psutil.Error as why: lacks.append(f"{what}: {type(why).__name__}"); continue
             part = what if what in rows else "webview"
-            if part == "webview": kinds[what] += 1
+            if part == "webview": kinds[what] += 1; self.alone += by == {"folder"}
+            if part == "other": self.others[it.name()] += 1
             if what == "renderer": self.pages.append(is_.private / 1e6)
             row = rows[part]
             row[0] += 1; row[1] += is_.uss / 1e6; row[2] += is_.private / 1e6
@@ -112,12 +121,13 @@ def once(program, turn, port):
                 time.sleep(rest)
         def says(moment, tabs):
             held, kinds, lacks = all_.holds()
+            if tabs and not kinds: raise SystemExit("NOT MEASURED: pages run, and no program of WebView2 was found. There are: " + str([(it.pid, it.ppid(), it.name()) for it in psutil.process_iter() if "webview" in it.name().lower()]) + f", the window is {win.pid}. {lacks}")
             live = beats(names)
             # The engine keeps a program ready in which nothing is yet. One with a page of this test holds its 20 MB, awake or not.
             gone = max(0, tabs - sum(it > 20 for it in all_.pages))
             rows[moment] = {"held": held, "kinds": dict(kinds), "live": live, "asleep": max(0, tabs - live - gone), "let go": gone, "tabs": tabs, "lacks": lacks}
             print(f"PARTS {program.name:6} run {turn + 1}, {moment:24} " + ", ".join(f"{part} {n}: {own:.1f} own {asked:.1f} reserved" for part, (n, own, asked) in held.items())
-                  + f"; of WebView2 {dict(kinds)}; {tabs} tabs with pages: {live} live, {rows[moment]['asleep']} asleep, {rows[moment]['let go']} let go; programs of pages, reserved {[round(it) for it in sorted(all_.pages)]}" + "".join(f"; NOT READ {it}" for it in lacks), flush=True)
+                  + f"; of WebView2 {dict(kinds)}, {all_.alone} found by the folder alone; others {dict(all_.others)}; {tabs} tabs with pages: {live} live, {rows[moment]['asleep']} asleep, {rows[moment]['let go']} let go; programs of pages, reserved {[round(it) for it in sorted(all_.pages)]}" + "".join(f"; NOT READ {it}" for it in lacks), flush=True)
         time.sleep(3)
         says("after the start", 0)
         time.sleep(60)
@@ -141,8 +151,12 @@ def once(program, turn, port):
         had = len(tabs())
         if had != MANY: raise SystemExit(f"{had} tabs with pages where there are {MANY}")
         while left := tabs():
-            does(f'click "#{left[-1]["id"]} .cross"')
-            if len(tabs()) >= len(left): raise SystemExit("a tab did not close")
+            # As a person does it who looks at it: first the tab, then its cross. It goes softly.
+            does(f'click "#{left[-1]["id"]}"', f'click "#{left[-1]["id"]} .cross"')
+            end = time.time() + 5
+            while len(tabs()) >= len(left):
+                if time.time() > end: raise SystemExit(f"a tab did not close: {str(tabs()[-1])[:300]}")
+                time.sleep(0.1)
         says("closed", 0)
         time.sleep(60)
         says("closed, a minute later", 0)
