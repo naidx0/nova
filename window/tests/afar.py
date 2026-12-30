@@ -6,7 +6,7 @@ It makes a user of its own on this computer, lets a free client (FreeRDP) sign i
 that session, where it starts Nova with the pretend agent and works in it. What arrives is read from the client. It runs only on a
 computer of GitHub that is thrown away: it makes a user and opens Remote Desktop, which nobody wants at home.
 """
-import json, os, pathlib, re, secrets, shutil, statistics, subprocess, sys, time
+import bisect, json, os, pathlib, re, secrets, shutil, statistics, subprocess, sys, time
 
 WHO, WIDE, HIGH = "novaafar", 1600, 1000
 MSYS = pathlib.Path(r"C:\msys64")
@@ -25,7 +25,7 @@ def works(room):
     os.environ["NOVA_SEEN"] = "1"
     import hidden
     from PIL import ImageGrab
-    tells = lambda **it: (room / "told.txt").open("a", encoding="utf-8").write(json.dumps(it) + "\n")
+    notes = lambda **it: (room / "told.txt").open("a", encoding="utf-8").write(json.dumps(it) + "\n")
     exes = sorted(room.glob("*/Nova.exe"))
     for n, exe in enumerate(exes):
         name, at = exe.parent.name.split("-", 1)[1], exe.parent
@@ -33,7 +33,7 @@ def works(room):
         for it in ("local", "unseen"): (at / it).mkdir()
         win = hidden.Window([str(exe), "--control", str(7411 + n), "--data", str(at / "data"), "--pretend"], at / "log.txt", env).find()
         time.sleep(4)
-        hidden.user.SetWindowPos(win.hwnd, None, 0, 0, WIDE, HIGH, 0)
+        hidden.user.SetWindowPos(win.hwnd, None, 0, 0, WIDE, HIGH - 48, 0)
         line = hidden.Control(7411 + n)
 
         def do(*all_):
@@ -41,7 +41,9 @@ def works(room):
                 if not (said := line(it)).get("ok"): raise SystemExit(f"{it}: {said}")
                 time.sleep(0.6)
 
-        def begins(words): do('click "#new-tab"', 'click ".pane.on .talk .field"', "commit " + json.dumps(words), 'click ".pane.on .send"')
+        # One short line in the box of a new tab would be looked for in the web. This is told to the agent.
+        def begins(words):
+            do('click "#new-tab"', 'click ".pane.on .talk .field"', "commit " + json.dumps("say I look at it now, and then I tell you what I found.\n" + words + "\n"), 'click ".pane.on .send"')
 
         def phase(what, long, each=None):
             time.sleep(2)
@@ -50,13 +52,13 @@ def works(room):
                 if each: each(n)
                 n += 1
                 time.sleep(0.2)
-            tells(who=name, what=what, began=began, ended=time.time())
+            notes(who=name, what=what, began=began, ended=time.time())
             ImageGrab.grab().save(room / "out" / f"{name}-{what.replace(' ', '-')}.png")
 
         def types(what):
             for n in range(40):
                 time.sleep(0.31 + n % 7 / 90)
-                tells(who=name, what=what, key=time.time())
+                notes(who=name, what=what, key=time.time())
                 hidden.user.PostMessageW(win.hwnd, 0x102, ord("nova "[n % 5]), 1)
             time.sleep(1)
 
@@ -83,25 +85,45 @@ def works(room):
         time.sleep(2)
     # What the client wrote last stays in its hands until more comes.
     for _ in range(40): does("cmd", "/c", "echo", may=True); ImageGrab.grab()
-    tells(over=True)
 
 
 # ---- on the side that looks
 
 def seen(log):
-    """When each picture came. The client says it of each part, and those of one picture come together."""
-    today = time.strftime("%Y-%m-%d")
-    parts = []
+    """When each picture was whole there, and when how many bytes had come: the client says it of every part."""
+    today, pictures, came, all_ = time.strftime("%Y-%m-%d"), [], [(0, 0)], 0
     for line in log.read_text(errors="replace").splitlines():
-        m = re.match(r"\[(\d\d):(\d\d):(\d\d):(\d{3})\].*(?:logSurfaceCommand|EndFrame|end_frame)", line)
-        if m: parts.append(time.mktime(time.strptime(f"{today} {m[1]}:{m[2]}:{m[3]}", "%Y-%m-%d %H:%M:%S")) + int(m[4]) / 1000)
-    pictures = [at for n, at in enumerate(parts) if not n or at - parts[n - 1] > 0.008]
-    return pictures, len(parts)
+        m = re.match(r"\[(\d\d:\d\d:\d\d):(\d{3})\].*cmdId: RDPGFX_CMDID_(\w+) .*pduLength: (\d+)", line)
+        if not m: continue
+        at = time.mktime(time.strptime(f"{today} {m[1]}", "%Y-%m-%d %H:%M:%S")) + int(m[2]) / 1000
+        all_ += int(m[4])
+        came.append((at, all_))
+        if m[3] == "ENDFRAME": pictures.append(at)
+    return pictures, came
+
+
+def tells(told, log):
+    pictures, came = seen(log)
+    if not pictures: raise SystemExit("no picture came")
+    times = [t for t, _ in came]
+    at = lambda when: came[bisect.bisect_right(times, when) - 1][1]
+    print(f"{len(pictures)} pictures, {came[-1][1] / 1e6:.1f} MB\n\n{'':10}{'':30}{'pictures/s':>12}{'KB/s':>10}{'KB each':>10}{'longest gap ms':>16}")
+    keys = {}
+    for it in map(json.loads, told.read_text(encoding="utf-8").splitlines()):
+        if "key" in it:
+            after = next((t for t in pictures if t >= it["key"]), None)
+            if after: keys.setdefault((it["who"], it["what"]), []).append((after - it["key"]) * 1000)
+        elif "began" in it:
+            long, those = it["ended"] - it["began"], [t for t in pictures if it["began"] <= t < it["ended"]]
+            gaps, many = [b - a for a, b in zip(those, those[1:])] or [0], at(it["ended"]) - at(it["began"])
+            print(f"{it['who']:10}{it['what']:30}{len(those) / long:12.1f}{many / long / 1000:10.1f}{many / max(len(those), 1) / 1000:10.1f}{max(gaps) * 1000:16.0f}")
+    for (who, what), them in keys.items():
+        them.sort()
+        print(f"{who:10}{what:30}middle {statistics.median(them):.0f} ms, 19 of 20 within {them[int(len(them) * .95)]:.0f}, n {len(them)}")
 
 
 def main(exes):
     if os.environ.get("GITHUB_ACTIONS") != "true": raise SystemExit("only on a computer that is thrown away")
-    import psutil
     out = pathlib.Path(os.environ["STARTS_OUT"])
     out.mkdir(exist_ok=True)
     room = pathlib.Path(os.environ["RUNNER_TEMP"]) / "afar"
@@ -137,36 +159,22 @@ def main(exes):
             f"$p = New-ScheduledTaskPrincipal -UserId '{WHO}' -LogonType Interactive; "
             "Register-ScheduledTask -TaskName afar -Action $a -Principal $p | Out-Null; Start-ScheduledTask -TaskName afar")
     does("powershell", "-NoProfile", "-Command", asks)
-    told, run, held, end = room / "told.txt", psutil.Process(client.pid), [], time.time() + 600
+    told, end = room / "told.txt", time.time() + 600
     over = lambda: told.exists() and '"over"' in told.read_text(encoding="utf-8")
-    while time.time() < end and client.poll() is None and not over():
-        io = run.io_counters()
-        held.append((time.time(), io.read_bytes + io.other_bytes))
-        time.sleep(0.05)
-    time.sleep(2)
+    while time.time() < end and client.poll() is None and not over(): time.sleep(0.5)
     client.kill()
     client.wait()
     does("net", "user", WHO, "/delete", may=True)
     for it in (room / "out").iterdir(): shutil.copy(it, out)
-    print((room / "works.txt").read_text(errors="replace")[-3000:] if (room / "works.txt").exists() else "it never began", flush=True)
+    said = (room / "works.txt").read_text(errors="replace") if (room / "works.txt").exists() else "it never began"
+    print(said[-3000:], flush=True)
     if not told.exists(): raise SystemExit("nothing was told")
-    pictures, parts = seen(log)
-    print(f"{len(pictures)} pictures of {parts} parts, {held[-1][1] / 1e6:.1f} MB")
-    at = lambda when: next((n for t, n in held if t >= when), held[-1][1])
-    keys = {}
-    print(f"\n{'':10}{'':30}{'pictures/s':>12}{'KB/s':>10}{'longest gap ms':>16}")
-    for it in map(json.loads, told.read_text(encoding="utf-8").splitlines()):
-        if "key" in it:
-            after = next((t for t in pictures if t >= it["key"]), None)
-            if after: keys.setdefault((it["who"], it["what"]), []).append((after - it["key"]) * 1000)
-        elif "began" in it:
-            long, those = it["ended"] - it["began"], [t for t in pictures if it["began"] <= t < it["ended"]]
-            gaps = [b - a for a, b in zip(those, those[1:])] or [0]
-            print(f"{it['who']:10}{it['what']:30}{len(those) / long:12.1f}{(at(it['ended']) - at(it['began'])) / long / 1000:10.1f}{max(gaps) * 1000:16.0f}")
-    for (who, what), them in keys.items():
-        them.sort()
-        print(f"{who:10}{what:30}middle {statistics.median(them):.0f} ms, 19 of 20 within {them[int(len(them) * .95)]:.0f}, n {len(them)}")
-    if not over(): raise SystemExit("it did not come to its end")
+    shutil.copy(told, out)
+    tells(told, log)
+    if said.strip(): raise SystemExit("it did not come to its end")
 
 
-if __name__ == "__main__": works(pathlib.Path(sys.argv[1]))
+if __name__ == "__main__":
+    room = pathlib.Path(sys.argv[1])
+    try: works(room)
+    finally: (room / "told.txt").open("a", encoding="utf-8").write('{"over": true}\n')
