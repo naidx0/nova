@@ -669,6 +669,11 @@ mod tests {
         s.run(48.0);
         assert_eq!((s.says(".model-row.on .models-name"), s.says(".hard-name")), ("Haiku 5.5".into(), "Low".into()));
         assert_eq!(s.says(".model-row.on .models-new"), "Use for new chats", "new chats begin with Opus");
+        let name = s.one(".models-is .models-name");
+        assert!(
+            s.window.ui.scroll_size(name).w <= s.window.ui.box_size(name).w + 0.5,
+            "beside the press its name is cut"
+        );
         assert_eq!(dots(&s, ".chart-dot"), [opus, "Haiku 5.5, Low: 21.0 %, $0.13 a task", sol]);
         // The slider and the chart are one thing, also while the knob is held.
         s.over_nothing();
