@@ -31,7 +31,7 @@ def works(room):
     exes = sorted(room.glob("*/Nova.exe"))
     for n, exe in enumerate(exes):
         name, at = exe.parent.name.split("-", 1)[1], exe.parent
-        env = {"LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "STENCIL_LOG_DIR": str(at / "logs")}
+        env = {"NOVA_FRAMES": str(room / "out" / f"frames-{name}.txt"), "LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "STENCIL_LOG_DIR": str(at / "logs")}
         for it in ("local", "unseen"): (at / it).mkdir()
         win = hidden.Window([str(exe), "--control", str(7411 + n), "--data", str(at / "data"), "--pretend"], at / "log.txt", env).find()
         time.sleep(4)
@@ -47,13 +47,13 @@ def works(room):
         def begins(words):
             do('click "#new-tab"', 'click ".pane.on .talk .field"', "commit " + json.dumps("say I look at it now, and then I tell you what I found.\n" + words + "\n"), 'click ".pane.on .send"')
 
-        def phase(what, long, each=None):
+        def phase(what, long, each=None, every=0.2):
             time.sleep(2)
             began, n = time.time(), 0
             while time.time() < began + long:
                 if each: each(n)
                 n += 1
-                time.sleep(0.2)
+                time.sleep(max(0, began + n * every - time.time()))
             notes(who=name, what=what, began=began, ended=time.time())
             ImageGrab.grab().save(room / "out" / f"{name}-{what.replace(' ', '-')}.png")
 
@@ -64,14 +64,25 @@ def works(room):
                 hidden.user.PostMessageW(win.hwnd, 0x102, ord("nova "[n % 5]), 1)
             time.sleep(1)
 
-        wheel = lambda n: win.wheel(WIDE // 2, HIGH // 2, 120 if n // 12 % 2 == 0 else -120)
+        # A wheel that turns ten times a second, and a touchpad that sends sixty small steps. Both go up for a while and down again.
+        def turns(by, many):
+            def one(n): win.post(0x20A, ((by if n // many % 2 == 0 else -by) & 0xFFFF) << 16, *middle)
+            return one
+
+        at = hidden.w.POINT(WIDE // 2, HIGH // 2)
+        hidden.user.ClientToScreen(win.hwnd, hidden.ctypes.byref(at))
+        middle = (at.x, at.y)
+        wheel, touches = turns(120, 20), turns(12, 90)
+        talk = "say " + "\\n\\n".join(f"Part {n} of what was said here, with words enough to fill a line or two of the talk and to be read." for n in range(60))
         goes = lambda how: (room / "line.txt").write_text(how)
         goes("fast")
-        begins("say " + "\\n\\n".join(f"Part {n} of what was said here, with words enough to fill a line or two of the talk and to be read." for n in range(60)))
+        begins(talk)
         phase("at rest", 10)
         for how in ("fast", "slow"):
             goes(how)
-            phase(f"a wheel, {how}", 10, wheel)
+            win.post(0x200, 0, WIDE // 2, HIGH // 2)
+            phase(f"a wheel, {how}", 10, wheel, 0.1)
+            phase(f"a touchpad, {how}", 10, touches, 1 / 60)
         for how in ("fast", "slow"):
             goes(how)
             begins("stream 14")
@@ -90,6 +101,20 @@ def works(room):
             phase(f"five and an answer, {how}", 10)
             time.sleep(4)
         goes("fast")
+        # The same seconds of each version for a film: a wheel, then an answer, and five work all the time.
+        begins(talk)
+        time.sleep(4)
+        win.post(0x200, 0, WIDE // 2, HIGH // 2)
+        began, n = time.time(), 0
+        notes(film=name, began=began)
+        while time.time() < began + 7:
+            wheel(n)
+            n += 1
+            time.sleep(max(0, began + n * 0.1 - time.time()))
+        begins("stream 12")
+        time.sleep(max(0, began + 22 - time.time()))
+        notes(film=name, ended=time.time())
+        time.sleep(2)
         line = None
         win.end()
         does("taskkill", "/f", "/im", "Nova.exe", may=True)
@@ -144,24 +169,51 @@ class Line:
             except OSError: return
 
 
+def films(told, pid, out, over):
+    """What the window of the client shows, 25 times a second, with the clock of that film in its corner."""
+    from PIL import ImageDraw
+    os.environ["NOVA_SEEN"] = "1"
+    import hidden
+    while not over.is_set():
+        told_ = [json.loads(it) for it in told.read_text(encoding="utf-8").splitlines() if it.startswith('{"film') and it.endswith("}")] if told.exists() else []
+        begun = [it for it in told_ if "began" in it]
+        if len(begun) * 2 == len(told_):
+            time.sleep(0.02)
+            continue
+        name, began = begun[-1]["film"], begun[-1]["began"]
+        win = hidden.Window.__new__(hidden.Window)
+        win.hwnd = next(h for _, h, whose, _ in win.all() if whose == pid)
+        ffmpeg = to = None
+        n = 0
+        while (at := time.time() - began) < 22:
+            im = win.shot()
+            im = im.crop((0, 0, im.width // 2 * 2, im.height // 2 * 2))
+            ImageDraw.Draw(im).rectangle((im.width - 250, 0, im.width, 26), fill="black")
+            ImageDraw.Draw(im).text((im.width - 240, 5), f"{name}  {at:5.2f} s", fill="white", font_size=16)
+            if ffmpeg is None:
+                ffmpeg = subprocess.Popen([MSYS / "ucrt64/bin/ffmpeg.exe", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{im.width}x{im.height}", "-r", "25",
+                    "-i", "-", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", str(out / f"film-{name}.mp4")], stdin=subprocess.PIPE)
+            # A late one stands for as long as it took, so the clock of the film is that of the wall.
+            bits = im.tobytes()
+            while n <= at * 25:
+                ffmpeg.stdin.write(bits)
+                n += 1
+            time.sleep(max(0, began + n / 25 - time.time()))
+        ffmpeg.stdin.close()
+        print("FILM", name, n, "pictures", ffmpeg.wait(), flush=True)
+        time.sleep(3)
+
+
 def seen(log):
-    """When each picture was whole there and whether it had new words, and when how many bytes had come. The client says all of
-    it. A sign and the caret are narrower than words."""
-    today, pictures, came, all_, words = time.strftime("%Y-%m-%d"), [], [(0, 0)], 0, False
+    """When each picture was whole there, and when how many bytes had come: the client says it of every part."""
+    today, pictures, came, all_ = time.strftime("%Y-%m-%d"), [], [(0, 0)], 0
     for line in log.read_text(errors="replace").splitlines():
-        if m := re.search(r"destRect: left: (\d+) top: (\d+) right: (\d+) bottom: (\d+)", line):
-            left, top, right, bottom = map(int, m.groups())
-            words |= left > 280 and 60 < top and bottom < 830 and right - left >= 24
         m = re.match(r"\[(\d\d:\d\d:\d\d):(\d{3})\].*cmdId: RDPGFX_CMDID_(\w+) .*pduLength: (\d+)", line)
         if not m: continue
         at = time.mktime(time.strptime(f"{today} {m[1]}", "%Y-%m-%d %H:%M:%S")) + int(m[2]) / 1000
         all_ += int(m[4])
         came.append((at, all_))
-        # The larger part of a talk moves up.
-        words |= m[3] in ("SURFACETOSURFACE", "WIRETOSURFACE_2")
-        if m[3] == "ENDFRAME":
-            pictures.append((at, words))
-            words = False
+        if m[3] == "ENDFRAME": pictures.append(at)
     return pictures, came
 
 
@@ -172,17 +224,24 @@ def tells(told, log):
     at = lambda when: came[bisect.bisect_right(times, when) - 1][1]
     text = log.read_text(errors="replace")
     print(f"{len(pictures)} pictures, {came[-1][1] / 1e6:.1f} MB, packed as", dict(collections.Counter(re.findall(r"Got GFX RDPGFX_CODECID_(\w+)", text))))
-    print(f"\n{'':10}{'':32}{'pictures/s':>12}{'KB/s':>10}{'KB each':>10}{'words/s':>10}{'pause: middle':>15}{'19 of 20':>10}{'longest':>9}  ms")
+    # Nova says which of its pictures has new letters and how many. It arrives with the next one that the client has whole: most
+    # letters were seen before and come out of a store there, so the client alone cannot tell.
+    added = {}
+    for file in told.parent.glob("frames-*.txt"):
+        lines = [it.split() for it in file.read_text().splitlines() if it.startswith("frame ")]
+        added[file.stem.split("-", 1)[1]] = [(float(it[4]), int(it[-1])) for it in lines if it[-1] != "0"]
+    print(f"\n{'':10}{'':32}{'pictures/s':>12}{'KB/s':>10}{'KB each':>10}{'with words':>12}{'letters/s':>11}{'pause: middle':>15}{'19 of 20':>10}{'longest':>9}  ms")
     keys = {}
     for it in map(json.loads, told.read_text(encoding="utf-8").splitlines()):
         if "key" in it:
-            after = next((t for t, _ in pictures if t >= it["key"]), None)
+            after = next((t for t in pictures if t >= it["key"]), None)
             if after: keys.setdefault((it["who"], it["what"]), []).append((after - it["key"]) * 1000)
-        elif "began" in it:
-            long, those = it["ended"] - it["began"], [p for p in pictures if it["began"] <= p[0] < it["ended"]]
-            words = [t for t, has in those if has]
+        elif "what" in it:
+            long, those = it["ended"] - it["began"], [p for p in pictures if it["began"] <= p < it["ended"]]
+            new = [(t, many) for t, many in added.get(it["who"], []) if it["began"] <= t < it["ended"]]
+            words = sorted({pictures[n] for t, _ in new if (n := bisect.bisect_left(pictures, t)) < len(pictures)}) or those
             gaps, many = sorted((b - a) * 1000 for a, b in zip(words, words[1:])) or [0], at(it["ended"]) - at(it["began"])
-            print(f"{it['who']:10}{it['what']:32}{len(those) / long:12.1f}{many / long / 1000:10.1f}{many / max(len(those), 1) / 1000:10.1f}{len(words) / long:10.1f}{statistics.median(gaps):15.0f}{gaps[int(len(gaps) * .95)]:10.0f}{gaps[-1]:9.0f}")
+            print(f"{it['who']:10}{it['what']:32}{len(those) / long:12.1f}{many / long / 1000:10.1f}{many / max(len(those), 1) / 1000:10.1f}{len(words) / long:12.1f}{sum(many for _, many in new) / long:11.0f}{statistics.median(gaps):15.0f}{gaps[int(len(gaps) * .95)]:10.0f}{gaps[-1]:9.0f}")
     print()
     for (who, what), them in keys.items():
         them.sort()
@@ -199,7 +258,7 @@ def main(exes):
     for n, (exe, name) in enumerate([*((it, "before") for it in exes[1:]), (exes[0], "this")]):
         (room / f"{n}-{name}").mkdir()
         shutil.copy(exe, room / f"{n}-{name}" / "Nova.exe")
-    does(MSYS / "usr/bin/bash.exe", "-lc", "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-freerdp", timeout=900)
+    does(MSYS / "usr/bin/bash.exe", "-lc", "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-freerdp mingw-w64-ucrt-x86_64-ffmpeg", timeout=900)
     word = secrets.token_urlsafe(18) + "aA1!"
     print(f"::add-mask::{word}", flush=True)
     does("net", "user", WHO, word, "/add", "/y")
@@ -210,6 +269,8 @@ def main(exes):
     does("icacls", room, "/grant", f"{WHO}:(OI)(CI)F", "/T", "/Q")
     does("icacls", here.parents[2], "/grant", f"{WHO}:(OI)(CI)RX", "/T", "/Q", "/C", may=True)
     line = Line(room)
+    # The client is to stand on the screen as a whole.
+    print(does("powershell", "-NoProfile", "-Command", "Set-DisplayResolution -Width 1920 -Height 1080 -Force; Get-DisplayResolution", may=True)[-200:])
     log, exe = out / "client.txt", MSYS / "ucrt64/bin/wfreerdp.exe"
     env = {**os.environ, "WLOG_LEVEL": "INFO", "WLOG_FILTER": "com.freerdp.channels.rdpgfx.client:TRACE", "PATH": f"{exe.parent};{os.environ['PATH']}"}
     words = [str(exe), f"/v:127.0.0.1:{line.port}", f"/u:{WHO}", f"/p:{word}", f"/size:{WIDE}x{HIGH}", "/cert:ignore", "/gfx", "/network:lan"]
@@ -230,9 +291,11 @@ def main(exes):
     # What Windows itself counts, by the same command that a person can give at a real computer.
     counts = subprocess.Popen(["typeperf", *(rf"\RemoteFX Graphics(*)\{it}" for it in COUNTS), "-si", "1", "-f", "CSV", "-o", str(out / "counts.csv"), "-y"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    told, end = room / "told.txt", time.time() + 1800
+    told, end, ends = room / "told.txt", time.time() + 1800, threading.Event()
+    threading.Thread(target=films, args=(told, client.pid, out, ends), daemon=True).start()
     over = lambda: told.exists() and '"over"' in told.read_text(encoding="utf-8")
     while time.time() < end and client.poll() is None and not over(): time.sleep(0.5)
+    ends.set()
     counts.kill()
     client.kill()
     client.wait()
@@ -241,7 +304,7 @@ def main(exes):
     said = (room / "works.txt").read_text(errors="replace") if (room / "works.txt").exists() else "it never began"
     print(said[-3000:], flush=True)
     if not told.exists(): raise SystemExit("nothing was told")
-    shutil.copy(told, out)
+    told = pathlib.Path(shutil.copy(told, out))
     if word in log.read_text(errors="replace"): log.unlink(); raise SystemExit("the client writes down the word")
     tells(told, log)
     print("\n" + "\n".join((out / "counts.csv").read_text(errors="replace").splitlines()[:1] + (out / "counts.csv").read_text(errors="replace").splitlines()[60:64]) if (out / "counts.csv").exists() else "Windows counted nothing")
