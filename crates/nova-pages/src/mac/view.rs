@@ -10,7 +10,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSMenu, NSMenuItem, NSPasteboard,
+    NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSPasteboard,
     NSPasteboardTypeString, NSTrackingArea, NSUserInterfaceItemIdentification, NSWindow, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGRect;
@@ -218,6 +218,14 @@ define_class!(
         }
     }
 );
+
+impl Ear {
+    /// What an extension wants of the page, which wakes for it.
+    fn does(&self, done: &DynBlock<dyn Fn(*mut NSError)>, what: impl FnOnce(&Sheet)) {
+        hears(self.page(), |page| _ = page.roused().map(|view| what(&view)));
+        done.call((std::ptr::null_mut(),));
+    }
+}
 
 impl Sheet {
     pub fn new(page: &Rc<Page>, room: CGRect, how: &WKWebViewConfiguration, main: MainThreadMarker) -> Retained<Self> {
@@ -482,7 +490,7 @@ define_class!(
 
         #[unsafe(method_id(webViewForWebExtensionContext:))]
         fn web_view(&self, _: &WKWebExtensionContext) -> Option<Retained<WKWebView>> {
-            self.page().and_then(|page| page.view()).map(Retained::into_super)
+            self.page().and_then(|page| page.view()).map(|view| view.lent())
         }
 
         #[unsafe(method(activateForWebExtensionContext:completionHandler:))]
@@ -495,6 +503,54 @@ define_class!(
         fn goes(&self, _: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
             hears(self.page(), |page| page.tell(crate::News::WantsClose));
             done.call((std::ptr::null_mut(),));
+        }
+
+        // Without these the engine tells the view itself, and throws when the tab sleeps: from within itself, where that ends
+        // the program.
+
+        #[unsafe(method(loadURL:forWebExtensionContext:completionHandler:))]
+        fn sends(&self, to: &NSURL, _: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
+            // SAFETY: a live view on its own thread, here and below.
+            self.does(done, |view| _ = unsafe { view.loadRequest(&NSURLRequest::requestWithURL(to)) });
+        }
+
+        #[unsafe(method(reloadFromOrigin:forWebExtensionContext:completionHandler:))]
+        fn loads(&self, anew: bool, _: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
+            self.does(done, |view| _ = unsafe { if anew { view.reloadFromOrigin() } else { view.reload() } });
+        }
+
+        #[unsafe(method(goBackForWebExtensionContext:completionHandler:))]
+        fn goes_back(&self, _: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
+            self.does(done, |view| _ = unsafe { view.goBack() });
+        }
+
+        #[unsafe(method(goForwardForWebExtensionContext:completionHandler:))]
+        fn goes_forward(&self, _: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
+            self.does(done, |view| _ = unsafe { view.goForward() });
+        }
+
+        #[unsafe(method(setZoomFactor:forWebExtensionContext:completionHandler:))]
+        fn grows(&self, zoom: f64, _: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
+            hears(self.page(), |page| page.zoom(zoom));
+            done.call((std::ptr::null_mut(),));
+        }
+
+        /// The size in `how` is that of a view, and the engine has none when it asks here.
+        #[unsafe(method(takeSnapshotUsingConfiguration:forWebExtensionContext:completionHandler:))]
+        fn draws_for(
+            &self,
+            how: &WKSnapshotConfiguration,
+            _: &WKWebExtensionContext,
+            done: &DynBlock<dyn Fn(*mut NSImage, *mut NSError)>,
+        ) {
+            let Some(view) = self.page().and_then(|page| super::safely(|| page.roused())).flatten() else {
+                return done.call((std::ptr::null_mut(), std::ptr::null_mut()));
+            };
+            // SAFETY: as above.
+            unsafe {
+                how.setRect(view.bounds());
+                view.takeSnapshotWithConfiguration_completionHandler(Some(how), done);
+            }
         }
     }
 

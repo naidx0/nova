@@ -279,7 +279,7 @@ impl Touch {
         let at: CGPoint = unsafe { msg_send![it, draggingLocation] };
         let page = hit.page.upgrade().and_then(|page| page.view());
         let to: Retained<NSView> = match page.filter(|_| self.takes(root.convertPoint_fromView(at, None))) {
-            Some(view) => view.into_super().into_super(),
+            Some(view) => view.seat().retain(),
             None => hit.canvas.clone(),
         };
         let was = hit.over.replace(Some(to.clone()));
@@ -433,12 +433,14 @@ impl Pages {
             pane.0.setFrame(frame);
             // The engine says what it takes once its view is there.
             if let Some(view) = page.view().filter(|_| pane.0.registeredDraggedTypes().is_empty()) {
-                let both =
-                    view.registeredDraggedTypes().arrayByAddingObjectsFromArray(&canvas.registeredDraggedTypes());
+                let both = view
+                    .seat()
+                    .registeredDraggedTypes()
+                    .arrayByAddingObjectsFromArray(&canvas.registeredDraggedTypes());
                 pane.0.registerForDraggedTypes(&both);
             }
             hit.room.setFrame(frame);
-            let covered = page.view().map(|v| v.ivars().covered(&pane.0)).unwrap_or_default();
+            let covered = page.view().map(|v| v.tracking().covered(&pane.0)).unwrap_or_default();
             (Retained::as_ptr(&hit.room).cast_mut().cast(), covered)
         };
         self.place(id, Some(Place { visual, device: std::ptr::null_mut(), room, scale, small: false }));
