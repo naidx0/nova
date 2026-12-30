@@ -2,8 +2,8 @@
 //! of a talk, by which number it stands: as long as that is the same it looks the same. What more than its own row can change
 //! has none, and is made anew each time.
 
-use crate::{Desk, RowId, View, places::Tab};
-use nova_model::{HostId, Mark, ThingId, computer};
+use crate::{Desk, RowId, View, chat::Chat, places::Tab, words};
+use nova_model::{Body, HostId, Mark, ThingId, computer};
 use std::collections::HashSet;
 
 /// What the lines of all sessions have in common. Is this another one, all of them are.
@@ -24,8 +24,22 @@ pub struct Order {
     settled: Vec<ThingId>,
 }
 
-/// A row of a talk: whose it is, the talk as it was opened this time, its number there, and how deep it stands.
-pub type RowStands = (RowId, (u32, u32, u8));
+/// What a row stands by: the talk as it was opened this time, its number there, how deep it stands, and whether it is open, for
+/// the head of some steps closes those that were opened with it.
+pub type RowNumber = (u32, u32, u8, bool);
+
+/// A row of a talk: whose it is, and its number, if it has one.
+pub type RowStands = (RowId, Option<RowNumber>);
+
+impl Chat {
+    pub(crate) fn stands(&self, at: usize) -> RowStands {
+        let slot = &self.rows()[at];
+        // An answer says its question, but not right under that. So what stands above it counts too.
+        let own = |body: &Body| !matches!(body, Body::Said(said) if words::answers(&said.text).is_some());
+        let own = self.slot_item(at).is_some_and(|(_, item, _)| own(&item.body));
+        (slot.id, own.then_some((self.born, slot.version, slot.inside, self.is_open(slot.id))))
+    }
+}
 
 impl Desk {
     fn common(&self) -> Common {
@@ -74,10 +88,7 @@ impl Desk {
     }
 
     /// The numbers of the rows of this talk, in order.
-    pub fn row_stands(&self, thing: ThingId) -> impl ExactSizeIterator<Item = RowStands> {
-        let chat = self.chat(thing);
-        let born = chat.map_or(0, |it| it.born);
-        let rows = chat.map_or(&[][..], |it| it.rows());
-        rows.iter().map(move |it| (it.id, (born, it.version, it.inside)))
+    pub fn row_stands(&self, thing: ThingId) -> impl Iterator<Item = RowStands> {
+        self.chat(thing).into_iter().flat_map(|chat| (0..chat.rows().len()).map(|at| chat.stands(at)))
     }
 }

@@ -484,7 +484,11 @@ async fn it_goes_for_a_newer_program_in_its_own_place() {
     let newer = std::fs::OpenOptions::new().append(true).open(&place).unwrap();
     newer.set_modified(std::time::SystemTime::now()).unwrap();
     let mut asks = Asks::of(folder.path(), &place).await;
-    let said = asks.hears().await;
+    let mut said = asks.hears().await;
+    // What it still does goes on first.
+    while let Stays::Until { .. } = said {
+        said = asks.hears().await;
+    }
     if said == Stays::Same {
         host.kill().unwrap();
     }
