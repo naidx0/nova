@@ -21,7 +21,10 @@ use crate::line::{Job, Jobs, Shared};
 use crate::rests::{self, Free, Memory, Slept};
 use crate::signs::Signing;
 use crate::starts::{self, How};
-use crate::{Answer, Ask, Download, End, Holder, News, PageId, Place, Profile, Stands, Start, Turn, Uuid, program};
+use crate::{
+    Answer, Ask, Download, End, Holder, News, OUT_OF_SIGHT, PageId, Place, Profile, SMALL_OUT_OF_SIGHT, Stands, Start,
+    Told, Turn, Uuid, program,
+};
 
 pub type Done = Box<dyn FnOnce(Answer)>;
 
@@ -412,6 +415,16 @@ impl Pages {
     /// What plays in it goes on and is not heard.
     pub fn silence(&self, id: PageId, on: bool) {
         self.with(id, |page| page.silence(on));
+    }
+
+    /// Tells a small page of an answer how Nova looks now, what its file says, or more of itself. `n` comes back as
+    /// `Shut::did`. No other page ever hears anything by this.
+    pub fn tells(&self, id: PageId, told: &Told, n: u64) {
+        self.with(id, |page| {
+            if page.is_small() {
+                page.runs_around(&told.as_script(n));
+            }
+        });
     }
 
     /// 1.0 is the page's own size.
@@ -1070,6 +1083,15 @@ impl Page {
         if let Some(inner) = self.up.upgrade() {
             inner.tell(self.id, news);
         }
+    }
+
+    /// It is a page that an agent wrote into its answer.
+    pub fn is_small(&self) -> bool {
+        self.address.borrow().as_deref().is_some_and(crate::shut::is_shut)
+    }
+
+    pub fn out_of_sight(&self) -> (i32, i32) {
+        if self.is_small() { SMALL_OUT_OF_SIGHT } else { OUT_OF_SIGHT }
     }
 
     pub fn placed(&self) -> bool {
