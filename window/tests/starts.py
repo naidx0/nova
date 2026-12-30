@@ -322,7 +322,7 @@ def same_picture(out, kinds):
 def main():
     ask = argparse.ArgumentParser()
     ask.add_argument("exes", nargs="+", type=pathlib.Path)
-    # With 10 the budget was wrong once in a hundred times, with 20 not once in a thousand.
+    # With 20, starts drawn anew from those of one job made the budget wrong six times in a thousand.
     ask.add_argument("--rounds", type=int, default=20)
     ask.add_argument("--why", action="store_true")
     ask.add_argument("--budget", action="store_true")
