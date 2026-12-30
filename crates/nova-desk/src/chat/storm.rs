@@ -98,7 +98,7 @@ fn did(l: &mut Luck, nova: bool) -> Body {
 }
 
 fn message(by: Who, text: String, sent: Sent) -> Body {
-    Body::Said(Said { by, text, files: vec![], pick: None, sent, answers: vec![], left_out: false })
+    Body::Said(Said { by, text, files: vec![], pick: None, sent, answers: vec![], left_out: false, chosen: vec![] })
 }
 
 fn asks(l: &mut Luck) -> Body {
