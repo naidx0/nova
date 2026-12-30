@@ -3768,6 +3768,10 @@ fn pictures_of_the_inbox() {
                 s.window.ui.set_viewport(w, h, 2.0);
                 s.run(700.0);
                 if name.ends_with("-over") {
+                    // Beside what one reads there is no room for the list.
+                    if w < 1000.0 {
+                        continue;
+                    }
                     let all = s.all(".mail-one");
                     s.over(
                         all.iter()
@@ -3777,12 +3781,16 @@ fn pictures_of_the_inbox() {
                     );
                     s.run(300.0);
                 }
-                if name.starts_with("kind") {
-                    s.window.ui.scroll_into_view(s.one(".need-large"), stencil_ui::ScrollBlock::Center);
+                // A pull request with its page is read from its top.
+                if let Some(it) = s.all(".need-large").first().filter(|_| name.starts_with("kind")) {
+                    s.window.ui.scroll_into_view(*it, stencil_ui::ScrollBlock::Center);
                     s.run(300.0);
                 }
                 s.picture(&folder.join(format!("inbox-{name}-{w}.png")));
             }
+            // What is pressed next stands in the list, and that is out of sight in the narrow one.
+            s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+            s.run(700.0);
         };
         let (_mail, mut s) = if many == 25 { mailbox() } else { (tempfile::tempdir().unwrap(), Screen::new()) };
         s.asks_first();
@@ -3839,7 +3847,17 @@ fn pictures_of_the_inbox() {
                 .into_iter()
                 .enumerate()
             {
+                // Only the lines in sight are made, and the letters stand below what was asked.
+                s.wheel(".mail-list", -20_000.0);
+                for _ in 0..20 {
+                    if s.each(".mail-row").iter().any(|it| it.contains(says)) {
+                        break;
+                    }
+                    s.wheel(".mail-list", 300.0);
+                }
                 let words = s.part(line(&s, says), ".mail-one");
+                s.window.ui.scroll_into_view(words, stencil_ui::ScrollBlock::Center);
+                s.run(300.0);
                 s.press_with(words, PointerButton::Primary);
                 read(&mut s);
                 assert!(s.says(".mail-row.here").contains(says) && !s.says(".mail-open").is_empty(), "{says}");
