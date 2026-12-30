@@ -2016,6 +2016,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
                 control::accounts::open(n, at, agent.clone(), crate::float::Under::Below(format!("other-account-{thing}")), Some(thing));
             })}>{control::accounts::SWITCH}</button> }
         </div> }
+        {|doc: &mut Document, at| super::waits::draw(doc, at, nova, thing)}
         </div>
     );
 }

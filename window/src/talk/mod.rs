@@ -249,7 +249,7 @@ pub struct Talk {
     view: Option<NodeId>,
     /// What is kept in sight lies over the last words.
     kept: bool,
-    /// What waits at the box.
+    /// Pending bubbles at the end of the talk.
     waits: Option<NodeId>,
     asked: ask::Asked,
     /// Where the key leads that goes through what waits, as it stands over the box.
@@ -850,7 +850,7 @@ impl Area for Talk {
         let first =
             |doc: &Document, what| doc.query_all_in(self.dock, what).ok().and_then(|it: Vec<_>| it.first().copied());
         (self.view, self.kept) = (first(doc, ".over-in"), first(doc, ".kept-place").is_some());
-        self.waits = first(doc, ".waits-box:not(.waits-goes)");
+        self.waits = doc.query_all_in(self.end, ".waits-all").ok().and_then(|it| it.first().copied());
         if self.glass {
             let line = first(doc, ".question, .talk-now:not(.only-signs), .looks-now").is_some();
             doc.toggle_class(self.at, "talk-ends", line);
@@ -905,7 +905,9 @@ impl Area for Talk {
         let rect = doc.rect(self.scroll).raw();
         if std::mem::replace(&mut self.size, [rect.w, rect.h]) != [rect.w, rect.h] {
             self.at_once = f64::INFINITY;
-            doc.style(self.dock).var("--third", &format!("{}px", rect.h / part / 3.0));
+            for node in [self.dock, self.end] {
+                doc.style(node).var("--third", &format!("{}px", rect.h / part / 3.0));
+            }
         }
         // The head of its pane comes over it and goes again, and what one reads further up stays where it is.
         let below = rect.y - self.pane.map_or(rect.y, |it| doc.rect(it).raw().y);

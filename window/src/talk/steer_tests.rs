@@ -252,7 +252,8 @@ fn the_newest_steer_is_visible_when_the_waiting_list_is_full() {
         });
     }
     s.run(400.0);
-    let list = s.rect(s.one(".waits-all"));
+    let list = s.rect(s.one(".talk-scroll"));
+    let dock = s.rect(s.one(".dock"));
     let last = *s.all(".waits-says").last().unwrap();
     assert_eq!(s.window.ui.text_content(last), "Use the corrected figures");
     let line = s.rect(last);
@@ -263,8 +264,9 @@ fn the_newest_steer_is_visible_when_the_waiting_list_is_full() {
         }
     }
     assert!(line[1] >= list[1] && line[1] + line[3] <= list[1] + list[3] + 1.0, "{line:?} in {list:?}");
-    let pane = s.one(".waits-all");
-    s.window.ui.set_scroll(pane, 0.0, 0.0);
+    assert!(line[1] + line[3] < dock[1], "{line:?} under {dock:?}");
+    let pane = s.one(".talk-scroll");
+    s.wheel(".talk-scroll", -2000.0);
     s.run(400.0);
     assert_eq!(s.window.ui.node(pane).scroll.y, 0.0, "reading earlier messages stays put");
 }
