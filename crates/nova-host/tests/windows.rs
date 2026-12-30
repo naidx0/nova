@@ -413,8 +413,7 @@ async fn who_asks_and_never_reads_is_not_heard_for_ever() {
         to.write_all(&long(&Up::Hello { protocol: PROTOCOL, window: "deaf".into() })).await.unwrap();
         to.write_all(&long(&Up::Watch { since: None })).await.unwrap();
         let mut heard = 0;
-        while heard < 60
-            && timeout(Duration::from_secs(3), to.write_all(&long(&asks))).await.is_ok_and(|it| it.is_ok())
+        while heard < 60 && timeout(Duration::from_secs(3), to.write_all(&long(&asks))).await.is_ok_and(|it| it.is_ok())
         {
             heard += 1;
         }
