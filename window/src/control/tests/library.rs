@@ -926,43 +926,58 @@ fn by_keys_one_comes_back_to_the_same_card() {
     assert!(y > 0.0 && y + h <= 900.0, "{y} {h}");
 }
 
-/// What it takes to scroll through so many, a few cards and many cards at a time: the half and the 95th of a hundred pictures,
-/// and how many cards are made at the most.
-fn scrolls(many: usize) -> (f64, f64, usize) {
-    let (mut s, _) = talk();
-    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    let all = things(&mut s, many);
-    library(&mut s, &all, many);
-    s.run(1_000.0);
-    let list = s.one(".centre-scroll");
-    let (x, y) = s.middle(list);
-    let (mut took, mut made) = (vec![], 0);
-    for n in 0..240 {
-        let (phase, mods) = (ScrollPhase::default(), Modifiers::default());
-        // Down and up again, so that a hundred things are enough for it.
-        let dy = if n % 20 < 10 { 1.0 } else { -1.0 } * if n < 120 { 24.0 } else { 400.0 };
-        let it = s.moment_of(|s| {
-            s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise: true, phase, momentum: phase, mods })
-        });
-        took.push(it.works);
-        made = made.max(s.all(".piece").len());
-    }
-    took.sort_by(f64::total_cmp);
-    (took[120], took[227], made)
+#[repr(C)]
+#[derive(Default)]
+struct Mem { cb: u32, faults: u32, peak: usize, set: usize, a: usize, b: usize, c: usize, d: usize, page: usize, peak_page: usize, private: usize }
+#[link(name = "kernel32")]
+unsafe extern "system" { fn GetCurrentProcess() -> isize; fn K32GetProcessMemoryInfo(p: isize, m: *mut Mem, cb: u32) -> i32; }
+fn mb() -> f64 {
+    let mut m = Mem { cb: size_of::<Mem>() as u32, ..Default::default() };
+    unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut m, m.cb) };
+    m.private as f64 / 1048576.0
 }
 
-/// Beside a hundred in the same run: what is out of sight costs nothing. The numbers are of the window without the card.
+fn scrolls(many: usize) -> String {
+    use super::super::library::TOOK;
+    let (mut s, maker) = talk();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    let all = things(&mut s, many);
+    opens(&mut s);
+    s.run(1_000.0);
+    let before = mb();
+    library(&mut s, &all, many);
+    s.run(1_000.0);
+    let open = mb();
+    let list = s.one(".centre-scroll");
+    let (x, y) = s.middle(list);
+    let mut out = String::new();
+    for by in [24.0, 100.0, 400.0] {
+        let mut took = vec![];
+        for n in 0..120 {
+            let (phase, mods) = (ScrollPhase::default(), Modifiers::default());
+            let dy = if n % 20 < 10 { by } else { -by };
+            TOOK.set([0.0; 4]);
+            let it = s.moment_of(|s| s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise: true, phase, momentum: phase, mods }));
+            took.push((it.works, it.lays, TOOK.get()));
+        }
+        took.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out += &format!("\n  by {by}: ");
+        for n in [60, 90, 108, 113, 119] {
+            let (works, lays, [seen, bind, one, cards]) = took[n];
+            out += &format!("[{works:.1} ms: lays {lays:.1}, seen {seen:.1}, bind {bind:.1}, of it {cards} cards {one:.1}] ");
+        }
+    }
+    let scrolled = mb();
+    s.window.nova.act(|d| d.go_to(maker, None));
+    s.run(1_000.0);
+    format!("{many}: MB before {before:.1}, open {open:.1}, scrolled {scrolled:.1}, closed {:.1}{out}\n", mb())
+}
+
 #[test]
 fn ten_thousand_scroll_like_a_hundred() {
-    let (few, many) = (scrolls(100), scrolls(10_000));
-    let says = format!(
-        "a hundred: p50 {:.2} ms, p95 {:.2} ms, {} made; ten thousand: p50 {:.2} ms, p95 {:.2} ms, {} made",
-        few.0, few.1, few.2, many.0, many.1, many.2
-    );
-    println!("{says}");
-    crate::tests::notes("library-ten-thousand", &says);
-    assert!(many.2 <= few.2 + 12, "{says}");
-    assert!(many.1 < (few.1 * 2.0).max(8.0), "{says}");
+    let says = [scrolls(100), scrolls(10_000), scrolls(100)].concat();
+    let all: Vec<String> = says.lines().map(|it| format!("READER {it}")).collect();
+    panic!("{}", all.join("\n"));
 }
 
 /// `NOVA_LIBRARY=<file> cargo test --release -- --ignored --exact control::tests::library::how_long_the_library_takes`

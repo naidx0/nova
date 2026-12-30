@@ -38,6 +38,13 @@ const HIGH: f32 = 0.75;
 /// Pictures go when they are so many rows out of sight.
 const AWAY: usize = 12;
 
+#[cfg(test)]
+thread_local! { pub static TOOK: Cell<[f64; 4]> = const { Cell::new([0.0; 4]) }; }
+#[cfg(test)]
+pub fn takes(n: usize, since: std::time::Instant) {
+    TOOK.with(|it| { let mut all = it.get(); all[n] += since.elapsed().as_secs_f64() * 1000.0; if n == 2 { all[3] += 1.0; } it.set(all) });
+}
+
 #[derive(Default)]
 pub struct Library {
     find: String,
@@ -377,6 +384,14 @@ fn lays(doc: &mut Document, list: NodeId, page: &Library, seen: &Rc<Seen>) -> bo
 
 /// Those that came in sight, and with `again` all that are.
 fn bind(doc: &mut Document, list: NodeId, nova: &Nova, page: &Library, again: bool) {
+    #[cfg(test)]
+    let since = std::time::Instant::now();
+    bind_all(doc, list, nova, page, again);
+    #[cfg(test)]
+    takes(1, since);
+}
+
+fn bind_all(doc: &mut Document, list: NodeId, nova: &Nova, page: &Library, again: bool) {
     let Some((seen, across, wide)) = page.laid.borrow().as_ref().map(|it| (it.seen.clone(), it.across, it.wide)) else {
         return;
     };
@@ -539,8 +554,12 @@ fn lacks(d: &Desk) -> Vec<String> {
 
 /// In the Inbox.
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
+    #[cfg(test)]
+    let since = std::time::Instant::now();
     let (d, mine) = (&nova.desk, &page.library);
     let seen = mine.seen(d, mine.is_held(doc));
+    #[cfg(test)]
+    takes(0, since);
     let waits = d.library_waits();
     let whole = waits.is_none() && d.library_from().is_none();
     ui!(retain doc, at => <section class="library" aria-label="Library">
@@ -665,6 +684,15 @@ fn choices(nova: &mut Nova, under: String, it: &Piece, folder: Option<String>) {
 
 /// A card: what it looks like, what it is called, and from which session and when.
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, side: bool) -> NodeId {
+    #[cfg(test)]
+    let since = std::time::Instant::now();
+    let it = one_of(doc, at, nova, h, it, side);
+    #[cfg(test)]
+    takes(2, since);
+    it
+}
+
+fn one_of(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, side: bool) -> NodeId {
     let d = &nova.desk;
     let ((name, kind), here) = (name(it), d.is_here(it.thing) && it.on.is_none());
     let url = if let Made::File(url) = &it.is { Some(url.as_str()) } else { None };
