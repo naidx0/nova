@@ -1063,13 +1063,15 @@ impl Speaks {
                         }
                     } else {
                         for (part, _) in self.background.values() {
-                            if (self.list_failures >= 4 || self.missing.contains(part))
-                                && !self.unseen.contains(part)
-                                && let Some(mut call) = desk.going(part)
-                                && call.result == nova_model::COMMAND_UNSEEN
+                            if !self.unseen.contains(part)
+                                && let Some((preview, _)) = self.prints.get_mut(part)
+                                && preview.result == nova_model::COMMAND_UNSEEN
                             {
-                                call.result.clear();
-                                desk.call(part, call);
+                                preview.result.clear();
+                                if let Some(mut call) = desk.going(part) {
+                                    call.result.clear();
+                                    desk.call(part, call);
+                                }
                             }
                         }
                         self.list_failures = 0;
@@ -1103,6 +1105,10 @@ impl Speaks {
                     for (part, _) in self.background.values() {
                         if let Some(mut call) = desk.going(part) {
                             call.result = nova_model::COMMAND_UNSEEN.into();
+                            // Output can continue while the list is down. It does not mean the list recovered.
+                            if let Some((preview, _)) = self.prints.get_mut(part) {
+                                preview.result.clone_from(&call.result);
+                            }
                             desk.call(part, call);
                         }
                     }

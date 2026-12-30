@@ -397,13 +397,20 @@ fn repository(top: &Path) -> Option<PathBuf> {
 
 fn worktree(host: &Host, project: &Path, name: &str) -> Result<PathBuf> {
     if Path::new(name).is_absolute()
-        && let Some(at) = files::within(project, name).and_then(|path| files::real(path).ok())
-        && !files::real(host.folder.join("copies")).is_ok_and(|copies| at.starts_with(copies))
-        && let Ok(root) = files::real(project)
-        && let Some(common) = repository(&root)
-        && repository(&at).as_ref() == Some(&common)
+        && let Some(path) = files::within(project, name)
     {
-        return Ok(at);
+        let at = files::real(path);
+        if matches!(&at, Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+            return refuse(NoCode::Missing, "The worktree folder is gone.");
+        }
+        if let Ok(at) = at
+            && !files::real(host.folder.join("copies")).is_ok_and(|copies| at.starts_with(copies))
+            && let Ok(root) = files::real(project)
+            && let Some(common) = repository(&root)
+            && repository(&at).as_ref() == Some(&common)
+        {
+            return Ok(at);
+        }
     }
     refuse(NoCode::Invalid, "Give the full path of an existing Git worktree of this project.")
 }

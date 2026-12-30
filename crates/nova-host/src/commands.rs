@@ -125,6 +125,14 @@ fn drops(w: &mut Write, id: Uuid, how: &str) -> Result<()> {
     crate::tools::waits_no_more(w, wait.owner, how).map(drop)
 }
 
+pub fn visible(w: &mut Write, id: Uuid) -> Result<()> {
+    if let Some(mut wait) = w.kept::<Wait>(OPEN, id)?.filter(|wait| wait.warned && !wait.unknown) {
+        wait.warned = false;
+        w.keep(OPEN, id, Some(&wait))?;
+    }
+    Ok(())
+}
+
 pub fn cancel_run(w: &mut Write, run: RunId) -> Result<()> {
     for (id, wait) in w.all_kept::<Wait>(OPEN)? {
         if wait.run == Some(run) {
