@@ -1,0 +1,22 @@
+[workspace]
+[package]
+name = "stream"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+nova-desk = { path = "../../crates/nova-desk" }
+stencil-kit = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-markdown = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-markdown-view = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-ui = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+[profile.dev.package."*"]
+debug = false
+[patch.crates-io]
+khronos-egl = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+merman-render = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+syntect = { path = "../../window/vendor/syntect" }
+tracing-core = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+x11rb = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+[patch."https://github.com/stencil-hq/tern"]
+stencil-text = { path = "../../window/vendor/stencil-text" }
+stencil-gfx = { path = "../../window/vendor/stencil-gfx" }
