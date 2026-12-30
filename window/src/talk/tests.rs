@@ -8069,6 +8069,24 @@ fn the_line_of_all_work_ends_before_the_buttons_in_the_corner() {
     }
 }
 
+/// What runs beside it has its number in the button, and rooms and names bring others: they are wider in one pane than in the
+/// next. The room that is kept free is as wide as they are there, and no wider.
+#[test]
+fn a_talk_leaves_the_buttons_as_much_room_as_they_have() {
+    let mut s = talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    s.window.ui.set_viewport(480.0, 900.0, 1.0);
+    let button = s.all(".pane.on .head-floats button")[0];
+    for wide in ["", "width: 90px", "width: 140px", ""] {
+        s.window.ui.set_style(button, wide);
+        s.run(600.0);
+        let left = s.rect(s.one(".pane.on .head-floats > .pane-head"))[0];
+        // What the person says stands at the right, up to that room.
+        let [x, _, w, _] = s.rect(s.all(".row-mine .said")[0]);
+        assert!((left - x - w - 24.0).abs() < 1.0, "{wide}: it ends at {} and the buttons begin at {left}", x + w);
+    }
+}
+
 /// All words in here, with where each line of them ends.
 fn lines_in(doc: &stencil_ui::Document, at: NodeId) -> Vec<[f32; 2]> {
     let children = doc.children(at);
