@@ -27,13 +27,60 @@
         },
     });
 
-    // "1,240", "€320", "-4.5%": the number in it, or NaN when there is more than a sign or a unit around it.
-    const number = (it) => {
-        if (typeof it === 'number') return it;
-        const found = /^[^\d\w.,+−-]{0,3}\s?([+−-]?)[^\d\w.,+−-]{0,3}(\d[\d,' ]*(?:\.\d+)?|\.\d+)\s?(?:[^\d\s]{1,4})?$/u.exec(String(it).trim());
-        return found ? Number((/[−-]/.test(found[1]) ? '-' : '') + found[2].replace(/[,' ]/g, '')) : NaN;
+    // What stands for no number is a gap. Any other word is one that nobody can draw.
+    const GAP = /^(?:[-–—−]|n\/?a)?$/i, gap = (it) => it === undefined || it === null || GAP.test(String(it).trim());
+    const MANY = { k: 1e3, K: 1e3, M: 1e6, bn: 1e9 };
+    const SIZES = { B: 1, KB: 1e3, kB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12 }, TIMES = { ms: 1e-3, s: 1, sec: 1, min: 60, h: 3600 };
+    // "1,240", "€1.2k", "(50)", "12,5 %": its digits as they stand, what they are taken by, and of what they are. Or nothing.
+    const cell = (it) => {
+        if (typeof it === 'number') return Number.isFinite(it) ? { is: it, of: '' } : null;
+        let words = String(it).replace(/\s+/g, ' ').trim(), by = 1;
+        if (/^\(.*\)$/.test(words)) [words, by] = [words.slice(1, -1).trim(), -1];
+        const found = /^([+−–-]?) ?([A-Z]{0,2}\p{Sc}|[A-Z]{3}(?=[ \d+−–-]))? ?([+−–-]?) ?(\d(?:[\d.,'’ ]*\d)?|[.,]\d+) ?([\p{L}\p{Sc}%‰°²³/. ]{0,16})$/u.exec(words);
+        if (!found || found[1] && found[3]) return null;
+        if (/[−–-]/.test(found[1] + found[3])) by = -by;
+        const [, many, rest] = /^(k|K|M|bn)?(?!\p{L}) ?(.*)$/u.exec(found[5]) ?? [, , found[5]];
+        const unit = rest.trim(), known = Object.hasOwn(SIZES, unit) ? [SIZES, 'size'] : Object.hasOwn(TIMES, unit) ? [TIMES, 'time'] : null;
+        by *= (many ? MANY[many] : 1) * (known ? known[0][unit] : 1);
+        return { digits: found[4], by, of: (found[2] ?? '') + (known ? known[1] : unit) };
     };
-    // Rows of cells: "Mon | 214; Tue | 198", or the same as JSON. A first row without numbers names the columns.
+    // Which sign is the decimal one, found for all of them together. Nothing: it cannot be known.
+    const point = (all) => {
+        const tens = new Set(), parts = new Set();
+        let either = '', plain = false;
+        for (const it of all) {
+            const signs = it.replace(/[^.,]/g, ''), last = signs.at(-1), [before, after] = it.split(last);
+            if (!last) plain ||= /[1-9]/.test(it);
+            else if (signs.includes('.') && signs.includes(',')) { tens.add(last); parts.add(signs[0]); if (it.split(last).length > 2) return null; }
+            else if (signs.length > 1) parts.add(last);
+            else if (after.length !== 3 || !/^[1-9]\d{0,2}$/.test(before)) tens.add(last);
+            else either += last;
+        }
+        if (tens.size > 1 || parts.size > 1 || [...tens].some((it) => parts.has(it))) return null;
+        if (tens.size) return [...tens][0];
+        if (parts.size) return parts.has('.') ? ',' : '.';
+        // "1.250" beside "900" is either of two numbers. "1,250" is one.
+        return either.includes('.') && (plain || either.includes(',')) ? null : '.';
+    };
+    // The numbers of one chart, with NaN for a gap, or nothing when they are not of one kind.
+    const numbers = (all) => {
+        const them = all.map((it) => gap(it) ? undefined : cell(it));
+        if (them.includes(null)) return null;
+        const some = them.filter((it) => it && (it.digits === undefined ? it.is : /[1-9]/.test(it.digits))), kinds = new Set(some.map((it) => it.of));
+        // A number with nothing beside it is of the kind of the others, as long as that says nothing about how much it is.
+        if (kinds.size > 1 && !['size', 'time', '%'].some((it) => kinds.has(it))) kinds.delete('');
+        const tens = kinds.size > 1 ? null : point(them.flatMap((it) => it?.digits ?? []));
+        if (!tens) return null;
+        const out = them.map((it) => {
+            if (!it) return NaN;
+            if (it.digits === undefined) return it.is;
+            const [whole, part = ''] = it.digits.split(tens);
+            if (!/^(?:\d*|\d{1,3}(?:[.,'’ ]\d{2,3})*[.,'’ ]\d{3})$/.test(whole) || !/^\d*$/.test(part)) return null;
+            return Number(whole.replace(/\D/g, '') + '.' + part + '0') * it.by;
+        });
+        return out.includes(null) ? null : out;
+    };
+    // Rows of cells: "Mon | 214; Tue | 198", or the same as JSON. A first row of words alone names the columns.
     const rows = (words) => {
         let all;
         try {
@@ -43,8 +90,8 @@
         } catch {
             all = words.split(/[;\n]/).map((it) => it.split('|').map((it) => it.trim())).filter((it) => it.some(Boolean));
         }
-        const heads = all.length > 1 && all[0].slice(1).every((it) => Number.isNaN(number(it))) ? all.shift().map(String) : null;
-        return { heads, rows: all.filter((it) => it.length > 1).slice(0, 400) };
+        const heads = all.length > 1 && all[0].length > 1 && all[0].slice(1).every((it) => !gap(it) && !cell(it)) ? all.shift().map(String) : null;
+        return { heads, rows: all.slice(0, 400) };
     };
     const svg = (points, name) => {
         const it = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(it.namespaceURI, 'path');
@@ -52,7 +99,7 @@
         it.setAttribute('preserveAspectRatio', 'none');
         it.setAttribute('aria-hidden', 'true');
         it.setAttribute('class', name);
-        path.setAttribute('d', points.map(([x, y], n) => (n ? 'L' : 'M') + x.toFixed(2) + ' ' + y.toFixed(2)).join(''));
+        path.setAttribute('d', points.map((it, n) => it ? (points[n - 1] ? 'L' : 'M') + it[0].toFixed(2) + ' ' + it[1].toFixed(2) : '').join(''));
         it.append(path);
         return it;
     };
@@ -65,14 +112,30 @@
         at.append(svg(values.map((it, n) => [n / (values.length - 1) * 100, 96 - (it - least) / whole * 92]), 'curve'));
     };
 
+    // Numbers of more than one kind have no common height. They stand there as they were given.
+    const listed = (at, title, heads, them) => {
+        const list = make('table'), row = (all, what) => {
+            const it = make('tr');
+            it.append(...all.map((words) => make(what, '', words ?? '')));
+            return it;
+        };
+        if (heads) list.append(row(heads, 'th'));
+        list.append(...them.map((all) => row(all, 'td')));
+        const head = make('div', 'graph-head');
+        head.append(make('b', '', title));
+        for (const it of ['role', 'aria-label']) at.removeAttribute(it);
+        at.replaceChildren(...(title ? [head] : []), list);
+    };
+
     const chart = (at, bars) => {
         const { heads, rows: them } = rows(bars ? at.dataset.bars : at.dataset.lines);
         const wide = Math.min(4, Math.max(0, ...them.map((it) => it.length - 1)));
-        const value = (row, n) => number(row[n + 1] ?? '');
-        const values = them.flatMap((row) => Array.from({ length: wide }, (_, n) => value(row, n))).filter(Number.isFinite);
+        const every = numbers(them.flatMap((row) => Array.from({ length: wide }, (_, n) => row[n + 1])));
         const title = at.dataset.title || at.querySelector(':scope > figcaption')?.textContent || '';
         if (title) at.dataset.title = title;
         at.classList.add('graph');
+        if (!every) return listed(at, title, heads, them);
+        const value = (row, n) => every[row * wide + n], values = every.filter(Number.isFinite);
         if (!values.length) return at.replaceChildren(make('p', 'lost', 'There is nothing to draw yet.'));
         // A bar begins at nothing. A line shows how something goes, and has its own ground.
         const low = Math.min(...values), high = Math.max(...values);
@@ -89,7 +152,7 @@
         }
         plot.classList.toggle('below', bars && low < 0);
         const room = at.clientWidth || 640, long = Math.max(...them.map((row) => String(row[0]).length)) * 6.6 + 10;
-        const said = Math.max(...them.map((row) => String(row[1]).length)) * 7 + 4;
+        const said = Math.max(...them.map((row) => String(row[1] ?? '').length)) * 7 + 4;
         field.classList.toggle('many', !bars || wide > 1 || room / them.length < said);
         const each = Math.max(1, Math.ceil(Math.min(long, 90) * them.length / room));
         names.style.setProperty('--each', each);
@@ -99,14 +162,17 @@
             one.style.cssText = `left:${x * slot}%;width:${slot}%`;
             one.title = [row[0], ...row.slice(1, wide + 1).map((it, n) => (wide > 1 ? (heads?.[n + 1] ?? n + 1) + ' ' : '') + it)].join('\n');
             for (let n = 0; n < wide; n += 1) {
-                const it = value(row, n);
-                if (!Number.isFinite(it)) continue;
+                const it = value(x, n);
+                if (!Number.isFinite(it)) {
+                    paths[n].push(null);
+                    continue;
+                }
                 const mark = make('i', (bars ? 'bar ' : 'dot ') + grey(n)), says = make('span', 'says', String(row[n + 1]));
                 if (bars) {
                     mark.classList.toggle('under', it < 0);
                     mark.style.cssText = `height:${Math.abs(it) / whole * 100}%;bottom:${up(Math.min(it, 0))}%`;
                 } else {
-                    mark.classList.toggle('last', wide === 1 && x === them.length - 1);
+                    mark.classList.toggle('last', wide === 1 && x === them.length - 1 || !Number.isFinite(value(x - 1, n)) && !Number.isFinite(value(x + 1, n)));
                     mark.style.bottom = up(it) + '%';
                     paths[n].push([(x + 0.5) * slot, 100 - up(it)]);
                 }
@@ -165,8 +231,8 @@
         const wide = Math.max(0, ...[...at.rows].slice(0, 50).map((it) => it.cells.length));
         for (let n = 1; n < wide; n += 1) {
             const cells = body.slice(0, 50).map((it) => it.cells[n]).filter((it) => it && it.colSpan === 1);
-            const said = cells.filter((it) => it.textContent.trim() && !/^[-–—−]$/.test(it.textContent.trim()));
-            if (said.length && said.every((it) => !it.children.length && !Number.isNaN(number(it.textContent)))) {
+            const said = cells.filter((it) => !gap(it.textContent));
+            if (said.length && said.every((it) => !it.children.length && cell(it.textContent)?.of.length < 5)) {
                 for (const row of at.rows) row.cells[n]?.classList.add('num');
             }
         }
@@ -189,16 +255,24 @@
 
     // What a file says, put into what the agent wrote once: `data-each="cards"` stands there once for each of them, and `{name}`
     // is a word of it. It is text and never code.
-    const at_path = (it, path) => path === '.' || path === '' ? it : path.split('.').reduce((it, name) => it?.[name], it);
+    // Whoever does not know it asks further out: `scopes` begins with the innermost.
+    const at_path = (scopes, path) => {
+        if (path === '.' || path === '') return Object.hasOwn(Object(scopes[0]), '.') ? scopes[0]['.'] : scopes[0];
+        const names = path.split('.'), its = scopes.find((it) => it !== undefined && it !== null && Object.hasOwn(Object(it), names[0]));
+        return names.reduce((it, name) => it?.[name], its);
+    };
+    // A list by itself, and that is every CSV, is called `rows`.
+    const scope_of = (data) => Array.isArray(data) ? [data, { rows: data }] : [data];
     const PLACE = /\{([\w.-]+)\}/g;
     const shown = (it) => it === undefined || it === null ? '' : typeof it === 'object' ? JSON.stringify(it) : String(it);
     let templates = new WeakMap();
-    const fills = (at, scope) => {
+    const drawn = new WeakMap();
+    const fills = (at, scopes) => {
         if (at.nodeType === 3) {
             const its = templates.get(at) ?? (/\{[\w.-]+\}/.test(at.data) ? at.data : '');
             if (!its) return;
             templates.set(at, its);
-            const says = its.replace(PLACE, (_, path) => shown(at_path(scope, path)));
+            const says = its.replace(PLACE, (_, path) => shown(at_path(scopes, path)));
             if (at.data !== says) at.data = says;
             return;
         }
@@ -206,28 +280,31 @@
         if (at.dataset?.each !== undefined) {
             const template = templates.get(at) ?? [...at.childNodes].map((it) => it.cloneNode(true));
             templates.set(at, template);
-            const found = at_path(scope, at.dataset.each);
+            const found = at_path(scopes, at.dataset.each);
             const them = Array.isArray(found) ? found : found && typeof found === 'object' ? Object.entries(found).map(([name, it]) => ({ name, value: it, ...(typeof it === 'object' ? it : {}) })) : [];
             at.replaceChildren(...them.slice(0, 2000).flatMap((one, n) => template.map((it) => {
                 const its = it.cloneNode(true);
-                fills(its, typeof one === 'object' && one ? { n: n + 1, ...one } : { n: n + 1, value: one, '.': one });
+                fills(its, [typeof one === 'object' && one ? { n: n + 1, ...one } : { n: n + 1, value: one, '.': one }, ...scopes]);
                 return its;
             })));
             return;
         }
         let its = templates.get(at);
         if (!its) templates.set(at, its = [...at.attributes].filter((it) => !/^on/i.test(it.name) && /\{[\w.-]+\}/.test(it.value)).map((it) => [it.name, it.value]));
-        for (const [name, value] of its) at.setAttribute(name, value.replace(PLACE, (_, path) => shown(at_path(scope, path))));
-        for (const it of [...at.childNodes]) fills(it, scope);
+        for (const [name, value] of its) at.setAttribute(name, value.replace(PLACE, (_, path) => shown(at_path(scopes, path))));
+        for (const it of [...at.childNodes]) fills(it, scopes);
     };
     const has = (it) => {
         data = it;
-        if (document.body && root.dataset.data !== undefined) fills(document.body, data);
+        if (document.body && root.dataset.data !== undefined) {
+            fills(document.body, scope_of(data));
+            // Its rows are new ones, so each table folds again and puts its numbers to the right.
+            for (const it of all(document.body, 'table')) drawn.delete(it);
+        }
         if (data !== null) for (const does of hears) try { does(data); } catch (why) { console.error(why); }
         dress();
     };
 
-    const drawn = new WeakMap();
     const once = (at, by, does) => {
         if (drawn.get(at) === by) return;
         drawn.set(at, by);
@@ -285,7 +362,7 @@
             // What a file said stands where the words of the agent were.
             templates = new WeakMap();
             document.body.replaceChildren(...[...to.body.childNodes].map((it) => document.importNode(it, true)));
-            fills(document.body, data);
+            fills(document.body, scope_of(data));
         }
         for (const it of all(document.body, '[data-bars], [data-lines], [data-curve], table')) drawn.delete(it);
         dress();
