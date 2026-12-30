@@ -222,9 +222,14 @@ pub fn drawn(doc: &Document, what: &str) -> Option<NodeId> {
 
 /// It goes through all that is drawn, so nothing asks this in every picture.
 pub fn drawn_in(doc: &Document, at: NodeId, what: &str) -> Option<NodeId> {
+    all_in(doc, at, what).first().copied()
+}
+
+/// The same, all of them.
+pub fn all_in(doc: &Document, at: NodeId, what: &str) -> Vec<NodeId> {
     #[cfg(test)]
     LOOKED.set(LOOKED.get() + 1);
-    doc.query_all_in(at, what).ok()?.first().copied()
+    doc.query_all_in(at, what).unwrap_or_default()
 }
 
 #[cfg(test)]

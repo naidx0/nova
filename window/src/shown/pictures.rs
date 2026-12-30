@@ -117,7 +117,7 @@ fn opens(doc: &mut Document, button: NodeId) {
 
 /// The row of an answer was drawn. Its pictures come from anywhere on this computer: agents keep theirs in temporary folders.
 pub fn stands(doc: &mut Document, row: NodeId, nova: &Nova, thing: ThingId) {
-    for shot in within(doc, row, ".part-shot") {
+    for shot in crate::press::all_in(doc, row, ".part-shot") {
         let name = named(doc, shot);
         if let Some(part) = doc.closest(shot, ".part") {
             doc.set_state(part, Of(thing));

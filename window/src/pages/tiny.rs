@@ -378,8 +378,7 @@ pub fn so_far(doc: &mut Document, view: NodeId, html: &str) {
 /// After the row of an answer was drawn. One that is far out of sight has no width yet: it stands once it is laid out, and
 /// anew when it is wider or narrower.
 pub fn stands(doc: &mut Document, row: NodeId, thing: ThingId) {
-    let all = doc.query_all_in(row, ".inlay").unwrap_or_default();
-    for at in all {
+    for at in crate::press::all_in(doc, row, ".inlay") {
         if doc.state::<Comes>(at).is_some() {
             doc.set_state(at, Of(thing));
             if doc.state::<Wide>(at).is_none() {

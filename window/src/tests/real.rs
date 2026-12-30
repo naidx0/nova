@@ -249,8 +249,8 @@ impl Real {
         turns(self, true);
         self.s.draws.as_mut().unwrap().1.forget_screen();
         let (_, at, ms, ours) = best.expect("some moments");
-        // All of them are of that moment, as near as we looked: one of them may take its next step just then.
-        let near = &moments[at.saturating_sub(1)..(at + 2).min(moments.len())];
+        // All of them are of that moment, give or take half a picture of a screen: one may take its next step just then.
+        let near = &moments[at.saturating_sub(2)..(at + 3).min(moments.len())];
         let nearest = |n: usize| near.iter().map(|all| &all[n]).min_by(|a, b| a.2.total_cmp(&b.2)).cloned();
         let all: Vec<_> = (0..places.len()).filter_map(nearest).collect();
         if let Some(to) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
@@ -335,7 +335,9 @@ fn after_other_dots_and_another_card_each_sign_is_on_the_screen_once() {
 #[test]
 fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() {
     let Some(mut it) = Real::new(1.0) else { return };
-    let [x, y, w, h] = it.places().iter().find(|it| it.1.contains("glyph")).expect("a sign").2;
+    // The one in the tab is nearly as bright all the time. The one in the talk goes from dark to bright by itself.
+    let signs = it.places().into_iter().filter(|it| it.1.contains("glyph")).map(|it| it.2);
+    let [x, y, w, h] = signs.min_by_key(|it| it[1]).expect("a sign");
     let ends = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let end = ends.clone();
     let watches = std::thread::spawn(move || {

@@ -444,7 +444,7 @@ pub fn read_stands(
     (all, gone, works): (Vec<Shot<'_>>, usize, bool),
 ) {
     // A row that never had one has no place for it.
-    if all.is_empty() && gone == 0 && doc.query_all_in(node, ".read-shots").is_ok_and(|it| it.is_empty()) {
+    if all.is_empty() && gone == 0 && crate::press::all_in(doc, node, ".read-shots").is_empty() {
         return;
     }
     let named = |it: &Shot| crate::files::shot_called(nova, it);
