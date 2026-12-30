@@ -77,6 +77,7 @@ use crate::files;
 use crate::news::News;
 use crate::nova::{HERE, Nova, Post};
 use crate::press::soon;
+use crate::setup;
 use crate::talk::sees;
 
 pub use behind::{large, lines, rests, shows};
@@ -386,6 +387,21 @@ pub fn whose(nova: &Nova, thing: ThingId) -> Option<String> {
     let page = address_of(nova, thing).map(|it| bare(it.0).to_owned());
     let project = || nova.desk.project_at(thing).filter(|it| it.name != nova_desk::words::NO_PROJECT);
     page.or_else(|| Some(project()?.name.to_owned()))
+}
+
+/// The address of a page of the web that is open there, or was.
+pub fn web_address(nova: &Nova, thing: ThingId) -> Option<String> {
+    let kept = address_of(nova, thing)?.0;
+    let now = page(nova, thing).map_or(kept, |it| &it.address);
+    now.starts_with("http").then(|| now.to_owned())
+}
+
+/// The same page once more, as every browser has it.
+pub fn duplicates(nova: &mut Nova, thing: ThingId) {
+    if let Some(address) = web_address(nova, thing) {
+        let name = nova.desk.thing(thing).map(|it| it.name.clone()).unwrap_or_default();
+        nova.act_then_type(|d| _ = d.page_from(thing, address, &name, false));
+    }
 }
 
 /// The page in this place. Most files the window draws itself.
@@ -876,6 +892,9 @@ fn give_keyboard(nova: &mut Nova, to: Option<ThingId>, allow: Option<PageId>) {
 fn go_to(nova: &mut Nova, thing: ThingId, typed: &str) {
     let found = words::address(typed).or_else(|| nova.desk.search(typed));
     types_no_more(nova, thing);
+    if setup::follows(nova, typed) {
+        return;
+    }
     match found {
         None => _ = words::no_file(typed).inspect(|why| nova.tell(why)),
         Some((address, _)) if address.starts_with("file:") => _ = files::open(nova, thing, typed, false),

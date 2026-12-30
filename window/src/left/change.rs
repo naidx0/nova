@@ -13,6 +13,7 @@ use crate::float::Under;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::over::larges;
+use crate::pages;
 use crate::press::{choice, ends, hand, in_groups, item, press};
 use crate::start::Icon;
 use crate::top::bundles;
@@ -91,10 +92,23 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
             })
         }),
         (named && !settled && !tool).then(|| item(pin, pins, move |n| n.act(|d| d.pin(id, !pinned)))),
-        Some(item(Icon::Copy, "Copy a link", move |n| {
-            n.copy(format!("nova://{}", short(id.0)));
-            n.tell("The link is copied.");
-        })),
+        // What one sees over a page is what one means by its link.
+        Some(match pages::web_address(nova, id) {
+            // The page may have led on since the menu opened.
+            Some(_) => item(Icon::Copy, "Copy the address", move |n| {
+                if let Some(address) = pages::web_address(n, id) {
+                    n.copy(address);
+                    n.tell("The address is copied.");
+                }
+            }),
+            None => item(Icon::Copy, "Copy a link", move |n| {
+                n.copy(format!("nova://{}", short(id.0)));
+                n.tell("The link is copied.");
+            }),
+        }),
+        pages::web_address(nova, id)
+            .filter(|_| own)
+            .map(|_| item(Icon::Plus, "Duplicate", move |n| pages::duplicates(n, id))),
     ];
     let mine = nova.desk.tabs().into_iter().find(|it| it.main == View::Thing(id)).map(|it| it.id);
     let place = [
