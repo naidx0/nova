@@ -264,7 +264,6 @@ fn what_pages_cost_at_rest() {
 
 /// What 20 tabs hold that nobody used for a night, and after they went by themselves.
 #[test]
-#[ignore = "it only measures"]
 fn what_twenty_pages_hold_before_and_after_their_tabs_went() {
     let (_data, w) = world();
     w.pages.has_memory(world::roomy);

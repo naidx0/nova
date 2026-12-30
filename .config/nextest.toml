@@ -33,3 +33,8 @@ priority = 50
 [[profile.default.overrides]]
 filter = 'test(what_is_let_go_of_large_changes_goes_back_to_the_system)'
 success-output = "immediate"
+
+# So do those that only measure.
+[[profile.default.overrides]]
+filter = 'test(what_twenty_pages_hold)'
+success-output = "immediate"
