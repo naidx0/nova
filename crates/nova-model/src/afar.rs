@@ -211,6 +211,8 @@ pub struct FarNews {
     pub came: Vec<FarCame>,
     pub said: Vec<Says>,
     pub steps: Vec<FarStep>,
+    /// What from outside is in these talks. It counts before the items that stand here.
+    pub outside: Vec<(ThingId, String)>,
     pub nick: Option<String>,
     pub rev: Option<Rev>,
 }

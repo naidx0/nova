@@ -39,6 +39,11 @@ const OUT: &str = "afar out";
 /// A step of a plan for which Nova looks whether that computer can do it, under the id of the step.
 const LOOKS_FOR: &str = "afar step";
 
+/// Whether what is kept of this kind can give something to do for those that keep the lines.
+pub fn looks_at(kind: &str) -> bool {
+    [FAR, ORDERS, LOOKS_FOR].contains(&kind) || health::is_of_rights(kind)
+}
+
 /// Why something that waited is not done.
 const STOPPED: &str = "It was stopped before.";
 
@@ -676,6 +681,11 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
     let mut took = Took::default();
     // It speaks only of what this computer has there.
     let mine = |w: &Write, thing: ThingId| Ok::<_, Error>(far(w, thing)?.filter(|it| it.on.host.id == from));
+    for (thing, what) in news.outside {
+        if mine(w, thing)?.is_some() {
+            foreign::comes(w, thing, &what)?;
+        }
+    }
     for step in news.steps {
         took.ids.push(step.item);
         if mine(w, step.thing)?.is_some() {
@@ -778,7 +788,9 @@ pub(crate) async fn keep(host: Arc<Host>) {
         let all = host.write(Keep::Disk, |w| {
             goes_along(w)?;
             let mut all: HashSet<HostId> = w.all_kept::<Kept>(ORDERS)?.into_iter().map(|it| it.1.host).collect();
-            for (id, it) in w.all_kept::<Far>(FAR)? {
+            let far = w.all_kept::<Far>(FAR)?;
+            host.has_afar.store(!far.is_empty(), Ordering::Relaxed);
+            for (id, it) in far {
                 if first && !it.never || shut(&it).is_none() && listens(w, ThingId(id), &it)? {
                     all.insert(it.on.host.id);
                 }
@@ -1052,10 +1064,9 @@ fn goes_along(w: &mut Write) -> Result<()> {
 fn says_rights(w: &mut Write, host: HostId) -> Result<()> {
     for (id, it) in w.all_kept::<Far>(FAR)?.into_iter().filter(|it| it.1.on.host.id == host) {
         let thing = ThingId(id);
-        let Some(from) = w.thing(thing)?.and_then(|it| it.from) else { continue };
-        if w.thing(from)?.is_none() {
-            continue;
-        }
+        let Some(row) = w.thing(thing)? else { continue };
+        // When that one is gone, what counts on this computer is left, as for a helper here.
+        let from = row.from.map_or(Ok(None), |from| w.thing(from))?.map_or(thing, |it| it.id);
         let now = health::rights_of(w, from)?;
         let mut said = it.rights;
         let waits = orders_for(w, thing)?;
@@ -1162,13 +1173,13 @@ impl Host {
             }
         };
         let works = async {
-            let (mut said, mut first) = (HashSet::new(), true);
+            let (mut said, mut marked, mut first) = (HashSet::new(), HashSet::new(), true);
             loop {
                 let news = self.answers.notified();
                 if !active() {
                     return None;
                 }
-                for part in self.news_for(host.id, &mut at, &mut there, &mut said, first).ok()? {
+                for part in self.news_for(host.id, &mut at, &mut there, (&mut said, &mut marked), first).ok()? {
                     line.room().await;
                     line.send(Out::words(&FromWorker::News(Box::new(part))).ok()?);
                 }
@@ -1200,15 +1211,19 @@ impl Host {
         host: HostId,
         at: &mut Rev,
         there: &mut HashSet<ThingId>,
-        sent: &mut HashSet<ItemId>,
+        (sent, marked): (&mut HashSet<ItemId>, &mut HashSet<ThingId>),
         first: bool,
     ) -> Result<Vec<FarNews>> {
         let (parts, rev) = self.write(Keep::Soon, |w| {
             let (mut last, mut items) = (FarNews { nick: self.nick(w)?, ..FarNews::default() }, vec![]);
             let here = owned(w, host)?;
             there.extend(&here);
+            let mut out = FarNews::default();
             for id in here {
                 let Some(thing) = w.thing(id)? else { continue };
+                if !marked.contains(&id) {
+                    out.outside.extend(foreign::first(w, id)?.map(|what| (id, what)));
+                }
                 let is_new = thing.rev > *at;
                 if is_new || !thing.settled || thing.busy() {
                     items.extend(w.changed(id, *at)?.into_iter().rev());
@@ -1230,7 +1245,6 @@ impl Host {
                     last.gone.push(*id);
                 }
             }
-            let mut out = FarNews::default();
             for (id, (to, goes)) in w.all_kept::<(HostId, Goes)>(OUT)? {
                 if to != host || sent.contains(&ItemId(id)) {
                     continue;
@@ -1255,7 +1269,9 @@ impl Host {
             }
             let rev = w.rev();
             last.rev = Some(rev);
-            parts.retain(|it| !it.items.is_empty() || !it.said.is_empty() || !it.steps.is_empty());
+            parts.retain(|it| {
+                !(it.items.is_empty() && it.said.is_empty() && it.steps.is_empty() && it.outside.is_empty())
+            });
             let empty = last.things.is_empty() && last.gone.is_empty() && last.came.is_empty();
             if first || !parts.is_empty() || !empty {
                 parts.push(last);
@@ -1267,6 +1283,7 @@ impl Host {
             sent.extend(part.came.iter().map(|it| it.item));
             sent.extend(part.said.iter().map(|it| it.item));
             sent.extend(part.steps.iter().map(|it| it.item));
+            marked.extend(part.outside.iter().map(|it| it.0));
             there.retain(|it| !part.gone.contains(it));
         }
         Ok(parts)
@@ -1295,14 +1312,20 @@ impl Host {
                         }
                     }
                     let mine = owner(w, thing)?.is_some_and(|it| it.host == from.id);
-                    Ok(mine && w.thing(thing)?.is_some_and(|it| it.busy()))
+                    let runs = mine && w.thing(thing)?.is_some_and(|it| it.busy());
+                    if !runs {
+                        // It rests already, which is what was wanted. When this comes again it is not about what came after.
+                        w.keep(&kind, id, Some(&Outcome::Ok))?;
+                    }
+                    Ok(runs)
                 })?;
-                // Nothing runs: then it rests already, which is what was wanted.
-                Ok(if runs {
-                    self.act(&Do { id: ActId(id), act: Act::Stop { thing } }, true, None)
+                if runs {
+                    let outcome = self.act(&Do { id: ActId(id), act: Act::Stop { thing } }, true, None);
+                    self.write(Keep::Disk, |w| w.keep(&kind, id, Some(&outcome)))?;
+                    Ok(outcome)
                 } else {
-                    Outcome::Ok
-                })
+                    Ok(Outcome::Ok)
+                }
             }
             ToDo::Act(act) => {
                 let mine = self.write(Keep::Soon, |w| {
