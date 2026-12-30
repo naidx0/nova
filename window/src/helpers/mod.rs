@@ -139,6 +139,8 @@ struct Line {
     on: Option<(String, String)>,
     /// As what, when that was more than one.
     ran: Option<String>,
+    /// All of it, for the hover.
+    how: String,
 }
 
 pub struct Page {
@@ -203,7 +205,8 @@ impl Page {
                 let (agent, model) = nova.desk.agent_and_model(to).unwrap_or_default();
                 let on = nova.desk.where_it_ran(to).filter(|_| place.is_none());
                 let (fares, ran) = (it.fares(nova.desk.now()), nova.desk.ran_as(to));
-                Some(Line { to, fares, word: nova.desk.word_of(&it), it, agent, model, on, ran })
+                let how = how::words(&nova.desk.how_it_ran(to));
+                Some(Line { to, fares, word: nova.desk.word_of(&it), it, agent, model, on, ran, how })
             })
             .collect();
         let each = all.iter().any(|it| it.on.is_some());
@@ -297,6 +300,7 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
     if let Some(ran) = &one.ran {
         title = format!("{title}\n{ran}");
     }
+    title += &one.how;
     ui!(retain doc, at =>
         <button id={line_id(to)} class={format!("helpers-line {class}")} title={title}
             aria-label={marks::listed(&[&it.does, ran, on, one.word])} on:click={opens(move |n| shows(n, of, to))}>
