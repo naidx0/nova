@@ -1,5 +1,6 @@
 //! Which folder a new thread works in.
 
+use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ use crate::float::Under;
 use crate::left::{self, change};
 use crate::news::News;
 use crate::nova::{Nova, Post};
-use crate::press::{choice, hand, item, press, taken, typing};
+use crate::press::{choice, hand, item, press, soon, taken, typing};
 use crate::start::Icon;
 use crate::{control, marks, pages};
 
@@ -48,10 +49,12 @@ enum Row {
 struct Typed {
     words: String,
     thing: Option<ThingId>,
-    /// The line that the keys went to. Before that it is the first one.
-    chosen: Option<Row>,
-    /// These keep their places while the words are the same.
-    stood: Vec<Row>,
+    /// What the last picture showed, without the line of the system.
+    picture: RefCell<Vec<Row>>,
+    /// The line that it lit, or to which the keys went since. Enter opens this one and no other.
+    lit: RefCell<Option<Row>>,
+    /// An arrow or the pointer was at the list. From then on no line leaves its place.
+    touched: bool,
     group: Option<String>,
     paths: Vec<PathBuf>,
     /// The disk has not answered yet. Until then no line is lit by itself, and Enter waits for the very path.
@@ -77,7 +80,6 @@ fn looks_for_gone(nova: &Nova) {
         post.send(move |n: &mut Nova| {
             if *n.see::<Gone>() != gone {
                 *n.my() = gone;
-                stands(n);
             }
         });
     });
@@ -111,28 +113,19 @@ fn show(nova: &mut Nova, thing: Option<ThingId>, under: Under, place: String, gr
         folders::look(nova, known);
         looks_for_gone(nova);
     }
-    stands(nova);
     nova.sheet(under, NAME, move |_, at, _| Box::new(Chooser { at, thing, place: place.clone(), first: true }));
-}
-
-/// What stands there now keeps its place: no line changes under the hand of the person, and what is found later comes below.
-pub fn stands(nova: &mut Nova) {
-    let mut all = rows(nova, nova.see::<Typed>().thing);
-    all.pop();
-    nova.quiet::<Typed>().stood = all;
 }
 
 fn search(nova: &mut Nova, thing: Option<ThingId>, words: String) {
     let path = folders::is_path(&words) && far(nova, thing).is_none();
     let typed = nova.my::<Typed>();
     typed.words = words;
-    typed.chosen = None;
-    typed.pending = path;
-    typed.enter = false;
+    typed.lit.take();
     // What stood there for another path stays until the disk answers.
+    (typed.touched, typed.pending, typed.enter) = (false, path, false);
     if !path {
-        (typed.stood, typed.paths, typed.slow) = (vec![], vec![], false);
-        return stands(nova);
+        (typed.paths, typed.slow) = (vec![], false);
+        return;
     }
     if typed.requests.is_none() {
         let (send, receive) = channel();
@@ -158,15 +151,15 @@ fn asks_the_disk(receive: &Receiver<String>, session: &Arc<()>, post: &Post, dat
         let (over, answered) = channel::<()>();
         let (answers, of, data) = (post.clone(), session.clone(), data.to_owned());
         std::thread::spawn(move || {
-            let (its, paths) = folders::completion(&words, &data, MOST);
+            let (its, all) = folders::completion(&words, &data, MOST);
             answers.send(move |n| {
                 if !waits(n, &of) || n.see::<Typed>().words != words {
                     return;
                 }
                 let typed = n.my::<Typed>();
-                (typed.stood, typed.paths, typed.pending, typed.slow) = (vec![], paths, false, false);
+                typed.paths = all;
+                (typed.touched, typed.pending, typed.slow) = (false, false, false);
                 let enters = std::mem::take(&mut typed.enter);
-                stands(n);
                 if let Some(path) = its.filter(|_| enters) {
                     takes(n, thing, &Row::Folder(path));
                 }
@@ -237,52 +230,77 @@ fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
         }
     }
     let most = if typed.is_empty() && thing.is_some() { usize::MAX } else { MOST };
-    let mut best = vec![];
-    for row in found {
-        if best.len() < most && !best.contains(&row) {
-            best.push(row);
-        }
-    }
-    let stood = query.stood.iter().filter_map(|row| match row {
+    let there = |row: &Row| match row {
         Row::Folder(path) => Some(line(path)),
         Row::Project(id) => projects.iter().any(|it| it.id == *id).then(|| row.clone()),
         Row::System => None,
-    });
+    };
     let mut all = vec![];
-    for row in stood.chain(best).chain([Row::System]) {
-        if !all.contains(&row) {
+    if query.touched || query.pending {
+        for row in query.picture.borrow().iter().filter_map(there) {
+            if !all.contains(&row) {
+                all.push(row);
+            }
+        }
+    }
+    for row in found {
+        if all.len() < most && !all.contains(&row) {
             all.push(row);
         }
     }
+    // What is lit stays in sight, also where others come before it.
+    if let Some(row) = query.lit.borrow().as_ref().and_then(there).filter(|it| !all.contains(it)) {
+        all.truncate(most - 1);
+        all.push(row);
+    }
+    all.push(Row::System);
     all
 }
 
-/// Which of them the keys are at. None when the chosen one went away: Enter opens no other in its place.
+/// Which of them is lit. By itself it is the first one, and from then on that very line: when it goes away none is lit, so
+/// Enter opens nothing that nobody chose.
 fn lit(nova: &Nova, all: &[Row]) -> Option<usize> {
     let typed = nova.see::<Typed>();
-    match &typed.chosen {
-        Some(chosen) => all.iter().position(|it| it == chosen),
-        None => (!typed.pending).then_some(0),
+    if let Some(lit) = &*typed.lit.borrow() {
+        return all.iter().position(|it| it == lit);
     }
+    (!typed.pending && !(all.len() == 1 && looks(nova))).then_some(0)
+}
+
+/// Whether the walk through the disk can still find something for what is typed.
+fn looks(nova: &Nova) -> bool {
+    let typed = nova.see::<Typed>();
+    nova.see::<Folders>().walks() && far(nova, typed.thing).is_none() && !folders::is_path(&typed.words)
+}
+
+/// What the picture shows, and which line of it is lit. It is kept: what somebody does next they do to what they saw.
+fn pictured(nova: &Nova, thing: Option<ThingId>) -> (Vec<Row>, Option<usize>) {
+    let all = rows(nova, thing);
+    let (at, typed) = (lit(nova, &all), nova.see::<Typed>());
+    if let Some(at) = at {
+        typed.lit.replace(Some(all[at].clone()));
+    }
+    typed.picture.replace(all[..all.len() - 1].to_vec());
+    (all, at)
 }
 
 /// Why there is nothing, or nothing yet.
 fn why(nova: &Nova, thing: Option<ThingId>, nothing: bool) -> Option<String> {
     let typed = nova.see::<Typed>();
+    let empty = typed.words.trim().is_empty();
     if typed.pending {
-        return typed.slow.then(|| "Looking.".into());
+        typed.slow.then(|| "Looking.".into())
+    } else if !nothing || empty && !looks(nova) {
+        None
+    } else if far(nova, thing).is_some() {
+        Some("No project has this name.".into())
+    } else if folders::is_share(&typed.words) {
+        Some("Choose this folder in Explorer.".into())
+    } else if folders::is_path(&typed.words) {
+        Some("This folder is not there.".into())
+    } else {
+        Some(nova.see::<Folders>().says())
     }
-    (nothing && !typed.words.trim().is_empty()).then(|| {
-        if far(nova, thing).is_some() {
-            "No project has this name.".into()
-        } else if folders::is_share(&typed.words) {
-            "Choose this folder in Explorer.".into()
-        } else if folders::is_path(&typed.words) {
-            "This folder is not there.".into()
-        } else {
-            nova.see::<Folders>().says()
-        }
-    })
 }
 
 fn is_here(nova: &Nova, it: &nova_desk::Project) -> bool {
@@ -312,8 +330,7 @@ impl Area for Chooser {
             return;
         }
         let (thing, place) = (self.thing, &*self.place);
-        let mut all = rows(nova, thing);
-        let at = lit(nova, &all);
+        let (mut all, at) = pictured(nova, thing);
         let last = all.len() - 1;
         all.pop();
         let (mut field, mut seen) = (NodeId::default(), None);
@@ -323,7 +340,8 @@ impl Area for Chooser {
                     <input ref={&mut field} id="folders-words" class="models-field" placeholder="Find a folder" aria-label="Find a folder"
                         on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, words| search(n, thing, words))}/>
                 </label>
-                <div class="folders-all scrolls" role="listbox" aria-label={NAME}>
+                <div class="folders-all scrolls" role="listbox" aria-label={NAME}
+                    on:pointermove={|doc: &mut Document, _: &mut Event| soon(doc, touches)} on:wheel={|doc: &mut Document, _: &mut Event| soon(doc, touches)}>
                     for (i, row) in all.iter().enumerate(), key = key(row) {
                         <div>{|doc: &mut Document, host| {
                             let node = one(doc, host, nova, (thing, place), row, at == Some(i));
@@ -417,15 +435,21 @@ fn keys(doc: &mut Document, ev: &mut Event, thing: Option<ThingId>) {
 fn step(nova: &mut Nova, thing: Option<ThingId>, by: isize) {
     let all = rows(nova, thing);
     let last = all.len() - 1;
-    let at = lit(nova, &all).map_or(if by > 0 { 0 } else { last }, |at| at.saturating_add_signed(by).min(last));
+    let at = nova.see::<Typed>().lit.borrow().as_ref().and_then(|lit| all.iter().position(|it| it == lit));
+    let at = at.map_or(if by > 0 { 0 } else { last }, |at| at.saturating_add_signed(by).min(last));
     let typed = nova.my::<Typed>();
-    (typed.chosen, typed.enter) = (Some(all[at].clone()), false);
+    (typed.lit, typed.touched, typed.enter) = (RefCell::new(Some(all[at].clone())), true, false);
+}
+
+fn touches(nova: &mut Nova) {
+    nova.quiet::<Typed>().touched = true;
 }
 
 fn enter(nova: &mut Nova, thing: Option<ThingId>) {
-    let all = rows(nova, thing);
-    match lit(nova, &all) {
-        Some(at) => takes(nova, thing, &all[at]),
+    // What would be lit only in the next picture nobody has seen yet.
+    let lit = nova.see::<Typed>().lit.borrow().clone();
+    match lit.filter(|it| rows(nova, thing).contains(it)) {
+        Some(row) => takes(nova, thing, &row),
         None => nova.my::<Typed>().enter = nova.see::<Typed>().pending,
     }
 }

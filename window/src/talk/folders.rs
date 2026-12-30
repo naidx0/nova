@@ -107,6 +107,10 @@ impl Folders {
         self.found[0].paths.iter().take(most).map(String::as_str)
     }
 
+    pub fn walks(&self) -> bool {
+        self.walks
+    }
+
     /// Why there is nothing.
     pub fn says(&self) -> String {
         let those: Vec<_> = self
@@ -142,7 +146,6 @@ pub fn look(nova: &mut Nova, known: Vec<PathBuf>) {
                 post.send(move |n| {
                     let done = over.then_some(n.clock);
                     *n.my::<Folders>() = Folders { walks: !over, done, ..it };
-                    super::projects::stands(n);
                 });
             }
         });
