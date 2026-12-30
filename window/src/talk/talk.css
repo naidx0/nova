@@ -684,9 +684,10 @@
 .who-helps .helper-role { display: none; }
 .crew-opened .helper { background: var(--soft); }
 .who-helps .helper-now { flex: 1; min-width: 0; order: 1; }
-.who-helps .helper-time { order: 2; }
+.who-helps :is(.helper-on, .helper-time) { order: 2; }
 .who-helps .helper-end { top: 4px; }
 .who-helps .helper-acts { bottom: 6px; }
+.helper-on { flex: none; align-self: center; display: flex; color: var(--words3); }
 .helper-time { flex: none; font: var(--second); color: var(--words3); text-align: right; }
 /* What it did last stands behind that only when it has room for all of it. */
 .silent .helper-step { display: flex; flex-wrap: wrap; gap: 0 10px; height: 18px; overflow: hidden; }
