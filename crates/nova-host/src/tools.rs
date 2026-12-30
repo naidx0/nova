@@ -421,7 +421,7 @@ pub(crate) fn sharing(w: &mut Write, to: &Thing) -> Result<()> {
         if id == to.id {
             continue;
         }
-        let Some(it) = w.thing(id)?.filter(|it| it.is_thread() && !it.inside && it.copy.is_none())
+        let Some(it) = w.thing(id)?.filter(|it| it.is_thread() && !it.inside && it.on.is_none() && it.copy.is_none())
         else {
             continue;
         };
@@ -2583,7 +2583,7 @@ impl Host {
             };
             // Two never write into one folder. Where nobody can have a copy it stays with whoever starts them.
             let beside = |it: &Thing| {
-                it.busy() && it.is_thread() && !it.inside && it.workspace == workspace && it.copy.is_none()
+                it.busy() && it.is_thread() && !it.inside && it.on.is_none() && it.workspace == workspace && it.copy.is_none()
             };
             if !alone && !copy && folder.is_none() {
                 for it in w.started_by(me.thing.id)?.iter().filter(|it| beside(it)) {

@@ -2161,7 +2161,7 @@ impl Host {
             model,
             effort,
             project,
-            folder: _,
+            folder,
             alone,
             copy,
             part,
@@ -2201,6 +2201,12 @@ impl Host {
         let (lies, commit) = (there.branch.clone(), there.commit.clone());
         let on = self.on_of(there)?;
         let at = called(&on);
+        if folder.is_some() {
+            return refuse(
+                NoCode::Invalid,
+                format!("This folder lies on this computer. For {at} leave folder out and use copy."),
+            );
+        }
         let mut more = String::new();
         if let Some(repo) = &repo {
             let ours = repo.branch.clone().unwrap_or_default();
