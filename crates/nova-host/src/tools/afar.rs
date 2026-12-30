@@ -1620,10 +1620,14 @@ impl Host {
             return Ok(before);
         }
         let place = match &it.is {
-            ToDo::Start(start) => match start.repo.clone() {
-                Some(repo) => self.lies_in(repo).await?.map(|it| it.space),
-                None => None,
-            },
+            ToDo::Start(start) => {
+                // Without its models "sonnet high" would be the name of one.
+                self.knows_models().await;
+                match start.repo.clone() {
+                    Some(repo) => self.lies_in(repo).await?.map(|it| it.space),
+                    None => None,
+                }
+            }
             _ => None,
         };
         let done = match it.is {
