@@ -67,7 +67,7 @@ With the window left at 64 KiB 564 ms. The small window makes good three times s
 ## 5. A running command sends its output again. 5x in bytes, 10x in delay only in a corner
 
 `PRINTS` (`nova-agents/src/talk.rs:36`), whole items in `tell` (`nova-host/src/lib.rs`). The programs cut at **4 KB**, not 6,000 letters
-(`nova-agents/src/words.rs:275`). And a window gets it **only for sessions it has open**: 10 or 50 that print unseen cost it nearly nothing.
+(`nova-agents/src/words.rs:275`). And a window gets it **only for sessions it has open**: what 10 or 50 print unseen costs it nearly nothing (their rows do: section 8 and Limits).
 20 s, a line of 120 new bytes 4 times a second, beside a session where words come (`more::prints`):
 
 | Open of printing | Bytes, 4 KB tail | Bytes, only what is new | Word late p95, slow | bad |
@@ -92,6 +92,33 @@ Each frame was deflated alone. The test `the_relay_sees_sizes_but_the_road_does_
 
 68 of 111 KB of a page are `out`. Slow 926 ms to about 360 (estimated from bytes). Near #669.
 
+## 8. The hidden small window holds a second full line. 2x, all day long
+
+**Cause, read and not run** (the window does not build on Linux). `makes` (`window/src/over/mod.rs:183`) opens it one second after the start, out of sight, on
+unless the person turned it off. It is a whole `Nova` with a folder and a list of its own, and `roads` (`window/src/devices/mod.rs:207`) links it with every other
+computer without asking whether it is the small one. So it watches the whole list there too (`w.watches`, `nova-host/src/lib.rs:1988`).
+**Measured** with a second desk that opens nothing beside the first, five minutes, five seeds, MB an hour both ways (`more::seconds`). Spread under 2%:
+
+| Work there | One window | With the hidden one | The hidden one alone |
+| --- | ---: | ---: | ---: |
+| Nothing | 0.1 | 0.1 | 0 |
+| 5 sessions, a step each 15 s | 3.8 to 6.1 | 7.1 to 11.7 | 3.3 to 5.6 |
+| 20 sessions, a step each 15 s | 13.8 to 22.6 | 27.0 to 45.0 | 13 to 22 |
+| 20 sessions, a step each 5 s | 33.3 to 54.8 | 65.1 to 107.9 | 32 to 53 |
+
+The first number of each is a session with 3 hours of work behind it, the second one with 40. The claimed 26 MB an hour at twenty sessions lies inside that.
+A second line that is open but does not watch costs nothing that can be measured. On slow and loss the same bytes.
+**First connect:** it fetches the list a second time. 2,000 sessions on slow: the first window has its list after 27.4 s and not 14.2. On good, loss and bad no difference in time
+beyond the spread, only the bytes double.
+**Felt:** nothing on a good line. On 1 Mbit the two together take up to 240 kbit/s, a quarter of it, and it counts on a phone's hotspot.
+**Fix:** while a large window is there, the small one gets what that one hears, or links with other computers only when it comes up or stands alone.
+It must still have a list at once when the shortcut brings it (catching up takes 0.4 s on good, 1.2 on slow), and it has to call when it is alone (`alerts::turn`).
+**Risk** medium. **Sure** of the bytes: high. Of the cause: from reading only.
+
+**Behind it, and larger:** each change between thinking and running sends the whole row again: name, first line, last line and up to 192 hours of work (`Times::hours`,
+`nova-model/src/times.rs:18`). A row with 40 hours costs 1.7 times one with 3. Only what changed would be some 250 B with all around it: with the second line gone as well about 7 MB
+an hour in place of 108, 15x (**estimated, not measured**). It runs whenever sessions work on another computer. The next thing I would measure.
+
 ## Fine, leave it
 
 - Words: 0 to 2 ms late on good, loss and slow. A minute of words is 220 KB.
@@ -107,5 +134,7 @@ Each frame was deflated alone. The test `the_relay_sees_sizes_but_the_road_does_
 
 ## Limits
 
+In 1 to 7 the engine's own clock went by real time and not by the virtual one, so the sign of life that each working session writes every 15 s is missing there. For
+one session that is nothing. For the 50 in section 5 it is some 70 KB in 20 s (estimated) on top of what stands there, with and without the fix. Section 8 has it.
 No real network, no relay, no installed app, no Windows or Mac. Data is made up; real sessions may be larger or smaller than 854 B. "Late" counts only words that arrived
 within the 26 s, so on bad it is too kind. Processor times are of a cloud machine with 4 cores.

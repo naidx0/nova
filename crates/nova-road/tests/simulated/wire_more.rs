@@ -315,3 +315,166 @@ fn here() {
         });
     }
 }
+
+/// A second window of the same computer that shows nothing, as the hidden small one: `none`, `idle` (a line and no list) or
+/// `whole`. `busy` sessions work, each with a step every `every` ms. The first window has one of them open.
+async fn second(on: &str, busy: usize, every: u64, with: &str, hours: i64) {
+    way("base");
+    let net = line(on);
+    let dir = tempfile::tempdir().expect("folder");
+    let all = fill(dir.path(), busy.max(1), 0);
+    {
+        // The hours in which each of them worked before go along with its row.
+        let mut store = Store::open(&dir.path().join("nova.db")).expect("store");
+        let old = store.write(Keep::Soon, |w| {
+            for id in &all {
+                let mut it = w.thing(*id)?.expect("there");
+                it.times.hours = (1..=hours).rev().map(|h| (w.now / 3_600_000 - h, 1_234_567 + h)).collect();
+                w.put_thing(it)?;
+            }
+            Ok(())
+        });
+        old.expect("history");
+    }
+    // What the engine writes down goes by the clock of the computer. Here that goes with Tokio's.
+    let clock = tokio::spawn(async {
+        let (from, real) = (Instant::now(), std::time::Instant::now());
+        loop {
+            let ahead = from.elapsed().as_millis() as i64 - real.elapsed().as_millis() as i64;
+            nova_store::AHEAD.store(ahead, Relaxed);
+            sleep(Duration::from_millis(250)).await;
+        }
+    });
+    let host = bind(&net, 0, &Memory::new()).await;
+    let door = Box::new(host.door());
+    let host = Host::in_folder(host, "host", dir, door);
+    let client = device(&net, 1).await;
+    let mut near = Window::new(Local::of(host.dir.path()).expect("local"), Saved::new(), 5);
+    steps(&mut near, |w| w.listed && w.here() && w.agents).await;
+    let mut far = Window::new(host.pair(&client).await, Saved::new(), 6);
+    steps(&mut far, |w| w.listed && w.here() && w.agents).await;
+    far.open(all[0]).await.expect("open");
+    rest(&mut far).await;
+    let road = || client.road(host.device.id()).expect("paired");
+    let mut whole = None;
+    let mut idle = None;
+    match with {
+        "whole" => {
+            let mut it = Window::new(road(), Saved::new(), 7);
+            steps(&mut it, |w| w.listed && w.here() && w.agents).await;
+            whole = Some(it);
+        }
+        "idle" => idle = Some(connect(road(), nova_model::SMALL)),
+        _ => {}
+    }
+    const LONG: u64 = 300;
+    if busy > 0 {
+        for (n, id) in all.iter().enumerate() {
+            let mut script = format!("sleep {}", 5_000 + n as u64 * every / busy as u64);
+            for k in 0..(LONG + 20) * 1000 / every {
+                let what = format!("cargo test -p crate-{k} -- {}", words(n * 1000 + k as usize, 3));
+                // Half of the time it runs, and half of it the agent thinks.
+                script += &format!("\nrun {what}\nsleep {}\nran {what} => ok\nsleep {}", every / 2, every / 2);
+            }
+            near.say(*id, &script).expect("say");
+        }
+    }
+    let warm = Instant::now() + Duration::from_secs(20);
+    let end = warm + Duration::from_secs(LONG);
+    let mut took = None;
+    let reads = |mut w: Window| async move {
+        while let Ok(it) = tokio::time::timeout_at(end, w.step()).await {
+            it.expect("message");
+        }
+        w
+    };
+    let other = async {
+        match whole.take() {
+            Some(it) => Some(reads(it).await),
+            None => None,
+        }
+    };
+    let counts = async {
+        tokio::time::sleep_until(warm).await;
+        took = Some(Took::new(&net));
+        tokio::time::sleep_until(end).await;
+        took.take().expect("begun").say()
+    };
+    let idles = async {
+        if let Some((_, down)) = &mut idle {
+            let _ = tokio::time::timeout_at(end, async { while down.recv().await.is_some() {} }).await;
+        }
+    };
+    let (near, far, other, said, ()) = tokio::join!(reads(near), reads(far), other, counts, idles);
+    let bytes: f64 = said.split_whitespace().next().and_then(|it| it.parse().ok()).expect("bytes");
+    println!(
+        "{on:>5} | {busy:>2} work, a step in {every:>5} ms, {hours:>2} hours before | second {with:>5} | {said} | {:.1} MB an hour",
+        bytes * 3600. / LONG as f64 / 1e6
+    );
+    clock.abort();
+    nova_store::AHEAD.store(0, Relaxed);
+    drop((near, far, other, idle));
+    host.end().await;
+    client.close().await;
+}
+
+#[test]
+#[ignore = "a measurement"]
+fn seconds() {
+    for on in list("WIRE_LINES", "good") {
+        for busy in list("WIRE_BUSY", "0,1,5,20") {
+            for every in list("WIRE_EVERY", "2000,5000,15000") {
+                for hours in [3, 40] {
+                    for with in ["none", "idle", "whole"] {
+                        let n = |it: &str| it.parse::<u64>().expect("a number");
+                        run(second(&on, n(&busy) as usize, n(&every), with, hours));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The first connect of a new device with one window, and with the small one beside it, which keeps a list of its own.
+async fn both(on: &str, size: usize, two: bool) {
+    way("base");
+    let net = line(on);
+    let dir = tempfile::tempdir().expect("folder");
+    fill(dir.path(), size, 100);
+    let host = bind(&net, 0, &Memory::new()).await;
+    let door = Box::new(host.door());
+    let host = Host::in_folder(host, "host", dir, door);
+    let client = device(&net, 1).await;
+    let road = host.pair(&client).await;
+    let took = Took::new(&net);
+    let mut first = Window::new(road, Saved::new(), 3);
+    let listed = |w: &Window| w.listed && w.here();
+    let mut beside = two.then(|| Window::new(client.road(host.device.id()).expect("paired"), Saved::new(), 4));
+    let mut said = String::new();
+    let one = async {
+        steps(&mut first, listed).await;
+        said = took.say();
+    };
+    let other = async {
+        if let Some(it) = &mut beside {
+            steps(it, listed).await;
+        }
+    };
+    tokio::join!(one, other);
+    println!("{size:>6} {on:>5} | two {two:>5} | the first window has its list {said}");
+    drop((first, beside));
+    host.end().await;
+    client.close().await;
+}
+
+#[test]
+#[ignore = "a measurement"]
+fn boths() {
+    for size in list("WIRE_SIZES", "2000") {
+        for on in list("WIRE_LINES", "good,loss,slow,bad") {
+            for two in [false, true] {
+                run(both(&on, size.parse().expect("a number"), two));
+            }
+        }
+    }
+}
