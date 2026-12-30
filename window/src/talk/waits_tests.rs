@@ -306,6 +306,42 @@ fn a_removal_while_away_does_not_replay_the_whole_answer() {
     }
 }
 
+/// Scrolling takes up the new line above the queue. Do not compensate it a second time.
+#[test]
+fn a_line_that_scrolled_away_does_not_move_the_first_bubble() {
+    let mut s = at_work(&["say One", "say Two", "say Three"]);
+    s.window.ui.set_viewport(580.0, 370.0, 1.0);
+    s.run(800.0);
+    let nodes = s.all(".waits-one");
+    let (list, scroll) = (s.one(".waits-all"), s.one(".talk-scroll"));
+    let doc = &mut s.window.ui;
+    let y = doc.node(scroll).scroll.y;
+    assert!(y > 0.0);
+    doc.remove(nodes[1]);
+    doc.set_style(list, "margin-top: 20px; padding-bottom: 100px");
+    doc.rect(list);
+    doc.set_scroll(scroll, 0.0, y + 20.0);
+    super::waits::moves(doc, list, scroll);
+    let by = crate::glide::off(doc, nodes[0]).y;
+    assert!(by.abs() < 0.5, "first bubble moved by {by}");
+}
+
+#[test]
+fn rewrapping_the_same_bubbles_never_replays_the_height_of_the_talk() {
+    let mut s = at_work(&["say One", "say Two"]);
+    let nodes = s.all(".waits-one");
+    let (list, scroll) = (s.one(".waits-all"), s.one(".talk-scroll"));
+    let doc = &mut s.window.ui;
+    doc.set_style(list, "margin-top: 2000px");
+    doc.set_style(nodes[0], "padding-bottom: 20px");
+    doc.rect(list);
+    super::waits::moves(doc, list, scroll);
+    for node in nodes {
+        let by = crate::glide::off(doc, node).y;
+        assert!(by.abs() < 0.5, "replaying {by}px");
+    }
+}
+
 /// However many wait, the conversation keeps its full viewport and its only scrollbar.
 #[test]
 fn many_of_them_scroll_with_the_talk() {
