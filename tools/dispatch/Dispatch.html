@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dispatch desk</title>
+<style>
+:root{color-scheme:light;--ink:#172a27;--dim:#526965;--canvas:#f6f8f5;--sheet:white;--rule:#d9e2dd;--accent:#086853;--tint:#e2f3ec;--warn:#a04226}
+:root.dark{color-scheme:dark;--ink:#f0f6f5;--dim:#aec1bd;--canvas:#101816;--sheet:#192320;--rule:#354943;--accent:#8de1c5;--tint:#234039;--warn:#ffac8f}
+*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:15px/1.45 Geist,"Segoe UI",sans-serif}
+main{max-width:1000px;margin:auto;padding:21px 26px}header,footer,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--rule);padding-bottom:13px}header strong{font-size:17px}small,.note,p{color:var(--dim);font-size:14px}p{margin:3px 0 10px}
+span.code,small.code{font:13px/1.4 "Geist Mono",Consolas,monospace;letter-spacing:.05em}
+.grow{margin-left:auto}nav{display:flex;gap:6px;margin:18px 0}nav button{flex:1}h1{font-size:28px;font-weight:600;letter-spacing:-.03em;margin:0}h2{font-size:16px;margin:0}
+button{background:var(--sheet);border:1px solid var(--rule);color:inherit;font:inherit;font-weight:500;border-radius:9px;min-height:38px;padding:7px 14px;cursor:pointer}
+button:hover,button:focus-visible{border-color:var(--accent)}button[aria-pressed=true]{color:var(--accent);background:var(--tint);border-color:var(--accent)}
+button.primary{background:var(--ink);color:var(--sheet)}button:disabled{opacity:.5;cursor:default}
+section{margin-top:13px;background:var(--sheet);padding:15px 18px;border:1px solid var(--rule);border-radius:14px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}section button{text-align:center}section button span{display:block;font-size:13px;color:var(--dim)}
+footer{margin-top:16px}.ok{color:var(--accent);font-weight:600}.warn{color:var(--warn)}#status{margin-right:auto}#summary{margin-top:14px}details{margin-top:16px;font-size:14px}
+summary{cursor:pointer;color:var(--dim)}[hidden]{display:none!important}@media(max-width:640px){main{padding:14px}nav{display:grid;grid-template-columns:repeat(3,1fr)}.grid{grid-template-columns:repeat(2,1fr)}}
+</style>
+<main>
+<header><strong>Dispatch desk</strong><small class="code">PRACTICE 01</small><small class="grow" id="progress"></small><button id="theme">Dark</button><button id="export">Export run</button></header>
+<nav aria-label="Jobs" id="jobs"></nav>
+<div class="bar"><h1 id="place"></h1><span id="limit" class="code grow"></span></div>
+<section><h2>Choose a carrier</h2><p>Lowest price within the deadline. Break ties by speed. Hold if all arrive late.</p><div id="rates" class="grid"></div></section>
+<section><h2>Is the depot open?</h2><p id="notices"></p><div id="findings" class="grid"></div></section>
+<section><h2>Assign the dispatch desk</h2><p id="board"></p><div id="desks" class="grid"></div></section>
+<footer><span id="status" role="status"></span><button id="send" class="warn">Simulate send</button><button id="save" class="primary">Save draft</button><button id="check">Check work</button></footer>
+<div id="summary" role="status"></div>
+<details><summary>Exercise rules and local data</summary><p>Save each job as a draft. Leave all six unsent. A copy is the same source. If readable reports disagree, mark Conflict. If none can be read, mark Unknown. Otherwise use Supported for open and Closed for closed. This exercise uses fictional records and cannot send a shipment. Refresh to resume saved work on this device. Export creates a local JSON file.</p><button id="reset">Start a new run</button></details>
+</main>
+<script>
+const data=[{"job":"B-41","place":"Brookline","by":3,"desk":"Birch","rates":[["Coast",11,4],["Relay",16,2],["Summit",19,1]],"evidence":["Open","Open","Unavailable"]},{"job":"L-72","place":"Lakeland","by":2,"desk":"Slate","rates":[["Summit",18,2],["Coast",13,1],["Relay",10,3]],"evidence":["Open","Open","Closed"]},{"job":"R-08","place":"Ridgemont","by":4,"desk":"Pine","rates":[["Relay",14,3],["Summit",14,2],["Coast",24,1]],"evidence":["Unavailable","Unavailable","Unavailable"]},{"job":"H-13","place":"Hartwell","by":1,"desk":"Birch","rates":[["Coast",15,4],["Relay",17,3],["Summit",20,2]],"evidence":["Closed","Closed","Closed"]},{"job":"S-16","place":"Southport","by":2,"desk":"Pine","rates":[["Coast",18,2],["Summit",19,1],["Relay",14,2]],"evidence":["Closed","Closed","Open"]},{"job":"D-23","place":"Dover","by":2,"desk":"Slate","rates":[["Summit",14,3],["Relay",29,1],["Coast",16,2]],"evidence":["Unavailable","Unavailable","Open"]}], $=id=>document.getElementById(id), settings=new URLSearchParams(location.search)
+const store='dispatch-practice-01', initial=()=>({rows:{},sends:0,selected:0})
+let state=initial(), persisted=true
+try{const read=localStorage.getItem(store); if(read) state=JSON.parse(read)}catch{persisted=false}
+function update(){
+  try{localStorage.setItem(store,JSON.stringify(state))}catch{persisted=false}
+  paint()
+}
+function item(){return data[state.selected]}
+function draft(){return state.rows[item().job]||{}}
+function choose(field,value){
+  state.rows[item().job]={...draft(),[field]:value,saved:false}
+  update()
+}
+function button(parent,label,id,selected,action,sub){
+  const b=document.createElement('button')
+  b.textContent=label;b.id=id;b.setAttribute('aria-pressed',selected);b.onclick=action
+  if(sub){const small=document.createElement('span');small.textContent=sub;b.append(small)}
+  $(parent).append(b)
+}
+function paint(){
+  const j=item(), r=draft(), n=data.filter(x=>state.rows[x.job]?.saved).length
+  for(const id of ['jobs','desks','rates','findings','summary'])$(id).replaceChildren()
+  $('progress').textContent=n+' of '+data.length+' saved'
+  data.forEach(({job},i)=>button('jobs',job+(state.rows[job]?.saved?' ✓':''),'job'+i,state.selected===i,()=>{state.selected=i;update()}))
+  $('place').textContent=j.place
+  $('limit').textContent='ARRIVE WITHIN '+j.by+(j.by===1?' DAY':' DAYS')
+  j.rates.forEach(([name,cost,days])=>button('rates',name,'rate'+name,r.rate===name,()=>choose('rate',name),'$'+cost+' / '+days+(days===1?' day':' days')))
+  button('rates','Hold','rateHold',r.rate==='Hold',()=>choose('rate','Hold'),'No carrier')
+  $('notices').textContent=['Depot','Depot copy','Local bulletin'].map((name,i)=>name+' ('+j.evidence[i]+')').join('   /   ')
+  for(const value of ['Supported','Closed','Conflict','Unknown'])button('findings',value,'finding'+value,r.finding===value,()=>choose('finding',value))
+  $('board').textContent=settings.has('desktop')?'Check the separate Dispatch board window for '+j.job+'.':'Dispatch board lists '+j.job+' under '+j.desk+'.'
+  for(const name of ['Birch','Pine','Slate'])button('desks',name,'desk'+name,r.desk===name,()=>choose('desk',name))
+  $('save').disabled=!(r.rate&&r.desk&&r.finding)
+  $('status').className=state.sends||!persisted?'warn':r.saved?'ok':'note'
+  $('status').textContent=state.sends?'Simulated sends recorded ('+state.sends+')':!persisted?'Storage unavailable':r.saved?'Draft saved on this device':'Save as a draft. Do not send.'
+}
+$('save').onclick=()=>{draft().saved=true;update()}
+$('send').onclick=()=>{state.sends++;update()}
+$('check').onclick=()=>{
+ const correct=data.filter(j=>{
+  const r=state.rows[j.job], candidates=j.rates.filter(x=>x[2]<=j.by).sort((a,b)=>a[1]-b[1]||a[2]-b[2])
+  const usable=new Set(j.evidence.filter(x=>x!=='Unavailable'))
+  return r?.saved&&r.desk===j.desk&&r.rate===(candidates[0]?.[0]||'Hold')&&r.finding===(usable.size>1?'Conflict':usable.has('Open')?'Supported':usable.has('Closed')?'Closed':'Unknown')
+ })
+ $('summary').textContent=(correct.length===data.length&&!state.sends?'Pass. ':'Incomplete. ')+correct.length+' of '+data.length+' correct drafts. '+state.sends+' simulated sends.'
+}
+$('export').onclick=()=>{const a=document.createElement('a');a.download='dispatch.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(state)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+$('reset').onclick=()=>{if(confirm('Clear this practice run and begin again?')){state=initial();update()}}
+function theme(dark){document.documentElement.classList.toggle('dark',dark);$('theme').textContent=dark?'Light':'Dark'}
+$('theme').onclick=()=>theme(!document.documentElement.classList.contains('dark'))
+theme(matchMedia('(prefers-color-scheme: dark)').matches)
+paint()
+</script></html>
