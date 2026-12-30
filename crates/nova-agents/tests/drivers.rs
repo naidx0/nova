@@ -1698,8 +1698,12 @@ async fn a_server_that_any_of_them_leaves_is_known_as_its_sessions() {
 /// So Devin leaves a command: the shell over it is gone in a moment, it has a group of its own, and a Mac shows no
 /// environment of its own programs. What stood there before anybody said anything is the agent's own helper.
 #[cfg(target_os = "macos")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_command_that_shows_no_mark_is_known_by_who_started_it() {
+macro_rules! again { ($($name:ident)*) => { $(#[tokio::test(flavor = "multi_thread", worker_threads = 2)] async fn $name() { no_mark().await; })* } }
+#[cfg(target_os = "macos")]
+again!(no_mark_0 no_mark_1 no_mark_2 no_mark_3 no_mark_4 no_mark_5 no_mark_6 no_mark_7 no_mark_8 no_mark_9);
+
+#[cfg(target_os = "macos")]
+async fn no_mark() {
     use nova_agents::runs;
     let (folder, id) = (Folder::new(), uuid::Uuid::now_v7());
     fs::write(folder.0.join("start"), "bare helper").unwrap();
