@@ -394,6 +394,10 @@ pub(crate) struct Host {
     /// Something can have been made there that the other computers have to hear of.
     makes: bool,
     pub health: HashMap<Of, health::Checked>,
+    /// Of another computer of the person: whether GitHub is signed in there. Nothing without its program.
+    pub(crate) github: Option<bool>,
+    /// And the names of its plugins, with the services that came with each.
+    pub(crate) plugins: Vec<nova_model::servers::Plugin>,
     /// It said who can answer there, now or the last time.
     pub agents_known: bool,
     /// When the first of them that could answer was asked last and said nothing, and whether that took too long already.
@@ -447,6 +451,8 @@ enum Asked {
     Find,
     Server,
     Plugins,
+    /// Those of another computer.
+    TheirPlugins,
     SignIn(ServerId),
     Check(Of),
     /// The files of this project or folder, for the box of the thread that somebody began to write in. Until they come the
@@ -512,6 +518,8 @@ pub struct Desk {
     pub added: Option<Added>,
     pub plugins: Vec<nova_model::servers::Plugin>,
     plugin_query: u64,
+    /// This computer said which it has.
+    pub(crate) plugins_known: bool,
     /// The question behind that.
     adding: u64,
     visits: std::collections::VecDeque<(ServerId, nova_model::servers::Visit)>,
@@ -655,6 +663,10 @@ struct Last {
     seen: Ms,
     since: Option<Since>,
     agents: Vec<AgentInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    github: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    plugins: Vec<nova_model::servers::Plugin>,
 }
 
 /// What was kept is of the computer that the window is at.
@@ -834,7 +846,7 @@ impl Desk {
                 Err(_) => since = None,
             }
         }
-        let Last { id, road, name, laptop, made, system, nova, seen, agents, .. } = last;
+        let Last { id, road, name, laptop, made, system, nova, seen, agents, github, plugins, .. } = last;
         let agents_known = !agents.is_empty();
         self.hosts.push(Host {
             id,
@@ -848,6 +860,8 @@ impl Desk {
             since,
             agents,
             agents_known,
+            github,
+            plugins,
             ..Host::default()
         });
         self.tells_apart();
@@ -1245,6 +1259,7 @@ impl Desk {
         self.stale = true;
         self.drafts_listed(h);
         self.gives_again(h);
+        self.ask_what_works(h);
         self.list_in();
         if self.focus {
             self.plans_again();
@@ -1611,7 +1626,7 @@ impl Desk {
                 if id == self.plugin_query {
                     match got {
                         Ok(Got::Plugins(list)) => {
-                            self.plugins = list;
+                            (self.plugins, self.plugins_known) = (list, true);
                             let projects: Vec<_> = self.skills.keys().copied().collect();
                             for project in projects {
                                 self.refresh_skills(project);
@@ -1623,6 +1638,7 @@ impl Desk {
                     }
                 }
             }
+            (Asked::TheirPlugins, got) => self.their_plugins(h, got),
             (Asked::Server, got) => self.server_came(id, got),
             (Asked::Plans, got) => {
                 if let Ok(Got::Plans(all)) = got {
@@ -3771,6 +3787,8 @@ impl Desk {
             // Half a list is not worth going on from.
             since: host.since.filter(|_| host.known()),
             agents: host.agents.clone(),
+            github: host.github,
+            plugins: host.plugins.clone(),
         };
         let mut bytes = serde_json::to_vec(&last).unwrap_or_default();
         // What the host said, not what was asked of it: also a row that does not show because it is to be deleted.
