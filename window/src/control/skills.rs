@@ -564,7 +564,7 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
                             }}</div>
                         }
                     }
-                    for it in all.iter(), key = it.host { <div>{|doc: &mut Document, at| on(doc, at, d, page, skill, it)}</div> }
+                    for it in all.iter(), key = it.host { <div class="skill-on">{|doc: &mut Document, at| on(doc, at, d, page, skill, it)}</div> }
                 </div>
             )
         },

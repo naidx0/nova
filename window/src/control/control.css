@@ -280,6 +280,7 @@
 /* Inside its row it is one line of several, and the name stands above. */
 .skill .need-just { min-height: 32px; }
 .skill .need-was { display: none; }
+.skill-on + .skill-on { margin-top: 10px; }
 .skill-away { display: flex; align-items: center; white-space: pre; }
 .skills-ends > .centre-ways { margin: 4px 0 0 -10px; }
 .skills-gone > p { padding: 10px 0 0; font: var(--second); color: var(--words3); }

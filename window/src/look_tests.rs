@@ -506,19 +506,20 @@ fn skills() -> Screen {
     s
 }
 
+fn opens_skill(it: &mut Look, name: &str) {
+    let row = it.s.all(".skill").into_iter().find(|row| it.s.window.ui.text_content(*row).starts_with(name));
+    let entry = it.s.part(row.expect("its row"), ".entry");
+    it.s.press_with(entry, PointerButton::Primary);
+    it.s.run(500.0);
+    it.to(&[".skill.open"]);
+}
+
 /// 12: a skill is taken away and brought back. Before, its row could only be opened.
 #[test]
 #[ignore = "pictures to look at"]
 fn a_skill_that_goes_and_comes_back() {
     const REMOVE: &str = ".skill.open [data-does=\"remove\"]";
-    let opens = |it: &mut Look, name: &str| {
-        let all = it.s.all(".skill").into_iter();
-        let row = all.clone().find(|row| it.s.window.ui.text_content(*row).starts_with(name)).expect("its row");
-        let entry = it.s.part(row, ".entry");
-        it.s.press_with(entry, PointerButton::Primary);
-        it.s.run(500.0);
-        it.to(&[".skill.open"]);
-    };
+    let opens = opens_skill;
     each("12-skill", skills, |it| {
         it.to(&[".skill"]);
         it.s.over_nothing();
@@ -561,6 +562,68 @@ fn a_skill_that_goes_and_comes_back() {
         }
         it.s.over_nothing();
         it.shot("7-days-later");
+    });
+}
+
+/// 12: the same skill lies on two computers. It goes from the other one, and then that one is away. Before, there were two
+/// rows of one name, and what was on a computer that is away was not there.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_skill_on_two_computers() {
+    use crate::devices::tests::{joined, screen};
+    let desks = std::cell::RefCell::new(vec![]);
+    let makes = || {
+        let book = iroh::address_lookup::memory::MemoryLookup::new();
+        let mut a = screen("Desk", &book);
+        a.until("it is here", |s| s.window.nova.desk.nova().is_some());
+        let begins = |s: &mut Screen, name: &str| {
+            skill(&s.folder().join(".agents/skills"), "letters", "Answer a customer in a few friendly words.");
+            let work = s.folder().join(name);
+            skill(&work.join(".agents/skills"), &format!("{name}-hours"), "Write what is new about the hours.");
+            s.window.nova.act(|d| d.make_project(0, name, Some(work.to_string_lossy().into_owned())));
+            s.until("its project", |s| s.window.nova.desk.projects().iter().any(|it| it.name == name));
+        };
+        begins(&mut a, "till");
+        let (mut b, road) = joined(&mut a, &book);
+        // The newest asks whether the other one may use this computer, too.
+        b.run(1_000.0);
+        if !b.all("#yes-no").is_empty() {
+            b.press("#yes-no");
+            b.run(500.0);
+        }
+        begins(&mut b, "shop");
+        control::open(&mut b.window.nova, List::Connected);
+        b.until("the skills of both", |s| {
+            let all = s.each(".skill");
+            ["letters", "shop-hours", "till-hours"].iter().all(|it| all.iter().any(|row| row.starts_with(it)))
+        });
+        desks.borrow_mut().push((a, road));
+        b
+    };
+    each("12-skill", makes, |it| {
+        opens_skill(it, "letters");
+        let there = |s: &Screen| {
+            let all = s.all(".skill.open [data-does=\"remove\"]").into_iter();
+            all.clone().find(|it| s.window.ui.text_content(*it).ends_with("Desk"))
+        };
+        it.s.run(500.0);
+        if let Some(button) = there(&it.s) {
+            it.s.over(button);
+        }
+        it.shot("8-on-two-open");
+        if let Some(button) = there(&it.s) {
+            it.s.press_with(button, PointerButton::Primary);
+            it.s.until("it is gone there", |s| s.says(".need-chose") == "Removed from Desk");
+        }
+        it.s.over_nothing();
+        it.shot("8-on-two-removed");
+        if it.press(&[".need-undo"]) {
+            it.s.until("it is back", |s| s.all(".need-just").is_empty() && there(s).is_some());
+        }
+        let road = desks.borrow().last().unwrap().1.clone();
+        it.s.window.nova.act(|d| d.hear(&road, Down::Bye { words: nova_model::AWAY.into() }));
+        it.s.over_nothing();
+        it.shot("8-on-two-away");
     });
 }
 
