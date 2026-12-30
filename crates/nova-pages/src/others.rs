@@ -404,8 +404,9 @@ struct Kept {
 }
 
 fn logins(words: &str) -> Option<Kept> {
-    let mut lines = Lines(words);
+    let mut lines = Lines { rest: words, slashed: false };
     let at = columns(&lines.next()?).filter(|it| !it.mixed)?;
+    lines.slashed = at.slashed;
     let mut all = Kept::default();
     for mut line in lines.filter(|line| line.iter().any(|it| !it.is_empty())) {
         let says = |at: Option<usize>| at.and_then(|at| line.get(at)).map_or("", |it| it.trim());
@@ -487,15 +488,16 @@ fn is_host(words: &str) -> bool {
         && host.split('.').all(|it| !it.is_empty() && it.chars().all(|c| c.is_alphanumeric() || c == '-'))
 }
 
-const SITES: [&str; 3] = ["url", "website", "login_uri"];
+const SITES: [&str; 4] = ["url", "website", "login_uri", "web site"];
 const SECRETS: [&str; 2] = ["password", "login_password"];
-const NAMES: [&str; 3] = ["username", "login_username", "login"];
+const NAMES: [&str; 4] = ["username", "login_username", "login", "login name"];
 /// Beside a name, for the lines where that is empty.
 const ELSE: [&str; 2] = ["username2", "email"];
 const CODES: [&str; 5] = ["otpauth", "login_totp", "totp", "otpsecret", "one-time password"];
-/// Names that only one of them writes: Bitwarden, LastPass, Dashlane, Proton Pass, NordPass, Firefox.
-const OWN: [&[&str]; 6] = [
+/// Names that only one of them writes: Bitwarden, KeePass, LastPass, Dashlane, Proton Pass, NordPass, Firefox.
+const OWN: [&[&str]; 7] = [
     &["login_uri", "login_username", "login_password", "login_totp"],
+    &["login name", "web site"],
     &["extra", "grouping"],
     &["username2", "username3", "otpsecret"],
     &["autofillurls"],
@@ -514,6 +516,8 @@ struct Columns {
     kind: Option<usize>,
     /// Two makers in one, or a column twice. One cannot say which of them is right.
     mixed: bool,
+    /// KeePass writes a quote as `\"` and a backslash as `\\`, where all others write a quote twice.
+    slashed: bool,
 }
 
 /// They go by their names, for every browser and every password manager has them in another order.
@@ -523,8 +527,8 @@ fn columns(head: &[Zeroizing<String>]) -> Option<Columns> {
     let many = |names: &[&str]| head.iter().filter(|it| names.contains(&it.as_str())).count();
     let names: Vec<_> = NAMES.iter().chain(&ELSE).filter_map(|it| column(&[it])).collect();
     (!names.is_empty()).then_some(())?;
-    // Bitwarden has a word of its own for each of them.
-    let plain = many(&["url", "website", "username", "login", "email", "password", "totp", "otpauth"]) > 0;
+    // These two have words of their own for them, Bitwarden for the password too.
+    let plain = many(&["url", "website", "username", "login", "email", "totp", "otpauth"]) > 0;
     Some(Columns {
         site: column(&SITES)?,
         more: column(&["additional_urls"]),
@@ -535,7 +539,9 @@ fn columns(head: &[Zeroizing<String>]) -> Option<Columns> {
         mixed: [&SITES[..], &SECRETS, &NAMES, &CODES].iter().any(|it| many(it) > 1)
             || head.iter().any(|it| !it.is_empty() && many(&[it]) > 1)
             || OWN.iter().filter(|it| many(it) > 0).count() > 1
-            || (plain && many(OWN[0]) > 0),
+            || (plain && many(OWN[0]) + many(OWN[1]) > 0)
+            || (many(OWN[0]) > 0 && many(&["password"]) > 0),
+        slashed: many(OWN[1]) > 0,
     })
 }
 
@@ -583,26 +589,32 @@ fn is_mixed(head: &[u8]) -> bool {
 
 fn first_line(head: &[u8]) -> Option<Columns> {
     let words = Zeroizing::new(String::from_utf8_lossy(head).into_owned());
-    Lines(words.trim_start_matches('\u{feff}').trim_start()).next().and_then(|it| columns(&it))
+    let rest = words.trim_start_matches('\u{feff}').trim_start();
+    Lines { rest, slashed: false }.next().and_then(|it| columns(&it))
 }
 
 /// The lines of such a file. What stands between quotes may hold a comma, a quote or a new line.
-struct Lines<'a>(&'a str);
+struct Lines<'a> {
+    rest: &'a str,
+    /// A backslash takes the next sign as it is.
+    slashed: bool,
+}
 
 impl Iterator for Lines<'_> {
     type Item = Vec<Zeroizing<String>>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.0.is_empty() {
+        if self.rest.is_empty() {
             return None;
         }
         // Room enough from the first, so that no half of a password is left behind where it grew out of.
-        let room = || Zeroizing::new(String::with_capacity(self.0.len().min(4096)));
+        let room = || Zeroizing::new(String::with_capacity(self.rest.len().min(4096)));
         let (mut line, mut one, mut quoted) = (vec![], room(), false);
-        let mut all = self.0.char_indices().peekable();
-        let mut end = self.0.len();
+        let mut all = self.rest.char_indices().peekable();
+        let mut end = self.rest.len();
         while let Some((at, c)) = all.next() {
             match c {
+                '\\' if self.slashed && quoted => one.extend(all.next().map(|it| it.1)),
                 '"' if quoted && all.peek().is_some_and(|it| it.1 == '"') => {
                     all.next();
                     one.push('"');
@@ -618,7 +630,7 @@ impl Iterator for Lines<'_> {
             }
         }
         line.push(one);
-        self.0 = &self.0[end..];
+        self.rest = &self.rest[end..];
         Some(line)
     }
 }
