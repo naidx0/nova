@@ -1,4 +1,5 @@
 //! Read the headings in the two skill folders, without executing anything from them.
+pub(crate) mod gone;
 mod link;
 use crate::{Host, tools};
 use granit_parser::{Event, Parser};

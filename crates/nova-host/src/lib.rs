@@ -305,6 +305,8 @@ struct Host {
     folder: PathBuf,
     home: Option<PathBuf>,
     skill_site: Option<String>,
+    /// Held while a skill is put aside or comes back.
+    skills_move: Mutex<()>,
     agents: Vec<Arc<dyn Agent>>,
     limits: Limits,
     /// How many programs may start at the same time.
@@ -550,6 +552,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         } else {
             Some("https://api.github.com".into())
         },
+        skills_move: Mutex::default(),
         agents,
         limits,
         starts: Semaphore::new(STARTS),
@@ -627,6 +630,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         _lock: lock,
     });
     host.clean_plugins();
+    host.settle_skills();
     host.programs();
     host.core().read_devices();
     host.core().read_plans();
@@ -660,6 +664,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
     running.spawn(loops::keeps(host.clone(), "the door for programs", door::keep));
     running.spawn(loops::keeps(host.clone(), "files of programs", door::clears));
+    running.spawn(loops::keeps(host.clone(), "skills put aside", skills::gone::keep));
     for source in outside {
         let name = format!("news of {}", source.name());
         running.spawn(loops::keeps(host.clone(), name, move |host| decisions::watch(host, source.clone())));
@@ -1357,7 +1362,14 @@ impl Host {
                 }
                 self.ready.send_modify(|_| {});
             }
-            Up::Do(it) if matches!(it.act, Act::Changes(_) | Act::AddSkill { .. }) => self.do_changes(it, line.clone()),
+            Up::Do(it)
+                if matches!(
+                    it.act,
+                    Act::Changes(_) | Act::AddSkill { .. } | Act::RemoveSkill { .. } | Act::BringSkill { .. }
+                ) =>
+            {
+                self.do_changes(it, line.clone())
+            }
             Up::Do(it) if matches!(it.act, Act::Room(nova_model::rooms::DoRoom::Share { .. })) => {
                 self.share(it, line.clone())
             }
@@ -1544,6 +1556,7 @@ impl Host {
             | Get::Names { .. }
             | Get::Slashes { .. }
             | Get::Skills(_)
+            | Get::SkillWays(_)
             | Get::SkillLinks { .. }
             | Get::Hops { .. }
             | Get::Prints { .. }
@@ -1689,6 +1702,9 @@ impl Host {
             }),
             Get::Skills(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skills(workspace).map(Got::Skills)));
+            }
+            Get::SkillWays(workspace) => {
+                tokio::task::spawn_blocking(move || give(host.skill_ways(workspace).map(Got::SkillWays)));
             }
             Get::Inbox(it) => self.spawn(async move { give(host.asked_of_inbox(it).await.map(Got::Inbox)) }),
             Get::Plans => self.spawn(async move {
