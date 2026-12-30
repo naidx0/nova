@@ -7,17 +7,21 @@ starts both, and who begins changes. Two computers are never compared, and neith
 start of the process:
 
     main hooks frame ...  the marks of the kit (`stencil_window::perf`): `frame` is when the first picture was handed over
-    seen                  the window stands there
+    seen                  the window stands there; in session 0, its first picture is on the disk
     true                  the first picture that is the same as the one at rest
     cpu                   seconds of all processors, of this program alone, until it was seen
     MB                    what it alone holds when the picture is at rest
+
+From another computer (session 0) Windows makes no swapchain. The program brings one of its own there (`pages/nowhere.rs`): the same
+card, the same picture, and `true` is the moment at which the card was ready with it. What it does not say then: how long Windows takes
+to show it, and from a key to the picture, for which a window waits for a screen.
 
 `cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
 `--budget`: red when the first one is a tenth slower than the one before it.
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 """
-import argparse, collections, json, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
+import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
 
 import psutil
 from PIL import Image, ImageChops
@@ -29,6 +33,9 @@ MARKS = ["main", "card", "driver", "gpu", "gpu_warm", "boot", "window", "gpu_joi
 SHOWN = ["main", "boot", "window", "hooks", "frame", "seen", "true", "cpu", "MB"]
 # A tenth slower has to be red each time and not every second time, so the line is where the same program never comes.
 TOO_SLOW = 1.05
+_session = ctypes.c_ulong()
+ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(_session))
+SCREEN = _session.value != 0
 # The caret blinks and the clock goes on.
 SAME = 0.004
 
@@ -56,6 +63,15 @@ def ends(at):
     psutil.wait_procs(them, 5)
 
 
+def given(win):
+    """The pictures that the program gave to our own swapchain since the last look: when the card was ready, and the picture."""
+    for file in sorted(win.gave.glob("*-*x*")):
+        at, size = file.name.split("-")
+        size = tuple(int(it) for it in size.split("x"))
+        yield float(at) * 1000 - win.born, Image.frombuffer("RGB", size, file.read_bytes(), "raw", "BGRX", 0, 1).copy()
+        file.unlink()
+
+
 def apart(one, other):
     """Which part of the points differs."""
     if one.size != other.size: return 1.0
@@ -80,14 +96,18 @@ class Program:
         (at / "unseen").mkdir(exist_ok=True)
         self.frames = at / f"frames-{self.count}"
         port = free()
-        env = {"LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "NOVA_FRAMES": str(self.frames), "STENCIL_LOG_DIR": str(at / "logs"), **(env or {})}
+        gave = at / f"gave-{self.count}"
+        gave.mkdir()
+        env = {"NOVA_PRESENTED": str(gave), "LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "NOVA_FRAMES": str(self.frames), "STENCIL_LOG_DIR": str(at / "logs"), **(env or {})}
         (at / "local").mkdir(exist_ok=True)
         win = Window([str(self.exe), "--control", str(port), "--data", str(at / "data"), "--pretend"], at / "log.txt", env)
         run = psutil.Process(win.pid)
         if self.slowed: run.suspend(); time.sleep(self.slowed / 1000); run.resume()
+        win.gave = gave
         win.born, win.cpu, end = run.create_time() * 1000, None, time.time() + 90
         while time.time() < end and win.cpu is None:
-            for size, hwnd, pid, _ in win.all():
+            # In session 0 Windows calls no window visible. There it is seen when it has given its first picture.
+            for size, hwnd, pid, _ in win.all(not SCREEN) if SCREEN or any(gave.glob("*-*x*")) else ():
                 if pid == win.pid and size > 100_000:
                     win.hwnd, win.seen = hwnd, time.time() * 1000 - win.born
                     spent = run.cpu_times(); win.cpu = spent.user + spent.system
@@ -104,11 +124,18 @@ class Program:
             end = time.time() + 6
             while time.time() < end:
                 at = time.time() * 1000 - win.born
-                shots.append((at, win.shot(by_itself=False)))
+                if SCREEN: shots.append((at, win.shot(by_itself=False)))
+                else:
+                    shots += given(win)
+                    # It gives only those that differ, and the last one is late by what the card and the disk take.
+                    if shots and at - max([win.seen, *(t for n, (t, it) in enumerate(shots) if n and apart(it, shots[n - 1][1]) >= SAME)]) > 1500: break
+                    time.sleep(0.05)
+                    continue
                 # At rest it is the same for a second.
                 late = [it for t, it in shots if at - t < 1000]
                 if at - shots[0][0] > 1200 and all(apart(it, shots[-1][1]) < SAME for it in late): break
                 time.sleep(0.01 if len(shots) < 25 else 0.1)
+            if not shots: raise SystemExit(f"no picture\n{(win.at / 'log.txt').read_text(errors='replace')[-4000:]}")
             last = shots[-1][1]
             line = Control(win.port)
             launch = marks(line)
@@ -189,11 +216,15 @@ def fills(program, kind, many=2000):
 middle = statistics.median
 
 
+def within(them): return sorted(them)[math.ceil(len(them) * .95) - 1]
+
+
 def table(rows, programs):
-    print(f"\n{'middle, ms from the start of the process':44}" + "".join(f"{it:>9}" for it in SHOWN))
-    for (kind, name), them in rows.items():
-        if kind == "types": continue
-        print(f"{kind:20}{name:14}n {len(them):<8}" + "".join(f"{middle(it[key] for it in them if key in it):9.{2 if key == 'cpu' else 0}f}" for key in SHOWN))
+    for title, takes in (("middle", middle), ("19 of 20 within", within)):
+        print(f"\n{title + ', ms from the start of the process':50}" + "".join(f"{it:>9}" for it in SHOWN))
+        for (kind, name), them in rows.items():
+            if kind == "types": continue
+            print(f"{kind:20}{name:14}n {len(them):<14}" + "".join(f"{takes([it[key] for it in them if key in it]):9.{2 if key == 'cpu' else 0}f}" for key in SHOWN))
     for name in programs:
         if them := rows.get(("types", name)): print(f"a key to its picture {name:12}" + "  ".join(f"{side}: middle {middle(them[side]):.1f}, 19 of 20 within {sorted(them[side])[int(len(them[side]) * .95)]:.1f}, n {len(them[side])}" for side in them if them[side]))
 
@@ -332,6 +363,7 @@ def main():
     if ask.proof: ask.exes = ask.exes[:1] * 2
     kinds, names = ask.kinds.split(","), ["this", "before"][:len(ask.exes)]
     programs = [Program(exe.resolve(), name, room) for exe, name in zip(ask.exes, names)]
+    if not SCREEN: print("NO SCREEN: session 0. The card draws, nothing is shown, and no key is measured")
     print(f"{psutil.cpu_count()} processors, {psutil.virtual_memory().total >> 30} GB, rounds {ask.rounds}, " + ", ".join(f"{name} {exe.stat().st_size / 1e6:.1f} MB" for name, exe in zip(names, ask.exes)), flush=True)
     try:
         for kind in kinds:
@@ -351,7 +383,7 @@ def main():
             if wrong: raise SystemExit("THE BUDGET DOES NOT SEE IT: " + "; ".join(wrong))
             print("THE BUDGET SEES IT")
             return
-        for turn in range(2):
+        for turn in range(2 if SCREEN else 0):
             for it in programs if turn else programs[::-1]:
                 got = it.types("types")
                 have = rows.setdefault(("types", it.name), {"in": [], "out": []})
