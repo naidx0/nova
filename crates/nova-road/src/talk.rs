@@ -1,6 +1,6 @@
 //! A talk on the phone: what was said and done, in the words of the window, and what an agent wrote as finished parts of a
 //! page. Nothing that comes from a computer is a part of the page itself: its signs are written out as signs.
-use nova_desk::{Desk, Is, Line, Row, RowId, View, words};
+use nova_desk::{Desk, Is, Line, Row, RowId, View, sources, words};
 use nova_model::{
     Kind, ThingId, Who,
     files::{self, FileKind},
@@ -43,13 +43,14 @@ fn stays(row: &Row) -> bool {
                 names.set(true);
                 None
             });
-            !names.get()
+            // What a number stands for is known once the turn is over.
+            !names.get() && nova_model::sources::marks(text).is_empty()
         }
         // Of pictures the page has only their names and files.
         Is::Work(line) => !line.live && line.to.is_none() || row.inside > 0 && !line.pictures.is_empty(),
         // All that these say was put together when they got their number.
         Is::Fold { .. } | Is::Rest { .. } | Is::Live { .. } | Is::Chapter { .. } | Is::Thinks { .. } => true,
-        Is::Service { .. } | Is::Change { .. } | Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) => true,
+        Is::Service { .. } | Is::Change { .. } | Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) | Is::Read { .. } => true,
         Is::Passed { .. } | Is::Job { .. } | Is::Made(_) | Is::Plan { .. } | Is::Ask(_) => false,
         Is::Words { live: true, .. } | Is::Shared(_) | Is::Speaks(_) | Is::End(_) => false,
     }
@@ -78,7 +79,8 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
                 "files":m.files.iter().map(|it| desk.is_called(it)).collect::<Vec<_>>()})
         }
         Is::Words { text, live } => {
-            json!({"text":desk.by_name(thread, &words::citations(text, live)), "md":true, "live":live})
+            let text = desk.with_links(thread, row.id.item, text);
+            json!({"text":desk.by_name(thread, &words::citations(&text, live)), "md":true, "live":live})
         }
         Is::Ask(q) if q.open && (allowed != May::Ask || q.wants.is_some() && desk.nova().is_none()) => {
             json!({"note":"Waiting for the owner"})
@@ -130,6 +132,9 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
             let fact = it.port.map(|port| format!("localhost:{port}")).or(it.changes());
             json!({"name":it.name, "kind":it.is, "fact":fact, "old":it.old, "url":Some(it.url).filter(|it| on_the_net(it)), "file":files::file_path(it.url)})
         }).collect::<Vec<_>>()}),
+        Is::Read { read, open } => {
+            json!({"line":sources::pages_read(read), "result":sources::opposites(read).join(", "), "folds":true, "open":open, "whole":open.then(|| sources::in_words(read))})
+        }
         Is::Saw(all) => {
             json!({"made":all.iter().rev().take(3).rev().map(|it| json!({"name":it.name, "kind":"Picture", "file":it.kept})).collect::<Vec<_>>()})
         }
@@ -343,6 +348,15 @@ mod tests {
             );
             assert!(!html.contains("codex-file") && !html.contains("artifact_kind"));
         }
+    }
+
+    /// A phone has no pointer that could stand on a number.
+    #[test]
+    fn the_number_of_a_source_is_a_link_to_its_page_on_the_phone() {
+        let text = r"It runs [\[1\]](https://harbour.example/ferry?a=1%20b), gone \[4: not there\].";
+        let html = read(text, false).concat();
+        let is = "<a class=\"goes\" href=\"https://harbour.example/ferry?a=1%20b\">[1]</a>, gone [4: not there].";
+        assert!(html.contains(is), "{html}");
     }
 
     #[test]

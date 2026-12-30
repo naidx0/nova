@@ -19,6 +19,7 @@ use nova_model::files::{self, FileKind, one_thing};
 use nova_model::{
     Ask, AskKind, AskState, Body, Call, CallState, Can, Changes, Copied, Ended, Fares, Fill, Item, ItemId, Ms,
     NOT_ENDED, Plan, Rev, Sent, Since, Tail, ThingId, Tool, What, Who, Why, plain_line,
+    sources::{Page, Read},
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -36,7 +37,9 @@ pub enum Part {
     Chapter,
     Kind,
     Item,
-    /// What came out of a turn to be looked at, right under its last words.
+    /// The pages of the web that were read for an answer that names them, right under its last words.
+    Read,
+    /// What came out of a turn to be looked at, under those.
     Made,
     /// The pictures that its agent looked at since it changed something last, while its steps are put away.
     Saw,
@@ -479,6 +482,11 @@ pub(crate) struct Away {
 
 fn is_work(item: &Item) -> bool {
     matches!(item.body, Body::Call(_) | Body::Thought { .. })
+}
+
+/// What was read for this answer, when it names a source.
+pub(crate) fn read_for(ended: &Ended) -> Option<&Read> {
+    ended.read.as_deref().filter(|it| it.names_one())
 }
 
 pub(crate) fn is_end(item: &Item) -> bool {
@@ -1066,6 +1074,7 @@ impl Chat {
             | Part::Chapter
             | Part::Kind
             | Part::Item
+            | Part::Read
             | Part::Made
             | Part::Saw
             | Part::Files
@@ -2127,6 +2136,9 @@ impl Chat {
                 now_made.extend(it.made.map(|made| (it.id, made)));
             }
             if let Body::Ended(ended) = &item.body {
+                if read_for(ended).is_some() {
+                    new.push(slot(n, END - 1, item.id, Part::Read, same(n)));
+                }
                 if !ended.made.is_empty() {
                     new.push(slot(n, END, item.id, Part::Made, same(n)));
                 }
@@ -2905,13 +2917,33 @@ impl Chat {
             Part::Files => item,
             Part::Saw => Some(item).filter(|i| none(i, Part::Files))?,
             Part::Made => Some(item).filter(bare)?,
+            Part::Read => {
+                Some(item).filter(bare).filter(|it| !matches!(&it.body, Body::Ended(it) if !it.made.is_empty()))?
+            }
             Part::Item if words(item) => {
                 let end = (item.n + 1..self.end()).filter_map(|n| self.at(n)).find(|i| words(i) || is_end(i))?;
-                Some(end).filter(bare).filter(|it| !matches!(&it.body, Body::Ended(it) if !it.made.is_empty()))?
+                Some(end).filter(bare).filter(
+                    |it| !matches!(&it.body, Body::Ended(it) if !it.made.is_empty() || read_for(it).is_some()),
+                )?
             }
             _ => return None,
         };
         if let Body::Ended(it) = &end.body { Some((end, it)) } else { None }
+    }
+
+    /// What was read for the turn that this item is in. The first is nothing while that goes on.
+    pub(crate) fn read_in(&self, item: ItemId) -> Option<Option<&Read>> {
+        let (_, end, _) = self.turn_of(self.item(item)?.n)?;
+        let Body::Ended(ended) = &self.at(end)?.body else { return None };
+        Some(ended.read.as_deref())
+    }
+
+    /// The page that goes by this number in the answers that are here.
+    pub(crate) fn source(&self, n: u32) -> Option<&Page> {
+        self.newest()
+            .filter_map(|item| if let Body::Ended(it) = &item.body { it.read.as_deref() } else { None })
+            .find_map(|it| it.page(n))
+            .filter(|it| it.no.is_none())
     }
 
     /// All words after the last step of the turn that this item is in.

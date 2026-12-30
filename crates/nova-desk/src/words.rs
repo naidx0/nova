@@ -9,6 +9,7 @@ use nova_model::{
     AskKind, Body, Call, CallState, Copied, Copying, Fares, Item, Kind, Ms, Needs, Rights, Sent, Tool, Why, by_name,
     command, files, first_line, plain_line, plugs,
     routines::{Came, Run},
+    sources::Read,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -2103,7 +2104,7 @@ fn link_name(name: &str) -> String {
     name.chars().map(|c| if "\\[]*_`<&$|~".contains(c) { format!("&#{};", c as u32) } else { c.into() }).collect()
 }
 
-fn encode(text: &str, reserved: &str) -> String {
+pub(crate) fn encode(text: &str, reserved: &str) -> String {
     text.chars().map(|c| if reserved.contains(c) { format!("%{:02X}", c as u32) } else { c.into() }).collect()
 }
 
@@ -2172,8 +2173,14 @@ pub fn helpers_by_name(text: &str, who: impl Fn(&str) -> Option<(String, usize)>
     helpers(text, who, false)
 }
 
-pub(crate) fn answer_copy(text: &str, live: bool, who: impl Fn(&str) -> Option<(String, usize)>) -> String {
+pub(crate) fn answer_copy(
+    text: &str,
+    live: bool,
+    read: Option<&Read>,
+    who: impl Fn(&str) -> Option<(String, usize)>,
+) -> String {
     let text = nova_model::marks::out(text).0;
+    let text = crate::sources::copied(&text, read);
     let text = file_citations(&text, live, true);
     let mut out = helpers(&text, who, true).into_owned();
     out.retain(|c| !matches!(c, '\u{e200}'..='\u{e202}'));

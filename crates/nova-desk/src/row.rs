@@ -111,6 +111,11 @@ pub enum Is<'a> {
         reads: Vec<Shot<'a>>,
         open: bool,
     },
+    /// What was read on the web for an answer that names a source: "14 pages read, 2 not". A press shows which.
+    Read {
+        read: &'a nova_model::sources::Read,
+        open: bool,
+    },
     /// What came out of a turn to be looked at, each by its address.
     Made(&'a Ended),
     /// The pictures that its agent looked at last, oldest first, while its steps are put away.
@@ -686,6 +691,9 @@ impl Chat {
             }
             None => match &item.body {
                 Body::Ended(ended) if slot.id.part == Part::Made => Is::Made(ended),
+                Body::Ended(ended) if slot.id.part == Part::Read => {
+                    Is::Read { read: crate::chat::read_for(ended)?, open: self.is_open(slot.id) }
+                }
                 _ => {
                     let talks = self.talks_at(item, self.is_open(slot.id));
                     talks.unwrap_or_else(|| is(item, self.thing, sending(item), wall))

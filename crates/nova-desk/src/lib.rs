@@ -70,6 +70,7 @@ pub mod settings;
 mod short;
 pub mod skills;
 pub mod sorts;
+pub mod sources;
 mod steers;
 mod story;
 pub use deeds::{Now, Uses};
@@ -3271,8 +3272,25 @@ impl Desk {
         Some((it.name.clone(), self.who(it)))
     }
 
-    pub fn answer_copy(&self, thing: ThingId, text: &str, live: bool) -> String {
-        words::answer_copy(text, live, |id| self.helper_name(thing, id))
+    /// The names of sources in what the agent wrote, as small numbers that one can press: see `sources::named`.
+    pub fn with_sources<'a>(&self, thing: ThingId, item: ItemId, text: &'a str) -> std::borrow::Cow<'a, str> {
+        // Most answers name none, and then nobody looks for the end of the turn.
+        sources::numbers(text, || self.chat(thing)?.read_in(item), sources::to_press)
+    }
+
+    /// The same as links to the pages themselves.
+    pub fn with_links<'a>(&self, thing: ThingId, item: ItemId, text: &'a str) -> std::borrow::Cow<'a, str> {
+        sources::numbers(text, || self.chat(thing)?.read_in(item), sources::to_read)
+    }
+
+    /// The page behind the number of a source.
+    pub fn source(&self, thing: ThingId, n: u32) -> Option<&nova_model::sources::Page> {
+        self.chat(thing)?.source(n)
+    }
+
+    pub fn answer_copy(&self, thing: ThingId, item: ItemId, text: &str, live: bool) -> String {
+        let read = self.chat(thing).and_then(|it| it.read_in(item)).flatten();
+        words::answer_copy(text, live, read, |id| self.helper_name(thing, id))
     }
 
     /// Where it works, when whoever sent it is on another computer.
@@ -3380,7 +3398,11 @@ impl Desk {
 
     /// The whole answer that ends with this item, as its agent wrote it.
     pub fn whole_answer(&self, thing: ThingId, ends: ItemId) -> Option<String> {
-        self.chat(thing)?.whole_answer(ends, |text| self.answer_copy(thing, text, false))
+        let chat = self.chat(thing)?;
+        let all = chat.whole_answer(ends, |text| self.answer_copy(thing, ends, text, false))?;
+        // Its numbers say nothing where it is taken to.
+        let named = chat.whole_answer(ends, str::to_owned).unwrap_or_default();
+        Some(all + &sources::listed(&named, chat.read_in(ends).flatten()))
     }
 
     /// The commands that run in the turn, each of which can be ended by itself. Those of a helper end with who asked for it.
