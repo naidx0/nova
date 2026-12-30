@@ -8,6 +8,7 @@
 
 pub mod chrome;
 pub mod extension;
+pub mod fresh;
 mod hand;
 #[cfg(target_os = "macos")]
 mod icon;
