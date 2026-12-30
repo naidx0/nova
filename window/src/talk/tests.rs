@@ -10398,7 +10398,8 @@ fn looks_of_the_glass() {
             assert!(s.all(".crew-glass, .over-view.open").is_empty());
             s.shot("g-mates-before");
             s.watch();
-            s.until("three helpers in the glass", |s| s.all(".helps").len() == 3);
+            // Each has a line in the talk, too.
+            s.until("three helpers in the glass", |s| s.all(".crew-glass .helps").len() == 3);
             s.run(600.0);
         }
         s.shot(&format!("g-{name}"));
