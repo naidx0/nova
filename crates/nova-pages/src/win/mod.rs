@@ -97,7 +97,8 @@ impl Drop for Runs {
 }
 
 /// So long a start waits at most for the files of the sign-ins, and so often it looks. An engine that ends lets go of them
-/// after 0.2 s.
+/// after 0.2 s, measured on GitHub's Windows. Whoever holds them for longer, as a program that looks for viruses, holds up no page
+/// for good.
 const LETS_GO: Duration = Duration::from_secs(5);
 const LOOKS: u32 = 20;
 /// The timer for that. No page has this number.
