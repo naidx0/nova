@@ -206,6 +206,13 @@ def engines(which):
     return shell(which, line).split()
 
 
+def takes(which):
+    """The memory that the engine has for itself, and how much of that is no part of the program file."""
+    said = shell(which, f"cat /proc/{engines(which)[0]}/smaps_rollup")
+    clean, dirty = (int(re.search(rf"Private_{it}:\s+(\d+)", said)[1]) / 1024 for it in ("Clean", "Dirty"))
+    return f"{clean + dirty:.0f} MB of memory, {dirty:.0f} without the program file"
+
+
 def trial(folder, says):
     """A version of a try: the program with a note at its end."""
     program = folder / f"nova-{says.replace(' ', '-')}"
@@ -395,6 +402,7 @@ def all_of_it(folder):
     window = Window()
     window.opens(server, thread)
     until("all of it", lambda: window.words() == whole, 90)
+    step(f"connected and at rest it takes {takes('server')}")
 
     step("a computer that was lost may not use it any more")
     lost = nova("server", "computers").split()[0]

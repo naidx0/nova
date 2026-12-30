@@ -51,4 +51,4 @@ An agent needs its own program and its own sign-in on that computer, as it does 
 
 **When the computer goes down in the middle of work**, the session says that it was cut off. A message that was not sent yet asks you before it goes, so nothing is done twice.
 
-**What it takes.** SIZES
+**What it takes.** The program is one file of 26 MB. At rest it has about 23 MB of memory, and as much with 200 sessions. The agents take what they take.
