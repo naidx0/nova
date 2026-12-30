@@ -296,15 +296,16 @@ impl Connected {
             Row::Way => stands("The way to your phone", BAD, "the relay cannot be reached", Some(LOOK)),
             Row::Phone(id) => {
                 let it = phone(d, id);
-                let about = match it {
-                    Some(it) if it.here => "here".into(),
-                    Some(it) if it.heard > 0 => format!("last heard {}", d.at_the_wall(it.heard)),
-                    _ => "not heard yet".into(),
+                let (is, about) = match it {
+                    Some(it) if it.here => (GOOD, "here".into()),
+                    Some(it) if it.heard > 0 => (GOOD, format!("last heard {}", d.at_the_wall(it.heard))),
+                    // Nobody knows yet that it works.
+                    _ => (IDLE, "not heard yet".into()),
                 };
                 let called = |id: &Phone| (None, device(phone(d, *id).map_or("", |it| &it.name)));
                 let names = nova_model::computer::apart(&self.phones.iter().map(called).collect::<Vec<_>>());
                 let at = self.phones.iter().position(|it| *it == id);
-                stands(at.map_or(called(&id).1, |at| &names[at]), GOOD, about, None)
+                stands(at.map_or(called(&id).1, |at| &names[at]), is, about, None)
             }
             Row::Server(id) => d.server(id).map(|it| self.of_server(d, it, row)).unwrap_or_default(),
             Row::GitHub => {

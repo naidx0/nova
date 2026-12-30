@@ -55,7 +55,7 @@ pub fn general(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
             }
             <h3 class="head centre-head">"This Nova"</h3>
             {|doc: &mut Document, at| crate::setup::update(doc, at, nova)}
-            <div class="settings-line"><span id="tells-nobody" title={ASKS_WHOM}>{TELLS_NOBODY}</span></div>
+            <div class="settings-line settings-told"><span id="tells-nobody">{TELLS_NOBODY}<span class="settings-about">{ASKS_WHOM}</span></span></div>
             <div class="settings-line settings-told"><span>"Your work is kept in"<span class="settings-about">{nova.data.display().to_string()}</span></span>
                 <button id="show-work" class="act" on:click={press(|n| { let data = n.data.clone(); n.system(move |host| _ = host.reveal_path(&data)); })}>{SHOW}</button>
             </div>
@@ -176,7 +176,7 @@ pub fn keys(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
         .collect();
     ui!(retain doc, at =>
         <div class="settings-page settings-keys">
-            <h3 class="head centre-head">"In every program"</h3>
+            <h3 class="head centre-head">"Everywhere"</h3>
             <div>{|doc: &mut Document, at| crate::over::line(doc, at, nova)}</div>
             <h3 class="head centre-head">"In Nova"</h3>
             for (keys, name) in all.iter().copied(), key = name {
