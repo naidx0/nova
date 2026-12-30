@@ -2,6 +2,7 @@
 
     python window/tests/streams.py <nova-window.exe with --features measure> <the one before it> [--rounds 6]
 
+With `NOVA_SEEN=1` it is the desktop that one sees: on the other one Nova knows that nobody looks and hardly draws.
 A pretended agent writes for ten seconds with a list, code and a table. For each round and program: pictures drawn, what one costs the
 thread that draws (middle, 19 of 20 within), and the seconds of all processors that the window took in that time, and those of the engine behind it.
 """
@@ -33,13 +34,16 @@ def streams(program):
             if not (said := line(it)).get("ok"): raise SystemExit(f"{it}: {said}")
             time.sleep(0.5)
         line("perf reset")
+        began, words = time.time(), len(str(line("tree .pane.on .answer")))
         behind = engines(program, win.pid)
         if not behind: raise SystemExit("no engine runs behind the window")
         window, engine = seconds([run]), seconds(behind)
         time.sleep(8)
         window, engine, said = seconds([run]) - window, seconds(behind) - engine, line("perf")
         said = said.get("perf") or said
-        return {"pictures": said["frames"], "middle": said["cpu"]["p50"], "within": said["cpu"]["p95"], "window": window, "engine": engine}
+        shown = [it for it in program.frames.with_suffix(".shown").read_text().split() if float(it) >= began]
+        if len(shown) < 40: raise SystemExit(f"only {len(shown)} pictures, and the answer grew from {words} to {len(str(line('tree .pane.on .answer')))}: {said}")
+        return {"pictures": len(shown), "middle": said["cpu"]["p50"], "within": said["cpu"]["p95"], "window": window, "engine": engine}
     finally: ends(win.at)
 
 
