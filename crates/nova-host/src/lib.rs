@@ -1712,7 +1712,7 @@ impl Host {
         let sign_in = agent.help().sign_in.unwrap_or_default();
         match timeout(LOOK, agent.look()).await {
             Ok(info) => {
-                let mut info = self.with_said(agent, info, by).await;
+                let mut info = self.with_said(agent, info, by, programs).await;
                 info.can = nova_agents::can(agent, info.can);
                 lock(&self.models).insert(agent.name().into(), info.models.clone());
                 lock(&self.versions).insert(agent.name().into(), info.version.clone().unwrap_or_default());

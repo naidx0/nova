@@ -43,6 +43,13 @@ impl Host {
         self.write(Keep::Soon, |w| w.kept(SAID, health::key(SAID, agent))).ok().flatten()
     }
 
+    /// The program itself says that somebody is there, so that the person signed out before counts no more.
+    fn is_in_again(self: &Arc<Self>, agent: &str) {
+        if self.said(agent).is_some_and(|it| it.out) {
+            let _ = self.write(Keep::Soon, |w| w.keep::<Said>(SAID, health::key(SAID, agent), None));
+        }
+    }
+
     fn says(self: &Arc<Self>, agent: &str, said: &Said) {
         let _ = self.write(Keep::Soon, |w| w.keep(SAID, health::key(SAID, agent), Some(said)));
     }
@@ -66,10 +73,20 @@ impl Host {
     /// What a look left open: of some only a talk says who is signed in. A program may bring up its sign-in in one, so by itself
     /// Nova opens it only where somebody was signed in, once for each version. Else what was said last stands until the person
     /// asks. Whoever calls this is the one that asks (`one_asks`).
-    pub(crate) async fn with_said(self: &Arc<Self>, agent: &dyn Agent, info: AgentInfo, by: By) -> AgentInfo {
+    /// `began`: the programs as they were when the look began. Who signed out since is not the one that it is about.
+    pub(crate) async fn with_said(
+        self: &Arc<Self>,
+        agent: &dyn Agent,
+        info: AgentInfo,
+        by: By,
+        began: u64,
+    ) -> AgentInfo {
         // To open a talk in one that was silent would be to wait as long once more.
         let version = info.version.clone().filter(|it| !it.is_empty());
         let (name, Some(version)) = (agent.name(), version) else { return info };
+        if info.signed_in == Some(true) && self.core().programs == began {
+            self.is_in_again(name);
+        }
         if info.signed_in == Some(false) || info.says_who && info.signed_in.is_some() {
             return info;
         }
@@ -89,7 +106,7 @@ impl Host {
             return info;
         }
         let said = said.and_then(|it| Some(Said { version, signed_in: it.signed_in?, models: it.models, out: false }));
-        if let Some(said) = &said {
+        if let Some(said) = said.as_ref().filter(|_| self.core().programs == began) {
             self.says(name, said);
         }
         let Some(said) = said.or(known) else { return info };

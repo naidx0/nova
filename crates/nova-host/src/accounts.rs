@@ -8,8 +8,8 @@ use crate::{Host, decisions::clean, tools::refuse};
 use nova_agents::{Agent, Key};
 use nova_model::health::Who;
 use nova_model::{
-    ACCOUNT_LETTERS, Account, Accounts, AgentInfo, DoAccount, Kind, NoCode, Pick, ThingId, account_folder, account_key,
-    gone, of_account, unnamed,
+    ACCOUNT_LETTERS, Account, Accounts, AgentInfo, Body, DoAccount, Item, Kind, NoCode, Pick, ThingId, account_folder,
+    account_key, gone, of_account, unnamed,
 };
 use nova_store::{Keep, Result, Write};
 use serde::{Deserialize, Serialize};
@@ -120,15 +120,24 @@ fn kept(w: &Write, agent: &str) -> Result<Kept> {
     Ok(w.kept(ACCOUNTS, id(agent))?.unwrap_or_default())
 }
 
-/// A turn runs with the only account of this agent, or something that such a turn left behind.
+/// A turn runs with the only account of this agent or is about to, or something that such a turn left behind.
 fn at_work(w: &Write, agent: &str) -> Result<bool> {
     if w.running_with(agent)? {
         return Ok(true);
     }
     for id in w.busy()? {
-        let Some(it) = w.thing(id)?.filter(|it| it.background.is_some()) else { continue };
-        let chosen = if let Kind::Thread { pick } = it.kind { pick } else { None };
-        if it.answers.or(chosen).is_some_and(|it| it.agent == agent) {
+        let Some(it) = w.thing(id)?.filter(|it| it.busy() || it.background.is_some()) else { continue };
+        let chosen = if let Kind::Thread { pick } = &it.kind { pick.clone() } else { None };
+        if it.background.is_some() && it.answers.clone().or(chosen.clone()).is_some_and(|it| it.agent == agent) {
+            return Ok(true);
+        }
+        if !it.busy() {
+            continue;
+        }
+        // What was just sent has no turn yet.
+        let comes = |it: Item| if let Body::Said(said) = it.body { Some(said) } else { None };
+        let mut comes = w.unfinished(id)?.into_iter().filter_map(comes);
+        if comes.any(|said| said.pick.or(chosen.clone()).is_some_and(|it| it.agent == agent)) {
             return Ok(true);
         }
     }
