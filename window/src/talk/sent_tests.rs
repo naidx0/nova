@@ -241,3 +241,15 @@ fn seen_from_another_computer_an_answer_is_a_few_whole_pictures() {
     assert!(pictures > 15.0, "{pictures} pictures a second at the screen itself");
     assert!(s.all(":root.afar").is_empty() && s.window.ui.host_config().prefs.smooth_scroll);
 }
+
+/// A menu, a sheet and what unrolls is there in one picture, and not in ten.
+#[test]
+fn seen_from_another_computer_what_opens_is_there_at_once() {
+    for (afar, most) in [(false, usize::MAX), (true, 4)] {
+        let mut s = open(0, afar);
+        s.press("#settings");
+        let sent = sends(&mut s, 1, |_, _| ());
+        assert!(!s.all(".sheet").is_empty());
+        assert!(sent.pictures <= most && (afar || sent.pictures >= 7), "{} pictures, afar: {afar}", sent.pictures);
+    }
+}
