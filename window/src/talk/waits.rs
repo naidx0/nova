@@ -72,6 +72,13 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     place
 }
 
+/// A minimised window may get no layout passes at all until it appears again.
+pub fn uncovered(doc: &mut Document) {
+    for list in doc.query_all(".waits-all").unwrap_or_default() {
+        doc.take_state::<Stood>(list);
+    }
+}
+
 /// Glide only the bubbles that move. The talk already follows a send and respects reading further up.
 pub fn moves(doc: &mut Document, list: NodeId, scroll: NodeId) {
     if doc.reduced_motion {
@@ -81,8 +88,10 @@ pub fn moves(doc: &mut Document, list: NodeId, scroll: NodeId) {
     let lines = doc.query_all_in(list, ".waits-one").unwrap_or_default();
     let was = doc.take_state::<Stood>(list).unwrap_or_default();
     let now: Vec<_> = lines.into_iter().map(|node| (node, doc.offset_in(node, list).y)).collect();
-    let origin = doc.offset_in(list, scroll).y;
-    if now != was.rows {
+    // Only an actual change of order or membership starts motion. Reflow can move the
+    // entire conversation, and any movement taken up by scrolling is already accounted for.
+    let origin = doc.offset_in(list, scroll).y - doc.node(scroll).scroll.y;
+    if now.iter().map(|it| it.0).ne(was.rows.iter().map(|it| it.0)) {
         // An answer growing during a removal moves every remaining bubble, even the first.
         let shift = was.origin - origin;
         for &(node, y) in &now {

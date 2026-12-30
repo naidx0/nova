@@ -76,6 +76,7 @@ pub use compose::{send, send_as, turn as sends};
 pub use given::{listen, paste, put};
 pub use links::follow;
 pub use rows::say;
+pub use waits::uncovered;
 #[cfg(test)]
 mod ask_tests;
 #[cfg(test)]

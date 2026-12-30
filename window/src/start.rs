@@ -684,6 +684,7 @@ impl Doc for Window {
         crate::replay::plays(&mut self.ui, &mut self.nova);
         // Include engine mail already waiting when the first visible turn catches up.
         if uncovered {
+            talk::uncovered(&mut self.ui);
             self.rate.came |= self.nova.listen();
         }
         // What one press does can bring the next.
