@@ -3536,8 +3536,6 @@ async fn a_helper_gets_the_model_that_was_meant_or_does_not_start() {
         (json!({"model": "gemini-4-neon-high"}), "gemini-4-neon", Some("high")),
         // Its program takes the whole name as well.
         (json!({"agent": "other", "model": "claude-haiku-5-5"}), "claude-haiku-5-5", None),
-        // The word for no choice is always one, and what it takes by itself stands first. A helper has it from its session.
-        (json!({"agent": "other", "model": "default", "effort": "low"}), "gemini-4-neon", Some("low")),
     ]
     .into_iter()
     .enumerate()
@@ -3548,6 +3546,11 @@ async fn a_helper_gets_the_model_that_was_meant_or_does_not_start() {
         let Kind::Thread { pick: Some(got) } = p.w.thing(new).kind.clone() else { panic!() };
         assert_eq!((&*got.agent, got.model.as_deref(), got.effort.as_deref()), ("other", Some(is), effort), "{name}");
     }
+    // The word for no choice is always one. What this one takes by itself is not known, so it is told no model.
+    p.does(boss, &start("Default", json!({"agent": "other", "model": "default", "effort": "low"}))).await;
+    let new = p.come("Default").await;
+    let own = Pick { agent: "other".into(), model: None, effort: Some("low".into()) };
+    assert_eq!(p.w.thing(new).kind, Kind::Thread { pick: Some(own) });
     let count = p.threads();
     p.does(boss, &start("Never", json!({"agent": "other", "model": "sonnet-9"}))).await;
     // Turns that a helper's words began end in between.

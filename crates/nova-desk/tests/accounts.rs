@@ -168,3 +168,35 @@ fn a_name_shows_at_once_and_one_that_is_removed_is_gone() {
     w.app.desk.do_account(0, DoAccount::Remove { agent: agent(), account: "2".into() });
     assert_eq!(w.rows().into_iter().map(|it| it.0).collect::<Vec<_>>(), ["Mine", "Account 9"]);
 }
+
+/// Of the third reader. The other sign-in is in use from the press on, and the list is still that of the one before.
+#[test]
+fn reader3_a_list_of_the_sign_in_before_says_nothing_about_my_model() {
+    let model = |id: &str, label: &str| ModelInfo {
+        id: id.into(),
+        label: label.into(),
+        efforts: vec![],
+        usual: None,
+        is: None,
+    };
+    let lists = |uses: &str| {
+        let both = vec![account("", "Work", true), account("2", "Home", true)];
+        // Only the first one has Opus.
+        let all = [model("opus", "Opus 5.6"), model("sonnet", "Sonnet 5.6")];
+        let models = all[usize::from(uses == "2")..].to_vec();
+        AgentInfo { models, listed: Listed::Program, ..info(both, uses) }
+    };
+    let uses = |account: &str| DoAccount::Use { agent: "claude".into(), account: account.into() };
+    let mut w = World::new(lists(""));
+    w.app.desk.begin_with(0, "claude");
+    let new = w.app.desk.new_tab(nova_desk::Strip::Agent);
+    assert_eq!(w.app.desk.wrong(new).map(|it| it.says), None);
+    w.all[0].agents = vec![lists("2")];
+    w.app.desk.do_account(0, uses("2"));
+    w.rest();
+    assert!(w.app.desk.wrong(new).is_some(), "that is so with this one");
+    w.all[0].agents = vec![lists("")];
+    w.app.desk.do_account(0, uses(""));
+    let used = w.app.desk.accounts(0, "claude").unwrap().uses.clone();
+    assert_eq!((&*used, w.app.desk.wrong(new).map(|it| it.says)), ("", None), "before its own list is here");
+}

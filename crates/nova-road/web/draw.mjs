@@ -52,7 +52,7 @@ function choice(name, under, on, tap) {
 
 // Who answers. The list is the desk's own: what is used, what is a favourite, what is older.
 let picks = false, listed
-function models(view, press) {
+export function models(view, press) {
     const it = view.choosing
     // Nobody is there who could answer: the message waits until one is chosen.
     if (view.asksWho && !picks) picks = press("models", {thread:view.current})

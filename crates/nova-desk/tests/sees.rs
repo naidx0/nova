@@ -5155,10 +5155,13 @@ fn reader_no_list_at_all_says_nothing_about_my_model() {
 }
 
 /// "default" is the word for "without a choice", so it is always there. Its program lists it only as long as no other line is
-/// the same model, and what it takes by itself comes first: that line is the one of whoever has "default".
+/// the same model. Claude Code puts what it takes by itself first: that line is the one of whoever has "default". What the
+/// others take is not known, so no line is called the chosen one.
 #[test]
 fn whoever_has_the_default_has_the_line_of_that_same_model() {
-    for agent in all_seven().iter().map(|it| &*it.name) {
+    for it in all_seven() {
+        let agent = &*it.name;
+        let claude = agent == "claude";
         let mut w = with_seven();
         let model = |id: &str, label: &str| nova_model::ModelInfo {
             id: id.into(),
@@ -5188,17 +5191,146 @@ fn whoever_has_the_default_has_the_line_of_that_same_model() {
             for chat in [new, begun] {
                 let d = &mut w.app.desk;
                 assert_eq!(d.wrong(chat), None, "{agent}, tomorrow: {tomorrow}");
-                assert_eq!(d.pick_words(chat), ("Best 2".into(), "Medium".into()), "{agent}, tomorrow: {tomorrow}");
+                let name = if claude { "Best 2" } else { &*it.label };
+                assert_eq!(d.pick_words(chat), (name.into(), "Medium".into()), "{agent}, tomorrow: {tomorrow}");
                 d.choose_model(chat);
                 let c = d.choosing().unwrap();
-                assert_eq!(c.chosen.map(|i| (&*c.all[i].agent, &*c.all[i].name)), Some((agent, "Best 2")));
-                assert_eq!(c.efforts()[c.effort], "medium");
+                let line = c.chosen.map(|i| (&*c.all[i].agent, &*c.all[i].name));
+                assert_eq!(line, claude.then_some((agent, "Best 2")));
+                assert!(!claude || c.efforts()[c.effort] == "medium");
                 assert_eq!(d.for_new(), None, "{agent}: new chats begin with it already");
                 d.close_models();
                 assert_eq!(d.pick_of(chat).as_ref(), Some(&own), "{agent}: to look changes nothing");
             }
         }
     }
+}
+
+/// Grok Build has a line "default", which it calls "Auto". Without that, "low" chooses no model that nobody named.
+#[test]
+fn only_an_effort_names_no_model_where_it_is_not_known() {
+    let mut w = with_seven();
+    let model = |id: &str| third_model(id, id, &["low", "high"]);
+    third_lists(&mut w, "grok", vec![model("default"), model("dear")]);
+    w.app.desk.begin_with(0, "grok");
+    third_lists(&mut w, "grok", vec![model("dear"), model("dearest")]);
+    let chat = chat_with(&mut w, true);
+    let was = w.app.desk.pick_words(chat);
+    let (ok, says) = w.nova_does(Deed::Model, Some(chat), None, "low");
+    let pick = w.app.desk.pick_of(chat).unwrap();
+    assert!(ok && w.app.desk.pick_words(chat) == (was.0, "Low".into()), "{says}: {pick:?}");
+    assert_eq!((pick.model.as_deref(), pick.effort.as_deref()), (Some("default"), Some("low")));
+}
+
+/// Whoever has no effort in their model and turns one has another than that of their own.
+#[test]
+fn an_effort_that_my_own_model_does_not_say_can_be_made_mine() {
+    let mut w = with_seven();
+    third_lists(&mut w, "claude", vec![third_model("opus", "Opus 5.6", &[])]);
+    w.app.desk.begin_with(0, "claude");
+    third_lists(&mut w, "claude", vec![third_model("opus", "Opus 5.6", &["low", "medium", "high"])]);
+    let (new, _) = begins_a_chat(&mut w);
+    let d = &mut w.app.desk;
+    d.choose_model(new);
+    assert_eq!(d.for_new(), None);
+    d.take_effort(2);
+    assert_eq!(d.for_new().and_then(|it| it.effort).as_deref(), Some("high"));
+}
+
+fn third_model(id: &str, label: &str, efforts: &[&str]) -> nova_model::ModelInfo {
+    let efforts = efforts.iter().map(|it| (*it).to_owned()).collect();
+    nova_model::ModelInfo { id: id.into(), label: label.into(), efforts, usual: None, is: None }
+}
+
+fn third_lists(w: &mut World, agent: &str, models: Vec<nova_model::ModelInfo>) {
+    let it = w.all[0].agents.iter_mut().find(|it| it.name == agent).unwrap();
+    it.models = models;
+    w.app.desk.look_again();
+    w.rest();
+}
+
+fn third_full(w: &mut World, agent: &str, model: &str) {
+    let now = w.app.desk.now();
+    let spans = vec![Span { minutes: Some(300), model: model.into(), percent: 100, until: Some(now + 3_600_000) }];
+    w.app.desk.hear(HERE, Down::Plans(vec![Used { agent: agent.into(), at: now, spans, ..Used::default() }]));
+}
+
+/// Of the third reader. Antigravity counts in groups, "Claude and GPT" (`antigravity` in limits.rs).
+#[test]
+fn reader3_a_group_that_is_used_up_is_said_for_each_model_in_it() {
+    let mut w = with_seven();
+    third_lists(&mut w, "antigravity", vec![third_model("claude-neon-7", "Claude Neon 7", &["low", "high"])]);
+    w.app.desk.begin_with(0, "antigravity");
+    third_full(&mut w, "antigravity", "Claude and GPT");
+    let (new, _) = begins_a_chat(&mut w);
+    let says = w.app.desk.wrong(new).map(|it| it.says);
+    assert!(says.as_ref().is_some_and(|it| it.contains("is at its limit until")), "{says:?}");
+}
+
+/// Of the third reader. Whoever has "default" has the first line of the list, also where that model alone is used up.
+#[test]
+fn reader3_default_is_at_the_limit_of_the_model_that_it_is() {
+    let mut w = with_seven();
+    let (low, sonnet) = (["low", "high"], || third_model("sonnet", "Sonnet 5.6", &["low", "high"]));
+    third_lists(&mut w, "claude", vec![third_model("default", "Default", &low), sonnet()]);
+    w.app.desk.begin_with(0, "claude");
+    third_lists(&mut w, "claude", vec![third_model("opus", "Opus 5.6", &low), sonnet()]);
+    third_full(&mut w, "claude", "Opus");
+    let (new, pick) = begins_a_chat(&mut w);
+    assert_eq!((pick.model.as_deref(), &*w.app.desk.pick_words(new).0), (Some("default"), "Opus 5.6"));
+    let says = w.app.desk.wrong(new).map(|it| it.says);
+    assert!(says.as_ref().is_some_and(|it| it.contains("is at its limit until")), "{says:?}");
+}
+
+/// Of the third reader. "Think low" is about the model that the box names.
+#[test]
+fn reader3_only_an_effort_keeps_the_model_of_whoever_has_the_default() {
+    let mut w = with_seven();
+    let sonnet = || third_model("sonnet", "Sonnet 5.6", &["low", "high"]);
+    third_lists(&mut w, "claude", vec![third_model("default", "Default (recommended)", &["low", "high"]), sonnet()]);
+    w.app.desk.begin_with(0, "claude");
+    third_lists(&mut w, "claude", vec![third_model("opus[1m]", "Opus 5.6 (1M context)", &["low", "high"]), sonnet()]);
+    let chat = chat_with(&mut w, true);
+    let was = w.app.desk.pick_words(chat);
+    let (ok, says) = w.nova_does(Deed::Model, Some(chat), None, "low");
+    let is = w.app.desk.pick_words(chat);
+    assert!(ok && is == (was.0.clone(), "Low".into()), "it was {was:?}, and is {is:?}: {says}");
+    // And in the settings.
+    assert!(w.app.desk.set("begins-with", "low"));
+    let new = begins_a_chat(&mut w).0;
+    assert_eq!(w.app.desk.pick_words(new), (was.0, "Low".into()));
+}
+
+/// Of the third reader. The list opens with an effort that the box does not say, and offers the person's own as another one.
+#[test]
+fn reader3_the_effort_in_the_open_list_is_that_of_the_box() {
+    let mut w = with_seven();
+    let sonnet = || third_model("sonnet", "Sonnet 5.6", &["low", "medium", "high"]);
+    third_lists(&mut w, "claude", vec![third_model("default", "Default", &[]), sonnet()]);
+    w.app.desk.begin_with(0, "claude");
+    third_lists(&mut w, "claude", vec![third_model("opus", "Opus 5.6", &["low", "medium", "high"]), sonnet()]);
+    let (new, _) = begins_a_chat(&mut w);
+    let says = w.app.desk.pick_words(new);
+    let d = &mut w.app.desk;
+    d.choose_model(new);
+    let c = d.choosing().unwrap();
+    let opens = c.efforts().get(c.effort).cloned();
+    assert_eq!(d.for_new(), None, "new chats begin with it. The box: {says:?}, the list: {opens:?}");
+}
+
+/// Of the third reader. Another sign-in has the same model without the long memory. The line must not deny what the list shows.
+#[test]
+fn reader3_the_line_never_denies_a_model_that_stands_in_the_list() {
+    let mut w = with_seven();
+    let sonnet = || third_model("sonnet", "Sonnet 5.6", &["low", "high"]);
+    third_lists(&mut w, "claude", vec![third_model("opus[1m]", "Opus 5.6 (1M context)", &["low", "high"]), sonnet()]);
+    w.app.desk.begin_with(0, "claude");
+    third_lists(&mut w, "claude", vec![third_model("opus", "Opus 5.6", &["low", "high"]), sonnet()]);
+    let (new, _) = begins_a_chat(&mut w);
+    let (says, box_) = (w.app.desk.wrong(new).map(|it| it.says), w.app.desk.pick_words(new));
+    w.app.desk.choose_model(new);
+    let lists: Vec<_> = w.app.desk.choosing().unwrap().all.iter().take(2).map(|it| it.name.clone()).collect();
+    assert_ne!(says.as_deref(), Some("Claude Code does not list Opus now"), "the box: {box_:?}, the list: {lists:?}");
 }
 
 /// "No longer offers" is only for what its maker retired, here without one that comes after it.
