@@ -272,6 +272,8 @@ fn why(nova: &Nova, thing: Option<ThingId>, nothing: bool) -> Option<String> {
     (nothing && !typed.words.trim().is_empty()).then(|| {
         if far(nova, thing).is_some() {
             "No project has this name.".into()
+        } else if folders::is_share(&typed.words) {
+            "Choose this folder in Explorer.".into()
         } else if folders::is_path(&typed.words) {
             "This folder is not there.".into()
         } else {

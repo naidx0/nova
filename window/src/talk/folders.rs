@@ -1,11 +1,12 @@
 //! The folders of this computer, to find one by a word of its name. Nobody walks the disk before somebody looks for one.
 
+use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use nova_model::files::{Files, names, words};
+use nova_model::files::{Files, file_path, names, words};
 
 use crate::nova::Nova;
 
@@ -274,8 +275,6 @@ fn is_hidden(it: &std::fs::DirEntry, name: &str) -> bool {
     name.starts_with(['.', '$'])
 }
 
-/// What somebody writes as a path, and `~` is their own folder. Names of others in the network are not asked for while one
-/// types.
 fn unquote(typed: &str) -> &str {
     let typed = typed.trim();
     for quote in ['"', '\''] {
@@ -286,33 +285,62 @@ fn unquote(typed: &str) -> &str {
     typed
 }
 
+/// What somebody writes as a path, and `~` is their own folder. Names of others in the network are not asked for while one
+/// types.
 fn written(typed: &str) -> Option<PathBuf> {
     let typed = unquote(typed);
     let path = match typed.strip_prefix('~') {
         Some(rest) => std::env::home_dir()?.join(rest.trim_start_matches(['/', '\\'])),
         None => PathBuf::from(typed),
     };
-    let far = typed.starts_with("//") || typed.starts_with("\\\\");
-    (!far && path.is_absolute()).then_some(path)
+    (!is_far(typed) && path.is_absolute()).then_some(path)
+}
+
+/// What was pasted, as a path: without its quotes, and out of the address of a file.
+fn meant(typed: &str) -> Cow<'_, str> {
+    let typed = unquote(typed);
+    file_path(typed).map_or(typed.into(), Cow::from)
+}
+
+/// A terminal puts this sign before a gap and all else that means something to it: `Tea\ shop`.
+fn unmasked(typed: &str) -> String {
+    let mut all = typed.chars();
+    std::iter::from_fn(|| all.next().and_then(|it| if it == '\\' { all.next() } else { Some(it) })).collect()
 }
 
 /// Where a path leads: the very folder, if it is there, and all that stands there for it. It is asked beside the window. A
 /// test has a home of its own.
 pub fn completion(typed: &str, data: &Path, most: usize) -> (Option<PathBuf>, Vec<PathBuf>) {
-    let typed = unquote(typed);
+    let typed = &*meant(typed);
     #[cfg(any(test, feature = "harness"))]
     let expanded = typed.strip_prefix('~').map(|rest| data.join("disk").join(rest.trim_start_matches(['/', '\\'])));
     #[cfg(any(test, feature = "harness"))]
     let typed = expanded.as_deref().and_then(Path::to_str).unwrap_or(typed);
     let _ = data;
-    let its = at(typed);
-    let all = its.iter().cloned().chain(below(typed, most)).collect();
-    (its, all)
+    let leads = |typed: &str| {
+        let its = at(typed);
+        // One works in the folder of a file.
+        let file = written(typed).filter(|it| its.is_none() && it.is_file());
+        let holds = file.and_then(|it| it.parent().map(Path::to_path_buf));
+        let all: Vec<_> = its.iter().cloned().chain(holds).chain(below(typed, most)).collect();
+        (its, all)
+    };
+    let found = leads(typed);
+    if cfg!(not(windows)) && found.1.is_empty() && typed.contains('\\') { leads(&unmasked(typed)) } else { found }
 }
 
 pub fn is_path(typed: &str) -> bool {
-    let typed = unquote(typed);
-    typed.starts_with('~') || Path::new(typed).is_absolute()
+    let typed = meant(typed);
+    typed.starts_with('~') || Path::new(&*typed).is_absolute()
+}
+
+/// Another computer in the network, for Windows. To look there is to sign in there, so nobody does it for what was typed.
+pub fn is_share(typed: &str) -> bool {
+    cfg!(windows) && is_far(&meant(typed))
+}
+
+fn is_far(typed: &str) -> bool {
+    typed.starts_with("//") || typed.starts_with("\\\\")
 }
 
 /// The folder with this path, if it is there.
@@ -537,6 +565,41 @@ mod finder_tests {
         for quote in ['"', '\''] {
             assert_eq!(at(&format!("{quote}{}{quote}", path.display())), Some(path.clone()));
         }
+    }
+
+    #[test]
+    fn finder_knows_a_path_however_it_was_pasted() {
+        let disk = tempfile::tempdir().unwrap();
+        let shop = disk.path().join("Tea shop (old)");
+        std::fs::create_dir(&shop).unwrap();
+        std::fs::write(shop.join("list.txt"), "").unwrap();
+        let leads = |typed: &str| {
+            assert!(is_path(typed), "{typed}");
+            completion(typed, disk.path(), 8)
+        };
+        let whole = shop.display().to_string();
+        let address = nova_model::files::file_url(&whole);
+        assert!(address.contains("Tea%20shop"), "{address}");
+        for typed in [&whole, &format!("\"{whole}\""), &format!("{whole}/\n"), &address] {
+            assert_eq!(leads(typed).0.as_ref(), Some(&shop), "{typed}");
+        }
+        // As the terminal of a Mac writes it. On Windows that sign parts folders.
+        #[cfg(not(windows))]
+        assert_eq!(leads(&whole.replace(' ', "\\ ").replace('(', "\\(")).0.as_ref(), Some(&shop));
+        // Nobody works in a file, so the folder is offered, and Enter at once does not open it.
+        assert_eq!(leads(&shop.join("list.txt").display().to_string()), (None, vec![shop]));
+    }
+
+    /// To look at one can bring the name and the password of the person to that computer.
+    #[cfg(windows)]
+    #[test]
+    fn finder_leads_to_the_explorer_for_a_folder_in_the_network() {
+        let mut s = Screen::new();
+        s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+        s.press("#new-project");
+        s.does(InputEvent::Text(r"\\nowhere.invalid\shop".into()));
+        s.until("where to", |s| s.says(".models-none") == "Choose this folder in Explorer.");
+        assert_eq!(s.says(".folder-row.on .folder-name"), "Choose in Explorer");
     }
 
     #[test]
