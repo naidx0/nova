@@ -1,0 +1,233 @@
+//! A working agent is steered from the box, without the pointer.
+
+use stencil_ui::{Key, Modifiers};
+
+use super::tests::thing;
+use crate::nova::{WALL, now};
+use crate::tests::Screen;
+
+const NONE: Modifiers = Modifiers { alt: false, alt_right: false, shift: false, primary: false, secondary: false };
+const CTRL: Modifiers = Modifiers { primary: true, ..NONE };
+
+fn at_work() -> Screen {
+    let mut s = Screen::new();
+    s.say("between\nsay The till takes each order once now.\nhold");
+    s.until("it works", |s| s.says(".answer").contains("The till"));
+    s
+}
+
+fn key(s: &mut Screen, key: Key, mods: Modifiers) {
+    s.key(key, mods);
+    s.run(50.0);
+}
+
+#[test]
+fn enter_is_now_and_with_ctrl_it_is_for_when_the_agent_is_done() {
+    let mut s = at_work();
+    s.types("say Now");
+    key(&mut s, Key::Enter, NONE);
+    s.until("it is in the turn", |s| {
+        let all = s.window.nova.desk.said_waiting(thing(s));
+        all.iter().any(|it| it.text == "say Now" && it.there)
+    });
+    s.types("say Later");
+    key(&mut s, Key::Enter, CTRL);
+    s.until("it waits, and can go now", |s| {
+        let all = s.window.nova.desk.said_waiting(thing(s));
+        all.iter().any(|it| it.text == "say Later" && !it.there && it.now)
+    });
+    assert_eq!(s.typed(".box .field"), "");
+    s.run(500.0);
+    assert!(!s.log().contains("say Later"), "{}", s.log());
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it is a turn of its own", |s| s.each(".answer").iter().any(|it| it == "Later"));
+    assert!(s.log().contains("has say Now") && !s.log().contains("has say Later"), "{}", s.log());
+}
+
+#[test]
+fn escape_asks_and_a_second_one_soon_after_it_stops() {
+    let mut s = at_work();
+    let line = |s: &Screen| s.says(".talk-now").contains("Esc again to stop");
+    s.say("say Unread");
+    s.until("it is in the turn", |s| s.says(".waits-note").contains("Sent, not read yet"));
+    // What is open goes first, and that asks nothing.
+    s.press(".model");
+    s.until("the models", |s| !s.all(".models").is_empty());
+    key(&mut s, Key::Escape, NONE);
+    s.until("they are closed", |s| s.all(".models").is_empty());
+    assert!(!line(&s), "that one was for the list");
+    s.window.nova.focus_box();
+    s.run(100.0);
+    key(&mut s, Key::Escape, NONE);
+    s.until("it asks", line);
+    assert!(s.window.nova.desk.paper(thing(&s)).works && !s.window.nova.desk.stopping(thing(&s)));
+    // Later it is a first one again.
+    WALL.set(Some(now() + 2_100));
+    s.window.nova.act(|_| {});
+    s.until("it is over", |s| !line(s));
+    key(&mut s, Key::Escape, NONE);
+    s.until("it asks again", line);
+    assert!(!s.window.nova.desk.stopping(thing(&s)));
+    // A letter says that one goes on.
+    s.types("x");
+    s.until("typed", |s| !line(s));
+    // What stands in the box is no reason to go on, and it stays there.
+    key(&mut s, Key::Escape, NONE);
+    s.until("it asks once more", line);
+    key(&mut s, Key::Escape, NONE);
+    s.until("it stopped", |s| !s.window.nova.desk.paper(thing(s)).works);
+    s.until("what it had not read is in the box", |s| s.typed(".box .field") == "say Unread\n\nx");
+    WALL.set(None);
+    key(&mut s, Key::Escape, NONE);
+    assert!(!line(&s), "nothing works");
+}
+
+#[test]
+fn the_arrows_go_through_what_i_said_and_lose_nothing() {
+    let mut s = Screen::new();
+    for text in ["say One", "say Two"] {
+        s.say(text);
+        s.until("answered", |s| {
+            s.each(".answer").iter().any(|it| text.ends_with(it.as_str())) && s.window.nova.desk.running().is_empty()
+        });
+    }
+    let typed = |s: &Screen| s.typed(".box .field").to_owned();
+    for text in ["say Two", "say One", "say One"] {
+        key(&mut s, Key::Up, NONE);
+        assert_eq!(typed(&s), text);
+    }
+    for text in ["say Two", "", ""] {
+        key(&mut s, Key::Down, NONE);
+        assert_eq!(typed(&s), text);
+    }
+    // One that was typed into is the person's, and so is what they began themselves.
+    key(&mut s, Key::Up, NONE);
+    s.types(" and a half");
+    for arrow in [Key::Up, Key::Down] {
+        key(&mut s, arrow, NONE);
+        assert_eq!(typed(&s), "say Two and a half");
+    }
+}
+
+/// What nobody has read comes before that.
+#[test]
+fn the_arrow_changes_what_is_unread_first() {
+    let mut s = at_work();
+    s.types("say Later");
+    key(&mut s, Key::Enter, CTRL);
+    s.until("it waits", |s| !s.all(".waits-says").is_empty());
+    key(&mut s, Key::Up, NONE);
+    assert_eq!((s.typed(".waits-field"), s.typed(".box .field")), ("say Later", ""));
+    // And before that is what was said last. The one that waits stays as it is.
+    key(&mut s, Key::Up, NONE);
+    let first = "between\nsay The till takes each order once now.\nhold";
+    s.until("what was said last", |s| s.typed(".box .field") == first);
+    assert_eq!((s.each(".waits-says"), s.all(".waits-field").len()), (vec!["say Later".into()], 0));
+}
+
+/// Nova looks what an archive holds before it goes along. The message goes a moment later, and still behind the work.
+#[test]
+fn with_ctrl_it_waits_for_the_end_also_when_its_file_comes_later() {
+    let mut s = at_work();
+    let (it, file) = (thing(&s), s.folder().join("prices.txt"));
+    std::fs::write(&file, "Flour 2").unwrap();
+    s.window.nova.focus_box();
+    s.run(100.0);
+    s.types("say Later");
+    super::given::looks_into(&mut s.window.nova, it, 1);
+    key(&mut s, Key::Enter, CTRL);
+    assert!(s.window.nova.desk.said_waiting(it).is_empty() && s.typed(".box .field") == "say Later");
+    super::given::looks_into(&mut s.window.nova, it, 0);
+    super::put(&mut s.window.nova, it, vec![file]);
+    s.until("it waits, and is not in the turn", |s| {
+        s.window.nova.desk.said_waiting(it).iter().any(|it| it.text == "say Later" && it.files.len() == 1)
+    });
+    s.run(500.0);
+    assert!(s.window.nova.desk.said_waiting(it).iter().all(|it| !it.there) && !s.log().contains("has say Later"));
+}
+
+/// The caret is counted in bytes, and an umlaut has two.
+#[test]
+fn the_arrow_goes_on_from_lines_with_an_umlaut() {
+    let mut s = Screen::new();
+    for text in ["say Grün\nsay zwei", "say Käse\nsay drei"] {
+        s.say(text);
+        let last = &text[text.len() - 4..];
+        s.until("answered", |s| s.each(".answer").join(" ").contains(last) && s.window.nova.desk.running().is_empty());
+    }
+    for (arrow, text) in [(Key::Up, "say Käse\nsay drei"), (Key::Up, "say Grün\nsay zwei")] {
+        key(&mut s, arrow, NONE);
+        assert_eq!(s.typed(".box .field"), text);
+    }
+    // The caret stands at the top. From the end one goes on down.
+    let end = s.typed(".box .field").chars().count();
+    let field = s.one(".box .field");
+    s.window.ui.select_input_range(field, end, end);
+    for text in ["say Käse\nsay drei", ""] {
+        key(&mut s, Key::Down, NONE);
+        assert_eq!(s.typed(".box .field"), text);
+    }
+}
+
+#[test]
+fn the_page_of_the_keys_says_them() {
+    let mut s = Screen::new();
+    crate::control::to(&mut s.window.nova, nova_desk::Where::Keys);
+    s.until("the keys", |s| !s.all(".settings-keys").is_empty());
+    let all = s.each(".settings-keys .settings-line");
+    let enter = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+    for says in [
+        format!("Send it for when the agent is done{enter}Enter"),
+        "Stop the agentEscEsc".into(),
+        "What you said beforeUp".into(),
+    ] {
+        assert!(all.contains(&says), "{says}: {all:?}");
+    }
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_keys() {
+    for look in ["night", "ultra"] {
+        let mut s = at_work();
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        for (wide, high) in [(1440.0, 900.0), (860.0, 800.0), (480.0, 800.0)] {
+            s.still_at(&format!("keys-{look}-{wide}-1-works"), wide, high);
+            s.window.nova.focus_box();
+            s.run(100.0);
+            key(&mut s, Key::Escape, NONE);
+            s.until("it asks", |s| s.says(".talk-now").contains("Esc again to stop"));
+            s.still(&format!("keys-{look}-{wide}-2-asks"));
+            s.types("x");
+            s.backspace();
+        }
+        crate::control::to(&mut s.window.nova, nova_desk::Where::Keys);
+        s.until("the keys", |s| !s.all(".settings-keys").is_empty());
+        for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(100.0);
+            let last = *s.all(".settings-keys .settings-line").last().unwrap();
+            s.window.ui.scroll_into_view(last, stencil_ui::ScrollBlock::Nearest);
+            s.run(400.0);
+            s.still(&format!("keys-{look}-{wide}-3-page"));
+        }
+        let mut s = Screen::new();
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.say("tool plan {\"title\": \"Open on Sundays\", \"steps\": [{\"words\": \"say Hours\"}, {\"words\": \"say Page\"}]}\nhold");
+        s.until("the plan", |s| !s.all(".plan-comes").is_empty());
+        for (wide, high) in [(860.0, 800.0), (480.0, 800.0)] {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.window.nova.focus_box();
+            s.run(600.0);
+            // A picture takes longer than the line stands.
+            WALL.set(Some(now()));
+            key(&mut s, Key::Escape, NONE);
+            s.until("it asks over the plan", |s| s.says(".talk-now").contains("Esc again to stop"));
+            s.run(400.0);
+            s.still(&format!("keys-{look}-{wide}-4-plan"));
+            WALL.set(None);
+            s.types("x");
+            s.backspace();
+        }
+    }
+}
