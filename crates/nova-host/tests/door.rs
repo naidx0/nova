@@ -22,14 +22,21 @@ use uuid::Uuid;
 pub struct Other {
     ear: Ear,
     line: Line,
+    sends: tokio::task::JoinHandle<io::Result<()>>,
+}
+
+/// It dies, and everything of it with it.
+impl Drop for Other {
+    fn drop(&mut self) {
+        self.sends.abort();
+    }
 }
 
 impl Other {
     pub async fn at(folder: &Path) -> io::Result<Self> {
         let stream = Local::of(&folder.join(PLACE))?.dial().await?;
         let (ear, line, send) = nova_link::open(stream);
-        tokio::spawn(send);
-        Ok(Self { ear, line })
+        Ok(Self { ear, line, sends: tokio::spawn(send) })
     }
 
     pub fn says(&self, call: &Call) {
@@ -40,16 +47,25 @@ impl Other {
         timeout(LONG_ENOUGH, self.ear.next()).await.expect("no answer came")
     }
 
+    /// The same, however long it takes.
+    pub async fn ear(&mut self) -> io::Result<Reply> {
+        self.ear.next().await
+    }
+
     pub async fn asks(&mut self, call: Call) -> Reply {
         self.says(&call);
         self.hears().await.unwrap()
     }
 
+    #[expect(clippy::result_large_err, reason = "a test has room for it")]
     pub async fn enters(folder: &Path, key: &str) -> Result<Self, Reply> {
         let mut it = Self::at(folder).await.map_err(|_| Reply::Stops)?;
-        match it.asks(Call::Enter { version: VERSION, key: key.into() }).await {
-            Reply::In { .. } => Ok(it),
-            other => Err(other),
+        it.says(&Call::Enter { version: VERSION, key: key.into() });
+        match it.hears().await {
+            Ok(Reply::In { .. }) => Ok(it),
+            Ok(other) => Err(other),
+            // The engine ended just then.
+            Err(_) => Err(Reply::Stops),
         }
     }
 
@@ -62,12 +78,12 @@ impl Other {
 
     /// Until it rests: what was told, and how it stands.
     pub async fn follows(&mut self, thing: ThingId, after: u64) -> (Vec<Told>, Session) {
-        self.says(&Call::Follow { thing, after, rev: 0 });
+        self.says(&Call::Follow { thing, after, since: None });
         let mut all = vec![];
         loop {
             match self.hears().await.unwrap() {
-                Reply::Told { told, .. } => all.push(told),
-                Reply::UpTo { .. } => {}
+                Reply::Told(told) => all.push(told),
+                Reply::UpTo(_) => {}
                 Reply::Over(it) => return (all, it),
                 other => panic!("while it followed: {other:?}"),
             }
@@ -413,7 +429,7 @@ async fn a_program_reaches_only_projects_its_own_sessions_and_files_that_are_in_
         for call in [
             Call::Say { thing: theirs, item: ItemId::new(), text: "say x".into(), files: vec![], now: false },
             Call::Stop { thing: theirs },
-            Call::Follow { thing: theirs, after: 0, rev: 0 },
+            Call::Follow { thing: theirs, after: 0, since: None },
         ] {
             let no = who.asks(call).await;
             assert!(is_no(&no, NoCode::Missing), "{no:?}");
@@ -494,7 +510,7 @@ async fn a_yes_that_is_taken_back_ends_all_of_it_at_once_and_the_sessions_stay()
     owner.says(rests, "say Mine.\nwait").await;
     owner.until_said("Mine.").await;
     let mut follows = Other::enters(house.folder.path(), &key).await.unwrap();
-    follows.says(&Call::Follow { thing: works, after: 0, rev: 0 });
+    follows.says(&Call::Follow { thing: works, after: 0, since: None });
 
     owner.does(Act::Door(DoDoor::End { id })).await;
     loop {

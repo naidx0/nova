@@ -1,7 +1,7 @@
 //! What another program on this computer and the engine say to each other, over a door of its own. It is much less than a
 //! window can say: a program starts sessions, follows them, says more and stops them, and sees only its own.
 
-use crate::{CallerId, ItemId, Ms, No, Rev, Rights, ThingId};
+use crate::{CallerId, ItemId, Ms, No, Rights, Since, ThingId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -111,11 +111,12 @@ pub enum Call {
         thing: ThingId,
     },
     List,
-    /// How it goes until the session rests: what stands behind place `after`, and what changed since `rev`.
+    /// How it goes until the session rests: what stands behind place `after`. After a break only what came since then.
     Follow {
         thing: ThingId,
         after: u64,
-        rev: Rev,
+        #[serde(default)]
+        since: Option<Since>,
     },
     /// A file from outside the project, in pieces. The program read it with its own rights.
     Bring {
@@ -173,16 +174,10 @@ pub enum Reply {
     Sessions(Vec<Session>),
     /// The path of a file whose last piece came.
     Brought(Option<String>),
-    /// Something of a session that is followed. `rev` covers everything up to it once this part is over.
-    Told {
-        told: Told,
-        n: u64,
-    },
-    /// All up to here was told.
-    UpTo {
-        rev: Rev,
-        n: u64,
-    },
+    /// Something of a session that is followed.
+    Told(Told),
+    /// All up to here was told. Whoever loses the line goes on from it.
+    UpTo(Since),
     /// The session rests.
     Over(Session),
     No(No),

@@ -4533,6 +4533,9 @@ fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said
     if said.takes_over(thing) {
         return Ok(said.text.clone());
     }
+    if let Who::Caller(by) = &said.by {
+        return Ok(crate::door::told(&by.name, &said.text));
+    }
     if let Some(text) = goals::told(w, thing, item, said)? {
         return Ok(text);
     }
