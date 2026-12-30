@@ -327,7 +327,10 @@ if (what === "tools") {
       say({ id, result: { sessionId: "s" } });
     }
     if (method !== "session/prompt") return;
-    child.execFileSync(process.execPath, ["-e", ""]);
+    // A shell that is over by now started one that has a session of its own.
+    const goes = path.join(__dirname, "goes-on"), waits = `setInterval(() => fs.existsSync(${JSON.stringify(goes)}) || process.exit(), 50)`;
+    const starts = `require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify('const fs = require("fs"); ' + waits)}], { detached: true, stdio: "ignore", windowsHide: true }).unref()`;
+    child.execFileSync(process.execPath, ["-e", params.prompt.at(-1).text === "serve it" ? starts : ""], { windowsHide: true });
     tells({ sessionUpdate: "tool_call", toolCallId: "c" + id, title: "ls", kind: "execute", status: "completed", rawInput: { command: "ls" } });
     tells({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } });
     say({ id, result: { stopReason: "end_turn" } });
@@ -335,11 +338,9 @@ if (what === "tools") {
 }
 "#;
 
-/// With a real program and the real driver: the servers that it keeps for itself are nothing that it left running.
-#[tokio::test]
-async fn the_servers_of_an_agent_do_not_keep_it() {
-    let folder = tempfile::tempdir().unwrap();
-    let script = folder.path().join("made.js");
+/// An engine with this agent and its real driver.
+fn made(folder: &Path, limits: Limits) -> (nova_host::Within, Window) {
+    let script = folder.join("made.js");
     std::fs::write(&script, MADE).unwrap();
     let script = script.display().to_string();
     let args = |what: &str| vec![script.clone(), what.to_owned()];
@@ -351,35 +352,80 @@ async fn the_servers_of_an_agent_do_not_keep_it() {
         held: None,
     };
     let options = nova_host::Options {
-        folder: folder.path().join("nova"),
+        folder: folder.join("nova"),
         name: "Here".into(),
         agents: vec![Arc::new(made)],
-        limits: Limits { wakes: Duration::from_millis(300), ..Limits::default() },
+        limits,
         tools: Some(("node".into(), args("tools"))),
         outside: vec![],
         keys: None,
     };
     let at = options.folder.clone();
-    let _host = nova_host::Within::new(options, None);
-    let mut w = Window::open(&at);
-    let began = || std::fs::read_to_string(folder.path().join("began")).unwrap();
+    (nova_host::Within::new(options, None), Window::open(&at))
+}
+
+/// The programs of the agent that began, by their numbers. Each look at how it is starts one, too.
+fn began(folder: &Path, what: &str) -> Vec<u32> {
+    let all = std::fs::read_to_string(folder.join("began")).unwrap();
+    all.lines().filter_map(|it| it.strip_prefix(what)?.trim().parse().ok()).collect()
+}
+
+fn is_there(id: u32) -> bool {
+    nova_agents::runs::born(id).is_some()
+}
+
+/// What it left running began a session of its own and is a child of a child. While that is there, so is the agent.
+#[tokio::test]
+async fn a_command_far_below_an_agent_keeps_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(300), wakes: ms(300), ..Limits::default() };
+    let (_host, mut w) = made(folder.path(), limits);
+    std::fs::write(folder.path().join("goes-on"), "").unwrap();
+    let mut all = vec![];
+    for text in ["serve it", "list them"] {
+        let thing = w.thread_with(pick_of("made")).await;
+        w.say(thing, text).await;
+        w.ended(thing, 1).await;
+        w.send(Up::Close { thing });
+        all.push(*began(folder.path(), "acp").last().unwrap());
+    }
+    let end = Instant::now() + LONG_ENOUGH;
+    while is_there(all[1]) {
+        assert!(Instant::now() < end, "the one that left nothing stays");
+        w.wait(50).await;
+    }
+    w.wait(1_500).await;
+    assert!(is_there(all[0]), "it went, and its server with it");
+    std::fs::remove_file(folder.path().join("goes-on")).unwrap();
+    let end = Instant::now() + LONG_ENOUGH;
+    while is_there(all[0]) {
+        assert!(Instant::now() < end, "it stays though that has ended");
+        w.wait(100).await;
+    }
+}
+
+/// With a real program and the real driver: the servers that it keeps for itself are nothing that it left running.
+#[tokio::test]
+async fn the_servers_of_an_agent_do_not_keep_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let limits = Limits { wakes: Duration::from_millis(300), ..Limits::default() };
+    let (_host, mut w) = made(folder.path(), limits);
     let mut all = vec![];
     for _ in 0..7 {
         let thing = w.thread_with(pick_of("made")).await;
         w.say(thing, "list them").await;
         w.ended(thing, 1).await;
         assert_eq!(w.words(thing), ["Done."]);
-        // Each look starts one, too.
-        let id = began().lines().rfind(|it| it.starts_with("acp ")).unwrap()[4..].parse::<u32>().unwrap();
-        all.push((thing, id));
+        all.push((thing, *began(folder.path(), "acp").last().unwrap()));
     }
     let end = Instant::now() + LONG_ENOUGH;
-    while began().lines().filter(|it| it.starts_with("tools ")).count() < 7 {
-        assert!(Instant::now() < end, "{}", began());
+    while began(folder.path(), "tools").len() < 7 {
+        assert!(Instant::now() < end, "its servers never started more");
         w.wait(100).await;
     }
     all.iter().for_each(|(thing, _)| w.send(Up::Close { thing: *thing }));
-    let there = || all.iter().map(|(_, id)| nova_agents::runs::born(*id).is_some()).collect::<Vec<_>>();
+    let there = || all.iter().map(|(_, id)| is_there(*id)).collect::<Vec<_>>();
     let end = Instant::now() + LONG_ENOUGH;
     while there() != [false, false, true, true, true, true, true] {
         assert!(Instant::now() < end, "{:?}", there());
