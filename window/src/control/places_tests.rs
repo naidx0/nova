@@ -137,6 +137,20 @@ fn pictures_of_what_works_where() {
     }
     a.run(16.0);
 
+    // What one sees once Allow is pressed.
+    let (mut a, mut b) = two(&site, false);
+    b.until("the question", |s| !s.all("#yes").is_empty());
+    b.until("what the Desk has", |s| !s.window.nova.desk.servers().is_empty());
+    b.run(1_000.0);
+    b.press("#yes");
+    b.until("no question any more", |s| s.all(".yes-title").is_empty());
+    b.over_nothing();
+    for look in ["night", "black"] {
+        b.window.nova.act(|d| _ = d.set("frame", look));
+        b.shots(&format!("works-allowed-{look}"), &[(860.0, 900.0), (1440.0, 900.0)], 500.0);
+    }
+    a.run(16.0);
+
     // Pressed in another program.
     let mut c = screen_with("Laptop", &book, |_| ());
     crate::setup::links(&mut c.window.nova, &[crate::devices::tests::link()]);
