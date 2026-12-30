@@ -721,6 +721,7 @@ async fn stop_ends_a_tool_at_once_also_when_a_switch_waits_for_it() {
 async fn a_tool_that_waits_for_a_yes_does_not_hold_a_switch() {
     let mut t = at_a_command().await;
     let (w, thing) = (&mut t.w, t.thing);
+    w.ok(Act::Rights(Rights::Asks)).await;
     let kind = AskKind::Permission { tool: Tool::Run, target: "make all".into(), always: false };
     let (text, why) = ("May I?".into(), String::new());
     t.a.tell(Event::Ask { key: "c".into(), kind, text, why, wants: Wants::Leave, helper: None, site: None }).await;

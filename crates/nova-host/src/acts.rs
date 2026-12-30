@@ -215,7 +215,8 @@ pub fn perform(
             if other {
                 decisions::chose(w, *id, &Does::Model)?;
             }
-            if stays && turn::waits_for(w, *id, pick)? {
+            // A switch that still waits for a tool goes to the last one that is chosen.
+            if (stays || turn::is_handed_over(w, *id)?) && turn::waits_for(w, *id, pick)? {
                 return Ok(Some((*id, Order::Look)));
             }
         }

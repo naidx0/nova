@@ -802,6 +802,11 @@ fn takes_over(item: &Item) -> bool {
     matches!(&item.body, Body::Said(said) if said.sent == Sent::Waiting && said.takes_over(item.thing))
 }
 
+/// Somebody else is to go on with what is at work here.
+pub fn is_handed_over(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(w.unfinished(thing)?.iter().any(takes_over))
+}
+
 /// Another one goes on with the task that is at work in a thread, or that stands still at the limit of a plan. It is one
 /// message that nobody sees: kept before anything ends, so also a dead engine loses nothing, and taken once like any other.
 pub fn hands_over(w: &mut Write, thing: ThingId, who: &Pick) -> Result<acts::Then> {
@@ -2309,7 +2314,10 @@ impl Worker {
                         // Nobody is there any more: what waits needs a new one.
                         self.let_go();
                     }
+                    let calls = matches!(event, Some(Event::Call { .. } | Event::Ask { .. }));
                     match event.map_or(Ok(Some(Why::CutOff)), |event| self.event(&mut t, event)) {
+                        // A switch may have waited for the tool that is through now.
+                        Ok(None) if calls && t.now.is_some() => self.steer(&mut t),
                         Ok(None) => {}
                         Ok(Some(why)) => {
                             host.plan_after(&t.agent);
@@ -3083,6 +3091,45 @@ impl Worker {
         }
     }
 
+    /// While a switch waited somebody else was chosen once more. The last choice counts.
+    fn switched_again(&mut self, t: &mut Running) {
+        let Some((was, false)) = t.now else { return };
+        if self.priority(was).is_some() {
+            return;
+        }
+        let same = |item: &Item| item.id == was.id && takes_over(item);
+        let all = self.host.write(Keep::Soon, |w| w.unfinished(self.thing)).unwrap_or_default();
+        if let Some(attempt) = all.iter().find(|it| same(it)).map(Attempt::of) {
+            t.steers.retain(|it| it.id != was.id);
+            (self.first, t.now) = (Some(attempt), Some((attempt, false)));
+        }
+    }
+
+    /// Whether its turn waits for a tool: a stop would end that in the middle, and what it did would be lost. One that waits
+    /// for a yes does nothing yet.
+    fn a_tool_runs(&self, t: &Running) -> bool {
+        let runs = |w: &mut Write| {
+            let mut asked = vec![];
+            for id in t.asks.keys() {
+                if let Some(Body::Ask(Ask { kind: AskKind::Permission { target, .. }, .. })) =
+                    w.item(ItemId(id.0))?.map(|it| it.body)
+                {
+                    asked.push(target);
+                }
+            }
+            for (part, ..) in &t.calls {
+                let item = t.call(part).map_or(Ok(None), |id| w.item(id))?;
+                let Some(Body::Call(call)) = item.map(|it| it.body) else { return Ok(true) };
+                match asked.iter().position(|it| *it == call.target) {
+                    Some(at) => _ = asked.remove(at),
+                    None => return Ok(true),
+                }
+            }
+            Ok(false)
+        };
+        !t.calls.is_empty() && self.host.write(Keep::Soon, runs).unwrap_or(true)
+    }
+
     /// Hands messages into the running turn, when it has begun and the agent can take them. Else they wait their turn.
     fn steer(&mut self, t: &mut Running) {
         if t.runs == Runs::Nothing || t.stopped.is_some() || t.shortens.is_some() {
@@ -3100,9 +3147,14 @@ impl Worker {
             }
         }
         let who = self.live.as_ref().map(|live| live.pick.clone());
+        self.switched_again(t);
         if let Some((attempt, false)) = t.now {
             let id = attempt.id;
             match self.priority(attempt) {
+                Some(said)
+                    if said.takes_over(self.thing)
+                        && said.pick.as_ref().map(|it| self.resolved(it)) != who
+                        && self.a_tool_runs(t) => {}
                 Some(said) if said.pick.as_ref().map(|it| self.resolved(it)) != who => {
                     // A switch can still be withdrawn. Only end_turn knows whether it stands.
                     t.goes_on = (!said.takes_over(self.thing)).then_some(id);
@@ -3162,8 +3214,11 @@ impl Worker {
             }
         }
         if let Some((attempt, false)) = t.now {
-            if self.priority(attempt).is_some() {
-                t.stops_for(attempt.id);
+            if let Some(said) = self.priority(attempt) {
+                // Whoever takes over waits for a tool, and is looked at again when that is through.
+                if !said.takes_over(self.thing) {
+                    t.stops_for(attempt.id);
+                }
             } else {
                 (self.first, t.now) = (None, None);
             }
