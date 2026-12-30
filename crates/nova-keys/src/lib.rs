@@ -1,22 +1,26 @@
 //! Where Nova keeps what is secret, one place for all of it: the key store of the system, on a Mac a file that only its
-//! chip opens. Beside it the seal for what even other programs of the same person are not to read.
+//! chip opens, on Linux a file that only this user can read. Beside it the seal for what even other programs of the same person are not to read.
 
 #[cfg(target_os = "macos")]
 mod chip;
 #[cfg(target_os = "macos")]
 mod file;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod older;
 mod seal;
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 mod store;
 
 #[cfg(target_os = "macos")]
 pub use chip::Chip;
 #[cfg(target_os = "macos")]
 pub use file::SystemKeys;
+#[cfg(target_os = "linux")]
+pub use linux::SystemKeys;
 pub use seal::{Key, Lock};
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 pub use store::SystemKeys;
 use zeroize::Zeroizing;
 

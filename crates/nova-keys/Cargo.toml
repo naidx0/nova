@@ -1,6 +1,6 @@
 [package]
 name = "nova-keys"
-description = "Where Nova keeps what is secret: the key store of the system, on a Mac a file that only its chip opens."
+description = "Where Nova keeps what is secret: the key store of the system, on a Mac a file that only its chip opens, on Linux one that only this user can read."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,19 +16,19 @@ sha2 = "0.11"
 # A secret on its way is wiped where it stood.
 zeroize = "1"
 
-# Never on a Mac: its key store asks the person again after each update.
-[target.'cfg(not(target_os = "macos"))'.dependencies]
-keyring = "4.2"
-
+# Never on a Mac: its key store asks the person again after each update. Nor on Linux: nobody is there to open it.
 [target.'cfg(windows)'.dependencies]
+keyring = "4.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 base64 = "0.22"
-objc2-core-foundation = "0.3"
-objc2-security = "0.3"
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = "0.3"
+objc2-security = "0.3"
 
 [dev-dependencies]
 tempfile = "3"
