@@ -52,11 +52,18 @@ pub fn screen(name: &str, book: &MemoryLookup) -> Screen {
 pub fn screen_with(name: &str, book: &MemoryLookup, before: impl FnOnce(&std::path::Path)) -> Screen {
     let data = tempfile::tempdir().unwrap();
     before(data.path());
-    engine(&data, name, book);
+    engine(&data, name, book, std::future::pending());
     Screen::on(data)
 }
 
-fn engine(data: &TempDir, name: &str, book: &MemoryLookup) {
+/// The same, until it goes away: this computer is off from then on.
+fn screen_that_ends(name: &str, book: &MemoryLookup) -> (Screen, tokio::sync::oneshot::Sender<()>) {
+    let (data, (ends, end)) = (tempfile::tempdir().unwrap(), tokio::sync::oneshot::channel());
+    engine(&data, name, book, async { _ = end.await });
+    (Screen::on(data), ends)
+}
+
+fn engine(data: &TempDir, name: &str, book: &MemoryLookup, end: impl Future<Output = ()> + Send + 'static) {
     let (path, name, book) = (data.path().to_path_buf(), name.to_string(), book.clone());
     std::thread::spawn(move || {
         Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
@@ -73,7 +80,10 @@ fn engine(data: &TempDir, name: &str, book: &MemoryLookup) {
                 outside: vec![],
                 keys: Some(Arc::new(PretendKeys { folder: path.clone(), all: Mutex::default() })),
             };
-            nova_host::run_with_door(options, Some(device.managed(&path))).await
+            tokio::select! {
+                _ = nova_host::run_with_door(options, Some(device.managed(&path))) => {}
+                () = end => {}
+            }
         })
     });
 }
@@ -567,4 +577,64 @@ fn only_the_computer_that_got_the_link_answers_for_it() {
     assert_eq!(left(&s), ["desk", "attic", "loft"], "the number of another one");
     hear(&mut s.window.nova, "attic", MINE + 2, ok());
     assert_eq!(left(&s), ["desk", "loft"]);
+}
+
+/// Two real engines and two windows. Four of six parts are there when it is stopped and its computer goes away. In the
+/// window of the other one a press goes on with it, with two parts more, and no answer comes twice.
+#[test]
+fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
+    let book = MemoryLookup::new();
+    let (mut a, off) = screen_that_ends("Desk", &book);
+    let (mut b, _) = joined(&mut a, &book);
+    b.until("whether the other one may, too", |s| !s.all("#yes").is_empty());
+    b.press("#yes");
+    b.until("the question is over", |s| s.says(".yes-done") == "Done");
+    b.run(1_500.0);
+    b.press("#settings-close");
+    b.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let six = "say One costs 1 euro\\nplan +One, Two, Three, Four, Five, Six\\nsay Two costs 2 euros\\nplan +One, +Two, \
+               Three, Four, Five, Six\\nsay Three costs 3 euros\\nplan +One, +Two, +Three, Four, Five, Six\\nsay Four \
+               costs 4 euros\\nplan +One, +Two, +Three, +Four, Five, Six\\nhold";
+    b.say(&format!("tool start {{\"computer\": \"Desk\", \"name\": \"Prices\", \"words\": \"{six}\"}}"));
+    let boss = b.window.nova.here().unwrap();
+    let old = |s: &Screen| s.window.nova.desk.helpers_of(boss).first().and_then(|it| it.thing);
+    b.until("it is there", |s| old(s).is_some());
+    let first = old(&b).unwrap();
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(first)));
+    b.until("four are done", |s| s.says(".talk-relay").contains("On Desk4 of 6 done, next: Five"));
+    b.shots("relay-works", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+
+    b.window.nova.act(|d| d.stop(first));
+    b.until("it is stopped", |s| s.says(".talk-relay").contains("Stopped4 of 6 done, next: Five"));
+    assert_eq!(b.each(".talk-relay button"), ["Let it go on", nova_desk::relay::ELSEWHERE]);
+    b.shots("relay-stopped", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+    off.send(()).unwrap();
+    b.until("it is away", |s| s.says(".talk-relay").contains("Desk is away4 of 6 done, next: Five"));
+    assert_eq!(b.each(".talk-relay button"), [nova_desk::relay::ELSEWHERE], "nobody there could let it go on");
+    b.press(".talk-relay [data-does=\"elsewhere\"]");
+    b.run(300.0);
+    b.shots("relay-computers", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+    assert_eq!(b.each("[role=menuitem]"), ["Laptop"], "where it was it goes on by itself");
+    b.press("[role=menuitem]");
+    b.until("the next one is in front", |s| s.window.nova.here().is_some_and(|it| it != first && it != boss));
+    let next = b.window.nova.here().unwrap();
+    b.until("all six are there", |s| s.window.nova.desk.thing(next).is_some_and(|it| it.relay.done == 6 && !it.busy()));
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(first)));
+    b.until("the first one leads there", |s| {
+        s.says(".talk-relay").starts_with("Goes on on LaptopPrices 2, 6 of 6 done")
+    });
+    assert!(b.all(".talk-settled").is_empty(), "one line says all");
+    b.shots("relay-leads", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+    b.press(".talk-relay [data-does=\"there\"]");
+    b.run(300.0);
+    assert_eq!(b.window.nova.here(), Some(next));
+
+    // Its session has each part once.
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(boss)));
+    b.until("what came of it", |s| s.text().contains("Now there is all: Five, Six"));
+    b.run(1_000.0);
+    b.shots("relay-session", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+    let said = b.text();
+    assert_eq!(said.matches("costs 4 euros").count(), 1, "{said}");
+    assert!(!said.contains("Five costs"), "{said}");
 }

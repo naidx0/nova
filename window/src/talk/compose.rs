@@ -106,6 +106,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         if !asked.open() { <div>{|doc: &mut Document, at| plugs::line(doc, at, nova, thing)}</div> }
         if !asked.open() { <div>{|doc: &mut Document, at| super::lacks::draw(doc, at, nova, thing)}</div> }
         if !asked.open() { <div>{|doc: &mut Document, at| super::settled::draw(doc, at, nova, thing)}</div> }
+        if !asked.open() { <div>{|doc: &mut Document, at| super::relay::draw(doc, at, nova, thing)}</div> }
         if !asked.open() { <div>{|doc: &mut Document, at| super::held::draw(doc, at, nova, thing)}</div> }
         if !asked.open() { <div>{|doc: &mut Document, at| super::retired::draw(doc, at, nova, thing)}</div> }
         if !asked.open() { <div>{|doc: &mut Document, at| crate::over::rights::line(doc, at, nova, thing)}</div> }

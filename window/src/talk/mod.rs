@@ -56,6 +56,7 @@ mod prints;
 pub mod projects;
 #[cfg(test)]
 mod read_tests;
+pub mod relay;
 mod retired;
 pub mod rows;
 pub mod sees;
