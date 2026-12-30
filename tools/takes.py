@@ -9,7 +9,7 @@ much room it needed at its highest. Everything lies in a folder of its own, and 
 Needs `psutil`, and `pillow` for the shots.
 """
 
-import argparse, hashlib, http.server, json, os, pathlib, re, secrets, shutil, subprocess, sys, tempfile, threading, time
+import argparse, hashlib, http.server, json, os, pathlib, re, secrets, shutil, socket, subprocess, sys, tempfile, threading, time
 
 import psutil
 
@@ -135,6 +135,19 @@ class Try:
                 ours.append(it)
         return ours
 
+    def answers(self):
+        """The engine behind it is there. On Windows the picture of the window says so."""
+        end = time.time() + 60
+        while not WINDOWS:
+            try:
+                with socket.socket(socket.AF_UNIX) as line:
+                    line.connect(str(self.room / "app.trysequence.nova/host.sock"))
+                return
+            except OSError as why:
+                if time.time() > end:
+                    sys.exit(f"Its engine does not answer: {why}")
+                time.sleep(0.1)
+
     def ends(self):
         for _ in range(100):
             if not (ours := self.runs()):
@@ -203,6 +216,7 @@ def once(room, web, key, changed, shots):
             signed(program)
             signed(it.door().parents[2])
         assert any(program in [pathlib.Path(one.info["exe"]), *pathlib.Path(one.info["exe"]).parents] for one in it.runs()), "the new one does not run"
+        it.answers()
         if shots and not LINUX:
             from PIL import ImageGrab
             time.sleep(3)
@@ -215,7 +229,7 @@ def once(room, web, key, changed, shots):
         assert set(files) == {wants}, f"it fetched {sorted(set(files))} and not only {wants}"
         print(f"The installed one {kind}: {wants}, {came:,} bytes in {len(Serves.asked)} requests, ready after {ready - began:.1f} s. "
               f"Room at its highest {(max(most) - had) / 1e6:.1f} MB more than before, at the end {(end - had) / 1e6:.1f}. "
-              f"{says['now']} " + ("runs" if LINUX else "showed its window") + (", its signature is valid" if pack.MAC else "") + ", and its sum is the published one.", flush=True)
+              f"{says['now']} " + ("runs" if LINUX else "showed its window") + (", its engine answers" if not WINDOWS else "") + (", its signature is valid" if pack.MAC else "") + ", and its sum is the published one.", flush=True)
     finally:
         it.ends()
 
@@ -235,7 +249,8 @@ def main():
     words.add_argument("--shots", type=pathlib.Path)
     said = words.parse_args()
     FILE = said.file.name
-    room = pathlib.Path(tempfile.mkdtemp(prefix="nova-takes-")).resolve()
+    # A Mac's own folder for such things has a name so long that no engine can listen in one below it.
+    room = pathlib.Path(tempfile.mkdtemp(prefix="nova-takes-", dir=None if WINDOWS else "/tmp")).resolve()
     room.chmod(0o755)
     try:
         web = room / "web"

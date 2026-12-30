@@ -2,7 +2,7 @@
 name: try
 on: { push: { branches: ["naid/light-updates"], paths: [".github/workflows/try.yml"] } }
 permissions: { contents: read, actions: read }
-concurrency: { group: "try-4-${{ github.ref }}", cancel-in-progress: true }
+concurrency: { group: "try-5-${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
 env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: "0" }
 jobs:
