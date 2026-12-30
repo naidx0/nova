@@ -584,7 +584,7 @@ pub fn passes(doc: &mut Document, name: Option<NodeId>, busy: bool) {
 
 /// It begins now, as the light of a talk does, where all the others are.
 fn goes_over(doc: &mut Document, title: NodeId) {
-    let at = doc.now % PASSES;
+    let at = doc.frame_policy().beat_floor(doc.now) % PASSES;
     doc.set_style(title, format!("animation-delay: -{at}ms"));
     doc.resolve_pending_styles(title);
 }

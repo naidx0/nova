@@ -231,7 +231,9 @@ fn looks(doc: &Document, layer: &NativeLayer, later: &[NativeLayer], holes: &[Na
     let over = &holes[layer.holes.start..layer.occluders.end];
     let glass = later.iter().filter(|it| !ours(doc, it)).filter_map(shown).any(|it| meet(it, rect));
     let covered = glass || over.iter().any(|it| gleam.is_none() || !near(&it.rect));
-    if layer.clip.is_some() || covered || layer.moving || layer.transform.is_some() {
+    // With dots of 150 % a line that shows all of it says so with a difference in the last digit.
+    let cut = layer.clip.is_some_and(|it| !near(&it));
+    if cut || covered || layer.moving || layer.transform.is_some() {
         return None;
     }
     // Words that fade at their end do so in the picture of their letters, too.
