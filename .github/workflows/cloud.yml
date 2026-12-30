@@ -33,13 +33,17 @@ jobs:
         run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
       - name: build and test
         working-directory: ${{ matrix.at }}
-        env: { ONLY: "${{ matrix.only }}", WHAT: "${{ matrix.what }}" }
+        env: { ONLY: "${{ matrix.only }}", WHAT: "${{ matrix.what }}", LOOK: "${{ matrix.look }}" }
         run: |
           set -o pipefail
-          { cargo nextest run --locked --no-run $WHAT && cargo nextest run --locked --no-fail-fast --status-level fail --final-status-level fail $WHAT -E "$ONLY"; } 2>&1 | tee "$RUNNER_TEMP/log.txt"
+          also=; if [ "$LOOK" = true ]; then also="--run-ignored all"; export NOVA_PICTURES="$RUNNER_TEMP/pictures"; fi
+          { cargo nextest run --locked --no-run $WHAT && cargo nextest run --locked --no-fail-fast --status-level fail --final-status-level fail $WHAT $also -E "$ONLY"; } 2>&1 | tee "$RUNNER_TEMP/log.txt"
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "log-${{ strategy.job-index }}", path: "${{ runner.temp }}/log.txt", if-no-files-found: ignore, retention-days: 7 }
+      - if: always() && matrix.look
+        uses: actions/upload-artifact@v4
+        with: { name: "pictures-${{ strategy.job-index }}", path: "${{ runner.temp }}/pictures", if-no-files-found: warn, retention-days: 7, compression-level: 0 }
   tells:
     needs: [asks, t]
     if: ${{ always() && needs.asks.outputs.issue != '' && needs.asks.outputs.jobs != '[]' && needs.t.result != 'cancelled' }}
@@ -48,6 +52,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
-        with: { path: logs }
+        with: { path: logs, pattern: "log-*" }
       - env: { GH_TOKEN: "${{ github.token }}", JOBS: "${{ needs.asks.outputs.jobs }}", ISSUE: "${{ needs.asks.outputs.issue }}", RESULT: "${{ needs.t.result }}" }
         run: python3 tools/cloud/tells.py > said.md && gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body-file said.md
