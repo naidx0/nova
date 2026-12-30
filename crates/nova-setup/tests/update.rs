@@ -819,3 +819,87 @@ fn small_files_that_it_does_not_understand_are_passed_over() {
         t.has_it("the raw one");
     }
 }
+
+/// a proxy that takes the range away, on a line on which a request ends before all of it came.
+#[test]
+fn read_a_server_without_parts_that_breaks_is_not_asked_for_ever() {
+    let t = Try::new(Wrong::Nothing);
+    t.offer("0.3.0", |_| ());
+    let (asked, came) = (Cell::new(0u64), Cell::new(0u64));
+    let breaks = |url: &str, part: Option<(u64, u64)>| {
+        if part.is_none() {
+            return get(url, None);
+        }
+        asked.set(asked.get() + 1);
+        assert!(asked.get() < 300, "asked 300 times, {} bytes came for a file of 2.5 MB", came.get());
+        let long = 1_000_000 + asked.get() * 7919 % 1000;
+        came.set(came.get() + long);
+        Ok(Reply { part: false, body: Box::new(get(url, None)?.body.take(long)) })
+    };
+    assert!(matches!(t.source.watch(&t.home, &breaks, &|_| (), &|_, _| ()), Err(No::Away(_))));
+    println!("ended after {} requests", asked.get());
+}
+
+/// the engine says that it is there while a look that began before it makes the program.
+#[test]
+fn read_a_start_leaves_alone_what_is_being_made() {
+    let t = Try::new(Wrong::Nothing);
+    drop(t);
+    let t = Try::small(|_, _| ());
+    let me = inside(&t.home.program(t.home.now().unwrap().now.unwrap()));
+    let fetch = t.home.places.root.join("fetch");
+    let home = t.home.clone();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                let open = fs::read_dir(&fetch).into_iter().flatten().flatten().any(|it| it.path().is_dir());
+                if open {
+                    home.shown(&me).unwrap();
+                    return;
+                }
+            }
+        });
+        let came = t.look();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!((came, t.asked_for()), (Ok(Some(Version(0, 3, 0))), vec![CHANGED.to_owned()]));
+    });
+}
+
+/// the files are away for twenty seconds, the list is not.
+#[test]
+fn read_twenty_bad_seconds_do_not_cost_the_small_file() {
+    let t = Try::small(|_, _| ());
+    let clock = Cell::new(Duration::ZERO);
+    let gets = |url: &str, part: Option<(u64, u64)>| {
+        if part.is_some() && clock.get() < Duration::from_secs(20) {
+            return Err("the server says 503".into());
+        }
+        get(url, part)
+    };
+    let pause = |it| clock.set(clock.get() + it);
+    assert_eq!(t.source.watch(&t.home, &gets, &pause, &|_, _| ()), Ok(Some(Version(0, 3, 0))));
+    assert_eq!(t.asked_for(), [CHANGED]);
+}
+
+/// The same, and the hour is over: nothing of any file is here.
+#[test]
+fn read_an_hour_after_a_bad_minute_the_small_file_is_asked_for() {
+    let t = Try::small(|_, _| ());
+    let gone = |url: &str, part: Option<(u64, u64)>| {
+        if part.is_some() { Err("the server says 503".into()) } else { get(url, part) }
+    };
+    assert!(t.source.watch(&t.home, &gone, &|_| (), &|_, _| ()).is_err());
+    t.asked_for();
+    assert_eq!(t.look(), Ok(Some(Version(0, 3, 0))));
+    assert_eq!(t.asked_for(), [CHANGED]);
+}
+
+/// nothing new, and no room for a folder that nobody needs.
+#[test]
+fn read_the_newest_needs_no_folder() {
+    let t = Try::new(Wrong::Nothing);
+    t.offer("0.2.0", |_| ());
+    fs::write(t.home.places.root.join("fetch"), "").unwrap();
+    assert_eq!(t.look(), Ok(None));
+}
