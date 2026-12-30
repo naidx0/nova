@@ -33,6 +33,8 @@ const LATEST: f64 = 0.4;
 const TURNS: f64 = 0.12;
 /// Letters a second at the least, so that the last few do not drip.
 const LEAST: f64 = 120.0;
+/// Fewer than so many wait for one step more.
+const FEW: f64 = 8.0;
 /// A word is no more than so many letters of the way, or a long address would hold up what follows.
 const LONG: f64 = 16.0;
 /// Words leave this often at the most: each time their thought is laid out again. They fade in for 180 ms, in as many
@@ -64,6 +66,8 @@ struct Line {
     over: f64,
     /// Until then what waits is to last.
     lasts: f64,
+    /// In the last step too few were due, and they go with the next.
+    passed: bool,
 }
 
 /// How one thread sends.
@@ -173,7 +177,15 @@ impl Flow {
         let lasts = self.beat(road, thing).comes(text.len(), heard);
         let place = self.lines.iter().position(|it| it.road == road && it.thing == thing);
         let place = place.unwrap_or_else(|| {
-            self.lines.push(Line { road: road.into(), thing, all: VecDeque::new(), speed: 0.0, over: 0.0, lasts });
+            self.lines.push(Line {
+                road: road.into(),
+                thing,
+                all: VecDeque::new(),
+                speed: 0.0,
+                over: 0.0,
+                lasts,
+                passed: false,
+            });
             self.lines.len() - 1
         });
         let line = &mut self.lines[place];
@@ -304,6 +316,7 @@ impl Line {
         let want = if left > HOLDS { waits as f64 / left } else { (waits as f64 / HOLDS).max(LEAST) };
         if self.speed == 0.0 {
             self.speed = want;
+            self.passed = true;
             // The first word is there at once, however slowly the others are to follow.
             if let Some(Next::Words { text, .. }) = self.all.front() {
                 self.over = first(text).map_or(0.0, costs);
@@ -324,6 +337,11 @@ impl Line {
         }
         let mut late = end.is_some_and(|until| until <= clock);
         self.over += self.speed * since;
+        // Of who sends seldom few leave at a time, all of the time, and each time costs the same.
+        self.passed = left > HOLDS + STEP && end.is_none() && self.over < FEW && !self.passed;
+        if self.passed {
+            return;
+        }
         loop {
             match self.all.pop_front() {
                 None => break,
