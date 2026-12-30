@@ -292,9 +292,10 @@ fn the_ring_of_a_session_goes_round_in_eight_pictures_a_second() {
     use super::cells::{STAYS, ring};
     let brightest = |step| ring(step).iter().position(|it| it.2 == 1.0).unwrap();
     assert_eq!((0..8).map(brightest).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5, 0, 1]);
-    // Less motion, or it only waits.
-    for (calm, waits) in [(false, false), (true, false), (false, true)] {
-        let still = calm || waits;
+    // With less motion the light stays on one cell, and all of them get brighter and darker in as many pictures. This one
+    // stood quite still, and looked broken. Still is only one that waits.
+    for (calm, waits) in [(false, false), (true, false), (false, true), (true, true)] {
+        let still = waits;
         let mut doc = Document::new();
         doc.set_viewport(100.0, 100.0, 2.0);
         doc.reduced_motion = calm;
@@ -1236,7 +1237,77 @@ fn the_light_over_twenty_helpers_is_one_wave_and_then_they_rest() {
     assert_eq!(round_of(&mut helpers_at_work(20, false, false)), [0; 0], "who does not work asks for none");
     let mut calm = helpers_at_work(20, true, false);
     calm.reduced_motion = true;
-    assert_eq!(round_of(&mut calm), [0; 0], "nor with less motion");
+    // This asked for none: whoever wants less motion saw twenty at work that looked as if they had stopped.
+    let calm = round_of(&mut calm);
+    assert!((18..=21).contains(&calm.len()), "eight a second for all of them: {calm:?}");
+}
+
+/// A sign that says that something works and stands quite still looks broken. With less motion it stays in its place and gets
+/// brighter and darker, in few pictures, and one that is done asks for none.
+#[test]
+fn with_less_motion_what_works_gets_brighter_and_darker_in_its_place() {
+    type Sign = fn(&mut Document, stencil_ui::NodeId) -> stencil_ui::NodeId;
+    let face = |mood| move |doc: &mut Document, at| super::face(doc, at, mood, ("", Form::Soft), 24);
+    let signs: [(&str, bool, Box<dyn Fn(&mut Document, stencil_ui::NodeId) -> stencil_ui::NodeId>); 6] = [
+        ("dots", true, Box::new(super::writes as Sign)),
+        ("cells", true, Box::new(|doc, at| super::cells(doc, at, Shape::Run, 16))),
+        ("works", true, Box::new(face(Mood::Works))),
+        ("thinks", true, Box::new(face(Mood::Thinks))),
+        ("rests", false, Box::new(face(Mood::Rest))),
+        ("asleep", false, Box::new(face(Mood::Asleep))),
+    ];
+    for (name, works, draws) in signs {
+        let mut doc = Document::new();
+        doc.add_sheet("look", include_str!("../tokens.css"));
+        doc.add_sheet("signs", include_str!("../look.css"));
+        doc.set_viewport(200.0, 200.0, 2.0);
+        doc.reduced_motion = true;
+        let (body, row) = (doc.body(), doc.create(stencil_ui::Tag::Div));
+        doc.append(body, row);
+        draws(&mut doc, row);
+        let drawn = round_of(&mut doc).len();
+        assert!(if works { (18..=21).contains(&drawn) } else { drawn == 0 }, "{name}: {drawn} pictures in 2.4 s");
+    }
+    let all: Vec<_> = (0..24).map(|n| small::breath(f64::from(n) * 100.0)).collect();
+    let (least, most) = all.iter().fold((1.0f64, 0.0f64), |(a, b), it| (a.min(*it), b.max(*it)));
+    assert!(least >= 0.3 && most <= 1.0 && most - least > 0.4, "one sees it, and it is never gone: {all:?}");
+    let leap = all.windows(2).map(|it| (it[1] - it[0]).abs()).fold(0.0, f64::max);
+    assert!(leap < 0.1, "calmly: {leap}");
+}
+
+/// `NOVA_PICTURES=<folder>`: each sign that works, 30 pictures a second for two breaths, in each look with less motion and once
+/// with all of it. `ffmpeg` makes films of them.
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_what_works_with_less_motion() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
+    for (name, look, less) in [("less", "", true), ("less-dusk", "dusk", true), ("all", "", false)] {
+        let folder = folder.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut s = Screen::new();
+        s.run(300.0);
+        let doc = &mut s.window.ui;
+        doc.set_viewport(340.0, 110.0, 4.0);
+        let (root, body, all) = (doc.root(), doc.body(), doc.create(stencil_ui::Tag::Div));
+        if !look.is_empty() {
+            doc.toggle_class(root, look, true);
+        }
+        doc.reduced_motion = less;
+        doc.set_style(all, "position: fixed; inset: 0; z-index: 999; display: flex; align-items: center; justify-content: space-around; background: var(--page); color: var(--words)");
+        doc.append(body, all);
+        super::ring(doc, all, false);
+        super::now(doc, all, Shape::Run);
+        super::now(doc, all, Shape::Think);
+        super::writes(doc, all);
+        (0..3).for_each(|place| _ = super::works(doc, all, place));
+        super::face(doc, all, Mood::Works, ("", Form::Soft), 28);
+        super::ring(doc, all, true);
+        let from = s.now;
+        for n in 0..144 {
+            s.frame_at(from + f64::from(n) * 1000.0 / 30.0);
+            s.picture(&folder.join(format!("{n:04}.png")));
+        }
+    }
 }
 
 /// The last one, when it is done, and never again.

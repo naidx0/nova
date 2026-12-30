@@ -105,6 +105,8 @@ pub struct Window {
     pub lost: Lost,
     /// What the person is asked when it is not.
     asked: Option<DialogId>,
+    /// Whether the person wants less movement, where the system says so.
+    pub less: fn(bool) -> bool,
     /// Nova's sign in the bar of the system.
     menus: stencil_window::Menus,
     /// What the line about updates in the Mac's menu was made for.
@@ -435,6 +437,7 @@ impl Window {
             #[cfg(windows)]
             has_card: false,
             lost: Lost::default(),
+            less: nova_first::less_motion,
             asked: None,
             menus: if small { over::sign() } else { stencil_window::Menus::default() },
             #[cfg(target_os = "macos")]
@@ -739,7 +742,7 @@ impl Doc for Window {
         if !system.dark && self.rate.window != 0 {
             dark_frame(self.rate.window);
         }
-        stencil_ui::Preferences { dark: true, ..system }
+        stencil_ui::Preferences { dark: true, reduce_motion: (self.less)(system.reduce_motion), ..system }
     }
 
     fn sync(&mut self, host: &mut Host) {
@@ -786,7 +789,14 @@ impl Doc for Window {
         // All windows lose the card at once. The large one in front opens the program again, and with it the others.
         let leads = if self.nova.small { over::alone() } else { over::calls(&self.nova) };
         match self.lost.now.take().filter(|_| leads) {
-            Some(Now::Opens) => lost::reopen(&mut self.nova),
+            Some(Now::Opens) => lost::reopens(&mut self.nova, 1),
+            Some(Now::Waits) => {
+                let (post, after) = (self.nova.post(), self.lost.before + 1);
+                std::thread::spawn(move || {
+                    std::thread::sleep(lost::SOON);
+                    post.send(move |nova| lost::reopens(nova, after));
+                });
+            }
             Some(Now::Asks) => self.asked = Some(host.message_box(&lost::question())),
             None => {}
         }

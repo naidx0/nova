@@ -907,7 +907,7 @@ fn nothing_that_the_first_picture_waits_for_stands_behind_other_programs() {
 }
 
 #[test]
-fn a_graphics_card_that_is_gone_opens_another_window_and_the_second_time_somebody_is_asked() {
+fn a_graphics_card_that_is_gone_opens_another_window_and_only_the_third_time_in_a_row_somebody_is_asked() {
     use crate::lost::Now;
     let card = GpuInfo {
         name: "a card".into(),
@@ -921,9 +921,17 @@ fn a_graphics_card_that_is_gone_opens_another_window_and_the_second_time_somebod
     s.window.lost.opened_before(Duration::from_secs(60));
     s.window.gpu().unwrap().lost(&card, None);
     assert_eq!(s.window.lost.now, Some(Now::Opens));
-    s.window.lost.opened_before(Duration::from_secs(2));
+    // This one asked the second time. A session that changes takes the card twice, and nobody can answer anything there.
+    for (before, then) in [(0, Now::Waits), (1, Now::Waits), (2, Now::Asks)] {
+        s.window.lost.before = before;
+        s.window.lost.opened_before(Duration::from_secs(2));
+        s.window.gpu().unwrap().lost(&card, None);
+        assert_eq!(s.window.lost.now, Some(then), "after {before}, or it opens itself for ever");
+    }
+    // Long after that it is the first one again.
+    s.window.lost.opened_before(Duration::from_secs(60));
     s.window.gpu().unwrap().lost(&card, None);
-    assert_eq!(s.window.lost.now, Some(Now::Asks), "else it opens itself for ever");
+    assert_eq!(s.window.lost.now, Some(Now::Opens));
 }
 
 #[test]
@@ -1239,6 +1247,20 @@ fn a_stop_is_drawn_from_one_picture_everywhere() {
     let drawn: Vec<_> =
         sheet.lines().filter(|it| it.contains("content:") && (it.contains(".halt") || it.contains("=Stop"))).collect();
     assert!(!drawn.is_empty() && drawn.iter().all(|it| it.contains("icons/stop.svg")), "{drawn:?}");
+}
+
+/// Remote Desktop says less movement for its session. What that means for the person is asked, and both ways of sitting there
+/// come to the same.
+#[test]
+fn a_session_that_stops_all_movement_is_not_the_person_who_wants_that() {
+    let mut s = Screen::new();
+    for (less, wants) in [((|_| false) as fn(bool) -> bool, false), (|it| it, true)] {
+        s.window.less = less;
+        for system in [false, true, false, true] {
+            let said = stencil_ui::Preferences { reduce_motion: system, ..Default::default() };
+            assert_eq!(s.window.preferences(said).reduce_motion, system && wants);
+        }
+    }
 }
 
 #[test]

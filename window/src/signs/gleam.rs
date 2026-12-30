@@ -8,7 +8,7 @@ use stencil_ui::gfx::{FillRule, Gradient, GradientGeometry, Paint, PathBuilder, 
 use stencil_ui::{Document, NodeId, PaintCx, Painted, css::Property, ui};
 
 use super::cells::{self, EARLY};
-use super::{lent, under};
+use super::{lent, small, under};
 use crate::clock;
 
 /// So long it is on its way over one of them.
@@ -18,6 +18,8 @@ const LATER: f64 = 60.0;
 const WAVE: usize = 7;
 /// How bright it is in its middle.
 const LIGHT: f64 = 0.62;
+/// The most of it over a whole sign, for whoever wants less motion.
+const CALM: f64 = 0.4;
 /// How wide it is, measured by the sign.
 const WIDE: f64 = 0.9;
 /// So far it is from the middle of a sign to its corners, as own/cell.svg, whose corners are round.
@@ -107,7 +109,16 @@ pub fn passes(size: f64, above: f64, high: usize) -> (nova_windows::Still, [f64;
 
 impl Painted for Gleam {
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
-        if !cx.in_view(cx.content) || cx.doc.reduced_motion || cx.doc.state::<lent::Lent>(cx.node).is_some() {
+        if !cx.in_view(cx.content) || cx.doc.state::<lent::Lent>(cx.node).is_some() {
+            return;
+        }
+        if cx.doc.reduced_motion {
+            // Nothing goes over it. All of it gets brighter and darker while it works.
+            if matches!(self.goes, Goes::Round(_)) {
+                let held = under::holds(cx);
+                let light = CALM * small::breathes(cx, held);
+                cell(cx, 0.0, &Paint::Solid(Rgba::WHITE.with_alpha(light as f32)));
+            }
             return;
         }
         let held = under::holds(cx);

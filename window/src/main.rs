@@ -115,6 +115,8 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     // SAFETY: nothing else runs yet.
     unsafe { nova_first::heard() };
+    // SAFETY: as above.
+    unsafe { lost::heard() };
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // One that a program drives has many words of its own.
     if cfg!(not(feature = "harness")) {

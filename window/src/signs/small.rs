@@ -3,14 +3,17 @@
 
 use std::f64::consts::TAU;
 
-use super::cells::EARLY;
+use super::cells::{EARLY, STAYS};
 use super::{lent, under};
 use stencil_ui::color::Rgba;
 use stencil_ui::gfx::{Paint, Radii, Rect};
 use stencil_ui::{PaintCx, Painted, css::Property};
 
-/// Who wants less motion sees it as it is at this second.
+/// Who wants less motion sees it as it is at this second, and it only gets brighter and darker (`breathes`).
 pub const STILL: f64 = 0.6;
+
+/// Milliseconds from bright over dark to bright, as long as the light over the words takes to come again.
+const BREATH: f64 = 2400.0;
 
 /// In points, each way.
 pub const SIZE: f64 = 15.0;
@@ -32,13 +35,14 @@ impl Painted for Dots {
             return;
         }
         let held = under::holds(cx);
+        let breath = if still { breathes(cx, held) } else { 1.0 };
         for ([x, y], half, light) in dots(if still { STILL } else { held.unwrap_or(cx.now) / 1000.0 }, SIZE) {
             let [x, y] = [rect.x + (x - half) as f32, rect.y + (y - half) as f32];
             let wide = 2.0 * half as f32;
             cx.scene.fill(
                 Rect::new(x, y, wide, wide),
                 Radii::all(half as f32),
-                &Paint::Solid(ink.with_alpha(light as f32)),
+                &Paint::Solid(ink.with_alpha((light * breath) as f32)),
             );
         }
         if !still && !cx.doc.occluded() && held.is_none() {
@@ -47,6 +51,24 @@ impl Painted for Dots {
             cx.request_frame_at((((cx.now + EARLY) / step).floor() + 1.0) * step - EARLY);
         }
     }
+}
+
+/// How bright a sign that works is at this moment, of 1, for whoever wants less motion.
+pub fn breath(now: f64) -> f64 {
+    0.4 + 0.6 * wave(now / BREATH)
+}
+
+/// When it is another one next: eight times a second, in the same pictures as the ring in the list.
+pub fn next_breath(now: f64) -> f64 {
+    (((now + EARLY) / STAYS).floor() + 1.0) * STAYS - EARLY
+}
+
+/// How bright it is in this picture, and the next one is asked for. `held` as `under::holds` says it.
+pub fn breathes(cx: &mut PaintCx<'_>, held: Option<f64>) -> f64 {
+    if !cx.doc.occluded() && held.is_none() {
+        cx.request_frame_at(next_breath(cx.now));
+    }
+    breath(held.unwrap_or(cx.now))
 }
 
 /// What a sign is made of: the middle, half its width and how bright, of 1.
