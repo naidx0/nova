@@ -302,6 +302,10 @@ fn new_one(nova: &mut Nova) {
     let Some(mut it) = nova.my::<Changes>().on.take() else { return };
     (it.signs_in, it.over) = (true, None);
     let (terminal, into, asks) = (it.terminal, it.into.clone(), known::asks(&it.agent, true));
+    // Somebody can have looked between the yes and the end of the command, and heard of the old one.
+    if !known::says_nobody(&it.agent) {
+        nova.act(|d| d.has_gone(it.at, &it.agent));
+    }
     let line = format!("Sign in to {} in your browser", it.label);
     it.yes.says(nova, &line, (SHOW, Rc::new(move |nova: &mut Nova| shows(nova, terminal))));
     nova.my::<Changes>().on = Some(it);

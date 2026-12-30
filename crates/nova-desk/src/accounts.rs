@@ -113,12 +113,16 @@ impl Desk {
         if self.hosts[h].reach != crate::Reach::Here {
             return None;
         }
-        // Until its program says it.
+        let id = self.tell_do(h, Act::Account(DoAccount::SignsOut { agent: agent.into() }));
+        self.has_gone(h, agent);
+        Some(id)
+    }
+
+    /// Whoever was in there is so no more, whatever was heard of it. Nobody knows who is, until its program says it.
+    pub fn has_gone(&mut self, h: usize, agent: &str) {
         let info = self.hosts[h].agents.iter_mut().find(|it| it.name == agent);
         info.into_iter().for_each(|it| it.signed_in = None);
-        let id = self.tell_do(h, Act::Account(DoAccount::SignsOut { agent: agent.into() }));
         self.another_is_in(h, agent);
-        Some(id)
     }
 
     /// What was asked before it is about the one before, and so is a check.
