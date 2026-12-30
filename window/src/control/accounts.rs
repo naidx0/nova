@@ -177,6 +177,10 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
             let agent = agent.clone();
             Some(item(Icon::ArrowRight, says, move |n| signs_in(n, at, &agent, &it)))
         }
+        None if programs::takes_others(&agent) => info.map(|_| {
+            let (agent, under) = (agent.clone(), under.clone());
+            item(Icon::Plus, "Add a plan", move |n| first::offers(n, &agent, Under::Below(under.clone())))
+        }),
         None => info.filter(|it| known(&it.name).is_some() || !it.sign_in.is_empty()).map(|it| {
             let command = programs::signs_in(it);
             item(Icon::ArrowRight, says, move |n| {

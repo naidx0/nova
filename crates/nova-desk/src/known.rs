@@ -13,7 +13,7 @@ use nova_model::AgentInfo;
 pub struct Known {
     pub agent: &'static str,
     pub label: &'static str,
-    /// What one pays for, as one calls it. Empty: it goes with none, but with a key of the person or a model of this computer.
+    /// What one pays for, as one calls it. Empty: it takes the plans of others (`USES`).
     pub plan: &'static str,
     windows: &'static str,
     unix: &'static str,
@@ -26,7 +26,6 @@ pub struct Known {
 enum Asks {
     /// All that a person does is in the browser.
     Nothing,
-    ToSignIn,
     /// Its installer begins the sign-in itself at its end, and asks more than that.
     Always,
 }
@@ -83,7 +82,7 @@ pub const KNOWN: [Known; 7] = [
         signs_in: "devin auth login",
         asks: Asks::Always,
     },
-    // https://omp.sh and https://github.com/can1357/oh-my-pi/blob/main/docs/providers.md. It signs out only within itself: `/logout`.
+    // https://omp.sh and https://github.com/can1357/oh-my-pi/blob/main/docs/providers.md.
     Known {
         agent: "omp",
         label: "OMP",
@@ -91,7 +90,7 @@ pub const KNOWN: [Known; 7] = [
         windows: r#"powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://omp.sh/install.ps1 | iex""#,
         unix: "curl -fsSL https://omp.sh/install | sh",
         signs_in: "omp login",
-        asks: Asks::ToSignIn,
+        asks: Asks::Nothing,
     },
     // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference.
     Known {
@@ -121,13 +120,89 @@ pub fn under(agent: &str) -> &'static str {
     known(agent).map_or("", |it| if it.plan == it.label { "Cognition" } else { it.plan })
 }
 
-/// It has no sign-in of its own, and works with a key.
-pub fn wants_key(agent: &str) -> bool {
+/// It takes the plans of others, so one says which.
+pub fn takes_others(agent: &str) -> bool {
     known(agent).is_some_and(|it| it.plan.is_empty())
 }
 
-/// Which keys it may be, and what goes another way. `OFFERED` and `BARRED` in the driver of OMP are the rule behind this.
-pub const KEYS: &str = "A key of OpenAI, xAI or OpenRouter";
+/// What OMP can use.
+#[derive(Debug, PartialEq)]
+pub struct Use {
+    /// As its own `omp login` takes it, and as its models begin.
+    pub id: &'static str,
+    /// What one needs for it.
+    pub pays: &'static str,
+    /// It asks something in the terminal, or shows a code there.
+    asks: bool,
+    /// What its maker writes about that. The terminal is folded away, and OMP says none of it.
+    pub says: &'static str,
+}
+
+/// What most people have comes first, and last what costs nothing. All others are in OMP's own list (`ELSE`).
+pub const USES: [Use; 6] = [
+    Use { id: "openai-codex", pays: "Your plan", asks: false, says: "" },
+    // https://code.claude.com/docs/en/legal-and-compliance.
+    Use {
+        id: "anthropic",
+        pays: "Your plan",
+        asks: false,
+        says: "Anthropic does not permit its plans in other programs",
+    },
+    Use { id: "xai-oauth", pays: "Your plan", asks: true, says: "" },
+    Use { id: "github-copilot", pays: "Your plan", asks: true, says: "" },
+    Use { id: "openrouter", pays: "Pay by use", asks: false, says: "" },
+    // https://stencil.so/legal/terms, 3.5.
+    Use {
+        id: "stencil",
+        pays: "One free model",
+        asks: false,
+        says: "Stencil may train on what you send, until you turn that off in your account",
+    },
+];
+
+/// OMP asks in its terminal what it should be.
+pub const ELSE: Use = Use { id: "", pays: "", asks: true, says: "" };
+
+impl Use {
+    pub fn name(&self) -> String {
+        if self.id.is_empty() { "OMP".into() } else { nova_model::service(self.id) }
+    }
+
+    pub fn asks(&self) -> bool {
+        self.asks
+    }
+
+    /// `asks`: the command of OMP that would ask which one.
+    pub fn signs_in(&self, asks: &str) -> String {
+        format!("{asks} {}", self.id).trim_end().into()
+    }
+}
+
+/// Whose models it has now, by their ids and as one calls them. First comes the one that it begins with.
+pub fn used(agent: &AgentInfo) -> Vec<(&str, String)> {
+    let mut all: Vec<(&str, String)> = vec![];
+    for (id, _) in agent.models.iter().filter_map(|it| it.id.split_once('/')).filter(|_| takes_others(&agent.name)) {
+        if all.iter().all(|it| it.0 != id) {
+            all.push((id, nova_model::service(id)));
+        }
+    }
+    all
+}
+
+/// The command that signs it out of one of them. `omp logout` would begin a talk.
+pub fn signs_out_of(agent: &AgentInfo, id: &str) -> Option<String> {
+    let own = signs_in(agent);
+    let program = own.strip_suffix("login").filter(|_| takes_others(&agent.name))?;
+    Some(format!("{program}auth-broker logout {id}"))
+}
+
+/// Whether what this command does to one of them has come about. Nothing: it is about none of them.
+pub fn is_so(agent: &AgentInfo, command: &str) -> Option<bool> {
+    let of = |begin: &str| command.strip_prefix(begin).filter(|it| !it.is_empty() && takes_others(&agent.name));
+    let there = |id: &str| used(agent).iter().any(|it| it.0 == id);
+    let comes = of(&format!("{} ", signs_in(agent))).map(there);
+    comes.or_else(|| of(&signs_out_of(agent, "")?).map(|id| !there(id)))
+}
 
 /// Neither has a command that says whether somebody is signed in: only a talk does.
 pub fn says_who_in_a_talk(agent: &str) -> bool {
@@ -137,11 +212,6 @@ pub fn says_who_in_a_talk(agent: &str) -> bool {
 /// Its installer signs in by itself, so what Nova would type there goes into its questions.
 pub fn signs_in_itself(agent: &str) -> bool {
     known(agent).is_some_and(|it| it.asks == Asks::Always)
-}
-
-/// The next step asks something in the terminal. `here`: that is its sign-in.
-pub fn asks(agent: &str, here: bool) -> bool {
-    known(agent).is_some_and(|it| it.asks == Asks::Always || here && it.asks == Asks::ToSignIn)
 }
 
 pub fn known(agent: &str) -> Option<&'static Known> {
@@ -261,6 +331,46 @@ mod tests {
             info.sign_in = format!("/home/mira/.local/bin/{sign_in}");
             let there = |it: &str| format!("/home/mira/.local/bin/{it}");
             assert_eq!(all(&info), (there(sign_in), Some(there(update)), sign_out.map(there)));
+        }
+    }
+
+    /// The terminal of a sign-in goes when it has come about. OMP could answer already, so that says nothing of a second one.
+    #[test]
+    fn what_omp_uses_its_models_say_and_each_is_signed_in_to_and_out_of_by_itself() {
+        let model = |id: &str| nova_model::ModelInfo {
+            id: id.into(),
+            label: id.into(),
+            efforts: vec![],
+            usual: None,
+            is: None,
+        };
+        let models = ["anthropic/claude-opus-5-6", "openai-codex/gpt-6.2-sol", "anthropic/claude-fable-5-2"].map(model);
+        let mut it = AgentInfo { name: "omp".into(), models: models.into(), ..AgentInfo::default() };
+        assert_eq!(used(&it), [("anthropic", "Claude".to_owned()), ("openai-codex", "ChatGPT".into())]);
+        for own in ["omp", r#"& "C:\Mira's\omp.exe""#] {
+            it.sign_in = format!("{own} login");
+            for (command, so) in [
+                ("login xai-oauth", Some(false)),
+                ("login anthropic", Some(true)),
+                ("auth-broker logout anthropic", Some(false)),
+                ("auth-broker logout xai-oauth", Some(true)),
+                // Its own list, in which one may have chosen anything.
+                ("login", None),
+                ("update", None),
+            ] {
+                assert_eq!(is_so(&it, &format!("{own} {command}")), so, "{command}");
+            }
+            let out = signs_out_of(&it, "anthropic");
+            assert_eq!(out, Some(format!("{own} auth-broker logout anthropic")));
+        }
+        // The models of any other program are its own.
+        (it.name, it.sign_in) = ("codex".into(), "codex login".into());
+        assert_eq!(
+            (used(&it), signs_out_of(&it, "anthropic"), is_so(&it, "codex login anthropic")),
+            (vec![], None, None)
+        );
+        for it in &USES {
+            assert!(it.name() != it.id && !it.pays.is_empty(), "{it:?}");
         }
     }
 

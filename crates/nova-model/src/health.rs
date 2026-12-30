@@ -113,7 +113,7 @@ pub struct Used {
     /// What the program calls the plan: "max". Empty when it does not say it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub plan: String,
-    /// Plans of other makers that this program is signed in with. Nova uses none of them through it, so nothing waits for one.
+    /// Plans of other makers that this program is signed in with. No session waits until one of them begins anew.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<Theirs>,
     /// What the plan counts in a unit of its own and not as a part of a stretch.

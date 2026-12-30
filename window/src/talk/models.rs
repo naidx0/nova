@@ -1,7 +1,7 @@
 //! Who answers: a sheet of glass over the word that says it. A search, every program with its models, and how hard it
 //! thinks. Where there is room a chart stands beside them. What stands in the list, and where, the desk knows.
 
-use nova_desk::connected::Row;
+use nova_desk::connected::{Does, Row};
 use nova_desk::{Choosing, Did, InList, Move, Show, words};
 use nova_model::{Rights, ThingId};
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, ui};
@@ -9,6 +9,7 @@ use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, ui};
 use super::{chart, slider};
 use crate::areas::Area;
 use crate::control::connected;
+use crate::first;
 use crate::float::Under;
 use crate::marks;
 use crate::news::News;
@@ -340,7 +341,7 @@ fn row_of(
                 String::new()
             };
             let does = it.does.clone();
-            let place = it.at;
+            let (place, agent, thing) = (it.at, it.agent.clone(), c.thing);
             ui!(retain doc, at =>
                 <div class="row models-provider" class:on={on} class:open={open}>
                     <button class="models-opens" tabindex="-1" aria-expanded={open.to_string()} on:click={press(move |n_| n_.act(|d| d.open_provider(n)))}>
@@ -351,7 +352,11 @@ fn row_of(
                     </button>
                     if let Some((words, does)) = does { <button class="act bare models-does" on:click={press(move |n| {
                         n.shut();
-                        connected::act(n, Row::Agent(place), &does);
+                        match &does {
+                            // This list has gone, so the next one hangs from where it did.
+                            Does::Uses(_) => first::offers(n, &agent, Under::Node(format!("model-{thing}"))),
+                            it => connected::act(n, Row::Agent(place), it),
+                        }
                     })}>{words}</button> }
                 </div>
             )

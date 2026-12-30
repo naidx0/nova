@@ -1142,6 +1142,80 @@ fn the_line_at_the_bottom_stands_in_the_order_that_was_given_to_it() {
     assert_eq!(w.app.desk.foot().last().unwrap().0, Fact::Disk, "behind the last one there is none");
 }
 
+/// OMP on the computer where the person sits, with the models of the plans that it is signed in to.
+fn omp(models: &[&str]) -> AgentInfo {
+    let model = |id: &&str| ModelInfo { id: (*id).into(), label: (*id).into(), efforts: vec![], usual: None, is: None };
+    AgentInfo {
+        name: "omp".into(),
+        label: "OMP".into(),
+        models: models.iter().map(model).collect(),
+        ..info(!models.is_empty())
+    }
+}
+
+/// Signed out it asked for a key although it takes every plan, and signed in it did not say which ones it uses.
+#[test]
+fn omp_says_which_plans_it_uses_and_each_list_of_it_offers_one_more() {
+    use nova_desk::connected::{Connected, Does, Row as ConnRow};
+    let mut w = World::new();
+    w.app = App::here(1, 1);
+    let mut row = |models: &[&str]| {
+        w.all[0].agents = vec![omp(models)];
+        w.app.die();
+        w.rest();
+        let it = Connected::default().stands(&w.app.desk, ConnRow::Agent(0));
+        let t = w.app.desk.new_tab(Strip::Agent);
+        w.app.desk.choose_model(t);
+        let c = w.app.desk.choosing().unwrap();
+        let does = c.providers.iter().find(|it| it.agent == "omp").and_then(|it| it.does.clone());
+        let wrong = w.app.desk.wrong(t).map(|it| (it.says, it.press));
+        (it.about, it.bad, does, wrong)
+    };
+    let more = |words| Some((words, Does::Uses(0)));
+    let nothing = "has nothing to use yet";
+    let wrong = Some((format!("OMP {nothing}"), "Choose"));
+    assert_eq!(row(&[]), (nothing.into(), true, more("Choose"), wrong));
+    for (models, says) in [
+        (&["openai-codex/gpt-6.2-sol"][..], "uses ChatGPT"),
+        (&["anthropic/a", "openai-codex/a", "anthropic/b"], "uses Claude and ChatGPT"),
+        (&["anthropic/a", "openrouter/x/y", "xai-oauth/a", "github-copilot/a"], "uses Claude, OpenRouter and 2 more"),
+        // One that runs on this computer.
+        (&["ollama/qwen"], "uses Ollama"),
+    ] {
+        assert_eq!(row(models), (says.into(), false, more("Add a plan"), None));
+    }
+}
+
+/// `omp login` alone shows 108 rows in a terminal. What one chose before it was here is kept, and its installer comes first.
+#[test]
+fn what_omp_is_to_use_can_be_said_before_it_is_here() {
+    use nova_desk::known::{ELSE, USES};
+    let mut w = World::new();
+    w.app = App::here(1, 1);
+    let mut next = |of: AgentInfo| {
+        w.all[0].agents = vec![of];
+        w.app.die();
+        w.rest();
+        let t = w.app.desk.new_tab(Strip::Agent);
+        let it = w.app.desk.could(t).unwrap().into_iter().find(|it| it.agent == "omp").unwrap();
+        assert!(it.asks_what());
+        it
+    };
+    let grok = USES.iter().find(|it| it.id == "xai-oauth").unwrap();
+    let comes = next(AgentInfo { version: None, signed_in: None, ..omp(&[]) }).with(grok);
+    assert!(!comes.here && !comes.talks && !comes.asks_what() && comes.command.contains("https://omp.sh/"));
+    let here = next(omp(&[]));
+    for (uses, to, command, talks) in [
+        (&USES[0], "ChatGPT", "omp login openai-codex", false),
+        // It shows a code there.
+        (grok, "SuperGrok", "omp login xai-oauth", true),
+        (&ELSE, "OMP", "omp login", true),
+    ] {
+        let it = here.clone().with(uses);
+        assert_eq!((&*it.to(), &*it.command, it.talks, it.asks_what()), (to, command, talks, false));
+    }
+}
+
 /// "Connect again" with the same wrong key, or without the program that starts it, gave the same answer for ever.
 #[test]
 fn a_row_that_says_what_is_wrong_has_the_press_that_changes_it() {

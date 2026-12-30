@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::connected::{self, Does as Way, Row};
+use crate::known;
 use crate::sorts::{Groups, Named, parts};
 use crate::{
     Desk, Need, Reach, Show, View,
@@ -63,7 +64,7 @@ pub struct Provider {
     /// One can choose what it offers.
     pub usable: bool,
     /// What is in the way: it is signed out, or does not say. And the one thing to do about that, where it can be done from
-    /// here.
+    /// here. Of OMP it is always one more plan.
     pub says: String,
     pub does: Option<(&'static str, Way)>,
 }
@@ -570,20 +571,14 @@ impl Desk {
                 Is::Wrong => "has not answered yet".into(),
                 _ => String::new(),
             };
-            let does =
-                (h == self.home() && !says.is_empty()).then(|| connected::of_agent(self, at, Row::Agent(at)).does);
+            let does = match says.is_empty() {
+                _ if h != self.home() => None,
+                true => known::takes_others(&it.name).then_some(("Add a plan", Way::Uses(at))),
+                false => connected::of_agent(self, at, Row::Agent(at)).does,
+            };
             let whose = self.account_in_use(h, &it.name).unwrap_or_default().to_owned();
             let usable = it.signed_in != Some(false);
-            Provider {
-                computer: h,
-                at,
-                agent: it.name.clone(),
-                label: it.label.clone(),
-                whose,
-                usable,
-                says,
-                does: does.flatten(),
-            }
+            Provider { computer: h, at, agent: it.name.clone(), label: it.label.clone(), whose, usable, says, does }
         };
         let of = |h: usize| {
             let all = self.hosts.get(h).map_or(&[][..], |it| &it.agents).iter().enumerate();

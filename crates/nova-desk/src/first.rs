@@ -4,7 +4,7 @@
 use nova_model::health::Is;
 use nova_model::{AgentInfo, ThingId};
 
-use crate::known::{Known, asks, first_six, known, signs_in, under, wants_key};
+use crate::known::{Known, Use, first_six, known, signs_in, signs_in_itself, takes_others, under};
 use crate::{Desk, Reach, words};
 
 /// Why the agent that would answer here cannot, and what the one button does.
@@ -21,33 +21,51 @@ pub struct Wrong {
 pub struct Could {
     pub agent: String,
     pub name: String,
-    /// The plan that it needs, where its name does not say it, or that it takes a key.
+    /// The plan that it needs, where its name does not say it.
     pub plan: &'static str,
     /// It is on this computer, and nobody is signed in.
     pub here: bool,
     /// Its next step asks something in the terminal.
     pub talks: bool,
-    /// It takes a key in the place of a sign-in.
-    pub key: bool,
+    /// What it is to use, once the person has said it (`takes_others`).
+    pub uses: Option<&'static Use>,
     pub command: String,
+}
+
+impl Could {
+    /// One says first what it is to use.
+    pub fn asks_what(&self) -> bool {
+        takes_others(&self.agent) && self.uses.is_none()
+    }
+
+    /// The person has said it. While it comes, its next step is its installer.
+    #[must_use]
+    pub fn with(mut self, it: &'static Use) -> Self {
+        self.uses = Some(it);
+        if self.here {
+            (self.talks, self.command) = (it.asks(), it.signs_in(&self.command));
+        }
+        self
+    }
+
+    /// Where one signs in.
+    pub fn to(&self) -> String {
+        self.uses.map_or_else(|| self.name.clone(), Use::name)
+    }
 }
 
 fn answers(agent: &AgentInfo) -> bool {
     !matches!(agent.is(), Is::Missing | Is::SignedOut)
 }
 
-fn goes_with(agent: &str) -> &'static str {
-    if wants_key(agent) { "Your own key" } else { under(agent) }
-}
-
 fn comes(it: &Known) -> Could {
     Could {
         agent: it.agent.into(),
         name: it.label.into(),
-        plan: goes_with(it.agent),
+        plan: under(it.agent),
         here: false,
-        talks: asks(it.agent, false),
-        key: wants_key(it.agent),
+        talks: signs_in_itself(it.agent),
+        uses: None,
         command: it.installs(),
     }
 }
@@ -59,10 +77,10 @@ fn could(it: &AgentInfo) -> Option<Could> {
         return Some(Could {
             agent: it.name.clone(),
             name: it.label.clone(),
-            plan: goes_with(&it.name),
+            plan: under(&it.name),
             here: true,
-            talks: asks(&it.name, true),
-            key: wants_key(&it.name),
+            talks: signs_in_itself(&it.name),
+            uses: None,
             command: signs_in(it),
         });
     }
@@ -294,11 +312,6 @@ mod tests {
     }
 }
 
-/// What the button for its sign-in says.
-pub fn signs(it: &Could) -> &'static str {
-    if it.key { "Add a key" } else { "Sign in" }
-}
-
 impl Desk {
     /// Nobody can answer here yet, and that is known.
     pub fn nobody(&self, thing: ThingId) -> bool {
@@ -329,12 +342,16 @@ impl Desk {
         let out = agent.is() == Is::SignedOut;
         let next = could(agent).filter(|_| here);
         let says = match (out, here) {
-            (true, true) if wants_key(&agent.name) => "has no key yet".into(),
+            (true, true) if takes_others(&agent.name) => "has nothing to use yet".into(),
             (true, true) => "is not signed in".into(),
             (true, false) => format!("is not signed in on {place}"),
             (false, _) => format!("is not on {place}"),
         };
-        let press = next.as_ref().map_or("Choose another", |it| if it.here { signs(it) } else { "Install" });
+        let press = next.as_ref().map_or("Choose another", |it| match it.here {
+            true if it.asks_what() => "Choose",
+            true => "Sign in",
+            false => "Install",
+        });
         Some(Wrong { says: format!("{} {says}", agent.label), press, next })
     }
 
