@@ -269,6 +269,14 @@ impl Service {
             .map_err(Fault::words)
         })
     }
+
+    /// The person took the connection away over which this went, or it leads to another service now.
+    fn is_gone(&self, out: &Out) -> bool {
+        let (Out::Say { url, .. } | Out::Set { url, .. }) = out else { return false };
+        let (Ok(to), Some(host)) = (serde_json::from_str::<To>(url), self.host.upgrade()) else { return false };
+        let it = host.write(Keep::Soon, |w| w.server(to.service));
+        it.is_ok_and(|it| it.as_ref().and_then(Which::of) != Some(self.which))
+    }
 }
 
 /// How often this was said, however the service writes it down.
@@ -330,6 +338,10 @@ impl Source for Service {
     }
 
     fn happened(&self, out: &Out, before: usize) -> Result<There, String> {
+        // Nobody can look there any more, so nobody will ever know.
+        if self.is_gone(out) {
+            return Ok(There::Unknown);
+        }
         self.there(out, false, async |asks, to, text| {
             Ok(match out {
                 Out::Set { .. } => (asks.state(&to).await? == text).into(),
