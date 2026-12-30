@@ -3139,6 +3139,31 @@ mod tests {
     }
 
     #[test]
+    fn a_message_that_was_read_behind_a_helper_is_no_helper() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let read = Item { stands: Some(2), ..item(1, 1, None, said(Sent::Taken)) };
+        let words = Body::Words { text: "It is there.".into(), done: true };
+        chat.take(vec![read, item(2, 1, Some(1), call(Tool::Agent, CallState::Done)), item(3, 1, Some(1), words)]);
+        let shows: Vec<_> = chat.slots.iter().map(|s| (s.id.item, s.id.part)).collect();
+        assert_eq!(shows, [2, 1, 3].map(|n| (ItemId(id(n)), Part::Item)));
+    }
+
+    #[test]
+    fn a_message_at_the_box_leaves_the_work_before_an_open_question_as_it_is() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let steps = [Tool::Read, Tool::Write, Tool::Run].map(|tool| call(tool, CallState::Done));
+        let all = steps.into_iter().chain([asks()]);
+        chat.take((1..).zip(all).map(|(n, body)| item(n, 1, Some(1), body)).collect());
+        let shows = |it: &Chat| (it.run, it.slots.iter().map(|s| (s.id, s.inside)).collect::<Vec<_>>());
+        let before = shows(&chat);
+        assert_eq!(before.0, Some((1, 3)));
+        for (rev, sent) in [(1, Sent::Waiting), (2, Sent::TakenBack)] {
+            chat.take(vec![item(5, rev, None, said(sent.clone()))]);
+            assert_eq!(shows(&chat), before, "{sent:?}");
+        }
+    }
+
+    #[test]
     fn a_command_that_ends_late_stays_in_the_line_of_its_steps() {
         let mut chat = Chat::new(ThingId(id(0)), false);
         let runs = |rev, state| item(4, rev, Some(1), call(Tool::Run, state));
