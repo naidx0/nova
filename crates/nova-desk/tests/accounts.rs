@@ -197,6 +197,12 @@ fn whoever_works_with_the_only_account_there_holds_it() {
     }));
     assert!(!is(&mut w, &|t| t.answers = who("codex")), "what another one left behind");
     assert!(!is(&mut w, &|t| clean(t)));
+    let goal = |is| {
+        let (words, command, files, numbers) = Default::default();
+        Some(Goal { words, is, command, files, aim: None, turns: 5, share: 50, turn: 1, numbers })
+    };
+    assert!(is(&mut w, &|t| (t.kind, t.goal) = (Kind::Thread { pick: who("claude") }, goal(Stage::Works))));
+    assert!(!is(&mut w, &|t| t.goal = goal(Stage::Done)));
 }
 
 /// The row said "signed in" again, by an answer from before: the change took that for the new account.

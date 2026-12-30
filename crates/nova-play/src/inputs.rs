@@ -190,10 +190,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let one = DoAccount::Remove { agent: "pretend".into(), account: "9".into() };
             return send(act(Act::Account(one)), missing);
         }
-        // Of an agent that nobody here has, so nothing is at work with it.
+        // Of an agent that nobody here has: there is no account to sign out of.
         AccountSignsOut => {
             let one = DoAccount::SignsOut { agent: "nobody".into() };
-            return send(act(Act::Account(one)), None);
+            return send(act(Act::Account(one)), missing);
         }
         Pin => desk.pin(thread(), true),
         Pick => return send(act(Act::Pick { id: work.thread, pick: fine() }), None),

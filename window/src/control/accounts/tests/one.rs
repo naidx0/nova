@@ -7,12 +7,12 @@ use stencil_ui::{Key, Modifiers};
 use crate::control::tests::connected;
 use crate::tests::Screen;
 
-/// What the script does: `logout` signs out, unless there is a file `sticks`, which it says then. With a file `slow` its
+/// What the script does: `logout` waits as long as there is a file `asks`, and signs out, unless there is a file `sticks`, which it says then. With a file `slow` its
 /// program gives no answer after that. `login` waits for a file `go` and signs in when it says so, or says that it was
 /// stopped. Each says so in a file `did`.
 const DOES: &str = r#"cd "$1"; echo "$2" >> did
 is() { cp "$1" agents.new; mv agents.new agents.json; }
-if [ "$2" = logout ]; then if [ -e sticks ]; then cat sticks; elif [ -e slow ]; then is hangs; else is out; fi; exit 0; fi
+if [ "$2" = logout ]; then while [ -e asks ]; do sleep 0.1; done; if [ -e sticks ]; then cat sticks; elif [ -e slow ]; then is hangs; else is out; fi; exit 0; fi
 until [ -e go ]; do sleep 0.1; done
 if grep -q in go; then rm go; is in; else rm go; echo "Login canceled"; fi
 "#;
@@ -434,6 +434,44 @@ fn who_signs_out_sees_it_and_the_terminal_goes() {
     soon(&mut s, "its terminal has gone", |s| terminals(s) == 0);
     connected(&mut s);
     s.until("the row says so", |s| row(s).starts_with("Antigravity, not signed in"));
+}
+
+/// "Not signed in" stood there, and its terminal with the reason was gone. Who hands the computer on relies on that word.
+#[test]
+fn a_sign_out_that_failed_says_so_and_keeps_its_terminal() {
+    for (says, note) in [
+        ("error sending request for url\n", "Devin did not sign out. You are offline"),
+        ("Error: the vault said no\n", "Devin did not sign out"),
+    ] {
+        let mut s = one("devin", "Devin", true);
+        std::fs::write(s.folder().join("sticks"), says).unwrap();
+        connected(&mut s);
+        s.window.nova.act(|d| d.check(0, nova_model::health::Part::Agent("devin".into())));
+        s.until("its row", |s| row(s).starts_with("Devin, signed in"));
+        chooses(&mut s, "Sign out");
+        s.until("it runs", |s| did(s) == ["logout"]);
+        s.window.nova.act(|d| _ = d.new_tab(nova_desk::Strip::Agent));
+        soon(&mut s, "why", |s| s.window.nova.note() == Some(note));
+        assert_eq!(terminals(&s), 1, "what it said is there to be read");
+        connected(&mut s);
+        s.until("the row says that they are in", |s| row(s).starts_with("Devin, signed in"));
+    }
+}
+
+/// It can hang or ask something, and only a sign that turned said so.
+#[test]
+fn what_it_says_while_it_signs_out_is_one_press_away() {
+    let mut s = agy(true);
+    std::fs::write(s.folder().join("asks"), "").unwrap();
+    connected(&mut s);
+    s.until("its row", |s| row(s).starts_with("Antigravity, signed in"));
+    chooses(&mut s, "Change account");
+    s.press("#yes");
+    s.until("what it does", |s| s.says(".yes-line") == "Signing out of Antigravity");
+    s.press("#yes-aside");
+    s.until("its terminal", |s| s.all(".term").len() == 1 && s.all(".yes-all").is_empty());
+    std::fs::remove_file(s.folder().join("asks")).unwrap();
+    soon(&mut s, "the new one is asked for", |s| did(s) == ["logout", "login"]);
 }
 
 /// Two terminals waited for the same browser.

@@ -1218,3 +1218,169 @@ async fn a_look_from_before_the_sign_out_does_not_bring_the_old_account_back() {
     let _host = Engine::start(at);
     assert_eq!(passing(at).await, Some(false));
 }
+
+/// The same agent with more of `agents.json`.
+fn one_with(at: &Path, more: serde_json::Value) {
+    let mut it = serde_json::json!({"name": "other", "label": "Other", "version": "1", "talks": true, "accounts": false,
+        "says_who": false, "signed_in": true, "models": ["big"]});
+    more.as_object().unwrap().iter().for_each(|(key, is)| it[key] = is.clone());
+    fs::write(at.join("agents.new"), serde_json::json!([it]).to_string()).unwrap();
+    fs::rename(at.join("agents.new"), at.join("agents.json")).unwrap();
+}
+
+/// Its server lives on, so its program was not let go, and that had the next message with the old account.
+#[tokio::test]
+async fn a_session_that_left_a_server_running_goes_on_with_the_new_account() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one(at, Some(true), true);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(other()).await;
+    let runs = if cfg!(windows) { "ping -n 30 127.0.0.1" } else { "sleep 30" };
+    says(&mut w, thing, &format!("serve {runs}\nsay It runs")).await;
+    w.until("the server", |w| w.jobs.iter().any(|it| it.thing == thing && it.state == JobState::Runs)).await;
+    w.ok(out()).await;
+    says(&mut w, thing, "say Two").await;
+    assert_eq!(starts(at).len(), 2, "the old program had it");
+}
+
+/// Its program was set aside with what runs on in it, while another agent has the turn.
+#[tokio::test]
+async fn a_program_that_was_set_aside_does_not_come_back_with_the_old_account() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one(at, Some(true), true);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(other()).await;
+    says(&mut w, thing, "behind npm run watch\nsay It runs").await;
+    w.say_to(thing, "say Mine\nhold", "pretend").await;
+    w.until("the other one works", |w| spoke(w, thing, "Mine")).await;
+    w.ok(out()).await;
+    fs::write(at.join("go"), "").unwrap();
+    w.ended(thing, 2).await;
+    assert_eq!(starts(at).len(), 2);
+    w.say_to(thing, "say Again", "other").await;
+    w.ended(thing, 3).await;
+    assert_eq!(starts(at).len(), 3, "the old program had it");
+}
+
+/// Somebody typed a few words, saw that it is the wrong account, changed it and pressed Enter.
+#[tokio::test]
+async fn the_program_that_waits_in_a_new_tab_goes_with_the_old_account() {
+    for types_on in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        one_with(at, serde_json::json!({"waits_unseen": true}));
+        let _host = Engine::start(at);
+        let mut w = Window::open(at);
+        checked(&mut w).await;
+        let soon = Soon { thing: ThingId::new(), workspace: w.workspace().await, pick: other() };
+        w.send(Up::Soon(Some(soon.clone())));
+        w.until("its program", |_| starts(at).len() == 1).await;
+        w.wait(300).await;
+        w.ok(out()).await;
+        if types_on {
+            w.send(Up::Soon(None));
+            w.send(Up::Soon(Some(soon.clone())));
+            w.wait(300).await;
+            assert_eq!(starts(at).len(), 1, "nobody is in, so none waits");
+        }
+        let Soon { thing: id, workspace, pick } = soon;
+        w.ok(Act::Make { id, workspace, kind: Kind::Thread { pick: Some(pick) }, name: None }).await;
+        w.look_at(id).await;
+        says(&mut w, id, "say One").await;
+        assert_eq!(starts(at).len(), 2, "the old program had it");
+    }
+}
+
+/// The engine said yes, and a session began before the command was typed: it was signed out in the middle of its work.
+#[tokio::test]
+async fn what_begins_before_the_command_is_typed_is_not_signed_out() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one(at, Some(true), true);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(other()).await;
+    w.ok(out()).await;
+    w.say(thing, "say Slow\nhold").await;
+    w.until("at work", |w| spoke(w, thing, "Slow")).await;
+    let shell = Some(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into());
+    let mut types = async |w: &mut Window| {
+        let (terminal, id) = (w.make(Kind::Terminal { shell: shell.clone() }).await, uuid::Uuid::new_v4());
+        let mut own = Raw::open(at).await;
+        own.say(&Up::Get { id: 9, get: Get::Runs { thing: terminal, id, command: "echo Goodbye".into() } });
+        loop {
+            if let Down::Does { id: of, is: terminal::Does::Over, said, .. } = own.hear().await
+                && of == id
+            {
+                return said;
+            }
+        }
+    };
+    assert_eq!(types(&mut w).await, ["A session works with this account. Stop it, or wait until it is done."]);
+    fs::write(at.join("go"), "").unwrap();
+    w.ended(thing, 1).await;
+    assert_eq!(types(&mut w).await, ["Goodbye"]);
+}
+
+/// The answer was on its way while the person signed out: the limits of the old account stood at the new one.
+#[tokio::test]
+async fn an_answer_from_before_the_sign_out_brings_no_limits_of_the_old_account_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one_with(at, serde_json::json!({"plan": "old"}));
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    checked(&mut w).await;
+    async fn plans(w: &mut Window, from: usize) -> Vec<String> {
+        w.until("the plans", |w| w.got[from..].iter().any(|it| matches!(it, Got::Plans(_)))).await;
+        let of = |it: &Got| {
+            if let Got::Plans(all) = it { Some(all.iter().map(|it| it.plan.clone()).collect()) } else { None }
+        };
+        w.got[from..].iter().find_map(of).unwrap()
+    }
+    fs::write(at.join("counts"), "").unwrap();
+    let before = w.got.len();
+    w.send(Up::Get { id: 4, get: Get::Plans });
+    w.until("it is asked", |_| told(at).iter().any(|it| it == "plan")).await;
+    w.ok(out()).await;
+    one_with(at, serde_json::json!({"plan": "new"}));
+    fs::remove_file(at.join("counts")).unwrap();
+    assert!(plans(&mut w, before).await.is_empty(), "that is of the old one");
+    checked(&mut w).await;
+    let before = w.got.len();
+    w.send(Up::Get { id: 5, get: Get::Plans });
+    assert_eq!(plans(&mut w, before).await, ["new"]);
+}
+
+/// Through Google Cloud it works without a sign-in, and its command says all the same that nobody is signed in.
+#[tokio::test]
+async fn one_that_works_without_a_sign_in_is_not_said_to_be_out() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one_with(at, serde_json::json!({}));
+    let host = Engine::start(at);
+    checked(&mut Window::open(at)).await;
+    drop(host);
+    one_with(at, serde_json::json!({"status": false}));
+    let host = Engine::start(at);
+    assert_eq!(passing(at).await, Some(true), "its last talk said so");
+    let mut w = Window::open(at);
+    checked(&mut w).await;
+    assert_eq!(passing(at).await, Some(true));
+    w.ok(out()).await;
+    assert_eq!(passing(at).await, Some(false), "they signed out here");
+    drop((w, host));
+    // Signed out in a terminal of their own: whoever looks again hears it.
+    one_with(at, serde_json::json!({}));
+    let host = Engine::start(at);
+    checked(&mut Window::open(at)).await;
+    drop(host);
+    one_with(at, serde_json::json!({"status": false, "signed_in": false}));
+    let _host = Engine::start(at);
+    checked(&mut Window::open(at)).await;
+    assert_eq!(passing(at).await, Some(false));
+}
