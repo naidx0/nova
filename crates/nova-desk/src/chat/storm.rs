@@ -630,6 +630,7 @@ impl World {
                         done: false,
                         read: false,
                         was: None,
+                        kept: None,
                     })
                 });
                 self.chat.waits(&Waiting { order, held });

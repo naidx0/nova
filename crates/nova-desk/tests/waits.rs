@@ -435,6 +435,7 @@ fn a_change_that_its_computer_refuses_ends_with_the_words_in_the_box() {
             done: false,
             read: false,
             was: None,
+            kept: None,
         };
         w.all[0].change(t, |it| it.waiting.held = Some(Box::new(held)));
         w.act();
@@ -621,6 +622,7 @@ fn a_stop_brings_the_new_words_that_were_kept_and_did_not_go_yet() {
             done: true,
             read: false,
             was: None,
+            kept: None,
         };
         w.all[0].change(t, |it| it.waiting.held = Some(Box::new(held)));
         w.rest();
@@ -681,6 +683,27 @@ fn agreed_words_that_did_not_go_yet_stand_in_the_list_and_are_what_one_leaves_as
     }
 }
 
+/// Its computer is older and does not say what was kept. It goes on as before: the old words, and nothing stays held.
+#[test]
+fn with_a_computer_that_does_not_know_what_was_kept_all_goes_on_as_before() {
+    let (mut w, t) = at_work(&["One."]);
+    let one = of(&w, t, "One.");
+    w.app.desk.edit(t, one);
+    w.act();
+    w.rest();
+    w.all[0].change(t, |it| {
+        let held = it.waiting.held.as_mut().unwrap();
+        (held.draft.text, held.kept) = ("One, changed.".into(), None);
+    });
+    w.rest();
+    assert_eq!(says(&w, t), ["One."]);
+    w.app.desk.let_go(t);
+    w.act();
+    w.rest();
+    assert_eq!(says(&w, t), ["One."]);
+    assert!(w.app.desk.edits(t).is_none() && w.all[0].things().iter().all(|it| it.waiting.held.is_none()));
+}
+
 /// The window that kept them is gone, and the old ones were read. Whoever changes another one here gets them first.
 #[test]
 fn new_words_of_a_window_that_is_gone_are_not_lost_when_another_one_is_changed() {
@@ -688,7 +711,8 @@ fn new_words_of_a_window_that_is_gone_are_not_lost_when_another_one_is_changed()
     let [one, two] = ["One.", "Two."].map(|it| of(&w, t, it));
     let draft = waiting::Words { text: "One, changed.".into(), ..Default::default() };
     let at = w.all[0].now - 2 * waiting::SILENT;
-    let held = waiting::Held { item: one, by: Default::default(), at, draft, done: true, read: true, was: None };
+    let held =
+        waiting::Held { item: one, by: Default::default(), at, draft, done: true, read: true, was: None, kept: None };
     w.all[0].change(t, |it| it.waiting.held = Some(Box::new(held)));
     is_read(&mut w, t, one);
     assert!(w.app.desk.edit(t, two));
@@ -774,8 +798,16 @@ fn new_words_that_came_too_late_stand_in_the_list_until_somebody_decides() {
         is_read(&mut w, t, one);
         let draft = waiting::Words { text: "One, changed.".into(), ..Default::default() };
         let item = if far { ItemId::new() } else { one };
-        let held =
-            waiting::Held { item, by: Default::default(), at: w.all[0].now, draft, done: true, read: true, was: None };
+        let held = waiting::Held {
+            item,
+            by: Default::default(),
+            at: w.all[0].now,
+            draft,
+            done: true,
+            read: true,
+            was: None,
+            kept: None,
+        };
         w.all[0].change(t, |it| it.waiting.held = Some(Box::new(held)));
         w.rest();
         let late = |w: &World| w.app.desk.changed_late(t).map(|it| it.text.clone());
@@ -871,7 +903,8 @@ fn send_now_of_one_that_a_gone_window_was_changing_keeps_what_was_typed() {
     let one = of(&w, t, "One.");
     let draft = waiting::Words { text: "One, and a half".into(), ..Default::default() };
     let at = w.all[0].now - 2 * waiting::SILENT;
-    let held = waiting::Held { item: one, by: Default::default(), at, draft, done: false, read: false, was: None };
+    let held =
+        waiting::Held { item: one, by: Default::default(), at, draft, done: false, read: false, was: None, kept: None };
     w.all[0].change(t, |it| it.waiting.held = Some(Box::new(held)));
     w.rest();
     w.app.desk.send_now(t, one);

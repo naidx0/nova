@@ -346,9 +346,9 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Waiting { does, .. }, Row::Thing(it)) => match does {
             DoWaiting::Order { items } => it.waiting.order.clone_from(items),
             DoWaiting::Hold { item, by, draft } if it.waiting.held.as_ref().is_none_or(|it| it.by == *by) => {
-                let draft = draft.clone();
-                it.waiting.held =
-                    Some(Box::new(Held { item: *item, by: *by, at, draft, done: false, read: false, was: None }));
+                let (draft, done, read) = (draft.clone(), false, false);
+                let kept = it.waiting.held.as_ref().filter(|it| it.item == *item).and_then(|it| it.agreed().cloned());
+                it.waiting.held = Some(Box::new(Held { item: *item, by: *by, at, draft, done, read, was: None, kept }));
             }
             DoWaiting::Keep { item, by, .. } | DoWaiting::LetGo { item, by } => {
                 it.waiting.held.take_if(|it| it.item == *item && it.by == *by);
