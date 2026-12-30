@@ -9,6 +9,8 @@ mod pretend_store;
 
 use one::Try;
 use std::{
+    fs,
+    path::PathBuf,
     process::{Child, Command, Stdio},
     thread::sleep,
     time::{Duration, Instant},
@@ -38,11 +40,19 @@ fn begins_again(it: &Try, times: usize) -> Option<Child> {
     None
 }
 
-/// The programs that serve from this place.
-fn serve(it: &Try) -> usize {
-    let at = it.at.path().join("Programs/Nova").display().to_string();
-    let all = Command::new("pgrep").args(["-f", &format!("^{at}/.*nova serve")]).output().unwrap();
-    String::from_utf8(all.stdout).unwrap().lines().count()
+/// The programs that serve from this place, by number, and whether each is a new one that is just tried.
+fn serve(it: &Try) -> Vec<(String, bool)> {
+    let of = |at: PathBuf| {
+        let words = fs::read_to_string(at.join("cmdline")).ok()?;
+        let words: Vec<_> = words.split('\0').collect();
+        let its = fs::read_link(at.join("exe")).ok()?.starts_with(it.at.path()) && words.get(1) == Some(&"serve");
+        its.then(|| (at.file_name().unwrap().display().to_string(), words.contains(&"--under")))
+    };
+    fs::read_dir("/proc").unwrap().filter_map(|it| of(it.ok()?.path())).collect()
+}
+
+fn ends(number: &str, how: &str) {
+    Command::new("kill").args([how, number]).status().unwrap();
 }
 
 /// The person says stop while one is just beginning. It has to be the last word.
@@ -52,11 +62,11 @@ fn a_stop_holds_also_for_one_that_is_just_beginning() {
     it.well("start");
     it.well("stop");
     for n in 0..24 {
-        let _ = std::fs::remove_file(it.data().join("stopped"));
+        let _ = fs::remove_file(it.data().join("stopped"));
         let mut serves = it.runs(&it.door(), "serve").spawn().unwrap();
         sleep(Duration::from_millis(5 * n));
         let said = it.well("stop");
-        assert!(serve(&it) == 0, "it says {said:?} and one runs on, begun {} ms before", 5 * n);
+        assert!(serve(&it).is_empty(), "it says {said:?} and one runs on, begun {} ms before", 5 * n);
         serves.wait().unwrap();
     }
 }
@@ -69,16 +79,14 @@ fn a_version_that_was_stopped_while_it_was_tried_is_no_bad_one() {
         let [first, second] = ["0.1.0", "0.2.0"].map(|says| it.version(says));
         assert_eq!(it.runs(&first, "start").status().unwrap().code(), Some(0));
         let mut comes = it.runs(&second, "start").spawn().unwrap();
-        let at = it.at.path().display().to_string();
-        let finds = |what: &str| Command::new("pgrep").args(["-f", &format!("^{at}/{what}")]).output().unwrap().stdout;
-        until("the new one", || !finds(".*serve --under").is_empty());
+        until("the new one", || serve(&it).iter().any(|it| it.1));
         if how == "stop" {
             it.well("stop");
         } else {
-            for serves in String::from_utf8(finds(".*nova serve$")).unwrap().lines() {
-                Command::new("kill").arg(serves).status().unwrap();
+            for (one, _) in serve(&it).iter().filter(|it| !it.1) {
+                ends(one, "-TERM");
             }
-            until("its end", || serve(&it) == 0);
+            until("its end", || serve(&it).is_empty());
         }
         comes.kill().unwrap();
         comes.wait().unwrap();
@@ -116,13 +124,14 @@ fn a_version_that_lasted_stays_whatever_ends_it_later() {
     for says in ["0.1.0", "0.2.0"] {
         assert!(it.runs(&it.version(says), "start").output().unwrap().status.success());
     }
-    until("that it lasted", || std::fs::read_to_string(it.data().join("begins")).is_ok_and(|it| it.contains("lasted")));
+    until("that it lasted", || fs::read_to_string(it.data().join("begins")).is_ok_and(|it| it.contains("lasted")));
     it.env[0].1 = "3600000".into();
     let mut all = vec![];
     for _ in 0..5 {
         until("it runs", || it.nova("status").0 == 0);
-        let at = it.at.path().join("Programs/Nova").display().to_string();
-        Command::new("pkill").args(["-9", "-f", &format!("{at}.* serve")]).status().unwrap();
+        for (one, _) in serve(&it) {
+            ends(&one, "-KILL");
+        }
         until("its end", || it.nova("status").0 == 3);
         all.push(it.runs(&it.door(), "serve").spawn().unwrap());
     }
@@ -140,7 +149,7 @@ fn a_version_that_lasted_stays_whatever_ends_it_later() {
 fn a_version_that_dies_early_looks_for_the_one_that_mends_it() {
     let it = Try::new();
     let web = it.at.path().join("web");
-    std::fs::create_dir(&web).unwrap();
+    fs::create_dir(&web).unwrap();
     let key = "07".repeat(32);
     let signs = || {
         let mut signs = Command::new(env!("CARGO_BIN_EXE_pretend-sign"));
@@ -159,18 +168,18 @@ fn a_version_that_dies_early_looks_for_the_one_that_mends_it() {
     let port = said.split("port ").nth(1).unwrap().split(' ').next().unwrap();
     let public = signs().arg("public").output().unwrap().stdout;
     let source = format!("http://127.0.0.1:{port}/\n{}", String::from_utf8(public).unwrap());
-    std::fs::write(it.at.path().join("source"), source).unwrap();
+    fs::write(it.at.path().join("source"), source).unwrap();
 
     let mends = it.version("0.2.0");
-    let bytes = std::fs::read(&mends).unwrap();
-    std::fs::write(web.join("nova-2"), &bytes).unwrap();
+    let bytes = fs::read(&mends).unwrap();
+    fs::write(web.join("nova-2"), &bytes).unwrap();
     let sum: String = <sha2::Sha256 as sha2::Digest>::digest(&bytes).iter().map(|it| format!("{it:02x}")).collect();
     let made = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let list = serde_json::json!({"version": "0.2.0", "made": made, "files": [
         {"system": nova_setup::SYSTEM, "name": "nova-2", "size": bytes.len(), "sha256": sum}]});
     let mut sign = signs().spawn().unwrap();
     std::io::Write::write_all(sign.stdin.as_mut().unwrap(), list.to_string().as_bytes()).unwrap();
-    std::fs::write(web.join("latest.txt"), sign.wait_with_output().unwrap().stdout).unwrap();
+    fs::write(web.join("latest.txt"), sign.wait_with_output().unwrap().stdout).unwrap();
 
     it.runs(&it.version("0.1.0 dies"), "start").output().unwrap();
     let mut mended = false;

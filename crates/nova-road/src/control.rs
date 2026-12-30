@@ -762,8 +762,11 @@ mod tests {
         let answers = async |ask: Ask| {
             let (mut window, local) = tokio::io::duplex(LIMIT);
             send(&mut window, ask).await.expect("asked");
-            service.serve(Box::new(local)).await.expect("served");
-            read::<Answer>(&mut window).await.expect("an answer")
+            // A window has its answer and leaves. Only who stays on the line hears later what became of a code.
+            let hears = async move { read::<Answer>(&mut window).await.expect("an answer") };
+            let (served, answer) = tokio::join!(service.serve(Box::new(local)), hears);
+            served.expect("served");
+            answer
         };
         assert!(service.warm().await.is_err());
         for ask in [Ask::List, Ask::Guests] {
