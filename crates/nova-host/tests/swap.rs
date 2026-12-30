@@ -709,6 +709,8 @@ async fn words_for_now_and_a_switch_at_the_same_moment_are_both_kept() {
             t.a.tell(Event::Steered { key, taken: false }).await;
         }
         t.a.end(t.first.clone(), Why::Stopped).await;
+        // On a slow machine the next one has its words before this window hears of that end, and would count it as its own.
+        w.until("the end of the first", |w| w.ends(thing).len() == 1).await;
         let mut other = None;
         if to.agent == "b" {
             other = Some(t.of_b.next().await);
