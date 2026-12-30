@@ -389,3 +389,99 @@ fn pictures_of_the_box_that_floats() {
     s.run(400.0);
     s.still("grown");
 }
+
+// Of the second reader.
+
+/// Files over the talk: the box says where they will be.
+#[test]
+fn reader_the_box_lights_up_while_files_are_over_the_talk() {
+    use stencil_ui::{DragKinds, DragOps};
+    let mut s = Screen::new();
+    s.run(400.0);
+    let ground =
+        |s: &Screen| s.window.ui.node(s.one(".box")).style().computed.color(Property::BackgroundColor).to_rgba8();
+    let before = ground(&s);
+    let (x, y) = s.middle(s.one(".talk"));
+    let (allowed, mods) = (DragOps::COPY, Modifiers::default());
+    let kinds = DragKinds { files: 1, text: false, urls: false };
+    s.does(InputEvent::DragEnter { x, y, kinds, allowed, mods });
+    s.does(InputEvent::DragOver { x, y, allowed, mods });
+    s.run(600.0);
+    assert_eq!(s.all(".talk-takes").len(), 1);
+    assert_ne!(ground(&s), before, "the box looks the same with files over it");
+}
+
+/// A session of an agent that works, before it has said how full it is, and one that is hardly used.
+#[test]
+fn reader_the_light_along_the_box_runs_in_a_new_talk_too() {
+    let mut s = Screen::new();
+    s.say("say It begins.\nhold");
+    s.until("it works", |s| s.says(".answer").contains("It begins."));
+    s.run(500.0);
+    assert_eq!(s.all(".edge-light").len(), 1);
+    let seen = s.window.ui.node(s.one(".edge")).style().computed.number(Property::Opacity).unwrap_or(1.0);
+    assert!(seen > 0.0, "the light is there and nobody sees it");
+}
+
+/// How many dots of a place change when the words of the talk go away: those that stand behind what is there.
+fn come_through(s: &mut Screen, what: &str, rows: &str) -> (usize, usize) {
+    let place = s.rect(s.one(what));
+    let with = crate::tests::dots(&s.image(), place);
+    let rows = s.one(rows);
+    s.window.ui.set_style(rows, "visibility: hidden");
+    s.run(100.0);
+    let without = crate::tests::dots(&s.image(), place);
+    s.window.ui.set_style(rows, "");
+    s.run(100.0);
+    let off = with.iter().zip(&without).filter(|(a, b)| a.0[0].abs_diff(b.0[0]) > 40).count();
+    (off, with.len())
+}
+
+/// Over the box of a helper stands what it does, and under it goes its talk.
+#[test]
+fn reader_no_words_of_a_helpers_talk_stand_behind_what_it_does() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1280.0, 800.0, 2.0);
+    let line = "The till takes the order once now, and a second press while it is on its way does nothing. ";
+    s.say("help a asks Explore | Check the prices | Read all of them.\nwait");
+    s.watch();
+    s.until("one works", |s| s.all(".helps").len() == 1);
+    let session = s.window.nova.here().unwrap();
+    s.goes_to(s.one(".helper"));
+    s.until("its talk", |s| !s.all(".looks-on .field").is_empty() && s.says(".bubble").contains("Read all of them."));
+    let helper = s.window.nova.desk.helping(session)[0].thing.unwrap();
+    let said = nova_model::Body::Words { text: format!("{line}\n\n").repeat(80), done: true };
+    super::tests::hears_in(&mut s, helper, [said]);
+    s.run(600.0);
+    s.wheel(".talk:has(.looks-on) .talk-scroll", -600.0);
+    s.over_nothing();
+    s.run(600.0);
+    s.shot("helper-line");
+    let (off, all) = come_through(&mut s, ".looks-now", ".talk:has(.looks-on) .talk-rows");
+    assert!(off == 0, "{off} of {all} dots of the line over its box are words of the talk");
+}
+
+/// What Nova asks has no ground of its own. In its glass its talk ends before it. Beside another page nothing does that.
+#[test]
+fn reader_no_words_of_novas_talk_stand_behind_what_it_asks() {
+    let mut wrong = vec![];
+    for beside in [false, true] {
+        let mut s = novas(false);
+        s.window.ui.set_viewport(1280.0, 800.0, 2.0);
+        s.say("choose Refund both, Only tell me");
+        s.until("it asks", |s| !s.all(".messenger .question .pill").is_empty());
+        if beside {
+            s.press("#reach-beside");
+            s.run(900.0);
+        }
+        s.wheel(".messenger .talk-scroll", -500.0);
+        s.over_nothing();
+        s.run(600.0);
+        s.shot(&format!("nova-asks-{beside}"));
+        let (off, all) = come_through(&mut s, ".messenger .question-place", ".messenger .talk-rows");
+        if off > 0 {
+            wrong.push(format!("beside {beside}: {off} of {all} dots of what it asks are its talk"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
