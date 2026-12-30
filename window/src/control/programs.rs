@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use nova_desk::door::{Doors, HERE_NOW, LET_IN, NOTHING_YET, OPEN, OPEN_ABOUT, PROGRAMS, TAKE_BACK, asks};
+use nova_desk::door::{Doors, GETS_NONE, HERE_NOW, LET_IN, NOTHING_YET, OPEN, OPEN_ABOUT, PROGRAMS, TAKE_BACK, asks};
 use nova_desk::settings::{may, ways};
 use nova_desk::words;
 use nova_model::door::{Asking, Program};
@@ -70,7 +70,7 @@ fn asks_with(data: &Path) -> String {
 fn who_asks(doc: &mut Document, at: NodeId, on: usize, it: &Asking) -> NodeId {
     let id = it.id;
     ui!(retain doc, at =>
-        <div class="settings-line program-asks"><span>{&it.name}<span class="settings-about">{asks(&it.code)}</span></span>
+        <div class="settings-line program-asks"><span>{&it.name}<span class="settings-about">{asks(&it.code)}</span><span class="settings-about">{GETS_NONE}</span></span>
             <button class="act program-no" on:click={press(move |n| n.act(|d| d.do_door(on, DoDoor::No { id })))}>"No"</button>
             <button class="act program-yes" on:click={press(move |n| n.act(|d| d.do_door(on, DoDoor::Let { id, may: Rights::Asks })))}>{LET_IN}</button>
         </div>

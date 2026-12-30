@@ -10,6 +10,8 @@ pub const OPEN: &str = "Let programs on this computer start sessions";
 pub const OPEN_ABOUT: &str = "Each one asks you first. It sees all of the sessions that it started, and no others.";
 pub const TAKE_BACK: &str = "Take back";
 pub const LET_IN: &str = "Let it in";
+/// Where the person says yes.
+pub const GETS_NONE: &str = "Its sessions get neither your Inbox nor your connected services.";
 pub const HERE_NOW: &str = "Here now";
 pub const NOTHING_YET: &str = "It did nothing yet";
 

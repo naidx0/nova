@@ -151,19 +151,18 @@ fn began(w: &Write, thing: ThingId) -> Result<Option<CallerId>> {
     w.kept(BEGAN, thing.0)
 }
 
-/// The program that is behind this one: it began it, or the session that this works for or stands beside.
+/// The program that is behind this one: it began it, or the session that this works for or that opened it.
 pub fn behind(w: &Write, thing: ThingId) -> Result<Option<CallerId>> {
     let mut at = thing;
     for _ in 0..8 {
         if let Some(who) = began(w, at)? {
             return Ok(Some(who));
         }
-        match w.thing(at)?.and_then(|it| it.from.or(it.with)) {
-            Some(by) if by != at => at = by,
-            _ => break,
-        }
+        let Some(by) = w.thing(at)?.and_then(|it| it.from) else { return Ok(None) };
+        at = by;
     }
-    Ok(None)
+    // Nobody knows where it comes from, so it is one of a program that nobody knows, and gets nothing.
+    Ok(Some(CallerId(Uuid::nil())))
 }
 
 /// An agent of this program starts one that stands by itself. It is of the program like one that this began: so it stands

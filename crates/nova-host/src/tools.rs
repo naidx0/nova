@@ -1885,9 +1885,9 @@ impl Host {
     }
 
     /// Whether the sign-ins of the person are for this thread at all. Not where others are at the table, for a yes there would
-    /// be one for them too, and not where nobody sits.
+    /// be one for them too, not where nobody sits, and not where another program would read what is there.
     fn has_person(w: &Write, thing: ThingId) -> Result<bool> {
-        Ok(rooms::table(w, thing)?.is_none() && !routines::alone(w, thing)?)
+        Ok(rooms::table(w, thing)?.is_none() && !routines::alone(w, thing)? && door::behind(w, thing)?.is_none())
     }
 
     /// What the person says to this thread about a site where they are signed in, or why nobody knows that yet. The windows

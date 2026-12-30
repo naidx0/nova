@@ -36,7 +36,7 @@ pub const NOT_FOR: [(&str, &[&str]); 4] = [
     ),
     (ALONE, &["run", "draw", "borrow", "app", "open", "remember", "settings"]),
     (READS, &["run", "draw", "borrow"]),
-    (PROGRAM, &["inbox"]),
+    (PROGRAM, &["inbox", "find_tool", "use_tool"]),
 ];
 
 /// Whether one of these does not get this tool.
