@@ -187,7 +187,15 @@ fn begins(nova: &mut Nova, (at, agent, label): (usize, String, String), then: Op
         // Its terminal is a tab that nobody has to see.
         let front = nova.desk.front();
         let terminal = terminal::under(nova, out, &label);
-        nova.act(|d| d.under_all(|d| d.go(front)));
+        nova.act(|d| {
+            d.under_all(|d| {
+                d.go(front);
+                // It took the place of an empty page.
+                if d.front() == View::Thing(terminal) {
+                    d.new_tab(nova_desk::Strip::Agent);
+                }
+            })
+        });
         let it = Change { at, agent, label, into, yes, terminal, signs_in: false, over: None, seen: false, then };
         nova.my::<Changes>().on = Some(it);
         looks(nova);
