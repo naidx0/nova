@@ -1128,7 +1128,13 @@ pub(crate) async fn keep(host: Arc<Host>) {
             Ok((all, lost))
         });
         first &= all.is_err();
-        let serves = host.outside.is_some() && host.write(Keep::Soon, |w| serves(w)).is_ok_and(|it| !it.is_empty());
+        let serves = host.write(Keep::Soon, |w| {
+            let serves = !serves(w)?.is_empty();
+            // Under the lock, so nothing begins between this look and the word that it has to wake.
+            host.may_serve.store(!serves && !w.all_kept::<String>(COMES)?.is_empty(), Ordering::Relaxed);
+            Ok(serves)
+        });
+        let serves = serves.unwrap_or_default();
         let (all, lost_now) = all.unwrap_or_default();
         if lost != lost_now {
             (lost, again) = (lost_now, Instant::now() + host.limits.paired);
@@ -1818,7 +1824,6 @@ impl Host {
         Ok(parts)
     }
 
-    /// Does what that computer wants, once.
     /// The computers that may not come in any more, though something here still works for them.
     fn shut_out(self: &Arc<Self>) -> Vec<HostId> {
         let Some(outside) = &self.outside else { return vec![] };
@@ -1826,6 +1831,7 @@ impl Host {
         all.into_iter().filter(|(_, who)| !outside.lets_in(who)).map(|it| it.0).collect()
     }
 
+    /// Does what that computer wants, once.
     async fn does_for(self: &Arc<Self>, from: &nova_model::Host, it: Wish) -> Result<Outcome> {
         let (id, kind) = (it.id, receipts(from.id));
         if let Some(before) = self.write(Keep::Soon, |w| w.kept::<Outcome>(&kind, id))? {

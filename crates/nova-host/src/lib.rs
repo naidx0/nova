@@ -336,6 +336,8 @@ struct Host {
     afar: Notify,
     /// There is one at all, so what a row says can matter to them.
     has_afar: AtomicBool,
+    /// Another computer can have something done here, and nothing of it works now. What begins wakes who looks after it.
+    may_serve: AtomicBool,
     /// The last use of each page and terminal that an agent opened, since this engine started.
     used: Mutex<HashMap<ThingId, opened::Last>>,
     changes: changes::Changes,
@@ -594,6 +596,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         answers: Notify::new(),
         afar: Notify::new(),
         has_afar: AtomicBool::new(false),
+        may_serve: AtomicBool::new(false),
         used: Mutex::default(),
         changes: changes::Changes::new(&folder, private),
         copying: Mutex::default(),

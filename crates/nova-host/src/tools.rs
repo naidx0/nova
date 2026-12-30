@@ -3225,8 +3225,8 @@ impl Host {
     /// waited for a thread that now rests or is gone gets what came of it.
     pub fn after(self: &Arc<Self>, core: &mut Core, news: News) {
         // Those that wait there write as well, so what only looked must not wake them.
-        let of_afar = !news.rows.is_empty() && self.has_afar.load(Ordering::Relaxed)
-            || news.kept.iter().any(|kind| afar::looks_at(kind));
+        let hears = self.has_afar.load(Ordering::Relaxed) || self.may_serve.load(Ordering::Relaxed);
+        let of_afar = !news.rows.is_empty() && hears || news.kept.iter().any(|kind| afar::looks_at(kind));
         core.late.push(news);
         self.tells_late(core);
         if of_afar {
