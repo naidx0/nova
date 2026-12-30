@@ -6,13 +6,14 @@ use std::rc::Rc;
 
 use nova_desk::{
     Desk, Sentence,
-    whence::{WAITS, WAITS_WHY, Whence},
+    whence::{Known, WAITS, WAITS_WHY, Whence},
     words,
 };
 use nova_model::MemoryId;
 use stencil_ui::{Document, Event, NodeId, ui};
 
 use super::itself::fill;
+use super::panels;
 use super::row::{self, Entry, WORDS, groups as drawn, way, ways};
 use super::{At, Field, Gone, Page, change, visit, wall, write, written};
 use crate::clock;
@@ -20,7 +21,11 @@ use crate::nova::Nova;
 use crate::press::{self, ends, hand, press, typing};
 
 /// Everything here in its groups, from top to bottom, as far as every typed word is in it.
-pub fn groups(d: &Desk, find: &str) -> Vec<(String, Vec<At>)> {
+pub fn groups(d: &Desk, find: &str, panel: Option<&Known>) -> Vec<(String, Vec<At>)> {
+    if find.trim().is_empty() {
+        let its = |of: &Known| (of.name().to_owned(), d.on_panel(of).iter().map(|it| At::Sentence(it.id)).collect());
+        return panel.map(its).into_iter().collect();
+    }
     let all = d.remembers(find).into_iter();
     all.map(|(of, rows)| (of.name().to_owned(), rows.into_iter().map(|it| At::Sentence(it.id)).collect())).collect()
 }
@@ -67,7 +72,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
                 Entry { id: "remember", name: "Find, or say what to remember", begins: &page.find, secret: false, types: Some(Rc::new(types)), enter: Rc::new(remember), leave: None }.draw(doc, at)
             }</div>
             if !words.is_empty() { <p class="centre-none">{words}</p> }
-            <div>{|doc: &mut Document, at| rows(doc, at, nova, page)}</div>
+            if typed { <div class="knows-page">{|doc: &mut Document, at| rows(doc, at, nova, page)}</div> } else if let Some(of) = &page.panel { {|doc: &mut Document, at| panels::opened(doc, at, nova, page, of)} } else { {|doc: &mut Document, at| panels::draw(doc, at, nova)} }
         </div>
     )
 }
@@ -102,7 +107,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Sentence) 
     let row = At::Sentence(id);
     let (here, open, waits) = (page.at == Some(row), page.open == Some(row), !it.counts());
     // Under the name of its project nobody needs to be told which one it is.
-    let apart = waits || d.came_lately(it);
+    let apart = waits || page.panel.as_ref().is_none_or(|it| *it == Known::New);
     let project = it.folder.as_deref().filter(|_| apart).map(|folder| d.project_name(folder));
     let mut line = d.whence(it, project);
     if open {

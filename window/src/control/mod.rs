@@ -24,6 +24,7 @@ pub mod may_one;
 #[cfg(test)]
 mod may_tests;
 mod memory;
+mod panels;
 pub mod now;
 #[cfg(test)]
 pub mod orchard;
@@ -220,6 +221,8 @@ pub struct Page {
     /// Words that one began to a question of an agent, or to Nova about a letter, by what they are about.
     begun: HashMap<String, String>,
     still: itself::Still,
+    /// Of what Nova knows this has the page.
+    panel: Option<nova_desk::whence::Known>,
     /// Agents that something is done with together.
     picked: Vec<ThingId>,
     /// Of the conversation that is open the letters that are, and those of which one sees what they repeat.
@@ -407,7 +410,7 @@ impl Page {
             List::Inbox => match self.only {
                 None | Some(Only::Waits | Only::Library | Only::Sent | Only::All) => vec![],
                 Some(Only::Works) => agents::groups(d),
-                Some(Only::Memory) => memory::groups(d, &self.find),
+                Some(Only::Memory) => memory::groups(d, &self.find, self.panel.as_ref()),
                 Some(Only::Done) => agents::lately(d),
             },
             _ => vec![],

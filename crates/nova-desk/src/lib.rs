@@ -85,6 +85,7 @@ mod usage;
 mod waits;
 pub mod went;
 pub mod whence;
+pub mod panels;
 pub mod words;
 
 pub use acts::LineNote;
@@ -387,6 +388,8 @@ pub(crate) struct Host {
     /// What takes it, as long as somebody looks at that.
     takes: takes::Heard,
     /// What Nova and its errands made there, once it has said so, and how it stood with them when that was asked for.
+    /// How often sessions were given what it remembers.
+    given: Option<nova_model::tools::Given>,
     library: Option<Vec<nova_model::Piece>>,
     library_of: Option<(usize, Ms)>,
     /// What the engine found there for these words.

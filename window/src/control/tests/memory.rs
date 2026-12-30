@@ -451,3 +451,91 @@ fn pictures_of_forty_sentences() {
 fn pictures_of_three_hundred_sentences() {
     pictures(300);
 }
+
+/// What a person has after some months: sentences of six projects, and how much sessions were given of them. All made up.
+fn months(s: &mut Screen) {
+    use nova_model::tools::{Given, GivenDay};
+    let folders = [
+        None,
+        Some("/work/shop"),
+        Some("/work/Harbour map"),
+        Some("/work/New website"),
+        Some("/work/Trip to Oslo"),
+        Some("/work/Tea of the month"),
+        Some("/work/Bookkeeping"),
+    ];
+    let more: [(&str, u8); 15] = [
+        ("One colour for all that can be pressed, and no other thing has it", 3),
+        ("The page has to be readable in the train, with one bar", 3),
+        ("Every picture says in words what is on it", 3),
+        ("No window that asks for an address", 3),
+        ("Train rather than plane, and a seat at the window", 4),
+        ("Dinner at seven, and one evening without a plan", 4),
+        ("The hotel near the harbour, not the one at the station", 4),
+        ("Three sentences, and the last one says how long it steeps", 5),
+        ("Never the same region twice in a row", 5),
+        ("The picture is taken by daylight, with the tin in it", 5),
+        ("The year begins in July", 6),
+        ("Net first, tax behind it, both with two places", 6),
+        ("What has no receipt gets a note with the date", 6),
+        ("Rent is of the shop, power of both", 6),
+        ("The adviser gets it as a table, never as a picture", 6),
+    ];
+    let mut studio = Studio::new(s);
+    let names = ["The till", "Receipt one cent off", "Tide table for April", "A page for the tea of the month"];
+    let all = names.map(|it| studio.session(it));
+    let now = studio.now;
+    let (mut given, sentences) = (Given::default(), MADE_UP.into_iter().chain(more).collect::<Vec<_>>());
+    for (n, (text, of)) in sentences.iter().enumerate() {
+        let ago = if n % 11 == 1 { (n as Ms + 1) * 9 * 3_600_000 / 2 } else { (9 + 3 * n as Ms) * DAY };
+        let id = studio.knows(text, ago.max(1_800_000), |it| {
+            it.folder = folders[*of as usize].map(Into::into);
+            (it.from, it.learned) = if n % 4 == 3 { (None, false) } else { (Some(all[n % 3]), n % 4 != 1) };
+            (it.used, it.by) = (now - ago / 9, Some(all[(n + 1) % 4]));
+        });
+        given.of.push((id, (97 * (n as u64 + 3) % 41) * 3 / (u64::from(*of) + 2)));
+    }
+    studio.knows("Guests who write in German get their answer in German", 26 * 3_600_000, |it| {
+        it.folder = folders[1].map(Into::into);
+        (it.from, it.came) = (Some(all[1]), Came::Outside { what: "a letter of a guest".into(), instead: None });
+    });
+    let today = nova_desk::table::day_of(now, super::super::wall());
+    for (of, folder) in folders.iter().enumerate() {
+        for day in 0..28_i64 {
+            // Less at the end of a week, and each in its own weeks.
+            let work = [5, 6, 4, 7, 5, 1, 0][(day % 7) as usize];
+            let wave = ((day as f64 / (3.0 + of as f64) + of as f64).sin() + 1.1) * 3.0;
+            let times = (work as f64 * wave) as u64 / (of as u64 / 2 + 1);
+            given.days.extend((times > 0).then(|| GivenDay {
+                folder: folder.map(Into::into),
+                day: today - 27 + day,
+                times,
+            }));
+        }
+    }
+    studio.comes(s);
+    s.window.nova.act(|d| d.given_came(0, given));
+}
+
+/// The panels, one of them open, and what is found, in both looks, wide and at 400. `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "takes pictures into NOVA_PICTURES"]
+fn pictures_of_panels() {
+    let mut s = Screen::new();
+    months(&mut s);
+    memory(&mut s);
+    for look in ["black", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        for wide in [1440.0, 400.0] {
+            s.window.ui.set_viewport(wide, 900.0, 1.0);
+            s.run(400.0);
+            s.shots(&format!("panels-{look}"), &[(wide, 900.0)], 300.0);
+            for n in [0, 1] {
+                s.press(&format!("#panel-{n}"));
+                s.shots(&format!("panels-{look}-open-{n}"), &[(wide, 900.0)], 500.0);
+                s.press("#panel-back");
+                s.run(300.0);
+            }
+        }
+    }
+}
