@@ -346,7 +346,10 @@ fn more(c: &mut Engine, front: Option<ThingId>, rng: &mut Rng) -> &'static str {
         }
         11 | 24..28 if id != other.id => {
             let (one, of) = if rng.one_in(2) { (id, other.id) } else { (other.id, id) };
-            c.change(one, |t| (t.from, t.inside) = (Some(of), rng.one_in(3)));
+            // One within its program is always newer than who asked for it, so no two of them hold each other.
+            let from = |id: ThingId| things.iter().find(|it| it.id == id).and_then(|it| it.from);
+            let round = std::iter::successors(Some(of), |id| from(*id)).take(64).any(|id| id == one);
+            c.change(one, |t| (t.from, t.inside) = (Some(of), rng.one_in(3) && !round));
             "a helper"
         }
         12 => {
