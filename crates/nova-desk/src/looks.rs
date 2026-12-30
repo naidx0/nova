@@ -69,9 +69,14 @@ impl Desk {
     /// it has not begun, and what is planned is no fact.
     pub fn where_it_ran(&self, id: ThingId) -> Option<(String, String)> {
         let it = self.thing(id)?;
-        match it.ran.last() {
-            Some(ran) => Some(self.names_of(&ran.host)),
-            None => (!it.busy()).then(|| (words::NOT_KNOWN.into(), words::NOT_KNOWN.into())),
+        match (it.ran.last(), self.works_on(it)) {
+            (Some(ran), Some(on)) if Some(ran.host.id) == it.on.as_ref().map(|it| it.host.id) => {
+                Some((on.name.into(), on.nick))
+            }
+            (Some(ran), _) => Some(self.names_of(&ran.host)),
+            // An older engine there wrote nothing down, or it has not begun. That it works there is known all the same.
+            (None, Some(on)) => Some((on.name.into(), on.nick)),
+            (None, None) => (!it.busy()).then(|| (words::NOT_KNOWN.into(), words::NOT_KNOWN.into())),
         }
     }
 
@@ -87,7 +92,7 @@ impl Desk {
         let h = self.host_of(of.0)?;
         let home = self.thing(of)?.ran.last().map(|it| it.host.id).or(self.hosts[h].id)?;
         let mut all = self.rows.kin(of).filter(|it| it.from == Some(of) && it.is_thread());
-        let begun: Vec<_> = all.by_ref().filter(|it| !it.busy() || !it.ran.is_empty()).collect();
+        let begun: Vec<_> = all.by_ref().filter(|it| !it.busy() || !it.ran.is_empty() || it.on.is_some()).collect();
         let there = |it: &&Thing| !it.ran.is_empty() && it.ran.iter().all(|it| it.host.id == home);
         let host = &begun.first()?.ran.first()?.host;
         if !begun.iter().all(there) {
