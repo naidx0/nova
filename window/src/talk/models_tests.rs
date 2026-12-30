@@ -533,7 +533,8 @@ fn in_each_half_the_box_says_at_once_what_was_chosen_there_with_all_seven() {
         let before = s.says(".pane.on .box .model .effort");
         s.press(here);
         s.run(500.0);
-        s.key(Key::Left, Modifiers::default());
+        // It stays when another model is chosen, so it is turned to where it is not yet.
+        s.key(if before == "Low" { Key::Right } else { Key::Left }, Modifiers::default());
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
         let after = s.says(".pane.on .box .model .effort");

@@ -615,7 +615,9 @@ fn list_seven(dir: &Path, without: &str) {
         let model = |n| json!({"name":format!("{label} {n}"), "efforts":["low", "high"], "usual":"high"});
         json!({"name":name, "label":label, "version":"1.0.0", "signed_in":name != without, "models":[model(1), model(2)]})
     };
-    std::fs::write(dir.join("agents.json"), json!(SEVEN.map(one)).to_string()).unwrap();
+    // In one step, so that nobody reads half of it.
+    std::fs::write(dir.join("agents.new"), json!(SEVEN.map(one)).to_string()).unwrap();
+    std::fs::rename(dir.join("agents.new"), dir.join("agents.json")).unwrap();
 }
 
 /// The engine dies before it hears the window. A new database at its address belongs to another host.
@@ -900,7 +902,16 @@ async fn a_model_chosen_on_the_phone_is_for_that_chat_until_one_press_makes_it_m
     let mut luck = 45;
     // The first one is mine, because nobody said another one.
     let (first, _) = new(&mut phone);
-    phone.until("their models", |v| v["model"][1] != "").await;
+    // Each program says its models by itself, and one of them is the last.
+    let all_said = async |phone: &mut Window| {
+        let said = |it: &nova_model::AgentInfo| !it.models.is_empty();
+        while !phone.desk.agents_at(0).is_some_and(|all| all.len() > SEVEN.len() && all.iter().all(said)) {
+            let down = phone.down.recv().await.unwrap();
+            phone.desk.hear("web", down);
+            phone.flush();
+        }
+    };
+    timeout(Duration::from_secs(20), all_said(&mut phone)).await.expect("the models of all seven");
     let mut own = json!(["Claude Code 1", "High"]);
     takes(&mut phone, &first, "Claude Code 1", 1);
     phone.press(json!({"action":"edit","thread":first,"text":"say Good morning"}));
@@ -944,8 +955,24 @@ async fn a_model_chosen_on_the_phone_is_for_that_chat_until_one_press_makes_it_m
     let lacks = phone.screen()["lacks"].clone();
     assert_eq!(lacks, Value::Null);
     list_seven(dir.path(), "opencode");
-    phone.desk.look_again();
-    let screen = phone.until("what is wrong", |v| v["lacks"].is_string()).await;
+    // While one of them is slow the answer is that of the look before: a window asks again, and so does this one.
+    let wrong = async |phone: &mut Window| {
+        loop {
+            phone.desk.look_again();
+            phone.flush();
+            let came = tokio::time::sleep(Duration::from_millis(50));
+            tokio::pin!(came);
+            while let Some(down) = tokio::select! { it = phone.down.recv() => it, () = &mut came => None } {
+                phone.desk.hear("web", down);
+                phone.flush();
+            }
+            let screen = phone.screen();
+            if screen["lacks"].is_string() {
+                return screen;
+            }
+        }
+    };
+    let screen = timeout(Duration::from_secs(20), wrong(&mut phone)).await.expect("what is wrong");
     assert_eq!((&screen["lacks"], &screen["model"]), (&json!("OpenCode is not signed in on that computer"), &own));
 }
 
