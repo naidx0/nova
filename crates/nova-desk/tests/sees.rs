@@ -4256,6 +4256,30 @@ fn what_its_agent_has_comes_back_only_when_nobody_read_it() {
     }
 }
 
+/// One press is enough to start a helper again that was set aside. When that message comes back unread, it can be pressed again.
+#[test]
+fn who_was_set_aside_can_start_again_until_its_session_is_told() {
+    for read in [false, true] {
+        let (mut w, t, run) = at_work(true, true);
+        let space = w.all[0].spaces()[0];
+        let helper = w.all[0].thread(space, "Tests");
+        w.all[0].change(helper, |it| {
+            (it.from, it.inside, it.mark, it.without) = (Some(t), true, Mark::Stopped, true);
+        });
+        w.app.desk.go(View::Thing(t));
+        w.rest();
+        assert!(w.app.desk.can_start_again(helper));
+        w.app.desk.again(helper);
+        assert!(!w.app.desk.can_start_again(helper), "from the press on");
+        w.act();
+        w.rest();
+        assert!(!w.app.desk.can_start_again(helper), "its engine has it");
+        let sent = if read { Sent::Taken } else { Sent::TakenBack };
+        becomes(&mut w, t, &nova_model::starts_again("Tests", true), run, sent, Some(2));
+        assert_eq!(w.app.desk.can_start_again(helper), !read);
+    }
+}
+
 /// It says so in the talk. The message is as it was, and one can want it back again.
 #[test]
 fn what_could_not_be_taken_back_stays_and_can_be_wanted_back_again() {
