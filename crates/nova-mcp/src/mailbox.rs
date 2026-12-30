@@ -15,10 +15,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     io::{self, BufRead, BufReader, Read, Write},
-    net::{TcpStream, ToSocketAddrs},
+    net::{SocketAddr, TcpStream, ToSocketAddrs},
     process::ExitCode,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
 
@@ -118,15 +118,51 @@ pub(crate) fn own(host: &str) -> bool {
     host == "localhost" || host.parse().is_ok_and(|ip: std::net::IpAddr| ip.is_loopback())
 }
 
-fn connect_to<T, I: Iterator<Item = std::net::SocketAddr>>(
+/// Only the socket is retried. No login or mail command has been sent yet.
+fn connect_to<T, I: Iterator<Item = SocketAddr>>(
     to: &str,
-    resolve: impl FnMut() -> io::Result<I>,
-    mut connect: impl FnMut(&std::net::SocketAddr, Duration) -> io::Result<T>,
+    mut resolve: impl FnMut() -> io::Result<I>,
+    mut connect: impl FnMut(&SocketAddr, Duration) -> io::Result<T>,
 ) -> Came<T> {
-    let silent = || Fault::No(format!("Nothing answers at {to}."));
-    let mut resolve = resolve;
-    let mut all = resolve().map_err(|_| silent())?;
-    all.find_map(|at| connect(&at, PATIENCE / 2).ok()).ok_or_else(silent)
+    use io::ErrorKind as Kind;
+    let missing = || Fault::No(format!("Could not find {to}. Check your network and try again."));
+    let found = resolve().or_else(|why| match why.kind() {
+        Kind::InvalidInput | Kind::NotFound | Kind::PermissionDenied => Err(why),
+        _ => resolve(),
+    });
+    let mut addresses: Vec<_> = found.map_err(|_| missing())?.collect();
+    let first = addresses.first().ok_or_else(missing)?;
+    // A broken route can leave several IPv6 addresses silent while IPv4 works, or the other way around.
+    let other = addresses.iter().position(|at| at.is_ipv4() != first.is_ipv4());
+    if let Some(index) = other {
+        addresses[1..=index].rotate_right(1);
+    }
+    let began = Instant::now();
+    let mut last = Kind::TimedOut;
+    for (i, at) in addresses.iter().enumerate() {
+        let left = PATIENCE.saturating_sub(began.elapsed());
+        if left.is_zero() {
+            last = Kind::TimedOut;
+            break;
+        }
+        let wait = if i == 0 && other.is_some() { Duration::from_secs(2) } else { PATIENCE / 2 };
+        match connect(at, left.min(wait)) {
+            Ok(wire) => return Ok(wire),
+            Err(why) => last = why.kind(),
+        }
+    }
+    let words = match last {
+        Kind::PermissionDenied => format!("The connection to {to} was blocked. Check your network settings."),
+        Kind::ConnectionRefused => format!("{to} refused the connection. Try again later."),
+        Kind::TimedOut | Kind::WouldBlock => {
+            format!("The connection to {to} timed out. Check your network and try again.")
+        }
+        Kind::NetworkUnreachable | Kind::HostUnreachable => {
+            format!("No route to {to}. Check your network and try again.")
+        }
+        _ => format!("Nothing answers at {to}. Check your network and try again."),
+    };
+    no(words)
 }
 
 fn dial(to: &str) -> Came<TcpStream> {
@@ -1086,7 +1122,6 @@ fn check(mailbox: &mut Mailbox) -> Came<()> {
 mod tests {
     use super::*;
     use std::io::ErrorKind;
-    use std::net::SocketAddr;
 
     const MAIL: &str = "imap.example:993";
 
@@ -1108,14 +1143,18 @@ mod tests {
 
     #[test]
     fn mail_tries_the_other_address_family_before_waiting_on_two_silent_addresses() {
-        let addresses: [SocketAddr; 3] = ["[2001:db8::1]:993", "[2001:db8::2]:993", "192.0.2.1:993"]
-            .map(|s| s.parse().unwrap());
+        let addresses: [SocketAddr; 3] =
+            ["[2001:db8::1]:993", "[2001:db8::2]:993", "192.0.2.1:993"].map(|s| s.parse().unwrap());
         for order in [addresses, [addresses[2], addresses[0], addresses[1]]] {
             let mut tried = vec![];
-            let answer = connect_to(MAIL, || Ok(order.into_iter()), |at, wait| {
-                tried.push((*at, wait));
-                if at.is_ipv4() { Ok(7) } else { Err(io::Error::from(ErrorKind::TimedOut)) }
-            });
+            let answer = connect_to(
+                MAIL,
+                || Ok(order.into_iter()),
+                |at, wait| {
+                    tried.push((*at, wait));
+                    if at.is_ipv4() { Ok(7) } else { Err(io::Error::from(ErrorKind::TimedOut)) }
+                },
+            );
             assert_eq!(answer.unwrap(), 7);
             if order[0].is_ipv6() {
                 assert_eq!(tried.len(), 2);
