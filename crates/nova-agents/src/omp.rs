@@ -312,6 +312,9 @@ async fn switched_off(program: &Program, folder: &Path) -> Vec<Value> {
 /// What Nova has a place of its own for. It would not hear that the model is another one now.
 const OF_NOVA: [&str; 4] = ["model", "switch", "modelpreset", "session"];
 
+/// Its helpers run without a question, whatever its own talk may do (its `docs/approval-mode.md`).
+const ALONE: &str = "Start another agent? It asks nobody before it runs a command.";
+
 /// The end of the choice that keeps a yes until the program ends.
 const FOR_THE_TALK: &str = "for this session";
 /// Its tool for a browser of its own.
@@ -1028,7 +1031,12 @@ impl Speaks {
                 };
                 let tool = if own { Tool::Other(words::ITS_OWN.into()) } else { theirs().unwrap_or(about.0.clone()) };
                 desk.site = self.site(&tool, line);
-                desk.leave(key(id), about, always, &words::one_line(&title, 200), wants, line.clone());
+                let why = words::one_line(&title, 200);
+                if about.0 != Tool::Agent {
+                    return desk.leave(key(id), about, always, &why, wants, line.clone());
+                }
+                let kind = AskKind::Permission { tool: about.0, target: about.1, always };
+                desk.ask(key(id), kind, ALONE.into(), &why, wants, line.clone());
             }
             "select" => {
                 let choice = |(at, label): (usize, &Value)| Choice {
