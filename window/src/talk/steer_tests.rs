@@ -368,3 +368,41 @@ fn film_of_a_pending_message() {
         s.shot(&format!("frame-{i:03}"));
     }
 }
+
+fn waiting_above_the_box() -> Screen {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(860.0, 600.0, 1.0);
+    let lines: Vec<_> = (0..40).map(|i| format!("Result {i}")).collect();
+    s.say(&format!("say {}\nhold\nfree Left, Right", lines.join("\\n\\n")));
+    s.until("the last result", |s| s.says(".answer").contains("Result 39"));
+    s.types("Check the first one");
+    key(&mut s, Key::Enter, CTRL);
+    s.until("queued", |s| s.says(".waits-says").contains("Check the first one"));
+    s.run(1200.0);
+    s
+}
+
+#[test]
+fn a_later_question_leaves_the_pending_bubble_in_sight() {
+    let mut s = waiting_above_the_box();
+    s.goes_on("go");
+    s.until("asked", |s| !s.all(".question").is_empty());
+    s.run(600.0);
+    let line = s.rect(s.one(".waits-says"));
+    let question = s.rect(s.one(".question"));
+    assert!(line[1] + line[3] <= question[1], "{line:?} covered by {question:?}");
+}
+
+#[test]
+fn up_from_earlier_words_shows_the_pending_edit_above_the_box() {
+    let mut s = waiting_above_the_box();
+    s.wheel(".talk-scroll", -900.0);
+    s.run(500.0);
+    let box_top = s.rect(s.one(".box"))[1];
+    assert!(s.rect(s.one(".waits-says"))[1] > box_top);
+    key(&mut s, Key::Up, NONE);
+    s.until("editing", |s| s.typed(".waits-field") == "Check the first one");
+    s.run(500.0);
+    let edit = s.rect(s.one(".waits-edit"));
+    assert!(edit[1] >= s.rect(s.one(".talk-scroll"))[1] && edit[1] + edit[3] <= box_top, "{edit:?} above {box_top}");
+}
