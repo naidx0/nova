@@ -10,8 +10,9 @@ export default omp => {
 		delete process.env.XAI_API_KEY;
 	});
 	// A command goes on behind the turn after a minute, and ended after five when its model asked for no time. An hour is the
-	// most that OMP counts. A smaller `tools.maxTimeout` of the person still wins. A service has no such time, and one in a
-	// terminal of its own stays in front.
+	// most that OMP counts. Not without an end: Nova does not find each of them in the list of what runs, say one behind a
+	// `cd`, and then nobody could stop it. A smaller `tools.maxTimeout` of the person still wins. A service has no such time,
+	// and one in a terminal of its own stays in front.
 	omp.on("tool_call", ({ toolName, input }) => {
 		if (toolName !== "bash" || input.timeout !== undefined || input.name || input.pty) return;
 		return { input: { ...input, timeout: 3600 } };

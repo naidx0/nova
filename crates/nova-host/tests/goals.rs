@@ -43,9 +43,13 @@ impl Shed {
     /// A project in which the person has something that is in no commit, and an agent that will do this.
     async fn open(script: &str) -> Self {
         let room = tempfile::tempdir().unwrap();
+        fs::create_dir(room.path().join("nova")).unwrap();
+        Self::by(room, script, Engine::start).await
+    }
+
+    async fn by(room: tempfile::TempDir, script: &str, starts: fn(&std::path::Path) -> Engine) -> Self {
         let (home, at) = (room.path().join("nova"), room.path().join("shed"));
-        fs::create_dir(&home).unwrap();
-        let host = Engine::start(&home);
+        let host = starts(&home);
         let w = Window::open(&home);
         let mut shed = Self { host, w, it: ThingId::new(), room };
         fs::create_dir(&at).unwrap();
@@ -534,6 +538,77 @@ async fn two_sessions_in_one_project_measure_one_at_a_time() {
         assert_eq!(shed.goal().is, Stage::Done, "{:?}", shed.checks());
         assert_eq!(shed.checks().len(), 1);
     }
+}
+
+/// Never ends, and says in a file that it is still there.
+fn ticks() -> &'static str {
+    if cfg!(windows) {
+        "for /l %i in (1,0,2) do @(echo here>>ticks & ping -n 2 127.0.0.1 >nul)"
+    } else {
+        "while :; do echo here >> ticks; sleep 0.2; done"
+    }
+}
+
+/// A long check is no fault: it runs until it is done or until a press. After a while the next goal is decided beside it.
+#[tokio::test]
+async fn a_long_check_goes_on_and_another_goal_is_decided_beside_it() {
+    let room = tempfile::tempdir().unwrap();
+    fs::create_dir(room.path().join("nova")).unwrap();
+    let mut shed = Shed::by(room, &goal(ticks(), "", &[]), Engine::quick).await;
+    let (long, short) = (shed.it, ThingId::new());
+    let before = nova_store::now();
+    shed.begins("the long one").await;
+    shed.until("since when it runs", |g| g.since.is_some()).await;
+    let since = shed.goal().since.unwrap();
+    assert!((before..=nova_store::now()).contains(&since), "{since} is not since {before}");
+
+    let workspace = shed.w.thing(long).workspace;
+    let kind = Kind::Thread { pick: Some(pick("fine")) };
+    shed.w.ok(Act::Make { id: short, workspace, kind, name: None }).await;
+    shed.w.look_at(short).await;
+    shed.plays(&goal("exit 0", "", &[]));
+    shed.it = short;
+    shed.begins("the short one").await;
+    shed.until("it is decided", |g| g.over()).await;
+    assert_eq!((shed.goal().is, shed.goal().since), (Stage::Done, None));
+
+    shed.it = long;
+    assert_eq!((shed.goal().is, shed.goal().since), (Stage::Works, Some(since)), "it goes on");
+    assert!(shed.checks().is_empty());
+    shed.w.ok(Act::Stop { thing: long }).await;
+    shed.until("it is stopped", |g| g.is == Stage::Stopped && g.since.is_none()).await;
+    shed.w.wait(500).await;
+    let ticks = || read(shed.copy("ticks")).lines().count();
+    let was = ticks();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(was > 0 && ticks() == was, "it still runs");
+}
+
+/// What the person says goes before it, and then it runs from the start: the time does, too.
+#[tokio::test]
+async fn a_check_that_gave_way_runs_since_it_began_again() {
+    let mut shed = Shed::open(&goal(ticks(), "", &[])).await;
+    let it = shed.it;
+    shed.begins("the long one").await;
+    shed.until("since when it runs", |g| g.since.is_some()).await;
+    let since = shed.goal().since;
+    shed.w.say(it, "sleep 1500\nsay Hello").await;
+    shed.until("it runs no more", |g| g.since.is_none()).await;
+    shed.until("it runs again", |g| g.since.is_some()).await;
+    assert!(shed.goal().since > since, "{:?}", shed.goal());
+}
+
+/// One that hangs ends after a day, and the agent hears why.
+#[tokio::test]
+async fn a_check_that_hangs_ends_after_a_day() {
+    let room = tempfile::tempdir().unwrap();
+    fs::create_dir(room.path().join("nova")).unwrap();
+    fs::write(room.path().join("nova/hasty"), "").unwrap();
+    let mut shed = Shed::by(room, &goal(ticks(), "", &["hold"]), Engine::quick).await;
+    shed.begins("the long one").await;
+    shed.until("the next turn", |g| g.turn == 1).await;
+    let all = shed.checks();
+    assert_eq!((all.len(), &*all[0].out), (1, "It ran for 24 hours, so Nova ended it."), "{all:?}");
 }
 
 #[cfg(unix)]
