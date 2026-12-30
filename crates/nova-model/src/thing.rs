@@ -82,6 +82,9 @@ pub struct Thing {
     pub touched: Ms,
     /// The thread whose agent started it.
     pub from: Option<ThingId>,
+    /// It works on this other computer. Nothing: on the one that says this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<Box<crate::afar::On>>,
     /// A helper within the program of `from`. It is a session to look into: nobody can write to it, it stands in no list,
     /// and it ends with that program. The call that started it has its id.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -296,6 +299,7 @@ impl Thing {
             made,
             touched: made,
             from: None,
+            on: None,
             inside: false,
             call: None,
             without: false,

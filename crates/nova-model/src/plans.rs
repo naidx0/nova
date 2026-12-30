@@ -44,6 +44,13 @@ pub struct Plan {
     pub made: Ms,
 }
 
+/// Another computer. It is known by its id: the name is what it was called when the step was written.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Elsewhere {
+    pub host: crate::HostId,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     pub id: StepId,
@@ -62,6 +69,9 @@ pub struct Step {
     /// Its helper works in a copy of the project that nobody else is in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub copy: bool,
+    /// Its helper works on this other computer of the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<Elsewhere>,
     pub state: State,
     /// Start was pressed with this in it: it begins as soon as nothing holds it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -332,6 +342,7 @@ impl Step {
             by: By::Here,
             folder: String::new(),
             copy: false,
+            on: None,
             state: State::Todo,
             due: false,
             then: None,

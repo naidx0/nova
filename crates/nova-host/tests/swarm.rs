@@ -87,6 +87,8 @@ fn start(name: &str, agent: &str) -> Want {
         alone: false,
         copy: false,
         part: Some("All of it".into()),
+        computer: None,
+        bring: false,
     }
 }
 
@@ -875,7 +877,11 @@ async fn an_order_that_goes_once_more_is_never_a_command() {
         panic!()
     };
     let words = "/share it".into();
-    boss.uses(&mut w, Want::Start { words, name, agent, model, effort, project, alone, copy, part }).await;
+    boss.uses(
+        &mut w,
+        Want::Start { words, name, agent, model, effort, project, alone, copy, part, computer: None, bring: false },
+    )
+    .await;
     w.wait(300).await;
     a.slow.store(0, SeqCst);
     let mut p = programs.next().await;

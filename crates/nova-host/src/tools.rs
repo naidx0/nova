@@ -2276,7 +2276,9 @@ impl Host {
     }
 
     fn start_other(self: &Arc<Self>, who: WindowCall<'_>, want: Want) -> Result<String> {
-        let Want::Start { words: text, name, agent, model, effort, project, alone, copy, part } = want else {
+        let Want::Start { words: text, name, agent, model, effort, project, alone, copy, part, computer: _, bring: _ } =
+            want
+        else {
             return refuse(NoCode::Invalid, "This is not a start.");
         };
         let new = ThingId(who.call);
