@@ -195,3 +195,112 @@ async fn nobody_switches_the_model_of_a_session_that_is_no_helper_of_theirs() {
     assert_eq!((d.chosen(other), d.chosen(mine)), (of("claude", "opus", None), of("claude", "opus", None)));
     assert_eq!((d.w.ends(other).len(), d.w.ends(mine).len()), (0, 1), "nobody heard a word");
 }
+
+#[tokio::test]
+async fn one_short_answer_says_which_agents_models_efforts_and_limits_there_are() {
+    let mut agents = listed();
+    agents[0]["models"] = json!([{"name": "claude-opus-5-6", "efforts": ["low", "high"]}, "haiku"]);
+    agents[3]["signed_in"] = json!(false);
+    agents[5]["version"] = Value::Null;
+    let mut d = Desk::new(&agents).await;
+    for (agent, model, used) in [("claude", "haiku", "used 300 42 125"), ("codex", "opus", "used 10080 100 125")] {
+        let id = d
+            .starts(
+                &format!("Plan {model}"),
+                json!({"words": format!("{used}\nsay ok"), "agent": agent, "model": model}),
+            )
+            .await;
+        d.w.until("it is done", |w| !w.busy(id) && w.ends(id).len() == 1).await;
+    }
+    let said = d.uses("find", json!({"words": "agents and models"})).await;
+    let models = "opus (low, medium, high); sonnet (low, medium, high); haiku";
+    for line in [
+        "claude (Claude Code), plan max: 42 % of 5 h used, new in 2 h",
+        "claude-opus-5-6 (low, high) $4 in, $20 out; haiku",
+        "codex (Codex), plan max: used up, new in 2 h",
+        models,
+        "antigravity (Antigravity): nobody knows what is used",
+        "grok (Grok Build): signed out",
+        "devin (Devin): not on this computer",
+        "opencode (OpenCode): nobody knows what is used",
+    ] {
+        assert!(said.lines().any(|it| it == line), "{line} is not in\n{said}");
+    }
+    assert!(!said.contains("$0") && !said.contains(" 0 %"), "{said}");
+    assert_eq!(said.lines().filter(|it| *it == models).count(), 4, "not of who cannot work: {said}");
+    assert!(said.len() < 1_300, "{} letters: {said}", said.len());
+    // Only one of them.
+    let one = d.uses("find", json!({"words": "Claude Code models"})).await;
+    assert!(one.contains("claude-opus-5-6") && !one.contains("codex"), "{one}");
+    // A word that stands in many files and names is looked for, and it hears how to ask for the other.
+    let all = d.uses("find", json!({"words": "models"})).await;
+    assert!(!all.contains("(Claude Code)") && all.contains("`find` with \"agents and models\""), "{all}");
+}
+
+/// A long list is cut, and who asks for one agent gets all of its models.
+#[tokio::test]
+async fn an_agent_with_a_hundred_models_does_not_fill_the_answer() {
+    let mut agents = listed();
+    agents[6]["models"] = (0..100).map(|n| json!(format!("maker/model-{n}"))).collect();
+    let mut d = Desk::new(&agents).await;
+    let said = d.uses("find", json!({"words": "agents and models"})).await;
+    assert!(said.contains("maker/model-11; and 88 more, `find` with \"opencode models\""), "{said}");
+    let said = d.uses("find", json!({"words": "opencode models"})).await;
+    assert!(said.contains("maker/model-99"), "{said}");
+}
+
+#[tokio::test]
+async fn the_line_of_a_helper_and_the_answer_to_start_name_its_model() {
+    let mut d = Desk::new(&listed()).await;
+    let given = json!({"name": "Till", "words": "hold\nsay ok", "agent": "claude", "model": "opus", "effort": "low"});
+    let said = d.uses("start", given).await;
+    assert!(said.starts_with("Started ") && said.contains(" as your helper with claude opus low."), "{said}");
+    let till = d.w.things.values().find(|it| it.name == "Till").unwrap().id;
+    d.w.until("it works", |w| w.thing(till).at_it.is_some()).await;
+    let row = |said: &str| said.lines().find(|it| it.contains("Till")).unwrap().to_owned();
+    let said = d.uses("find", json!({})).await;
+    assert!(row(&said).contains("| claude opus low |"), "{said}");
+    // One that waits for its end is named as well.
+    d.uses("say", json!({"to": "Till", "model": "codex sonnet high"})).await;
+    let said = d.uses("find", json!({})).await;
+    assert!(row(&said).contains("| claude opus low, then codex sonnet high |"), "{said}");
+    std::fs::write(d.folder.path().join("go"), "").unwrap();
+    d.w.until("it is done", |w| !w.busy(till)).await;
+    let said = d.uses("find", json!({"words": "Till"})).await;
+    assert!(row(&said).contains("| codex sonnet high |"), "{said}");
+}
+
+/// `start` takes the names that people have for an agent and a model.
+#[tokio::test]
+async fn a_helper_starts_with_what_people_call_its_agent_and_model() {
+    let mut agents = listed();
+    agents[0]["models"] = json!([
+        {"name": "claude-opus-5-6[1m]", "label": "Opus 5.6 (1M context)", "efforts": ["low", "high"]},
+        {"name": "claude-opus-5-6", "label": "Opus 5.6", "efforts": ["low", "high"]},
+        {"name": "claude-sonnet-5-6", "label": "Sonnet 5.6", "efforts": ["low", "high"]}
+    ]);
+    agents[1]["models"] = json!([{"name": "gpt-6-sol", "label": "GPT 6 Sol", "efforts": ["low", "high"]}]);
+    let mut d = Desk::new(&agents).await;
+    let opus = |effort| of("claude", "claude-opus-5-6", effort);
+    for (n, (given, is)) in [
+        (json!({"agent": "Claude Code", "model": "Opus 5.6"}), opus(None)),
+        (json!({"agent": "claude", "model": "opus high"}), opus(Some("high"))),
+        (json!({"agent": "Claude Code", "model": "Opus", "effort": "High"}), opus(Some("high"))),
+        (json!({"agent": "opus"}), opus(None)),
+        (json!({"agent": "Codex CLI", "model": "sol"}), of("codex", "gpt-6-sol", None)),
+        (json!({"model": "sol low"}), of("codex", "gpt-6-sol", Some("low"))),
+        (json!({"agent": "Grok", "model": "Sonnet"}), of("grok", "sonnet", None)),
+        (json!({"agent": "Open Code", "model": "haiku"}), of("opencode", "haiku", None)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut more = json!({"words": "say ok"});
+        more.as_object_mut().unwrap().extend(given.as_object().unwrap().clone());
+        let id = d.starts(&format!("Helper {n}"), more).await;
+        assert_eq!(d.chosen(id), is, "{given}");
+        d.w.until("it is done", |w| !w.busy(id) && w.ends(id).len() == 1).await;
+    }
+    let said = d.uses("start", json!({"name": "None", "words": "say ok", "agent": "Copilot"})).await;
+    assert!(said.contains("There is no agent Copilot here. There are: pretend, claude, codex"), "{said}");
+}
