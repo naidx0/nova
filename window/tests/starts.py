@@ -1,9 +1,9 @@
 """How long Nova takes to its first true picture on Windows, and from a key to the picture, on a desktop that nobody sees.
 
-    python window/tests/starts.py <nova-window.exe with --features measure> [the one before it] [--rounds 20] [--why] [--budget] [--proof]
+    python window/tests/starts.py <nova-window.exe with --features measure> [the one before it] [a third] [--rounds 20] [--why] [--budget] [--proof]
 
 Everything is made up: a folder of its own for each program, a pretended agent, 0 and 2,000 sessions. With two programs each round
-starts both, and who begins changes. Two computers are never compared, and neither are two runs. Milliseconds, each from the
+starts each, and who begins changes. Two computers are never compared, and neither are two runs. Milliseconds, each from the
 start of the process:
 
     main hooks frame ...  the marks of the kit (`stencil_window::perf`): `frame` is when the first picture was handed over
@@ -18,7 +18,8 @@ to show it, and from a key to the picture, for which a window waits for a screen
 
 `cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
-`--budget`: red when the first one is a tenth slower than the one before it.
+`--budget`: red when the first one is a tenth slower than the one before it, to the first picture or to the true one, or when its
+first picture is less often the true one.
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
@@ -30,6 +31,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from hidden import Control, Window, user
 
 MARKS = ["main", "card", "driver", "gpu", "gpu_warm", "boot", "window", "gpu_joined", "renderer", "attached", "hooks", "frame", "interactive"]
+# What the thread that draws waits for before `main` is waited for by nobody who has the window that people get.
+NO_WAIT = 150
 SHOWN = ["main", "boot", "window", "hooks", "frame", "seen", "true", "cpu", "MB"]
 # A tenth slower has to be red each time and not every second time, so the line is where the same program never comes.
 TOO_SLOW = 1.05
@@ -144,6 +147,8 @@ class Program:
             row = {"main": base + launch.get("main", 0), **{it: base + launch[it] for it in MARKS[1:] if it in launch}, "seen": win.seen, "cpu": win.cpu}
             row["true"] = next(t for n, (t, _) in enumerate(shots) if all(apart(it, last) < SAME for _, it in shots[n:]))
             row["first"] = apart(shots[0][1], last)
+            row["at once"] = row["true"] == shots[0][0]
+            if kind.startswith("cold") and row["main"] > NO_WAIT: raise SystemExit(f"NOT AS PEOPLE HAVE IT: this program waits {row['main']:.0f} ms before it begins with its window")
             row["MB"] = psutil.Process(win.pid).memory_info().private / 1e6
             # Painted: many colours. Content: what a person writes into is there. The same window: no other came instead.
             colours = len(last.resize((160, 100)).getcolors(20000) or [0] * 20000)
@@ -316,7 +321,8 @@ def turns(programs, kinds, rounds, held={}):
     for kind in kinds:
         programs[0].slowed = held.get(kind, 0)
         for turn in range(rounds):
-            for it in programs if turn % 2 else programs[::-1]:
+            first = turn % len(programs)
+            for it in programs[first:] + programs[:first]:
                 at = f"cold-{it.count + 1}" if kind == "cold" else kind
                 row = it.measures(at, kind != "cold")
                 if kind == "cold": shutil.rmtree(it.at / at, ignore_errors=True)
@@ -335,7 +341,10 @@ def slower(rows, kinds):
             now, was = ([it[key] for it in rows[kind, name]] for name in ("this", "before"))
             ratio = middle(a / b for a, b in zip(now, was))
             print(f"{kind:10} {key:6} {middle(was):7.0f} before, {middle(now):7.0f} now: {ratio:.3f}")
-            if key == "frame" and ratio > TOO_SLOW: bad.append(f"{kind}: {ratio:.2f} times as long to the first picture")
+            if ratio > TOO_SLOW: bad.append(f"{kind}: {ratio:.2f} times as long to the {'first' if key == 'frame' else 'true'} picture")
+        now, was = (sum(it["at once"] for it in rows[kind, name]) for name in ("this", "before"))
+        print(f"{kind:10} the first picture is the true one in {was} before, {now} now, of {len(rows[kind, 'this'])}")
+        if now < was * .8: bad.append(f"{kind}: the first picture is true in {now} starts, and it was in {was}")
     return bad
 
 
@@ -348,7 +357,7 @@ def same_picture(out, kinds):
 
 def main():
     ask = argparse.ArgumentParser()
-    ask.add_argument("exes", nargs="+", type=pathlib.Path)
+    ask.add_argument("exes", nargs="+", type=pathlib.Path, help="up to three; the third one stands in the table only")
     # With 10 the budget was wrong once in a hundred times, with 20 not once in a thousand.
     ask.add_argument("--rounds", type=int, default=20)
     ask.add_argument("--why", action="store_true")
@@ -361,7 +370,7 @@ def main():
     os.environ["STARTS_OUT"] = str(out)
     room = pathlib.Path(tempfile.mkdtemp(prefix="starts-"))
     if ask.proof: ask.exes = ask.exes[:1] * 2
-    kinds, names = ask.kinds.split(","), ["this", "before"][:len(ask.exes)]
+    kinds, names = ask.kinds.split(","), ["this", "before", "third"][:len(ask.exes)]
     programs = [Program(exe.resolve(), name, room) for exe, name in zip(ask.exes, names)]
     if not SCREEN: print("NO SCREEN: session 0. The card draws, nothing is shown, and no key is measured")
     print(f"{psutil.cpu_count()} processors, {psutil.virtual_memory().total >> 30} GB, rounds {ask.rounds}, " + ", ".join(f"{name} {exe.stat().st_size / 1e6:.1f} MB" for name, exe in zip(names, ask.exes)), flush=True)
@@ -391,8 +400,8 @@ def main():
                 print(f"keys {it.name}", {side: [round(n, 1) for n in them] for side, them in got.items()}, flush=True)
         table(rows, names)
         (out / "rows.json").write_text(json.dumps([[*key, them] for key, them in rows.items()]))
-        bad = slower(rows, kinds) if len(programs) == 2 else []
-        if len(programs) == 2: same_picture(out, kinds)
+        bad = slower(rows, kinds) if len(programs) > 1 else []
+        if len(programs) > 1: same_picture(out, kinds)
         if ask.why:
             why(programs[0], ask.exes[0].resolve(), "warm")
         if ask.budget and bad: raise SystemExit("TOO SLOW: " + "; ".join(bad))
