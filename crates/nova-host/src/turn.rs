@@ -1125,7 +1125,9 @@ impl Worker {
     async fn let_go_and_say(&mut self) {
         let (host, thing) = (self.host.clone(), self.thing);
         let was = host.left_by(thing).await;
-        crate::loops::held(&host, "rests", || thing.to_string());
+        if self.is_wanted() {
+            return;
+        }
         let Some(live) = &self.live else { return };
         let label = host.label_of(&live.agent);
         let Some(session) = self.lets_go() else { return };
@@ -1159,12 +1161,16 @@ impl Worker {
                 return Instant::now() + host.limits.wakes;
             }
         }
-        crate::loops::held(&host, "rests", || thing.to_string());
-        // To ask takes a moment, and meanwhile somebody can have come, or it can have begun by itself.
-        if self.orders.is_empty() && self.live.as_ref().is_some_and(|live| live.session.events.is_empty()) {
+        if self.live.is_some() && !self.is_wanted() {
             self.let_go();
         }
         Instant::now()
+    }
+
+    /// To ask the system takes a moment, and meanwhile somebody can have come, or the program can have begun by itself.
+    fn is_wanted(&self) -> bool {
+        crate::loops::held(&self.host, "rests", || self.thing.to_string());
+        !self.orders.is_empty() || self.live.as_ref().is_some_and(|live| !live.session.events.is_empty())
     }
 
     /// The same for somebody who waits until it is gone: see `Session::ends`.
