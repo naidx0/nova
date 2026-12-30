@@ -568,24 +568,18 @@ fn send_during_first_save(saved: &str, fresh: &str, restart: bool) {
     assert_eq!(w.kept(), [fresh]);
 }
 
+/// Also when it is the beginning of what was sent, or just what was saved, or the window starts anew in between.
 #[test]
-fn unrelated_typing_after_send_survives_the_first_save_receipt() {
-    send_during_first_save("Check the price", "Open tomorrow?", false);
-}
-
-#[test]
-fn a_fresh_prefix_after_send_survives_the_first_save_receipt() {
-    send_during_first_save("Check the price", "Check", false);
-}
-
-#[test]
-fn a_fresh_prefix_matching_the_unanswered_save_survives_send() {
-    send_during_first_save("Check", "Check", false);
-}
-
-#[test]
-fn a_fresh_prefix_after_send_survives_restart_before_both_receipts() {
-    send_during_first_save("Check the price", "Check", true);
+fn what_is_typed_after_send_survives_the_first_save_receipt() {
+    for (saved, fresh, restart) in [
+        ("Check the price", "Open tomorrow?", false),
+        ("Check the price", "Check", false),
+        ("Check", "Check", false),
+        ("Check the price", "Check", true),
+    ] {
+        println!("{saved:?} was saved, then {fresh:?}, restart {restart}");
+        send_during_first_save(saved, fresh, restart);
+    }
 }
 
 #[test]

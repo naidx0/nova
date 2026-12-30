@@ -226,9 +226,11 @@ fn what_was_made_before_is_known_from_the_talks() {
 #[test]
 fn one_word_in_ten_thousand_is_found_at_once() {
     let (_folder, mut store) = place();
+    // Only the clock needs all of them, and a debug build does not ask it. Week 77 is older than the 200 a window has.
+    let many = if cfg!(debug_assertions) { 300 } else { 10_000 };
     store
         .write(Keep::Soon, |w| {
-            (0..10_000).try_for_each(|n| {
+            (0..many).try_for_each(|n| {
                 w.makes(
                     &n.to_string(),
                     new(&format!("sheet {n}.md"), &format!("Prices of week {n} for tea and cups"), n),
