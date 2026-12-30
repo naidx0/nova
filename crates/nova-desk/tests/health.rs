@@ -1672,7 +1672,7 @@ fn a_check_and_the_list_say_the_same_version_whichever_came_last() {
 }
 
 /// Somebody is signed in before and after. Only whose models it has tells that there is one more plan, and the list of all is
-/// asked for once because of that.
+/// asked for once because of that. An engine from before does not say whose, so every look at it asked for the list.
 #[test]
 fn one_more_plan_of_omp_brings_its_models_with_the_next_look() {
     let model = |id: &&str| ModelInfo { id: (*id).into(), label: (*id).into(), efforts: vec![], usual: None, is: None };
@@ -1681,14 +1681,18 @@ fn one_more_plan_of_omp_brings_its_models_with_the_next_look() {
     let mut w = World::new();
     let lists = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Get { get: Get::Agents, .. })).count();
     let mut had = None;
-    for (ids, says, asks) in [(&gpt[..], "ChatGPT", 0), (&both, "ChatGPT, Claude", 1)] {
+    for (ids, says, asks) in [
+        (&gpt[..], "says that you are signed in", 0),
+        (&gpt, "works with ChatGPT", 0),
+        (&both, "works with ChatGPT, Claude", 1),
+    ] {
         w.all[0].agents = vec![AgentInfo { name: "omp".into(), models: ids.iter().map(model).collect(), ..info(true) }];
         if had.is_none() {
             w.app.desk.look_again();
             w.rest();
         }
         let had = *had.get_or_insert_with(|| lists(&w));
-        let words = format!("Its program answers, and works with {says}.");
+        let words = format!("Its program answers, and {says}.");
         let looks = Health { words, version: "1.0.0".into(), ..stands(part.clone(), Is::Good).unwrap() };
         w.all[0].parts.insert(part.clone(), Ok(looks));
         for _ in 0..3 {
