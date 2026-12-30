@@ -8266,7 +8266,9 @@ fn pictures_of_what_runs_and_what_waits() {
         s.window.ui.set_viewport(wide, 900.0, 2.0);
         s.until("it works", |s| s.says(".answer").contains("I look at the tests"));
         // The pretended agent takes what one sends into its turn, so only what the engine says can wait.
+        s.live(500.0, |_, _| ());
         waits_for(&mut s, "npm test", "And write it down in the docs");
+        assert_eq!(s.says(".waits-note"), "After this step");
         s.run(600.0);
         s.still(&format!("waits-{wide}"));
         let mut s = talk("say I start the server and try it.\nwait");
