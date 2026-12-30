@@ -75,7 +75,7 @@ use nova_model::{
     LIBRARY,
     files::Files,
     health::{Device, First, Used},
-    servers::Patience,
+    servers::{AskServer, Patience},
 };
 use nova_store::{Finder, Keep, News, Store, Write, no};
 use std::{
@@ -1635,10 +1635,14 @@ impl Host {
                 });
             }),
             Get::Server(it) => {
-                // Browser returns and relay credentials belong to this computer alone.
-                let local = self.core().windows.get(&window).is_some_and(|w| w.device.is_none() && w.guest.is_none());
-                if local || matches!(it, nova_model::servers::AskServer::Add { .. }) {
+                // Browser returns and relay credentials belong to this computer alone. Another one of the person hears which
+                // plugins are here.
+                let (own, device) =
+                    self.core().windows.get(&window).map_or((false, true), |w| (w.guest.is_none(), w.device.is_some()));
+                if own && !device || matches!(it, AskServer::Add { .. }) {
                     self.spawn(async move { give(host.asked_of_servers(it).await) });
+                } else if own && it == AskServer::Plugins {
+                    self.spawn(async move { give(host.plugins_there()) });
                 } else {
                     give(Err(no(NoCode::Forbidden, "Open Nova on the computer that has this service.")));
                 }
