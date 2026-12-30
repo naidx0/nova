@@ -8478,6 +8478,68 @@ fn what_was_settled_last_is_the_first_of_the_settled() {
     assert_eq!(w.app.desk.put_by(), [late, early, old], "a name moves nothing");
 }
 
+/// The clocks of the computers are minutes apart, and that of another window too. The order is that of the presses all the same,
+/// in the guess, in the answer and in every window.
+#[test]
+fn the_settled_stand_in_the_order_of_the_presses_whatever_the_clocks_say() {
+    const MINUTE: Ms = 60_000;
+    let mut w = World::new(2);
+    let all: Vec<_> = (0..6).map(|n| w.thread(n % 2, &format!("Session {n}"))).collect();
+    let mut order: Vec<ThingId> = vec![];
+    for id in all {
+        w.app.now += 1_000;
+        (w.all[0].now, w.all[1].now) = (w.app.now + 4 * MINUTE, w.app.now - 7 * MINUTE);
+        w.app.desk.settle(id, true);
+        w.act();
+        order.insert(0, id);
+        assert_eq!(w.app.desk.put_by(), order, "the guess");
+        w.rest();
+        assert_eq!(w.app.desk.put_by(), order, "the answer");
+    }
+    // Whoever settles one at another window, whose clock is behind, finds it on top there and here.
+    let mut other = App::new(2, 2);
+    other.now = w.app.now - 11 * MINUTE;
+    other.settle(&mut w.all, &mut w.rng);
+    assert_eq!(other.desk.put_by(), order);
+    let id = order.remove(4);
+    for settled in [false, true] {
+        other.desk.settle(id, settled);
+        other.settle(&mut w.all, &mut w.rng);
+    }
+    order.insert(0, id);
+    assert_eq!(other.desk.put_by(), order);
+    w.rest();
+    assert_eq!(w.app.desk.put_by(), order);
+}
+
+/// Fifty presses in one moment, on five computers. Whichever answers first, nothing changes its place.
+#[test]
+fn fifty_settled_in_a_row_stay_where_they_are_in_whatever_order_the_answers_come() {
+    for seed in 1..6 {
+        let mut w = World::new(5);
+        w.rng = Rng(seed);
+        let all: Vec<_> = (0..50).map(|n| w.thread(n % 5, &format!("Session {n}"))).collect();
+        for (at, it) in w.all.iter_mut().enumerate() {
+            it.now = w.app.now + 90_000 * (at as Ms - 2);
+        }
+        for id in &all {
+            w.app.desk.settle(*id, true);
+            w.act();
+        }
+        let order: Vec<_> = all.into_iter().rev().collect();
+        assert_eq!(w.app.desk.put_by(), order);
+        let mut still = [false; 5];
+        while still.contains(&false) {
+            let at = w.rng.to(5);
+            still[at] = !w.app.step(&mut w.all, at, &mut w.rng);
+            w.act();
+            assert_eq!(w.app.desk.put_by(), order, "an answer of PC {at}");
+        }
+        w.rest();
+        assert_eq!(w.app.desk.put_by(), order);
+    }
+}
+
 /// Who reads the list or aims at a line of it keeps that where it is, whatever the sessions do meanwhile.
 #[test]
 fn what_was_found_keeps_its_order_as_long_as_the_words_are_the_same() {

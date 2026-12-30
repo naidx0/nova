@@ -225,6 +225,28 @@ async fn nothing_stops_before_its_agent_and_its_helpers_are_done() {
     assert!(p.w.thing(one).settled, "what its helper brought did not bring it back");
 }
 
+/// The order of the settled is that of the presses. The press says when it was, and what a helper brings later moves nothing.
+#[tokio::test]
+async fn a_settled_session_keeps_the_time_of_the_press_when_its_helper_ends() {
+    let mut p = Place::new().await;
+    let one = p.session("Till").await;
+    p.w.say(one, "tool start {\"name\": \"Hand\", \"words\": \"hold\"}").await;
+    p.w.until("a helper", |w| w.things.values().any(|it| it.name == "Hand" && matches!(it.mark, Mark::Working { .. })))
+        .await;
+    p.w.until("its turn is over", |w| w.ends(one).len() == 1).await;
+    // By the clock of a window that is minutes behind. As it comes over the wire.
+    let at = p.w.thing(one).made - 300_000;
+    let press = |at| serde_json::json!({"settle": {"id": one, "settled": true, "at": at}});
+    p.w.ok(serde_json::from_value(press(at)).unwrap()).await;
+    assert_eq!(p.w.thing(one).settled_at, Some(at));
+    p.w.ok(serde_json::from_value(press(at + 1)).unwrap()).await;
+    assert_eq!(p.w.thing(one).settled_at, Some(at), "it was settled already");
+    std::fs::write(p.folder.path().join("go"), "").unwrap();
+    p.w.until("it heard what its helper brought", |w| w.ends(one).len() == 2 && !w.busy(one)).await;
+    assert!(p.w.thing(one).settled);
+    assert_eq!(p.w.thing(one).settled_at, Some(at));
+}
+
 #[tokio::test]
 async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_terminal_stays() {
     let mut p = Place::new().await;
