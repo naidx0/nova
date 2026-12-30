@@ -285,7 +285,7 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
             aria-label={marks::listed(&[&it.does, &one.model, on, one.word])} on:click={opens(move |n| shows(n, of, to))}>
             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
             <span class="helpers-name fades">{&it.does}</span>
-            <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="fades">{&one.model}</span>{|doc: &mut Document, at| crew::works_on(doc, at, it.on.as_ref())}</span>
+            <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="fades">{&one.model}</span>if let Some((made, name)) = &it.on { <span class="helper-on" title={name.clone()}><i:{marks::computer(*made)}/></span> }</span>
             <span class="helpers-word">{one.word}</span>
             <span class="helper-time">{|doc: &mut Document, at| crew::time(doc, at, it)}</span>
         </button>
