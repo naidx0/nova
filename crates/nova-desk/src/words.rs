@@ -1988,6 +1988,8 @@ fn scheme(path: &str) -> bool {
 
 /// Whether what comes next stands in an example of code, where nothing is a link.
 fn in_code(before: &str) -> bool {
+    #[cfg(test)]
+    tests::READ.set(tests::READ.get() + before.len());
     let fences = before
         .lines()
         .filter(|line| line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~"))
@@ -2163,6 +2165,44 @@ pub fn drives(text: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // How many letters were read to know whether a link stands in an example.
+    thread_local! { pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+    /// An answer that is written is read again with each piece, so its links to files must not each read all before them.
+    #[test]
+    fn many_links_to_files_read_an_answer_once() {
+        for folder in [r"C:\work\nova", "/Users/me/my nova"] {
+            // Also all of them in one line.
+            for ends in ["\n\n", " "] {
+                let text = format!("It is in [upload.rs]({folder}/src/upload.rs) `now`.{ends}").repeat(1_000);
+                READ.set(0);
+                let out = drives(&text);
+                assert_eq!(out.matches("%20").count() + out.matches("file:///").count(), 1_000);
+                assert!(READ.get() <= text.len(), "{} letters read of {}", READ.get(), text.len());
+            }
+        }
+    }
+
+    /// `<` is a link that leads there, `#` the same in an example.
+    #[test]
+    fn a_link_to_a_file_in_an_example_stays_as_it_is() {
+        for says in [
+            "< `#` < ``a ` #`` <",
+            "`#\n< `#",
+            "<\n```\n#\n#\n```\n< `#` <",
+            "~~~rs\n# `#`\n~~~\n<",
+            "- <\n  ```\n  #\n  ```\n- < `#`\n<",
+            "```\r\n#\r\n```\r\n<",
+            "<\n```\n#\n#",
+            r"\`# ` <",
+            "< [it](C:/a",
+        ] {
+            let as_it_is = says.replace(['<', '#'], r"[it](C:\a b.rs)");
+            let leads = says.replace('<', "[it](file:///C:/a%20b.rs)").replace('#', r"[it](C:\a b.rs)");
+            assert_eq!(drives(&as_it_is), leads);
+        }
+    }
 
     /// Who waits for a place is at work in none of the words over a talk.
     #[test]
