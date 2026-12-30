@@ -124,7 +124,7 @@ fn who_stops_halfway_hears_that_the_old_account_is_out_and_has_a_way_back() {
     let mut s = changes();
     s.press("#yes-no");
     s.until("what stands now", |s| s.window.nova.note() == Some("The old account is signed out"));
-    assert!(s.all(".yes-all").is_empty());
+    s.until("the question has gone", |s| s.all(".yes-all").is_empty());
     s.until("its sign-in runs no more", |s| terminals(s) == 0);
     s.until("the row says so", |s| row(s).starts_with("Antigravity, not signed in"));
     assert_eq!(s.window.nova.way().unwrap().0, "Sign in");

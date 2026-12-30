@@ -236,3 +236,33 @@ fn an_engine_that_does_not_know_a_sign_out_says_no_and_the_account_is_as_it_was(
     w.app.cut(&mut w.all, 0);
     assert_eq!(w.app.desk.signs_out(0, "claude"), None);
 }
+
+/// Of Devin and Antigravity a check opens a talk, and what that said stands in the list. The row said "on this computer" for
+/// good, without a way to sign out. On a slow computer the next check began before the list came, which was too old then.
+#[test]
+fn what_a_check_heard_in_a_talk_comes_into_the_list_before_the_next_check() {
+    use nova_model::health::{Health, Is, Part};
+    let devin = |signed_in| AgentInfo { name: "devin".into(), signed_in, says_who: false, ..info(vec![], "") };
+    let part = || Part::Agent("devin".into());
+    let mut w = World::new(devin(None));
+    let d = &mut w.app.desk;
+    let gets = |d: &mut nova_desk::Desk| {
+        let all = d.take().into_iter();
+        let get = |it| if let Out::Say { up: Up::Get { id, get }, .. } = it { Some((id, get)) } else { None };
+        all.filter_map(get).filter(|it| matches!(it.1, Get::Agents | Get::Check(_))).collect::<Vec<_>>()
+    };
+    gets(d);
+    d.check(0, part());
+    let check = gets(d)[0].0;
+    let (words, version) = (String::new(), "1.0.0".into());
+    let came = Health { part: part(), is: Is::Good, words, version, took_ms: 1, breaks: vec![] };
+    d.hear(&road(0), Down::Got { id: check, got: Ok(Got::Checked(came)) });
+    let list = gets(d);
+    assert!(matches!(list[..], [(_, Get::Agents)]), "{list:?}");
+    d.check(0, part());
+    assert_eq!(gets(d), [], "its answer is still to come");
+    d.hear(&road(0), Down::Got { id: list[0].0, got: Ok(Got::Agents(vec![devin(Some(true))])) });
+    assert_eq!(d.agents_at(0).unwrap()[0].signed_in, Some(true));
+    d.check(0, part());
+    assert_eq!(gets(d).len(), 1);
+}
