@@ -154,17 +154,25 @@ fn one_press_stops_a_goal_and_what_it_changed_waits() {
     assert!(s.all(".crew-glass").is_empty(), "the running goal cannot also be its own helper");
 }
 
-/// Nobody is at work in the talk then but Nova.
+/// Nobody is at work in the talk then but Nova. A press ends that.
 #[test]
 fn between_two_turns_it_says_that_it_checks() {
-    let (mut s, ..) = begin("", &["hold"]);
-    let slow = if cfg!(windows) { "ping -n 3 127.0.0.1 >nul & type" } else { "sleep 2; cat" };
+    let (mut s, it, _) = begin("", &["hold"]);
+    let slow = if cfg!(windows) { "ping -n 90 127.0.0.1 >nul & type" } else { "sleep 90; cat" };
     let given = json!({"command": format!("{slow} speed.txt"), "files": ["bench"], "at_most": 300});
     fs::write(s.folder().join("goal"), format!("tool goal {given}\n---\nhold")).unwrap();
     gives(&mut s);
     starts(&mut s);
     s.until("it says so", |s| s.says(".talk-says").contains("Checks how far it is"));
     assert!(s.says(".goal-now").contains("0 of 20"), "{}", s.says(".goal-now"));
+    s.until("since when", |s| goal(s, it).since.is_some());
+    assert!(!s.all(".talk-does .talk-since .clock").is_empty(), "{}", s.says(".box-above"));
+    s.shots("goal-checks", &[(860.0, 500.0), (480.0, 500.0)], 1_500.0);
+    assert!(s.window.nova.desk.button(it) == Round::Stop);
+    s.press(".send");
+    s.until("it stopped", |s| goal(s, it).is == Stage::Stopped);
+    s.run(300.0);
+    assert!(s.all(".goal-now").is_empty() && !s.says(".talk-says").contains("Checks"), "{}", s.text());
 }
 
 /// It stands in the list behind `/`, and alone it says that words are missing.
