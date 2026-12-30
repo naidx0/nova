@@ -1230,6 +1230,54 @@ fn a_failure_is_red_however_the_turn_ends_and_after_a_restart() {
     }
 }
 
+/// Whoever only looked for something that is not there did not fail: nothing is broken, and nothing can put it right later. It
+/// is quiet as it goes and once the turn is over, does not say that it was read, and a press says why. What did not open failed.
+#[test]
+fn a_look_for_what_is_not_there_is_no_failure() {
+    let did = |what, no: &str| {
+        Body::Did(tools::Did {
+            sign_in: None,
+            drew: None,
+            sorted: None,
+            leads: None,
+            shown: false,
+            what,
+            thing: None,
+            name: "98516e".into(),
+            no: Some(no.into()),
+            picture: None,
+            set: None,
+            said: None,
+        })
+    };
+    let gone = "There is no page 98516e that you reach.";
+    for (what, no, wrong) in [
+        (tools::What::Read, gone, false),
+        (tools::What::Looked, gone, false),
+        (tools::What::Read, "It did not answer in time.", true),
+        (tools::What::Opened, gone, true),
+    ] {
+        let mut w = Works::new();
+        w.add(did(what, no));
+        w.says("I look elsewhere.");
+        assert_eq!(!reds(&w.0, w.1).is_empty(), wrong, "{what:?}, {no}: {:?}", w.sees());
+        w.press(0);
+        let step = |w: &Works| {
+            let all = w.0.rows(w.1).into_iter();
+            all.filter_map(|it| {
+                if let Is::Work(it) = it { Some((it.out.to_string(), it.wrong.is_some(), it.came())) } else { None }
+            })
+            .map(|(out, wrong, came)| (out, wrong, came.unwrap_or_default().to_owned()))
+            .collect::<Vec<_>>()
+        };
+        let all = step(&w);
+        assert!(matches!(&all[..], [(out, is, came)] if out == no && *is == wrong && !came.is_empty()), "{all:?}");
+        w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+        assert!(wrong || !w.sees().concat().contains("Read something"), "{:?}", w.sees());
+        assert_eq!(!reds(&w.0, w.1).is_empty(), wrong, "over, {what:?}, {no}: {:?}", w.sees());
+    }
+}
+
 /// One that helps fails while another one gets to its end: it is red at once, and stays so when the turn is over.
 #[test]
 fn a_helper_that_failed_is_seen_while_another_goes_well() {

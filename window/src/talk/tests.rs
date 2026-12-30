@@ -1208,10 +1208,10 @@ fn nova_says_in_one_place_what_it_does_now_and_has_no_row_for_a_step() {
     assert!(s.all(".typing").is_empty());
 }
 
-/// A step that went wrong is red until the same goes well, also when the agent goes on another way, and says why on a press. It
-/// never has a bare number for a name.
+/// A look for a page that is not there is no failure of the work: it is grey like the others and says why on a press. It never has
+/// a bare number for a name.
 #[test]
-fn a_step_that_went_wrong_is_red_and_says_why_on_a_press() {
+fn a_step_that_went_wrong_is_quiet_and_says_why_on_a_press() {
     let mut s = talk("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
     let (name, no) = ("98516e".into(), Some("There is no page 98516e that you reach.".into()));
@@ -1238,8 +1238,8 @@ fn a_step_that_went_wrong_is_red_and_says_why_on_a_press() {
     // Since what was opened says why it did not open, so does what was read.
     assert_eq!(s.says(".work-line"), "Could not readsomething that is not therenot found");
     let colour = |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
-    assert_eq!((s.all(".work .cut").len(), s.all(".told-quiet.wrong").len()), (0, 1));
-    assert_ne!(colour(&s, ".work-line .result"), colour(&s, ".work-line"), "nothing put it right, so it is red");
+    assert_eq!(s.all(".work .cut, .told-quiet.wrong").len(), 0);
+    assert_eq!(colour(&s, ".work-line .result"), colour(&s, ".work-line"), "it goes on another way, so nothing is red");
     s.press(".work-line");
     s.run(300.0);
     assert!(s.says(".gave").len() > 20 && !s.says(".gave").contains("Nothing came"), "{}", s.says(".gave"));
@@ -7128,7 +7128,7 @@ fn work_goes_into_its_line_and_nothing_over_it_moves() {
     let long = "say One.\nread a.ts\nsay Two.\nread b.ts\nsay Three.\nread c.ts\nsay Four.\nread d.ts\nsay Five.\n";
     let mut s = Screen::new();
     s.window.ui.set_viewport(1000.0, 520.0, 1.0);
-    s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run lint => 1 failed\nhold\nran npm test -- --verbose => 12 passed\nran npm run lint => 0 errors\nsay It is green, and all of it stands where it stood before.\nwait"));
+    s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run lint => 1 failed\nhold\nran npm test => 12 passed\nran npm run lint => 0 errors\nsay It is green, and all of it stands where it stood before.\nwait"));
     s.until("it is red", |s| s.says(".told-now:not(.bye)").contains("1 failed"));
     s.run(1500.0);
     // While it goes on one line counts what came before, and that is the line which all of it goes into.
@@ -7159,7 +7159,7 @@ fn what_goes_on_is_said_once_in_a_long_turn() {
     let third = format!(
         "say I mend it.\nedit round.ts one\\ntwo\n{}{think}edit pay.ts one\n{}",
         run("npm test", "2 failed"),
-        run("npm test -- --verbose", "12 passed")
+        run("npm test", "12 passed")
     );
     let mut s = Screen::new();
     s.window.ui.set_viewport(1000.0, 800.0, 1.0);
