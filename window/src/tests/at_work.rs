@@ -152,6 +152,22 @@ fn where_the_system_plays_the_signs_only_the_clock_is_drawn_for_an_agent_at_work
     }
 }
 
+/// Every 23 seconds a light goes over the titles of all that work, for two of them. With another tab in front that was most of
+/// what the window drew.
+#[test]
+fn where_the_system_plays_the_signs_the_light_over_titles_is_not_drawn_either() {
+    let mut s = Screen::new();
+    let mut lends = Some(played(&mut s));
+    agents(&mut s, 2, "wait\n");
+    s.press("#new-tab");
+    s.window.ui.blur();
+    seen(&mut s, &mut lends, 0.1, false);
+    s.jump((68_500.0 - s.now % 23_000.0) / 1000.0);
+    let it = seen(&mut s, &mut lends, 3.0, true);
+    println!("{:.1} pictures a second, for {:.1?}", it.drawn, it.why);
+    assert!(!it.why.contains_key("the light over titles") && it.drawn <= 4.0, "{:.1}, for {:.1?}", it.drawn, it.why);
+}
+
 /// Over Remote Desktop every step that the system plays goes over the line, and there Nova knows how to send fewer.
 #[test]
 fn somebody_who_sees_nova_from_another_computer_gets_the_signs_that_nova_draws() {
