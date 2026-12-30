@@ -386,12 +386,7 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
                     rooms::joined(nova, id.to_string());
                     if waits {
                         step(nova, Step::No);
-                        // What works here now stands from the top of the list on.
-                        nova.later(|doc, _| {
-                            if let Some(it) = drawn(doc, ".plugs") {
-                                doc.scroll_into_view(it, ScrollBlock::Start);
-                            }
-                        });
+                        from_top(nova);
                     }
                     look(nova);
                 }
@@ -405,6 +400,15 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
             }
         },
     );
+}
+
+/// What works here now stands from the top of the list on: after a computer came in, and after the question that it brought.
+fn from_top(nova: &mut Nova) {
+    nova.later(|doc, _| {
+        if let Some(it) = drawn(doc, ".plugs") {
+            doc.scroll_into_view(it, ScrollBlock::Start);
+        }
+    });
 }
 
 /// A computer came in. It is the person's own, so mostly they want both on both, but that lets it do everything here, and a
@@ -433,6 +437,7 @@ pub fn both(nova: &mut Nova, road: &str) {
 fn lets(nova: &mut Nova, road: String, yes: Yes) {
     let Some(it) = nova.my::<Devices>().lets.iter_mut().find(|it| it.road == road) else { return yes.leaves(nova) };
     it.yes = Some(yes);
+    from_top(nova);
     in_turn(
         nova,
         |c| async move { c.invite().await },
@@ -489,6 +494,7 @@ pub fn gave_up(nova: &mut Nova) {
         let here = nova.desk.computer_at(&it.road).filter(|at| at.reach != Reach::Away);
         if it.yes.is_none() && !nova.still_asks(it.asks) {
             // The person said no.
+            from_top(nova);
         } else if here.is_some() {
             stay.push(it);
         } else {
