@@ -18,8 +18,13 @@ pub fn answer(text: &str) -> Screen {
     let mut s = Screen::new();
     s.say("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
-    hears(&mut s, [Body::Words { text: text.into(), done: true }]);
+    says(&mut s, text);
     s
+}
+
+/// And one more answer.
+pub fn says(s: &mut Screen, text: &str) {
+    hears(s, [Body::Words { text: text.into(), done: true }]);
 }
 
 /// A place in the talk for an answer on its way.

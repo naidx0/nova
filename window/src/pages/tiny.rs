@@ -231,7 +231,8 @@ impl Tiny {
 
     #[cfg(test)]
     pub(super) fn asked(&self) -> Option<String> {
-        self.runs.as_ref()?.is.data.as_deref().map(Into::into)
+        let last = self.waits.back().or(self.runs.as_ref().map(|it| &it.is))?;
+        last.data.as_deref().map(Into::into)
     }
 
     fn of(&mut self, id: PageId) -> Option<&mut Runs> {
@@ -564,7 +565,7 @@ fn stands_as(doc: &mut Document, at: NodeId, look: &Look, dots: &Pixels) {
 pub fn looks_anew(ui: &mut Document, nova: &mut Nova) {
     let root = ui.root();
     // The new colours count from here on.
-    ui.rect_now(root);
+    ui.rect(root);
     let style = style(ui, root);
     web(nova).tiny.style = style;
     for at in ui.query_all(".inlay").unwrap_or_default() {
@@ -825,7 +826,8 @@ fn reaches(doc: &mut Document, button: NodeId, by: By) {
 fn asks(nova: &mut Nova, it: Wants) {
     let tiny = &mut web(nova).tiny;
     if tiny.runs.as_ref().is_none_or(|runs| runs.is.key != it.key) {
-        tiny.waits.retain(|other| other.key != it.key);
+        // What it said before that, or how it looked, nobody waits for any more.
+        tiny.waits.retain(|other| other.key != it.key && (other.page, other.wide) != (it.page, it.wide));
         tiny.waits.push_back(it);
         next(nova);
     }

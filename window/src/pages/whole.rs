@@ -87,7 +87,8 @@ pub fn reads(nova: &mut Nova, thing: ThingId, name: &str) {
 /// Where it lies, or will lie: nothing outside of the folder is looked at, not even whether it is there.
 fn lies(folder: &Path, name: &str) -> Option<PathBuf> {
     let plain = Path::new(name).components().all(|it| matches!(it, std::path::Component::Normal(_)));
-    files::inside(folder, name).or_else(|| files::within(folder, name).filter(|it| plain && !it.exists()))
+    files::inside(folder, name)
+        .or_else(|| files::within(folder, name).filter(|it| plain && it.starts_with(folder) && !it.exists()))
 }
 
 const AWAY: &str = "is not in the folder of this session.";
@@ -293,7 +294,7 @@ mod tests {
     use nova_pages::PageId;
 
     use super::*;
-    use crate::shown::tests::answer;
+    use crate::shown::tests::{answer, says as says_page};
     use crate::talk::tests::thing;
     use crate::tests::Screen;
 
@@ -321,8 +322,9 @@ mod tests {
     /// The file is not there, comes, changes, is written half, and gets too long. No new answer is needed for any of it.
     #[test]
     fn a_page_shows_what_its_file_says_whenever_that_changes() {
-        let mut s = answer(PAGE);
+        let mut s = answer("Good");
         web(&mut s.window.nova).tiny.pretend();
+        says_page(&mut s, PAGE);
         let line = |s: &Screen| s.each(".inlay-lacks:not([hidden])").join("");
         s.until("that it is not there", |s| line(s) == "rooms.json is not in the folder of this session.");
         s.until("a page without it", |s| asked(s).as_deref() == Some("null"));
@@ -374,8 +376,9 @@ mod tests {
     /// what the person says there stands in the box of its session.
     #[test]
     fn an_answer_stands_beside_its_session_and_is_shut_in_there_too() {
-        let mut s = answer(PAGE);
+        let mut s = answer("Good");
         web(&mut s.window.nova).tiny.pretend();
+        says_page(&mut s, PAGE);
         std::fs::write(folder(&s).join("rooms.json"), r#"{"title":"May"}"#).unwrap();
         s.until("its file", |s| asked(s).is_some_and(|it| it.contains("May")));
         let of_ = thing(&s);
