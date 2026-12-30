@@ -1,7 +1,6 @@
 //! Every line the interface says by itself, in one place. Plain words, no em dashes, no middle dots.
 
 use crate::{Shape, Sign, chat::Helper};
-use nova_model::signals::{self, Means};
 use nova_model::times::HOUR;
 use nova_model::tools::{Did, Drawn, IN_FRONT, What, end_of};
 use nova_model::used::used as of_tool;
@@ -151,9 +150,6 @@ pub const UNSEEN: &str = "new since you closed it";
 pub const OWN_WORDS: &str = "Or say it in your own words";
 /// The same where only a yes or a no counts.
 pub const INSTEAD: &str = "Or say what to do instead";
-/// The same, once there are words in the box.
-pub const YOUR_ANSWER: &str = "Your answer";
-pub const DO_THIS: &str = "Do this instead";
 pub const LATER_TODAY: &str = "Later today";
 pub const TOMORROW: &str = "Tomorrow";
 pub const OFF_THE_LIST: &str = "Take it off this list";
@@ -674,6 +670,11 @@ fn of_a_kind(tool: &Tool, calls: &[&Call], counts: bool) -> String {
         calls.iter().filter_map(|it| lines_of(it)).fold([0, 0], |sum, it| [sum[0] + it.added, sum[1] + it.removed]);
     let figures = if counts && all != [0, 0] { format!(" {}", lines(all[0], all[1])) } else { String::new() };
     format!("{verb} {}{figures}", many_of(tool, calls)).trim_start().into()
+}
+
+/// The same alone: "Ran 5 commands".
+pub fn kind_of_work(tool: &Tool, calls: &[&Call]) -> String {
+    capital(&of_a_kind(tool, calls, false))
 }
 
 /// What was done with Nova's own tools, those with one verb: "worked on shop.html 3 times", "told Till and 2 more".
@@ -1884,58 +1885,9 @@ pub(crate) fn pictures_in(text: &str) -> Vec<String> {
     text.split("![").skip(1).filter_map(to).collect()
 }
 
-/// What an agent wrote for the app of its maker, as our own shapes: a file it names, what it did, and what one could say
-/// next. Leave the stored words intact.
+/// The file citations an agent put in an answer. Leave the stored words intact.
 pub fn citations(text: &str, live: bool) -> Cow<'_, str> {
-    match signals::out(text, live, signal) {
-        Cow::Borrowed(text) => file_citations(text, live, false),
-        Cow::Owned(text) => Cow::Owned(file_citations(&text, live, false).into_owned()),
-    }
-}
-
-/// A quiet line says what was done or seen, and leads nowhere.
-pub const DID: &str = "nova:did/";
-const SAY: &str = "nova:say/";
-
-fn signal(it: &signals::Signal) -> Option<String> {
-    if it.name == signals::FILE {
-        return None;
-    }
-    let link = |says: &str, to: &str| format!("[{}]({to})", link_name(says));
-    Some(match it.means() {
-        Means::Did { says, to: Some(to) } => link(&says, &encode(to, "()<> \"")),
-        Means::Did { says, to: None } => link(&says, &format!("{DID}change")),
-        Means::Saw(title) => link(title, &format!("{DID}page")),
-        Means::Next { says, whole } => link(says, &format!("{SAY}{}", encode(whole, "%()<>[] \"\\`*_&#?\n"))),
-        Means::Comment { title, says, file, line } => {
-            let name = &file[name_in(file)..];
-            let place = line.map_or(String::new(), |it| format!(":{it}"));
-            let file = file.replace('\\', "/");
-            let safe =
-                !name.is_empty() && !scheme(&file) && !file.starts_with("//") && !file.contains(char::is_control);
-            let file = match safe {
-                true if drive(&file) => {
-                    link(&format!("{name}{place}"), &format!("file:///{}{place}", encode(&file, "()<> \"")))
-                }
-                true => link(&format!("{name}{place}"), &format!("{}{place}", encode(&file, "()<> \""))),
-                false => String::new(),
-            };
-            let title = if title.is_empty() { String::new() } else { format!("**{}**", link_name(title)) };
-            [&*file, &title, says].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(" ")
-        }
-        Means::Nothing => String::new(),
-    })
-}
-
-/// What a press on such a link writes in the box.
-pub fn offered(link: &str) -> Option<String> {
-    let mut rest = link.strip_prefix(SAY)?.bytes();
-    let mut all = vec![];
-    while let Some(b) = rest.next() {
-        let hex = |b: Option<u8>| (b? as char).to_digit(16);
-        all.push(if b == b'%' { (hex(rest.next())? * 16 + hex(rest.next())?) as u8 } else { b });
-    }
-    String::from_utf8(all).ok()
+    file_citations(text, live, false)
 }
 
 fn file_citations(text: &str, live: bool, copy: bool) -> Cow<'_, str> {

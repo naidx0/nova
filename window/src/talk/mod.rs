@@ -51,7 +51,6 @@ pub use models::{Models, TALL, open as choose_model, turn as who_answers};
 #[cfg(test)]
 mod afar_tests;
 pub mod may;
-mod opened;
 mod passed;
 mod prints;
 pub mod projects;
@@ -75,10 +74,6 @@ pub use compose::{send, send_as, turn as sends};
 pub use given::{listen, paste, put};
 pub use links::follow;
 pub use rows::say;
-#[cfg(test)]
-mod ask_tests;
-#[cfg(test)]
-mod opened_tests;
 #[cfg(test)]
 mod plain_tests;
 mod slider;
@@ -174,8 +169,9 @@ fn guess(nova: &Nova, thing: ThingId, i: usize) -> f32 {
             }
         }
         // One line. Taken for higher, what is under it would jump by the rest a picture later.
-        Some(Is::Live { alone, .. }) => opened::LIVE + if alone { opened::QUIET } else { 0.0 },
-        Some(Is::Chapter { .. } | Is::Service { .. } | Is::Quiet { .. }) => line,
+        // The newest picture under its head is 162 high with its gaps.
+        Some(Is::Run { reads, .. }) => line + if reads.is_empty() { 0.0 } else { 162.0 },
+        Some(Is::Older { .. }) => line,
         // A thought alone rolls up to its line by itself: `Talk::rolls`.
         Some(Is::Work(it)) if !it.open && it.reads.is_empty() && (inside || !it.thought) => line,
         Some(Is::Made(ended)) => crate::files::row_height(ended),
@@ -538,13 +534,6 @@ impl Talk {
     fn reads(&self, doc: &Document, row: RowId) -> bool {
         let near = |it| doc.hovered_within(it).is_some() || doc.focused_within(it).is_some();
         self.row_at(doc, row).is_some_and(near) || !self.eye.follows.get() || self.pressed.is_some()
-    }
-
-    /// The pointer or the keyboard is at what it did.
-    fn is_at_work(&self, doc: &Document) -> bool {
-        let work = |it: &&NodeId| doc.has_class(**it, "in-story");
-        let near = |it: &NodeId| doc.hovered_within(*it).is_some() || doc.focused_within(*it).is_some();
-        self.pressed.is_some() || doc.children(self.list).iter().filter(work).any(near)
     }
 
     /// One that is done gives its line to one at work, when one saw that it is done. Several do it together.
@@ -986,13 +975,6 @@ impl Area for Talk {
             }
         }
         self.unfolds(doc, [rect.y, rect.y + rect.h]);
-        // The turn is over: its work goes into its line where one reads the end, and what is said stands still.
-        if let Some(from) = nova.desk.ends_from(self.thing).filter(|_| self.eye.follows.get() && !self.is_at_work(doc))
-        {
-            let thing = self.thing;
-            self.lines = if doc.reduced_motion { vec![] } else { self.lines(doc) };
-            soon(doc, move |n| n.act(|d| d.stand(thing, from)));
-        }
         let y = doc.node(self.scroll).scroll.y;
         let gone = (y / part).clamp(0.0, 6.0);
         if self.gone != gone {

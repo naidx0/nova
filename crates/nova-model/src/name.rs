@@ -38,11 +38,7 @@ fn plain_lines(text: &str) -> impl Iterator<Item = String> {
         }
         let line = line.strip_prefix(":::").map_or(line, |it| it.split_once(' ').map_or("", |it| it.1));
         // What stands in code is meant as it is.
-        if code {
-            return line.into();
-        }
-        let line = crate::signals::plain(line);
-        without_marks(line.trim().trim_start_matches(|c: char| "#>*- ".contains(c)))
+        if code { line.into() } else { without_marks(line.trim_start_matches(|c: char| "#>*- ".contains(c))) }
     });
     lines.filter(|line| !line.is_empty())
 }

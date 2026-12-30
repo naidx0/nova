@@ -2,7 +2,7 @@
 use crate::{Asked, Desk, Reach, Show};
 use nova_model::{
     Act, Body, Get, Got, ItemId, No, RunId, Sent, Skill, SkillId, SkillLink, SkillSource, ThingId, Who, WorkspaceId,
-    first_line, plain_line,
+    first_line,
 };
 
 /// The engine takes no more messages than this into one skill.
@@ -121,15 +121,7 @@ impl Desk {
             if !mine && all.last().is_some_and(|(run, last)| !last.mine && *run == item.run) {
                 all.pop();
             }
-            all.push((
-                item.run,
-                Piece {
-                    item: item.id,
-                    mine,
-                    line: if mine { first_line(text).into() } else { plain_line(text) },
-                    last: false,
-                },
-            ));
+            all.push((item.run, Piece { item: item.id, mine, line: first_line(text).into(), last: false }));
         }
         if let Some(end) = all.iter().rposition(|(_, it)| !it.mine) {
             let from = all[..end].iter().rposition(|(_, it)| !it.mine).map_or(0, |at| at + 1);

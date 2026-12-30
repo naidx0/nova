@@ -18,7 +18,6 @@ mod chart;
 mod chat;
 pub mod connected;
 mod control;
-mod deeds;
 mod does;
 mod drafts;
 mod eight;
@@ -68,8 +67,6 @@ pub mod skills;
 pub mod sorts;
 mod steers;
 mod story;
-pub use deeds::{Now, Uses};
-pub use story::BLOCK;
 mod swap;
 pub mod table;
 mod takes;
@@ -3253,16 +3250,6 @@ impl Desk {
     pub fn prints(&self, thing: ThingId) -> Option<(&str, &str)> {
         self.around(thing).now?;
         self.chat(thing)?.prints()
-    }
-
-    /// The talk itself says what this session does, right where its words come.
-    pub fn is_at_now(&self, thing: ThingId) -> bool {
-        self.chat(thing).is_some_and(Chat::is_at_now)
-    }
-
-    /// From where on the steps stand when the newest turn is put away, once that is over.
-    pub fn ends_from(&self, thing: ThingId) -> Option<u64> {
-        self.chat(thing)?.ends_from()
     }
 
     /// The thought that streams in a session, or the last one until it speaks.

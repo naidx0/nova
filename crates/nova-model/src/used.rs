@@ -100,18 +100,6 @@ const OWN: &[(&str, Verb, &str)] = &[
 ];
 
 pub fn used(name: &str) -> Used {
-    both(name).0
-}
-
-/// The service that a tool belongs to: the key of its sign, empty for one that Nova does not know, and its name. And what the
-/// tool does. Nothing: it belongs to none.
-pub fn service(name: &str) -> Option<(&'static str, String, Used)> {
-    let (used, place) = both(name);
-    (!place.is_empty() && place != "Nova").then(|| (used.service.unwrap_or_default(), place, used))
-}
-
-/// With the name of what it belongs to, or nothing.
-fn both(name: &str) -> (Used, String) {
     let name = name.trim();
     let made = |service, verb, thing: String| Used { service, verb, thing, of: None };
     let Some((server, tool)) = parts(name) else {
@@ -119,16 +107,15 @@ fn both(name: &str) -> (Used, String) {
         let words = split(name);
         let low = words.join(" ").to_lowercase();
         if let Some((_, verb, thing)) = OWN.iter().find(|it| it.0 == low) {
-            return (made(None, *verb, (*thing).into()), String::new());
+            return made(None, *verb, (*thing).into());
         }
         let is_line = name.split_whitespace().count() > 2 && !name.starts_with("your ") && !name.starts_with("a ");
         let is_code = name.contains('_') || words.len() > 1 && !name.contains(char::is_whitespace);
-        let it = match () {
+        return match () {
             () if is_line => made(None, [""; 3], name.into()),
             () if is_code => does(None, "", &words),
             () => made(None, USE, name.into()),
         };
-        return (it, String::new());
     };
     let (mut place, mut words) = (split(server), split(tool));
     // Whose sign-in it goes through is nothing that the tool is.
@@ -155,42 +142,10 @@ fn both(name: &str) -> (Used, String) {
     if let Some(n) = (1..words.len()).find(|n| !own.is_empty() && bare(&words[..*n].concat()) == own) {
         words.drain(..n);
     }
-    (does(known.map(|it| it.0), &place, &words), place)
+    does(known.map(|it| it.0), &place, &words)
 }
 
 impl Used {
-    /// The same where its service stands beside it already: what was read or looked for is said by its name, `of`, and what was
-    /// done there by its verb.
-    pub fn beside(&self, place: &str, of: &str, n: usize) -> String {
-        if n == 1 && self.looks() && !of.is_empty() {
-            return of.into();
-        }
-        self.said(self.verb[2], place, of, n)
-    }
-
-    /// It only looks there, and changes nothing.
-    pub fn looks(&self) -> bool {
-        self.verb[2] == "Read" || self.verb[2] == SEARCH[2]
-    }
-
-    /// The same while it is at it: "Reading Receipt is one cent short", "Searching for cent".
-    pub fn now(&self, place: &str, of: &str) -> String {
-        match self.verb {
-            _ if of.is_empty() || !self.looks() => self.said(self.verb[1], place, of, 1),
-            verb if verb == SEARCH => format!("{} for {of}", verb[1]),
-            verb => format!("{} {of}", verb[1]),
-        }
-    }
-
-    fn said(&self, verb: &str, place: &str, of: &str, n: usize) -> String {
-        let thing = self.many(n);
-        let thing =
-            thing.strip_suffix(&format!(" in {place}")).or(thing.strip_prefix(place).map(str::trim)).unwrap_or(&thing);
-        let says = format!("{verb} {thing}");
-        let says = says.trim();
-        if n == 1 && !of.is_empty() { format!("{says}, {of}") } else { says.into() }
-    }
-
     /// Several behind their verb: "3 issues in Linear", "Gmail 3 times".
     pub fn many(&self, n: usize) -> String {
         match &self.of {

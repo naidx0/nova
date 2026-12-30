@@ -1,7 +1,7 @@
 //! What Nova did while nobody looked. Whoever comes back to its talk has it on top of that, in a few lines.
 
 use crate::{Desk, Out, Show, View, words};
-use nova_model::{Ms, Stands, begins_large, plain_line, routines::Came};
+use nova_model::{Ms, Stands, begins_large, first_line, routines::Came};
 use std::cmp::Reverse;
 
 /// Who looked away for less has not been away.
@@ -59,7 +59,7 @@ impl Desk {
                 continue;
             };
             let came = match &run.came {
-                Came::Done(said) => plain_line(said),
+                Came::Done(said) => first_line(said).to_owned(),
                 other => words::came(other),
             };
             all.push((run.at, Back { what: it.called(), came, to: run.thing.map(View::Thing), waits: false }));

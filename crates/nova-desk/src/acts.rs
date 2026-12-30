@@ -1436,14 +1436,6 @@ impl Desk {
         self.keep_slip(thing.0, true);
     }
 
-    /// Into this box, behind what one has begun to write there.
-    pub fn adds_words(&mut self, thing: ThingId, words: &str) {
-        let was = self.paper(thing).text.trim_end();
-        let all = if was.is_empty() { words.to_owned() } else { format!("{was}\n{words}") };
-        self.typed(thing, &all);
-        self.show(Show::Box(thing));
-    }
-
     /// The person does not want these words any more.
     pub fn throw_away(&mut self, thing: ThingId) {
         self.slips.remove(&thing.0);

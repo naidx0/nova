@@ -96,15 +96,6 @@ impl Asked {
         self.own.map(|it| (it, if it.free { words::OWN_WORDS } else { words::INSTEAD }))
     }
 
-    /// What the box says of the words in it, when they are the answer and none of those that stand there.
-    pub fn says(&self, nova: &Nova, thing: ThingId) -> Option<&'static str> {
-        let give = self.own.filter(|it| self.shown.map(Give::key) == Some(it.key()))?;
-        let (of, all) = asked(nova, thing);
-        let q = all.first().filter(|q| q.id == give.id)?;
-        let own = !nova.desk.paper(thing).text.trim().is_empty() && typed(nova, of, thing, q).is_none();
-        own.then_some(if give.free { words::YOUR_ANSWER } else { words::DO_THIS })
-    }
-
     /// What it asks now.
     pub fn turn(&mut self, nova: &Nova, thing: ThingId) {
         // Until the talk is here nobody knows whether it asked before one came.
@@ -272,8 +263,6 @@ fn answers(doc: &mut Document, at: NodeId, nova: &Nova, give: Give, q: &Question
     let all = gives(q);
     let numbers = has_numbers(nova, give.thing, q) || by_key && !q.many && !q.allows;
     let lit = if own { typed(nova, give.thing, give.to, q) } else { None };
-    // Words in the box go instead of what stands here, so nothing looks as if Enter gave it.
-    let writes = !nova.desk.paper(give.to).text.trim().is_empty();
     let long = |says: &str| says.chars().count();
     let short = all.iter().all(|(says, why, _)| why.is_empty() && long(says) <= SHORT);
     let line =
@@ -281,7 +270,7 @@ fn answers(doc: &mut Document, at: NodeId, nova: &Nova, give: Give, q: &Question
     let two = leave_to || all.len() == 2 && !many && line;
     ui!(retain doc, at =>
         <div id={answers_id(id)} class="question-answers" on:keydown={move |doc: &mut Document, ev: &mut Event| leave(doc, ev, give.to)}>
-            <div class="answers scrolls" class:soft-end={!line} class:line={line} class:two={two} class:writes-own={writes}>
+            <div class="answers scrolls" class:soft-end={!line} class:line={line} class:two={two}>
                 for (i, (says, why, is)) in (0..).zip(all), key = i {
                     <button class="act pill" class:main={two && i == 0} class:likely={!many && i == 0} class:lit-one={lit.as_ref() == Some(&is)} class:on={ticks.contains(&i)} role={if many { "checkbox" } else { "button" }}
                         aria-checked={many.then(|| ticks.contains(&i).to_string())} title={leave_to.then_some(says)}
