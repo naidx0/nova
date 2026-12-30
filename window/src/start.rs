@@ -1007,8 +1007,10 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_running_window_has_the_same_icon_as_the_launcher() {
-        let identity = super::desktop_identity();
-        let icon = identity.icon.expect("Windows would use its generic icon");
+        stencil_platform::set_app_identity(super::desktop_identity());
+        // The kit registers the generated identity a second time as its event loop starts.
+        stencil_platform::set_app_identity(<super::Window as stencil_window::App>::identity());
+        let icon = stencil_platform::app_identity().icon.expect("Windows would use its generic icon");
         assert!(icon.ico == include_bytes!("../../assets/nova.ico"));
     }
 

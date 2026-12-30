@@ -5129,3 +5129,37 @@ fn setup_here_can_connect_a_service_while_the_other_computer_is_online() {
     assert!(!b.says(".plugs").contains("Sign in here too"));
     assert_eq!(a.window.nova.desk.servers().len(), 1);
 }
+
+#[test]
+fn setup_here_shows_a_local_refusal_even_when_the_paired_service_works() {
+    use super::connect::{For, waits};
+    use crate::devices::tests::{joined, screen};
+    use crate::float::Ask;
+    let (site, book) = (Orchard::open(), iroh::address_lookup::memory::MemoryLookup::new());
+    let mut a = screen("Desk", &book);
+    connected(&mut a);
+    connects(&mut a, &site.link());
+    allows(&mut a, 1);
+    a.until("connected", |s| s.window.nova.desk.servers()[0].works == nova_model::servers::Works::Yes);
+    let (mut b, _) = joined(&mut a, &book);
+    b.until("the question", |s| !s.all("#yes-no").is_empty());
+    b.press("#yes-no");
+    b.run(400.);
+    let service = nova_desk::services::pretend("Linear", &site.link());
+    b.until("paired service", |s| s.window.nova.desk.servers().iter().any(|it| service.is(it)));
+    b.window.nova.yes_or_no(Ask {
+        title: "Connect Linear?".into(),
+        yes: "Connect",
+        does: Box::new(move |n, yes| {
+            waits(n, For::Service(service), yes, |n| {
+                n.act(|d| d.added = Some(nova_desk::Added::No("Local add refused".into())));
+            })
+        }),
+        ..Ask::default()
+    });
+    b.run(400.);
+    b.press("#yes");
+    b.run(400.);
+    assert_eq!(b.says(".yes-title"), "Local add refused");
+    assert_eq!(b.window.nova.desk.servers().len(), 1);
+}

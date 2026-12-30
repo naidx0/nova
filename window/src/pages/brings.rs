@@ -344,3 +344,15 @@ pub fn marks(nova: &mut Nova, thing: ThingId, on: bool) {
     let files = web(nova).known.marks(&address, &title, on);
     keeps(nova, files);
 }
+
+#[test]
+fn setup_here_still_offers_pairing_while_a_browser_is_busy() {
+    let mut s = crate::tests::Screen::new();
+    crate::control::tests::connected(&mut s);
+    mine(&mut s.window.nova).comes = 1;
+    s.run(400.);
+    s.press("#setup-here");
+    s.run(300.);
+    s.choose("Use another computer");
+    s.until("pair while importing", |s| !s.all("#join-link").is_empty());
+}

@@ -1166,6 +1166,58 @@ mod tests {
     }
 
     #[test]
+    fn mail_leaves_time_for_the_last_server_and_revisits_a_slow_first_route() {
+        let addresses = [1, 2, 3].map(|n| SocketAddr::from(([192, 0, 2, n], 993)));
+        let mut spent = Duration::ZERO;
+        let result = connect_to(
+            MAIL,
+            || Ok(addresses.into_iter()),
+            |at, wait| {
+                if *at == addresses[2] && spent < PATIENCE {
+                    return Ok(3);
+                }
+                spent += wait;
+                Err(io::Error::from(ErrorKind::TimedOut))
+            },
+        );
+        assert_eq!(result.unwrap(), 3);
+
+        let first: SocketAddr = "[2001:db8::1]:993".parse().unwrap();
+        let mut tried = vec![];
+        let result = connect_to(
+            MAIL,
+            || Ok([first, addresses[0]].into_iter()),
+            |at, wait| {
+                tried.push(*at);
+                if *at != first {
+                    Err(io::Error::from(ErrorKind::ConnectionRefused))
+                } else if wait < Duration::from_secs(4) {
+                    Err(io::Error::from(ErrorKind::TimedOut))
+                } else {
+                    Ok(1)
+                }
+            },
+        );
+        assert_eq!(result.unwrap(), 1);
+        assert_eq!(tried, [first, addresses[0], first]);
+    }
+
+    #[test]
+    fn mail_does_not_repeat_an_unknown_lookup_error() {
+        let mut calls = 0;
+        let result = connect_to(
+            MAIL,
+            || {
+                calls += 1;
+                Err::<std::iter::Empty<SocketAddr>, _>(io::Error::other("unknown host"))
+            },
+            |_, _| Ok(()),
+        );
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
     fn mail_recovers_from_a_transient_lookup_failure_once() {
         let mut calls = 0;
         let resolve = || {

@@ -5133,6 +5133,7 @@ fn setup_here_finds_saved_passwords_and_pairs_a_computer_from_a_new_tab() {
         s.run(400.);
         assert!(s.says(".yes-line").contains("Google Password Manager") && s.says(".yes-line").contains("CSV"));
         assert!(s.window.nova.take_dialogs().is_empty());
+        assert!(s.says(".yes-line").contains("sign in") && s.says(".yes-line").contains("this computer"));
         s.shot(&format!("setup-passwords-{look}"));
         s.press("#yes");
         let (_, then) = s.window.nova.take_dialogs().pop().expect("choose the export");
