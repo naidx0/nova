@@ -79,3 +79,32 @@ fn a_turn_asks_git_no_more_often_when_there_are_more_files() {
     });
     assert_eq!(first, [first[0]; 4], "for 1, 64, 65 and 400 new files");
 }
+
+/// Each picture was one git, or two when it had been there before.
+#[test]
+fn a_look_asks_git_no_more_often_when_there_are_more_pictures() {
+    let _alone = ALONE.lock().unwrap_or_else(|it| it.into_inner());
+    let calls = tempfile::tempdir().unwrap();
+    let picture = |size: usize| [&b"\x89PNG\0\0"[..], &vec![7; size]].concat();
+    let look = |many: usize| {
+        let w = World::new();
+        w.write("changed.png", picture(10));
+        w.write("gone.png", picture(20));
+        w.git(&["add", "-A"]);
+        w.git(&["commit", "-qm", "Second"]);
+        w.write("changed.png", picture(30));
+        fs::remove_file(w.root.join("gone.png")).unwrap();
+        // Two of them are the same, byte for byte.
+        w.write("again.png", picture(100));
+        (0..many).for_each(|n| w.write(&format!("new/{n}.png"), picture(100 + n)));
+        let mut look = None;
+        let asked = count(calls.path(), &mut || look = Some(w.look(Span::Folder)));
+        let size = |path: &str| look.as_ref().unwrap().files.iter().find(|it| it.path == path).unwrap().size;
+        for (path, is) in [("changed.png", (16, 36)), ("gone.png", (26, 0)), ("again.png", (0, 106))] {
+            assert_eq!(size(path), Some(is), "{path}");
+        }
+        (0..many).for_each(|n| assert_eq!(size(&format!("new/{n}.png")), Some((0, 106 + n as u64)), "{n}"));
+        asked
+    };
+    assert_eq!(look(2), look(40), "for 2 and for 40 new pictures");
+}
