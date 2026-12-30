@@ -60,7 +60,9 @@ pub fn first(nova: &Nova) {
     let (comes, hears) = mpsc::channel();
     let nova = nova.clone();
     thread::spawn(move || {
-        let found = once(&nova, &|_, _| drop(comes.send(())));
+        let found = once(&nova, &|_, _| {
+            let _ = comes.send(());
+        });
         if let Err(why) = found {
             log::says(&why);
         }
