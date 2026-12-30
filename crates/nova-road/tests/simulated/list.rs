@@ -289,8 +289,15 @@ fn after_any_storm_in_the_first_list_a_window_has_what_a_fresh_one_has() {
 /// Whoever opens Nova on a new device looks for what they worked on last, and that stands at the end of the list.
 #[tokio::test(start_paused = true)]
 async fn the_newest_sessions_and_their_project_come_before_the_long_list() {
+    // Of 500 the last came after 2.7 seconds on such a line.
+    for sessions in [500, 2_000] {
+        come_first(sessions).await;
+    }
+}
+
+async fn come_first(sessions: usize) {
     let net = weak(92);
-    let (host, all) = filled(&net, 2_000).await;
+    let (host, all) = filled(&net, sessions).await;
     let client = device(&net, 1).await;
     let (up, mut down) = connect(host.pair(&client).await, "score");
     up.send(Up::Watch { since: None }).expect("line");
@@ -311,7 +318,7 @@ async fn the_newest_sessions_and_their_project_come_before_the_long_list() {
     .await
     .expect("the list comes");
     let first: HashSet<_> = parts[0].iter().filter_map(Row::id).collect();
-    assert!(all[1_970..].iter().all(|it| first.contains(&it.0)), "the last thirty are not in the first part");
+    assert!(all[sessions - 30..].iter().all(|it| first.contains(&it.0)), "the last thirty are not in the first part");
     assert!(parts[0].len() <= 60, "{} rows are no quick start", parts[0].len());
     assert!(parts[0].iter().any(|it| matches!(it, Row::Workspace(it) if it.name == "Work")));
     // A window keeps from each part the last `rev` in it. These are ahead of their place, so they may not count.
