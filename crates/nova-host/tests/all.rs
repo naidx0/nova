@@ -2,6 +2,7 @@
 
 mod desk;
 mod house;
+mod hunt;
 
 mod accounts;
 mod always;
