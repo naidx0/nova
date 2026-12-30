@@ -114,14 +114,20 @@ impl Over {
             signs,
             one: self.one.clone(),
         };
-        let one = |all: Vec<IDCompositionVisual2>, does: fn(&Given) -> Result<()>| {
+        let one = |all: Vec<IDCompositionVisual2>, waits: bool, does: fn(&Given) -> Result<()>| {
             (!all.is_empty()).then(|| {
                 let given = given(all);
                 Box::new(move || {
                     let given = given;
-                    let _one = given.one.lock().unwrap_or_else(PoisonError::into_inner);
+                    let alone = given.one.lock().unwrap_or_else(PoisonError::into_inner);
                     // When it fails the graphics card was lost, and then all of it is made anew.
-                    let _ = does(&given);
+                    let done = does(&given);
+                    drop(alone);
+                    if waits && done.is_ok() {
+                        // Without it the picture that lacks them can be seen a refresh before they are.
+                        // SAFETY: only waits, for a refresh at most.
+                        let _ = unsafe { given.device.WaitForCommitCompletion() };
+                    }
                 }) as Does
             })
         };
@@ -140,8 +146,8 @@ impl Over {
             }
         };
         [
-            one(come.iter().map(|it| it.clip.clone()).collect(), comes),
-            one(go.into_iter().map(|it| it.clip).collect(), goes),
+            one(come.iter().map(|it| it.clip.clone()).collect(), true, comes),
+            one(go.into_iter().map(|it| it.clip).collect(), false, goes),
         ]
     }
 

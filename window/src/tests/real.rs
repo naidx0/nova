@@ -222,7 +222,8 @@ impl Real {
             }
         };
         turns(self, false);
-        let mut best: Option<(f64, f64, Vec<_>, stencil_ui::gfx::Image)> = None;
+        let mut best: Option<(f64, usize, f64, stencil_ui::gfx::Image)> = None;
+        let mut moments: Vec<Vec<(String, f64, f64)>> = vec![];
         for ms in (-120..=20).step_by(4).map(f64::from) {
             assert!(read + ms > self.s.now, "our clock was there already");
             self.s.pictures.invalidate();
@@ -241,12 +242,17 @@ impl Real {
             let all: Vec<_> = places.iter().map(of).collect();
             let sum: f64 = all.iter().map(|it| it.2).sum();
             if best.as_ref().is_none_or(|it| sum < it.0) {
-                best = Some((sum, ms, all, ours));
+                best = Some((sum, moments.len(), ms, ours));
             }
+            moments.push(all);
         }
         turns(self, true);
         self.s.draws.as_mut().unwrap().1.forget_screen();
-        let (_, ms, all, ours) = best.expect("some moments");
+        let (_, at, ms, ours) = best.expect("some moments");
+        // All of them are of that moment, as near as we looked: one of them may take its next step just then.
+        let near = &moments[at.saturating_sub(1)..(at + 2).min(moments.len())];
+        let nearest = |n: usize| near.iter().map(|all| &all[n]).min_by(|a, b| a.2.total_cmp(&b.2)).cloned();
+        let all: Vec<_> = (0..places.len()).filter_map(nearest).collect();
         if let Some(to) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
             std::fs::create_dir_all(&to).unwrap();
             let write = |which: &str, dots: &[stencil_ui::color::Rgba8]| {
@@ -279,7 +285,8 @@ fn what_windows_plays_looks_on_the_screen_as_what_we_paint() {
         let Some(mut it) = Real::new(scale) else { return };
         let places = it.places();
         told += &format!("at {scale}: the system has {:?}\n", places.iter().map(|it| &it.1).collect::<Vec<_>>());
-        if places.len() < 3 || !places.iter().any(|it| it.1.contains("\"name\"")) {
+        // A narrow window has no list, and so no title.
+        if places.len() < 3 || scale == 1.0 && !places.iter().any(|it| it.1.contains("\"name\"")) {
             wrong.push(format!("at {scale} the system has only {places:?}"));
         }
         for n in 0..4 {
@@ -336,30 +343,36 @@ fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() 
         while !end.load(std::sync::atomic::Ordering::Relaxed) {
             let dots = screen([x, y, w, h]);
             let ground = dots[0].map(f64::from);
-            all.push(dots.iter().map(|it| (f64::from(it[0]) - ground[0]).abs()).sum::<f64>());
+            all.push((clock(), dots.iter().map(|it| (f64::from(it[0]) - ground[0]).abs()).sum::<f64>()));
         }
         all
     });
     it.lives(1600);
-    let mut turns = 0;
+    let (mut turns, mut when) = (0, vec![]);
     for _ in 0..12 {
+        when.push(("to us", clock()));
         it.s.window.rate.far = true;
         it.lives(120);
         let ours = it.places().is_empty();
+        when.push(("to the system", clock()));
         it.s.window.rate.far = false;
         it.lives(400);
         turns += usize::from(ours && !it.places().is_empty());
     }
     ends.store(true, std::sync::atomic::Ordering::Relaxed);
     let all = watches.join().unwrap();
-    let mut sorted = all.clone();
+    let mut sorted: Vec<_> = all.iter().map(|it| it.1).collect();
     sorted.sort_by(f64::total_cmp);
     let middle = sorted[sorted.len() / 2];
     let (least, most) = (sorted[0] / middle, sorted[sorted.len() - 1] / middle);
-    let told = format!(
+    let mut told = format!(
         "{} looks at the screen, {turns} times there and back: from {least:.2} to {most:.2} of the usual light\n",
         all.len()
     );
+    for (at, light) in all.iter().filter(|it| !(0.6..1.4).contains(&(it.1 / middle))) {
+        let last = when.iter().rfind(|it| it.1 <= *at).map(|(to, then)| (*to, ((at - then) * 1000.0).round()));
+        told += &format!("  {:.2}, {last:?} ms ago\n", light / middle);
+    }
     println!("{told}");
     notes("there-and-back", &told);
     assert!(turns >= 10, "{told}");
