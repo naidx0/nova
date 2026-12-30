@@ -1036,6 +1036,7 @@ impl Desk {
                 host.half |= !host.there;
                 self.told = true;
                 rows.into_iter().for_each(|row| self.row_in(h, row, changed));
+                self.list_heard(h);
             }
             // Asked before it was known that another computer has it.
             Down::Items { thing, .. } | Down::NotOpen { thing, .. } | Down::Grow { thing, .. }
@@ -1067,6 +1068,7 @@ impl Desk {
                 } else {
                     chat.take(items);
                 }
+                chat.list_heard(self.hosts[h].since);
                 let back: Vec<_> = self.wants_back.iter().filter_map(|id| chat.item(*id)).cloned().collect();
                 if opened {
                     let rows = &self.rows;
@@ -3396,6 +3398,13 @@ impl Desk {
     /// The talk itself says what this session does, right where its words come.
     pub fn is_at_now(&self, thing: ThingId) -> bool {
         self.chat(thing).is_some_and(Chat::is_at_now)
+    }
+
+    /// The list of this computer is heard up to there. What stands in it of the talks counts from now on.
+    fn list_heard(&mut self, h: usize) {
+        let since = self.hosts[h].since;
+        let here = |id: Uuid| self.rows.get(&id).is_none_or(|it| it.h == h);
+        self.chats.iter_mut().filter(|it| here(it.thing.0)).for_each(|it| it.list_heard(since));
     }
 
     /// From where on the steps stand when the newest turn is put away, once that is over.
