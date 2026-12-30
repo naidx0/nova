@@ -693,7 +693,7 @@ impl Fake for Claude {
 
     fn about(&self) -> String {
         let tools: Value = serde_json::from_str(self.after("--mcp-config")).unwrap_or_default();
-        let tools = &tools["mcpServers"][common::server()];
+        let tools = &tools["mcpServers"]["nova"];
         // It fills in what it has in its own environment, as the real one does.
         let proof = tools["env"]["NOVA_PROOF"].as_str().and_then(|v| v.strip_prefix("${")?.strip_suffix('}'));
         let proof = proof.and_then(|name| std::env::var(name).ok()).unwrap_or_default();

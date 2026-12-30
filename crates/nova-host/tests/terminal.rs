@@ -132,6 +132,15 @@ async fn desk() -> (tempfile::TempDir, Engine, Window, Pane) {
     (folder, host, window, pane)
 }
 
+/// The engine ends as for an update, and what is on the screen goes into its file at once.
+async fn makes_room(folder: &Path, host: &mut Engine) {
+    let me = std::env::current_exe().unwrap();
+    let mut asks = crate::leave::Asks::of(folder, &me).await;
+    asks.say(&me, true);
+    asks.until(Stays::Leaves).await;
+    assert!(host.over().success());
+}
+
 #[tokio::test]
 #[cfg(unix)]
 async fn a_shell_answers_and_its_screen_is_there_for_the_next_window() {
@@ -331,7 +340,11 @@ async fn a_program_that_was_cut_off_with_the_engine_says_so_and_enter_starts_a_n
     pane.write("echo lost\r");
     let again = pane.copy.again();
     pane.say(again);
-    pane.until("a new shell", |p| p.copy.now.as_ref().is_some_and(|now| now.ended.is_none())).await;
+    // Typed before its prompt is there, the answer would stand behind the prompt and not in a line of its own.
+    pane.until("a new shell", |p| {
+        p.copy.now.as_ref().is_some_and(|now| now.ended.is_none()) && p.screen().trim_end().ends_with(['$', '#', '%'])
+    })
+    .await;
     pane.write("echo new $((1 + 1))\r");
     pane.sees("\nnew 2").await;
     assert!(pane.screen().contains(&format!("pid {pid} kept")), "above it stands what was");
@@ -385,10 +398,9 @@ async fn a_shell_that_waited_comes_back_by_itself_in_its_folder_with_its_words_a
     let place = nova_model::files::real(apart.path()).unwrap();
     pane.write(&format!("cd '{}'; echo was $((40 + 2))\r", place.display()));
     pane.until("the next line to type in", |p| p.screen().contains("\nwas 42") && p.screen().ends_with('>')).await;
-    pane.wait(5_800).await;
+    makes_room(folder.path(), &mut host).await;
     // As an engine from before this kept it. Somebody looked from outside where the shell is.
     let file = std::fs::read_dir(folder.path().join("terminals")).unwrap().next().unwrap().unwrap().path();
-    host.kill();
     let mut kept: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     kept["folder"] = serde_json::Value::Null;
     kept.as_object_mut().unwrap().remove("busy");
@@ -663,9 +675,8 @@ async fn a_shell_does_not_come_back_on_another_computer() {
     let place = nova_model::files::real(apart.path()).unwrap();
     pane.write("echo was $((40 + 2))\r");
     pane.until("the next line to type in", |p| p.screen().contains("\nwas 42") && p.screen().ends_with('>')).await;
-    pane.wait(5_800).await;
+    makes_room(folder.path(), &mut host).await;
     let file = std::fs::read_dir(folder.path().join("terminals")).unwrap().next().unwrap().unwrap().path();
-    host.kill();
     let mut kept: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     let far = if cfg!(windows) { "//nobody.invalid/there".to_owned() } else { format!("/{}", place.display()) };
     kept["folder"] = far.into();
@@ -976,10 +987,17 @@ async fn a_killed_engine_leaves_no_shell_and_keeps_the_screen() {
     pane.sees("\npid ").await;
     let screen = pane.screen();
     let pid = screen.split("\npid ").nth(1).unwrap().split(' ').next().unwrap().to_owned();
-    pane.wait(5_800).await;
+    // Nova writes it five seconds after the start at the soonest. By then the shell is out of the engine's job, too.
+    let file = folder.path().join("terminals").join(format!("{thing}.json"));
+    let words = format!("pid {pid} kept");
+    let until = Instant::now() + LONG_ENOUGH;
+    while !std::fs::read_to_string(&file).is_ok_and(|it| it.contains(&words) && it.contains("\"busy\":true")) {
+        assert!(Instant::now() < until, "never written\n{}", pane.screen());
+        pane.wait(50).await;
+    }
     host.kill_and_start();
     pane.until("the words of its end", |p| p.copy.now.as_ref().is_some_and(|now| now.ended.is_some())).await;
-    assert!(pane.screen().contains(&format!("pid {pid} kept")), "{}", pane.screen());
+    assert!(pane.screen().contains(&words), "{}", pane.screen());
     let list = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
     assert!(!String::from_utf8_lossy(&list.stdout).contains(&pid), "the old shell has gone too");
 }
@@ -997,8 +1015,8 @@ async fn a_shell_that_waited_comes_back_by_itself_with_its_words_above_on_window
     pane.write("\"was $(40 + 2)\"\r");
     pane.until("the next line to type in", |p| p.screen().contains("\nwas 42") && p.screen().ends_with('>')).await;
     let run = pane.copy.now.as_ref().unwrap().run;
-    pane.wait(5_800).await;
-    host.kill_and_start();
+    makes_room(folder.path(), &mut host).await;
+    host.start_again();
     pane.until("a new shell", |p| {
         p.copy.now.as_ref().is_some_and(|now| now.run != run && now.ended.is_none()) && p.screen().ends_with('>')
     })

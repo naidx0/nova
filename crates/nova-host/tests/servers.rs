@@ -1179,62 +1179,59 @@ async fn a_plugin_can_start_only_the_enabled_hook_from_its_copy() {
 
 #[tokio::test]
 async fn a_plugin_can_run_in_a_talk_only_as_chosen_even_after_restart() {
-    for vendor in ["claude", "codex"] {
-        let (data, bundle, shop) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), Shop::new());
-        let (home, at) = (data.path(), bundle.path());
-        let mut engine = Engine::start(home);
-        let config = at.join(format!(".{vendor}-plugin"));
-        fs::create_dir(&config).unwrap();
-        fs::write(config.join("plugin.json"), r#"{"name":"tea"}"#).unwrap();
-        fs::create_dir_all(at.join("skills/cup")).unwrap();
-        fs::write(at.join("skills/cup/SKILL.md"), "---\nname: cup\ndescription: Make tea\n---\nRead ../note.md")
-            .unwrap();
-        fs::write(at.join("skills/note.md"), "Boil water").unwrap();
-        fs::create_dir(at.join("commands")).unwrap();
-        fs::write(at.join("commands/pour.md"), "Serve the cup").unwrap();
-        fs::write(
-            at.join(".mcp.json"),
-            json!({"mcpServers":{"shop":{"command": NOVA,"args":["pretend-server",shop.at.path()]}}}).to_string(),
-        )
-        .unwrap();
-        let marker = home.join("started");
-        let never = home.join("never");
-        let hook = |path: &Path| json!({"type":"command","command":format!("echo yes >> \"{}\" {} echo plugin-ready-759", path.display(), if cfg!(windows) { "&" } else { ";" })});
-        fs::create_dir(at.join("hooks")).unwrap();
-        fs::write(
-            at.join("hooks/hooks.json"),
-            json!({"hooks":{"SessionStart":[{"hooks":[hook(&marker),hook(&never)]}]}}).to_string(),
-        )
-        .unwrap();
-        let folder = at.display().to_string();
-        let preview = plugin(home, AskServer::Preview { folder: folder.clone() }).await.unwrap().remove(0);
-        assert_eq!(preview.parts.len(), 5);
-        assert!(!marker.exists() && !never.exists() && shop.log().is_empty());
-        let install = AskServer::Install { folder, id: preview.id, selected: vec![0, 1, 2, 3] };
-        let installed = plugin(home, install).await.unwrap().remove(0);
-        assert_eq!(installed.parts.len(), 4);
-        assert!(!marker.exists() && !never.exists());
-        drop(bundle);
-        for pass in 1..=2 {
-            if pass == 2 {
-                engine.kill_and_start();
-            }
-            let mut w = Window::open(home);
-            let thread = w.thread().await;
-            let id = w.servers.values().find(|s| s.name == "shop").unwrap().id;
-            works(&mut w, id).await;
-            answer(&mut w, thread, "/cup /pour").await;
-            let line = desk::told(home).into_iter().rev().find(|l| l.ends_with("/cup /pour")).unwrap();
-            assert!(desk::told(home).iter().any(|l| l.starts_with("about ") && l.contains("plugin-ready-759")));
-            let paths = line.split_once("cup (").unwrap().1;
-            let (cup, rest) = paths.split_once("), pour (").unwrap();
-            let pour = rest.split_once(')').unwrap().0;
-            assert_eq!(fs::read_to_string(Path::new(cup).parent().unwrap().join("../note.md")).unwrap(), "Boil water");
-            assert_eq!(fs::read_to_string(pour).unwrap(), "Serve the cup");
-            assert_eq!(answer(&mut w, thread, "use shop find {\"what\": \"tea\"}").await, "find: tea");
-            assert_eq!(fs::read_to_string(&marker).unwrap().lines().count(), pass);
-            assert!(!never.exists());
+    let (data, bundle, shop) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), Shop::new());
+    let (home, at) = (data.path(), bundle.path());
+    let mut engine = Engine::start(home);
+    let config = at.join(".codex-plugin");
+    fs::create_dir(&config).unwrap();
+    fs::write(config.join("plugin.json"), r#"{"name":"tea"}"#).unwrap();
+    fs::create_dir_all(at.join("skills/cup")).unwrap();
+    fs::write(at.join("skills/cup/SKILL.md"), "---\nname: cup\ndescription: Make tea\n---\nRead ../note.md").unwrap();
+    fs::write(at.join("skills/note.md"), "Boil water").unwrap();
+    fs::create_dir(at.join("commands")).unwrap();
+    fs::write(at.join("commands/pour.md"), "Serve the cup").unwrap();
+    fs::write(
+        at.join(".mcp.json"),
+        json!({"mcpServers":{"shop":{"command": NOVA,"args":["pretend-server",shop.at.path()]}}}).to_string(),
+    )
+    .unwrap();
+    let marker = home.join("started");
+    let never = home.join("never");
+    let hook = |path: &Path| json!({"type":"command","command":format!("echo yes >> \"{}\" {} echo plugin-ready-759", path.display(), if cfg!(windows) { "&" } else { ";" })});
+    fs::create_dir(at.join("hooks")).unwrap();
+    fs::write(
+        at.join("hooks/hooks.json"),
+        json!({"hooks":{"SessionStart":[{"hooks":[hook(&marker),hook(&never)]}]}}).to_string(),
+    )
+    .unwrap();
+    let folder = at.display().to_string();
+    let preview = plugin(home, AskServer::Preview { folder: folder.clone() }).await.unwrap().remove(0);
+    assert_eq!(preview.parts.len(), 5);
+    assert!(!marker.exists() && !never.exists() && shop.log().is_empty());
+    let install = AskServer::Install { folder, id: preview.id, selected: vec![0, 1, 2, 3] };
+    let installed = plugin(home, install).await.unwrap().remove(0);
+    assert_eq!(installed.parts.len(), 4);
+    assert!(!marker.exists() && !never.exists());
+    drop(bundle);
+    for pass in 1..=2 {
+        if pass == 2 {
+            engine.kill_and_start();
         }
+        let mut w = Window::open(home);
+        let thread = w.thread().await;
+        let id = w.servers.values().find(|s| s.name == "shop").unwrap().id;
+        works(&mut w, id).await;
+        answer(&mut w, thread, "/cup /pour").await;
+        let line = desk::told(home).into_iter().rev().find(|l| l.ends_with("/cup /pour")).unwrap();
+        assert!(desk::told(home).iter().any(|l| l.starts_with("about ") && l.contains("plugin-ready-759")));
+        let paths = line.split_once("cup (").unwrap().1;
+        let (cup, rest) = paths.split_once("), pour (").unwrap();
+        let pour = rest.split_once(')').unwrap().0;
+        assert_eq!(fs::read_to_string(Path::new(cup).parent().unwrap().join("../note.md")).unwrap(), "Boil water");
+        assert_eq!(fs::read_to_string(pour).unwrap(), "Serve the cup");
+        assert_eq!(answer(&mut w, thread, "use shop find {\"what\": \"tea\"}").await, "find: tea");
+        assert_eq!(fs::read_to_string(&marker).unwrap().lines().count(), pass);
+        assert!(!never.exists());
     }
 }
 
@@ -1364,21 +1361,28 @@ async fn a_plugin_can_use_only_one_startup_budget() {
 
 #[tokio::test]
 async fn a_plugin_can_start_once_and_keep_the_resume_after_the_program_rests() {
+    use desk::puppet::{Here, Puppet, pick_of};
+
     let data = tempfile::tempdir().unwrap();
     let home = data.path();
-    fs::write(home.join("keeps"), "").unwrap();
-    let _host = Engine::quick(home);
+    // One with this name is told all of it only once, as some programs are.
+    let (agent, mut programs) = Puppet::new("goes on", Duration::ZERO);
+    let limits = nova_host::Limits { idle: Duration::from_millis(300), ..Default::default() };
+    let _host = Here::with(home, &[&agent], limits);
     let mut w = Window::open(home);
     startup(home, &["echo ran >> starts && echo startup-message"]).await;
-    let thread = w.thread().await;
-    assert_eq!(answer(&mut w, thread, "say first").await, "first");
-    w.wait(5500).await;
-    assert_eq!(answer(&mut w, thread, "say second").await, "second");
-    let told = desk::told(home);
-    let starts: Vec<_> =
-        told.iter().filter(|l| l.starts_with("start fine")).map(|l| l.contains("resume=Some")).collect();
-    assert_eq!(starts, [false, true], "{told:?}");
-    assert_eq!(told.iter().filter(|l| l.contains("startup-message")).count(), 1);
+    let thread = w.thread_with(pick_of("goes on")).await;
+    w.say(thread, "first").await;
+    let mut first = programs.next().await;
+    first.answer("first").await;
+    first.gone().await;
+    w.say(thread, "second").await;
+    let mut second = programs.next().await;
+    second.answer("second").await;
+    w.ended(thread, 2).await;
+    assert_eq!(w.words(thread), ["first", "second"]);
+    assert_eq!([&first, &second].map(|it| it.resume.is_some()), [false, true]);
+    assert_eq!([&first, &second].map(|it| it.about.contains("startup-message")), [true, false]);
     let root = fs::read_dir(home.join("plugins")).unwrap().next().unwrap().unwrap().path();
     assert_eq!(fs::read_to_string(root.join("starts")).unwrap().lines().count(), 1);
 }

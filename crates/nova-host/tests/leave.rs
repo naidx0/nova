@@ -33,7 +33,7 @@ impl Asks {
         Self::of(folder, &std::env::current_exe().unwrap()).await
     }
 
-    fn say(&self, program: &Path, now: bool) {
+    pub(super) fn say(&self, program: &Path, now: bool) {
         self.line.send(
             Out::words(&MakeRoom { program: program.display().to_string(), now, idle: false, stops: false }).unwrap(),
         );

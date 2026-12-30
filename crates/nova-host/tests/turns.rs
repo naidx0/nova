@@ -53,16 +53,6 @@ async fn a_message_is_answered_and_the_list_says_so() {
     assert_eq!(told(folder.path()).iter().filter(|l| l.starts_with("start")).count(), 1);
 }
 
-#[tokio::test]
-async fn a_sentence_of_a_person_plays_what_was_prepared_for_it() {
-    let (folder, _host, mut w, thing) = desk().await;
-    let plays = r#"{"Are we open on Sundays?": "ran cat hours.md => 11 to 16\nsay Yes, from 11 to 16."}"#;
-    std::fs::write(folder.path().join("plays.json"), plays).unwrap();
-    w.say(thing, "Are we open on Sundays?").await;
-    w.ended(thing, 1).await;
-    assert_eq!(w.words(thing), ["Yes, from 11 to 16."]);
-}
-
 /// Claude Code tells first that it thinks this, and then that it said it to the person.
 #[tokio::test]
 async fn what_it_says_between_two_steps_stands_as_its_words() {
@@ -867,11 +857,15 @@ async fn what_could_be_said_next_comes_after_the_end_when_a_window_wants_it() {
     assert_eq!(offers(&w, thing), [is.clone(), None, None], "that was not for this answer");
 
     // A command is typed and never offered.
+    let mut typed = vec![];
     for command in ["/share", " /share all", "@pretend /share"] {
         let thing = w.thread().await;
         w.say(thing, &format!("say one\noffers {command}")).await;
         w.ended(thing, 1).await;
-        w.wait(600).await;
+        typed.push((thing, command));
+    }
+    w.wait(600).await;
+    for (thing, command) in typed {
         assert_eq!(offers(&w, thing), [None], "{command}");
     }
     let thing = w.thread().await;

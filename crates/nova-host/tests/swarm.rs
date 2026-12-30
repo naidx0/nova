@@ -59,8 +59,12 @@ impl Boss {
     }
 
     async fn starts(&self, w: &mut Window, name: &str, agent: &str) -> ThingId {
+        self.starts_with(w, start(name, agent)).await
+    }
+
+    async fn starts_with(&self, w: &mut Window, want: Want) -> ThingId {
         let known: Vec<_> = w.things.keys().copied().collect();
-        let said = self.uses(w, start(name, agent)).await;
+        let said = self.uses(w, want).await;
         assert!(said.starts_with("Started"), "{said}");
         let new = |w: &Window| {
             w.things.values().find(|it| it.from == Some(self.thing) && !known.contains(&it.id)).map(|it| it.id)
@@ -839,7 +843,8 @@ async fn an_order_that_may_have_been_heard_is_not_given_a_second_time() {
     assert_eq!((orders(&w, one), programs.none()), (vec![Sent::Unsure], true));
 }
 
-/// It was never handed over, so it is the same message that goes once more, not another one with the same words.
+/// It was never handed over, so it is the same message that goes once more, not another one with the same words. That one is
+/// not a command either, and still says whose task it is.
 #[tokio::test]
 async fn an_order_that_reached_nobody_goes_once_more_as_the_same_message() {
     let folder = tempfile::tempdir().unwrap();
@@ -849,39 +854,22 @@ async fn an_order_that_reached_nobody_goes_once_more_as_the_same_message() {
     let mut w = Window::open(folder.path());
     let mut boss = Boss::new(&mut w, &mut programs).await;
     a.slow.store(60_000, SeqCst);
-    let one = boss.starts(&mut w, "one", "a").await;
+    let mut want = start("one", "a");
+    let Want::Start { words, .. } = &mut want else { panic!() };
+    *words = "/share it".into();
+    let one = boss.starts_with(&mut w, want).await;
     w.wait(300).await;
     a.slow.store(0, SeqCst);
     let mut p = programs.next().await;
-    let (_, key) = does(&mut p).await;
+    let Tell::Say { key, text, .. } = p.hear().await else { panic!("not a message") };
+    assert!(text.starts_with("The agent that started you gives you this.") && text.contains("/share it"), "{text}");
+    p.tell(Event::Began(Some(key.clone()))).await;
     p.words("w", "All of it.").await;
     p.end(key, Why::Done).await;
     rests(&mut w, &boss).await;
     let text = hears(&mut boss).await;
     assert!(text.contains("\"One\" is done, at the second try. It says:\n\nAll of it."), "{text}");
     assert_eq!((orders(&w, one), programs.none()), (vec![Sent::Taken], true));
-}
-
-/// What goes once more is not a command either, and still says whose task it is.
-#[tokio::test]
-async fn an_order_that_goes_once_more_is_never_a_command() {
-    let folder = tempfile::tempdir().unwrap();
-    let (a, mut programs) = Puppet::new("a", NONE);
-    let limits = Limits { start: Duration::from_millis(700), ..limits(|_, _| Some(9)) };
-    let _host = Here::by(folder.path(), &[&a], limits, Some(("nova".into(), vec!["mcp".into()])));
-    let mut w = Window::open(folder.path());
-    let boss = Boss::new(&mut w, &mut programs).await;
-    a.slow.store(60_000, SeqCst);
-    let Want::Start { name, agent, model, effort, project, folder, alone, copy, part, .. } = start("one", "a") else {
-        panic!()
-    };
-    let words = "/share it".into();
-    boss.uses(&mut w, Want::Start { words, name, agent, model, effort, project, folder, alone, copy, part }).await;
-    w.wait(300).await;
-    a.slow.store(0, SeqCst);
-    let mut p = programs.next().await;
-    let Tell::Say { text, .. } = p.hear().await else { panic!("not a message") };
-    assert!(text.starts_with("The agent that started you gives you this.") && text.contains("/share it"), "{text}");
 }
 
 mod helper_follow {

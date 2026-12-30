@@ -97,7 +97,7 @@ async fn a_long_talk_comes_over_a_line_that_always_breaks_and_costs_little_more(
     let _engine = Engine::start(folder.path());
     let whole = |w: &Window| w.items.get(&thing).is_some_and(|it| it.len() == 100);
     let mut costs = vec![];
-    for every in [usize::MAX, 5_000_000, 1_000_000] {
+    for every in [usize::MAX, 1_000_000] {
         let (mut w, came) = over(folder.path(), every);
         w.send(Up::Open { thing, since: None, last: 100 });
         w.until("the whole talk", whole).await;

@@ -835,7 +835,7 @@ impl Fake for Omp {
         let tools = self.after("--extension").map(|folder| Path::new(&folder).join(".mcp.json"));
         let tools = tools.and_then(|file| fs::read_to_string(file).ok()).unwrap_or_default();
         let tools: Value = serde_json::from_str(&tools).unwrap_or_default();
-        let tools = &tools["mcpServers"][common::server()];
+        let tools = &tools["mcpServers"]["nova"];
         // Its tools are given to nobody else, so what is in its own environment is theirs.
         let alone = self.settings()["mcp"]["shared"] == false;
         let proof = env::var("NOVA_PROOF").ok().filter(|_| alone).unwrap_or_default();

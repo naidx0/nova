@@ -370,57 +370,6 @@ fn who_writes_german_gets_no_english_words() {
     assert!(w.tab(talk, "the differ").is_some(), "and in English again");
 }
 
-/// `NOVA_PICTURES=<folder>`: how long a key and an offer take for somebody who wrote 50,000 messages.
-#[test]
-#[ignore = "a measurement"]
-fn how_long_a_key_takes_after_many_messages() {
-    let mut w = World::new();
-    let shop = w.all[0].space("Shop");
-    let (verbs, things) = (["show", "make", "open", "check", "rename"], ["page", "header", "table", "price", "list"]);
-    let one = |n: usize| {
-        let part: String = [n / 676, n / 26, n].map(|it| (b'a' + (it % 26) as u8) as char).iter().collect();
-        let text = format!("{} the {} of part {part} once more", verbs[n % 5], things[n / 5 % 5]);
-        format!(r#"{{"Said":{{"text":"{text}","project":null,"on":null,"at":{}}}}}"#, w.app.now)
-    };
-    let all: Vec<_> = (0..50_000).map(one).collect();
-    let kept = w.app.desk.hear_shared("habits", format!("[{}]", all.join(",")).as_bytes());
-    let talk = w.tested(shop);
-    let mut times = |what: &str, mut does: Box<dyn FnMut(&mut World, usize)>| {
-        let mut all: Vec<_> = (0..400)
-            .map(|n| {
-                let since = std::time::Instant::now();
-                does(&mut w, n);
-                since.elapsed().as_secs_f64() * 1000.0
-            })
-            .collect();
-        all.sort_by(f64::total_cmp);
-        format!("{what}: half {:.3} ms, 95 of 100 {:.3} ms, longest {:.3} ms\n", all[200], all[380], all[399])
-    };
-    let text = "show the header of the page, then check the table and rename the list";
-    let mut near = Near::default();
-    let mut out = format!("50,000 messages, {} KB kept\n", kept.len() / 1024);
-    out += &times(
-        "a key",
-        Box::new(move |w, n| {
-            near.read(&w.app.desk, talk);
-            let at = n % text.len() + 1;
-            near.hint(&text[..at], at);
-            near.mends(&text[..at], at);
-        }),
-    );
-    out += &times("the first key of a message", Box::new(move |w, _| Near::default().read(&w.app.desk, talk)));
-    out += &times(
-        "sending",
-        Box::new(move |w, n| {
-            w.app.desk.typed_by_hand(talk, &format!("look at {n} again"));
-            w.app.desk.send(talk, None);
-        }),
-    );
-    if let Some(folder) = std::env::var_os("NOVA_PICTURES") {
-        std::fs::write(std::path::Path::new(&folder).join("habits-time.txt"), &out).unwrap();
-    }
-}
-
 #[test]
 fn a_distinct_start_recalls_a_recent_message_up_to_where_they_differ() {
     let mut w = World::new();

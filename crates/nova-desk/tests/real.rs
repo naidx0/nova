@@ -310,8 +310,9 @@ impl Over {
             }
             assert!(
                 Instant::now() < end,
-                "{what}: {:?} {:?} {:?}",
+                "{what}: {:?} {:?} {:?} {:?}",
                 self.desk.memories(),
+                self.desk.library(),
                 self.desk.computers(),
                 self.desk.front().thing().map(|it| (0..self.desk.rows(it))
                     .map(|at| format!("{:?}", self.desk.row(it, at)))
@@ -527,13 +528,10 @@ async fn what_two_computers_made_while_they_were_apart_is_there_once_on_both() {
     }
     let mut w = Over::open(&folders, 4);
     w.until("both are here again", here(2)).await;
-    w.desk.ask_library();
     let whole = ["bread.md Bread", "cups.md Cups", "tea.md Tea in spring", "tea.md Tea of the other"];
-    let end = Instant::now() + Duration::from_secs(20);
     while all(&w.desk) != whole {
-        assert!(Instant::now() < end, "{:?}", all(&w.desk));
         w.desk.ask_library();
-        moment(&mut w).await;
+        w.until("each of them once", |d| all(d) == whole || d.library_due()).await;
     }
     // What went over is seen by asking each of them alone.
     for (at, folder) in (5..).zip(folders) {
@@ -542,7 +540,7 @@ async fn what_two_computers_made_while_they_were_apart_is_there_once_on_both() {
             let mut alone = Over::open(&[folder], at);
             alone.until("it is here", here(1)).await;
             alone.desk.ask_library();
-            moment(&mut alone).await;
+            alone.until("what it has", Desk::knows_library).await;
             let its = all(&alone.desk);
             if its == whole {
                 assert_eq!(alone.desk.library().iter().filter(|it| it.1.on.is_some()).count(), 2);

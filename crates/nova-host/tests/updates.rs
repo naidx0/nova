@@ -901,15 +901,15 @@ async fn one_that_breaks_goes_again_and_is_left_from_then_on() {
     for how in ["dead", "moved", "dumb", "odd"] {
         let mut there = There::new("", &[("1.1.0", 30, how)]);
         let mut w = there.nova("nova").await;
-        for _ in 0..400 {
-            if !there.asked().is_empty() {
-                break;
-            }
-            sleep(Duration::from_millis(25)).await;
+        // It was tried, and nothing newer is left. One that is dumb is given its time to say something.
+        let began = Instant::now();
+        while !w.renewals.iter().any(|it| !it.renewing && it.newer.is_empty()) {
+            assert!(began.elapsed() < Duration::from_secs(60), "{how} was never tried: {:?}", w.renewals);
+            w.wait(50).await;
         }
-        // One that is dumb is given its time to say something.
-        sleep(Duration::from_secs(if how == "dumb" { 17 } else { 1 })).await;
         there.until("1.0.0").await;
+        // Time for some more looks.
+        sleep(Duration::from_millis(600)).await;
         let thread = w.thread_with(pick_of("made")).await;
         w.say(thread, "hi").await;
         w.ended(thread, 1).await;
@@ -1353,18 +1353,15 @@ async fn a_bad_one_that_cannot_go_back_is_not_tried_every_few_seconds() {
     let had = there.started().len();
     fs::write(&done, "").unwrap();
     works.wait().unwrap();
-    for _ in 0..1_200 {
-        if there.started().len() > had {
-            break;
+    // A try takes up to 15 s, and the next one would come 5 s later. After the only one nothing starts for longer than that.
+    let (mut once, mut since, began) = (had, Instant::now(), Instant::now());
+    while once == had || since.elapsed() < Duration::from_secs(25) {
+        assert!(began.elapsed() < Duration::from_secs(90), "tried never or all the time: {:?}", there.started());
+        if there.started().len() > once {
+            (once, since) = (there.started().len(), Instant::now());
         }
-        sleep(Duration::from_millis(25)).await;
+        sleep(Duration::from_millis(100)).await;
     }
-    // Its one try takes its time, too.
-    sleep(Duration::from_secs(25)).await;
-    let once = there.started().len();
-    assert!(once > had, "once it is tried");
-    sleep(Duration::from_secs(25)).await;
-    assert_eq!(there.started().len(), once);
 }
 
 /// Nova ended while the program changed itself, and the program is gone.
