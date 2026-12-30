@@ -1014,6 +1014,32 @@ mod system {
     }
 }
 
+/// The first talk starts the helper, and later ones ask that very one for what they run. Seen of the real one, 19.9.0: Stop
+/// in one project ended the site of another.
+#[cfg(all(test, unix))]
+#[test]
+fn what_omp_runs_for_another_talk_is_no_command_of_the_first() {
+    use std::{os::unix::process::CommandExt, process::Command};
+    let [first, second] = [Uuid::now_v7(), Uuid::now_v7()];
+    let does = "import os, subprocess, sys
+runs = [sys.executable, '-c', 'import time; time.sleep(64)']
+subprocess.Popen(runs, env={**os.environ, sys.argv[2]: sys.argv[3]}, start_new_session=True).wait()";
+    let mut helper = Command::new("python3");
+    helper.args(["-c", does, "__omp_worker_daemon", SESSION, &second.to_string()]).env(SESSION, first.to_string());
+    let mut helper = helper.process_group(0).spawn().unwrap();
+    let of = |session| all().into_iter().filter(|it| it.session == session).collect::<Vec<_>>();
+    let end = Instant::now() + Duration::from_secs(15);
+    while of(second).is_empty() {
+        assert!(Instant::now() < end, "it never ran");
+        sleep(Duration::from_millis(30));
+    }
+    let (theirs, firsts) = (of(second), of(first));
+    assert!(theirs.iter().all(stop));
+    helper.wait().unwrap();
+    assert_eq!(theirs.len(), 1, "{theirs:?}");
+    assert!(firsts.is_empty(), "Stop in the first one would end it: {firsts:?}");
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
