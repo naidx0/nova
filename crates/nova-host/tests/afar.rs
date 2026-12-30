@@ -55,6 +55,8 @@ struct Wire {
     /// It is paired and answers nobody.
     twin_sleeps: AtomicBool,
     twin_dialed: AtomicUsize,
+    /// All that went over it between the first two, in both directions.
+    heard: Mutex<Vec<u8>>,
 }
 
 impl Wire {
@@ -97,13 +99,15 @@ impl Road for Way2 {
             tokio::spawn(async move {
                 let (mut a, mut to_a) = tokio::io::split(near_end);
                 let (mut b, mut to_b) = tokio::io::split(far_end);
-                async fn pump(from: &mut (impl AsyncReadExt + Unpin), to: &mut (impl AsyncWriteExt + Unpin)) {
+                let pump = async {
                     let mut some = [0; 4096];
-                    while let Ok(n) = from.read(&mut some).await
-                        && n > 0
-                        && to.write_all(&some[..n]).await.is_ok()
-                    {}
-                }
+                    while let Ok(n @ 1..) = a.read(&mut some).await {
+                        wire.heard.lock().unwrap().extend_from_slice(&some[..n]);
+                        if to_b.write_all(&some[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                };
                 // Whole frames, each with its length before it.
                 let back = async {
                     let mut head = [0; 4];
@@ -112,6 +116,7 @@ impl Road for Way2 {
                         if b.read_exact(&mut body).await.is_err() {
                             break;
                         }
+                        wire.heard.lock().unwrap().extend_from_slice(&body);
                         if wire.no_done.load(SeqCst) && body.starts_with(b"{\"done\"") {
                             continue;
                         }
@@ -121,7 +126,7 @@ impl Road for Way2 {
                     }
                 };
                 tokio::select! {
-                    () = pump(&mut a, &mut to_b) => {}
+                    () = pump => {}
                     () = back => {}
                     _ = cuts.changed() => {}
                 }
@@ -279,7 +284,7 @@ fn engine(
         },
         tools: Some((env!("CARGO_BIN_EXE_nova-host").into(), vec!["mcp".into(), folder.display().to_string()])),
         outside: vec![],
-        keys: None,
+        keys: Some(Arc::new(nova_host::PretendKeys { folder: folder.into(), all: Mutex::default() })),
     };
     let (door, take) = mpsc::channel(4);
     (door, Within::new(options, Some(Box::new(Gate(take, outside)))))
@@ -328,6 +333,7 @@ impl Two {
             to_twin: Mutex::default(),
             twin_sleeps: AtomicBool::new(false),
             twin_dialed: AtomicUsize::new(0),
+            heard: Mutex::default(),
         });
         let mut it = Self {
             folders,

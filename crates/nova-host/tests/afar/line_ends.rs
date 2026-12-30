@@ -3,12 +3,76 @@
 
 use super::goes_on::{count, four_of_six, lets_go, quiet, six};
 use super::*;
-use nova_model::{Fares, Lent, LentId};
+use nova_model::{
+    Fares, Lent, LentId,
+    servers::{AskServer, DoServer, May},
+};
+use std::ops::{Deref, DerefMut};
+
+/// A key at each of them, for a service that agents may use there. It stands nowhere else.
+const KEYS: [&str; 2] = ["KEY-of-the-laptop-s3cret-0123456789", "KEY-of-the-desk-s3cret-0123456789"];
+
+/// Whatever happens to the line in these tests, no key goes over it or into a log.
+struct Tapped(Two);
+
+impl Deref for Tapped {
+    type Target = Two;
+    fn deref(&self) -> &Two {
+        &self.0
+    }
+}
+
+impl DerefMut for Tapped {
+    fn deref_mut(&mut self) -> &mut Two {
+        &mut self.0
+    }
+}
+
+impl Drop for Tapped {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            return;
+        }
+        let holds = |all: &[u8], words: &str| all.windows(words.len()).any(|it| it == words.as_bytes());
+        let heard = self.0.wire.heard.lock().unwrap();
+        assert!(holds(&heard, "Boss"), "this reads what goes over the line");
+        for key in KEYS {
+            assert!(!holds(&heard, key), "{key} went over the line");
+            for folder in &self.0.folders {
+                for log in ["engine.log", "pretend.log"] {
+                    let log = std::fs::read(folder.path().join(log)).unwrap_or_default();
+                    assert!(!holds(&log, key), "{key} is in a log");
+                }
+            }
+        }
+    }
+}
+
+async fn two() -> (Tapped, Seat, Seat) {
+    let (it, mut near, mut far) = Two::new().await;
+    for (which, seat) in [&mut near, &mut far].into_iter().enumerate() {
+        let shop = it.work.path().join(format!("shop-{which}"));
+        std::fs::create_dir(&shop).unwrap();
+        let service = json!({"command": env!("CARGO_BIN_EXE_nova-host"), "args": ["pretend-server", shop],
+            "env": {"TOKEN": KEYS[which]}});
+        let text = json!({"mcpServers": {format!("shop{which}"): service}}).to_string();
+        seat.up(&Up::Get { id: 7, get: Get::Server(AskServer::Add { text, mail: false }) });
+        let id = loop {
+            match seat.hear().await.unwrap() {
+                Down::Got { id: 7, got: Ok(Got::Added(all)) } => break all[0],
+                Down::Got { id: 7, got } => panic!("{got:?}"),
+                _ => {}
+            }
+        };
+        seat.does(Act::Server(DoServer::May { id, may: May::Agents })).await;
+    }
+    (Tapped(it), near, far)
+}
 
 /// `at`: what it has done of its fourth part when the line breaks off. 0: nothing. 1: it said what came of it, and calls it
 /// done in that moment, where nobody hears it. 2: all of it.
 async fn breaks_off(at: usize) {
-    let (it, mut near, mut far) = Two::new().await;
+    let (it, mut near, mut far) = two().await;
     near.open(it.boss);
     let mut lines: Vec<String> = six().lines().filter(|it| *it != "hold").map(Into::into).collect();
     lines.insert(6 + at, "hold".into());
@@ -61,7 +125,7 @@ async fn it_breaks_off_right_after_a_part_is_done() {
 /// once and in its order.
 #[tokio::test]
 async fn it_comes_back_before_anybody_pressed() {
-    let (it, mut near, mut far) = Two::new().await;
+    let (it, mut near, mut far) = two().await;
     let old = four_of_six(&it, &mut near, &mut far).await;
     let says = |n: usize| tool("say", json!({"to": old.0, "words": format!("say Heard {n}")}));
     asks(&mut near, it.boss, &format!("{}\n{}", says(1), says(2))).await;
@@ -98,7 +162,7 @@ async fn it_comes_back_before_anybody_pressed() {
 /// before all else.
 #[tokio::test]
 async fn it_comes_back_after_somebody_pressed() {
-    let (it, mut near, mut far) = Two::new().await;
+    let (it, mut near, mut far) = two().await;
     let old = four_of_six(&it, &mut near, &mut far).await;
     let new = ThingId::new();
     near.does(Act::GoOn { thing: old, new, on: None }).await;
@@ -120,7 +184,7 @@ async fn it_comes_back_after_somebody_pressed() {
 /// The person takes the pairing back while a helper works there: it is stopped there, also when the line was gone in that
 /// moment. What came until then stays here. Paired again, nothing of before goes on by itself.
 async fn takes_back(away: bool) {
-    let (it, mut near, mut far) = Two::new().await;
+    let (it, mut near, mut far) = two().await;
     let old = if away {
         four_of_six(&it, &mut near, &mut far).await
     } else {
@@ -166,7 +230,7 @@ async fn a_pairing_that_is_taken_back_while_the_line_is_gone_stops_it_too() {
 /// A yes for always that is taken back here counts there no more from the next step on.
 #[tokio::test]
 async fn a_yes_for_always_that_is_taken_back_here_is_asked_for_there() {
-    let (it, mut near, mut far) = Two::new().await;
+    let (it, mut near, mut far) = two().await;
     near.open(it.boss);
     near.does(Act::RightsHere { thing: it.boss, rights: Some(Rights::Asks) }).await;
     asks(&mut near, it.boss, &starts("Clears", "ask rm -r old\nhold\nask rm -r old\nsay Gone")).await;
@@ -186,14 +250,16 @@ async fn a_yes_for_always_that_is_taken_back_here_is_asked_for_there() {
 /// nobody here answers it. When that computer goes away and comes back it waits still.
 #[tokio::test]
 async fn a_yes_that_only_that_computer_can_give_waits_there() {
-    let (mut it, mut near, mut far) = Two::new().await;
+    let (mut it, mut near, mut far) = two().await;
     near.open(it.boss);
     let borrow = tool("borrow", json!({"window": "Invoices", "why": "The numbers are only there."}));
-    asks(&mut near, it.boss, &starts("Clerk", &borrow)).await;
+    // It uses the key of that computer before it asks.
+    asks(&mut near, it.boss, &starts("Clerk", &format!("use shop1 key {{}}\n{borrow}"))).await;
     let there = helper(&mut far, it.boss, "Clerk").await.id;
     near.open(there);
     until(&mut near, "the question", |s| question(s, there).is_some()).await;
     let ask = question(&near, there).unwrap();
+    assert!(answers(&near).contains("The key is right"), "{}", answers(&near));
     for answer in [Answer::Picked(vec![0]), Answer::Picked(vec![1]), Answer::Deny] {
         let Outcome::No(no) = near.act(Act::Answer { ask, answer }).await else { panic!("it was answered from here") };
         assert_eq!((no.code, &*no.words), (NoCode::Forbidden, "This yes is given on Desk."));
@@ -231,7 +297,7 @@ async fn a_yes_that_only_that_computer_can_give_waits_there() {
 /// It has something new every second, and the line is gone. That the pairing was taken back is seen all the same.
 #[tokio::test]
 async fn one_that_never_rests_is_stopped_too() {
-    let (it, mut near, mut far) = Two::new().await;
+    let (it, mut near, mut far) = two().await;
     let words: String = (0..60).map(|n| format!("say Step {n}\nsleep 900\n")).collect();
     asks(&mut near, it.boss, &starts("Counts", &words)).await;
     let there = helper(&mut far, it.boss, "Counts").await.id;
@@ -245,7 +311,7 @@ async fn one_that_never_rests_is_stopped_too() {
 /// It waits for a yes there when the pairing is taken back. Nobody waits for that yes any more.
 #[tokio::test]
 async fn a_yes_that_waits_there_ends_with_the_pairing() {
-    let (it, mut near, mut far) = Two::new().await;
+    let (it, mut near, mut far) = two().await;
     asks(&mut near, it.boss, &starts("Clerk", &tool("borrow", json!({"window": "Invoices"})))).await;
     let there = helper(&mut far, it.boss, "Clerk").await.id;
     far.open(there);
@@ -259,7 +325,7 @@ async fn a_yes_that_waits_there_ends_with_the_pairing() {
 /// It rested for a while before it got more to do. It is seen all the same that it works for a computer that was taken away.
 #[tokio::test]
 async fn one_that_began_again_later_is_stopped_too() {
-    let (it, mut near, mut far) = Two::new().await;
+    let (it, mut near, mut far) = two().await;
     asks(&mut near, it.boss, &starts("Clerk", "say Ready")).await;
     let there = helper(&mut far, it.boss, "Clerk").await.id;
     until_row(&mut near, there, "it rests", |it| !it.busy() && it.line == "Ready").await;
