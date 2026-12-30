@@ -270,3 +270,162 @@ async fn at_once_another_model_goes_on_there() {
     assert_eq!(came(&near, it.boss).len(), 1);
     assert_eq!(changed(&near, it.boss), ["Till to sonnet"]);
 }
+
+/// Whoever says "Claude Code" and works with it itself means what it works with, here as there.
+#[tokio::test]
+async fn a_helper_elsewhere_of_the_same_agent_works_with_the_usual_model() {
+    let (it, mut near, mut far) = with_claude(BOTH).await;
+    near.open(it.boss);
+    let pick = Pick { agent: "claude".into(), model: Some("sonnet".into()), effort: Some("low".into()) };
+    near.does(Act::Pick { id: it.boss, pick: pick.clone() }).await;
+    for (n, agent) in ["claude", "Claude Code"].into_iter().enumerate() {
+        let name = format!("Till {n}");
+        let given = json!({"name": name, "words": "say One", "computer": "desk", "agent": agent});
+        asks(&mut near, it.boss, &tool("start", given)).await;
+        assert_eq!(chosen(&helper(&mut far, it.boss, &name).await), Some(pick.clone()), "{agent}");
+        until_row(&mut near, it.boss, "the boss rests", |it| !it.busy()).await;
+    }
+}
+
+/// The line breaks after that computer did it, and before this one hears so.
+#[tokio::test]
+async fn a_line_that_breaks_behind_the_words_does_them_once() {
+    for when in ["now", "instead"] {
+        let (it, mut near, mut far) = with_claude(BOTH).await;
+        let there = till(&it, &mut near, &mut far, "say One").await;
+        until_row(&mut near, there, "it is done", |it| !it.busy() && it.line == "One").await;
+        until(&mut near, "the first", |s| came(s, it.boss).len() == 1).await;
+        until_row(&mut near, it.boss, "the boss rests", |it| !it.busy()).await;
+        it.wire.no_done.store(true, SeqCst);
+        let say = json!({"to": there.0, "words": "say Two", "model": "sonnet", "when": when});
+        asks(&mut near, it.boss, &tool("say", say)).await;
+        until_told(&it, 1, "say Two").await;
+        for _ in 0..3 {
+            it.wire.hiccup();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        it.wire.no_done.store(false, SeqCst);
+        it.wire.hiccup();
+        until_row(&mut near, there, "it answered", |it| {
+            !it.busy() && it.line == "Two" && model(it).as_deref() == Some("sonnet")
+        })
+        .await;
+        until_row(&mut near, it.boss, "the boss rests", |it| !it.busy()).await;
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        while timeout(Duration::from_millis(200), near.hear()).await.is_ok() {}
+        assert_eq!(it.told(1).matches("say Two").count(), 1, "{}", it.told(1));
+        assert_eq!(it.told(1).matches("start sonnet").count(), 1, "{}", it.told(1));
+        // The same for a model alone.
+        it.wire.no_done.store(true, SeqCst);
+        asks(&mut near, it.boss, &tool("say", json!({"to": there.0, "model": "opus", "when": when}))).await;
+        until_row(&mut far, there, "opus", |it| model(it).as_deref() == Some("opus")).await;
+        it.wire.hiccup();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        it.wire.no_done.store(false, SeqCst);
+        it.wire.hiccup();
+        until_row(&mut near, there, "opus here too", |it| model(it).as_deref() == Some("opus")).await;
+        until_row(&mut near, it.boss, "the boss rests", |it| !it.busy()).await;
+        assert_eq!(changed(&near, it.boss), ["Till to sonnet", "Till to opus"]);
+    }
+}
+
+/// It has a question open there. The question stays, and whoever goes on hears the answer.
+#[tokio::test]
+async fn a_question_that_is_open_there_outlasts_another_model() {
+    for when in ["now", "instead"] {
+        let (it, mut near, mut far) = with_claude(BOTH).await;
+        let words = format!("tool ask {}\nsay done", json!({"question": "Which colour?"}));
+        let there = till(&it, &mut near, &mut far, &words).await;
+        near.open(there);
+        until(&mut near, "the question", |s| question(s, there).is_some()).await;
+        let ask = question(&near, there).unwrap();
+        near.open(it.boss);
+        asks(&mut near, it.boss, &tool("say", json!({"to": there.0, "model": "sonnet", "when": when}))).await;
+        until_row(&mut near, there, "its new model", |it| model(it).as_deref() == Some("sonnet")).await;
+        until(&mut near, "what came of it", |s| answers(s).contains("with sonnet")).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        near.does(Act::Answer { ask, answer: Answer::Words("Blue".into()) }).await;
+        until_told(&it, 1, "Blue").await;
+        until_row(&mut near, there, "it is through", |it| !it.busy()).await;
+    }
+}
+
+/// Nobody asked to wait. Beside it the same with a helper of this computer.
+#[tokio::test]
+async fn words_with_a_model_hold_nobody_who_does_not_wait() {
+    let mut took = vec![];
+    for computer in [None, Some("desk")] {
+        let (it, mut near, _far) = with_claude(BOTH).await;
+        near.open(it.boss);
+        let mut given = json!({"name": "Till", "words": "say One", "agent": "claude", "model": "opus"});
+        if let Some(computer) = computer {
+            given["computer"] = json!(computer);
+        }
+        asks(&mut near, it.boss, &tool("start", given)).await;
+        let there = helper(&mut near, it.boss, "Till").await.id;
+        until(&mut near, "the first", |s| came(s, it.boss).len() == 1).await;
+        until_row(&mut near, it.boss, "the boss rests", |it| !it.busy()).await;
+        let say = json!({"to": there.0, "words": "sleep 1200\nsay Two", "model": "sonnet"});
+        asks(&mut near, it.boss, &tool("say", say)).await;
+        until(&mut near, "an answer", |s| answers(s).contains("Told ") || answers(s).contains("Two")).await;
+        took.push((computer, answers(&near)));
+    }
+    assert!(took[1].1.contains("Told "), "the call was held until the helper was done: {took:#?}");
+}
+
+/// What a helper came to its session hears once, here and there.
+#[tokio::test]
+async fn what_came_of_words_with_a_model_is_heard_once() {
+    let mut heard = vec![];
+    for computer in [None, Some("desk")] {
+        let (it, mut near, _far) = with_claude(BOTH).await;
+        near.open(it.boss);
+        let mut given = json!({"name": "Till", "words": "sleep 2500", "agent": "claude", "model": "opus"});
+        if let Some(computer) = computer {
+            given["computer"] = json!(computer);
+        }
+        asks(&mut near, it.boss, &tool("start", given)).await;
+        let there = helper(&mut near, it.boss, "Till").await.id;
+        until_row(&mut near, there, "it works", |it| it.busy() && it.at_it.is_some()).await;
+        asks(&mut near, it.boss, &tool("say", json!({"to": there.0, "words": "say Nine", "model": "sonnet"}))).await;
+        until_row(&mut near, there, "all done", |it| !it.busy() && it.line == "Nine").await;
+        until_row(&mut near, it.boss, "the boss rests", |it| !it.busy()).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        while timeout(Duration::from_millis(200), near.hear()).await.is_ok() {}
+        let told = near.talk().iter().map(|it| it.1.matches("It says:\n\nNine").count()).sum::<usize>();
+        let called = near
+            .items()
+            .iter()
+            .filter_map(|it| if let Body::Call(c) = &it.body { Some(&c.out) } else { None })
+            .map(|it| it.matches("It says:\n\nNine").count())
+            .max()
+            .unwrap_or(0);
+        heard.push((computer, told, called));
+    }
+    assert!(heard.iter().all(|it| it.1 + it.2 == 1), "{heard:?}");
+}
+
+/// Agents have answered each other ten times, so the last words do not go. What the talk says of the model is so.
+#[tokio::test]
+async fn after_ten_rounds_a_talk_still_says_with_which_model_its_helper_works() {
+    let (it, mut near, mut far) = with_claude(BOTH).await;
+    let there = till(&it, &mut near, &mut far, "say One").await;
+    until(&mut near, "the first", |s| came(s, it.boss).len() == 1).await;
+    until_row(&mut near, it.boss, "the boss rests", |it| !it.busy()).await;
+    let back = tool("say", json!({"to": "Boss", "words": "next"}));
+    // Each time another one, so that the last words want one as well.
+    let line = |n: usize| {
+        let model = ["sonnet", "opus"][n % 2];
+        tool("say", json!({"to": there.0, "words": back, "model": model}))
+    };
+    let left: Vec<_> = (0..40).map(line).collect();
+    std::fs::write(it.folders[0].path().join("left"), left.join("\n") + "\n").unwrap();
+    asks(&mut near, it.boss, "next").await;
+    until(&mut near, "the end of it", |s| answers(s).contains("answered each other ten times")).await;
+    until_row(&mut near, it.boss, "the boss rests", |it| !it.busy()).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let last = answers(&near).lines().filter(|it| it.contains("ten times")).last().unwrap().to_string();
+    let named = |it: &str| last.contains(&format!("It works with {it} from its next turn."));
+    until_row(&mut far, there, &format!("what this says: {last}"), |it| model(it).is_some_and(|it| named(&it))).await;
+    assert!(changed(&near, it.boss).last().unwrap().strip_prefix("Till to ").is_some_and(named), "{last}");
+}
