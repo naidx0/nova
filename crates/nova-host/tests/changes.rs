@@ -330,8 +330,13 @@ async fn what_came_out_of_a_turn_is_what_its_last_words_name() {
     w.say(thing, "edit pay.ts shop\\n\nedit notes.md mine\\n\nquiet out/report.md bread\\n\nsay It is in [the report](out/report.md).").await;
     w.ended(thing, 1).await;
     assert_eq!(made(&w, 0), ["out/report.md"]);
-    // Named again, but it is no work of this turn.
-    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    // Named again, but it is no work of this turn. It is only just older than the second that Nova allows: a much older
+    // one would be left out as well when Nova counted from the first turn on.
+    fs::File::options()
+        .write(true)
+        .open(room.path().join("shop/out/report.md"))
+        .and_then(|it| it.set_modified(std::time::SystemTime::now() - std::time::Duration::from_millis(1_001)))
+        .unwrap();
     w.say(thing, "say As it says in out/report.md.").await;
     w.ended(thing, 2).await;
     assert_eq!(made(&w, 1), [""; 0]);
