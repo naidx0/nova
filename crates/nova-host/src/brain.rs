@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -88,6 +88,10 @@ pub struct Inbox {
     asked: Notify,
     /// What the sources of the cards read, until it is taken in.
     kept: Mutex<BTreeMap<String, Vec<Came>>>,
+    /// The cards that stand open, the last changed last, and how far the work file was read for them.
+    standing: Mutex<(nova_model::Rev, Vec<nova_model::Decision>)>,
+    /// How far it was read for letters of servers that are no mailbox, while there was none.
+    no_letters: Mutex<String>,
     /// The open cards of services by the page that they are about, as the last look had them.
     cards: Mutex<HashMap<String, (DecisionId, String)>>,
     /// The open cards of letters by what the letter is called, the oldest first, as the last look had them.
@@ -206,6 +210,8 @@ impl Inbox {
             asked: Notify::new(),
             near: AtomicI64::new(0),
             kept: Mutex::default(),
+            standing: Mutex::default(),
+            no_letters: Mutex::default(),
             cards: Mutex::default(),
             letters: Mutex::default(),
             waits: Mutex::default(),
@@ -576,6 +582,21 @@ impl Host {
         Ok(())
     }
 
+    /// The cards that stand open, the last changed last. None is ever deleted, so after years there are thousands of others:
+    /// only what changed since the last look is read.
+    fn standing(&self, core: &crate::Core) -> nova_store::Result<Vec<nova_model::Decision>> {
+        let mut had = crate::lock(&self.inbox.standing);
+        for row in core.store.rows(had.0)? {
+            let Row::Decision(it) = row else { continue };
+            had.1.retain(|was| was.id != it.id);
+            if it.state == Decided::Open {
+                had.1.push(it);
+            }
+        }
+        had.0 = core.store.rev();
+        Ok(had.1.clone())
+    }
+
     /// What the sources of the cards read at their last look, all of it and not only what became a card. Nobody else looks
     /// into the Inbox between taking it and having it there: the card is there already. What cannot be written says so at
     /// its source, holds up no other and comes with the next look.
@@ -600,36 +621,49 @@ impl Host {
     /// of one that was taken away have none: once they came back as a source called "Mail" that nobody could remove.
     fn from_services(&self) -> Result<(), String> {
         let why = |no: No| no.words;
-        let rows = self.core().store.rows(0).map_err(|e| e.to_string())?;
-        let cards: Vec<_> =
-            rows.iter().filter_map(|row| if let Row::Decision(it) = row { Some(it) } else { None }).collect();
+        let lost = |e: nova_store::Error| e.to_string();
+        let cards = self.standing(&self.core()).map_err(lost)?;
         self.from_cards();
         // One that was answered as a card is done here, too.
         let open: HashMap<String, (DecisionId, String)> = cards
             .iter()
-            .filter(|it| {
-                it.state == Decided::Open && (it.source == "github" || SERVICES.iter().any(|s| s.name() == it.source))
-            })
+            .filter(|it| it.source == "github" || SERVICES.iter().any(|s| s.name() == it.source))
             .filter_map(|it| Some((page(it.url.as_deref()?).to_owned(), (it.id, it.source.clone()))))
             .collect();
         let was = std::mem::replace(&mut *crate::lock(&self.inbox.cards), open.clone());
         for (url, (_, source)) in was.iter().filter(|it| !open.contains_key(it.0)) {
             self.inbox.with(|b| b.decided(source, url)).map_err(why)?;
         }
-        let posts: Vec<_> =
-            rows.iter().filter_map(|row| if let Row::Server(it) = row { Some(it) } else { None }).collect();
-        let others: HashSet<_> = posts.iter().filter(|it| is_other_post(it)).map(|it| it.id).collect();
+        let posts = self.core().store.write(Keep::Soon, |w| w.servers()).map_err(lost)?.0;
+        let others: BTreeSet<_> = posts.iter().filter(|it| is_other_post(it)).map(|it| it.id).collect();
         if others.is_empty() {
             return Ok(());
         }
         let mailbox = posts.iter().any(|it| it.reach.mailbox().is_some() && it.mail == Some(true));
-        let mails: Vec<_> = cards.iter().filter(|it| it.source == MAIL).collect();
+        let had = self.inbox.with(|b| b.cursor(MAIL)).map_err(why)?;
+        // All of it at one moment. A letter that came in between would be new here and done at once.
+        let mut core = self.core();
+        // With other servers all of them are read once more, and after a start, as a newer Nova may rate them otherwise.
+        let of = format!("{:?} {others:?} {mailbox} ", core.store.start());
+        let none = crate::lock(&self.inbox.no_letters).clone();
+        let since = [&had, &none].into_iter().find_map(|it| it.strip_prefix(&of)?.parse().ok()).unwrap_or(0);
+        let card = |row| if let Row::Decision(it) = row { Some(it) } else { None };
+        let changed = core.store.rows(since).map_err(lost)?.into_iter().filter_map(card);
+        // What stands open is rated anew with each look: the person may have written to whoever sent it.
+        let stood = self.standing(&core).map_err(lost)?.into_iter().filter(|it| it.rev <= since);
+        let mails: Vec<_> = stood.chain(changed).filter(|it| it.source == MAIL).collect();
         let from =
             |w: &mut nova_store::Write| mails.iter().map(|it| sender_of(w, it.id)).collect::<Result<Vec<_>, _>>();
-        let from = self.core().store.write(Keep::Soon, from).map_err(|e| e.to_string())?.0;
-        let mut mails: Vec<_> = mails.into_iter().zip(from).collect();
+        let from = core.store.write(Keep::Soon, from).map_err(lost)?.0;
+        let cursor = format!("{of}{}", core.store.rev());
+        drop(core);
+        // A letter waits as long as its card stands open, also when its server does not count now.
+        let open: Vec<_> = mails.iter().filter(|it| it.state == Decided::Open).map(|it| it.id.to_string()).collect();
+        let mut mails: Vec<_> = mails.iter().zip(from).collect();
         mails.retain(|(_, from)| from.as_ref().map_or(!mailbox, |it| others.contains(&it.0)));
-        if mails.is_empty() {
+        // No letter is known to be from these servers. What is here from others stays as it is.
+        if mails.is_empty() && !had.starts_with(&of) {
+            *crate::lock(&self.inbox.no_letters) = cursor;
             return Ok(());
         }
         let came: Vec<_> = mails
@@ -651,12 +685,14 @@ impl Host {
                 ..Came::default()
             })
             .collect();
-        let open = mails.iter().map(|it| it.0).filter(|it| it.state == Decided::Open);
-        let open: Vec<_> = open.map(|it| it.id.to_string()).collect();
         self.inbox
             .with(|b| {
+                // Another look was first, or the source was taken away. The next look brings what is missing.
+                if b.cursor(MAIL)? != had {
+                    return Ok(());
+                }
                 b.feed(MAIL, Kind::Mail, "Mail", "")?;
-                b.put(MAIL, &came, None, now())?;
+                b.put(MAIL, &came, Some(&cursor), now())?;
                 b.over(MAIL, &open)?;
                 b.looked(MAIL, now(), "")
             })
@@ -830,8 +866,9 @@ impl Host {
     fn letter_cards(self: &Arc<Self>) -> Vec<(String, DecisionId)> {
         let was = crate::lock(&self.inbox.letters).clone();
         let done = |state: &Decided| matches!(state, Decided::Chosen { .. } | Decided::Handled { .. });
+        let Ok(mut open) = self.standing(&self.core()) else { return was };
         let read = self.write(Keep::Soon, |w| {
-            let mut open: Vec<_> = w.open_decisions()?.into_iter().filter(|it| it.source == MAIL).collect();
+            open.retain(|it| it.source == MAIL);
             open.sort_by_key(|it| (it.made, it.id));
             // Another service for mail has its letters in the Inbox under the number of their card.
             let ext = |it: &nova_model::Decision| if it.same.is_empty() { it.id.to_string() } else { it.same.clone() };
@@ -1080,11 +1117,7 @@ impl Host {
             }
             AskBrain::Forget(fact) => host.inbox.with(|b| b.forget(fact).map(|_| GotBrain::Well)),
             AskBrain::Pull(id) => {
-                let card = host.core().store.rows(0).ok().and_then(|all| {
-                    all.into_iter().find_map(|it| {
-                        if let Row::Decision(it) = it { Some(it) } else { None }.filter(|it| it.id == id)
-                    })
-                });
+                let card = host.write(Keep::Soon, |w| w.decision(id)).ok().flatten();
                 let pull = card.and_then(|it| host.source(&it.source)?.pull(&it.url?));
                 pull.map(|it| GotBrain::Pull(Box::new(it)))
                     .ok_or_else(|| no(NoCode::Failed, "GitHub did not show it just now."))
