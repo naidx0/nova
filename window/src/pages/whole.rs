@@ -280,7 +280,11 @@ pub fn tells(nova: &mut Nova, shown: impl Fn(ThingId) -> bool) {
         if let Some(whole) = page.and_then(|it| it.whole.as_mut()) {
             whole.style.clone_from(&style);
             whole.data = new.or_else(|| whole.data.take());
-            whole.why = why;
+            if whole.why != why {
+                whole.why = why;
+                // The line above it says so, and that one belongs to the files.
+                nova.my::<crate::files::Files>();
+            }
         }
         if told != Told::default() {
             seen(nova).pages.iter().for_each(|pages| pages.tells(id, &told, 0));
