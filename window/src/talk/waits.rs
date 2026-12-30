@@ -22,7 +22,10 @@ struct Pull(ThingId, ItemId, f32, bool);
 
 /// Offsets within the conversation, before a removal or a reorder.
 #[derive(Default)]
-pub(super) struct Stood(Vec<(NodeId, f32)>);
+pub(super) struct Stood {
+    origin: f32,
+    rows: Vec<(NodeId, f32)>,
+}
 
 fn field_id(thing: ThingId) -> String {
     format!("waits-field-{thing}")
@@ -70,7 +73,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
 }
 
 /// Glide only the bubbles that move. The talk already follows a send and respects reading further up.
-pub fn moves(doc: &mut Document, list: NodeId) {
+pub fn moves(doc: &mut Document, list: NodeId, scroll: NodeId) {
     if doc.reduced_motion {
         doc.take_state::<Stood>(list);
         return;
@@ -78,20 +81,24 @@ pub fn moves(doc: &mut Document, list: NodeId) {
     let lines = doc.query_all_in(list, ".waits-one").unwrap_or_default();
     let was = doc.take_state::<Stood>(list).unwrap_or_default();
     let now: Vec<_> = lines.into_iter().map(|node| (node, doc.offset_in(node, list).y)).collect();
-    if now != was.0 {
+    // A read message becomes a row above the queue. Count that shift only when the queue changes,
+    // so an answer growing above it never starts a slide.
+    let origin = doc.offset_in(list, scroll).y;
+    if now != was.rows {
         for &(node, y) in &now {
-            if let Some((_, from)) = was.0.iter().find(|it| it.0 == node)
+            if let Some((_, from)) = was.rows.iter().find(|it| it.0 == node)
                 && (from - y).abs() > 0.5
             {
                 // The status line makes a bubble taller than a list row. Give longer moves
                 // more time on the same curve, but keep a long reorder under a third of a second.
-                let by = from - y;
-                let duration = (f64::from(by.abs()) * 2.75).clamp(glide::SLIDES, 300.0);
+                let by = (from - y) + (was.origin - origin);
+                let distance = (by + glide::off(doc, node).y).abs();
+                let duration = (f64::from(distance) * 2.75).clamp(glide::SLIDES, 300.0);
                 glide::goes(doc, node, Vec2::new(0.0, by), duration);
             }
         }
     }
-    doc.set_state(list, Stood(now));
+    doc.set_state(list, Stood { origin, rows: now });
 }
 
 /// The hand goes over the lines, and the one that it holds goes along.

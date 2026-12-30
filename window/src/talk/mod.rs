@@ -951,7 +951,7 @@ impl Area for Talk {
             }
         }
         if let Some(it) = self.waits.filter(|it| doc.is_attached(*it)) {
-            waits::moves(doc, it);
+            waits::moves(doc, it, self.scroll);
         }
         let room = question + view + if self.kept { FLOATS * part } else { 0.0 };
         // While it thinks what stands over that place changes too: a step goes into its line. None of it comes down, also not
