@@ -2042,30 +2042,6 @@ impl Scene {
 		scene
 	}
 
-	/// PROBE: all commands but glyphs, those of fragments too.
-	pub fn probe(&self, deep: usize, out: &mut Vec<String>) {
-		for at in 0..self.command_count() {
-			let (scene, cmd) = self.command(at);
-			match cmd {
-				Cmd::Glyphs { .. } | Cmd::GlyphsEffects { .. } | Cmd::Image { .. } | Cmd::Mask { .. } => {},
-				Cmd::Fragment { rect, fragment } => {
-					out.push(format!("{deep} fragment {rect:?}"));
-					scene.data.fragment(*fragment).scene.probe(deep + 1, out);
-				},
-				Cmd::Ring { paint, .. } | Cmd::Fill { paint, .. } => {
-					let mut said = String::new();
-					paint.with(scene, |p| said = format!("{p:?}"));
-					out.push(format!("{deep} {cmd:?} = {}", said.chars().take(160).collect::<String>()));
-				},
-				Cmd::PushLayer(id) => {
-					let said = format!("{:?}", scene.data.layer(*id));
-					out.push(format!("{deep} layer {}", said.chars().take(400).collect::<String>()));
-				},
-				_ => out.push(format!("{deep} {cmd:?}")),
-			}
-		}
-	}
-
 	/// Returns the number of ordinary commands including shared ranges.
 	/// [`Self::repeatable`] placements become commands only in the renderer's
 	/// realization of the completed frame.

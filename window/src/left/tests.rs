@@ -1009,45 +1009,6 @@ fn check_surround(mode: &str, frame: u8) {
             // The fade behind the composer must not paint over the lower half of the rim.
             for (a, b) in [(x + 40.0, y), (x + 40.0, y + h - 1.0), (x, y + h - 28.0), (x + w - 1.0, y + h - 28.0)] {
                 let rim = image.pixels[b as usize * image.width as usize + a as usize].rgb().0;
-                if !rim.iter().all(|v| (23..=30).contains(v)) {
-                    let (wide, a, b) = (image.width as usize, a as usize, b as usize);
-                    let at = |image: &stencil_ui::gfx::Image| image.pixels[b * wide + a].rgb().0[0];
-                    println!("PROBE the same again {}", at(&s.image()));
-                    let html = |s: &mut Screen| {
-                        fn say(doc: &mut stencil_ui::Document, it: stencil_ui::NodeId, deep: usize) {
-                            if doc.node(it).is_text() || deep > 9 {
-                                return;
-                            }
-                            let r = doc.rect(it).raw();
-                            let is = |name| doc.attr(it, name).and_then(|it| it.text()).map(|it| it.into_owned());
-                            println!("PROBE tree {}{it:?} .{:?} style {:?} {} {} {} {}", " ".repeat(deep), is("class"), is("style"), r.x, r.y, r.w, r.h);
-                            for it in doc.children(it).to_vec() {
-                                say(doc, it, deep + 1);
-                            }
-                        }
-                        let panes = s.one("#panes");
-                        say(&mut s.window.ui, panes, 0);
-                    };
-                    html(&mut s);
-                    let order = |s: &mut Screen, when: &str| {
-                        s.image();
-                        let (scene, _) = s.window.ui.last_frame();
-                        let mut all = vec![];
-                        scene.probe(0, &mut all);
-                        for (i, what) in all.iter().enumerate() {
-                            println!("PROBE order {when} {i} {what}");
-                        }
-                    };
-                    order(&mut s, "before");
-                    s.window.ui.mark_repaint(pane);
-                    println!("PROBE painted again {}", at(&s.image()));
-                    order(&mut s, "painted");
-                    s.window.ui.set_style(pane, "opacity:.99");
-                    s.image();
-                    s.window.ui.set_style(pane, "");
-                    println!("PROBE after another style {}", at(&s.image()));
-                    order(&mut s, "after");
-                }
                 assert!(rim.iter().all(|v| (23..=30).contains(v)), "{name} rim at {a}, {b}: {rim:?}");
             }
         }

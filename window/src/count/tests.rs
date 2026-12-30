@@ -29,9 +29,7 @@ impl Count {
         let doc = &mut self.doc;
         let body = doc.body();
         // A layer of its own: Windows colours the edges of still words on a solid ground (ClearType), never of moving ones.
-        // It is as large as the picture and has an edge there. Else it grows while a digit is on its way, and a card that is
-        // made up lays a layer of another size down with other last bits: the still digits were one grey of 255 off.
-        ui!(retain doc, body => <div style="display:flex;align-items:center;opacity:.99;box-sizing:border-box;width:100%;height:100px;border:1px solid #111">
+        ui!(retain doc, body => <div style="display:flex;align-items:center;opacity:.99">
             {|doc: &mut Document, at| draw(doc, at, value)}<span id="next">"x"</span>
         </div>);
     }
@@ -133,21 +131,6 @@ fn only_the_changed_place_rolls_up_or_down_and_a_reversal_picks_up_its_picture()
         let mid = c.image(15.0);
         let before = column(&first, 0, split);
         assert!(before.iter().any(|v| *v > 128));
-        for size in 26..=44 {
-            let mut d = Count::new(400);
-            let body = d.doc.body();
-            d.doc.set_style(body, &format!("background:black;color:white;font:{size}px/44px monospace;display:flex;align-items:center"));
-            d.set(from);
-            let one = d.image(0.0);
-            let end = d.next() as usize;
-            let split = end - (end as f32 / 3.0).round() as usize;
-            d.set(to);
-            d.image(10.0);
-            let mid = d.image(15.0);
-            let off = column(&one, 0, split).into_iter().zip(column(&mid, 0, split)).filter(|(a, b)| a != b).count();
-            let ink: Vec<_> = (0..100).filter(|y| column(&one, 4, split)[y * (split - 4)..(y + 1) * (split - 4)].iter().any(|v| *v > 20)).collect();
-            println!("PROBE size {size}: {off} off, ink {:?} to {:?}", ink.get(1), ink.get(ink.len().wrapping_sub(2)));
-        }
         assert_eq!(before, column(&mid, 0, split));
         let centre = |pic: &Image| {
             // Only the brighter, outgoing digit. The incoming digit starts on the other side.
