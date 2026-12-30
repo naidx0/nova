@@ -20,9 +20,11 @@ mod signs;
 mod wishes;
 
 use std::cell::{Cell, RefCell};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -31,7 +33,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2Environment10, ICoreWebView2EnvironmentOptions,
 };
 use webview2_com::{BrowserProcessExitedEventHandler, CreateCoreWebView2EnvironmentCompletedHandler};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{ERROR_SHARING_VIOLATION, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -76,8 +78,43 @@ impl Chord {
     }
 }
 
+/// Engines of this program that begin or run, in all of its windows. They share the files of the sign-ins.
+static UP: AtomicUsize = AtomicUsize::new(0);
+
+struct Runs;
+
+impl Runs {
+    fn new() -> Self {
+        UP.fetch_add(1, Relaxed);
+        Self
+    }
+}
+
+impl Drop for Runs {
+    fn drop(&mut self) {
+        UP.fetch_sub(1, Relaxed);
+    }
+}
+
+/// So long a start waits at most for the files of the sign-ins, and so often it looks. An engine that ends lets go of them
+/// after 0.2 s.
+const LETS_GO: Duration = Duration::from_secs(5);
+const LOOKS: u32 = 20;
+/// The timer for that. No page has this number.
+const FREE: usize = 1;
+
+/// Whether anybody has a hand on the sign-ins of a profile in here.
+fn held(data: &Path) -> bool {
+    let profiles = std::fs::read_dir(data.join("EBWebView")).into_iter().flatten().flatten();
+    let hold = |path| std::fs::OpenOptions::new().read(true).share_mode(0).open(path).err();
+    profiles
+        .filter_map(|it| hold(it.path().join("Network").join("Cookies")))
+        .any(|why| why.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32))
+}
+
 enum Engine {
     Off,
+    /// Also while it waits until its files are free.
     Starting,
     On(ICoreWebView2Environment10),
     /// It died, and a part of it may still have its hand on the files of the sign-ins.
@@ -96,6 +133,9 @@ struct Inner {
     hear: Hear,
     ours: Ours,
     engine: RefCell<Engine>,
+    up: RefCell<Option<Runs>>,
+    /// Since when a start waits for the files of the sign-ins.
+    waits: Cell<Option<Instant>>,
     /// Nobody sees the window.
     covered: Cell<bool>,
     /// It has the keyboard of the person.
@@ -266,6 +306,8 @@ impl Pages {
             hear,
             ours,
             engine: RefCell::new(Engine::Off),
+            up: RefCell::default(),
+            waits: Cell::default(),
             covered: Cell::new(false),
             front: Cell::new(false),
             leaves: RefCell::default(),
@@ -337,6 +379,7 @@ impl Drop for Pages {
         self.0.no_lines();
         let quit = self.0.makes_last_now();
         self.close_all();
+        self.0.up.take();
         // SAFETY: after this nobody holds the pointer to `Inner` any more.
         unsafe {
             let _ = RemoveWindowSubclass(self.0.window, Some(on_window), self.0.own.0 as usize);
@@ -485,6 +528,25 @@ impl Inner {
             _ => return,
         }
         *self.engine.borrow_mut() = Engine::Starting;
+        self.waits.set(Some(Instant::now()));
+        self.starts_when_free();
+    }
+
+    /// Nova was closed and opened again at once, as after an update: the last part of the old engine may still have its hand
+    /// on the sign-ins. One that starts before that goes on without them, and everybody is signed out until the next start.
+    fn starts_when_free(self: &Rc<Self>) {
+        // It rings once more after the start, when it rang already.
+        let Some(since) = self.waits.get() else { return };
+        // Another window has the engine that holds them, and this one shares it.
+        if UP.load(Relaxed) == 0 && since.elapsed() < LETS_GO && held(&self.data) {
+            // SAFETY: a timer on our own window; it goes with it.
+            unsafe { SetTimer(Some(self.own), FREE, LOOKS, None) };
+            return;
+        }
+        self.waits.set(None);
+        // SAFETY: as above; stopping one that is not there does nothing.
+        let _ = unsafe { KillTimer(Some(self.own), FREE) };
+        *self.up.borrow_mut() = Some(Runs::new());
         let folder = HSTRING::from(self.data.as_os_str());
         let weak = Rc::downgrade(self);
         let done = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, env| {
@@ -506,6 +568,9 @@ impl Inner {
             Ok(engine) => Engine::On(engine.clone()),
             Err(_) => Engine::Failed,
         };
+        // It can be the one of another window, which goes before this one.
+        let up = engine.is_ok().then(Runs::new);
+        *self.up.borrow_mut() = up;
         let waiting: Vec<_> = self.pages.borrow().iter().filter(|p| p.waits()).cloned().collect();
         for page in waiting {
             match &engine {
@@ -542,6 +607,7 @@ impl Inner {
             _ => return,
         };
         *self.engine.borrow_mut() = Engine::Leaving(engine);
+        self.up.take();
         self.no_lines();
         self.extensions_die();
         let pages = self.pages.borrow().clone();
@@ -668,6 +734,7 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
         };
         match message {
             WM_TIMER if w.0 == ahead::ENDS => inner.no_lines(),
+            WM_TIMER if w.0 == FREE => inner.starts_when_free(),
             WM_APP | WM_TIMER => {
                 if message == WM_TIMER {
                     inner.rang(PageId((w.0 / TIMERS.len()) as u32), TIMERS[w.0 % TIMERS.len()]);
