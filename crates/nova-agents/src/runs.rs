@@ -1182,6 +1182,28 @@ mod tests {
         system::end(&helper, true);
     }
 
+    /// The programs of Apple show nobody what they were started with, and most others do. So a helper of its own that an
+    /// agent leaves behind counted as a command of the session.
+    #[test]
+    fn a_helper_that_shows_whose_it_is_is_no_command() {
+        const HERE: &str = "NOVA_TEST_HELPER";
+        if std::env::var_os(HERE).is_some() {
+            return std::thread::sleep(Duration::from_secs(20));
+        }
+        let (session, me) = (Uuid::now_v7(), std::env::current_exe().unwrap());
+        let mut agent = Agent::new();
+        starts::watch(agent.0.id(), session);
+        let name = "runs::tests::a_helper_that_shows_whose_it_is_is_no_command";
+        let line = format!("{SESSION}={session} {HERE}=1 '{}' --exact {name} & /bin/sleep 0.1\n", me.display());
+        std::io::Write::write_all(agent.0.stdin.as_mut().unwrap(), line.as_bytes()).unwrap();
+        let find = || system::procs().into_iter().find(|it| it.parent == 1 && system::mark(it) == Some(session));
+        until("the helper runs alone", || find().is_some());
+        starts::speaks(agent.0.id());
+        let ran = of(session);
+        system::end(&find().unwrap(), true);
+        assert!(ran.is_empty(), "{ran:?}");
+    }
+
     /// The number of a command of long ago is given again, to a program of the person, and nobody looked meanwhile. If it
     /// counted, it would be ended with the session.
     #[test]
