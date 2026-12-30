@@ -1,4 +1,7 @@
-"""The "Issue:" and "Test:" lines of a commit message, as the jobs of cloud.yml. What it does not know stops the run."""
+"""The "Issue:" and "Test:" lines of a commit message, as the jobs of cloud.yml. What it does not know stops the run.
+
+`Test: windows:start:<commit> [words of window/tests/starts.py]` builds that commit and this one and measures how they start, by turns
+in one job. Without a commit it is this one alone."""
 import json, re, sys
 
 ON = {"mac": "macos-15", "windows": "windows-2025", "linux": "ubuntu-24.04"}
@@ -11,6 +14,11 @@ def jobs(text):
     out = []
     for line in re.findall(r"^Test:\s*(\S.*?)\s*$", text, re.M):
         on, part, only = (line.split(":", 2) + ["", ""])[:3]
+        if (on, part) == ("windows", "start"):
+            if not re.fullmatch(r"([0-9a-f]{7,40})?( ?--?[a-z]+( [\w,-]+)?)*", only):
+                sys.exit(f"not a start that can be measured: {line}")
+            out.append({"name": f"{on} {part} {len(out) + 1}", "on": ON[on], "at": "window", "what": "start", "only": only})
+            continue
         if on not in ON or part not in ("engine", "window") or (on, part) == ("linux", "window") or re.search(r"['\"`$\\\\]", only):
             sys.exit(f"not a test that can run: {line}")
         what = "--workspace" if part == "engine" else ""

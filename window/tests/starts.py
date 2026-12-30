@@ -1,0 +1,337 @@
+"""How long Nova takes to its first true picture on Windows, and from a key to the picture, on a desktop that nobody sees.
+
+    python window/tests/starts.py <nova-window.exe with --features measure> [the one before it] [--rounds 12] [--slowed 0] [--why] [--budget]
+
+Everything is made up: a folder of its own for each program, a pretended agent, 0 and 2,000 sessions. With two programs each round
+starts both, and who begins changes. Two computers are never compared, and neither are two runs. Milliseconds, each from the
+start of the process:
+
+    main hooks frame ...  the marks of the kit (`stencil_window::perf`): `frame` is when the first picture was handed over
+    seen                  the window stands there
+    true                  the first picture that is the same as the one at rest
+    cpu                   seconds of all processors, of this program alone, until it was seen
+
+`cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
+`--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
+`--slowed 100`: the first program is held back by so many ms, to prove the budget.
+`--budget`: red when the first one is a tenth slower than the one before it.
+"""
+import argparse, collections, json, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
+
+import psutil
+from PIL import ImageChops
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from hidden import Control, Window, user
+
+MARKS = ["main", "driver", "gpu", "gpu_warm", "boot", "window", "gpu_joined", "renderer", "attached", "hooks", "frame", "interactive"]
+SHOWN = ["main", "boot", "window", "hooks", "frame", "seen", "true", "cpu"]
+# So much slower is too slow.
+TENTH = 1.10
+# The caret blinks and the clock goes on.
+SAME = 0.004
+
+
+def free():
+    with socket.socket() as s: s.bind(("127.0.0.1", 0)); return s.getsockname()[1]
+
+
+def marks(line):
+    said = line("perf")
+    launch = said.get("launch") or (said.get("perf") or {}).get("launch")
+    if not launch: raise SystemExit(f"no marks: {str(said)[:600]}")
+    return launch
+
+
+def ends(at):
+    """All that still has this folder in its line: it is new each time, so it is ours alone."""
+    def ours(it):
+        try: return any(str(at) in word for word in it.cmdline())
+        except psutil.Error: return False
+    them = [it for it in psutil.process_iter() if it.pid != os.getpid() and ours(it)]
+    for it in them:
+        try: it.kill()
+        except psutil.Error: pass
+    psutil.wait_procs(them, 5)
+
+
+def apart(one, other):
+    """Which part of the points differs."""
+    if one.size != other.size: return 1.0
+    grey = ImageChops.difference(one, other).convert("L").point(lambda it: 255 if it > 12 else 0)
+    return grey.histogram()[255] / (one.size[0] * one.size[1])
+
+
+class Program:
+    """One of those that are compared. It has the name that people start it by, for the driver keeps its shaders by that."""
+    def __init__(self, exe, name, room, slowed=0):
+        self.name, self.at, self.slowed = name, room / name, slowed
+        self.at.mkdir()
+        self.exe = self.at / "Nova.exe"
+        shutil.copy(exe, self.exe)
+        self.count = 0
+
+    def start(self, kind, env=None):
+        """`kind`: which folder of work. The window, and when it was seen."""
+        self.count += 1
+        at = self.at / kind
+        at.mkdir(exist_ok=True)
+        (at / "unseen").mkdir(exist_ok=True)
+        self.frames = at / f"frames-{self.count}"
+        port = free()
+        env = {"LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "NOVA_FRAMES": str(self.frames), "STENCIL_LOG_DIR": str(at / "logs"), **(env or {})}
+        (at / "local").mkdir(exist_ok=True)
+        win = Window([str(self.exe), "--control", str(port), "--data", str(at / "data"), "--pretend"], at / "log.txt", env)
+        run = psutil.Process(win.pid)
+        if self.slowed: run.suspend(); time.sleep(self.slowed / 1000); run.resume()
+        win.born, win.cpu, end = run.create_time() * 1000, None, time.time() + 90
+        while time.time() < end and win.cpu is None:
+            for size, hwnd, pid, _ in win.all():
+                if pid == win.pid and size > 100_000:
+                    win.hwnd, win.seen = hwnd, time.time() * 1000 - win.born
+                    spent = run.cpu_times(); win.cpu = spent.user + spent.system
+            time.sleep(0.004)
+        if win.cpu is None: raise SystemExit(f"{self.name}: no window\n{(at / 'log.txt').read_text(errors='replace')[-4000:]}")
+        win.at, win.port = at, port
+        return win
+
+    def measures(self, kind, engine, looks=None):
+        """One start, all of its numbers, and the proof that the picture is true."""
+        win = self.start(kind)
+        whose, shots = win.hwnd, []
+        try:
+            end = time.time() + 6
+            while time.time() < end:
+                at = time.time() * 1000 - win.born
+                shots.append((at, win.shot(by_itself=False)))
+                # At rest it is the same for a second.
+                late = [it for t, it in shots if at - t < 1000]
+                if at - shots[0][0] > 1200 and all(apart(it, shots[-1][1]) < SAME for it in late): break
+                time.sleep(0.01 if len(shots) < 25 else 0.1)
+            last = shots[-1][1]
+            line = Control(win.port)
+            launch = marks(line)
+            base = launch["main_epoch_ms"] - win.born
+            row = {"main": base, **{it: base + launch[it] for it in MARKS[1:] if it in launch}, "seen": win.seen, "cpu": win.cpu}
+            row["true"] = next(t for n, (t, _) in enumerate(shots) if all(apart(it, last) < SAME for _, it in shots[n:]))
+            row["first"] = apart(shots[0][1], last)
+            # Painted: many colours. Content: what a person writes into is there. The same window: no other came instead.
+            colours = len(last.resize((160, 100)).getcolors(20000) or [0] * 20000)
+            there = {it: any(box["rect"][2] > 0 for box in line(f"tree {it}").get("nodes") or []) for it in ("#new-tab", "#settings")}
+            row["true picture"] = whose == win.hwnd and user.IsWindow(whose) and colours > 20 and all(there.values())
+            if looks: last.save(looks)
+            if not row["true picture"]: raise SystemExit(f"NOT A TRUE PICTURE: {colours} colours, {there}")
+            return row
+        finally:
+            line = None
+            if engine:
+                # As a person closes it: its engine goes on.
+                win.end()
+            else: ends(win.at)
+
+    def types(self, kind, many=40):
+        """From a key that the system hands over to the picture that has it: `in` by the program's own clock, `out` seen from here."""
+        win = self.start(kind)
+        try:
+            time.sleep(3)
+            line = Control(win.port)
+            for it in ('click "#new-tab"', 'click ".pane.on .talk .field"'):
+                if not (said := line(it)).get("ok"): raise SystemExit(f"{it}: {said}")
+                time.sleep(1)
+            inside, shown, out = self.frames.with_suffix(".input"), self.frames.with_suffix(".shown"), []
+            inside.unlink(missing_ok=True)
+            for n in range(many):
+                time.sleep(0.15 + random.random() / 30)
+                at = time.time()
+                user.PostMessageW(win.hwnd, 0x102, ord("nova "[n % 5]), 1)
+                time.sleep(0.12)
+                after = [float(it) for it in shown.read_text().split() if float(it) >= at]
+                if after: out.append((after[0] - at) * 1000)
+            took = [float(it) for it in inside.read_text().split()] if inside.exists() else []
+            text = str(line("tree .pane.on .talk .field"))
+            if "nova nova" not in text.replace("\u00a0", " "): raise SystemExit(f"the letters are not there: {text[:500]}")
+            return {"in": took, "out": out}
+        finally: ends(win.at)
+
+
+def fills(program, kind, many=2000):
+    """A folder with so many sessions. A Nova that pretends began it, so the tables are those of that Nova."""
+    import sqlite3, uuid
+    win = program.start(kind)
+    time.sleep(4)
+    line = Control(win.port)
+    for it in ('click "#new-tab"', 'click ".pane.on .talk .field"', 'commit "say Hello."', "key Enter"):
+        if not (said := line(it)).get("ok"): raise SystemExit(f"{it}: {said}")
+        time.sleep(1)
+    time.sleep(3)
+    line = None
+    win.end(); ends(win.at)
+    db = sqlite3.connect(win.at / "data/nova.db")
+    rev, = db.execute("SELECT rev FROM host").fetchone()
+    told = [json.loads(it) for it, in db.execute("SELECT json FROM rows")]
+    like = next((it["thing"] for it in told if "thing" in it and "thread" in (it["thing"]["kind"] if isinstance(it["thing"]["kind"], dict) else {})), None)
+    if not like: raise SystemExit(f"no session to begin with: {str(told)[:900]}")
+    luck, now = random.Random(7), int(time.time() * 1000)
+    for n in range(many):
+        rev += 1
+        at = now - (n + 1) * 600_000
+        id_ = uuid.UUID(int=at << 80 | 7 << 76 | luck.getrandbits(12) << 64 | 2 << 62 | luck.getrandbits(62))
+        it = {**like, "id": str(id_), "rev": rev, "name": f"Made up {n}", "mark": "seen", "settled": n > 60, "made": at, "touched": at}
+        db.execute("INSERT INTO rows (id, rev, json) VALUES (?, ?, ?)", (id_.bytes, rev, json.dumps({"thing": it}, separators=(",", ":"))))
+    db.execute("UPDATE host SET rev = ?", (rev,)); db.execute("UPDATE starts SET last = ?", (rev,))
+    db.commit(); db.execute("PRAGMA wal_checkpoint(TRUNCATE)"); db.close()
+
+
+middle = statistics.median
+
+
+def table(rows, programs):
+    print(f"\n{'middle, ms from the start of the process':44}" + "".join(f"{it:>9}" for it in SHOWN))
+    for (kind, name), them in rows.items():
+        if kind == "types": continue
+        print(f"{kind:20}{name:14}n {len(them):<8}" + "".join(f"{middle(it[key] for it in them if key in it):9.{2 if key == 'cpu' else 0}f}" for key in SHOWN))
+    for name in programs:
+        if them := rows.get(("types", name)): print(f"a key to its picture {name:12}" + "  ".join(f"{side}: middle {middle(them[side]):.1f}, 19 of 20 within {sorted(them[side])[int(len(them[side]) * .95)]:.1f}, n {len(them[side])}" for side in them if them[side]))
+
+
+# ---- why
+
+def symbols(exe):
+    """The names of the places in the program, from what the linker wrote beside it."""
+    tool = shutil.which("llvm-symbolizer") or r"C:\Program Files\LLVM\bin\llvm-symbolizer.exe"
+    if not pathlib.Path(tool).exists(): return lambda places: {it: it for it in places}
+    def names(places):
+        places = sorted(places)
+        said = subprocess.run([tool, f"--obj={exe}", "--relative-address", "--functions=short", "--no-inlines", "--output-style=GNU"], input="\n".join(places) + "\n", capture_output=True, text=True).stdout.splitlines()
+        return dict(zip(places, [re.sub(r"::h[0-9a-f]{16}$", "", it) for it in said[::2]]))
+    return names
+
+
+def why(program, exe, kind):
+    """The kit's own profile of one start, told in words."""
+    logs = program.at / kind / "logs"
+    for old in logs.glob("*.trace.json"): old.unlink()
+    win = program.start(kind, {"STENCIL_TRACE": "1"})
+    os.environ.pop("STENCIL_TRACE", None)
+    time.sleep(4)
+    said = Control(win.port)
+    launch = marks(said)
+    said("trace stop"); time.sleep(2)
+    said = None
+    ends(win.at)
+    for file in logs.glob("*.trace.json"):
+        if (out := os.environ.get("STARTS_OUT")): shutil.copy(file, out)
+        tells(json.loads(file.read_text(encoding="utf-8", errors="replace")), launch, symbols(exe))
+
+
+def tells(all_, launch, names):
+    threads = {it["tid"]: it["args"]["name"] for it in all_ if it.get("name") == "thread_name"}
+    mark = {}
+    for it in all_:
+        if it.get("ph") == "i" and (m := it.get("args", {}).get("mark")): mark.setdefault(m, it["ts"])
+    print("\nmarks in the profile, ms:", {k: round(v / 1000, 1) for k, v in sorted(mark.items(), key=lambda it: it[1])}, "\nby the kit:", launch)
+    # The profile begins after `main`, and one of the marks may be older than it.
+    know = next(it for it in ("hooks", "attached", "renderer", "boot") if it in mark and it in launch)
+    at = lambda name: mark.get(name, mark[know] + (launch[name] - launch[know]) * 1000)
+    begin, hooks, frame = at("main"), at("hooks"), at("frame")
+    spans, open_ = [], collections.defaultdict(list)
+    for it in all_:
+        if it.get("ph") == "B": open_[it["tid"]].append(it)
+        elif it.get("ph") == "E" and open_[it["tid"]]:
+            b = open_[it["tid"]].pop()
+            spans.append((b["ts"], it["ts"], len(open_[it["tid"]]), it["tid"], b["name"], b.get("args") or {}))
+    draws = next((tid for a, b, _, tid, name, _ in spans if name == "frame"), None)
+    for title, a0, b0 in (("before hooks", begin, hooks), ("hooks to frame", hooks, frame)):
+        print(f"\n== {title}: {(b0 - a0) / 1000:.1f} ms. What the thread that draws did, 1 ms and more")
+        for a, b, deep, tid, name, args in sorted(spans):
+            if tid == draws and b > a0 and a < b0 and b - a >= 1000: print(f"  {(a - begin) / 1000:8.1f} {(b - a) / 1000:8.1f}  {'  ' * deep}{name} {str(args)[:110] if args else ''}")
+        print(f"-- {title}: the other threads, 3 ms and more")
+        for a, b, deep, tid, name, args in sorted(spans):
+            if tid != draws and b > a0 and a < b0 and b - a >= 3000: print(f"  {(a - begin) / 1000:8.1f} {(b - a) / 1000:8.1f}  {threads.get(tid, tid)}: {'  ' * deep}{name} {str(args)[:110] if args else ''}")
+    # A stack for each millisecond in which a thread ran.
+    nodes, stacks, clock = {}, [], {}
+    for it in all_:
+        if it.get("ph") != "P": continue
+        data, tid = it["args"]["data"], it["tid"]
+        if it["name"] == "Profile": clock[tid] = data["startTime"]; continue
+        for node in data["cpuProfile"]["nodes"]: nodes[tid, node["id"]] = (node.get("parent"), node["callFrame"]["functionName"], node["callFrame"]["url"])
+        for leaf, more in zip(data["cpuProfile"]["samples"], data["timeDeltas"]):
+            clock[tid] = clock.get(tid, 0) + more; stacks.append((clock[tid], tid, leaf))
+    name = names({f for _, f, url in nodes.values() if url.lower() == "nova.exe" and f.startswith("0x")})
+    word = lambda f, url: name.get(f, f) if url.lower() == "nova.exe" else url
+    def frames(tid, leaf):
+        while leaf: parent, f, url = nodes[tid, leaf]; yield word(f, url), url; leaf = parent
+    for title, a0, b0 in (("main to frame", begin, frame), ("hooks to frame", hooks, frame)):
+        by, self_, with_, module, mine = (collections.Counter() for _ in range(5))
+        for t, tid, leaf in stacks:
+            if not a0 <= t <= b0: continue
+            line = list(frames(tid, leaf)); by[threads.get(tid, str(tid)) + (" (draws)" if tid == draws else "")] += 1
+            if not line: continue
+            self_[line[0][0]] += 1; module[line[0][1]] += 1
+            for f in {f for f, _ in line}: with_[f] += 1; mine[f] += tid == draws
+        print(f"\n== {title}: stacks, one for each ms that a thread ran ({sum(by.values())} in {(b0 - a0) / 1000:.0f} ms)")
+        for what, c, most in (("threads", by, 40), ("modules", module, 14), ("functions, with what they call", with_, 90), ("functions alone", self_, 40), ("the thread that draws, with what it calls", mine, 70)):
+            print(f"-- {what}"); print("\n".join(f"  {n:6} {it[:170]}" for it, n in c.most_common(most) if n))
+    sys.stdout.flush()
+
+
+def main():
+    ask = argparse.ArgumentParser()
+    ask.add_argument("exes", nargs="+", type=pathlib.Path)
+    ask.add_argument("--rounds", type=int, default=12)
+    ask.add_argument("--slowed", type=float, default=0)
+    ask.add_argument("--why", action="store_true")
+    ask.add_argument("--budget", action="store_true")
+    ask.add_argument("--kinds", default="cold,warm,warm-2000")
+    ask = ask.parse_args()
+    out = pathlib.Path(os.environ.get("STARTS_OUT") or tempfile.mkdtemp(prefix="starts-out-"))
+    out.mkdir(exist_ok=True)
+    os.environ["STARTS_OUT"] = str(out)
+    room = pathlib.Path(tempfile.mkdtemp(prefix="starts-"))
+    names = ["this", "before"][:len(ask.exes)]
+    programs = [Program(exe.resolve(), name, room, ask.slowed if name == "this" else 0) for exe, name in zip(ask.exes, names)]
+    print(f"{psutil.cpu_count()} processors, {psutil.virtual_memory().total >> 30} GB, rounds {ask.rounds}, " + ", ".join(f"{name} {exe.stat().st_size / 1e6:.1f} MB" for name, exe in zip(names, ask.exes)), flush=True)
+    rows = collections.OrderedDict()
+    try:
+        for kind in ask.kinds.split(","):
+            for it in programs:
+                if kind == "warm-2000": fills(it, kind)
+                # The first of all is for what the system itself keeps.
+                it.measures(kind if kind != "cold" else "cold-0", kind != "cold", out / f"{kind}-{it.name}.png")
+            for turn in range(ask.rounds):
+                for it in programs if turn % 2 else programs[::-1]:
+                    row = it.measures(f"cold-{turn + 1}" if kind == "cold" else kind, kind != "cold")
+                    if kind == "cold": shutil.rmtree(it.at / f"cold-{turn + 1}", ignore_errors=True)
+                    rows.setdefault((kind, it.name), []).append(row)
+                    print(f"{turn:3} {kind:10}{it.name:8}" + " ".join(f"{key} {row[key]:.0f}" for key in [*MARKS, "seen", "true"] if key in row) + f" cpu {row['cpu']:.2f} s, first picture {row['first']:.1%} from the last", flush=True)
+        for turn in range(2):
+            for it in programs if turn else programs[::-1]:
+                got = it.types("types")
+                have = rows.setdefault(("types", it.name), {"in": [], "out": []})
+                for side in got: have[side] += got[side]
+                print(f"keys {it.name}", {side: [round(n, 1) for n in them] for side, them in got.items()}, flush=True)
+        table(rows, names)
+        (out / "rows.json").write_text(json.dumps([[*key, them] for key, them in rows.items()]))
+        if ask.why:
+            why(programs[0], ask.exes[0].resolve(), "warm")
+        bad = []
+        if len(programs) == 2:
+            print()
+            for kind in ask.kinds.split(","):
+                for key in ("frame", "true"):
+                    now, was = ([it[key] for it in rows[kind, name]] for name in names)
+                    ratio = middle(a / b for a, b in zip(now, was))
+                    print(f"{kind:10} {key:6} {middle(was):7.0f} before, {middle(now):7.0f} now: {ratio:.3f}")
+                    if key == "frame" and ratio > TENTH: bad.append(f"{kind}: {ratio:.2f} times as long to the first picture")
+        if ask.budget and bad: raise SystemExit("TOO SLOW: " + "; ".join(bad))
+    finally:
+        ends(room)
+        shutil.rmtree(room, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    code = 0
+    try: main()
+    except SystemExit as why_: code = why_.code; print(code) if isinstance(code, str) else None
+    except BaseException: traceback.print_exc(file=sys.stdout); code = 1
+    sys.stdout.flush(); os._exit(1 if code else 0)

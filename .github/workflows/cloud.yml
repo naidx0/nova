@@ -31,7 +31,25 @@ jobs:
           cd ${{ matrix.at }} && rustc -V && cargo nextest --version
       - if: runner.os == 'Windows'
         run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
-      - name: build and test
+      - if: matrix.what == 'start'
+        name: build both and measure their starts
+        env: { ONLY: "${{ matrix.only }}", CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_STRIP: none, CARGO_PROFILE_RELEASE_DEBUG: line-tables-only, STARTS_OUT: "${{ runner.temp }}/starts" }
+        run: |
+          set -eo pipefail
+          {
+            python -m pip install -q pillow psutil
+            build() { (cd window && cargo build --release --locked --features measure) && cp window/target/release/nova-window.exe "$RUNNER_TEMP/$1.exe"; }
+            read -r first more <<< "$ONLY" || true
+            exes=(window/target/release/nova-window.exe)
+            if [[ "$first" =~ ^[0-9a-f]{7,40}$ ]]; then
+              git fetch -q --unshallow origin && git checkout -q "$first" && build before && git checkout -q "$GITHUB_SHA"
+              exes+=("$RUNNER_TEMP/before.exe")
+            else more="$ONLY"; fi
+            build this
+            python window/tests/starts.py "${exes[@]}" $more
+          } 2>&1 | tee "$RUNNER_TEMP/log.txt"
+      - if: matrix.what != 'start'
+        name: build and test
         working-directory: ${{ matrix.at }}
         env: { ONLY: "${{ matrix.only }}", WHAT: "${{ matrix.what }}" }
         run: |
@@ -39,7 +57,7 @@ jobs:
           { cargo nextest run --locked --no-run $WHAT && cargo nextest run --locked --no-fail-fast --status-level fail --final-status-level fail $WHAT -E "$ONLY"; } 2>&1 | tee "$RUNNER_TEMP/log.txt"
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "log-${{ strategy.job-index }}", path: "${{ runner.temp }}/log.txt", if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "log-${{ strategy.job-index }}", path: "${{ runner.temp }}/log.txt\n${{ runner.temp }}/starts", if-no-files-found: ignore, retention-days: 7 }
   tells:
     needs: [asks, t]
     if: ${{ always() && needs.asks.outputs.issue != '' && needs.asks.outputs.jobs != '[]' && needs.t.result != 'cancelled' }}
