@@ -2115,9 +2115,8 @@ struct Computer {
     owes: Vec<(DoTalk, How)>,
 }
 
-/// Everything at once and in every order: a letter on two computers of which one is away, a mailbox that is signed out, two
-/// halves of a talk that are joined, what is put away or cleared and then written to, taken back, sorted anew, and an engine
-/// that begins again. In the end both say the same, and it is what the letters say.
+/// Everything at once and in every order: a letter on two computers of which one is away, a mailbox that is signed out,
+/// what is put away or cleared and then written to, opened again and sorted anew, and an engine that begins again. In the end both say the same, and it is what the letters say.
 #[test]
 fn a_storm_of_letters_and_presses_ends_the_same_on_both_computers() {
     for seed in 0..60 {
@@ -2139,7 +2138,7 @@ fn storm(seed: u64) {
     let texts = ["Is it ready?", "It is here.", "Thank you!", "Please send me the file.", "Anbei die Unterlagen."];
     let mut said = vec![];
     for step in 0..60 {
-        now += 60_000;
+        now += 5 * 60_000;
         let n = dice.to(2);
         match dice.to(16) {
             0..=3 => {
@@ -2174,7 +2173,7 @@ fn storm(seed: u64) {
                 let it = &there[dice.to(there.len())];
                 let does = match dice.to(5) {
                     0 | 1 => DoTalk::Done,
-                    2 => DoTalk::Later(now + 5 * 60_000),
+                    2 => DoTalk::Later(now + 25 * 60_000),
                     3 => DoTalk::Seen,
                     // A window does not offer it for what was sent and is open.
                     _ if it.mine && matches!(it.stand, Stand::New | Stand::Seen) => continue,
@@ -2303,4 +2302,47 @@ fn holds(it: &Brain, now: i64, seed: u64) {
     assert!(yet.talks.iter().all(|it| open(&it.stand) && it.answer_at.is_some_and(|at| at <= now)), "{seed}");
     let there = came.talks.len() + sent.talks.iter().filter(|it| open(&it.stand)).count();
     assert_eq!(came.open as usize, there, "{seed}: the number is what one can see");
+}
+
+/// Two halves of a conversation come as two and are joined. It stands where its last letter says, once.
+#[test]
+fn a_talk_that_was_joined_stands_where_its_last_letter_says() {
+    for (last_is_mine, done) in [(true, false), (true, true), (false, false), (false, true)] {
+        let (folder, mut it) = brain();
+        let question = mine("1", "one", 5 * HOUR, "Is the proof ready?");
+        let end = if last_is_mine {
+            mine("2", "two", HOUR, "Here is page two as well.")
+        } else {
+            came("2", "two", "other", HOUR, "Which one?")
+        };
+        it.put("mail", &[question, end.clone()], None, NOW).unwrap();
+        let ids =
+            |it: &Brain, way: &str| mail_page(it, way, NOW, "").talks.into_iter().map(|it| it.id).collect::<Vec<_>>();
+        let one = mail_page(&it, "Sent", NOW, "").talks.iter().find(|it| it.title == "About one").unwrap().id;
+        if done {
+            it.does(&[one], &DoTalk::Done, "you", NOW - 2 * HOUR).unwrap();
+        }
+        it.joins(one, &[end], NOW).unwrap();
+        let (came, sent, yet) = (ids(&it, "Received"), ids(&it, "Sent"), ids(&it, "NoAnswer"));
+        if last_is_mine {
+            assert_eq!((came, sent, yet), (vec![], vec![one], vec![one]), "the question is still open, {done}");
+        } else {
+            assert_eq!((came, sent, yet), (vec![one], vec![], vec![]), "{done}");
+        }
+        holds(&it, NOW, 0);
+        counted(&folder.path().join("brain.db"));
+    }
+}
+
+/// The clocks of two computers are never the same. A press that comes now counts, also when its window is a little behind.
+#[test]
+fn a_press_from_a_window_whose_clock_is_behind_counts() {
+    let (_folder, mut it) = brain();
+    it.put("mail", &[mine("1", "proof", HOUR, "Is it ready?")], None, NOW).unwrap();
+    let id = mail_page(&it, "Sent", NOW, "").talks[0].id;
+    let mut dice = Dice(1);
+    it.does_once(&[id], &DoTalk::Done, &pressed(NOW, &mut dice), "you", NOW).unwrap();
+    let (_, talks) = it.does_once(&[id], &DoTalk::New, &pressed(NOW - 5_000, &mut dice), "you", NOW + 2_000).unwrap();
+    assert_eq!(talks, [id]);
+    assert_eq!(mail_page(&it, "NoAnswer", NOW + 2_000, "").talks.len(), 1);
 }

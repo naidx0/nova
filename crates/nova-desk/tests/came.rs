@@ -1326,3 +1326,36 @@ fn what_was_sent_and_cleared_opens_again() {
     );
     assert_eq!(yet(&w), 1);
 }
+
+/// The same message was sent from an account that two computers have. It is one line, one press takes it out of "No answer
+/// yet" on both, and the one that was away hears it when it is back.
+#[test]
+fn what_needs_no_answer_is_said_on_the_computer_that_was_away_too() {
+    use nova_model::brain::MailWay;
+    let mut w = World::new(2);
+    let one = Talk {
+        feed: "slack".into(),
+        kind: Kind::Message,
+        same: "proof".into(),
+        mine: true,
+        answer_at: Some(1),
+        stand: Stand::Seen,
+        ..talk(1, "Proof", 1)
+    };
+    for it in &mut w.all {
+        (it.came, it.feeds) = (vec![one.clone()], vec!["slack".into()]);
+    }
+    w.app.desk.look_for(|it| it.way = Some(MailWay::Sent));
+    w.looks();
+    assert_eq!(w.shows(), ["Proof"], "once");
+    w.laptop_sleeps();
+    let yet = |w: &World| w.app.desk.came().talks().filter(|it| w.app.desk.is_unanswered(it)).count();
+    let id = w.app.desk.came().talks().next().unwrap().id;
+    w.app.desk.do_talks(vec![id], DoTalk::Done, "Done");
+    assert_eq!(yet(&w), 0, "at once");
+    w.without_the_laptop();
+    assert_eq!((yet(&w), w.all[0].came[0].stand, w.all[1].came[0].stand), (0, Stand::Done, Stand::Seen));
+    w.rest();
+    w.looks();
+    assert_eq!((w.shows().len(), yet(&w), w.all[1].came[0].stand), (1, 0, Stand::Done));
+}
