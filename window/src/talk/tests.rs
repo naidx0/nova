@@ -1603,7 +1603,11 @@ fn a_row_that_comes_into_sight_leaves_the_others_as_they_are() {
 fn older_messages_leave_the_rows_in_sight_as_they_are() {
     let mut s = Screen::new();
     let lines: Vec<_> = (0..900).map(|n| format!("say Line {n}.")).collect();
-    s.does(InputEvent::Text(lines.join("\n") + "\nwait"));
+    // The newest turn is here whole at once, so what comes later is of the one before it.
+    s.does(InputEvent::Text(lines[..880].join("\n")));
+    s.key(Key::Enter, Modifiers::default());
+    s.until("the first turn", |s| s.says(".answer").contains("Line 879.") && !s.window.nova.desk.paper(thing(s)).works);
+    s.does(InputEvent::Text(lines[880..].join("\n") + "\nwait"));
     s.key(Key::Enter, Modifiers::default());
     s.until("the last line", |s| s.says(".answer").contains("Line 899."));
     let mut s = s.again();
