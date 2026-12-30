@@ -311,6 +311,17 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
+    /// Claude Code has this word for the one that it takes by itself, and not every list has it.
+    #[test]
+    fn nobody_is_called_by_a_word_that_is_no_name() {
+        let pick =
+            |model: &str| Pick { agent: "claude".into(), model: Some(model.into()), effort: Some("high".into()) };
+        assert_eq!(
+            (called(&pick("default")), called(&pick("opus"))),
+            ("claude high".into(), "claude opus high".into())
+        );
+    }
+
     #[test]
     fn a_model_is_found_by_the_words_that_people_have_for_it() {
         let one = |id: &str, label: &str| ModelInfo {

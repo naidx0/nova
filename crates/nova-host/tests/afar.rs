@@ -802,6 +802,48 @@ async fn a_helper_elsewhere_begins_with_a_model_by_its_name() {
     assert_eq!((&*pick.agent, pick.model.as_deref()), ("pretend", Some("slow")));
 }
 
+/// Which models there are says the computer on which it works, and what it says is what the agent hears.
+#[tokio::test]
+async fn a_helper_elsewhere_gets_only_a_model_that_is_there() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    std::fs::write(it.folders[1].path().join("models"), "fine\ndeep").unwrap();
+    asks(&mut near, it.boss, &tool("find", json!({"words": "agents and models"}))).await;
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    let id = helper(&mut far, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    let has = |it: &Thing| if let Kind::Thread { pick: Some(it) } = &it.kind { it.model.clone() } else { None };
+    // This one is only here.
+    asks(&mut near, it.boss, &tool("say", json!({"to": "Count", "model": "slow", "words": "say Two"}))).await;
+    until(&mut near, "that it is not", |s| answers(s).contains("pretend has no model slow. It has: fine")).await;
+    assert!(!answers(&near).contains("works with"), "{}", answers(&near));
+    assert_eq!(has(&rows(&far)[&id]), None);
+    assert!(!it.told(1).contains("say Two"), "its words were for the other model");
+    // And this one only there.
+    asks(&mut near, it.boss, &tool("say", json!({"to": "Count", "model": "deep high", "words": "say Three"}))).await;
+    until(&mut near, "that it does", |s| answers(s).contains("works with deep high from its next turn")).await;
+    until_row(&mut near, id, "it goes on", |it| !it.busy() && it.line == "Three").await;
+    assert_eq!(has(&rows(&near)[&id]).as_deref(), Some("deep"));
+}
+
+/// Nothing is known before that computer answers, and that is what the agent hears.
+#[tokio::test]
+async fn a_model_for_one_that_is_away_is_no_promise() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    let id = helper(&mut far, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    it.wire.cut();
+    until_row(&mut near, id, "it is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+    asks(&mut near, it.boss, &tool("say", json!({"to": "Count", "model": "lost"}))).await;
+    until(&mut near, "that nobody knows", |s| answers(s).contains("Desk has not answered yet")).await;
+    assert!(!answers(&near).contains("works with"), "{}", answers(&near));
+    it.wire.mend();
+    let has = |it: &Thing| matches!(&it.kind, Kind::Thread { pick: Some(it) } if it.model.as_deref() == Some("lost"));
+    until_row(&mut near, id, "there", has).await;
+}
+
 /// That computer does not have that agent, so the helper keeps the one it has and says so.
 #[tokio::test]
 async fn a_switch_that_is_refused_there_says_why() {
