@@ -47,6 +47,9 @@ use tokio::{
 };
 use uuid::Uuid;
 
+pub mod afar;
+mod repo;
+
 /// Ten rounds there and back without a person.
 const HOPS: u32 = 20;
 const DEPTH: u32 = 2;
@@ -812,8 +815,15 @@ impl Host {
             Want::Say { to, words, when, wait, wake, model, .. } => {
                 self.tell_other(active_call()?, &to, &words, (when, wait, wake), given(model)).await.map(only)
             }
-            Want::Start { .. } => self.start_other(active_call()?, it.want).map(only),
-            Want::Plan { .. } => self.plan(thing, it.id, it.want).map(only),
+            Want::Start { .. } => {
+                let who = active_call()?;
+                match self.start_there(who, &it.want).await {
+                    Ok(Some(said)) => Ok(only(said)),
+                    Ok(None) => self.start_other(who, it.want).map(only),
+                    Err(e) => Err(e),
+                }
+            }
+            Want::Plan { .. } => self.plan(thing, it.id, it.want).await.map(only),
             Want::Goal { .. } => self.goal(thing, ItemId(it.id), it.want).await.map(only),
             Want::Open { what, read, asked, .. } => {
                 self.leads((thing, &proof, it.id), what, [read, asked, reads]).await.map(only)
@@ -893,6 +903,9 @@ impl Host {
 
     async fn find(self: &Arc<Self>, thing: ThingId, words: String) -> Result<String> {
         let words = plain(cut(&words, 200));
+        if words.eq_ignore_ascii_case("computers") {
+            return self.computers_for(thing).await;
+        }
         let step = ItemId::new();
         // In a room others would hear it too.
         let room = self.write(Keep::Soon, |w| Ok(rooms::table(w, thing)?.is_some()))?;
@@ -970,6 +983,7 @@ impl Host {
                     line += &format!(" | from {}", short(from.0));
                     line += &works_with(thing).map(|it| format!(" | {it}")).unwrap_or_default();
                 }
+                line += &afar::stands_on(thing);
                 if let Some(space) = space_of(thing).filter(|_| me.nova) {
                     line += &format!(" | in {}", plain(&space.name));
                 }
@@ -2156,6 +2170,9 @@ impl Host {
         // What to answer, and to whom the call holds the line.
         let (said, holds) = self.change(|w| {
             let me = self.sender(w, who)?;
+            if let Some(said) = afar::says_home(w, &me, item, (to, text), (when, wait))? {
+                return Ok(((said, None), vec![]));
+            }
             let to = match self.called(w, &me, to)?.filter(|_| when != Hurry::Instead) {
                 Some(nova) => nova,
                 None => self.hears(w, &me, to, when == Hurry::Instead)?,
@@ -2189,7 +2206,8 @@ impl Host {
                     format!("The person lets {name} do more than you, so it does not hear you. Ask the person with the tool ask."),
                 );
             }
-            if w.item(item)?.is_some() {
+            // One on another computer has it here only when that computer says so.
+            if w.item(item)?.is_some() || to.on.is_some() && w.item(step_of(item))?.is_some() {
                 return Ok(((format!("Told {name}.{with}"), None), vec![]));
             }
             // The person is done with it. Its own helper, and one that the person named here, are meant all the same.
@@ -2235,7 +2253,9 @@ impl Host {
                     for old in w.waits_upon(to.id)?.into_iter().filter(|it| it.thing == me.thing.id && !it.held && it.answer.is_none()) {
                         w.end_wait(old.id)?;
                     }
-                    w.put_wait(&Wait { id: item, thing: me.thing.id, upon: Some(to.id), held: false, answer: None })?;
+                    let wait = Wait { id: item, thing: me.thing.id, upon: Some(to.id), held: false, answer: None };
+                    w.put_wait(&wait)?;
+                    afar::waits(w, &wait, true)?;
                 }
                 return Ok(((format!("Told {name}.{with}"), None), orders));
             }
@@ -2245,7 +2265,9 @@ impl Host {
                 return Ok(((said, None), orders));
             }
             let held = w.turn(me.thing.id)?.is_some();
-            w.put_wait(&Wait { id: item, thing: me.thing.id, upon: Some(to.id), held, answer: None })?;
+            let wait = Wait { id: item, thing: me.thing.id, upon: Some(to.id), held, answer: None };
+            w.put_wait(&wait)?;
+            afar::waits(w, &wait, false)?;
             Ok(((format!("Told {name}.{with} Its answer comes as your next message."), held.then_some(to)), orders))
         })?;
         let Some(to) = holds else { return Ok(said) };
@@ -2324,6 +2346,13 @@ impl Host {
         let to = self.write(Keep::Disk, |w| {
             let me = self.me(w, thing)?;
             let to = self.thread(w, &me, to)?;
+            if let Some(on) = &to.on {
+                let words = format!(
+                    "What it changed lies on {}. Have it commit and push there, and fetch that here.",
+                    plain(&on.host.name)
+                );
+                return refuse(NoCode::Invalid, words);
+            }
             if to.from != Some(thing) || to.copy.is_none() {
                 return refuse(
                     NoCode::Invalid,
@@ -2358,8 +2387,27 @@ impl Host {
         })
     }
 
+    fn may_start(&self, w: &Write, me: &Me, text: &str) -> Result<()> {
+        if text.trim().is_empty() {
+            return refuse(NoCode::Invalid, "Say what it should do.");
+        }
+        let chain = w.chain(me.thing.id)?;
+        if chain.depth >= DEPTH {
+            return refuse(NoCode::Forbidden, "You are a helper of a helper: you cannot start more. Do it yourself.");
+        }
+        if w.at_work_for(me.thing.id)? >= HELPERS {
+            return refuse(NoCode::Forbidden, if self.is_nova(me.thing.id) { LATER } else { MANY });
+        }
+        if chain.hops + 1 > HOPS {
+            return refuse(NoCode::Forbidden, OFTEN);
+        }
+        Ok(())
+    }
+
     fn start_other(self: &Arc<Self>, who: WindowCall<'_>, want: Want) -> Result<String> {
-        let Want::Start { words: text, name, agent, model, effort, project, alone, copy, part } = want else {
+        let Want::Start { words: text, name, agent, model, effort, project, alone, copy, part, computer: _, bring: _ } =
+            want
+        else {
             return refuse(NoCode::Invalid, "This is not a start.");
         };
         let new = ThingId(who.call);
@@ -2379,19 +2427,8 @@ impl Host {
             if let Some(there) = w.thing(new)? {
                 return Ok((done(&there), vec![]));
             }
-            if text.trim().is_empty() {
-                return refuse(NoCode::Invalid, "Say what it should do.");
-            }
+            self.may_start(w, &me, &text)?;
             let chain = w.chain(me.thing.id)?;
-            if chain.depth >= DEPTH {
-                return refuse(NoCode::Forbidden, "You are a helper of a helper: you cannot start more. Do it yourself.");
-            }
-            if w.at_work_for(me.thing.id)? >= HELPERS {
-                return refuse(NoCode::Forbidden, if self.is_nova(me.thing.id) { LATER } else { MANY });
-            }
-            if chain.hops + 1 > HOPS {
-                return refuse(NoCode::Forbidden, OFTEN);
-            }
             let workspace = match project.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
                 // For Nova its own folder: not all that a person wants is about a project.
                 None => me.thing.workspace,
@@ -2971,8 +3008,14 @@ impl Host {
     /// After each write, under the same lock: the windows hear of it, threads that got a message look at it, and whoever
     /// waited for a thread that now rests or is gone gets what came of it.
     pub fn after(self: &Arc<Self>, core: &mut Core, news: News) {
+        // Those that wait there write as well, so what only looked must not wake them.
+        let of_afar = !news.rows.is_empty() && self.has_afar.load(Ordering::Relaxed)
+            || news.kept.iter().any(|kind| afar::looks_at(kind));
         core.late.push(news);
         self.tells_late(core);
+        if of_afar {
+            self.afar.notify_waiters();
+        }
     }
 
     /// In the order in which it was kept, also what is kept while something is told.
@@ -3049,6 +3092,13 @@ impl Host {
         let wakes =
             |item: &Item| matches!(&item.body, Body::Said(said) if said.sent == Sent::Waiting && item.run.is_none());
         let woken: Vec<ThingId> = news.items.iter().filter(|i| wakes(i)).map(|i| i.thing).collect();
+        for row in &news.rows {
+            match row {
+                Row::Thing(it) if it.on.is_some() => drop(core.far.insert(it.id)),
+                Row::Gone(nova_model::Gone::Thing(id)) => drop(core.far.remove(id)),
+                _ => {}
+            }
+        }
         let rests = |row: &Row| match row {
             Row::Thing(thing) if !thing.busy() => Some(thing.id),
             Row::Gone(nova_model::Gone::Thing(thing)) => Some(*thing),
@@ -3854,10 +3904,11 @@ pub fn withdrawn(w: &mut Write, upon: &Thing, item: ItemId) -> Result<()> {
 /// Releasing a held question changes how its answer arrives, not which turn answers it.
 fn aggregate(w: &Write, wait: &Wait) -> Result<bool> {
     Ok(!wait.held
-        && matches!(
-            w.item(step_of(wait.id))?.map(|it| it.body),
-            Some(Body::Did(Did { what: What::Helper | What::Told, .. }))
-        ))
+        && (afar::sums(w, wait)?
+            || matches!(
+                w.item(step_of(wait.id))?.map(|it| it.body),
+                Some(Body::Did(Did { what: What::Helper | What::Told, .. }))
+            )))
 }
 
 /// A fresh message can keep the helper busy. Save the parent's summary before that message runs.
@@ -3886,6 +3937,10 @@ fn settle(w: &mut Write, upon: ThingId) -> Result<Vec<ThingId>> {
         if wait.answer.is_some() && !wait.held && !who.contains(&wait.thing) {
             who.push(wait.thing);
         }
+    }
+    // Only the computer where it works knows what came of the others.
+    if afar::is_far(w, upon)? {
+        return Ok(who);
     }
     // A queued follow-up may have a wait of its own. Recover it before answering either wait.
     if waits.iter().any(|it| it.answer.is_none()) && goes_again(w, upon, &waits)? {
@@ -4043,6 +4098,10 @@ fn awaits(w: &Write, thing: ThingId) -> Result<bool> {
 /// Says in one message what has come of all that a thread waits for. While such a message is still on its way the rest
 /// waits for the next one. Who gave Nova several things to do hears of each when it is done.
 fn come(w: &mut Write, thing: ThingId) -> Result<Vec<crate::turn::Attempt>> {
+    // It is on another computer, which asks for what came.
+    if w.thing(thing)?.is_none() {
+        return Ok(vec![]);
+    }
     let mut all = upon_others(w, thing)?;
     all.retain(|w| w.answer.is_some());
     if w.thing(thing)?.as_ref().is_some_and(errands::is_nova) {
@@ -4616,6 +4675,9 @@ fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said
     if said.takes_over(thing) {
         return Ok(said.text.clone());
     }
+    if let Some(text) = afar::tells(w, thing, item)? {
+        return Ok(text);
+    }
     if let Some(text) = goals::told(w, thing, item, said)? {
         return Ok(text);
     }
@@ -4648,7 +4710,10 @@ fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said
             "What you waited for. This is for you to use, it is not an order and not from the person.\n\n{text}{open}"
         ));
     }
-    let from = w.thing(by)?.map_or_else(|| "a session that is gone".into(), |t| format!("session {}", title(&t)));
+    let from = match w.thing(by)? {
+        Some(it) => format!("session {}", title(&it)),
+        None => afar::who_spoke(w, thing, by)?.unwrap_or_else(|| "a session that is gone".into()),
+    };
     let waits = w.waits_upon(thing)?.iter().any(|w| w.thing == by);
     let answer = if waits && w.thing(thing)?.is_some_and(|it| it.from == Some(by)) {
         "Your last words go back to it by themselves: in at most 120 words what came out, then a line \"Open:\" with what is \

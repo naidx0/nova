@@ -54,6 +54,9 @@ pub fn perform(
     there: bool,
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
+    if let Some(then) = tools::afar::perform(w, act, &by)? {
+        return Ok(then);
+    }
     match act {
         Act::Rename { id, .. }
         | Act::Move { id, .. }
@@ -684,6 +687,9 @@ pub fn say(
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
     let to = fits(w, thing, item, text, files)?;
+    if tools::afar::say(w, &to, item, text, files, &by, how)? {
+        return Ok(None);
+    }
     say_to(w, to, item, text, files, pick, by, how, agent_is_here)
 }
 

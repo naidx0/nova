@@ -37,7 +37,7 @@ impl Set {
 }
 
 // Keep the address out of an agent's answer, even when two computers have a service with the same name.
-fn tag(peer: &Computer) -> String {
+pub(crate) fn tag(peer: &Computer) -> String {
     Uuid::new_v5(&Uuid::NAMESPACE_OID, peer.id.as_bytes()).simple().to_string()[..16].to_owned()
 }
 

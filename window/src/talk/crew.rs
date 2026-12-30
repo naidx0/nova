@@ -423,6 +423,7 @@ impl Crew {
                 picture: None,
                 name: part,
                 kind: "",
+                on: None,
                 step: &step,
                 time: None,
                 end: None,
@@ -610,6 +611,8 @@ pub struct Card<'a> {
     pub picture: Option<Part<'a>>,
     pub name: &'a str,
     pub kind: &'a str,
+    /// The computer that it works on, when that is another one.
+    pub on: Option<&'a (nova_model::computer::Kind, String)>,
     pub step: Part<'a>,
     pub time: Option<Part<'a>>,
     /// Comes with the pointer, in the place of the time.
@@ -636,6 +639,7 @@ pub fn card(doc: &mut Document, at: NodeId, it: &Card) -> NodeId {
                 <span class="helper-says">
                     <span class="helper-first">
                         <span class="helper-name"><span class="fades">{it.name}</span>if !it.kind.is_empty() { <span class="helper-role">{it.kind}</span> }</span>
+                        if let Some((made, name)) = it.on { <span class="helper-on" title={name.clone()}><i:{marks::computer(*made)}/></span> }
                         if let Some(time) = it.time { <span class="helper-time">{|doc: &mut Document, at| time(doc, at)}</span> }
                     </span>
                     <span retain="fragment" class="helper-now fades">{|doc: &mut Document, at| (it.step)(doc, at)}</span>
@@ -676,7 +680,8 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
     let said = if it.away.is_some() { marks::listed(&[&does, &it.line]) } else { does.clone() };
     let ran = it.took.and_then(words::took).map(|took| format!("Took {took}")).unwrap_or_default();
     let whole = if it.whole.is_empty() { &it.does } else { &it.whole };
-    let title = [marks::listed(&[whole, &it.role, &it.by, &steps, &ran]), said, told]
+    let on = it.on.as_ref().map_or("", |it| &*it.1);
+    let title = [marks::listed(&[whole, &it.role, &it.by, on, &steps, &ran]), said, told]
         .into_iter()
         .filter(|it| !it.is_empty())
         .collect::<Vec<_>>()
@@ -718,12 +723,13 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
             } else {
                 &it.role
             },
+            on: it.on.as_ref(),
             step: &step,
             time: (!copied).then_some(&time as Part),
             end: stop.is_some().then_some(&end as Part),
             acts: (of.is_some() || !next.is_empty()).then_some(&acts as Part),
             under: to.filter(|_| glass).map(|_| open.is_some().then_some(&under as Part)),
-            heard: marks::listed(&[&it.does, &it.role, &it.by, &does]),
+            heard: marks::listed(&[&it.does, &it.role, &it.by, on, &does]),
             title,
             class: match stands {
                 Fares::Needs if it.asks => "calls-you",

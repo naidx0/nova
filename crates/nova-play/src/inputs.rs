@@ -417,6 +417,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     alone: false,
                     copy: false,
                     part: None,
+                    computer: None,
+                    bring: false,
                 }),
                 ended,
             );

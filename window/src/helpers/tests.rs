@@ -79,6 +79,69 @@ fn start(name: &str, words: &str) -> String {
     format!("tool start {{\"words\": \"{words}\", \"name\": \"{name}\"}}\n")
 }
 
+fn mini(away: Option<i64>) -> Option<Box<nova_model::afar::On>> {
+    let host = nova_model::Host {
+        id: nova_model::HostId::new(),
+        name: "Mac mini".into(),
+        system: "macos".into(),
+        laptop: false,
+        made: None,
+        version: String::new(),
+    };
+    Some(Box::new(nova_model::afar::On { host, nick: None, away, lost: false }))
+}
+
+/// One that works on another computer has the sign of that before its time, in the list of the helpers and in the list of
+/// the sessions. The names and the words of all of them stay in line.
+#[test]
+fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    assert!(s.all(".helper-on").is_empty(), "beside this one nobody has a sign");
+    turns(&mut s, &[who[1]], 700, |it| it.on = mini(None));
+    s.run(300.0);
+    let signs = s.all(".helpers-line .helper-on");
+    assert_eq!(signs.len(), 1);
+    let line = s.window.ui.closest(signs[0], ".helpers-line").unwrap();
+    assert!(s.window.ui.text_content(line).contains("Part 2"));
+    let title = |s: &Screen, it| s.window.ui.attr(it, "title").and_then(|it| it.text().map(|it| it.into_owned()));
+    assert_eq!(title(&s, signs[0]).as_deref(), Some("Mac mini"));
+    let drawn = s.rect(s.one(".helpers-line .helper-on .ico"));
+    assert_eq!(drawn[2..], [16.0, 16.0], "the size that it is drawn for");
+    let time = s.rect(s.all(".helpers-line .helper-time")[1]);
+    assert!(drawn[0] + drawn[2] <= time[0], "{drawn:?} before {time:?}");
+    for part in [".helpers-line .helper-name", ".helpers-line .helper-now"] {
+        let all: Vec<_> = s.all(part).into_iter().map(|it| s.rect(it)[0]).collect();
+        assert!(all.len() == 3 && all.iter().all(|it| *it == all[0]), "{part} in one column: {all:?}");
+    }
+    let entry = s.window.nova.desk.entry(who[1]).unwrap();
+    assert_eq!((entry.on, entry.nick.as_str()), ("Mac mini", "Mini"));
+    s.shot("a-helper-elsewhere");
+    turns(&mut s, &[who[1]], 701, |it| it.on = mini(Some(5)));
+    s.run(300.0);
+    let line = s.window.ui.closest(s.one(".helpers-line .helper-on"), ".helpers-line").unwrap();
+    let says = s.window.ui.text_content(line);
+    assert!(says.contains("Mac mini is away"), "{says}");
+}
+
+/// Under the box of its talk stands the computer that it works on. This one has no numbers of that, and says so.
+#[test]
+fn under_the_box_of_a_helper_elsewhere_stands_its_computer() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    turns(&mut s, &[who[1]], 700, |it| it.on = mini(None));
+    s.window.nova.act(|d| d.go(View::Thing(who[1])));
+    s.run(400.0);
+    let button = format!("[id=\"says-computers-{}\"]", who[1]);
+    assert_eq!(s.says(&format!("{button} .fades")), "Mac mini");
+    s.press(&button);
+    s.run(200.0);
+    assert_eq!(s.says(".note:not(.bye)"), "It works on Mac mini");
+    assert!(s.all(".foot-more").is_empty(), "nothing opens that would be empty");
+}
+
 /// Up and down go from one to the next, and its talk stands below at once. What one began to write to one comes back with it.
 #[test]
 fn half_typed_words_come_back_with_their_helper() {

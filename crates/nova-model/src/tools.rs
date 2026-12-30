@@ -137,6 +137,12 @@ pub enum Want {
         /// Which part of the work it does, when many do one work.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         part: Option<String>,
+        /// The name of another computer of the person, to work there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
+        /// The branch of the project goes along when that computer has no such repository.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bring: bool,
     },
     Open {
         /// An address, a file of the project or a command.
@@ -307,6 +313,7 @@ pub struct WantStep {
     pub effort: Option<String>,
     pub folder: Option<String>,
     pub copy: Option<bool>,
+    pub computer: Option<String>,
     #[serde(default)]
     pub drop: bool,
 }

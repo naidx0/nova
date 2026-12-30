@@ -122,6 +122,8 @@ pub struct Helper {
     pub part: String,
     /// Which of the signs is its own: its place among all that ever helped this session.
     pub who: usize,
+    /// It works on another computer than whoever sent it: what that is, for its sign, and its name.
+    pub on: Option<(nova_model::computer::Kind, String)>,
     /// Its computer is away: how one says that, and when it was last heard.
     pub away: Option<(String, Ms)>,
 }

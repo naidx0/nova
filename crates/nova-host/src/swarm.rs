@@ -111,7 +111,8 @@ fn begins_with(w: &Write, thing: ThingId) -> Result<Option<(ItemId, Pick)>> {
 fn before(w: &Write, thing: ThingId, item: ItemId) -> Result<Vec<Place>> {
     let Some(from) = w.thing(thing)?.and_then(|it| it.from) else { return Ok(vec![]) };
     let mut all = vec![];
-    for it in w.started_by(from)?.into_iter().filter(|it| it.id != thing && !it.inside && it.busy()) {
+    for it in w.started_by(from)?.into_iter().filter(|it| it.id != thing && !it.inside && it.on.is_none() && it.busy())
+    {
         let began = w.turn(it.id)?.is_some() || tools::latest_end(w, it.id)?.is_some();
         if let Some((first, pick)) = begins_with(w, it.id)?.filter(|it| !began && it.0 < item) {
             all.push((first, it.id, pick));

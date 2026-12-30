@@ -1463,7 +1463,7 @@ impl Desk {
 
     /// It is on this computer, so its files are too.
     pub fn is_here(&self, thing: ThingId) -> bool {
-        self.host_of(thing.0) == Some(self.home())
+        self.host_of(thing.0) == Some(self.home()) && self.thing(thing).is_none_or(|it| it.on.is_none())
     }
 
     /// The place of this computer among them. Kept from the last time, they stand in any order.

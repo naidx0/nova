@@ -4,6 +4,7 @@ mod desk;
 mod house;
 
 mod accounts;
+mod afar;
 mod always;
 mod answers;
 mod asks;
