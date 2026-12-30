@@ -3182,7 +3182,6 @@ impl Desk {
         words::answer_copy(text, live, |id| self.helper_name(thing, id))
     }
 
-    /// What its own row says of it.
     /// Where it works, when whoever sent it is on another computer.
     fn far_from_sender(&self, it: &Thing) -> Option<(nova_model::computer::Kind, String)> {
         if let Some(on) = self.works_on(it) {
@@ -3194,6 +3193,7 @@ impl Desk {
         Some((on.made, on.name.into()))
     }
 
+    /// What its own row says of it.
     fn filled(&self, it: &mut Helper) {
         {
             let Some(t) = it.thing.and_then(|id| self.thing(id)) else { return };
