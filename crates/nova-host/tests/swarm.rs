@@ -2811,6 +2811,9 @@ async fn gate_the_exit_is_told_after_a_second_try() {
     w.wait(300).await;
     let told = tokio::time::timeout(Duration::from_millis(3000), p.hear()).await.ok();
     println!("HELPER heard {told:?}");
+    if let Some(told) = &told {
+        assert!(matches!(told, Tell::Say { text, .. } if text.contains("exit code 3")), "{told:?}");
+    }
     // The boss asks again. Is the exit in that?
     let say = Want::Say {
         to: "Builder".into(),
@@ -3043,4 +3046,45 @@ async fn stop_at_rest_leaves_a_server_alone() {
     assert_eq!(p.hear().await, Tell::StopCall("job".into()));
     let more = tokio::time::timeout(Duration::from_millis(500), p.hear()).await;
     assert!(more.is_err(), "{more:?}");
+}
+
+/// Its turn went wrong for good, so the exit wakes nobody. It comes once, with what is said to it next, whoever says that.
+#[tokio::test]
+async fn what_is_held_back_comes_with_the_next_message_of_whoever_asked() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let mut boss = Boss::new(&mut w, &mut programs).await;
+    let one = boss.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    rests(&mut w, &boss).await;
+    p.tell(Event::Call { part: "job".into(), call: job("npm test") }).await;
+    p.tell(Event::Left(1, vec!["npm test".into()])).await;
+    p.end(key, Why::Failed("It cannot go on.".into())).await;
+    let first = hears(&mut boss).await;
+    assert!(first.contains("It cannot go on."), "{first}");
+    let over = Call { state: CallState::Failed, report_exit: Some(3), ..job("npm test") };
+    p.tell(Event::Call { part: "job".into(), call: over }).await;
+    let ended = |w: &Window| w.all(one).any(|i| matches!(&i.body, Body::Call(c) if c.state == CallState::Failed));
+    w.until("the command has ended", ended).await;
+    for (words, times) in [("Try it again", 1), ("And now?", 0)] {
+        let say = Want::Say {
+            to: tools::short(one.0),
+            words: words.into(),
+            when: Default::default(),
+            wait: false,
+            wake: false,
+            take: false,
+        };
+        boss.uses(&mut w, say).await;
+        let Tell::Say { key, text, .. } = p.hear().await else { panic!("no message") };
+        assert!(text.contains(words), "{text}");
+        assert_eq!(text.matches("exit code 3").count(), times, "{text}");
+        p.tell(Event::Began(Some(key.clone()))).await;
+        let before = w.ends(one).len();
+        p.end(key, Why::Done).await;
+        w.until("it is done", |w| w.ends(one).len() > before).await;
+    }
 }
