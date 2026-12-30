@@ -67,6 +67,17 @@ pub enum Start {
     Gone,
 }
 
+/// What a Nova without a window is to do, see [`Home::counts_for`].
+#[derive(Debug)]
+pub enum Counts {
+    /// This very program is the one that counts.
+    Here,
+    /// This one is, and it is known to run.
+    Other(PathBuf),
+    /// A new one, which runs already and has said so. Whoever holds this waits for its end.
+    Tries(Child),
+}
+
 fn name(version: Version, sum: impl Into<[u8; 32]>) -> Id {
     let [a, b, c, d, ..] = sum.into();
     Id { version, sum: [a, b, c, d] }
@@ -392,6 +403,11 @@ impl Home {
                 return Ok(Start::Gone);
             }
         }
+    }
+
+    /// The same for a program that nobody looks at.
+    pub fn counts_for(&self, _me: &Path, _args: &[OsString]) -> io::Result<Counts> {
+        Err(io::ErrorKind::Unsupported.into())
     }
 
     /// One start of a version that has not shown a window yet. True when somebody has a window now.
