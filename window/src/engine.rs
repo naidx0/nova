@@ -17,6 +17,10 @@ const STARTS: Duration = Duration::from_secs(5);
 /// One that ends right away is not started again and again.
 const AGAIN: Duration = Duration::from_secs(10);
 
+/// The folders for which this program began an engine, and when. The large and the small window ask in the same moment, and
+/// one is enough for both.
+static BEGUN: Mutex<Vec<(PathBuf, Instant)>> = Mutex::new(vec![]);
+
 /// The way to the engine of a folder. Starts one when nobody is there.
 pub struct Engine {
     local: Local,
@@ -24,22 +28,23 @@ pub struct Engine {
     /// What to start. Nothing in tests that bring their own.
     program: Option<PathBuf>,
     pretend: bool,
-    started: Mutex<Option<Instant>>,
 }
 
 impl Engine {
     pub fn of(folder: &Path, program: Option<PathBuf>, pretend: bool) -> io::Result<Self> {
-        Ok(Self { local: Local::of(folder)?, folder: folder.into(), program, pretend, started: Mutex::new(None) })
+        Ok(Self { local: Local::of(folder)?, folder: folder.into(), program, pretend })
     }
 
-    /// False when there is nothing to wait for.
-    fn start(&self) -> io::Result<bool> {
-        let Some(program) = &self.program else { return Ok(false) };
-        let mut started = self.started.lock().unwrap_or_else(|e| e.into_inner());
-        if started.is_some_and(|at| at.elapsed() < AGAIN) {
-            return Ok(false);
+    /// Until when to wait for it, also for one that another window just began. Nothing when there is none to wait for.
+    fn start(&self) -> io::Result<Option<Instant>> {
+        let Some(program) = &self.program else { return Ok(None) };
+        let mut begun = BEGUN.lock().unwrap_or_else(|e| e.into_inner());
+        begun.retain(|(_, at)| at.elapsed() < AGAIN);
+        if let Some((_, at)) = begun.iter().find(|it| it.0 == self.folder) {
+            return Ok(Some(*at + STARTS).filter(|until| Instant::now() < *until));
         }
-        *started = Some(Instant::now());
+        let now = Instant::now();
+        begun.push((self.folder.clone(), now));
         let log = std::fs::File::create(self.folder.join("engine.log"))?;
         let mut engine = Command::new(program);
         engine
@@ -58,19 +63,18 @@ impl Engine {
         }
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut engine, 0);
-        nova_first::alone(|| nova_first::lean(&mut engine).spawn()).map(|_| true)
+        nova_first::alone(|| nova_first::lean(&mut engine).spawn()).map(|_| Some(now + STARTS))
     }
 }
 
 impl Road for Engine {
     fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
         Box::pin(async {
-            match self.local.dial().await {
-                Err(nobody) if !self.start()? => return Err(nobody),
-                Err(_) => {}
+            let nobody = match self.local.dial().await {
+                Err(nobody) => nobody,
                 there => return there,
-            }
-            let until = Instant::now() + STARTS;
+            };
+            let Some(until) = self.start()? else { return Err(nobody) };
             loop {
                 sleep(Duration::from_millis(20)).await;
                 let there = self.local.dial().await;
