@@ -45,8 +45,13 @@ pub fn draw(doc: &mut Document, parent: NodeId, now: Option<String>) -> NodeId {
             let since = waited.unwrap_or(doc.now);
             let gone = doc.now - since;
             // The bubble comes once Nova has worked for a while, with whatever it does then. Other words come once they last.
-            let left = if it.shown.is_none() { (HOLDS - gone).max(0.0) } else { HOLDS.min((MOST - gone).max(LEAST)) };
-            let timer = doc.after_for(at, left, move |doc| {
+            let left = if it.shown.is_none() {
+                HOLDS - gone
+            } else {
+                // Steps that are all shorter than that would put it off for ever.
+                HOLDS.min((MOST - gone).max(LEAST)).min(MOST + LEAST - gone)
+            };
+            let timer = doc.after_for(at, left.max(0.0), move |doc| {
                 let Some(it) = doc.state_mut::<Says>(at) else { return };
                 it.waits = None;
                 it.shown.clone_from(&it.now);
