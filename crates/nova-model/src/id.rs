@@ -59,6 +59,8 @@ ids! {
     ErrandId
     ServerId
     PlanId
+    /// Made by the window for each skill that it takes away, and brought back by it.
+    SkillGoneId
     /// Something that was made for the person, however often.
     PieceId
     StepId

@@ -1670,7 +1670,7 @@ impl Host {
                     give(got.map_err(failed));
                 }
             }),
-            Get::Unknown(_) | Get::Changes(_) => give(Err(no(NoCode::Invalid, acts::OLD))),
+            Get::Unknown(_) | Get::Changes(_) | Get::SkillWays(_) => give(Err(no(NoCode::Invalid, acts::OLD))),
             Get::SkillLinks { workspace, link } => self.spawn(async move {
                 give(host.skill_links(workspace, &link).await.map(Got::SkillLinks));
             }),
