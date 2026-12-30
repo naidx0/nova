@@ -17,6 +17,32 @@ fn codex(signed_in: bool) -> Value {
     json!([{"name": "codex", "label": "Codex", "version": "0.179.0", "signed_in": signed_in, "tried": "0.179.0"}])
 }
 
+/// OMP, and whose models it has. Without any nobody is signed in.
+fn omp(version: Option<&str>, models: &[&str]) -> Value {
+    let signed_in = version.map(|_| !models.is_empty());
+    json!([{"name": "omp", "label": "OMP", "version": version, "signed_in": signed_in, "models": models}])
+}
+
+/// The first question with its answers, and what OMP asks.
+const PLANS: [&str; 6] = [
+    "Which plan do you have?",
+    "OMPAll your plans, or a free modelRecommended",
+    "Claude CodeClaude",
+    "CodexChatGPT",
+    "AntigravityGoogle AI",
+    "Grok BuildSuperGrok",
+];
+const USES: [&str; 8] = [
+    "What should OMP use?",
+    "ChatGPTYour plan",
+    "ClaudeYour plan",
+    "SuperGrokYour plan",
+    "GitHub CopilotYour plan",
+    "OpenRouterPay by use",
+    "StencilOne free model",
+    "Back",
+];
+
 /// What stands on the empty page, the question first.
 fn minute(s: &Screen) -> Vec<String> {
     let all = [".minute .fresh-asks", ".minute-plan", ".minute-press", ".minute-other"];
@@ -52,18 +78,7 @@ fn one_press_brings_the_agent_and_its_sign_in_and_then_the_box_is_there() {
         agents(data, &json!([{"name": "codex", "label": "Codex"}]));
     });
     s.until("the question", |s| !s.all(".minute-plan").is_empty());
-    assert_eq!(
-        minute(&s),
-        [
-            "Which plan do you have?",
-            "Claude CodeClaude",
-            "CodexChatGPT",
-            "AntigravityGoogle AI",
-            "Grok BuildSuperGrok",
-            "OMPYour own key"
-        ],
-        "one question, and an answer for each plan"
-    );
+    assert_eq!(minute(&s), PLANS, "one question, and an answer for each plan");
     assert!(s.all("#settled").is_empty());
     assert_eq!(s.says(".minute-else"), "I use something else");
     let line = s.rect(s.one(".fresh-asks"))[1];
@@ -164,7 +179,7 @@ fn without_an_agent_a_new_tab_is_still_a_page_a_terminal_and_a_drawing() {
 /// In the least window there is, what one presses is in sight.
 #[test]
 fn all_of_the_first_minute_is_there_in_the_least_window() {
-    for all in [json!([]), codex(false)] {
+    for all in [json!([]), codex(false), omp(Some("19.9.0"), &[])] {
         let mut s = Screen::with(|data| {
             std::fs::write(data.join("absent"), "").unwrap();
             agents(data, &all);
@@ -187,6 +202,7 @@ fn novas_own_talk_says_that_nobody_can_answer_yet() {
     for (all, says, press) in [
         (json!([]), "No agent is on this computer yet", "Choose one"),
         (codex(false), "Codex is not signed in", "Sign in"),
+        (omp(Some("19.9.0"), &[]), "OMP has nothing to use yet", "Choose"),
     ] {
         let mut s = Screen::with(|data| {
             std::fs::write(data.join("absent"), "").unwrap();
@@ -202,6 +218,15 @@ fn novas_own_talk_says_that_nobody_can_answer_yet() {
             s.press(".cannot-press");
             s.until("the list of agents", |s| !s.all(".plugs").is_empty());
         }
+        if press == "Choose" {
+            s.press(".cannot-press");
+            s.run(300.0);
+            let menu = s.each(".pop:not(.closing) .mi");
+            assert_eq!(menu, [&USES[1..7], &["Something else"]].concat());
+            let grok = s.all(".pop:not(.closing) .mi")[2];
+            s.press_with(grok, stencil_ui::PointerButton::Primary);
+            s.until("its sign-in", |s| typed(s).contains("echo Welcome xai-oauth"));
+        }
     }
 }
 
@@ -215,17 +240,7 @@ fn an_agent_that_is_here_and_signed_out_is_the_only_question() {
     s.until("the question", |s| !s.all(".minute-press").is_empty());
     assert_eq!(minute(&s), ["Sign in to Codex", "Sign in", "Another plan"]);
     s.press(".minute-other");
-    assert_eq!(
-        minute(&s),
-        [
-            "Which plan do you have?",
-            "Claude CodeClaude",
-            "CodexChatGPT",
-            "AntigravityGoogle AI",
-            "Grok BuildSuperGrok",
-            "OMPYour own key"
-        ]
-    );
+    assert_eq!(minute(&s), PLANS);
     s.press(".minute-else");
     s.until("the list of agents", |s| !s.all(".plugs").is_empty());
     s.key(stencil_ui::Key::Escape, Default::default());
@@ -242,9 +257,9 @@ fn devin(version: Option<&str>, signed_in: Option<bool>) -> Value {
     json!([{"name": "devin", "label": "Devin", "version": version, "signed_in": signed_in}])
 }
 
-/// Somebody with Grok, with Devin or with nothing but a key had no answer to the first question.
+/// The one that takes every plan stands over the makers' own programs, as wide as three of them, and of these none is larger.
 #[test]
-fn the_six_stand_in_two_rows_of_three_and_none_is_larger() {
+fn omp_stands_over_the_five_and_none_of_these_is_larger() {
     let mut s = Screen::with(|data| {
         std::fs::write(data.join("absent"), "").unwrap();
         agents(data, &devin(None, None));
@@ -254,29 +269,105 @@ fn the_six_stand_in_two_rows_of_three_and_none_is_larger() {
         s.until("the question", |s| s.all(".minute-plan").len() == 6);
         s.run(400.0);
         let all: Vec<_> = s.all(".minute-plan").into_iter().map(|it| s.rect(it)).collect();
-        assert!(all.iter().all(|it| it[2..] == all[0][2..]), "{all:?}");
-        assert!(all[..3].iter().all(|it| it[1] == all[0][1]) && all[3..].iter().all(|it| it[1] == all[3][1]));
-        assert!(all[3][1] > all[0][1] && all[3][0] == all[0][0], "at {wide}: {all:?}");
+        let (omp, five) = (all[0], &all[1..]);
+        assert!(five.iter().all(|it| it[2..] == five[0][2..]), "{all:?}");
+        assert!(five[..3].iter().all(|it| it[1] == five[0][1]) && five[3][1] == five[4][1], "{all:?}");
+        assert!(omp[1] < five[0][1] && five[0][1] < five[3][1], "at {wide}: {all:?}");
+        let (left, right) = (five[0][0], five[2][0] + five[2][2]);
+        assert!((omp[0] - left).abs() < 1.0 && (omp[0] + omp[2] - right).abs() < 1.0, "at {wide}: {all:?}");
+        // What each says is in it, also in the least window.
+        for it in s.all(".minute-plan span") {
+            let (says, its) = (s.rect(it), s.rect(s.window.ui.closest(it, ".minute-plan").unwrap()));
+            let words = s.window.ui.text_content(it);
+            assert!(says[1] >= its[1] && says[1] + says[3] <= its[1] + its[3], "{words} at {wide}: {says:?} {its:?}");
+        }
     }
     // Two had nothing under their name, and looked unfinished beside the others.
-    let all = s.each(".minute-plan");
-    let six = [
-        "Claude CodeClaude",
-        "CodexChatGPT",
-        "AntigravityGoogle AI",
-        "Grok BuildSuperGrok",
-        "DevinCognition",
-        "OMPYour own key",
-    ];
-    assert_eq!(all, six);
-    let under = nova_desk::known::first_six()
-        .map(|it| (it.label, nova_desk::known::under(it.agent), nova_desk::known::wants_key(it.agent)));
+    assert_eq!(s.each(".minute-plan"), [&PLANS[1..], &["DevinCognition"]].concat());
+    let mut under = nova_desk::known::first_six().map(|it| (it.agent, it.label, nova_desk::known::under(it.agent)));
     assert!(
-        under.into_iter().all(|(name, pays, key)| pays != name && (key || !pays.is_empty())),
+        under.all(|(agent, name, pays)| pays != name && pays.is_empty() == (agent == "omp")),
         "each says something else than its name"
     );
-    // Whose program it is, for all of them, and no promise about what a maker allows.
-    assert_eq!(s.says(".minute-own"), "Runs the maker's own program");
+    // Whose program each of the five is, and no promise about what a maker allows.
+    assert_eq!(s.says(".minute-own"), "Or the maker's own program");
+}
+
+/// Its own sign-in is a list of 108 rows in a terminal. One says here what it is to use, also while it still comes, and only
+/// that sign-in opens.
+#[test]
+fn omp_comes_while_one_chooses_what_it_is_to_use() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let place = tempfile::tempdir().unwrap();
+    let go = place.path().join("go");
+    let line = format!("echo wizard of {{agent}}; until [ -f '{}' ]; do sleep 0.1; done", go.display());
+    nova_desk::known::pretend(&line);
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(data, &omp(None, &[]));
+    });
+    s.until("the question", |s| !s.all("#could-omp").is_empty());
+    let line = s.rect(s.one(".fresh-asks"))[1];
+    s.press("#could-omp");
+    s.until("it runs beside", |s| typed(s).contains("\nwizard of omp\n"));
+    assert_eq!(minute(&s), USES);
+    assert_eq!((s.rect(s.one(".fresh-asks"))[1], s.all(".pane.install-output .term").len()), (line, 1));
+    assert!(s.says(".minute-does").starts_with("Installing OMP"), "{}", s.says(".minute"));
+    s.press("#uses-xai-oauth");
+    assert_eq!(minute(&s), ["Installing OMP", "Another plan"]);
+    // It is taken back, and OMP comes all the same.
+    s.press(".minute-other");
+    assert_eq!((minute(&s).len(), s.all(".pane.install-output .term").len()), (USES.len(), 1));
+    s.press("#uses-anthropic");
+
+    let folder = s.folder().to_owned();
+    agents(&folder, &omp(Some("19.9.0"), &[]));
+    s.jump(super::AGAIN);
+    s.until("it is seen", |s| is_here(s, "omp"));
+    std::fs::write(&go, "").unwrap();
+    s.until("the sign-in", |s| typed(s).contains("\nWelcome anthropic\n"));
+    assert_eq!(minute(&s), ["Sign in to Claude in your browser", "Another plan"]);
+    assert!(s.says(".minute-why").contains("Anthropic"), "what its maker says about that: {}", s.says(".minute"));
+
+    agents(&folder, &omp(Some("19.9.0"), &["anthropic/claude-opus-5-6"]));
+    s.window.window_focus(true);
+    s.until("it can begin", |s| s.all(".minute").is_empty());
+    s.until("the terminal has done its work", |s| s.all(".term").is_empty());
+    assert_eq!(s.says(".now-ready"), "OMP is ready");
+    s.say("say One");
+    s.until("an answer", |s| s.says(".answer").contains("One"));
+}
+
+/// Its installer may be done before anybody said it. Then nothing is typed and nothing went wrong.
+#[test]
+fn what_omp_is_to_use_is_asked_until_somebody_says_it() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    nova_desk::known::pretend("echo wizard of {agent}");
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(data, &omp(None, &[]));
+    });
+    s.until("the question", |s| !s.all("#could-omp").is_empty());
+    s.press("#could-omp");
+    s.until("it was brought", |s| typed(s).contains("\nwizard of omp\n"));
+    let folder = s.folder().to_owned();
+    agents(&folder, &omp(Some("19.9.0"), &[]));
+    s.jump(super::AGAIN);
+    s.until("it is seen", |s| is_here(s, "omp"));
+    s.jump(60.0);
+    s.run(500.0);
+    assert_eq!(minute(&s), USES);
+    assert!(s.all(".minute-does").is_empty() && !typed(&s).contains("Welcome"), "{}", s.says(".minute"));
+    // One goes back to the first question, and from there to this one again.
+    s.press(".minute-other");
+    assert_eq!(minute(&s), PLANS);
+    s.press("#could-omp");
+    assert_eq!(minute(&s), USES);
+    s.press("#uses-else");
+    s.until("its own list", |s| typed(s).contains("\nWelcome\n"));
+    assert_eq!(minute(&s), ["Sign in to OMP beside this", "Another plan"]);
+    s.press(".minute-other");
+    assert_eq!(minute(&s), USES, "another one of those that it takes");
 }
 
 /// Its installer signs in by itself at its end and asks more after that. Nova would have typed the sign-in into its questions.
@@ -324,14 +415,13 @@ fn nothing_is_typed_into_the_questions_of_an_installer_that_signs_in_itself() {
 fn a_sign_in_that_asks_in_its_terminal_is_seen_there() {
     let mut s = Screen::with(|data| {
         std::fs::write(data.join("absent"), "").unwrap();
-        agents(data, &json!([{"name": "omp", "label": "OMP", "version": "18.5.1", "signed_in": false}]));
+        agents(data, &omp(Some("19.9.0"), &[]));
     });
-    s.until("the question", |s| !s.all(".minute-press").is_empty());
-    assert_eq!(minute(&s), ["OMP needs a key", "Add a key", "Another plan"]);
-    assert!(s.says(".minute-why").contains("OpenRouter"), "which key that may be");
-    s.press(".minute-press");
-    s.until("its sign-in", |s| typed(s).contains("echo Welcome"));
-    assert_eq!(minute(&s), ["Give OMP a key beside this", "Another plan"]);
+    s.until("the question", |s| !s.all(".minute-plan").is_empty());
+    assert_eq!(minute(&s), USES);
+    s.press("#uses-github-copilot");
+    s.until("its sign-in", |s| typed(s).contains("echo Welcome github-copilot"));
+    assert_eq!(minute(&s), ["Sign in to GitHub Copilot beside this", "Another plan"]);
     assert!(s.all(".pane.install-output").is_empty() && s.says(".minute-details") == "Hide details");
     let active = s.window.nova.here().unwrap();
     assert!(crate::terminal::of(&s.window.nova, nova_desk::View::Thing(active)).is_some(), "one types there at once");
@@ -939,6 +1029,15 @@ fn pictures() {
     });
     s.until("the ways to one", |s| !s.all(".minute").is_empty());
     shows(&mut s, "nobody");
+    let mut s = Screen::with(|data| {
+        nobody(data);
+        agents(data, &omp(Some("19.9.0"), &[]));
+    });
+    s.until("what it can use", |s| !s.all(".minute").is_empty());
+    shows(&mut s, "uses");
+    s.press("#uses-anthropic");
+    s.until("its sign-in", |s| typed(s).contains("Welcome anthropic"));
+    shows(&mut s, "uses-claude");
     let mut s = Screen::with(signed_out);
     s.until("the one that is here", |s| !s.all(".minute").is_empty());
     shows(&mut s, "signed-out");
@@ -983,6 +1082,14 @@ fn pictures_of_one_on_its_way() {
     s.press("#could-codex");
     s.until("it runs", |s| typed(s).contains("resolve host"));
     shows(&mut s, "comes");
+    let mut omps = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(data, &omp(None, &[]));
+    });
+    omps.until("the question", |s| !s.all("#could-omp").is_empty());
+    omps.press("#could-omp");
+    omps.until("it runs", |s| typed(s).contains("resolve host"));
+    shows(&mut omps, "comes-omp");
     s.say("Make the opening hours of the shop easy to find");
     shows(&mut s, "sent");
     std::fs::write(&go, "").unwrap();
