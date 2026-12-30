@@ -826,15 +826,14 @@ async fn first(
     if near && let Ok(room) = serde_json::from_slice::<MakeRoom>(&first) {
         return host.asked_to_leave(room, ear, line).await;
     }
-    if !near
-        && from.0.is_none()
-        && from.1.is_some()
-        && let Ok(request) = serde_json::from_slice::<nova_model::servers::Across>(&first)
-    {
-        return match request {
-            nova_model::servers::Across::Helpers(what) => host.serve_helpers(what, ear, line, active).await,
-            request => host.serve_tools(request, ear, line, active).await,
-        };
+    // Another computer of the same person.
+    if !near && from.0.is_none() && from.1.is_some() {
+        if let Ok(request) = serde_json::from_slice::<nova_model::servers::Across>(&first) {
+            return host.serve_tools(request, ear, line, active).await;
+        }
+        if let Ok(nova_model::afar::Between::Helpers(what)) = serde_json::from_slice(&first) {
+            return host.serve_helpers(what, ear, line, active).await;
+        }
     }
     if let Ok(hello) = serde_json::from_slice(&first) {
         listen(host, id, hello, ear, line, from, active).await;

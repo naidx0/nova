@@ -32,7 +32,15 @@ pub struct Repo {
     pub branch: Option<String>,
 }
 
-/// The first word on a line about helpers. Each is one line's whole business.
+/// The first word on a line about helpers that one of the person's computers has on another. An older Nova does not know it
+/// and hangs up, and nothing of it is lost: whoever asked says that the other one is older.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Between {
+    Helpers(Helps),
+}
+
+/// What it says of them. Each is one line's whole business.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Helps {

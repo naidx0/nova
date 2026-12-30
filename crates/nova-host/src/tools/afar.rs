@@ -11,11 +11,10 @@ use nova_link::{Computer, Ear, Line, Out};
 use nova_model::{
     ActId, Do, DoDraft, DraftId, HostId, Outcome, Rev, Since, StartId,
     afar::{
-        FarCame, FarNews, FarStep, FromWorker, Helps, Looked, On, Order as Wish, Piece as Part, Repo, Says, Start,
-        There, ToDo, ToWorker,
+        Between, FarCame, FarNews, FarStep, FromWorker, Helps, Looked, On, Order as Wish, Piece as Part, Repo, Says,
+        Start, There, ToDo, ToWorker,
     },
     of_account,
-    servers::Across,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -877,7 +876,7 @@ impl Host {
             let open = w.all_kept::<Kept>(ORDERS)?.into_iter().find(|it| it.1.host == to).map(|it| it.0);
             Ok(Helps::Follow { host: self.me.clone(), since: w.kept(SEEN, to.0)?, things, open })
         });
-        line.send(Out::words(&Across::Helpers(hello.ok()?)).ok()?);
+        line.send(Out::words(&Between::Helpers(hello.ok()?)).ok()?);
         let Ok(Ok(FromWorker::Hello { host, nick, start })) = timeout(DIAL, ear.next()).await else { return None };
         if host.id != to {
             // Another engine answers there now, for example one with an empty folder. What was there is not any more.
@@ -1579,7 +1578,7 @@ const OLDER: &str = "there, with an older Nova that takes no helpers yet";
 async fn looks(peer: &Computer, repo: Option<Repo>, stands: bool) -> std::result::Result<There, &'static str> {
     let stream = peer.road.dial().await.map_err(|_| AWAY)?;
     let (mut ear, line, send) = nova_link::open(stream);
-    line.send(Out::words(&Across::Helpers(Helps::Look { repo, stands })).map_err(|_| AWAY)?);
+    line.send(Out::words(&Between::Helpers(Helps::Look { repo, stands })).map_err(|_| AWAY)?);
     let reply = async {
         match ear.next::<Looked>().await {
             Ok(Looked::Is(it)) => Ok(*it),
@@ -1778,7 +1777,7 @@ impl Host {
         let broke = |_| Error::No(no(NoCode::Failed, "The line broke while the branch went there. Try again."));
         let stream = timeout(DIAL, peer.road.dial()).await.map_err(|_| broke(()))?.map_err(|_| broke(()))?;
         let (mut ear, line, send) = nova_link::open(stream);
-        line.send(Out::words(&Across::Helpers(Helps::Bring { repo: repo.clone(), size }))?);
+        line.send(Out::words(&Between::Helpers(Helps::Bring { repo: repo.clone(), size }))?);
         let gives = async {
             let mut bytes = vec![0; PIECE_OF];
             loop {
