@@ -140,7 +140,7 @@ impl Write<'_> {
     pub fn delete_thing(&mut self, thing: ThingId) -> Result<()> {
         let Some(key) = key(&self.db, thing.0)? else { return Ok(()) };
         self.db.execute("DELETE FROM words WHERE rowid = ?", [key * PLACES])?;
-        for of in ["turns", "talks", "leftovers", "renamed", "waits", "chains"] {
+        for of in ["turns", "talks", "leftovers", "renamed", "waits", "chains", "sources"] {
             self.db.execute(&format!("DELETE FROM {of} WHERE thing = ?"), [thing.0])?;
         }
         // Seek once per kind in the (kind, id) key. Leave item records alone even when ids coincide.

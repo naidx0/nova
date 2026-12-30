@@ -720,6 +720,7 @@ pub fn say(
     how: How,
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
+    crate::sources::said(w, &by, thing, text)?;
     let to = fits(w, thing, item, text, files)?;
     if tools::afar::say(w, &to, item, text, files, &by, how)? {
         return Ok(None);
