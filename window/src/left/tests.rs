@@ -812,7 +812,10 @@ fn the_ring_becomes_the_sign_in_one_short_move() {
         let mut s = Screen::new();
         s.asks_first();
         s.window.ui.reduced_motion = calm;
-        s.say("ask rm -r old");
+        // Only a ring that was seen turns into the sign: on a full computer both can come in one picture.
+        s.say("hold on\nask rm -r old");
+        s.until("its ring", |s| !s.all(".session.busy .end .glyph").is_empty());
+        s.goes_on("on");
         s.until("it asks", |s| !s.all(".session.asks.turned .end .ico").is_empty());
         let seen = |s: &Screen| {
             s.window.ui.node(s.one(".session .end .ico")).style().computed.number(Property::Opacity).unwrap_or(1.0)
