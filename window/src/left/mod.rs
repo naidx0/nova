@@ -626,6 +626,12 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
             .and_then(|it| nova.desk.thing(it))
             .is_some_and(|it| matches!(it.kind, Kind::Thread { .. }) && !it.inside)
     };
+    // What stands over its name with three lines is what one hears with any.
+    let calls = match sign {
+        Sign::NeedsYou => Some("Asks you"),
+        Sign::Stopped => Some("Failed"),
+        _ => None,
+    };
     // First whether it is in that tab at all: each line once looked through every tab.
     let main = || {
         nova.desk.tab().is_some_and(|t| t.views().contains(&View::Thing(id)))
@@ -654,7 +660,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     // With nothing before it the computer begins its line.
     let alone = wants.is_none() && project.is_none() && !counts;
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
-    let before = marks::listed(&[entry.name, state, waits.map_or("", |it| it.short), does]);
+    let before = marks::listed(&[entry.name, calls.unwrap_or(state), waits.map_or("", |it| it.short), does]);
     let behind = marks::listed(&[&helpers, entry.project, entry.on, stays, &with]);
     // Among the settled when it was put away, or their order would look like none.
     let away_since = nova.desk.thing(id).filter(|_| settled).map(|it| it.put_away());
@@ -680,11 +686,6 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let (of, called, held) = (key.clone(), entry.name.to_string(), !settled && !naming);
     let (begins, ends) = nova.desk.name_and_end(id, entry.name);
     let (mut whole, mut part, mut button) = (None, None, NodeId::default());
-    let calls = match sign {
-        Sign::NeedsYou => Some("Asks you"),
-        Sign::Stopped => Some("Failed"),
-        _ => None,
-    };
     // The time alone, or since when it is that it waits for. How it stands says the sign at the left.
     let end = |doc: &mut Document, at: NodeId| {
         ui!(retain doc, at =>

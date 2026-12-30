@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use nova_desk::{Helper, Show, View, words};
-use nova_model::{Fares, ThingId};
+use nova_model::{Fares, Ms, ThingId};
 use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, Event, EventKind, ExitTransition, Key, NodeId, Sheet, sheet, ui};
 
@@ -80,7 +80,9 @@ pub fn shows(nova: &mut Nova, of: ThingId, to: ThingId) {
     let list = d.tab().is_some_and(|it| it.pane_of(View::Helpers(of)).is_some());
     // What Nova has in hand are sessions of their own, and one goes there.
     let nova_has = d.nova() == Some(of);
-    if its && !nova_has && d.in_a_tab().is_none() && (list || !d.has_tab(View::Thing(to))) {
+    // The page of a plan lists its steps itself, so one goes to the page of the one that has a step.
+    let stays = list || !d.has_tab(View::Thing(to)) && d.step_of(to).is_none();
+    if its && !nova_has && d.in_a_tab().is_none() && stays {
         goes(nova, of, to);
     } else {
         nova.act_then_type(|d| d.look_beside(of, to));
@@ -127,6 +129,8 @@ fn back(nova: &mut Nova, of: ThingId) {
 struct Line {
     to: ThingId,
     it: Helper,
+    /// It can go quiet, and nothing else in the line changes then.
+    fares: Fares,
     word: &'static str,
     agent: String,
     model: String,
@@ -145,6 +149,8 @@ pub struct Page {
     lines: glide::Lines,
     /// The lines were drawn, and may stand elsewhere.
     drawn: bool,
+    /// When the next one goes quiet. Nothing comes from its computer then.
+    due: Option<Ms>,
 }
 
 /// Something lay over the window when the key went down.
@@ -166,7 +172,17 @@ impl Page {
                 hand(doc, move |n| back(n, of));
             }
         });
-        Self { of, at, list: NodeId::default(), talk: None, visit: 0, slides: false, lines: vec![], drawn: false }
+        Self {
+            of,
+            at,
+            list: NodeId::default(),
+            talk: None,
+            visit: 0,
+            slides: false,
+            lines: vec![],
+            drawn: false,
+            due: None,
+        }
     }
 
     /// True: another talk stands there than before.
@@ -179,9 +195,13 @@ impl Page {
             .filter_map(|it| {
                 let to = it.thing?;
                 let (agent, model) = nova.desk.agent_and_model(to).unwrap_or_default();
-                Some(Line { to, word: nova.desk.word_of(&it), it, agent, model })
+                Some(Line { to, fares: it.fares(nova.desk.now()), word: nova.desk.word_of(&it), it, agent, model })
             })
             .collect();
+        let due = all.iter().filter_map(|it| it.it.stands?.1);
+        self.due = due.filter(|at| *at > nova.desk.now()).min();
+        // One alone has the way in its own talk.
+        let stops: Vec<_> = all.iter().map(|it| it.to).filter(|it| nova.desk.can_stop(*it)).collect();
         if let Some(held) = nova.see::<Mine>().0.get(&of).and_then(|it| it.held.as_ref()) {
             all.sort_by_key(|it| held.get(&it.to).copied().unwrap_or(usize::MAX));
         }
@@ -202,6 +222,7 @@ impl Page {
                         on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| state(n, of).held = None)}>
                         if all.is_empty() { <p class="helpers-none">"Nobody helps here yet"</p> }
                         for one in all.iter(), key = one.to.0 { <div class="helpers-row" data-of={one.to.to_string()} memo={one.clone()}>{|doc: &mut Document, at| line(doc, at, of, one)}</div> }
+                        if stops.len() > 1 { <button id="helpers-stop" class="act bare" on:click={press(move |n| n.act_then_type(|d| stops.iter().for_each(|it| d.stop(*it))))}>"Stop all"</button> }
                     </div>
                 </div>
                 for one in here.into_iter(), key = self.visit {
@@ -285,7 +306,13 @@ impl Area for Page {
     }
 
     fn beat(&mut self, doc: &mut Document, nova: &Nova) -> Option<f64> {
-        self.talk.as_mut().and_then(|it| it.1.beat(doc, nova))
+        if self.due.is_some_and(|at| nova.desk.now() >= at) {
+            self.due = None;
+            let of = self.of;
+            soon(doc, move |n| n.changed(Show::Thing(of)));
+        }
+        let due = self.due.map(|at| nova.clock + (at - nova.desk.now()).max(0) as f64 / 1_000.0);
+        due.into_iter().chain(self.talk.as_mut().and_then(|it| it.1.beat(doc, nova))).reduce(f64::min)
     }
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {

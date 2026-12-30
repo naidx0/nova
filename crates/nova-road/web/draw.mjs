@@ -74,15 +74,16 @@ function models(view, press) {
     lowered(() => { picks = false; listed = undefined })
 }
 
-// What is settled or set aside looks as before, so it says so over its box.
+// What is settled, set aside or failed looks as before, so it says so over its box. Only what is settled has the check mark.
 let stays
 function settled(it, thread, press) {
     const key = JSON.stringify([it || null, thread])
     if (stays === key) return
     stays = key
     el("away").hidden = !it
-    el("away").replaceChildren(...it ? [icon("check"), node("b", "", it.is), node("span", "clip", it.says),
+    el("away").replaceChildren(...it ? [it.back ? icon("check") : "", node("b", "", it.is), node("span", "clip", it.says),
         ...it.again ? [button(it.again, () => press("goes_on", {thread, helper:thread, without:false}))] : [],
+        ...it.without ? [button(it.without, () => press("goes_on", {thread, helper:thread, without:true}))] : [],
         ...it.back ? [button("Bring back", () => press("settle", {thread:it.back, settled:false}))] : []] : [])
 }
 

@@ -273,7 +273,15 @@ impl Engine {
         for row in &mut rows {
             match row {
                 Fact::Workspace(it) => it.rev = rev,
-                Fact::Thing(it) => it.rev = rev,
+                Fact::Thing(it) => {
+                    // As the store of the real one.
+                    let before = match self.file.rows.get(&it.id.0) {
+                        Some((_, Fact::Thing(before))) => Some(before),
+                        _ => None,
+                    };
+                    it.was_settled(before, self.now);
+                    it.rev = rev;
+                }
                 Fact::Decision(it) => it.rev = rev,
                 Fact::Memory(it) => it.rev = rev,
                 Fact::Rule(it) => it.rev = rev,
@@ -932,7 +940,7 @@ impl Engine {
             Act::Disallow { thing } => self.with(thing, |t| t.allowed = false),
             Act::Settle { id, settled, at } => {
                 let now = self.now;
-                self.with(id, |t| t.pressed(settled, at.unwrap_or(now)))
+                self.with(id, |t| t.pressed(settled, Thing::pressed_at(at, now)))
             }
             Act::Control(DoControl::Later { decision, until }) => match row(&self.file, decision.0) {
                 Some(Fact::Decision(it)) => {

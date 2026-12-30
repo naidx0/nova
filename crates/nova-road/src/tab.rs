@@ -99,23 +99,28 @@ fn inside(desk: &Desk, id: ThingId) -> bool {
     desk.thing(id).is_some_and(|it| it.inside)
 }
 
-/// Whether its own page offers that it starts again after it was set aside.
-fn starts_again(desk: &Desk, id: ThingId) -> bool {
-    owned(desk, id).is_some() && desk.can_start_again(id)
+/// What the page of a helper that did not get to its end offers: it goes on, or one goes on without it.
+fn ways(desk: &Desk, id: ThingId) -> &'static [&'static str] {
+    owned(desk, id).map_or(&[], |_| desk.next_of(id))
 }
 
-/// Over the box: it is settled, with the way back, or was set aside, with the way on. One within the program of its session
-/// is not settled by itself.
+/// Over the box: it is settled, with the way back, or did not get to its end, with what one can do. One within the program of
+/// its session is not settled by itself.
 fn away(desk: &Desk, id: ThingId) -> Option<Value> {
-    let again = starts_again(desk, id).then_some(nova_desk::START_AGAIN);
+    let ways = ways(desk, id);
+    let again = ways.first();
     if inside(desk, id) {
-        return again.map(|again| json!({"back":null, "is":words::ASIDE, "says":"", "again":again}));
+        let mut line = json!({"back":null, "is":desk.word_of(&desk.helper(id)?), "says":"", "again":again?});
+        if let Some(without) = ways.get(1) {
+            line["without"] = (*without).into();
+        }
+        return Some(line);
     }
     let (back, name) = desk.settled_by(id)?;
     let mut line = json!({"back":back, "is":words::SETTLED, "says":words::put_away(name)});
     if let Some(again) = again {
         // On a narrow phone two ways leave no place for the hint.
-        (line["again"], line["says"]) = (again.into(), "".into());
+        (line["again"], line["says"]) = ((*again).into(), "".into());
     }
     Some(line)
 }
@@ -387,9 +392,16 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
             }
         }
         // From its own page. Where its session does it, one goes there.
-        Action::GoesOn { thread, helper, without: false }
-            if Some(thread) == current && allowed == May::Ask && thread == helper && starts_again(desk, helper) =>
+        Action::GoesOn { thread, helper, without }
+            if Some(thread) == current
+                && allowed == May::Ask
+                && thread == helper
+                && ways(desk, helper).len() > usize::from(without) =>
         {
+            if without {
+                desk.go_without(helper);
+                return true;
+            }
             desk.again(helper);
             if let Some(from) = desk.thing(helper).filter(|it| it.inside).and_then(|it| it.from) {
                 desk.go(View::Thing(from));

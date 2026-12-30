@@ -17,14 +17,15 @@ impl Desk {
         };
     }
 
-    /// Everybody in the order of the list: who needs the person, then those at work as they were sent, then those that are
-    /// over, as they were sent, too: who ends goes only down there, and never past another one that is over.
+    /// Everybody in the order of the list: who needs the person, then who failed, because that waits for them as well until it
+    /// is decided, then those at work as they were sent, then those that are over, as they were sent, too: who ends goes only down there, and never past another one that is over.
     pub fn helpers_in_order(&self, of: ThingId) -> Vec<Helper> {
         let mut all = self.helpers_of(of);
         all.sort_by_key(|it| match it.fares(self.now()) {
             Fares::Needs => (0, it.since, it.thing),
-            _ if it.took.is_none() => (1, it.since, it.thing),
-            _ => (2, it.since, it.thing),
+            Fares::Stopped { failed: true } => (1, it.since, it.thing),
+            _ if it.took.is_none() => (2, it.since, it.thing),
+            _ => (3, it.since, it.thing),
         });
         all
     }
@@ -40,7 +41,8 @@ impl Desk {
             Fares::Aside => words::ASIDE,
             _ if it.away.is_some() => "Away",
             Fares::Waits => "Waiting",
-            Fares::Works | Fares::Quiet => match mark {
+            Fares::Quiet => "Quiet",
+            Fares::Works => match mark {
                 Some(Mark::Working { work: Work::Think }) => "Thinking",
                 Some(Mark::Working { work: Work::Read }) => "Reading",
                 Some(Mark::Working { work: Work::Write }) => "Writing",

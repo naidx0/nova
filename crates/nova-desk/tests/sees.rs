@@ -6156,9 +6156,14 @@ fn the_list_of_helpers_has_one_order_and_one_word_for_each() {
     w.rest();
     let d = &w.app.desk;
     let list: Vec<_> = d.helpers_in_order(t).into_iter().map(|it| (d.word_of(&it), it.does)).collect();
-    let order = ["Letter", "Till", "Stock", "Mail", "Shop", "Page", "Phone", "Old", "Bank"];
+    let order = ["Letter", "Bank", "Till", "Stock", "Mail", "Shop", "Page", "Phone", "Old"];
     let says = |name: &str| all.iter().find(|it| it.0 == name).unwrap().3;
     assert_eq!(list, order.map(|it| (says(it), it.to_owned())));
+    // Once that is decided it is over like the others.
+    let bank = d.helpers_of(t).into_iter().find(|it| it.does == "Bank").unwrap().thing.unwrap();
+    w.app.desk.settle(bank, true);
+    let last = w.app.desk.helpers_in_order(t).pop().unwrap();
+    assert_eq!((w.app.desk.word_of(&last), &*last.does), ("Set aside", "Bank"));
 }
 
 /// One goes on without a helper that failed. In the picture of that press it is no failure any more: not in the list, not over the
@@ -6214,7 +6219,7 @@ fn a_helper_that_one_goes_on_without_is_no_failure_anywhere() {
         w.app.desk.settle(till, true);
         // The press alone: its engine has not heard of it yet.
         let now = |w: &World, when: &str| {
-            assert_eq!(list(w), [("Till".into(), "Set aside"), ("Bank".into(), "Failed")], "{inside} {when}");
+            assert_eq!(list(w), [("Bank".into(), "Failed"), ("Till".into(), "Set aside")], "{inside} {when}");
             assert!(!over(w).contains(&Some(till)), "{inside} {when}");
             let sign = |id| w.app.desk.entry(id).unwrap().sign;
             assert_eq!((sign(till), sign(bank)), (Sign::None, Sign::Stopped), "{inside} {when}: its tab");
@@ -6234,7 +6239,7 @@ fn a_helper_that_one_goes_on_without_is_no_failure_anywhere() {
         w.all[0]
             .change(till, |it| (it.mark, it.settled, it.without) = (Mark::Working { work: Work::Think }, false, false));
         w.rest();
-        assert_eq!(list(&w)[0], ("Till".into(), "Thinking"));
+        assert_eq!(list(&w), [("Bank".into(), "Failed"), ("Till".into(), "Thinking")]);
     }
 }
 
@@ -13819,4 +13824,156 @@ fn renaming_a_folder_alone_does_not_make_a_group() {
     w.app.desk.close_project(shop, true);
     w.rest();
     assert!(w.app.desk.own_groups().is_empty(), "{:?}", left(&w));
+}
+
+/// A computer whose clock is a year ahead gives its time to nobody.
+#[test]
+fn one_clock_far_ahead_does_not_give_its_time_to_all_that_come_later() {
+    const YEAR: Ms = 365 * 86_400_000;
+    let mut w = World::new(1);
+    let [a, b, c] = ["A", "B", "C"].map(|name| w.thread(0, name));
+    let mut other = App::new(1, 2);
+    other.now = w.app.now + YEAR;
+    other.settle(&mut w.all, &mut w.rng);
+    other.desk.settle(a, true);
+    other.settle(&mut w.all, &mut w.rng);
+    w.rest();
+    w.app.desk.settle(b, true);
+    w.rest();
+    // The engine puts one away itself, or a window from before: with its own clock.
+    w.app.now += 1_000;
+    let now = w.app.now;
+    w.all[0].now = now;
+    w.all[0].change(c, |it| it.pressed(true, now));
+    w.rest();
+    let ahead = |id| (w.app.desk.thing(id).unwrap().put_away() - now) / 86_400_000;
+    assert!(ahead(b) < 1, "B was settled at a window with the right clock and stands {} days ahead", ahead(b));
+}
+
+/// What the engine puts away itself stands on top, too, after such a clock.
+#[test]
+fn what_the_engine_puts_away_is_on_top_after_a_clock_that_was_far_ahead() {
+    const YEAR: Ms = 365 * 86_400_000;
+    let mut w = World::new(1);
+    let [a, c] = ["A", "C"].map(|name| w.thread(0, name));
+    let mut other = App::new(1, 2);
+    other.now = w.app.now + YEAR;
+    other.settle(&mut w.all, &mut w.rng);
+    other.desk.settle(a, true);
+    other.settle(&mut w.all, &mut w.rng);
+    // A month later.
+    let now = w.app.now + YEAR / 12;
+    (w.app.now, w.all[0].now) = (now, now);
+    w.all[0].change(c, |it| it.pressed(true, now));
+    w.rest();
+    assert_eq!(w.app.desk.put_by(), [c, a], "C was put away a month after A");
+}
+
+/// It went away with its session while it worked, and stays away when that comes back. Nobody decided about its failure.
+#[test]
+fn who_fails_after_its_session_was_settled_and_brought_back_is_seen_to_fail() {
+    let mut w = World::new(1);
+    let boss = w.thread(0, "Boss");
+    let helper = w.thread_behind("Tests");
+    w.all[0].change(helper, |it| (it.from, it.mark) = (Some(boss), Mark::Working { work: Work::Run }));
+    w.rest();
+    w.app.desk.settle(boss, true);
+    w.rest();
+    w.app.desk.settle(boss, false);
+    w.rest();
+    w.all[0].change(helper, |it| it.mark = Mark::Stopped);
+    w.rest();
+    let it = w.app.desk.helper(helper).unwrap();
+    assert_eq!(w.app.desk.word_of(&it), "Failed", "nobody ever decided about it");
+}
+
+/// Over the box it stands no more after the next message, so its own page has both ways.
+#[test]
+fn who_failed_within_a_program_can_be_started_again_after_the_next_words() {
+    let (mut w, t, run) = at_work(true, true);
+    let helper = w.thread_behind("Tests");
+    w.all[0].change(helper, |it| (it.from, it.inside, it.mark) = (Some(t), true, Mark::Stopped));
+    let end = w.all[0].item(t, run, Body::Ended(Ended::default()));
+    w.all[0].write(vec![], vec![end]);
+    w.all[0].change(t, |it| it.mark = Mark::Fresh);
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    let ways = |w: &World| {
+        let over = w.app.desk.helping(t).into_iter().find(|it| it.thing == Some(helper));
+        let next = over.map(|it| it.next(t).to_vec()).unwrap_or_default();
+        let it = w.app.desk.helper(helper).unwrap();
+        (w.app.desk.word_of(&it), next, w.app.desk.can_start_again(helper))
+    };
+    assert!(!ways(&w).1.is_empty());
+    w.app.now += 60_000;
+    w.all[0].now = w.app.now;
+    says_to(&mut w, t, "The milk.");
+    w.rest();
+    let next = Some(RunId(w.all[0].id()));
+    becomes(&mut w, t, "The milk.", next, Sent::Taken, None);
+    w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Run });
+    w.rest();
+    let after = ways(&w);
+    assert!(!after.1.is_empty() || after.2, "it stands there as {:?} and nothing is offered for it", after.0);
+}
+
+/// Only who had failed or was stopped when one put it away is set aside.
+#[test]
+fn who_was_put_away_while_at_work_and_then_fails_is_seen_to_fail() {
+    let mut w = World::new(1);
+    let boss = w.thread(0, "Boss");
+    let helper = w.thread_behind("Tests");
+    w.all[0].change(helper, |it| (it.from, it.mark) = (Some(boss), Mark::Working { work: Work::Run }));
+    w.rest();
+    w.app.desk.settle(helper, true);
+    w.rest();
+    w.all[0].change(helper, |it| it.mark = Mark::Stopped);
+    w.rest();
+    let it = w.app.desk.helper(helper).unwrap();
+    assert_eq!(w.app.desk.word_of(&it), "Failed", "nobody ever saw that it failed");
+}
+
+/// The same press after it has failed is the decision, also of one that was away already. When it works again that is over.
+#[test]
+fn a_press_after_the_failure_decides_and_new_work_ends_that() {
+    let mut w = World::new(1);
+    let boss = w.thread(0, "Boss");
+    let helper = w.thread_behind("Tests");
+    w.all[0].change(helper, |it| (it.from, it.mark) = (Some(boss), Mark::Working { work: Work::Run }));
+    w.rest();
+    let word = |w: &World| w.app.desk.word_of(&w.app.desk.helper(helper).unwrap());
+    w.app.desk.settle(helper, true);
+    w.rest();
+    w.all[0].change(helper, |it| it.mark = Mark::Stopped);
+    w.rest();
+    let at = w.app.desk.thing(helper).unwrap().settled_at;
+    w.app.now += 1_000;
+    w.app.desk.settle(helper, true);
+    assert_eq!(word(&w), "Set aside", "at once");
+    w.rest();
+    let it = w.app.desk.thing(helper).unwrap();
+    assert_eq!((word(&w), it.settled_at), ("Set aside", at), "and it stays where it was");
+    w.all[0].change(helper, |it| it.mark = Mark::Working { work: Work::Run });
+    w.rest();
+    w.all[0].change(helper, |it| it.mark = Mark::Stopped);
+    w.rest();
+    assert_eq!(word(&w), "Failed", "that is another failure");
+}
+
+/// Nothing came of it for minutes while it thinks: one word says so, as its sign does.
+#[test]
+fn who_has_gone_quiet_is_called_that_in_the_list() {
+    let mut w = World::new(1);
+    let boss = w.thread(0, "Boss");
+    let helper = w.thread_behind("Tests");
+    let now = w.app.now;
+    w.all[0].change(helper, |it| {
+        (it.from, it.mark, it.did) = (Some(boss), Mark::Working { work: Work::Think }, Some(now));
+    });
+    w.rest();
+    let word = |w: &World| w.app.desk.word_of(&w.app.desk.helpers_in_order(boss)[0]);
+    assert_eq!(word(&w), "Thinking");
+    w.app.now = now + nova_model::SILENT;
+    w.app.settle(&mut w.all, &mut w.rng);
+    assert_eq!(word(&w), "Quiet");
 }

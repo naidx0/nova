@@ -5802,18 +5802,76 @@ fn all_who_help_stand_under_each_other_beside_the_talk() {
     s.until("one failed and seven still working", |s| {
         s.says(".over-sign.broke") == "1 failed" && s.says(".talk-says") == "Waiting for 7 helpers"
     });
+    let home = thing(&s);
     s.watch();
     s.until("the way to all of them", |s| s.all("#crew-see").len() == 1);
     s.press("#crew-see");
     let names = |s: &Screen| s.each(".helpers-name");
     s.until("all of them", |s| names(s).len() == 9);
     s.run(300.0);
-    let sent: Vec<_> = [0, 1, 3, 5, 6, 7, 8, 2, 4].map(|it| format!("Look at h{it}.rs")).into();
+    // Who failed waits for the person and is first.
+    let sent: Vec<_> = [2, 0, 1, 3, 5, 6, 7, 8, 4].map(|it| format!("Look at h{it}.rs")).into();
     assert_eq!(names(&s), sent);
-    assert_eq!(s.each(".helpers-word")[7..], ["Failed", "Done"]);
+    assert_eq!([0, 8].map(|it| s.each(".helpers-word")[it].clone()), ["Failed", "Done"]);
     assert_eq!(s.each(".helpers-line.broke .helpers-word"), ["Failed"]);
-    s.press_with(s.all(".helpers-line")[7], PointerButton::Primary);
-    s.until("its talk", |s| s.says(".helpers-talk .helpers-head b") == "Look at h2.rs");
+    let opens = |s: &mut Screen, name: &str| {
+        let at = names(s).iter().position(|it| it.contains(name)).unwrap();
+        s.press_with(s.all(".helpers-line")[at], PointerButton::Primary);
+        s.until("its talk", |s| s.says(".helpers-talk .helpers-head b").contains(name));
+        s.run(500.0);
+    };
+    // Each is stopped in its own talk, and only that one ends.
+    let at_work = |s: &Screen| {
+        let all = s.window.nova.desk.helpers_of(home);
+        all.into_iter().filter(|it| it.took.is_none()).map(|it| it.does).collect::<Vec<_>>()
+    };
+    opens(&mut s, "h0.rs");
+    s.press(".helpers-talk .looks-on .stops");
+    s.until("it has ended", |s| at_work(s).len() == 6);
+    assert!(!at_work(&s).contains(&"Look at h0.rs".to_owned()));
+    s.until("its page says so", |s| s.says(".helpers-talk .looks-now .helper-now") == "Stopped");
+    assert_eq!(s.each(".looks-now [data-does]"), ["Let it go on"]);
+    // The reason of the failure, and what one can do.
+    s.press(".helpers-talk .helpers-back");
+    s.run(400.0);
+    opens(&mut s, "h2.rs");
+    let talk = s.says(".helpers-talk");
+    assert!(talk.contains("It ran out of memory."), "{talk}");
+    assert_eq!(s.each(".looks-now [data-does]"), ["Start it again", "Carry on without it"]);
+    s.still("failed-its-page");
+    // Who failed goes on through its session, which alone can send it again.
+    s.press(".helpers-talk .looks-now [data-does=again]");
+    s.until("its session has it", |s| s.text().contains("Start it again with the same job."));
+}
+
+/// It failed, and the person went on with something else. It can still be decided, for as long as nobody has.
+#[test]
+fn who_failed_within_the_program_can_be_left_out_after_the_next_message() {
+    let mut s = talk(&format!("{}help h0 fail The till is shut.\nhelp h1 done Fine.\nsay That is all.", many(2).1));
+    s.until("the turn is over", |s| s.says(".helpers-done").contains("1 failed"));
+    let home = thing(&s);
+    s.say("say Something else.");
+    s.until("the next answer", |s| s.each(".answer").iter().any(|it| it.contains("Something else.")));
+    let id =
+        s.window.nova.desk.helpers_of(home).into_iter().find(|it| it.does.contains("h0.rs")).unwrap().thing.unwrap();
+    s.window.nova.act(|d| d.look_beside(home, id));
+    for wide in [900.0, 1440.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        s.still(&format!("failed-page-{wide}"));
+        let [row, line] = [".looks-now", ".looks-now .helper-line"].map(|it| s.rect(s.one(it)));
+        let ways: Vec<_> = s.all(".looks-now [data-does]").into_iter().map(|it| s.rect(it)).collect();
+        assert_eq!(ways.len(), 2);
+        assert_eq!(s.says(".looks-now .helper-now"), "Failed", "one word, that is never cut");
+        let word = s.window.ui.query_all_in(s.one(".looks-now"), ".helper-step > span").unwrap()[0];
+        let (word, room) = (s.rect(word), s.rect(s.one(".looks-now .helper-now")));
+        assert!(word[2] <= room[2], "{wide}: {word:?} in {room:?}");
+        assert!(line[0] + line[2] <= ways[0][0] + 0.6, "{wide}: {line:?} under {ways:?}");
+        assert!(ways[1][0] + ways[1][2] <= row[0] + row[2] + 0.6, "{wide}: {ways:?} in {row:?}");
+    }
+    s.press(".looks-now [data-does=without]");
+    s.until("it is decided, on the same page", |s| s.says(".looks-now").contains("Set aside"));
+    assert_eq!(s.each(".looks-now [data-does]"), ["Start it again"]);
 }
 
 /// A question of one who helps stands at the box of its session with its name, and there one answers it: by a press or in

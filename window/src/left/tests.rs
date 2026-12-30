@@ -956,7 +956,7 @@ fn a_row_that_is_my_turn_says_the_thing_itself_and_the_project_is_back_once_it_i
     assert_eq!(s.rect(s.one(".left"))[2], 272.0);
     let says = ["rm -r builds/2025", "Which one?", "prices.csv is not there", "One request now, not 41"];
     assert_eq!(all.iter().map(|id| thing(&s, *id)).collect::<Vec<_>>(), says);
-    for (id, word) in all.iter().zip(["Needs you", "Needs you", "Error", "Done"]) {
+    for (id, word) in all.iter().zip(["Asks you", "Asks you", "Failed", "Done"]) {
         assert_eq!(s.all(&format!("#side-{id} .stands")).len(), 1);
         assert!(!mine(&s, *id, ".end").contains(word), "the sign says it, and here is the time");
         assert!(!mine(&s, *id, ".far").is_empty(), "the computer is on every row");
@@ -1493,7 +1493,7 @@ fn the_slim_list_is_one_column_of_letters_with_the_same_sessions_signs_and_place
     assert!(sx + sw + 8.0 <= x + w, "the sign ends at {}, the list at {}", sx + sw, x + w);
     // A reader hears all of it.
     let heard = attr(&s, s.one(&format!("#side-{}", all[1])), "aria-label");
-    assert!(heard.contains("Fix the address") && heard.contains("Error"), "{heard}");
+    assert!(heard.contains("Fix the address") && heard.contains("Failed"), "{heard}");
     // A press goes there, and the same key brings the names back, as wide as they were.
     s.press(&format!("#side-{}", all[1]));
     assert_eq!(s.window.nova.here(), Some(all[1]));

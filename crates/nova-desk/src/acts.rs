@@ -15,8 +15,8 @@ use crate::{
     servers, words,
 };
 use nova_model::{
-    ALONG, Act, ActId, AgentInfo, AgentMay, Answer, AskId, Body, Came, Copying, Decided, Decision, DecisionId, Do,
-    DoControl, DoWaiting, Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms, NoCode,
+    AHEAD, ALONG, Act, ActId, AgentInfo, AgentMay, Answer, AskId, Body, Came, Copying, Decided, Decision, DecisionId,
+    Do, DoControl, DoWaiting, Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms, NoCode,
     Outcome, Pick, Profile, Rights, Row, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace, WorkspaceId,
     changes::DoChanges,
     files,
@@ -310,7 +310,9 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Disallow { .. }, Row::Thing(thing)) => thing.allowed = false,
         // Whether its title becomes its name, the computer knows.
         (Act::Went { url, .. }, Row::Thing(Thing { kind: Kind::Page { url: at, .. }, .. })) => at.clone_from(url),
-        (Act::Settle { settled, at: pressed, .. }, Row::Thing(thing)) => thing.pressed(*settled, pressed.unwrap_or(at)),
+        (Act::Settle { settled, at: pressed, .. }, Row::Thing(thing)) => {
+            thing.pressed(*settled, Thing::pressed_at(*pressed, at))
+        }
         (Act::Seen { .. }, Row::Thing(thing)) if thing.mark == Mark::Fresh => thing.mark = Mark::Seen,
         (Act::With { to, .. }, Row::Thing(thing)) => thing.with = *to,
         // Something of it may still run: then the computer says no.
@@ -1108,13 +1110,29 @@ impl Desk {
         has
     }
 
-    /// Who was set aside can start again all the same, until its session was told to.
+    /// What its own page offers for one that did not get to its end. Who was set aside can start again all the same. Within the
+    /// program of its session it stands over no box after the next message, so there its page has all that one can do for it.
+    /// Nothing once that session was told to start it again.
+    pub fn next_of(&self, helper: ThingId) -> &'static [&'static str] {
+        let from = self.thing(helper).filter(|it| it.inside).and_then(|it| it.from);
+        let told = |from| self.chat(from).is_some_and(|it| it.told_to_start(&format!("{HELPER}{helper}")));
+        if from.is_some_and(told) {
+            &[]
+        } else if self.is_set_aside(helper) {
+            &[crate::START_AGAIN]
+        } else {
+            from.and_then(|from| Some(self.helper(helper)?.next(from))).unwrap_or_default()
+        }
+    }
+
+    /// One goes on without this one, and its page stays where it stands.
+    pub fn go_without(&mut self, helper: ThingId) {
+        self.press_settle(helper, true);
+    }
+
+    /// Whether its own page has a way on for it.
     pub fn can_start_again(&self, helper: ThingId) -> bool {
-        let told = |it: &Thing| {
-            let chat = it.from.filter(|_| it.inside).and_then(|from| self.chat(from));
-            chat.is_some_and(|it| it.told_to_start(&format!("{HELPER}{helper}")))
-        };
-        self.is_set_aside(helper) && !self.thing(helper).is_some_and(told)
+        !self.next_of(helper).is_empty()
     }
 
     /// Who did not get to its end tries again.
@@ -1401,10 +1419,10 @@ impl Desk {
     }
 
     /// The last press is the last one, whatever the clocks of the computers and of other windows say: its time is behind that
-    /// of all that are settled.
+    /// of all that are settled. One that is far ahead says nothing: its clock was wrong.
     pub(crate) fn press_settle(&mut self, id: ThingId, settled: bool) {
         let last = self.rows.settled().next().into_iter().chain(self.rows.awake().filter(|it| it.settled));
-        let last = last.map(|it| it.put_away().saturating_add(1)).max();
+        let last = last.map(|it| it.put_away().saturating_add(1)).filter(|at| *at <= self.now + AHEAD).max();
         let at = Some(last.map_or(self.now, |last| last.max(self.now))).filter(|_| settled);
         self.act(id.0, Act::Settle { id, settled, at });
     }
