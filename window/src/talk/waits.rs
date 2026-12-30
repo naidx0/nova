@@ -278,14 +278,15 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, 
                 }}
                 on:click={press(move |n| edit(n, thing, item))}><span class="waits-words">{if it.text.trim().is_empty() { says.as_str() } else { it.text }}</span></button>
             <div class="waits-under">
-            if many > 0 && !it.text.trim().is_empty() { <span class="waits-files" title={if many == 1 { "1 file".to_owned() } else { format!("{many} files") }}><i:{Icon::Paperclip} class="small"/>{many}</span> }
-            if it.note.is_some() { {|doc: &mut Document, at| noted(doc, at, it)} }
-            <span class="waits-acts">
-                if it.now { <button class="act bare waits-now" title={words::WHAT_NOW} on:click={press(move |n| now(n, thing, item))}>{words::SEND_NOW}</button> }
-                <button id={format!("waits-more-{item}")} class="icon small waits-more" title="More" aria-label={format!("More for {says}")} aria-haspopup="menu"
-                    on:click={press(move |n| choices(n, thing, item, Under::Node(format!("waits-more-{item}"))))}><i:more-horizontal/></button>
-                if changes { <button class="icon small waits-away" title="Remove" aria-label={format!("Remove {says}")} on:click={press(move |n| removes(n, thing, item))}><i:{Icon::X12} class="small"/></button> }
-            </span>
+                if many > 0 && !it.text.trim().is_empty() { <span class="waits-files" title={if many == 1 { "1 file".to_owned() } else { format!("{many} files") }}><i:{Icon::Paperclip} class="small"/>{many}</span> }
+                if it.note.is_some() { {|doc: &mut Document, at| noted(doc, at, it)} }
+                else if !it.there { <span class="waits-next" role="status">"Queued"</span> }
+                <span class="waits-acts">
+                    if it.now { <button class="act bare waits-now" title={words::WHAT_NOW} on:click={press(move |n| now(n, thing, item))}>{words::SEND_NOW}</button> }
+                    <button id={format!("waits-more-{item}")} class="icon small waits-more" title="More" aria-label={format!("More for {says}")} aria-haspopup="menu"
+                        on:click={press(move |n| choices(n, thing, item, Under::Node(format!("waits-more-{item}"))))}><i:more-horizontal/></button>
+                    if changes { <button class="icon small waits-away" title="Remove" aria-label={format!("Remove {says}")} on:click={press(move |n| removes(n, thing, item))}><i:{Icon::X12} class="small"/></button> }
+                </span>
             </div>
         </div>
     )
@@ -299,16 +300,16 @@ fn changed_late(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, lat
             <span class="waits-grip none" aria-hidden="true"></span>
             <span class="waits-says" title={late.text.clone()}><span class="waits-words">{&says}</span></span>
             <div class="waits-under">
-            <span class="waits-note"><span class="fades">{words::CHANGED_LATE}</span></span>
-            <span class="waits-acts">
-                <button class="act bare waits-goes-late" aria-label={format!("Send {says}")} on:click={press(move |n| n.act_then_type(|d| _ = d.late_goes(thing, true)))}>"Send"</button>
-                <button class="act bare waits-drops-late" aria-label={format!("Take away {says}")} on:click={press(move |n| {
-                    if let Some(words) = n.act(|d| d.late_goes(thing, false)) {
-                        n.tell_with("Removed", words::UNDO, move |n| n.act(|d| d.late_back(thing, &words)));
-                    }
-                    n.focus_box();
-                })}>"Take away"</button>
-            </span>
+                <span class="waits-note"><span class="fades">{words::CHANGED_LATE}</span></span>
+                <span class="waits-acts">
+                    <button class="act bare waits-goes-late" aria-label={format!("Send {says}")} on:click={press(move |n| n.act_then_type(|d| _ = d.late_goes(thing, true)))}>"Send"</button>
+                    <button class="act bare waits-drops-late" aria-label={format!("Take away {says}")} on:click={press(move |n| {
+                        if let Some(words) = n.act(|d| d.late_goes(thing, false)) {
+                            n.tell_with("Removed", words::UNDO, move |n| n.act(|d| d.late_back(thing, &words)));
+                        }
+                        n.focus_box();
+                    })}>"Take away"</button>
+                </span>
             </div>
         </div>
     )

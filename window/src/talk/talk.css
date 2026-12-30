@@ -1027,15 +1027,15 @@ a.named:hover { background: var(--pressed); }
 /* A pending message has the shape and measure of a sent one. Its status and actions share a stable line. */
 .waits-all { padding: 6px 0 10px; }
 .waits-one { position: relative; }
-.waits-line { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-bottom: 6px; }
-.waits-says { min-width: 0; max-width: var(--most, 78%); padding: 9px 14px; border-radius: 18px; background: var(--soft); border: 1px solid var(--hair); text-align: left; font: var(--talk); color: var(--words2); }
+.waits-line { width: var(--most, 78%); margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-bottom: 6px; }
+.waits-says { min-width: 0; max-width: 100%; padding: 8px 13px; border-radius: 18px; background: var(--soft); border: 1px solid var(--hair); text-align: left; font: var(--talk); color: var(--words2); }
 .waits-says:hover, .waits-says:focus-visible { background: var(--raised); color: var(--words); }
 .waits-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .waits-under { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 6px; height: 24px; max-width: 100%; padding-right: 6px; }
 .waits-grip { position: absolute; right: 0; top: 0; width: 18px; height: 38px; cursor: grab; transform: translateX(100%); background: linear-gradient(var(--words3), var(--words3)) center calc(50% - 2px) / 7px 1px no-repeat, linear-gradient(var(--words3), var(--words3)) center calc(50% + 2px) / 7px 1px no-repeat; opacity: 0; }
 .waits-line:hover .waits-grip { opacity: 1; }
 .waits-grip.none { display: none; }
-.waits-note, .waits-files { font: var(--second); color: var(--words3); white-space: nowrap; }
+.waits-note, .waits-files, .waits-next { font: var(--second); color: var(--words3); white-space: nowrap; }
 .waits-note { display: flex; min-width: 0; }
 .waits-files { flex: none; display: flex; align-items: center; gap: 3px; }
 .waits-acts { flex: none; display: none; align-items: center; gap: 2px; }

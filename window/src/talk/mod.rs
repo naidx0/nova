@@ -251,6 +251,8 @@ pub struct Talk {
     kept: bool,
     /// Pending bubbles at the end of the talk.
     waits: Option<NodeId>,
+    /// Only the local send can lead us ahead of messages queued for later.
+    sent_line: Option<NodeId>,
     asked: ask::Asked,
     /// Where the key leads that goes through what waits, as it stands over the box.
     leads: Option<nova_desk::Leads>,
@@ -851,6 +853,9 @@ impl Area for Talk {
             |doc: &Document, what| doc.query_all_in(self.dock, what).ok().and_then(|it: Vec<_>| it.first().copied());
         (self.view, self.kept) = (first(doc, ".over-in"), first(doc, ".kept-place").is_some());
         self.waits = doc.query_all_in(self.end, ".waits-all").ok().and_then(|it| it.first().copied());
+        if sent {
+            self.sent_line = self.waits.and_then(|list| doc.query_all_in(list, ".waits-line").ok()?.last().copied());
+        }
         if self.glass {
             let line = first(doc, ".question, .talk-now:not(.only-signs), .looks-now").is_some();
             doc.toggle_class(self.at, "talk-ends", line);
@@ -996,6 +1001,24 @@ impl Area for Talk {
             self.stood = end.max(0.0);
             self.eye.y.set(self.stood);
             doc.set_scroll(self.scroll, 0.0, self.stood);
+        }
+        if let Some(line) = self.sent_line.take()
+            && self.eye.follows.get()
+            && doc.is_attached(line)
+            && self.waits.is_some_and(|list| doc.focused_within(list).is_none())
+        {
+            if doc.has_class(line, "waits-moves") {
+                self.sent_line = Some(line);
+            } else if doc.rect(line).raw().y < rect.y + 8.0 {
+                // A steer can go to the head of the queue once the engine has it.
+                let y = (doc.node(self.scroll).scroll.y + doc.rect(line).raw().y - rect.y - 8.0).max(0.0);
+                self.eye.follows.set(false);
+                self.eye.y.set(y);
+                doc.set_scroll(self.scroll, 0.0, y);
+                if let Some(row) = doc.closest(line, ".waits-one") {
+                    crate::glide::forgets(doc, row);
+                }
+            }
         }
         self.unfolds(doc, [rect.y, rect.y + rect.h]);
         // Who shuts one part of a turn still reads the others.

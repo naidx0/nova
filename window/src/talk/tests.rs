@@ -1345,7 +1345,7 @@ fn what_was_sent_stands_there_in_the_picture_of_enter() {
         let says = |s: &mut Screen, what: &str| {
             s.all(what).into_iter().rfind(|it| s.window.ui.text_content(*it) == "say And this").map(|it| s.rect(it))
         };
-        match (says(&mut s, ".row-mine .bubble"), says(&mut s, ".waits-box:not(.waits-goes) .waits-says")) {
+        match (says(&mut s, ".row-mine .bubble"), says(&mut s, ".talk-scroll .waits-says")) {
             (Some(now), None) => {
                 if let Some(was) = read {
                     assert!(now[1] <= was[1] + 0.6 && (now[0] - was[0]).abs() < 0.6, "{was:?}, then {now:?}");
@@ -2119,12 +2119,9 @@ fn what_is_said_while_words_stream_never_goes_away_again() {
     s.say("say And this");
     let end = std::time::Instant::now() + std::time::Duration::from_millis(600);
     while std::time::Instant::now() < end {
-        // At the box until it is read, and from then on in the talk. The list that is empty goes into the box meanwhile.
-        let there = s
-            .each(".row-mine .bubble, .waits-box:not(.waits-goes) .waits-says")
-            .iter()
-            .filter(|it| *it == "say And this")
-            .count();
+        // A pending bubble gives way to its transcript row without a gap or a second copy.
+        let there =
+            s.each(".row-mine .bubble, .talk-scroll .waits-says").iter().filter(|it| *it == "say And this").count();
         assert_eq!(there, 1, "{}", s.text());
         s.frame();
         std::thread::sleep(std::time::Duration::from_millis(5));
