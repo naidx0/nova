@@ -2544,6 +2544,7 @@ impl Worker {
         }
         host.puts_away(self.thing, t.run, ended.why == Why::Done);
         host.look_at_jobs();
+        crate::loops::held(&host, "ends", || self.thing.to_string());
         true
     }
 
