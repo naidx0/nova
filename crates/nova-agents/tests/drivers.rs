@@ -2578,7 +2578,9 @@ async fn what_agents_may_do_is_said_in_the_words_of_each_program() {
         ("devin", ["accept-edits", "accept-edits", "ask"]),
         ("claude", ["bypassPermissions no=", "default files no=", "dontAsk no=Edit,Write,NotebookEdit"]),
         ("codex", [ITSELF, "untrusted workspace-write user", "never read-only"]),
-        ("omp", ["yolo no=", "write no=", "always-ask no=ast_edit,bash,browser,computer,edit,eval,write"]),
+        // Its helpers ask nobody. With a yes to one of them it moved a file. `lsp` runs the check of a whole project, and it
+        // counts that as reading.
+        ("omp", ["yolo no=", "write no=", "always-ask no=ast_edit,bash,browser,computer,edit,eval,lsp,task,write"]),
         (
             "grok",
             [
@@ -3419,6 +3421,53 @@ async fn a_plan_of_claude_is_known_as_one() {
         let mut talk = of(FAKES[0], rights, "").await;
         let (asked, _) = wants(&mut talk, "a plan", Answer::Allow).await;
         assert!(matches!(&asked, Some(Event::Ask { wants: Wants::Plan, .. })), "{rights:?}: {asked:?}");
+    }
+}
+
+/// It sends the beginning. Whoever says yes to that has not read what is done then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plan_of_omp_is_there_to_be_read_whole() {
+    for (rights, answer, heard) in
+        [(Rights::All, Answer::Allow, "value=Approve and execute"), (Rights::Asks, Answer::Deny, "cancelled=true")]
+    {
+        let mut talk = of(FAKES[3], rights, "").await;
+        let (asked, said) = wants(&mut talk, "a plan", answer).await;
+        let Some(Event::Ask { kind, text, wants, .. }) = asked else { panic!("{rights:?}: nobody was asked") };
+        assert_eq!((wants, &*text), (Wants::Plan, "Approve plan \"Cache\" and start implementation?"), "{rights:?}");
+        let AskKind::Permission { target, always: false, .. } = kind else { panic!("{kind:?}") };
+        assert!(target.starts_with("# Plan\n1. Step") && target.ends_with("20. Step"), "{target}");
+        assert_eq!(said, heard);
+    }
+    // Where the file cannot be read there is only the beginning, and one hears that.
+    let mut talk = of(FAKES[3], Rights::Asks, "").await;
+    let (asked, _) = wants(&mut talk, "a lost plan", Answer::Deny).await;
+    let Some(Event::Ask { kind: AskKind::Permission { target, .. }, .. }) = asked else { panic!("{asked:?}") };
+    assert!(target.starts_with("# Plan\n1. Step"), "{target}");
+    assert!(
+        target.ends_with("11. Step\n…\n\nThis is only how it begins. Nova cannot read the file with all of it."),
+        "{target}"
+    );
+}
+
+/// Of the real one a helper ran a command that its session would have asked for (`docs/approval-mode.md` says the same).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn before_omp_starts_a_helper_one_reads_that_it_asks_nobody() {
+    // One order can start several, and it does so by default.
+    let two = r#"{"context": "A shop", "tasks": [{"name": "One", "agent": "task", "task": "Read the prices", "solutionSpace": "any"},
+        {"name": "Two", "agent": "task", "task": "Order the cups", "solutionSpace": "any"}]}"#;
+    for (order, says) in
+        [(r#"{"task": "Read the opening hours"}"#, "Read the opening hours"), (two, "Read the prices\nOrder the cups")]
+    {
+        let mut talk = of(FAKES[3], Rights::Asks, "").await;
+        talk.say(&format!("wants task {order}")).await;
+        let (text, kind) = loop {
+            if let Event::Ask { text, kind, .. } = talk.next().await.unwrap() {
+                break (text, kind);
+            }
+        };
+        assert_eq!(text, "Start another agent? It asks nobody before it runs a command.");
+        let AskKind::Permission { target, .. } = kind else { panic!("{kind:?}") };
+        assert_eq!(target, says);
     }
 }
 
@@ -4402,27 +4451,22 @@ async fn omp_has_novas_tools_at_hand() {
     }
 }
 
-/// Who lets agents only read is not asked before each tool of Nova's own, which knows by itself what is allowed.
+/// Who lets agents only read is asked for nothing: Nova's own tools know by themselves what is allowed, and what else would
+/// change something is refused. One yes to it could hold for the whole session.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn omp_that_only_reads_uses_novas_tools_unasked() {
+async fn omp_that_only_reads_asks_nobody_and_changes_nothing() {
     let (name, program) = FAKES[3];
     let folder = Folder::new();
     let start = Start { rights: Rights::Reads, ..plain(name, &folder.0) };
     let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
-    for (tool, asks) in [("mcp__nova_show", false), ("mcp__shop_show", true)] {
-        talk.say(&format!("wants {tool} {{}}")).await;
-        let mut asked = false;
-        loop {
-            match talk.next().await.unwrap() {
-                Event::Ask { key, .. } => {
-                    asked = true;
-                    talk.tell(Tell::Answer { key, answer: Answer::Deny }).await;
-                }
-                Event::Ended(..) => break,
-                _ => {}
-            }
-        }
-        assert_eq!(asked, asks, "{tool}");
+    for (wants, heard) in [
+        ("mcp__nova_show {}", "words value=Approve"),
+        (r#"lsp {"action": "rename_file", "file": "a.rs", "new_name": "b.rs"}"#, "words value=Deny"),
+        (r#"mcp__shop_order {"n": 1}"#, "words value=Deny"),
+    ] {
+        talk.say(&format!("wants {wants}")).await;
+        let lines = talk.until(|line| line.starts_with("ended") || line.starts_with("ask ")).await;
+        assert!(lines.iter().any(|line| line == heard), "{wants}: {lines:?}");
     }
 }
 

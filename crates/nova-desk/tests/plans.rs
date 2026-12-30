@@ -266,6 +266,25 @@ fn later_is_some_hours_from_now_or_the_next_morning() {
     }
 }
 
+/// A plan that opens on Friday was said to open tomorrow, and whoever came back then stood before a shut door.
+#[test]
+fn a_time_that_is_days_away_is_called_by_its_day() {
+    let at = |day: Ms, hour: Ms| (day * 24 + hour) * 3_600_000;
+    let mut desk = World::new(&[]).app.desk;
+    // Tuesday, 23 December.
+    desk.time(at(20_445, 17));
+    for (when, said) in [
+        (at(20_440, 9), "5 days ago, 9:00"),
+        (at(20_444, 9), "yesterday, 9:00"),
+        (at(20_445, 21), "21:00"),
+        (at(20_446, 9), "tomorrow, 9:00"),
+        (at(20_448, 9), "Friday, 9:00"),
+        (at(20_452, 9), "30 December, 9:00"),
+    ] {
+        assert_eq!(desk.at_the_wall(when), said);
+    }
+}
+
 #[test]
 fn the_agents_own_list_can_be_taken() {
     let mut w = World::new(&[]);
