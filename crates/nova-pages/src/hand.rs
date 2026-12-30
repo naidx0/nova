@@ -30,6 +30,9 @@ const STILL_THERE: Duration = Duration::from_millis(150);
 const LOOKS: Duration = Duration::from_millis(500);
 /// Such a picture is so many dots wide.
 const WIDE: f64 = 1360.0;
+/// So many dots has the longer side of a picture of the whole page for the agent, as one of a drawing. It pays for each of
+/// them, and a part of the page comes with all that it has.
+const MOST: f64 = 1568.0;
 
 pub struct Hand {
     pub line: Line,
@@ -151,11 +154,17 @@ impl Hand {
 
     pub(crate) fn small(&self) -> Step<(String, [f64; 2])> {
         let (frames, all) = all_frames(&self.line)?;
+        let (clip, size) = self.in_sight(&frames, |w, _| WIDE / w)?;
+        Ok((self.taken(&frames, all, json!({ "format": "jpeg", "quality": 75, "clip": clip }))?, size))
+    }
+
+    /// What of the page is in sight, and how large that is. `scale`: of so many dots, and never more than all of them.
+    fn in_sight(&self, frames: &[Frame], scale: impl Fn(f64, f64) -> f64) -> Step<(Value, [f64; 2])> {
         let ask = "[scrollX, scrollY, innerWidth, innerHeight, devicePixelRatio]";
         let is = evaluate(&self.line, "", frames.first().ok_or(IS_GONE)?.context, ask)?;
         let [x, y, w, h, dots] = [0, 1, 2, 3, 4].map(|n| number(&is[n]));
-        let clip = json!({ "x": x, "y": y, "width": w, "height": h, "scale": (WIDE / (w * dots).max(1.0)).min(1.0) });
-        Ok((self.taken(&frames, all, json!({ "format": "jpeg", "quality": 75, "clip": clip }))?, [w, h]))
+        let scale = scale((w * dots).max(1.0), (h * dots).max(1.0)).min(1.0);
+        Ok((json!({ "x": x, "y": y, "width": w, "height": h, "scale": scale }), [w, h]))
     }
 
     /// What comes back is for the program.
@@ -1312,6 +1321,12 @@ impl Hand {
         }
         // Another document can lie in the part that is cut out.
         let (frames, all) = all_frames(&self.line)?;
+        if what.is_null() {
+            let (clip, _) = self.in_sight(&frames, |w, h| MOST / w.max(h))?;
+            if number(&clip["scale"]) < 1.0 {
+                params["clip"] = clip;
+            }
+        }
         self.taken(&frames, all, params)
     }
 

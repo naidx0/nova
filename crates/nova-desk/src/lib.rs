@@ -152,6 +152,8 @@ const PAGE: u32 = 100;
 const FAR: u32 = 500;
 /// And when the page before was light: it holds up nothing that comes behind it for longer than a usual one.
 const LIGHT: u32 = 250;
+/// So many at once fill a hole in a talk: whoever reads before it waits for all of them.
+const FILLS: u32 = 500;
 /// From so many who help on they are a swarm: one sees how far it is, and not what each of them does.
 pub const SWARM: usize = 13;
 
@@ -439,6 +441,8 @@ enum Asked {
     Older(ThingId),
     /// All of a few steps of which only the end is here.
     Whole(ThingId),
+    /// The next page of the hole behind what the person reads, before this place.
+    Between(ThingId, u64),
     Find,
     Server,
     Plugins,
@@ -1077,6 +1081,7 @@ impl Desk {
                         self.rows.kin(thing).filter(|t| t.inside && t.from == Some(thing)).map(|t| t.id).collect();
                     its.into_iter().for_each(|it| self.show(Show::Box(it)));
                 }
+                self.fill_hole(h, thing);
             }
             Down::NotOpen { thing, no } => {
                 if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {
@@ -1668,6 +1673,21 @@ impl Desk {
                 }
                 self.show(Show::Chat(thing));
             }
+            (Asked::Between(thing, before), got) => {
+                let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) else { return };
+                chat.filling = false;
+                if !chat.open {
+                    return;
+                }
+                let items = if let Ok(Got::Older { items, .. }) = got { items } else { vec![] };
+                if !chat.fill(before, items) {
+                    // It cannot be had, and nobody may take what is there for all of it.
+                    chat.skips();
+                }
+                self.fill_hole(h, thing);
+                self.retype(thing);
+                self.show(Show::Chat(thing));
+            }
             // An older computer does not know this question. Then the box finishes other words.
             (Asked::Names(thing, at), got) => {
                 if let (Ok(Got::Names(all)), Some(names)) = (got, self.names.get_mut(&at)) {
@@ -1718,7 +1738,7 @@ impl Desk {
 
     /// Asks for a thread, and puts a question behind it.
     fn open_chat(&mut self, h: usize, thing: ThingId) {
-        let since = self.chat(thing).and_then(|c| c.since);
+        let since = self.chat(thing).and_then(|c| c.asks_from(PAGE));
         self.tell(h, Up::Open { thing, since, last: PAGE });
         let asked = self.ask(h, Asked::Open, NOTHING);
         self.chats.iter_mut().filter(|c| c.thing == thing).for_each(|c| (c.open, c.asked) = (true, asked));
@@ -3463,6 +3483,11 @@ impl Desk {
         Some(at + SLOW - self.now)
     }
 
+    /// It is open, and nothing that was asked for between what is loaded of it and its end is still on its way.
+    pub fn is_all_here(&self, thing: ThingId) -> bool {
+        self.chat(thing).is_some_and(|c| c.open && c.loaded() && !c.lacks())
+    }
+
     /// The person is near the first row.
     pub fn scrolled_up(&mut self, thing: ThingId) {
         self.ask_older(thing, PAGE);
@@ -3481,6 +3506,23 @@ impl Desk {
         self.chats[at].paging = true;
         self.ask(h, Asked::Older(thing), Get::Older { thing, before, count, light });
         true
+    }
+
+    /// The person went up in a talk to read there, or is at its end again. After a long break only the newest page of it
+    /// comes. At the end that is what one sees, and who reads further up keeps the place until all between is there.
+    pub fn reads_above(&mut self, thing: ThingId, above: bool) {
+        let chat = self.chats.iter_mut().find(|c| c.thing == thing);
+        if chat.is_some_and(|c| c.reads(above)) {
+            self.retype(thing);
+            self.show(Show::Chat(thing));
+        }
+    }
+
+    fn fill_hole(&mut self, h: usize, thing: ThingId) {
+        let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing && c.open && !c.filling) else { return };
+        let Some(before) = chat.hole(FILLS) else { return };
+        chat.filling = true;
+        self.ask(h, Asked::Between(thing, before), Get::Older { thing, before, count: FILLS, light: false });
     }
 
     /// How wide the person made the list at the left.
@@ -3873,7 +3915,7 @@ impl Desk {
     /// When a talk that nobody looks at lets go of its beginning. Not while its computer is away: nobody could bring it again.
     fn lets_go_of(&self, chat: &Chat) -> Option<Ms> {
         let there = self.host_of(chat.thing.0).is_some_and(|h| self.hosts[h].reach == Reach::Here);
-        chat.left.filter(|_| there && !chat.open && chat.is_long(PAGE as usize))?.checked_add(LEFT)
+        chat.left.filter(|_| there && !chat.open && !chat.has_hole() && chat.is_long(PAGE as usize))?.checked_add(LEFT)
     }
 
     /// When the first of them does.
@@ -3885,7 +3927,7 @@ impl Desk {
     /// is heard in there before it is said to be done: closed by then, a question they answered would be asked again.
     fn may_close(&self, chat: &Chat) -> bool {
         let goes = |slip: &Slip| slip.waits().any(|it| !it.done);
-        !chat.coming()
+        !chat.lacks()
             && !self.slips.get(&chat.thing.0).is_some_and(goes)
             && self.host_of(chat.thing.0).is_none_or(|h| self.hosts[h].listed())
     }

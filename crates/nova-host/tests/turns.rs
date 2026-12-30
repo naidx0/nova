@@ -879,6 +879,21 @@ async fn what_could_be_said_next_comes_after_the_end_when_a_window_wants_it() {
     w.until("what to say next, as before", |w| offers(w, thing) == [is.clone()]).await;
 }
 
+/// No window shows them in Nova's own talk, and each costs a request on the plan of the person.
+#[tokio::test]
+async fn nobody_asks_nova_itself_for_what_could_be_said_next() {
+    let (_folder, _host, mut w, _) = desk().await;
+    w.send(Up::Offers(true));
+    let nova = w.nova.unwrap();
+    w.look_at(nova).await;
+    w.ok(Act::Pick { id: nova, pick: desk::pick("fine") }).await;
+    w.say(nova, "say one\noffers run the test").await;
+    w.ended(nova, 1).await;
+    w.wait(600).await;
+    let of = |it: &Item| if let Body::Ended(end) = &it.body { Some(end.offers.clone()) } else { None };
+    assert_eq!(w.all(nova).filter_map(of).collect::<Vec<_>>(), [None]);
+}
+
 #[tokio::test]
 async fn a_question_may_be_answered_in_own_words() {
     let (_folder, _host, mut w, thing) = desk().await;

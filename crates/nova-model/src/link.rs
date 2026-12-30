@@ -130,6 +130,18 @@ pub struct Since {
     /// passes over this and gives the whole answer again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub half: Option<Half>,
+    /// Of a thread, from a window that bears a hole in it. An older host passes over this and leaves nothing out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<Tail>,
+}
+
+/// The last place that a window has. When far more than `last` came behind it, only so many of the newest are said, and what
+/// lies between is asked for with `Get::Older` when somebody goes there. What changed up to `n` comes in any case, so that
+/// nothing old is taken for new.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tail {
+    pub n: u64,
+    pub last: u32,
 }
 
 /// The items of an answer up to place `n`, as they were at `rev`. Or, where `n` is 0, the rows that changed up to `rev`.
@@ -162,6 +174,7 @@ impl Since {
             start,
             rev: was.max(rev),
             half: before.filter(|it| it.start == start && rev <= was).and_then(|it| it.half),
+            tail: None,
         }
     }
 
@@ -200,7 +213,7 @@ pub enum Down {
     /// Oldest first. `older` is only there in the answer to `Open`, which can come in several of these: it says that
     /// there are more before the `last` newest that were asked for. Open questions and words that stream come too, also when
     /// they stand further up. `rev` covers everything in this thread up to it. `anew`: items that the window
-    /// had of this thread before are void.
+    /// had of this thread before are void. To who asked with a `Tail` there can be a hole before the newest.
     ///
     /// A change of an old item comes also to a window that never loaded the items around it. So a window remembers from
     /// which place on it has everything, and does not take its lowest `n` for that.

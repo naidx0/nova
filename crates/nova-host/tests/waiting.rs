@@ -301,7 +301,16 @@ async fn words_that_nobody_has_got_yet_are_not_written_over() {
     host.kill();
     {
         let mut store = nova_store::Store::open(&folder.path().join("nova.db")).unwrap();
-        let held = Held { item: read, by, at: 1, draft: words("say hello there"), done: true, read: true, was: None };
+        let held = Held {
+            item: read,
+            by,
+            at: 1,
+            draft: words("say hello there"),
+            done: true,
+            read: true,
+            was: None,
+            kept: None,
+        };
         let writes = |w: &mut nova_store::Write| w.change_thing(thing, |it| it.waiting.held = Some(Box::new(held)));
         store.write(nova_store::Keep::Disk, writes).unwrap();
     }
@@ -312,6 +321,69 @@ async fn words_that_nobody_has_got_yet_are_not_written_over() {
     assert_eq!(w.thing(thing).waiting.held.as_ref().unwrap().draft.text, "say hello there");
     w.ok(Act::Waiting { thing, does: DoWaiting::LetGo { item: read, by: Uuid::from_u128(2) } }).await;
     w.ok(hold).await;
+}
+
+/// Its new words are agreed, and its agent has not said yet whether it read the old ones. Somebody opens it once more and
+/// leaves it as it is. What was agreed goes, whenever the agent says it, and when it was too late it is still there.
+#[tokio::test]
+async fn new_words_that_are_agreed_stay_agreed_when_it_is_opened_once_more() {
+    for (taken, before) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut s = works().await;
+        let (item, key) = s.steer("The milk").await;
+        s.hold(item, "The milk").await;
+        s.p.hear().await;
+        let keep = s.keep(item, "The oat milk");
+        s.w.ok(keep).await;
+        s.hold(item, "The oat milk").await;
+        let lets_go = s.does(DoWaiting::LetGo { item, by: s.me });
+        let says = Event::Steered { key, taken };
+        let thing = s.thing;
+        if before {
+            s.p.tell(says).await;
+            let said = if taken { Sent::Taken } else { Sent::Waiting };
+            s.w.until("the agent has said it", |w| w.sent(item) == Some(said)).await;
+            s.w.ok(lets_go).await;
+        } else {
+            s.w.ok(lets_go).await;
+            s.p.tell(says).await;
+        }
+        if taken {
+            let late = |w: &Window| w.thing(thing).waiting.held.as_ref().is_some_and(|it| it.read && it.done);
+            s.w.until("the new words are still there", late).await;
+            assert_eq!(s.held().unwrap().draft.text, "The oat milk", "before: {before}");
+            // Once a window has them in its box, they are away here.
+            let lets_go = s.does(DoWaiting::LetGo { item, by: s.me });
+            s.w.ok(lets_go).await;
+            assert_eq!(s.held(), None);
+        } else {
+            let told = s.p.hear().await;
+            assert!(matches!(&told, Tell::Steer { text, .. } if text == "The oat milk"), "before: {before}: {told:?}");
+            s.w.until("nobody holds it", |w| w.thing(thing).waiting.held.is_none()).await;
+        }
+    }
+}
+
+/// An older Nova wrote it down, and knows of nothing that was kept. Whoever leaves the message leaves it as it was.
+#[tokio::test]
+async fn a_change_that_an_older_nova_wrote_down_ends_as_before() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let thing = w.thread().await;
+    w.ok(say(thing, "hold").1).await;
+    w.until("it works", |w| w.busy(thing)).await;
+    let (item, by) = (w.say(thing, "say The milk").await, Uuid::from_u128(1));
+    let hold = DoWaiting::Hold { item, by, draft: words("say The oat milk") };
+    w.ok(Act::Waiting { thing, does: hold }).await;
+    let held = w.thing(thing).waiting.held.clone().unwrap();
+    assert!(!serde_json::to_string(&held).unwrap().contains("kept"), "it is written as an older one writes it");
+    host.kill();
+    host.start_again();
+    w.until("it is still held", |w| w.thing(thing).waiting.held.is_some()).await;
+    w.ok(Act::Waiting { thing, does: DoWaiting::LetGo { item, by } }).await;
+    w.until("nobody holds it", |w| w.thing(thing).waiting.held.is_none()).await;
+    let is = |it: &&Item| matches!(&it.body, Body::Said(said) if it.id == item && said.text == "say The milk");
+    assert!(w.all(thing).any(|it| is(&it)), "as it was");
 }
 
 /// Its window is gone, and its agent has read the old words. Another window has the new ones at once, and one press counts.
