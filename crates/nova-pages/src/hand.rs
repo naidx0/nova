@@ -2,6 +2,7 @@
 //! Every step ends with the thing done, or with a reason and nothing done.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -11,8 +12,7 @@ use serde_json::{Value, json};
 use crate::line::{Job, Line, No, Session, Step, asks};
 use crate::log::Log;
 use crate::look::{
-    Frame, Thing, all_frames, evaluate, extension_is_at, extension_shows, frames, is_captcha, look, number, one_line,
-    short,
+    Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short, shown_by_extensions,
 };
 use crate::reads::{did_not_come, reads};
 use crate::signs::is_door;
@@ -760,8 +760,15 @@ impl Hand {
             _ => return Err(moved()),
         }
         // The names in a vault are the person's to press.
-        if extension_is_at(&self.line, &held.frames, &spot.chain)? {
-            return Err(No::Why(format!("{NOTHING}: an extension of the person shows something there.")));
+        let mut asked = HashMap::new();
+        for (at, x, y) in &spot.chain {
+            let frame = &held.frames[*at];
+            if !asked.contains_key(&frame.session) {
+                asked.insert(&frame.session, shown_by_extensions(&self.line, &frame.session)?);
+            }
+            if asked[&frame.session].iter().any(|(id, room)| *id == frame.id && room.holds(*x, *y)) {
+                return Err(No::Why(format!("{NOTHING}: an extension of the person shows something there.")));
+            }
         }
         self.before(held, self.arms(held, &spot))?;
         let begun = self.line.shared.board().begun;
@@ -1023,7 +1030,7 @@ impl Hand {
         for frame in frames(&self.line)? {
             // Without what an extension shows it can only be a part of the site's own.
             if evaluate(&self.line, &frame.session, frame.context, "nova.keysElsewhere()")? == true
-                && extension_shows(&self.line, &frame.session)?
+                && !shown_by_extensions(&self.line, &frame.session)?.is_empty()
             {
                 return Err("No key was pressed: the keyboard is in what an extension of the person shows.".into());
             }
@@ -1373,7 +1380,7 @@ impl Hand {
             sessions.sort_unstable();
             sessions.dedup();
             for it in sessions {
-                if extension_shows(&self.line, it)? {
+                if !shown_by_extensions(&self.line, it)?.is_empty() {
                     return Err(No::from(
                         "There is no picture: an extension of the person shows something on this page. read() works.",
                     ));
