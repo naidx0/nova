@@ -12,7 +12,8 @@
 //! tool that sets a state writes it into `<folder>/states.json`, and every answer about that thing says it from then on.
 //! `ListIssues`, `PostComment`, `UpdateIssue` and `SuggestIssueProperties` are as strict as those of Linear since December
 //! 2026: they refuse what they do not know, and say of an issue only what they were asked for.
-//! `behave` knows `refuses` for both, `hangs-up` (it is there, and nobody hears so), `hangs-up-first` (it is not),
+//! `behave` knows `refuses` for both, `hangs-up` (it is there, and nobody hears so), `gateway` (the same,
+//! and what stands before it says that it gave up), `hangs-up-first` (it is not),
 //! `same-port` (an address that is started again has the one it had; `<folder>/page.html` is what a browser gets there),
 //! `only-says` (it is not, and the answer does not say so) and `hang-write`.
 //!
@@ -294,7 +295,7 @@ impl PretendServer {
         if self.is("only-says") {
             return Ok("This needs another plan.".into());
         }
-        self.cut.set(self.is("hangs-up") || self.is("hangs-up-first"));
+        self.cut.set(["hangs-up", "hangs-up-first", "gateway"].iter().any(|word| self.is(word)));
         if !self.is("hangs-up-first") {
             does().map_err(|e| e.to_string())?;
         }
@@ -438,9 +439,14 @@ impl PretendServer {
             } else {
                 "HTTP/1.1 202 Yes\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
             };
-            if !self.cut.take() {
-                _ = stream.get_mut().write_all(answer.as_bytes());
-            }
+            let answer = match self.cut.take() {
+                true if self.is("gateway") => {
+                    "HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                }
+                true => continue,
+                false => &answer,
+            };
+            _ = stream.get_mut().write_all(answer.as_bytes());
         }
     }
 }

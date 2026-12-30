@@ -224,23 +224,25 @@ async fn my_answer_goes_to_the_issue_once_whatever_the_line_does() {
 /// Twenty comments come at most, so nobody can say that mine is not among the others.
 #[tokio::test]
 async fn an_answer_that_nobody_can_look_for_is_not_called_lost() {
-    let folder = tempfile::tempdir().unwrap();
-    let at = folder.path();
-    let _host = Engine::start(at);
-    let mut w = Window::open(at);
-    let mut all: Vec<_> = (2..=21).map(|n| comment(n, &ada(), "So it is", 60)).collect();
-    all.insert(0, comment(1, &bo(), ASKED, 9));
-    let linear = Service::new("linear", tools(), &there(&[issue(25, 10, &all)])).await;
-    let id = linear.add(&mut w, at).await;
-    w.until("the question", |w| has(w, ASKED)).await;
-    let cut = Went::Lacks(vec!["comments beyond 20 of an issue".into()]);
-    w.until("it says what is cut", |w| went(w, id).contains(&("comments", cut.clone()))).await;
-    may(&mut w, id, May::Presses).await;
-    linear.shop.behave("only-listed\nhangs-up");
-    w.ok(says(one(&w, ASKED).id, "Yes")).await;
-    let unknown = "Nobody can say whether your words were sent";
-    w.until("nobody knows", |w| w.decisions.iter().any(|it| it.title == unknown)).await;
-    assert_eq!(linear.told("PostComment").len(), 1);
+    for behaves in ["hangs-up", "gateway"] {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        let _host = Engine::start(at);
+        let mut w = Window::open(at);
+        let mut all: Vec<_> = (2..=21).map(|n| comment(n, &ada(), "So it is", 60)).collect();
+        all.insert(0, comment(1, &bo(), ASKED, 9));
+        let linear = Service::new("linear", tools(), &there(&[issue(25, 10, &all)])).await;
+        let id = linear.add(&mut w, at).await;
+        w.until("the question", |w| has(w, ASKED)).await;
+        let cut = Went::Lacks(vec!["comments beyond 20 of an issue".into()]);
+        w.until("it says what is cut", |w| went(w, id).contains(&("comments", cut.clone()))).await;
+        may(&mut w, id, May::Presses).await;
+        linear.shop.behave(&format!("only-listed\n{behaves}"));
+        w.ok(says(one(&w, ASKED).id, "Yes")).await;
+        let unknown = "Nobody can say whether your words were sent";
+        w.until(behaves, |w| w.decisions.iter().any(|it| it.title == unknown)).await;
+        assert_eq!(linear.told("PostComment").len(), 1);
+    }
 }
 
 #[tokio::test]
