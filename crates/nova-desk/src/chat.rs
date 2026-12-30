@@ -2989,7 +2989,7 @@ mod tests {
                 }
             }
             let mut chat = Chat::new(ThingId(id(0)), false);
-            (chat.since, chat.stands) = (Some(Since { start: StartId(id(1)), rev: 1, half: None }), u64::MAX);
+            (chat.since, chat.stands) = (Some(Since { start: StartId(id(1)), rev: 1, half: None, tail: None }), u64::MAX);
             chat.begin(all.clone());
             let (said_before, shown_before) = (says(&chat), shows(&chat));
             let works = |it: ThingId| it == ThingId(id(900));
