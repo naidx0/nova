@@ -3006,6 +3006,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-server"
+version = "0.0.9"
+dependencies = [
+ "chrono",
+ "iroh-relay",
+ "nova-first",
+ "nova-host",
+ "nova-link",
+ "nova-mcp",
+ "nova-model",
+ "nova-road",
+ "nova-server",
+ "nova-setup",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "nova-setup"
 version = "0.0.9"
 dependencies = [

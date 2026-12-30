@@ -1,0 +1,131 @@
+//! `nova serve`: the engine, for as long as the person wants it. It is one program that begins anew instead of two of which
+//! one looks after the other:
+//!
+//! 1. A newer Nova that waits counts from now on. One that never ran is tried: it is started below this one, which goes
+//!    back to the version before when it does not answer in time, and which waits for its end when it does.
+//! 2. When another version counts, this program becomes that one. So the service manager always sees the same one.
+//! 3. When this is the one, the engine runs here. It ends when it is stopped, or makes room for a newer Nova: then 1.
+
+use crate::{Nova, Said, log, talk, update};
+use nova_setup::{Counts, Fault, Trial};
+use std::{
+    fs,
+    os::unix::{fs::DirBuilderExt, process::CommandExt},
+    path::Path,
+    process::{Command, ExitCode},
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::Duration,
+};
+use tokio::signal::unix::{SignalKind, signal};
+
+/// Said to a new version that is tried: who started it goes on after it.
+pub const UNDER: &str = "--under";
+/// The system or the person wants it to end.
+static ENDS: AtomicBool = AtomicBool::new(false);
+
+pub fn serve(nova: &Nova, under: bool) -> Said<ExitCode> {
+    let wrong = |e: std::io::Error| e.to_string();
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(nova.data()).map_err(wrong)?;
+    log::begins(nova).map_err(wrong)?;
+    if nova.stopped().exists() {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let trial = Trial::of(&nova.me);
+    match trial.and_then(|it| it.fault) {
+        Some(Fault::Ends) => return Ok(ExitCode::FAILURE),
+        Some(Fault::NoWindow) => thread::sleep(Duration::from_secs(3600)),
+        None => {}
+    }
+    // What was cut off when somebody took it off with the work.
+    nova.home.rest_goes(|_| Ok(())).map_err(wrong)?;
+    hears_the_system(nova.data());
+    loop {
+        nova.home.take().map_err(wrong)?;
+        let counts = nova.home.counts_for(&nova.me, &["serve".into(), UNDER.into()]).map_err(wrong)?;
+        if let Some(words) = nova.home.said() {
+            log::says(&words);
+        }
+        match counts {
+            Counts::Here => return engine(nova, under),
+            Counts::Other(program) => return Err(becomes(&program)),
+            Counts::Tries(mut child) => {
+                let how = child.wait().map_err(wrong)?;
+                if ENDS.load(Ordering::Relaxed) || nova.stopped().exists() {
+                    return Ok(ExitCode::SUCCESS);
+                }
+                if !how.success() {
+                    return Err(format!("Nova ended by itself: {how}."));
+                }
+            }
+        }
+    }
+}
+
+/// Only comes back when that did not work, and says why.
+fn becomes(program: &Path) -> String {
+    let why = Command::new(program).arg("serve").exec();
+    format!("{} could not be started: {why}", program.display())
+}
+
+/// The engine itself, until it leaves.
+fn engine(nova: &Nova, under: bool) -> Said<ExitCode> {
+    log::says(&format!("Nova {} begins.", nova.version));
+    let args = [vec![nova.data().display().to_string()], pretends()].concat();
+    let done = nova_host::program_with_door(args.into_iter(), |folder, _| {
+        update::watches(nova);
+        Some(nova_road::host_relayed(folder, relays()))
+    });
+    if ENDS.load(Ordering::Relaxed) || nova.stopped().exists() {
+        log::says("Nova was stopped.");
+        return Ok(ExitCode::SUCCESS);
+    }
+    if done != ExitCode::SUCCESS {
+        return Err("Nova could not go on.".into());
+    }
+    if under { Ok(ExitCode::SUCCESS) } else { Err(becomes(&nova.me)) }
+}
+
+/// The service manager, a computer that shuts down and Ctrl C end it as the person does: what streams is written down.
+fn hears_the_system(folder: &Path) {
+    let folder = folder.to_owned();
+    thread::spawn(move || {
+        let _ = talk::run(async {
+            let (Ok(mut term), Ok(mut int)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) else {
+                return;
+            };
+            tokio::select! { _ = term.recv() => {}, _ = int.recv() => {} }
+            ENDS.store(true, Ordering::Relaxed);
+            // It may just be beginning and not hear anything yet.
+            for _ in 0..40 {
+                if talk::is_there(&folder).await {
+                    talk::stop(&folder).await;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            std::process::exit(0);
+        });
+    });
+}
+
+#[cfg(not(feature = "pretend"))]
+fn pretends() -> Vec<String> {
+    vec![]
+}
+
+#[cfg(not(feature = "pretend"))]
+fn relays() -> nova_road::RelayMode {
+    nova_road::RelayMode::Default
+}
+
+/// A try has an agent that costs nothing, and a relay of its own.
+#[cfg(feature = "pretend")]
+fn pretends() -> Vec<String> {
+    vec!["--pretend".into()]
+}
+
+#[cfg(feature = "pretend")]
+fn relays() -> nova_road::RelayMode {
+    let own = std::env::var("NOVA_RELAY").ok().and_then(|it| it.parse::<nova_road::RelayUrl>().ok());
+    own.map_or(nova_road::RelayMode::Disabled, |it| nova_road::RelayMode::Custom(it.into()))
+}

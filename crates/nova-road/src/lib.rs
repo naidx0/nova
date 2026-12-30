@@ -11,7 +11,7 @@ mod removal;
 pub use keys::{Identity, KeyStore, Peer, SystemStore};
 
 mod wire;
-pub use iroh::{EndpointId, RelayMode};
+pub use iroh::{EndpointId, RelayMode, RelayUrl};
 pub use wire::ALPN;
 #[cfg(not(target_arch = "wasm32"))]
 mod access;

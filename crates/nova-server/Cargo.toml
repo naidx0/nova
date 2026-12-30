@@ -1,0 +1,62 @@
+[package]
+name = "nova-server"
+description = "Nova without a window, for a Linux server or a spare computer: starts, stops, says how it is, pairs, updates and goes away."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+default-run = "nova"
+
+[features]
+# An agent that only pretends, and a relay of a try. Never in what people get: `tools/pack.py` looks.
+pretend = ["nova-host/pretend", "nova-road/relay-test", "dep:iroh-relay"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nova-first = { path = "../nova-first" }
+nova-host = { path = "../nova-host" }
+nova-link = { path = "../nova-link" }
+nova-mcp = { path = "../nova-mcp" }
+nova-model.workspace = true
+nova-road = { path = "../nova-road" }
+nova-setup = { path = "../nova-setup" }
+# The time in the log. In the program already, with the engine.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Who runs it, and its words into the log. In the program already.
+rustix = { version = "1", features = ["process", "stdio"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "signal", "sync", "time"] }
+iroh-relay = { version = "=1.7.0", default-features = false, features = ["server"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+nova-server = { path = ".", features = ["pretend"] }
+tempfile = "3"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "nova"
+path = "src/main.rs"
+
+# For tests: the relay between two containers, and a window without a picture. Not shipped.
+[[bin]]
+name = "pretend-relay"
+path = "tests/helpers/relay.rs"
+required-features = ["pretend"]
+test = false
+doc = false
+
+[[bin]]
+name = "pretend-window"
+path = "../nova-road/examples/at.rs"
+required-features = ["pretend"]
+test = false
+doc = false
+
+[[bin]]
+name = "pretend-sign"
+path = "../nova-setup/src/bin/sign.rs"
+required-features = ["pretend"]
+test = false
+doc = false
