@@ -1000,6 +1000,33 @@ async fn sent_now_its_program_has_the_time_to_move_a_command_behind_the_turn() {
     }
 }
 
+/// "Send now" while the same words are just going there: they go once, and its program still has the time to read them.
+#[tokio::test]
+async fn sent_now_as_it_is_handed_over_its_program_still_has_its_time() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "first").await;
+    let mut p = programs.next().await;
+    for n in 0..40 {
+        let turn = p.begin().await;
+        let (second, act) = say_now(thing, "second");
+        w.send(Up::Do(Do { id: ActId::new(), act }));
+        w.send(Up::Do(Do { id: ActId::new(), act: Act::SendNow { item: second } }));
+        let told = p.hear().await;
+        let Tell::Steer { key, .. } = told else { panic!("{n}: {told:?}") };
+        w.wait(150).await;
+        assert_eq!(p.told.try_recv().ok(), None, "{n}: it had no time to read it");
+        p.tell(Event::Steered { key, taken: true }).await;
+        w.until("it was read", |w| w.sent(second) == Some(Sent::Taken)).await;
+        p.end(turn, Why::Done).await;
+        w.ended(thing, n + 1).await;
+        w.say(thing, "go on").await;
+    }
+}
+
 /// It reads just before its time is over, or just after, while it is asked for the words or stopped for them already. They were
 /// read, so they are said to nobody a second time.
 #[tokio::test]
