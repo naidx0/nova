@@ -33,11 +33,11 @@ Git joins them without a conflict and each was green.
 
 ## 7. By the clock
 **Try:** search your test for a number of milliseconds. It waits for a thing that happens and not for a time. A time is compared with another one measured in the same job.
-**Was so:** a mail test that gave the disk five seconds, and one that gave a machine at GitHub 0.6 ms.
+**Was so:** a mail test that gave the disk five seconds, and one that gave a machine at GitHub 0.6 ms. The other way round too: 20,000 rounds took half a second on Linux and five minutes on Windows, where the shortest pause is some 15 ms. Bound rounds by a time.
 
 ## 8. It works on without end
-**Try:** leave it alone for a minute, covered and in front, and look at what it does. A loop that wakes itself after each write. A file that is asked for again with every picture. Ask what happens at 200 sessions and in a talk of 3000 items.
-**Was so:** with one lost helper Nova called all computers every minute for ever. A list was sorted anew at each letter.
+**Try:** leave it alone for a minute, covered and in front, and look at what it does. A loop that wakes itself after each write. A file that is asked for again with every picture. Ask what happens at 200 sessions and in a talk of 3000 items. Whoever is in the middle of three: put it away, stop it, let it fail. Do the other two hear of it?
+**Was so:** with one lost helper Nova called all computers every minute for ever. A list was sorted anew at each letter. **Two sessions that asked each other woke each other without end, and each round was a paid turn on both sides**: the check for circles knew only of those who wait now, not of answers that are still owed. Where sessions can wake each other, let chance start, ask and stop some of them, and ask that all come to rest.
 
 ## 9. For one agent only
 **Try:** all seven: Claude Code, Codex, Antigravity, Grok Build, OMP, Devin, OpenCode. What one cannot do is said in one short line. What they share is in `nova-agents`, so a change for one often changes four.

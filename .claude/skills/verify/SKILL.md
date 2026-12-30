@@ -76,6 +76,8 @@ GitHub's Windows has no graphics card. How a movement feels, a real glass and a 
 
 `known` is red without you. For `NEW`, in this order: does the commit say `test(native):` alone? Then it is red on purpose. Is it red alone, twice? Then it is yours, also when it is an old test. Is it green alone and red in the crowd? Then it measures time or shares something: look for the clock in it. After two tries write down what you know and go on.
 
+`cancelled` after 90 minutes with a `Summary` in it: the tests were through, and a program that one of them left behind (`FAIL + LEAK`) kept the job open. Look at that test, not at the machine.
+
 ## Before you say that it is done
 
 1. Each sentence of the issue: where did you see it happen? Name the evidence.
