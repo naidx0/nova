@@ -316,7 +316,7 @@ async fn measure(args: impl Iterator<Item = String>) {
         Up::Get { id: asks, get }
     };
     for before in (0..ITEMS as u64).rev().step_by(500).take(20) {
-        w.send(ask(Get::Older { thing: ids[0], before, count: 500 }));
+        w.send(ask(Get::Older { thing: ids[0], before, count: 500, light: false }));
     }
     w.until("the older ones", |w| w.got.len() == 20).await;
     count.row("10,000 older items of it are read").await;
