@@ -12,6 +12,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    time::Duration,
 };
 
 fn git(folder: &Path, args: &[&str]) -> String {
@@ -52,6 +53,38 @@ async fn ask(w: &mut Window, ask: AskChanges) -> GotChanges {
 async fn look(w: &mut Window, thing: ThingId) -> Look {
     let GotChanges::Look(look) = ask(w, AskChanges::Look { thing, span: Span::Last }).await else { panic!() };
     *look
+}
+
+/// A new lock file of 20,000 lines took 3 MB for each time that somebody looked, for as long as the engine ran.
+#[tokio::test]
+async fn what_somebody_looked_at_is_let_go_when_nobody_reads_on_and_is_there_when_they_do() {
+    let room = tempfile::tempdir().unwrap();
+    let (engine, w, thing) = begin(room.path()).await;
+    w.close().await;
+    drop(engine);
+    let locks = |of: usize| (0..20_000).map(|n| format!("package {} is at version {n}\n", n * of)).collect::<String>();
+    fs::write(room.path().join("shop/yarn.lock"), locks(3)).unwrap();
+    git(&room.path().join("shop"), &["add", "-A"]);
+    git(&room.path().join("shop"), &["commit", "-qm", "Locks"]);
+    fs::write(room.path().join("shop/yarn.lock"), locks(7)).unwrap();
+    let limits = nova_host::Limits { idle: Duration::from_millis(500), ..Default::default() };
+    let _here = desk::puppet::Here::with(&room.path().join("nova"), &[], limits);
+    let mut w = Window::open(&room.path().join("nova"));
+    w.look_at(thing).await;
+    w.wait(500).await;
+    let before = crate::HELD.current_usage();
+    let GotChanges::Look(look) = ask(&mut w, AskChanges::Look { thing, span: Span::Folder }).await else { panic!() };
+    let lines = async |w: &mut Window| {
+        let lines = AskChanges::Lines { look: look.id.clone(), file: 0, from: 39_000, count: 20 };
+        let GotChanges::Lines(lines) = ask(w, lines).await else { panic!("no lines") };
+        lines
+    };
+    let first = lines(&mut w).await;
+    assert_eq!(first.len(), 20);
+    let more = || crate::HELD.current_usage().saturating_sub(before) >> 10;
+    assert!(more() > 1_000, "while somebody reads it is in memory, or this shows nothing: {} KB", more());
+    w.until("nothing of it is left in memory", |_| more() < 500).await;
+    assert_eq!(lines(&mut w).await, first, "whoever reads on finds it as it was");
 }
 
 /// An agent names files in its own way, also some that nobody changed.
