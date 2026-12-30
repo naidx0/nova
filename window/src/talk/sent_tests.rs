@@ -246,12 +246,12 @@ fn seen_from_another_computer_an_answer_is_a_few_whole_pictures() {
 /// A menu, a sheet and what unrolls is there in one picture, and not in ten.
 #[test]
 fn seen_from_another_computer_what_opens_is_there_at_once() {
-    for (afar, most) in [(false, usize::MAX), (true, 4)] {
+    for afar in [false, true] {
         let mut s = open(0, afar);
-        s.press("#settings");
-        let sent = sends(&mut s, 1, |_, _| ());
-        assert!(!s.all(".sheet").is_empty());
-        assert!(sent.pictures <= most && (afar || sent.pictures >= 7), "{} pictures, afar: {afar}", sent.pictures);
+        s.tap("#settings");
+        s.frame();
+        let seen = crate::float::tests::seen(&s, s.one(".sheet"));
+        assert_eq!(seen == 1.0, afar, "so much of it is seen in its first picture: {seen}");
     }
 }
 

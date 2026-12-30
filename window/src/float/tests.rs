@@ -337,7 +337,7 @@ fn the_parts_of_a_menu_are_apart_by_air_and_by_no_line() {
     }
 }
 
-fn seen(s: &Screen, it: NodeId) -> f32 {
+pub fn seen(s: &Screen, it: NodeId) -> f32 {
     s.window.ui.node(it).style().computed.number(Property::Opacity).unwrap_or(1.0)
 }
 
