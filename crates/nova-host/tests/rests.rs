@@ -80,6 +80,27 @@ impl Rest {
     }
 }
 
+/// The server that an agent left goes with the test, also when that is red.
+impl Drop for Rest {
+    fn drop(&mut self) {
+        let site = self.folder.path().join("site");
+        #[cfg(unix)]
+        if let Ok(id) = std::fs::read_to_string(site.join("runs")) {
+            // The number can be somebody else's by now.
+            let said = std::process::Command::new("/bin/ps")
+                .args(["-o", "command=", "-p", id.trim()])
+                .output()
+                .unwrap()
+                .stdout;
+            if String::from_utf8_lossy(&said).contains(&*site.to_string_lossy()) {
+                let _ = std::process::Command::new("/bin/kill").args(["-9", id.trim()]).status();
+            }
+        }
+        #[cfg(windows)]
+        let _ = site;
+    }
+}
+
 fn options(folder: &Path) -> Options {
     let mut all = Options {
         folder: folder.into(),
