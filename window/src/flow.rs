@@ -889,6 +889,30 @@ mod tests {
         assert_eq!(flow.ways.unwrap().gone.len(), 1);
     }
 
+    /// Nothing of a table can be seen before its first two lines are there.
+    #[test]
+    fn the_head_of_a_table_waits_for_nothing() {
+        let items = |thing, n, id, text: &str| {
+            let items = vec![item(thing, n, id, Body::Words { text: text.into(), done: false })];
+            Down::Items { thing, rev: n, items, older: None, anew: false }
+        };
+        let (mut flow, thing, id) = (Flow::default(), ThingId::new(), ItemId::new());
+        flow.take(HERE, vec![items(thing, 1, ItemId::new(), "Before. ")], 1.0);
+        let begins = "| Part | What it does | After |\n|---|";
+        flow.take(HERE, vec![items(thing, 2, id, begins)], 5.0);
+        assert!(flow.next().is_none(), "what is here of it");
+        let now = say(&mut flow, (thing, id), begins.len() as u64, "---|--", 5.4);
+        assert_eq!(now.iter().map(text).collect::<String>(), "---|--");
+        let now = say(&mut flow, (thing, id), begins.len() as u64 + 6, "-:|\n| reader | takes a piece |\n", 5.8);
+        assert_eq!(now.iter().map(text).collect::<String>(), "-:|\n");
+        assert_eq!(flow.waits(id), "| reader | takes a piece |\n");
+        flow.out();
+        // It never overtakes what stands before it.
+        let (more, next) = (say(&mut flow, (thing, id), 99, "And more. ", 6.0), ItemId::new());
+        assert!(more.is_empty() && flow.take(HERE, vec![items(thing, 3, next, begins)], 6.0).is_empty());
+        assert!(say(&mut flow, (thing, next), begins.len() as u64, "---|---:|\n", 6.0).is_empty());
+    }
+
     /// Its next answer begins with a short piece, and what is known of its pauses is no reason to wait for that.
     #[test]
     fn the_first_word_of_the_next_answer_waits_for_nothing() {
