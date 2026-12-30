@@ -1,0 +1,74 @@
+//! Where and as what a helper on another computer ran: its engine there writes it down, and it is the same on both.
+
+use super::{people::guest, *};
+use nova_desk::{Desk, HERE};
+
+/// A window that got all that this one heard, at the computer itself.
+fn window(seat: &Seat) -> Desk {
+    let mut desk = Desk::open([], 0, [0; 16]);
+    desk.link(HERE);
+    seat.heard.iter().for_each(|down| desk.hear(HERE, down.clone()));
+    desk
+}
+
+fn started_as(it: &Thing) -> Vec<Option<&str>> {
+    it.ran.iter().map(|it| it.pick.model.as_deref()).collect()
+}
+
+/// It begins there, gets another model there, and both engines are started anew. Both windows say the same of it all the time.
+#[tokio::test]
+async fn both_computers_say_the_same_of_where_a_helper_ran_and_as_what() {
+    let (mut it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    let id = helper(&mut near, it.boss, "Count").await.id;
+    let first = until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await.ran;
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(&*first[0].host.name, "Desk", "the engine that ran it wrote it down");
+    // This model begins only when it finds that file.
+    std::fs::write(it.folders[1].path().join("go"), "").unwrap();
+    asks(&mut near, it.boss, &tool("say", json!({"to": "Count", "words": "say Two", "model": "slow"}))).await;
+    let done = |it: &Thing| !it.busy() && it.line == "Two";
+    let here = until_row(&mut near, id, "it goes on", done).await;
+    let there = until_row(&mut far, id, "it went on there", done).await;
+    assert_eq!((started_as(&here).last(), &here.ran), (Some(&Some("slow")), &there.ran));
+    assert_eq!(here.ran.len(), 2, "{:?}", here.ran);
+    assert_eq!(here.ran[0], first[0], "what was stays");
+
+    for again in [false, true] {
+        if again {
+            it.ends(0);
+            it.ends(1);
+            it.starts(1);
+            it.starts(0);
+            (near, far) = (it.seat(0).await, it.seat(1).await);
+            until_row(&mut near, id, "its row again", done).await;
+            until_row(&mut far, id, "its row there again", done).await;
+        }
+        let (near, far) = (window(&near), window(&far));
+        let says = |desk: &Desk| (desk.where_it_ran(id), desk.ran_as(id));
+        assert_eq!(says(&near), says(&far), "again: {again}");
+        assert_eq!(says(&near).0.unwrap().0, "Desk");
+        assert!(says(&near).1.unwrap().contains(", then "));
+        assert_eq!(near.all_ran_on(it.boss), None, "its boss runs on the other one");
+    }
+}
+
+/// Who is in that session as a guest hears of no computer, no folder and no model of before, on neither of them.
+#[tokio::test]
+async fn a_guest_hears_nothing_of_where_a_helper_elsewhere_ran() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    let id = helper(&mut near, it.boss, "Count").await.id;
+    let row = until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    until_row(&mut far, id, "there too", |it| !it.busy()).await;
+    assert_eq!(row.ran.len(), 1, "the owner has it");
+    let mut ada = guest(&it, &mut near, id).await;
+    ada.until_said("One").await;
+    asks(&mut near, it.boss, &tool("say", json!({"to": "Count", "words": "say Two"}))).await;
+    ada.until_said("Two").await;
+    until_row(&mut ada, id, "the end", |it| !it.busy()).await;
+    let wire = ada.all();
+    for hidden in ["\"ran\"", "\"on\":{", &row.ran[0].host.id.to_string(), &row.ran[0].folder] {
+        assert!(!wire.contains(hidden), "{hidden} in {wire}");
+    }
+}

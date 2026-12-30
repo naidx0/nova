@@ -119,7 +119,18 @@ fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
     }
     let entry = s.window.nova.desk.entry(who[1]).unwrap();
     assert_eq!((entry.on, entry.nick.as_str()), ("Mac mini", "Mini"));
+    // Its computer has its name there too, and nothing over the list says that all of them are here.
+    assert!(s.all(".helpers-where").is_empty());
+    assert_eq!(s.each(".helpers-on .wide-name")[1], "Mac mini");
     s.shot("a-helper-elsewhere");
+    // In a narrow list the name alone says it, and the model keeps its room.
+    s.window.ui.set_viewport(480.0, 900.0, 1.0);
+    s.run(400.0);
+    assert_eq!(s.each(".helpers-on .short-name")[1], "Mini");
+    assert_eq!(s.rect(s.one(".helpers-line .helper-on"))[2], 0.0);
+    s.shot("a-helper-elsewhere-narrow");
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    s.run(400.0);
     turns(&mut s, &[who[1]], 701, |it| it.on = mini(Some(5)));
     s.run(300.0);
     let line = s.window.ui.closest(s.one(".helpers-line .helper-on"), ".helpers-line").unwrap();
@@ -170,6 +181,101 @@ fn a_line_says_who_it_is_and_what_it_does_in_one_word() {
     );
     assert!(lines.iter().all(|it| s.rect(*it)[3] == 38.0));
     assert!(s.all(".helpers textarea").is_empty(), "who wants to say something to all says it to the session");
+}
+
+fn ran(name: &str, model: &str) -> nova_model::Ran {
+    let id = nova_model::HostId(uuid::Uuid::from_u128(name.len() as u128));
+    let (made, version) = (None, String::new());
+    let host = nova_model::Host { id, name: name.into(), system: "windows".into(), laptop: false, made, version };
+    let pick = Pick { agent: "claude".into(), model: Some(model.into()), effort: None };
+    nova_model::Ran { at: 1, host, pick, model: None, folder: "/work/shop".into() }
+}
+
+/// Where they ran is said once over the list while it is one place for all, and by each as soon as it is not.
+#[test]
+fn the_list_says_where_they_ran_once_or_in_each_line() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (of, who) = parts(&mut s, 3);
+    let here = s.window.nova.desk.thing(of).unwrap().ran.clone();
+    assert_eq!(here.len(), 1, "its engine said where it ran");
+    turns(&mut s, &who, 700, |it| it.ran = here.clone());
+    turns(&mut s, &who[..1], 701, done);
+    away(&mut s);
+    assert_eq!(
+        (s.each(".helpers-where"), s.all(".says-where").len()),
+        (vec![format!("All on {}", nova_desk::words::this_one(std::env::consts::OS))], 0)
+    );
+    let (over, first) = (s.rect(s.one(".helpers-where")), s.rect(s.all(".helpers-line")[0]));
+    assert!(over[1] + over[3] <= first[1], "{over:?} over {first:?}");
+    s.still("where-once");
+
+    turns(&mut s, &who[1..2], 702, |it| it.ran = vec![ran("DESKTOP", "claude-opus-5-6")]);
+    turns(&mut s, &who[..1], 703, |it| it.ran = vec![]);
+    away(&mut s);
+    let says = |s: &Screen| s.each(".helpers-on .wide-name");
+    assert_eq!(
+        (s.all(".helpers-where").len(), says(&s)),
+        (0, ["DESKTOP", "MacBook Pro", "Not known"].map(String::from).into())
+    );
+    for wide in [1600.0, 860.0, 480.0, 440.0, 400.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        s.still(&format!("where-each-{wide}"));
+        for line in s.all(".helpers-line") {
+            let mut part = |what: &str| {
+                let all = s.window.ui.query_all_in(line, what).unwrap();
+                let seen: Vec<_> = all.into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.0).collect();
+                assert_eq!(seen.len(), 1, "{wide}: {what}");
+                seen[0]
+            };
+            let (name, on, word) = (part(".helpers-name"), part(".helpers-on > span"), part(".helpers-word"));
+            assert!(name[2] >= 56.0, "{wide}: the name keeps its room: {name:?}");
+            assert!(on[0] >= name[0] + name[2] && on[0] + on[2] <= word[0], "{wide}: {on:?} before {word:?}");
+            let text = s.window.ui.query_all_in(line, ".helpers-on > span > span").unwrap();
+            let cut =
+                text.into_iter().map(|it| s.rect(it)).any(|it| it[2] > 0.0 && it[0] + it[2] > on[0] + on[2] + 0.6);
+            assert!(!cut, "{wide}: cut");
+        }
+    }
+}
+
+/// Right after the update: what is the same for all is said once, and the lines look as they did.
+#[test]
+fn a_list_of_before_says_once_that_nobody_knows_where_they_ran() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    turns(&mut s, &who, 700, done);
+    turns(&mut s, &who, 701, |it| it.ran = vec![]);
+    away(&mut s);
+    let says = |s: &Screen| (s.each(".helpers-where"), s.all(".says-where").len());
+    assert_eq!(says(&s), (vec!["Where they ran is not known".into()], 0));
+    for wide in [1600.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        s.still(&format!("where-nobody-{wide}"));
+    }
+    turns(&mut s, &who[..1], 702, |it| it.ran = vec![ran("DESKTOP", "claude-opus-5-6")]);
+    away(&mut s);
+    assert_eq!((s.all(".helpers-where").len(), s.each(".helpers-on .wide-name").len()), (0, 3));
+}
+
+/// Both stand on its page and in the hover over its line, in the order in which they ran.
+#[test]
+fn after_a_switch_both_models_stand_there_in_order() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 2);
+    let all = || ["claude-opus-5-6", "claude-sonnet-5-6"].map(|it| ran("DESKTOP", it)).to_vec();
+    turns(&mut s, &who[..1], 700, |it| it.ran = all());
+    away(&mut s);
+    let both = "Opus 5.6, then Sonnet 5.6";
+    let title = s.window.ui.attr(s.all(".helpers-line")[0], "title").and_then(|it| it.text().map(|it| it.into_owned()));
+    assert!(title.as_ref().is_some_and(|it| it.contains("Part 1") && it.contains(both)), "{title:?}");
+    chooses(&mut s, "Part 1");
+    assert_eq!(s.says(".helpers-talk:not(.bye) .helpers-head .helpers-model"), both);
+    s.still("ran-as-both");
 }
 
 /// With forty at work nobody presses forty times. The way stands behind the last line, and only while more than one is at work.
@@ -622,7 +728,12 @@ fn pictures_of_those_who_help() {
                 };
             });
         }
-        for ground in [Ground::Night, Ground::Ultra, Ground::Black] {
+        // One ran elsewhere and was switched, and of one nobody knows it.
+        turns(&mut s, &who[1..2], 1100, |it| {
+            it.ran = vec![ran("DESKTOP", "claude-opus-5-6"), ran("DESKTOP", "claude-sonnet-5-6")];
+        });
+        turns(&mut s, &who[2..3], 1101, |it| (it.mark, it.ran) = (Mark::Seen, vec![]));
+        for ground in Ground::ALL {
             crate::looks_tests::wears(&mut s, ground);
             let look = ground.key();
             for (wide, high) in [(1440.0, 900.0), (860.0, 800.0), (480.0, 800.0)] {

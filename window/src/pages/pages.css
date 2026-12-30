@@ -99,6 +99,14 @@
 .page-makes-steps { display: flex; flex-direction: column; gap: 6px; color: var(--words3); font: var(--second); }
 .page-makes-steps .now { color: var(--words); }
 .page-makes .page-sign-acts { justify-content: flex-end; }
+/* Where nothing is filled in: under its switch, each on one line. */
+.fills { margin-bottom: 8px; }
+.fills-not { display: flex; flex-direction: column; }
+.fills-not > .fills-title { margin: 6px 0 2px; color: var(--words3); }
+.fills-not > .act { align-self: flex-start; gap: 14px; margin-left: -10px; }
+.fills-one > .fills-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fills-one b { font-weight: inherit; }
+.fills-says { margin-left: 8px; color: var(--words3); }
 .plug-site-icon { display: block; width: 16px; height: 16px; margin: 1px; border-radius: 3px; }
 
 .bring-first { display: flex; align-items: center; justify-content: center; gap: 4px; padding-top: 12px; }

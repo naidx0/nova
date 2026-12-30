@@ -9,12 +9,14 @@ use crate::{
     changes::{self, Diary},
     decisions, errands, foreign, goals, health, inside,
     inside::Inside,
-    jobs, library, made, memory, own, place, rooms, routines, skills, tools, waiting, whereabouts, windows, words,
+    jobs, library, made, memory, own,
+    pieces::Pieces,
+    place, rooms, routines, skills, tools, waiting, whereabouts, windows, words,
 };
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
     Answer, Ask, AskId, AskKind, AskState, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER, Item,
-    ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Rev, Rights, Row, RunId, SHORTENED, Said, Sent, Soon,
+    ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Rev, Rights, Row, RunId, SHORTENED, Said, Sent, Soon,
     Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account, says_nothing,
     times::BEAT,
     tools::{NAMED, is_for},
@@ -262,6 +264,13 @@ impl Attempt {
         Self { id: item.id, rev: item.rev }
     }
 
+    /// The same one, when nothing but whom it is for has changed since: "Send now" and a switch can come at the same moment.
+    fn follows(self, w: &Write) -> Result<Self> {
+        let moved = w.kept::<(Rev, Rev)>(MOVED, self.id.0)?.filter(|it| (it.0..=it.1).contains(&self.rev));
+        let Some((_, rev)) = moved else { return Ok(self) };
+        Ok(w.item(self.id)?.filter(|it| it.rev == rev).map_or(self, |it| Self::of(&it)))
+    }
+
     fn waiting(self, w: &Write, pick: &Pick) -> Result<Option<Item>> {
         let Some(item) = w.item(self.id)?.filter(|it| it.rev == self.rev) else { return Ok(None) };
         let Body::Said(Said { sent: Sent::Waiting, pick: Some(who), .. }) = &item.body else { return Ok(None) };
@@ -293,6 +302,8 @@ enum Next {
     Late,
     /// A turn that nobody asked for has said nothing for a while.
     Nobody,
+    /// What was to be read now was handed over, and had its time.
+    Unread,
 }
 
 /// Whose turn runs in the program, as far as it said.
@@ -338,6 +349,9 @@ struct Running {
     steers: Vec<Attempt>,
     /// The person wants this message to go now, and whether it is on its way into the turn.
     now: Option<(Attempt, bool)>,
+    /// Until when each of those may be read without leaving the step that runs. Another one that is to go now, or somebody who
+    /// is to take over, changes nothing about that.
+    reads: Vec<(Attempt, Instant)>,
     /// The turn is stopped so that this is read, and not by the person.
     cut_for: Option<ItemId>,
     /// In a turn that nobody asked for and that said no word: since when nothing new began, and whether a message may wait
@@ -360,10 +374,14 @@ struct Running {
     spent: Option<Spent>,
     /// How long only the model was at work, up to that moment.
     writes: (Duration, Instant),
+    /// How it sends, where somebody wants to know.
+    pieces: Option<Pieces>,
 }
 
 /// Keep the queue boundary until the worker or a restarted host ends this run.
 const STOP_RUN: &str = "stop_run";
+/// The first and the last version of a message that waits, between which only whom it is for has changed. Kept at it.
+const MOVED: &str = "moved";
 
 pub(super) fn stopping(w: &Write, run: RunId) -> Result<bool> {
     Ok(stop_boundary(w, run)?.is_some())
@@ -561,6 +579,10 @@ pub fn shortens(w: &mut Write, thing: ThingId) -> Result<()> {
 
 /// One whose program is dead says so at once.
 const GONE: Duration = Duration::from_secs(1);
+/// So long a program has to read what it is to read now, from when it has it or from when the person says so. An agent that can
+/// move a long command behind its turn needs about a second for that, and then the command goes on. After it the turn is
+/// stopped, also when no step holds the words up and the model only thinks or writes: now means now.
+const READS: Duration = Duration::from_millis(1500);
 pub const RECEIPT: Duration = Duration::from_secs(5);
 
 const ANSWER: &str = "The answer to that begins:";
@@ -841,7 +863,12 @@ pub fn waits_for(w: &mut Write, thing: ThingId, who: &Pick) -> Result<bool> {
         {
             pick.clone_from(who);
             any = true;
+            let (id, had) = (item.id, item.rev);
+            let from = w.kept::<(Rev, Rev)>(MOVED, id.0)?.filter(|it| it.1 == had).map_or(had, |it| it.0);
             w.put_item(item)?;
+            if let Some(now) = w.item(id)? {
+                w.keep(MOVED, id.0, Some(&(from, now.rev)))?;
+            }
         }
     }
     Ok(any)
@@ -950,8 +977,16 @@ fn fills(w: &mut Write, thing: ThingId, fill: Fill) -> Result<()> {
 
 /// Which model it really is: the person may have left that to the program. In a room there are many.
 pub fn answers(w: &mut Write, thing: ThingId, who: Pick) -> Result<()> {
-    let it = w.thing(thing)?.filter(|it| it.is_thread() && it.answers.as_ref() != Some(&who));
-    it.map_or(Ok(()), |it| w.put_thing(Thing { answers: Some(who), ..it }))
+    let Some(is) = w.thing(thing)?.filter(Thing::is_thread) else { return Ok(()) };
+    let mut it = is.clone();
+    // One that just started says it for the turn that comes, and what ran before was another.
+    if let Some(model) = who.model.as_ref().filter(|it| !it.is_empty())
+        && (it.inside || w.turn(thing)?.is_some())
+    {
+        it.runs_with(model, w.now);
+    }
+    it.answers = Some(who);
+    if it == is { Ok(()) } else { w.put_thing(it) }
 }
 
 /// The model that this one runs with now.
@@ -1102,6 +1137,9 @@ impl Worker {
     async fn let_go_and_say(&mut self) {
         let (host, thing) = (self.host.clone(), self.thing);
         let was = host.left_by(thing).await;
+        if self.is_wanted() {
+            return;
+        }
         let Some(live) = &self.live else { return };
         let label = host.label_of(&live.agent);
         let Some(session) = self.lets_go() else { return };
@@ -1135,11 +1173,16 @@ impl Worker {
                 return Instant::now() + host.limits.wakes;
             }
         }
-        // To ask takes a moment, and meanwhile somebody can have come, or it can have begun by itself.
-        if self.orders.is_empty() && self.live.as_ref().is_some_and(|live| live.session.events.is_empty()) {
+        if self.live.is_some() && !self.is_wanted() {
             self.let_go();
         }
         Instant::now()
+    }
+
+    /// To ask the system takes a moment, and meanwhile somebody can have come, or the program can have begun by itself.
+    fn is_wanted(&self) -> bool {
+        crate::loops::held(&self.host, "rests", || self.thing.to_string());
+        !self.orders.is_empty() || self.live.as_ref().is_some_and(|live| !live.session.events.is_empty())
     }
 
     /// The same for somebody who waits until it is gone: see `Session::ends`.
@@ -2272,6 +2315,7 @@ impl Worker {
         let shortens = matches!(what, What::Shorten).then_some(turn.run);
         let own = matches!(what, What::Own);
         let message = if let What::Message(item, said, pick) = what { Some((item, *said, pick)) } else { None };
+        let folder = self.live.as_ref().map(|it| it.folder.display().to_string()).unwrap_or_default();
         let claimed = host.write(Keep::Disk, |w| {
             if shortens.is_some() {
                 return Ok(true);
@@ -2293,6 +2337,16 @@ impl Worker {
             windows::over(w, self.thing, false)?;
             if let Some(mut it) = w.thing(self.thing)? {
                 it.at_it = who.as_ref().map(accounts::plain);
+                if let Some(pick) = it.at_it.clone() {
+                    // What its program said since the last turn counts for this one. What was known before may be of another.
+                    let said =
+                        it.answers.as_ref().filter(|said| said.agent == pick.agent).and_then(|it| it.model.clone());
+                    let known = it.ran.iter().rev().find_map(|it| it.model.clone());
+                    it.runs(Ran { at: w.now, host: host.me.clone(), pick, model: None, folder: folder.clone() });
+                    if let Some(model) = said.filter(|said| !said.is_empty() && known.as_ref() != Some(said)) {
+                        it.runs_with(&model, w.now);
+                    }
+                }
                 if who.as_ref().is_some_and(switched) {
                     it.answers = None;
                 }
@@ -2386,6 +2440,7 @@ impl Worker {
         // Only a turn that answers takes them. One that shortens the memory leaves them for the next.
         let steers = if handed.is_some() { std::mem::take(&mut self.early) } else { vec![] };
         let first = self.first.filter(|it| steers.contains(it)).map(|it| (it, false));
+        let pieces = Pieces::of(&host.folder, of_account(&agent).0);
         let mut t = Running {
             run: turn.run,
             agent,
@@ -2408,6 +2463,7 @@ impl Worker {
             diary,
             steers,
             now: first,
+            reads: vec![],
             silent: own.then(|| (Instant::now(), true)),
             thinks: false,
             thought: None,
@@ -2419,6 +2475,7 @@ impl Worker {
             plan: None,
             spent: None,
             writes: (Duration::ZERO, Instant::now()),
+            pieces,
         };
         crate::loops::held(&host, "hands", || self.thing.to_string());
         let why = loop {
@@ -2428,7 +2485,8 @@ impl Worker {
                 .silent
                 .filter(|it| it.1 && t.stopped.is_none() && t.asks.is_empty())
                 .map(|(since, _)| since + host.limits.nobody);
-            let next = tokio::select! {
+            let reads = t.reads.iter().map(|it| it.1).min();
+            let mut next = tokio::select! {
                 biased;
                 order = self.orders.recv() => Next::Order(order.unwrap_or(Order::Leave)),
                 room = live.session.tell.reserve(), if !t.tell.is_empty() => {
@@ -2459,6 +2517,9 @@ impl Worker {
                                 }
                                 room.send(tell);
                             });
+                            // One that did not go was changed since it was put here, and is looked at again at once.
+                            let until = Instant::now() + if goes { READS } else { Duration::ZERO };
+                            t.reads.iter_mut().filter(|it| Some(it.0) == attempt).for_each(|it| it.1 = until);
                             // Stop or Delete committed before its order arrived: never leave it as Starting.
                             if !goes && says && let Some((item, run)) = t.message.take() {
                                 let gone = host
@@ -2493,8 +2554,12 @@ impl Worker {
                 event = live.session.events.recv() => Next::Event(event),
                 () = sleep_until(limit) => Next::Late,
                 () = sleep_until(nobody.unwrap_or(limit)), if nobody.is_some() => Next::Nobody,
+                () = sleep_until(reads.unwrap_or(limit)), if reads.is_some() => Next::Unread,
             };
             t.passes();
+            if let Next::Order(Order::Now(attempt) | Order::Steer(attempt)) = &mut next {
+                *attempt = host.write(Keep::Soon, |w| attempt.follows(w)).unwrap_or(*attempt);
+            }
             if let Next::Order(Order::Now(attempt) | Order::Steer(attempt)) = &next
                 && self.priority(*attempt).is_none()
                 && !(matches!(next, Next::Order(Order::Now(_))) && self.has(*attempt).is_some())
@@ -2605,14 +2670,7 @@ impl Worker {
                 }
                 Next::Order(Order::Now(attempt)) => {
                     host.let_calls_go(self.thing);
-                    if self.reads_now(&mut t, attempt) {
-                        continue;
-                    }
-                    (self.first, t.now) = (Some(attempt), Some((attempt, false)));
-                    if !t.steers.contains(&attempt) {
-                        t.steers.push(attempt);
-                    }
-                    self.steer(&mut t);
+                    self.goes_now(&mut t, attempt);
                 }
                 Next::Order(Order::Steer(attempt)) => {
                     host.let_calls_go(self.thing);
@@ -2636,6 +2694,16 @@ impl Worker {
                 Next::Order(Order::Leave) => {
                     self.leaves();
                     return true;
+                }
+                Next::Unread => {
+                    let had = t.reads.extract_if(.., |it| it.1 <= Instant::now()).collect::<Vec<_>>();
+                    for (attempt, _) in had {
+                        let is = host.write(Keep::Soon, |w| attempt.follows(w)).unwrap_or(attempt);
+                        // It never got there, and still waits.
+                        if !self.reads_now(&mut t, attempt) && self.priority(is).is_some() {
+                            self.goes_now(&mut t, is);
+                        }
+                    }
                 }
                 Next::Nobody => {
                     let waits = |i: &Item| matches!(&i.body, Body::Said(said) if said.sent == Sent::Waiting);
@@ -2699,6 +2767,9 @@ impl Worker {
             return true;
         }
         let mut ended = t.ended(why);
+        if let Some(pieces) = t.pieces.take() {
+            pieces.ends();
+        }
         if let Some(diary) = t.diary.take() {
             ended.wrote = diary.ends().await;
         }
@@ -2946,8 +3017,14 @@ impl Worker {
                     w.change_thing(thing, |it| it.again = at.filter(|_| it.line == line))
                 })?;
             }
-            Event::Words { part, more } => self.grow(t, ('w', part), &more)?,
-            Event::Thought { part, more } => self.grow(t, ('t', part), &more)?,
+            Event::Words { part, more } => {
+                t.pieces.iter_mut().for_each(|it| it.comes("words", more.chars().count()));
+                self.grow(t, ('w', part), &more)?
+            }
+            Event::Thought { part, more } => {
+                t.pieces.iter_mut().for_each(|it| it.comes("thought", more.chars().count()));
+                self.grow(t, ('t', part), &more)?
+            }
             Event::Says(part) => {
                 if let Some(id) = t.parts.remove(&('t', part)) {
                     host.write(Keep::Soon, |w| {
@@ -3467,7 +3544,10 @@ impl Worker {
                     key = format!("{id}:{}", attempt.rev);
                 }
                 t.tell.push_back((Tell::Steer { key, text: skills + &text.now(), files }, Some(attempt)));
-                t.now.iter_mut().filter(|it| it.0 == attempt).for_each(|it| it.1 = true);
+                if now {
+                    t.now = Some((attempt, true));
+                    t.reads.push((attempt, Instant::now() + READS));
+                }
             }
         }
         if let Some((attempt, false)) = t.now {
@@ -3512,14 +3592,54 @@ impl Worker {
     }
 
     /// What was handed over last of the message that this names, when it was so already. Named while it still waited it goes
-    /// its usual way, also when a receipt of an earlier time is still out.
+    /// its usual way, also when a receipt of an earlier time is still out. It may have been handed over since it was named.
     fn has(&self, now: Attempt) -> Option<(String, Attempt)> {
         let all = self.live.as_ref()?.steering.iter().filter(|(_, it)| it.attempt.id == now.id && !it.helper);
         let (key, it) = all.max_by_key(|(_, it)| it.attempt.rev)?;
-        (it.attempt.rev < now.rev && self.priority(now).is_none()).then(|| (key.clone(), it.attempt))
+        let there = |w: &mut Write| {
+            let item = w.item(now.id)?;
+            Ok(item.is_some_and(|it| matches!(it.body, Body::Said(said) if said.sent == Sent::Starting)))
+        };
+        let since = it.attempt == now && self.host.write(Keep::Soon, there).unwrap_or(false);
+        (since || it.attempt.rev < now.rev && self.priority(now).is_none()).then(|| (key.clone(), it.attempt))
     }
 
-    /// The person wants it read now that its program has. One that can give it back says first whether it read it, and
+    /// "Send now": it goes into the turn, or that is stopped for it.
+    fn goes_now(&mut self, t: &mut Running, attempt: Attempt) {
+        if self.reads_soon(t, attempt) {
+            return;
+        }
+        // It is on its way there already, and goes once.
+        if t.tell.iter().any(|it| it.1 == Some(attempt) && matches!(it.0, Tell::Steer { .. })) {
+            (self.first, t.now) = (Some(attempt), Some((attempt, true)));
+            t.reads.push((attempt, Instant::now() + READS));
+            return;
+        }
+        (self.first, t.now) = (Some(attempt), Some((attempt, false)));
+        if !t.steers.contains(&attempt) {
+            t.steers.push(attempt);
+        }
+        self.steer(t);
+        // It was changed in the middle of that, so it is looked at again at once.
+        if t.stopped.is_none() && t.now.is_none_or(|it| it.0 != attempt) {
+            t.reads.push((attempt, Instant::now()));
+        }
+    }
+
+    /// The person wants it read now that its program has. It gets the same time as if it had been said just before that. False
+    /// when it has no such message.
+    fn reads_soon(&mut self, t: &mut Running, now: Attempt) -> bool {
+        let Some((key, attempt)) = self.has(now) else { return false };
+        let asked = self.live.as_ref().and_then(|live| live.steering.get(&key)).is_none_or(|it| it.back || it.now);
+        // A second press does not begin the time again.
+        if !asked && t.stopped.is_none() && !t.reads.iter().any(|it| it.0 == attempt) {
+            (self.first, t.now) = (Some(attempt), Some((attempt, true)));
+            t.reads.push((attempt, Instant::now() + READS));
+        }
+        true
+    }
+
+    /// It had its time, and nobody knows whether it was read. One that can give it back says first whether it read it, and
     /// any other is stopped at once: what it had not read then goes first. False when it has no such message.
     fn reads_now(&mut self, t: &mut Running, now: Attempt) -> bool {
         let Some((key, attempt)) = self.has(now) else { return false };
@@ -3559,7 +3679,7 @@ impl Worker {
         let mut all = self.live.iter_mut().chain(&mut self.aside);
         let Some(it) = all.find_map(|live| live.steering.get_mut(key)) else { return Ok(()) };
         let (attempt, run) = (it.attempt, it.run);
-        if let Some(t) = turn.filter(|t| t.now == Some((attempt, true))) {
+        if let Some(t) = turn.filter(|t| it.now || t.now == Some((attempt, true))) {
             t.stops_for(attempt.id);
         }
         if !std::mem::take(&mut it.back) {
@@ -3577,7 +3697,8 @@ impl Worker {
     /// A refusal goes back in the queue only while the turn runs or after it went well.
     fn steered(&mut self, key: &str, got: Got, replay: Option<RunId>, turn: Option<&mut Running>) -> Result<bool> {
         let mut all = self.live.iter_mut().chain(&mut self.aside);
-        let Some(Steering { attempt, run, back, helper, .. }) = all.find_map(|live| live.steering.remove(key)) else {
+        let Some(Steering { attempt, run, back, now, helper, .. }) = all.find_map(|live| live.steering.remove(key))
+        else {
             return Ok(false);
         };
         let (id, mut then) = (attempt.id, None);
@@ -3603,6 +3724,13 @@ impl Worker {
             }
             let held = w.thing(self.thing)?.is_some_and(|it| it.waiting.holds(id));
             let sent = if held && matches!(got, Got::Not) { Sent::Waiting } else { sent };
+            // Somebody else was chosen while it was here: what waits is for that one, and it waits again.
+            if sent == Sent::Waiting
+                && let Some(Body::Said(over)) = w.unfinished(self.thing)?.into_iter().find(takes_over).map(|it| it.body)
+                && let Body::Said(said) = &mut item.body
+            {
+                said.pick = over.pick;
+            }
             if held && matches!(got, Got::Read) {
                 waiting::was_read(w, self.thing, &item)?;
             }
@@ -3631,13 +3759,16 @@ impl Worker {
             }
             return Ok(true);
         }
-        if self.first == Some(attempt) {
-            self.first = matches!(&saved.body, Body::Said(s) if s.sent == Sent::Waiting).then(|| Attempt::of(&saved));
-            if let Some(t) = turn.filter(|t| t.run == run && t.now == Some((attempt, true))) {
-                t.now = None;
-                if self.first.is_some() {
-                    t.stops_for(attempt.id);
-                }
+        let waits = matches!(&saved.body, Body::Said(s) if s.sent == Sent::Waiting);
+        let first = self.first == Some(attempt);
+        if first {
+            self.first = waits.then(|| Attempt::of(&saved));
+        }
+        // It was asked for it because its time was over: that counts, also when another one is to go now since then.
+        if let Some(t) = turn.filter(|t| t.run == run && (now || first && t.now == Some((attempt, true)))) {
+            t.now.take_if(|it| *it == (attempt, true));
+            if waits {
+                t.stops_for(attempt.id);
             }
         }
         Ok(true)
@@ -3778,6 +3909,10 @@ fn background_call(host: &Arc<Host>, live: &mut Live, thing: ThingId, part: &str
     let report = call.report_exit.filter(|_| matches!(call.state, CallState::Done | CallState::Failed));
     let text = report
         .map(|code| format!("Your command ended with exit code {code}."))
+        .or_else(|| {
+            let how = call.result.strip_prefix("Stopped").filter(|_| call.unheard && call.is_by_the_clock());
+            how.map(|how| format!("Your command was stopped{how}. It did not fail."))
+        })
         .or_else(|| unknown.then(|| "Your command ended. Exit status unknown.".to_owned()))
         .or_else(|| unseen.then(|| nova_model::COMMAND_UNSEEN.to_owned()))
         .map(|line| format!("{line}\n{}", crate::commands::named(&call.target)));

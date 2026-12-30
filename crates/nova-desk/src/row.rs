@@ -409,7 +409,7 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             })
         }
         Body::Call(call) => Is::Work(Line {
-            result: if call.state == CallState::CutOff && !was_stopped(call) {
+            result: if call.state == CallState::CutOff && !was_stopped(call) && !call.is_by_the_clock() {
                 words::CUT_OFF
             } else if call.is_in_nova()
                 || call.changes.is_some() && words::lines_of(call).is_none()
@@ -551,7 +551,9 @@ fn in_story<'a>(line: &mut Line<'a>, item: &'a Item, over: bool) {
     }
     match &item.body {
         // Its program did not say how it ended. The turn did not wait for more.
-        Body::Call(call) if over && call.state == CallState::CutOff && call.tool != Tool::Agent => {
+        Body::Call(call)
+            if over && call.state == CallState::CutOff && call.tool != Tool::Agent && !call.is_by_the_clock() =>
+        {
             (line.result, line.verb) = ("", words::verb(&call.tool, CallState::Done));
         }
         Body::Call(call) if crate::story::failed(item) => {

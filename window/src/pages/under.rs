@@ -14,7 +14,7 @@ use std::ptr::addr_of_mut;
 use std::sync::OnceLock;
 
 use windows::Win32::Foundation::{HWND, POINT, S_OK};
-use windows::Win32::Graphics::Direct3D11::{D3D11_BOX, ID3D11Texture2D};
+use windows::Win32::Graphics::Direct3D11::{D3D11_BOX, ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::DirectComposition::{
     DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, DCompositionCreateDevice, IDCompositionDevice,
     IDCompositionSurface, IDCompositionTarget, IDCompositionTarget_Impl, IDCompositionVisual,
@@ -52,6 +52,7 @@ struct Lies {
     window: isize,
     room: Room,
     wall: Wall,
+    card: ID3D11Device,
     /// It lets through what lies under its picture.
     through: bool,
     /// It has another surface for its pictures, and so many have to go there first. What the kit hangs up is shown at once,
@@ -116,6 +117,11 @@ pub fn shows(window: isize) {
         // SAFETY: the device of this thread.
         let _ = unsafe { room.device.Commit() };
     }
+}
+
+/// What draws this window. The signs that lie over its picture are made with it.
+pub fn card(window: isize) -> Option<ID3D11Device> {
+    in_window(window, |it| it.card.clone())
 }
 
 /// This window closes, and others stay.
@@ -210,14 +216,14 @@ impl Tree {
         unsafe {
             let (all, pages) = (device.CreateVisual()?, device.CreateVisual()?);
             // The kit made its device ready for this call, so nothing else draws on it now.
-            let wall = wall(device)?;
+            let (wall, card) = wall(device)?;
             all.AddVisual(&wall.is, true, None)?;
             all.AddVisual(&pages, true, &wall.is)?;
             target.SetRoot(&all)?;
             let through = in_window(window, |it| it.through).unwrap_or(false);
             leaves(window);
             let room = Room { device: device.clone(), pages: pages.clone() };
-            ROOMS.with_borrow_mut(|all| all.push(Lies { window, room, wall, through, held: 0 }));
+            ROOMS.with_borrow_mut(|all| all.push(Lies { window, room, wall, card, through, held: 0 }));
             Ok(Self { _target: target.clone(), all, pages, picture: RefCell::default() }.into())
         }
     }
@@ -263,14 +269,16 @@ pub fn has_ground(window: isize) {
     }
 }
 
-unsafe fn wall(device: &IDCompositionDevice) -> Result<Wall> {
+unsafe fn wall(device: &IDCompositionDevice) -> Result<(Wall, ID3D11Device)> {
     // SAFETY: fresh objects of this device, drawn on while nobody else does.
     unsafe {
         let is = device.CreateVisual()?;
-        let mut dots = vec![];
+        let (mut dots, mut card) = (vec![], None);
         for grey in Ground::ALL.map(page_ground) {
             if dots.iter().all(|it: &(u8, _)| it.0 != grey) {
-                dots.push((grey, dot(device, grey)?));
+                let (dot, of) = dot(device, grey)?;
+                dots.push((grey, dot));
+                card = Some(of);
             }
         }
         is.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR)?;
@@ -280,11 +288,12 @@ unsafe fn wall(device: &IDCompositionDevice) -> Result<Wall> {
         is.SetTransform(&large)?;
         let wall = Wall { is, dots };
         wall.shows(nova_pages::ground())?;
-        Ok(wall)
+        Ok((wall, card.ok_or(windows::Win32::Foundation::E_FAIL)?))
     }
 }
 
-unsafe fn dot(device: &IDCompositionDevice, grey: u8) -> Result<IDCompositionSurface> {
+/// Also the graphics card that it was drawn with.
+unsafe fn dot(device: &IDCompositionDevice, grey: u8) -> Result<(IDCompositionSurface, ID3D11Device)> {
     // SAFETY: as for the wall that it is for.
     unsafe {
         let dot = device.CreateSurface(1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_IGNORE)?;
@@ -302,6 +311,6 @@ unsafe fn dot(device: &IDCompositionDevice, grey: u8) -> Result<IDCompositionSur
         let colour = [grey, grey, grey, 255];
         gpu.GetImmediateContext()?.UpdateSubresource(&drawn, 0, Some(&room), colour.as_ptr().cast(), 4, 0);
         dot.EndDraw()?;
-        Ok(dot)
+        Ok((dot, gpu))
     }
 }

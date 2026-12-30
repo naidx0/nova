@@ -644,7 +644,19 @@ impl Device {
 		// `shared.immediate`.
 		drop(guard);
 		if let Some(drawable) = present {
-			surface::present(shared, &drawable)?;
+			// Nova: see `beside`. The system takes a picture only once it is drawn, and the rest at once.
+			let mut beside = super::beside::take(drawable.window());
+			if !beside.is_empty() {
+				self.wait_idle();
+			}
+			beside
+				.iter_mut()
+				.filter_map(|it| it[0].take())
+				.for_each(|does| does());
+			let presented = surface::present(shared, &drawable);
+			let after = beside.iter_mut().filter_map(|it| it[1].take()).collect();
+			super::beside::once_shown(after, drawable.shown());
+			presented?;
 		}
 		Ok(())
 	}

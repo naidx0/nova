@@ -11,7 +11,7 @@ use std::{
     process::{Command, exit},
     sync::mpsc::{Receiver, RecvTimeoutError, channel},
     thread::{sleep, spawn},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The folder of the sign-in that it was started with, and whether somebody is in. Nothing: the first one.
@@ -702,6 +702,34 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
                 while !matches!(wait(fake, lines), Some(In::Stop) | None) {}
                 return fake.end(End::Stopped);
             }
+        }
+        // Its command takes so many seconds. It reads what was said meanwhile when that is through, or moved, as real ones do.
+        step if step.starts_with("step ") => {
+            let ends = Instant::now() + Duration::from_secs(step[5..].parse().unwrap_or(1));
+            fake.starts("job", &Did::Test);
+            let mut heard = false;
+            loop {
+                let next = match lines.recv_timeout(ends.saturating_duration_since(Instant::now())) {
+                    Ok(line) => fake.hear(line),
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
+                match next {
+                    Some(In::Steer(_)) => {
+                        heard = true;
+                        fake.queues();
+                    }
+                    Some(In::TakenBack) => heard = false,
+                    Some(In::Behind) => break,
+                    Some(In::Stop) => return fake.end(End::Stopped),
+                    _ => {}
+                }
+            }
+            fake.ends("job", &Did::Test);
+            if heard {
+                fake.takes();
+            }
+            say(fake, "read");
         }
         "steer" | "late" => {
             say(fake, "one");

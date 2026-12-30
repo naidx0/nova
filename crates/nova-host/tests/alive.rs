@@ -238,6 +238,34 @@ async fn an_agent_that_is_about_to_wake_is_not_let_go() {
     asks.until(Stays::Leaves).await;
 }
 
+/// It rested long enough and is about to go when somebody writes to it. That is for the program that is there: it does not end
+/// under the message, and nobody waits for a new one. Both ways out: as nobody looks at it, and after its whole rest.
+#[tokio::test]
+async fn an_agent_that_is_written_to_as_it_is_about_to_go_stays() {
+    let ms = Duration::from_millis;
+    let long = Duration::from_secs(60);
+    for (unseen, idle) in [(ms(600), long), (long, ms(600))] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+        let limits = Limits { unseen, idle, wakes: ms(100), again: ms(100), ..Limits::default() };
+        let _host = Here::with(folder.path(), &[&a], limits);
+        let mut w = Window::open(folder.path());
+        let (thing, mut p) = worked(&mut w, &mut programs).await;
+        std::fs::write(folder.path().join("holds-rests"), thing.to_string()).unwrap();
+        while !folder.path().join("held-rests").exists() {
+            w.wait(5).await;
+        }
+        w.look_at(thing).await;
+        w.say(thing, "and now?").await;
+        w.wait(100).await;
+        std::fs::remove_file(folder.path().join("holds-rests")).unwrap();
+        p.answer("Here.").await;
+        w.ended(thing, 2).await;
+        assert!(programs.none(), "nobody had to begin anew");
+        assert_eq!(w.notes(thing), [""; 0]);
+    }
+}
+
 /// Where memory is short only the two that were used last stay ready, and for a minute. Not the one that somebody looks at,
 /// and none that left something running. With room again there are five, and for as long as ever.
 #[tokio::test]

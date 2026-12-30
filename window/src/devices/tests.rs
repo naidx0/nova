@@ -722,3 +722,55 @@ fn setup_here_starts_on_the_paired_computer_and_keeps_the_local_draft() {
     let session = b.window.nova.here().unwrap();
     a.until("the session ran there", |s| s.window.nova.desk.thing(session).is_some());
 }
+
+/// Two talks of a real other computer, and a press in each on a file that lies only there, one right after the other. The first
+/// press was forgotten with the second.
+#[test]
+fn files_that_two_talks_there_name_each_come_beside_their_own() {
+    let book = MemoryLookup::new();
+    let mut a = screen("Desk", &book);
+    let mut talks = vec![];
+    for it in ["One", "Two"] {
+        if !talks.is_empty() {
+            a.press("#new-tab");
+        }
+        a.say(&format!("say {it}"));
+        a.until("its answer", |s| s.says(".pane.on .answer").contains(it));
+        talks.push(a.window.nova.here().unwrap());
+    }
+    let there = tempfile::tempdir().unwrap();
+    let lies = nova_model::files::real(there.path()).unwrap();
+    // More than one piece goes over the line.
+    let notes = format!("# Notes\n\nMilk first.\n\n{}", "One more line of the notes.\n\n".repeat(20_000));
+    std::fs::write(lies.join("notes.md"), notes).unwrap();
+    std::fs::write(lies.join("table.md"), "# Table\n\nTea second.\n").unwrap();
+
+    let (mut b, _) = joined(&mut a, &book);
+    b.until("the question", |s| !s.all("#yes-no").is_empty());
+    b.press("#yes-no");
+    b.run(400.0);
+    b.press("#settings-close");
+    b.until("both talks", |s| talks.iter().all(|it| s.window.nova.desk.thing(*it).is_some()));
+    for (talk, file) in talks.iter().zip(["notes.md", "table.md"]) {
+        b.window.nova.act(|d| d.go(nova_desk::View::Thing(*talk)));
+        let path = lies.join(file).to_string_lossy().replace('\\', "/");
+        assert!(crate::files::open(&mut b.window.nova, *talk, &path, false));
+    }
+    b.until("the file of the talk in front", |s| s.says(".file-room").contains("Tea second."));
+    assert!(b.says(".file-line").contains("on Desk"), "{}", b.says(".file-line"));
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(talks[0])));
+    b.until("the file of the other one", |s| s.says(".file-room").contains("Milk first."));
+    for (talk, file) in talks.iter().zip(["notes.md", "table.md"]) {
+        b.window.nova.act(|d| d.go(nova_desk::View::Thing(*talk)));
+        let d = &b.window.nova.desk;
+        let beside: Vec<_> = d
+            .tab()
+            .unwrap()
+            .panes()
+            .iter()
+            .filter_map(|it| d.thing(it.view.thing()?)?.kind.file())
+            .filter_map(|it| Some(it.rsplit('/').next()?.to_owned()))
+            .collect();
+        assert_eq!(beside, [file]);
+    }
+}
