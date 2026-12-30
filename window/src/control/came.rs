@@ -28,7 +28,7 @@ use stencil_window::system::{OpenDialog, Pick};
 use super::goes::{self, LEARNS, LETTERS, READS, READS_MAIL};
 use super::row::{Entry, can, just, switch_line};
 use super::table::{self, Is};
-use super::{At, Mine, Only, Page, change, connect, connected, inbox, sifts, visit};
+use super::{At, Mine, Only, Page, beside, change, connect, connected, inbox, sifts, visit};
 use crate::clock;
 use crate::float::Under;
 use crate::moving;
@@ -469,7 +469,11 @@ pub fn leads(nova: &mut Nova, on: Option<HostId>, lead: Option<Lead>) {
     });
 }
 
-fn back(doc: &mut Document, at: NodeId) -> NodeId {
+fn back(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    // Beside a session it leads to the lines in the same place, and a cross closes all of it.
+    if beside::session(nova).is_some() {
+        return ui!(retain doc, at => <button class="icon mail-back" title="Back, Escape" aria-label="Back" on:click={press(|n| change(n, |page, _| page.closes()))}><i:{Icon::ArrowLeft}/></button>);
+    }
     ui!(retain doc, at => <button class="icon mail-back" title="Close, Escape" aria-label="Close" on:click={press(|n| change(n, |page, _| page.closes()))}><i:{Icon::X}/></button>)
 }
 
@@ -488,7 +492,7 @@ pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeI
             } else if let Some(id) = pull {
                 <div>{|doc: &mut Document, at| pulled(doc, at, nova, page, id)}</div>
             } else if let Some(asks) = asks {
-                <div class="mail-bar"><span class="mail-from"></span><div>{|doc: &mut Document, at| table::ways(doc, at, nova, Is::Asks(asks), "open")}</div><span>{|doc: &mut Document, at| back(doc, at)}</span></div>
+                <div class="mail-bar"><span class="mail-from"></span><div>{|doc: &mut Document, at| table::ways(doc, at, nova, Is::Asks(asks), "open")}</div><span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span></div>
                 <div class="need-place">{|doc: &mut Document, at| inbox::one(doc, at, nova, page, asks)}</div>
             }
         </div> }
@@ -510,7 +514,7 @@ fn bar(doc: &mut Document, at: NodeId, nova: &Nova, it: &One) -> NodeId {
         } else {
             <div>{|doc: &mut Document, at| table::ways(doc, at, nova, Is::Talk(id), "open")}</div>
         }
-        <span>{|doc: &mut Document, at| back(doc, at)}</span>
+        <span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span>
     </div>)
 }
 
@@ -696,7 +700,7 @@ fn pulled(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, id: Decision
     ui!(retain doc, at => <div>
         if !matches!(page.open, Some(At::Talk(_))) {
             <div class="mail-bar">
-                <span>{|doc: &mut Document, at| back(doc, at)}</span>
+                <span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span>
                 <span>{|doc: &mut Document, at| logo(doc, at, "github", Kind::Service, "")}</span><span class="mail-from fades">{&card.from}</span>
                 <span>{|doc: &mut Document, at| { can(doc, at, "there", "Open in GitHub", move |n| _ = table::goes_to(n, About::Need(Need::Decision(id)))) }}</span>
             </div>

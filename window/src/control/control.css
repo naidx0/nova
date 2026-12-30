@@ -816,3 +816,36 @@
 @container pane (max-width: 480px) {
   .mail-row:not(.here) > .mail-acts { display: none; }
 }
+
+/* The same beside a session: over its box, and in its side. It has one head, and its lines have all the rest. */
+.centre.inbox.small { flex-direction: column; align-items: stretch; }
+.small-head { flex: none; display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 6px 0 14px; }
+.small-name { font: var(--name); color: var(--words); }
+.small-many { margin-left: 4px; font: var(--second); color: var(--words3); }
+.act.bare#came-new { flex: none; height: 24px; margin-left: 8px; font: var(--second); color: var(--ask-words); }
+/* The sign of the list, for the other side. */
+.small-place .ico { transform: scaleX(-1); }
+.small .mail-in { padding: 0 14px 14px; }
+.small .mail-goes-back { order: -1; }
+.small .mail-bar { gap: 6px; }
+.small .mail-list { padding-bottom: 6px; }
+/* Over the box it is as high as what is in it, and at most half of the talk. What is more scrolls, in the lines and in what is read. */
+.over-inbox :is(.centre.inbox, .inbox-page, .inbox-all, .mail, .mail-table, .mail-side) { height: auto; min-height: 0; flex: 0 0 auto; }
+.over-inbox .mail { display: block; }
+.over-inbox :is(.mail-list, .mail-open) { height: auto; max-height: calc(var(--half, 400px) - 48px); overflow-y: auto; }
+.over-inbox .mail-side { width: auto; background: none; box-shadow: none; transition: none; }
+.over-inbox .mail-side.bye { display: none; }
+.over-inbox .inbox-bar { bottom: 8px; }
+.over-inbox :is(.need-paper, .need-editor textarea) { background: var(--chosen); }
+.small .need-editor textarea { margin-bottom: 12px; }
+.small .need-editor { padding-bottom: 12px; }
+/* Its lines go by the room of the session. What is read has all of the glass, however wide that is. */
+.over-inbox .mail-reads > .mail-table { display: none; }
+.over-inbox .mail-side .table-edge { display: none; }
+@container pane (min-width: 1100px) {
+  .over-inbox .mail:not(.mail-reads) { --cols: 20px 120px minmax(0, 1fr) var(--when); }
+  /* A line that asks keeps the most of its words. */
+  .over-inbox .mail-acts:has(> .act) .mail-ways .act:not([data-does="give"]) { width: 34px; padding: 0; justify-content: center; }
+  .over-inbox .mail-acts:has(> .act) :is(.mail-ways .act:not([data-does="give"]) .mail-way > span, .mail-ways kbd) { display: none; }
+  .over-inbox .mail-acts:has(> .act) .mail-ways .act:not([data-does="give"]) .mail-way .ico { display: block; }
+}

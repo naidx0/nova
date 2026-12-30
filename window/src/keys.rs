@@ -94,8 +94,8 @@ pub fn listen(doc: &mut Document) {
                 return;
             }
             return hand(doc, move |n| {
-                // It ends no turn: the agent hears that the window was taken.
-                if key.name == "escape" && windows::escape(n) {
+                // It ends no turn: the agent hears that the window was taken. Nor does what closes the Inbox beside it.
+                if key.name == "escape" && (windows::escape(n) || control::beside::escape(n)) {
                     return;
                 }
                 let stops = from.filter(|_| !n.desk.escape_closes());
@@ -175,6 +175,9 @@ pub fn does(nova: &mut Nova, key: DeskKey) {
     let command = nova_desk::command(key);
     if command == Some(Command::Nova) {
         return reach::come(nova);
+    }
+    if command == Some(Command::Inbox) {
+        return control::beside::come(nova);
     }
     let was = nova.desk.front();
     if !nova.act(|d| d.press(key)) {

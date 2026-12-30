@@ -633,6 +633,8 @@ impl Nova {
             let words = match front {
                 View::Changes(thing) => changes::page_id(thing),
                 View::Helpers(of) => return helpers::focus(doc, nova, of),
+                View::Inbox(_) if control::beside::has_keys(doc) => return,
+                View::Inbox(_) => return control::inbox(doc),
                 View::Trace(thing) => crate::talk::trace::page_id(thing),
                 View::Plan(thing) => nova.see::<plans::Plans>().rests(thing),
                 view if files::of(nova, view).is_some_and(|it| files::draws(nova, it)) => {

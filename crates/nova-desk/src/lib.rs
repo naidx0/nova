@@ -1939,7 +1939,8 @@ impl Desk {
             | View::Changes(thing)
             | View::Windows(thing)
             | View::Trace(thing)
-            | View::Helpers(thing) => {
+            | View::Helpers(thing)
+            | View::Inbox(thing) => {
                 self.go(View::Thing(thing));
                 self.stand_beside(thing, view, true);
                 if view == View::Changes(thing) {
@@ -2215,7 +2216,7 @@ impl Desk {
     /// What goes out of the side of a session is opened again as a closed tab is.
     pub(crate) fn can_reopen(&mut self, view: View) {
         let of = self.places.tab_of(view).and_then(|tab| self.whose_side(tab, tab.pane_of(view)?));
-        if let Some(of) = of.filter(|_| !matches!(view, View::New(_))) {
+        if let Some(of) = of.filter(|_| !matches!(view, View::New(_) | View::Inbox(_))) {
             self.places.closed_tool(view, View::Thing(of), self.now);
         }
     }
@@ -2625,7 +2626,8 @@ impl Desk {
     pub fn run(&mut self, command: Command) {
         match command {
             Command::New(strip) => drop(self.new_tab(strip)),
-            Command::Control => self.go(View::Control),
+            // The window has a place for it beside a session, and that is no matter of the desk.
+            Command::Control | Command::Inbox => self.go(View::Control),
             Command::Settings if self.over() == Over::Settings => self.put_over(Over::Nothing),
             Command::Settings => self.put_over(Over::Settings),
             Command::Waiting => self.go_on_waiting(),
@@ -3274,6 +3276,12 @@ impl Desk {
         }
         // Where there is room for one only, the one with the keyboard is seen.
         self.go(view);
+    }
+
+    /// The session at whose side the Inbox stands.
+    pub fn inbox_beside(&self) -> Option<ThingId> {
+        let of = |view| if let View::Inbox(of) = view { Some(of) } else { None };
+        self.places.tabs.iter().find_map(|tab| tab.views().into_iter().find_map(of))
     }
 
     /// Under the last words of a turn: when it ended, how long it took, what it wrote and read, and who gave it.

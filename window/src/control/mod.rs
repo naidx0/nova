@@ -8,6 +8,9 @@
 pub mod accounts;
 mod agents;
 pub mod bar;
+pub mod beside;
+#[cfg(test)]
+mod beside_tests;
 pub mod came;
 pub mod connect;
 pub mod connected;
@@ -242,6 +245,10 @@ pub struct Page {
     drops: Vec<What>,
     /// One went elsewhere since the last change.
     left: bool,
+    /// While the person writes beside it: what stood there, and nothing else comes in.
+    held: Option<table::Held>,
+    /// The whole Inbox opens as it is here.
+    stays: bool,
 }
 
 #[derive(Default)]
@@ -697,6 +704,11 @@ pub fn reads(nova: &mut Nova, of: About) {
 pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
     let set = doc.top_layer().and_then(|it| settings_in(doc, it));
     let here = |what: &str| doc.query_all(what).is_ok_and(|all| !all.is_empty());
+    // Beside a session the keys are for it only while it has them. All else is for the talk.
+    let small = set.is_none() && beside::small(doc).is_some();
+    if small && !beside::has_keys(doc) {
+        return false;
+    }
     // Whoever has the keyboard in the list of the window or in the tabs does not mean all letters, and clears none. Where
     // there are no letters all of it is all that one reads, as everywhere.
     let elsewhere = doc.focused().is_some_and(|it| doc.closest(it, ".inbox").is_none());
@@ -747,6 +759,9 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
     }
     if ev.mods.alt {
         let nth = if let Some(Key::Char(c @ '1'..='6')) = ev.key { c as usize - '1' as usize } else { return false };
+        if small {
+            return false;
+        }
         if set.is_none() && !held {
             ev.prevent();
             let only = FIVE.get(nth).copied().unwrap_or(Only::All);
@@ -759,6 +774,8 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         Some(Key::Enter) if focused.is_some() && focused != set => {
             return false;
         }
+        // One step back at a time, and from its lines it closes.
+        Some(Key::Escape) if small && !here(".small :is(.centre-picked, .mail-reads)") => return false,
         Some(Key::Escape) if !here(".centre-picked, .inbox.goes-back, .mail-reads") => {
             return false;
         }
@@ -766,6 +783,7 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         Some(Key::Char(c @ ('1'..='9' | 'X'))) => Key::Char(c),
         Some(Key::Delete | Key::Backspace) if here("#take-all") && !elsewhere => Key::Char('e'),
         Some(Key::Char('/')) if set.is_none() && here("#find-came") => Key::Char('/'),
+        Some(Key::Char(c)) if small && "ag".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
         Some(Key::Char(c)) if "jkezuxls".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
         // Other letters are not for the box that is behind the settings.
         _ => return set.is_some() && matches!(ev.key, Some(Key::Char(_))),
@@ -884,7 +902,7 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
     nova.later(|doc, nova| {
         match settings_in(doc, doc.root()) {
             Some(set) => doc.focus(set),
-            None if nova.desk.front() != View::Control => return,
+            None if !is_seen(nova) => return,
             None => inbox(doc),
         }
         if let Some(row) = drawn(doc, ".centre .here") {
@@ -955,6 +973,16 @@ fn in_table(nova: &mut Nova, key: Key, more: bool) -> bool {
             came::searches(nova);
             return true;
         }
+        (Key::Char('g'), Some(is)) => {
+            beside::gives(nova, is);
+            return true;
+        }
+        (Key::Char('a'), Some(is)) => {
+            beside::answers(nova, is);
+            return true;
+        }
+        // Its places stand only in the whole Inbox.
+        (Key::Char('1'..='9'), _) if !reads && beside::session(nova).is_some() => {}
         // A line says too little to answer it by a number.
         (Key::Char(n @ '1'..='9'), _) if !reads => ways::nth(nova, n as usize - '1' as usize),
         _ => return false,
@@ -1075,6 +1103,11 @@ fn kept(nova: &Nova) -> Option<Only> {
     only.filter(|it| matches!(it, Only::Memory | Only::Library) && nova.desk.front() == View::Control)
 }
 
+/// The Inbox is in sight, whole or beside a session.
+pub fn is_seen(nova: &Nova) -> bool {
+    nova.desk.front() == View::Control || beside::session(nova).is_some()
+}
+
 /// The Inbox, also from these two.
 pub fn front(nova: &mut Nova) {
     let kept = kept(nova).is_some();
@@ -1089,6 +1122,7 @@ pub fn front(nova: &mut Nova) {
 
 /// Before each picture. When the settings closed, nothing is open or half written there any longer.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
+    beside::turn(nova);
     let now = crate::nova::now();
     let (list, only, flush) = {
         let page = nova.see::<Mine>().0.borrow();
@@ -1106,7 +1140,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     }
     // What came in is asked for while it shows.
     let mut came = None;
-    if list == List::Inbox && nova.desk.front() == View::Control {
+    if list == List::Inbox && is_seen(nova) {
         let waits = |page: &Page| page.asks_pull.is_some() || page.is_led(&nova.desk);
         if waits(&nova.see::<Mine>().0.borrow()) {
             change(nova, |_, _| ());
@@ -1148,7 +1182,7 @@ fn settings_in(doc: &Document, at: NodeId) -> Option<NodeId> {
 
 /// Something of these pages changed, like how far a service is that one connects.
 pub fn changed(news: &News) -> bool {
-    news.own::<Mine>() || news.own::<itself::Opened>()
+    news.own::<Mine>() || news.own::<itself::Opened>() || news.own::<beside::Small>()
 }
 
 /// Something in the list Connected waits for a sign-in or a program.
@@ -1186,10 +1220,12 @@ pub fn back(nova: &mut Nova) {
     }
 }
 
-/// Which of the three this is.
+/// Which of them this is.
 #[derive(Clone, Copy, PartialEq)]
 enum Is {
     Inbox,
+    /// The same beside a session, in either of its places.
+    Small,
     Settings,
     /// Beside Nova's talk where there is room, or `over` it.
     Nova {
@@ -1218,9 +1254,19 @@ impl Control {
         Self { at, is: Is::Nova { over }, due: None, due_wall: None, lines: None, said: None }
     }
 
+    /// The Inbox beside a session. It comes and goes between two places, so nothing of the page is left behind here.
+    pub fn small(at: NodeId) -> Self {
+        Self { at, is: Is::Small, due: None, due_wall: None, lines: None, said: None }
+    }
+
     /// The Inbox.
     pub fn new(doc: &mut Document, at: NodeId, nova: &Nova) -> Self {
-        nova.see::<Mine>().0.borrow_mut().leave();
+        {
+            let mut page = nova.see::<Mine>().0.borrow_mut();
+            if !std::mem::take(&mut page.stays) {
+                page.leave();
+            }
+        }
         // Whoever comes by key has the keys on the page, and not on what they had at the left. Nobody is over it yet.
         doc.blur();
         soon(doc, |n| {
@@ -1248,7 +1294,7 @@ impl Area for Control {
         let live = || matches!(self.is, Is::Nova { .. }) && now::changed(news);
         if !live()
             && !news.any(about)
-            && !news.own::<Mine>()
+            && !changed(news)
             && !news.own::<crate::setup::Said>()
             && !news.own::<crate::devices::Devices>()
             && !news.own::<crate::pages::Web>()
@@ -1268,6 +1314,10 @@ impl Area for Control {
                 return;
             }
         }
+        // They lie over it, and what is open is theirs.
+        if self.is == Is::Small && nova.desk.over() == Over::Settings {
+            return;
+        }
         let page = &mut *nova.see::<Mine>().0.borrow_mut();
         self.due = page.turn(&nova.desk, nova.clock);
         self.due_wall = self.due.map(|at| nova.desk.now() + ((at - nova.clock).max(0.0) * 1000.0) as Ms);
@@ -1282,12 +1332,16 @@ impl Area for Control {
                 return;
             }
             Is::Nova { over: false } => return itself::beside(doc, self.at, nova, Some(page)),
-            Is::Inbox => {}
+            Is::Inbox | Is::Small => {}
         }
+        let small = self.is == Is::Small;
+        // The pane at the side says already what it is, and one who listens hears one Inbox.
+        let named = !matches!(beside::at(nova), Some((_, beside::At::Side)) if small);
         let d = &nova.desk;
         ui!(retain doc, self.at =>
-            <div class="centre inbox" class:goes-back={page.goes_back(d)} tabindex="-1" role="region" aria-label="Inbox">
-                <div class="rail-side">{|doc: &mut Document, at| ways::draw(doc, at, nova, page)}</div>
+            <div class="centre inbox" class:small={small} class:goes-back={page.goes_back(d)} tabindex="-1" role={named.then(|| "region".to_owned())} aria-label={named.then(|| "Inbox".to_owned())}
+                on:click={move |doc: &mut Document, _: &mut Event| if small { soon(doc, |n| n.later(beside::takes_keys)) }}>
+                if small { <div>{|doc: &mut Document, at| beside::head(doc, at, nova, page)}</div> } else { <div class="rail-side">{|doc: &mut Document, at| ways::draw(doc, at, nova, page)}</div> }
                 <div class="inbox-page">
                 if page.mail { <div class="inbox-all">{|doc: &mut Document, at| table::draw(doc, at, nova, page)}</div> } else {
                     <div class="inbox-all centre-scroll scrolls soft-end" role="tabpanel" aria-label="Inbox">
@@ -1316,8 +1370,11 @@ impl Area for Control {
     }
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
-        if matches!(self.is, Is::Inbox)
-            && let Some(list) = self.lines.filter(|list| doc.items_pending(*list))
+        if self.is == Is::Small {
+            beside::fit(doc, nova, self.at);
+        }
+        if matches!(self.is, Is::Inbox | Is::Small)
+            && let Some(list) = self.lines.filter(|list| doc.is_attached(*list) && doc.items_pending(*list))
         {
             let page = nova.see::<Mine>().0.borrow();
             if page.mail {

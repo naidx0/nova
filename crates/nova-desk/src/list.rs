@@ -664,6 +664,7 @@ impl Desk {
             View::Windows(_) => plain(words::WINDOWS),
             View::Trace(_) => plain(words::TRACE),
             View::Helpers(_) => plain(words::HELPERS),
+            View::Inbox(_) => plain(words::CONTROL),
             View::Allow(id) => plain(self.server(id).map_or(words::SIGN_IN, |it| &it.name)),
             View::Thing(id) => match of(id) {
                 Some((t, away)) => Look { name: &t.name, sign: self.sign(t, away), kind: Some(&t.kind) },
