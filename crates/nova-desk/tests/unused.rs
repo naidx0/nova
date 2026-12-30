@@ -309,6 +309,9 @@ fn a_session_that_is_settled_by_hand_leaves_the_pages_that_the_person_opened() {
     assert_eq!([stock, mine, its, empty, shell].map(settled), [true, false, true, true, true]);
     assert_eq!(w.app.desk.tab().unwrap().views(), [View::Thing(mine)]);
     assert_eq!(w.app.desk.carrier(mine), None, "it belongs to nobody who is away");
+    // It is a tab as every other, and no side of a session that is gone.
+    let pane = w.app.desk.tab().unwrap().panes()[0].id;
+    assert!(w.app.desk.tab().unwrap().tools(pane).is_empty());
 }
 
 /// The rows at which a talk begins where the person had read.
