@@ -215,10 +215,14 @@ impl Host {
         }
         // Nobody sees it, and it is there for them when they come back.
         let _ = self.change(|w| {
-            let then =
-                crate::acts::perform(w, &Act::Settle { id: thing, settled: true }, Who::Me, self.nova, true, |name| {
-                    self.has(name)
-                })?;
+            let then = crate::acts::perform(
+                w,
+                &Act::Settle { id: thing, settled: true, at: None },
+                Who::Me,
+                self.nova,
+                true,
+                |name| self.has(name),
+            )?;
             Ok(((), then.into_iter().collect()))
         });
         self.look_at_jobs();

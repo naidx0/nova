@@ -482,7 +482,7 @@ impl Desk {
     /// away last is first.
     pub fn put_by(&self) -> Vec<ThingId> {
         let mut all: Vec<ThingId> = self.all_put_by().collect();
-        all.sort_by_key(|id| Reverse(self.thing(*id).map(|t| (t.put_away(), t.touched))));
+        all.sort_by_key(|id| self.thing(*id).map(put_away));
         all
     }
 

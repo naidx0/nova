@@ -702,7 +702,7 @@ async fn the_main_agent_is_always_there_and_stays() {
     assert_eq!((&w.thing(nova).name, &w.thing(nova).kind), (&name, &kind));
     let (id, workspace) = (nova, w.workspace().await);
     let acts = [
-        Act::Settle { id, settled: true },
+        Act::Settle { id, settled: true, at: None },
         Act::Delete { id },
         Act::Rename { id, name: "Other".into() },
         Act::Move { id, workspace },

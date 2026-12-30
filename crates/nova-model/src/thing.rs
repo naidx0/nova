@@ -375,12 +375,24 @@ impl Thing {
         self.settled_at.filter(|_| self.settled).unwrap_or(self.touched)
     }
 
+    /// The press that puts it away or brings it back. The guess of a window and its engine both do exactly this, with the time
+    /// that the press has: their clocks differ, and so do the moments when they hear of it. One that is settled stays where it is.
+    pub fn pressed(&mut self, settled: bool, at: Ms) {
+        let was = self.settled;
+        self.settle(settled);
+        if !self.settled {
+            self.settled_at = None;
+        } else if !was {
+            self.settled_at = Some(at);
+        }
+    }
+
     /// The time goes with the change, whoever makes it. What still happens in one that is settled does not move it.
     pub fn was_settled(&mut self, before: Option<&Self>, now: Ms) {
         self.settled_at = match before {
             _ if !self.settled => None,
             Some(it) if it.settled => it.settled_at.or_else(|| (self.touched != it.touched).then_some(it.touched)),
-            Some(_) => Some(now),
+            Some(_) => self.settled_at.or(Some(now)),
             None => self.settled_at,
         };
     }

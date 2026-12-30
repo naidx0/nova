@@ -124,7 +124,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         4 => Act::Rename { id: thing, name: text() },
         5 => Act::Move { id: thing, workspace },
         6 => Act::Went { id: thing, url: "https://example.com".into(), title: text() },
-        7 => Act::Settle { id: thing, settled: true },
+        7 => Act::Settle { id: thing, settled: true, at: None },
         8 => Act::Delete { id: thing },
         9 => Act::Seen { id: thing },
         10 => {

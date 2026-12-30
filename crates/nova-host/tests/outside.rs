@@ -1037,7 +1037,7 @@ impl Place {
 
     async fn settles(&mut self, talk: &Talk) {
         self.ends(talk).await;
-        self.w.ok(Act::Settle { id: talk.thing, settled: true }).await;
+        self.w.ok(Act::Settle { id: talk.thing, settled: true, at: None }).await;
     }
 
     /// The person said all this in one talk, and put it away.
@@ -1175,7 +1175,7 @@ async fn many_talks_that_i_put_away_at_once_are_looked_at_one_after_the_other() 
     for n in 0..5 {
         let talk = p.says(&format!("Never on day {n}")).await;
         p.ends(&talk).await;
-        all.push(Act::Settle { id: talk.thing, settled: true });
+        all.push(Act::Settle { id: talk.thing, settled: true, at: None });
     }
     p.keeps(json!([{"from": 1, "says": "Never by night.", "all": true}]));
     p.agent.slow.store(60, SeqCst);

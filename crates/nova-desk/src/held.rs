@@ -77,11 +77,11 @@ fn less<K: std::hash::Hash + Eq, V: Ord>(all: &mut HashMap<K, BTreeSet<V>>, of: 
     }
 }
 
-/// The place of a settled one: what was put away last is first. Of several that were with one press each keeps its place.
-pub type PutAway = (Reverse<Ms>, Reverse<Ms>, ThingId);
+/// The place of a settled one: what was put away last is first. When it last worked counts for nothing, because that changes.
+pub type PutAway = (Reverse<Ms>, ThingId);
 
 pub fn put_away(it: &Thing) -> PutAway {
-    (Reverse(it.put_away()), Reverse(it.touched), it.id)
+    (Reverse(it.put_away()), it.id)
 }
 
 impl By {
@@ -240,7 +240,7 @@ impl Rows {
 
     /// What is settled and asks nothing, what was put away last first.
     pub fn settled(&self) -> impl Iterator<Item = &Thing> {
-        self.of(self.by.settled.iter().map(|it| &it.2))
+        self.of(self.by.settled.iter().map(|it| &it.1))
     }
 
     /// Whoever helps this one or goes with it.

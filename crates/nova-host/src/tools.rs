@@ -4018,7 +4018,8 @@ fn bring(w: &mut Write, thing: ThingId, all: Vec<(Wait, Option<Answered>)>) -> R
         texts.push("What they changed lies in their copies. The tool say with take: true, to: all brings all of it into the project.".into());
     }
     let item = ItemId::new();
-    let away = crate::jobs::goes_away(w, thing)?;
+    let goes_away = crate::jobs::goes_away(w, thing)?;
+    let away = w.thing(thing)?.filter(|_| goes_away).map(|it| it.put_away());
     acts::say(w, thing, item, &texts.join("\n\n"), &[], None, Who::Agent(thing), How::Next, |_| true)?;
     let Some(mut said) = w.item(item)? else { return refuse(NoCode::Missing, "The message is gone.") };
     let attempt = crate::turn::Attempt::of(&said);
@@ -4028,9 +4029,9 @@ fn bring(w: &mut Write, thing: ThingId, all: Vec<(Wait, Option<Answered>)>) -> R
         }
         w.put_item(said)?;
     }
-    // The person put it away while its helpers worked. What they bring is heard, and it stays away.
-    if away {
-        w.change_thing(thing, |it| it.settled = true)?;
+    // The person put it away while its helpers worked. What they bring is heard, and it stays away, and where it was.
+    if let Some(at) = away {
+        w.change_thing(thing, |it| it.pressed(true, at))?;
     }
     let chain = w.chain(thing)?;
     w.set_chain(thing, Chain { hops: hops.max(chain.hops), ..chain })?;

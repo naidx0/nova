@@ -681,7 +681,7 @@ async fn a_helper_in_front_is_stopped_and_the_turn_goes_on() {
     assert_eq!((w.thing(it).fares(0), w.ends(it)), (nova_model::Fares::Stopped { failed: false }, vec![Why::Stopped]));
     // "Go on without" is kept by the engine, also for a window that comes later.
     assert!(w.thing(it).undecided());
-    assert_eq!(w.act(Act::Settle { id: it, settled: true }).await, Outcome::Ok);
+    assert_eq!(w.act(Act::Settle { id: it, settled: true, at: None }).await, Outcome::Ok);
     drop(w);
     let mut w = Window::open(folder.path());
     w.look_at(thing).await;

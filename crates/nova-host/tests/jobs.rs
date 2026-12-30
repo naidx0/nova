@@ -121,7 +121,7 @@ impl Place {
     }
 
     async fn settle(&mut self, id: ThingId, settled: bool) {
-        self.w.ok(Act::Settle { id, settled }).await;
+        self.w.ok(Act::Settle { id, settled, at: None }).await;
     }
 }
 
@@ -359,7 +359,7 @@ async fn a_server_that_stops_on_a_full_disk_comes_back_with_undo() {
             let all = std::fs::metadata(&pad).unwrap().len();
             std::fs::File::options().write(true).open(&pad).unwrap().set_len(all - (left << 10)).unwrap();
         }
-        let put = p.w.act(Act::Settle { id: one, settled: true }).await;
+        let put = p.w.act(Act::Settle { id: one, settled: true, at: None }).await;
         if left.is_none() {
             crate::disk::fill(&pad);
         }

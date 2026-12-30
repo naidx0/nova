@@ -300,11 +300,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Disallow { .. }, Row::Thing(thing)) => thing.allowed = false,
         // Whether its title becomes its name, the computer knows.
         (Act::Went { url, .. }, Row::Thing(Thing { kind: Kind::Page { url: at, .. }, .. })) => at.clone_from(url),
-        (Act::Settle { settled, .. }, Row::Thing(thing)) => {
-            let before = thing.clone();
-            thing.settle(*settled);
-            thing.was_settled(Some(&before), at);
-        }
+        (Act::Settle { settled, at: pressed, .. }, Row::Thing(thing)) => thing.pressed(*settled, pressed.unwrap_or(at)),
         (Act::Seen { .. }, Row::Thing(thing)) if thing.mark == Mark::Fresh => thing.mark = Mark::Seen,
         (Act::With { to, .. }, Row::Thing(thing)) => thing.with = *to,
         // Something of it may still run: then the computer says no.
@@ -1083,7 +1079,7 @@ impl Desk {
             Some(from) => {
                 let files = vec![format!("{HELPER}{helper}")];
                 self.generated(from, &nova_model::starts_again(&t.name, failed), files, false);
-                self.act(helper.0, Act::Settle { id: helper, settled: true });
+                self.press_settle(helper, true);
             }
             None => self.go_on(helper, if failed { words::GO_ON_HELPER } else { words::LETS_GO_ON }),
         }
@@ -1354,7 +1350,16 @@ impl Desk {
             self.begin_anew(was);
             self.stale = true;
         }
-        things.into_iter().for_each(|id| self.act(id.0, Act::Settle { id, settled }));
+        things.into_iter().for_each(|id| self.press_settle(id, settled));
+    }
+
+    /// The last press is the last one, whatever the clocks of the computers and of other windows say: its time is behind that
+    /// of all that are settled.
+    pub(crate) fn press_settle(&mut self, id: ThingId, settled: bool) {
+        let last = self.rows.settled().next().into_iter().chain(self.rows.awake().filter(|it| it.settled));
+        let last = last.map(|it| it.put_away().saturating_add(1)).max();
+        let at = Some(last.map_or(self.now, |last| last.max(self.now))).filter(|_| settled);
+        self.act(id.0, Act::Settle { id, settled, at });
     }
 
     /// Changes to the session itself, separate from messages and the draft.

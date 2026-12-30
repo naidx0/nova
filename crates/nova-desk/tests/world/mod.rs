@@ -888,13 +888,9 @@ impl Engine {
                 self.with(id, |t| t.kind = Kind::Thread { pick: Some(pick) })
             }
             Act::Disallow { thing } => self.with(thing, |t| t.allowed = false),
-            Act::Settle { id, settled } => {
+            Act::Settle { id, settled, at } => {
                 let now = self.now;
-                self.with(id, |t| {
-                    let before = t.clone();
-                    t.settle(settled);
-                    t.was_settled(Some(&before), now);
-                })
+                self.with(id, |t| t.pressed(settled, at.unwrap_or(now)))
             }
             Act::Control(DoControl::Later { decision, until }) => match row(&self.file, decision.0) {
                 Some(Fact::Decision(it)) => {
