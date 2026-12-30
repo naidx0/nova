@@ -12390,6 +12390,12 @@ fn an_answer_on_its_way_shows_no_bare_marks() {
         ("With $HOME is se", "With $HOME is se"),
         ("Two:\n-", "Two:"),
         ("Two:\n\n- **one** is\n- **tw", "Two:\n\n- **one** is\n- **tw**"),
+        // A star that begins a line is the point of a list only before a space.
+        ("Two:\n- *", "Two:"),
+        ("Two:\n- *tw", "Two:\n- *tw*"),
+        ("Two:\n* *tw", "Two:\n* *tw*"),
+        ("*Not ye", "*Not ye*"),
+        ("Two:\n* tw", "Two:\n* tw"),
         ("Two:\n1", "Two:"),
         ("Title\n--", "Title"),
         ("| a | b |", ""),
