@@ -661,13 +661,17 @@ fn writes_on(doc: &mut Document, at: NodeId) {
     else {
         return;
     };
-    if wide > 0.0 && !html.trim().is_empty() {
+    // Nobody sees it: then nothing is drawn, and the next word asks again.
+    if wide > 0.0 && !html.trim().is_empty() && in_sight(doc, at) {
         let style = style(doc, at);
         soon(doc, move |n| writes(n, thing, html, style, wide));
     }
 }
 
 fn writes(nova: &mut Nova, thing: ThingId, html: Rc<str>, style: String, wide: f32) {
+    if nova.unseen {
+        return;
+    }
     let tiny = &mut web(nova).tiny;
     if let Some(it) = &mut tiny.writes {
         if it.thing == thing && it.style == style && it.wide == wide && html.starts_with(&*it.html) {
@@ -724,15 +728,13 @@ fn hears_written(nova: &mut Nova, id: PageId, says: &Says) {
         }
         Says::Title(title) => {
             let Some(says) = Shut::read(title).filter(|says| it.busy && says.did == it.n) else { return };
-            let (n, first) = (it.n, it.high == 0.0 || says.high as f32 > it.high);
-            if first {
-                it.high = says.high as f32;
-            }
+            it.high = it.high.max(says.high as f32);
+            let n = it.n;
             after(nova, DRAWN, move |nova| {
                 let post = nova.post();
                 if web(nova).tiny.writes.as_ref().is_some_and(|it| it.id == id && it.n == n && it.busy) {
                     does(nova, "look", |pages| {
-                        pages.still(id, move |bytes| post.send(move |n_| was_drawn(n_, id, n, bytes)))
+                        pages.still(id, move |bytes| post.send(move |nova| was_drawn(nova, id, n, bytes)))
                     });
                 }
             });
@@ -1089,6 +1091,11 @@ fn leaves(doc: &mut Document, at: NodeId) {
 /// picture of how it stands, and with its talk it ends.
 pub fn beat(doc: &mut Document, nova: &Nova) {
     catches_up(doc, nova);
+    // Its answer is whole, stopped, or nowhere to be seen.
+    let writes = seen(nova).tiny.writes.as_ref().map(|it| it.id);
+    if let Some(id) = writes.filter(|_| doc.query_all(".inlay.still-comes").is_ok_and(|all| all.is_empty())) {
+        hand(doc, move |n| writes_no_more(n, id));
+    }
     let mut writes = false;
     for runs in seen(nova).tiny.lives.iter().filter(|it| it.shown && !it.ends) {
         let id = runs.id;
@@ -1602,6 +1609,11 @@ mod tests {
         comes(&mut s, 150);
         assert_eq!(writes(&s).0, 1, "it still draws");
         assert_eq!(s.all(".inlay-use:not([disabled])").len(), 0, "nobody presses in half a page");
+        // The person stops it there.
+        let all = s.one("#on-its-way");
+        s.window.ui.remove(all);
+        s.until("nothing runs for it any more", |s| seen(&s.window.nova).tiny.writes.is_none());
+        assert_eq!(seen(&s.window.nova).closed, [id]);
     }
 
     /// The whole window goes into another look, and the pages with it.
