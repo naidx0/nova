@@ -660,7 +660,9 @@ pub fn perform(
             }
         }
         // See `Host::act`, `Host::do_door` and `Host::do_changes`.
-        Act::Unknown(_) | Act::Door(_) | Act::Changes(_) | Act::AddSkill { .. } | Act::GoOn { .. } => return refuse(NoCode::Invalid, OLD),
+        Act::Unknown(_) | Act::Door(_) | Act::Changes(_) | Act::AddSkill { .. } | Act::GoOn { .. } => {
+            return refuse(NoCode::Invalid, OLD);
+        }
     }
     Ok(None)
 }
@@ -674,6 +676,9 @@ pub fn fits(w: &Write, thing: ThingId, item: ItemId, text: &str, files: &[String
     }
     if w.item(item)?.is_some() {
         return refuse(NoCode::Clash, "This message is already there.");
+    }
+    if let Some(why) = tools::relay::is_over(w, thing)? {
+        return refuse(NoCode::Late, why);
     }
     if text.trim().is_empty() && files.is_empty() {
         return refuse(NoCode::Invalid, "There is nothing to send.");

@@ -70,8 +70,11 @@ async fn the_next_one_does_what_is_missing_and_a_late_answer_changes_nothing() {
     assert!(row.on.is_none() && row.from == Some(it.boss) && row.name.starts_with("Prices"), "{row:?}");
     until(&mut near, "what came of it", |s| came(s, it.boss).iter().any(|it| it.contains("Six"))).await;
     let told = it.told(0);
-    let order = told.split("say ").find(|it| it.contains("One costs 1 euros")).expect(&told);
-    assert!(order.contains("Four costs 4 euros") && !order.contains("Five costs"), "what is there it is told: {order}");
+    let order = told.split("Another helper had this task before you").nth(1).expect(&told);
+    assert!(
+        order.contains("One costs 1 euros") && order.contains("Four costs 4 euros") && !order.contains("Five costs"),
+        "what is there it is told: {order}"
+    );
     let last = came(&near, it.boss).pop().unwrap();
     for (i, name) in ["One", "Two", "Three", "Four"].iter().enumerate() {
         assert_eq!(last.matches(&format!("{name} costs {} euros", i + 1)).count(), 1, "{last}");
@@ -82,17 +85,333 @@ async fn the_next_one_does_what_is_missing_and_a_late_answer_changes_nothing() {
     let (row, items) = stands(&it, old).await;
     assert_eq!(row.stands(0), Fares::Aside, "{row:?}");
     lets_go(&it, 1);
-    until_told(&it, 1, "began").await;
     far.open(old);
     far.until_said("All six are there").await;
     until_row(&mut far, old, "it rests there", |it| !it.busy()).await;
+    quiet(&mut near).await;
     let boss = near.talk().len();
     it.wire.mend();
     until_row(&mut far, old, "it is away there, too", |it| it.settled).await;
-    let more = async { while near.hear().await.is_ok() {} };
-    let _ = timeout(Duration::from_millis(1_500), more).await;
+    quiet(&mut near).await;
     assert_eq!(near.talk().len(), boss, "nobody wakes: {:?}", near.talk());
     assert!(!rows(&near)[&it.boss].busy());
     let (after, talk) = stands(&it, old).await;
     assert_eq!((after.stands(0), &after.line, talk), (Fares::Aside, &row.line, items));
+}
+
+/// Where the work of this one can go on, as the window hears it.
+async fn places(near: &mut Seat, of: ThingId) -> Vec<Place> {
+    let id = near.heard.len() as u64 + 1_000;
+    near.up(&Up::Get { id, get: Get::Places(of) });
+    loop {
+        match near.hear().await.unwrap() {
+            Down::Got { id: is, got: Ok(Got::Places(it)) } if is == id => return it,
+            Down::Got { id: is, got } if is == id => panic!("{got:?}"),
+            _ => {}
+        }
+    }
+}
+
+fn place(all: &[Place], name: &str) -> HostId {
+    all.iter().find(|it| it.name == name).unwrap_or_else(|| panic!("{name} is not in {all:?}")).host
+}
+
+/// How often each part stands in what its session hears.
+fn count(text: &str, words: &str) -> usize {
+    text.matches(words).count()
+}
+
+async fn quiet(seat: &mut Seat) {
+    let more = async { while seat.hear().await.is_ok() {} };
+    let _ = timeout(Duration::from_millis(1_200), more).await;
+}
+
+/// It works here and goes on there. The one that was stopped has its end, and its words into the talk of its session do not
+/// come any more.
+#[tokio::test]
+async fn one_that_works_here_goes_on_at_another_computer() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &tool("start", json!({"name": "Prices", "words": six()}))).await;
+    let old = helper(&mut near, it.boss, "Prices").await.id;
+    near.open(old);
+    until(&mut near, "four are done", |s| answers(s).contains("Four costs")).await;
+    let all = places(&mut near, old).await;
+    assert_eq!(all.iter().map(|it| (&*it.name, &it.why)).collect::<Vec<_>>(), [("Laptop", &None), ("Desk", &None)]);
+    let new = ThingId::new();
+    near.does(Act::GoOn { thing: old, new, on: Some(place(&all, "Desk")) }).await;
+    lets_go(&it, 0);
+    let row = until_row(&mut near, old, "it has ended", |it| !it.busy()).await;
+    assert_eq!((row.stands(0), row.relay.to, row.settled), (Fares::Aside, Some(new), true), "{row:?}");
+    until_row(&mut far, new, "it is there", |_| true).await;
+    let row = until_row(&mut near, new, "it is done there", |it| it.relay.done == 6 && !it.busy()).await;
+    assert_eq!((&*row.on.unwrap().host.name, row.relay.of, row.relay.from), ("Desk", 6, Some(old)));
+    near.open(it.boss);
+    until(&mut near, "what came of it", |s| !came(s, it.boss).is_empty()).await;
+    quiet(&mut near).await;
+    let all = came(&near, it.boss);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!((1..=4).all(|n| count(&all[0], &format!("costs {n} euros")) == 1) && all[0].contains("Six"), "{}", all[0]);
+    assert!(!near.talk().iter().any(|it| it.0 == Some(Who::Agent(old))), "{:?}", near.talk());
+}
+
+/// Two windows, two computers, one moment: the first counts, and the second one is told where it goes on.
+#[tokio::test]
+async fn two_presses_in_one_moment_make_one() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Prices", &six())).await;
+    let old = helper(&mut far, it.boss, "Prices").await.id;
+    until_row(&mut near, old, "it works", |it| it.busy() && !it.line.starts_with("On its way")).await;
+    let desk = place(&places(&mut near, old).await, "Desk");
+    let mut other = it.seat(0).await;
+    let (one, two) = (ThingId::new(), ThingId::new());
+    let (a, b) = tokio::join!(
+        near.act(Act::GoOn { thing: old, new: one, on: None }),
+        other.act(Act::GoOn { thing: old, new: two, on: Some(desk) })
+    );
+    let why = |it: &Outcome| if let Outcome::No(no) = it { Some((no.code, no.words.clone())) } else { None };
+    let refused: Vec<_> = [&a, &b].into_iter().filter_map(why).collect();
+    let [(NoCode::Clash, words)] = &refused[..] else { panic!("{a:?} {b:?}") };
+    let (is, at) = if a == Outcome::Ok { (one, "") } else { (two, " on Desk") };
+    assert_eq!(*words, format!("\"Prices 2\" goes on with this{at}."));
+    let row = until_row(&mut other, old, "it leads there", |it| it.relay.to.is_some()).await;
+    assert_eq!(row.relay.to, Some(is));
+    assert_eq!(helpers(&other, it.boss).len(), 2);
+}
+
+/// The same press comes twice, and the engine ends right behind it. One goes on, and it is told once.
+#[tokio::test]
+async fn a_press_is_done_once_also_when_nova_begins_anew() {
+    let (mut it, mut near, mut far) = Two::new().await;
+    let old = four_of_six(&it, &mut near, &mut far).await;
+    let (id, new) = (ActId::new(), ThingId::new());
+    let act = || Up::Do(Do { id, act: Act::GoOn { thing: old, new, on: None } });
+    near.up(&act());
+    near.up(&act());
+    until_row(&mut near, old, "it is kept", |it| it.relay.to == Some(new)).await;
+    it.ends(0);
+    it.starts(0);
+    let mut near = it.seat(0).await;
+    near.open(it.boss);
+    near.up(&act());
+    until(&mut near, "it is known", |s| s.heard.iter().any(|it| matches!(it, Down::Done { outcome: Outcome::Ok, .. })))
+        .await;
+    until_row(&mut near, new, "it is over", |it| !it.busy()).await;
+    quiet(&mut near).await;
+    assert_eq!(helpers(&near, it.boss).len(), 2);
+    let rows = rows(&near);
+    assert_eq!((rows[&old].relay.to, rows[&old].stands(0)), (Some(new), Fares::Aside));
+}
+
+/// A third one goes on with what the second one left, and its session hears of each part once.
+#[tokio::test]
+async fn a_third_one_has_the_parts_of_both_before_it() {
+    let (it, mut near, mut far) = Two::new().await;
+    std::fs::write(it.folders[0].path().join("goes-on"), "say Five costs 5 euros\nplan +Five, Six\nwait").unwrap();
+    let old = four_of_six(&it, &mut near, &mut far).await;
+    let (second, third) = (ThingId::new(), ThingId::new());
+    near.does(Act::GoOn { thing: old, new: second, on: None }).await;
+    let row = until_row(&mut near, second, "five are done", |it| it.relay.done == 5).await;
+    assert_eq!((row.relay.of, &*row.relay.next), (6, "Six"));
+    std::fs::remove_file(it.folders[0].path().join("goes-on")).unwrap();
+    near.does(Act::GoOn { thing: second, new: third, on: None }).await;
+    let row = until_row(&mut near, third, "all are done", |it| !it.busy() && it.relay.done == 6).await;
+    assert_eq!((&*row.name, row.relay.of), ("Prices 3", 6));
+    until(&mut near, "what came of it", |s| !came(s, it.boss).is_empty()).await;
+    quiet(&mut near).await;
+    let all = came(&near, it.boss);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!((1..=5).all(|n| count(&all[0], &format!("costs {n} euros")) == 1), "{}", all[0]);
+    assert_eq!(count(&all[0], "Six is there"), 0, "it says that itself: {}", all[0]);
+    assert!(all[0].contains("Now there is all: Six"), "{}", all[0]);
+}
+
+/// Nobody wrote down what is finished, so the next one is told that, and reads the talk.
+#[tokio::test]
+async fn without_a_list_the_next_one_is_told_to_look_first() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Letter", "say The letter is written\nwait")).await;
+    let old = helper(&mut far, it.boss, "Letter").await.id;
+    near.open(old);
+    near.until_said("The letter is written").await;
+    let new = ThingId::new();
+    near.does(Act::GoOn { thing: old, new, on: None }).await;
+    let row = until_row(&mut near, new, "it is done", |it| !it.busy()).await;
+    assert_eq!((row.relay.done, row.relay.of), (0, 0));
+    let told = it.told(0);
+    let order = told.split("Another helper had this task before you").nth(1).expect(&told);
+    assert!(
+        order.contains("Nobody wrote down what of it is finished") && order.contains("cannot be taken back"),
+        "{order}"
+    );
+    assert!(order.contains("Agent: The letter is written"), "{order}");
+}
+
+/// What was only called done is missing, and is told as that.
+#[tokio::test]
+async fn a_part_with_nothing_to_show_for_it_is_missing() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    let words = "read a.txt\nplan +One, Two, Three\nread b.txt\nsay Two is blue\nplan +One, +Two, Three\nwait";
+    asks(&mut near, it.boss, &starts("Look", words)).await;
+    let old = helper(&mut far, it.boss, "Look").await.id;
+    near.open(old);
+    until(&mut near, "two are done", |s| {
+        s.items().iter().any(|it| matches!(&it.body, Body::Plan(it) if it.phases[0].steps[1].state == StepState::Done))
+    })
+    .await;
+    let new = ThingId::new();
+    near.does(Act::GoOn { thing: old, new, on: None }).await;
+    until_row(&mut near, new, "it is done", |it| !it.busy() && it.relay.done == 3).await;
+    let told = it.told(0);
+    assert!(told.contains("- One (it called this done, and nobody knows what came of it"), "{told}");
+    assert!(told.contains("- Two: Two is blue") && told.contains("- Three"), "{told}");
+}
+
+/// Whoever speaks to the one that was stopped hears who goes on. It never comes back to life.
+#[tokio::test]
+async fn the_one_that_was_stopped_hears_nobody_any_more() {
+    let (it, mut near, mut far) = Two::new().await;
+    let old = four_of_six(&it, &mut near, &mut far).await;
+    near.does(Act::GoOn { thing: old, new: ThingId::new(), on: None }).await;
+    let no = near.says(old, "say Still there?").await;
+    assert!(matches!(&no, Outcome::No(no) if no.words == "\"Prices 2\" goes on with this."), "{no:?}");
+    asks(&mut near, it.boss, &tool("say", json!({"to": old.0, "words": "say Again"}))).await;
+    until(&mut near, "a no", |s| answers(s).contains("goes on with this")).await;
+    it.wire.mend();
+    until_row(&mut far, old, "stopped there", |it| !it.busy() && it.settled).await;
+    // Brought back into the list it still does nothing.
+    near.does(Act::Settle { id: old, settled: false, at: None }).await;
+    lets_go(&it, 1);
+    quiet(&mut near).await;
+    assert!(!it.told(1).contains("Still there?") && !it.told(1).contains("say Again"));
+    let mut look = it.seat(1).await;
+    look.open(old);
+    look.until_said("Four costs 4 euros").await;
+    quiet(&mut look).await;
+    assert!(!answers(&look).contains("Five costs"), "{}", answers(&look));
+}
+
+/// The one it should go on at is away. The next one says so, and from there it goes on with all that was finished.
+#[tokio::test]
+async fn a_computer_that_is_away_is_said_and_nothing_is_lost() {
+    let (it, mut near, _far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &tool("start", json!({"name": "Prices", "words": six()}))).await;
+    let old = helper(&mut near, it.boss, "Prices").await.id;
+    near.open(old);
+    until(&mut near, "four are done", |s| answers(s).contains("Four costs")).await;
+    let desk = place(&places(&mut near, old).await, "Desk");
+    it.wire.cut();
+    let all = places(&mut near, old).await;
+    assert_eq!(all[1], Place { host: desk, name: "Desk".into(), why: Some("away".into()) });
+    let (second, third) = (ThingId::new(), ThingId::new());
+    near.does(Act::GoOn { thing: old, new: second, on: Some(desk) }).await;
+    let row = until_row(&mut near, second, "it says why", |it| !it.busy()).await;
+    assert_eq!(row.line, "It did not begin on Desk: Desk is away.");
+    assert_eq!((row.relay.done, row.relay.of), (4, 6));
+    near.does(Act::GoOn { thing: second, new: third, on: None }).await;
+    until_row(&mut near, third, "all are done", |it| !it.busy() && it.relay.done == 6).await;
+    it.wire.mend();
+    quiet(&mut near).await;
+    assert!(it.told(1).is_empty(), "nothing begins there later: {}", it.told(1));
+}
+
+/// Stopped while Nova still looks at that computer, it never begins there.
+#[tokio::test]
+async fn a_stop_before_it_begins_there_holds() {
+    let (it, mut near, _far) = Two::new().await;
+    asks(&mut near, it.boss, &tool("start", json!({"name": "Prices", "words": "say One\nwait"}))).await;
+    let old = helper(&mut near, it.boss, "Prices").await.id;
+    until_row(&mut near, old, "it works", |it| it.busy()).await;
+    let desk = place(&places(&mut near, old).await, "Desk");
+    it.wire.cut();
+    let new = ThingId::new();
+    near.does(Act::GoOn { thing: old, new, on: Some(desk) }).await;
+    near.does(Act::Stop { thing: new }).await;
+    let row = until_row(&mut near, new, "it is stopped", |it| !it.busy()).await;
+    assert_eq!(row.line, STOPPED);
+    it.wire.mend();
+    quiet(&mut near).await;
+    assert!(it.told(1).is_empty(), "{}", it.told(1));
+}
+
+/// The step of a plan goes along with its helper, and the plan hears what came of all of it.
+#[tokio::test]
+async fn a_step_of_a_plan_goes_on_with_the_next_one() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    let first = "say One is green\nplan +One, Two\nhold";
+    let steps = json!([
+        {"words": first, "helper": true, "computer": "Desk"},
+        {"words": "say Then this", "helper": true, "computer": "Desk"},
+    ]);
+    asks(&mut near, it.boss, &tool("plan", json!({"title": "Till", "steps": steps}))).await;
+    until(&mut near, "the plan", |s| plan(s).is_some_and(|it| it.steps.len() == 2)).await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy()).await;
+    near.does(Act::Plan(plan(&near).unwrap().start())).await;
+    until(&mut near, "it works", |s| plan(s).unwrap().steps[0].thing.is_some()).await;
+    let old = plan(&near).unwrap().steps[0].thing.unwrap();
+    until_row(&mut far, old, "it is there", |it| it.busy()).await;
+    let mut look = it.seat(0).await;
+    look.open(old);
+    look.until_said("One is green").await;
+    until(&mut look, "its list", |s| s.items().iter().any(|it| matches!(it.body, Body::Plan(_)))).await;
+    it.wire.cut();
+    until_row(&mut near, old, "it is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+    let new = ThingId::new();
+    near.does(Act::GoOn { thing: old, new, on: None }).await;
+    until(&mut near, "both steps are done", |s| plan(s).unwrap().steps.iter().all(|it| it.state == plans::State::Done))
+        .await;
+    let it_is = plan(&near).unwrap();
+    assert!(it_is.steps[0].thing == Some(new) && it_is.steps.iter().all(|it| it.on.is_none()), "{it_is:?}");
+    let told = it.told(0);
+    let next = told.split("This is step 2 ").nth(1).expect(&told);
+    assert!(next.contains("One is green") && next.contains("Two"), "the next step gets all of it: {next}");
+}
+
+/// Its session waits in a call for the answer. The call ends at once with who goes on.
+#[tokio::test]
+async fn a_call_that_waits_is_told_who_goes_on() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Prices", "say Ready")).await;
+    let old = helper(&mut far, it.boss, "Prices").await.id;
+    until(&mut near, "its first answer", |s| came(s, it.boss).len() == 1).await;
+    asks(&mut near, it.boss, &tool("say", json!({"to": old.0, "words": "say One\nwait", "wait": true}))).await;
+    until_row(&mut near, old, "it works", |it| it.busy() && !it.line.starts_with("On its way")).await;
+    near.does(Act::GoOn { thing: old, new: ThingId::new(), on: None }).await;
+    until(&mut near, "the call ends", |s| answers(s).contains("\"Prices 2\" goes on with its work.")).await;
+}
+
+/// Nova is started anew between the stop and the press. What came of the finished parts is read from the disk, and the next
+/// one is asked for what is missing alone.
+#[tokio::test]
+async fn after_a_new_start_only_what_is_missing_is_asked_for() {
+    let (mut it, mut near, mut far) = Two::new().await;
+    let old = four_of_six(&it, &mut near, &mut far).await;
+    near.does(Act::Stop { thing: old }).await;
+    it.ends(0);
+    it.starts(0);
+    let mut near = it.seat(0).await;
+    near.open(it.boss);
+    let new = ThingId::new();
+    near.does(Act::GoOn { thing: old, new, on: None }).await;
+    let row = until_row(&mut near, new, "it is done here", |it| !it.busy() && it.relay.done == 6).await;
+    assert_eq!((row.relay.of, row.on.is_none()), (6, true));
+    let told = it.told(0);
+    let order = told.split("Another helper had this task before you").nth(1).expect(&told);
+    let missing =
+        order.split("This is missing, and it is all that you do").nth(1).expect(order).split("</data").next().unwrap();
+    let missing = missing.split("start fine").next().unwrap();
+    assert!(missing.contains("- Five") && missing.contains("- Six"), "{missing}");
+    assert!(["One", "Two", "Three", "Four"].iter().all(|it| !missing.contains(&format!("- {it}"))), "{missing}");
+    assert!((1..=4).all(|n| count(order, &format!("costs {n} euros")) == 1), "{order}");
+    until(&mut near, "what came of it", |s| !came(s, it.boss).is_empty()).await;
+    quiet(&mut near).await;
+    let all = came(&near, it.boss);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!((1..=4).all(|n| count(&all[0], &format!("costs {n} euros")) == 1), "{}", all[0]);
 }

@@ -1439,6 +1439,8 @@ impl Host {
         if matches!(it.act, Act::Clear) && guest.is_none() {
             self.clear();
         }
+        // An act gives one order, and here there are several: what ends, and what begins.
+        let mut more = vec![];
         let mut core = self.core();
         if let Some(who) = guest
             && !rooms::allows(&mut core.store, who, &it.act)
@@ -1458,6 +1460,11 @@ impl Host {
                     Act::AgentMay { ref agent, .. } => health::chosen(w, it.id, Some(health::about_agent(agent)))?,
                     _ => {}
                 }
+                if let Act::GoOn { thing, new, on } = it.act {
+                    more = tools::relay::goes_on(w, self, (thing, new, on))?;
+                    return Ok(None);
+                }
+                tools::relay::refuses(w, &it.act)?;
                 let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
                 if matches!(it.act, Act::Rights(_) | Act::RightsHere { .. } | Act::AgentMay { .. }) {
                     door::holds_back(w)?;
@@ -1497,10 +1504,13 @@ impl Host {
                     {
                         self.has_heard();
                     }
-                    if let Some((thing, order)) = order {
+                    for (thing, order) in more.into_iter().chain(order) {
                         self.order(&mut core, thing, order);
                     }
                     self.after(&mut core, news);
+                    if matches!(it.act, Act::GoOn { .. }) {
+                        self.answers.notify_waiters();
+                    }
                     if let Act::Answer { ask, answer } = &it.act {
                         self.heard_of_sign_ins(&mut core, *ask, answer);
                     }
@@ -1536,6 +1546,7 @@ impl Host {
             | Get::Seen { .. }
             | Get::File { .. }
             | Get::Folders(_)
+            | Get::Places(_)
             | Get::Bring { .. }
             | Get::Paces
             | Get::Spent { .. }
@@ -1566,6 +1577,7 @@ impl Host {
                 | Get::Shelve { .. }
                 | Get::Inbox(_)
                 | Get::Renew(_)
+                | Get::Places(_)
         );
         if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
             return give(Err(guest::forbidden()));
@@ -1732,6 +1744,9 @@ impl Host {
                     give(got.map(Got::Brought).map_err(why));
                 });
             }
+            Get::Places(thing) => self.spawn(async move {
+                give(host.places_for(thing).await.map(Got::Places).map_err(failed));
+            }),
             Get::Agents => self.spawn(async move { give(Ok(Got::Agents(host.look_at_all(window).await))) }),
             Get::Folders(at) => {
                 tokio::task::spawn_blocking(move || {

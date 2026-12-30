@@ -236,3 +236,101 @@ fn the_session_itself_counts_before_its_copy() {
         assert_eq!(named(&app), None);
     }
 }
+
+/// One line says on which computer it runs and what comes next, what stands in the way, or who goes on with it.
+#[test]
+fn one_line_says_where_a_helper_runs_and_what_comes_next() {
+    use nova_desk::relay::Next;
+    use nova_model::{Relay, STOPPED, Thing};
+    let mut host = Engine::new("PC", 7);
+    host.calm = true;
+    let space = host.space("Shop");
+    let (boss, near, far) = (host.thread(space, "Boss"), host.thread(space, "Near"), host.thread(space, "Far"));
+    let works = Mark::Working { work: Work::Think };
+    host.change(near, |t| (t.from, t.mark) = (Some(boss), works));
+    host.change(far, |t| (t.from, t.mark, t.on) = (Some(boss), works, Some(Box::new(elsewhere("Mac mini")))));
+    let (mut app, mut hosts, mut rng) = (App::new(1, 1), [host], Rng(1));
+    app.settle(&mut hosts, &mut rng);
+    let mut line = |hosts: &mut [Engine; 1], id: ThingId, does: &dyn Fn(&mut Thing)| {
+        hosts[0].change(id, |it| does(it));
+        app.settle(hosts, &mut rng);
+        app.desk.stands_at(id).map(|it| (format!("{} | {}", it.head, it.says), it.next))
+    };
+    let far_as = |done, of, next: &str| Relay { done, of, next: next.into(), ..Relay::default() };
+    assert_eq!(line(&mut hosts, boss, &|_| ()), None);
+    assert_eq!(line(&mut hosts, far, &|_| ()), None, "without a list there is nothing to say");
+    let four = far_as(4, 6, "Five");
+    let it = line(&mut hosts, far, &|it| it.relay = four.clone());
+    assert_eq!(it, Some(("On Mac mini | 4 of 6 done, next: Five".into(), Next::Works)));
+    assert_eq!(line(&mut hosts, near, &|it| it.relay = four.clone()), None, "beside its session it needs no word");
+    let it = line(&mut hosts, near, &|it| it.relay.from = Some(far));
+    assert_eq!(it, Some(("On PC | 4 of 6 done, next: Five".into(), Next::Works)));
+
+    // This one computer has no other, so the one that works here cannot go on elsewhere. That one can come here.
+    let stops = |it: &mut Thing| (it.mark, it.line) = (Mark::Seen, STOPPED.into());
+    assert_eq!(line(&mut hosts, near, &stops), None);
+    let it = line(&mut hosts, far, &|it| it.on.as_mut().unwrap().away = Some(5));
+    assert_eq!(it, Some(("Mac mini is away | 4 of 6 done, next: Five".into(), Next::Elsewhere)));
+    let it = line(&mut hosts, far, &|it| {
+        it.on.as_mut().unwrap().away = None;
+        stops(it);
+    });
+    assert_eq!(it, Some(("Stopped | 4 of 6 done, next: Five".into(), Next::Elsewhere)));
+    let it = line(&mut hosts, far, &|it| it.relay = Relay::default());
+    assert_eq!(it, Some(("Stopped | It kept no list, so the next one looks first".into(), Next::Elsewhere)));
+    assert_eq!(line(&mut hosts, far, &|it| it.settled = true).unwrap().1, Next::Elsewhere);
+    assert_eq!(line(&mut hosts, far, &|it| (it.settled_at, it.without) = (Some(5), true)), None, "it was set aside");
+
+    let it = line(&mut hosts, far, &|it| it.relay.to = Some(near));
+    assert_eq!(it, Some(("Goes on on PC | Near, 4 of 6 done, next: Five".into(), Next::Leads(Some(near)))));
+    let it = line(&mut hosts, far, &|it| it.relay.to = Some(ThingId::new()));
+    assert_eq!(it, Some(("Goes on elsewhere | ".into(), Next::Leads(None))));
+    let it = line(&mut hosts, far, &|it| {
+        it.relay = Relay::default();
+        (it.settled, it.mark, it.line) = (false, Mark::Fresh, "All is there".into());
+    });
+    assert_eq!(it, None, "it is done");
+}
+
+/// The window reaches both computers, so it shows the session where it works. How far it is, that its computer is away and
+/// who goes on with it knows the computer of whoever sent it, and the press goes there.
+#[test]
+fn what_its_sender_knows_of_it_counts_beside_the_session_itself() {
+    use nova_desk::relay::Next;
+    use nova_model::Relay;
+    let mut hosts = [Engine::new("PC", 7), Engine::new("Mac mini", 8)];
+    hosts.iter_mut().for_each(|it| it.calm = true);
+    let (here, there) = (hosts[0].space("Shop"), hosts[1].space("Till"));
+    let (boss, next) = (hosts[0].thread(here, "Boss"), hosts[0].thread(here, "Second"));
+    hosts[0].change(next, |t| t.from = Some(boss));
+    let id = hosts[1].thread(there, "First");
+    let works = Mark::Working { work: Work::Think };
+    hosts[1].change(id, |t| (t.from, t.mark) = (Some(boss), works));
+    let mut copy = hosts[1].things().into_iter().find(|it| it.id == id).unwrap();
+    (copy.name, copy.workspace, copy.on) = ("Copy".into(), here, Some(Box::new(elsewhere("Mac mini"))));
+    copy.relay = Relay { done: 4, of: 6, next: "Five".into(), ..Relay::default() };
+    hosts[0].put(copy.clone());
+    let (mut app, mut rng) = (App::new(2, 1), Rng(1));
+    app.settle(&mut hosts, &mut rng);
+    let line = |app: &App| app.desk.stands_at(id).map(|it| (it.head, it.says, it.next));
+    let far = "4 of 6 done, next: Five".to_owned();
+    assert_eq!(line(&app), Some(("On Mac mini".into(), far.clone(), Next::Works)));
+    assert_eq!(app.desk.thing(id).unwrap().name, "First");
+
+    copy.on.as_mut().unwrap().away = Some(5);
+    hosts[0].put(copy.clone());
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(line(&app), Some(("Mac mini is away".into(), far, Next::Elsewhere)));
+    assert!(app.desk.helpers_of(boss).iter().any(|it| it.thing == Some(id) && it.elsewhere));
+
+    copy.relay.to = Some(next);
+    copy.settled = true;
+    hosts[0].put(copy.clone());
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(line(&app).unwrap().2, Next::Leads(Some(next)));
+    // What still comes from there changes nothing any more.
+    hosts[1].change(id, |t| t.name = "Late".into());
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(app.desk.thing(id).unwrap().name, "Copy");
+    assert_eq!(app.desk.helpers_of(boss).len(), 2);
+}

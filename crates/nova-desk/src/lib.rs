@@ -57,6 +57,7 @@ mod numbered;
 mod own;
 mod places;
 mod plans;
+pub mod relay;
 mod roads;
 mod rooms;
 mod routines;
@@ -472,6 +473,8 @@ enum Asked {
     Bring(Uuid, usize),
     /// What agents said to each other in this work, before this place.
     Hops(ThingId, Option<u64>),
+    /// Where the work of this helper can go on.
+    Places(ThingId),
 }
 
 /// Ids out of the time and the luck the app gave.
@@ -505,6 +508,13 @@ pub struct Desk {
     /// Files on their way to another computer, and where those that arrived lie here.
     gifts: HashMap<Uuid, given::Gift>,
     given: HashMap<String, (usize, String)>,
+    /// Where the work of those in sight can go on, as the engine says, with how all stood when it was asked.
+    goes_to: HashMap<ThingId, ((u64, Vec<Reach>), Option<Vec<nova_model::Place>>)>,
+    /// Of those that work on another computer: which one has the session that sent them, how far it knows them to be, and since
+    /// when it hears nothing from there.
+    sent_far: HashMap<ThingId, (usize, nova_model::Relay, Option<Ms>)>,
+    /// The person lets the work of these go on elsewhere, and is led there.
+    leads: Vec<ThingId>,
     /// The windows of other programs that are lent at this one, as its window says.
     pub lent: Vec<nova_model::Lent>,
     /// Of the last text that was pasted to add a server.
@@ -1031,6 +1041,7 @@ impl Desk {
                 let host = &mut self.hosts[h];
                 if anew {
                     host.named = Some(HashSet::new());
+                    self.sent_far.retain(|_, it| it.0 != h);
                 }
                 (host.since, host.changed) = (host.start.map(|it| Since::heard(it, host.since, rev, anew)), true);
                 host.half |= !host.there;
@@ -1275,11 +1286,16 @@ impl Desk {
         if gone && let Some(named) = &mut self.hosts[h].named {
             named.remove(&id);
         }
-        // The same session as another computer has it: the one on which it works counts, and not a copy of it.
+        self.copy_in(h, id, &row);
+        // The same session as another computer has it: the one on which it works counts, and not a copy of it. Once another
+        // one goes on with its work the copy does, for nothing more comes of it.
         let copied = |row: &Said| matches!(row, Said::Thing(it) if it.on.is_some());
+        let over = |row: &Said| matches!(row, Said::Thing(it) if it.on.is_some() && it.relay.to.is_some());
         let held = self.rows.get(&id).filter(|it| it.h != h && !self.hosts[it.h].over);
-        let itself = held.is_some_and(|it| copied(&it.row)) && !gone && !copied(&row);
-        if held.is_some_and(|it| !copied(&it.row)) && copied(&row) {
+        let itself = held.is_some_and(|it| copied(&it.row) != copied(&row)) && !gone;
+        if held.is_some_and(|it| !copied(&it.row)) && copied(&row) && !over(&row)
+            || held.is_some_and(|it| over(&it.row)) && !copied(&row)
+        {
             if let Some(named) = &mut self.hosts[h].named {
                 named.remove(&id);
             }
@@ -1406,6 +1422,11 @@ impl Desk {
                 // Its group stands in the row of tabs, also when another computer put it there.
                 if a.group != b.group && b.kind.is_site() {
                     self.show(Show::Tabs);
+                }
+                if a.relay != b.relay {
+                    self.told = true;
+                    self.show(Show::Box(thing));
+                    b.from.into_iter().for_each(|of| self.show(Show::Thing(of)));
                 }
                 if a.on != b.on {
                     // Its computer came, went away or has another name, and whom it helps says so too.
@@ -1677,6 +1698,7 @@ impl Desk {
             }
             (Asked::SignIn(_), Ok(_)) => self.say_note("Update Nova on this computer to sign in."),
             (Asked::Hops(work, before), got) => self.letters_came(work, before, got),
+            (Asked::Places(thing), got) => self.places_came(thing, got),
             (Asked::Check(part), got) => self.checked(h, id, part, got),
             (Asked::Whole(thing), got) => {
                 let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) else { return };
@@ -3190,6 +3212,7 @@ impl Desk {
         };
         self.filled(&mut it);
         it.away = self.gone_from(id).filter(|_| it.took.is_none());
+        it.elsewhere = self.can_go_on(id);
         Some(it)
     }
 
@@ -3837,6 +3860,7 @@ impl Desk {
         self.write_drafts(false);
         let typing = std::mem::take(&mut self.typing);
         typing.into_iter().for_each(|about| self.keep_slip(about, false));
+        self.look_at_places();
         self.look_at_letters();
         // The same pull on what was shown gives what is there now: so there was nothing else.
         let edge = self.pulled.take().is_some_and(|(mut was, divider, share)| {

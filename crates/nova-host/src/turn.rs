@@ -3001,12 +3001,16 @@ impl Worker {
                 }
                 self.call(t, part, call)?;
             }
-            Event::Plan(plan) => {
-                let body = Body::Plan(plan);
-                if words::text_size(&body) < LONG {
+            Event::Plan(mut plan) => {
+                if words::plan_size(&plan) < LONG {
                     t.plan = Some(host.write(Keep::Soon, |w| {
                         t.mark(w, thing, Work::Think, None)?;
-                        put(w, thing, t.run, t.plan, body)
+                        // Another one may go on with this, and what came of a part stands before the moment it was done.
+                        let was = tools::relay::last_list(w, thing)?;
+                        nova_model::parts::mark(&mut plan, was.as_ref(), w.last(thing)?);
+                        let item = put(w, thing, t.run, t.plan, Body::Plan(plan))?;
+                        tools::relay::counts(w, thing)?;
+                        Ok(item)
                     })?);
                 }
             }

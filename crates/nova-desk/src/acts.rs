@@ -223,6 +223,7 @@ pub(crate) fn passes(act: &Act) -> bool {
             | Act::NameAnew { .. }
             | Act::Plan(DoPlan::Stop { .. })
             | Act::Know(_)
+            | Act::GoOn { .. }
     )
 }
 

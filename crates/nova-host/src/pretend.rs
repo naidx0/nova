@@ -66,6 +66,9 @@
 //! The address of who is signed in is in a file `whose` beside the log. With a file `refuses` there it opens no old talk, and
 //! gives what is in it as the reason.
 //!
+//! What another helper had begun it goes on with: it plays the file `goes-on` beside the log, or else says of each part that
+//! is missing that it is done.
+//!
 //! Asked which rules cover something, it goes by their words: `"a" means "b"` covers what says a and gives the answer b
 //! (`"ask me"`: the person); any other rule covers what has its first word in it, and gives the first answer. With a file
 //! `gullible` beside the log it does what the thing itself says, as the worst agent would.
@@ -81,6 +84,7 @@ use crate::{
     rooms::SINCE,
     routines::{CUT_OFF, RUN},
     servers::NO_STORE,
+    tools::relay::{GOES_ON, MISSING},
     tools::{CAME, COMPUTER_ABOVE, NAMED_ABOVE, NOVA_ABOVE, SESSIONS_ABOVE, TOOL_ABOVE, WANTS_ROUTINE},
     windows::LENDS,
     words::FOR_NOW,
@@ -957,6 +961,19 @@ fn goal_turn(text: &str) -> Option<usize> {
     }
 }
 
+/// One part after the other, each called done with a word of what came of it, and at the end nothing more.
+fn what_is_missing(text: &str) -> String {
+    let after = text.split_once(MISSING).map_or("", |it| it.1);
+    let names = after.trim_start().lines().map_while(|it| it.strip_prefix("- "));
+    let names: Vec<_> = names.map(|it| it.split(" (it called").next().unwrap_or(it)).collect();
+    let steps = |done: usize| {
+        let all = names.iter().enumerate().map(|(i, it)| format!("{}{it}", if i < done { "+" } else { "" }));
+        all.collect::<Vec<_>>().join(", ")
+    };
+    let parts = names.iter().enumerate().map(|(i, it)| format!("say {it} is there\nplan {}\n", steps(i + 1)));
+    format!("{}say Now there is all: {}", parts.collect::<String>(), names.join(", "))
+}
+
 /// What to play for a message: one from another agent is its words, what it waited for is only repeated.
 fn script(text: &str) -> String {
     let routine = text.contains(WANTS_ROUTINE);
@@ -1041,6 +1058,8 @@ impl Talk {
                 text.starts_with(DONE) || text.starts_with("What you waited for") || text.starts_with("You asked: ");
             let mut text = if text.starts_with(CLASH) {
                 fs::read_to_string(self.log.0.with_file_name("settles")).unwrap_or("say I left it".into())
+            } else if let Some((_, more)) = text.split_once(GOES_ON) {
+                fs::read_to_string(self.log.0.with_file_name("goes-on")).unwrap_or_else(|_| what_is_missing(more))
             } else if let Some(turn) = goal_turn(&text) {
                 let all = fs::read_to_string(self.log.0.with_file_name("goal")).unwrap_or_default();
                 let parts: Vec<_> = all.split("\n---\n").collect();
@@ -1254,7 +1273,7 @@ impl Talk {
                         let state = |i, s| if is_done(i, s) { StepState::Done } else { StepState::Todo };
                         let steps = steps.split(", ").enumerate();
                         let steps = steps
-                            .map(|(i, s)| Step { text: s.trim_start_matches('+').into(), state: state(i, s) })
+                            .map(|(i, s)| Step { text: s.trim_start_matches('+').into(), state: state(i, s), at: None })
                             .collect();
                         Phase { name: name.into(), steps }
                     };

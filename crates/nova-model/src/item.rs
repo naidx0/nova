@@ -374,6 +374,10 @@ pub struct Phase {
 pub struct Step {
     pub text: String,
     pub state: StepState,
+    /// Behind this place of the talk its agent called it done first: what came of it stands before. Nothing also when an
+    /// older engine keeps the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

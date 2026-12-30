@@ -550,9 +550,23 @@ pub enum Get {
         id: Uuid,
         command: String,
     },
+    /// Where the work of this helper can go on, this computer first. The others are asked for it, and that takes a moment.
+    /// Only for the owner.
+    Places(ThingId),
     /// Of a later version. It is refused, and says that this host needs an update.
     #[serde(untagged)]
     Unknown(Value),
+}
+
+/// A computer at which the work of a helper could go on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub host: HostId,
+    /// As the person sees it.
+    pub name: String,
+    /// Why not there, in a few words that stand beside the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// One message from an agent to another.
@@ -608,6 +622,7 @@ pub enum Got {
     /// `Runs` or `Renew` was taken.
     Runs,
     Folders(Folders),
+    Places(Vec<Place>),
     File(FilePiece),
     Joined,
     Older {
