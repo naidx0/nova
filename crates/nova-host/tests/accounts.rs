@@ -191,7 +191,8 @@ async fn nothing_changes_the_account_at_a_limit_but_a_press() {
     w.say(one, "say One\nlimit 60").await;
     w.until("at its limit", |w| w.things[&one].limit.is_some()).await;
     w.until("a card", |w| w.decisions.iter().any(|it| it.source == "trouble" && it.state == Decided::Open)).await;
-    w.say(other, "limit 60").await;
+    // It would wait for the plan of the first one. The person says that it goes all the same.
+    w.say_by_hand(other, "say Two\nlimit 60").await;
     w.ended(other, 1).await;
     w.wait(500).await;
     host.kill_and_start();
