@@ -231,14 +231,15 @@ impl Told {
     }
 
     fn row(&mut self, piece: Piece) -> io::Result<Row> {
+        let other = || io::Error::from(io::ErrorKind::Interrupted);
         let value = match piece {
             Piece::Row(row) => {
                 self.leaves(&row);
                 return Ok(row);
             }
-            Piece::All(value) => value,
+            Piece::All(value) if value.is_object() => value,
+            Piece::All(_) => return Err(other()),
             Piece::Of(id, rev, change) => {
-                let other = || io::Error::from(io::ErrorKind::Interrupted);
                 let (_, was) = self.rows.remove(&id).ok_or_else(other)?;
                 let (Value::Object(mut row), Value::Object(change)) = (serde_json::from_slice(&was)?, change) else {
                     return Err(other());
@@ -388,5 +389,7 @@ mod tests {
         let error = here.row(next(3)).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
         assert!(matches!(Told::default().row(next(4)), Err(it) if it.kind() == io::ErrorKind::Interrupted));
+        let none = Told::default().hear(br#"{"changed":[5,[{"all":"no row"}]]}"#);
+        assert!(matches!(none, Err(it) if it.kind() == io::ErrorKind::Interrupted));
     }
 }
