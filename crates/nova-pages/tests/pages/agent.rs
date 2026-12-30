@@ -869,68 +869,78 @@ fn differ(w: &World, name: &str, one: &(String, [f64; 2]), two: &(String, [f64; 
 /// For one run: whether letters come into a picture on a computer that has too much to do, and what else differs.
 #[cfg_attr(windows, test)]
 fn probe_of_letters_in_a_picture() {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     let (_data, w) = world();
-    let busy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-    for _ in 0..6 {
-        let busy = busy.clone();
-        std::thread::spawn(move || while busy.load(std::sync::atomic::Ordering::Relaxed) {});
+    let (busy, over) = (std::sync::Arc::new(AtomicBool::new(false)), std::sync::Arc::new(AtomicBool::new(false)));
+    for _ in 0..8 {
+        let (busy, over) = (busy.clone(), over.clone());
+        std::thread::spawn(move || {
+            while !over.load(Relaxed) {
+                if !busy.load(Relaxed) {
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+            }
+        });
     }
-    // As the test has it, but with every picture that comes and the step it came in.
-    let mut lasts = vec![];
-    for pass in ["tiger", "lions", "tiger", "lions"] {
+    // Its steps, and each picture with the number of steps that were said before it.
+    let goes = |pass: &str, much: bool| {
         let page = w.open("/shows");
         w.looks(page);
         w.pages.follow(page, true);
-        let began = std::time::Instant::now();
-        w.does(page, &format!(r#"type("Name", "Ada"); type("Password", "{pass}"); press("Show"); pause(0.8); hover("Name"); pause(0.6); hover("Name")"#));
-        let mut order = vec![];
-        let mut all = vec![];
-        for (_, n) in w.news.borrow().iter().filter(|it| it.0 == page) {
-            match n {
-                News::Does(it) => order.push(it.clone()),
-                News::Before { jpeg, size } => {
-                    order.push(format!("PICTURE {}", all.len()));
-                    all.push((jpeg.clone(), *size));
-                }
-                _ => {}
-            }
-        }
-        println!("PROBE order {pass} {:?}: {order:?}", began.elapsed());
-        lasts.push(all.pop().expect("a picture"));
-        // The same page, looked at again and again while the letters stand open.
-        let mut kinds: Vec<((String, [f64; 2]), usize)> = vec![];
-        for _ in 0..12 {
-            w.clear();
-            w.does(page, r#"hover("Name")"#);
+        w.wait(Duration::from_millis(300));
+        w.clear();
+        let hears = |all: &mut Vec<(String, (String, [f64; 2]))>| {
+            let mut step = String::new();
             for (_, n) in w.news.borrow().iter().filter(|it| it.0 == page) {
-                if let News::Before { jpeg, size } = n {
-                    match kinds.iter_mut().find(|it| it.0.0 == *jpeg) {
-                        Some(it) => it.1 += 1,
-                        None => kinds.push(((jpeg.clone(), *size), 1)),
-                    }
+                match n {
+                    News::Does(it) => step.clone_from(it),
+                    News::Before { jpeg, size } => all.push((step.clone(), (jpeg.clone(), *size))),
+                    _ => {}
                 }
             }
+            w.clear();
+        };
+        let (mut all, mut again) = (vec![], vec![]);
+        busy.store(much, Relaxed);
+        let ended = w.run(page, &format!(r#"type("Name", "Ada"); type("Password", "{pass}"); press("Show"); pause(0.8); hover("Name"); pause(0.6); hover("Name")"#)).end;
+        hears(&mut all);
+        for _ in 0..15 {
+            w.run(page, r#"hover("Name")"#);
+            hears(&mut again);
         }
-        println!("PROBE again {pass}: {:?}", kinds.iter().map(|it| it.1).collect::<Vec<_>>());
-        for (n, it) in kinds.iter().enumerate().skip(1) {
-            println!("PROBE again {pass} {n}: {:?}", differ(&w, "again", &kinds[0].0, &it.0));
-            println!("PICTURE again {pass} {n} {}", it.0.0);
-        }
-        lasts.push(kinds.remove(0).0);
+        busy.store(false, Relaxed);
         w.pages.close(page);
-    }
-    busy.store(false, std::sync::atomic::Ordering::Relaxed);
-    let mut odd = 0;
-    for n in 0..lasts.len() {
-        // The last ones of a run of steps against each other, and those of one step against each other.
-        if let Some(it) = differ(&w, "last", &lasts[n % 2], &lasts[n]) {
-            odd += 1;
-            println!("PROBE differs {n}: {it}");
-            println!("PICTURE usual {} {}", n % 2, lasts[n % 2].0);
-            println!("PICTURE odd {n} {}", lasts[n].0);
+        (ended, all, again)
+    };
+    let usual = ["tiger", "lions"].map(|pass| goes(pass, false).2.remove(0).1);
+    println!("PROBE calm: {:?}", differ(&w, "calm", &usual[0], &usual[1]));
+    let (mut many, mut letters) = (0, 0);
+    for round in 0..8 {
+        let pass = ["tiger", "lions"][round % 2];
+        let (ended, all, again) = goes(pass, true);
+        let other = &usual[1 - round % 2];
+        let mut looks = |what: &str, n: usize, it: &(String, [f64; 2])| {
+            many += 1;
+            let Some([left, top, right, bottom]) = apart(&w, other, it) else { return };
+            let field = left < 480.0 && right > 320.0 && top < 192.0 && bottom > 160.0;
+            letters += usize::from(field);
+            println!("PROBE {what} {n} of {pass} differs: {left} {top} {right} {bottom}, touches the field: {field}");
+            println!("PICTURE {what} {n} {}", it.0);
+        };
+        println!("PROBE round {pass} {ended:?}: {:?}", all.iter().map(|it| &it.0).collect::<Vec<_>>());
+        let last = all.len().max(1) - 1;
+        for (n, (step, it)) in all.iter().enumerate().filter(|it| it.1.0 == "Presses Show") {
+            looks(if n == last { "last" } else { "earlier" }, n, it);
+            _ = step;
         }
+        if all.last().is_none_or(|it| it.0 != "Presses Show") {
+            println!("PROBE the last picture is from before the letters stood there");
+        }
+        again.iter().enumerate().for_each(|(n, it)| looks("again", n, &it.1));
     }
-    assert_eq!(odd, 0, "PROBE has something to say");
+    over.store(true, Relaxed);
+    println!("PROBE sum: {many} pictures, {letters} touch the field");
+    panic!("PROBE has ended");
 }
 
 #[cfg_attr(windows, test)]
