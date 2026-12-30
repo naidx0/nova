@@ -3556,7 +3556,7 @@ fn the_block_of_those_who_help_says_what_each_does_now() {
     let at = s.each(".job .helper").iter().position(|it| it.contains("Reading till.ts")).unwrap();
     s.press_with(s.all(".job .helper")[at], PointerButton::Primary);
     s.run(300.0);
-    // Since 28 December it leads to the list of all of them, with this one below it.
+    // Since 28 December it leads to the list of all of them, and since 29 December this one stands in its place.
     assert!(s.window.nova.desk.tab().is_some_and(|it| it.pane_of(nova_desk::View::Helpers(a)).is_some()));
     assert_eq!(s.window.nova.desk.looked_at(a), Some(who[6]));
     // All are over.
@@ -3645,8 +3645,7 @@ fn each_that_helps_has_a_sign_of_its_own_everywhere() {
     let name: String = s.window.nova.desk.thing(who[4]).unwrap().name.chars().take(9).collect();
     s.window.nova.act(|d| d.view_beside(home, nova_desk::View::Helpers(home)));
     s.run(300.0);
-    let all =
-        s.all(".helpers-line .helper").into_iter().find(|it| s.window.ui.text_content(*it).contains(&name)).unwrap();
+    let all = s.all(".helpers-line").into_iter().find(|it| s.window.ui.text_content(*it).contains(&name)).unwrap();
     assert_eq!(ink(&s, all), block[&name]);
     // Whoever only knows which one it is draws the same, and somebody that nobody is yet has none.
     let body = s.window.ui.body();
@@ -3910,17 +3909,6 @@ fn helper_presses(wide: f32) {
     s.press_modified(s.part(row, ".helper-now"), PointerButton::Primary, cmd);
     s.run(300.0);
     behind(&s);
-    assert!(s.all(".helper-did").is_empty());
-    s.press_with(first(&s, ".crew-list .helper"), PointerButton::Primary);
-    s.until("the steps", |s| !s.all(".helper-did").is_empty());
-    s.run(300.0);
-    let open = s.one(".helper-ways [data-does=open]");
-    hits_button(&mut s, open, open);
-    s.press_with(open, PointerButton::Auxiliary);
-    s.run(300.0);
-    behind(&s);
-    assert!(!s.all(".helper-did").is_empty());
-    s.still(&format!("helper-behind-{wide}"));
     s.press(".crew-switch");
     s.over_nothing();
     s.run(400.0);
@@ -3981,11 +3969,10 @@ fn a_helper_keeps_its_sign_and_its_line_from_its_call_to_its_end() {
 }
 
 /// To look at them nobody has to press: the pointer rests on the line, their glass is there, and it goes when the pointer has
-/// left both. A press on one says what it did last, all of it if I want, and leads to its page.
+/// left both. A press on one leads to its talk at once.
 #[test]
-fn the_pointer_on_the_line_shows_who_helps_and_a_press_what_one_did() {
-    let steps: String = (1..=5).map(|n| format!("help h0 run npm run part{n}\n")).collect();
-    let mut s = talk(&format!("{}{steps}wait", many(2).1));
+fn the_pointer_on_the_line_shows_who_helps_and_a_press_leads_to_the_talk_of_one() {
+    let mut s = talk(&format!("{}wait", many(2).1));
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.until("it waits", |s| s.says(".talk-says") == "Waiting for 2 helpers");
     s.over_nothing();
@@ -4007,23 +3994,8 @@ fn the_pointer_on_the_line_shows_who_helps_and_a_press_what_one_did() {
     s.over(line(&s));
     s.run(500.0);
     assert!(there(&s), "one can go into it");
+    let (x, y) = s.middle(line(&s));
     s.press_with(line(&s), PointerButton::Primary);
-    s.until("its last steps", |s| s.all(".helper-did p").len() == 3 && s.says(".helper-did").contains("part5"));
-    assert!(!s.says(".helper-did").contains("part1"));
-    s.press_with(s.all(".helper-ways .act")[0], PointerButton::Primary);
-    s.until("all of them", |s| s.says(".helper-did").contains("part1"));
-    s.run(300.0);
-    s.shot("read");
-    s.over_nothing();
-    s.run(600.0);
-    assert!(!there(&s), "the pointer left it");
-    s.over(s.one(".talk-runs"));
-    s.run(900.0);
-    assert!(there(&s) && s.all(".helper-did").is_empty());
-    s.press_with(line(&s), PointerButton::Primary);
-    s.until("again", |s| !s.all(".helper-did").is_empty());
-    let (x, y) = s.middle(s.one(".helper-ways [data-does=open]"));
-    s.press(".helper-ways [data-does=open]");
     s.until("its page", |s| s.all(".talk").len() == 2 && !s.all(".looks-on").is_empty());
     s.run(600.0);
     s.shot("hover-open");
@@ -4031,7 +4003,7 @@ fn the_pointer_on_the_line_shows_who_helps_and_a_press_what_one_did() {
     assert!(there(&s), "the pointer is still on the glass");
     s.over_nothing();
     s.run(500.0);
-    assert!(!there(&s) && super::crew::read(&s.window.nova).is_none());
+    assert!(!there(&s));
 }
 
 #[test]
@@ -5636,14 +5608,15 @@ fn all_who_help_stand_under_each_other_while_one_watches() {
     // Over its box stands what it does, and in its talk what it was asked and what came of it.
     s.run(300.0);
     assert!(s.says(".looks-now").contains("Done"), "{}", s.says(".looks-now"));
-    // Its name stands on its tab. As a title and in the box it stood there twice more. What kind it is stands in the box.
+    // Since 29 December it comes over the list beside the session, and no press makes a tab of it. Its name stands in the head
+    // there, and nowhere twice. What kind it is stands in the box.
     let hint = s
         .window
         .ui
         .attr(s.one(".looks-on .field"), "placeholder")
         .and_then(|it| Some(it.text()?.into_owned()))
         .unwrap_or_default();
-    assert_eq!((s.says(".tool.on .tool-name"), hint.trim()), ("Check the prices".into(), "Say something"));
+    assert_eq!((s.says(".helpers-talk .helpers-head b"), hint.trim()), ("Check the prices".into(), "Say something"));
     assert!(
         s.all(".helper-head").is_empty() && s.says(".looks-about").contains("Explore"),
         "{}",
@@ -5662,8 +5635,9 @@ fn words_to_a_helper_go_through_its_session() {
     s.goes_to(s.one(".helper"));
     s.until("its talk", |s| !s.all(".looks-on .field").is_empty() && s.says(".bubble").contains("Read all of them."));
     s.run(300.0);
-    // Whose helper it is stands in the box and nowhere else on its page.
-    assert_eq!((s.all(".looks-tell").len(), s.all(".said .from").len()), (1, 0));
+    // The way back to its session stands over it, and the box says that the words go through that.
+    assert_eq!((s.all(".looks-tell, .said .from").len(), s.all(".helpers-back").len()), (0, 1));
+    assert_eq!(s.says(".helpers-passed"), "passed on by the main agent");
     let helper = s.window.nova.desk.helping(session)[0].thing.unwrap();
     s.press(".looks-on .field");
     s.types("Leave out the tea");
@@ -5792,12 +5766,11 @@ fn two_parts_of_the_work_are_a_line_each_and_open_alone() {
     s.until("two lines again", |s| s.all(".crew-glass .helps").len() == 2);
 }
 
-/// "See all" has everybody under each other beside the talk. Since 28 December what matters most stands first, more than eight
-/// have groups, and what one can do with one is done at its line and in its box.
+/// "See all" has everybody under each other beside the talk: who works as they were sent, then who is over, as they were sent.
+/// Since 29 December a line says it in one word, and what one can do with one is done in its talk.
 #[test]
 fn all_who_help_stand_under_each_other_beside_the_talk() {
     let mut s = talk(&format!("{}help h2 fail It ran out of memory.\nhelp h4 done Fine.\nwait", many(9).1));
-    // Wide enough for the list and the one that is looked at.
     s.window.ui.set_viewport(1600.0, 900.0, 1.0);
     // See all appears after the second helper and moves as more arrive. Open the list with all nine in place.
     s.until("one failed and seven still working", |s| {
@@ -5806,28 +5779,15 @@ fn all_who_help_stand_under_each_other_beside_the_talk() {
     s.watch();
     s.until("the way to all of them", |s| s.all("#crew-see").len() == 1);
     s.press("#crew-see");
-    let names = |s: &Screen| s.each(".helpers-line .helper-name .fades");
+    let names = |s: &Screen| s.each(".helpers-name");
     s.until("all of them", |s| names(s).len() == 9);
     s.run(300.0);
-    assert_eq!(s.each(".helpers-group"), ["Failed1", "At work7", "Done1"]);
-    let sent: Vec<_> = [2, 0, 1, 3, 5, 6, 7, 8, 4].map(|it| format!("Look at h{it}.rs")).into();
+    let sent: Vec<_> = [0, 1, 3, 5, 6, 7, 8, 2, 4].map(|it| format!("Look at h{it}.rs")).into();
     assert_eq!(names(&s), sent);
-    assert_eq!(s.each(".helpers-line.on .helper-name .fades"), ["Look at h0.rs"], "the first at work");
-    let row = |s: &Screen, name: &str| {
-        s.all(".helpers-line").into_iter().find(|it| s.window.ui.text_content(*it).contains(name)).unwrap()
-    };
-    let failed = s.window.ui.text_content(row(&s, "h2.rs"));
-    assert!(failed.contains("It ran out of memory.") && failed.contains("Start it again"), "{failed}");
-    let stop = s.window.ui.query_all_in(row(&s, "h0.rs"), ".helper-stop").unwrap()[0];
-    s.over(row(&s, "h0.rs"));
-    s.press_with(stop, PointerButton::Primary);
-    s.until("it has ended", |s| {
-        s.window.nova.desk.helpers_of(thing_of(s)).iter().filter(|it| it.took.is_none()).count() == 6
-    });
-    // Who failed goes on through its session, which alone can send it again.
-    let node = s.window.ui.query_all_in(row(&s, "h2.rs"), "[data-does=\"again\"]").unwrap()[0];
-    s.press_with(node, PointerButton::Primary);
-    s.until("its session has it", |s| s.text().contains("Start it again with the same job."));
+    assert_eq!(s.each(".helpers-word")[7..], ["Failed", "Done"]);
+    assert_eq!(s.each(".helpers-line.broke .helpers-word"), ["Failed"]);
+    s.press_with(s.all(".helpers-line")[7], PointerButton::Primary);
+    s.until("its talk", |s| s.says(".helpers-talk .helpers-head b") == "Look at h2.rs");
 }
 
 /// The session at the left of the list of those who help it.
@@ -6008,6 +5968,59 @@ fn who_failed_within_the_program_stays_after_the_turn() {
     s.until("they are gone", |s| s.each(".answer").iter().any(|it| it.contains("Good.")) && names(s).is_empty());
 }
 
+/// The same helper in the talk: its line has no sign of a failure when one goes on without it, and one within the program starts
+/// again from its own page, where nothing else could say so.
+#[test]
+fn who_was_set_aside_within_the_program_starts_again_from_its_page() {
+    let mut s = talk(&format!("{}help h0 fail The till is shut.\nhelp h1 done Fine.\nsay That is all.", many(2).1));
+    s.watch();
+    s.until("the turn is over", |s| s.says(".helpers-done").contains("1 failed") && s.all(".helps.broke").len() == 1);
+    s.run(300.0);
+    let home = thing(&s);
+    s.press(".crew-glass [data-does=without]");
+    s.run(100.0);
+    assert!(s.says(".helpers-done").contains("1 set aside"), "{}", s.says(".helpers-done"));
+    assert!(s.all(".helpers-done :is(.sign-wrong, .sign-done)").is_empty() && s.all(".helps.broke").is_empty());
+    s.press(".helpers-done");
+    s.run(400.0);
+    assert!(s.all(".helped.broke").is_empty() && s.each(".helped .helper-now").contains(&"Set aside".to_owned()));
+    s.still("set-aside-in-the-talk");
+    let id =
+        s.window.nova.desk.helpers_of(home).into_iter().find(|it| it.does.contains("h0.rs")).unwrap().thing.unwrap();
+    s.window.nova.act(|d| d.look_beside(home, id));
+    s.until("its page", |s| s.all(".looks-now [data-does=again]").len() == 1);
+    assert!(s.says(".looks-now").contains("Set aside"), "{}", s.says(".looks-now"));
+    s.still("set-aside-its-page");
+    s.press(".looks-now [data-does=again]");
+    s.until("its session was told", |s| {
+        s.window.nova.desk.front() == nova_desk::View::Thing(home) && s.text().contains("Try again")
+    });
+}
+
+/// In the block of the talk the buttons stood over the name of a helper where there is little room, as in the list of 0.0.8.
+#[test]
+fn what_one_can_do_for_a_helper_never_lies_over_its_name() {
+    let mut s = Screen::new();
+    job(&mut s, 3, 3);
+    for (wide, larger) in [(1440.0, 1.0), (900.0, 1.0), (640.0, 1.0), (480.0, 2.0), (400.0, 2.0)] {
+        s.window.ui.set_viewport(wide, 900.0, larger);
+        s.run(400.0);
+        if s.all(".who-helps .goes-on").is_empty() {
+            s.press(".job .work-line");
+            s.run(400.0);
+        }
+        let row = s.one(".who-helps .helps:has(.goes-on)");
+        let [name, now, acts] =
+            [".helper-name", ".helper-now", ".goes-on"].map(|it| s.rect(s.window.ui.query_all_in(row, it).unwrap()[0]));
+        let row = s.rect(row);
+        assert!(now[2] == 0.0 || now[2] >= 40.0, "{wide}: a scrap of its words, {now:?}");
+        assert!(name[2] >= 24.0 && name[0] + name[2] <= acts[0] + 0.6, "{wide}: {name:?} under {acts:?}");
+        assert!(now[0] + now[2] <= acts[0] + 0.6, "{wide}: {now:?} under {acts:?}");
+        assert!(acts[0] + acts[2] <= row[0] + row[2] + 0.6 && row[3] == 32.0, "{wide}: {acts:?} in {row:?}");
+        s.still(&format!("buttons-in-the-talk-{wide}"));
+    }
+}
+
 /// A failure, a stop and a completed answer in the same turn. Each choice belongs to one helper, also after reopening.
 #[test]
 fn a_helpers_answer_survives_stopping_and_dismissing_its_neighbors() {
@@ -6057,57 +6070,38 @@ fn a_helpers_answer_survives_stopping_and_dismissing_its_neighbors() {
     assert_eq!(s.says(".answer").matches("Three receipts.").count(), 1, "{}", s.says(".answer"));
 }
 
-/// "Tell all" chooses who works and lets one write. Each hears it once: those within the program of the session by one message
-/// to it, which waits while it stands still for them, and those that are sessions by themselves.
+/// Several who help are told with one message to their session, and each has it once. There is no box for all of them: what
+/// one takes back stands in the box of the session.
 #[test]
-fn all_who_work_are_told_with_one_message() {
+fn what_several_were_told_comes_back_to_their_session() {
     let mut s = talk(&format!("{}help h1 done Fine.\nwait", many(5).1));
     s.watch();
-    s.until("they are there", |s| !s.all("#crew-tell").is_empty() && s.all(".crew-over").len() == 1);
+    s.until("they are there", |s| !s.all("#crew-see").is_empty() && s.all(".crew-over").len() == 1);
+    assert!(s.all("#crew-tell").is_empty());
     let home = thing(&s);
-    s.run(300.0);
-    s.still_at("tell-all-row-900", 900.0, 900.0);
-    s.still_at("tell-all-row-1440", 1440.0, 900.0);
-    s.press("#crew-tell");
-    s.until("the box for all", |s| s.each(".helpers-all .helpers-to") == ["To all 4"]);
-    assert_eq!(s.all(".helpers-all .send[disabled]").len(), 1, "there is nothing to send yet");
-    assert_eq!(s.says(".helpers-passed"), "passed on by the main agent");
-    s.types("Leave out the tea");
-    s.run(300.0);
-    s.still_at("tell-all-900", 900.0, 900.0);
-    s.press(".helpers-all .send:not([disabled])");
+    let works = |s: &Screen| {
+        let all = s.window.nova.desk.helpers_of(home).into_iter().filter(|it| it.took.is_none());
+        all.filter_map(|it| it.thing).collect::<Vec<_>>()
+    };
+    let to = works(&s);
+    s.window.nova.act(|d| d.say_to_all(&to, "Leave out the tea"));
     s.until("its session has them", |s| {
         s.each(".row-mine .hop") == ["To Look at h0.rs, Look at h2.rs and 2 moreLeave out the tea"]
     });
     s.until("it waits", |s| s.each(".row-mine .arrives") == ["Waits for its turnSend nowTake back"]);
-    // Copy has what the person wrote, and Take back gives that back.
+    // Copy has what the person wrote.
     use nova_desk::Is;
     let row = s.window.nova.desk.talk(home).find(|it| matches!(&it.is, Is::Said(it) if it.to.is_some())).unwrap();
     assert_eq!(super::rows::says(&s.window.nova, home, &row), "Leave out the tea");
-    assert!(
-        s.text().matches("Leave out the tea").count() == 1 && s.typed(".helpers-all textarea").is_empty(),
-        "{}",
-        s.text()
-    );
     // On the page of each stands what it is to hear.
-    let id = s.window.nova.desk.helpers_of(home)[2].thing.unwrap();
     s.until("they wait for it", |s| {
-        s.window.nova.desk.waits_to_be_told(id).iter().any(|it| it.1 == "Leave out the tea")
+        s.window.nova.desk.waits_to_be_told(to[1]).iter().any(|it| it.1 == "Leave out the tea")
     });
+    s.window.nova.act(|d| d.typed(home, "The milk stays"));
     s.press(".row-mine .arrives .act:last-child");
-    // They are back where they were written, and Enter says it to them once more.
-    let field = |s: &Screen| s.all(".helpers-all textarea").first().map(|it| s.window.ui.input_value(*it).to_owned());
-    s.until("it is back", |s| field(s).as_deref() == Some("Leave out the tea") && s.says(".helpers-to") == "To all 4");
     s.until("the line says so", |s| s.each(".row-mine .arrives") == ["Taken back"]);
-    assert_eq!(s.window.nova.desk.paper(home).text, "");
-    s.still("taken-back-all-900");
-    s.types(" and the milk");
-    s.key(Key::Enter, Modifiers::default());
-    s.until("they have it again", |s| {
-        s.each(".row-mine .hop")
-            .last()
-            .is_some_and(|it| it == "To Look at h0.rs, Look at h2.rs and 2 moreLeave out the tea and the milk")
-    });
+    assert_eq!(s.window.nova.desk.paper(home).text, "Leave out the tea The milk stays");
+    assert_eq!(s.window.nova.desk.front(), nova_desk::View::Thing(home));
 }
 
 /// Two long names pushed "and 2 more" out of sight.
@@ -6292,7 +6286,7 @@ fn a_step_of_one_builds_only_that_one() {
         let mut s = talk(&format!("{}hold\nhelp h1 run npm test\nwait", many(count).1));
         s.until("they are there", |s| s.says(".talk-says") == format!("Waiting for {count} helpers"));
         // Those at work, all with a line.
-        let names = |s: &Screen| s.each(".helpers-line .helper-name .fades");
+        let names = |s: &Screen| s.each(".helpers-name");
         s.watch();
         let home = thing(&s);
         s.window.nova.act(|d| d.view_beside(home, nova_desk::View::Helpers(home)));
@@ -6304,7 +6298,10 @@ fn a_step_of_one_builds_only_that_one() {
         s.window.ui.take_paint_counts();
         crate::tests::BUILT.set(0);
         std::fs::write(s.folder().join("go"), "").unwrap();
-        s.until("its step", |s| s.each(".helper-step").iter().filter(|it| *it == "Running npm test").count() == 2);
+        s.until("its step", |s| {
+            s.each(".helper-step").iter().any(|it| it == "Running npm test")
+                && s.each(".helpers-word").iter().filter(|it| *it == "Testing").count() == 1
+        });
         s.window.ui.scene(&gpu, &mut renderer);
         let (built, drawn) = (crate::tests::BUILT.get(), s.window.ui.take_paint_counts());
         println!("STEP {count}: {built} built, {drawn:?}");
@@ -6314,7 +6311,7 @@ fn a_step_of_one_builds_only_that_one() {
         let laid =
             |s: &mut Screen, what: &str| s.all(what).into_iter().map(|it| s.rect(it)[3] > 0.0).collect::<Vec<_>>();
         for (list, one) in
-            [(".helpers-list", ".helpers-line .helper-name"), (".crew-glass .crew-row", ".crew-glass .helper-name")]
+            [(".helpers-list", ".helpers-line .helpers-name"), (".crew-glass .crew-row", ".crew-glass .helper-name")]
         {
             let there = laid(&mut s, one);
             let near = there.iter().filter(|it| **it).count();
@@ -6351,7 +6348,8 @@ fn helpers_on_a_computer_that_went_away_say_so() {
     s.run(300.0);
     assert_eq!(s.each(".helper-now"), ["Tower is away"; 2]);
     assert!(
-        s.all(".helps .shines, .helper-stop").is_empty() && s.all(".helps .helper-time .clock").len() == 2,
+        s.all(".helps :is(.shines, .step-lit), .helper-stop").is_empty()
+            && s.all(".helps .helper-time .clock").len() == 2,
         "{}",
         s.text()
     );
@@ -6424,7 +6422,12 @@ fn in_a_narrow_window_a_helper_stands_in_the_place_of_its_session() {
     s.until("its page", |s| !s.all(".looks-on .field").is_empty());
     s.run(300.0);
     assert!(s.all(".helps .helper").is_empty(), "its session is still there");
-    s.press(".looks-tell");
+    // One arrow, to the list. From there the one in the head of the pane leads to the session.
+    assert!(s.all(".pane-head .other").is_empty(), "two arrows");
+    s.press(".helpers-back");
+    s.until("the list", |s| s.all(".helpers-line").len() == 3 && s.all(".looks-on").is_empty());
+    s.run(300.0);
+    s.press(".pane-head .other");
     s.until("back", |s| s.all(".looks-on").is_empty() && s.all(".helps .helper").len() == 3);
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(300.0);
@@ -6698,20 +6701,18 @@ fn a_hover_over_helpers_ends_when_open_moves_the_box() {
     s.run(300.0);
     s.over(s.one(".crew-switch"));
     s.run(900.0);
-    s.press_with(s.all(".crew-glass .helper")[0], PointerButton::Primary);
-    s.until("its steps", |s| !s.all(".helper-did").is_empty());
-    s.run(300.0);
-    let (x, y) = s.middle(s.one(".helper-ways [data-does=open]"));
-    s.press(".helper-ways [data-does=open]");
+    let first = s.all(".crew-glass .helper")[0];
+    let (x, y) = s.middle(first);
+    s.press_with(first, PointerButton::Primary);
     s.until("its page", |s| s.all(".talk").len() == 2 && !s.all(".looks-on").is_empty());
     s.run(600.0);
     s.shot("hover-open-wide");
     assert!(s.window.ui.hit_test(x, y).and_then(|it| s.window.ui.closest(it, ".box-above")).is_none());
-    assert!(s.all(".crew-glass, .over-view.open").is_empty() && super::crew::read(&s.window.nova).is_none());
+    assert!(s.all(".crew-glass, .over-view.open").is_empty());
 }
 
 #[test]
-fn a_hover_over_helpers_forgets_the_steps_when_the_tab_goes() {
+fn a_hover_over_helpers_is_new_when_the_tab_comes_back() {
     let mut s = waiting_helpers();
     let home = thing(&s);
     s.press("#new-tab");
@@ -6719,13 +6720,11 @@ fn a_hover_over_helpers_forgets_the_steps_when_the_tab_goes() {
     tab_by_number(&mut s, '1');
     s.over(s.one(".crew-switch"));
     s.run(900.0);
-    s.press_with(s.all(".crew-glass .helper")[0], PointerButton::Primary);
-    s.until("reading the steps", |s| super::crew::read(&s.window.nova).is_some());
+    assert_eq!(s.all(".crew-glass .helper").len(), 3);
     let ctrl = Modifiers { primary: true, ..Modifiers::default() };
     s.key(Key::Tab, ctrl);
     s.run(400.0);
     assert_ne!(s.window.nova.here(), Some(home));
-    assert!(super::crew::read(&s.window.nova).is_none(), "still following the hidden helper");
     s.over_nothing();
     s.key(Key::Tab, ctrl);
     s.run(400.0);
@@ -6734,7 +6733,6 @@ fn a_hover_over_helpers_forgets_the_steps_when_the_tab_goes() {
     s.over(s.one(".crew-switch"));
     s.run(900.0);
     assert_eq!(s.all(".crew-glass .helper").len(), 3);
-    assert!(s.all(".helper-did").is_empty());
 }
 
 #[test]

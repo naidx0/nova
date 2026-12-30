@@ -291,17 +291,13 @@ fn who_has_the_words_is_who_is_named() {
         let note = s.window.nova.note().unwrap_or_default().to_owned();
         assert!(note.contains("has your words"), "{note}");
         assert_eq!(note.contains("Check the prices"), helper, "{agent}: {note}");
-        // In the list beside the talk, in the box of that one and in the one for all.
+        // In its talk beside the session its box says it, too.
         let thing = s.window.nova.desk.things().find(|it| !it.inside && it.name.starts_with("Say I ask")).unwrap().id;
         let one = s.window.nova.desk.helpers_of(thing)[0].thing.unwrap();
         crate::helpers::goes(&mut s.window.nova, thing, one);
-        s.until("its box in the list", |s| !s.all(".helpers-below .looks-on .field, .helpers-below .field").is_empty());
+        s.until("its box there", |s| !s.all(".helpers-talk .field").is_empty());
         s.run(400.0);
         assert_eq!(s.text().contains(crate::helpers::PASSED_ON), !helper, "{agent}, one: {}", s.text());
-        crate::helpers::tells_all(&mut s.window.nova, thing);
-        s.until("the box for all", |s| !s.all(".helpers-all .field").is_empty());
-        s.run(400.0);
-        assert_eq!(s.text().contains(crate::helpers::PASSED_ON), !helper, "{agent}, all: {}", s.text());
     }
 }
 

@@ -572,7 +572,7 @@ fn thread(desk: &Desk, id: ThingId) -> Option<Value> {
         "pinned":thing.is_some_and(|t|t.pinned), "settled":thing.is_some_and(|t|t.settled),
         "in":thing.and_then(|t|t.group.as_ref()), "since":entry.as_ref().and_then(|r| r.since),
         "line":line, "project":entry.as_ref().map(|r| r.project).filter(|it| *it != words::NO_PROJECT),
-        "then":entry.as_ref().map(|r| r.touched), "seen":entry.as_ref().and_then(|r| r.seen), "far":entry.as_ref().map(|r| &r.nick), "made":entry.as_ref().map(|r| r.made.key())}),
+        "then":thing.filter(|t| t.settled).map(|t| t.put_away()).or(entry.as_ref().map(|r| r.touched)), "seen":entry.as_ref().and_then(|r| r.seen), "far":entry.as_ref().map(|r| &r.nick), "made":entry.as_ref().map(|r| r.made.key())}),
     )
 }
 
@@ -734,7 +734,7 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
         let stands = match it.fares(now) {
             _ if it.asks => "asks",
             Fares::Stopped { failed: true } => "stopped",
-            Fares::Stopped { .. } => "halted",
+            Fares::Stopped { .. } | Fares::Aside => "halted",
             Fares::Done | Fares::Needs => "fresh",
             Fares::Quiet | Fares::Waits => "waits",
             Fares::Works => {
@@ -760,6 +760,7 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
 fn does(it: &Helper) -> String {
     match it.took {
         _ if let Some((says, _)) = &it.away => says.clone(),
+        _ if it.fares(0) == Fares::Aside => words::ASIDE.into(),
         None if it.asks => words::sign(Sign::NeedsYou).into(),
         _ if it.runs.is_some() => if it.line == NOT_ENDED { NOT_ENDED } else { "Still runs" }.into(),
         _ if !it.line.is_empty() => it.line.clone(),

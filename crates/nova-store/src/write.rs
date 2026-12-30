@@ -70,6 +70,7 @@ impl Write<'_> {
     pub fn put_thing(&mut self, mut thing: Thing) -> Result<()> {
         let before = self.thing(thing.id)?;
         thing.times.note(&thing.mark, self.now);
+        thing.was_settled(before.as_ref(), self.now);
         // Both are said only of one that works, whoever ends that.
         thing.waits &= matches!(thing.mark, nova_model::Mark::Working { .. });
         thing.did = thing.did.filter(|_| matches!(thing.mark, nova_model::Mark::Working { .. }) && !thing.waits);

@@ -300,7 +300,11 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Disallow { .. }, Row::Thing(thing)) => thing.allowed = false,
         // Whether its title becomes its name, the computer knows.
         (Act::Went { url, .. }, Row::Thing(Thing { kind: Kind::Page { url: at, .. }, .. })) => at.clone_from(url),
-        (Act::Settle { settled, .. }, Row::Thing(thing)) => thing.settle(*settled),
+        (Act::Settle { settled, .. }, Row::Thing(thing)) => {
+            let before = thing.clone();
+            thing.settle(*settled);
+            thing.was_settled(Some(&before), at);
+        }
         (Act::Seen { .. }, Row::Thing(thing)) if thing.mark == Mark::Fresh => thing.mark = Mark::Seen,
         (Act::With { to, .. }, Row::Thing(thing)) => thing.with = *to,
         // Something of it may still run: then the computer says no.

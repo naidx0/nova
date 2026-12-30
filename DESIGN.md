@@ -40,6 +40,7 @@ colors:
   link: "#9cbcf2"
   stopped: "#ff6b57"
   idle: "#999999"
+  at-rest: "#7d7d7d"
   hand: "#2563d9"
   on-white: "#0b0b0b"
 typography:

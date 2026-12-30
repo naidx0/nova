@@ -4499,9 +4499,72 @@ fn pages_of_an_earlier_turn_are_no_activity_and_can_be_closed_there() {
 }
 
 /// How the engine knows that a page stands decides for how long it stays loaded.
-fn stands(s: &Screen, page: ThingId) -> Option<nova_pages::Stands> {
+pub fn stands(s: &Screen, page: ThingId) -> Option<nova_pages::Stands> {
     let web = seen(&s.window.nova);
-    web.stands.get(&web.id(page)?).copied()
+    web.stands.get(&web.id(page)?).map(|it| it.0)
+}
+
+/// Here no engine takes over what came from another window.
+pub fn has_arrived(s: &mut Screen) {
+    web(&mut s.window.nova).comes.clear();
+}
+
+/// Two pages side by side are one tab to it, or the older one of them loads again while three tabs were to stay.
+#[test]
+fn the_engine_knows_which_pages_stand_in_one_tab() {
+    let mut s = Screen::new();
+    let page = page(&mut s);
+    let tab = |s: &Screen| seen(&s.window.nova).stands[&ID].1;
+    let own = s.window.nova.desk.tab().unwrap().id;
+    assert_eq!(tab(&s), Some(own));
+    s.press("#new-tab");
+    s.say("say One is here");
+    s.until("the answer", |s| s.says(".talk").contains("One is here"));
+    let (other, pane) = s.window.nova.desk.tab().map(|it| (it.id, it.at)).unwrap();
+    s.window.nova.act(|d| d.put_down(Hold::Thing(page), Onto::Pane(pane, Side::Right)));
+    s.run(48.0);
+    assert_ne!(own, other);
+    assert_eq!(tab(&s), Some(other));
+}
+
+/// A desk begins as if one were at it, and a second window can open behind the first one.
+#[test]
+fn a_window_is_in_front_to_the_engine_as_soon_as_the_system_says_so_and_not_before() {
+    use stencil_window::Doc as _;
+    let mut s = Screen::new();
+    page(&mut s);
+    let front = |s: &Screen| seen(&s.window.nova).front;
+    assert!(s.window.nova.desk.focused() && !front(&s), "nobody said it");
+    // No turn between.
+    s.window.window_focus(true);
+    assert!(front(&s));
+    s.window.window_focus(false);
+    assert!(!front(&s));
+}
+
+/// Of ten links that were opened from a page beside a talk nine lie behind the last one. All ten were one tab, so not one of
+/// them was put away.
+#[test]
+fn a_page_that_lies_behind_another_in_its_side_is_no_part_of_the_tab_to_the_engine() {
+    let mut s = Screen::new();
+    let first = page(&mut s);
+    web(&mut s.window.nova).open.get_mut(&first).unwrap().id = Some(PageId(8));
+    let second = page(&mut s);
+    s.press("#new-tab");
+    s.say("say One is here");
+    s.until("the answer", |s| s.says(".talk").contains("One is here"));
+    let (own, pane) = s.window.nova.desk.tab().map(|it| (it.id, it.at)).unwrap();
+    for page in [first, second] {
+        s.window.nova.act(|d| d.put_down(Hold::Thing(page), Onto::Pane(pane, Side::Right)));
+    }
+    s.run(48.0);
+    let tab = |s: &Screen, id| seen(&s.window.nova).stands[&id].1;
+    let all = s.window.nova.desk.tab().unwrap().views();
+    assert!([first, second].iter().all(|it| all.contains(&View::Thing(*it))), "both are in the side of this tab");
+    assert_eq!([tab(&s, PageId(8)), tab(&s, ID)], [None, Some(own)]);
+    s.window.nova.act(|d| d.go(View::Thing(first)));
+    s.run(48.0);
+    assert_eq!([tab(&s, PageId(8)), tab(&s, ID)], [Some(own), None], "now it is the other one");
 }
 
 #[test]

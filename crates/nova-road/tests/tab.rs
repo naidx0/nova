@@ -1635,6 +1635,10 @@ async fn a_helper_that_failed_can_try_again_or_be_left_out_on_the_phone() {
     phone.press(json!({"action":"goes_on","thread":id,"helper":all[0]["thread"],"without":true}));
     let left = phone.until("without that one", |v| names(v).len() == 1).await;
     assert_eq!(left["helping"]["all"][0]["name"], all[1]["name"]);
+    // What the talk says of that turn counts one failure less, too.
+    let failed = |v: &Value, many: &str| v["rows"].to_string().contains(many);
+    assert!(failed(&screen, "2 failed"), "{}", screen["rows"]);
+    phone.until("one failure in the talk", |v| failed(v, "1 failed") && !failed(v, "2 failed")).await;
     let again = json!({"action":"goes_on","thread":id,"helper":all[1]["thread"],"without":false});
     phone.press(again.clone());
     phone

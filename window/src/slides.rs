@@ -512,11 +512,7 @@ const SLIDES: [(&str, usize, &str); 18] = [
     ("foot/ground.rs", 1, "the cards over the foot: the measure of all this"),
     ("gives.rs", 1, "what was let go over a box is a chip in it: goes"),
     ("glide.rs", 6, "the pieces themselves"),
-    (
-        "helpers/mod.rs",
-        2,
-        "a line of the list takes another place, and the ground goes to the one that is looked at: goes",
-    ),
+    ("helpers/mod.rs", 1, "a line of the list takes another place: goes"),
     ("left/mod.rs", 1, "a line comes, goes or takes another place: slide"),
     ("moving.rs", 1, "what nobody took goes back to its line: goes"),
     ("pages/view.rs", 1, "a page is told its size once"),

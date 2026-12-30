@@ -55,6 +55,8 @@ pub enum Fares {
     Works,
     /// There is no room for it yet, or its plan is used up: with `Thing::limit`.
     Waits,
+    /// It did not get to its end, and the person has decided: they go on without it, or another one does its work.
+    Aside,
     Done,
 }
 
@@ -77,6 +79,9 @@ pub struct Thing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<AtLimit>,
     pub settled: bool,
+    /// When the person put it away. Only of one that is settled, and an engine from before 0.0.10 does not say it: see `put_away`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_at: Option<Ms>,
     pub made: Ms,
     /// When something last happened in it. The list is sorted by this.
     pub touched: Ms,
@@ -293,6 +298,7 @@ impl Thing {
             mark: Mark::Idle,
             limit: None,
             settled: false,
+            settled_at: None,
             made,
             touched: made,
             from: None,
@@ -363,12 +369,36 @@ impl Thing {
         *(if self.inside { &mut self.without } else { &mut self.settled }) = settled;
     }
 
+    /// Where a settled one stands among the others: when it was put away. Of one from before that is known: when something last
+    /// happened in it.
+    pub fn put_away(&self) -> Ms {
+        self.settled_at.filter(|_| self.settled).unwrap_or(self.touched)
+    }
+
+    /// The time goes with the change, whoever makes it. What still happens in one that is settled does not move it.
+    pub fn was_settled(&mut self, before: Option<&Self>, now: Ms) {
+        self.settled_at = match before {
+            _ if !self.settled => None,
+            Some(it) if it.settled => it.settled_at.or_else(|| (self.touched != it.touched).then_some(it.touched)),
+            Some(_) => Some(now),
+            None => self.settled_at,
+        };
+    }
+
     /// It did not get to its end, and nobody has decided yet what now.
     pub fn undecided(&self) -> bool {
         !(if self.inside { self.without } else { self.settled }) && matches!(self.fares(Ms::MIN), Fares::Stopped { .. })
     }
 
-    /// The one place that says how a helper stands. Whether its computer is there only the window knows.
+    /// How one that helps stands in every list, count and sign: what is decided is no failure any more.
+    pub fn stands(&self, now: Ms) -> Fares {
+        match self.fares(now) {
+            Fares::Stopped { .. } if self.from.is_some() && !self.undecided() => Fares::Aside,
+            it => it,
+        }
+    }
+
+    /// The one place that says how the work of a helper went. Whether its computer is there only the window knows.
     pub fn fares(&self, now: Ms) -> Fares {
         match self.mark {
             Mark::Asks => Fares::Needs,

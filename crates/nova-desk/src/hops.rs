@@ -374,7 +374,7 @@ impl Desk {
             .collect();
         let things: Vec<&Thing> = who.iter().filter_map(|it| self.thing(*it)).collect();
         let asking = self.helpers_asking(thing);
-        let fares = |it: &&Thing| if it.busy() && asking.contains(&it.id) { Fares::Needs } else { it.fares(self.now) };
+        let fares = |it: &&Thing| if it.busy() && asking.contains(&it.id) { Fares::Needs } else { it.stands(self.now) };
         // One that is gone is over.
         let gone = std::iter::repeat_n((Fares::Done, true), who.len() - things.len());
         let stand = Stand::of(things.iter().map(|it| (fares(it), !it.busy())).chain(gone));

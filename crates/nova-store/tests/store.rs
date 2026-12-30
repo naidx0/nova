@@ -41,6 +41,51 @@ fn text(item: &Item) -> &str {
     }
 }
 
+/// It is kept with the row, so it is there after a restart and on every other computer.
+#[test]
+fn a_row_keeps_when_it_was_settled_whatever_happens_in_it_then() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let one = thread(&mut store, "a");
+    let does = |store: &mut Store, does: fn(&mut Thing)| {
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        store.write(Keep::Soon, |w| w.change_thing(one, does)).unwrap();
+        store.write(Keep::Soon, |w| w.thing(one)).unwrap().0.unwrap()
+    };
+    let first = does(&mut store, |it| it.settle(true)).settled_at.expect("when it was put away");
+    assert_eq!(does(&mut store, |it| it.settle(true)).settled_at, Some(first), "it was settled already");
+    let late = does(&mut store, |it| (it.touched, it.line) = (it.touched + 9_000, "A helper is done".into()));
+    assert_eq!((late.settled_at, late.put_away()), (Some(first), first));
+    drop(store);
+    let mut store = Store::open(&file).unwrap();
+    assert_eq!(does(&mut store, |_| ()).settled_at, Some(first), "after a restart");
+    let back = does(&mut store, |it| it.settle(false));
+    assert_eq!((back.settled_at, back.put_away()), (None, back.touched));
+    assert!(does(&mut store, |it| it.settle(true)).settled_at.unwrap() > first, "the last press counts");
+}
+
+/// It was put away before anybody wrote down when.
+#[test]
+fn one_that_was_settled_before_stays_where_it_stood() {
+    let now = |it: &mut Thing| (it.settled, it.touched) = (true, 5);
+    let mut it = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Thread { pick: None }, "a".into(), 1);
+    now(&mut it);
+    let before = it.clone();
+    it.line = "Another word".into();
+    it.was_settled(Some(&before), 100);
+    assert_eq!((it.settled_at, it.put_away()), (None, 5));
+    it.touched = 50;
+    it.was_settled(Some(&before), 100);
+    assert_eq!(it.put_away(), 5);
+    // The same through the file, when only its name changes.
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    store.write(Keep::Soon, |w| w.put_thing(before.clone())).unwrap();
+    store.write(Keep::Soon, |w| w.change_thing(before.id, |it| it.name = "b".into())).unwrap();
+    let it = store.write(Keep::Soon, |w| w.thing(before.id)).unwrap().0.unwrap();
+    assert_eq!((&*it.name, it.settled_at, it.put_away()), ("b", None, 5));
+}
+
 #[test]
 fn what_changed_after_a_rev_is_what_a_window_that_was_away_gets() {
     let Place(_folder, file) = place();

@@ -31,6 +31,7 @@ const CHOSEN: &[(&str, &str)] = &[
     ("skipped", "own/cell-skipped"),
     ("wrong", "own/cell-error"),
     ("holds", "own/cell-pause"),
+    ("rests", "own/rests"),
     ("stop", "own/stop"),
     ("works", "phosphor/play-fill"),
     ("pin", "phosphor/push-pin"),

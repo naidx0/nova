@@ -4712,7 +4712,7 @@ fn talk(thing: &Thing, items: Vec<Item>, last: u64, news: impl FnOnce(Vec<Uuid>)
             Body::Did(did) => format!(
                 "{} {}{}",
                 did.verb(),
-                did.name,
+                did.called(),
                 match did.no.as_deref() {
                     Some(no) if did.found_nothing() => format!(" ({no})"),
                     Some(no) => format!(" (refused: {no})"),
@@ -5233,6 +5233,27 @@ fn helper_answer_keeps_its_words_and_source_past_200_items() -> Result<()> {
 mod typed_words {
     use super::*;
     use nova_store::Store;
+
+    /// It was called "black" when "Black" was the name of another look.
+    #[test]
+    fn a_step_from_before_says_the_look_by_its_name_of_today() {
+        let id = ThingId::new();
+        let thing = Thing::new(id, nova_model::WorkspaceId::new(), Kind::Thread { pick: None }, "Clerk".into(), 1);
+        let said = |n, name: &str| Item {
+            id: ItemId::new(),
+            thing: id,
+            n,
+            rev: 1,
+            at: 1,
+            run: None,
+            stands: None,
+            body: Body::Did(step(What::Set, None, name.into())),
+        };
+        let says = talk(&thing, vec![said(2, "frame to Black"), said(1, "frame to black")], 2, |all| {
+            all.into_iter().collect()
+        });
+        assert!(says.contains("1 Set frame to Ultra black") && says.contains("2 Set frame to Black"), "{says}");
+    }
 
     #[test]
     fn typed_words_that_somebody_changed_are_typed_no_more() {
