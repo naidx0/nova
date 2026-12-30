@@ -8,12 +8,16 @@ use std::{
     cell::Cell,
     fs::File,
     process::ExitCode,
+    sync::mpsc,
     thread::{self, sleep},
     time::{Duration, Instant},
 };
 
 /// The first look leaves the start alone.
 const FIRST: Duration = Duration::from_secs(60);
+/// How long a start waits for the next piece of a version that may mend this one, and for all of it.
+const SILENT: Duration = Duration::from_secs(5);
+const MOST: Duration = Duration::from_secs(45);
 const AGAIN: Duration = Duration::from_secs(3600);
 /// How often it looks whether the person fetched one by hand, or brought one.
 const WAITS: Duration = Duration::from_secs(if cfg!(feature = "pretend") { 1 } else { 30 });
@@ -42,12 +46,27 @@ fn other(nova: &Nova) -> Option<Id> {
 }
 
 /// One look. What it found is there for the next start, whatever becomes of this one.
-pub fn once(nova: &Nova) -> Said<Option<Version>> {
-    let found = looks(nova, &|_, _| ());
+fn once(nova: &Nova, comes: &dyn Fn(Version, u8)) -> Said<Option<Version>> {
+    let found = looks(nova, comes);
     if let Ok(Some(version)) = found {
         log::says(&format!("Nova {version} is here. It waits until no session works."));
     }
     found
+}
+
+/// One look before the engine begins, as long as something comes. Then it goes on beside the engine, and what is here by then
+/// is not fetched again at the next start.
+pub fn first(nova: &Nova) {
+    let (comes, hears) = mpsc::channel();
+    let nova = nova.clone();
+    thread::spawn(move || {
+        let found = once(&nova, &|_, _| drop(comes.send(())));
+        if let Err(why) = found {
+            log::says(&why);
+        }
+    });
+    let until = Instant::now() + MOST;
+    while Instant::now() < until && hears.recv_timeout(SILENT).is_ok() {}
 }
 
 /// Beside the engine, for as long as it runs: it says that this version is there, and later makes room for a newer one.
@@ -81,7 +100,7 @@ pub fn watches(nova: &Nova) {
             sleep(WAITS);
             if looked.elapsed() >= if first { FIRST } else { AGAIN } {
                 (looked, first) = (Instant::now(), false);
-                match once(&nova) {
+                match once(&nova, &|_, _| ()) {
                     Ok(_) => said.clear(),
                     // Once, and not each hour of a night without a line.
                     Err(why) if why != said => {

@@ -458,8 +458,8 @@ def all_of_it(folder):
         kept += [window.acts({"make": {"id": one, "workspace": place, "kind": {"thread": {"pick": pick}}, "name": None}}), window.acts(act)]
     until("a word to all of them", lambda: all(window.done.get(it) == "ok" for it in kept), 60)
     until("the end of all work", lambda: "none works" in nova("server", "status"), 90)
-    nova("server", "stop"), nova("server", "start")
     welcomes = window.welcomes
+    nova("server", "stop"), nova("server", "start")
     until("the own computer again", lambda: window.welcomes > welcomes, 90)
     time.sleep(REST)
     step(f"with 200 sessions, connected and at rest it takes {takes('server', MOST[1])}")
