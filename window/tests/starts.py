@@ -20,7 +20,7 @@ start of the process:
 import argparse, collections, json, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
 
 import psutil
-from PIL import ImageChops
+from PIL import Image, ImageChops
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from hidden import Control, Window, user
