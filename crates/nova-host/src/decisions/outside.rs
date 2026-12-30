@@ -58,6 +58,9 @@ pub trait Source: Send + Sync {
         None
     }
 
+    /// Somebody wants to see now what is there. What it heard before counts no more.
+    fn asks_anew(&self) {}
+
     /// The pull request at this address, as it stands there now.
     fn pull(&self, _url: &str) -> Option<nova_model::brain::Pull> {
         None
@@ -94,6 +97,8 @@ pub struct Seen {
     pub whole: bool,
     /// Keys of what nobody can say anything about now. What stood stands.
     pub unsure: Vec<String>,
+    /// Something in it is for the Inbox too, which does not wait for its own time then.
+    pub news: bool,
 }
 
 pub struct Found {
@@ -275,7 +280,7 @@ pub async fn watch(host: Arc<Host>, source: Arc<dyn Source>) {
         asked.mark_unchanged();
         let before = tried.borrow_and_update().get(name).copied();
         // A disk that is full now: it is tried again next time.
-        let _ = look(&host, &source).await;
+        let out = look(&host, &source).await.unwrap_or(false);
         let (near, far) = source.every();
         let empty = host.core().windows.is_empty();
         // Windows that come and go do not make it look all the time.
@@ -283,20 +288,26 @@ pub async fn watch(host: Arc<Host>, source: Arc<dyn Source>) {
         if timeout(near.min(Duration::from_secs(10)), again).await.is_ok() {
             continue;
         }
-        let _ = timeout(if empty { far } else { near }, asked.changed()).await;
+        // Whoever signs in here is asked for at once, and so is it when a window comes.
+        let _ = timeout(if empty || out { far } else { near }, asked.changed()).await;
     }
 }
 
-async fn look(host: &Arc<Host>, source: &Arc<dyn Source>) -> Result<()> {
+/// True: nobody is signed in to its program, which starts for nothing until somebody is.
+async fn look(host: &Arc<Host>, source: &Arc<dyn Source>) -> Result<bool> {
     let name = source.name();
     let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("nova source {name}").as_bytes());
     let (rules, before) =
         host.write(Keep::Soon, |w| Ok((w.rules()?, w.kept::<Value>(SOURCE, id)?.unwrap_or_default())))?;
     let (its, mut memory) = (source.clone(), before.clone());
     let looked = spawn_blocking(move || (its.watch(&rules, &mut memory), memory)).await;
-    let Some((seen, memory)) = crate::loops::joined(looked) else { return Ok(()) };
+    let Some((seen, memory)) = crate::loops::joined(looked) else { return Ok(false) };
+    let out = matches!(seen, Err(Cannot::SignedOut)) && source.sign_in().is_some();
     match seen {
         Ok(seen) => {
+            if seen.news {
+                host.inbox.asked.notify_one();
+            }
             if memory != before {
                 host.write(Keep::Soon, |w| w.keep(SOURCE, id, Some(&memory)))?;
             }
@@ -309,7 +320,7 @@ async fn look(host: &Arc<Host>, source: &Arc<dyn Source>) -> Result<()> {
         Err(Cannot::SignedOut) if !before.is_null() => host.write(Keep::Disk, |w| signed_out(w, &**source))?,
         Err(_) => {}
     }
-    Ok(())
+    Ok(out)
 }
 
 fn out_card(name: &str) -> DecisionId {

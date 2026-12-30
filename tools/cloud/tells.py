@@ -10,7 +10,7 @@ for n, job in enumerate(json.loads(os.environ["JOBS"])):
         log = pathlib.Path("logs/log.txt")
     text = log.read_text(errors="replace") if log.exists() else ""
     if job["what"] == "start":
-        said = re.search(r"^middle, ms from .*?(?=^marks in the profile|\Z)", text, re.M | re.S)
+        said = re.search(r"^(?:middle, ms from|One hour in which) .*?(?=^marks in the profile|\Z)", text, re.M | re.S)
         print(f"- {job['name']} `{job['only']}`\n\n```\n{(said[0] if said else text[-1500:]).strip()[:6000]}\n```")
         continue
     total = re.findall(r"Summary \[.*", text)

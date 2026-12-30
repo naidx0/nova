@@ -54,7 +54,6 @@ rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
-    "Wdk_System_SystemInformation",
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
@@ -79,6 +78,8 @@ url = "2"
 zeroize = "1"
 # The pretend Slack zips what it says.
 flate2 = "1.1"
+# An hour that passes at once.
+tokio = { workspace = true, features = ["test-util"] }
 # Bytes that are held, counted: examples/held.rs. Already in nova-desk.
 peak_alloc = "0.3"
 # To look into the file from outside.

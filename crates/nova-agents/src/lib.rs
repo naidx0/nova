@@ -6,6 +6,7 @@ mod claude;
 mod codex;
 mod conversation;
 mod counted;
+pub mod ends;
 mod limits;
 mod logs;
 pub mod makers;
@@ -99,6 +100,10 @@ pub trait Agent: Send + Sync {
     /// Whether its program says what it left running after a turn (`Event::Left`).
     fn says_what_it_left(&self) -> bool {
         false
+    }
+    /// Whether that has its commands in it, too. If not, the system is asked for them.
+    fn says_its_commands(&self) -> bool {
+        self.says_what_it_left()
     }
 
     /// Whether the first model of its list is the one that its program takes by itself.

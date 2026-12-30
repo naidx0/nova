@@ -4073,6 +4073,25 @@ fn a_helper_with_its_own_copy_waits_in_its_line_for_the_person() {
     assert_eq!(says(&w, t), [(false, "comes out of the project again".to_owned())], "one press takes it back");
 }
 
+/// It can have waited for the check of another goal, and that is no time of its own.
+#[test]
+fn the_check_of_a_goal_says_since_when_it_runs() {
+    use nova_model::{Goal, Stage};
+    let mut w = World::new(1);
+    let t = w.thread(0, "Uploads");
+    let checks = "Checks how far it is";
+    w.all[0].change(t, |it| {
+        (it.mark, it.line) = (Mark::Working { work: Work::Run }, checks.into());
+        it.goal = Some(Goal { is: Stage::Works, ..Goal::new("it is fast".into()) });
+    });
+    w.rest();
+    let touched = w.app.desk.thing(t).unwrap().touched;
+    assert_eq!(w.app.desk.at_work(t), Some((touched, checks.into())));
+    w.all[0].change(t, |it| it.goal.as_mut().unwrap().since = Some(touched + 540_000));
+    w.rest();
+    assert_eq!(w.app.desk.at_work(t), Some((touched + 540_000, checks.into())));
+}
+
 #[test]
 fn a_finished_goal_stands_before_the_helpers_and_a_running_one_offers_nothing() {
     use nova_model::{Goal, Stage};
