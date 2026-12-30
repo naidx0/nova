@@ -4792,7 +4792,7 @@ fn when_the_first_agent_never_answers_the_message_goes_to_the_one_the_person_pre
 fn all_seven() -> Vec<AgentInfo> {
     let one = |(name, label): (&str, &str)| {
         let mut it = agents().remove(0);
-        (it.name, it.label) = (name.into(), label.into());
+        (it.name, it.label, it.listed) = (name.into(), label.into(), Listed::Program);
         it.models.truncate(2);
         for (at, model) in it.models.iter_mut().enumerate() {
             (model.id, model.label) = (format!("{name}-{at}"), format!("{label} {at}"));
@@ -5086,8 +5086,9 @@ fn my_own_model_that_its_program_has_no_more_is_said_in_a_new_chat() {
         let (new, pick) = begins_a_chat(&mut w);
         assert_eq!(pick, own, "{agent}: no other one in silence");
         let wrong = w.app.desk.wrong(new).unwrap_or_else(|| panic!("{agent}: nothing says it"));
-        // Without a list that has it only its id is left: "claude-0" is "0".
-        assert!(wrong.says.starts_with(&format!("{label} no longer offers ")), "{}", wrong.says);
+        // Without a list that has it only its id is left: "claude-0" is "0". That it is gone for good nobody said.
+        let says = wrong.says.strip_prefix(&format!("{label} does not list "));
+        assert!(says.is_some_and(|it| it.ends_with(" now")), "{}", wrong.says);
         assert_eq!(wrong.press, "Choose another");
         chooses(&mut w, new, agent, 1);
         assert_eq!(w.app.desk.wrong(new), None);
@@ -5151,6 +5152,95 @@ fn reader_no_list_at_all_says_nothing_about_my_model() {
     w.rest();
     let (new, _) = begins_a_chat(&mut w);
     assert_eq!(w.app.desk.wrong(new), None);
+}
+
+/// "default" is the word for "without a choice", so it is always there. Its program lists it only as long as no other line is
+/// the same model, and what it takes by itself comes first: that line is the one of whoever has "default".
+#[test]
+fn whoever_has_the_default_has_the_line_of_that_same_model() {
+    for agent in all_seven().iter().map(|it| &*it.name) {
+        let mut w = with_seven();
+        let model = |id: &str, label: &str| nova_model::ModelInfo {
+            id: id.into(),
+            label: label.into(),
+            efforts: vec!["low".into(), "medium".into(), "high".into()],
+            usual: None,
+            is: None,
+        };
+        let lists = |w: &mut World, first: nova_model::ModelInfo| {
+            let it = w.all[0].agents.iter_mut().find(|it| it.name == agent).unwrap();
+            it.models = vec![first, model("other", "Other 1")];
+            w.app.desk.look_again();
+            w.rest();
+        };
+        lists(&mut w, model("default", "Default"));
+        w.app.desk.begin_with(0, agent);
+        let begun = chat_with(&mut w, true);
+        let own = begins_a_chat(&mut w).1;
+        assert_eq!(own.model.as_deref(), Some("default"));
+        lists(&mut w, model("best", "Best 2"));
+        for tomorrow in [false, true] {
+            if tomorrow {
+                w.app.close_and_open(&mut w.all);
+                w.rest();
+            }
+            let new = begins_a_chat(&mut w).0;
+            for chat in [new, begun] {
+                let d = &mut w.app.desk;
+                assert_eq!(d.wrong(chat), None, "{agent}, tomorrow: {tomorrow}");
+                assert_eq!(d.pick_words(chat), ("Best 2".into(), "Medium".into()), "{agent}, tomorrow: {tomorrow}");
+                d.choose_model(chat);
+                let c = d.choosing().unwrap();
+                assert_eq!(c.chosen.map(|i| (&*c.all[i].agent, &*c.all[i].name)), Some((agent, "Best 2")));
+                assert_eq!(c.efforts()[c.effort], "medium");
+                assert_eq!(d.for_new(), None, "{agent}: new chats begin with it already");
+                d.close_models();
+                assert_eq!(d.pick_of(chat).as_ref(), Some(&own), "{agent}: to look changes nothing");
+            }
+        }
+    }
+}
+
+/// "No longer offers" is only for what its maker retired, here without one that comes after it.
+#[test]
+fn a_model_that_its_maker_retired_is_no_longer_offered() {
+    for (agent, label) in all_seven().iter().map(|it| (&*it.name, &*it.label)) {
+        let mut w = with_seven();
+        w.app.desk.begin_with(0, agent);
+        let at = w.app.now - 1;
+        let it = w.all[0].agents.iter_mut().find(|it| it.name == agent).unwrap();
+        let gone = it.models.remove(0);
+        it.retires = vec![Retires { model: gone.id, label: gone.label, at, then: String::new() }];
+        // The maker says it for every project, so it does not matter whose list this is.
+        it.listed = Listed::Unknown;
+        w.app.desk.look_again();
+        w.rest();
+        let new = begins_a_chat(&mut w).0;
+        let says = w.app.desk.wrong(new).unwrap().says;
+        assert!(says.starts_with(&format!("{label} no longer offers ")), "{says}");
+    }
+}
+
+/// Some name their models only in a talk, and in another project they can name others. Such a list says nothing here.
+#[test]
+fn a_list_of_another_project_says_nothing_about_my_model() {
+    for agent in all_seven().iter().map(|it| &*it.name) {
+        let mut w = with_seven();
+        w.app.desk.begin_with(0, agent);
+        let project = w.all[0].spaces()[0];
+        let mut says = |listed| {
+            let it = w.all[0].agents.iter_mut().find(|it| it.name == agent).unwrap();
+            it.models.retain(|it| !it.id.ends_with("-0"));
+            it.listed = listed;
+            w.app.desk.look_again();
+            w.rest();
+            let new = begins_a_chat(&mut w).0;
+            w.app.desk.choose_project(new, project);
+            w.app.desk.wrong(new).is_some()
+        };
+        let all = [Listed::Unknown, Listed::In(WorkspaceId::new()), Listed::In(project), Listed::Program];
+        assert_eq!(all.map(&mut says), [false, false, true, true], "{agent}");
+    }
 }
 
 /// The settings say it for new chats, with its model and how long it thinks. A chat that has one keeps it.

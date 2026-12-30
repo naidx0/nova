@@ -5,7 +5,7 @@
 use crate::desk;
 
 use desk::{puppet::*, *};
-use nova_agents::{Agent, Help, Later, Opened, Session, Start, process};
+use nova_agents::{Agent, Event, Help, Later, Opened, Session, Start, process};
 use nova_host::{Limits, Options, Within};
 use nova_model::{
     health::{Is, Part},
@@ -31,6 +31,8 @@ struct Counted {
     says: Option<bool>,
     silent: bool,
     added: bool,
+    /// It names models only in a talk, and there those of its folder. It can have another sign-in.
+    names: bool,
     /// What a talk says. Nothing: it does not answer in one.
     talk: Mutex<Option<bool>>,
     starts: AtomicUsize,
@@ -53,6 +55,7 @@ impl Counted {
             says,
             silent: false,
             added: true,
+            names: false,
             talk: Mutex::new(talk),
             starts: n(),
             talks: n(),
@@ -108,15 +111,39 @@ impl Agent for Counted {
             let signed_in = Some((*self.talk.lock().unwrap())?);
             let review = Slash { writes: "/review".into(), about: String::new() };
             let slashes = [review].into_iter().filter(|_| slashes && signed_in == Some(true)).collect();
-            Some(Opened { signed_in, models: vec![], slashes })
+            let models = self.names.then(|| named("nowhere")).into_iter().collect();
+            Some(Opened { signed_in, models, slashes })
         })
     }
     fn help(&self) -> Help {
         Help::default()
     }
-    fn start(&self, _: Start) -> Later<'_, Session> {
-        Box::pin(std::future::pending())
+    fn at(&self, _: &Path) -> Option<Arc<dyn Agent>> {
+        let mut it = Self::new(self.program.parent()?, self.name, false, self.says, Some(true));
+        it.names = true;
+        self.names.then(|| Arc::new(it) as _)
     }
+    fn start(&self, start: Start) -> Later<'_, Session> {
+        Box::pin(async move {
+            if !self.names {
+                std::future::pending::<()>().await;
+            }
+            let (tell, mut told) = tokio::sync::mpsc::channel(8);
+            let (events, heard) = tokio::sync::mpsc::channel(8);
+            let folder = start.folder.file_name().unwrap().to_string_lossy().into_owned();
+            let _ = events.send(Event::Ready { resume: None, model: None }).await;
+            let _ = events.send(Event::Who { signed_in: true, models: vec![named(&folder)] }).await;
+            tokio::spawn(async move {
+                while told.recv().await.is_some() {}
+                drop(events);
+            });
+            Session { tell, events: heard }
+        })
+    }
+}
+
+fn named(id: &str) -> ModelInfo {
+    ModelInfo { id: id.into(), label: id.into(), efforts: vec![], usual: None, is: None }
 }
 
 fn run(folder: &Path, agents: &[Arc<Counted>]) -> Within {
@@ -299,4 +326,52 @@ async fn an_old_session_with_an_agent_that_nova_runs_no_longer_goes_on_with_anot
     w.say(thing, "and now?").await;
     of_a.next().await.answer("here").await;
     w.until("the other one", |w| w.words(thing).contains(&"here")).await;
+}
+
+/// Each talk names the models of its own folder, and the last one is what the engine knows. It says of which project, and
+/// nothing at all where they were heard in none, or from another sign-in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_list_from_a_talk_says_of_which_project_it_is_and_never_that_of_another_sign_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let mut it = Counted::new(at, "devin", false, Some(true), Some(true));
+    it.names = true;
+    let _run = run(at, &[Arc::new(it)]);
+    let mut w = Window::open(&at.join("data"));
+    let mut spaces = vec![];
+    for name in ["one", "two"] {
+        let (id, at) = (WorkspaceId::new(), at.join(name));
+        fs::create_dir_all(&at).unwrap();
+        w.ok(Act::MakeWorkspace { id, name: name.into(), folder: Some(at.display().to_string()) }).await;
+        spaces.push(id);
+    }
+    let first = list(&mut w).await.remove(0);
+    assert_eq!((&*first.models[0].id, first.listed), ("nowhere", Listed::Unknown));
+    let uses = |id: &str| Act::Account(DoAccount::Use { agent: "devin".into(), account: id.into() });
+    for account in ["", "2"] {
+        if account == "2" {
+            w.ok(Act::Account(DoAccount::New { agent: "devin".into(), account: "2".into() })).await;
+            w.ok(uses("2")).await;
+            assert_eq!(list(&mut w).await[0].listed, Listed::Unknown, "that was the other one");
+        }
+        for (space, name) in spaces.iter().zip(["one", "two"]) {
+            let thing = ThingId::new();
+            let kind = Kind::Thread { pick: Some(pick_of("devin")) };
+            w.ok(Act::Make { id: thing, workspace: *space, kind, name: None }).await;
+            w.look_at(thing).await;
+            w.say(thing, "hi").await;
+            let mut last = None;
+            for _ in 0..100 {
+                let it = list(&mut w).await.remove(0);
+                let is = (it.models[0].id.clone(), it.listed);
+                if last.insert(is.clone()) == &(name.to_owned(), Listed::In(*space)) {
+                    break;
+                }
+                sleep(Duration::from_millis(50)).await;
+            }
+            assert_eq!(last, Some((name.to_owned(), Listed::In(*space))), "account {account:?}");
+        }
+    }
+    w.ok(uses("")).await;
+    assert_eq!(list(&mut w).await[0].listed, Listed::Unknown, "what is known is of the second one");
 }
