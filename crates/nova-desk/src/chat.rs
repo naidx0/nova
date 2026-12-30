@@ -1288,7 +1288,8 @@ impl Chat {
         let along = |i: &Item| !has_picture(i) && self.goes_along(i) || starts(i);
         let ends = |i: &Item| is_end(i) || has_picture(i) || matches!(i.body, Body::Words { .. });
         let back = || (self.from()..self.end()).rev().map_while(|n| self.at(n));
-        let last = back().find(|i| along(i) || ends(i)).filter(|i| !self.nova && along(i))?.n;
+        let mut talk = back().filter(|i| !self.is_at_the_box(i));
+        let last = talk.find(|i| along(i) || ends(i)).filter(|i| !self.nova && along(i))?.n;
         let first = back().skip_while(|i| i.n > last).take_while(|i| along(i)).filter(|i| !is_looking(i)).last()?;
         Some((first.n, last))
     }
