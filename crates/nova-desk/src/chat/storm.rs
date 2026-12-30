@@ -3,7 +3,7 @@
 //! talk that lets go of its beginning, and presses. No row stands in it twice, and who follows its splices has its rows. In one
 //! of ten a phone keeps the picture of each row by its number, and has what stands there now.
 //!
-//! `NOVA_ROUNDS` says how many talks of each kind, and `NOVA_FROM` the first of them.
+//! `NOVA_ROUNDS` says how many talks of each kind, `NOVA_FROM` the first of them, and `NOVA_PHONE=1` that a phone looks at all.
 
 use super::*;
 use crate::row::{Is, Wall};
@@ -149,6 +149,9 @@ fn works(l: &mut Luck) -> Body {
             Tool::Run => commands[l.to(6) as usize].into(),
             _ => format!("{}/{}", l.to(4), call.target),
         };
+        if let Tool::Other(name) = &mut call.tool {
+            *name = ["mcp__gmail__search", "mcp__till__count"][l.to(2) as usize].into();
+        }
     }
     step
 }
@@ -344,6 +347,8 @@ struct World {
     mirror: Vec<Option<(RowId, u32, u8)>>,
     /// What a phone keeps of its rows, each by its number. Nothing: nobody looks.
     phone: Option<HashMap<RowId, (crate::RowNumber, String)>>,
+    /// The kinds of rows that it had by then and has still.
+    stood: BTreeSet<String>,
 }
 
 impl World {
@@ -365,29 +370,44 @@ impl World {
             lived: false,
             mirror: vec![],
             phone: phone.then(HashMap::new),
+            stood: BTreeSet::new(),
         }
     }
 
     /// What the phone draws of a row that `stays` in `talk.rs` of nova-road. Nothing for one that it makes each time.
     fn drawn(&self, at: usize) -> Option<String> {
-        let row = self.chat.row(at, |_| false, Wall { now: 1 << 40, ahead: 0 }).filter(|it| it.inside == 0)?;
+        let row = self.chat.row(at, |_| false, Wall { now: 1 << 40, ahead: 0 })?;
         Some(match &row.is {
             Is::Said(m) if *m.by == Who::Me && m.files.is_empty() => {
                 // The desk makes its note of these.
                 let reads = m.reads.map(|it| (it, self.chat.hears, self.chat.goes == Some(row.id.item)));
                 let says = (&m.text, m.asked, &m.to, &m.note, m.again, m.back, m.now, m.to.is_some() && m.open);
-                format!("{says:?} {reads:?} {}", self.chat.steered(row.id.item))
+                format!("Said {says:?} {reads:?} {}", self.chat.steered(row.id.item))
+            }
+            Is::Work(l) if row.inside > 0 && !l.pictures.is_empty() => {
+                let all: Vec<_> = l.pictures.iter().map(|(path, _, name)| (path, name)).collect();
+                format!("Pictures {all:?}")
             }
             Is::Work(l) if !l.live && l.to.is_none() => {
-                let open = l.open.then_some((l.whole, &l.out));
-                let bare = l.is_bare() || l.leads.is_some();
-                format!("{:?}", (l.verb, &l.thing, l.times, l.changes, l.came(), l.wrong, l.open, bare, open, &l.last))
+                let out = if l.out.is_empty() { l.result } else { &l.out };
+                let (open, bare) = (l.open.then_some((l.whole, out)), l.is_bare() || l.leads.is_some());
+                // While it works a step that failed says so quietly.
+                let wrong = l.wrong.is_some() && (row.inside == 0 || row.over || row.wrong);
+                let says = (l.verb, &l.thing, l.times.max(1), l.changes, l.came(), wrong);
+                format!("Work {says:?} {bare} {open:?} {:?}", l.last)
             }
-            Is::Rest { about, open, .. } => format!("{about} {open}"),
+            Is::Rest { about, open, .. } => format!("Rest {about} {open}"),
+            Is::Live { lines, .. } => {
+                format!("Live {:?}", lines.iter().map(|it| (&it.who, &it.says, &it.wrong)).collect::<Vec<_>>())
+            }
             Is::Chapter { name, wrong, figure, changes, open, .. } => {
-                format!("{name} {wrong} {figure} {changes:?} {open}")
+                format!("Chapter {:?}", (name, wrong, figure, changes, open))
             }
-            it @ (Is::Words { live: false, .. } | Is::Fold { .. } | Is::Files(_) | Is::Saw(_)) => format!("{it:?}"),
+            Is::Service { name, says, figure, open, .. } => format!("Service {:?}", (name, says, figure, open)),
+            Is::Quiet { says, figure, wrong, open, .. } => format!("Quiet {:?}", (says, figure, wrong, open)),
+            Is::Saw(all) => format!("Saw {:?}", all.iter().map(|it| (&it.name, it.kept)).collect::<Vec<_>>()),
+            it @ (Is::Words { live: false, .. } | Is::Fold { .. } | Is::Files(_)) => format!("{it:?}"),
+            it @ (Is::Thinks { .. } | Is::Change { .. }) => format!("{it:?}"),
             _ => return None,
         })
     }
@@ -405,6 +425,9 @@ impl World {
             Some(format!("the phone shows {id:?} as {was}, and it is {is}"))
         };
         let stale = now.iter().find_map(other);
+        let kept = now.iter().filter(|(id, (stands, _))| was.get(id).is_some_and(|it| it.0 == *stands));
+        let kind = |is: &str| is.split(|c: char| !c.is_alphabetic()).next().unwrap_or_default().to_owned();
+        self.stood.extend(kept.map(|(_, (_, is))| kind(is)));
         self.phone = Some(now);
         stale
     }
@@ -702,17 +725,19 @@ fn no_row_stands_twice_in_any_talk() {
     let get = |name: &str| std::env::var(name).ok().and_then(|it| it.parse().ok());
     let (rounds, from) = (get("NOVA_ROUNDS").unwrap_or(1_500_u64), get("NOVA_FROM").unwrap_or(1_u64));
     let (mut bad, mut talks, mut lived): (Vec<(usize, String)>, u64, u64) = (vec![], 0, 0);
+    let mut stood = BTreeSet::new();
     for kind in [Kind::Engine, Kind::Nova, Kind::Wild, Kind::Works] {
         for seed in from..from + rounds {
             talks += 1;
             let l = &mut Luck(seed);
             let (only, pages) = (l.to(4) == 0, l.to(3) == 0);
-            let phone = seed % 10 == 0;
+            let phone = seed % get("NOVA_PHONE").unwrap_or(10) == 0;
             let long = 20 + l.to(60);
             let mut ops: Vec<Op> = (0..long).map(|_| any(l, pages)).collect();
             let mut world = World::new(kind, only, phone);
             let is = plays_in(&mut world, &ops);
             lived += u64::from(world.lived);
+            stood.append(&mut world.stood);
             let Some((last, _)) = is else { continue };
             ops.truncate(last + 1);
             // The shortest that still does it, of the first few.
@@ -730,4 +755,7 @@ fn no_row_stands_twice_in_any_talk() {
     assert!(bad.is_empty(), "{} of {talks} talks, the shortest: {}", bad.len(), bad[0].1);
     // Else it would no more go where it is to look.
     assert!(lived * 5 > talks, "only {lived} of {talks} talks had a line over the newest steps");
+    let kinds = ["Change", "Chapter", "Files", "Fold", "Live", "Pictures", "Quiet", "Rest", "Said", "Saw", "Service"];
+    let kinds = kinds.into_iter().chain(["Thinks", "Words", "Work"]);
+    assert!(stood.iter().eq(kinds), "the phone kept only {stood:?}");
 }

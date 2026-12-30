@@ -3047,6 +3047,29 @@ mod tests {
     }
 
     #[test]
+    fn looks_with_one_name_are_another_row_once_their_turn_is_over() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let look = |n| {
+            let mut body = put_to_work(1);
+            if let Body::Did(did) = &mut body {
+                (did.what, did.said, did.picture) = (What::Looked, None, Some(format!("{n}.png")));
+            }
+            Item { at: n as Ms * 4_000, ..item(n, 1, Some(1), body) }
+        };
+        let row = |chat: &Chat| {
+            let row = chat.row(0, |_| false, crate::row::Wall { now: 0, ahead: 0 }).unwrap();
+            let crate::Is::Work(line) = row.is else { panic!("no step") };
+            (row.version, line.pictures.into_iter().map(|it| it.2).collect::<Vec<_>>())
+        };
+        chat.take(vec![look(1), look(2)]);
+        let was = row(&chat);
+        chat.take(vec![item(3, 1, Some(1), Body::Ended(Ended { why: Why::CutOff, ..Ended::default() }))]);
+        let is = row(&chat);
+        assert_ne!(was.1, is.1, "now each says when it was");
+        assert_ne!(was.0, is.0, "it has the number of the row without the times");
+    }
+
+    #[test]
     fn a_look_behind_a_picture_stays_with_it_when_work_begins() {
         let mut chat = Chat::new(ThingId(id(0)), false);
         let look = |n, picture: &str| {
