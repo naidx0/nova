@@ -638,6 +638,67 @@ mod tests {
     }
 
     #[test]
+    fn remote_files_from_two_talks_can_arrive_in_reverse_order() {
+        let (mut s, first) = far();
+        let second = ThingId::new();
+        let n = &mut s.window.nova;
+        super::open(n, first, "notes.md".into(), false);
+        let a = MINE + n.see::<Files>().far.asked;
+        n.act(|d| {
+            let space = d.thing(first).unwrap().workspace;
+            let task = Thing { rev: 2, ..Thing::new(second, space, Kind::Thread { pick: None }, "Compare".into(), 2) };
+            d.hear("other", Down::Rows { rev: 2, rows: vec![Row::Thing(task)], anew: false });
+            d.keep_tab(View::Thing(first));
+            d.go(View::Thing(second));
+        });
+        assert!(n.desk.has_tab(View::Thing(first)));
+        assert_eq!(n.desk.front(), View::Thing(second));
+        super::open(n, second, "table.md".into(), false);
+        let b = MINE + n.see::<Files>().far.asked;
+        assert_ne!(a, b);
+        let table = "/home/ada/shop/table.md";
+        let reply = FilePiece { path: table.into(), written: 7, size: SIZE, at: u64::MAX, piece: String::new() };
+        hear(n, b, Ok(Answer::File(reply)));
+        let now = n.desk.front();
+        assert_eq!(n.desk.thing(now.thing().unwrap()).unwrap().kind.file().as_deref(), Some(table));
+        hear(n, a, piece(u64::MAX, SIZE, 7, ""));
+        assert_eq!(n.desk.front(), now, "the earlier file must not take focus");
+        n.act(|d| d.go(View::Thing(first)));
+        assert!(
+            n.desk.tab().unwrap().panes().iter().any(|pane| {
+                pane.view.thing().and_then(|id| n.desk.thing(id)).and_then(|t| t.kind.file()).as_deref() == Some(AT)
+            }),
+            "the first talk lost its file"
+        );
+    }
+
+    #[test]
+    fn a_newer_file_in_the_same_talk_still_replaces_the_pending_one() {
+        let (mut s, talk) = far();
+        let n = &mut s.window.nova;
+        super::open(n, talk, "old.md".into(), false);
+        let old = MINE + n.see::<Files>().far.asked;
+        super::open(n, talk, "notes.md".into(), false);
+        let current = MINE + n.see::<Files>().far.asked;
+        assert_ne!(old, current);
+        hear(n, old, piece(u64::MAX, SIZE, 7, ""));
+        assert_eq!(n.desk.front(), View::Thing(talk));
+        hear(n, current, piece(u64::MAX, SIZE, 7, ""));
+        assert_ne!(n.desk.front(), View::Thing(talk));
+    }
+
+    #[test]
+    fn removing_a_computer_cancels_its_pending_file_open() {
+        let (mut s, talk) = far();
+        let n = &mut s.window.nova;
+        super::open(n, talk, "notes.md".into(), false);
+        let id = MINE + n.see::<Files>().far.asked;
+        ended(n, "other");
+        hear(n, id, piece(u64::MAX, SIZE, 7, ""));
+        assert_eq!(n.desk.front(), View::Thing(talk));
+    }
+
+    #[test]
     fn a_late_file_opens_beside_its_talk_without_taking_the_new_tab() {
         let (mut s, talk) = far();
         let was = s.window.nova.desk.tab().unwrap().id;
