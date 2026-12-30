@@ -67,6 +67,7 @@ self.onmessage = async ({data}) => {
             if (data === null) return tab.drawn()
             if (data.attention) return tab.attention(data.attention.wake, data.attention.reading)
             if (data.small) return tab.small(JSON.stringify(data.small))
+            if (data.place) return tab.place(data.place.thread, data.place.above)
             if (texts.includes(data.keep)) {
                 await place.keep("desk/phone-" + data.keep, data.text ? new TextEncoder().encode(data.text) : undefined)
                 return postMessage({saved:data.keep})

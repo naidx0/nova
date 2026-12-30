@@ -1907,7 +1907,7 @@ impl Desk {
     pub(crate) fn settle_acts(&mut self) {
         for about in std::mem::take(&mut self.answered) {
             let Some(slip) = self.slips.get_mut(&about) else { continue };
-            if !self.hosts[slip.h].listed() || self.chats.iter().any(|c| c.thing.0 == about && c.coming()) {
+            if !self.hosts[slip.h].listed() || self.chats.iter().any(|c| c.thing.0 == about && c.lacks()) {
                 self.answered.insert(about);
                 continue;
             }
