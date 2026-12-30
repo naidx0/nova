@@ -1450,6 +1450,7 @@ fn enter_before_the_disk_answers_opens_the_very_path_or_nothing() {
     s.key(Key::Enter, Modifiers::default());
     s.run(200.0);
     assert_eq!((s.window.nova.here(), s.window.nova.desk.tabs().len()), (here, tabs));
+    assert_eq!(s.says(".folders .models-none"), "This folder is not there.");
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     opens_a_folder(&mut s);
@@ -1457,6 +1458,38 @@ fn enter_before_the_disk_answers_opens_the_very_path_or_nothing() {
     s.until("a session there", |s| {
         s.window.nova.here().is_some_and(|it| s.window.nova.desk.paper(it).project == Some("coffee"))
     });
+}
+
+#[test]
+fn a_path_typed_by_hand_is_said_to_be_missing_only_after_enter_while_something_begins_so() {
+    let mut s = Screen::with(|data| {
+        for name in ["t-one", "te-two", "tea-old"] {
+            std::fs::create_dir_all(data.join("disk/work").join(name)).unwrap();
+        }
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    opens_a_folder(&mut s);
+    pastes_and_presses(&mut s, "~/work/", &[]);
+    s.until("the disk answers", |s| folders(s)[0] == "work");
+    let types = |s: &mut Screen, letter: &str, all: &[&str]| {
+        s.does(InputEvent::Text(letter.into()));
+        assert!(s.all(".folders .models-none").is_empty(), "{letter}");
+        s.until("the disk answers", |s| {
+            let there = folders(s);
+            there[..there.len() - 1] == *all
+        });
+        assert!(s.all(".folders .models-none").is_empty() && s.all(".folder-row.on").is_empty(), "{letter}");
+    };
+    types(&mut s, "t", &["t-one", "te-two", "tea-old"]);
+    types(&mut s, "e", &["te-two", "tea-old"]);
+    let tabs = s.window.nova.desk.tabs().len();
+    s.key(Key::Enter, Modifiers::default());
+    assert_eq!(s.says(".folders .models-none"), "This folder is not there.");
+    assert_eq!((s.window.nova.desk.tabs().len(), s.all(".folder-row.on").len()), (tabs, 0));
+    types(&mut s, "a", &["tea-old"]);
+    // Where nothing begins so it is said at once.
+    s.does(InputEvent::Text("x".into()));
+    s.until("the disk answers", |s| s.says(".folders-all") == "This folder is not there.");
 }
 
 #[test]
