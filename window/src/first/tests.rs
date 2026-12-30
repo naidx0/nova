@@ -932,6 +932,40 @@ fn an_agent_from_the_connections_comes_and_is_signed_in_to_with_one_press() {
     assert!(done(&s), "nothing more was pressed: {}", s.text());
 }
 
+/// There too it is asked which plan OMP is to use, in its row, and not in a list of 108 rows. Who went on hears of it.
+#[test]
+fn omp_from_the_connections_asks_in_its_row_what_it_is_to_use() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    nova_desk::known::pretend("echo wizard of {agent}");
+    for goes_on in [false, true] {
+        let mut s = Screen::with(|data| agents(data, &omp(None, &[])));
+        s.press("#connections");
+        s.until("the agents", |s| !s.all("#add-agent").is_empty());
+        s.press("#add-agent");
+        s.until("its row", |s| s.says("#program-1").contains("OMP"));
+        s.press("#program-1 [data-does=\"does\"]");
+        s.until("it was brought", |s| typed(s).contains("\nwizard of omp\n"));
+        if goes_on {
+            _ = s.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
+        }
+        let folder = s.folder().to_owned();
+        agents(&folder, &omp(Some("19.9.0"), &[]));
+        s.window.nova.act(nova_desk::Desk::look_again);
+        if goes_on {
+            s.until("a word about it", |s| s.window.nova.note() == Some("OMP has nothing to use yet"));
+            assert!(s.all(".pop").is_empty(), "nothing opens where one works");
+            let (says, does) = s.window.nova.way().unwrap();
+            assert_eq!(says, "Choose");
+            does(&mut s.window.nova);
+        }
+        s.until("the question", |s| s.each(".pop:not(.closing) .mi").len() == 7);
+        assert!(!typed(&s).contains("Welcome"));
+        let gpt = s.all(".pop:not(.closing) .mi")[0];
+        s.press_with(gpt, stencil_ui::PointerButton::Primary);
+        s.until("its sign-in", |s| typed(s).contains("echo Welcome openai-codex"));
+    }
+}
+
 /// The same from the list of connections, where no page waits for it.
 #[test]
 fn the_terminal_of_a_sign_in_from_the_connections_goes_too() {
