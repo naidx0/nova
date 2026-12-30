@@ -13,6 +13,7 @@
   --bundle-7: #bfc3c9; --learned: #32303a; --learned-over: #3c3945;
   --modal-fill: rgb(43 43 43 / 97%); --ask-words: #84b2ff; --ask: #84b2ff; --nav-name: #dcdcdc; --good: #2fc96d;
   --stopped: #ff8e7d; --hand: #2f6ce0; --grip: #686868; --idle-on-glass: #d4d4d4;
+  --writes-quiet: #bebebe;
 }
 /* So close to black the step that Night takes is not seen in a room with light in it. Only the page, the frame and the box are
    a step down here: what else lies on the page stands out from it by as much contrast as in Night. */
@@ -29,7 +30,7 @@
 .dusk .talk-on-glass { --box-ground: #3d3d3d; }
 .black .talk-on-glass { --box-ground: #252525; }
 /* Flat glass needs a little less white in Ultra black, and more in Dusk, or it is not told from the page. */
-:root.dusk { --solid: rgb(55 55 55); --frosts: rgb(70 70 70); --clears: 7%; --writes: rgb(70 70 70); --writes-quiet: #bebebe; }
+:root.dusk { --solid: rgb(55 55 55); --frosts: rgb(70 70 70); --clears: 7%; --writes: rgb(70 70 70); }
 :root.black { --solid: rgb(22 22 22); --frosts: rgb(38 38 38); --clears: 2%; --writes: rgb(48 48 48); }
 /* Another one was chosen: the grounds go over into it, in the time in which one of several shows goes the way of its plate. */
 :root.changes-look, :root.changes-look * { transition: background-color var(--slides) var(--lands); }
