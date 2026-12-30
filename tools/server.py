@@ -43,7 +43,7 @@ def within(which, *words, user="nova", **how):
     """A program in that container, as the ordinary user."""
     say = ["-e", f"NOVA_RELAY=http://{box('relay')}:3340", "-e", "HOME=/home/nova"]
     if which == "server":
-        say += ["-e", f"NOVA_SETUP_TRY={TRY}", "-e", "NOVA_SETUP_SHOWS=20000"]
+        say += ["-e", f"NOVA_SETUP_TRY={TRY}", "-e", "NOVA_SETUP_SHOWS=20000", "-e", "SSL_CERT_FILE=/try/ca.pem"]
     return ["exec", "-i", "-u", user, *say, box(which), *words]
 
 
@@ -232,6 +232,16 @@ def offers(folder, version, says):
     (folder / "latest.txt").write_bytes(signed)
 
 
+def certificates(folder):
+    """One that signs, for this try alone, and one for the place that programs are fetched from."""
+    new = ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "3650"]
+    run(*new, "-subj", "/CN=Nova try", "-keyout", folder / "ca.key", "-out", folder / "ca.pem")
+    run(*new, "-subj", "/CN=127.0.0.1", "-keyout", folder / "web.key", "-out", folder / "web.pem",
+        "-CA", folder / "ca.pem", "-CAkey", folder / "ca.key", "-addext", "subjectAltName=IP:127.0.0.1",
+        "-addext", "basicConstraints=critical,CA:FALSE")
+    (folder / "web.key").chmod(0o644)
+
+
 def all_of_it(folder):
     step("three computers: a server, a person's own, and a relay between them")
     docker("network", "create", MINE)
@@ -242,21 +252,25 @@ def all_of_it(folder):
         # As with people: agents ask. Without this file an engine that pretends begins with all rights.
         shell(which, f"mkdir -p {WORK[which]} && chmod 700 {WORK[which]} && touch {WORK[which]}/first-start")
     docker("run", "-d", "--name", box("web"), "--network", f"container:{box('server')}", "-v", f"{folder}:/try:ro", WEB,
-           "python3", "-m", "http.server", "--bind", "127.0.0.1", "--directory", "/try", "8000")
+           "python3", "-m", "http.server", "--bind", "127.0.0.1", "--directory", "/try",
+           "--tls-cert", "/try/web.pem", "--tls-key", "/try/web.key", "8000")
     public = subprocess.run([folder / "pretend-sign", "public"], capture_output=True, check=True, env={"NOVA_SIGN": KEY}).stdout.decode()
-    shell("server", f"mkdir -p {TRY} && printf 'http://127.0.0.1:8000/\\n{public}' > {TRY}/source")
+    shell("server", f"mkdir -p {TRY} && printf 'https://127.0.0.1:8000/\\n{public}' > {TRY}/source")
 
     step("root is refused, and an ordinary user starts it with one line")
     refused = docker("exec", box("server"), "/try/nova", "start", ok=False)
     is_so(refused.returncode == 1 and b"does not run as root" in refused.stderr, "root is refused")
     first = trial(folder, "0.1.0").rename(folder / PUBLISHED)
     (folder / "SHA256SUMS").write_text(f"{'0' * 64}  {PUBLISHED}\n")
-    line = "curl -fsS http://127.0.0.1:8000/install-server.sh | NOVA_FROM=http://127.0.0.1:8000 sh 2>&1"
+    line = "curl -fsS https://127.0.0.1:8000/install-server.sh | NOVA_FROM=https://127.0.0.1:8000 sh 2>&1"
     said = until("the place it is fetched from", lambda: shell("server", line, ok=False))
     is_so("not the one that was published. Nothing was installed." in said, said)
     is_so(shell("server", f"ls -d {TRY}/Programs ~/.nova-install* 2>/dev/null", ok=False) == "", "nothing is there")
     (folder / "SHA256SUMS").write_text(f"{hashlib.sha256(first.read_bytes()).hexdigest()}  {PUBLISHED}\n")
     said = shell("server", line)
+    # From here on there is no encryption but the one in the program: many servers have none, and one that is whole in itself
+    # cannot load it.
+    docker("exec", box("server"), "sh", "-c", "rm /usr/lib/*/libssl.so*")
     is_so("Nova 0.1 runs." in said and "There is no key store for this user here" in said, said)
     nova("own", "start", program="/try/nova")
     is_so(nova("server", "status").startswith("Nova 0.1 runs."), "its state")
@@ -448,6 +462,7 @@ if __name__ == "__main__":
                     shutil.copy(it, folder / it.name)
                 (folder / it.name).chmod(0o755)
             shutil.copy(ROOT / "install/install-server.sh", folder)
+            certificates(folder)
             all_of_it(folder)
             step("all of it is as it should be")
             code = 0
