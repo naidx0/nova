@@ -488,8 +488,18 @@ impl Repo {
         Ok(found)
     }
 
-    pub fn size(&self, id: &str) -> u64 {
-        self.mine.word(&["cat-file", "-s", id]).ok().and_then(|s| s.parse().ok()).unwrap_or(0)
+    /// How large each of these is. One that is not there is not in it.
+    pub fn sizes<'a>(&self, ids: impl Iterator<Item = &'a str>) -> HashMap<String, u64> {
+        let ask: String = ids.collect::<BTreeSet<_>>().into_iter().flat_map(|id| [id, "\n"]).collect();
+        if ask.is_empty() {
+            return HashMap::new();
+        }
+        let out = self.mine.run(&["cat-file", "--batch-check"], ask.as_bytes()).unwrap_or_default();
+        let one = |line: &str| {
+            let mut parts = line.split(' ');
+            Some((parts.next()?.to_owned(), parts.nth(1)?.parse().ok()?))
+        };
+        String::from_utf8_lossy(&out).lines().filter_map(one).collect()
     }
 
     /// The object at a path of a tree.
