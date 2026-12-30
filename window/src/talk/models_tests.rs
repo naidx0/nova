@@ -542,6 +542,22 @@ fn in_each_half_the_box_says_at_once_what_was_chosen_there_with_all_seven() {
         assert_eq!(s.says(beside), left, "{agent}: the chat beside it");
     }
     assert_eq!(new_chat(&mut s), "Ash 1", "nobody pressed for new chats");
+    // The press in one half is seen at once in the other, where nothing was chosen.
+    s.window.nova.act(|d| d.split(nova_desk::Side::Right)).unwrap();
+    s.run(500.0);
+    assert!(s.says(beside).contains("Ash 1"), "{}", s.says(beside));
+    s.press(here);
+    s.run(500.0);
+    s.types("Birch 2");
+    s.run(300.0);
+    s.key(Key::Enter, Modifiers::default());
+    s.run(400.0);
+    assert!(s.says(beside).contains("Ash 1"), "{}", s.says(beside));
+    s.press(here);
+    s.run(500.0);
+    s.press(".models-new");
+    s.run(400.0);
+    assert!(s.says(beside).contains("Birch 2"), "{}", s.says(beside));
 }
 
 #[test]
