@@ -34,6 +34,7 @@ impl PretendGh {
             every: (every, every),
             lasts: Duration::from_millis(100),
             sign_in: "echo Welcome",
+            had: Default::default(),
         }
     }
 
@@ -133,8 +134,16 @@ impl Gh for PretendGh {
                 );
                 return said(0, "{}", "");
             }
-            if query.contains("involves:@me") {
-                return said(0, &json!({"data": {"search": {"nodes": all["involves"]}}}).to_string(), "");
+            let by_id = query.contains("nodes(ids:");
+            if by_id || query.contains("involves:@me") {
+                let mut it = all["involves"].take();
+                if let Some(it) = it.as_array_mut() {
+                    it.retain(|it| !by_id || query.contains(&it["id"].to_string()));
+                    // As there, another one with each change.
+                    it.iter_mut().for_each(|it| it["updatedAt"] = it.to_string().into());
+                }
+                let data = if by_id { json!({"nodes": it}) } else { json!({"search": {"nodes": it}}) };
+                return said(0, &json!({"data": data}).to_string(), "");
             }
             if !query.starts_with("mutation") {
                 if !id.is_empty() {

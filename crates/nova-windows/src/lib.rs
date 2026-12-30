@@ -11,6 +11,8 @@ mod ear;
 mod eye;
 mod hand;
 mod lend;
+#[cfg(target_os = "linux")]
+mod lin;
 mod line;
 #[cfg(target_os = "macos")]
 mod mac;
@@ -22,6 +24,8 @@ mod words;
 
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+use lin as sys;
 #[cfg(target_os = "macos")]
 use mac as sys;
 #[cfg(windows)]
@@ -49,6 +53,8 @@ pub fn idle() -> i64 {
 
 pub use ear::{Ear, Heard, Said};
 pub use lend::Windows;
+#[cfg(target_os = "linux")]
+pub use lin::{asks_for_messages, holds, listen, messages, page_of_messages};
 #[cfg(target_os = "macos")]
 pub use mac::{Plays, Still};
 #[cfg(target_os = "macos")]

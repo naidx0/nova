@@ -320,9 +320,10 @@ th {font:var(--goes);color:var(--quiet)}
 .step>button:active,.changed:active,.worked:active {background:none;color:var(--ink)}
 .step>button>:nth-child(2) {flex:0 1000 auto;color:var(--hint)}
 .step .came {flex:none;max-width:55%;margin-left:auto;color:var(--hint)}
-.wrong .came,.less {color:var(--alert)}
+.wrong .came,.step.wrong .came,.less {color:var(--alert)}
 .added {color:var(--good)}
 .step pre {max-height:46vh}
+.step pre.thought {max-height:none}
 .step pre+pre {margin-top:6px}
 #history .last {margin:-6px 0 8px;padding:0;background:none;border-radius:0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--hint)}
 .step pre span {display:block;white-space:pre}
@@ -460,7 +461,7 @@ time {flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
 #names [data-sign=terminal] {mask-image:url(icons/terminal.svg)}
 #names [data-sign=library] {mask-image:url(icons/library.svg)}
 #names [data-sign=inbox] {mask-image:url(icons/email.svg)}
-#names [data-sign=memory] {mask-image:url(icons/brain.svg)}
+#names [data-sign=memory] {mask-image:url(icons/memories.svg)}
 #names [data-sign=plan] {mask-image:url(icons/checklist-sharp.svg)}
 #names [data-sign=helper] {mask-image:url(icons/group-outline-sharp.svg)}
 #names [data-sign=window] {mask-image:url(icons/monitor.svg)}

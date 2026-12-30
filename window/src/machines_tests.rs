@@ -94,6 +94,8 @@ fn nothing_else_stands_for_a_computer() {
         "talk/rows.rs",
         "talk/sees.rs",
         "talk/names.rs",
+        // What it did in a program, as its row had it before.
+        "talk/opened.rs",
     ];
     let (mut left, mut files, mut wrong) = (vec![from.clone()], 0, vec![]);
     while let Some(at) = left.pop() {

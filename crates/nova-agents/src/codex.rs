@@ -1065,13 +1065,15 @@ impl Speaks {
                         }
                     } else {
                         for (part, _) in self.background.values() {
-                            if (self.list_failures >= 4 || self.missing.contains(part))
-                                && !self.unseen.contains(part)
-                                && let Some(mut call) = desk.going(part)
-                                && call.result == nova_model::COMMAND_UNSEEN
+                            if !self.unseen.contains(part)
+                                && let Some((preview, _)) = self.prints.get_mut(part)
+                                && preview.result == nova_model::COMMAND_UNSEEN
                             {
-                                call.result.clear();
-                                desk.call(part, call);
+                                preview.result.clear();
+                                if let Some(mut call) = desk.going(part) {
+                                    call.result.clear();
+                                    desk.call(part, call);
+                                }
                             }
                         }
                         self.list_failures = 0;
@@ -1105,6 +1107,10 @@ impl Speaks {
                     for (part, _) in self.background.values() {
                         if let Some(mut call) = desk.going(part) {
                             call.result = nova_model::COMMAND_UNSEEN.into();
+                            // Output can continue while the list is down. It does not mean the list recovered.
+                            if let Some((preview, _)) = self.prints.get_mut(part) {
+                                preview.result.clone_from(&call.result);
+                            }
                             desk.call(part, call);
                         }
                     }
@@ -1870,6 +1876,21 @@ mod failed_lists {
         assert_eq!(notices(&desk), 1);
         assert!(!desk.told().iter().any(|e| matches!(e, Event::Left(0, _))));
         again(&mut agent, &mut desk, 2).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn output_is_not_list_recovery() {
+        let (mut agent, mut desk) = five_errors().await;
+        let out = json!({"method":"item/commandExecution/outputDelta","params":{"itemId":"job","delta":"output"}});
+        agent.hear(out, &mut desk);
+        assert_eq!(desk.going("job").expect("running").result, NOTICE);
+        reply(&mut agent, &mut desk, json!({"result":{"data":[{"processId":"term"}]}}));
+        assert!(desk.going("job").expect("running").result.is_empty());
+        for seconds in [2, 2, 4, 8] {
+            again(&mut agent, &mut desk, seconds).await;
+            reply(&mut agent, &mut desk, json!({"error":{"message":"unavailable again"}}));
+        }
+        assert_eq!(desk.going("job").expect("running").result, NOTICE);
     }
 
     #[tokio::test(start_paused = true)]

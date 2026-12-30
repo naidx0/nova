@@ -12,6 +12,9 @@ NO_LINUX = "--exclude nova-windows --exclude nova-pages --exclude nova-chrome --
 # These ask what git, the shell and the way to open a program do on a Mac.
 NOT_ON_LINUX = "to_see_what_goes_out_starts_no_program_that_the_folder_names|a_killed_engine_leaves_no_shell_and_nothing_that_it_started|a_command_of_nova_is_never_mixed_with_what_a_person_types"
 
+# The engine does not say on Linux how busy its computer is, and the kit makes letters there as high as whole dots.
+WINDOW_NOT_ON_LINUX = "a_window_that_is_made_small_asks_no_other_computer_how_busy_it_is|another_computer_is_silent_when_the_line_shows_none_of_its_numbers|another_computer_says_how_busy_it_is_at_most_every_two_seconds_and_nothing_to_a_hidden_window|the_activity_of_another_computer_names_no_other_program|letters_are_as_large_as_their_size_at_every_scale"
+
 
 def jobs(text):
     out = []
@@ -29,12 +32,13 @@ def jobs(text):
                 sys.exit(f"not a start that can be measured: {line}")
             out.append({"name": f"{on} {part} {len(out) + 1}", "on": ON[on], "at": "window", "what": "start", "only": only})
             continue
-        if on not in ON or part not in ("engine", "window", "kit") or on == "linux" and part != "engine" or re.search(r"['\"`$\\\\]", only):
+        if on not in ON or part not in ("engine", "window", "kit") or on == "linux" and part == "kit" or re.search(r"['\"`$\\\\]", only):
             sys.exit(f"not a test that can run: {line}")
         what = "--workspace" if part == "engine" else ""
         if (on, part) == ("linux", "engine"):
             what += " " + NO_LINUX
-            only = f"({only or 'all()'}) - test(/({NOT_ON_LINUX})$/)"
+        if on == "linux":
+            only = f"({only or 'all()'}) - test(/({NOT_ON_LINUX if part == 'engine' else WINDOW_NOT_ON_LINUX})$/)"
         if part == "kit": what = "--lib --features custom-gpu"
         if times:
             what += f" --stress-count {times[0]}"

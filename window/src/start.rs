@@ -190,11 +190,10 @@ pub fn gpu() -> GpuOptions {
     wishes()
 }
 
-/// What Nova asks of the graphics card. On Windows the first picture goes first: beside it the kit made every other shader, on
-/// each core. And nothing here is drawn with more than one sample for a point (`render_options`): the kit made each shader for
-/// that too, at every start, and no driver keeps what is never drawn.
+/// What Nova asks of the graphics card. Nothing here is drawn with more than one sample for a point (`render_options`): the kit
+/// made each shader for that too, at every start, and no driver keeps what is never drawn.
 fn wishes() -> GpuOptions {
-    GpuOptions { first_frame_first: cfg!(windows), never_msaa: true, ..GpuOptions::default() }
+    GpuOptions { never_msaa: true, ..GpuOptions::default() }
 }
 
 /// What is done once, without a window. `all`, or what the first picture needs, because somebody waits: on Windows this
@@ -206,8 +205,7 @@ pub fn shaders_made(all: bool) -> Result<(), String> {
         return Ok(());
     }
     keeps_shaders();
-    // No window waits here, so there is no first picture to wait for.
-    crate::shaders::make(GpuOptions { first_frame_first: false, ..wishes() }, all)
+    crate::shaders::make(wishes(), all)
 }
 
 fn keeps_shaders() {
@@ -562,6 +560,8 @@ impl Window {
 pub fn window_of(host: &Host) -> Option<isize> {
     #[cfg(windows)]
     return Some(host.hwnd().get());
+    #[cfg(target_os = "linux")]
+    return Some(host).and(None);
     #[cfg(target_os = "macos")]
     nova_pages::window_of(host.metal_layer())
 }
@@ -914,7 +914,7 @@ impl Doc for Window {
         if self.nova.small {
             return over::BACKDROP;
         }
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         return crate::pages::backdrop(&self.nova);
         #[cfg(target_os = "macos")]
         crate::pages::backdrop()
@@ -996,13 +996,6 @@ impl Drop for Window {
 
 #[cfg(test)]
 mod tests {
-    /// Somebody waits for the first picture, and a program without a window draws none and would wait for nothing.
-    #[test]
-    fn only_a_window_on_windows_lets_its_first_picture_go_first() {
-        assert_eq!(super::wishes().first_frame_first, cfg!(windows));
-        assert!(!stencil_window::GpuOptions::default().first_frame_first);
-    }
-
     /// Else what a window draws with would be missing, and it would wait for it.
     #[test]
     fn what_is_never_made_is_never_asked_for() {

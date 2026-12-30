@@ -2026,6 +2026,31 @@ async fn a_command_that_prints_for_ever_holds_no_message_back() {
     }
 }
 
+/// Nobody says that it ended, and something else runs on beside it. Its own process counts, not all of them.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_without_a_word_ends_with_its_own_process() {
+    let one = |(name, program): (&'static str, &'static str)| async move {
+        let mut talk = Talk::new(name, program).await;
+        talk.say("ends one").await;
+        let all = talk.turn().await;
+        assert!(
+            all.iter().any(|line| line.starts_with("srv ") && line.ends_with("Running (behind)")),
+            "{name}: {all:?}"
+        );
+        let call = loop {
+            match talk.next().await {
+                Some(Event::Call { part, call }) if part == "srv" && call.state != CallState::Running => break call,
+                Some(_) => {}
+                None => panic!("{name} is gone"),
+            }
+        };
+        assert!(call.behind && call.exit_unknown, "{name}: nobody knows how it ended");
+    };
+    let [_, _, _, omp, devin, antigravity, _] = FAKES;
+    tokio::join!(one(omp), one(devin), one(antigravity));
+}
+
 /// It woke by itself, runs a command and says nothing. The host says that this turn is over; the command goes on behind it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_that_nobody_asked_for_is_over_when_the_host_says_so() {
@@ -3739,6 +3764,31 @@ async fn a_talk_says_who_is_signed_in_and_which_models_there_are() {
                 "{name} {start}: {said:?}"
             );
         }
+    }
+}
+
+/// Its command for that came with 1.5.28 and ends with 1 when nobody is. An older one does not know the command, and ends so
+/// too. Whoever works with a key is signed in nowhere and can work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn antigravity_says_that_nobody_is_signed_in_once_its_version_knows_the_word() {
+    let fake = FAKES.iter().find(|it| it.0 == "antigravity").unwrap().1;
+    let folder = Folder::new();
+    let own = folder.0.join(format!("agy{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(fake, &own).unwrap();
+    let it = agent("antigravity", &own.display().to_string());
+    for (version, out, is) in [
+        ("1.5.28", true, Some(false)),
+        ("1.6.5", true, Some(false)),
+        ("2.0.0", true, Some(false)),
+        ("1.5.27", true, None),
+        ("1.6.5", false, Some(true)),
+    ] {
+        fs::write(folder.0.join("version"), version).unwrap();
+        _ = fs::remove_file(folder.0.join("signed out"));
+        if out {
+            fs::write(folder.0.join("signed out"), "").unwrap();
+        }
+        assert_eq!(it.look().await.signed_in, is, "{version}, signed out: {out}");
     }
 }
 

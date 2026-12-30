@@ -709,3 +709,39 @@ async fn many_write_in_one_project_and_their_session_takes_all_of_it_at_once() {
         .await;
     assert!(shop.pay().contains("same(cart)") && shop.pay().contains("other("), "{}", shop.pay());
 }
+
+#[tokio::test]
+async fn an_existing_worktree_that_disappeared_says_so() {
+    let mut shop = Shop::open().await;
+    let folder = worktree(&shop);
+    shop.git(&["worktree", "remove", folder.to_str().unwrap()]);
+    let ask = tool("start", json!({"name":"Gone", "words":"say ready", "folder":folder}));
+    let home = shop.home;
+    shop.w.say(home, &ask).await;
+    shop.w.ended(home, 1).await;
+    let log = told(&shop.room.path().join("nova"));
+    assert!(log.iter().any(|line| line.starts_with("tool start refused") && line.contains("gone")), "{log:?}");
+}
+
+#[tokio::test]
+async fn gate_a_worktree_that_goes_later_says_so_to_whoever_writes_there() {
+    let mut shop = Shop::open().await;
+    let folder = worktree(&shop);
+    let home = shop.home;
+    shop.w.say(home, &tool("start", json!({"name":"Writer", "words":"say ready", "folder":folder}))).await;
+    let writer = shop.named("Writer").await;
+    shop.w.ended(writer, 1).await;
+    shop.w.until("home rests", |w| !w.busy(home)).await;
+    shop.git(&["worktree", "remove", "--force", folder.to_str().unwrap()]);
+    shop.w.look_at(writer).await;
+    shop.w.say(writer, "say again").await;
+    shop.w.until("it says so", |w| !w.busy(writer) && w.thing(writer).mark == Mark::Stopped).await;
+    assert_eq!(shop.w.thing(writer).line, "The worktree folder is gone.");
+    let again = |w: &Window| {
+        w.all(writer).find_map(|it| match &it.body {
+            Body::Said(said) if said.text == "say again" => Some(said.sent),
+            _ => None,
+        })
+    };
+    assert_eq!(again(&shop.w), Some(Sent::Waiting), "the words are lost");
+}

@@ -15,7 +15,7 @@ use nova_model::{
     changes::{Became, Because, By, CanCommit, FileChange, Holds, Is, Kept, Line, Look, Needs, Part, Span},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     ops::Range,
     sync::atomic::Ordering::Relaxed,
     sync::{Arc, PoisonError},
@@ -340,6 +340,8 @@ impl Inner {
         };
         let head = self.in_head(&patch, now.head.as_deref())?;
         let texts = self.texts(&patch, steps.iter().chain(&others).copied(), after.as_ref())?;
+        let bytes = patch.files.iter().filter(|f| matches!(f.holds, Holds::Binary | Holds::Picture));
+        let sizes = self.repo.sizes(bytes.flat_map(|f| [&f.old, &f.new]).flatten().map(|s| &*s.id));
         let mut left_out = 0;
         let mut files: Vec<(u32, u64, FileChange, Option<usize>)> = vec![];
         for (at, file) in patch.files.iter().enumerate() {
@@ -350,7 +352,7 @@ impl Inner {
                 left_out += 1;
                 continue;
             }
-            let mut it = self.file(&patch, file, &head);
+            let mut it = self.file(&patch, file, &head, &sizes);
             if job.is_some() {
                 let told = if mine.is_empty() { By::Unclear } else { By::Agent };
                 let since = after.as_ref().map(|all| all.get(&file.path).cloned());
@@ -532,7 +534,7 @@ impl Inner {
         self.repo.objects(ids.iter().map(|id| &**id))
     }
 
-    fn file(&self, patch: &Patch, file: &File, head: &BTreeSet<String>) -> FileChange {
+    fn file(&self, patch: &Patch, file: &File, head: &BTreeSet<String>, sizes: &HashMap<String, u64>) -> FileChange {
         let kept = |id: &str| match self.state.kept.get(id) {
             None => Kept::No,
             Some(None) if self.state.done.get(id) == Some(&None) => Kept::Committed,
@@ -569,7 +571,7 @@ impl Inner {
             }
         };
         let size = matches!(file.holds, Holds::Binary | Holds::Picture).then(|| {
-            let size = |side: &Option<Side>| side.as_ref().map_or(0, |s| self.repo.size(&s.id));
+            let size = |side: &Option<Side>| side.as_ref().and_then(|s| sizes.get(&s.id)).map_or(0, |size| *size);
             (size(&file.old), size(&file.new))
         });
         FileChange {

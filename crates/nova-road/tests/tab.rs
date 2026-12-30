@@ -24,6 +24,7 @@ struct Window {
     down: mpsc::Receiver<Down>,
     saved: Saved,
     inbox: tab::Inbox,
+    last: tab::Pictures,
 }
 
 /// The button of the large card that is called so, as the page presses it.
@@ -50,7 +51,7 @@ impl Window {
         let mut desk = Desk::open(saved.clone(), 1_750_000_000_000, [luck; 16]);
         desk.link("web");
         let (up, down) = nova_link::connect(road, "tab");
-        Self { desk, up, down, saved, inbox: tab::Inbox::default() }
+        Self { desk, up, down, saved, inbox: tab::Inbox::default(), last: tab::Pictures::default() }
     }
     fn flush(&mut self) {
         self.inbox.asks(&mut self.desk);
@@ -75,6 +76,7 @@ impl Window {
     fn screen(&mut self) -> Value {
         self.inbox.turn(&self.desk);
         let mut screen = tab::view(&self.desk);
+        assert_eq!(tab::picture(&self.desk, &mut self.last).whole(), screen, "what is kept is what stands there");
         screen["inbox"] = json!(self.inbox.view(&self.desk));
         screen
     }
@@ -105,6 +107,12 @@ impl Window {
         .await
         .unwrap_or_else(|_| panic!("still waiting for {label}: {}", self.screen()["inbox"]))
     }
+}
+
+/// As the worker makes it when it begins.
+fn with_saved(desk: &Desk, page: &mut Vec<u8>) -> (Value, bool) {
+    let (screen, new) = tab::with_saved(desk, &mut tab::Pictures::default(), page);
+    (screen.whole(), new)
 }
 
 fn shows(screen: &Value, text: &str) -> bool {
@@ -833,12 +841,12 @@ async fn a_new_session_gets_its_project_and_model_and_one_looks_into_what_was_do
     assert_eq!(here["project"], "Print", "what stands under its name: {here}");
     let fold = screen["rows"].as_array().unwrap().iter().find(|it| it["fold"].is_string()).unwrap();
     phone.press(json!({"action":"unfold","thread":id,"row":fold["id"]}));
-    // Commands that stand together are one line first, which says what failed.
+    // What failed has a line of its own, which says how.
     let kind =
-        phone.screen()["rows"].as_array().unwrap().iter().find(|it| it["line"] == "Ran 2 commands").cloned().unwrap();
+        phone.screen()["rows"].as_array().unwrap().iter().find(|it| it["line"] == "Ran the tests").cloned().unwrap();
     assert_eq!(
         (&kind["result"], &kind["wrong"], &kind["inside"], &kind["open"]),
-        (&json!("1 failed"), &json!(true), &json!(1), &json!(false))
+        (&json!("2 failed"), &json!(true), &json!(2), &json!(false))
     );
     phone.press(json!({"action":"unfold","thread":id,"row":kind["id"]}));
     let of = |v: &Value| v["rows"].as_array().unwrap().iter().find(|it| it["thing"] == "npm test").cloned();
@@ -1298,7 +1306,7 @@ async fn a_cold_tab_can_read_its_last_messages_without_claiming_it_is_live() {
     win.press(json!({"action":"send","thread":thread}));
     win.until("a finished reply", |v| shows(v, "The ferry is here") && v["running"] == false).await;
     let mut kept = Vec::new();
-    let (live, save) = tab::with_saved(&win.desk, &mut kept);
+    let (live, save) = with_saved(&win.desk, &mut kept);
     assert!(save && !kept.is_empty() && kept.len() <= 128 << 10, "no bounded copy");
     assert_eq!(live["reach"], "Here");
     assert!(shows(&live, "The ferry is here") && live["saved"] != true);
@@ -1313,15 +1321,15 @@ async fn a_cold_tab_can_read_its_last_messages_without_claiming_it_is_live() {
                 .any(|row| row["text"] == "The bridge is open" && row["live"] == false)
     })
     .await;
-    assert!(tab::with_saved(&win.desk, &mut kept).1, "what it said is lost until it is done");
+    assert!(with_saved(&win.desk, &mut kept).1, "what it said is lost until it is done");
     win.press(json!({"action":"edit","thread":thread,"text":"Still writing"}));
-    assert!(!tab::with_saved(&win.desk, &mut kept).1, "typing rewrote a finished reply");
+    assert!(!with_saved(&win.desk, &mut kept).1, "typing rewrote a finished reply");
     assert!(!kept.windows(13).any(|w| w == b"Still writing"));
     drop(host);
     let mut offline = Desk::open(std::mem::take(&mut win.saved), 1_750_000_001_000, [18; 16]);
     offline.link("web");
     let _ = offline.take();
-    let (cold, changed) = tab::with_saved(&offline, &mut kept);
+    let (cold, changed) = with_saved(&offline, &mut kept);
     assert_eq!(cold["current"], thread, "return to the same session even on a hard close");
     assert_eq!(cold["computer"], "Workshop");
     assert_eq!(offline.nova(), win.desk.nova(), "the saved host must still own the copy");
@@ -1333,9 +1341,9 @@ async fn a_cold_tab_can_read_its_last_messages_without_claiming_it_is_live() {
     assert!(cold["rows"].as_array().unwrap().iter().all(|row| row["choices"].is_null()));
     let mut damaged = kept.clone();
     damaged.truncate(damaged.len() / 2);
-    assert!(!shows(&tab::with_saved(&offline, &mut damaged).0, "The ferry is here"));
+    assert!(!shows(&with_saved(&offline, &mut damaged).0, "The ferry is here"));
     offline.new_tab(nova_desk::Strip::Agent);
-    let switched = tab::with_saved(&offline, &mut kept).0;
+    let switched = with_saved(&offline, &mut kept).0;
     assert_ne!(switched["current"], thread);
     assert!(!shows(&switched, "The ferry is here"));
 }
@@ -1530,6 +1538,7 @@ async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
     };
     open(&mut phone, &|it| it["fold"].is_string());
     open(&mut phone, &|it| it["line"] == "Build it");
+    open(&mut phone, &|it| it["line"] == "Built it");
     let rows = rows(&mut phone);
     println!("ROWS {}", json!(rows));
     let step = rows.iter().find(|it| it["thing"] == "npm run build").unwrap();
@@ -1538,6 +1547,119 @@ async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
     let made = rows.iter().find(|it| it["made"].is_array()).unwrap()["made"].as_array().unwrap();
     let is = |name: &str, n: u32| json!({"name":name, "kind":"Picture", "file":format!("/seen/{n}.png")});
     assert_eq!(made[..], [is("The list of the day", 2), is("The till, 50 s", 3), is("Charged twice", 4)]);
+}
+
+/// While the turn goes on what failed is as red as it is in the window, until the same goes well.
+#[tokio::test]
+async fn what_failed_is_red_on_the_phone_while_it_works() {
+    use nova_model::{Body, Call, CallState, Item, ItemId, RunId, Tool};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 73);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let (thing, run) = (serde_json::from_value(thread.clone()).unwrap(), Some(RunId::new()));
+    let ran = |target: &str, state, result: &str| {
+        let (target, result) = (target.into(), result.into());
+        Body::Call(Call { tool: Tool::Run, target, state, result, ..Call::default() })
+    };
+    let mut all = vec![ran("npm run deploy", CallState::Failed, "exit 2")];
+    all.extend(["rg a", "npm ci", "git status", "npm test"].map(|it| ran(it, CallState::Done, "")));
+    all.push(Body::Words { text: "I go on.".into(), done: true });
+    let item = |(n, body): (u64, Body)| Item {
+        id: ItemId::new(),
+        thing,
+        n,
+        rev: 900 + n,
+        at: n as i64 * 10_000,
+        run,
+        stands: None,
+        body,
+    };
+    let items: Vec<_> = (1..).zip(all).map(item).collect();
+    phone.desk.hear("web", Down::Items { thing, rev: 906, items, older: Some(false), anew: true });
+    let red = |phone: &mut Window| {
+        let rows = phone.screen()["rows"].as_array().unwrap().clone();
+        rows.into_iter().filter(|it| it["wrong"] == true).map(|it| it["result"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(red(&mut phone), ["exit 2"]);
+    let again = vec![item((7, ran("npm run deploy --silent", CallState::Done, "")))];
+    phone.desk.hear("web", Down::Items { thing, rev: 907, items: again, older: Some(false), anew: false });
+    assert_eq!(red(&mut phone), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn reader_what_one_opens_on_the_phone_shows_what_is_in_it() {
+    use nova_model::{Body, Call, CallState, Did, Ended, Item, ItemId, RunId, Tool, What};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 71);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let ran = |target: &str, state, result: &str, out: &str| {
+        Body::Call(Call {
+            tool: Tool::Run,
+            target: target.into(),
+            state,
+            result: result.into(),
+            out: out.into(),
+            ..Call::default()
+        })
+    };
+    let mut change = ran("src/pay.ts", CallState::Done, "", "@@ -1,2 +1,2 @@\n-const old = 1\n+const cents = 100\n");
+    if let Body::Call(it) = &mut change {
+        (it.tool, it.changes) = (Tool::Write, Some(nova_model::Changes { added: 1, removed: 1, ..Default::default() }));
+    }
+    let long =
+        "The price is a word there. It comes from the till, and the till sends it with a comma. So the sum is wrong.";
+    let all = [
+        words("Let me mend it."),
+        Body::Thought { text: long.into(), took: Some(900) },
+        change,
+        words("It is mended."),
+        Body::Ended(Ended { took: 90_000, ..Ended::default() }),
+    ];
+    let (thing, run) = (serde_json::from_value(thread.clone()).unwrap(), Some(RunId::new()));
+    let items = (1..)
+        .zip(all)
+        .map(|(n, body)| Item { id: ItemId::new(), thing, n, rev: 900, at: n as i64 * 10_000, run, stands: None, body })
+        .collect();
+    phone.desk.hear("web", Down::Items { thing, rev: 900, items, older: Some(false), anew: true });
+    let rows = |phone: &mut Window| phone.screen()["rows"].as_array().unwrap().clone();
+    let open = |phone: &mut Window, is: &dyn Fn(&Value) -> bool| {
+        let row = rows(phone).into_iter().find(|it| is(it)).unwrap();
+        phone.press(json!({"action":"unfold","thread":thread,"row":row["id"]}));
+    };
+    open(&mut phone, &|it| it["fold"].is_string());
+    if !rows(&mut phone).iter().any(|it| it["line"] == "pay.ts" || it["line"] == "src/pay.ts") {
+        open(&mut phone, &|it| it["line"].as_str().is_some_and(|it| it.starts_with("Mend")));
+    }
+    let row =
+        rows(&mut phone).into_iter().find(|it| it["line"].as_str().is_some_and(|it| it.ends_with("pay.ts"))).unwrap();
+    let before = rows(&mut phone).len();
+    phone.press(json!({"action":"unfold","thread":thread,"row":row["id"]}));
+    let after = rows(&mut phone);
+    println!("READER {}", serde_json::to_string_pretty(&after).unwrap());
+    assert!(after.iter().any(|it| it["id"] == row["id"] && it["open"] == true), "it says that it is open");
+    assert!(
+        after.len() > before || json!(after).to_string().contains("const cents"),
+        "it opened, and nothing more is there"
+    );
+    // A thought is cut in its line, and all of it is there once one opens it.
+    let thought = after.iter().find(|it| it["line"].as_str().is_some_and(|it| it.starts_with("The price is"))).unwrap();
+    assert_eq!((&thought["open"], &thought["whole"]), (&json!(false), &Value::Null));
+    phone.press(json!({"action":"unfold","thread":thread,"row":thought["id"]}));
+    let thought = rows(&mut phone).into_iter().find(|it| it["id"] == thought["id"]).unwrap();
+    assert_eq!((&thought["open"], &thought["whole"]), (&json!(true), &json!(long)));
 }
 
 /// What agents say to each other is the same line on the phone: the arrow, who to whom, and the words.
@@ -1615,8 +1737,8 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
     assert_eq!(
         passed,
         [
-            json!({"answer":false, "between":"To Reads the till", "says":"Say where it charges twice"}),
-            json!({"answer":true, "between":"From a session that is gone", "says":"In pay.ts, line 41"}),
+            // What it asked and the answer are one line with the newest of the two. It is gone, and still has its name.
+            json!({"answer":true, "between":"Reads the till", "says":"In pay.ts, line 41", "stands":"2 messages"}),
             json!({"answer":false, "between":"To Till, Prices", "more":"and 1 more", "says":"Leave out the tea"}),
         ]
     );
@@ -1687,9 +1809,133 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
         [(902, Sent::Waiting, "Not delivered yet", json!(id)), (903, Sent::TakenBack, "Cancelled", Value::Null)]
     {
         phone.desk.hear("web", Down::Items { thing, rev, items: vec![late(rev, sent)], older: None, anew: false });
-        let row = phone.screen()["rows"].as_array().unwrap().last().unwrap().clone();
+        // In the row of all that this one wrote in the turn.
+        let rows = phone.screen()["rows"].as_array().unwrap().clone();
+        let row = rows.iter().find(|it| it["passed"][0]["between"] == "Reads the till").unwrap();
         assert_eq!((&row["passed"][0]["stands"], &row["passed"][0]["cancels"]), (&json!(stands), &cancels), "{row}");
+        // The press on it is heard only as long as there is one.
+        assert_eq!(phone.takes(&json!({"action":"take_back","thread":thread,"item":id})), !cancels.is_null());
     }
+    // Of two each has its own.
+    let two = [(8, "And in cart.ts"), (9, "Or leave it")].map(|(n, text)| {
+        let mut it = late(904, Sent::Waiting);
+        (it.id, it.n) = (ItemId::new(), n);
+        if let Body::Said(said) = &mut it.body {
+            said.text = text.into();
+        }
+        it
+    });
+    let each: Vec<_> = two
+        .iter()
+        .zip(["And in cart.ts", "Or leave it"])
+        .map(|(it, says)| json!({"says":says, "cancels":it.id}))
+        .collect();
+    phone.desk.hear("web", Down::Items { thing, rev: 904, items: two.into(), older: None, anew: false });
+    let rows = phone.screen()["rows"].as_array().unwrap().clone();
+    let row = rows.iter().find(|it| it["passed"][0]["between"] == "Reads the till").unwrap();
+    assert_eq!((&row["passed"][0]["late"], &row["passed"][0]["cancels"]), (&json!(each), &Value::Null), "{row}");
+    // One message with what two came back with is two rows in one, and opens into the words of both.
+    let who = [(ThingId::new(), "Yes, up."), (ThingId::new(), "Not found")];
+    let answers = who.map(|(from, line)| Answered {
+        to: ItemId::new(),
+        from,
+        last: None,
+        why: Some(Why::Done),
+        line: line.into(),
+    });
+    let mut both = late(905, Sent::Taken);
+    (both.id, both.n) = (ItemId::new(), 10);
+    if let Body::Said(said) = &mut both.body {
+        (said.by, said.answers) = (Who::Agent(thing), answers.into());
+        said.text = who
+            .map(|(id, says)| format!("{} \"One\" is done. It says:\n\n{says}", nova_model::tools::short(id.0)))
+            .join("\n\n");
+    }
+    phone.desk.hear("web", Down::Items { thing, rev: 905, items: vec![both], older: None, anew: false });
+    let row = |phone: &mut Window| {
+        let is = |it: &&Value| it["passed"].as_array().is_some_and(|all| all.len() == 2 && all[0]["answer"] == true);
+        phone.screen()["rows"].as_array().unwrap().iter().find(is).unwrap().clone()
+    };
+    let id = row(&mut phone)["id"].clone();
+    phone.press(json!({"action":"unfold","thread":thread,"row":id}));
+    let row = row(&mut phone);
+    // Each with who says it, as on the desk.
+    let gone = "a session that is gone";
+    assert_eq!(row["out"], format!("{gone}\nYes, up.\n\n{gone}\nNot found"), "{row}");
+}
+
+/// A message that comes in the middle of steps parts them on the phone no more than on the desk: while it works, when the turn
+/// is over and shut, and when that is opened. One that waits can be cancelled in each of these.
+#[tokio::test]
+async fn on_the_phone_a_message_in_the_middle_of_steps_is_one_row_beside_them() {
+    use nova_model::{Body, Call, CallState, Ended, Item, ItemId, RunId, Said, Sent, ThingId, Tool, Who, Why};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 74);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let (thing, till, run): (ThingId, _, _) =
+        (serde_json::from_value(thread.clone()).unwrap(), ThingId::new(), Some(RunId::new()));
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let read = |target: &str| {
+        Body::Call(Call { tool: Tool::Read, target: target.into(), state: CallState::Done, ..Call::default() })
+    };
+    let said = |text: &str, sent| {
+        let by = Who::Agent(till);
+        Body::Said(Said {
+            by,
+            text: text.into(),
+            files: vec![],
+            pick: None,
+            sent,
+            answers: vec![],
+            left_out: false,
+            chosen: vec![],
+        })
+    };
+    let work = vec![
+        words("I look at the prices."),
+        read("a.ts"),
+        said("It is in pay.ts", Sent::Taken),
+        read("b.ts"),
+        said("Leave the tea", Sent::Waiting),
+        read("c.ts"),
+        read("d.ts"),
+        read("e.ts"),
+    ];
+    let over =
+        [work.clone(), vec![words("Done."), Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() })]]
+            .concat();
+    let mut hears = |phone: &mut Window, rev: u64, all: Vec<Body>| {
+        let one = |(n, body)| Item { id: ItemId::new(), thing, n, rev, at: n as i64 * 10_000, run, stands: None, body };
+        let items = (1..).zip(all).map(one).collect();
+        phone.desk.hear("web", Down::Items { thing, rev, items, older: Some(false), anew: true });
+    };
+    let sees = |phone: &mut Window| {
+        let rows = phone.screen()["rows"].as_array().unwrap().clone();
+        let passed: Vec<_> = rows.iter().filter(|it| it["passed"].is_array()).collect();
+        assert_eq!(passed.len(), 1, "{rows:?}");
+        let it = &passed[0]["passed"][0];
+        assert_eq!((&it["says"], &it["stands"]), (&json!("Leave the tea"), &json!("Not delivered yet")), "{it}");
+        assert!(it["cancels"].is_string(), "{it}");
+        rows
+    };
+    hears(&mut phone, 900, work);
+    let rows = sees(&mut phone);
+    let lines = rows.iter().filter(|it| it["line"].is_string()).count();
+    assert_eq!((lines, rows.iter().filter(|it| it["now"].is_array()).count()), (1, 1), "{rows:?}");
+    hears(&mut phone, 901, over);
+    phone.desk.stand(thing, u64::MAX);
+    let rows = sees(&mut phone);
+    let fold = rows.iter().find(|it| it["fold"].is_string()).unwrap_or_else(|| panic!("{rows:?}"));
+    phone.press(json!({"action":"unfold","thread":thread,"row":fold["id"]}));
+    let rows = sees(&mut phone);
+    let line = |it: &&Value| it["line"] == "Read 5 files";
+    assert_eq!(rows.iter().filter(line).count(), 1, "{rows:?}");
 }
 
 /// Who helps is one line on the phone. Each has a page of its own, where it is told something, and is stopped there.

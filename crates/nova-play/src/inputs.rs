@@ -190,6 +190,11 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let one = DoAccount::Remove { agent: "pretend".into(), account: "9".into() };
             return send(act(Act::Account(one)), missing);
         }
+        // Of an agent that nobody here has: there is no account to sign out of.
+        AccountSignsOut => {
+            let one = DoAccount::SignsOut { agent: "nobody".into() };
+            return send(act(Act::Account(one)), missing);
+        }
         // Only at that computer itself can one open it or give more. This link is of another device.
         DoorOpen => return send(act(Act::Door(DoDoor::Open(true))), ended),
         DoorLet => {

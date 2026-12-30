@@ -209,6 +209,16 @@ pub fn says_who_in_a_talk(agent: &str) -> bool {
     ["antigravity", "devin"].contains(&agent)
 }
 
+/// Its own program says that nobody is signed in, without a talk.
+pub fn says_nobody(agent: &str) -> bool {
+    ["antigravity", "grok"].contains(&agent)
+}
+
+/// Where else its one sign-in counts, by what its maker says: who changes it here changes it there.
+pub fn reaches(agent: &str) -> Option<&'static str> {
+    (agent == "antigravity").then_some("in the Antigravity app")
+}
+
 /// Its installer signs in by itself, so what Nova would type there goes into its questions.
 pub fn signs_in_itself(agent: &str) -> bool {
     known(agent).is_some_and(|it| it.asks == Asks::Always)

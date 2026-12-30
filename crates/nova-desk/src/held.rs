@@ -14,6 +14,14 @@ use uuid::Uuid;
 pub(crate) struct Held {
     pub h: usize,
     pub row: Row,
+    /// Another one each time that it goes in.
+    pub turn: u64,
+}
+
+impl Held {
+    pub fn new(h: usize, row: Row) -> Self {
+        Self { h, row, turn: 0 }
+    }
 }
 
 #[derive(Default)]
@@ -35,6 +43,12 @@ pub(crate) struct Turns {
     pub decided: u64,
     /// A session began to work, ended that, or is on another computer.
     pub works: u64,
+    /// Any row went in or out: the last of them has this number.
+    pub all: u64,
+    /// A project came, went or changed.
+    pub projects: u64,
+    /// All of one computer went to another one.
+    pub moved: u64,
 }
 
 /// All of it can be made anew from the rows, and is the same then.
@@ -159,9 +173,10 @@ fn troubles(it: &Thing) -> bool {
 }
 
 impl Rows {
-    pub fn insert(&mut self, id: Uuid, held: Held) -> Option<Held> {
+    pub fn insert(&mut self, id: Uuid, mut held: Held) -> Option<Held> {
         let old = self.all.remove(&id);
         self.turned(old.as_ref(), Some(&held));
+        held.turn = self.turns.all;
         if let Some(old) = &old {
             self.by.goes_out(id, old);
         }
@@ -181,6 +196,7 @@ impl Rows {
     pub fn moves(&mut self, from: usize, to: usize) {
         self.all.values_mut().filter(|it| it.h == from).for_each(|it| it.h = to);
         self.turns.works += 1;
+        self.turns.moved += 1;
         if let Some(odd) = self.by.odd.remove(&from) {
             *self.by.odd.entry(to).or_default() += odd;
         }
@@ -189,6 +205,9 @@ impl Rows {
     fn turned(&mut self, old: Option<&Held>, new: Option<&Held>) {
         let card = |it: Option<&Held>| it.is_some_and(|it| matches!(it.row, Row::Decision(_)));
         self.turns.decided += u64::from(card(old) || card(new));
+        let project = |it: Option<&Held>| it.is_some_and(|it| matches!(it.row, Row::Workspace(_)));
+        self.turns.projects += u64::from(project(old) || project(new));
+        self.turns.all += 1;
         let works = |it: Option<&Held>| {
             it.is_some_and(|it| matches!(&it.row, Row::Thing(it) if matches!(it.mark, Mark::Working { .. })))
         };
@@ -343,7 +362,7 @@ mod tests {
                 }
             };
             match row {
-                Some(row) => drop(rows.insert(own, Held { h, row })),
+                Some(row) => drop(rows.insert(own, Held::new(h, row))),
                 None => drop(rows.remove(&own)),
             }
             if to(40) == 0 {
@@ -362,7 +381,7 @@ mod tests {
         for n in 0..1_000 {
             let mut it = Thing::new(ThingId(id(n)), WorkspaceId(id(9_999)), Kind::Thread { pick: None }, "a".into(), 1);
             (it.settled, it.from) = (n >= 10, (n < 5).then(|| ThingId(id(500))));
-            rows.insert(id(n), Held { h: 0, row: Row::Thing(it) });
+            rows.insert(id(n), Held::new(0, Row::Thing(it)));
         }
         assert_eq!((rows.awake().count(), rows.kin(ThingId(id(500))).count(), rows.seen()), (10, 5, 15));
         assert_eq!((rows.settled().count(), rows.is_odd(0)), (990, false));

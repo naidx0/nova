@@ -278,6 +278,8 @@ impl Home {
             }
             self.put(id, program, Some(&bytes))?;
         }
+        // Not held while the new one gets ready: that is all of the program, for minutes.
+        drop(bytes);
         // It takes long, and until then any window may open and change something here.
         self.ready(id);
         let _lock = self.lock("lock")?;
@@ -286,7 +288,13 @@ impl Home {
             return Ok(());
         }
         // Another window can have cleared it away meanwhile: nobody knew of it yet.
-        self.put(id, program, Some(&bytes))?;
+        if !system::exe(&self.program(id)).is_file() {
+            let bytes = fs::read(system::exe(program))?;
+            if name(version, Sha256::digest(&bytes)) != id {
+                return Err(io::Error::other("it changed while it got ready"));
+            }
+            self.put(id, program, Some(&bytes))?;
+        }
         now.ready = Some(id);
         self.write(&now)?;
         // The Mac archive expands into a folder around Nova.app.

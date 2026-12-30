@@ -8,6 +8,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use nova_model::tools::{Did, What};
 use nova_model::{
     Body, Call, CallState, Changes, Down, Ended, Item, ItemId, Kind, Mark, Ms, Row, Said, Sent, Thing, ThingId, Tool,
     Who, Work,
@@ -15,7 +16,7 @@ use nova_model::{
 use serde_json::json;
 use stencil_ui::Document;
 
-use super::tests::thing;
+use super::tests::{page_png, thing};
 use crate::nova::WALL;
 use crate::tests::Screen;
 
@@ -70,6 +71,8 @@ struct Reel {
     rev: u64,
     n: u64,
     all: VecDeque<(f64, String, Down)>,
+    /// What the person presses, and when.
+    presses: VecDeque<(f64, &'static str)>,
 }
 
 impl Reel {
@@ -224,7 +227,8 @@ fn begins(s: &mut Screen) -> Reel {
     s.run(400.0);
     let mut it = s.window.nova.desk.thing(thing).unwrap().clone();
     it.name = "Receipt one cent off".into();
-    let mut reel = Reel { at: 300.0, wall, rev: it.rev + 1000, thing: it, n: 4, all: VecDeque::new() };
+    let mut reel =
+        Reel { at: 300.0, wall, rev: it.rev + 1000, thing: it, n: 4, all: VecDeque::new(), presses: VecDeque::new() };
     reel.works(Work::Think);
     reel.at += 900.0;
     reel
@@ -382,6 +386,136 @@ fn story(s: &mut Screen, by: By, half: bool) -> Reel {
     reel
 }
 
+impl Reel {
+    /// A call as it goes by: what it is, then what came of it.
+    fn calls(&mut self, by: By, tool: Tool, target: &str, why: &str, result: &str, ms: f64) {
+        let why = if by == By::Claude && tool == Tool::Run { why.into() } else { String::new() };
+        self.goes(Call { tool, target: target.into(), why, ..Call::default() }, result, ms);
+    }
+
+    fn changes(&mut self, file: &str, out: &str, ms: f64) {
+        let lines = |sign| out.lines().filter(|it| it.starts_with(sign)).count() as u32;
+        let changes = Some(Changes { files: 1, added: lines('+'), removed: lines('-') });
+        self.goes(Call { tool: Tool::Write, target: file.into(), changes, out: out.into(), ..Call::default() }, "", ms);
+    }
+
+    fn goes(&mut self, ends: Call, result: &str, ms: f64) {
+        self.works(match ends.tool {
+            Tool::Read => Work::Read,
+            Tool::Write => Work::Write,
+            _ => Work::Run,
+        });
+        let (id, n) = self.next();
+        let begins = Call { state: CallState::Running, out: String::new(), changes: None, ..ends.clone() };
+        self.item("step begins", id, n, Body::Call(begins));
+        self.at += ms;
+        let ends = Call { state: CallState::Done, took: Some(ms as Ms), result: result.into(), ..ends };
+        self.item("step ends", id, n, Body::Call(ends));
+        self.at += if ms < 100.0 { 10.0 } else { 350.0 };
+    }
+
+    /// It looks at something, and the picture of that comes a little later.
+    fn looks(&mut self, name: &str, picture: String) {
+        let (id, n) = self.next();
+        for picture in [String::new(), picture] {
+            let did = Did {
+                what: What::Looked,
+                thing: None,
+                name: name.into(),
+                no: None,
+                picture: Some(picture),
+                sign_in: None,
+                set: None,
+                drew: None,
+                said: None,
+                sorted: None,
+                leads: None,
+                shown: false,
+            };
+            self.item("look", id, n, Body::Did(did));
+            self.at += 900.0;
+        }
+    }
+}
+
+/// A turn with everything a person wants to see go by: two services, a search, files, changed lines, tests and pictures. Then
+/// it is over, and a press opens what it did.
+fn work(s: &mut Screen, by: By) -> Reel {
+    let shots = [("before", [244, 241, 234, 255]), ("after", [236, 244, 238, 255])]
+        .map(|it| page_png(s, &format!("{}.png", it.0), it.1));
+    let mut reel = begins(s);
+    let thinks = |reel: &mut Reel, name: &str, text: &str| {
+        reel.thinks(&if by == By::Codex { format!("**{name}**\n\n{text}") } else { text.to_owned() });
+        reel.at += 200.0;
+    };
+    let [linear, gmail] = match by {
+        By::Codex => ["linear get_issue", "codex_apps gmail_search_threads"],
+        _ => ["claude_ai_Linear get_issue", "claude_ai_Gmail search_threads"],
+    };
+    let other = |it: &str| Tool::Other(it.into());
+    reel.writes("line", "I'll find where the cent goes missing.");
+    reel.at += 500.0;
+    reel.calls(by, other(linear), "Receipt is one cent short", "", "In progress", 1100.0);
+    reel.calls(by, other(gmail), "receipt cent", "", "3 letters", 1000.0);
+    thinks(&mut reel, "Comparing both places", THOUGHT);
+    reel.calls(by, Tool::Search, "round(", "", "14 lines", 700.0);
+    for file in ["src/till.ts", "src/tax.ts", "src/money.ts"] {
+        reel.calls(by, Tool::Read, file, "", "", 40.0);
+    }
+    reel.calls(by, Tool::Read, "src/receipt.ts", "", "", 500.0);
+    reel.calls(by, Tool::Run, "git log --oneline -12 -- src/receipt.ts", "See when it began", "12 lines", 700.0);
+    let odd = "node -e \"console.log(require('./dist/till').total([3.35,4.2,2.445]))\"";
+    reel.calls(by, Tool::Run, odd, "Add up one receipt both ways", "1 line", 900.0);
+    thinks(&mut reel, "Choosing the smallest change", AGAIN);
+    reel.changes(
+        "src/receipt.ts",
+        "@@ Line 24\n   for (const line of lines) {\n-    total += round(line.price * line.count)\n+    total += line.price * line.count\n   }\n-  return total\n+  return round(total)",
+        900.0,
+    );
+    reel.calls(by, Tool::Run, "npm test receipt", "Run the tests of the receipt", "12 passed", 1600.0);
+    reel.writes("line", "The tax line has to follow.");
+    reel.at += 500.0;
+    reel.changes(
+        "src/tax.ts",
+        "@@ Line 8\n-export const tax = (lines: Line[]) => sum(lines.map((it) => round(it.price * RATE)))\n+export const tax = (total: number) => round(total * RATE)",
+        800.0,
+    );
+    reel.calls(by, Tool::Run, "npm test", "Run all tests", "48 passed", 1700.0);
+    reel.calls(by, Tool::Run, "npm run build 2>&1 | tail -5", "Build the shop", "5 lines", 1000.0);
+    for (name, shot) in ["Receipt 118", "Receipt 118 on a phone"].into_iter().zip(shots) {
+        reel.looks(name, shot);
+    }
+    thinks(&mut reel, "Checking the receipt", "Both say 10.00 now, and nothing wraps on the phone.");
+    reel.calls(by, Tool::Run, "git add src && git commit -m \"fix: round once\"", "Keep it", "3 lines", 600.0);
+    reel.works(Work::Write);
+    reel.writes(
+        "answer",
+        "The receipt and the till now show the same total. The receipt rounded each line, now it rounds once at the end. All 48 tests pass, and the receipts of last week are right when somebody prints them anew.",
+    );
+    reel.at += 120.0;
+    let (id, n) = reel.next();
+    let took = reel.at as Ms;
+    reel.item("turn ends", id, n, Body::Ended(Ended { took, ..Ended::default() }));
+    reel.thing.mark = Mark::Seen;
+    reel.marks(&reel.thing.clone());
+    reel.at += 2200.0;
+    reel.presses.push_back((reel.at, ".row-fold .took"));
+    reel.at += 2500.0;
+    reel
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_work_claude() {
+    film_of("work-claude", 1100.0, 760.0, true, |s| work(s, By::Claude));
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_work_codex() {
+    film_of("work-codex", 1100.0, 760.0, true, |s| work(s, By::Codex));
+}
+
 #[test]
 #[ignore = "a film to look at"]
 fn film_of_the_story_omp() {
@@ -485,7 +619,7 @@ fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mu
     });
     let mut to = ffmpeg.as_mut().and_then(|it| it.stdin.take());
     let mut numbers = std::fs::File::create(folder.join(format!("{name}.jsonl"))).unwrap();
-    let (from, ends) = (s.now, reel.at + 2500.0);
+    let (mut from, ends) = (s.now, reel.at + 2500.0);
     let (mut fed, mut image, mut drawn) = (0, vec![], 0);
     let begun = std::time::Instant::now();
     for n in 0..(ends * 0.06) as usize {
@@ -504,6 +638,10 @@ fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mu
             s.window.nova.hear(nova_desk::HERE, now);
             // As its engine wakes the window.
             s.pictures.invalidate();
+        }
+        if let Some((_, it)) = reel.presses.pop_front_if(|it| it.0 <= at) {
+            s.press(it);
+            from = from.max(s.now - at);
         }
         s.frame_at(from + at + 1.0);
         let draws = s.window.ui.needs_paint();

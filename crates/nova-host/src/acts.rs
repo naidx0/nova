@@ -261,11 +261,15 @@ pub fn perform(
             w.put_thing(row)?;
             if *settled {
                 // Its helpers are away with it, so nothing of them is asked any more either.
-                for it in jobs::with_helpers(w, *id)? {
-                    crate::commands::cancel_for(w, it)?;
+                let all = jobs::with_helpers(w, *id)?;
+                all.iter().try_for_each(|it| tools::owed_no_more(w, *it))?;
+                for it in all.iter().copied() {
+                    crate::commands::cancel_for(w, it, "is done")?;
                     decisions::helped(w, it)?;
                     decisions::learn::settles(w, it)?;
                 }
+                // Who is not away with it and was told that it waits hears that this is over.
+                all.iter().try_for_each(|it| tools::says_no_more(w, *it, "is done"))?;
             }
             if thing_of(w, *id)?.is_thread() {
                 jobs::settled(w, *id, *settled)?;
@@ -284,7 +288,9 @@ pub fn perform(
                 turn::disallow(w, id)?;
                 foreign::forget(w, id)?;
                 all.extend(w.started_by(id)?.into_iter().filter(|it| it.inside).map(|it| it.id));
-                crate::commands::cancel_for(w, id)?;
+                tools::owes_no_more(w, id)?;
+                crate::commands::cancel_for(w, id, "is done")?;
+                crate::commands::forget(w, id)?;
                 w.delete_thing(id)?;
             }
             return Ok(Some((*id, Order::Leave)));
@@ -422,11 +428,22 @@ pub fn perform(
         Act::Stop { thing } => {
             let mut row = thing_of(w, *thing)?;
             if !row.busy() {
-                return refuse(NoCode::Late, "Nothing is running here.");
+                if row.waits() && matches!(by, Who::Person(_)) {
+                    return refuse(NoCode::Forbidden, crate::rooms::NOT_THEIRS);
+                }
+                // Its turn is over, and what it waits for ends.
+                let all = crate::commands::left(w, *thing)?;
+                // What it does not wait for any more is not a guest's to end either.
+                if all.is_empty() || matches!(by, Who::Person(_)) {
+                    let still = "Nova cannot stop what still runs here.";
+                    return refuse(NoCode::Late, if row.waits() { still } else { "Nothing is running here." });
+                }
+                all.iter().try_for_each(|id| crate::commands::stop(w, *id, true))?;
+                return Ok(Some((*thing, Order::Ends(all))));
             }
             turn::nobody_goes_on(w, *thing)?;
             if row.waits || w.turn(*thing)?.is_none() {
-                crate::commands::cancel_for(w, *thing)?;
+                crate::commands::cancel_for(w, *thing, crate::commands::STOPPED)?;
             }
             // Nobody has begun, and nobody will.
             if row.waits {
@@ -445,7 +462,8 @@ pub fn perform(
                 }
                 // No turn will end to withdraw the queue. A later message gets its own chance.
                 let open = w.unfinished(*thing)?;
-                let mut rest = open.is_empty();
+                // A command that it left ends by itself, with or without it.
+                let mut rest = open.iter().all(|it| matches!(&it.body, Body::Call(call) if call.behind));
                 for item in open {
                     if matches!(&item.body, Body::Said(said) if said.sent == Sent::Waiting) {
                         // A retry can still point at the previous attempt's end.
@@ -455,6 +473,7 @@ pub fn perform(
                 }
                 if rest {
                     rests(w, *thing)?;
+                    tools::says_no_more(w, *thing, "was stopped by the person")?;
                 }
                 return Ok(Some((*thing, Order::Stop)));
             }
@@ -481,7 +500,7 @@ pub fn perform(
             if thing_of(w, *thing)?.inside {
                 return refuse(NoCode::Invalid, "It is a command of a helper. Stop the one who asked for it.");
             }
-            crate::commands::cancel(w, call.0)?;
+            crate::commands::stop(w, call.0, true)?;
             return Ok(Some((*thing, Order::StopCall(*call))));
         }
         Act::Job { thing, .. } => {
@@ -491,7 +510,7 @@ pub fn perform(
             if !thing_of(w, *thing)?.busy() {
                 return refuse(NoCode::Late, "Nothing is running here.");
             }
-            crate::commands::cancel_for(w, *thing)?;
+            crate::commands::cancel_for(w, *thing, crate::commands::STOPPED)?;
             return Ok(Some((*thing, Order::End)));
         }
         Act::Shorten { thing } => {
@@ -740,10 +759,10 @@ pub fn say_to(
             tools::sharing(w, &to)?;
         }
         starting(&mut to);
+        crate::commands::defer(w, thing, false)?;
     }
     w.put_thing(to)?;
     if by == Who::Me {
-        crate::commands::defer(w, thing, false)?;
         tools::person(w, thing)?;
         tools::names_it(w, thing, files)?;
         decisions::learn::hears(w, thing, text)?;
@@ -858,6 +877,7 @@ fn never_ran(w: &mut Write, thing: ThingId, tool: &Tool, target: &str) -> Result
 /// A message waits. If nothing runs, it is about to.
 pub fn goes_on(w: &mut Write, thing: ThingId) -> Result<()> {
     decisions::helped(w, thing)?;
+    crate::commands::defer(w, thing, false)?;
     let mut thing = thing_of(w, thing)?;
     starting(&mut thing);
     thing.settled = false;

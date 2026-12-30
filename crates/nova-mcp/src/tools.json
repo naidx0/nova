@@ -153,7 +153,7 @@
       "properties": {
         "what": { "type": "string" },
         "read": { "type": "boolean", "description": "To work on it" },
-        "wake": { "type": "boolean", "description": "Wakes you when $ ends" },
+        "wake": { "type": "boolean", "description": "Its exit wakes you" },
         "asked": { "type": "boolean", "description": "They asked to see it" }
       },
       "required": ["what"]

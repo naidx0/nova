@@ -737,6 +737,11 @@ impl Desk {
         self.list.helpers.get(&thing).copied().unwrap_or(0)
     }
 
+    /// Everybody whose helpers are at work.
+    pub(crate) fn has_helpers(&self) -> impl Iterator<Item = ThingId> {
+        self.list.helpers.keys().copied()
+    }
+
     /// Who helps it, in one word for its line in the list: who needs the person, else who failed, else how many work.
     pub fn who_helps(&self, thing: ThingId) -> String {
         match (self.list.trouble.get(&thing).copied().unwrap_or_default(), self.helpers(thing) as usize) {
@@ -798,8 +803,10 @@ impl Desk {
         let trouble = self.trouble();
         let troubled = std::mem::replace(&mut self.list.trouble, trouble);
         for it in self.rows.awake() {
-            if let Thing { from: Some(from), mark: Mark::Working { .. }, .. } = it {
-                *self.list.helpers.entry(*from).or_default() += 1;
+            if let Some(from) = it.from
+                && (matches!(it.mark, Mark::Working { .. }) || it.fares(self.now) == Fares::Waits)
+            {
+                *self.list.helpers.entry(from).or_default() += 1;
             }
         }
         // Whose last helper is done waits for nothing any more, and the list says how many there are.

@@ -1,4 +1,4 @@
-//! What the agent thinks now: at the end of its talk, where its words will stand, and three lines of it at the most. It is
+//! What the agent thinks now: at the end of its talk, where its words will stand, and two lines of it at the most. It is
 //! there as long as nothing newer is. With the next step or word it rolls up into the line of its work, or into one line in
 //! its place.
 
@@ -9,9 +9,8 @@ use stencil_ui::{Document, Event, ExitTransition, NodeId, input, ui};
 use super::rows;
 use crate::nova::{Nova, now};
 use crate::press::hand;
-use crate::start::Icon;
 
-const LINES: f32 = 3.0 * 22.0;
+const LINES: f32 = 2.0 * 22.0;
 /// When a long one was there at once, and how many milliseconds it is measured from then on.
 struct Came(f64);
 const SETTLES: f64 = 200.0;
@@ -49,7 +48,6 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Th
                 });
             }
         }}>
-            <i:{Icon::Brain}/>
             <div class="thinks-clip">
                 for it in [it], key = it.id {
                     <div class="thinks-words" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| {
@@ -79,7 +77,7 @@ pub fn fit(doc: &mut Document, end: NodeId, part: f32) -> bool {
         return false;
     };
     let whole = doc.rect(words).raw().h / part;
-    // It opens with the first word that one can read: blanks and marks have a height, too, and its sign stood there alone.
+    // Its place opens with the first word that one can see: blanks and marks have a height, too.
     let has = doc.has_class(words, "has-words");
     doc.toggle_class(place, "has-words", has);
     let was = doc.state::<f32>(clip).copied();
