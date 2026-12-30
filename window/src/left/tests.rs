@@ -2058,8 +2058,12 @@ fn a_settled_helper_can_be_renamed_in_its_pane_without_opening_settled() {
             }
         }
     });
-    s.window.nova.act(|d| d.go(View::Thing(helper)));
-    s.until("the helper", |s| s.window.nova.here() == Some(helper));
+    s.window.nova.act(|d| {
+        d.make_left(Some(272));
+        d.go(View::Thing(helper));
+    });
+    // Opening the tab updates the desk before its list is drawn.
+    s.until("the helper and the list", |s| s.window.nova.here() == Some(helper) && !s.all("#settled").is_empty());
     assert_eq!(s.says("#settled"), "Settled1");
     name(&mut s.window.nova, Named::Session(helper));
     s.run(300.0);

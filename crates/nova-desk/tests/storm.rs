@@ -415,7 +415,7 @@ fn end(mut app: App, mut computers: Vec<Engine>, sent: &[String], rng: &mut Rng,
         }
         false
     };
-    let mut accounted: Vec<_> = listed.copied().collect();
+    let mut accounted: Vec<_> = listed.clone().copied().collect();
     accounted.extend(things.iter().filter(carried).copied());
     accounted.extend(things.iter().filter(with_it).copied());
     accounted.sort_unstable();
