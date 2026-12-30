@@ -423,11 +423,15 @@ mod tests {
         let is = |s: &mut Screen, is| {
             let mut it = s.window.nova.desk.thing(of).unwrap().clone();
             // No later word of the engine about it counts.
+            let was = it.rev;
             it.rev += 1_000_000;
             it.copy = Some(Box::new(Copied { folder: copy.to_string_lossy().into(), is, ..Copied::default() }));
             let rows = vec![nova_model::Row::Thing(it)];
             s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Rows { rev: 0, rows, anew: false }));
+            let said = s.window.nova.desk.thing(of).unwrap().rev;
             s.frame();
+            let row = s.window.nova.desk.thing(of).unwrap();
+            println!("PROBE was {was} said {said} is {} copy {} mark {:?}", row.rev, row.copy.is_some(), row.mark);
         };
         is(&mut s, Copying::There);
         assert_eq!(works(&s), copy);

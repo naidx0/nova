@@ -5328,7 +5328,57 @@ fn the_end_of_a_talk_stays_while_the_diagrams_over_it_are_drawn() {
     s.until("it is done", |s| !s.window.nova.desk.paper(its).works);
     s.run(600.0);
     draws_long(&mut s, "Long");
-    s.press(".tab:not(.on)");
+    let tab = s.one(".tab:not(.on)");
+    let ((x, y), pointer, mods) = (s.middle(tab), Pointer::default(), Modifiers::default());
+    s.does(InputEvent::PointerMove { x, y, pointer, mods });
+    s.does(InputEvent::PointerDown { x, y, button: PointerButton::Primary, clicks: 1, pointer, mods });
+    s.does(InputEvent::PointerUp { x, y, button: PointerButton::Primary, pointer, mods });
+    // From the first picture on that has the talk: a quick computer has drawn them all a few pictures later.
+    let (mut at, mut still, mut waited, begun) = (vec![], 0, 0, std::time::Instant::now());
+    while still < 60 {
+        assert!(begun.elapsed().as_secs() < 20, "never drawn: {at:?}");
+        s.frame();
+        waited = waited.max(s.all(".talk .mmd-wait").len());
+        still = if s.all(".mmd-wait, .draws").is_empty() { still + 1 } else { 0 };
+        let last = s.all(".answer > .md > p").pop().filter(|it| s.window.ui.visible(*it));
+        if let Some(last) = last {
+            assert_eq!(s.window.ui.text_content(last), "These are the last words.");
+            let (now, y) = (s.now, s.rect(last)[1]);
+            if at.last().is_none_or(|it: &(f64, f32, usize)| (it.1 - y).abs() > 0.5) {
+                at.push((now, y, s.all(".mmd-wait, .draws").len()));
+            }
+        }
+    }
+    assert!(waited > 0, "nothing waited, so this tried nothing: {}", s.says(".talk"));
+    assert_eq!(at.len(), 1, "when it stood where, and how many waited: {at:?}");
+}
+
+#[test]
+fn probe_the_old_way_on_a_quick_computer() {
+    let mut text = "sleep 1000\nsay Three ways.\\n\\n".to_owned();
+    for it in ["A", "B", "C"] {
+        let lines: String = (0..8).map(|n| format!("  N{n}[Way {it} {n}] --> N{}\\n", n + 1)).collect();
+        text += &format!("```mermaid\\nflowchart LR\\n{lines}```\\n\\nThat was {it}.\\n\\n");
+    }
+    // It is written while one looks elsewhere, so nothing of it was drawn before.
+    let mut s = talk(&(text + "These are the last words."));
+    s.until("it works", |s| s.window.nova.desk.paper(thing(s)).works);
+    let its = thing(&s);
+    s.press("#new-tab");
+    s.until("it is done", |s| !s.window.nova.desk.paper(its).works);
+    s.run(600.0);
+    draws_long(&mut s, "Long");
+    let tab = s.one(".tab:not(.on)");
+    let ((x, y), pointer, mods) = (s.middle(tab), Pointer::default(), Modifiers::default());
+    s.does(InputEvent::PointerMove { x, y, pointer, mods });
+    s.does(InputEvent::PointerDown { x, y, button: PointerButton::Primary, clicks: 1, pointer, mods });
+    s.frame();
+    s.does(InputEvent::PointerUp { x, y, button: PointerButton::Primary, pointer, mods });
+    for _ in 0..3 {
+        s.frame();
+        println!("PROBE old: {} wait", s.all(".talk .mmd-wait").len());
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+    }
     assert!(!s.all(".talk .mmd-wait").is_empty(), "nothing waits, so this tries nothing: {}", s.says(".talk"));
     let (mut at, mut still, begun) = (vec![], 0, std::time::Instant::now());
     while still < 60 {
@@ -5344,6 +5394,50 @@ fn the_end_of_a_talk_stays_while_the_diagrams_over_it_are_drawn() {
             }
         }
     }
+    assert_eq!(at.len(), 1, "when it stood where, and how many waited: {at:?}");
+}
+
+#[test]
+fn probe_the_new_way_on_a_quick_computer() {
+    let mut text = "sleep 1000\nsay Three ways.\\n\\n".to_owned();
+    for it in ["A", "B", "C"] {
+        let lines: String = (0..8).map(|n| format!("  N{n}[Way {it} {n}] --> N{}\\n", n + 1)).collect();
+        text += &format!("```mermaid\\nflowchart LR\\n{lines}```\\n\\nThat was {it}.\\n\\n");
+    }
+    // It is written while one looks elsewhere, so nothing of it was drawn before.
+    let mut s = talk(&(text + "These are the last words."));
+    s.until("it works", |s| s.window.nova.desk.paper(thing(s)).works);
+    let its = thing(&s);
+    s.press("#new-tab");
+    s.until("it is done", |s| !s.window.nova.desk.paper(its).works);
+    s.run(600.0);
+    draws_long(&mut s, "Long");
+    let tab = s.one(".tab:not(.on)");
+    let ((x, y), pointer, mods) = (s.middle(tab), Pointer::default(), Modifiers::default());
+    s.does(InputEvent::PointerMove { x, y, pointer, mods });
+    s.does(InputEvent::PointerDown { x, y, button: PointerButton::Primary, clicks: 1, pointer, mods });
+    s.does(InputEvent::PointerUp { x, y, button: PointerButton::Primary, pointer, mods });
+    // From the first picture on that has the talk: a quick computer has drawn them all a few pictures later.
+    let (mut at, mut still, mut waited, begun) = (vec![], 0, 0, std::time::Instant::now());
+    while still < 60 {
+        assert!(begun.elapsed().as_secs() < 20, "never drawn: {at:?}");
+        s.frame();
+        println!("PROBE new: {} wait", s.all(".talk .mmd-wait").len());
+        if begun.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+        }
+        waited = waited.max(s.all(".talk .mmd-wait").len());
+        still = if s.all(".mmd-wait, .draws").is_empty() { still + 1 } else { 0 };
+        let last = s.all(".answer > .md > p").pop().filter(|it| s.window.ui.visible(*it));
+        if let Some(last) = last {
+            assert_eq!(s.window.ui.text_content(last), "These are the last words.");
+            let (now, y) = (s.now, s.rect(last)[1]);
+            if at.last().is_none_or(|it: &(f64, f32, usize)| (it.1 - y).abs() > 0.5) {
+                at.push((now, y, s.all(".mmd-wait, .draws").len()));
+            }
+        }
+    }
+    assert!(waited > 0, "nothing waited, so this tried nothing: {}", s.says(".talk"));
     assert_eq!(at.len(), 1, "when it stood where, and how many waited: {at:?}");
 }
 
