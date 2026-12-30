@@ -2498,6 +2498,68 @@ fn passwords_come_out_of_a_file_into_the_key_store_and_nowhere_else() {
     assert!(!file.exists() && s.window.nova.note().is_none(), "{:?}", s.window.nova.note());
 }
 
+/// What each of them writes, see `nova_pages::others`, with one entry that is made up.
+const MANAGERS: [(&str, &str); 9] = [
+    (
+        "Bitwarden",
+        "folder,type,name,login_uri,login_username,login_password,login_totp\n,login,Bread,bread.example,ada,made-up-word,\n",
+    ),
+    ("1Password", "Title,Url,Username,Password,OTPAuth\nBread,bread.example,ada,made-up-word,\n"),
+    (
+        "LastPass",
+        "url,username,password,totp,extra,name,grouping,fav\nhttps://bread.example/in,ada,made-up-word,,,Bread,,0\n",
+    ),
+    (
+        "Dashlane",
+        "username,username2,username3,title,password,note,url,category,otpSecret\nada,,,Bread,made-up-word,,bread.example,,\n",
+    ),
+    (
+        "Proton Pass",
+        "type,name,url,autofillUrls,email,username,password,note,totp\nlogin,Bread,https://bread.example/,,ada,,made-up-word,,\n",
+    ),
+    (
+        "KeePassXC",
+        "\"Group\",\"Title\",\"Username\",\"Password\",\"URL\"\n\"Root\",\"Bread\",\"ada\",\"made-up-word\",\"bread.example\"\n",
+    ),
+    (
+        "NordPass",
+        "name,url,additional_urls,username,password,type\nBread,https://bread.example,,ada,made-up-word,password\n",
+    ),
+    (
+        "Firefox",
+        "\"url\",\"username\",\"password\",\"httpRealm\"\r\n\"https://bread.example\",\"ada\",\"made-up-word\",\r\n",
+    ),
+    ("Apple", "Title,URL,Username,Password,Notes,OTPAuth\nBread,https://bread.example/,ada,made-up-word,,\n"),
+];
+
+#[test]
+fn the_passwords_of_every_manager_come_into_the_key_store_and_nowhere_else() {
+    fn files(at: &std::path::Path, all: &mut Vec<std::path::PathBuf>) {
+        for it in std::fs::read_dir(at).unwrap().flatten().map(|it| it.path()) {
+            if it.is_dir() { files(&it, all) } else { all.push(it) }
+        }
+    }
+    for (who, words) in MANAGERS {
+        let mut s = Screen::new();
+        page(&mut s);
+        let all = super::signed::logins(&mut s.window.nova);
+        s.press("#connections");
+        let file = brings(&mut s, words);
+        assert_eq!(s.says(".yes-line"), "saved by a browser, 1 password", "{who}");
+        assert!(!s.text().contains("made-up-word"), "{who}");
+        says_yes(&mut s);
+        assert_eq!(all.names("https://bread.example").unwrap(), ["ada"], "{who}");
+        assert!(!file.exists() && !s.text().contains("made-up-word") && s.window.nova.note().is_none(), "{who}");
+        let mut kept = vec![];
+        files(&s.window.nova.data, &mut kept);
+        // What was thrown away lies beside it here, for the Trash of whoever runs this is not touched.
+        for it in kept.into_iter().filter(|it| *it != file.with_extension("thrown")) {
+            let bytes = std::fs::read(&it).unwrap_or_default();
+            assert!(!bytes.windows(12).any(|it| it == b"made-up-word"), "{who}: {it:?}");
+        }
+    }
+}
+
 /// Without the lock of the key store nothing came, no page either, and the file is where it was.
 #[test]
 fn what_cannot_be_kept_is_said_in_the_same_place_and_nothing_came() {
@@ -2649,6 +2711,21 @@ fn a_file_with_my_passwords_goes_to_no_agent_however_i_give_it() {
             s.window.nova.act(|d| d.attach(thing, vec![]));
         }
     }
+    for (who, words) in MANAGERS {
+        std::fs::write(&csv, words).unwrap();
+        lets_go(&mut s, &csv);
+        s.until("it asks", |s| !s.all(ASKS).is_empty());
+        s.run(300.0);
+        assert!(at_the_box(&s).is_empty() && !s.text().contains("made-up-word"), "{who}");
+        s.press("#yes-no");
+        s.run(300.0);
+    }
+    // One that Nova does not read is not for an agent either.
+    std::fs::write(&csv, "url,username,password,login_password\nhttps://a.example,ada,made-up-word,made-up-word\n")
+        .unwrap();
+    lets_go(&mut s, &csv);
+    s.until("it is said", |s| s.text().contains("mixes two programs"));
+    assert!(at_the_box(&s).is_empty() && s.all(ASKS).is_empty());
     assert!(!s.text().contains("made-up-word"));
 }
 

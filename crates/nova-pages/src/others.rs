@@ -732,6 +732,9 @@ mod tests {
         ] {
             assert_eq!(holds(browser), Holds::Passwords, "{browser}");
         }
+        for (who, words) in MANAGERS {
+            assert_eq!(holds(words), Holds::Passwords, "{who}");
+        }
         for other in [
             "",
             "url,visits\nhttps://a.example/,3",
@@ -792,6 +795,163 @@ mod tests {
         );
     }
 
+    /// The first lines as each of them writes it today, and entries that are all made up.
+    const MANAGERS: [(&str, &str); 9] = [
+        (
+            "Bitwarden",
+            "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n\
+            ,1,login,Shop,,,0,\"https://shop.example/in,https://mail.shop.example\",ada,word-1,AAAA\n\
+            ,,note,Door,the code is 1,,0,,,,\n",
+        ),
+        (
+            "1Password",
+            "Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\n\
+            Shop,shop.example,ada,word-1,otpauth://totp/x?secret=AAAA,false,false,,\n",
+        ),
+        (
+            "LastPass",
+            "url,username,password,totp,extra,name,grouping,fav\n\
+            https://shop.example/in,ada,word-1,AAAA,,Shop,,0\nhttp://sn,,,,the code is 1,Door,,0\n",
+        ),
+        (
+            "Dashlane",
+            "username,username2,username3,title,password,note,url,category,otpSecret\n\
+            ada,,,Shop,word-1,,https://shop.example,,AAAA\n",
+        ),
+        (
+            "Proton Pass",
+            "type,name,url,autofillUrls,email,username,password,note,totp,createTime,modifyTime,vault\r\n\
+            login,Shop,\"https://shop.example/, https://mail.shop.example/\",,ada,,word-1,,AAAA,1,1,Mine\r\n\
+            note,Door,,,,,,the code is 1,,1,1,Mine\r\ncreditCard,Card,,,,,,{},,1,1,Mine\r\nalias,Post,,,x@post.example,,,,,1,1,Mine",
+        ),
+        (
+            "KeePassXC",
+            "\"Group\",\"Title\",\"Username\",\"Password\",\"URL\",\"Notes\",\"TOTP\",\"Icon\",\"Last Modified\",\"Created\"\n\
+            \"Root\",\"Shop\",\"ada\",\"word-1\",\"https://shop.example\",\"\",\"AAAA\",\"0\",\"\",\"\"\n",
+        ),
+        (
+            "NordPass",
+            "name,url,additional_urls,username,password,note,cardholdername,cardnumber,cvc,expirydate,zipcode,folder,full_name,phone_number,email,address1,address2,city,country,state,type,custom_fields\n\
+            Shop,https://shop.example,\"[\"\"https://mail.shop.example\"\"]\",ada,word-1,,,,,,,,,,,,,,,,password,\n\
+            Card,,,,,,Ada,0000,1,1/30,,,,,,,,,,,credit_card,\nDoor,,,,,the code is 1,,,,,,,,,,,,,,,note,\n",
+        ),
+        (
+            "Firefox",
+            "\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\",\"guid\",\"timeCreated\",\"timeLastUsed\",\"timePasswordChanged\"\r\n\
+            \"https://shop.example\",\"ada\",\"word-1\",,\"https://shop.example\",\"{1}\",\"1\",\"1\",\"1\"",
+        ),
+        (
+            "Apple",
+            "Title,URL,Username,Password,Notes,OTPAuth\nShop,https://shop.example/,ada,word-1,,otpauth://totp/x?secret=AAAA\n",
+        ),
+    ];
+
+    #[test]
+    fn the_file_of_every_password_manager_is_read() {
+        for (who, words) in MANAGERS {
+            let mut it = Brought::default();
+            assert!(it.takes(words.as_bytes()), "{who}");
+            let (all, left) = it.logins.unwrap();
+            let all: Vec<_> =
+                all.into_iter().map(|it| (it.origin, it.name, it.secret.into_words().to_string())).collect();
+            let at = |origin: &str| (origin.to_owned(), "ada".to_owned(), "word-1".to_owned());
+            let mut its = vec![at("https://shop.example")];
+            if ["Bitwarden", "Proton Pass", "NordPass"].contains(&who) {
+                its.push(at("https://mail.shop.example"));
+            }
+            let mut stays = if who == "Firefox" { vec![] } else { vec![("codes", 1)] };
+            match who {
+                "Bitwarden" | "LastPass" => stays.push(("notes", 1)),
+                "Proton Pass" => stays.extend([("cards", 1), ("notes", 1), ("other things", 1)]),
+                "NordPass" => stays = vec![("cards", 1), ("notes", 1)],
+                _ => {}
+            }
+            stays.sort_unstable();
+            assert_eq!((all, left, it.stays), (its, 0, stays), "{who}");
+        }
+    }
+
+    fn brought(words: &str) -> Brought {
+        let mut all = Brought::default();
+        assert!(all.takes(words.as_bytes()), "{words}");
+        all
+    }
+
+    fn origins_of(site: &str) -> (Vec<String>, usize, Vec<(&'static str, usize)>) {
+        let it = brought(&format!("url,username,password\n\"{site}\",ada,w\n"));
+        let (all, left) = it.logins.unwrap();
+        (all.into_iter().map(|it| it.origin).collect(), left, it.stays)
+    }
+
+    #[test]
+    fn line_by_line_the_name_that_is_there_counts() {
+        let names = "url,email,username,password\nhttps://a.example,ada@post.example,,w\nhttps://b.example,ada@post.example,ada,w\nhttps://c.example,,,w\n";
+        let all: Vec<_> = brought(names).logins.unwrap().0.into_iter().map(|it| it.name).collect();
+        assert_eq!(all, ["ada@post.example", "ada", ""]);
+    }
+
+    /// Filled in only where there is a lock.
+    #[test]
+    fn an_address_without_a_scheme_counts_as_https_and_never_as_http() {
+        for (site, all) in [
+            ("Shop.example", &["https://shop.example"][..]),
+            ("shop.example:8443/in", &["https://shop.example:8443"]),
+            ("a.example, b.example, a.example/in", &["https://a.example", "https://b.example"]),
+        ] {
+            assert_eq!(origins_of(site), (all.iter().map(|it| it.to_string()).collect(), 0, vec![]), "{site}");
+        }
+    }
+
+    #[test]
+    fn an_address_that_says_http_itself_stays_as_it_is() {
+        let both = vec!["http://shop.example".into(), "http://intranet".into()];
+        assert_eq!(origins_of("http://shop.example/in, http://intranet/"), (both, 0, vec![]));
+    }
+
+    #[test]
+    fn what_cannot_be_an_address_is_left_out_and_said() {
+        for site in ["androidapp://com.shop", "intranet", "intranet:8080/in", "ada@post.example", "version 1.5", "1.5"]
+        {
+            assert_eq!(origins_of(site), (vec![], 1, vec![]), "{site}");
+        }
+        // Beside one that is good. A comma behind a page may belong to its address: not guessed, and said.
+        let shop = vec!["https://shop.example".to_owned()];
+        for site in
+            ["androidapp://com.shop,https://shop.example", "intranet,shop.example", "https://shop.example/a,b.example"]
+        {
+            assert_eq!(origins_of(site), (shop.clone(), 0, vec![("unusable links", 1)]), "{site}");
+        }
+        assert_eq!(origins_of("https://shop.example/a?x=1,2"), (shop, 0, vec![]));
+    }
+
+    /// Never half of it, and never to an agent either.
+    #[test]
+    fn a_file_of_two_makers_or_with_a_column_twice_is_refused_and_still_kept_from_agents() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("it");
+        let mixed = "This file names a column twice or mixes two programs, so Nova took nothing from it.";
+        for head in [
+            "url,username,password,password",
+            "url,URL,username,password",
+            "url,website,username,password",
+            "url,username,password,note,note",
+            "url,username,password,login_password",
+            "login_uri,login_username,login_password,username",
+            "url,login_username,password",
+            "url,username,login,password",
+            "url,additional_urls,username,password,otpsecret",
+        ] {
+            let words = format!("{head}\n{}\n", "https://a.example,".repeat(head.split(',').count() - 1) + "made-up");
+            let html = ("a", &b"<DL><DT><A HREF=\"https://a.example/\">A</A></DL>"[..]);
+            let packed = zip::packs(&[html, ("b", words.as_bytes())], None);
+            for bytes in [words.as_bytes(), &packed] {
+                std::fs::write(&file, bytes).unwrap();
+                assert_eq!(from_file(&file).err().as_deref(), Some(mixed), "{head}");
+                assert!(holds(&file) == Holds::Passwords || archive_holds(&file), "{head}");
+            }
+        }
+    }
+
     #[test]
     fn passwords_of_every_browser_are_read_by_the_names_of_their_columns() {
         let read = |words: &str| {
@@ -807,6 +967,7 @@ mod tests {
         let all = vec![one("https://shop.example", "ada", "a,\"b\"\nc"), one("https://shop.example", "bob", " two ")];
         assert_eq!(read(chrome), (all, 1));
         let safari = "Title,URL,Username,Password,Notes,OTPAuth\nShop,http://localhost:3000/,,word,,\nNone,https://a.example/,ada,,,";
-        assert_eq!(read(safari), (vec![one("http://localhost:3000", "", "word")], 1));
+        assert_eq!(read(safari), (vec![one("http://localhost:3000", "", "word")], 0));
+        assert_eq!(brought(safari).stays, [("empty passwords", 1)]);
     }
 }
