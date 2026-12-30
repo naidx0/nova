@@ -221,12 +221,12 @@ fn causes(w: &Write, thing: ThingId, all: &[&Ran], was: &Causes, seen: Rev) -> R
     all.iter().map(one).collect()
 }
 
-/// A page that answers there says its title.
 /// By what a session may wait for it.
 fn waited(job: &Job) -> impl Iterator<Item = uuid::Uuid> + use<> {
     job.call.map(|it| it.0).into_iter().chain(job.terminal.map(|it| it.0))
 }
 
+/// A page that answers there says its title.
 fn title(port: u16) -> Option<String> {
     let doors = [SocketAddr::from(([127, 0, 0, 1], port)), SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port))];
     let mut line = doors.iter().find_map(|it| TcpStream::connect_timeout(it, Duration::from_millis(200)).ok())?;
