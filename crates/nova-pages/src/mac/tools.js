@@ -140,7 +140,7 @@
   };
   const value = (el, kind) => {
     // Never the words themselves, only that there are some.
-    if (nova.isSecret(el)) return el.value ? (el.type === "password" ? "•" : el.value) : "";
+    if (nova.isSecret(el)) return el.value ? (el.type === "password" ? "•" : "(hidden)") : "";
     if (el.localName === "select") return [...el.selectedOptions].map((o) => o.label).join(", ");
     if (/^(button|checkbox|radio)$/.test(kind)) return "";
     if (isField(el) || /^(progress|meter)$/.test(el.localName)) return String(el.value ?? "");
