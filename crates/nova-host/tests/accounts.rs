@@ -1355,6 +1355,25 @@ async fn a_check_before_the_command_is_typed_does_not_outlive_it() {
     assert_eq!(heard(&mut w).await.signed_in, Some(false), "a talk has said it");
 }
 
+/// The list still waited for another agent, and went on with what this one had said before the check: the check said that somebody
+/// is in, and the row beside it that nobody is.
+#[tokio::test]
+async fn the_list_after_a_check_says_what_the_check_said() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let one = |name: &str, hangs: bool| {
+        serde_json::json!({"name": name, "label": name, "version": "1", "talks": !hangs, "accounts": false,
+            "says_who": false, "signed_in": true, "hangs": hangs, "models": ["big"]})
+    };
+    fs::write(at.join("agents.json"), serde_json::json!([one("other", false), one("slow", true)]).to_string()).unwrap();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    w.ok(out()).await;
+    assert_eq!(heard(&mut w).await.signed_in, Some(false));
+    checked(&mut w).await;
+    assert_eq!(heard(&mut w).await.signed_in, Some(true));
+}
+
 /// It began after the yes and was done before the command was typed, so nothing held the sign-out up. The next message went
 /// to that program, with the old account.
 #[tokio::test]
