@@ -1325,7 +1325,8 @@ impl Chat {
     /// The last one first.
     fn carried(&self, first: u64) -> Vec<u64> {
         let (mut all, mut run) = (vec![], vec![]);
-        for item in self.before(first).take_while(|i| !self.parts(i)) {
+        // The row of a message that was read behind it parts them as well.
+        for item in self.before(first).take_while(|i| !self.parts(i) && self.read_behind(i.n).next().is_none()) {
             match &item.body {
                 _ if self.hides(item) => {}
                 Body::Thought { .. } => run.push(item.n),
@@ -1530,6 +1531,12 @@ impl Chat {
         self.late.iter().any(|it| it.1 == n)
     }
 
+    /// The messages that came late and have their rows behind `n`.
+    fn read_behind(&self, n: u64) -> impl Iterator<Item = &Item> {
+        let all = self.late.iter().filter(move |it| it.0 == n).filter_map(|it| self.at(it.1));
+        all.filter(|it| !self.is_at_the_box(it))
+    }
+
     /// Makes the slots from place `first` to `last` again and notes the smallest stretch that differs. `dirty` are the
     /// places whose item is another one now, `fresh` the messages typed here that are.
     fn refresh(&mut self, mut first: u64, mut last: u64, dirty: &[u64], fresh: &[ItemId]) {
@@ -1621,10 +1628,10 @@ impl Chat {
             }
         };
         let come = |new: &mut Vec<Slot>, behind: u64| {
-            let all = self.late.iter().filter(|it| it.0 == behind).filter_map(|it| self.at(it.1));
-            let all = all.filter(|it| !self.is_at_the_box(it));
             let before = new.len();
-            new.extend((END + 4..).zip(all).map(|(at, i)| slot(behind, at, i.id, Part::Item, same(i.n))));
+            new.extend(
+                (END + 4..).zip(self.read_behind(behind)).map(|(at, i)| slot(behind, at, i.id, Part::Item, same(i.n))),
+            );
             new.len() > before
         };
         let mut n = first.max(self.from());
