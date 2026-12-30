@@ -224,7 +224,7 @@ impl Kept {
                 }
                 (Went::Wrong, aim) => {
                     let last = aim.and_then(|it| well.get(&known.stands)?.get(&it));
-                    if last.is_none_or(|last| known.ended.is_some_and(|it| *last < it)) {
+                    if last.is_none_or(|last| known.ended.is_some_and(|it| *last + CLOCKS < it)) {
                         wrong.insert(item.id);
                     }
                 }
@@ -240,6 +240,10 @@ impl Kept {
         wrong
     }
 }
+
+/// How long one took and when the next began come from two clocks, and that of Windows moves on every 16 ms. So near to the
+/// end of one the next began after it.
+const CLOCKS: Ms = 100;
 
 /// Some passed, and it speaks of none that failed.
 fn passed(result: &str) -> bool {
