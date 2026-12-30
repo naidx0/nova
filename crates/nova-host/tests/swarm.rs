@@ -2899,3 +2899,51 @@ async fn gate_after_a_restart_in_the_wait() {
     );
     println!("another program: {}", !programs.none());
 }
+
+/// Two commands ran, one of them for ever. What came of the other is told all the same, up to the first who asked.
+#[tokio::test]
+async fn what_came_of_one_command_is_told_though_another_never_ends() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let mut top = Boss::new(&mut w, &mut programs).await;
+    let mid = top.starts(&mut w, "Middle", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let mut middle = Boss { thing: mid, p, key };
+    middle.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    middle.ends().await;
+    top.ends().await;
+    p.tell(Event::Call { part: "watch".into(), call: job("tsc --watch") }).await;
+    p.tell(Event::Call { part: "job".into(), call: job("npm test") }).await;
+    p.tell(Event::Left(2, vec!["tsc --watch".into(), "npm test".into()])).await;
+    p.words("one", "First answer").await;
+    p.end(key, Why::Done).await;
+    middle.p = programs.next().await;
+    let first = hears(&mut middle).await;
+    assert!(first.contains("First answer") && first.contains("npm test"), "{first}");
+    middle.p.words("m", "The tests still run").await;
+    middle.ends().await;
+    let first = hears(&mut top).await;
+    assert!(first.contains("The tests still run"), "{first}");
+    top.ends().await;
+
+    p.tell(Event::Call { part: "job".into(), call: Call { state: CallState::Failed, ..job("npm test") } }).await;
+    p.tell(Event::Left(1, vec!["tsc --watch".into()])).await;
+    p.tell(Event::Began(None)).await;
+    p.words("two", "Three tests are red").await;
+    p.tell(Event::Ended(None, Why::Done)).await;
+    if middle.p.is_gone() {
+        middle.p = programs.next().await;
+    }
+    let last = hears(&mut middle).await;
+    assert!(last.contains("Three tests are red") && last.contains("tsc --watch"), "{last}");
+    assert!(!last.contains("First answer"), "{last}");
+    middle.p.words("n", "So it is not done").await;
+    middle.ends().await;
+    let last = hears(&mut top).await;
+    assert!(last.contains("So it is not done") && !last.contains("still run"), "{last}");
+}
