@@ -161,7 +161,9 @@ fn a_program_that_answers_slowly_has_not_failed() {
     connected(&mut s);
     chooses(&mut s, "Change account");
     s.press("#yes");
-    s.until("it signs out", |s| did(s) == ["logout"]);
+    // It says `did` first. Written before it hangs, the answer below would be lost.
+    let hangs = std::fs::read(s.folder().join("hangs")).unwrap();
+    s.until("it signs out", |s| std::fs::read(s.folder().join("agents.json")).is_ok_and(|it| it == hangs));
     s.run(1_000.0);
     for _ in 0..2 {
         s.jump(crate::first::AGAIN);
@@ -169,7 +171,7 @@ fn a_program_that_answers_slowly_has_not_failed() {
     }
     assert_eq!(s.says(".yes-title"), "Change the account of Antigravity?", "it has not answered yet");
     std::fs::rename(s.folder().join("out"), s.folder().join("agents.json")).unwrap();
-    soon(&mut s, "the new one is asked for", |s| did(s) == ["logout", "login"]);
+    s.until("the new one is asked for", |s| did(s) == ["logout", "login"]);
 }
 
 /// The engine answers a moment after the yes, and Cancel can be quicker.
