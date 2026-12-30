@@ -401,6 +401,12 @@ fn plugged(nova: &mut Nova, id: String, it: Arc<Plugged>, kept: Option<PathBuf>)
     });
 }
 
+/// Some of these are kept, or on their way.
+pub fn has_small(nova: &Nova, which: impl Fn(&str) -> bool) -> bool {
+    let mine = nova.see::<Files>();
+    mine.small.keys().any(|id| which(id)) || mine.asked.borrow().keys().any(|id| which(id))
+}
+
 /// These are well out of sight. The disk has what took a while to make.
 pub fn lets_go(nova: &mut Nova, which: impl Fn(&str) -> bool) {
     let mine = nova.quiet::<Files>();

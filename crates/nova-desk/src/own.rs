@@ -161,7 +161,7 @@ impl Desk {
 
     /// Those that are away while the person looks for something: of their files only the names are known here.
     pub fn find_misses(&self) -> Vec<&str> {
-        if self.seeks_made.trim().is_empty() {
+        if !self.finds_made() {
             return vec![];
         }
         let away = |(h, it): (usize, &'_ Piece)| match &it.on {
@@ -202,11 +202,14 @@ impl Desk {
         }
     }
 
+    /// Something is looked for.
+    pub fn finds_made(&self) -> bool {
+        !self.seeks_made.trim().is_empty()
+    }
+
     fn finds_lack(&self, h: usize) -> bool {
         let asked = |it: &(usize, Asked)| it.0 == h && matches!(&it.1, Asked::Made(words) if *words == self.seeks_made);
-        !self.seeks_made.trim().is_empty()
-            && self.hosts[h].found.0 != self.seeks_made
-            && !self.asked.values().any(asked)
+        self.finds_made() && self.hosts[h].found.0 != self.seeks_made && !self.asked.values().any(asked)
     }
 
     /// Some computer has not said yet what it finds, and nobody asked it since its line was made anew.
