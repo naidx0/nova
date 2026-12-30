@@ -2293,15 +2293,20 @@ fn the_light_over_the_words_stays_the_same_from_the_press_to_the_answer() {
             };
             Some((at[0].x.resolve(&Default::default()), s.says(".talk-says"), it))
         };
-        let mut all = vec![];
-        for at in 0..900 {
+        let (mut all, mut words) = (vec![], std::collections::BTreeSet::new());
+        // Its engine works in real time, and on a busy computer the answer takes more pictures than these.
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut at = 0;
+        while at < 900 || words.len() < 2 && Instant::now() < end {
             if at == 400 {
                 std::fs::write(s.folder().join("go"), "").unwrap();
             }
+            at += 1;
             s.now += 0.5;
             let now = s.now;
             s.frame_at(now);
             let now = looks(&s);
+            words.extend(now.as_ref().map(|it| it.1.clone()));
             let new = all.last() != Some(&now);
             if new && (now.is_some() || !all.is_empty()) {
                 all.push(now);
