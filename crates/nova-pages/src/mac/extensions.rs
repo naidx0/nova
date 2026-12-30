@@ -311,9 +311,9 @@ impl Extensions {
         }
     }
 
-    /// The engine keeps on the disk that it knows the worker of an extension, and takes it back out when it ends in peace.
-    /// After Nova ended, macOS found it there at the next start, called the worker started and never ran it, so the extension
-    /// answered no page any more. So that goes first, and nothing else that the extension keeps.
+    /// The engine keeps on the disk that it knows the worker of an extension. After Nova was closed, macOS found it there at
+    /// the next start, called the worker started and never ran it, so the extension answered no page any more. So that goes
+    /// first, and nothing else that the extension keeps. A newer engine runs it again by itself and loses nothing by this.
     fn fresh(&self, key: &str, then: impl Fn() + 'static) {
         let (class, all) = (WKWebsiteDataStore::class(), sel!(_allowWebsiteDataRecordsForAllOrigins));
         // SAFETY: made with one, and asked on the main thread, where the answers come too; the engine hands over a live list.
