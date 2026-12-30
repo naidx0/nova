@@ -17,7 +17,7 @@ use super::row::{self, Entry, WORDS, groups as drawn, way, ways};
 use super::{At, Field, Gone, Page, change, visit, wall, write, written};
 use crate::clock;
 use crate::nova::Nova;
-use crate::press::{ends, hand, press, typing};
+use crate::press::{self, ends, hand, press, typing};
 
 /// Everything here in its groups, from top to bottom, as far as every typed word is in it.
 pub fn groups(d: &Desk, find: &str) -> Vec<(String, Vec<At>)> {
@@ -111,7 +111,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Sentence) 
     let (says, ways_of) = if open { more(d, it) } else { Default::default() };
     let forget = move |n: &mut Nova| change(n, |page, d| page.forget(d, id));
     ui!(retain doc, at =>
-        <div id={row::id_of(row)} class="knows" class:here={here} class:open={open} class:waits={waits} role="group" aria-label={it.text.clone()}>
+        <div id={row::id_of(row)} class="knows" class:here={here} class:open={open} class:knows-waits={waits} role="group" aria-label={it.text.clone()}>
             if page.field == Some(Field::Sentence(id)) {
                 {|doc: &mut Document, at| field(doc, at, id, &it.text)}
             } else {
@@ -124,9 +124,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Sentence) 
                     <button class="act bare" data-does="forget" title="Forget, Delete" aria-label={format!("Forget: {}", it.text)} on:click={press(forget)}>"Forget"</button>
                 </div>
             </div>
-            if !says.is_empty() || !ways_of.is_empty() {
+            {|doc: &mut Document, at| crate::unroll::rolls(doc, at, !says.is_empty() || !ways_of.is_empty(), |doc, at| ui!(retain doc, at =>
                 <div class="knows-more">if !says.is_empty() { <p>{&says}</p> }<div>{|doc: &mut Document, at| ways(doc, at, &ways_of)}</div></div>
-            }
+            ))}
         </div>
     )
 }
@@ -159,7 +159,7 @@ fn tells(doc: &mut Document, at: NodeId, part: &Whence) -> NodeId {
         }
         Whence::Session { name, id, item } => {
             let (id, item) = (*id, *item);
-            ui!(retain doc, at => <button class="knows-lead" on:click={crate::press::opens(move |n| visit(n, id, item))}>{name}</button>)
+            ui!(retain doc, at => <button class="knows-lead" on:click={press::opens(move |n| visit(n, id, item))}>{name}</button>)
         }
     }
 }
@@ -239,7 +239,7 @@ pub fn gone(doc: &mut Document, at: NodeId, it: &Gone) -> NodeId {
     ui!(retain doc, at =>
         <div class="knows knows-gone" role="group" aria-label={format!("Forgotten: {}", it.title)}>
             <p class="knows-says">{&it.title}</p>
-            <div class="knows-under"><p class="knows-from">"Forgotten. No agent hears it any more."</p>
+            <div class="knows-under"><p class="knows-from">"Forgotten."</p>
                 <div class="knows-acts"><button class="act bare need-undo" aria-label={format!("{} {}", words::UNDO, it.title)} on:click={press(move |n| change(n, |page, d| page.undo(d, id)))}>{words::UNDO}<kbd>"Z"</kbd></button></div>
             </div>
         </div>

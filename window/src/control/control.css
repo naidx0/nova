@@ -493,16 +493,17 @@
 .knows-says { display: block; width: 100%; padding: 0; font: var(--knows); color: var(--words); text-align: left; overflow-wrap: anywhere; user-select: text; }
 .knows-field { field-sizing: content; background: none; caret-color: var(--words); resize: none; }
 .knows-under { display: flex; align-items: flex-start; gap: 12px; margin-top: 4px; font: var(--interface); color: var(--words3); }
-.knows-from { flex: 1; min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+.knows-from { flex: 1; min-width: 0; overflow-wrap: anywhere; text-wrap: balance; }
 .knows-lead { display: inline; padding: 0; font: inherit; color: var(--words2); text-align: left; }
 .knows-lead:hover { color: var(--words); text-decoration: underline; }
 /* As high as the line beside it, so that nothing moves when it comes. */
 .knows-acts { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; margin: -5px -10px -5px 0; }
-.knows:not(:hover, .here, .open, .waits, .knows-gone, :focus-within) .knows-acts { opacity: 0; }
+.knows .knows-acts { opacity: 0; }
+.knows:hover .knows-acts, .knows:focus-within .knows-acts, .knows.here .knows-acts, .knows.open .knows-acts, .knows-waits .knows-acts, .knows-gone .knows-acts { opacity: 1; }
 /* Beside the measure where there is room for it, so that the line has all of its own. */
 @container pane (min-width: 1010px) {
-  .knows:not(.waits) { position: relative; margin-right: -92px; padding-right: 92px; }
-  .knows:not(.waits) .knows-acts { position: absolute; right: 12px; bottom: 9px; margin: 0; }
+  .knows:not(.knows-waits) { position: relative; margin-right: -92px; padding-right: 92px; }
+  .knows:not(.knows-waits) .knows-acts { position: absolute; right: 12px; bottom: 9px; margin: 0; }
 }
 @container pane (max-width: 860px) {
   .nova-about { padding: 0 14px; }
