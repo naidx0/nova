@@ -62,8 +62,9 @@ fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
     const SHUT: &str = "shut";
     let (_data, w) = world();
     w.open_as(Profile::Mine, "/count");
-    // Some seconds after its start the engine reads which certificates count, and once shuts every line that nobody uses.
-    let mut shut_all = false;
+    // In its first seconds the engine reads which certificates count, once or twice, and each time shuts every line that nobody
+    // uses. Where that came in between there was no line to use, and it says nothing of the one that came then.
+    let (mut shut_all, ends) = (0, std::time::Instant::now() + Duration::from_secs(20));
     let mut hosts = ["shop.localhost", "127.0.0.1"].into_iter().peekable();
     while let Some(host) = hosts.peek() {
         let listens = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
@@ -94,8 +95,9 @@ fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
         w.until("the page", || w.heard(page, |news| matches!(news, News::Loaded { .. })));
         w.pages.close(page);
         let lines = lines.lock().unwrap().clone();
-        if lines[..before.len()].iter().all(shut) && !shut_all {
-            shut_all = true;
+        if lines[..before.len()].iter().all(shut) {
+            shut_all += 1;
+            assert!(std::time::Instant::now() < ends, "{host}: no line ahead stays, {shut_all} times: {lines:?}");
             continue;
         }
         let came = lines.iter().position(|it| it.as_deref() == Some("/there"));
