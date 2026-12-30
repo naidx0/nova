@@ -319,7 +319,7 @@ impl World {
     fn new(kind: Kind, only: bool) -> Self {
         let nova = kind == Kind::Nova;
         let mut chat = Chat::new(ThingId(id(ME)), nova);
-        chat.since = Some(Since { start: StartId(id(1)), rev: 1, half: None });
+        chat.since = Some(Since { start: StartId(id(1)), rev: 1, half: None, tail: None });
         Self {
             all: vec![],
             chat,
