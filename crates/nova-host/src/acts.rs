@@ -850,7 +850,7 @@ pub fn goes_on(w: &mut Write, thing: ThingId) -> Result<()> {
 }
 
 fn starting(thing: &mut Thing) {
-    if !matches!(thing.mark, Mark::Working { .. } | Mark::Asks) {
+    if !thing.busy() {
         thing.mark = Mark::Working { work: Work::Think };
         thing.line = words::STARTING.into();
     }

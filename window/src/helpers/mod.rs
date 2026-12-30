@@ -616,7 +616,7 @@ fn to_all(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, all: &[Helpe
     let inside = !hears.is_empty() && hears.iter().all(|it| through(nova, *it, text));
     let mut field = NodeId::default();
     let node = ui!(retain doc, at =>
-        <div class="helpers-all"><div class="box">
+        <div class="helpers-all"><div class="box glass">
             <div class="writes"><textarea ref={&mut field} id={all_id(of)} class="field" rows="1" placeholder={format!(" {hint}")} aria-label={hint} disabled={hears.is_empty()}
                 on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| state(n, of).words = text)}
                 on:keydown={move |doc: &mut Document, ev: &mut Event| if ev.key == Some(Key::Enter) && !ev.mods.shift && !ev.mods.alt {

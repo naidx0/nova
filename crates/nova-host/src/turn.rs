@@ -1346,7 +1346,7 @@ impl Worker {
                 }
             }
             // The message that it was about may be one that this version cannot read. Making its memory shorter is no message.
-            let works = matches!(thing.mark, Mark::Working { .. } | Mark::Asks);
+            let works = thing.busy();
             if next.is_none() && works && w.kept::<bool>(SHORTENS, self.thing.0)?.is_none() {
                 rests(w, self.thing)?;
             }
@@ -3470,12 +3470,8 @@ fn background_call(host: &Arc<Host>, live: &mut Live, thing: ThingId, part: &str
     let Some(id) = live.inside.item(part) else { return Ok(()) };
     let unseen = call.state == CallState::Running && call.result == nova_model::COMMAND_UNSEEN;
     if (call.state == CallState::Running && !unseen) || call.tool != Tool::Run {
-        return host.write(Keep::Soon, |w| {
-            if call.tool == Tool::Run && call.result.is_empty() {
-                crate::commands::visible(w, id.0)?;
-            }
-            live.inside.call(w, (thing, RunId::new()), None, part, clipped(call)).map(drop)
-        });
+        return host
+            .write(Keep::Soon, |w| live.inside.call(w, (thing, RunId::new()), None, part, clipped(call)).map(drop));
     }
     let unknown = call.exit_unknown;
     let report = call.report_exit.filter(|_| matches!(call.state, CallState::Done | CallState::Failed));

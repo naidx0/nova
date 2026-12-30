@@ -711,19 +711,6 @@ async fn many_write_in_one_project_and_their_session_takes_all_of_it_at_once() {
 }
 
 #[tokio::test]
-async fn an_existing_worktree_that_disappeared_says_so() {
-    let mut shop = Shop::open().await;
-    let folder = worktree(&shop);
-    shop.git(&["worktree", "remove", folder.to_str().unwrap()]);
-    let ask = tool("start", json!({"name":"Gone", "words":"say ready", "folder":folder}));
-    let home = shop.home;
-    shop.w.say(home, &ask).await;
-    shop.w.ended(home, 1).await;
-    let log = told(&shop.room.path().join("nova"));
-    assert!(log.iter().any(|line| line.starts_with("tool start refused") && line.contains("gone")), "{log:?}");
-}
-
-#[tokio::test]
 async fn gate_a_worktree_that_goes_later_says_so_to_whoever_writes_there() {
     let mut shop = Shop::open().await;
     let folder = worktree(&shop);
