@@ -55,20 +55,42 @@ async fn look(w: &mut Window, thing: ThingId) -> Look {
     *look
 }
 
-/// A new lock file of 20,000 lines took 3 MB for each time that somebody looked, for as long as the engine ran.
+fn locks(of: usize) -> String {
+    (0..20_000).map(|n| format!("package {} is at version {n}\n", n * of)).collect()
+}
+
+/// A thread in a folder where a program wrote its lock file of 20,000 lines anew. Nova lets go of a look after `idle`.
+async fn large(room: &Path, idle: Duration) -> (desk::puppet::Here, ThingId) {
+    let (engine, w, thing) = begin(room).await;
+    w.close().await;
+    drop(engine);
+    fs::write(room.join("shop/yarn.lock"), locks(3)).unwrap();
+    git(&room.join("shop"), &["add", "-A"]);
+    git(&room.join("shop"), &["commit", "-qm", "Locks"]);
+    fs::write(room.join("shop/yarn.lock"), locks(7)).unwrap();
+    let limits = nova_host::Limits { idle, ..Default::default() };
+    (desk::puppet::Here::with(&room.join("nova"), &[], limits), thing)
+}
+
+/// On a slow computer git takes its time for a large change, and the look is there only after Nova looked for old ones.
+#[tokio::test]
+async fn a_look_that_took_longer_to_make_than_nova_waits_is_let_go_too() {
+    let room = tempfile::tempdir().unwrap();
+    let (_here, thing) = large(room.path(), Duration::from_millis(1)).await;
+    let mut w = Window::open(&room.path().join("nova"));
+    w.look_at(thing).await;
+    w.wait(500).await;
+    let before = crate::HELD.current_usage();
+    ask(&mut w, AskChanges::Look { thing, span: Span::Folder }).await;
+    let more = || crate::HELD.current_usage().saturating_sub(before) >> 10;
+    w.until("nothing of it is left in memory", |_| more() < 700).await;
+}
+
+/// Such a lock file took 3 MB for each time that somebody looked, for as long as the engine ran.
 #[tokio::test]
 async fn what_somebody_looked_at_is_let_go_when_nobody_reads_on_and_is_there_when_they_do() {
     let room = tempfile::tempdir().unwrap();
-    let (engine, w, thing) = begin(room.path()).await;
-    w.close().await;
-    drop(engine);
-    let locks = |of: usize| (0..20_000).map(|n| format!("package {} is at version {n}\n", n * of)).collect::<String>();
-    fs::write(room.path().join("shop/yarn.lock"), locks(3)).unwrap();
-    git(&room.path().join("shop"), &["add", "-A"]);
-    git(&room.path().join("shop"), &["commit", "-qm", "Locks"]);
-    fs::write(room.path().join("shop/yarn.lock"), locks(7)).unwrap();
-    let limits = nova_host::Limits { idle: Duration::from_millis(500), ..Default::default() };
-    let _here = desk::puppet::Here::with(&room.path().join("nova"), &[], limits);
+    let (_here, thing) = large(room.path(), Duration::from_millis(500)).await;
     let mut w = Window::open(&room.path().join("nova"));
     w.look_at(thing).await;
     w.wait(500).await;
