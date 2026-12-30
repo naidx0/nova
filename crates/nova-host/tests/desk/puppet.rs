@@ -214,7 +214,7 @@ impl Agent for Puppet {
         Box::pin(async { self.plan.lock().unwrap().clone() })
     }
 
-    fn who(&self, _: nova_agents::Key) -> Later<'_, Option<health::Who>> {
+    fn who(&self) -> Later<'_, Option<health::Who>> {
         Box::pin(async { *self.who.lock().unwrap() })
     }
 

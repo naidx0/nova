@@ -220,10 +220,7 @@ async fn a_letter_that_is_cleared_is_read_in_the_mailbox_and_unread_again_when_t
             }
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
-        // Without it nobody knows why Nova did not come to the mailbox at all.
-        let mut other = Post::open(at);
-        let feeds = other.stream(Which::Open).await.feeds;
-        panic!("{:?} are read and not {read:?}: {:?}, and Nova says {feeds:?}", post.is_read(), post.heard());
+        panic!("{:?} are read and not {read:?}: {:?}", post.is_read(), post.heard());
     };
     let GotBrain::Did(batch) = s.asked(clear(vec![paper, plums])).await else { panic!("not done") };
     until(&[1, 2]).await;

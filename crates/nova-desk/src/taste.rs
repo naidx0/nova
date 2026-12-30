@@ -37,9 +37,8 @@ pub enum SignIns {
 #[serde(rename_all = "snake_case")]
 pub enum Ground {
     Dusk,
-    /// Night with a frame that is almost black: "Black" for the person. What is kept has the names of 0.0.7.
+    /// Night with a frame that is almost black.
     Ultra,
-    /// All of it is almost black: "Ultra black".
     Black,
     /// Also for what a later Nova wrote.
     #[default]
@@ -78,8 +77,8 @@ impl Ground {
         match self {
             Self::Dusk => "Dusk",
             Self::Night => "Night",
-            Self::Ultra => "Black",
-            Self::Black => "Ultra black",
+            Self::Ultra => "Ultra dark",
+            Self::Black => "Black",
         }
     }
 }
@@ -88,9 +87,8 @@ impl Ground {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Taste {
-    /// Presence is the original list of names. A time without a name records its removal.
+    /// Groups of the list that the person made and in which nothing is yet.
     pub groups: BTreeSet<String>,
-    group_times: BTreeMap<String, Ms>,
     /// In which order the pages stood in the groups of tabs that were closed here.
     pub bundled: BTreeMap<String, Vec<ThingId>>,
     pub lines: Lines,
@@ -180,16 +178,6 @@ impl Was {
 }
 
 impl Taste {
-    pub fn set_group(&mut self, name: &str, present: bool, now: Ms) {
-        let when = self.group_times.get(name).map_or(now, |at| now.max(at.saturating_add(1)));
-        self.group_times.insert(name.into(), when);
-        if present {
-            self.groups.insert(name.into());
-        } else {
-            self.groups.remove(name);
-        }
-    }
-
     fn parts(&self) -> Map<String, Value> {
         if let Ok(Value::Object(all)) = serde_json::to_value(self) { all } else { Map::new() }
     }
@@ -199,26 +187,6 @@ impl Taste {
         let mut all = self.parts();
         all.extend(news.clone());
         let mut it: Self = serde_json::from_value(Value::Object(all)).ok()?;
-        // Older windows only send live names, at time zero. An omission is not a removal.
-        if news.contains_key("groups") {
-            if !news.contains_key("group_times") {
-                it.group_times.clear();
-            }
-            for name in self.group_times.keys().chain(&self.groups) {
-                let was = (self.group_times.get(name).copied().unwrap_or(0), self.groups.contains(name));
-                let got = (it.group_times.get(name).copied().unwrap_or(0), it.groups.contains(name));
-                if was > got {
-                    if let Some(&at) = self.group_times.get(name) {
-                        it.group_times.insert(name.clone(), at);
-                    }
-                    if was.1 {
-                        it.groups.insert(name.clone());
-                    } else {
-                        it.groups.remove(name);
-                    }
-                }
-            }
-        }
         // Both windows say these by themselves, and the later one is so.
         (it.looked, it.nova_seen) = (it.looked.max(self.looked), it.nova_seen.max(self.nova_seen));
         Some(it)
@@ -294,11 +262,7 @@ impl Desk {
             let bytes = serde_json::to_vec(&self.taste).unwrap_or_default();
             if bytes != self.taste_was.kept {
                 let was = self.taste_was.on_disk().parts();
-                let parts = self.taste.parts();
-                let names = parts["groups"] != was["groups"] || parts["group_times"] != was["group_times"];
-                let news = parts.into_iter().filter(|(name, is)| {
-                    was.get(name) != Some(is) || names && matches!(name.as_str(), "groups" | "group_times")
-                });
+                let news = self.taste.parts().into_iter().filter(|(name, is)| was.get(name) != Some(is));
                 self.taste_was.news.extend(news);
                 // The places are written without it next, so it has to be there before.
                 let now = std::mem::take(&mut self.taste_was.moves);
@@ -390,47 +354,6 @@ mod tests {
         }
     }
 
-    /// Two looks changed their names after 0.0.7. What is kept did not: whoever had one of them has the same colours, also beside
-    /// a computer that still has the old names.
-    #[test]
-    fn a_look_that_changed_its_name_is_the_same_one_as_before() {
-        for (kept, ground, name) in [
-            (r#"{"black_frame":true,"ground":"ultra"}"#, Ground::Ultra, "Black"),
-            (r#"{"black_frame":true,"ground":"black"}"#, Ground::Black, "Ultra black"),
-        ] {
-            let mut desk = open([]);
-            desk.taste = serde_json::from_str(kept).unwrap();
-            assert_eq!((desk.ground(), desk.ground().name()), (ground, name), "{kept}");
-            let again = serde_json::to_value(&desk.taste).unwrap();
-            assert_eq!((&again["ground"], &again["black_frame"]), (&json!(ground.key()), &json!(true)));
-            // A press says what is kept. An agent says the name, as a person does.
-            let mut desk = open([]);
-            assert!(desk.set("frame", ground.key()) && desk.ground() == ground);
-            for said in [name.to_owned(), name.to_lowercase()] {
-                let mut desk = open([]);
-                let answer = desk.sets(Some("frame"), Some(&said)).unwrap();
-                assert_eq!(desk.ground(), ground, "{said}: {}", answer.text);
-                assert!(answer.text.contains(&format!("is {name} now")), "{}", answer.text);
-                let set = answer.set.unwrap();
-                assert!(desk.set("frame", &set.was) && desk.ground() == Ground::Night, "it is taken back");
-                assert!(desk.set("frame", &set.now) && desk.ground() == ground);
-            }
-        }
-    }
-
-    /// Another agent reads in the step what was set, and says the same again.
-    #[test]
-    fn what_a_step_says_of_a_look_puts_on_the_same_one() {
-        for ground in Ground::ALL.into_iter().filter(|it| *it != Ground::Night) {
-            let mut desk = open([]);
-            let set = desk.sets(Some("frame"), Some(ground.name())).unwrap().set.unwrap();
-            assert_eq!((&*set.name, &*set.now), (ground.name(), ground.key()));
-            let mut other = open([]);
-            other.sets(Some("frame"), Some(&set.name)).unwrap();
-            assert_eq!(other.ground(), ground);
-        }
-    }
-
     #[test]
     fn each_ground_is_kept_and_an_older_nova_knows_which_of_its_two_that_is() {
         let of = |taste: Value| {
@@ -505,28 +428,6 @@ mod tests {
         assert_eq!(one.taste, other.taste);
         assert_eq!((one.taste.looked, one.taste.silent, one.lines()), (70, true, Lines::Three));
         assert_ne!(one.taste.size, None);
-    }
-
-    #[test]
-    fn two_windows_that_make_groups_at_once_keep_both_after_restart() {
-        let (mut one, mut other) = (open([]), open([]));
-        for desk in [&mut one, &mut other] {
-            kept(desk);
-            desk.shares(PIECE, &[]);
-        }
-        one.make_group("Winter");
-        other.make_group("Autumn");
-        let news = |desk: &mut Desk| {
-            kept(desk);
-            desk.shares(PIECE, &[]).unwrap()
-        };
-        let (a, b) = (news(&mut one), news(&mut other));
-        let disk = one.hear_shared(PIECE, &b);
-        assert_eq!(open([(PIECE.into(), disk.clone())]).own_groups(), ["Autumn", "Winter"]);
-        assert_eq!(disk, other.hear_shared(PIECE, &a));
-        one.drop_group("Winter");
-        other.hear_shared(PIECE, &news(&mut one));
-        assert_eq!(other.own_groups(), ["Autumn"]);
     }
 
     #[test]

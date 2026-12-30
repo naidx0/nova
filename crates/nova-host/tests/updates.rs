@@ -251,11 +251,7 @@ impl Agent for Several {
     fn at(&self, home: &Path) -> Option<Arc<dyn Agent>> {
         let mut agent = self.it.clone();
         agent.args.push(home.file_name().unwrap_or_default().to_string_lossy().into_owned());
-        Some(Arc::new(Second(agent)))
-    }
-
-    fn who(&self, key: nova_agents::Key) -> Later<'_, Option<health::Who>> {
-        Box::pin(async move { nova_agents::who(key, &json!("ada"), &json!("one"), &Value::Null) })
+        Some(Arc::new(agent))
     }
 
     fn look(&self) -> Later<'_, AgentInfo> {
@@ -285,43 +281,6 @@ impl Agent for Several {
 
     fn start(&self, start: Start) -> Later<'_, Session> {
         self.it.start(start)
-    }
-}
-
-/// The same program with another account. It says who that is, as those with several do.
-struct Second(Acp);
-
-impl Agent for Second {
-    fn name(&self) -> &str {
-        self.0.name()
-    }
-
-    fn label(&self) -> String {
-        self.0.label()
-    }
-
-    fn program(&self) -> Option<&Path> {
-        self.0.program()
-    }
-
-    fn who(&self, key: nova_agents::Key) -> Later<'_, Option<health::Who>> {
-        Box::pin(async move { nova_agents::who(key, &json!("kim"), &json!("two"), &Value::Null) })
-    }
-
-    fn look(&self) -> Later<'_, AgentInfo> {
-        self.0.look()
-    }
-
-    fn opens(&self, folder: PathBuf, slashes: bool) -> Later<'_, Option<nova_agents::Opened>> {
-        self.0.opens(folder, slashes)
-    }
-
-    fn plan(&self) -> Later<'_, Option<health::Used>> {
-        self.0.plan()
-    }
-
-    fn start(&self, start: Start) -> Later<'_, Session> {
-        self.0.start(start)
     }
 }
 

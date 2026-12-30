@@ -115,7 +115,6 @@ pub fn elsewhere(
                 name: name.into(),
                 system: if laptop { "windows" } else { "macos" }.into(),
                 laptop,
-                made: None,
                 version: "1".into(),
             },
             start: StartId::new(),
@@ -154,7 +153,6 @@ pub fn begin(s: &mut Screen, project: &str, name: Option<&str>, words: &str) -> 
 
 pub fn day() -> Screen {
     let mut s = Screen::new();
-    s.asks_first();
     s.until("agents", |s| s.all(".agents-come").is_empty());
     let now = s.window.nova.desk.now();
     s.window.nova.act(|d| {

@@ -125,8 +125,8 @@ fn slack_is_offered_wherever_the_others_are_and_opens_nothing_before_the_yes() {
     assert!(s.window.nova.desk.fills().any(|it| it.0.key == "slack" && !it.1));
     // The Inbox, with what one could connect there.
     s.press("#control");
-    // It is there once the Inbox has looked everywhere, and that takes as long as it takes.
-    s.until("Slack in the Inbox", |s| s.says(".centre").contains("Slack"));
+    s.run(300.0);
+    assert!(s.says(".centre").contains("Slack"), "{}", s.says(".centre"));
     // A talk that asks for it.
     s.press("#new-tab");
     s.say("say I want Slack");

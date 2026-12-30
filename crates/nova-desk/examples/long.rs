@@ -73,14 +73,8 @@ fn main() {
     println!("entries        one more step     the same again    keys of its rows");
     for many in [200_u64, 1_000, 3_000, 10_000, 30_000] {
         let mut desk = Desk::open([], T, [7; 16]);
-        let host = Host {
-            id: HostId(id(1)),
-            name: "PC".into(),
-            system: "macos".into(),
-            laptop: false,
-            made: None,
-            version: "1".into(),
-        };
+        let host =
+            Host { id: HostId(id(1)), name: "PC".into(), system: "macos".into(), laptop: false, version: "1".into() };
         desk.link(ROAD);
         desk.hear(ROAD, Down::Welcome { protocol: PROTOCOL, host, start: StartId(id(2)), nova: ThingId(id(3)) });
         let kind = Kind::Thread { pick: Some(Pick { agent: "claude".into(), model: None, effort: None }) };

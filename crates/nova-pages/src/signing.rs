@@ -69,12 +69,6 @@ impl Pages {
         self.0.pages.borrow().clone().iter().for_each(|page| self.0.turns(page));
     }
 
-    /// The agents that have the person's sign-in at a site without their answer, all of them each time.
-    pub fn freely(&self, all: Vec<(Uuid, String)>) {
-        self.0.sites.borrow_mut().freely = all;
-        self.0.pages.borrow().clone().iter().for_each(|page| self.0.turns(page));
-    }
-
     /// The person's own press at the page of an agent: it goes on with their sign-in there, and `false` takes that back.
     pub fn as_person(&self, id: PageId, by: Uuid, yes: bool) {
         let Some(page) = self.0.page(id).filter(|page| page.profile != Profile::Mine) else { return };

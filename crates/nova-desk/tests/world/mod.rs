@@ -157,7 +157,6 @@ impl Engine {
                 name: name.into(),
                 system: "windows".into(),
                 laptop: false,
-                made: None,
                 version: "1".into(),
             },
             start: StartId(Uuid::nil()),
@@ -1480,7 +1479,6 @@ impl Link {
             Down::Devices(_)
             | Down::Plans(_)
             | Down::Rights(_)
-            | Down::Freely(_)
             | Down::Jobs(_)
             | Down::Waits(_)
             | Down::Renewal(_)

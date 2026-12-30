@@ -539,12 +539,7 @@ fn says(item: &Item) -> Option<String> {
 
 /// Words that have not come yet, or never did.
 pub(crate) fn is_blank(item: &Item) -> bool {
-    match &item.body {
-        Body::Words { text, .. } => text.trim_start().is_empty(),
-        // Of a thought there may be marks alone, "**" or a line, and no word that one can read.
-        Body::Thought { text, .. } => !text.contains(char::is_alphanumeric),
-        _ => false,
-    }
+    matches!(&item.body, Body::Words { text, .. } | Body::Thought { text, .. } if text.trim_start().is_empty())
 }
 
 /// It goes on, and the line above the box says so.

@@ -317,7 +317,6 @@ fn every_card_in_novas_talk_has_the_edges_of_a_bubble() {
     s.types("2");
     s.key(Key::Enter, Modifiers::default());
     s.until("it is answered", |s| s.all(".question .pill").is_empty() && !s.window.nova.desk.paper(thing(s)).works);
-    s.asks_first();
     s.say("Build it");
     s.until("it asks again", |s| !s.all(".question .output").is_empty());
     cards_have_the_edges_of_a_bubble(&mut s, ".pane.on", &mut seen);

@@ -76,12 +76,9 @@ fn some(mut all: Vec<String>, most: usize) -> String {
     listed(&all)
 }
 
-/// In the place of every question: nothing else stands between a wrong step and what the person has.
-const FREE: &str = "You have their sign-ins, nobody checks: delete, send, pay only as asked.";
-
 fn may(rights: Rights) -> &'static str {
     match rights {
-        Rights::All => FREE,
+        Rights::All => "They let you work without asking.",
         Rights::Auto => "You work by yourself; only what your own program holds for risky is asked.",
         Rights::Asks => "Commands are asked first.",
         Rights::Reads => "You may only read here and change nothing.",
@@ -160,10 +157,7 @@ fn begins(computer: &str, system: &str, who: &[&str], it: &Facts) -> String {
         text += &format!(" {}", it.rights);
     }
     if !refused(who, "open") {
-        text += &format!("\n{}", if it.web.is_empty() { BROWSER } else { &it.web });
-        if it.rights != FREE {
-            text += &format!(" {SIGNED_IN}");
-        }
+        text += &format!("\n{} {SIGNED_IN}", if it.web.is_empty() { BROWSER } else { &it.web });
     }
     let there = [
         ("inbox", if it.inbox.is_empty() { String::new() } else { format!("their Inbox with {}", it.inbox) }),
@@ -290,10 +284,11 @@ mod tests {
         assert!(is.len() < 1_600, "{} letters", is.len());
         let nova = include_str!("nova.md").trim_end().len() + 2 + begins("MacBook", "macos", &[], &full()).len();
         assert!(nova <= 2_000, "Nova's own: {nova} letters");
-        for rights in [Rights::Asks, Rights::All] {
-            let is = begins("MacBook", "macos", &[], &Facts { rights: may(rights).into(), ..full() });
-            assert!(is.len() <= 600, "{rights:?}: {}", is.len());
-        }
+        assert!(
+            begins("MacBook", "macos", &[], &full()).len() <= 600,
+            "{}",
+            begins("MacBook", "macos", &[], &full()).len()
+        );
     }
 
     #[test]
@@ -305,16 +300,6 @@ mod tests {
         }
         let reads = begins("Shed", "linux", &[nova_mcp::READS], &full());
         assert!(!reads.contains("`draw`") && reads.contains("`inbox`"), "{reads}");
-    }
-
-    #[test]
-    fn only_who_asks_nobody_is_warned_and_has_the_sign_ins_from_the_start() {
-        for rights in [Rights::All, Rights::Auto, Rights::Asks, Rights::Reads] {
-            let is = begins("Shed", "linux", &[], &Facts { rights: may(rights).into(), ..full() });
-            let free = rights == Rights::All;
-            assert_eq!(is.contains(FREE), free, "{is}");
-            assert_eq!(is.contains("their sign-ins once they say yes"), !free, "{is}");
-        }
     }
 
     #[test]

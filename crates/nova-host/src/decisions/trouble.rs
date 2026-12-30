@@ -8,7 +8,6 @@ use crate::{
     updates::{self, Came, InTheWay},
 };
 use nova_agents::Agent;
-use nova_model::health::Who;
 use nova_model::{
     AgentInfo, Body, Decided, Decision, DecisionId, Does, Item, ItemId, Kind, Mark, Pick, Profile, RunId, Said, Sent,
     Thing, ThingId, Way, Why,
@@ -61,8 +60,6 @@ pub fn plain(words: &str) -> &str {
         OFFLINE
     } else if has(&["issue with the selected model", "model is not supported when using"]) {
         NO_MODEL
-    } else if nova_model::other_account(words) {
-        nova_model::ANOTHER_ACCOUNT
     } else {
         words
     }
@@ -174,54 +171,6 @@ pub struct Stopped {
     target: Option<Target>,
 }
 
-const REFUSED: &str = "refused";
-
-/// The sign-in whose program did not open the old talk of a thread again, and who was there then.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Refused {
-    key: String,
-    who: Option<Who>,
-}
-
-pub fn refuses(w: &mut Write, thing: ThingId, key: &str, who: Option<Who>) -> Result<()> {
-    w.keep(REFUSED, thing.0, Some(&Refused { key: key.into(), who }))
-}
-
-/// It works with one again.
-pub fn refuses_no_more(w: &mut Write, thing: ThingId) -> Result<()> {
-    match w.kept::<Refused>(REFUSED, thing.0)? {
-        Some(_) => w.keep::<Refused>(REFUSED, thing.0, None),
-        None => Ok(()),
-    }
-}
-
-/// A talk as it was before the person let it be told again.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) struct Anew {
-    thing: ThingId,
-    key: String,
-    resume: Option<String>,
-    knows: u64,
-    #[serde(default)]
-    heard: Option<accounts::Heard>,
-    /// Who the card was about. The person says yes to nobody else.
-    #[serde(default)]
-    who: Option<Who>,
-}
-
-impl Anew {
-    pub(super) fn tells(&self, w: &mut Write) -> Result<()> {
-        refuses_no_more(w, self.thing)?;
-        accounts::hears(w, self.thing, &self.key, Some(&accounts::Heard::lets(self.who)))?;
-        w.set_talk(self.thing, &self.key, None, 0)
-    }
-
-    pub(super) fn back(&self, w: &mut Write) -> Result<()> {
-        accounts::hears(w, self.thing, &self.key, self.heard.as_ref())?;
-        w.set_talk(self.thing, &self.key, self.resume.as_deref(), self.knows)
-    }
-}
-
 fn lookup(thing: ThingId) -> Uuid {
     Uuid::new_v5(&thing.0, b"look")
 }
@@ -241,17 +190,9 @@ fn of_agent(agent: &str) -> DecisionId {
 
 /// A turn has ended without being done, in the write that says so.
 pub fn stopped(w: &mut Write, thing: ThingId, turn: &Turn, why: &Why, prompt: Option<(ItemId, &Pick)>) -> Result<()> {
-    // Its routine sees to it. Where the person writes on in what is left of one, only they can say who may hear it.
+    // Its routine sees to it.
     if w.thing(thing)?.is_some_and(|thing| thing.routine.is_some()) {
-        let mine = match prompt {
-            Some((id, _)) => {
-                matches!(w.item(id)?, Some(Item { body: Body::Said(Said { by: nova_model::Who::Me, .. }), .. }))
-            }
-            None => false,
-        };
-        if !mine || w.kept::<Refused>(REFUSED, thing.0)?.is_none() {
-            return refuses_no_more(w, thing);
-        }
+        return Ok(());
     }
     let newest = w.newest(thing, 0, 200)?;
     let Some(rev) = newest.first().map(|item| item.rev) else { return Ok(()) };
@@ -308,11 +249,6 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         (Why::Failed(_), Some(agent)) => Some(host.look(&**agent, crate::By::Nova).await),
         _ => None,
     };
-    // Its program said so in the middle of a turn, and nobody has looked yet who is there.
-    let there = match (&it.why, &agent) {
-        (Why::Failed(words), Some(agent)) if words == nova_model::ANOTHER_ACCOUNT => host.who_is_in(&**agent).await,
-        _ => None,
-    };
     let help = agent.map(|a| a.help()).unwrap_or_default();
     host.write(Keep::Disk, |w| {
         // A retry retires this look. Another failure can already own the same slot.
@@ -364,44 +300,6 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             };
             let then = if first.0.label == GO_ON_THEN { "then, once you press it here" } else { "when you try again" };
             return agent_card(w, "The plan's limit is reached", then, until, vec![first, leave]);
-        }
-        let refused = w.kept::<Refused>(REFUSED, it.thing.0)?.filter(|refused| refused.key == it.agent);
-        refuses_no_more(w, it.thing)?;
-        if let Why::Failed(words) = &it.why
-            && (refused.is_some() || words == nova_model::ANOTHER_ACCOUNT)
-            && !could
-            && stuck.is_empty()
-            && ![OFFLINE, NO_MODEL].contains(&words.as_str())
-            && !nova_model::no_plan(words)
-            && nova_model::folder_gone(words).is_none()
-        {
-            let another = words == nova_model::ANOTHER_ACCOUNT;
-            let (title, anew) = if another {
-                ("Another account is signed in", "Go on with this account")
-            } else {
-                ("It could not open this session again", "Tell it all again")
-            };
-            let mut card = Decision::new(of_thread(it.thing), SOURCE, title, words.clone(), w.now);
-            card.from.clone_from(&thing.name);
-            card.about = Some((it.thing, None));
-            card.holds = true;
-            card.choices = [again.0.label.as_str(), anew, LEAVE].map(|it| Way::new(it, Does::Back)).into();
-            let (resume, knows) = w.talk(it.thing, &it.agent)?;
-            let heard = accounts::heard(w, it.thing, &it.agent)?;
-            let behind = Behind {
-                anew: Some(Anew {
-                    thing: it.thing,
-                    key: it.agent.clone(),
-                    resume,
-                    knows,
-                    heard,
-                    who: refused.and_then(|it| it.who).or(there),
-                }),
-                deeds: vec![Deed::Resume, Deed::Resume, Deed::Nothing],
-                waits: vec![(it.thing, it.items.clone())],
-                ..Behind::default()
-            };
-            return put_card(w, card, behind);
         }
         // Whoever started this helper hears of it and deals with it.
         let chain = w.chain(it.thing)?;

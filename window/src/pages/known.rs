@@ -154,49 +154,13 @@ pub fn bare(address: &str) -> &str {
 /// Under which it is kept, whichever part of the page one is at.
 fn key(address: &str) -> &str {
     let address = address.split('#').next().unwrap_or(address);
-    if address.len() > LONG || names_a_password(address) {
-        address.split('?').next().unwrap_or(address)
-    } else {
-        address
-    }
+    if address.len() > LONG { address.split('?').next().unwrap_or(address) } else { address }
 }
 
 /// The site, and the first part of the way in it: papers and tables of one site have two pictures.
 fn around(address: &str) -> [String; 2] {
     let part = nova_model::files::parts(address).2.trim_start_matches('/').split(['/', '?', '#']).next().unwrap_or("");
     [format!("{}/{part}", site(address)), site(address).to_owned()]
-}
-
-/// `%5B` is `[`.
-fn decoded(text: &str) -> String {
-    let (mut rest, mut out) = (text.as_bytes(), vec![]);
-    while let [first, more @ ..] = rest {
-        let code = more.get(..2).filter(|_| *first == b'%').and_then(|it| str::from_utf8(it).ok());
-        let code = code.and_then(|it| u8::from_str_radix(it, 16).ok());
-        out.push(code.unwrap_or(*first));
-        rest = if code.is_some() { &more[2..] } else { more };
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// By the names behind it, also those of an address that stands in this one. A site can call its field anything, so this
-/// finds the usual ones.
-fn names_a_password(address: &str) -> bool {
-    let end = address.find(['?', '#']).map_or("", |at| &address[at..]);
-    // Nearly none has one, and a start looks through ten thousand. A letter can only hide behind `%4` to `%7`.
-    let has = |word: &str| end.as_bytes().windows(word.len()).any(|it| it.eq_ignore_ascii_case(word.as_bytes()));
-    let hides = end.as_bytes().windows(2).any(|it| it[0] == b'%' && matches!(it[1], b'4'..=b'7'));
-    if !hides && !["pass", "pw", "kennwort"].into_iter().any(has) {
-        return false;
-    }
-    let end = decoded(end).to_lowercase();
-    // What stands behind the last `=` is a value, and all before it can be a name.
-    let values = end.split(['?', '#', '&', ';', '/']).filter_map(|it| it.rsplit_once('='));
-    let mut names = values.flat_map(|(names, _)| names.split('='));
-    names.any(|name| {
-        let has = ["passw", "passphrase", "passcode", "kennwort", "pwd"].iter().any(|it| name.contains(it));
-        has || name.split(|c: char| !c.is_alphanumeric()).any(|it| ["pass", "pw"].contains(&it))
-    })
 }
 
 fn old_name(site: &str) -> String {
@@ -247,38 +211,8 @@ impl Known {
         }
     }
 
-    /// Before 0.0.9 a careless site could bring a password into here: it goes, with all that stands behind the address. What
-    /// the person marked stays as they marked it.
-    pub fn cuts_passwords(&mut self) -> Option<Files> {
-        self.cuts().then(|| self.whole()).flatten()
-    }
-
-    fn cuts(&mut self) -> bool {
-        let cut = |it: &Visit| it.mark.is_none() && names_a_password(&it.address);
-        let all: Vec<_> = self.all.extract_if(|_, it| cut(it)).map(|(_, it)| it).collect();
-        let any = !all.is_empty();
-        for mut it in all {
-            it.address.truncate(it.address.find(['?', '#']).unwrap_or(it.address.len()));
-            // It can stand there as well, and the next visit brings one.
-            it.title.clear();
-            if let Some(there) = self.all.get_mut(&it.address) {
-                let (one, two) = (there.own(), it.own());
-                if there.own.is_some() || it.own.is_some() {
-                    there.own = Some(Own { times: one.times + two.times, last: one.last.max(two.last) });
-                }
-                (there.times, there.last) = (there.times + it.times, there.last.max(it.last));
-                there.parts.iter_mut().zip(it.parts).for_each(|(there, it)| *there = there.saturating_add(it));
-            } else {
-                it.lowers();
-                self.all.insert(it.address.clone(), it);
-            }
-        }
-        any
-    }
-
     /// The person came there. Gives what is to be kept, or nothing when it is no address to come back to.
     pub fn came(&mut self, address: &str, title: &str, now: Ms) -> Option<Files> {
-        let title = if names_a_password(address) { "" } else { title };
         let address = address.split('#').next()?;
         // What is signed in with is nobody's business.
         let (_, rest) = address.split_once("://").filter(|(scheme, _)| scheme.starts_with("http"))?;
@@ -323,11 +257,7 @@ impl Known {
     pub fn brought(&mut self, all: Vec<Page>, now: Ms) -> (Option<Files>, usize, usize) {
         let marked = all.iter().filter(|it| it.folder.is_some()).count();
         let other = all.len() - marked;
-        for mut page in all {
-            // It is looked for under the address that it has here, so that the same once more finds it.
-            if page.folder.is_none() && names_a_password(&page.address) && !self.is_marked(&page.address) {
-                (page.address, page.title) = (key(&page.address).to_owned(), String::new());
-            }
+        for page in all {
             let address = || page.address.clone();
             let it = self.all.entry(address()).or_insert_with(|| Visit { address: address(), ..Visit::default() });
             // Until this was written down one could tell it only as long as nothing came over.
@@ -496,9 +426,6 @@ impl Known {
 
     /// The name came later than the page.
     pub fn called(&mut self, address: &str, title: &str) -> Option<Files> {
-        if names_a_password(address) {
-            return None;
-        }
         let address = address.split('#').next()?;
         let visit = self.all.get_mut(address).filter(|v| v.title != title)?;
         visit.title = title.into();
@@ -522,7 +449,6 @@ impl Known {
 
     /// All of them. What is gone is gone from the file too.
     fn whole(&mut self) -> Option<Files> {
-        self.cuts();
         self.recent.take();
         self.lately.clear();
         Some(vec![(PIECE, serde_json::to_vec(&self.all.values().collect::<Vec<_>>()).ok()?), (LATELY, b"[]".to_vec())])
@@ -738,118 +664,6 @@ mod tests {
         let long = format!("https://shop.example/back?token={}", "x".repeat(300));
         known.came(&long, "Shop", 0).unwrap();
         assert_eq!(known.sites(0, 1)[0].address, "https://shop.example/back");
-    }
-
-    #[test]
-    fn a_password_that_an_older_nova_kept_in_an_address_goes_and_the_page_stays() {
-        let own = |times, last| Some(Own { times, last });
-        let mut all: Vec<_> = [
-            ("https://a.example/in?name=ada&Password=tiger", 2, 7),
-            ("https://a.example/in", 1, 5),
-            ("https://b.example/?user%5Bpassword%5D=tiger#pw", 1, 6),
-            ("https://c.example/#/go?pwd=tiger", 1, 6),
-            ("https://d.example/find?q=password&passport=9&compass=n", 1, 6),
-            ("https://e.example/?pass=mine", 1, 6),
-        ]
-        .map(|(address, times, last)| Visit { address: address.into(), times, last, ..Visit::default() })
-        .into();
-        all[0].own = own(1, 7);
-        all[5].mark = Some(String::new());
-        let was = serde_json::to_vec(&all).unwrap();
-        let mut one = Known::read(&[(PIECE.into(), was)]);
-        let files: Vec<_> = one.cuts_passwords().unwrap().into_iter().map(|(name, it)| (name.to_owned(), it)).collect();
-        assert!(!files.iter().any(|(_, it)| String::from_utf8_lossy(it).contains("tiger")), "it is still on the disk");
-        let mut again = Known::read(&files);
-        assert_eq!(again.all, one.all);
-        let mut there: Vec<_> = again.all.keys().cloned().collect();
-        there.sort();
-        assert_eq!(
-            there,
-            [
-                "https://a.example/in",
-                "https://b.example/",
-                "https://c.example/",
-                "https://d.example/find?q=password&passport=9&compass=n",
-                "https://e.example/?pass=mine"
-            ]
-        );
-        let it = &again.all["https://a.example/in"];
-        assert_eq!((it.times, it.last, it.own), (3, 7, own(2, 7)));
-        assert!(again.cuts_passwords().is_none(), "the next start writes nothing");
-    }
-
-    /// As the tab does that an older Nova left open there, and as another browser and a mark that is taken off again can.
-    #[test]
-    fn no_password_comes_into_the_history_again() {
-        let old = "https://a.example/in?password=tiger";
-        let mut one = known(&[("https://a.example/in", "Sign in", 1, 5)]);
-        let mut wrote = vec![];
-        wrote.extend(one.came(old, "has tiger", 6));
-        wrote.extend(one.called(old, "tiger again"));
-        assert_eq!((one.all.len(), one.all["https://a.example/in"].times), (1, 2));
-        assert_eq!(one.all["https://a.example/in"].title, "Sign in");
-        let theirs =
-            Page { address: old.replace("a.ex", "b.ex"), title: "tiger".into(), times: 1, last: 3, folder: None };
-        wrote.extend(one.brought(vec![theirs], 7).0);
-        for file in wrote.iter().flatten() {
-            assert!(!String::from_utf8_lossy(&file.1).contains("tiger"), "{file:?}");
-        }
-        one.marks(old, "Mine", true).unwrap();
-        one.all.get_mut(old).unwrap().times = 1;
-        let files = one.marks(old, "Mine", false).unwrap();
-        assert!(!files.iter().any(|(_, it)| String::from_utf8_lossy(it).contains("tiger")));
-    }
-
-    #[test]
-    fn another_browser_that_kept_a_password_brings_its_visits_once() {
-        let theirs = |end: &str| Page {
-            address: format!("https://a.example/in{end}"),
-            title: "tiger".into(),
-            folder: None,
-            times: 5,
-            last: 3,
-        };
-        let mut one = Known::default();
-        _ = one.brought(vec![theirs("?password=tiger"), theirs("#pwd=tiger")], 7);
-        let first = one.all.clone();
-        assert_eq!((first.len(), first["https://a.example/in"].times), (1, 5));
-        _ = one.brought(vec![theirs("?password=tiger")], 8);
-        assert_eq!(one.all, first, "the same once more changes nothing");
-    }
-
-    #[test]
-    fn the_name_of_a_password_is_found_however_the_address_writes_it() {
-        for end in [
-            "user%5Bpass%5D=x",
-            "login%5bpwd%5d=x",
-            "%70assword=x",
-            "a=1&PW=x",
-            "next=%2Fin%3Fpassword%3Dx",
-            "next=password%3Dx",
-            "userPwd=x",
-            "KENNWORT=x",
-            "%6Bennwort=x",
-            "p%77=x",
-        ] {
-            assert!(names_a_password(&format!("https://a.example/in?{end}")), "{end}");
-        }
-        for end in ["passport=9", "compass=n", "q=password", "100%", "a=%zz", "q=%e2%82"] {
-            assert!(!names_a_password(&format!("https://a.example/in?{end}")), "{end}");
-        }
-        assert!(!names_a_password("https://a.example/password=1"));
-    }
-
-    #[test]
-    fn the_title_of_a_page_that_had_a_password_in_its_address_goes_too() {
-        let it =
-            |address: &str| Visit { address: address.into(), title: "has tiger".into(), times: 1, ..Visit::default() };
-        let all = [it("https://a.example/in?password=tiger")];
-        let mut one = Known::read(&[(PIECE.into(), serde_json::to_vec(&all).unwrap())]);
-        let files = one.cuts_passwords().unwrap();
-        assert!(!files.iter().any(|(_, it)| String::from_utf8_lossy(it).contains("tiger")));
-        assert!(one.like("tiger", 0, 9).is_empty());
-        one.came("https://a.example/in", "Sign in", 2).unwrap();
-        assert_eq!(one.all["https://a.example/in"].title, "Sign in");
     }
 
     #[test]

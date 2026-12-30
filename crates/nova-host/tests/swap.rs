@@ -477,43 +477,6 @@ async fn what_runs_on_stays_when_somebody_else_goes_on() {
     assert!(!t.w.notes(thing).iter().any(|it| it.contains("has ended")), "nothing was cut off");
 }
 
-/// The one that works now may do all. What another one left running is asked about by its own rule, and nobody would see it.
-#[tokio::test]
-async fn what_runs_on_asks_by_the_rule_of_its_own_agent() {
-    let mut t = at_work().await;
-    let (w, thing) = (&mut t.w, t.thing);
-    w.ok(Act::Rights(Rights::All)).await;
-    t.a.tell(Event::Left(1, vec!["npm start".into()])).await;
-    w.until("it runs on", |w| w.thing(thing).background.is_some()).await;
-    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
-    assert!(matches!(t.a.hear().await, Tell::Stop));
-    t.a.end(t.first, Why::Stopped).await;
-    let mut p = t.of_b.next().await;
-    prompt(&mut p).await;
-    let nova = w.nova.unwrap();
-    let pages = |w: &Window| w.things.values().filter(|it| matches!(it.kind, Kind::Page { .. })).count();
-    let opens = format!("{}1", nova_agents::OPENS);
-    for (rights, address, is) in [
-        (Rights::Asks, "https://example.com/in", Answer::Deny),
-        (Rights::All, "file:///etc/hosts", Answer::Deny),
-        (Rights::All, "https://example.com/in", Answer::Allow),
-    ] {
-        w.ok(Act::AgentMay { id: nova, agent: "a".into(), rights: Some(rights) }).await;
-        assert_eq!(pages(w), 0);
-        for (key, tool, target) in [("c", Tool::Run, "rm old"), (&*opens, Tool::Web, address)] {
-            let kind = AskKind::Permission { tool, target: target.into(), always: false };
-            let (text, why) = ("May I?".into(), String::new());
-            t.a.tell(Event::Ask { key: key.into(), kind, text, why, wants: Wants::Leave, helper: None, site: None })
-                .await;
-            let should = if key == "c" && rights == Rights::All { Answer::Allow } else { is.clone() };
-            let told = t.a.hear().await;
-            assert!(matches!(&told, Tell::Answer { answer, .. } if *answer == should), "{rights:?} {target}: {told:?}");
-        }
-    }
-    w.until("the page that it said yes to", |w| pages(w) == 1).await;
-    assert!(w.asks(thing).is_empty());
-}
-
 /// While something runs on in its program that one takes the next message, and hears what it missed.
 #[tokio::test]
 async fn back_with_the_one_before_its_program_hears_what_was_said_meanwhile() {

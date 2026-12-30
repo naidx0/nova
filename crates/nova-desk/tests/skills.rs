@@ -4,14 +4,7 @@ use nova_model::*;
 
 fn connect(d: &mut Desk, road: &str, n: usize) -> WorkspaceId {
     d.link(road);
-    let host = Host {
-        id: HostId::new(),
-        name: road.into(),
-        system: "test".into(),
-        laptop: false,
-        made: None,
-        version: "1".into(),
-    };
+    let host = Host { id: HostId::new(), name: road.into(), system: "test".into(), laptop: false, version: "1".into() };
     d.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
     d.make_project(n, "Work", None)
 }

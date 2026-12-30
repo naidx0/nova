@@ -202,8 +202,6 @@ pub struct Window {
     pub cuts: Vec<uuid::Uuid>,
     /// Who may use a sign-in of the person's.
     pub may: Vec<(ThingId, String, SiteMay)>,
-    /// Who has one without a question.
-    pub freely: Vec<(ThingId, String)>,
     pub got: Vec<Got>,
     /// Why something that was asked for did not come.
     pub no: Vec<No>,
@@ -269,7 +267,6 @@ impl Window {
             renewals: vec![],
             cuts: vec![],
             may: vec![],
-            freely: vec![],
             got: vec![],
             no: vec![],
             not_open: vec![],
@@ -394,7 +391,6 @@ impl Window {
             Down::Again { page } => self.again.push(page),
             Down::SetHere(it) => self.sets.push(it),
             Down::PageCut { id } => self.cuts.push(id),
-            Down::Freely(it) => self.freely = it,
             Down::PageMay { by, site, may, everywhere } => {
                 self.may.push((by, site, if everywhere { SiteMay::Everywhere } else { may }))
             }
@@ -430,22 +426,8 @@ impl Window {
         std::mem::take(&mut self.windows).iter().for_each(|it| says(it.id, "This window is empty."));
         std::mem::take(&mut self.heres).iter().for_each(|it| says(it.id, "Done."));
         // As a window lists them.
-        let all = "may: What agents may do = Bypass (Ask before commands, Auto, Bypass)\nframe: Theme = Night (Dusk, Night, Black, Ultra black)";
-        for it in std::mem::take(&mut self.sets) {
-            let (Some("frame"), Some(to)) = (it.key.as_deref(), &it.to) else {
-                says(it.id, all);
-                continue;
-            };
-            let set = tools::Set {
-                key: "frame".into(),
-                was: "night".into(),
-                now: "black".into(),
-                asks: false,
-                name: to.clone(),
-            };
-            let answer = PageAnswer { ok: true, text: "Done.".into(), set: Some(set), ..PageAnswer::default() };
-            self.up.send(Up::Paged { id: it.id, answer }).ok();
-        }
+        let all = "may: What agents may do = Bypass (Ask before commands, Auto, Bypass)\nframe: Look = Night (Dusk, Night, Ultra dark, Black)";
+        std::mem::take(&mut self.sets).iter().for_each(|it| says(it.id, all));
         let open = |it: &Item| match &it.body {
             Body::Ask(ask) if ask.state == AskState::Open => Some((ask.id, ask.kind.clone())),
             _ => None,

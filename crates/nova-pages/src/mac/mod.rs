@@ -88,11 +88,9 @@ struct Inner {
     downloads: RefCell<Option<PathBuf>>,
     /// The person's next page, made and without an address.
     spare: Cell<Option<PageId>>,
-    memory: Cell<fn() -> crate::Memory>,
+    room: Cell<fn() -> bool>,
     /// Nobody sees the window.
     covered: Cell<bool>,
-    /// It has the keyboard of the person.
-    front: Cell<bool>,
     timers: RefCell<HashMap<(PageId, Timer), Retained<NSTimer>>>,
     /// Nova's own corner in every page: it sees the page's elements, the page sees nothing of it.
     world: Retained<WKContentWorld>,
@@ -160,9 +158,8 @@ impl Pages {
             keyboard: Cell::new(None),
             downloads: RefCell::default(),
             spare: Cell::new(None),
-            memory: Cell::new(rest::memory),
+            room: Cell::new(rest::has_room),
             covered: Cell::new(false),
-            front: Cell::new(false),
             timers: RefCell::default(),
             // SAFETY: on the main thread.
             world: unsafe { WKContentWorld::worldWithName(&NSString::from_str("nova"), main) },

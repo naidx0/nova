@@ -572,7 +572,7 @@ fn thread(desk: &Desk, id: ThingId) -> Option<Value> {
         "pinned":thing.is_some_and(|t|t.pinned), "settled":thing.is_some_and(|t|t.settled),
         "in":thing.and_then(|t|t.group.as_ref()), "since":entry.as_ref().and_then(|r| r.since),
         "line":line, "project":entry.as_ref().map(|r| r.project).filter(|it| *it != words::NO_PROJECT),
-        "then":entry.as_ref().map(|r| r.touched), "seen":entry.as_ref().and_then(|r| r.seen), "far":entry.as_ref().map(|r| &r.nick), "made":entry.as_ref().map(|r| r.made.key())}),
+        "then":entry.as_ref().map(|r| r.touched), "seen":entry.as_ref().and_then(|r| r.seen), "far":entry.as_ref().map(|r| &r.nick), "laptop":entry.as_ref().is_some_and(|r| r.laptop)}),
     )
 }
 

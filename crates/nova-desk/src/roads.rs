@@ -42,33 +42,48 @@ impl Desk {
         own.map(|(i, _)| (i, self.computer(i))).collect()
     }
 
-    /// What a computer is called wherever it is named: as the person says, else by one word (`nova_model::computer`). Two that
-    /// would be the same are told apart by a number, the same one on every computer.
+    /// What a computer is called where there is little room: as the person says, else its own name when that is short, else its
+    /// kind. Two of a kind are told apart by a number, the same one on every computer.
     pub fn nick(&self, at: usize) -> String {
-        let known = |h: &usize| {
-            *h == at || self.hosts[*h].id.is_some() && self.hosts[*h].road.is_some() && !self.hosts[*h].over
+        let made = |at: usize| {
+            let it = &self.hosts[at];
+            if let Some(nick) = it.nova.and_then(|id| self.thing(id)?.nick.clone()) {
+                return nick;
+            }
+            let name = it.name.trim();
+            let known = ["MacBook", "Mac mini", "Mac Studio", "Mac Pro", "iMac", "Surface", "ThinkPad"];
+            if name.chars().count() <= NICK {
+                return name.into();
+            }
+            // Somebody else's has the name of that person.
+            if it.room() {
+                return name.split_whitespace().next().unwrap_or(name).chars().take(NICK).collect();
+            }
+            let kind = known.into_iter().find(|kind| name.to_lowercase().contains(&kind.to_lowercase()));
+            kind.unwrap_or(match (&*it.system, it.laptop) {
+                ("macos", true) => "MacBook",
+                ("macos", false) => "Mac",
+                (_, true) => "Laptop",
+                ("linux", false) => "Linux",
+                _ => "PC",
+            })
+            .into()
         };
-        let mut all: Vec<usize> = (0..self.hosts.len()).filter(known).collect();
-        // Their ids tell which was there first. One that has none yet comes last.
-        all.sort_by_key(|h| (self.hosts[*h].id.is_none(), self.hosts[*h].id));
-        let words: Vec<_> = all.iter().map(|h| self.word(*h)).collect();
-        let said = |h: usize| self.hosts[h].nova.and_then(|id| self.thing(id)?.nick.as_deref());
-        let names = nova_model::computer::apart(
-            &all.iter().zip(&words).map(|(h, word)| (said(*h), word.as_str())).collect::<Vec<_>>(),
-        );
-        all.iter().zip(names).find(|(h, _)| **h == at).map(|it| it.1).unwrap_or_default()
-    }
-
-    /// The word for it when nobody gave it a name.
-    fn word(&self, at: usize) -> String {
-        let it = &self.hosts[at];
-        let name = it.name.trim();
-        // Somebody else's has the name of that person.
-        if it.room() {
-            let first = name.split_whitespace().next().unwrap_or(name);
-            return if name.chars().count() <= NICK { name.into() } else { first.chars().take(NICK).collect() };
+        let mine = made(at);
+        let before = (0..self.hosts.len())
+            .filter(|h| {
+                self.hosts[*h].id < self.hosts[at].id
+                    && self.hosts[*h].id.is_some()
+                    && self.hosts[*h].road.is_some()
+                    && !self.hosts[*h].over
+                    && made(*h) == mine
+            })
+            .count();
+        if before == 0 {
+            mine
+        } else {
+            format!("{} {}", mine.chars().take(NICK - 2).collect::<String>().trim_end(), before + 1)
         }
-        nova_model::computer::word(name, &it.system, it.laptop)
     }
 
     /// How the person made Nova look.

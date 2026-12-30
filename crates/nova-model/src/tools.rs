@@ -619,7 +619,7 @@ pub struct Set {
     /// Nothing changed yet: only a press of the person does that. Of a routine that is gone: it was off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asks: bool,
-    /// How that routine was called, so that it is called so again. Of a setting: how it is now, as a person says it.
+    /// How that routine was called, so that it is called so again.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
 }

@@ -52,12 +52,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Th
             <i:{Icon::Brain}/>
             <div class="thinks-clip">
                 for it in [it], key = it.id {
-                    <div class="thinks-words" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| {
-                        let node = says(doc, at, nova, thing, it.text, it.live.then_some(it.id));
-                        let has = doc.text_content(node).contains(char::is_alphanumeric);
-                        doc.toggle_class(at, "has-words", has);
-                        node
-                    }}</div>
+                    <div class="thinks-words" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| says(doc, at, nova, thing, it.text, it.live.then_some(it.id))}</div>
                 }
             </div>
         </div></div>
@@ -79,17 +74,10 @@ pub fn fit(doc: &mut Document, end: NodeId, part: f32) -> bool {
         return false;
     };
     let whole = doc.rect(words).raw().h / part;
-    // It opens with the first word that one can read: blanks and marks have a height, too, and its sign stood there alone.
-    let has = doc.has_class(words, "has-words");
-    doc.toggle_class(place, "has-words", has);
+    // Its sign comes with the first word that one can see.
+    doc.toggle_class(place, "has-words", whole > 0.5);
     let was = doc.state::<f32>(clip).copied();
-    let high = if !has {
-        0.0
-    } else if doc.has_class(place, "open") {
-        whole
-    } else {
-        whole.max(was.unwrap_or(0.0)).min(LINES)
-    };
+    let high = if doc.has_class(place, "open") { whole } else { whole.max(was.unwrap_or(0.0)).min(LINES) };
     if was != Some(high) {
         doc.set_state(clip, high);
         doc.style(clip).var("--high", &format!("{high}px"));

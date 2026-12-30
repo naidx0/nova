@@ -2,8 +2,7 @@
 //! comes back and goes on with the next. It is the only one that writes about its turn; people reach it with `Order`s.
 
 use crate::{
-    Host,
-    accounts::{self, May},
+    Host, accounts,
     acts::{self, rests},
     browser::{self, Goes},
     changes::{self, Diary},
@@ -14,8 +13,8 @@ use crate::{
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
     Answer, Ask, AskId, AskKind, AskState, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER, Item,
-    ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Rev, Rights, Row, RunId, Said, Sent, Soon, Spent, Thing,
-    ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account, says_nothing,
+    ItemId, Kind, Lasting, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Rev, Rights, Row, RunId, Said, Sent, Soon, Spent,
+    Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account, says_nothing,
     times::BEAT,
     tools::{NAMED, is_for},
 };
@@ -227,8 +226,6 @@ struct Early {
     about: String,
     resume: Option<String>,
     model: Option<String>,
-    /// Who was signed in as it began. Nothing was said to it yet, so that counts from its first message on.
-    who: tokio::sync::oneshot::Receiver<Option<nova_model::health::Who>>,
 }
 
 /// Sending again keeps the message id, even when the same agent is chosen.
@@ -648,12 +645,24 @@ pub fn disallow(w: &mut Write, thing: ThingId) -> Result<()> {
     w.keep::<Allowed>(ALLOWED, thing.0, None)
 }
 
-/// Bypass: nobody is asked whether its agent may do something. A room and a routine keep a rule of their own. `agent`: the
-/// one that asks, when another one can be at work there.
-pub fn is_free(w: &mut Write, thing: ThingId, agent: Option<&str>) -> Result<bool> {
-    Ok(health::rights_with(w, thing, agent)? == Rights::All
-        && !routines::alone(w, thing)?
-        && rooms::table(w, thing)?.is_none())
+/// The most that are kept. Each is one press of the person.
+const LASTING: usize = 200;
+
+pub fn allow_lasting(w: &mut Write, nova: ThingId, thing: ThingId, tool: &Tool, target: &str) -> Result<()> {
+    let Some(turn) = w.turn(thing)? else { return Ok(()) };
+    let new = Lasting { agent: of_account(&turn.agent).0.to_owned(), tool: tool.clone(), target: target.to_owned() };
+    w.change_thing(nova, |it| {
+        it.lasting.retain(|one| *one != new);
+        it.lasting.push(new);
+        let old = it.lasting.len().saturating_sub(LASTING);
+        it.lasting.drain(..old);
+    })
+}
+
+/// Whether a yes for every session counts in this one: only where its agent asks for nothing else, where the person sits and
+/// where no others do.
+pub(super) fn lasts(w: &mut Write, thing: ThingId) -> Result<bool> {
+    Ok(health::rights_of(w, thing)? == Rights::All && !routines::alone(w, thing)? && rooms::table(w, thing)?.is_none())
 }
 
 fn allowed(w: &Write, thing: ThingId, agent: &str, tool: &Tool, target: &str) -> Result<bool> {
@@ -916,9 +925,6 @@ fn shortened(host: &Arc<Host>, thing: ThingId, note: &str) -> Result<()> {
     })
 }
 
-/// Its program had the old talk no more, and nobody can say whether the same one is signed in.
-const TOLD_ANEW: &str = "The old talk was gone, so the agent was told it anew.";
-
 fn not_shorter(w: &mut Write, thing: ThingId, why: &str) -> Result<()> {
     let note = Body::Note(format!("The memory of the agent is as before: {why}"));
     w.add(thing, ItemId::new(), None, note).map(drop)
@@ -1139,10 +1145,8 @@ impl Worker {
             }
             // Something has ended, and it would say what came of it. That is not its talk now.
             Some(Event::Began(_)) => live.session.tell.try_send(Tell::Stop).is_err(),
-            Some(Event::Ask { key, kind, wants, site, .. }) => {
-                let (tell, agent) = (live.session.tell.clone(), live.agent.clone());
-                let answer = self.unseen(&agent, &key, (&kind, wants), site.is_some());
-                let _ = tell.try_send(Tell::Answer { key, answer });
+            Some(Event::Ask { key, .. }) => {
+                let _ = live.session.tell.try_send(Tell::Answer { key, answer: Answer::Deny });
                 false
             }
             Some(Event::Used(spans, plan)) => {
@@ -1491,11 +1495,7 @@ impl Worker {
                     // It woke by itself, say because a command it left running has ended.
                     Some(Event::Began(None)) => return self.turn(What::Own).await,
                     // There is no turn it could belong to, so nobody will see it.
-                    Some(Event::Ask { key, kind, wants, site, .. }) => {
-                        let (tell, agent) = (live.session.tell.clone(), live.agent.clone());
-                        let answer = self.unseen(&agent, &key, (&kind, wants), site.is_some());
-                        drop(tell.try_send(Tell::Answer { key, answer }));
-                    }
+                    Some(Event::Ask { key, .. }) => drop(live.session.tell.try_send(Tell::Answer { key, answer: Answer::Deny })),
                     Some(Event::Ready { resume, model }) => match &mut live.early {
                         Some(early) => (early.resume, early.model) = (resume, model),
                         None => {
@@ -1715,7 +1715,6 @@ impl Worker {
             // Its thread is there now. What is remembered can be something else than when it was told.
             if self.about(pick, 0, Some(false)) == early.about {
                 let _ = self.know(&pick.agent, early.resume, early.model);
-                host.talks_as(self.thing, &pick.agent, &agent, early.who, false);
                 return Started::Yes;
             }
         }
@@ -1773,7 +1772,6 @@ impl Worker {
         }
         let hears_anew = agent.hears_anew();
         let Ok((mut resume, knows)) = host.write(Keep::Soon, |w| {
-            accounts::had(w, self.thing, &pick.agent)?;
             if soon.is_none() {
                 w.prepare_talk(self.thing, &pick.agent, table)?;
             }
@@ -1787,13 +1785,6 @@ impl Worker {
         if since || began && !hears_anew {
             resume = None;
         }
-        // It would be told all of it again, and by now somebody else may be signed in.
-        if resume.is_none()
-            && let Some((why, now)) = host.withholds(self.thing, &pick.agent, &*agent).await
-        {
-            self.refused(&pick.agent, now);
-            return no(why.into());
-        }
         let startup = if run && resume.is_none() && !hooks.is_empty() {
             let (worker, thing) = (host.clone(), self.thing);
             spawn_blocking(move || worker.startup(thing, hooks)).await.unwrap_or_default()
@@ -1801,7 +1792,7 @@ impl Worker {
             String::new()
         };
         let gate = host.gate(agent.name());
-        let (mut until, mut told_anew) = (None, false);
+        let mut until = None;
         loop {
             // Without its own memory of the talk the agent gets all of it, else only what it missed.
             let after = if resume.is_some() { knows } else { 0 }.max(table.unwrap_or(0));
@@ -1823,8 +1814,6 @@ impl Worker {
                 // It costs, so only where somebody could take it up.
                 offers: !alone && host.core().windows.values().any(|it| it.offers),
             };
-            let before = host.who_begins(&agent);
-            let (thing, anew, held) = (self.thing, start.resume.is_none(), std::sync::OnceLock::new());
             let first = async {
                 // A newer program may just take the place of this one.
                 let _stays = gate.starts.read().await;
@@ -1834,11 +1823,6 @@ impl Worker {
                 let until = *until.get_or_insert_with(|| Instant::now() + host.limits.start);
                 host.look_ahead(start.folder.clone());
                 let begins = async {
-                    // It may have waited for long, and what it is told goes to whoever is signed in now.
-                    if anew && let Some((why, now)) = host.withholds(thing, &pick.agent, &*agent).await {
-                        _ = held.set(now);
-                        return Err(Why::Failed(why.into()));
-                    }
                     let mut session = agent.start(start).await;
                     loop {
                         match session.events.recv().await {
@@ -1899,17 +1883,12 @@ impl Worker {
                         let _ = host.write(Keep::Soon, |w| w.change_thing(self.thing, |it| it.fill = None));
                     }
                     let early = match soon {
-                        Some(soon) => Some(Early { soon: soon.clone(), about, resume: found, model, who: before }),
+                        Some(soon) => Some(Early { soon: soon.clone(), about, resume: found, model }),
                         None => {
                             let _ = self.know(&pick.agent, found, model);
-                            host.talks_as(self.thing, &pick.agent, &agent, before, resume.is_some());
                             None
                         }
                     };
-                    if told_anew {
-                        let note = Body::Note(TOLD_ANEW.into());
-                        let _ = host.write(Keep::Soon, |w| w.add(self.thing, ItemId::new(), None, note));
-                    }
                     let says_left = agent.says_what_it_left();
                     let agent = pick.agent.clone();
                     self.live = Some(Live {
@@ -1940,29 +1919,9 @@ impl Worker {
                 }
                 // It may be the old talk that it cannot open. Nothing was sent yet, so trying without it is safe.
                 Err(_) if resume.is_some() && self.superseded() => return Started::Leave,
-                Err(why) if resume.is_some() => {
-                    let words = if let Why::Failed(words) = &why { &**words } else { "" };
-                    let (may, now) = host.may_tell(self.thing, &pick.agent, &*agent).await;
-                    let another = matches!(may, May::Another) || nova_model::other_account(words);
-                    // Whoever has one sign-in at most is told it anew when only the talk is gone, and the talk says so.
-                    told_anew = matches!(may, May::Single) && nova_agents::talk_is_gone(words);
-                    if another || !told_anew && !matches!(may, May::Yes) {
-                        self.refused(&pick.agent, now);
-                        return match why {
-                            Why::Done | Why::CutOff => no(format!("{name} ended before it was ready.")),
-                            _ if another => no(nova_model::ANOTHER_ACCOUNT.into()),
-                            why => Started::No(why),
-                        };
-                    }
-                    resume = None;
-                }
+                Err(_) if resume.is_some() => resume = None,
                 Err(Why::Done | Why::CutOff | Why::Stopped) => return no(format!("{name} ended before it was ready.")),
-                Err(why) => {
-                    if let Some(now) = held.get().copied() {
-                        self.refused(&pick.agent, now);
-                    }
-                    return Started::No(why);
-                }
+                Err(why) => return Started::No(why),
             }
         }
     }
@@ -2038,14 +1997,8 @@ impl Worker {
         }
     }
 
-    /// Its program did not open the old talk, and nobody else is told what was said in it before the person says so.
-    fn refused(&self, agent: &str, now: Option<nova_model::health::Who>) {
-        _ = self.host.write(Keep::Disk, |w| decisions::refuses(w, self.thing, agent, now));
-    }
-
     fn know(&self, agent: &str, resume: Option<String>, model: Option<String>) -> Result<()> {
         self.host.write(Keep::Soon, |w| {
-            decisions::refuses_no_more(w, self.thing)?;
             memory::began(w, self.thing, agent)?;
             if let Some(resume) = &resume {
                 let (before, n) = w.talk(self.thing, agent)?;
@@ -2365,12 +2318,7 @@ impl Worker {
                         t.heard = Instant::now();
                         let opens = key.starts_with(nova_agents::OPENS) && answer != Answer::Deny;
                         // What did not open would keep its program waiting for ever.
-                        let target = || match host.write(Keep::Soon, |w| w.item(ItemId(ask.0))).ok()??.body {
-                            Body::Ask(Ask { kind: AskKind::Permission { target, .. }, .. }) => Some(target),
-                            _ => None,
-                        };
-                        let opened = || target().is_some_and(|it| self.opens(&it).unwrap_or(false));
-                        let answer = if opens && !opened() { Answer::Deny } else { answer };
+                        let answer = if opens && !self.opens(ask).unwrap_or(false) { Answer::Deny } else { answer };
                         t.tell.push_back((Tell::Answer { key, answer }, None));
                     }
                 }
@@ -2473,9 +2421,7 @@ impl Worker {
             }
         }
         // A newer program can only take the place of one that nobody runs.
-        // And one that would not go on with this account is not asked again.
-        let ends = |words: &str| decisions::needs_newer(words) || nova_model::other_account(words);
-        if matches!(&why, Why::Failed(words) if ends(words)) {
+        if matches!(&why, Why::Failed(words) if decisions::needs_newer(words)) {
             self.let_go();
         }
         if t.shortens.is_some() && t.runs != Runs::Own {
@@ -2775,8 +2721,7 @@ impl Worker {
                     let item = t.parts.get(&('c', away.call.clone())).copied();
                     let item = item.or_else(|| self.live.as_ref()?.inside.item(&away.call));
                     let of = (tool, &away);
-                    let who = (thing, host.nova, &*t.agent);
-                    match host.write(Keep::Soon, |w| browser::goes(w, who, t.run, of))? {
+                    match host.write(Keep::Soon, |w| browser::goes(w, (thing, host.nova), t.run, of))? {
                         Goes::Here => {
                             host.write(Keep::Soon, |w| browser::never_ran(w, thing, item, (tool, &away), true))?;
                             host.opens_here(thing, key, &away.at);
@@ -2787,29 +2732,21 @@ impl Worker {
                             t.tell.push_back((Tell::Instead { key, words: browser::NEVER.into() }, None));
                             return Ok(None);
                         }
-                        // A page that is to be there does not come to Nova too.
-                        Goes::Yes(_) if wants == nova_model::Wants::Outside => {
-                            t.theirs.insert(away.call);
+                        Goes::Yes if wants == nova_model::Wants::Outside => {
                             t.tell.push_back((Tell::Answer { key, answer: Answer::Allow }, None));
                             return Ok(None);
                         }
-                        Goes::Yes(cannot) => {
+                        Goes::Yes => {}
+                        // A yes says that it is to be there.
+                        Goes::Asks(cannot) => {
                             t.theirs.insert(away.call);
                             if let Some(cannot) = cannot {
                                 why = format!("{cannot} {why}").trim().into();
                             }
                         }
-                        Goes::Asks => _ = t.theirs.insert(away.call),
                     }
                 }
-                if let Some(answer) = self.lets(&t.agent, &key, &kind, wants)? {
-                    t.tell.push_back((Tell::Answer { key, answer }, None));
-                    return Ok(None);
-                }
-                // Where a page is to be is no question of the program, and no yes to that one counts here.
-                let routes = wants == nova_model::Wants::Outside;
                 if let AskKind::Permission { tool, target, .. } = &kind
-                    && !routes
                     && !key.starts_with(nova_agents::OPENS)
                     && wants != nova_model::Wants::Title
                     && host.write(Keep::Soon, |w| allowed(w, thing, of_account(&t.agent).0, tool, target))?
@@ -2817,14 +2754,24 @@ impl Worker {
                     t.tell.push_back((Tell::Answer { key, answer: Answer::AllowAlways }, None));
                     return Ok(None);
                 }
-                let helper = helper.and_then(|part| self.live.as_ref()?.inside.who(&part));
-                let (kind, wants) = match kind {
-                    // Who said "Ask me" is asked each time, and a yes there is none to the program.
-                    AskKind::Permission { tool, target, .. } if routes => {
-                        (AskKind::Permission { tool, target, always: false }, nova_model::Wants::Leave)
+                let mut wants = wants;
+                if let AskKind::Permission { tool, target, .. } = &kind
+                    && wants == nova_model::Wants::Outside
+                {
+                    let (agent, nova) = (of_account(&t.agent).0, host.nova);
+                    let is = |it: &Lasting| it.agent == agent && it.tool == *tool && it.target == *target;
+                    let (lasts, yes) = host.write(Keep::Soon, |w| {
+                        Ok((lasts(w, thing)?, w.thing(nova)?.is_some_and(|it| it.lasting.iter().any(is))))
+                    })?;
+                    if lasts && yes {
+                        t.tell.push_back((Tell::Answer { key, answer: Answer::Allow }, None));
+                        return Ok(None);
                     }
-                    kind => (kind, wants),
-                };
+                    if !lasts {
+                        wants = nova_model::Wants::Leave;
+                    }
+                }
+                let helper = helper.and_then(|part| self.live.as_ref()?.inside.who(&part));
                 self.ask(t, key, (kind, text, why), wants, helper)?;
             }
             Event::NotAsked(key) => {
@@ -2990,35 +2937,20 @@ impl Worker {
         Ok(())
     }
 
-    /// What this agent hears before anybody is asked. A plan is there to be read first.
-    fn lets(&self, agent: &str, key: &str, kind: &AskKind, wants: nova_model::Wants) -> Result<Option<Answer>> {
-        let AskKind::Permission { target, .. } = kind else { return Ok(None) };
-        if wants == nova_model::Wants::Plan || !self.host.write(Keep::Soon, |w| is_free(w, self.thing, Some(agent)))? {
-            return Ok(None);
-        }
-        let shut = key.starts_with(nova_agents::OPENS) && !self.opens(target).unwrap_or(false);
-        Ok(Some(if shut { Answer::Deny } else { Answer::Allow }))
-    }
-
-    /// The same for one that asks while nobody would see it: then it is a no.
-    /// `away`: it is about another browser, and the page in Nova needs a turn.
-    fn unseen(&self, agent: &str, key: &str, (kind, wants): (&AskKind, nova_model::Wants), away: bool) -> Answer {
-        let nova = self.host.nova;
-        if away && !self.host.write(Keep::Soon, |w| browser::any(w, nova)).unwrap_or(false) {
-            return Answer::Deny;
-        }
-        self.lets(agent, key, kind, wants).ok().flatten().unwrap_or(Answer::Deny)
-    }
-
     /// The person let this address open. It stands beside the session with their own sign-ins, so its agent has no right to it.
-    fn opens(&self, target: &str) -> Result<bool> {
+    fn opens(&self, ask: AskId) -> Result<bool> {
         self.host.write(Keep::Soon, |w| {
+            let Some(Item { body: Body::Ask(Ask { kind: AskKind::Permission { target, .. }, .. }), .. }) =
+                w.item(ItemId(ask.0))?
+            else {
+                return Ok(false);
+            };
             let Some(session) = w.thing(self.thing)? else { return Ok(false) };
             if !["https://", "http://"].iter().any(|it| target.starts_with(it)) {
                 return Ok(false);
             }
-            let kind = Kind::Page { url: target.into(), profile: Profile::Mine };
-            let page = Thing::new(ThingId::new(), session.workspace, kind, words::clip(target, 60), w.now);
+            let kind = Kind::Page { url: target.clone(), profile: Profile::Mine };
+            let page = Thing::new(ThingId::new(), session.workspace, kind, words::clip(&target, 60), w.now);
             w.put_thing(Thing { with: Some(self.thing), wanted: true, ..page })?;
             Ok(true)
         })

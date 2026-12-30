@@ -45,7 +45,6 @@ async fn allowed_for_always_holds_when_the_program_starts_anew() {
     let ((a, mut programs), (b, mut others)) = (Puppet::new("a", Duration::ZERO), Puppet::new("b", Duration::ZERO));
     let mut host = Here::start(folder.path(), &[&a, &b]);
     let mut w = Window::open(folder.path());
-    w.ok(Act::Rights(Rights::Asks)).await;
     let thing = w.thread_with(pick_of("a")).await;
     w.say(thing, "test it").await;
     let mut p = programs.next().await;
@@ -110,7 +109,6 @@ async fn a_yes_to_a_title_is_not_one_to_the_next_command_with_that_title() {
     let (a, mut programs) = Puppet::new("a", Duration::ZERO);
     let _host = Here::start(folder.path(), &[&a]);
     let mut w = Window::open(folder.path());
-    w.ok(Act::Rights(Rights::Asks)).await;
     let thing = w.thread_with(pick_of("a")).await;
     w.say(thing, "test it").await;
     let mut p = programs.next().await;
@@ -147,7 +145,6 @@ async fn what_was_allowed_for_always_can_be_taken_back() {
     let (a, mut programs) = Puppet::new("a", Duration::ZERO);
     let _host = Here::start(folder.path(), &[&a]);
     let mut w = Window::open(folder.path());
-    w.ok(Act::Rights(Rights::Asks)).await;
     let thing = w.thread_with(pick_of("a")).await;
     w.say(thing, "test it").await;
     let mut p = programs.next().await;
@@ -179,60 +176,75 @@ async fn what_was_allowed_for_always_can_be_taken_back() {
     asked(&mut w, &mut last, thing, test, Answer::Deny).await;
 }
 
-/// Who chose Bypass is never asked whether an agent may do something, whichever agent it is and whatever its program calls it.
-/// What the agent wants to know, and a plan to read first, are questions all the same.
+/// Its program asks about its browser every time, only because it is made so. One yes is enough, until it is taken back.
 #[tokio::test]
-async fn decided_with_bypass_nobody_is_asked_whether_an_agent_may() {
-    const SIX: [&str; 6] = ["claude", "codex", "antigravity", "grok", "omp", "devin"];
+async fn a_yes_to_what_is_outside_holds_in_every_session_of_that_agent_until_it_is_taken_back() {
     let folder = tempfile::tempdir().unwrap();
-    let (puppets, programs): (Vec<_>, Vec<_>) = SIX.iter().map(|name| Puppet::new(name, Duration::ZERO)).unzip();
-    let _host = Here::start(folder.path(), &puppets.iter().collect::<Vec<_>>());
+    let ((a, mut programs), (b, mut others)) = (Puppet::new("a", Duration::ZERO), Puppet::new("b", Duration::ZERO));
+    let mut host = Here::start(folder.path(), &[&a, &b]);
     let mut w = Window::open(folder.path());
-    w.ok(Act::Rights(Rights::All)).await;
-    let other = |name: &str| Tool::Other(name.into());
-    let page = "https://example.com/in?state=1";
-    for (name, mut programs) in SIX.into_iter().zip(programs) {
-        let thing = w.thread_with(pick_of(name)).await;
-        w.say_to(thing, "go", name).await;
-        let mut p = programs.next().await;
-        p.begin().await;
-        for (tool, target, wants, key) in [
-            (Tool::Run, "rm -rf old", Wants::Leave, "command".to_owned()),
-            (Tool::Run, "open https://example.com", Wants::Leave, "another browser".into()),
-            (Tool::Write, "/etc/hosts", Wants::Leave, "file".into()),
-            (other("more rights"), "the network", Wants::Leave, "rights".into()),
-            (other("pay of shop"), r#"{"euros":7}"#, Wants::Leave, "server".into()),
-            (other(""), "", Wants::Title, "title".into()),
-            (other("Chrome"), "", Wants::Leave, "browser".into()),
-            (other("the computer"), "", Wants::Leave, "computer".into()),
-            (Tool::Web, page, Wants::Leave, format!("{}1", nova_agents::OPENS)),
-        ] {
-            let kind = AskKind::Permission { tool, target: target.into(), always: true };
-            let (text, why) = ("May I?".into(), String::new());
-            p.tell(Event::Ask { key: key.clone(), kind, text, why, wants, helper: None, site: None }).await;
-            let told = p.hear().await;
-            assert!(
-                matches!(&told, Tell::Answer { key: of, answer: Answer::Allow } if *of == key),
-                "{name}, {key}: {told:?}"
-            );
+    let browser = || {
+        let kind = AskKind::Permission { tool: Tool::Other("Chrome".into()), target: String::new(), always: true };
+        let (text, why) = ("Use Chrome, outside of Nova?".into(), String::new());
+        Event::Ask {
+            key: "k".into(),
+            kind,
+            text,
+            why,
+            wants: Wants::Outside,
+            helper: None,
+            site: Some(nova_agents::Away::default()),
         }
-        assert!(w.asks(thing).is_empty() && w.thing(thing).mark != Mark::Asks, "{name}");
-        let opened =
-            |it: &&Thing| it.with == Some(thing) && it.kind == Kind::Page { url: page.into(), profile: Profile::Mine };
-        w.until("the page", |w| w.things.values().filter(opened).count() == 1).await;
+    };
+    // Agents use Nova's browser by themselves, so there is such a question only for who wants it.
+    w.until("the computer", |w| w.nova.is_some_and(|nova| w.things.contains_key(&nova))).await;
+    w.ok(Act::Browses { id: w.nova.unwrap(), by: Browser::Ask }).await;
+    let first = w.thread_with(pick_of("a")).await;
+    w.say(first, "look").await;
+    let mut p = programs.next().await;
+    p.begin().await;
+    p.tell(browser()).await;
+    w.until("a question", |w| w.asks(first).len() == 1).await;
+    let ask = w.asks(first)[0].clone();
+    assert_eq!(ask.wants, Wants::Outside, "the window says how far the yes goes");
+    w.ok(Act::Answer { ask: ask.id, answer: Answer::AllowAlways }).await;
+    assert!(matches!(p.hear().await, Tell::Answer { answer: Answer::Allow, .. }), "its program keeps none of it");
+    assert!(!w.thing(first).allowed, "it is not one of that session");
+    let nova = w.nova.unwrap();
+    let lasting = Lasting { agent: "a".into(), tool: Tool::Other("Chrome".into()), target: String::new() };
+    w.until("it stands with the computer", |w| w.things[&nova].lasting == [lasting.clone()]).await;
 
-        let choice = AskKind::Choice { options: vec![], many: false, free: true };
-        let plan = AskKind::Permission { tool: other("the plan"), target: String::new(), always: false };
-        for (at, (kind, wants)) in [(choice, Wants::Word), (plan.clone(), Wants::Plan)].into_iter().enumerate() {
-            let (text, why) = ("Which one?".into(), String::new());
-            p.tell(Event::Ask { key: at.to_string(), kind, text, why, wants, helper: None, site: None }).await;
-            w.until("a question", |w| w.asks(thing).len() == at + 1).await;
-        }
-        // It holds from the next question on, also in a turn that began otherwise.
-        w.ok(Act::RightsHere { thing, rights: Some(Rights::Asks) }).await;
-        p.tell(may(Tool::Run, "rm -rf old")).await;
-        w.until("a question", |w| w.asks(thing).len() == 3).await;
-    }
+    drop(host);
+    let _host = Here::start(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    w.until("the computer", |w| w.nova.is_some_and(|nova| w.things.contains_key(&nova))).await;
+    let second = w.thread_with(pick_of("a")).await;
+    w.say(second, "look").await;
+    let mut p = programs.next().await;
+    p.begin().await;
+    p.tell(browser()).await;
+    assert!(matches!(p.hear().await, Tell::Answer { answer: Answer::Allow, .. }));
+    assert!(w.asks(second).is_empty());
+
+    // It was not said to another agent, and not for a session in which the person wants to be asked.
+    let third = w.thread_with(pick_of("b")).await;
+    w.say_to(third, "look", "b").await;
+    let mut other = others.next().await;
+    other.begin().await;
+    other.tell(browser()).await;
+    w.until("a question", |w| w.asks(third).len() == 1).await;
+    w.ok(Act::RightsHere { thing: second, rights: Some(Rights::Asks) }).await;
+    p.tell(browser()).await;
+    w.until("a question", |w| w.asks(second).len() == 1).await;
+    let ask = w.asks(second)[0].clone();
+    assert_eq!(ask.wants, Wants::Leave, "a yes there is one for that session");
+    w.ok(Act::Answer { ask: ask.id, answer: Answer::Deny }).await;
+    assert!(matches!(p.hear().await, Tell::Answer { answer: Answer::Deny, .. }));
+
+    w.ok(Act::RightsHere { thing: second, rights: None }).await;
+    w.ok(Act::DropLasting(lasting)).await;
+    p.tell(browser()).await;
+    w.until("a question", |w| w.asks(second).len() == 2).await;
 }
 
 #[tokio::test]
@@ -258,7 +270,6 @@ async fn an_address_that_was_allowed_opens_beside_the_session_and_is_the_persons
     let (a, mut programs) = Puppet::new("a", Duration::ZERO);
     let _host = Here::start(folder.path(), &[&a]);
     let mut w = Window::open(folder.path());
-    w.ok(Act::Rights(Rights::Asks)).await;
     let thing = w.thread_with(pick_of("a")).await;
     w.say(thing, "sign in").await;
     let mut p = programs.next().await;
@@ -300,7 +311,6 @@ async fn a_question_that_its_program_takes_back_is_over() {
     let (a, mut programs) = Puppet::new("a", Duration::ZERO);
     let _host = Here::start(folder.path(), &[&a]);
     let mut w = Window::open(folder.path());
-    w.ok(Act::Rights(Rights::Asks)).await;
     let thing = w.thread_with(pick_of("a")).await;
     w.say(thing, "test it").await;
     let mut p = programs.next().await;

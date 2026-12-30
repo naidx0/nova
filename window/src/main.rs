@@ -27,8 +27,6 @@ mod changes;
 mod chart;
 mod clock;
 mod control;
-#[cfg(windows)]
-mod copies;
 mod count;
 #[cfg(test)]
 mod crowd;
@@ -47,8 +45,6 @@ mod flow;
 mod foot;
 mod fresh;
 mod gives;
-#[cfg(test)]
-mod glass_tests;
 mod glide;
 mod grip;
 #[cfg(all(test, target_os = "macos"))]
@@ -64,8 +60,6 @@ mod letters;
 #[cfg(test)]
 mod looks_tests;
 mod lost;
-#[cfg(test)]
-mod machines_tests;
 mod marks;
 #[cfg(test)]
 mod menus;

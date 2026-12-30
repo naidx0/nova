@@ -333,9 +333,8 @@ pub enum Wants {
     Word,
     /// A program waits for a yes and gave only a title of what for. That may stand for anything, so Nova keeps no yes to it.
     Title,
-    /// An agent has a plan and goes on when the person has read it. An older window takes it for `Leave`.
-    Plan,
-    /// Nobody asks this any more. An older engine did, before a browser or programs outside of Nova.
+    /// A program that asks about nothing else asks about this, as it works in a browser or with programs outside of Nova. A
+    /// yes for always holds in every session of that agent on this computer.
     Outside,
     /// Nova itself, or a program, waits for a yes. Also what an older engine wrote down without a word about it.
     #[default]

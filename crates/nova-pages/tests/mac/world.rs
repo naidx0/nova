@@ -18,33 +18,6 @@ use objc2_web_kit::{WKWebView, WKWebsiteDataStore};
 
 use crate::site::{Site, Touch};
 
-/// A computer with memory to spare, and one that has none for sleeping tabs.
-pub fn roomy() -> Memory {
-    Memory { all: 24 << 30, free: Free::Enough }
-}
-
-pub fn full() -> Memory {
-    Memory { all: 0, free: Free::Little }
-}
-
-thread_local! { static SHORT: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) }; }
-
-/// Since when the system says that its memory runs out. None: nobody asked it yet.
-pub fn ran_out() -> Option<Instant> {
-    SHORT.get()
-}
-
-pub fn runs_out() -> Memory {
-    SHORT.set(SHORT.get().or_else(|| Some(Instant::now())));
-    Memory { all: 24 << 30, free: Free::Critical }
-}
-
-/// The same, and what the first tab gave back is enough: a system needs a moment to say so.
-pub fn runs_out_for_a_moment() -> Memory {
-    let it = runs_out();
-    if ran_out().is_some_and(|at| at.elapsed() < Duration::from_secs(3)) { it } else { roomy() }
-}
-
 pub const ACCOUNT: Profile = Profile::Account(Uuid::from_u128(1));
 
 pub struct World {
@@ -297,13 +270,8 @@ impl World {
         let view = room.page().expect("a page in its room");
         // SAFETY: the engine's own way to say which program that is; only this test asks.
         let id: i32 = unsafe { objc2::msg_send![&*view, _webProcessIdentifier] };
-        Self::end(id);
-    }
-
-    /// Ends the program of a page as the system does it, also when the page lies in no room any more.
-    pub fn end(program: i32) {
-        assert!(program > 0);
-        let done = std::process::Command::new("kill").args(["-9", &program.to_string()]).status();
+        assert!(id > 0);
+        let done = std::process::Command::new("kill").args(["-9", &id.to_string()]).status();
         assert!(done.is_ok_and(|done| done.success()));
     }
 

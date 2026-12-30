@@ -25,9 +25,6 @@
 .room-card .room-more { color: var(--words3); }
 .room-card:disabled { background: none; }
 .room-card:disabled .room-called { color: var(--words3); }
-/* In a talk it has the edge of a bubble there, and is as wide as it needs. */
-.messenger .room-card { width: max-content; min-width: min(320px, var(--most, 78%)); max-width: var(--most, 78%); margin: 0; border-radius: 18px; }
-@container pane (max-width: 640px) { .messenger .room-card { width: var(--most, 78%); } }
 
 .room-reads { width: min(800px, calc(100vw - 32px)); }
 .room-reads-head { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 6px 12px 6px 20px; }

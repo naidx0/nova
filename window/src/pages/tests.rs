@@ -47,21 +47,11 @@ pub fn page(s: &mut Screen) -> ThingId {
     thing
 }
 
-/// The engine gives each page a number of its own. The one that is spoken of here has `ID`, and whoever had it before gets
-/// another: what the page says would go to one of the two by chance.
-fn is_numbered(s: &mut Screen, thing: ThingId) -> &mut Page {
-    let open = &mut web(&mut s.window.nova).open;
-    let free = (100..).map(PageId).find(|id| open.values().all(|it| it.id != Some(*id)));
-    open.iter_mut().filter(|(at, it)| **at != thing && it.id == Some(ID)).for_each(|(_, it)| it.id = free);
-    let page = open.get_mut(&thing).expect("the window keeps it");
-    page.id = Some(ID);
-    page
-}
-
 /// It is one that loads, as far as the window knows.
 pub fn awake(s: &mut Screen, thing: ThingId) {
     s.run(48.0);
-    is_numbered(s, thing).mine = true;
+    let page = web(&mut s.window.nova).open.get_mut(&thing).expect("the window keeps it");
+    (page.id, page.mine) = (Some(ID), true);
     s.run(32.0);
 }
 
@@ -258,7 +248,7 @@ fn did(s: &Screen, kind: &str) -> Vec<(ThingId, String)> {
 
 /// The engine says this of the page of this thing.
 pub fn hears(s: &mut Screen, thing: ThingId, news: News) {
-    is_numbered(s, thing);
+    web(&mut s.window.nova).open.get_mut(&thing).unwrap().id = Some(ID);
     says(s, news);
 }
 
@@ -281,139 +271,6 @@ fn go(s: &mut Screen, thing: ThingId) {
     s.window.nova.act(|d| d.go(View::Thing(thing)));
     s.window.nova.focus_box();
     s.run(64.0);
-}
-
-/// Two pages are open, and one of them leads on. While both had the same number here, the other one heard it in 20 of 40 rounds,
-/// and the test of the menu below was red as often.
-#[test]
-fn what_a_page_says_is_heard_of_that_page_and_of_no_other() {
-    let mut wrong = vec![];
-    for round in 0..40 {
-        let mut s = Screen::new();
-        let first = page(&mut s);
-        new_page(&mut s);
-        s.say("localhost:5107/orders");
-        s.run(48.0);
-        let shop = front(&s).unwrap();
-        hears(&mut s, shop, News::Address("http://localhost:5107/orders/7".into()));
-        let [one, other] = [first, shop].map(|at| it(&s, at).address.clone());
-        if other != "http://localhost:5107/orders/7" {
-            wrong.push(format!("{round}: the first is at {one}, the shop at {other}"));
-        }
-    }
-    assert!(wrong.is_empty(), "{} of 40\n{}", wrong.len(), wrong.join("\n"));
-}
-
-/// "I tried to copy a link on a tab and even rebase it in the same Nova and it returns me Nova //nonsense."
-#[test]
-fn the_menu_of_a_tab_copies_the_address_that_one_sees_and_makes_a_second_one() {
-    let mut s = Screen::new();
-    page(&mut s);
-    new_page(&mut s);
-    s.say("localhost:5107/orders");
-    s.run(48.0);
-    let shop = front(&s).unwrap();
-    let menu = |s: &mut Screen| {
-        let tab = s.one(".tab.on");
-        s.press_with(tab, PointerButton::Secondary);
-        s.run(300.0);
-    };
-    menu(&mut s);
-    assert!(!s.says(".pop:not(.closing)").contains("Copy a link"), "{}", s.says(".pop:not(.closing)"));
-    s.choose("Copy the address");
-    assert_eq!(s.clipboard().as_deref(), Some("http://localhost:5107/orders"));
-    s.run(300.0);
-    // It leads on while the menu is open: what counts is what one sees with the press.
-    menu(&mut s);
-    hears(&mut s, shop, News::Address("http://localhost:5107/orders/7".into()));
-    s.choose("Copy the address");
-    assert_eq!(s.clipboard().as_deref(), Some("http://localhost:5107/orders/7"));
-    s.run(300.0);
-    let tabs = s.all(".tab").len();
-    menu(&mut s);
-    s.choose("Duplicate");
-    s.run(300.0);
-    let second = front(&s).unwrap();
-    assert_eq!((s.all(".tab").len(), second == shop), (tabs + 1, false), "a tab of its own");
-    assert_eq!(
-        (&*it(&s, second).address, &*it(&s, shop).address),
-        ("http://localhost:5107/orders/7", "http://localhost:5107/orders/7")
-    );
-}
-
-/// The link of a session leads to it from wherever one types an address, and never to a search for its letters.
-#[test]
-fn a_link_of_nova_that_is_typed_in_goes_to_what_it_names() {
-    let mut s = Screen::new();
-    let web = page(&mut s);
-    s.press("#new-tab");
-    s.say("say Bake the bread");
-    s.run(300.0);
-    let talk = s.window.nova.here().unwrap();
-    // As the menu of a tab copies it, and as a talk has it.
-    let short = nova_model::tools::short(talk.0);
-    let links = [format!("nova://{short}"), format!("nova:{short}")];
-    // In the box of a new tab, and in that of a new page.
-    for (browser, link) in [false, true].into_iter().flat_map(|it| links.iter().map(move |link| (it, link))) {
-        go(&mut s, web);
-        if browser {
-            new_page(&mut s)
-        } else {
-            s.press("#new-tab")
-        }
-        s.say(link);
-        s.run(300.0);
-        assert_eq!(s.window.nova.here(), Some(talk), "browser: {browser}, {link}, {}", s.text());
-    }
-    // And in the address of a page that is there, which stays.
-    let over = |s: &mut Screen, link: &str| {
-        go(s, web);
-        s.press(".pane.on .page-address");
-        s.instead(link);
-        assert!(s.all(".page-offers > *").is_empty(), "nothing else is offered: {}", s.says(".page-offers"));
-        s.key(Key::Enter, PLAIN);
-        s.run(300.0);
-    };
-    for link in &links {
-        over(&mut s, link);
-        assert_eq!((s.window.nova.here(), &*it(&s, web).address), (Some(talk), "https://example.test/start"));
-    }
-    // One that names nothing is said to do so, and never looked for on the web or told to an agent.
-    over(&mut s, "nova://abcdef");
-    assert_eq!((front(&s), &*it(&s, web).address), (Some(web), "https://example.test/start"));
-    assert!(s.text().contains(nova_desk::words::GONE_LINK), "{}", s.text());
-    for browser in [false, true] {
-        go(&mut s, web);
-        if browser {
-            new_page(&mut s)
-        } else {
-            s.press("#new-tab")
-        }
-        let (things, new) = (s.window.nova.desk.things().count(), s.window.nova.here());
-        s.say("nova://abcdef");
-        s.run(300.0);
-        assert_eq!((s.window.nova.desk.things().count(), s.window.nova.here()), (things, new), "browser: {browser}");
-    }
-}
-
-/// In a talk it is a message like any other: one tells an agent what one means.
-#[test]
-fn a_link_of_nova_in_a_talk_is_sent_to_its_agent() {
-    let mut s = Screen::new();
-    page(&mut s);
-    s.press("#new-tab");
-    s.say("say Bake the bread");
-    s.run(300.0);
-    let bread = s.window.nova.here().unwrap();
-    s.press("#new-tab");
-    s.say("say Sell the bread");
-    s.run(300.0);
-    let sells = s.window.nova.here().unwrap();
-    let link = format!("nova://{}", nova_model::tools::short(bread.0));
-    s.say(&link);
-    s.run(300.0);
-    assert_eq!(s.window.nova.here(), Some(sells));
-    assert!(s.says(".pane.on .talk").contains(&link), "{}", s.text());
 }
 
 #[test]
@@ -1120,7 +977,7 @@ fn native_side(s: &mut Screen, profile: Profile) -> (ThingId, ThingId) {
     let kind = Kind::Page { url: "https://example.test/beside".into(), profile };
     let thing = s.window.nova.act(|d| d.start_beside(talk, kind, "Beside"));
     s.run(400.0);
-    is_numbered(s, thing);
+    web(&mut s.window.nova).open.get_mut(&thing).unwrap().id = Some(ID);
     let node = s.one(".page-lies");
     s.window.ui.native_slot_or_embed(node, || Box::new(Lies));
     s.press(".talk .field");
@@ -1663,7 +1520,6 @@ fn use_my_sign_in_stands_at_an_agents_page_and_says_whose_it_has() {
 #[test]
 fn use_my_sign_in_answers_what_the_agent_asks_about_this_site() {
     let mut s = Screen::new();
-    s.asks_first();
     web(&mut s.window.nova).doors.push("shop.example".into());
     s.press("#new-tab");
     s.say("tool open {\"what\": \"https://shop.example/home\"}\ntool read {\"what\": \"$opened\"}\nsay I looked.");
@@ -1695,7 +1551,6 @@ fn use_my_sign_in_answers_what_the_agent_asks_about_this_site() {
 
 /// An agent comes to a site where I am signed in, and to the next one. `answer`: what I press at the first question.
 fn comes_to_my_sites(s: &mut Screen, answer: &str) -> ThingId {
-    s.asks_first();
     for site in ["shop.example", "bank.example"] {
         web(&mut s.window.nova).doors.push(site.into());
         super::signed::came(&mut s.window.nova, &format!("https://{site}/home"), None, vec!["sid".into()]);
@@ -1849,29 +1704,6 @@ fn what_i_let_one_agent_do_under_never_stays_when_another_site_changes() {
     assert_eq!(may(&s), Agents::Never);
 }
 
-/// A window that was away hears all of it when it is back, and what it knew before counts no more.
-#[test]
-fn what_an_agent_has_with_bypass_ends_with_the_next_word_of_its_computer() {
-    use nova_model::Down;
-    let mut s = Screen::new();
-    let by = page(&mut s);
-    super::signed::came(&mut s.window.nova, "https://shop.example/home", None, vec!["sid".into()]);
-    s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "ask"));
-    s.run(100.0);
-    let hears = |s: &mut Screen, road: &str, all| {
-        s.window.nova.hear(road, vec![Down::Freely(all)]);
-        super::signed::may_be(&s.window.nova, by, "shop.example")
-    };
-    let free = vec![(by, "shop.example".to_owned())];
-    assert_eq!(hears(&mut s, crate::nova::HERE, free.clone()), Agents::May);
-    assert_eq!(hears(&mut s, "elsewhere", vec![]), Agents::May, "another computer has no say in it");
-    assert_eq!(hears(&mut s, crate::nova::HERE, vec![]), Agents::Ask);
-    // What is closed to all agents stays closed.
-    s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "never"));
-    s.run(100.0);
-    assert_eq!(hears(&mut s, crate::nova::HERE, free), Agents::Never);
-}
-
 /// The engine says of whoever asks whether my sign-ins are for them. Of one it says nothing of, they are not.
 #[test]
 fn an_agent_beside_others_or_alone_is_nobody_also_where_all_may() {
@@ -1907,7 +1739,6 @@ fn pictures_of_one_yes_for_my_sign_ins() {
     for (look, name) in [("night", "night"), ("ultra", "ultra-dark")] {
         for wide in [1440.0, 480.0] {
             let mut s = Screen::new();
-            s.asks_first();
             s.window.ui.set_viewport(wide, 900.0, 2.0);
             s.window.nova.act(|d| d.set("frame", look));
             web(&mut s.window.nova).doors.push("shop.example".into());
@@ -4641,104 +4472,6 @@ fn pages_of_an_earlier_turn_are_no_activity_and_can_be_closed_there() {
     assert!(!s.window.nova.desk.thing(old[2]).unwrap().settled);
 }
 
-/// How the engine knows that a page stands decides for how long it stays loaded.
-pub fn stands(s: &Screen, page: ThingId) -> Option<nova_pages::Stands> {
-    let web = seen(&s.window.nova);
-    web.stands.get(&web.id(page)?).map(|it| it.0)
-}
-
-/// Here no engine takes over what came from another window.
-pub fn has_arrived(s: &mut Screen) {
-    web(&mut s.window.nova).comes.clear();
-}
-
-/// Two pages side by side are one tab to it, or the older one of them loads again while three tabs were to stay.
-#[test]
-fn the_engine_knows_which_pages_stand_in_one_tab() {
-    let mut s = Screen::new();
-    let page = page(&mut s);
-    let tab = |s: &Screen| seen(&s.window.nova).stands[&ID].1;
-    let own = s.window.nova.desk.tab().unwrap().id;
-    assert_eq!(tab(&s), Some(own));
-    s.press("#new-tab");
-    s.say("say One is here");
-    s.until("the answer", |s| s.says(".talk").contains("One is here"));
-    let (other, pane) = s.window.nova.desk.tab().map(|it| (it.id, it.at)).unwrap();
-    s.window.nova.act(|d| d.put_down(Hold::Thing(page), Onto::Pane(pane, Side::Right)));
-    s.run(48.0);
-    assert_ne!(own, other);
-    assert_eq!(tab(&s), Some(other));
-}
-
-/// A desk begins as if one were at it, and a second window can open behind the first one.
-#[test]
-fn a_window_is_in_front_to_the_engine_as_soon_as_the_system_says_so_and_not_before() {
-    use stencil_window::Doc as _;
-    let mut s = Screen::new();
-    page(&mut s);
-    let front = |s: &Screen| seen(&s.window.nova).front;
-    assert!(s.window.nova.desk.focused() && !front(&s), "nobody said it");
-    // No turn between.
-    s.window.window_focus(true);
-    assert!(front(&s));
-    s.window.window_focus(false);
-    assert!(!front(&s));
-}
-
-/// Of ten links that were opened from a page beside a talk nine lie behind the last one. All ten were one tab, so not one of
-/// them was put away.
-#[test]
-fn a_page_that_lies_behind_another_in_its_side_is_no_part_of_the_tab_to_the_engine() {
-    let mut s = Screen::new();
-    let first = page(&mut s);
-    web(&mut s.window.nova).open.get_mut(&first).unwrap().id = Some(PageId(8));
-    let second = page(&mut s);
-    s.press("#new-tab");
-    s.say("say One is here");
-    s.until("the answer", |s| s.says(".talk").contains("One is here"));
-    let (own, pane) = s.window.nova.desk.tab().map(|it| (it.id, it.at)).unwrap();
-    for page in [first, second] {
-        s.window.nova.act(|d| d.put_down(Hold::Thing(page), Onto::Pane(pane, Side::Right)));
-    }
-    s.run(48.0);
-    let tab = |s: &Screen, id| seen(&s.window.nova).stands[&id].1;
-    let all = s.window.nova.desk.tab().unwrap().views();
-    assert!([first, second].iter().all(|it| all.contains(&View::Thing(*it))), "both are in the side of this tab");
-    assert_eq!([tab(&s, PageId(8)), tab(&s, ID)], [None, Some(own)]);
-    s.window.nova.act(|d| d.go(View::Thing(first)));
-    s.run(48.0);
-    assert_eq!([tab(&s, PageId(8)), tab(&s, ID)], [Some(own), None], "now it is the other one");
-}
-
-#[test]
-fn a_page_in_the_bar_is_open_to_the_engine_wherever_one_is_and_a_pinned_one_is_pinned() {
-    use nova_pages::Stands;
-    let mut s = Screen::new();
-    let mine = page(&mut s);
-    s.until("the engine knows it", |s| stands(s, mine) == Some(Stands::Open));
-    s.press("#new-tab");
-    s.run(400.0);
-    assert_eq!(stands(&s, mine), Some(Stands::Open), "another tab is in front");
-    s.window.nova.act(|d| d.pin(mine, true));
-    s.until("it is pinned", |s| stands(s, mine) == Some(Stands::Pinned));
-    s.window.nova.act(|d| d.pin(mine, false));
-    s.until("and not any more", |s| stands(s, mine) == Some(Stands::Open));
-}
-
-#[test]
-fn a_page_beside_a_talk_is_open_to_the_engine_while_the_talk_is_in_sight() {
-    use nova_pages::Stands;
-    let mut s = Screen::new();
-    let (talk, page) = at_work(&mut s);
-    let pane = s.window.nova.desk.tab().unwrap().at;
-    s.window.nova.act(|d| d.put_down(Hold::Thing(page), Onto::Pane(pane, Side::Right)));
-    s.until("it is beside", |s| stands(s, page) == Some(Stands::Open));
-    s.press("#new-tab");
-    s.until("the talk is out of sight", |s| stands(s, page) == Some(Stands::Aside));
-    s.window.nova.act(|d| d.go(View::Thing(talk)));
-    s.until("the talk is back", |s| stands(s, page) == Some(Stands::Open));
-}
-
 /// "Web pages" was one sum that led nowhere.
 #[test]
 fn the_memory_of_web_pages_opens_to_each_page_where_one_goes_and_closes() {
@@ -4936,17 +4669,13 @@ fn what_lies_on_the_glass_is_read_over_a_white_picture_too() {
         "over-white",
         &format!("over white, which is {white} there: names {names:.2}, quiet words {quiet:.2}"),
     );
-    if cfg!(target_os = "macos") {
-        assert!(quiet >= 4.5, "quiet words over white: {quiet}");
-    }
+    // One sees through it: two fifths of 76, and a part of the light of what lies under it, so it stands out from the night,
+    // too, and white is no brighter behind it than before. On a Mac it is blurred so far that it has one tone (28 December:
+    // "whats the big reason we are using gradients so much", "little more glass").
+    let (fill, light) = if cfg!(target_os = "macos") { (0.4, 0.34) } else { (0.38, 0.51) };
     for (ground, behind) in [("black", 0.0), ("rgb(90 90 90)", 90.0)] {
         let (is, _) = over(&mut s, ground);
-        let clear = if cfg!(target_os = "macos") {
-            let y = behind / 255.0;
-            255.0 * (0.035 + 0.965 * (0.045 + 0.295 * y * (1.3 - 0.3 * y)))
-        } else {
-            0.38 * 76.0 + 0.62 * 0.51 * behind
-        };
+        let clear = fill * 76.0 + (1.0 - fill) * light * behind;
         assert!((f32::from(is) - clear).abs() < 3.0, "{ground} comes through as {is}, not as {clear}");
     }
 }

@@ -246,7 +246,6 @@ fn an_answer_goes_to_the_one_it_was_asked_by() {
 fn no_digit_allows_what_a_helper_wants_to_do() {
     for (signs, answers) in [(false, &["Allow", "Do not allow"][..]), (true, &nova_model::SITE_MAY[..])] {
         let mut s = Screen::new();
-        s.asks_first();
         s.window.ui.set_viewport(1600.0, 900.0, 1.0);
         s.say(&format!("{}say It asks.", start("Cleaner", "ask rm -r old")));
         let of = thing(&s);
@@ -405,9 +404,6 @@ fn words_to_all_are_a_choice_in_the_box() {
     super::tells_all(&mut s.window.nova, of);
     s.run(200.0);
     assert_eq!(s.typed(".helpers-all textarea"), "Only the front");
-    if cfg!(target_os = "macos") {
-        assert!(crate::glass_tests::glass(&s, s.one(".helpers-all .box")).1);
-    }
     goes(&mut s, Key::Enter);
     let said = |s: &Screen, it: ThingId| s.window.nova.desk.rows(it) > 0;
     let who: Vec<_> = s.window.nova.desk.helpers_of(of).into_iter().filter_map(|it| it.thing).collect();
@@ -460,7 +456,6 @@ fn pictures_of_those_who_help() {
         }
     }
     let mut s = Screen::new();
-    s.asks_first();
     s.window.ui.set_viewport(1920.0, 900.0, 2.0);
     s.say(&format!(
         "{}{}{}say They look at it.",

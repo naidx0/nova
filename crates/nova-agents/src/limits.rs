@@ -9,44 +9,25 @@ use crate::{
 use chrono::{DateTime, Months};
 use nova_model::health::{Amount, Span, Theirs, Used, Who};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     env,
+    hash::{BuildHasher, RandomState},
     path::Path,
     sync::LazyLock,
     time::{SystemTime, UNIX_EPOCH},
 };
-use uuid::Uuid;
 
 pub type Reads = fn(&Value) -> Option<Used>;
 
 const DAY: u32 = 24 * 60;
 
-/// What the names of accounts are made into numbers with. Without it nobody can try names out on them.
-#[derive(Clone, Copy)]
-pub struct Key([Uuid; 2]);
-
-impl Key {
-    pub fn new(it: [Uuid; 2]) -> Self {
-        Self(it)
-    }
-
-    /// For what is compared and gone again with this program.
-    pub fn passing() -> Self {
-        static KEY: LazyLock<Key> = LazyLock::new(|| Key([Uuid::new_v4(), Uuid::new_v4()]));
-        *KEY
-    }
-
-    fn number(self, name: &str) -> u64 {
-        let all = Sha256::new().chain_update(self.0[0]).chain_update(self.0[1]).chain_update(name).finalize();
-        all.iter().take(8).fold(0, |all, byte| all << 8 | u64::from(*byte))
-    }
-}
+/// Each engine makes other numbers of the same names.
+static SALT: LazyLock<RandomState> = LazyLock::new(RandomState::new);
 
 /// The names themselves end here.
-pub fn who(key: Key, mail: &Value, org: &Value, plan: &Value) -> Option<Who> {
+pub fn who(mail: &Value, org: &Value, plan: &Value) -> Option<Who> {
     let number =
-        |it: &Value| Some(text(it).trim().to_lowercase()).filter(|it| !it.is_empty()).map(|it| key.number(&it));
+        |it: &Value| Some(text(it).trim().to_lowercase()).filter(|it| !it.is_empty()).map(|it| SALT.hash_one(it));
     Some(Who { mail: number(mail)?, org: number(org), plan: number(plan) })
 }
 
@@ -189,9 +170,7 @@ pub fn omp(it: &Value) -> Option<Used> {
         let of = if more > 0 { format!("{of} {}", more + 1) } else { of };
         // At OpenAI it names an organisation where the other side names none, and both name the plan.
         let org = if meta["planType"].is_string() { &Value::Null } else { &meta["orgId"] };
-        let who = agent
-            .zip(who(Key::passing(), &meta["email"], org, &meta["planType"]))
-            .map(|(agent, who)| (agent.into(), who));
+        let who = agent.zip(who(&meta["email"], org, &meta["planType"])).map(|(agent, who)| (agent.into(), who));
         others.push(Theirs { of, plan: plan.into(), spans, amounts, who, ..Theirs::default() });
     }
     (!others.is_empty()).then(|| Used { others, ..Used::default() })
@@ -325,8 +304,7 @@ mod tests {
     /// Two with the same numbers can be two people, and one address can have two plans.
     #[test]
     fn only_names_that_both_say_prove_that_a_plan_is_the_same() {
-        let is =
-            |mail: &str, org: &str, plan: &str| who(Key::passing(), &json!(mail), &json!(org), &json!(plan)).unwrap();
+        let is = |mail: &str, org: &str, plan: &str| who(&json!(mail), &json!(org), &json!(plan)).unwrap();
         let mine = is("a@example.com", "one", "");
         assert_eq!(mine.same(is("A@example.com ", "one", "")), Some(true));
         assert_eq!(mine.same(is("a@example.com", "two", "")), Some(false));
@@ -334,7 +312,7 @@ mod tests {
         assert_eq!(mine.same(is("a@example.com", "", "pro")), None);
         let plan = is("a@example.com", "", "pro");
         assert_eq!((plan.same(plan), plan.same(is("a@example.com", "", "team"))), (Some(true), None));
-        assert_eq!(who(Key::passing(), &Value::Null, &json!("one"), &json!("pro")), None);
+        assert_eq!(who(&Value::Null, &json!("one"), &json!("pro")), None);
     }
 
     #[test]

@@ -916,8 +916,6 @@ async fn a_turn_that_nobody_asked_for_and_that_says_nothing_holds_no_message_bac
     p.tell(Event::Began(None)).await;
     p.words("w", "I look at something.").await;
     p.tell(prints(1)).await;
-    // Else the message may go out first, and `over` would take it for nothing.
-    w.until("its words", |w| w.words(thing).len() == 2).await;
     let second = w.say(thing, "second").await;
     w.wait(900).await;
     assert_eq!(over(&mut p), 0, "it was in the middle of a sentence");

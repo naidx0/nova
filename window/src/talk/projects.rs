@@ -8,7 +8,6 @@ use nova_desk::{Computer, HERE, Paper, Show, Strip, View};
 use nova_model::files::{fits, names, same, words};
 use nova_model::{ThingId, WorkspaceId};
 use stencil_kit::MenuItem;
-use stencil_kit::components::MenuChild;
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, ui};
 use stencil_window::system::{OpenDialog, Pick};
 
@@ -289,16 +288,11 @@ pub fn computers(nova: &mut Nova, thing: ThingId) {
     // By its road: two may have one name.
     let now = nova.desk.computer_for(thing).map(|it| it.road);
     let one = |i, it: Computer| {
-        let on = now == Some(it.road);
-        let line = choice(nova.desk.nick(i), on, move |n| n.act_then_type(|d| d.choose_computer(thing, i)));
-        // Its sign stands where other menus have the tick, which ends the line here.
-        let line = line.lead(marks::computer(it.made)).title(it.name);
-        let tick = MenuChild::new(|doc, at| _ = ui!(retain doc, at => <i:{Icon::Check}/>));
-        if on { line.sub(tick) } else { line }
+        choice(it.name, now == Some(it.road), move |n| n.act_then_type(|d| d.choose_computer(thing, i)))
     };
     let mut all: Vec<_> = nova.desk.own_computers().into_iter().map(|(i, c)| one(i, c)).collect();
     all.push(MenuItem::separator());
-    all.push(item(Icon::Plus, "Add a computer", |n| control::open(n, control::List::Connected)));
+    all.push(item(Icon::Laptop, "Add a computer", |n| control::open(n, control::List::Connected)));
     nova.menu(Under::Node(format!("computer-{thing}")), "Computer", all);
 }
 

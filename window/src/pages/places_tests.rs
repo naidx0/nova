@@ -344,23 +344,6 @@ fn a_site_whose_bookmark_has_no_room_stands_there_as_where_i_was_last() {
     assert_eq!((all.len(), all.iter().filter(|it| it.ends_with(".example")).count()), (10, 4), "{all:?}");
 }
 
-/// A site put it into its address, and the version before wrote that down.
-#[test]
-fn a_start_takes_an_old_password_out_of_the_history_on_the_disk() {
-    let data = tempfile::tempdir().unwrap();
-    let file = data.path().join("window/sites");
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let old = br#"[{"address":"https://old.example/in?password=tiger","title":"Old","times":3,"last":4}]"#;
-    std::fs::write(&file, old).unwrap();
-    let _nova = crate::nova::Nova::alone(data.path().into(), false).unwrap();
-    let kept = || std::fs::read_to_string(&file).unwrap_or_default();
-    let began = std::time::Instant::now();
-    while kept().contains("tiger") && began.elapsed().as_secs() < 10 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert!(kept().contains("https://old.example/in\"") && !kept().contains("tiger"), "{}", kept());
-}
-
 /// So the version before wrote a bookmark whose history was removed.
 #[test]
 fn an_old_bookmark_that_came_over_and_was_never_opened_is_not_mine() {

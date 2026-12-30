@@ -23,7 +23,6 @@ pub use claude::Claude;
 pub use codex::Codex;
 pub use conversation::Conversation;
 pub use counted::{Reach, counts};
-pub use limits::{Key, who};
 pub use logs::{Are, GROK, Logs, Memo, Reads, Rows, Said, Talk, grok, grok_counts, priced_as};
 use nova_model::health::{Span, Used, Who};
 use nova_model::{
@@ -38,7 +37,7 @@ use std::{
     sync::Arc,
 };
 use tokio::sync::mpsc;
-pub use words::{Away, THEIRS, is_outside, opens_outside, talk_is_gone};
+pub use words::{Away, THEIRS, is_outside, opens_outside};
 
 pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -135,7 +134,7 @@ pub trait Agent: Send + Sync {
     }
 
     /// Whose plan that is, to know it again where another program spends it too.
-    fn who(&self, _key: Key) -> Later<'_, Option<Who>> {
+    fn who(&self) -> Later<'_, Option<Who>> {
         Box::pin(async { None })
     }
 

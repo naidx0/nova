@@ -45,14 +45,8 @@ impl Host {
     }
 
     fn welcome(self, id: HostId) -> Self {
-        let host = nova_model::Host {
-            id,
-            name: "test".into(),
-            system: "test".into(),
-            laptop: false,
-            made: None,
-            version: "0".into(),
-        };
+        let host =
+            nova_model::Host { id, name: "test".into(), system: "test".into(), laptop: false, version: "0".into() };
         let start = self.start;
         self.say(Down::Welcome { protocol: PROTOCOL, host, start, nova: ThingId(id.0) })
     }

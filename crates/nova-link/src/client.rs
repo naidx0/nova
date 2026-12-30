@@ -613,7 +613,6 @@ impl Kept {
             Down::Devices(_)
             | Down::Plans(_)
             | Down::Rights(_)
-            | Down::Freely(_)
             | Down::Jobs(_)
             | Down::Waits(_)
             | Down::Renewal(_)

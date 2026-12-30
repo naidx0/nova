@@ -686,8 +686,6 @@ pub enum Onto {
 #[serde(default)]
 pub(crate) struct Places {
     pub tabs: Vec<Tab>,
-    /// Where an open session stood when opened: true in its folder, false in Default.
-    pub in_folder: BTreeMap<ThingId, bool>,
     /// Nothing is the command centre.
     pub now: Option<TabId>,
     /// Every open tab, the last used one first, and the command centre among them.

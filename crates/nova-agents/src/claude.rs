@@ -2,7 +2,7 @@
 
 use crate::{
     Agent, Event, Help, Later, Session, Start,
-    limits::{Key, thousandths, who},
+    limits::{thousandths, who},
     logs::{self, Are, Logs},
     process::{Home, LOOK, Process, Program, find, home_of, place_of, signing},
     reads::{self, Read},
@@ -183,11 +183,11 @@ impl Agent for Claude {
         })
     }
 
-    fn who(&self, key: Key) -> Later<'_, Option<Who>> {
-        Box::pin(async move {
+    fn who(&self) -> Later<'_, Option<Who>> {
+        Box::pin(async {
             let it: Value =
                 serde_json::from_str(&self.found()?.print(&["auth", "status"], &env::temp_dir()).await?).ok()?;
-            who(key, &it["email"], &it["orgId"], &Value::Null)
+            who(&it["email"], &it["orgId"], &Value::Null)
         })
     }
 
@@ -306,7 +306,6 @@ impl Agent for Claude {
                 offers: start.offers,
                 rights: start.rights,
                 free: mode == FREE,
-                guarded: start.guarded,
                 plan_asked: self.plan_asked.clone(),
                 ..Speaks::default()
             };
@@ -378,8 +377,7 @@ const BEFORE: &str = "before";
 /// A page belongs beside the talk about it.
 const HERE: &str = "This would open another program. Nova shows pages itself: use the tool open of the server nova, with \
                     as \"tab\" or \"beside\".";
-/// It would use the person's own browser or their programs. The engine has the page in Nova for it. What is no browser is held
-/// here only where nobody sits, where others do, or where it only reads.
+/// It would use the person's own browser or their programs.
 const OUTSIDE: &str = "outside";
 /// Its command would open a page in another program.
 const COMMAND: &str = "command";
@@ -451,8 +449,6 @@ struct Speaks {
     rights: Rights,
     /// It was told to work without asking.
     free: bool,
-    /// Nobody is there, or others are.
-    guarded: bool,
     /// The person knows that there is no `Auto` here.
     no_auto: bool,
     /// What outside of Nova the person let it use in this turn.
@@ -635,9 +631,8 @@ impl Speak for Speaks {
             if yes {
                 self.lets.insert(who);
             }
-            let says = if yes { self.lets_on() } else { decides(false, "The person said no.") };
             for it in others.iter().chain([&request]) {
-                desk.send(reply(&it["request_id"], says.clone()));
+                desk.send(reply(&it["request_id"], decides(yes, "The person said no.")));
             }
             return;
         }
@@ -842,11 +837,6 @@ fn reply(id: &Value, response: Value) -> Value {
 }
 
 impl Speaks {
-    /// Nova has nothing against it. Where the person sits, whether it is asked is for its own program to say.
-    fn lets_on(&self) -> Value {
-        if self.guarded { decides(true, "") } else { json!({}) }
-    }
-
     /// Our prompt is in the turn this line is about. It repeats our number for it: as its own, or in the list of all
     /// that got into the turn.
     fn is_named(&self, line: &Value) -> bool {
@@ -859,7 +849,7 @@ impl Speaks {
         if id == OPEN {
             match text(&response["subtype"]) {
                 "success" => desk.ready(self.resume.clone(), None),
-                _ => desk.gone(Why::Failed(words::no_start(LABEL, text(&response["error"])))),
+                _ => desk.gone(Why::Failed(format!("{LABEL} did not start: {}", text(&response["error"])))),
             }
         } else if let Some(n) = id.strip_prefix(MODEL) {
             if n != self.models.to_string() {
@@ -958,31 +948,24 @@ impl Speaks {
         desk.asker = of.or_else(|| self.helpers.get(text(&request["agent_id"]))).cloned();
         if request["subtype"] == "hook_callback" && request["callback_id"] == OUTSIDE {
             let (who, text) = where_to(request);
-            if self.rights == Rights::Reads || self.guarded && self.lets.contains(&who) {
-                let no = || decides(false, "The person lets agents only read.");
-                return desk.send(reply(&id, if self.rights == Rights::Reads { no() } else { self.lets_on() }));
+            if self.rights == Rights::Reads || self.lets.contains(&who) {
+                let yes = self.rights != Rights::Reads;
+                return desk.send(reply(&id, decides(yes, "The person lets agents only read.")));
             }
-            let tool = Tool::Other(who.clone());
-            let site = words::site(&tool, &request["input"]["tool_input"]).map(|it| it.of(&request["tool_use_id"]));
-            if site.is_none() && !self.guarded {
-                return desk.send(reply(&id, self.lets_on()));
+            if let Some(others) = self.wants.get_mut(&who) {
+                return others.push(line);
             }
-            // Many steps of one thing need one yes. Where a page is to be is looked at for each.
-            if self.guarded {
-                if let Some(others) = self.wants.get_mut(&who) {
-                    return others.push(line);
-                }
-                self.wants.insert(who, vec![]);
-            }
+            self.wants.insert(who.clone(), vec![]);
             // Many tools for one thing: a yes is for all of them in this turn, or in this session.
-            desk.site = site;
+            let tool = Tool::Other(who);
+            desk.site = words::site(&tool, &request["input"]["tool_input"]).map(|it| it.of(&request["tool_use_id"]));
             let kind = AskKind::Permission { tool, target: String::new(), always: true };
             return desk.ask(
                 key(&id),
                 kind,
                 text,
                 "It is outside of Nova, with your own sign-ins.",
-                if self.guarded { Wants::Leave } else { Wants::Outside },
+                Wants::Outside,
                 line,
             );
         }
@@ -1013,8 +996,7 @@ impl Speaks {
         let why = [&request["decision_reason"], &request["input"]["description"]];
         let why = why.iter().find_map(|why| why.as_str()).unwrap_or_default().to_owned();
         let always = !list(&request["permission_suggestions"]).is_empty();
-        let wants = if request["tool_name"] == "ExitPlanMode" { Wants::Plan } else { Wants::Leave };
-        desk.leave(key(&id), about, always, &why, wants, line);
+        desk.permission(key(&id), about, always, &why, line);
     }
 
     fn streamed(&mut self, event: &Value, desk: &mut Desk) {

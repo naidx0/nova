@@ -650,8 +650,6 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     // The head of its folder says that name for all in it, and to be in no project is nothing to say.
     let said = place == Place::Group && nova.desk.thing(id).is_some_and(|it| it.group.is_none());
     let project = Some(entry.project).filter(|it| !said && *it != words::NO_PROJECT);
-    // With nothing before it the computer begins its line.
-    let alone = wants.is_none() && project.is_none() && !counts;
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
     let before = marks::listed(&[entry.name, state, waits.map_or("", |it| it.short), does]);
     let behind = marks::listed(&[&helpers, entry.project, entry.on, stays, &with]);
@@ -729,12 +727,12 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                 </span>
                 if lines != Lines::One {
                     <span class="works-in">
-                        if !alone { <span class="grows where-it-works">
+                        <span class="grows where-it-works">
                             if let Some(wants) = wants { <span class="wants fades">{wants}</span> }
                             else if let Some(name) = project { <span class="fades">{name}</span> }
                             if counts { <span class="how-many digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &helpers)}</span> }
-                        </span> }
-                        <span class="far" class:alone={alone}><i:{marks::computer(entry.made)}/>{&entry.nick}</span>
+                        </span>
+                        <span class="far"><i:{marks::computer(entry.laptop)}/>{&entry.nick}</span>
                     </span>
                 }
                 if lines == Lines::Three { <span class="does fades">if let Some(seen) = entry.seen { {|doc: &mut Document, at| marks::away(doc, at, seen)} } else if wants.is_some() { {project.unwrap_or_default()} } else { {says} }</span> }

@@ -253,6 +253,7 @@ impl Agent for Acp {
                 label: self.label.clone(),
                 mode,
                 rights: start.rights,
+                nods: mode.is_some() && start.rights == Rights::All,
                 open: opens(&self.name, &start.folder, tools.collect()),
                 resume: start.resume.clone(),
                 // The protocol has no place for it, so it goes before the first words of a new talk.
@@ -286,7 +287,8 @@ fn hello() -> Value {
 
 /// Two are told in the protocol what they may do: the mode in which they ask, the one in which they only read, where they
 /// have one that keeps to it, and the one in which their own check says what is asked. In the first they ask also when the
-/// person lets agents do all, and the engine says yes then. The mode in which nothing is asked is never used.
+/// person lets agents do all. Nova says yes then, but for what is outside of Nova. The mode in which nothing is asked is never
+/// used.
 fn modes(name: &str) -> Option<(&'static str, Option<&'static str>, &'static str)> {
     match name {
         // Its `plan` is a wish to its model and holds nothing back.
@@ -604,6 +606,9 @@ struct Speaks {
     mode: Option<&'static str>,
     held: bool,
     rights: Rights,
+    /// Nova says yes by itself, but for what is outside of Nova. What of that the person let it use in this turn.
+    nods: bool,
+    lets: HashSet<String>,
     open: Value,
     resume: Option<String>,
     about: Option<String>,
@@ -722,6 +727,11 @@ impl Speak for Speaks {
     fn answer(&mut self, request: Value, answer: Answer, desk: &mut Desk) {
         let options = ways(&request["params"]);
         let of_kind = |kind: &str| options.iter().find(|option| option["kind"] == kind);
+        if self.nods && matches!(answer, Answer::Allow | Answer::AllowAlways) {
+            let call = &request["params"]["toolCall"];
+            let whole = self.calls.get(text(&call["toolCallId"])).unwrap_or(call);
+            self.lets.extend(away(whole, desk).map(|call| words::may(&call.tool)));
+        }
         let option = match answer {
             Answer::Allow => of_kind("allow_once"),
             // Its own "always" may be for every talk and also for other windows. Nova remembers it for this one.
@@ -826,6 +836,11 @@ fn ways(params: &Value) -> Vec<Value> {
     list(&params["options"]).iter().filter(|option| !skips(option)).cloned().collect()
 }
 
+/// This call, when it works outside of Nova.
+fn away(call: &Value, desk: &Desk) -> Option<Call> {
+    Some(describe(call, desk)).filter(|call| call.tool.is_outside())
+}
+
 /// The address, when it is about a browser that is not Nova's.
 fn site(call: &Value, told: &Call) -> Option<words::Away> {
     let input = of_server(call).map_or(&call["rawInput"], |it| it.1);
@@ -928,6 +943,11 @@ impl Speaks {
         }
     }
 
+    /// Whether the person said yes to this already. What cannot be read is theirs to answer.
+    fn may(&self, call: &Call) -> bool {
+        !is_unknown(&call.tool) && (!call.tool.is_outside() || self.lets.contains(&words::may(&call.tool)))
+    }
+
     fn request(&mut self, method: &str, params: Value, sent: Sent, desk: &mut Desk) {
         self.next += 1;
         self.sent.insert(self.next, sent);
@@ -1023,16 +1043,10 @@ impl Speaks {
                 desk.who(false, vec![]);
             }
             return match sent {
-                Sent::Open if self.resume.is_some() && error["code"] != SIGN_IN => {
-                    let talk = self.resume.as_deref().unwrap_or_default();
-                    desk.gone(Why::Failed(if nova_model::other_account(&words) {
-                        words
-                    } else if words::no_such_talk(&words, talk) {
-                        format!("{} does not have this talk any more. Go on in a new session.", self.label)
-                    } else {
-                        format!("{} can't go on with this talk ({words}). Go on in a new session.", self.label)
-                    }))
-                }
+                Sent::Open if self.resume.is_some() && error["code"] != SIGN_IN => desk.gone(Why::Failed(format!(
+                    "{} can't go on with this talk ({words}). Go on in a new session.",
+                    self.label
+                ))),
                 Sent::Hello | Sent::Open => desk.gone(Why::Failed(words)),
                 Sent::Steer(key) => desk.steered(&key, false),
                 Sent::Shorten => {
@@ -1177,6 +1191,23 @@ impl Speaks {
                     let kind = AskKind::Choice { options, many: false, free: false };
                     let title = text(&params["toolCall"]["title"]).into();
                     desk.ask(key(&id), kind, title, &told.target, Wants::Leave, line);
+                } else if let Some(at) =
+                    words::opens_outside(&told.target).filter(|_| self.nods && told.tool == Tool::Run)
+                {
+                    // Who does everything without asking opens no other browser with a command either.
+                    desk.site = Some(at.of(&call["toolCallId"]));
+                    let tool = Tool::Other(words::THEIRS.into());
+                    let (title, why) = (words::may(&tool), told.target.clone());
+                    let kind = AskKind::Permission { tool, target: String::new(), always: false };
+                    desk.ask(key(&id), kind, title, &why, Wants::Outside, line);
+                } else if let Some(yes) = once().next().filter(|_| self.nods && self.may(&told)) {
+                    desk.send(chosen(&id, Some(&yes["optionId"])));
+                } else if self.nods && told.tool.is_outside() {
+                    // Many tools for one thing: a yes is for all of them in this turn, or in this session.
+                    let kind = AskKind::Permission { tool: told.tool.clone(), target: String::new(), always: true };
+                    let why = "It is outside of Nova, with your own sign-ins.";
+                    desk.site = site(&call, &told);
+                    desk.ask(key(&id), kind, words::may(&told.tool), why, Wants::Outside, line);
                 } else {
                     let title = match of_server(&call) {
                         Some((name, _)) if name.is_empty() => given(&call["rawInput"]),
@@ -1575,6 +1606,7 @@ impl Speaks {
             }
             desk.runs_on(&self.background);
         }
+        self.lets.clear();
         self.calls.clear();
         // Grok never tells it by itself. What stands in `usage` is the sum of all its questions in this turn.
         if let Some(used) = result["_meta"]["totalTokens"].as_u64()

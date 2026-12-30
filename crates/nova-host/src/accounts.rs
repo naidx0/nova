@@ -5,8 +5,7 @@
 //! limit, not a sign-in that is over, not a folder that is gone.
 
 use crate::{Host, decisions::clean, tools::refuse};
-use nova_agents::{Agent, Key};
-use nova_model::health::Who;
+use nova_agents::Agent;
 use nova_model::{
     ACCOUNT_LETTERS, Account, Accounts, AgentInfo, DoAccount, NoCode, Pick, ThingId, account_folder, account_key, gone,
     of_account, unnamed,
@@ -17,60 +16,10 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tokio::{sync::oneshot, task::JoinSet};
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 const ACCOUNTS: &str = "accounts";
-/// What this store makes the names of accounts into numbers with, once. It never leaves it.
-const KEY: &str = "accounts-key";
-/// With whom a talk was, as such numbers.
-const HEARD: &str = "talk-heard";
-
-/// A program had this talk with this sign-in. What it was called to go on with can be gone, and this still stands.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Heard {
-    run: Uuid,
-    /// Nothing: nobody could tell, or it was before Nova wrote that down.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    who: Option<Who>,
-    /// The person let it be told to `who`, and to nobody else. Without a name: as long as nobody can tell who is there.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    lets: bool,
-}
-
-impl Heard {
-    pub fn by(who: Option<Who>) -> Self {
-        Self { run: Uuid::new_v4(), who, lets: false }
-    }
-
-    pub fn lets(who: Option<Who>) -> Self {
-        Self { lets: true, ..Self::by(who) }
-    }
-}
-
-pub enum May {
-    Yes,
-    /// Nobody can tell, and its program has one sign-in at most.
-    Single,
-    Another,
-    Unknown,
-}
-
-pub fn heard(w: &Write, thing: ThingId, key: &str) -> Result<Option<Heard>> {
-    w.kept(HEARD, Uuid::new_v5(&thing.0, key.as_bytes()))
-}
-
-pub fn hears(w: &mut Write, thing: ThingId, key: &str, it: Option<&Heard>) -> Result<()> {
-    w.keep(HEARD, Uuid::new_v5(&thing.0, key.as_bytes()), it)
-}
-
-/// A talk from before Nova wrote that down was heard by somebody too.
-pub fn had(w: &mut Write, thing: ThingId, key: &str) -> Result<()> {
-    if w.talk(thing, key)? != (None, 0) && heard(w, thing, key)?.is_none() {
-        hears(w, thing, key, Some(&Heard::by(None)))?;
-    }
-    Ok(())
-}
 
 /// What the store keeps of one agent. Nobody who has one sign-in has any of it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -240,99 +189,6 @@ impl Host {
             Ok(Some(crate::lock(&self.accounts).entry(key.into()).or_insert(it).clone()))
         })
         .ok()?
-    }
-
-    /// Whether this talk may be told to whoever is signed in there now. What was said with one account is told to no other one
-    /// before the person says so, and where a program can have several, not knowing is no yes. With it, who is there now.
-    pub async fn may_tell(self: &Arc<Self>, thing: ThingId, key: &str, agent: &dyn Agent) -> (May, Option<Who>) {
-        let Ok(was) = self.write(Keep::Soon, |w| heard(w, thing, key)) else { return (May::Unknown, None) };
-        // It heard nothing of this yet.
-        let Some(was) = was else { return (May::Yes, None) };
-        if !self.has_several(key) {
-            return (May::Single, None);
-        }
-        let now = self.who_is_in(agent).await;
-        let may = match was.who.zip(now).and_then(|(was, now)| now.same(was)) {
-            _ if was.lets && was.who == now => May::Yes,
-            Some(true) => May::Yes,
-            Some(false) => May::Another,
-            None => May::Unknown,
-        };
-        (may, now)
-    }
-
-    /// Whether the person can have more than one sign-in there. The first one says so for all of them.
-    fn has_several(&self, key: &str) -> bool {
-        let first = self.agents.iter().find(|it| it.name() == of_account(key).0);
-        first.is_none_or(|it| it.at(Path::new("")).is_some())
-    }
-
-    /// Why this talk is not told anew before the person says so, and who is there.
-    pub async fn withholds(
-        self: &Arc<Self>,
-        thing: ThingId,
-        key: &str,
-        agent: &dyn Agent,
-    ) -> Option<(&'static str, Option<Who>)> {
-        match self.may_tell(thing, key, agent).await {
-            (May::Yes | May::Single, _) => None,
-            (May::Another, now) => Some((nova_model::ANOTHER_ACCOUNT, now)),
-            (May::Unknown, now) => Some((nova_model::WHICH_ACCOUNT, now)),
-        }
-    }
-
-    /// A program begins now. Who is signed in is asked beside it, and holds up nobody.
-    pub fn who_begins(self: &Arc<Self>, agent: &Arc<dyn Agent>) -> oneshot::Receiver<Option<Who>> {
-        let (tell, told) = oneshot::channel();
-        let (host, agent) = (self.clone(), agent.clone());
-        self.spawn(async move { _ = tell.send(host.who_is_in(&*agent).await) });
-        told
-    }
-
-    /// That program works with this talk. Whose it is counts only when the same one was there before and after it began, and
-    /// until that is known it is nobody's. `goes_on`: with its old session. One that was somebody else's is nobody's alone.
-    pub fn talks_as(
-        self: &Arc<Self>,
-        thing: ThingId,
-        key: &str,
-        agent: &Arc<dyn Agent>,
-        before: oneshot::Receiver<Option<Who>>,
-        goes_on: bool,
-    ) {
-        let new = Heard::by(None);
-        let was = self.write(Keep::Soon, |w| {
-            let was = heard(w, thing, key)?;
-            hears(w, thing, key, Some(&new))?;
-            Ok(was)
-        });
-        let theirs = was.ok().flatten().and_then(|it| it.who).filter(|_| goes_on);
-        let (host, key, agent, run) = (self.clone(), key.to_owned(), agent.clone(), new.run);
-        self.spawn(async move {
-            let Some(before) = before.await.ok().flatten() else { return };
-            let who = host.who_is_in(&*agent).await.filter(|it| *it == before);
-            let who = who.filter(|it| theirs.is_none_or(|was| it.same(was) == Some(true)));
-            _ = host.write(Keep::Soon, |w| {
-                // Another program may have it by now.
-                if who.is_none() || heard(w, thing, &key)?.is_none_or(|it| it.run != run) {
-                    return Ok(());
-                }
-                hears(w, thing, &key, Some(&Heard { who, ..new }))
-            });
-        });
-    }
-
-    pub async fn who_is_in(self: &Arc<Self>, agent: &dyn Agent) -> Option<Who> {
-        let key = self.write(Keep::Disk, |w| {
-            if let Some(key) = w.kept(KEY, Uuid::nil())? {
-                return Ok(key);
-            }
-            let key = [Uuid::new_v4(), Uuid::new_v4()];
-            w.keep(KEY, Uuid::nil(), Some(&key))?;
-            Ok(key)
-        });
-        let who = agent.who(Key::new(key.ok()?));
-        let who = async { tokio::time::timeout(crate::LOOK, who).await };
-        self.asking(agent, who).await.ok().flatten()
     }
 
     /// The same agent with the sign-in that is in use.

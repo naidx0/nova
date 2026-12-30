@@ -91,16 +91,6 @@ all! {
     a_film_over_the_whole_screen_is_seen_though_it_covers_the_window,
     a_film_in_the_small_picture_is_seen_though_its_page_is_not,
     of_large_pages_out_of_sight_only_the_last_one_stays,
-    nova_goes_on_when_the_system_ends_a_tab_that_sleeps,
-    nova_goes_on_when_the_system_ends_a_small_page_that_sleeps,
-    a_tab_in_front_whose_program_went_under_other_windows_loads_when_one_comes_back,
-    the_tabs_used_last_are_still_there_on_a_full_computer,
-    when_the_system_runs_out_one_tab_goes_before_it_is_asked_again,
-    a_tab_one_comes_back_to_goes_no_more,
-    of_two_windows_covered_at_once_the_page_of_the_last_one_stays_told_first,
-    of_two_windows_covered_at_once_the_page_of_the_last_one_stays_told_last,
-    a_window_that_never_had_the_keyboard_is_not_the_last_one,
-    tabs_that_share_a_program_weigh_as_much_as_that,
     a_page_that_is_kept_ready_is_made_before_its_program_begins,
     a_page_that_is_kept_ready_sleeps_and_rings_no_more,
     a_page_that_was_ready_is_like_any_other,
@@ -263,14 +253,14 @@ fn a_page_behind_does_not_fall_asleep_before_its_first_word() {
 /// address anew all the time and answers by a program of its own.
 fn a_tab_that_was_put_away_goes_where_it_is_sent() {
     let (_data, w) = world();
-    w.pages.has_memory(crate::world::full);
+    w.pages.has_room(|| false);
     let first = w.open_as(Profile::Mine, "/holds-on?worker");
     w.hears(first, &News::Title("has it".into()));
     let second = w.open_as(Profile::Mine, "/holds-on?store");
     let away = [first, second];
     away.iter().for_each(|page| w.hears(*page, &News::Asleep(true)));
     // They fall asleep after those, so those go first.
-    let others: Vec<_> = (0..6).map(|_| w.open_as(Profile::Mine, "/me")).collect();
+    let others: Vec<_> = (0..6).map(|_| w.open_as(ACCOUNT, "/me")).collect();
     others.iter().for_each(|page| w.hears(*page, &News::Asleep(true)));
     for (page, seen) in [(first, false), (second, true)] {
         w.clear();
@@ -1727,7 +1717,7 @@ fn a_page_that_dies_comes_back_and_one_that_keeps_dying_stays_down() {
 /// Where there is memory a tab that I go back to need not load, and when there is none any more the oldest go.
 fn with_memory_to_spare_every_tab_stays_as_it_is() {
     let (_data, w) = world();
-    w.pages.has_memory(crate::world::roomy);
+    w.pages.has_room(|| true);
     let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
     let tabs: Vec<_> = (0..8).map(|_| w.open_as(Profile::Mine, "/me")).collect();
     tabs.iter().for_each(|id| w.hears(*id, &News::Asleep(true)));
@@ -1740,7 +1730,7 @@ fn with_memory_to_spare_every_tab_stays_as_it_is() {
     w.hears(tabs[0], &News::Asleep(false));
     w.wait(Duration::from_millis(500));
     assert!(!w.heard(tabs[0], |n| matches!(n, News::Loading)), "it was still there");
-    w.pages.has_memory(crate::world::full);
+    w.pages.has_room(|| false);
     w.clear();
     w.pages.place(tabs[0], None);
     w.hears(tabs[0], &News::Asleep(true));
@@ -1750,7 +1740,7 @@ fn with_memory_to_spare_every_tab_stays_as_it_is() {
 
 fn a_file_on_the_way_back_of_a_page_that_was_put_away_keeps_to_its_folder() {
     let (_data, w) = world();
-    w.pages.has_memory(crate::world::full);
+    w.pages.has_room(|| false);
     let here = std::env::current_exe().expect("this program");
     let data = tempfile::tempdir_in(here.parent().expect("its folder")).expect("a folder");
     let work = data.path().join("work");
@@ -1767,7 +1757,7 @@ fn a_file_on_the_way_back_of_a_page_that_was_put_away_keeps_to_its_folder() {
     w.pages.go(id, &w.site.at("/one"));
     w.until("a page of the web", || says("/one"));
     w.hears(id, &News::Asleep(true));
-    let others: Vec<_> = (0..6).map(|_| w.open_as(Profile::Mine, "/me")).collect();
+    let others: Vec<_> = (0..6).map(|_| w.open_as(ACCOUNT, "/me")).collect();
     others.iter().for_each(|id| w.hears(*id, &News::Asleep(true)));
     w.clear();
     let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
@@ -1781,7 +1771,7 @@ fn a_file_on_the_way_back_of_a_page_that_was_put_away_keeps_to_its_folder() {
 
 fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
     let (_data, w) = world();
-    w.pages.has_memory(crate::world::full);
+    w.pages.has_room(|| false);
     let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
     let seat = |page| w.pages.place(page, room.place());
     let kept = w.open_as(Profile::Mine, "/words");
@@ -1793,7 +1783,7 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
     w.js(&room, "scrollTo(0, 1200)");
     w.wait(Duration::from_millis(300));
     w.pages.place(kept, None);
-    // The others are used after it, and the last three stay.
+    // Eviction follows sleep order, not the order in which the pages opened.
     w.hears(kept, &News::Asleep(true));
     let typed = w.open_as(Profile::Mine, "/count");
     seat(typed);
@@ -1803,7 +1793,7 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
     w.until("the letter", || w.js(&room, "document.querySelector('input').value") == "x");
     w.pages.keyboard(None);
     w.pages.place(typed, None);
-    let others: Vec<_> = (0..5).map(|_| w.open_as(Profile::Mine, "/me")).collect();
+    let others: Vec<_> = (0..5).map(|_| w.open_as(ACCOUNT, "/me")).collect();
     let asleep = |id| w.heard(id, |n| *n == News::Asleep(true));
     for id in [kept, typed].iter().chain(&others) {
         w.hears(*id, &News::Asleep(true));
@@ -1934,7 +1924,7 @@ fn a_page_in_a_window_that_nobody_sees_sleeps_and_is_there_at_once() {
 /// What a site writes into its own fields, what was sent, and what the person took away again is no reason.
 fn only_what_is_half_written_keeps_a_page_that_nobody_sees() {
     let (_data, w) = world();
-    w.pages.has_memory(crate::world::full);
+    w.pages.has_room(|| false);
     let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
     let none = NSEventModifierFlags::empty();
     let opens = |path: &str| {
@@ -1974,8 +1964,8 @@ fn only_what_is_half_written_keeps_a_page_that_nobody_sees() {
     leaves(half);
     let pages = [own, sent, emptied, half];
     pages.iter().for_each(|page| w.hears(*page, &News::Asleep(true)));
-    // With no room only the three that were used last stay.
-    let others: Vec<_> = (0..6).map(|_| w.open_as(Profile::Mine, "/me")).collect();
+    // With no room only the five that fell asleep last stay.
+    let others: Vec<_> = (0..6).map(|_| w.open_as(ACCOUNT, "/me")).collect();
     others.iter().for_each(|page| w.hears(*page, &News::Asleep(true)));
     w.wait(Duration::from_millis(500));
     let loads = |page| {
@@ -2071,235 +2061,24 @@ fn a_film_in_the_small_picture_is_seen_though_its_page_is_not() {
     is_seen_outside(sel!(_isPictureInPictureActive), 1, |w, page| w.pages.place(page, None), 19);
 }
 
-/// With little memory left the system ends the programs of tabs that sleep. Nova went down with the first one.
-fn nova_goes_on_when_the_system_ends_a_tab_that_sleeps() {
-    let (_data, w) = world();
-    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
-    let tab = w.open_as(Profile::Mine, "/count");
-    w.pages.place(tab, room.place());
-    w.wait(Duration::from_millis(500));
-    let program = program(&room);
-    w.pages.place(tab, None);
-    w.hears(tab, &News::Asleep(true));
-    w.clear();
-    World::end(program);
-    w.wait(Duration::from_secs(2));
-    w.pages.place(tab, room.place());
-    w.hears(tab, &News::Loaded { ok: true });
-    assert!(!w.heard(tab, |n| matches!(n, News::Died { .. })));
-}
-
-/// It has no address that could be loaded again, so whoever shows it hears that it is gone and shows its picture.
-fn nova_goes_on_when_the_system_ends_a_small_page_that_sleeps() {
-    let (_data, w) = world();
-    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
-    let page = w.pages.open(ACCOUNT, &shut_in(STEPS, "", &[], 640).expect("it is short"));
-    w.hears(page, &News::Loaded { ok: true });
-    w.pages.place(page, room.place());
-    w.wait(Duration::from_millis(500));
-    let program = program(&room);
-    w.pages.place(page, None);
-    w.hears(page, &News::Asleep(true));
-    w.clear();
-    World::end(program);
-    w.hears(page, &News::Died { words: "This page stopped.".into(), back: false });
-    w.pages.reload(page);
-    w.hears(page, &News::Loaded { ok: true });
-    w.pages.close(page);
-}
-
-/// With memory to spare a tab in front stays while the window is covered. Its program can go all the same.
-fn a_tab_in_front_whose_program_went_under_other_windows_loads_when_one_comes_back() {
-    let (_data, w) = world();
-    w.pages.has_memory(crate::world::roomy);
-    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
-    let tab = w.open_as(Profile::Mine, "/count");
-    w.pages.place(tab, room.place());
-    w.wait(Duration::from_millis(500));
-    let program = program(&room);
-    w.pages.covered(true);
-    w.hears(tab, &News::Asleep(true));
-    w.clear();
-    World::end(program);
-    w.wait(Duration::from_secs(2));
-    w.pages.covered(false);
-    w.hears(tab, &News::Loaded { ok: true });
-    assert_eq!(w.js(&room, "document.title"), "/count");
-}
-
-/// Somebody leaves a tab for a moment and comes back to it. With little memory free it was thrown out as soon as it slept.
-fn the_tabs_used_last_are_still_there_on_a_full_computer() {
-    let (_data, w) = world();
-    w.pages.has_memory(crate::world::full);
-    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
-    let tabs = [(); 3].map(|()| {
-        let tab = w.open_as(Profile::Mine, "/large");
-        w.pages.place(tab, room.place());
-        w.wait(Duration::from_millis(300));
-        w.pages.place(tab, None);
-        tab
-    });
-    tabs.iter().for_each(|tab| w.hears(*tab, &News::Asleep(true)));
-    w.wait(Duration::from_secs(1));
-    w.clear();
-    let loads = tabs.map(|tab| {
-        w.pages.place(tab, room.place());
-        w.hears(tab, &News::Asleep(false));
-        w.wait(Duration::from_millis(700));
-        w.pages.place(tab, None);
-        w.heard(tab, |n| matches!(n, News::Loading | News::Loaded { .. }))
-    });
-    assert_eq!(loads, [false; 3], "which of them had to load again");
-}
-
-/// Four tabs of the person that are left in one moment, so that they fall asleep together and each looks at the memory at the
-/// same time. Opened one after the other on a slow computer they do that seconds apart.
-fn left_together(w: &World, room: &Room) -> [PageId; 4] {
-    w.pages.has_memory(crate::world::roomy);
-    let tabs = [(); 4].map(|()| w.open_as(Profile::Mine, "/me"));
-    tabs.iter().for_each(|tab| w.pages.place(*tab, room.place()));
-    w.wait(Duration::from_millis(500));
-    w.clear();
-    tabs.iter().for_each(|tab| w.pages.place(*tab, None));
-    tabs.iter().for_each(|tab| w.hears(*tab, &News::Asleep(true)));
-    tabs
-}
-
-/// The system needs a moment to say that it has enough again. All but one went within that.
-fn when_the_system_runs_out_one_tab_goes_before_it_is_asked_again() {
-    let (_data, w) = world();
-    let tabs = left_together(&w, &Room::new(&w, [0.0, 0.0, 700.0, 500.0]));
-    w.pages.has_memory(crate::world::runs_out_for_a_moment);
-    w.until("a look at the memory", || crate::world::ran_out().is_some());
-    w.wait(Duration::from_secs(8));
-    let left = tabs.map(|tab| w.pages.weighs(tab).is_some());
-    assert_eq!(left.iter().filter(|it| !**it).count(), 1, "which of them are left: {left:?}");
-}
-
-/// It was the next one to go, and is the one used last now.
-fn a_tab_one_comes_back_to_goes_no_more() {
-    let (_data, w) = world();
-    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
-    let tabs = left_together(&w, &room);
-    w.pages.has_memory(crate::world::runs_out);
-    w.until("a look at the memory", || crate::world::ran_out().is_some());
-    w.wait(Duration::from_secs(1));
-    let next = tabs[1];
-    w.clear();
-    w.pages.place(next, room.place());
-    w.wait(Duration::from_millis(500));
-    w.pages.place(next, None);
-    w.hears(next, &News::Asleep(true));
-    w.wait(Duration::from_secs(12));
-    assert!(w.pages.weighs(next).is_some(), "its program was ended");
-    assert!(!w.heard(next, |n| matches!(n, News::Loading)), "it had to load again");
-}
-
-fn of_two_windows_covered_at_once_the_page_of_the_last_one_stays_told_first() {
-    covered_at_once(true, true);
-}
-
-fn of_two_windows_covered_at_once_the_page_of_the_last_one_stays_told_last() {
-    covered_at_once(false, true);
-}
-
-fn a_window_that_never_had_the_keyboard_is_not_the_last_one() {
-    covered_at_once(true, false);
-}
-
-/// The person went from one window to the other and back, and then something lies over both. Which of them hears that first
-/// says nothing. `first`: the one they were in last.
-/// `both`: they were in the other one too.
-fn covered_at_once(first: bool, both: bool) {
-    let (data, w) = world();
-    let other = World::new(data.path());
-    let (here, there) = (Room::new(&w, [0.0, 0.0, 700.0, 500.0]), Room::new(&other, [0.0, 0.0, 700.0, 500.0]));
-    let (last, left) = (w.open_as(Profile::Mine, "/me"), other.open_as(Profile::Mine, "/me"));
-    for (w, page, room) in [(&w, last, &here), (&other, left, &there)] {
-        w.pages.has_memory(crate::world::roomy);
-        w.pages.place(page, room.place());
-    }
-    w.wait(Duration::from_millis(500));
-    for it in [&other, &w].into_iter().skip(usize::from(!both)) {
-        it.pages.in_front(true);
-        it.pages.in_front(false);
-    }
-    let mut both = [&w, &other];
-    if !first {
-        both.reverse();
-    }
-    both.iter().for_each(|it| it.pages.covered(true));
-    other.hears(left, &News::Asleep(true));
-    w.hears(last, &News::Asleep(true));
-    both.iter().for_each(|it| it.pages.has_memory(crate::world::runs_out));
-    // One that was put away has no view any more.
-    w.until("one of them to go", || here.page().is_none() || there.page().is_none());
-    w.wait(Duration::from_secs(6));
-    let loads = |w: &World, page| {
-        w.clear();
-        w.pages.covered(false);
-        w.hears(page, &News::Asleep(false));
-        w.wait(Duration::from_millis(700));
-        w.heard(page, |n| matches!(n, News::Loading))
-    };
-    assert_eq!([loads(&w, last), loads(&other, left)], [false, true], "which of them had to load again");
-}
-
-/// A page and the windows it opened have one program. Its memory counted once for each of them.
-fn tabs_that_share_a_program_weigh_as_much_as_that() {
-    thread_local! { static ALL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
-    let (_data, w) = world();
-    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
-    let page = w.open_as(Profile::Mine, "/opens");
-    w.pages.place(page, room.place());
-    w.wait(Duration::from_millis(500));
-    w.pages.has_memory(crate::world::roomy);
-    let at =
-        w.js(&room, "(r => (r.x + 10) + ' ' + (r.y + 10))(document.querySelector('button').getBoundingClientRect())");
-    let (x, y) = at.split_once(' ').expect("two numbers");
-    let at = (x.parse().expect("a number"), y.parse().expect("a number"));
-    let opened = || {
-        let news = w.news.borrow();
-        news.iter().filter_map(|(_, n)| if let News::Opened { page, .. } = n { Some(*page) } else { None }).collect()
-    };
-    for n in 1..4 {
-        w.mouse(&room, NSEventType::LeftMouseDown, at);
-        w.mouse(&room, NSEventType::LeftMouseUp, at);
-        w.until("one more window", || {
-            let all: Vec<PageId> = opened();
-            all.len() == n
-        });
-        w.wait(Duration::from_millis(600));
-    }
-    let tabs: Vec<PageId> = std::iter::once(page).chain(opened()).collect();
-    // A quarter of it is two and a half times what the program has with all four in it.
-    let program = program(&room);
-    let before = crate::speed::weighs(program).expect("the program of all four");
-    ALL.set((before << 20) * 10);
-    w.pages.has_memory(|| Memory { all: ALL.get(), free: Free::Little });
-    w.pages.place(page, None);
-    tabs.iter().for_each(|tab| w.hears(*tab, &News::Asleep(true)));
-    w.wait(Duration::from_secs(2));
-    let after = crate::speed::weighs(program);
-    assert!(tabs.iter().all(|tab| w.pages.weighs(*tab).is_none()), "they do not share one");
-    w.clear();
-    for tab in &tabs {
-        w.pages.place(*tab, room.place());
-        w.hears(*tab, &News::Asleep(false));
-        w.wait(Duration::from_millis(700));
-        w.pages.place(*tab, None);
-    }
-    let loads: Vec<_> = tabs.iter().map(|tab| w.heard(*tab, |n| matches!(n, News::Loading))).collect();
-    assert_eq!(loads, [false; 4], "which of them had to load again; {before} MB awake, {after:?} MB asleep");
-}
-
-/// The tabs of the person stay, see below. Agents open more pages than anybody goes back to.
 fn of_large_pages_out_of_sight_only_the_last_one_stays() {
     let (_data, w) = world();
-    w.pages.has_memory(crate::world::roomy);
-    let pages: Vec<_> = (0..3).map(|_| w.open_as(ACCOUNT, "/large")).collect();
-    pages.iter().for_each(|page| w.hears(*page, &News::Asleep(true)));
-    let left = || pages.iter().filter(|page| w.pages.weighs(**page).is_some()).count();
+    w.pages.has_room(|| true);
+    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
+    let programs: Vec<_> = (0..3)
+        .map(|_| {
+            autoreleasepool(|_| {
+                let page = w.open_as(Profile::Mine, "/large");
+                w.pages.place(page, room.place());
+                w.until("the page in its room", || room.page().is_some());
+                let program = program(&room);
+                w.pages.place(page, None);
+                (page, program)
+            })
+        })
+        .collect();
+    programs.iter().for_each(|(page, _)| w.hears(*page, &News::Asleep(true)));
+    let left = || programs.iter().filter(|it| runs(it.1)).count();
     w.until("only one of them", || left() == 1);
 }
 
@@ -2336,9 +2115,9 @@ fn a_page_that_is_kept_ready_is_made_before_its_program_begins() {
 /// It has nothing that it could load again, so there is nothing to put away.
 fn a_page_that_is_kept_ready_sleeps_and_rings_no_more() {
     let (_data, w) = world();
-    w.pages.has_memory(|| {
+    w.pages.has_room(|| {
         ASKED.set(ASKED.get() + 1);
-        crate::world::roomy()
+        true
     });
     w.pages.warm();
     w.until("its sleep", || w.news.borrow().iter().any(|(_, n)| *n == News::Asleep(true)));
@@ -2930,7 +2709,7 @@ fn a_press_on_a_small_page_counts_before_it_is_there_and_it_stays_as_it_was_left
     assert!(w.heard(id, |n| *n == News::Focus(true)), "the window knows that the person is there");
     assert!(said().1.starts_with("Step 7 after "), "{:?}", said());
     // Nobody looks at it for long, and there is no memory to spare.
-    w.pages.has_memory(crate::world::full);
+    w.pages.has_room(|| false);
     w.pages.place(id, None);
     w.clear();
     w.until("it sleeps", || w.heard(id, |n| *n == News::Asleep(true)));

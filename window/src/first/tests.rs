@@ -360,23 +360,6 @@ fn what_one_writes_while_the_agent_comes_goes_as_soon_as_it_is_there() {
     s.until("the first answer, without another press", |s| s.says(".answer").contains("One"));
 }
 
-/// A link of Nova needs no agent, so it does not wait for one.
-#[test]
-fn a_link_of_nova_does_not_wait_for_the_agent_that_comes() {
-    let mut s = Screen::with(|data| {
-        std::fs::write(data.join("absent"), "").unwrap();
-        agents(data, &json!([{"name": "codex", "label": "Codex"}]));
-    });
-    s.until("the question", |s| !s.all(".minute-plan").is_empty());
-    s.press("#could-codex");
-    s.until("it runs", |s| minute(s)[0] == "Installing Codex");
-    s.run(200.0);
-    s.say("nova://abcdef");
-    s.run(200.0);
-    assert_eq!(s.window.nova.note(), Some(nova_desk::words::GONE_LINK));
-    assert!(!s.text().contains("Goes when"), "{}", s.text());
-}
-
 /// "Claude Code is ready", and not a word that a newer one is there. Only Connections said it. That Nova was tried with a later
 /// one, which an engine of before still says, makes none old. The engine brings the newer one, so nobody has to see a terminal.
 #[test]

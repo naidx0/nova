@@ -20,18 +20,6 @@ fn two(s: &mut Screen) {
     s.until("both", |s| s.all(".session").len() == 2);
 }
 
-/// One more, which works in a project.
-fn third_in_shop(s: &mut Screen) {
-    let place = s.folder().join("Shop");
-    std::fs::create_dir_all(&place).unwrap();
-    let shop = s.window.nova.act(|d| d.make_project(0, "Shop", Some(place.to_string_lossy().into_owned())));
-    s.press("#new-tab");
-    let new = s.window.nova.here().unwrap();
-    s.window.nova.act(|d| d.choose_project(new, shop));
-    s.say("say The third");
-    s.until("all three", |s| s.all(".session").len() == 3 && s.window.nova.desk.running().is_empty());
-}
-
 /// The host makes a name of a few words from what was said first. The card says all of that.
 #[test]
 fn the_card_says_all_of_what_a_session_was_asked_when_its_name_is_only_the_beginning() {
@@ -59,11 +47,10 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
     two(&mut s);
     let [one, other] = s.all(".session")[..] else { panic!() };
     let name = |s: &Screen, of| s.window.ui.text_content(s.window.ui.query_all(".name").unwrap()[of]);
-    // 0.8 s until 29 December, and that again on each: "a little bit delayed. When I'm searching or moving, it should be pretty fast".
     s.over(one);
-    s.run(250.0);
+    s.run(700.0);
     assert!(s.all("#about").is_empty(), "not while it only passes");
-    s.run(100.0);
+    s.run(200.0);
     assert_eq!(s.says(".about-name"), name(&s, 0));
     // Since 25 December a sign says what a line is, and no word does.
     // Nor is said twice what its line beside it says already: project and computer, unless its line is only its name.
@@ -81,15 +68,11 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
         rect(&mut s, node)
     });
     assert!(card.y == line.y && card.x > line.x + line.w, "{card:?} beside {line:?}");
-    // Who looks through the list has the next one at once, beside that one, also after a way over something else.
+    // On the next one it waits again, and stands beside that one.
     s.over(other);
-    s.run(17.0);
-    assert_eq!(s.says(".about-name"), name(&s, 1));
-    s.over(s.one("#foot"));
-    s.run(200.0);
+    s.run(700.0);
     assert!(s.all("#about").is_empty(), "{}", s.says(".about"));
-    s.over(other);
-    s.run(17.0);
+    s.run(200.0);
     assert_eq!(s.says(".about-name"), name(&s, 1));
     let (line, card) = (rect(&mut s, other), {
         let node = s.one("#about");
@@ -124,14 +107,8 @@ fn a_card_waits_until_the_pointer_lies_still() {
         s.run(100.0);
         assert!(s.all("#about").is_empty(), "after {step} steps");
     }
-    s.run(350.0);
+    s.run(800.0);
     assert_eq!(s.all("#about").len(), 1);
-    // Who was away for longer begins anew.
-    s.over(s.one("#foot"));
-    s.run(600.0);
-    s.over(one);
-    s.run(250.0);
-    assert!(s.all("#about").is_empty(), "it only passes again");
 }
 
 #[test]
@@ -188,87 +165,6 @@ fn a_session_says_in_which_folder_it_works_and_on_which_computer() {
     assert!(s.all(".works-in").is_empty());
 }
 
-/// A session in no project has nothing before its computer, which then begins the line, also under the pointer. Beside a
-/// project the computer ends it.
-#[test]
-fn the_computer_begins_the_line_where_no_project_does() {
-    let mut s = Screen::new();
-    s.asks_first();
-    two(&mut s);
-    third_in_shop(&mut s);
-    s.window.nova.act(|d| d.show_lines(Lines::Two));
-    s.over_nothing();
-    s.run(400.0);
-    s.still("list-both");
-    let mut seen = [0, 0];
-    for row in s.all(".session") {
-        let [name, end, far] = [".name", ".end", ".far"].map(|it| s.part(row, it));
-        let [name, end, at] = [name, end, far].map(|it| s.rect(it));
-        let shop = s.window.ui.text_content(row).contains("Shop");
-        seen[usize::from(shop)] += 1;
-        if shop {
-            assert!((at[0] + at[2] - end[0] - end[2]).abs() < 0.6, "beside a project it ends the line: {at:?} {end:?}");
-        } else {
-            assert!((at[0] - name[0]).abs() < 0.6, "it begins where the name does: {at:?} {name:?}");
-            s.over(row);
-            s.run(300.0);
-            let part = s.window.ui.node(far).style().computed.number(stencil_ui::css::Property::Opacity);
-            assert_eq!(part, Some(1.0), "nothing comes over it, so it stays");
-        }
-    }
-    assert_eq!(seen, [2, 1]);
-    // What it asks has the line first, and as long as it does the computer ends it here, too.
-    let row = s.all(".session").into_iter().find(|it| !s.window.ui.text_content(*it).contains("Shop")).unwrap();
-    s.press_with(s.part(row, ".name"), PointerButton::Primary);
-    s.say("ask rm -r old");
-    s.until("it asks", |s| !s.all(".session.asks .wants").is_empty());
-    s.over_nothing();
-    s.run(400.0);
-    let row = s.one(".session.asks");
-    assert!(!s.window.ui.text_content(row).contains("Shop"));
-    let ([x, _, wide, _], [end, _, w, _]) = (s.rect(s.part(row, ".far")), s.rect(s.part(row, ".end")));
-    assert!((x + wide - end - w).abs() < 0.6, "beside what it asks it ends the line");
-}
-
-/// The head of an opened folder says the project once. A session that rests in it has nothing before its computer, so that
-/// begins the line there, too, in one column: one that asks leaves the folder for Default, and there it ends the line.
-#[test]
-fn in_an_opened_folder_the_computer_begins_the_line_of_a_session_that_rests() {
-    let mut s = real();
-    s.window.nova.act(|d| {
-        d.show_lines(Lines::Two);
-        d.fold_group("Shop");
-    });
-    s.over_nothing();
-    s.run(400.0);
-    let rows = |s: &Screen| -> Vec<_> {
-        let all = s.all(".list .session").into_iter();
-        all.filter(|it| !s.window.ui.query_all_in(*it, "[id^='in-']").unwrap().is_empty()).collect()
-    };
-    let name = s.window.ui.text_content(s.part(rows(&s)[0], ".name"));
-    let mut asks = s.window.nova.desk.things().find(|it| it.is_thread() && it.name == name).unwrap().clone();
-    let link = if s.window.nova.desk.entry(asks.id).unwrap().laptop { nova_desk::HERE } else { "office" };
-    (asks.rev, asks.mark, asks.line) = (4, nova_model::Mark::Asks, "May I take the old key out?".into());
-    let changed = nova_model::Down::Rows { rev: 4, rows: vec![nova_model::Row::Thing(asks)], anew: false };
-    s.window.nova.act(|d| d.hear(link, changed));
-    s.run(600.0);
-    s.still("list-folder");
-    let asked = s.all(".list .session").into_iter().find(|it| s.window.ui.text_content(*it).contains("May I")).unwrap();
-    let rest = rows(&s);
-    assert!(rest.len() > 3 && !rest.contains(&asked), "it asks in Default");
-    let ([x, _, wide, _], [end, _, w, _]) = (s.rect(s.part(asked, ".far")), s.rect(s.part(asked, ".end")));
-    assert!((x + wide - end - w).abs() < 0.6, "beside what it asks it ends the line");
-    for row in rest {
-        let [name, far] = [".name", ".far"].map(|it| s.part(row, it));
-        let [name, at] = [name, far].map(|it| s.rect(it));
-        assert!((at[0] - name[0]).abs() < 0.6, "it begins where the name does: {at:?} {name:?}");
-        s.over(row);
-        s.run(300.0);
-        let part = s.window.ui.node(far).style().computed.number(stencil_ui::css::Property::Opacity);
-        assert_eq!(part, Some(1.0), "nothing comes over it, so it stays");
-    }
-}
-
 /// Its agent works in a folder that is no project yet. One press makes it one, and the session is in it.
 #[test]
 fn a_session_goes_by_one_press_into_the_project_of_the_folder_that_it_works_in() {
@@ -312,7 +208,14 @@ fn a_session_goes_by_one_press_into_the_project_of_the_folder_that_it_works_in()
 fn no_word_of_a_session_is_under_what_one_can_do_with_it() {
     let mut s = Screen::new();
     two(&mut s);
-    third_in_shop(&mut s);
+    let place = s.folder().join("Shop");
+    std::fs::create_dir_all(&place).unwrap();
+    let shop = s.window.nova.act(|d| d.make_project(0, "Shop", Some(place.to_string_lossy().into_owned())));
+    s.press("#new-tab");
+    let new = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| d.choose_project(new, shop));
+    s.say("say The third");
+    s.until("all three", |s| s.all(".session").len() == 3 && s.window.nova.desk.running().is_empty());
     let mut wrong = vec![];
     for (lines, count) in [(Lines::One, 1), (Lines::Two, 2), (Lines::Three, 3)] {
         s.window.nova.act(|d| d.show_lines(lines));
@@ -339,47 +242,13 @@ fn no_word_of_a_session_is_under_what_one_can_do_with_it() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The computer that begins its line is read whole beside what one can do, or it goes whole: also the widest name in the
-/// narrowest list.
-#[test]
-fn under_the_pointer_the_name_of_a_computer_is_never_cut() {
-    let mut s = Screen::new();
-    two(&mut s);
-    let name = "W".repeat(nova_model::NICK);
-    s.window.nova.act(|d| d.call(0, &name));
-    s.until("its name", |s| s.each(".session .far").iter().all(|it| *it == name));
-    let mut stays = vec![];
-    for wide in [200.0, 240.0, 271.0, 272.0, 352.0] {
-        s.over_nothing();
-        let grip = s.one(".beside-list .divider");
-        let ([x, _, w, _], at) = (s.rect(s.one(".left")), s.middle(grip));
-        s.pulls(at, (at.0 + wide - x - w, at.1));
-        s.run(300.0);
-        let [x, _, w, _] = s.rect(s.one(".left"));
-        assert_eq!(x + w, wide);
-        let row = s.all(".session")[0];
-        s.over(row);
-        s.run(300.0);
-        let (line, far) = (s.part(row, ".works-in"), s.part(row, ".far.alone"));
-        let ([x, _, w, _], [from, _, long, _]) = (s.rect(line), s.rect(far));
-        let seen = s.window.ui.node(far).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
-        // The line begins to fade 68 before its end.
-        let whole = from + long <= x + w - 68.0;
-        assert!(seen == 0.0 || whole, "{wide}: it ends at {}, the line fades from {}", from + long, x + w - 68.0);
-        stays.push(seen == 1.0);
-    }
-    assert_eq!(stays, [false, false, false, true, true], "it stays in a list as wide as it comes");
-}
-
 /// Beside a short project its sign stood alone, without the name of the computer.
 #[test]
 fn under_the_pointer_nothing_is_left_of_the_computer() {
     let mut s = Screen::new();
     two(&mut s);
-    third_in_shop(&mut s);
-    s.over_nothing();
-    let row = s.all(".session").into_iter().find(|it| s.window.ui.text_content(*it).contains("Shop")).unwrap();
-    let far = s.part(row, ".far");
+    let row = s.all(".session")[0];
+    let far = s.window.ui.query_all_in(row, ".far").unwrap()[0];
     let seen =
         |s: &Screen| s.window.ui.node(far).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
     assert_eq!(seen(&s), 1.0);
@@ -400,7 +269,6 @@ fn a_line_is_as_many_whole_points_as_fit_and_words_never_stand_on_half_a_one() {
 #[test]
 fn a_long_name_has_faded_away_before_what_stands_at_the_end() {
     let mut s = Screen::new();
-    s.asks_first();
     let long = "say Sort the pictures of the last ten years by the place where each of them was taken";
     for (more, light) in [("\nask touch a.txt", "asks"), ("\nfail It broke", "wrong"), ("", "read")] {
         s.press("#new-tab");
@@ -821,7 +689,6 @@ fn how_a_session_stands_has_its_sign_and_one_that_was_read_has_none() {
 fn the_ring_becomes_the_sign_in_one_short_move() {
     for calm in [false, true] {
         let mut s = Screen::new();
-        s.asks_first();
         s.window.ui.reduced_motion = calm;
         s.say("ask rm -r old");
         s.until("it asks", |s| !s.all(".session.asks.turned .end .ico").is_empty());
@@ -889,7 +756,6 @@ fn a_session_that_i_stopped_says_so_until_its_next_message() {
 #[test]
 fn a_row_that_is_my_turn_says_the_thing_itself_and_the_project_is_back_once_it_is_read() {
     let mut s = Screen::new();
-    s.asks_first();
     let mut all = vec![];
     for (name, does) in [
         ("Old builds", "ask rm -r builds/2025"),
@@ -947,7 +813,6 @@ fn a_row_that_is_my_turn_says_the_thing_itself_and_the_project_is_back_once_it_i
 #[test]
 fn a_session_that_needs_me_says_what_for_on_its_card() {
     let mut s = Screen::new();
-    s.asks_first();
     for (words, whole) in [("ask rm -r old", "rm -r old"), ("choose Red, Blue", "Which one?")] {
         s.press("#new-tab");
         s.say(words);
@@ -1108,7 +973,6 @@ fn a_thousand_waiting_sessions_take_one_screen_on_the_left() {
                     name: "Studio".into(),
                     system: "macos".into(),
                     laptop: false,
-                    made: None,
                     version: "1".into(),
                 },
                 start: StartId::new(),
@@ -1199,7 +1063,6 @@ fn pictures_of_twelve_names() {
                     name: "Studio".into(),
                     system: "macos".into(),
                     laptop: false,
-                    made: None,
                     version: "1".into(),
                 },
                 start: StartId::new(),
@@ -1439,9 +1302,9 @@ fn a_tile_says_who_it_is_soon_and_settings_make_it_slim_and_whole() {
     let named = attr(&s, s.all(".session .what")[0], "aria-label");
     let (x, y) = s.middle(tile);
     s.does(stencil_ui::InputEvent::PointerMove { x, y, pointer: Default::default(), mods: Modifiers::default() });
-    s.run(250.0);
+    s.run(500.0);
     assert!(s.all("#about").is_empty(), "not while it only passes");
-    s.run(100.0);
+    s.run(200.0);
     assert!(!s.says(".about-name").is_empty() && named.starts_with(&s.says(".about-name")), "{named}");
     assert_eq!(s.each(".about-says")[..2], ["No project", "MacBook Pro"], "what a tile leaves out");
     let card = s.rect(s.one("#about"));
@@ -1644,7 +1507,6 @@ fn with(count: i64, more: impl Fn(i64, &mut nova_model::Thing)) -> Screen {
             name: "Studio".into(),
             system: "macos".into(),
             laptop: false,
-            made: None,
             version: "1".into(),
         };
         d.hear("other", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
@@ -1921,7 +1783,6 @@ fn real() -> Screen {
                     name: "DESKTOP-4Q7RT21".into(),
                     system: "windows".into(),
                     laptop: false,
-                    made: None,
                     version: "1".into(),
                 },
                 start: StartId::new(),
@@ -2034,13 +1895,7 @@ fn every_session_says_where_it_runs_in_one_column_and_all_words_begin_at_one_pla
     s.until("it is pinned", |s| !s.all(".pins").is_empty());
     s.run(400.0);
     let rows = s.all(".list .session");
-    // Which one is too many, and whether it is on its way out.
-    let told = || {
-        let ui = &s.window.ui;
-        let bye = |it: &NodeId| ui.closest(*it, ".bye").is_some();
-        rows.iter().map(|it| (bye(it), ui.text_content(*it))).collect::<Vec<_>>()
-    };
-    assert_eq!(rows.len(), 30, "{:#?}\n{:?}", told(), s.window.nova.desk.left());
+    assert_eq!(rows.len(), 30);
     let head = s.all("#default span")[0];
     let head = s.rect(head)[0];
     let mut seen = std::collections::BTreeMap::new();
@@ -2054,8 +1909,6 @@ fn every_session_says_where_it_runs_in_one_column_and_all_words_begin_at_one_pla
                 continue;
             };
             let [x, _, w, _] = s.rect(node);
-            // With nothing before it on its line the computer stands where the others begin.
-            let ends = ends && (of != ".far" || !s.window.ui.query_all_in(row, ".where-it-works").unwrap().is_empty());
             let (is, want) = if ends { (x + w, 252.0) } else { (x, head + 16.0) };
             assert!((is - want).abs() < 0.6, "{of} of {:?}: {is}, not {want}", s.window.ui.text_content(row));
         }
@@ -2063,7 +1916,7 @@ fn every_session_says_where_it_runs_in_one_column_and_all_words_begin_at_one_pla
         assert_eq!(s.window.ui.query_all_in(far, ".ico").unwrap().len(), 1);
         *seen.entry(s.window.ui.text_content(far)).or_insert(0) += 1;
     }
-    assert_eq!(seen, [("MacBook".into(), 15), ("Desktop".into(), 15)].into());
+    assert_eq!(seen, [("MacBook".into(), 15), ("PC".into(), 15)].into());
     // Whoever hears it gets the whole name.
     let heard: Vec<_> = s
         .all(".session .what")
@@ -2311,117 +2164,4 @@ fn the_arrow_of_a_group_lands_with_its_fold() {
     let (turned, unrolled) = (lands(&turns), lands(&goes));
     assert!(turned > 2 && unrolled > 2, "both move: {turns:?} {goes:?}");
     assert!(turned.abs_diff(unrolled) <= 1, "{turned} and {unrolled} pictures: {turns:?} {goes:?}");
-}
-
-/// Compare the same scroll path at 120 Hz. Record work through GPU completion, without image readback.
-#[test]
-#[cfg(target_os = "macos")]
-#[ignore = "measure on a quiet Mac with NOVA_PICTURES"]
-fn cost_of_scrolling_under_menus() {
-    use std::time::{Duration, Instant};
-    let cpu = || {
-        let got = std::process::Command::new("ps")
-            .args(["-o", "cputime=", "-p", &std::process::id().to_string()])
-            .output()
-            .unwrap();
-        assert!(got.status.success());
-        String::from_utf8(got.stdout)
-            .unwrap()
-            .trim()
-            .split(':')
-            .fold(0.0, |sum, part| sum * 60.0 + part.parse::<f64>().unwrap())
-    };
-    let old =
-        ":root.clear { --pop-fill: rgb(76 76 76 / 40%); --pop-filter: blur(44px) saturate(0.5) brightness(0.34); }";
-    let mut data = String::from("scene,filter,round,frame,work_ms,draw_ms,total_ms,cpu_batch_s,wall_batch_s\n");
-    for (scene, scroll, menu) in [("answer", ".talk-scroll", ".names"), ("list", ".list", ".pop")] {
-        let mut s = if scene == "list" { with(120, |_, it| it.mark = nova_model::Mark::Asks) } else { Screen::new() };
-        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-        s.window.rate.screen = 120.0;
-        if scene == "answer" {
-            let line = "The second press now shows the receipt from the first charge.\\n\\n";
-            s.say(&format!("say {}\nhold", line.repeat(100)));
-            s.until("a long answer", |s| s.says(".answer").len() > 5000 && !s.all(".talk-now").is_empty());
-            s.run(600.0);
-            s.types("/");
-        } else {
-            s.until("waiting sessions", |s| s.window.nova.desk.needs().len() == 120);
-            s.press("#control");
-            s.run(600.0);
-            super::change::list(&mut s.window.nova, super::Under::Point(32.0, 160.0));
-        }
-        s.run(600.0);
-        let node = s.one(scroll);
-        let top = s.window.ui.max_scroll(node).y;
-        assert!(top >= 1300.0, "{scene} has {top}");
-        let mut positions = Vec::new();
-        // Run one complete path before recording the six alternating batches.
-        for round in 0..=6 {
-            let before = (round + usize::from(scene == "list")) % 2 == 0;
-            let filter = if before { "old" } else { "new" };
-            s.window.ui.add_sheet(
-                "comparison",
-                if before {
-                    old
-                } else {
-                    ":root.clear { --pop-fill: rgb(255 255 255 / 3.5%); --pop-filter: blur(8px) nova-glass(); }"
-                },
-            );
-            s.run(400.0);
-            let (fill, blur) = crate::glass_tests::glass(&s, s.one(menu));
-            assert!(blur && (fill > 0.3) == before, "{scene} {filter} {fill}");
-            let mut frame = |s: &mut Screen, n: usize| {
-                // Row anchoring adjusts the requested position. Compare the actual
-                // path across filters and require motion in every rendered frame.
-                let previous = s.window.ui.node(node).scroll.y;
-                let offset = (n + 80).rem_euclid(100).abs_diff(50) as f32 * 12.0 + 100.0;
-                let y = if scene == "answer" { top - offset } else { offset };
-                let m = s.moment_of(|s| s.window.ui.scroll_to(node, 0.0, y, stencil_ui::ScrollBehavior::Instant));
-                assert!(
-                    m.drawn && (s.window.ui.node(node).scroll.y - previous) * (y - previous).signum() >= 1.0,
-                    "{scene} {n} wanted {y}, got {}, drawn {}",
-                    s.window.ui.node(node).scroll.y,
-                    m.drawn
-                );
-                let actual = s.window.ui.node(node).scroll.y;
-                if round == 1 {
-                    positions.push(actual);
-                } else if round > 1 {
-                    assert_eq!(actual, positions[n], "{scene} {round} {n}");
-                }
-                (m.works, m.draws)
-            };
-            s.window.ui.scroll_to(
-                node,
-                0.0,
-                if scene == "answer" { top - 448.0 } else { 448.0 },
-                stencil_ui::ScrollBehavior::Instant,
-            );
-            s.run(200.0);
-            if round == 0 {
-                for n in 0..120 {
-                    frame(&mut s, n);
-                }
-                continue;
-            }
-            for n in 0..20 {
-                frame(&mut s, n);
-            }
-            let mut samples = Vec::with_capacity(100);
-            let had = cpu();
-            let start = Instant::now();
-            for n in 0..100 {
-                let one = Instant::now();
-                samples.push(frame(&mut s, n + 20));
-                std::thread::sleep(Duration::from_secs_f64(1.0 / 120.0).saturating_sub(one.elapsed()));
-            }
-            let wall = start.elapsed().as_secs_f64();
-            let used = cpu() - had;
-            assert_eq!(s.all(menu).len(), 1);
-            for (n, (work, draw)) in samples.into_iter().enumerate() {
-                data.push_str(&format!("{scene},{filter},{round},{n},{work},{draw},{},{used},{wall}\n", work + draw));
-            }
-            crate::tests::notes("menu-cost", &data);
-        }
-    }
 }

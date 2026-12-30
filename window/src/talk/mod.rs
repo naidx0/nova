@@ -898,6 +898,10 @@ impl Area for Talk {
         if let Some(it) = self.waits.filter(|it| doc.is_attached(*it)) {
             waits::moves(doc, it);
         }
+        // The fade behind the line ends at the line even while the glass is rolling up.
+        if self.view.is_some() {
+            doc.style(self.dock).var("--line-high", &format!("{dock}px"));
+        }
         let room = question + view + if self.kept { FLOATS * part } else { 0.0 };
         // While it thinks what stands over that place changes too: a step goes into its line. None of it comes down, also not
         // when the first words of its answer turn out lower than they were taken to be.

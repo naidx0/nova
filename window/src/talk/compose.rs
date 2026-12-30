@@ -1,7 +1,7 @@
 //! The box: one calm surface with the words and below them what goes with them. Above it only words float.
 
 use nova_desk::went::{Lies, about_of};
-use nova_desk::{Computer, Leads, Round, Shape, View, words};
+use nova_desk::{Leads, Round, Shape, View, words};
 use nova_model::{Along, Answer, AskId, How, Letter, ThingId, begins_large, rooms::May, routines, tools::ROUTINE};
 use stencil_kit::MenuItem;
 use stencil_ui::input::FieldIdentity;
@@ -98,9 +98,8 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     if inside {
         return looks_on(doc, dock, nova, thing, asked);
     }
-    let footer = !new && among.is_none() && !said;
     ui!(retain doc, dock =>
-        <div class="dock-in" class:talk-footer={footer} class:no-agent={first.is_some()} class:writes-on={first.as_ref().is_some_and(|it| it.writes())}
+        <div class="dock-in" class:no-agent={first.is_some()} class:writes-on={first.as_ref().is_some_and(|it| it.writes())}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| if !new && !said { float::asks(doc, ev, foot::chooses) }}>
         if first.is_none() && crate::files::kept::of(nova, thing).is_some() { {|doc: &mut Document, at| crate::files::kept::pill(doc, at, nova, thing)} }
         if let Some(it) = &first { <div class="minute">{|doc: &mut Document, at| crate::first::draw(doc, at, nova, thing, it)}</div>
@@ -120,7 +119,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             {|doc: &mut Document, at| waits::draw(doc, at, nova, thing)}
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
         </div>
-        <div id={format!("paper-{thing}")} class="box glass" class:box-asks={(asked.open() || plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
+        <div id={format!("paper-{thing}")} class="box" class:box-asks={(asked.open() || plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
             // Enter on a button in it is no press on the paper: a menu that closes gives the keyboard back to that button.
             let root = doc.root();
             if !doc.has_class(root, "by-key") { focus(doc, &box_id(thing)); }
@@ -280,9 +279,9 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         <button id={format!("project-{thing}")} class="icon mid with-tool" aria-haspopup="dialog" title="Choose a project" aria-label="Choose a project"
                             on:click={press(move |n| super::projects::choose(n, thing, format!("project-{thing}")))}><i:{Icon::Folder}/></button>
                     }
-                    if let Some((name, it)) = computer(nova, thing) {
-                        <button id={format!("computer-{thing}")} class="act bare word-computer" aria-haspopup="menu" title={it.name} aria-label={format!("Computer {name}")}
-                            on:click={press(move |n| super::projects::computers(n, thing))}><i:{marks::computer(it.made)}/><span class="fades">{name}</span></button>
+                    if nova.desk.own_computers().len() > 1 && let Some(it) = nova.desk.computer_for(thing) {
+                        <button id={format!("computer-{thing}")} class="act bare word-computer" aria-haspopup="menu" title={it.name} aria-label={format!("Computer {}", it.name)}
+                            on:click={press(move |n| super::projects::computers(n, thing))}><i:{marks::computer(it.laptop)} class="small"/><span class="fades">{it.name}</span></button>
                     }
                 }
                 {|doc: &mut Document, at| reach::along(doc, at, nova, thing)}
@@ -311,7 +310,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                 {|doc: &mut Document, at| round(doc, at, thing, if paper.works && button == Round::Send { Round::Stop } else { button }, answers, button == Round::Rests && shown::picks::open(nova, thing))}
             </div>}
         </div>
-        if footer { {|doc: &mut Document, at| foot::under(doc, at, nova, thing)} }
+        if !new && among.is_none() && nova.desk.nova() != Some(thing) { {|doc: &mut Document, at| foot::under(doc, at, nova, thing)} }
         if new && !asked.open() && first.is_none() {
             if nova.desk.nobody(thing) && !page {
                 <p class="nobody-there">"Sign in to an agent there first"</p>
@@ -329,14 +328,6 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
 
 pub fn said_routine(files: &[String]) -> bool {
     files.iter().any(|it| it == ROUTINE)
-}
-
-/// The computer that a new one would be on, with its word. With one of them there is nothing to say.
-fn computer(nova: &Nova, thing: ThingId) -> Option<(String, Computer<'_>)> {
-    let own = nova.desk.own_computers();
-    let now = nova.desk.computer_for(thing).filter(|_| own.len() > 1)?;
-    let at = own.iter().find(|it| it.1.road == now.road)?.0;
-    Some((nova.desk.nick(at), now))
 }
 
 /// It sends, has our cells until the agent gives a sign, and then stops. It never moves. `below`: another button is the white
@@ -560,7 +551,7 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             }
         </div>
         <div class="over-box">{|doc: &mut Document, at| { place = asked.draw(doc, at, nova, thing); place }}</div>
-        <div id={format!("paper-{thing}")} class="box glass looks-on" class:box-asks={asked.open()}>
+        <div id={format!("paper-{thing}")} class="box looks-on" class:box-asks={asked.open()}>
             <div ref={&mut places.edge} class="edge-place"></div>
             <div class="writes">
                 <textarea ref={&mut places.field} id={box_id(thing)} class="field" rows="1" placeholder={format!(" {hint}")} aria-label={called} disabled={from.is_none()}
@@ -694,7 +685,7 @@ pub fn send_as(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>, how: Opt
     {
         return give.answer(nova, Answer::Words(paper.text.trim().into()));
     }
-    if !paper.text.trim().is_empty() && fresh::link(nova, thing).is_none() && crate::first::holds(nova, thing) {
+    if !paper.text.trim().is_empty() && crate::first::holds(nova, thing) {
         return;
     }
     if fresh::goes(nova, thing) || over::takes_along(nova, thing, how) || !given::are_there(nova, thing, how) {

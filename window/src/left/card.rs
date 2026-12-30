@@ -12,9 +12,11 @@ use crate::press::soon;
 use crate::start::Icon;
 
 /// The pointer lies still for so many seconds before it comes: one that goes through the list brings none.
-const AFTER: f64 = 0.3;
-/// So long after it went from one session it comes at the next at once: the person looks through them.
-const NEXT: f64 = 0.4;
+const AFTER: f64 = 0.8;
+/// And beside letters, which say less than a name.
+const SOON: f64 = 0.6;
+/// So long after it went from one of the letters it comes at the next at once.
+const NEXT: f64 = 0.15;
 /// It stays so far away from the line at the bottom.
 const FREE: f32 = 8.0;
 
@@ -32,15 +34,19 @@ pub fn over(nova: &mut Nova, id: ThingId, line: String) {
     if moving::is_held(nova) {
         return away(nova);
     }
-    let clock = nova.clock;
+    let (clock, after, slim) = (nova.clock, after(nova), nova.slim());
     let it = nova.my::<Rests>();
-    it.said = it.said && (it.on.is_some() || clock - it.due < NEXT);
-    (it.on, it.due) = (Some((id, line)), clock + AFTER);
+    it.said = it.said && slim && (it.on.is_some() || clock - it.due < NEXT);
+    (it.on, it.due) = (Some((id, line)), clock + after);
+}
+
+fn after(nova: &Nova) -> f64 {
+    if nova.slim() { SOON } else { AFTER }
 }
 
 /// It moves on the same one. That draws nothing.
 pub fn moved(nova: &mut Nova) {
-    let due = nova.clock + AFTER;
+    let due = nova.clock + after(nova);
     if nova.see::<Rests>().on.is_some() && !nova.see::<Rests>().said {
         nova.quiet::<Rests>().due = due;
     }
@@ -103,7 +109,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                         let maker = nova.desk.pick_of(it.id).map_or(Icon::MessageSquare, |it| marks::agent(&it.agent));
                         // Its sign says what a fact is, so none has a word for that. What the line beside it says is not said twice; letters say none of it.
                         let (project, on) = if nova.slim() || nova.desk.lines() == Lines::One { (it.project, it.on) } else { ("", "") };
-                        let facts = [(Icon::Asks, wants), (Icon::Folder, project), (marks::computer(it.made), on), (maker, &*model), (Icon::Users, &*helpers), (Icon::Diff, &*wrote)];
+                        let facts = [(Icon::Asks, wants), (Icon::Folder, project), (marks::computer(it.laptop), on), (maker, &*model), (Icon::Users, &*helpers), (Icon::Diff, &*wrote)];
                         ui!(retain doc, at =>
                             <div>
                                 <p class="about-name">{it.name}</p>

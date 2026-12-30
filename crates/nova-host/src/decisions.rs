@@ -95,9 +95,6 @@ struct Behind {
     /// does not know this, only sends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     update: Option<trouble::Stopped>,
-    /// The second choice tells the whole talk again, to whoever is signed in there now.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    anew: Option<trouble::Anew>,
     /// What each choice does, in their order.
     deeds: Vec<Deed>,
     /// The person took back what a rule decided, so no rule decides it again.
@@ -282,9 +279,6 @@ fn follow(w: &mut Write, id: DecisionId, source: &str, behind: &mut Behind, choi
     if let Some(it) = behind.update.as_ref().filter(|_| choice == 0) {
         return trouble::updates(w, it);
     }
-    if let Some(it) = behind.anew.as_ref().filter(|_| choice == 1) {
-        it.tells(w)?;
-    }
     match behind.deeds.get_mut(choice as usize) {
         None | Some(Deed::Nothing | Deed::Where { .. }) => Ok(()),
         Some(Deed::Resume) => trouble::retry(w, id, behind),
@@ -320,9 +314,6 @@ pub fn undo(w: &mut Write, id: DecisionId) -> Result<acts::Then> {
         return ask_again(w, ask);
     }
     let choice = if let Decided::Chosen { choice, .. } = it.state { Some(choice) } else { behind.chose };
-    if let Some(it) = behind.anew.as_ref().filter(|_| choice == Some(1)) {
-        it.back(w)?;
-    }
     match choice.and_then(|choice| behind.deeds.get(choice as usize)) {
         // It went on since, so there is nothing to ask any more.
         Some(Deed::Nothing) if it.source == trouble::SOURCE && !trouble::stands(w, &it)? => {
@@ -582,7 +573,7 @@ pub fn calms(w: &mut Write, routine: RoutineId) -> Result<()> {
     trouble::pass(w, routine.went_wrong())
 }
 
-pub use trouble::{chose, needs_newer, plain, refuses, refuses_no_more, stopped, went_well};
+pub use trouble::{chose, needs_newer, plain, stopped, went_well};
 
 /// After every write, under its lock: whether there is something to do here.
 pub fn heard(host: &Host, news: &News) {

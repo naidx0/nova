@@ -76,8 +76,10 @@
 /* What a key does is there with the next picture (`listen` in press.rs). */
 :root.by-key { --comes: 0ms; --goes: 0ms; --unrolls: 0ms; --row: 0ms; }
 
-/* WebKit draws below the window, so the system blurs that page and it needs its own tint. */
-:root.clear { --pop-fill: rgb(255 255 255 / 3.5%); --pop-filter: blur(8px) nova-glass(); --pop-over-web: rgb(38 38 38 / 70%); --call-fill: var(--pop-fill); --call-over-web: var(--pop-over-web); --call-filter: var(--pop-filter); }
+/* On a Mac everything that floats is one clear glass of one tone: blurred so far, and with so little colour left, that
+   nothing behind it runs through as a streak or a cloud. Over white its quietest words have 4.5 to 1. The system blurs a page
+   and does not darken it, so there it hides more. */
+:root.clear { --pop-fill: rgb(76 76 76 / 40%); --pop-filter: blur(44px) saturate(0.5) brightness(0.34); --pop-over-web: rgb(38 38 38 / 70%); --call-fill: var(--pop-fill); --call-over-web: var(--pop-over-web); --call-filter: var(--pop-filter); }
 @media (prefers-reduced-transparency: reduce) { :root.clear { --pop-fill: rgb(38 38 38); --pop-over-web: var(--pop-fill); --pop-filter: none; } }
 
 /* The names under which the kit asks for the same things. */
@@ -87,7 +89,8 @@
   --bg-1: var(--window); --bg-2: var(--window); --bg-3: var(--page); --bg-4: var(--raised); --bg-5: var(--surface);
   --fill-1: rgb(255 255 255 / 3%); --fill-2: var(--under); --fill-3: rgb(255 255 255 / 10%); --fill-4: rgb(255 255 255 / 15%);
   --call-fill: rgb(38 38 38); --call-over-web: var(--call-fill); --call-filter: none; --pop-over-web: rgb(38 38 38 / 90%); --pop-fill: rgb(76 76 76 / 38%); --pop-filter: blur(18px) saturate(1.5) brightness(0.51);
-  --rim: inset 0 0 0 1px rgb(255 255 255 / 9%); --pop-shadow: 0 8px 28px rgb(0 0 0 / 30%), var(--rim);
+  --pop-shadow: 0 8px 28px rgb(0 0 0 / 30%), inset 0 1px 0 rgb(255 255 255 / 9%);
+  --call-shadow: 0 8px 28px rgb(0 0 0 / 30%), inset 0 0 0 1px rgb(255 255 255 / 9%);
   --pop-shadow-busy: var(--pop-shadow);
   --glass-t1: var(--words); --glass-t2: var(--on-glass); --glass-t3: var(--words3); --glass-t4: var(--idle);
   --glass-l1: rgb(255 255 255 / 10%); --glass-l2: rgb(255 255 255 / 16%);

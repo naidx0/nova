@@ -5,7 +5,6 @@ mod act;
 mod along;
 pub mod brain;
 pub mod changes;
-pub mod computer;
 mod decisions;
 pub mod does;
 pub mod drafts;

@@ -104,8 +104,8 @@ pub struct Choosing {
     pub providers: Vec<Provider>,
     /// The one that is open, where each is a line.
     open: Option<usize>,
-    /// The computers that these are on, by their number, name and what they are. Nothing: all is on this one.
-    computers: Vec<(usize, String, nova_model::computer::Kind)>,
+    /// The computers that these are on, by their number and name. Nothing: all is on this one.
+    computers: Vec<(usize, String)>,
     pub(crate) groups: Groups,
     /// The name without what its group says already.
     titles: Vec<String>,
@@ -207,11 +207,6 @@ impl Choosing {
 
     pub fn computer(&self, at: usize) -> &str {
         self.computers.iter().find(|it| it.0 == at).map_or("", |it| &it.1)
-    }
-
-    /// What it is, for its sign.
-    pub fn computer_made(&self, at: usize) -> nova_model::computer::Kind {
-        self.computers.iter().find(|it| it.0 == at).map(|it| it.2).unwrap_or_default()
     }
 
     /// The gateway that a group of its provider goes through. Nothing: it is the provider's own.
@@ -628,8 +623,7 @@ impl Desk {
         last.sort_by_key(|i| (chosen != Some(*i), used[*i]));
         last.truncate(if all.iter().filter(|m| m.signed_in).count() > LONG { LAST } else { 0 });
         let (providers, asks) = (self.providers_in(thing), self.who_should(thing));
-        let known = |h: usize| (h, self.hosts[h].name.clone(), self.computer(h).made);
-        let mut computers: Vec<_> = self.offering(thing).into_iter().map(known).collect();
+        let mut computers: Vec<_> = self.offering(thing).into_iter().map(|h| (h, self.hosts[h].name.clone())).collect();
         if computers.iter().all(|it| it.0 == self.home()) {
             computers.clear();
         }

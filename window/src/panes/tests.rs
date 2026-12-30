@@ -918,14 +918,8 @@ fn a_page_that_is_known_late_is_no_talk() {
     let thing = |kind, name: &str, from| Thing { from, ..Thing::new(ThingId::new(), space, kind, name.into(), now) };
     let home = thing(Kind::Thread { pick: None }, "The shop", None);
     let page = thing(Kind::Page { url: "http://localhost:3000".into(), profile: Profile::Mine }, "Shop", Some(home.id));
-    let host = Host {
-        id: HostId::new(),
-        name: "Tower".into(),
-        system: "linux".into(),
-        laptop: false,
-        made: None,
-        version: "1".into(),
-    };
+    let host =
+        Host { id: HostId::new(), name: "Tower".into(), system: "linux".into(), laptop: false, version: "1".into() };
     let (talk, late) = (home.id, page.id);
     s.window.nova.act(|d| {
         d.link(road);

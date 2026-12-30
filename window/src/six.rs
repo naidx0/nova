@@ -98,7 +98,6 @@ fn pictures_of_the_six_at_work() {
 fn pictures_of_what_the_six_ask_and_of_their_memory() {
     for agent in SIX {
         let mut s = with(agent);
-        s.asks_first();
         s.say("full 42\nask rm -r old");
         s.until("a question", |s| !s.all(".question").is_empty());
         s.run(500.0);

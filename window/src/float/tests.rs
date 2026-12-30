@@ -262,7 +262,7 @@ fn a_line_of_a_menu_has_a_picture_or_a_tick_in_the_one_place_before_its_words() 
     s.window.nova.menu(
         super::Under::Point(20.0, 60.0),
         "Computers",
-        vec![choice("One", true, |_| {}), choice("Two", false, |_| {}), item(Icon::Desktop, "Add", |_| {})],
+        vec![choice("One", true, |_| {}), choice("Two", false, |_| {}), item(Icon::Laptop, "Add", |_| {})],
     );
     s.run(400.0);
     let lines = s.all(".pop .mi");

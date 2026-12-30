@@ -357,19 +357,6 @@ pub fn of_the_kit() -> Vec<Sheet> {
 pub fn paper() -> Document {
     // A document knows of no glass that is made known after it.
     <stencil_effects::Effects as stencil_ui::Plugin>::register();
-    static GLASS: std::sync::Once = std::sync::Once::new();
-    GLASS.call_once(|| {
-        stencil_ui::register_filter_fn(stencil_ui::FilterFnDesc {
-            name: "nova-glass",
-            parse: |_| Ok(Vec::new()),
-            identity: None,
-            to_gfx: |_, _, out| out.push(stencil_ui::gfx::Filter::ClearGlass(47.0)),
-            active: None,
-            spatial: false,
-            reach: Some(|_, _, _, bounds| bounds.outset(3.0 * 47.0)),
-            escapes: false,
-        });
-    });
     let mut ui = Document::new();
     stencil_window::perf::launch_mark("fonts_begin");
     stencil_kit::install_with(&mut ui, &[&THEME], &of_the_kit());
@@ -520,15 +507,6 @@ impl Window {
             does(&mut self.ui, &self.nova);
         }
         self.does();
-    }
-
-    /// All words that somebody copied, with a button or the keys. The kit takes them from the document after this, and hands
-    /// them to the system.
-    fn copies(&self) {
-        #[cfg(windows)]
-        if self.nova.window.is_some() && self.ui.copied().is_some() {
-            crate::copies::watches(self.nova.post());
-        }
     }
 
     fn does(&mut self) {
@@ -730,7 +708,6 @@ impl Doc for Window {
             self.pressed();
             self.show();
         }
-        self.copies();
     }
 
     /// A picture and files go into the talk. Words go where the keyboard is, as the kit does it.
@@ -814,7 +791,6 @@ impl Doc for Window {
             None => {}
         }
         self.nova.take_asks().into_iter().for_each(|ask| ask(host));
-        self.copies();
         for (dialog, then) in self.nova.take_dialogs() {
             self.dialogs.push((host.open_dialog(&dialog), then));
         }
@@ -903,7 +879,6 @@ impl Doc for Window {
             over::rights::focus(&mut self.nova, focused)
         }
         self.nova.act(|desk| desk.focus(focused));
-        crate::pages::in_front(&mut self.nova, focused);
         if focused {
             crate::alerts::leave::looks(&mut self.nova);
             self.nova.retry_connections();

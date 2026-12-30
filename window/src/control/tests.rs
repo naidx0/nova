@@ -140,7 +140,6 @@ fn settings(s: &mut Screen, name: &str) {
 #[test]
 fn three_agents_that_ask_are_answered_with_the_keys_alone() {
     let mut s = Screen::new();
-    s.asks_first();
     let all = ["choose Red, Green\nsay One", "choose Left, Right\nsay Two", "ask rm -r old\nsay Three"];
     let all = all.map(|words| asks(&mut s, words));
     inbox(&mut s);
@@ -287,7 +286,6 @@ fn the_number_at_the_inbox_is_whole_and_leaves_its_sign_in_sight_in_every_window
 #[test]
 fn a_press_on_a_line_reads_it_beside_the_table_and_its_button_answers_it() {
     let mut s = Screen::new();
-    s.asks_first();
     let one = asks(&mut s, "choose Red, Green\nwait");
     let two = asks(&mut s, "ask rm -r old\nwait");
     inbox(&mut s);
@@ -325,7 +323,6 @@ fn what_was_chosen_says_so_is_taken_back_where_it_stood_and_else_goes_by_itself(
 #[test]
 fn no_digit_allows_a_command_in_the_table_or_in_its_open_card() {
     let mut s = Screen::new();
-    s.asks_first();
     let one = asks(&mut s, "ask rm -r old\nwait");
     s.press("#control");
     read(&mut s);
@@ -391,7 +388,6 @@ fn own_words_are_an_answer_and_escape_leaves_the_question() {
 #[test]
 fn enter_is_for_the_button_that_has_the_ring_and_else_for_what_is_large() {
     let mut s = Screen::new();
-    s.asks_first();
     let one = asks(&mut s, "choose Red, Green\nwait");
     inbox(&mut s);
     s.window.ui.focus(s.one(&format!("#need-{one} [data-does=\"choice-1\"]")));
@@ -616,9 +612,6 @@ fn settings_have_room_and_quiet_glass_on_every_list() {
     use stencil_ui::css::Property;
     let mut s = Screen::new();
     s.types("A draft under the settings");
-    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    s.run(350.0);
-    let before = s.image();
     s.press("#settings");
     for (width, height, wanted) in
         [(1440., 900., [976., 728.]), (1280., 720., [976., 640.]), (480., 640., [440., 560.])]
@@ -633,19 +626,16 @@ fn settings_have_room_and_quiet_glass_on_every_list() {
             assert_eq!([2.0 * x + w, 2.0 * y + h], [width, height]);
             let style = &s.window.ui.node(s.one(".from-foot-ways")).style().computed;
             let glass = style.color(Property::BackgroundColor);
-            let (fill, tint) = if cfg!(target_os = "macos") { (0.035, 1.0) } else { (0.38, 76.0 / 255.0) };
-            assert!((glass.a() - fill).abs() < 0.005 && (glass.r() - tint).abs() < 0.005, "{glass:?}");
+            // One glass for everything that floats: at 76% the settings alone looked solid beside a menu.
+            let fill = if cfg!(target_os = "macos") { 0.4 } else { 0.38 };
+            assert!((glass.a() - fill).abs() < 0.01 && glass.r() < 0.3, "expected the one glass, got {glass:?}");
             if width == 1440.0 {
-                // Compare the same point on the talk before and after opening the sheet.
+                // Compare the empty part of the list with the sidebar and the talk, away from the shadow.
                 let shot = s.image();
                 let middle = (shot.height / 2 * shot.width) as usize;
                 let grey = |at: f32| shot.pixels[middle + at as usize].0[1];
                 let panel = grey(x + w / 10.0);
-                let behind = if cfg!(target_os = "macos") {
-                    before.pixels[middle + (x + w / 10.0) as usize].0[1]
-                } else {
-                    grey(x / 2.0).max(grey(x + w + x / 2.0))
-                };
+                let behind = grey(x / 2.0).max(grey(x + w + x / 2.0));
                 assert!(panel >= behind + 8, "{name} blends in at {panel} against {behind}");
             }
         }
@@ -671,7 +661,8 @@ fn settings_over_a_full_answer_keep_the_glass() {
     s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Start);
     s.run(350.0);
     s.shot("settings-talk");
-    // Blurred lines should show between controls without a sharp letter edge.
+    // What lies behind it comes through the empty area between labels and controls. On a Mac it is light without a shape: in
+    // steps of 40 lines nothing of it can be told from what is beside it. Its clouds looked like gradients.
     let shot = s.image();
     let [_, top, _, h] = s.rect(s.one(".set"));
     let rows = top as usize + 24..(top + h) as usize - 24;
@@ -680,8 +671,8 @@ fn settings_over_a_full_answer_keep_the_glass() {
     let (low, high) = (range.clone().min().unwrap(), range.clone().max().unwrap());
     if cfg!(target_os = "macos") {
         let all: Vec<_> = range.collect();
-        let step = all.windows(2).map(|it| it[0].abs_diff(it[1])).max().unwrap();
-        assert!(step <= 4 && high - low >= 6 && high <= 95, "from {low} to {high}, {step} in one pixel");
+        let step = all.windows(40).map(|it| it[0].abs_diff(it[39])).max().unwrap();
+        assert!(step <= 4 && high - low <= 12 && high < 60, "a cloud from {low} to {high}, {step} in 40 lines");
     } else {
         assert!(high - low >= 6 && high < 60, "the talk behind the glass ranges from {low} to {high}");
     }
@@ -885,7 +876,7 @@ fn the_frame_choice_is_immediate_and_survives_a_restart() {
     s.shot("frame-choice");
     s.press("#frame-ultra");
     s.run(400.0);
-    assert_eq!(s.says("#frame-ultra.on"), "Black");
+    assert_eq!(s.says("#frame-ultra.on"), "Ultra dark");
     s.press("#settings");
     s.run(400.0);
     assert_eq!(s.image().pixel(2, 2).rgb().0, [7; 3]);
@@ -3464,7 +3455,6 @@ fn each_part_of_the_inbox_shows_only_what_it_counts() {
 #[test]
 fn many_stand_in_one_table_and_nothing_is_cut_off_at_any_width() {
     let mut s = Screen::new();
-    s.asks_first();
     pulls(s.folder(), &ASKED, &["Faster start"], &["Search fix"]);
     asks(&mut s, "ask rm -r builds/2026\nwait");
     s.until("all of them", |s| s.window.nova.desk.needs().len() == 11);
@@ -3498,7 +3488,6 @@ fn many_stand_in_one_table_and_nothing_is_cut_off_at_any_width() {
 #[test]
 fn no_word_of_a_row_is_cut_where_its_answers_begin() {
     let mut s = Screen::new();
-    s.asks_first();
     let long = (2010..2027).map(|year| format!(" builds/{year}")).collect::<String>();
     for words in ["choose Red, Green\nwait", &format!("ask rm -r{long}\nwait"), "choose Left, Right\nwait"] {
         asks(&mut s, words);
@@ -3529,7 +3518,6 @@ fn no_word_of_a_row_is_cut_where_its_answers_begin() {
 #[test]
 fn what_else_one_can_do_is_behind_three_dots_and_its_name_opens_it() {
     let mut s = Screen::new();
-    s.asks_first();
     let id = asks(&mut s, "ask rm -r old\nwait");
     inbox(&mut s);
     // Until 29 December they had numbers. No digit allows anything: one is typed by habit.
@@ -3611,7 +3599,6 @@ fn pictures_of_the_inbox() {
             }
         };
         let (_mail, mut s) = if many == 25 { mailbox() } else { (tempfile::tempdir().unwrap(), Screen::new()) };
-        s.asks_first();
         // All of it came hours ago, and what was learned just now.
         std::fs::write(s.folder().join("clock"), (-190 * 60_000).to_string()).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -4283,7 +4270,6 @@ fn the_three_dots_lie_over_no_answer_at_any_width() {
         ["choose Red, Green", "choose Keep everything of last year, Only what nobody opened", "ask rm -r builds/2026"]
     {
         let mut s = Screen::new();
-        s.asks_first();
         asks(&mut s, &format!("{words}\nwait"));
         inbox(&mut s);
         for wide in [1440.0, 900.0, 700.0, 520.0, 420.0, 360.0] {
@@ -4713,7 +4699,6 @@ fn a_question_without_words_says_at_least_that_it_is_one() {
             name: "Studio".into(),
             system: "macos".into(),
             laptop: false,
-            made: None,
             version: "1".into(),
         };
         d.hear("other", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });

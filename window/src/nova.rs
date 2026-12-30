@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use nova_desk::{Desk, Out, Over, Show, Strip, View, words};
 use nova_model::terminal::TerminalUp;
 use nova_model::{Act, Down, Ms, SiteMay, ThingId, Up};
-use stencil_ui::{ClipboardData, Document, ScrollBlock};
+use stencil_ui::{Document, ScrollBlock};
 use stencil_window::system::{OpenDialog, SaveDialog};
 use stencil_window::{Host, Wake};
 
@@ -224,7 +224,7 @@ impl Nova {
         let (way, said) = channel();
         let post = Post { way, wake: Arc::default() };
         let tells = post.clone();
-        let mut nova = Self {
+        let nova = Self {
             desk,
             narrow: false,
             screen: false,
@@ -274,7 +274,6 @@ impl Nova {
             told: None,
         };
         plugs::starts(&nova);
-        pages::cuts_passwords(&mut nova);
         Ok(nova)
     }
 
@@ -390,20 +389,8 @@ impl Nova {
         self.asks.push(Box::new(does));
     }
 
-    /// Words into the clipboard. Whoever says that they are copied may say so at once: when they do not arrive, `copies` says it.
     pub fn copy(&mut self, text: String) {
         self.later(move |doc, _| doc.copy(text));
-    }
-
-    /// The same for pictures, files and drawings, which the document cannot copy.
-    pub fn copy_data(&mut self, data: ClipboardData) {
-        #[cfg(windows)]
-        let post = self.post();
-        self.system(move |host| {
-            #[cfg(windows)]
-            crate::copies::watches(post);
-            host.set_clipboard(&data);
-        });
     }
 
     /// A page in the person's own browser. `failed` when there is none that opens.
@@ -738,7 +725,6 @@ impl Nova {
                 // The list that has this page may have come right before it, and is heard only after this loop.
                 Down::Page(ask) if self.desk.thing(ask.page).is_none() => rest.push(Down::Page(ask)),
                 Down::Page(ask) => self.asks_page(ask),
-                Down::Freely(all) => pages::signed::freely(self, road, all),
                 Down::PageMay { by, site, may, everywhere } => {
                     let may = if everywhere { SiteMay::Everywhere } else { may };
                     pages::signed::said(self, by, &site, may)
@@ -1123,14 +1109,7 @@ mod lent_on_return {
         let id = HostId::new();
         Down::Welcome {
             protocol: PROTOCOL,
-            host: Host {
-                id,
-                name: "Shop".into(),
-                system: "test".into(),
-                laptop: false,
-                made: None,
-                version: "1".into(),
-            },
+            host: Host { id, name: "Shop".into(), system: "test".into(), laptop: false, version: "1".into() },
             start: StartId::new(),
             nova: ThingId(id.0),
         }
@@ -1688,14 +1667,7 @@ fn a_replacement_never_receives_what_waited_for_the_disk() {
     let mut nova = Nova::alone(folder.path().into(), false).expect("window");
     let welcome = |id| Down::Welcome {
         protocol: PROTOCOL,
-        host: nova_model::Host {
-            id,
-            name: "Test".into(),
-            system: "test".into(),
-            laptop: false,
-            made: None,
-            version: "1".into(),
-        },
+        host: nova_model::Host { id, name: "Test".into(), system: "test".into(), laptop: false, version: "1".into() },
         start: StartId::new(),
         nova: ThingId(id.0),
     };
@@ -1746,7 +1718,6 @@ fn a_late_greeting_from_a_discarded_link_cannot_take_its_place_again() {
                 name: "Old".into(),
                 system: "test".into(),
                 laptop: false,
-                made: None,
                 version: "1".into(),
             },
             start: nova_model::StartId::new(),

@@ -6,7 +6,6 @@ use nova_model::{Kind, Ms, ThingId};
 
 use super::known::{Known, Visit, bare, rest, site};
 use super::ports::Asked;
-use crate::setup;
 
 const SITES: usize = 5;
 const FITS: usize = 7;
@@ -47,9 +46,6 @@ fn a_page_without_a_name_has_that_of_its_site() {
 /// Everything there is to choose, in the order in which it stands there. `from`: the page where one types.
 pub fn hits(typed: &str, known: &Known, here: &Asked, desk: &Desk, now: Ms, from: Option<ThingId>) -> Vec<Hit> {
     let typed = typed.trim();
-    if setup::is_link(typed) {
-        return vec![];
-    }
     let hit = |is, title: &str, address: &str| Hit { is, address: address.into(), name: named(title, address) };
     let visit = |v: &Visit| hit(Is::Known, &v.title, &v.address);
     let runs = here.all().into_iter().map(|it| hit(Is::Runs, &it.name, &it.address()));

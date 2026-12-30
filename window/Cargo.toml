@@ -6,7 +6,7 @@ exclude = ["vendor"]
 [package]
 name = "nova-window"
 description = "Nova's window: it draws what `nova-desk` knows and hands presses over."
-version = "0.0.9"
+version = "0.0.8"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -37,7 +37,7 @@ nova-windows = { path = "../crates/nova-windows" }
 ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-stencil-harness = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685", optional = true, features = ["reduce-transparency"] }
+stencil-harness = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685", optional = true }
 # Drawings: the whole canvas, its editor and its files.
 stencil-canvas = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 stencil-effects = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
@@ -54,7 +54,7 @@ stencil-model = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132
 stencil-platform = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685", features = ["associations"] }
 stencil-ui = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 stencil-math = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
-stencil-window = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685", features = ["system", "tray", "reduce-transparency"] }
+stencil-window = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685", features = ["system", "tray"] }
 # The kit colours code with it. Nova tells it when to let go of rules.
 syntect = { version = "5.3", default-features = false, features = ["parsing"] }
 tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "sync", "time"] }
@@ -114,7 +114,6 @@ windows = { version = "0.62", features = [
     "Win32_Networking_WinSock",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
-    "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Threading",

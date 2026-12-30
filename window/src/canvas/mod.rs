@@ -1048,7 +1048,7 @@ fn only_window(doc: &mut Document, ev: &mut Event) {
 
 fn copies(doc: &mut Document, clip: Clip) {
     let data = ClipboardData { text: clip.text, custom: vec![(CLIP_TYPE.into(), clip.data)], ..Default::default() };
-    hand(doc, move |n| n.copy_data(data));
+    hand(doc, move |n| n.system(move |host| host.set_clipboard(&data)));
 }
 
 fn paste(doc: &mut Document, clipboard: &dyn Clipboard) -> bool {

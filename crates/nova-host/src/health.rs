@@ -550,7 +550,7 @@ impl Host {
         let mut another = None;
         for key in self.sign_ins().into_iter().filter(|key| of_account(key).0 == name) {
             let Some(agent) = self.agent_of(&key) else { continue };
-            match self.asking(&*agent, agent.who(nova_agents::Key::passing())).await.and_then(|it| it.same(who)) {
+            match self.asking(&*agent, agent.who()).await.and_then(|it| it.same(who)) {
                 Some(true) => return Whose::Same(key),
                 Some(false) => another = another.or(Some(true)),
                 None => another = Some(false),

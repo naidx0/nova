@@ -23,7 +23,6 @@ use rusqlite::{
 };
 pub use rusqlite::{Error, ErrorCode as Code};
 use std::{
-    borrow::Cow,
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
@@ -542,37 +541,15 @@ impl Brain {
         self.db.execute("UPDATE feeds SET looked = ?2, wrong = ?3 WHERE key = ?1", params![key, now, wrong]).map(drop)
     }
 
-    /// Takes a talk a message at a time. Failure leaves its cursor where it was.
-    pub fn put_messages(
-        &mut self,
-        feed: &str,
-        messages: impl Iterator<Item = Came>,
-        cursor: Option<&str>,
-        now: Ms,
-    ) -> Result<usize> {
-        self.put_all(feed, &mut messages.map(Cow::Owned), cursor, now)
-    }
-
     /// Takes in what came, and how far that was, in one step: what is cut off in between comes again, and is there
     /// once. Gives how many were new.
     pub fn put(&mut self, feed: &str, all: &[Came], cursor: Option<&str>, now: Ms) -> Result<usize> {
-        self.put_all(feed, &mut all.iter().map(Cow::Borrowed), cursor, now)
-    }
-
-    fn put_all(
-        &mut self,
-        feed: &str,
-        all: &mut dyn Iterator<Item = Cow<'_, Came>>,
-        cursor: Option<&str>,
-        now: Ms,
-    ) -> Result<usize> {
         let w = self.db.transaction()?;
         let kinds: String = w.query_row("SELECT kind FROM feeds WHERE key = ?", [feed], |r| r.get(0))?;
         let kind = talk_kind(&kinds);
         let agent = kind == Kind::Agent;
         let mut fresh = 0;
-        for message in all {
-            let it = message.as_ref();
+        for it in all {
             let text = cut(&it.text, LONG);
             let who = person(&w, &it.handle, &it.name)?;
             let find = |way: &str, by: &str| {

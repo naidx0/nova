@@ -23,7 +23,6 @@ impl Road for Slow {
                     name: "far".into(),
                     system: "test".into(),
                     laptop: false,
-                    made: None,
                     version: "0".into(),
                 };
                 let down = Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() };

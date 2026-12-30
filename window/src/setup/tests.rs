@@ -351,38 +351,10 @@ fn a_link_from_outside_shows_what_it_names_and_waits_for_the_list() {
     s.until("the first session again", |s| s.window.nova.here() == Some(one));
 }
 
-/// The window knows its sessions from the last time before the engine has said what there is.
-#[test]
-fn a_link_that_is_typed_in_goes_to_a_known_session_before_the_engine_answers() {
-    let mut s = Screen::new();
-    s.say("say One is here");
-    s.until("the first answer", |s| s.says(".talk").contains("One is here"));
-    let one = s.window.nova.here().unwrap();
-    s.press("#new-tab");
-    let new = s.window.nova.here();
-    s.window.nova.my::<Said>().listed = false;
-    s.say("nova://abcdef");
-    s.run(300.0);
-    assert_eq!((s.window.nova.here(), s.window.nova.note()), (new, Some(super::NOT_YET)));
-    let field = s.one(&format!("#{}", crate::nova::box_id(new.unwrap())));
-    assert_eq!(s.window.ui.input_value(field), "nova://abcdef", "it stays, for one more press");
-    s.instead(&format!("nova://{}", nova_model::tools::short(one.0)));
-    s.key(stencil_ui::Key::Enter, Default::default());
-    s.run(300.0);
-    assert_eq!(s.window.nova.here(), Some(one));
-    // Nothing is left that jumps somewhere later on.
-    s.press("#new-tab");
-    let new = s.window.nova.here();
-    super::listed(&mut s.window.nova);
-    s.run(300.0);
-    assert_eq!(s.window.nova.here(), new);
-}
-
 /// So it is with a newer program that lies in a folder of its own and was only opened there.
 #[test]
 fn a_newer_program_waits_for_the_turn_of_the_old_engine_and_then_that_one_goes() {
     let mut s = Screen::new();
-    s.asks_first();
     s.say("say So far\nask touch a.txt\nsay The end");
     s.until("the question", |s| !s.all(".asks").is_empty());
     let newer = s.folder().join("newer");

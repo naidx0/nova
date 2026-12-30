@@ -162,16 +162,16 @@ fn errand_signed_in() {
 /// Ten heavy tabs of a person, all left alone for 20 seconds, and then gone back to: how long until each has its words and
 /// draws, and what they hold meanwhile.
 fn ten_tabs_and_back() {
-    println!("only the last three stay, as without memory to spare");
-    tabs(crate::world::full);
+    println!("only five stay, as without memory to spare");
+    tabs(|| false);
     println!("with memory to spare");
-    tabs(crate::world::roomy);
+    tabs(|| true);
 }
 
 #[cfg(target_os = "macos")]
-fn tabs(memory: fn() -> Memory) {
+fn tabs(room: fn() -> bool) {
     let (_data, w) = world();
-    w.pages.has_memory(memory);
+    w.pages.has_room(room);
     w.draws();
     let room = Room::new(&w, [0.0, 0.0, 1000.0, 800.0]);
     let mut tabs = vec![];
@@ -419,7 +419,7 @@ fn three_hidden() {
 
 #[cfg(target_os = "macos")]
 /// What a program has in memory, as the Activity Monitor counts it. None: it is gone.
-pub fn weighs(id: i32) -> Option<u64> {
+fn weighs(id: i32) -> Option<u64> {
     // SAFETY: plain numbers, which live until the call returns.
     unsafe {
         let mut takes: libc::rusage_info_v2 = std::mem::zeroed();
@@ -433,8 +433,7 @@ pub fn weighs(id: i32) -> Option<u64> {
 fn thirty() {
     let (_data, w) = world();
     // Else it depends on what else runs here.
-    let little = std::env::var_os("SURF_NO_ROOM").is_some();
-    w.pages.has_memory(if little { crate::world::full } else { crate::world::roomy });
+    w.pages.has_room(if std::env::var_os("SURF_NO_ROOM").is_some() { || false } else { || true });
     w.draws();
     let room = Room::new(&w, [0.0, 0.0, 700.0, 800.0]);
     let mut pages = vec![];

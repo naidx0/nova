@@ -63,38 +63,3 @@ async fn only_a_paired_host_can_wake_a_waiting_window() {
     assert_eq!(awake.try_recv().expect("ready"), host.id());
     tokio::join!(host.close(), window.close());
 }
-
-/// Whoever serves the line lets go of it before the connection is closed with its reason.
-#[tokio::test]
-async fn a_line_that_is_let_go_after_a_removal_carries_the_reason_itself() {
-    let book = MemoryLookup::new();
-    let (host, window) = tokio::join!(device(&book), device(&book));
-    let mut door = host.door();
-    let offer = host.invite().await.expect("offer");
-    let road = window.pair(offer.link(), offer.digits()).await.expect("pair");
-    for (ends, removed) in [(false, false), (false, true), (true, true)] {
-        let mut here = road.dial().await.expect("a line");
-        let mut there = timeout(Duration::from_secs(2), door.ready.recv()).await.expect("in time").expect("granted");
-        let live = there.live.clone();
-        live.revoked.store(removed, Ordering::Release);
-        if ends {
-            let _ = there.shutdown().await;
-        }
-        drop(there);
-        let heard = timeout(Duration::from_secs(2), here.read_u8()).await.expect("it ends").expect_err("nothing came");
-        assert!(live.peer.close_reason().is_none(), "the connection still stands");
-        assert_eq!(nova_link::Refusal::notice(&heard).is_some(), removed, "{heard:?}");
-        // Whoever speaks first hears the same.
-        let heard = async {
-            loop {
-                if let Err(heard) = here.write_u8(1).await {
-                    return heard;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        };
-        let heard = timeout(Duration::from_secs(2), heard).await.expect("nobody takes it");
-        assert_eq!(nova_link::Refusal::notice(&heard).is_some(), removed, "{heard:?}");
-    }
-    tokio::join!(host.close(), window.close());
-}

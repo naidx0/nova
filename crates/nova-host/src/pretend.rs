@@ -63,8 +63,6 @@
 //!
 //! With a folder `accounts` beside the log the person can have several sign-ins at each of them. Somebody is signed in to a
 //! further one while there is a file `in` in its folder, and the log says `home <folder>` at each start.
-//! The address of who is signed in is in a file `whose` beside the log. With a file `refuses` there it opens no old talk, and
-//! gives what is in it as the reason.
 //!
 //! Asked which rules cover something, it goes by their words: `"a" means "b"` covers what says a and gives the answer b
 //! (`"ask me"`: the person); any other rule covers what has its first word in it, and gives the first answer. With a file
@@ -81,7 +79,7 @@ use crate::{
     rooms::SINCE,
     routines::{CUT_OFF, RUN},
     servers::NO_STORE,
-    tools::{CAME, COMPUTER_ABOVE, NAMED_ABOVE, NOVA_ABOVE, SESSIONS_ABOVE, TOOL_ABOVE, WANTS_ROUTINE},
+    tools::{CAME, COMPUTER_ABOVE, NAMED_ABOVE, NOVA_ABOVE, TOOL_ABOVE, WANTS_ROUTINE},
     windows::LENDS,
 };
 use nova_agents::{Agent, Event, Help, Later, Opened, Read, Session, Start, Tell, Tools};
@@ -186,10 +184,6 @@ impl Agent for Another {
 
     fn signed_in(&self) -> Later<'_, Option<bool>> {
         Box::pin(async { Some(self.is_in()) })
-    }
-
-    fn holds(&self, rights: Rights) -> bool {
-        self.first.holds(rights)
     }
 
     fn hears_anew(&self) -> bool {
@@ -417,13 +411,7 @@ impl Pretend {
             let first = match model {
                 _ if out => Event::Gone(Why::Failed("Pretend is not signed in.".into())),
                 "broken" => Event::Gone(Why::Failed("Pretend is not signed in. Sign in and send it again.".into())),
-                _ if start.resume.is_some() && log.0.with_file_name("refuses").exists() => {
-                    let why = fs::read_to_string(log.0.with_file_name("refuses")).unwrap_or_default();
-                    Event::Gone(Why::Failed(why))
-                }
-                "lost" if start.resume.is_some() => {
-                    Event::Gone(Why::Failed("Pretend does not have this talk any more. Go on in a new session.".into()))
-                }
+                "lost" if start.resume.is_some() => Event::Gone(Why::Failed("There is no such talk.".into())),
                 _ => Event::Ready { resume: Some(talk), model: Some(model.into()) },
             };
             let gone = matches!(first, Event::Gone(_));
@@ -531,13 +519,6 @@ impl Agent for Pretend {
         // This very one, which is certainly there.
         static ME: LazyLock<Option<PathBuf>> = LazyLock::new(|| std::env::current_exe().ok());
         ME.as_deref().filter(|_| !self.log.with_file_name("absent").exists())
-    }
-
-    fn who(&self, key: nova_agents::Key) -> Later<'_, Option<nova_model::health::Who>> {
-        Box::pin(async move {
-            let mail = fs::read_to_string(self.log.with_file_name("whose")).ok()?;
-            nova_agents::who(key, &json!(mail), &json!("a team"), &Value::Null)
-        })
     }
 
     /// A file beside the log says that it cannot be told.
@@ -914,7 +895,7 @@ fn goal_turn(text: &str) -> Option<usize> {
 fn script(text: &str) -> String {
     let routine = text.contains(WANTS_ROUTINE);
     // In a room: what people said to each other is only to know.
-    let text = [TOOL_ABOVE, SESSIONS_ABOVE, NAMED_ABOVE, COMPUTER_ABOVE, NOVA_ABOVE]
+    let text = [TOOL_ABOVE, NAMED_ABOVE, COMPUTER_ABOVE, NOVA_ABOVE]
         .into_iter()
         .fold(text, |text, above| text.split_once(&format!("\n\n{above}")).map_or(text, |it| it.0));
     let text = text.split_once(crate::whereabouts::NEWS).map_or(text, |(said, _)| said);

@@ -470,11 +470,8 @@ fn picture(d: &Desk, row: Row, known: Option<&Service>) -> (Icon, &'static str) 
     }
     let icon = match row {
         Row::Agent(at) => agent(d, at).map_or(Icon::MessageSquare, |it| marks::agent(&it.name)),
-        Row::This => marks::computer(d.computer_at(HERE).map(|it| it.made).unwrap_or_default()),
-        Row::Computer(at) => {
-            let its = d.own_computers().into_iter().find(|it| it.0 == at);
-            marks::computer(its.map(|it| it.1.made).unwrap_or_default())
-        }
+        Row::This => marks::computer(d.computer_at(HERE).is_some_and(|it| it.laptop)),
+        Row::Computer(at) => marks::computer(d.own_computers().iter().any(|(h, it)| *h == at && it.laptop)),
         Row::Way | Row::Phone(_) | Row::Offer => Icon::Phone,
         Row::GitHub => Icon::ServiceGithub,
         Row::Server(id) if d.server(id).is_some_and(|it| it.reach.mailbox().is_some()) => Icon::Inbox,
@@ -555,7 +552,6 @@ pub fn plug_row(
     let read = if class == "row-of plug-row" { seen(about) } else { about.into() };
     let heard = [title, about, extra].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(", ");
     let (mut all, mut button) = (NodeId::default(), NodeId::default());
-    let computer = matches!(row, At::Connected(Row::This | Row::Computer(_) | Row::Way | Row::Phone(_) | Row::Offer));
     // With a time in it, it is said anew each time that this is another one.
     let label = silent.is_none().then_some(&heard);
     let node = ui!(retain doc, at =>
@@ -569,7 +565,7 @@ pub fn plug_row(
                         // What one can do with it stands at its end.
                         n.later(move |doc, _| if let Some(it) = doc.get_element_by_id(&row::id_of(row)) { crate::unroll::keeps(doc, it) });
                     })}>
-                    if let Some((icon, colour)) = icon { <i class="plug-mark" class:plug-computer={computer} style={colour}><i:{icon}/></i> } else { <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
+                    if let Some((icon, colour)) = icon { <i class="plug-mark" style={colour}><i:{icon}/></i> } else { <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
                     <span class="plug-what">
                         <b class:fades={!open}>{title}</b>
                         if let Some(then) = silent { <span class:fades={!open}>{|doc: &mut Document, at| clock::tells(doc, at, then, |ms| seen(&words::silent(ms)))}</span> }

@@ -17,14 +17,6 @@ fn talk(words: &str) -> Screen {
     s
 }
 
-/// The same where agents ask first.
-fn asked(words: &str) -> Screen {
-    let mut s = Screen::new();
-    s.asks_first();
-    s.say(words);
-    s
-}
-
 pub fn thing(s: &Screen) -> nova_model::ThingId {
     s.window.nova.here().unwrap()
 }
@@ -514,7 +506,7 @@ fn a_question_is_one_piece_with_the_box_and_own_words_answer_every_one() {
         ("free Left, Right", "The middle one", "The middle one"),
         ("ask rm -r old", "say I only list them", "I only list them"),
     ] {
-        let mut s = asked(says);
+        let mut s = talk(says);
         s.until("a question", |s| !s.all(".question").is_empty());
         s.run(400.0);
         let [question, around, field] = [".question", ".box", ".field"].map(|what| s.rect(s.one(what)));
@@ -557,7 +549,6 @@ fn the_answers_to_a_question_stand_on_one_line() {
     for wide in [1280.0, 720.0] {
         for (says, count) in [("ask rm -r old", 2), ("free Left, Right", 2), ("free 19:30, 21:00, 22:15", 3)] {
             let mut s = Screen::new();
-            s.asks_first();
             s.window.ui.set_viewport(wide, 800.0, 1.0);
             s.say(says);
             s.until("a question", |s| !s.all(".question .pill").is_empty());
@@ -595,7 +586,6 @@ fn the_answers_to_a_question_stand_on_one_line() {
     let mut s = Screen::new();
     s.until("Nova", |s| s.window.nova.desk.nova().is_some());
     crate::reach::come(&mut s.window.nova);
-    s.asks_first();
     s.run(300.0);
     s.say("ask rm -r old");
     s.until("a question", |s| !s.all(".question .pill").is_empty());
@@ -642,7 +632,7 @@ fn no_digit_lets_anybody_use_a_sign_in() {
 #[test]
 fn what_is_always_allowed_is_taken_back_in_the_menu_of_its_talk() {
     const NAME: &str = "Take back what is always allowed";
-    let mut s = asked("say Hello");
+    let mut s = talk("say Hello");
     s.until("it rests", |s| s.says(".answer").contains("Hello") && !s.window.nova.desk.paper(thing(s)).works);
     let more = format!("#more-{}", s.window.nova.desk.tab().unwrap().at);
     let offered = |s: &mut Screen| {
@@ -785,16 +775,13 @@ fn the_line_lies_on_the_edge_of_the_box() {
     assert!((line.y + line.h / 2.0 - edge).abs() < 0.6, "{line:?} on {edge}");
 }
 
-/// A mark without a visible dash would look like a speck.
+/// A dash as short as a point says nothing: then only what is free lies there, from the beginning on.
 #[test]
 fn a_context_that_is_hardly_used_draws_no_dash() {
     let line = |part: u32| {
         let mut s = talk(&format!("full {part}\nsay Done"));
         s.until("its context", |s| s.says(".says-context").contains(&part.to_string()));
         s.run(500.0);
-        let opacity =
-            s.window.ui.node(s.one(".edge")).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
-        assert_eq!(opacity, if part == 1 { 0.0 } else { 1.0 });
         let [edge, free] = [".edge", ".edge-free"].map(|it| {
             let node = s.one(it);
             s.rect(node)[0]
@@ -997,7 +984,6 @@ fn the_words_of_nova_are_bright_and_its_bubble_is_not_that_of_the_person() {
 #[ignore = "pictures to look at"]
 fn pictures_of_a_talk() {
     let mut s = Screen::new();
-    s.asks_first();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.say("think The tests call it again.\nread src/pay.test.ts\nran npm test => 2 failed\nedit src/pay.ts pub fn pay() {\\n    charge(1);\\n}\nthink It is the reader.\nran npm test => 2 failed\nread src/pay.test.ts\nran npm test => 2 failed\nrun npm run build\nhold\nsay People who press Pay again are **charged once** now. I tried it with 12 orders, all of them went well.\\n\\n## What was wrong\\n\\nThe button sent the order again while the first one was on its way. I moved the check into `src/checkout/pay.ts`, where both ways come together, and `src/checkout/pay.test.ts` presses two times.\\n\\n## What is different\\n\\n- **The button** waits until the answer is there, and says so\\n- **A second order** with the same number is not taken\\n- **Two people** paid too much, they stand in `paid-double.csv`\\n\\n| Day | Orders | Double |\\n|---|---|---|\\n| Monday | 214 | 2 |\\n| Tuesday | 198 | 0 |\\n\\nShall I send the money back?\nask npm run refund -- --all");
     s.until("it builds", |s| s.says(".talk-now").contains("npm run build"));
@@ -6395,14 +6381,8 @@ fn tower_goes(names: &[&str]) -> Screen {
     let to = home.id;
     let mut rows: Vec<Row> = names.iter().map(|it| Row::Thing(works(it, Some(to)))).collect();
     rows.extend([Row::Thing(home), Row::Workspace(Workspace::new(space, "letters".into(), None, now))]);
-    let host = Host {
-        id: HostId::new(),
-        name: "Tower".into(),
-        system: "linux".into(),
-        laptop: false,
-        made: None,
-        version: "1".into(),
-    };
+    let host =
+        Host { id: HostId::new(), name: "Tower".into(), system: "linux".into(), laptop: false, version: "1".into() };
     s.window.nova.act(|d| {
         d.link(road);
         d.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
@@ -6452,7 +6432,7 @@ fn a_line_of_one_that_is_done_has_its_time_too() {
 #[test]
 fn words_to_a_helper_answer_no_question_of_its_session() {
     let mut s =
-        asked(&format!("{}hold\nask rm old.txt\nwait", asks(&["a Explore | Check the prices | Read all of them."])));
+        talk(&format!("{}hold\nask rm old.txt\nwait", asks(&["a Explore | Check the prices | Read all of them."])));
     s.watch();
     s.until("one works", |s| s.all(".helps").len() == 1);
     let session = thing(&s);
@@ -6548,7 +6528,7 @@ fn beside_who_asks(s: &mut Screen) {
 #[test]
 fn the_sign_says_that_one_needs_the_person_and_opens_nothing() {
     let start = |name: &str, words: &str| format!("tool start {{\"words\": \"{words}\", \"name\": \"{name}\"}}\n");
-    let mut s = asked(&format!("{}hold\n{}wait", many(8).1, start("Asks for the key", "ask rm old.txt")));
+    let mut s = talk(&format!("{}hold\n{}wait", many(8).1, start("Asks for the key", "ask rm old.txt")));
     s.until("eight are at it", |s| s.says(".talk-says") == "Waiting for 8 helpers");
     std::fs::write(s.folder().join("go"), "").unwrap();
     beside_who_asks(&mut s);
@@ -6770,7 +6750,7 @@ fn a_hover_over_helpers_expands_both_buttons_without_pinning() {
 }
 
 #[test]
-fn the_box_stays_still_without_a_fade_when_the_helpers_glass_closes() {
+fn the_fade_behind_helpers_does_not_jump_when_the_glass_closes() {
     let mut s = talk(&format!("say {}\n{}wait", "It goes on, and on.\\n\\n".repeat(30), many(3).1));
     s.until("three at work", |s| s.says(".talk-says") == "Waiting for 3 helpers");
     s.press(".talk-scroll");
@@ -6778,16 +6758,9 @@ fn the_box_stays_still_without_a_fade_when_the_helpers_glass_closes() {
     s.run(500.0);
     assert!(s.all(":root.by-key").is_empty() && !s.window.ui.reduced_motion);
     let dock = s.one(".dock");
-    let height = |s: &mut Screen| {
-        assert!(
-            s.window
-                .ui
-                .children(dock)
-                .iter()
-                .all(|it| s.window.ui.node(*it).pseudo != Some(stencil_ui::css::PseudoElement::Before))
-        );
-        s.rect(s.one(".box"))[1]
-    };
+    let fade = s.window.ui.children(dock)[0];
+    assert_eq!(s.window.ui.node(fade).pseudo, Some(stencil_ui::css::PseudoElement::Before));
+    let height = |s: &mut Screen| s.rect(fade)[3];
     let closed = height(&mut s);
     s.over(s.one(".crew-switch"));
     s.run(900.0);
@@ -6815,11 +6788,11 @@ fn the_box_stays_still_without_a_fade_when_the_helpers_glass_closes() {
     s.run(400.0);
     assert_eq!(height(&mut s), closed);
     assert!(
-        samples.iter().any(|&(h, _, visible, a)| h > 1.0 && visible && a > 0.0 && a < 1.0) && open == closed,
+        samples.iter().any(|&(h, _, visible, a)| h > 1.0 && visible && a > 0.0 && a < 1.0) && open < closed,
         "open {open}, closed {closed}, frames {samples:?}"
     );
     assert!(
-        samples[0].1 == open && samples.iter().all(|&(_, y, _, _)| y == closed),
+        samples[0].1 == open && samples.iter().all(|&(_, fade, _, _)| fade <= closed + 1.0),
         "open {open}, closed {closed}, frames {samples:?}"
     );
 }
@@ -6977,7 +6950,7 @@ fn asks(all: &[&str]) -> String {
 #[test]
 fn a_helper_that_asks_has_the_sign_of_all_that_ask() {
     let start = |name: &str, words: &str| format!("tool start {{\"words\": \"{words}\", \"name\": \"{name}\"}}\n");
-    let mut s = asked(&format!(
+    let mut s = talk(&format!(
         "{}{}{}wait",
         start("Asks for the key", "ask rm old.txt"),
         start("Checks the prices", "wait"),
@@ -7051,7 +7024,6 @@ fn pictures_of_work() {
     let folder = std::path::PathBuf::from(std::env::var("NOVA_PICTURES").unwrap());
     let start = |name: &str, words: &str| format!("tool start {{\"words\": \"{words}\", \"name\": \"{name}\"}}\n");
     let mut s = Screen::new();
-    s.asks_first();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     let helpers = [
         ("Reads the till", "full 40\\nsay The till closes at eight.\\nhold"),
@@ -8254,7 +8226,6 @@ fn pictures() {
     ];
     for (name, says, until) in states {
         let mut s = Screen::new();
-        s.asks_first();
         if !says.is_empty() {
             s.say(says);
         }
@@ -8872,7 +8843,8 @@ fn the_picture_to_match() {
 /// The hand is on the keys already. Nothing that is only typed says yes.
 #[test]
 fn the_first_tab_from_an_empty_box_goes_to_the_first_answer() {
-    let mut s = asked("ask rm -r old");
+    let mut s = Screen::new();
+    s.say("ask rm -r old");
     s.until("a question", |s| !s.all(".question .pill").is_empty());
     s.run(500.0);
     let (tab, none) = (Key::Tab, Modifiers::default());
@@ -9782,7 +9754,6 @@ fn looks_of_the_glass() {
         ("ask", "ask rm -rf build/old && cargo build --release".into()),
     ] {
         let mut s = Screen::new();
-        s.asks_first();
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
         if let Ok(look) = std::env::var("NOVA_LOOK") { s.window.ui.add_sheet("look", &look); }
         s.say(&format!("say {long}"));

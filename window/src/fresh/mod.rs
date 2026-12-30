@@ -19,7 +19,7 @@ use crate::press::{drawn_in, focus, opens, press, soon};
 use crate::start::Icon;
 use crate::talk::{self, compose, folders, models, projects};
 use crate::top::bundles;
-use crate::{control, marks, plugs, rove, setup, terminal};
+use crate::{control, marks, plugs, rove, terminal};
 
 #[cfg(test)]
 mod down_tests;
@@ -60,9 +60,6 @@ pub struct Meant(Option<(ThingId, Way)>, bool);
 
 /// The likeliest first. In doubt it is for an agent.
 pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
-    if let Some(link) = link(nova, thing) {
-        return setup::named(nova, &link).map(Way::Talk).into_iter().collect();
-    }
     if pages::begins(nova, thing) {
         return pages::all(nova, thing).into_iter().take(PAGES).map(Way::Page).collect();
     }
@@ -94,13 +91,6 @@ pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
         first.into_iter().chain(two).chain(talks).chain(sure).chain(other.into_iter().map(Way::Page)).collect();
     all.truncate(WAYS);
     all
-}
-
-/// The link of Nova that stands in the box of a new tab. In a talk it is a message.
-pub fn link(nova: &Nova, thing: ThingId) -> Option<String> {
-    let paper = nova.desk.paper(thing);
-    let new = nova.desk.thing(thing).is_none() && paper.files.is_empty();
-    (new && setup::is_link(&paper.text)).then(|| paper.text.to_string())
 }
 
 /// It leads nowhere out of the folder where it begins. This is asked at every letter, and to look for `//server/x` waits
@@ -196,13 +186,6 @@ pub fn forget(nova: &mut Nova) {
 
 /// Enter. False when it is for an agent.
 pub fn goes(nova: &mut Nova, thing: ThingId) -> bool {
-    if let Some(link) = link(nova, thing) {
-        forget(nova);
-        if setup::named(nova, &link).is_some() {
-            nova.act(|d| d.typed(thing, ""));
-        }
-        return setup::follows(nova, &link);
-    }
     let ways = ways(nova, thing);
     let way = ways.get(at(nova, thing, &ways)).cloned();
     forget(nova);

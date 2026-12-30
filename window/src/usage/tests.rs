@@ -346,8 +346,7 @@ fn his(s: &mut Screen) -> Vec<Used> {
     s.window.nova.act(|d| {
         d.link("other");
         let name = "DESKTOP-AB12CD3".into();
-        let host =
-            Host { id: HostId::new(), name, system: "windows".into(), laptop: false, made: None, version: "1".into() };
+        let host = Host { id: HostId::new(), name, system: "windows".into(), laptop: false, version: "1".into() };
         d.hear("other", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
         d.hear("other", Down::Rows { rev: 1, rows: vec![], anew: true });
         (1..500).for_each(|id| d.hear("other", Down::Got { id, got: Ok(Got::Agents(six(true))) }));

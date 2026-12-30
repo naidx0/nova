@@ -133,8 +133,9 @@
 .ready .end { color: var(--good); }
 .wrong .end { color: var(--stopped); }
 .works-in { height: 17px; font: var(--row-second); color: var(--project); }
-/* Which computer it is on, in one column with how it stands. It ends where the time does, and alone it begins the line. */
+/* Which computer it is on, in one column with how it stands. It ends where the time does. */
 .far { flex: none; display: flex; align-items: center; gap: 5px; }
+.far .ico { width: 14px; height: 14px; }
 .works-in .grows { margin-right: 0; }
 .where-it-works { display: flex; gap: 6px; min-width: 0; }
 .how-many { flex: none; }
@@ -147,11 +148,7 @@
 .session:hover .can, .can:has(:focus-visible) { opacity: 1; }
 .session:hover:has(.can) :is(.first, .works-in, .does), .session:has(.can :focus-visible) :is(.first, .works-in, .does) { mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent calc(100% - 58px)); }
 /* A sign without its name says nothing, so the computer goes whole. */
-.session:hover:has(.can) .far:not(.alone), .session:has(.can :focus-visible) .far:not(.alone) { opacity: 0; }
-/* The one that begins its line stays, in a list as wide as it comes, where the longest name ends before the line fades. In a
-   narrower one that would be cut. */
-.session:hover:has(.can) .works-in:has(.alone), .session:has(.can :focus-visible) .works-in:has(.alone) { mask-image: linear-gradient(to right, #000 calc(100% - 68px), transparent calc(100% - 58px)); }
-@container sessions (max-width: 255px) { .session:hover:has(.can) .far, .session:has(.can :focus-visible) .far { opacity: 0; } }
+.session:hover:has(.can) .far, .session:has(.can :focus-visible) .far { opacity: 0; }
 .naming { flex: 1; width: 100%; min-width: 0; color: var(--row-light); }
 .renames { display: flex; width: 300px; padding: 10px 14px; font: var(--name); }
 .deletes { width: 352px; padding: 14px; display: grid; gap: 12px; }
@@ -166,7 +163,8 @@
 .about-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; font: var(--second); color: var(--on-glass); }
 .about-facts:empty { display: none; }
 .about-facts p { display: flex; gap: 6px; }
-.about-sign { flex: none; display: grid; place-items: center; width: 16px; height: 1lh; }
+.about-sign { flex: none; display: grid; place-items: center; width: 14px; height: 1lh; }
+.about-sign .ico { width: 14px; height: 14px; }
 .about-says { min-width: 0; overflow-wrap: anywhere; }
 
 /* One column of tiles of 36: the Inbox and Find, Nova, a tile for each session with the letters of its name, and 12 between

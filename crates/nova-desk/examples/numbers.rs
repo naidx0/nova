@@ -115,14 +115,8 @@ fn act(desk: &mut Desk) -> (Vec<(String, Vec<u8>)>, Vec<Up>) {
 }
 
 fn welcome() -> Down {
-    let host = Host {
-        id: HostId(id(1)),
-        name: "PC".into(),
-        system: "windows".into(),
-        laptop: false,
-        made: None,
-        version: "1".into(),
-    };
+    let host =
+        Host { id: HostId(id(1)), name: "PC".into(), system: "windows".into(), laptop: false, version: "1".into() };
     Down::Welcome { protocol: PROTOCOL, host, start: StartId(id(2)), nova: ThingId(id(3)) }
 }
 

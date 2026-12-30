@@ -17,7 +17,7 @@ export function entry(thread, open) {
     item.append(node("span", "clip", thread.name), end, under)
     if (thread.far) {
         const far = node("small", "far")
-        far.append(node("i", `computer-is ${thread.made}`), thread.far)
+        far.append(node("i", thread.laptop ? "laptop" : "monitor"), thread.far)
         item.append(far)
     }
     return item
@@ -29,7 +29,7 @@ export function computers(others, choose) {
     for (const {id, name} of others) {
         const item = button("", () => choose(id), "computer")
         item.type = "button"
-        item.append(node("i", "computer-is"), node("span", "clip", name))
+        item.append(icon("computer", "laptop"), node("span", "clip", name))
         items.append(item)
     }
     return items

@@ -108,7 +108,6 @@ async fn a_question_of_a_helper_stands_in_its_session_with_who_asks() {
     let _key = p.begin().await;
     let it = asked(&mut w, &p, thing).await;
     // One that its program names and that nobody knows here is nobody's.
-    w.ok(Act::Rights(Rights::Asks)).await;
     for (part, who) in [(Some("h"), Some(it)), (None, None), (Some("nobody"), None)] {
         let kind = AskKind::Permission { tool: Tool::Run, target: "rm a".into(), always: false };
         let (key, helper) = (format!("{part:?}"), part.map(Into::into));

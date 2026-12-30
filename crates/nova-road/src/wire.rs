@@ -2,7 +2,7 @@
 use crate::exchange::{Client, Handle, binding, refused};
 use iroh::{
     EndpointId,
-    endpoint::{Connection, ConnectionError, ReadError, RecvStream, SendStream, WriteError},
+    endpoint::{Connection, ConnectionError, RecvStream, SendStream},
 };
 use std::io;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -27,14 +27,6 @@ pub(crate) fn why(peer: &Connection, error: io::Error) -> io::Error {
     if let Some(ConnectionError::ApplicationClosed(close)) = peer.close_reason()
         && close.error_code.into_inner() == u64::from(NO_ENTRY)
     {
-        return no_entry();
-    }
-    // The line can say it before the connection does.
-    let said = error.get_ref().and_then(|error| match (error.downcast_ref(), error.downcast_ref()) {
-        (Some(ReadError::Reset(code)), _) | (_, Some(WriteError::Stopped(code))) => Some(code.into_inner()),
-        _ => None,
-    });
-    if said == Some(u64::from(NO_ENTRY)) {
         return no_entry();
     }
     error

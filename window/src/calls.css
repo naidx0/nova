@@ -1,7 +1,7 @@
 /* What comes while one works: under the top at the right and the buttons of the pane there (`stands_under_buttons`), one below the other. Nothing here takes the keyboard. */
 .call-all { position: absolute; top: 64px; right: 20px; width: min(348px, 100% - 32px); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
-/* The glass of the family in a tone of its own: it has to be read at a glance. */
-:is(.call, .calls-more) { --pop-fill: var(--call-fill); --pop-filter: var(--call-filter); }
+/* The glass of the family in a tone of its own: it has to be read at a glance. A hair of light goes all round it. */
+:is(.call, .calls-more) { --pop-fill: var(--call-fill); --pop-filter: var(--call-filter); --pop-shadow: var(--call-shadow); }
 .call { position: relative; padding: 12px 12px 12px 14px; border-radius: var(--r-sheet); pointer-events: auto; animation: none; transition: opacity var(--comes) var(--lands), transform var(--comes) var(--lands), translate var(--comes) var(--lands); }
 .call.thin { padding: 0; }
 @starting-style { .call { opacity: 0; transform: translateX(12px); } }

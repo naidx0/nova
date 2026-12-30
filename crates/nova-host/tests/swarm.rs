@@ -575,7 +575,6 @@ async fn how_a_helper_stands_is_what_its_program_does() {
     w.until("something else", |w| call(w).result == "half").await;
     assert_eq!(call(&w).said, said);
     p.tell(Event::Call { part: "c".into(), call: Call { state: CallState::Done, ..runs } }).await;
-    w.ok(Act::Rights(Rights::Asks)).await;
     let kind = AskKind::Permission { tool: Tool::Run, target: "rm a".into(), always: false };
     p.tell(Event::Ask {
         key: "k".into(),

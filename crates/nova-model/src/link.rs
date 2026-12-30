@@ -266,9 +266,6 @@ pub enum Down {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         everywhere: bool,
     },
-    /// The threads that have the person's sign-in at a site without their answer, all of them each time: only while agents
-    /// may do all. What the person says of one of them counts more. Only to the owner.
-    Freely(Vec<(ThingId, String)>),
     /// The owner's other devices that have a window here, all of them each time. Only to the owner.
     Devices(Vec<Device>),
     /// What is used of the plans, for each agent whose program said it, all of them each time. Only to the owner.

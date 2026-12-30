@@ -123,7 +123,6 @@ async fn cut_off_while_words_stream_it_keeps_them_and_can_go_on() {
 #[tokio::test]
 async fn cut_off_while_a_question_waits_no_answer_counts_any_more() {
     let (folder, mut host, mut w, thing) = desk().await;
-    w.ok(Act::Rights(Rights::Asks)).await;
     w.say(thing, "ask rm -rf /").await;
     w.until("a question", |w| w.asks(thing).len() == 1).await;
     let ask = w.asks(thing)[0].id;

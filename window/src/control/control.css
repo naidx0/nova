@@ -215,8 +215,6 @@
 .plug-one { display: flex; align-items: center; gap: 10px; min-width: 0; height: 40px; padding: 0 var(--hang); border-radius: var(--r-row); color: var(--words2); }
 .plug-one:hover, .plug-one.on { background: var(--raised); color: var(--words); }
 .plug-one .ico, .plug-mark .ico { width: 18px; height: 18px; }
-/* A computer and a phone are drawn for 16. */
-.plug-computer .ico { width: 16px; height: 16px; margin: 1px; }
 .plug-looked { display: flex; flex-direction: column; gap: 12px; margin: 12px -10px 0 calc(-28px - var(--hang)); padding: 14px 10px 14px calc(28px + var(--hang)); border-radius: var(--r-sheet); background: var(--surface); font: var(--second); color: var(--words3); animation: appears var(--comes) var(--lands); }
 .plug-looked b { display: block; font: var(--name); color: var(--words); }
 .plug-looked code, .plug-more code { display: block; font: var(--code); color: var(--words2); overflow-wrap: anywhere; user-select: text; }
@@ -475,10 +473,8 @@
 .nova-about button.row-of { width: 100%; min-height: 36px; padding: 0 var(--side, 12px); text-align: left; }
 .nova-about .may { padding: 8px var(--side, 12px); }
 /* A routine in the talk where it was made: the row beside it, once more. */
+.made-routine { display: flex; }
 .nova-piece { width: 100%; margin: 6px 0; padding: 4px 14px; border-radius: 16px; background: var(--raised); }
-/* In a talk it has the edge of a bubble there, and is as wide as it needs. */
-.messenger .nova-piece { width: max-content; min-width: min(320px, var(--most, 78%)); max-width: var(--most, 78%); margin: 0; border-radius: 18px; }
-@container pane (max-width: 640px) { .messenger .nova-piece { width: var(--most, 78%); } }
 .set-piece { --side: 0px; padding: 8px 14px 12px; }
 .set-piece .entry { flex: 1; min-width: 0; padding: 4px 0; text-align: left; }
 .set-piece .entry-words { flex-direction: column; align-items: stretch; gap: 1px; }
@@ -493,9 +489,6 @@
 .does-one .entry-words > .entry-about { flex: none; max-width: 100%; font: var(--row-second); }
 /* What fades lies over the room beside it, so the time stands at the same place when its row is open. */
 .does-one .entry-words > .entry-about.fades { margin-right: -14px; }
-.messenger .does-one .entry-words { flex-wrap: nowrap; gap: 24px; }
-.messenger .does-one .entry-words > .entry-title { flex: 0 1 auto; min-width: 32px; margin-right: -14px; padding-right: 14px; white-space: nowrap; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
-.messenger .does-one .entry-words > .entry-about { margin-left: auto; white-space: nowrap; }
 .does-one .entry-acts { height: 44px; }
 .does-one .entry-more { padding-top: 0; }
 .does-one .centre-says { padding-bottom: 12px; }

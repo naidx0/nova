@@ -105,14 +105,14 @@ fn every_setting_and_every_command_is_found_by_its_own_name() {
     }
 }
 
-/// The name of a look found nothing but a word to Nova. What agents may do is only ever set where it stands.
+/// "ultra dark" found nothing but a word to Nova. What agents may do is only ever set where it stands.
 #[test]
 fn a_choice_of_the_frame_and_of_the_search_is_taken_by_its_own_name() {
     let mut app = app();
     for (words, key, to) in [
-        ("Ultra black", "frame", "black"),
+        ("ultra dark", "frame", "ultra"),
         ("Night", "frame", "night"),
-        ("black", "frame", "ultra"),
+        ("Black", "frame", "black"),
         ("dusk", "frame", "dusk"),
         ("bing", "search-with", "Bing"),
     ] {
@@ -122,9 +122,7 @@ fn a_choice_of_the_frame_and_of_the_search_is_taken_by_its_own_name() {
         app.desk.take_choice(key, at);
         assert_eq!(app.desk.setting(key).unwrap().now, to);
     }
-    for words in ["dark", "ultra dark"] {
-        assert_eq!(app.desk.can_do(words)[0].does, Doable::Set("frame"), "one word of it, or its name of before");
-    }
+    assert_eq!(app.desk.can_do("dark")[0].does, Doable::Set("frame"), "one word of it brings the setting");
     for it in app.desk.settings() {
         for (_, says) in &it.all {
             for can in app.desk.can_do(says) {

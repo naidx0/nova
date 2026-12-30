@@ -1236,7 +1236,7 @@ fn pictures_of_pictures() {
         .collect();
     let [night, black, narrow] = &files[..] else { panic!("three") };
     let text = format!(
-        "The frame is darker now, and nothing else moved:\n\n```compare\ntitle The window\n{night} | Night\n{black} | Black\n```\n\nAll three:\n\n```pictures\n{night} | Night, 1200\n{black} | Black, 1200\n{narrow} | Narrow\n```\n"
+        "The frame is darker now, and nothing else moved:\n\n```compare\ntitle The window\n{night} | Night\n{black} | Ultra dark\n```\n\nAll three:\n\n```pictures\n{night} | Night, 1200\n{black} | Ultra dark, 1200\n{narrow} | Narrow\n```\n"
     );
     hears(&mut s, [wrote(&text)]);
     s.until("they are there", |s| s.all(".part-open:not([disabled])").len() == 3);

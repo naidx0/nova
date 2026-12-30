@@ -114,7 +114,7 @@ pub fn copies(nova: &mut Nova, open: ThingId) {
         let image = Some(Image { width, height, scale: 1.0, pixels, template: false });
         ClipboardData { image, ..ClipboardData::default() }
     };
-    nova.copy_data(data);
+    nova.system(move |host| host.set_clipboard(&data));
     nova.tell("Copied the picture");
     keys_back(nova, open);
 }
