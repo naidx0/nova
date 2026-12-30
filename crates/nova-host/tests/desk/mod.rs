@@ -561,6 +561,14 @@ impl Window {
     }
 
     /// To another agent than the one before.
+    /// What waits for the limit of its plan, and the person sends it all the same.
+    pub async fn say_by_hand(&mut self, thing: ThingId, text: &str) -> ItemId {
+        let item = self.say(thing, text).await;
+        self.until("it waits for its plan", |w| w.thing(thing).waits).await;
+        self.ok(Act::SendNow { item }).await;
+        item
+    }
+
     pub async fn say_to(&mut self, thing: ThingId, text: &str, agent: &str) -> ItemId {
         let (item, mut act) = say(thing, text);
         if let Act::Say { pick, .. } = &mut act {

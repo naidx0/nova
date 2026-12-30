@@ -387,7 +387,7 @@ fn walk(folder: &std::path::Path) -> Vec<PathBuf> {
 async fn a_clash_after_a_limit_is_no_limit() {
     let mut shop = Shop::open().await;
     let (first, second) = (shop.helps("One", &one("one")).await, shop.helps("Two", &one("two")).await);
-    fs::write(shop.room.path().join("nova/settles"), "limit 95").unwrap();
+    fs::write(shop.room.path().join("nova/settles"), "say I look at it\nlimit 95").unwrap();
     shop.presses(first, true).await;
     shop.until(first, "it is taken", |it| it.is == Copying::Taken).await;
     shop.presses(second, true).await;
