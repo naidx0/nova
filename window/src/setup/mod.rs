@@ -38,7 +38,7 @@ use one::One;
 pub use one::report_release;
 pub use place::Here;
 use place::{Begun, Line, Look};
-pub use place::{data, here, settles, sites};
+pub use place::{command, data, here, settles, sites};
 use stands::{Does, Say, Small, State};
 
 pub const LINK: &str = "nova:";

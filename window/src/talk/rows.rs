@@ -1204,7 +1204,7 @@ fn said(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: RowId
     let from = match it.by {
         Who::Me => None,
         Who::Person(by) => Some((by.name.clone(), None)),
-        Who::Caller(by) => Some((by.name.clone(), None)),
+        Who::Caller(by) => Some((nova_desk::door::program(&by.name), None)),
         Who::Agent(id) => Some((nova.desk.thing(*id).map_or("another agent".into(), |t| t.name.clone()), Some(*id))),
     };
     // What another agent sends can be a whole report, and what a person pastes a whole page. They come with their beginning.

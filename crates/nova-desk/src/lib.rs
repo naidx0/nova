@@ -19,6 +19,7 @@ mod chat;
 pub mod connected;
 mod control;
 mod does;
+pub mod door;
 mod drafts;
 mod eight;
 mod errands;
