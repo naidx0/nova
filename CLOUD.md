@@ -7,7 +7,7 @@ Nova is a native Rust desktop app for Mac and Windows in which a person and thei
 - `window/`: the window, a Cargo workspace of its own. It does not build on Linux: its tests run on GitHub's Mac and Windows.
 
 ## The way of working
-1. **Your branch** is the one this session made (`claude/...`), begun at `next`. `main` and `next` are not yours: no push, no merge, no tag, no release. Open no pull request.
+1. **Your branch** is the one this session made (`claude/...` or `naid/...`), begun at `next`. `main` and `next` are not yours: no push, no merge, no tag, no release. Open no pull request.
 2. **Red first.** Each fault or new behaviour begins with a test that fails for the right reason, in a commit of its own, `test(native): ...`. Then the change, `fix(native): ...` or `feat(native): ...`. Never weaken, skip or delete a check to get green. When an old test asks for something that is now wrong, say so in the issue.
 3. **Smallest change that does the whole job.** Reuse what is there: search before you write. No unrelated tidying, no new dependency without a reason in the issue.
 4. **For all agents**: Claude Code, Codex, Antigravity, Grok Build, OMP, Devin and OpenCode. What one of them cannot do is said in one short line, never a button that does nothing.
