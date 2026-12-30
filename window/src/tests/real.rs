@@ -249,9 +249,13 @@ impl Real {
         turns(self, true);
         self.s.draws.as_mut().unwrap().1.forget_screen();
         let (_, at, ms, ours) = best.expect("some moments");
-        // All of them are of that moment, give or take half a picture of a screen: one may take its next step just then.
-        let near = &moments[at.saturating_sub(2)..(at + 3).min(moments.len())];
-        let nearest = |n: usize| near.iter().map(|all| &all[n]).min_by(|a, b| a.2.total_cmp(&b.2)).cloned();
+        // All of them are of that moment, give or take half a picture of a screen. We paint a sign thirty times a second, so
+        // ours is up to one such step behind the one of the system.
+        let nearest = |n: usize| {
+            let far = if places[n].1.contains("glyph") { 8 } else { 2 };
+            let near = &moments[at.saturating_sub(far)..(at + far + 1).min(moments.len())];
+            near.iter().map(|all| &all[n]).min_by(|a, b| a.2.total_cmp(&b.2)).cloned()
+        };
         let all: Vec<_> = (0..places.len()).filter_map(nearest).collect();
         if let Some(to) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
             std::fs::create_dir_all(&to).unwrap();
