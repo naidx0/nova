@@ -590,6 +590,20 @@ mod finder_tests {
         assert_eq!(leads(&shop.join("list.txt").display().to_string()), (None, vec![shop]));
     }
 
+    #[test]
+    fn finder_knows_whose_computer_the_address_of_a_file_names() {
+        let disk = tempfile::tempdir().unwrap();
+        let whole = nova_model::files::file_url(&disk.path().display().to_string());
+        for name in ["localhost", "LocalHost"] {
+            let typed = whole.replacen("file://", &format!("file://{name}"), 1);
+            assert!(is_path(&typed) && !is_share(&typed), "{typed}");
+            assert_eq!(completion(&typed, disk.path(), 8).0.as_deref(), Some(disk.path()), "{typed}");
+        }
+        let typed = "file://nowhere.invalid/Tea%20shop";
+        assert_eq!((is_path(typed), is_share(typed)), (true, cfg!(windows)));
+        assert_eq!((&*meant(typed), written(&meant(typed))), ("//nowhere.invalid/Tea shop", None));
+    }
+
     /// To look at one can bring the name and the password of the person to that computer.
     #[cfg(windows)]
     #[test]
