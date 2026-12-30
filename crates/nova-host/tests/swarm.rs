@@ -3088,3 +3088,27 @@ async fn what_is_held_back_comes_with_the_next_message_of_whoever_asked() {
         w.until("it is done", |w| w.ends(one).len() > before).await;
     }
 }
+
+/// The person puts a session away whose helper waits for a command. That is over with it, and wakes nobody.
+#[tokio::test]
+async fn what_is_put_away_in_the_wait_is_not_woken() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let mut boss = Boss::new(&mut w, &mut programs).await;
+    let one = boss.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    rests(&mut w, &boss).await;
+    leaves(&p, key, "npm test").await;
+    let first = hears(&mut boss).await;
+    assert!(first.contains("still waits for: npm test"), "{first}");
+    rests(&mut w, &boss).await;
+    w.ok(Act::Settle { id: boss.thing, settled: true }).await;
+    w.until("nothing is waited for", |w| w.thing(one).commands.is_empty()).await;
+    w.wait(2_500).await;
+    assert_eq!((w.ends(boss.thing).len(), w.busy(boss.thing)), (2, false));
+    let said = w.all(boss.thing).filter(|it| matches!(it.body, Body::Said(_))).count();
+    assert_eq!(said, 2, "the person's message and the first answer");
+}
