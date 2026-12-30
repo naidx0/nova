@@ -30,7 +30,7 @@ use super::log::hears_loads;
 use super::tools::Tools;
 use super::view::{Away, Ear, HEARD, Sheet, watched};
 use super::{Inner, cookies, icon, keys};
-use crate::line::Job;
+use crate::line::{Board, Job};
 use crate::{Given, Holder, News, OUT_OF_SIGHT, Place, Profile, origin_of};
 
 /// What a page has on a Mac beside what each has.
@@ -891,7 +891,7 @@ impl Page {
         self.ours.set(false);
         self.chosen.take();
         self.no_places();
-        self.shared.note(|board| board.document += 1);
+        self.shared.note(Board::next_document);
         let address = self.view().and_then(|view| goes_to(&view));
         if let Some(address) = address.filter(|it| *it != self.shared.board().address) {
             self.is_at(address);

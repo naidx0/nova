@@ -506,6 +506,8 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         // It writes the password down while one is still there.
         "/writes-along" => page("<input type=password autofocus onfocus=\"document.title='p'\" oninput=\"setTimeout(()=>{history.replaceState(0,'','?p='+value);document.title='has '+value},300)\">"),
         "/writes-down" => page("<input id=p type=password autofocus onfocus=\"document.title='p'\" onchange=\"setTimeout(()=>{history.replaceState(0,'','?p='+value);document.title='has '+value},300)\"><input>"),
+        // Filled in and sent by a script, as some password managers do it: no word of any field.
+        "/sends-itself" => page("<form id=f><input name=p type=password></form><script>onkeydown=()=>{f.p.value='tiger-4711-ada';f.submit()}</script>"),
         "/walled" => match query {
             _ if !cookie.contains("never") => ("WWW-Authenticate: Basic realm=x\r\n".into(), "no".into()),
             _ => page(""),

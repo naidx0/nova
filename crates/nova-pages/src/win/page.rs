@@ -21,6 +21,7 @@ use windows::core::{HSTRING, Interface, Owned, PWSTR, Result, w};
 
 use super::both::{Page, lies_in};
 use super::{Chord, Engine, wishes};
+use crate::line::Board;
 use crate::signs::list_of;
 use crate::times::{FIRST_SEEN, Worked};
 use crate::{Button, Dialog, Does, Download, May, Mouse, News, OUT_OF_SIGHT, Place, Profile, Turn, Watch, origin_of};
@@ -292,11 +293,10 @@ impl Page {
         );
     }
 
-    /// What was typed in a form to sign in can stand in the next address, and on a busy computer that comes here before the
-    /// word of it. The engine answers behind what it had to say, so this address is told then. Any other one at once.
+    /// What was typed can stand in the next address, and on a busy computer that comes here before the word of it. The engine
+    /// answers behind what it had to say, so this address is told then. Any other one at once.
     pub fn after_a_form(self: &Rc<Self>, address: String, told: String) -> Option<String> {
-        let form = self.signing.borrow().form.is_some_and(|it| it > 0);
-        if !form || !address.contains(['?', '#']) {
+        if !self.shared.board().may_hold_more(&address, self.signing.borrow().form) {
             return Some(told);
         }
         let page = Rc::downgrade(self);
@@ -1158,7 +1158,7 @@ impl Page {
                 page.forgets_wishes();
                 page.signals("");
                 page.cast();
-                page.shared.note(|board| board.document += 1);
+                page.shared.note(Board::next_document);
                 // What was drawn before stays until the page draws, so nothing flashes.
                 page.with(|c| drop(c.controller.SetDefaultBackgroundColor(PAPER)));
                 Ok(())
