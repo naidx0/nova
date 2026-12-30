@@ -1486,7 +1486,7 @@ impl Desk {
             && let Some(id) = host.id
             && let Some(pick) = self.taste.pick.take_if(|p| models::offered(&agents, p))
         {
-            self.taste.picks.entry(id).or_insert(pick);
+            self.taste.picks.entry(id).or_insert_with(|| pick.into());
         }
         // Until one was asked its computer has only the name of its program for it.
         for it in agents.iter_mut().filter(|it| it.label == it.name) {
@@ -1569,6 +1569,7 @@ impl Desk {
                 self.agents_in(h);
                 self.models_came();
                 self.show(Show::Models);
+                self.show(Show::Control);
                 self.show_boxes();
             }
             (Asked::Find, got) => self.looked(h, if let Ok(Got::Find(found)) = got { found } else { vec![] }),

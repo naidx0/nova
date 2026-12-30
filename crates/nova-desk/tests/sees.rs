@@ -6526,7 +6526,8 @@ fn settings_default_model_is_local_and_used_for_new_sessions_after_reopening() {
     assert_eq!(setting.all.len(), 1);
     assert!(setting.says(&setting.now).contains("unavailable"));
     assert!(!w.app.desk.set("default-model", &choice("Codex 1")));
-    assert_eq!(begins_a_chat(&mut w).1.model.as_deref(), Some("codex-0"));
+    let local = w.page_in(w.all[0].spaces()[0]);
+    assert_eq!(w.app.desk.pick_of(local), Some(of("codex", 0, "high")));
     assert_eq!(w.app.desk.pick_of(new), Some(pick.clone()));
 
     w.all[0].agents[codex].models.push(removed);
