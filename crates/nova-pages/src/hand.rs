@@ -1017,6 +1017,14 @@ impl Hand {
             let why = "What is copied on this computer is the person's. Use read(what) and type(what, \"words\").";
             return Err(why.into());
         }
+        for frame in frames(&self.line)? {
+            // Without what an extension shows it can only be a part of the site's own.
+            if evaluate(&self.line, &frame.session, frame.context, "nova.keysElsewhere()")? == true
+                && !shown_by_extensions(&self.line, &frame.session)?.is_empty()
+            {
+                return Err("No key was pressed: the keyboard is in what an extension of the person shows.".into());
+            }
+        }
         let begun = self.line.shared.board().begun;
         self.keys(&[(name, None)])?;
         self.settle(begun)

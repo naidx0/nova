@@ -610,6 +610,13 @@
     cover,
     // Whether one signs in here: also where only the name is asked for, and where the field is not in sight yet. Else
     // where this is, for the address can say it as well.
+    // Whether the keyboard is in a part that the site cannot see into: the frame of an extension, or what holds it.
+    keysElsewhere() {
+      const at = active();
+      if (!at || at === document.body || at === document.documentElement) return false;
+      if (/^i?frame$/.test(at.localName)) return /^[a-z]+-extension:/.test(at.src);
+      return at.tabIndex < 0 && !at.hasAttribute("tabindex") && !at.isContentEditable;
+    },
     asksIn: () => everywhere("input").some((el) =>
       el.type === "password" || (secret.has(el) && !isCard(el)) || /username|password|one-time-code|webauthn/.test(el.autocomplete || "")) || location.href,
     isSecret,
