@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod dial;
+pub use dial::{BBR, SEND};
 mod exchange;
 #[cfg(not(target_arch = "wasm32"))]
 mod keys;

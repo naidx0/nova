@@ -81,7 +81,7 @@ impl Day {
 
 pub const MARK: &[u8] = b"copper-mango-718";
 pub use nova_road::ALPN;
-pub const SLOTS: usize = 128;
+pub const SLOTS: usize = 4096;
 const KIND: u64 = 0x20;
 
 #[derive(Default, Clone, Copy, Debug)]

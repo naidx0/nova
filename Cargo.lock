@@ -2859,6 +2859,7 @@ name = "nova-link"
 version = "0.0.9"
 dependencies = [
  "bytes",
+ "flate2",
  "n0-future",
  "nova-model",
  "serde",
@@ -2973,6 +2974,7 @@ dependencies = [
 name = "nova-road"
 version = "0.0.9"
 dependencies = [
+ "flate2",
  "image",
  "iroh",
  "iroh-base",
@@ -2980,6 +2982,7 @@ dependencies = [
  "js-sys",
  "n0-future",
  "n0-watcher",
+ "noq-proto",
  "noq-udp",
  "nova-desk",
  "nova-host",
@@ -2987,6 +2990,7 @@ dependencies = [
  "nova-link",
  "nova-mcp",
  "nova-model",
+ "nova-store",
  "opaque-ke",
  "postcard",
  "pulldown-cmark",

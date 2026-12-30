@@ -9,7 +9,7 @@ mod local;
 
 pub use brief::Greeting;
 pub use client::{Refusal, WindowSender, connect, connect_to, connect_waking, connect_window};
-pub use frame::{Ear, Line, MAX, Out, open};
+pub use frame::{Ear, Line, MAX, Out, SQUEEZE, open};
 #[cfg(not(target_arch = "wasm32"))]
 pub use local::{Local, LocalDoor};
 pub use nova_model::AWAY;

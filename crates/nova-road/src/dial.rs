@@ -43,7 +43,21 @@ pub(crate) fn parse(link: &str, digits: &str) -> io::Result<(EndpointId, Handle)
     Ok((host.parse().map_err(refused)?, u128::from_str_radix(id, 16).map_err(refused)?.to_be_bytes()))
 }
 
+/// MEASUREMENT ONLY.
+pub static SEND: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(64 << 10);
+pub static BBR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub(crate) fn limits() -> QuicTransportConfigBuilder {
+    use std::sync::atomic::Ordering::Relaxed;
+    let it = limits_as_they_are().send_window(SEND.load(Relaxed).into());
+    if BBR.load(Relaxed) {
+        it.congestion_controller_factory(Arc::new(noq_proto::congestion::Bbr3Config::default()))
+    } else {
+        it
+    }
+}
+
+fn limits_as_they_are() -> QuicTransportConfigBuilder {
     // A grant or a path check can be the only packet in flight on a lossy relay.
     let mut acks = iroh::endpoint::AckFrequencyConfig::default();
     acks.ack_eliciting_threshold(0u32.into());

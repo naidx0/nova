@@ -24,6 +24,10 @@ const HEAD: usize = 4;
 /// So much room a line keeps for what comes next.
 const ROOM: usize = 64 << 10;
 
+/// MEASUREMENT ONLY: deflate each frame above a kilobyte alone, no history between frames.
+pub static SQUEEZE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const SMALLER: u32 = 1 << 31;
+
 /// A frame ready to go. Cheap to give to many lines.
 #[derive(Clone)]
 pub struct Out(Arc<[u8]>);
@@ -36,6 +40,14 @@ impl Out {
         let length = all.len() - HEAD;
         if length > MAX {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "too much for one frame"));
+        }
+        if length > 1024 && SQUEEZE.load(std::sync::atomic::Ordering::Relaxed) {
+            let mut to = flate2::write::DeflateEncoder::new(vec![0; HEAD], flate2::Compression::fast());
+            io::Write::write_all(&mut to, &all[HEAD..])?;
+            let mut out = to.finish()?;
+            let length = (out.len() - HEAD) as u32 | SMALLER;
+            out[..HEAD].copy_from_slice(&length.to_le_bytes());
+            return Ok(Self(out.into()));
         }
         all[..HEAD].copy_from_slice(&(length as u32).to_le_bytes());
         Ok(Self(all.into()))
@@ -82,7 +94,8 @@ impl Ear {
     pub async fn frame(&mut self) -> io::Result<BytesMut> {
         loop {
             if self.got.len() >= HEAD {
-                let length = u32::from_le_bytes([self.got[0], self.got[1], self.got[2], self.got[3]]) as usize;
+                let word = u32::from_le_bytes([self.got[0], self.got[1], self.got[2], self.got[3]]);
+                let length = (word & !SMALLER) as usize;
                 if length > MAX {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "not a frame"));
                 }
@@ -92,6 +105,11 @@ impl Ear {
                     // Both are one piece of memory, and the line would keep all of it for as long as it stands.
                     if length > ROOM {
                         self.got = BytesMut::from(&self.got[..]);
+                    }
+                    if word & SMALLER != 0 {
+                        let mut out = vec![];
+                        io::Read::read_to_end(&mut flate2::read::DeflateDecoder::new(&frame[..]), &mut out)?;
+                        return Ok(BytesMut::from(&out[..]));
                     }
                     return Ok(frame);
                 }
