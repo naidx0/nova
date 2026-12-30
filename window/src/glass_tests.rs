@@ -42,8 +42,8 @@ fn evening() -> crate::files::Seen {
 const KINDS: [(&str, &str); 3] = [("clear", "glass clear"), ("frost", "glass"), ("deep", "glass deep")];
 
 /// How much colour comes through what opens and through Settings is one value each. What has to hold does so with the amount of
-/// now and with one between that and 0.0.10, which let 0.32 of the light through where these let 0.04 and 0.16.
-pub const AMOUNTS: [(&str, &str); 2] = [("0.3", "0.3"), ("0.55", "1.35")];
+/// now and with one between that and 0.0.10, which let 0.32 of the light through where Settings let 0.04 and 0.16.
+pub const AMOUNTS: [(&str, &str); 2] = [("0.3", "0.3"), ("0.42", "1.35")];
 
 pub fn lets_through(s: &mut Screen, (frost, deep): (&str, &str)) {
     let root = s.window.ui.root();
