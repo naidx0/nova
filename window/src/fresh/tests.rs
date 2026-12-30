@@ -741,6 +741,49 @@ fn what_comes_and_goes_while_one_looks_moves_nothing_under_the_pointer() {
     assert_eq!((s.all(".run").len(), s.each(".run .goes-first")[0].as_str()), (4, "Docs of the shop"));
 }
 
+/// The engine looks every two seconds what runs. A terminal got another row in that moment, and a press on it was lost.
+#[test]
+fn a_press_on_a_terminal_counts_also_when_it_turns_out_what_runs_there_meanwhile() {
+    use nova_model::{Job, JobId, JobKind, JobState};
+    let mut s = Screen::new();
+    s.say("say Hello");
+    s.until("it rests", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let talk = s.window.nova.here().unwrap();
+    s.press(".side-turns");
+    s.press("#new-terminal");
+    s.run(200.0);
+    let id = s.window.nova.desk.front().thing().unwrap();
+    s.window.nova.by_itself();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Jobs(vec![])));
+    s.press("[id^=\"adds-\"]");
+    s.run(200.0);
+    assert_ne!(s.window.nova.desk.front(), View::Thing(id));
+    let (x, y) = s.middle(s.one(".in-side .goes"));
+    let (pointer, button) = (stencil_ui::Pointer::default(), PointerButton::Primary);
+    s.does(InputEvent::PointerMove { x, y, pointer, mods: PLAIN });
+    s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods: PLAIN });
+    s.frame();
+    let job = Job {
+        id: JobId(uuid::Uuid::from_u128(1)),
+        thing: talk,
+        kind: JobKind::Command,
+        words: "npm run dev".into(),
+        folder: "/shop".into(),
+        call: None,
+        terminal: Some(id),
+        ports: vec![],
+        since: crate::nova::now(),
+        state: JobState::Runs,
+        settled: false,
+    };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Jobs(vec![job])));
+    s.frame();
+    assert_eq!(s.each(".in-side .goes-first"), ["npm run dev"]);
+    s.does(InputEvent::PointerUp { x, y, button, pointer, mods: PLAIN });
+    s.run(100.0);
+    assert_eq!(s.window.nova.desk.front(), View::Thing(id));
+}
+
 /// From the first of them that one sees to the end of the last.
 fn ends(s: &mut Screen, what: &str) -> [f32; 2] {
     let all: Vec<_> = s.all(what).into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.0).collect();
