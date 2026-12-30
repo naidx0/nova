@@ -63,7 +63,7 @@ pub fn of(nova: &Nova, thing: ThingId, it: &Line) -> Option<Leads> {
 pub fn file(doc: &mut Document, at: NodeId, thing: ThingId, path: String) -> NodeId {
     let says = path.clone();
     ui!(retain doc, at =>
-        <button class="gave-of gave-file" title="Open the file" on:click={opens(move |n| links::open_file(n, thing, &path, false))}>{says}</button>
+        <button class="file along gave-file" title="Open the file" on:click={opens(move |n| links::open_file(n, thing, &path, false))}>{says}</button>
     )
 }
 

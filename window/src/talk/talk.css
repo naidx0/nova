@@ -493,7 +493,7 @@
 .gave-of { color: var(--words2); }
 .gave-file { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
 .gave-file:hover { color: var(--words); text-decoration: underline; }
-.gave-of + .gave-out { margin-top: 6px; }
+:is(.gave-of, .gave-file) + .gave-out { margin-top: 6px; }
 .prints { max-height: var(--half, 50vh); overflow-y: auto; padding: 12px 12px 8px; color: var(--on-glass); font: var(--output-type); user-select: text; }
 .prints pre { font: var(--output-type); white-space: pre-wrap; overflow-wrap: anywhere; }
 .prints-of { flex: 1; min-width: 0; line-height: 19px; color: var(--words); }

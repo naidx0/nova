@@ -21,7 +21,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
         <div class="lacks-place">
             if let Some(it) = line {
                 <div class="lacks talk-relay" role="status">
-                    <i:{it.made.map_or(Icon::Desktop, marks::computer)}/>
+                    <i:{marks::computer(it.made.unwrap_or(nova_model::computer::Kind::Desktop))}/>
                     <b>{it.head}</b>
                     <span class="fades lacks-says">{it.says}</span>
                     if it.next == Next::Elsewhere {
