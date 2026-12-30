@@ -769,9 +769,41 @@ fn a_thread_opens_at_its_end_and_gives_older_pages() {
         "5 never was in its page"
     );
     assert_eq!(places(&store.open_thread(thing, since, half(2, since), 0).unwrap()), [5]);
-    let from = |start| Some(Since { start, rev: 0, half: half(28, since) });
+    let from = |start| Some(Since { start, rev: 0, half: half(28, since), tail: None });
     assert_eq!(store.half(from(store.start())), half(28, since));
     assert_eq!(store.half(from(StartId::new())), None, "another copy of the file may lie there since");
+}
+
+#[test]
+fn who_missed_far_more_than_a_page_gets_the_newest_and_all_that_changed_of_what_they_have() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let thing = thread(&mut store, "long");
+    let ids: Vec<ItemId> = (1..=10).map(|n| words(&mut store, thing, &n.to_string(), true)).collect();
+    let since = store.rev();
+    let change = |w: &mut nova_store::Write| {
+        let mut item = w.item(ids[4])?.unwrap();
+        item.body = Body::Words { text: "5 again".into(), done: true };
+        w.put_item(item)
+    };
+    store.write(Keep::Soon, change).unwrap();
+    let tail = |n, last| Some(Tail { n, last });
+    let half = |n, rev| Some(Half { n, rev });
+    let opens = |store: &Store, since, half, tail| -> Vec<u64> {
+        store.open_from(thing, since, half, tail, 0).unwrap().iter().map(|i| i.n).collect()
+    };
+    (11..=16).for_each(|n| _ = words(&mut store, thing, &n.to_string(), true));
+    let all: Vec<u64> = [5].into_iter().chain(11..=16).collect();
+    assert_eq!(opens(&store, since, None, tail(10, 3)), all, "twice a page is no hole");
+    words(&mut store, thing, "17", true);
+    assert_eq!(opens(&store, since, None, tail(10, 3)), [5, 15, 16, 17]);
+    assert_eq!(opens(&store, since, None, None).len(), 8, "an older window says no tail and bears no hole");
+    assert_eq!(opens(&store, since, None, tail(10, 0)).len(), 8, "nor one that takes nothing");
+    assert_eq!(opens(&store, 0, None, tail(10, 3)), [0; 0], "what it has is void, and that is for it to find out");
+    // Broken off within that answer: before the page, and in it.
+    let then = store.rev();
+    assert_eq!(opens(&store, since, half(5, then), tail(10, 3)), [15, 16, 17]);
+    assert_eq!(opens(&store, since, half(16, then), tail(16, 3)), [17]);
 }
 
 /// Nobody knows what it costs.
@@ -1797,7 +1829,7 @@ fn a_write_that_changes_nothing_leaves_the_rev() {
     let refused = Do { id: ActId::new(), act: Act::Seen { id: ThingId::new() } };
     store.act(&refused, |_| Err::<(), _>(nova_store::no(NoCode::Late, "Too late.").into())).unwrap();
     assert_eq!(store.rev(), before);
-    let since = Since { start: store.start(), rev: store.rev(), half: None };
+    let since = Since { start: store.start(), rev: store.rev(), half: None, tail: None };
     drop(store);
     assert_eq!(Store::open(&file).unwrap().from(Some(since)).unwrap(), before);
 }

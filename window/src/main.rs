@@ -188,9 +188,12 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            // The kit asks for them only before a real window, and compiles them for half a minute before any other.
+            // The kit asks for them only before a real window, and compiles them for half a minute before any other. A real one
+            // must not wait for them here: people's does not, and what is measured is to be true for them.
             #[cfg(feature = "harness")]
-            start::gpu();
+            if args.first().is_some_and(|it| ["shot", "serve", "audit", "film"].contains(&&**it)) {
+                start::gpu();
+            }
             #[cfg(windows)]
             if !helps {
                 card::hold();
