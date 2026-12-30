@@ -1,0 +1,37 @@
+[package]
+name = "nova-keys"
+description = "Where Nova keeps what is secret: the key store of the system, on a Mac a file that only its chip opens."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# All of these are in the program already, for the line between two computers.
+aes-gcm = "0.11"
+curve25519-dalek = "5"
+getrandom = "0.4"
+hkdf = "0.13"
+sha2 = "0.11"
+# A secret on its way is wiped where it stood.
+zeroize = "1"
+
+# Never on a Mac: its key store asks the person again after each update.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+keyring = "4.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+base64 = "0.22"
+objc2-core-foundation = "0.3"
+objc2-security = "0.3"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

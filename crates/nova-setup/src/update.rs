@@ -1,0 +1,313 @@
+//! New versions from one place. A list says what there is; it counts only with our own signature, and what it names only
+//! when every byte is what the list promised. Nothing about the person is sent: two plain requests for files.
+//!
+//! The list is a text. Its first line is the signature of everything after it, in hex:
+//!
+//! ```text
+//! 5f0c...e1
+//! {"version":"0.3.0","made":1766400000,"files":[{"system":"windows-x86_64","name":"Nova-0.3.0.exe","size":1,"sha256":"..."}]}
+//! ```
+
+use crate::{Home, Version, system, trial::step};
+use ed25519_dalek::{Signature, VerifyingKey};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fmt,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+/// Put before what is signed, so that a signature for something else never counts for a list.
+const FOR: &[u8] = b"nova list 1\n";
+/// A list is a few hundred bytes, a program some ten million.
+const LIST: u64 = 64 << 10;
+const PROGRAM: u64 = 1 << 30;
+/// How far a list may be ahead of this computer's clock, in seconds.
+const AHEAD: u64 = 3600;
+/// One request fetches this much, and then the line is free for a moment for whatever the person does.
+const PIECE: u64 = 1 << 20;
+const DAY: Duration = Duration::from_secs(24 * 3600);
+const PAUSE: Duration = Duration::from_millis(400);
+
+/// Where updates come from, and whose word counts.
+#[derive(Clone, Debug)]
+pub struct Source {
+    /// The folder with the list and the files, ending in `/`.
+    pub from: String,
+    /// The public half of our key.
+    pub key: [u8; 32],
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct List {
+    pub version: String,
+    /// Seconds since 1970.
+    pub made: u64,
+    pub files: Vec<Entry>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Entry {
+    /// As in `SYSTEM`.
+    pub system: String,
+    /// A plain name in the same folder as the list. Never another address.
+    pub name: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+pub const SYSTEM: &str = if cfg!(all(windows, target_arch = "x86_64")) {
+    "windows-x86_64"
+} else if cfg!(all(windows, target_arch = "aarch64")) {
+    "windows-aarch64"
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    "macos-aarch64"
+} else if cfg!(target_os = "macos") {
+    "macos-x86_64"
+} else {
+    "linux"
+};
+
+/// Why nothing changed. Each is one line for the person.
+#[derive(Debug, PartialEq, Eq)]
+pub enum No {
+    /// Nobody was there, or the line broke. It goes on another time from where it was.
+    Away(String),
+    Endless,
+    Signature,
+    Garbled,
+    Later,
+    Older(Version),
+    Other,
+    Full,
+    Disk(String),
+}
+
+impl fmt::Display for No {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&match self {
+            Self::Away(why) => format!("Could not look for a new Nova: {why}."),
+            Self::Endless => "The list of new versions does not end. Nothing was taken from it.".into(),
+            Self::Signature => {
+                "A list of new versions came without Nova's signature. Nothing was taken from it.".into()
+            }
+            Self::Garbled => "The list of new versions makes no sense. Nothing was taken from it.".into(),
+            Self::Later => {
+                "The list of new versions is from a later time than this computer's clock. Nothing was taken from it."
+                    .into()
+            }
+            Self::Older(version) => {
+                format!("The list of new versions offers Nova {version}, which is older than this one.")
+            }
+            Self::Other => "What came is not the Nova that was signed. It was thrown away.".into(),
+            Self::Full => "A new Nova could not be kept: the disk is full. Nova tries again within the hour.".into(),
+            Self::Disk(why) => format!("A new Nova could not be kept: {why}."),
+        })
+    }
+}
+
+fn disk(e: io::Error) -> No {
+    if e.kind() == io::ErrorKind::StorageFull { No::Full } else { No::Disk(e.to_string()) }
+}
+
+/// What a request brings: whether the server starts where it was asked to, and the bytes.
+pub struct Reply {
+    pub part: bool,
+    pub body: Box<dyn Read>,
+}
+
+/// Asks for a file, or for `(first, last)` bytes of it.
+pub type Get<'a> = &'a dyn Fn(&str, Option<(u64, u64)>) -> Result<Reply, String>;
+
+impl Source {
+    /// Checks the signature first. Nothing in a list is looked at before that.
+    pub fn list(&self, text: &[u8], now: SystemTime) -> Result<List, No> {
+        let end = text.iter().position(|b| *b == b'\n').ok_or(No::Signature)?;
+        let (signature, list) = (&text[..end], &text[end + 1..]);
+        let key = VerifyingKey::from_bytes(&self.key).map_err(|_| No::Signature)?;
+        let signature = std::str::from_utf8(signature).ok().and_then(bytes::<64>).ok_or(No::Signature)?;
+        key.verify_strict(&[FOR, list].concat(), &Signature::from_bytes(&signature)).map_err(|_| No::Signature)?;
+        let list: List = serde_json::from_slice(list).map_err(|_| No::Garbled)?;
+        let now = now.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        if list.made > now + AHEAD { Err(No::Later) } else { Ok(list) }
+    }
+
+    /// Looks once. When there is a newer version, fetches it slowly and puts it beside the one that runs. Gives the
+    /// version that is ready, or nothing when this is the newest.
+    pub fn look(&self, home: &Home, get: Get, pause: &dyn Fn(Duration)) -> Result<Option<Version>, No> {
+        self.watch(home, get, pause, &|_, _| ())
+    }
+
+    /// The same. `comes` hears which version is on its way, and how much of it is here, in percent.
+    pub fn watch(
+        &self,
+        home: &Home,
+        get: Get,
+        pause: &dyn Fn(Duration),
+        comes: &dyn Fn(Version, u8),
+    ) -> Result<Option<Version>, No> {
+        if !home.looks() {
+            return Ok(None);
+        }
+        let mut text = vec![];
+        let reply = get(&format!("{}latest.txt", self.from), None).map_err(No::Away)?;
+        reply.body.take(LIST + 1).read_to_end(&mut text).map_err(|e| No::Away(e.to_string()))?;
+        if text.len() as u64 > LIST {
+            return Err(No::Endless);
+        }
+        let list = self.list(&text, SystemTime::now())?;
+        let version: Version = list.version.parse().map_err(|()| No::Garbled)?;
+        let now = home.now().map_err(disk)?;
+        let mine = now.now.ok_or(No::Disk("Nova is not in its place".into()))?.version;
+        if version < mine {
+            return Err(No::Older(version));
+        }
+        if version == mine || now.bad.is_some_and(|bad| bad.version == version) {
+            return Ok(None);
+        }
+        if now.ready.is_some_and(|ready| ready.version >= version) {
+            return Ok(now.ready.map(|ready| ready.version));
+        }
+        let Some(file) = list.files.iter().find(|f| f.system == SYSTEM) else { return Ok(None) };
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
+        let sum = bytes::<32>(&file.sha256).ok_or(No::Garbled)?;
+        if file.name.is_empty()
+            || !file.name.bytes().all(plain)
+            || file.name.starts_with('.')
+            || file.size == 0
+            || file.size > PROGRAM
+        {
+            return Err(No::Garbled);
+        }
+        let part = home.fetch(&file.sha256).map_err(disk)?;
+        let here = |have: u64| comes(version, u8::try_from(have * 100 / file.size).unwrap_or(100));
+        if !self.fetch(home, file, &part, get, pause, &here)? {
+            return Ok(None);
+        }
+        let bytes = fs::read(&part).map_err(disk)?;
+        if bytes.len() as u64 != file.size || Sha256::digest(&bytes)[..] != sum {
+            fs::remove_file(&part).map_err(disk)?;
+            return Err(No::Other);
+        }
+        home.keep(version, &part).map_err(disk)?;
+        Ok(home.looks().then_some(version))
+    }
+
+    /// Goes on where the last time ended, one piece after another.
+    fn fetch(
+        &self,
+        home: &Home,
+        file: &Entry,
+        part: &Path,
+        get: Get,
+        pause: &dyn Fn(Duration),
+        here: &dyn Fn(u64),
+    ) -> Result<bool, No> {
+        let url = format!("{}{}", self.from, file.name);
+        while home.looks() {
+            let have = fs::metadata(part).map_or(0, |m| m.len());
+            if have >= file.size {
+                return Ok(true);
+            }
+            here(have);
+            let last = (have + PIECE).min(file.size) - 1;
+            let reply = get(&url, Some((have, last))).map_err(No::Away)?;
+            step();
+            // One that knows no parts sends all of it from the start.
+            let (mut to, left) = if reply.part {
+                (OpenOptions::new().create(true).append(true).open(part).map_err(disk)?, last + 1 - have)
+            } else {
+                (File::create(part).map_err(disk)?, file.size)
+            };
+            let mut body = reply.body.take(left);
+            let mut some = vec![0; 64 << 10];
+            let mut came = 0;
+            loop {
+                if !reply.part && !home.looks() {
+                    return Ok(false);
+                }
+                let n = body.read(&mut some).map_err(|e| No::Away(e.to_string()))?;
+                if n == 0 {
+                    break;
+                }
+                came += n as u64;
+                to.write_all(&some[..n]).map_err(disk)?;
+            }
+            if came < left {
+                return Err(No::Away("the line broke".into()));
+            }
+            pause(PAUSE);
+        }
+        Ok(false)
+    }
+}
+
+impl Home {
+    /// Where the start of a file waits for the rest. Those of other files go.
+    fn fetch(&self, sum: &str) -> io::Result<PathBuf> {
+        let folder = self.places.root.join("fetch");
+        fs::create_dir_all(&folder)?;
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            if entry.file_name() != *sum {
+                system::remove(&entry.path())?;
+            }
+        }
+        Ok(folder.join(sum))
+    }
+
+    /// Whether nothing of what was offered could be taken for a whole day. `refused`: so it was just now.
+    pub fn refused(&self, refused: bool, now: SystemTime) -> bool {
+        let file = self.places.root.join("refused");
+        if !refused {
+            let _ = fs::remove_file(file);
+            return false;
+        }
+        let now = now.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+        let since = fs::read_to_string(&file).ok().and_then(|it| it.parse().ok()).map(Duration::from_secs);
+        // A clock that was set back begins the day anew.
+        let Some(since) = since.filter(|it| *it <= now) else {
+            let _ = fs::write(file, now.as_secs().to_string());
+            return false;
+        };
+        now - since >= DAY
+    }
+
+    /// The person can say that Nova should not look for new versions.
+    pub fn looks(&self) -> bool {
+        self.places.root.join("stay").try_exists().is_ok_and(|off| !off)
+    }
+
+    pub fn look_or_not(&self, looks: bool) -> io::Result<()> {
+        let file = self.places.root.join("stay");
+        if looks { system::remove(&file) } else { File::create(file).map(|_| ()) }
+    }
+}
+
+/// `N` bytes in hex.
+pub fn bytes<const N: usize>(hex: &str) -> Option<[u8; N]> {
+    let hex = hex.trim().as_bytes();
+    if hex.len() != 2 * N || !hex.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    let mut all = [0; N];
+    for (to, two) in all.iter_mut().zip(hex.chunks(2)) {
+        *to = u8::from_str_radix(std::str::from_utf8(two).ok()?, 16).ok()?;
+    }
+    Some(all)
+}
+
+/// The list as it is put into the world. The key comes from who calls, and is kept nowhere.
+pub fn signed(list: &[u8], key: &[u8; 32]) -> Vec<u8> {
+    use ed25519_dalek::{Signer, SigningKey};
+    let signature = SigningKey::from_bytes(key).sign(&[FOR, list].concat());
+    let hex: String = signature.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    [hex.as_bytes(), b"\n", list].concat()
+}
+
+pub fn public(key: &[u8; 32]) -> [u8; 32] {
+    ed25519_dalek::SigningKey::from_bytes(key).verifying_key().to_bytes()
+}

@@ -1,0 +1,86 @@
+# Nova
+
+One quiet window for all your work with agents: Claude Code, Codex, Antigravity, Grok Build, Devin and OMP, side by side, on the plans you already have. A native app for macOS and Windows, written in Rust. Free and open source.
+
+![Nova with six sessions: an agent changed two files, three helpers look at what else could go wrong, and the changes stand beside the talk](docs/nova.png)
+
+> **Nova is an early beta.** We use it every day, and it still has rough edges. [Tell us what broke](https://github.com/naidx0/nova/issues/new).
+
+## Install
+
+**Mac** with Apple silicon, macOS 13 or later. Paste this into Terminal:
+
+```sh
+curl -fsSL https://github.com/naidx0/nova/releases/latest/download/install.sh | sh
+```
+
+**Windows** 10 or 11, 64 bits. Paste this into PowerShell:
+
+```powershell
+irm https://github.com/naidx0/nova/releases/latest/download/install.ps1 | iex
+```
+
+No administrator and no account. The line fetches one file, checks its sum and opens Nova. New versions come by themselves; Settings, General turns that off.
+
+You can also fetch `Nova.dmg` or `Nova.exe` from the [latest release](https://github.com/naidx0/nova/releases/latest). Nova is not signed by Apple or Microsoft yet, so your computer warns you about a file from the browser. The line above avoids that.
+
+## The first minute
+
+1. Nova finds the agents that are on your computer. If one is there and signed in, you can write at once.
+2. If there is none, choose the plan you have. Nova installs that maker's own program, and you sign in on that maker's own page.
+3. Say what to do. A folder to work in can come later.
+
+## What is in it
+
+- **Every agent in one place.** Sessions with six agents, tabs and split panes, helpers that work for a session and report back.
+- **You say what they may do.** Ask before commands, Auto, or Bypass: once for all of them, or for a single session. In Auto it is up to each agent what it asks about, so begin with the first. What you allowed in an agent's own settings still runs without a question.
+- **A browser that you share with them.** You sign in to a site once and stay signed in. An agent asks before it uses that.
+- **A canvas** on which you and an agent draw together.
+- **An inbox** for mail, messages, tickets and what your agents ask you.
+- **Routines** that run by themselves at the time you say.
+- **Your limits and your usage** for each plan, and your other computers and your phone.
+
+### Comparing models
+
+Open the model picker to compare your signed-in models on the [Artificial Analysis Intelligence Index](https://artificialanalysis.ai/leaderboards/models).
+The chart plots index points against benchmark cost in USD per task. That cost is independent of your subscription.
+Drag the effort slider to preview your choice. Other models use their last effort or their default. Missing results stay blank.
+Nova reads your own snapshot offline from `window/intelligence.csv` in its data folder at startup.
+Use a UTF-8 header followed by one row per measurement in the order `row,model,effort,index,usd_per_task`.
+Use the model version and the effort name the agent offers. Leave effort blank for models with no effort control.
+Without a valid snapshot, Nova keeps using your custom `window/comparison.csv` if present.
+
+## What does not work well yet
+
+- Nova is not signed. See above.
+- Pages use the web engine of your system: WebKit on a Mac, WebView2 on Windows. Passkeys do not work in them yet.
+- Intel Macs and Linux are not supported.
+
+## Your data
+
+Nova has no server of its own that sees your work, and it sends no usage data. Your sessions lie in a folder on your computer, passwords in the store of your system. What you write to an agent goes to the maker of that agent, as it does without Nova. Nova asks GitHub whether there is a new version.
+
+To take Nova off, open Settings, General, and choose "Take Nova off this computer".
+
+## Build it yourself
+
+You need Git, [rustup](https://rustup.rs), and Xcode's command line tools or the Visual Studio C++ build tools. The right Rust comes by itself.
+
+```sh
+git clone https://github.com/naidx0/nova && cd nova/window
+cargo run --release --locked
+```
+
+To look at it with a pretended agent and an empty folder of its own:
+
+```sh
+cargo run --locked --features harness -- --data /tmp/nova-try --pretend
+```
+
+- `window/` draws the window. `DESIGN.md` says how it should look and move.
+- `crates/nova-host` runs the agents in a process of its own, `crates/nova-agents` speaks to each of them.
+- `crates/nova-desk` is what the window shows, without a pixel. Most tests are there: `cargo test -p nova-desk`.
+
+## Licence
+
+[MIT](LICENSE). Nova stands on work of others, above all on StencilKit from [Tern](https://github.com/stencil-hq/tern). [THIRD-PARTY.md](THIRD-PARTY.md) names all of it. The names and marks of the agents belong to their makers.

@@ -1,0 +1,231 @@
+//! A new tab in the side of a session begins with what runs in that session, and quiet below it what else can be opened.
+
+use nova_desk::{View, words};
+use nova_model::{Job, JobState, ThingId};
+use stencil_ui::{Document, Event, NodeId, ui};
+use stencil_window::system::OpenDialog;
+
+use crate::nova::{Nova, now};
+use crate::press::{Press, opens, press, soon};
+use crate::start::Icon;
+use crate::{files, pages, terminal};
+
+/// So many files that were made last are offered.
+const MADE: usize = 3;
+
+/// The list as it stood when the pointer came over it: nothing moves under a hand, so what ends keeps its row and what
+/// begins comes last until the pointer has left. It is about one new tab, and is over with that one.
+#[derive(Default)]
+pub struct Still(Option<(ThingId, Vec<Job>)>);
+
+/// The new tab in which all of those files are shown.
+#[derive(Default)]
+pub struct Whole(Option<ThingId>);
+
+/// The room for which the line was measured.
+struct Fitted(f32);
+
+/// The lines of files in sight. They say it: to search a talk for them in every picture costs too much.
+struct Lines(Vec<NodeId>);
+
+/// This one was just drawn, and is measured anew.
+pub fn in_line(doc: &mut Document, line: NodeId) {
+    doc.take_state::<Fitted>(line);
+    let root = doc.root();
+    match doc.state_mut::<Lines>(root) {
+        Some(all) if all.0.contains(&line) => {}
+        Some(all) => all.0.push(line),
+        None => doc.set_state(root, Lines(vec![line])),
+    }
+}
+
+pub fn fit_all(doc: &mut Document) {
+    let root = doc.root();
+    let Some(mut all) = doc.take_state::<Lines>(root) else { return };
+    all.0.retain(|it| doc.is_attached(*it));
+    all.0.iter().for_each(|it| fit(doc, *it));
+    doc.set_state(root, all);
+}
+
+/// One line, whatever its files are called: those without room in it are a number at its end.
+fn fit(doc: &mut Document, line: NodeId) {
+    let bounds = doc.rect(line).raw();
+    let room = bounds.w;
+    if doc.state::<Fitted>(line).is_some_and(|it| it.0 == room) {
+        return;
+    }
+    doc.set_state(line, Fitted(room));
+    // Names do not shrink. If every name is visible and the last fits, showing the
+    // overflow button just to measure it would force a second layout of the talk.
+    if doc.has_class(line, "made-names")
+        && let [files @ .., last, more] = doc.children(line)
+        && doc.has_class(*more, "away")
+        && !doc.has_class(*last, "away")
+        && files.iter().all(|&id| !doc.has_class(id, "away"))
+    {
+        let end = doc.rect(*last).raw();
+        if end.x + end.w <= bounds.x + room {
+            return;
+        }
+    }
+    let all = |doc: &Document, what| doc.query_all_in(line, what).unwrap_or_default();
+    let (files, rest, says) = (all(doc, ".made-last"), all(doc, ".made-rest"), all(doc, ".made-rest > *"));
+    if files.is_empty() {
+        return;
+    }
+    let whole = doc.has_class(line, "made-whole");
+    files.iter().chain(&rest).for_each(|it| doc.remove_class(*it, "away"));
+    // The longest number: any other one has room there too.
+    says.iter().enumerate().for_each(|(n, it)| doc.toggle_class(*it, "away", n + 1 < says.len()));
+    let each: Vec<_> = doc.children(line).to_vec().into_iter().map(|it| (it, doc.rect(it).raw())).collect();
+    let ends = |it: Option<&(NodeId, stencil_math::Rect)>| it.map_or(0.0, |it| it.1.x + it.1.w);
+    let (from, last) = (each[0].1.x, each.len() - 1);
+    let more = ends(each.last()) - ends(each.get(last - 1));
+    let has = |n: usize| (last - files.len() + n).checked_sub(1).map_or(0.0, |it| ends(each.get(it)) - from);
+    let fits = if whole || has(files.len()) <= room {
+        files.len()
+    } else {
+        (0..files.len()).rev().find(|n| has(*n) + more <= room).unwrap_or(0)
+    };
+    files.iter().enumerate().for_each(|(n, it)| doc.toggle_class(*it, "away", n >= fits));
+    let left = files.len() - fits;
+    rest.iter().for_each(|it| doc.toggle_class(*it, "away", left == 0));
+    says.iter().enumerate().for_each(|(n, it)| doc.toggle_class(*it, "away", n + 1 != left));
+}
+
+fn still(nova: &mut Nova, of: Option<(ThingId, ThingId)>) {
+    let now = of.map(|(new, talk)| (new, nova.desk.jobs_of(talk).into_iter().cloned().collect()));
+    if nova.see::<Still>().0.as_ref().map(|it| it.0) != of.map(|it| it.0) {
+        nova.my::<Still>().0 = now;
+    }
+}
+
+/// Each with whether it is still there.
+fn rows(nova: &Nova, new: ThingId, talk: ThingId) -> Vec<(&Job, bool)> {
+    let live = nova.desk.jobs_of(talk);
+    let held = nova.see::<Still>().0.iter().filter(|it| it.0 == new).flat_map(|it| &it.1);
+    let mut all: Vec<_> =
+        held.map(|old| live.iter().find(|it| it.id == old.id).map_or((old, false), |it| (*it, true))).collect();
+    for it in live {
+        if !all.iter().any(|(other, _)| other.id == it.id) {
+            all.push((it, true));
+        }
+    }
+    all
+}
+
+pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, talk: ThingId) -> NodeId {
+    let jobs = rows(nova, new, talk);
+    let in_job = |id: &ThingId| jobs.iter().any(|(it, _)| it.terminal == Some(*id));
+    let shells: Vec<_> =
+        nova.desk.tools_of(talk).into_iter().filter(|it| terminal::runs(nova, *it) && !in_job(it)).collect();
+    let here = nova.desk.is_here(talk);
+    let made: Vec<String> =
+        nova.desk.wrote_last(talk).into_iter().take(if here { MADE } else { 0 }).map(str::to_owned).collect();
+    let none = jobs.is_empty() && shells.is_empty();
+    let mut line = NodeId::default();
+    let node = ui!(retain doc, at =>
+        <div class="in-side">
+            if !none {
+                <div class="lasts runs" role="group" aria-label="Runs here"
+                    on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| still(n, Some((new, talk))))}
+                    on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| still(n, None))}>
+                    <h3 class="head">"Runs here"</h3>
+                    for (it, there) in jobs.iter().copied(), key = it.id.0 {
+                        <div class="run">{|doc: &mut Document, at| job(doc, at, nova, (new, talk), it, there)}</div>
+                    }
+                    for (id, it) in shells.iter().filter_map(|id| Some((*id, nova.desk.entry(*id)?))), key = id.0 {
+                        <div class="run">{|doc: &mut Document, at| pages::leads(doc, at, false, |doc, at| sign(doc, at, Icon::Terminal),
+                            [it.name, terminal::began(nova, id).unwrap_or("")], pages::End::Ago(it.touched), goes(new, View::Thing(id)))}</div>
+                    }
+                </div>
+            }
+            <div class="kinds" role="group" aria-label="Open in the side">
+                <button id="new-terminal" class="act bare kind" on:click={press(move |n| terminal::start(n, new, None))}><i:{Icon::Terminal}/><span>"Terminal"</span></button>
+                if here {
+                    <button id="new-file" class="act bare kind" on:click={press(move |n| n.choose(OpenDialog::default(), move |n, all| {
+                        for file in all { reads(n, new, talk, &nova_model::files::file_url(&file.to_string_lossy())); }
+                    }))}><i:{Icon::FileText}/><span>"File"</span></button>
+                }
+            </div>
+            if !made.is_empty() {
+            <div ref={&mut line} class="kinds made-line" class:made-whole={nova.see::<Whole>().0 == Some(new)} role="group" aria-label="Changed last">
+                <span class="kinds-last">"Changed last"</span>
+                for path in made.iter(), key = path.clone() {
+                    <button class="act bare kind made-last" title={path.clone()} on:click={opens({ let path = path.clone(); move |n| reads(n, new, talk, &path) })}>
+                        <i:{Icon::FileText}/><span class="fades">{nova_model::files::names(path).next().unwrap_or(path).to_owned()}</span>
+                    </button>
+                }
+
+                    <button class="act bare digits kind made-rest" on:click={press(move |n| n.my::<Whole>().0 = Some(new))}>
+                        for n in 1..=made.len(), key = n { <span>{format!("{n} more")}</span> }
+                    </button>
+            </div>
+            }
+        </div>
+    );
+    if !made.is_empty() {
+        in_line(doc, line);
+    }
+    node
+}
+
+fn sign(doc: &mut Document, at: NodeId, icon: Icon) -> NodeId {
+    ui!(retain doc, at => <span class="goes-picture"><i:{icon}/></span>)
+}
+
+/// The new tab was only the way there.
+fn goes(new: ThingId, to: View) -> Press {
+    opens(move |n| {
+        n.act_then_type(|d| {
+            d.leaves(new);
+            d.go(to);
+        })
+    })
+}
+
+fn reads(nova: &mut Nova, new: ThingId, talk: ThingId, file: &str) {
+    nova.act(|d| d.leaves(new));
+    files::open(nova, talk, file, false);
+}
+
+/// What it is called, where it listens, since when, and under the pointer the one thing to do with it.
+fn job(doc: &mut Document, at: NodeId, nova: &Nova, (new, talk): (ThingId, ThingId), it: &Job, there: bool) -> NodeId {
+    // A server that shows no page is not offered as one.
+    let page = it.ports.iter().find(|port| port.page.is_some());
+    let name =
+        page.and_then(|port| port.page.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| it.words.clone());
+    let port = page.or(it.ports.first()).map_or(String::new(), |port| format!("localhost:{}", port.port));
+    let when = match it.state {
+        _ if !there => pages::End::says("Ended"),
+        JobState::Runs => pages::End::Ago(it.since),
+        JobState::Stopping => pages::End::says("Stopping"),
+        JobState::Stopped => pages::End::says("Stopped"),
+    };
+    // Its page is on its own computer: from another one this address leads to something else.
+    let address =
+        page.filter(|_| there && it.state == JobState::Runs && nova.desk.is_here(talk)).map(nova_model::Port::address);
+    let to = match (address, it.terminal.filter(|id| nova.desk.thing(*id).is_some_and(|it| !it.settled)), it.call) {
+        (Some(address), ..) => Some(opens(move |n: &mut Nova| {
+            n.act_then_type(|d| {
+                d.leaves(new);
+                d.follow(talk, &address);
+            })
+        })),
+        (_, Some(terminal), _) => Some(goes(new, View::Thing(terminal))),
+        (.., Some(call)) => Some(opens(move |n: &mut Nova| n.act(|d| d.go_to(talk, Some(call))))),
+        _ => None,
+    };
+    let still = to.is_none();
+    let (id, on) = (it.id, it.state == JobState::Stopped);
+    let does = if on { "Start again" } else { "Stop" };
+    let icon = if page.is_some() { Icon::Globe } else { Icon::Terminal };
+    ui!(retain doc, at =>
+        <div class="run-line" class:run-over={!there || on} title={it.words.clone()}>
+            <div class="run-goes" class:run-still={still}>{|doc: &mut Document, at| pages::leads(doc, at, false, |doc, at| sign(doc, at, icon), [&name, &port], when.clone(), to.clone().unwrap_or_else(|| press(|_| ())))}</div>
+            if there && it.state != JobState::Stopping {
+                <button class="icon small run-does" title={does} aria-label={format!("{does} {name}")} on:click={press(move |n| n.act(|d| d.turn_job(talk, id, on)))}><i:{if on { Icon::RefreshCw } else { Icon::Stop }}/></button>
+            }
+        </div>
+    )
+}
