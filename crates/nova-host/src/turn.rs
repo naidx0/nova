@@ -155,6 +155,9 @@ struct Live {
     folder: PathBuf,
     /// How many commands and helpers run on after its turn. Nothing when it started some and does not say.
     left: Option<usize>,
+    /// Calls of one that does not say, of which something may go on where the system cannot see it: helpers, and tools of its
+    /// own, say a timer.
+    hides: HashSet<String>,
     /// The same, as the row of its thread says it.
     runs: Background,
     /// Others spoke here meanwhile, and it did not hear them.
@@ -1532,8 +1535,9 @@ impl Worker {
             // The deadline stops us waiting. A program that stays may still answer.
             let pending = live.steering.values_mut().map(|s| *s.until.get_or_insert(answers));
             let last = pending.chain(live.accepted).filter(|at| *at > now).max();
-            // One that does not say what it left may go, too, once the system says that nothing runs on.
-            let idle = last.is_none() && live.left.map_or(!live.inside.any() && looks <= now, |left| left == 0);
+            // One that does not say what it left may go, too, once the system says that nothing runs on, if that can see it.
+            let sees = live.hides.is_empty() && !live.inside.any();
+            let idle = last.is_none() && live.left.map_or(sees && looks <= now, |left| left == 0);
             tokio::select! {
                 (at, event) = hears(&mut self.aside), if !self.aside.is_empty() => {
                     if self.aside_says(at, event) {
@@ -2061,6 +2065,7 @@ impl Worker {
                         pick: pick.clone(),
                         folder,
                         left: Some(0),
+                        hides: HashSet::new(),
                         runs: Background { count: 0, names: vec![], serves: false },
                         missed: false,
                         until: None,
@@ -2890,8 +2895,20 @@ impl Worker {
             Event::Call { part, call } => {
                 let call = clipped(call);
                 let starts = matches!(call.tool, Tool::Run | Tool::Agent | Tool::Other(_));
-                if let Some(live) = self.live.as_mut().filter(|live| starts && !live.says_left) {
-                    live.left = None;
+                if let Some(live) = self.live.as_mut().filter(|live| !live.says_left) {
+                    let hides = match &call.tool {
+                        Tool::Other(name) => !crate::foreign::leaves_nothing(name),
+                        tool => *tool == Tool::Agent,
+                    };
+                    // Many say what a call is only a moment after it began.
+                    if hides {
+                        live.hides.insert(part.clone())
+                    } else {
+                        live.hides.remove(&part)
+                    };
+                    if starts {
+                        live.left = None;
+                    }
                 }
                 let (work, line) = words::doing_for(&call);
                 let at = t.calls.iter().position(|(of, ..)| *of == part);
