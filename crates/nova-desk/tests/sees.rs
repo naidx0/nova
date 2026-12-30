@@ -1090,6 +1090,70 @@ fn three_hundred_steps_redraw_no_more_than_five() {
     assert_eq!((most, w.sees().len()), ([2, 2], 2));
 }
 
+/// Of the second reader: a command that failed and that nothing put right, and then five that went well. Whether one still sees it
+/// while it goes on, and after each end of a turn.
+#[test]
+fn reader_a_failure_that_nothing_put_right_stays_in_sight() {
+    let mut unseen = vec![];
+    for why in [None, Some(Why::Done), Some(Why::Stopped), Some(Why::Failed("It broke.".into()))] {
+        let mut w = Works::new();
+        let it = w.add(runs(Tool::Run, "npm run deploy"));
+        let mut bad = it.clone();
+        if let Body::Call(call) = &mut bad.body {
+            (call.state, call.result) = (CallState::Failed, "exit 2".into());
+        }
+        w.0.all[0].write(vec![], vec![bad]);
+        w.0.rest();
+        for of in ["git status", "rg a", "cargo build", "ls", "npm ci"] {
+            let it = w.add(runs(Tool::Run, of));
+            w.ends(&it, CallState::Done);
+        }
+        if let Some(why) = why.clone() {
+            w.says("That is all.");
+            w.add(Body::Ended(Ended { why, took: 9_000, ..Ended::default() }));
+        }
+        let desk = &w.0.app.desk;
+        let red = (0..desk.rows(w.1)).any(|at| match desk.row(w.1, at).unwrap().is {
+            Is::Quiet { wrong, figure, .. } => wrong || figure.contains("exit 2") || figure.contains("failed"),
+            Is::Chapter { wrong, .. } => wrong,
+            Is::Live { lines, .. } => lines.iter().any(|it| !it.wrong.is_empty()),
+            Is::Work(it) => it.wrong.is_some(),
+            _ => false,
+        });
+        if !red {
+            unseen.push(format!("{why:?}: {:#?}", w.sees()));
+        }
+    }
+    assert!(unseen.is_empty(), "{}", unseen.join("\n"));
+}
+
+/// Of the second reader: what one more step costs in a turn of many, and what it costs to open that turn.
+#[test]
+fn reader_a_turn_of_a_thousand_steps_is_as_quick_at_its_end_as_at_its_beginning() {
+    let mut w = Works::new();
+    const STEPS: usize = 1000;
+    let mut took = [0.0; 4];
+    let of = |n: usize| match n % 4 {
+        0 => (Tool::Read, format!("src/{n}.ts")),
+        1 => (Tool::Run, format!("node a.mjs {n}")),
+        2 => (Tool::Other("mcp__linear__get_issue".into()), format!("Issue {n}")),
+        _ => (Tool::Run, "npm test".into()),
+    };
+    for n in 0..STEPS {
+        let (tool, target) = of(n);
+        let began = std::time::Instant::now();
+        let it = w.add(runs(tool, &target));
+        w.ends(&it, CallState::Done);
+        took[n * 4 / STEPS] += began.elapsed().as_secs_f64() * 4000.0 / STEPS as f64;
+    }
+    w.says("It is done.");
+    w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+    let began = std::time::Instant::now();
+    w.press(0);
+    println!("READER ms for a step: {took:.2?}, to open it {:.1?}, rows {}", began.elapsed(), w.sees().len());
+    assert!(took[3] < 16.0, "{took:?}");
+}
+
 /// What one agent says to another is one line in the talk of either, and the answer is one for each that answered. A line
 /// that waits says so until its answer is here.
 #[test]

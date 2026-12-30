@@ -1355,6 +1355,68 @@ async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
     assert_eq!(made[..], [is("The list of the day", 2), is("The till, 50 s", 3), is("Charged twice", 4)]);
 }
 
+#[tokio::test]
+async fn reader_what_one_opens_on_the_phone_shows_what_is_in_it() {
+    use nova_model::{Body, Call, CallState, Did, Ended, Item, ItemId, RunId, Tool, What};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 71);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let ran = |target: &str, state, result: &str, out: &str| {
+        Body::Call(Call {
+            tool: Tool::Run,
+            target: target.into(),
+            state,
+            result: result.into(),
+            out: out.into(),
+            ..Call::default()
+        })
+    };
+    let mut change = ran("src/pay.ts", CallState::Done, "", "@@ -1,2 +1,2 @@\n-const old = 1\n+const cents = 100\n");
+    if let Body::Call(it) = &mut change {
+        (it.tool, it.changes) = (Tool::Write, Some(nova_model::Changes { added: 1, removed: 1, ..Default::default() }));
+    }
+    let long = "The price is a word there. It comes from the till, and the till sends it with a comma. So the sum is wrong.";
+    let all = [
+        words("Let me mend it."),
+        Body::Thought { text: long.into(), took: Some(900) },
+        change,
+        words("It is mended."),
+        Body::Ended(Ended { took: 90_000, ..Ended::default() }),
+    ];
+    let (thing, run) = (serde_json::from_value(thread.clone()).unwrap(), Some(RunId::new()));
+    let items = (1..)
+        .zip(all)
+        .map(|(n, body)| Item { id: ItemId::new(), thing, n, rev: 900, at: n as i64 * 10_000, run, stands: None, body })
+        .collect();
+    phone.desk.hear("web", Down::Items { thing, rev: 900, items, older: Some(false), anew: true });
+    let rows = |phone: &mut Window| phone.screen()["rows"].as_array().unwrap().clone();
+    let open = |phone: &mut Window, is: &dyn Fn(&Value) -> bool| {
+        let row = rows(phone).into_iter().find(|it| is(it)).unwrap();
+        phone.press(json!({"action":"unfold","thread":thread,"row":row["id"]}));
+    };
+    open(&mut phone, &|it| it["fold"].is_string());
+    if !rows(&mut phone).iter().any(|it| it["line"] == "pay.ts" || it["line"] == "src/pay.ts") {
+        open(&mut phone, &|it| it["line"].as_str().is_some_and(|it| it.starts_with("Mend")));
+    }
+    let row = rows(&mut phone).into_iter().find(|it| it["line"].as_str().is_some_and(|it| it.ends_with("pay.ts"))).unwrap();
+    let before = rows(&mut phone).len();
+    phone.press(json!({"action":"unfold","thread":thread,"row":row["id"]}));
+    let after = rows(&mut phone);
+    println!("READER {}", serde_json::to_string_pretty(&after).unwrap());
+    assert!(after.iter().any(|it| it["id"] == row["id"] && it["open"] == true), "it says that it is open");
+    assert!(
+        after.len() > before || json!(after).to_string().contains("const cents"),
+        "it opened, and nothing more is there"
+    );
+}
+
 /// What agents say to each other is the same line on the phone: the arrow, who to whom, and the words.
 #[tokio::test]
 async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {

@@ -495,4 +495,72 @@ mod tests {
         assert_eq!(says(&["ls", "node a.mjs", "pwd", "cat a"]), "4 more steps");
         assert_eq!(says(&["npm test", "npm run build", "npm test"]), "Ran the tests 2 times, built it");
     }
+
+    /// Of the second reader: what is said is what was done, for each line that is not so one by one.
+    #[test]
+    fn reader_a_command_never_says_what_it_did_not_do() {
+        let mut wrong = vec![];
+        for (command, never) in [
+            ("cargo nextest list", "Ran the tests"),
+            ("cargo test --no-run", "Ran the tests"),
+            ("pytest --collect-only", "Ran the tests"),
+            ("npx playwright test --list", "Ran the tests"),
+            ("npx jest --init", "Ran the tests"),
+            ("npm run test:reset-db", "Ran the tests"),
+            ("npm run build:clean", "Built it"),
+            ("xcodebuild test -scheme Shop", "Built it"),
+            ("xcodebuild -list", "Built it"),
+            ("xcodebuild clean", "Built it"),
+            ("echo '{}' > src/config.json && npm test", "Ran the tests"),
+            ("echo x > .env; npm test", "Ran the tests"),
+            ("rg TODO src > TODO.md", "Searched"),
+            ("grep -v KEY .env > .env.new", "Searched"),
+            ("rg old src | sort > list.txt", "Searched"),
+            ("rg -l old | sed -Ei s/a/b/ notes.md", "Searched"),
+            ("npm test -- a &rm -rf dist", "Ran the tests"),
+            ("npm ci --dry-run", "Installed packages"),
+        ] {
+            let says = quiet(&[&ran(command)], false).0;
+            if says == never {
+                wrong.push(format!("{command}: {says}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    fn went(mut item: Item, tool: Tool, state: CallState, result: &str) -> Item {
+        if let Body::Call(call) = &mut item.body {
+            (call.tool, call.state, call.result) = (tool, state, result.into());
+        }
+        item
+    }
+
+    /// Of the second reader: something failed, and only something else went well after it.
+    #[test]
+    fn reader_what_failed_is_put_right_only_by_the_same_one() {
+        let linear = || Tool::Other("mcp__linear__create_issue".into());
+        let mut wrong = vec![];
+        for (tool, failed, well) in [
+            (Tool::Run, "npm run build", "npm run lint"),
+            (Tool::Run, "node scripts/deploy.mjs", "node scripts/list.mjs"),
+            (Tool::Run, "cargo test -p till", "cargo test -p shop"),
+            (Tool::Run, "git push", "git status"),
+            (Tool::Run, "npm run build && ./deploy.sh", "npm run build && ./list.sh"),
+            (Tool::Run, "npm run build | tail -5", "npm run lint | tail -5"),
+            (Tool::Write, "src/a.ts", "src/b.ts"),
+            (Tool::Read, "src/a.ts", "src/b.ts"),
+            (linear(), "Receipt is short", "Print is slow"),
+            (Tool::Agent, "Check the shop", "Check the till"),
+            (Tool::Agent, "", ""),
+        ] {
+            let all = [
+                went(ran(failed), tool.clone(), CallState::Failed, "exit 2"),
+                went(ran(well), tool.clone(), CallState::Done, ""),
+            ];
+            if crate::story::still_wrong(all.iter()).is_empty() {
+                wrong.push(format!("{tool:?}: {failed:?} counts as put right by {well:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
 }
