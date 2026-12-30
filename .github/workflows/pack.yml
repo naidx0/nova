@@ -1,94 +1,35 @@
-# The files that people get, built by tools/pack.py on machines of GitHub, and tried as a person would: the version before is
-# installed with its public line and opened, the new one is put over it and opened. It publishes nothing and signs no list.
+# The packed Mac program of an earlier run, tried again: what runs after the new one was put over the old one.
 name: pack
-on: { push: { branches: ["naid/pack-**"] } }
-permissions: { contents: read }
-concurrency: { group: "pack-${{ github.ref }}", cancel-in-progress: true }
+on: { push: { branches: ["naid/pack-try-mac"] } }
+permissions: { contents: read, actions: read }
 defaults: { run: { shell: bash } }
-env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: "0" }
 jobs:
-  pack:
-    strategy: { fail-fast: false, matrix: { on: [macos-15, windows-2025, ubuntu-24.04, ubuntu-24.04-arm] } }
-    name: ${{ matrix.on }}
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 240
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 20
     steps:
-      - run: git config --global core.autocrlf false; git config --global core.longpaths true
       - uses: actions/checkout@v5
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools && rustup target add "$(uname -m)-unknown-linux-musl"
-      - name: pack
-        run: |
-          python3 -V 2>/dev/null && P=python3 || P=python
-          $P tools/pack.py --out out
-          cd out
-          rm -rf Nova.app
-          cp ../install/* .
-          if command -v sha256sum >/dev/null; then sha256sum Nova* nova-* > ../sums 2>/dev/null || true; else shasum -a 256 Nova* nova-* > ../sums 2>/dev/null || true; fi
-          # Some write a star before a name that is not text.
-          sed 's/ \*/  /' ../sums > SHA256SUMS
-          cat SHA256SUMS; ls -l
-      - uses: actions/upload-artifact@v4
-        with: { name: "packed-${{ matrix.on }}", path: out, if-no-files-found: error, retention-days: 14 }
-      - if: runner.os == 'macOS'
-        name: tried on a Mac
-        run: |
-          mkdir shots
-          app=/Applications/Nova.app
-          looks() {
-            open "$app"
-            sleep 30
-            screencapture -x "shots/$1.png" || true
-            pgrep -fl "$app/Contents/MacOS/Nova" || { ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head; echo "$1: it does not run"; return 1; }
+      - uses: actions/download-artifact@v4
+        with: { name: packed-macos-15, path: out, run-id: 52744227554, github-token: "${{ github.token }}" }
+      - run: |
+          mkdir shots; app=/Applications/Nova.app
+          says() {
+            echo "== $1"; ps axww -o pid,ppid,lstart,args | grep -i nova | grep -v "grep\|work/nova\|Runner\|runner/work" || echo "nothing of Nova"
+            for p in $(pgrep -i nova); do echo "$p $(lsof -p $p 2>/dev/null | awk '$4=="txt"{print $NF; exit}')"; done
             /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+            screencapture -x "shots/$1.png" || true
           }
-          curl -fsSL https://github.com/naidx0/nova/releases/latest/download/install.sh | NOVA_QUIET=1 sh
-          looks before
-          osascript -e 'tell application id "app.trysequence.nova" to quit' || true
-          sleep 5; pkill -f "$app/Contents/MacOS/Nova" || true; sleep 3
-          NOVA_QUIET=1 NOVA_FROM="file://$PWD/out" sh install/install.sh
-          looks after
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          test -z "$(ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i nova)"
-      - if: runner.os == 'Windows'
-        name: tried on Windows
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory shots | Out-Null
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          function Looks($name) {
-            Start-Sleep 40
-            $at = [System.Windows.Forms.SystemInformation]::VirtualScreen
-            $it = New-Object System.Drawing.Bitmap $at.Width, $at.Height
-            try { [System.Drawing.Graphics]::FromImage($it).CopyFromScreen($at.Location, [System.Drawing.Point]::Empty, $at.Size); $it.Save("$PWD\shots\$name.png") } catch { "no picture: $_" }
-            $all = Get-Process Nova* -ErrorAction SilentlyContinue
-            $all | Format-Table Id, ProcessName, MainWindowTitle, Path -AutoSize | Out-String -Width 220
-            if (-not ($all | Where-Object MainWindowHandle -ne 0)) { throw "${name}: no window of Nova" }
-          }
-          irm https://github.com/naidx0/nova/releases/latest/download/install.ps1 | iex
-          Looks before
-          Get-Process Nova* | Where-Object MainWindowHandle -ne 0 | ForEach-Object { $_.CloseMainWindow() | Out-Null }
-          Start-Sleep 8
-          $serves = Start-Process python -ArgumentList '-m', 'http.server', '8123', '--bind', '127.0.0.1', '--directory', 'out' -PassThru -WindowStyle Hidden
-          Start-Sleep 3
-          $env:NOVA_FROM = 'http://127.0.0.1:8123'
-          Get-Content -Raw install/install.ps1 | iex
-          Looks after
-          Stop-Process $serves
-          $path = (Get-Process Nova* | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).Path
-          $have = (Get-FileHash $path).Hash; $want = (Get-FileHash out/Nova.exe).Hash
-          "$path $have"
-          if ($have -ne $want) { throw 'The window that is open is not the new one.' }
-          $fell = Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -ErrorAction SilentlyContinue | Where-Object Message -like '*Nova*'
-          if ($fell) { $fell | Format-List Message; throw 'Nova fell.' }
-      - if: runner.os == 'Linux'
-        name: tried on Linux
-        run: |
-          sudo loginctl enable-linger "$USER" || true
-          export XDG_RUNTIME_DIR="/run/user/$(id -u)" PATH="$HOME/.local/bin:$PATH"
-          NOVA_FROM="file://$PWD/out" sh install/install-server.sh
-          sleep 10
-          nova version; nova status; nova computers; nova stop
+          curl -fsSL https://github.com/naidx0/nova/releases/latest/download/install.sh | NOVA_QUIET=1 sh 2>/dev/null
+          open "$app"; sleep 25; says before
+          osascript -e 'tell application id "app.trysequence.nova" to quit'; echo "quit: $?"
+          sleep 5; says quit
+          pkill -f "$app/Contents/MacOS/Nova"; echo "pkill: $?"; sleep 3; says killed
+          NOVA_QUIET=1 NOVA_FROM="file://$PWD/out" sh install/install.sh 2>/dev/null
+          says installed
+          open "$app"; echo "open: $?"; sleep 5; says after5; sleep 25; says after30
+          ls -la ~/Library/Logs/DiagnosticReports 2>/dev/null; ls "$HOME/Library/Application Support/Nova" 2>/dev/null || ls "$HOME/Library/Application Support" 
+          "$app/Contents/MacOS/Nova" --version 2>&1 | head -3 || true
+          pkill -i nova; sleep 3; open "$app"; sleep 15; says fresh
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "shots-${{ matrix.on }}", path: shots, if-no-files-found: ignore, retention-days: 14 }
+        with: { name: shots, path: shots, if-no-files-found: ignore }
