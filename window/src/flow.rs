@@ -83,6 +83,8 @@ struct Beat {
     lowest: u64,
     /// What has only its first piece until now.
     only: Option<ItemId>,
+    /// What begins with a table, and how many lines of its head are still to come.
+    head: Option<(ItemId, usize)>,
     /// When its last piece came.
     came: f64,
     /// So many seconds of words came until then, without what was no pause between two pieces.
@@ -170,20 +172,29 @@ impl Flow {
             match down {
                 Down::Grow { thing, item, at, text } => {
                     self.beat(road, thing).only = None;
-                    self.wait(road, thing, (item, at, text), clock, &mut now);
+                    let head = self.head(road, thing, item, &text);
+                    let rest = text[head..].to_owned();
+                    if head > 0 {
+                        now.push(Down::Grow { thing, item, at, text: text[..head].into() });
+                    }
+                    if head == 0 || !rest.is_empty() {
+                        self.wait(road, thing, (item, at + head as u64, rest), clock, &mut now);
+                    }
                 }
                 Down::Welcome { .. } | Down::Bye { .. } | Down::Rows { anew: true, .. } => {
                     self.lines.extract_if(.., |it| it.road == road).for_each(|mut it| it.out(&mut now));
                     now.push(down);
                 }
                 Down::Items { thing, rev, mut items, older, anew } => {
-                    // All of it was in its first piece, so it does not come word by word.
-                    let whole = self.beat(road, thing).only.is_some_and(|id| items.iter().any(|it| it.id == id));
-                    if whole {
-                        self.lines
-                            .extract_if(.., |it| it.road == road && it.thing == thing)
-                            .for_each(|mut it| it.out(&mut now));
-                    }
+                    // All of it was in its first piece, so it does not come word by word. What still comes before it does.
+                    let only = self.beat(road, thing).only.filter(|id| items.iter().any(|it| it.id == *id));
+                    self.lines
+                        .extract_if(.., |it| {
+                            it.road == road
+                                && it.thing == thing
+                                && it.all.iter().all(|it| matches!(it, Next::Words { item, .. } if Some(*item) == only))
+                        })
+                        .for_each(|mut it| it.out(&mut now));
                     let more = self.begins(road, &mut items, older.is_none() && !anew, clock);
                     let down = Down::Items { thing, rev, items, older, anew };
                     self.after(road, down, clock, &mut now, |it| it.thing == thing);
@@ -240,11 +251,27 @@ impl Flow {
         };
         // What it did before this is no pause between two pieces.
         beat.came = clock;
+        // Nothing of a table is seen before its head is whole.
+        if text.starts_with('|') {
+            let lines = text.matches('\n').count();
+            beat.head = (lines < 2).then_some((last.id, 2 - lines.min(2)));
+            return None;
+        }
         // A sign of Markdown alone is no word.
         let letter = text.find(char::is_alphanumeric)?;
         let rest = text.split_off(letter + first(&text[letter..])?);
         beat.only = Some(last.id);
         (!rest.is_empty()).then_some((last.id, text.len() as u64, rest))
+    }
+
+    /// So much of this belongs to the head of a table with which its words begin. Nothing where something waits before it.
+    fn head(&mut self, road: &str, thing: ThingId, item: ItemId, text: &str) -> usize {
+        let waits = self.lines.iter().any(|it| it.road == road && it.thing == thing);
+        let head = &mut self.beat(road, thing).head;
+        let Some((_, lines)) = head.filter(|it| it.0 == item && !waits) else { return 0 };
+        let end = text.match_indices('\n').nth(lines - 1).map(|it| it.0 + 1);
+        *head = end.is_none().then(|| (item, lines - text.matches('\n').count()));
+        end.unwrap_or(text.len())
     }
 
     fn wait(&mut self, road: &str, thing: ThingId, more: (ItemId, u64, String), clock: f64, now: &mut Vec<Down>) {
@@ -302,6 +329,7 @@ impl Flow {
             thing,
             lowest: 0,
             only: None,
+            head: None,
             came: f64::MIN,
             said: 0.0,
             pauses: VecDeque::new(),
@@ -859,6 +887,23 @@ mod tests {
         flow.take(HERE, vec![items(3, id, line, false)], 9.0);
         assert!(say(&mut flow, (thing, id), line.len() as u64, " And more of it.", 9.1).is_empty());
         assert!(flow.take(HERE, vec![items(3, id, "All.", true)], 9.1).is_empty(), "the end waits");
+        // Words that still come before it are not thrown for it.
+        let (long, next) = (ItemId::new(), ItemId::new());
+        flow.out();
+        say(&mut flow, (thing, long), 0, line, 20.0);
+        assert!(flow.take(HERE, vec![items(4, next, line, false)], 20.0).is_empty());
+        assert!(flow.take(HERE, vec![items(4, next, line, true)], 20.0).is_empty(), "all of it at once");
+        let (mut clock, mut most, mut seen) = (20.0, 0, String::new());
+        while flow.next().is_some() {
+            let now: String = flow.step(clock).iter().map(|it| text(&it.1)).collect();
+            most = most.max(now.len());
+            seen += &now;
+            clock += 1.0 / 60.0;
+        }
+        assert!(
+            most <= 40 && clock < 20.5 && seen == line.to_owned() + &line[4..],
+            "{most} letters, {clock:.2}, {seen}"
+        );
         // And a whole block at once is enough to read.
         let block = "It is long. ".repeat(40);
         let mut other = Flow::default();
@@ -887,6 +932,30 @@ mod tests {
         say(&mut flow, (id.0, ItemId::new()), 0, "six ", 9.0);
         flow.step(9.1);
         assert_eq!(flow.ways.unwrap().gone.len(), 1);
+    }
+
+    /// Nothing of a table can be seen before its first two lines are there.
+    #[test]
+    fn the_head_of_a_table_waits_for_nothing() {
+        let items = |thing, n, id, text: &str| {
+            let items = vec![item(thing, n, id, Body::Words { text: text.into(), done: false })];
+            Down::Items { thing, rev: n, items, older: None, anew: false }
+        };
+        let (mut flow, thing, id) = (Flow::default(), ThingId::new(), ItemId::new());
+        flow.take(HERE, vec![items(thing, 1, ItemId::new(), "Before. ")], 1.0);
+        let begins = "| Part | What it does | After |\n|---|";
+        flow.take(HERE, vec![items(thing, 2, id, begins)], 5.0);
+        assert!(flow.next().is_none(), "what is here of it");
+        let now = say(&mut flow, (thing, id), begins.len() as u64, "---|--", 5.4);
+        assert_eq!(now.iter().map(text).collect::<String>(), "---|--");
+        let now = say(&mut flow, (thing, id), begins.len() as u64 + 6, "-:|\n| reader | takes a piece |\n", 5.8);
+        assert_eq!(now.iter().map(text).collect::<String>(), "-:|\n");
+        assert_eq!(flow.waits(id), "| reader | takes a piece |\n");
+        flow.out();
+        // It never overtakes what stands before it.
+        let (more, next) = (say(&mut flow, (thing, id), 99, "And more. ", 6.0), ItemId::new());
+        assert!(more.is_empty() && flow.take(HERE, vec![items(thing, 3, next, begins)], 6.0).is_empty());
+        assert!(say(&mut flow, (thing, next), begins.len() as u64, "---|---:|\n", 6.0).is_empty());
     }
 
     /// Its next answer begins with a short piece, and what is known of its pauses is no reason to wait for that.
