@@ -126,9 +126,14 @@ fn connect_to<T, I: Iterator<Item = SocketAddr>>(
 ) -> Came<T> {
     use io::ErrorKind as Kind;
     let missing = || Fault::No(format!("Could not find {to}. Check your network and try again."));
-    let found = resolve().or_else(|why| match why.kind() {
-        Kind::InvalidInput | Kind::NotFound | Kind::PermissionDenied => Err(why),
-        _ => resolve(),
+    let began = Instant::now();
+    let found = resolve().or_else(|why| {
+        let transient = matches!(why.kind(), Kind::Interrupted | Kind::TimedOut | Kind::WouldBlock);
+        if !transient || began.elapsed() >= PATIENCE / 2 {
+            return Err(why);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        resolve()
     });
     let mut addresses: Vec<_> = found.map_err(|_| missing())?.collect();
     let first = addresses.first().ok_or_else(missing)?;
@@ -137,18 +142,34 @@ fn connect_to<T, I: Iterator<Item = SocketAddr>>(
     if let Some(index) = other {
         addresses[1..=index].rotate_right(1);
     }
-    let began = Instant::now();
     let mut last = Kind::TimedOut;
-    for (i, at) in addresses.iter().enumerate() {
+    let mut retry_first = false;
+    for i in 0..=addresses.len() {
+        let retry = i == addresses.len();
+        if retry && !retry_first {
+            break;
+        }
+        let at = if retry { &addresses[0] } else { &addresses[i] };
         let left = PATIENCE.saturating_sub(began.elapsed());
         if left.is_zero() {
             last = Kind::TimedOut;
             break;
         }
-        let wait = if i == 0 && other.is_some() { Duration::from_secs(2) } else { PATIENCE / 2 };
-        match connect(at, left.min(wait)) {
+        // Leave time for every route. A short probe must not rule out a slow but working first address.
+        let remaining = addresses.len() - i + usize::from(retry_first);
+        let share = left / u32::try_from(remaining).unwrap_or(u32::MAX);
+        let probe = i == 0 && other.is_some();
+        let wait = share.min(if probe { Duration::from_secs(2) } else { PATIENCE / 2 });
+        if wait.is_zero() {
+            last = Kind::TimedOut;
+            break;
+        }
+        match connect(at, wait) {
             Ok(wire) => return Ok(wire),
             Err(why) => last = why.kind(),
+        }
+        if probe && matches!(last, Kind::TimedOut | Kind::WouldBlock) {
+            retry_first = true;
         }
     }
     let words = match last {
