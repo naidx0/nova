@@ -137,18 +137,30 @@ struct Used {
 fn used(w: &mut Write, thing: ThingId) -> Result<Vec<(u64, Pick)>> {
     let mut it: Used = w.kept(USED, thing.0)?.unwrap_or_default();
     let last = w.last(thing)?;
+    let newer = |all: &mut BTreeMap<String, (u64, Pick)>, name: String, one: (u64, Pick)| {
+        if all.get(&name).is_none_or(|it| it.0 <= one.0) {
+            all.insert(name, one);
+        }
+    };
+    let mut waits = vec![];
     if it.upto < last {
         let from = std::mem::replace(&mut it.upto, last);
         for item in w.asked(thing, from)? {
             let Body::Said(Said { pick: Some(pick), sent, .. }) = item.body else { continue };
-            // Until it begins it can still go to another one.
-            if sent == Sent::Waiting {
-                it.upto = it.upto.min(item.n - 1);
+            let name = of_account(&pick.agent).0.to_owned();
+            match sent {
+                // Until it begins it can still go to another one, or back into the box. Then nobody was here.
+                Sent::Waiting => {
+                    it.upto = it.upto.min(item.n - 1);
+                    waits.push((name, (item.n, pick)));
+                }
+                Sent::NotSent | Sent::TakenBack => {}
+                _ => newer(&mut it.agents, name, (item.n, pick)),
             }
-            it.agents.insert(of_account(&pick.agent).0.into(), (item.n, pick));
         }
         w.keep(USED, thing.0, Some(&it))?;
     }
+    waits.into_iter().for_each(|(name, one)| newer(&mut it.agents, name, one));
     let mut all: Vec<_> = it.agents.into_values().collect();
     all.sort_by_key(|it| std::cmp::Reverse(it.0));
     Ok(all)
@@ -158,8 +170,8 @@ fn names_of(used: &[(u64, Pick)], after: u64) -> Vec<String> {
     used.iter().filter(|it| it.0 > after).map(|it| of_account(&it.1.agent).0.into()).collect()
 }
 
-/// Somebody new was asked: everybody in the room can call them from now on.
-pub fn asks(w: &mut Write, thing: ThingId) -> Result<()> {
+/// Somebody new was asked: everybody in the room can call them from now on. `back`: or not after all, and nobody can.
+pub fn asks(w: &mut Write, thing: ThingId, back: bool) -> Result<()> {
     let Some(mut room) = shared_room(w, thing)? else { return Ok(()) };
     let before: Used = w.kept(USED, thing.0)?.unwrap_or_default();
     let now = used(w, thing)?;
@@ -168,7 +180,7 @@ pub fn asks(w: &mut Write, thing: ThingId) -> Result<()> {
         now.iter().any(|(n, it)| *n > after && before.agents.get(of_account(&it.agent).0).is_none_or(|b| b.0 <= after))
     };
     let agents = Some(names_of(&now, 0));
-    if room.agents != agents || table(w, thing)?.is_some_and(new) {
+    if back || room.agents != agents || table(w, thing)?.is_some_and(new) {
         room.agents = agents;
         w.put_room(room)?;
     }

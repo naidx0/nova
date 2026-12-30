@@ -692,6 +692,7 @@ fn not_sent(w: &mut Write, mut item: Item, pick: &Pick, why: &Why) -> Result<()>
     (item.run, item.stands) = (Some(run), None);
     tools::helper_order(w, &item)?;
     w.put_item(item.clone())?;
+    rooms::asks(w, thing, true)?;
     w.set_turn(thing, Some(&Turn { run, agent: pick.agent.clone(), at: w.now }))?;
     let (resume, knows) = w.talk(thing, &pick.agent)?;
     let ended = Ended { why: why.clone(), took: 0, goes_on: goes_on.then_some(item.id), ..Ended::default() };

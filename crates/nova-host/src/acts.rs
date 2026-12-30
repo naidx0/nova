@@ -354,6 +354,7 @@ pub fn perform(
             let from = if let Who::Agent(from) = said.by { Some((from, said.text.clone())) } else { None };
             let thing = item.thing;
             w.put_item(item.clone())?;
+            rooms::asks(w, thing, true)?;
             // Before that one rests: whoever waits for it hears why, and not only that it is over.
             let then = from
                 .filter(|it| it.0 != thing)
@@ -749,7 +750,7 @@ pub fn say_to(
         added.stands = Some(added.n);
         w.put_item(added.clone())?;
     }
-    rooms::asks(w, thing)?;
+    rooms::asks(w, thing, false)?;
     decisions::helped(w, thing)?;
     let order = match how {
         How::Now | How::KeepDraftNow => Order::Steer(turn::Attempt::of(&added)),
@@ -799,7 +800,8 @@ pub fn withdraw(w: &mut Write, row: &Thing, mut item: Item, run: Option<RunId>) 
         }
     }
     item.run = run;
-    w.put_item(item)
+    w.put_item(item)?;
+    rooms::asks(w, row.id, true)
 }
 
 /// The person sends a message again, also one between agents.
