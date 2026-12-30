@@ -1,10 +1,9 @@
 use crate::{
     Id, Places, Version,
-    now::{Now, patient, taken, whole},
+    now::{Now, patient, summed, taken, whole},
     system,
     trial::step,
 };
-use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
     fs::{self, File},
@@ -78,9 +77,19 @@ pub enum Counts {
     Tries(Child),
 }
 
-fn name(version: Version, sum: impl Into<[u8; 32]>) -> Id {
-    let [a, b, c, d, ..] = sum.into();
+fn name(version: Version, sum: [u8; 32]) -> Id {
+    let [a, b, c, d, ..] = sum;
     Id { version, sum: [a, b, c, d] }
+}
+
+/// How a program comes to its place.
+enum By {
+    /// It lies in [`Home::comes`] already.
+    Name,
+    /// Somebody else has it, and keeps it.
+    Copy,
+    /// Nova fetched it.
+    Move,
 }
 
 /// What [`Home::said`] has when a new one showed no window.
@@ -210,7 +219,7 @@ impl Home {
         now.write(&self.file("now"))
     }
 
-    fn all(&self) -> Vec<Id> {
+    pub(crate) fn all(&self) -> Vec<Id> {
         let all = fs::read_dir(self.versions()).into_iter().flatten().flatten();
         all.filter_map(|entry| entry.file_name().to_str()?.parse().ok()).collect()
     }
@@ -238,18 +247,13 @@ impl Home {
             return Ok(Brought::Older(newer));
         }
         // Of another version, so it is surely new, and somebody waits.
-        let bytes = if cfg!(windows) && now.now.is_none_or(|id| id.version != version) {
-            None
+        let (sum, by) = if cfg!(windows) && now.now.is_none_or(|id| id.version != version) {
+            fs::create_dir_all(self.versions())?;
+            (taken(File::open(program)?, &self.comes())?, By::Name)
         } else {
-            Some(fs::read(system::exe(program))?)
+            (summed(&system::exe(program))?, By::Copy)
         };
-        let id = match &bytes {
-            Some(bytes) => name(version, Sha256::digest(bytes)),
-            None => {
-                fs::create_dir_all(self.versions())?;
-                name(version, taken(File::open(program)?, &self.comes())?)
-            }
-        };
+        let id = name(version, sum);
         if door && cfg!(target_os = "macos") {
             now.door = Some(id);
         }
@@ -259,48 +263,36 @@ impl Home {
             }
             return Ok(Brought::Same(id));
         }
-        self.put(id, program, bytes.as_deref())?;
+        self.put(id, program, &by)?;
         self.change(&mut now, id)?;
         Ok(Brought::New(id))
     }
 
     /// Puts a program that was fetched beside the one that runs. It counts from the next start on, or when the person
-    /// says so.
-    pub(crate) fn keep(&self, version: Version, file: &Path) -> io::Result<()> {
-        let program = &system::unpack(file)?;
-        let bytes = fs::read(system::exe(program))?;
-        let id = name(version, Sha256::digest(&bytes));
+    /// says so. False when another window cleared it away meanwhile: nobody knew of it yet.
+    pub(crate) fn keep(&self, version: Version, program: &Path) -> io::Result<bool> {
+        let id = name(version, summed(&system::exe(program))?);
         let older = |now: &Now| now.now.is_some_and(|id| id.version < version);
         {
             let _lock = self.lock("lock")?;
             if !older(&self.now()?) || !self.looks() {
-                return Ok(());
+                return Ok(true);
             }
-            self.put(id, program, Some(&bytes))?;
+            self.put(id, program, &By::Move)?;
         }
-        // Not held while the new one gets ready: that is all of the program, for minutes.
-        drop(bytes);
         // It takes long, and until then any window may open and change something here.
         self.ready(id);
         let _lock = self.lock("lock")?;
         let mut now = self.now()?;
         if !older(&now) || !self.looks() {
-            return Ok(());
+            return Ok(true);
         }
-        // Another window can have cleared it away meanwhile: nobody knew of it yet.
         if !system::exe(&self.program(id)).is_file() {
-            let bytes = fs::read(system::exe(program))?;
-            if name(version, Sha256::digest(&bytes)) != id {
-                return Err(io::Error::other("it changed while it got ready"));
-            }
-            self.put(id, program, Some(&bytes))?;
+            return Ok(false);
         }
         now.ready = Some(id);
         self.write(&now)?;
-        // The Mac archive expands into a folder around Nova.app.
-        #[cfg(target_os = "macos")]
-        system::remove(&file.with_extension("open"))?;
-        system::remove(file)
+        Ok(true)
     }
 
     /// The version that waits counts now. False when none does.
@@ -376,8 +368,7 @@ impl Home {
         }
     }
 
-    /// Without `bytes` it lies in [`Self::comes`] already.
-    fn put(&self, id: Id, program: &Path, bytes: Option<&[u8]>) -> io::Result<()> {
+    fn put(&self, id: Id, program: &Path, by: &By) -> io::Result<()> {
         let to = self.program(id);
         if system::exe(&to).is_file() {
             return Ok(());
@@ -387,9 +378,10 @@ impl Home {
         // The licence of the letters asks to go along with them.
         fs::write(to.with_file_name("Geist-OFL.txt"), include_str!("../../../assets/fonts/Geist-OFL.txt"))?;
         fs::write(to.with_file_name("Excalifont-OFL.txt"), include_str!("../../../licenses/Excalifont-OFL.txt"))?;
-        match bytes {
-            Some(bytes) => system::copy(program, bytes, &to),
-            None => patient(|| fs::rename(self.comes(), &to)),
+        match by {
+            By::Name => patient(|| fs::rename(self.comes(), &to)),
+            By::Copy => system::copy(program, &to),
+            By::Move => system::moves(program, &to),
         }
     }
 
@@ -597,6 +589,7 @@ impl Home {
     /// Versions that nobody can come back to go, except one that still runs: the engine changes later than the window.
     fn sweep(&self, now: &Now) {
         let _ = (fs::remove_file(self.file(system::GOES)), fs::remove_file(self.comes()));
+        self.tidies();
         let mut runs = None;
         for id in self.all() {
             if [now.now, now.before, now.ready].contains(&Some(id)) {
