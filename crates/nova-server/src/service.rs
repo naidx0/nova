@@ -61,9 +61,21 @@ fn me() -> String {
     rustix::process::getuid().as_raw().to_string()
 }
 
+/// Whether systemd runs this computer.
+#[cfg(not(feature = "pretend"))]
+fn is_systemd() -> bool {
+    Path::new("/run/systemd/system").is_dir()
+}
+
+/// A test has one that pretends.
+#[cfg(feature = "pretend")]
+fn is_systemd() -> bool {
+    std::env::var_os("NOVA_SYSTEMD").is_some()
+}
+
 /// What somebody with more rights can do about it that it does not start by itself.
 pub fn more() -> Option<String> {
-    let it = file().is_some() && Path::new("/run/systemd/system").is_dir();
+    let it = file().is_some() && is_systemd();
     it.then(|| format!("Somebody who may use sudo can change that: sudo loginctl enable-linger {}", me()))
 }
 
@@ -76,7 +88,7 @@ pub fn is_there(nova: &Nova) -> bool {
 /// Starts it, and says whether it will start again with this computer.
 pub fn starts(nova: &Nova) -> Said<bool> {
     if let Some(file) = file()
-        && Path::new("/run/systemd/system").is_dir()
+        && is_systemd()
     {
         let stays = lets_it_stay(nova);
         // Its manager needs a moment to begin when nobody was signed in.
