@@ -2644,6 +2644,9 @@ impl Chat {
 }
 
 #[cfg(test)]
+mod storm;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use nova_model::{Did, Said, Spent, StartId};
@@ -2925,6 +2928,106 @@ mod tests {
         bad.sort();
         assert!(bad.is_empty(), "{} talks, the shortest: {}", bad.len(), bad[0].1);
         assert!(opened.len() > 6, "only {opened:?} were opened");
+    }
+
+    fn call(tool: Tool, state: CallState) -> Body {
+        Body::Call(Call { tool, target: "a".into(), state, took: Some(900), ..Call::default() })
+    }
+
+    /// Another session that this one put on something.
+    fn put_to_work(n: u64) -> Body {
+        let said = nova_model::Sending { id: ItemId(id(n + 90)), line: "Do it".into(), waits: true };
+        let (what, thing) = (What::Helper, Some(ThingId(id(n + 900))));
+        Body::Did(Did {
+            sign_in: None,
+            what,
+            thing,
+            name: format!("Helper {n}"),
+            no: None,
+            picture: None,
+            set: None,
+            drew: None,
+            said: Some(said),
+            sorted: None,
+            leads: None,
+            shown: false,
+        })
+    }
+
+    fn asks() -> Body {
+        let kind = AskKind::Choice { options: vec![], many: false, free: true };
+        Body::Ask(Ask {
+            id: nova_model::AskId(id(7)),
+            kind,
+            text: "Which one?".into(),
+            why: String::new(),
+            window: None,
+            needs: None,
+            would: None,
+            helper: None,
+            wants: nova_model::Wants::default(),
+            state: AskState::Open,
+        })
+    }
+
+    /// They come one after the other. The rows are those of one who gets them all at once, and none stands there twice.
+    fn stands_once(chat: &mut Chat, all: Vec<Item>) {
+        let shows = |it: &Chat| it.slots.iter().map(|s| (s.id, s.inside)).collect::<Vec<_>>();
+        for it in all {
+            chat.take(vec![it]);
+            assert_eq!(chat.twice(), None, "{:#?}", shows(chat));
+            let mut fresh = Chat::new(chat.thing, chat.nova);
+            fresh.unfolded = chat.unfolded.clone();
+            fresh.begin(chat.items.iter().cloned().collect());
+            assert_eq!(shows(chat), shows(&fresh));
+        }
+    }
+
+    #[test]
+    fn a_question_behind_two_that_were_put_to_work_leaves_their_block_whole() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let (read, run) = (call(Tool::Read, CallState::Done), call(Tool::Run, CallState::Done));
+        let all = [put_to_work(1), put_to_work(2), read, run, asks()];
+        stands_once(&mut chat, (1..).zip(all).map(|(n, body)| item(n, 1, Some(1), body)).collect());
+    }
+
+    #[test]
+    fn a_question_that_is_still_open_stands_once_in_an_opened_turn() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let thought = Body::Thought { text: "It waits for the answer".into(), took: Some(900) };
+        let words = Body::Words { text: "I wait for you.".into(), done: true };
+        let all = [call(Tool::Read, CallState::Done), asks(), thought, words, Body::Ended(Ended::default())];
+        // Asked with a tool of Nova it belongs to no turn, and stays open when that is over.
+        let all = (1..).zip(all).map(|(n, body)| item(n, 1, Some(1).filter(|_| n != 2), body)).collect();
+        stands_once(&mut chat, all);
+        chat.unfold(chat.slots[0].id);
+        assert!(chat.slots.len() > 3, "it is open");
+        assert_eq!(chat.twice(), None);
+    }
+
+    #[test]
+    fn a_message_that_was_taken_back_parts_no_steps() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let step = |n, tool| item(n, 1, Some(1), call(tool, CallState::Done));
+        for it in [step(1, Tool::Read), step(2, Tool::Run), item(3, 1, None, said(Sent::TakenBack))] {
+            chat.take(vec![it]);
+        }
+        chat.unfold(chat.slots[0].id);
+        stands_once(&mut chat, vec![step(4, Tool::Search), item(5, 1, Some(1), asks())]);
+    }
+
+    #[test]
+    fn a_look_that_waits_for_its_picture_is_one_piece_with_the_work_behind_it() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let mut looks = put_to_work(1);
+        if let Body::Did(did) = &mut looks {
+            (did.what, did.said, did.picture) = (What::Looked, None, Some(String::new()));
+        }
+        let thought = Body::Thought { text: "It could be the till".into(), took: Some(900) };
+        let helps = |rev| item(3, rev, Some(1), call(Tool::Agent, CallState::Done));
+        chat.take(vec![item(1, 1, Some(1), looks), item(2, 1, Some(1), thought), helps(1)]);
+        chat.unfold(chat.slots[0].id);
+        stands_once(&mut chat, vec![helps(2)]);
     }
 
     /// Talks by chance, whole or with only their last pages. One that let go of its beginning says the same of itself as before,
