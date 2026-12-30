@@ -284,7 +284,7 @@ fn drawn(
         <div class="run-line" class:run-over={over} title={title.to_owned()}>
             <div class="run-goes" class:run-still={still}>{|doc: &mut Document, at| pages::leads(doc, at, false, |doc, at| sign(doc, at, icon), names, when.clone(), to.clone())}</div>
             if let Some((on, does)) = &does {
-                <button class="icon small run-does" title={turns(*on)} aria-label={format!("{} {}", turns(*on), names[0])} on:click={does.clone()}><i:{if *on { Icon::RefreshCw } else { Icon::Stop }}/></button>
+                <button class="icon small run-does" title={turns(*on)} aria-label={format!("{} {}", turns(*on), names[0])} on:click={Press::clone(does)}><i:{if *on { Icon::RefreshCw } else { Icon::Stop }}/></button>
             }
         </div>
     )
