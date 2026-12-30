@@ -3744,9 +3744,7 @@ pub fn asks(w: &Write, thing: ThingId) -> Result<bool> {
 /// The person stopped a thread: it waits for nothing any more.
 pub fn let_go(w: &mut Write, thing: ThingId) -> Result<()> {
     goals::stop(w, thing)?;
-    for (id, _) in owed(w, |it| it.to == thing)? {
-        w.keep::<Owed>(OWED, id.0, None)?;
-    }
+    owed_no_more(w, thing)?;
     for wait in w.waits_of(thing)? {
         w.end_wait(wait.id)?;
         if let Some(mut item) = w.item(wait.id)?
@@ -4004,6 +4002,14 @@ pub(super) fn waits_no_more(w: &mut Write, thing: ThingId, how: &str) -> Result<
         w.keep::<Owed>(OWED, id.0, None)?;
     }
     Ok(all.into_iter().map(|(_, it)| it.to).collect())
+}
+
+/// What this one was told is all that it hears.
+pub(super) fn owed_no_more(w: &mut Write, thing: ThingId) -> Result<()> {
+    for (id, _) in owed(w, |it| it.to == thing)? {
+        w.keep::<Owed>(OWED, id.0, None)?;
+    }
+    Ok(())
 }
 
 /// The person deletes this session.

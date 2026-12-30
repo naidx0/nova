@@ -253,7 +253,9 @@ pub fn perform(
             w.put_thing(row)?;
             if *settled {
                 // Its helpers are away with it, so nothing of them is asked any more either.
-                for it in jobs::with_helpers(w, *id)? {
+                let all = jobs::with_helpers(w, *id)?;
+                all.iter().try_for_each(|it| tools::owed_no_more(w, *it))?;
+                for it in all {
                     crate::commands::cancel_for(w, it, "is done")?;
                     decisions::helped(w, it)?;
                     decisions::learn::settles(w, it)?;
