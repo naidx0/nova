@@ -21,7 +21,6 @@ use super::{activity, given, passed, sees, swap, thinks};
 use crate::nova::Nova;
 use crate::over::rights;
 use crate::press::{self, hand, open, press};
-use crate::signs;
 use crate::start::Icon;
 use crate::{all, changes, clock, control, marks, reach, rooms, shown};
 
