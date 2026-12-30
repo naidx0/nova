@@ -550,15 +550,21 @@ fn a_session_says_where_it_is_whichever_is_in_front() {
     let mut w = World { app: App::new(2, 1), all, rng: Rng(1) };
     w.rest();
     let (shop, site) = (w.all[0].space("Shop"), w.all[1].space("Site"));
-    let (one, other) = (w.all[0].thread(shop, "Pay twice"), w.all[1].thread(site, "New page"));
+    let one = w.all[0].thread(shop, "Pay twice");
     w.all[0].change(one, |it| it.branch = Some("fix/pay".into()));
     w.rest();
     let says = |w: &World, thing| {
-        let all = w.app.desk.numbers_of(thing).into_iter();
-        all.map(|it| if it.words.is_empty() { it.parts[0].1.clone() } else { it.words }).collect::<Vec<_>>()
+        w.app.desk.numbers_of(thing).into_iter().map(|it| (it.words, it.heard)).collect::<Vec<_>>()
     };
-    assert_eq!(says(&w, one), ["PC", "Shop", "fix/pay"]);
-    assert_eq!(says(&w, other), ["Tower", "Site"]);
+    let one_is = |words: &str, heard: &str| (words.to_owned(), heard.to_owned());
+    let [shop, branch] = [one_is("Shop", "Works in Shop"), one_is("fix/pay", "On the branch fix/pay")];
+    assert_eq!(says(&w, one), [shop.clone(), branch.clone()], "all work is where the person sits");
+    // From the first session on another one on, each says where it is. These two look the same, so the names stay.
+    let other = w.all[1].thread(site, "New page");
+    w.rest();
+    let pc = one_is("PC", "Runs on PC");
+    assert_eq!(says(&w, one), [pc.clone(), shop.clone(), branch]);
+    assert_eq!(says(&w, other), [one_is("Tower", "Runs on Tower"), one_is("Site", "Works in Site")]);
     // It is drawn anew when one part of it changes, though nothing else does.
     let changes: [fn(&mut Thing); 2] = [
         |it| it.branch = Some("main".into()),
@@ -570,9 +576,91 @@ fn a_session_says_where_it_is_whichever_is_in_front() {
         w.rest();
         assert!(w.app.shows.contains(&Show::Thing(one)), "{:?}", w.app.shows);
     }
-    assert_eq!(says(&w, one), ["PC", "Shop", "main", "16%"]);
+    let rest = [one_is("main", "On the branch main"), one_is("", "Context 16%, 32k of 200k")];
+    assert_eq!(says(&w, one), [vec![pc.clone(), shop], rest.to_vec()].concat());
     w.app.desk.say_or_not(Fact::Folder);
-    assert_eq!(says(&w, one), ["PC", "main", "16%"]);
+    assert_eq!(says(&w, one), [vec![pc], rest.to_vec()].concat());
+}
+
+/// "Context becomes a small ring that fills, with its number under the pointer, and says it by itself from 70 % on."
+#[test]
+fn how_full_the_context_is_says_its_number_by_itself_from_seventy_percent_on() {
+    let mut w = World::new();
+    let shop = w.all[0].space("Shop");
+    let one = w.all[0].thread(shop, "Pay twice");
+    let mut says = |used| {
+        w.all[0].change(one, |it| it.fill = Some(Fill { used, all: 200_000, ..Fill::default() }));
+        w.rest();
+        let all = w.app.desk.numbers_of(one);
+        let it = all.iter().find(|it| it.fact == Fact::Talk).unwrap();
+        (it.part, it.words.clone(), it.nearly)
+    };
+    assert_eq!(says(1_000), (Some(1), String::new(), false), "a little is not nothing");
+    assert_eq!(says(138_000), (Some(69), String::new(), false));
+    assert_eq!(says(140_000), (Some(70), "70%".into(), false));
+    assert_eq!(says(180_000), (Some(90), "90%".into(), true));
+}
+
+/// Each of these computers with one session: what stands beside its sign, and whether it has one.
+fn beside(names: &[&str]) -> (World, Vec<ThingId>, Vec<Option<String>>) {
+    let mut all: Vec<_> = names.iter().zip(7..).map(|(name, seed)| Engine::new(name, seed)).collect();
+    all.iter_mut().zip(1..).for_each(|(it, n)| it.me.id = HostId(uuid::Uuid::from_u128(n)));
+    let mut w = World { app: App::new(names.len(), 1), all, rng: Rng(1) };
+    w.rest();
+    let begins = |it: &mut Engine| {
+        let space = it.space("Shop");
+        it.thread(space, "Pay twice")
+    };
+    let threads: Vec<_> = w.all.iter_mut().map(begins).collect();
+    w.rest();
+    let says = threads.iter().map(|it| w.app.desk.machine_of(*it).map(|it| it.beside)).collect();
+    (w, threads, says)
+}
+
+/// A computer is its sign. A name stands beside it only where two look the same, and then the part of it that differs.
+#[test]
+fn a_name_stands_beside_the_sign_of_a_computer_only_where_two_look_the_same() {
+    let says = |names: &[&str]| beside(names).2.into_iter().map(Option::unwrap).collect::<Vec<_>>();
+    assert_eq!(beside(&["MacBook Pro"]).2, [None], "with one there is nothing to tell");
+    assert_eq!(says(&["PC", "Mac mini", "Mac Studio"]), ["", "", ""]);
+    assert_eq!(says(&["PC", "Mac mini", "Mac Studio", "Mac mini"]), ["", "Mini", "", "Mini 2"]);
+    assert_eq!(says(&["MacBook Pro", "MacBook Air"]), ["Pro", "Air"]);
+    assert_eq!(says(&["MacBook Pro", "MacBook Pro of Ada"]), ["MacBook", "of Ada"]);
+    assert_eq!(says(&["Ada's MacBook Pro", "Bob's MacBook Pro"]), ["Ada's", "Bob's"]);
+    assert_eq!(says(&["Cellar", "Attic"]), ["Cellar", "Attic"]);
+    assert_eq!(says(&["DESKTOP-4F6G7H8", "DESKTOP-9K2L3M4"]), ["Desktop", "Desktop 2"]);
+    // What the person says goes before all of that.
+    let (mut w, all, _) = beside(&["MacBook Pro", "MacBook Air"]);
+    w.app.desk.call(1, "Train");
+    w.rest();
+    let says: Vec<_> = all.iter().map(|it| w.app.desk.machine_of(*it).unwrap().beside).collect();
+    assert_eq!(says, ["Pro", "Train"]);
+}
+
+/// Its own Nova is on each of them from the first moment, and is no work of the person there.
+#[test]
+fn a_second_computer_on_which_nothing_works_changes_nothing() {
+    let all = ["PC", "Mac mini"].iter().zip(7..).map(|(name, seed)| Engine::new(name, seed));
+    let mut all: Vec<_> = all.collect();
+    all.iter_mut().zip(1..).for_each(|(it, n)| it.me.id = HostId(uuid::Uuid::from_u128(n)));
+    let mut w = World { app: App::new(2, 1), all, rng: Rng(1) };
+    let shop = w.all[0].space("Shop");
+    let one = w.all[0].thread(shop, "Pay twice");
+    w.rest();
+    assert_eq!(w.app.desk.own_computers().len(), 2);
+    assert_eq!(w.app.desk.machine_of(one), None);
+}
+
+/// One that is away has the same sign with its mark, and the same name beside it or none.
+#[test]
+fn a_computer_that_is_away_has_no_other_name_than_before() {
+    let (mut w, all, _) = beside(&["PC", "Mac mini"]);
+    w.app.cut(&mut w.all, 1);
+    w.rest();
+    let it = w.app.desk.machine_of(all[1]).unwrap();
+    assert_eq!((&*it.name, &*it.beside, it.made), ("Mac mini", "", computer::Kind::Mini));
+    let gone = it.absent.expect("it is away");
+    assert_eq!((&*gone.beside, &*gone.says()), ("", "Mini is away"));
 }
 
 /// Limits were thirty hours old until somebody pressed Refresh.

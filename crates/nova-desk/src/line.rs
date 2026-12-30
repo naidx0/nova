@@ -20,6 +20,8 @@ pub struct Number {
     pub words: String,
     /// Of a plan: each stretch with how much of it is used, in place of `words`.
     pub parts: Vec<(String, String)>,
+    /// How much of it is used, of a hundred: what its ring shows.
+    pub part: Option<u8>,
     /// The same for who does not see the sign before it.
     pub heard: String,
     /// It will be used up soon.
