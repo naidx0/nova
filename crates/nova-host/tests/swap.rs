@@ -779,3 +779,85 @@ async fn a_tool_of_nova_that_only_waits_does_not_hold_a_switch() {
     let told = std::iter::from_fn(|| t.a.told.try_recv().ok()).find(|it| !matches!(it, Tell::Name(_)));
     assert!(matches!(told, Some(Tell::Stop)), "{told:?}");
 }
+
+/// Any switches at any moment. The test is both programs, so it knows what its engine had heard when a stop came: only a
+/// command that began while the stop was on its way is ever cut off.
+#[tokio::test]
+async fn a_storm_of_switches_cuts_off_no_command_that_was_known_to_run() {
+    let mut t = at_work().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    let mut luck = std::env::var("STORM").map_or(11, |it| it.parse::<u64>().unwrap());
+    let mut dice = |n: u64| {
+        luck = luck.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (luck >> 33) % n
+    };
+    let stop = |p: &mut Program| std::iter::from_fn(|| p.told.try_recv().ok()).any(|it| matches!(it, Tell::Stop));
+    let known = |w: &Window, target: &str| {
+        w.all(thing).any(|i| matches!(&i.body, Body::Call(it) if it.target == target && it.state == CallState::Running))
+    };
+    let (mut now, mut at_it, mut last) = (t.first.clone(), of("a", "opus"), of("a", "opus"));
+    let (mut handed, mut finished) = (0, 0);
+    for n in 0..60 {
+        let target = format!("make {n}");
+        t.a.tell(runs(&target, CallState::Running, "")).await;
+        let mut stopped = false;
+        w.until("the command", |w| known(w, &target)).await;
+        stopped |= stop(&mut t.a);
+        for _ in 0..dice(4) {
+            last = of(["a", "b"][dice(2) as usize], ["opus", "sonnet"][dice(2) as usize]);
+            let pick = last.clone();
+            w.ok(if dice(3) == 0 { Act::Pick { id: thing, pick } } else { Act::Switch { thing, pick } }).await;
+            w.wait(dice(8)).await;
+        }
+        if !stopped {
+            w.wait(20).await;
+            assert!(!stop(&mut t.a), "round {n}: it ran, its engine knew that, and it was stopped");
+            t.a.tell(runs(&target, CallState::Done, "made")).await;
+            w.until("its end", |w| state_of(w, thing, &target) == CallState::Done).await;
+            finished += 1;
+        }
+        w.wait(20).await;
+        let goes =
+            w.all(thing).any(|i| matches!(&i.body, Body::Said(it) if it.takes_over(thing) && it.sent == Sent::Waiting));
+        assert!(!goes || last != at_it, "round {n}: it waits to go on with who is at it already");
+        if !stopped && !goes {
+            continue;
+        }
+        if !stopped {
+            assert!(matches!(t.a.hear().await, Tell::Stop), "round {n}");
+        }
+        t.a.end(now, Why::Stopped).await;
+        handed += 1;
+        // The same program goes on with another model, or another one is started.
+        let more = async {
+            loop {
+                match t.a.told.recv().await {
+                    Some(Tell::Say { key, text, pick, .. }) => return (key, text, pick),
+                    Some(_) => {}
+                    None => std::future::pending().await,
+                }
+            }
+        };
+        let new = tokio::select! {
+            it = more => Ok(it),
+            it = t.of_a.next() => Err(it),
+            it = t.of_b.next() => Err(it),
+        };
+        let (key, text, pick) = match new {
+            Ok(it) => {
+                t.a.tell(Event::Began(Some(it.0.clone()))).await;
+                it
+            }
+            Err(new) => {
+                t.a = new;
+                prompt(&mut t.a).await
+            }
+        };
+        assert_eq!((&*text, &pick), (TAKES_OVER, &last), "round {n}");
+        (now, at_it) = (key, pick);
+    }
+    assert!(handed > 10 && finished > 40, "{handed} switches, {finished} commands");
+    t.a.end(now, Why::Done).await;
+    w.until("rest", |w| !w.busy(thing)).await;
+    assert_eq!((handed_on(w, thing), chosen(w, thing)), (handed, last));
+}

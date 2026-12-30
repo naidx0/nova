@@ -454,3 +454,32 @@ async fn words_that_only_begin_like_an_agent_are_looked_for() {
         assert!(!heard.contains("list prices"), "{words}: {heard}");
     }
 }
+
+/// Whoever says "sonnet" has to know which one that became, also when words went along.
+#[tokio::test]
+async fn words_for_a_helper_and_its_new_model_are_both_answered() {
+    let mut d = Desk::new(&listed()).await;
+    let till = d.starts("Till", json!({"words": "say ok", "agent": "claude", "model": "opus"})).await;
+    d.w.until("it is done", |w| !w.busy(till) && w.ends(till).len() == 1).await;
+    let told = format!("Told {} \"Till\". It works with claude sonnet high from its next turn.", short(till.0));
+    assert_eq!(d.uses("say", json!({"to": "Till", "model": "sonnet high", "words": "say more"})).await, told);
+    d.w.until("it is done", |w| !w.busy(till) && w.ends(till).len() == 2).await;
+    // What its copy changed and who works there are two things.
+    let heard = d.uses("say", json!({"to": "Till", "model": "opus", "take": true})).await;
+    assert!(heard.contains("take and model do not go together"), "{heard}");
+    assert_eq!(d.chosen(till), of("claude", "sonnet", Some("high")));
+}
+
+/// It does not go on at once while a command runs, and its line still says so.
+#[tokio::test]
+async fn at_once_during_a_command_says_that_it_waits_for_that() {
+    let mut d = Desk::new(&listed()).await;
+    let words = "run make all\nhold\nran make all => made\nwait";
+    let till = d.starts("Till", json!({"words": words, "agent": "claude", "model": "opus"})).await;
+    let runs = |w: &Window| w.all(till).any(|i| matches!(&i.body, Body::Call(it) if it.state == CallState::Running));
+    d.w.until("the command", runs).await;
+    let heard = d.uses("say", json!({"to": "Till", "model": "sonnet", "when": "instead"})).await;
+    assert_eq!(heard, format!("{} \"Till\" goes on with claude sonnet, after the step that runs now.", short(till.0)));
+    std::fs::write(d.folder.path().join("go"), "").unwrap();
+    d.w.until("the other one ends it", |w| w.ends(till).len() == 2 && !w.busy(till)).await;
+}
