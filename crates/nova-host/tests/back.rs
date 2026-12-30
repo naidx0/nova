@@ -189,6 +189,31 @@ async fn after_a_sleep_one_with_something_running_stays() {
     }
 }
 
+/// A helper of its own runs within it, where the system sees nothing, and would end with it.
+#[tokio::test]
+async fn after_a_sleep_one_whose_own_helper_works_stays() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", NONE, false);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "count them").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let call = Call { tool: Tool::Agent, target: "Count".into(), behind: true, ..Call::default() };
+    p.tell(Event::Call { part: "h".into(), call }).await;
+    let begins = Event::Began(Some("Count all files here.".into()));
+    p.tell(Event::Helper { part: "h".into(), event: Box::new(begins) }).await;
+    w.until("a helper", |w| w.things.values().any(|it| it.from == Some(thing))).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    nova_store::AHEAD.fetch_add(8 * HOUR, Relaxed);
+    w.say(thing, "I am back").await;
+    p.answer("It still counts.").await;
+    w.ended(thing, 2).await;
+    assert!(programs.none(), "another one began");
+}
+
 /// One that says nothing, and nobody slept. For two minutes it said that it waits for the model.
 #[tokio::test]
 async fn one_that_does_not_answer_is_said_with_how_long_nova_waits() {
