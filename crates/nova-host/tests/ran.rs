@@ -192,3 +192,25 @@ async fn a_guest_hears_neither_the_computer_nor_the_folder() {
         assert!(!wire.contains(&ran[0].host.id.to_string()), "{wire}");
     }
 }
+
+/// Every row that goes over the wire has it, so a hundred switches are no hundred computers.
+#[test]
+fn of_many_switches_the_first_and_the_last_few_stay() {
+    let host = Host {
+        id: HostId::new(),
+        name: "DESKTOP".into(),
+        system: "windows".into(),
+        laptop: false,
+        made: None,
+        version: String::new(),
+    };
+    let mut it = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Thread { pick: None }, "Many".into(), 1);
+    for n in 0..100 {
+        let pick = of(&n.to_string());
+        it.runs(Ran { at: n, host: host.clone(), pick, model: None, folder: "/shop".into() });
+        it.runs_with("one", n);
+        it.runs_with("two", n);
+    }
+    let kept: Vec<_> = started_as(&it).into_iter().flatten().collect();
+    assert_eq!(kept, ["0", "97", "98", "98", "99", "99"]);
+}
