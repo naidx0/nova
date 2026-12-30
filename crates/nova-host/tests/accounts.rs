@@ -1336,6 +1336,25 @@ async fn what_begins_before_the_command_is_typed_is_not_signed_out() {
     }
 }
 
+/// Somebody looked between the yes and the command, and "signed in" was kept as the last word: no check opened a talk again.
+#[tokio::test]
+async fn a_check_before_the_command_is_typed_does_not_outlive_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one(at, Some(true), true);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    checked(&mut w).await;
+    w.ok(out()).await;
+    checked(&mut w).await;
+    assert_eq!(heard(&mut w).await.signed_in, Some(true), "it was still so");
+    assert_eq!(types(at, &mut w).await, ["Goodbye"]);
+    assert_eq!(heard(&mut w).await.signed_in, Some(false), "what was said before is of the old one");
+    one(at, Some(false), true);
+    checked(&mut w).await;
+    assert_eq!(heard(&mut w).await.signed_in, Some(false), "a talk has said it");
+}
+
 /// It began after the yes and was done before the command was typed, so nothing held the sign-out up. The next message went
 /// to that program, with the old account.
 #[tokio::test]

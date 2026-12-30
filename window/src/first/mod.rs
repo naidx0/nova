@@ -379,14 +379,6 @@ fn not_signed_out(nova: &mut Nova) {
         }
         let said = terminal::said(nova, it.terminal);
         let is = if known::says_nobody(&of.name) { None } else { Some(heard(nova, at, it, of)) };
-        #[cfg(test)]
-        eprintln!(
-            "ENDED {gone} asked {} {:?} {:?} {:?}",
-            it.asked,
-            of.signed_in,
-            nova.desk.health(at, &Part::Agent(of.name.clone())),
-            nova.desk.asks_agents(at)
-        );
         let wrong = match is {
             None => of.signed_in == Some(true) && went_wrong(&said),
             Some(is) => is == Heard::In || went_wrong(&said),

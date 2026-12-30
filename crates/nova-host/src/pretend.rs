@@ -340,7 +340,9 @@ impl Agent for MadeUp {
         let stays = |it: &Value| it["name"] == *self.name && it["can"]["signs_out"] == false;
         let leaves = !made_up(&self.file).iter().any(stays);
         let no_model = made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["no_model"] == true);
-        let sign_out = leaves.then(|| "echo Goodbye".into());
+        let own = made_up(&self.file).into_iter().find(|it| it["name"] == *self.name).unwrap_or_default();
+        let own = own["sign_in"].as_str().and_then(|it| Some(format!("{}logout", it.strip_suffix("login")?)));
+        let sign_out = leaves.then(|| own.unwrap_or_else(|| "echo Goodbye".into()));
         Help { sign_in: Some("echo Welcome".into()), sign_out, no_model, ..Help::default() }
     }
 
