@@ -86,7 +86,8 @@ const READ: usize = 200;
 
 /// What a terminal shows, and why it runs no more.
 pub struct Words {
-    pub text: String,
+    /// Nothing of one where somebody signs in.
+    pub text: Option<String>,
     pub ended: Option<String>,
 }
 
@@ -450,6 +451,8 @@ struct Terminal {
     ran: Option<Uuid>,
     /// The person has typed a command here.
     theirs: bool,
+    /// Somebody signs in here, and programs show a key as it is typed. So this is neither written down nor for agents.
+    signs: bool,
 }
 
 fn era() -> u64 {
@@ -463,11 +466,15 @@ impl Terminal {
             let Some(it) = w.thing(thing)? else { return Ok(None) };
             let folder = w.workspace(it.workspace)?.and_then(|space| space.folder);
             Ok(match it.kind {
-                Kind::Terminal { shell } => Some((shell, folder)),
+                // What an agent begins it also follows.
+                Kind::Terminal { shell } => {
+                    let signs = it.from.is_none() && shell.as_deref().is_some_and(signs_in);
+                    Some((shell, folder, signs))
+                }
                 _ => None,
             })
         });
-        let Some((program, project)) = there.ok().flatten() else {
+        let Some((program, project, signs)) = there.ok().flatten() else {
             crate::lock(&host.terminals.all).remove(&thing);
             return None;
         };
@@ -513,6 +520,7 @@ impl Terminal {
             after: VecDeque::new(),
             ran,
             theirs: false,
+            signs,
         })
     }
 
@@ -648,7 +656,7 @@ impl Terminal {
                 let [old, screen] = self.screen.keep();
                 let rows = old.iter().chain(&screen);
                 let skip = (old.len() + screen.len()).saturating_sub(READ);
-                let text = nova_terminal::words(rows.skip(skip), 0, u16::MAX);
+                let text = (!self.signs).then(|| nova_terminal::words(rows.skip(skip), 0, u16::MAX));
                 let _ = give.send(Words { text, ended: self.screen.ended.clone() });
             }
             Order::Silent(_) | Order::Ended(..) | Order::Leave { .. } => {}
@@ -778,6 +786,7 @@ impl Terminal {
             return self.tells(&to, id, Does::Theirs, vec![]);
         }
         self.tells(&to, id, Does::Goes, vec![]);
+        self.signs |= signs_in(&command);
         let it = Runs {
             id,
             command,
@@ -1146,7 +1155,7 @@ impl Terminal {
         self.home = live.and_then(|it| it.hold.folder()).or_else(said).or(self.home.take());
         let kept = Kept {
             size: self.screen.size(),
-            rows: self.screen.keep(),
+            rows: if self.signs { Default::default() } else { self.screen.keep() },
             title: self.screen.title().into(),
             folder: self.home.as_ref().map(|it| it.display().to_string()),
             ended: self.screen.ended.clone(),
@@ -1180,6 +1189,11 @@ impl Terminal {
             }
         }
     }
+}
+
+/// Whether this command of Nova is a sign-in: those of all makers have this word.
+fn signs_in(command: &str) -> bool {
+    command.split_whitespace().any(|it| it == "login")
 }
 
 /// The person's profile asks something before there is a prompt.
