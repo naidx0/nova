@@ -188,6 +188,7 @@ impl Inner {
             pictures: Vec::new(),
             seen: None,
             sign_in: None,
+            read: Vec::new(),
         };
         let by = ask.by;
         let (run, change) = {
