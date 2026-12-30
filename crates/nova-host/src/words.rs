@@ -160,11 +160,16 @@ pub fn before(w: &Write, thing: ThingId, after: u64) -> Result<String> {
 /// Stands between what an agent missed and its message. The pretend agent knows it by these words.
 pub const FOR_NOW: &str = "\n\nThis is for you now:\n\n";
 
+/// The person reads that a program broke. The message to its agent says so itself.
+pub const TRIED_AGAIN: &str = "Its program did not start, so Nova tried it once more.";
+pub const BEGAN_AGAIN: &str = "Its program ended in the middle, so Nova started it once more.";
+
 /// The same for one that goes on with its own talk, before its next message. What came to `nova` since the last turn there
 /// goes with that message already.
 pub fn meanwhile(w: &Write, thing: ThingId, after: u64, nova: bool) -> Result<String> {
-    let since = w.newest(thing, after, 300)?.into_iter();
-    let talk = talk(thing, since.skip_while(|it| nova && !matches!(it.body, Body::Ended(_))));
+    let since = w.newest(thing, after, 300)?.into_iter().skip_while(|it| nova && !matches!(it.body, Body::Ended(_)));
+    let broke = |it: &Item| matches!(&it.body, Body::Note(note) if [TRIED_AGAIN, BEGAN_AGAIN].contains(&&**note));
+    let talk = talk(thing, since.filter(|it| !broke(it)));
     Ok(if talk.is_empty() {
         talk
     } else {
