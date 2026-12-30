@@ -274,25 +274,45 @@ fn a_tab_comes_and_goes_in_one_movement_that_can_be_turned_round() {
 /// Who goes from tab to tab by key has the next one at once. Once that was so for a tab that comes or goes, too, and then nobody
 /// saw where it went: that slides again (`decided_tabs_move_by_key_and_by_mouse`), and only its page is there with the next picture.
 #[test]
-fn by_key_one_goes_to_another_tab_with_the_next_picture() {
+fn by_key_a_tab_is_there_and_gone_with_the_next_picture() {
     let mut s = Screen::new();
     many(&mut s, 9);
     sized(&mut s, 1850.0, 700.0);
     s.run(300.0);
     let ctrl = Modifiers { primary: true, ..Modifiers::default() };
-    for key in ['3', '5', '1', '9'] {
+    let mut there = order(&s);
+    let mut empty = false;
+    // One by its number, also right after another came or went, and first and last.
+    for key in ['t', 'w', '3', 'w', 't', '1', '9', '3', '5', '1'] {
+        let was = there.clone();
         s.does(InputEvent::KeyDown { key: Key::Char(key), mods: ctrl, repeat: false, physical: Default::default() });
         s.frame();
+        there = order(&s);
+        let front = s.window.nova.desk.tab().unwrap().id;
+        // An empty tab goes by itself once one looks at another.
+        let left = was.len() - usize::from(std::mem::take(&mut empty));
+        match key {
+            't' => {
+                assert_eq!((there.len(), Some(&front)), (left + 1, there.last()), "{key}");
+                empty = true;
+            }
+            'w' => assert!(there.len() == was.len() - 1 && there.contains(&front), "{key}: {there:?}"),
+            // The ninth is the last, as in a browser.
+            _ => {
+                let at = if key == '9' { left - 1 } else { key as usize - '1' as usize };
+                assert_eq!((there.len(), front), (left, there[at]), "{key}");
+            }
+        }
+        let on = s.all(".tab-place:not(.bye) .tab.on");
+        assert_eq!(on, [s.one(&format!("#tab-{front}"))], "{key}: it is the one in front in the first picture");
+        let field = s.all(".pane.on .field").first().copied();
+        assert!(field.is_some() && s.window.ui.focused() == field, "{key}: one can write in the first picture");
         let way = films(&mut s, 14);
-        assert!(way.iter().all(|it| *it == way[13]), "{key} moves the row: {way:?}");
-    }
-    for (key, count) in [('t', 10), ('w', 9)] {
-        s.does(InputEvent::KeyDown { key: Key::Char(key), mods: ctrl, repeat: false, physical: Default::default() });
-        s.frame();
-        assert_eq!(s.window.nova.desk.tabs().len(), count, "{key}");
-        let box_ = s.all(".pane.on .field").first().copied();
-        assert!(box_.is_some() && s.window.ui.focused() == box_, "{key}: one can write in the first picture");
-        s.run(400.0);
+        if there == was {
+            assert!(way.iter().all(|it| *it == way[13]), "{key} moves the row: {way:?}");
+        }
+        let still = films(&mut s, 6);
+        assert!(still[2..].iter().all(|it| *it == still[5]), "{key}: the row stands after 250 ms: {still:?}");
         assert!(s.all(".tab-place.bye").is_empty(), "{key}");
     }
 }
@@ -692,6 +712,52 @@ fn a_tab_that_is_dropped_back_at_once_is_whole() {
             before[1][2]
         );
     }
+}
+
+/// Lifted, put back and lifted again before the first fading would have been over: the second goes its whole way too. The end of
+/// the first took it out at once.
+#[test]
+fn a_tab_that_is_lifted_again_at_once_fades_once_more() {
+    let way = |again: bool| {
+        let mut s = Screen::new();
+        many(&mut s, 4);
+        s.window.rate.screen = 120.0;
+        s.run(600.0);
+        let r = rects(&mut s)[3];
+        let (from, y, pointer, mods) = (r[0] + 50.0, r[1] + 12.0, Pointer::default(), Modifiers::default());
+        let picture = |s: &mut Screen| {
+            s.pictures.invalidate();
+            s.frame_at(s.now + 1000.0 / 120.0);
+            fades(s)
+        };
+        let button = PointerButton::Primary;
+        let lifts = |s: &mut Screen| {
+            s.does(InputEvent::PointerMove { x: from, y, pointer, mods });
+            s.does(InputEvent::PointerDown { x: from, y, button, clicks: 1, pointer, mods });
+            s.does(InputEvent::PointerMove { x: from - 12.0, y, pointer, mods });
+        };
+        lifts(&mut s);
+        if again {
+            (0..5).for_each(|_| _ = picture(&mut s));
+            s.does(InputEvent::PointerUp { x: from - 12.0, y, button, pointer, mods });
+            (0..4).for_each(|_| _ = picture(&mut s));
+            assert!(s.all(".tab-place.bye").is_empty(), "it was put back");
+            lifts(&mut s);
+        }
+        (0..36).map(|_| picture(&mut s)).collect::<Vec<_>>()
+    };
+    let (once, again) = (way(false), way(true));
+    assert!(once.iter().filter(|it| (0.02..0.98).contains(*it)).count() >= 7, "the first is seen: {once:?}");
+    let off = once.iter().zip(&again).position(|(a, b)| (a - b).abs() > 0.05);
+    assert!(off.is_none(), "from picture {off:?} on it is another: {once:?} and {again:?}");
+}
+
+/// Each move of the hand left the clocks of the one before, and every picture moved all of them on.
+#[test]
+fn many_moves_of_a_tab_in_a_row_leave_no_clock_behind() {
+    let row = moves_in_a_row(12, 1440.0);
+    // A place and what is in it have three, and there is the plus.
+    assert!(row.iter().all(|it| it[3] <= 3.0 * 13.0), "{row:?}");
 }
 
 /// A tab in the hand is gone from the row, and stays gone when another one closes meanwhile and its place moves: it fades once.
