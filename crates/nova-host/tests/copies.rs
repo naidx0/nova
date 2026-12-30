@@ -211,7 +211,8 @@ async fn an_agent_finds_out_how_one_ran() {
         &copy.display().to_string(),
         "works without asking",
     ] {
-        assert!(part.contains(is), "{is}: {part}");
+        // Windows takes both strokes in a path, and the one of this test is put together with both.
+        assert!(part.replace('\\', "/").contains(&is.replace('\\', "/")), "{is}: {part}");
     }
     assert!(!asks("ready").await.contains("How "), "only when one is meant");
 
