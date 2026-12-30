@@ -150,10 +150,12 @@ impl Place {
 
     /// Its last words, and the end of its turn. What was read for it, as the window has it.
     async fn answers(&mut self, talk: &Talk, words: &str) -> Option<Read> {
+        self.w.look_at(talk.thing).await;
         let ends = self.w.ends(talk.thing).len();
         talk.p.words(&talk.key, words).await;
         talk.p.end(talk.key.clone(), Why::Done).await;
-        self.w.ended(talk.thing, ends + 1).await;
+        // It can still wait for a helper.
+        self.w.until("the end of its turn", |w| w.ends(talk.thing).len() > ends).await;
         let last = self.w.all(talk.thing).filter_map(|it| match &it.body {
             Body::Ended(it) => Some(it.read.clone()),
             _ => None,
@@ -211,6 +213,13 @@ async fn an_answer_with_its_sources(agent: &'static str) {
     let address = |it: &Page| it.address.clone();
     assert_eq!(address(read.unread().next().unwrap().0), "https://town.example/old/ferry", "without its key");
     assert!(read.pages.iter().all(|it| it.print.is_empty()), "that is for the engine alone");
+    // Nor is it in the name of the page or of the step, as long as nobody knows what the page calls itself.
+    let names = p.w.things.values().flat_map(|it| [it.name.clone(), it.line.clone()]).collect::<Vec<_>>();
+    let steps =
+        p.w.all(talk.thing).filter_map(|it| if let Body::Did(it) = &it.body { Some(it.name.clone()) } else { None });
+    let names = names.into_iter().chain(steps).collect::<Vec<_>>();
+    assert!(names.iter().any(|it| it == "town.example/old/ferry"), "{names:?}");
+    assert!(!names.iter().any(|it| it.contains("k7Qm2pXw9ZtR4vLs")), "{agent}: {names:?}");
     // The step says it too, and not that all went well.
     let no = p.w.all(talk.thing).filter_map(|it| match &it.body {
         Body::Did(it) => it.no.clone(),
@@ -321,11 +330,12 @@ async fn what_a_helper_read_is_known_by_the_number_that_its_session_has_for_it()
     assert_eq!((read.counts(), read.against.clone(), read.sources().len()), ([3, 1], vec![[1, 2]], 2));
     // Another session that reads this one has numbers of its own.
     let third = p.says("And what did the other one find?").await;
-    p.reads(&third, &site()[4], "Sign in to go on").await;
+    let sea = Seen { address: "https://sea.example/".into(), status: Some(200), ..Seen::default() };
+    p.reads(&third, &sea, "The sea").await;
     let talk = p.does(&third, json!({"read": {"what": short(boss.thing.0)}})).await;
-    assert!(talk.contains("4 euros [s1]."), "{talk}");
-    let read = p.answers(&third, "4 euros [s1].").await.unwrap();
-    assert_eq!(read.page(1).unwrap().address, first.address);
+    assert!(talk.contains("4 euros [s3]."), "{talk}");
+    let read = p.answers(&third, "4 euros [s3].").await.unwrap();
+    assert_eq!(read.page(3).unwrap().address, first.address);
 }
 
 /// It belongs to its session, and goes with it.

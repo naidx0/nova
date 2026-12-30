@@ -52,6 +52,7 @@ mod servers;
 mod show;
 pub mod site;
 mod skills;
+mod sources;
 mod swarm;
 pub mod takes;
 mod terminal;

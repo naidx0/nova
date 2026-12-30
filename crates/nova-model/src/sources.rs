@@ -286,14 +286,13 @@ impl Kept {
         if it.same.is_some() || self.pages.iter().any(|other| other.same == Some(it.n)) {
             return;
         }
-        let two = |a: u32, b: u32| self.against.iter().any(|it| it.two == [a.min(b), a.max(b)]);
         let twin = self.pages.iter().find(|other| {
             other.n != it.n
                 && other.n > 0
                 && other.no.is_none()
                 && other.same.is_none()
                 && other.print.is_like(&it.print)
-                && !two(other.n, it.n)
+                && !self.is_against(other.n, it.n)
         });
         let Some(twin) = twin.cloned() else { return };
         // Which of them was first the pages say themselves, then their days, then which was read first.
@@ -301,6 +300,20 @@ impl Kept {
         let older = |a: &Page, b: &Page| a.day().zip(b.day()).is_some_and(|(a, b)| a < b);
         let leads = names(&twin, &it) || !names(&it, &twin) && older(&it, &twin);
         let (copy, of) = if leads { (twin.n, it.n) } else { (it.n, twin.n) };
+        self.is_copy(copy, of);
+    }
+
+    fn is_against(&self, a: u32, b: u32) -> bool {
+        self.against.iter().any(|it| it.two == [a.min(b), a.max(b)])
+    }
+
+    /// One of them has the text of the other, and so have those that stand with it.
+    pub fn is_copy(&mut self, copy: u32, of: u32) {
+        let counts = |n: u32| self.page(n).map(Page::counts_as);
+        let (Some(copy), Some(of)) = (counts(copy), counts(of)) else { return };
+        if copy == of || self.is_against(copy, of) {
+            return;
+        }
         for page in &mut self.pages {
             if page.n == copy || page.same == Some(copy) {
                 page.same = Some(of);

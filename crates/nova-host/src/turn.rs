@@ -474,6 +474,9 @@ fn end_turn(
         w.put_item(item)?;
     }
     let came = words::came_of(w, thing, Some(turn.run), &ended)?;
+    if let Some(row) = w.thing(thing)? {
+        crate::sources::ends(w, &row, &turn, &mut ended)?;
+    }
     let why = ended.why.clone();
     let last = w.add(thing, ItemId::new(), Some(turn.run), Body::Ended(ended.clone()))?.n;
     let (resume, _) = w.talk(thing, &turn.agent)?;

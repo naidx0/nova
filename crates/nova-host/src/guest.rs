@@ -352,7 +352,12 @@ impl Guest {
                 }
                 Body::Shared(it) if it.is != SharedIs::Terminal || !it.open => it.from = None,
                 Body::Speaks(who) => *who = plain(who),
-                Body::Ended(it) => it.agent = nova_model::of_account(&it.agent).0.into(),
+                Body::Ended(it) => {
+                    it.agent = nova_model::of_account(&it.agent).0.into();
+                    // Where an agent read can be a place of the owner alone.
+                    it.read = None;
+                }
+                Body::Words { text, done: true } => crate::sources::bare(text),
                 Body::Did(_) | Body::Unknown(_) => {
                     item.body = Body::Note("Only the owner can see this action.".into());
                 }
