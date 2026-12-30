@@ -8,6 +8,7 @@ use crate::{
     words::many,
 };
 use nova_model::{Act, Kind, Ms, Thing, ThingId};
+use std::collections::BTreeSet;
 
 /// For so long nobody typed, pressed, scrolled or dragged.
 const STILL: Ms = 3_000;
@@ -29,6 +30,8 @@ pub(crate) struct Hands {
     went: Ms,
     /// A page has the keyboard, and nobody hears here what is typed there.
     in_page: bool,
+    /// The pages here that do something, or in which something would be lost.
+    awake: BTreeSet<ThingId>,
 }
 
 /// The line about what went by itself.
@@ -51,6 +54,11 @@ impl Desk {
 
     pub fn page_has_keyboard(&mut self, has: bool) {
         self.hands.in_page = has;
+    }
+
+    /// The window says which of its pages may not go now. All others sleep with nothing in them, or never loaded.
+    pub fn pages_awake(&mut self, all: impl IntoIterator<Item = ThingId>) {
+        self.hands.awake = all.into_iter().collect();
     }
 
     /// When the next few may go. Nothing: none waits, or nobody is here, and whoever comes says so.

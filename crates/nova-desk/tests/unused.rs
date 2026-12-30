@@ -387,3 +387,102 @@ fn a_place_that_is_gone_is_not_looked_for_in_the_whole_talk() {
     assert!(asked <= 200, "asked for {asked} items");
     assert_eq!(back(&w), []);
 }
+
+/// Pages in the bar that belong to no session, the first one longest unused, and a session in front.
+fn bar(names: &[&str]) -> (World, Vec<ThingId>, ThingId) {
+    let (mut w, [_, _, stock]) = three();
+    let all = names
+        .iter()
+        .map(|name| {
+            let new = w.app.desk.new_tab(Strip::Browser);
+            let site = Kind::Page { url: format!("https://{name}.example"), profile: Profile::Mine };
+            w.app.desk.start(new, site, name);
+            w.rest();
+            let View::Thing(it) = w.app.desk.front() else { panic!("{:?}", w.app.desk.front()) };
+            it
+        })
+        .collect();
+    w.app.desk.go(View::Thing(stock));
+    w.rest();
+    (w, all, stock)
+}
+
+/// A night, and then somebody sits there again and uses the session in front.
+fn night(w: &mut World) {
+    later(w, 13 * 60 * MINUTE);
+    here(w, 12);
+    later(w, 10 * SECOND);
+}
+
+fn open(w: &World, all: &[ThingId]) -> Vec<bool> {
+    all.iter().map(|it| w.app.desk.has_tab(View::Thing(*it))).collect()
+}
+
+#[test]
+fn pages_of_the_bar_that_nobody_used_go_and_one_press_brings_them_back() {
+    let (mut w, all, stock) = bar(&["news", "maps"]);
+    here(&mut w, 12);
+    assert_eq!(open(&w, &all), [true, true]);
+    night(&mut w);
+    assert_eq!((open(&w, &all), w.app.desk.front()), (vec![false, false], View::Thing(stock)));
+    assert_eq!(line(&w).unwrap(), "Closed 2 tabs");
+    assert!(all.iter().all(|it| !w.app.desk.thing(*it).unwrap().settled));
+    // Also after the window was closed.
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert_eq!(line(&w).unwrap(), "Closed 2 tabs");
+    w.app.desk.bring_back_tidied();
+    w.rest();
+    assert_eq!((open(&w, &all), line(&w)), (vec![true, true], None));
+    here(&mut w, 20);
+    assert_eq!(open(&w, &all), [true, true], "they are as new");
+}
+
+#[test]
+fn no_page_of_the_bar_goes_that_is_awake_pinned_or_was_used() {
+    let (mut w, all, stock) = bar(&["awake", "pinned", "used", "old"]);
+    let [awake, pinned, used, _] = all[..] else { panic!() };
+    w.app.desk.pages_awake([awake]);
+    w.all[0].change(pinned, |it| it.pinned = true);
+    w.rest();
+    later(&mut w, 13 * 60 * MINUTE);
+    w.app.desk.go(View::Thing(used));
+    w.rest();
+    w.app.desk.go(View::Thing(stock));
+    here(&mut w, 12);
+    later(&mut w, 10 * SECOND);
+    assert_eq!(open(&w, &all), [true, true, true, false]);
+    assert_eq!(line(&w).unwrap(), "Closed 1 tab");
+    // Now it sleeps, and nothing is in it.
+    w.app.desk.pages_awake([]);
+    here(&mut w, 1);
+    later(&mut w, 10 * SECOND);
+    assert_eq!(open(&w, &all), [false, true, true, false]);
+}
+
+#[test]
+fn with_never_no_page_of_the_bar_goes_and_none_wakes_the_window_before_its_time() {
+    let (mut w, all, _) = bar(&["news"]);
+    here(&mut w, 1);
+    assert_eq!(w.app.desk.due(), None, "a look each minute for twelve hours");
+    w.app.desk.tidy_after(0);
+    w.rest();
+    night(&mut w);
+    assert_eq!((open(&w, &all), line(&w)), (vec![true], None));
+}
+
+#[test]
+fn the_first_line_says_so_too_when_only_pages_went() {
+    let mut w = World::new(1);
+    w.all[0].make_nova();
+    w.rest();
+    let new = w.app.desk.new_tab(Strip::Browser);
+    w.app.desk.start(new, Kind::Page { url: "https://news.example".into(), profile: Profile::Mine }, "News");
+    w.rest();
+    w.thread(0, "Stock");
+    here(&mut w, 1);
+    night(&mut w);
+    let it = w.app.desk.went_away().unwrap();
+    let says = "Nova closed 1 tab that you had not used for 12 hours. Nothing is deleted.";
+    assert_eq!((it.says.as_str(), it.never), (says, true));
+}
