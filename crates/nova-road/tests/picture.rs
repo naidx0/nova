@@ -1,5 +1,5 @@
 //! The picture that the worker keeps for the page: how much of it is made anew, counted and never timed.
-#![allow(clippy::unwrap_used, dead_code)]
+#![allow(clippy::unwrap_used, dead_code, unused_imports)]
 #[path = "../src/tab.rs"]
 mod tab;
 
@@ -33,7 +33,8 @@ struct Phone {
     desk: Desk,
     rev: Rev,
     long: u64,
-    shown: Value,
+    shown: Option<tab::Picture>,
+    last: tab::Pictures,
     page: Vec<u8>,
 }
 
@@ -75,10 +76,11 @@ impl Phone {
         };
         let items = (1..=talk).map(item).collect();
         desk.hear("web", Down::Items { thing: session(0), rev: talk as Rev, items, older: Some(false), anew: true });
-        let mut it = Self { desk, rev: talk as Rev, long: 2, shown: Value::Null, page: vec![] };
+        let mut it =
+            Self { desk, rev: talk as Rev, long: 2, shown: None, last: tab::Pictures::default(), page: vec![] };
         let first = it.turn().0;
         assert_eq!(it.desk.computers()[0].reach, nova_desk::Reach::Here);
-        assert_eq!(it.shown["rows"].as_array().unwrap().len(), talk, "{first}");
+        assert_eq!(it.shown.as_ref().unwrap().rows.len(), talk, "{first}");
         it
     }
 
@@ -86,8 +88,8 @@ impl Phone {
     fn turn(&mut self) -> (Value, (usize, usize)) {
         tab::MADE.set((0, 0));
         tab::takes(&mut self.desk);
-        let (view, _) = tab::with_saved(&self.desk, &mut self.page);
-        (tab::news(&mut self.shown, view), tab::MADE.get())
+        let (view, _) = tab::with_saved(&self.desk, &mut self.last, &mut self.page);
+        (tab::news(&mut self.shown, view, true), tab::MADE.get())
     }
 
     fn piece(&mut self, talk: usize) {
@@ -131,7 +133,7 @@ fn one_session_that_changed_is_the_only_one_that_goes_to_the_page() {
         phone.desk.hear("web", Down::Rows { rev: phone.rev, rows, anew: false });
         phone.turn()
     };
-    for settled in [false, true] {
+    for settled in [true, false] {
         let (news, (sessions, _)) = settles(settled);
         assert!(sessions <= 4, "{sessions} sessions made for one that changed");
         // It has another place in the list, so between the two places the page hears all of them.

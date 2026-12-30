@@ -37,6 +37,7 @@ mod holds;
 mod hops;
 mod inbox;
 mod jobs;
+mod kept;
 mod keys;
 pub mod known;
 mod leans;
@@ -94,6 +95,7 @@ pub use groups::{Group, Left, Lines, SIZES};
 pub use hints::{Help, Hint, Near};
 pub use holds::GoesOn;
 pub use hops::{Among, Arrived, Job, Passed, Trace};
+pub use kept::{Common, Order, Stands};
 pub use keys::{Command, KEYS, Key, command};
 pub use line::{Meter, Number, is_full, load_meters, load_words, percent, size, speed};
 pub use list::{Computer, Entry, Look, Need, Open, Project, Sentence, WaitsFor};
@@ -799,7 +801,7 @@ impl Desk {
                     if let Said::Draft(it) = &row {
                         self.drafts.entry(it.thing).or_default().insert(it.id);
                     }
-                    same::place(last.id, &row).map(|id| self.rows.insert(id, Held { h, row }));
+                    same::place(last.id, &row).map(|id| self.rows.insert(id, Held::new(h, row)));
                 }
                 Err(_) => since = None,
             }
@@ -1256,7 +1258,7 @@ impl Desk {
     /// A row as it shows from now on.
     pub(crate) fn put(&mut self, id: Uuid, h: usize, row: Option<Said>) {
         let old = match &row {
-            Some(row) => self.rows.insert(id, Held { h, row: row.clone() }),
+            Some(row) => self.rows.insert(id, Held::new(h, row.clone())),
             None => self.rows.remove(&id),
         };
         let thing = ThingId(id);
