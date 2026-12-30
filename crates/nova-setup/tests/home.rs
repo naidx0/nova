@@ -722,11 +722,13 @@ fn a_folder_that_goes_in_this_moment_is_made_again() {
             let _ = fs::remove_file(root.join("lock"));
             done.err()
         };
-        let failed = (0..20_000).filter_map(opens).collect();
+        // By the clock: the shortest pause of Windows is fifteen times that of Linux, and so many rounds took it five minutes.
+        let until = Instant::now() + Duration::from_secs(10);
+        let failed = (0..20_000).take_while(|_| Instant::now() < until).filter_map(opens).collect();
         ends.store(true, Relaxed);
         failed
     });
-    assert!(failed.is_empty(), "{} of 20000: {:?}", failed.len(), failed[0]);
+    assert!(failed.is_empty(), "{} times: {:?}", failed.len(), failed[0]);
 }
 
 /// The first Nova of a person is no news to them, and neither is one that they saw.
