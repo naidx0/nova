@@ -118,6 +118,10 @@ thread_local! {
     pub static WRITTEN: std::cell::Cell<Option<fn(Written)>> = const { std::cell::Cell::new(None) };
 }
 
+/// How often the loops for helpers elsewhere went round: the one for all, and that of each line.
+#[cfg(feature = "pretend")]
+pub static ROUNDS: [std::sync::atomic::AtomicUsize; 2] = [const { std::sync::atomic::AtomicUsize::new(0) }; 2];
+
 pub struct Options {
     /// Everything this host keeps is in here. One host per folder.
     pub folder: PathBuf,

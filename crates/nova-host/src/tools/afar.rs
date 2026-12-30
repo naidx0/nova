@@ -772,6 +772,8 @@ pub(crate) async fn keep(host: Arc<Host>) {
     // What was put away can have changed while nobody listened.
     let mut first = true;
     loop {
+        #[cfg(feature = "pretend")]
+        crate::ROUNDS[0].fetch_add(1, Ordering::Relaxed);
         let news = host.afar.notified();
         let all = host.write(Keep::Disk, |w| {
             goes_along(w)?;
@@ -912,6 +914,8 @@ impl Host {
         let works = async {
             let (mut sent, mut whole, mut looks) = (HashSet::new(), false, Instant::now() + LOOKS);
             loop {
+                #[cfg(feature = "pretend")]
+                crate::ROUNDS[1].fetch_add(1, Ordering::Relaxed);
                 let news = self.afar.notified();
                 let (orders, wanted) = self
                     .change(|w| {

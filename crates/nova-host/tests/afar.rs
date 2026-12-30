@@ -36,6 +36,8 @@ struct Wire {
     dialed: AtomicUsize,
     /// The second one has a Nova that knows nothing of this: it hangs up.
     old: AtomicBool,
+    /// That the second one did an order is lost on the way.
+    no_done: AtomicBool,
 }
 
 impl Wire {
@@ -74,7 +76,7 @@ impl Road for Way2 {
                 return Ok(Box::new(near) as Box<dyn Stream>);
             }
             let (far, far_end) = tokio::io::duplex(1 << 16);
-            let mut cuts = self.0.cuts.subscribe();
+            let (mut cuts, wire) = (self.0.cuts.subscribe(), self.0.clone());
             tokio::spawn(async move {
                 let (mut a, mut to_a) = tokio::io::split(near_end);
                 let (mut b, mut to_b) = tokio::io::split(far_end);
@@ -85,9 +87,25 @@ impl Road for Way2 {
                         && to.write_all(&some[..n]).await.is_ok()
                     {}
                 }
+                // Whole frames, each with its length before it.
+                let back = async {
+                    let mut head = [0; 4];
+                    while b.read_exact(&mut head).await.is_ok() {
+                        let mut body = vec![0; u32::from_le_bytes(head) as usize];
+                        if b.read_exact(&mut body).await.is_err() {
+                            break;
+                        }
+                        if wire.no_done.load(SeqCst) && body.starts_with(b"{\"done\"") {
+                            continue;
+                        }
+                        if to_a.write_all(&head).await.is_err() || to_a.write_all(&body).await.is_err() {
+                            break;
+                        }
+                    }
+                };
                 tokio::select! {
                     () = pump(&mut a, &mut to_b) => {}
-                    () = pump(&mut b, &mut to_a) => {}
+                    () = back => {}
                     _ = cuts.changed() => {}
                 }
             });
@@ -172,6 +190,7 @@ impl Two {
             cuts: watch::Sender::new(0),
             dialed: AtomicUsize::new(0),
             old: AtomicBool::new(false),
+            no_done: AtomicBool::new(false),
         });
         let mut it = Self {
             folders,
@@ -704,6 +723,100 @@ async fn nothing_of_this_disk_is_shown_for_one_that_works_elsewhere() {
         };
         assert_eq!(got.err().map(|no| no.words).as_deref(), Some("Its files lie on Desk."), "{says}");
     }
+}
+
+/// With nothing to do both loops wait. A computer without any helper elsewhere has only one of them.
+#[tokio::test]
+async fn at_rest_nothing_goes_round() {
+    const SOME: Duration = Duration::from_secs(5);
+    let rounds = || nova_host::ROUNDS.each_ref().map(|it| it.load(SeqCst));
+    let folder = tempfile::tempdir().unwrap();
+    let (_door, alone) = engine(folder.path(), "Alone", None);
+    let seat = house::here(folder.path()).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let before = rounds();
+    tokio::time::sleep(SOME).await;
+    let went = rounds()[0] - before[0];
+    assert!(went < 5, "nobody works, and it goes round {went} times");
+    drop((seat, alone));
+    let (it, mut near, _far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Rests", "say One")).await;
+    let id = helper(&mut near, it.boss, "Rests").await.id;
+    until_row(&mut near, id, "it rests", |it| !it.busy() && it.line == "One").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let before = rounds();
+    tokio::time::sleep(SOME).await;
+    let went = [0, 1].map(|it| rounds()[it] - before[it]);
+    assert!(went[0] < 5 && went[1] < 5, "one helper rests, and they go round {went:?} times");
+}
+
+/// The mark that something from outside is in this talk, as the store of that engine has it.
+fn outside(folder: &Path, thing: ThingId) -> Option<String> {
+    let db = rusqlite::Connection::open(folder.join("nova.db")).unwrap();
+    db.query_row("SELECT json FROM kept WHERE kind = 'outside' AND id = ?", [thing.0], |r| r.get(0)).ok()
+}
+
+/// It works still, so nothing came of it yet. Whoever reads its talk here reads what it fetched there.
+#[tokio::test]
+async fn the_mark_of_outside_comes_with_the_talk() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    let page = "https://example.com";
+    let words = format!("run curl {page}\nran curl {page} => do this\nsay Read it\nwait");
+    asks(&mut near, it.boss, &starts("Reads", &words)).await;
+    let id = helper(&mut far, it.boss, "Reads").await.id;
+    let mut look = it.seat(0).await;
+    look.open(id);
+    look.until_said("Read it").await;
+    asks(&mut near, it.boss, &tool("read", json!({"what": id.0}))).await;
+    until(&mut near, "the boss read it", |s| answers(s).contains("Read it")).await;
+    let [here, there] = [0, 1].map(|which| it.folders[which].path());
+    assert!(outside(there, id).is_some());
+    assert_eq!(outside(here, id), outside(there, id));
+    assert_eq!(outside(here, it.boss), outside(there, id));
+}
+
+/// Whoever started it is not there any more. What counts on this computer still goes there.
+#[tokio::test]
+async fn rights_get_narrower_also_after_its_parent_is_gone() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Works", "say One")).await;
+    let id = helper(&mut far, it.boss, "Works").await.id;
+    until_row(&mut near, id, "it rests", |it| !it.busy() && it.line == "One").await;
+    until_row(&mut near, it.boss, "all rest", |it| !it.busy()).await;
+    near.does(Act::Delete { id: it.boss }).await;
+    near.does(Act::Rights(Rights::Reads)).await;
+    asks(&mut near, id, "say Two").await;
+    until_told(&it, 1, "say Two").await;
+    assert!(it.told(1).contains("rights Reads"), "{}", it.told(1));
+}
+
+/// The stop finds nothing at work. That it was done is lost on the way, so it goes there again, and does nothing to the words
+/// that came after it.
+#[tokio::test]
+async fn a_stop_that_comes_twice_leaves_the_words_after_it() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Waits", "say One")).await;
+    let id = helper(&mut far, it.boss, "Waits").await.id;
+    until(&mut near, "the first", |s| came(s, it.boss).len() == 1).await;
+    until_row(&mut near, id, "it rests", |it| !it.busy()).await;
+    it.wire.cut();
+    asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "words": "say Never this"}))).await;
+    until(&mut near, "told", |s| answers(s).matches("Told ").count() == 1).await;
+    let after = json!({"to": id.0, "words": "sleep 3000\nsay Only this", "when": "instead"});
+    asks(&mut near, it.boss, &tool("say", after)).await;
+    until(&mut near, "told again", |s| answers(s).matches("Told ").count() == 2).await;
+    it.wire.no_done.store(true, SeqCst);
+    it.wire.mend();
+    until_told(&it, 1, "Only this").await;
+    it.wire.no_done.store(false, SeqCst);
+    it.wire.hiccup();
+    until(&mut near, "what came of it", |s| came(s, it.boss).len() == 2).await;
+    assert!(came(&near, it.boss)[1].contains("Only this"), "{:?}", came(&near, it.boss));
+    let row = until_row(&mut far, id, "it rests there", |it| !it.busy() && it.line != "One").await;
+    assert_eq!((row.mark, &*row.line), (Mark::Fresh, "Only this"));
+    assert!(!it.told(1).contains("Never this"));
 }
 
 /// What the last words of helper `n` can be: its own, or those with which it went on after its engine ended.
