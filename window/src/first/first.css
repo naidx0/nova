@@ -30,7 +30,7 @@
 .one > .minute-mark { height: 28px; margin-bottom: 16px; }
 .one > .minute-mark svg { width: 28px; height: 28px; }
 .minute-does { display: flex; align-items: center; gap: 10px; height: 36px; color: var(--words3); font: var(--interface); }
-.minute-else, .minute-ways { margin-top: 12px; }
+.minute-ways { margin-top: 12px; }
 .minute-ways { display: flex; justify-content: center; gap: 4px; }
 .minute-details { color: var(--words2); }
 .minute-why { max-width: 440px; margin: -10px 0 18px; color: var(--words2); font: var(--interface); text-align: center; overflow-wrap: anywhere; }
@@ -46,6 +46,6 @@
   .minute-kinds { margin-top: 8px; }
   .minute-all { padding: 0 16px; gap: 10px; }
   .minute-own { margin: 4px 0; }
-  .minute-else, .minute-ways { margin-top: 4px; }
+  .minute-ways { margin-top: 4px; }
 }
 .nobody-there { padding: 16px 16px 0; color: var(--words2); font: var(--interface); }
