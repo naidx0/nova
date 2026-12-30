@@ -1180,7 +1180,7 @@ impl Desk {
     }
 
     /// The computers that cannot say what was sent, in one line. Nothing: all of them do, or nobody looks for that.
-    pub fn knows_no_ways(&self) -> Option<String> {
+    pub fn says_of_sent(&self) -> Option<String> {
         self.came.look.way?;
         let old = |h: usize, on: HostId| {
             let part = self.came.parts.iter().find(|it| it.on == on);

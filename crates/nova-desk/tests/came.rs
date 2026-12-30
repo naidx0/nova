@@ -1268,14 +1268,61 @@ fn an_older_computer_that_knows_no_ways_is_named() {
     let mut w = World::new(2);
     w.all[1].came_old = true;
     w.looks();
-    assert_eq!(w.app.desk.knows_no_ways(), None, "all that came is there");
+    assert_eq!(w.app.desk.says_of_sent(), None, "all that came is there");
     w.app.desk.look_for(|it| it.way = Some(MailWay::Sent));
     w.rest();
     assert_eq!(
-        w.app.desk.knows_no_ways().as_deref(),
+        w.app.desk.says_of_sent().as_deref(),
         Some("Laptop has an older Nova. What you sent there is not here.")
     );
     w.all[1].came_old = false;
     w.looks();
-    assert_eq!(w.app.desk.knows_no_ways(), None);
+    assert_eq!(w.app.desk.says_of_sent(), None);
+}
+
+/// While mail from before is sorted, what was sent says so, and only there.
+#[test]
+fn older_mail_that_is_still_sorted_is_said_in_sent() {
+    use nova_model::brain::MailWay;
+    let mut w = World::new(2);
+    w.all[1].came_sorting = true;
+    w.looks();
+    assert_eq!(w.app.desk.says_of_sent(), None);
+    w.app.desk.look_for(|it| it.way = Some(MailWay::Sent));
+    w.rest();
+    assert_eq!(w.app.desk.says_of_sent().as_deref(), Some("Older mail is still being sorted."));
+    w.all[0].came_old = true;
+    w.looks();
+    assert_eq!(
+        w.app.desk.says_of_sent().as_deref(),
+        Some("Older mail is still being sorted. Studio has an older Nova. What you sent there is not here.")
+    );
+    (w.all[0].came_old, w.all[1].came_sorting) = (false, false);
+    w.looks();
+    assert_eq!(w.app.desk.says_of_sent(), None);
+}
+
+/// What was sent and cleared opens again at once, here and there, and is not new.
+#[test]
+fn what_was_sent_and_cleared_opens_again() {
+    use nova_model::brain::MailWay;
+    let mut w = World::new(1);
+    w.all[0].came = vec![Talk { mine: true, answer_at: Some(1), stand: Stand::Done, ..talk(1, "Proof", 1) }];
+    w.app.desk.look_for(|it| it.way = Some(MailWay::Sent));
+    w.looks();
+    let (id, yet) = (w.id(0, 1), |w: &World| {
+        let d = &w.app.desk;
+        d.came().talks().filter(|it| d.is_unanswered(it)).count()
+    });
+    assert_eq!(yet(&w), 0);
+    w.app.desk.do_talks(vec![id], DoTalk::New, "Open again");
+    assert_eq!(yet(&w), 1, "at once");
+    assert_eq!(w.app.desk.came().talks().next().map(|it| it.stand), Some(Stand::Seen));
+    w.rest();
+    assert!(
+        matches!(w.all[0].came_did.last(), Some(AskBrain::Do { does: DoTalk::New, .. })),
+        "{:?}",
+        w.all[0].came_did
+    );
+    assert_eq!(yet(&w), 1);
 }

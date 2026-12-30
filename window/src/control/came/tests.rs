@@ -210,7 +210,7 @@ fn the_ways_stand_at_the_left_and_the_list_of_the_window_stays() {
     let waits = s.window.nova.desk.needs_me();
     assert_eq!(names.remove(0), format!("Needs you{waits}"));
     assert_eq!(s.origins().len(), 5, "{names:?}");
-    assert_eq!(names[..3], ["Important", "Everything", "Later"]);
+    assert_eq!(names[..4], ["Important", "Everything", "Sent", "Later"]);
     assert_eq!(names[names.len() - 3..], ["Add source", "Memory", "Library"]);
     assert_eq!((s.all(".rail-many").len(), s.all(".rail h3").len()), (1, 0), "one number and no head");
     // One under the other, all as wide, and the lines have the rest of the page.
@@ -592,7 +592,7 @@ fn with_nothing_connected_the_inbox_is_what_agents_ask() {
     assert!(s.says(".mail-list").contains("Nothing came in yet."), "{}", s.says(".centre"));
     // It is the same table, with all its parts, before anything is in it.
     let parts = |s: &Screen| (s.all(".table-head").len(), s.all(".rail-one").len(), s.all(".mail-one").len());
-    assert_eq!(parts(&s), (1, 7, 0));
+    assert_eq!(parts(&s), (1, 8, 0));
     // What an agent asks is a line of it, and nothing else changes.
     s.press("#new-tab");
     s.say("free Red, Green\nsay One");
@@ -945,12 +945,6 @@ fn what_i_sent_stands_apart_and_first_what_nobody_answered() {
     assert_eq!(s.each(".table-part h3"), ["No answer yet", "Today"]);
     assert_eq!(s.each(".mail-one .mail-who"), ["To Ada", "To Bo", "To Dan", "To elif@example.com"]);
     assert!(s.all(".mail-dot, #clear-all, .mail-waits").is_empty());
-    for look in ["night", "black"] {
-        s.window.nova.act(|d| _ = d.set("frame", look));
-        for wide in [1440.0, 860.0, 480.0] {
-            s.still_at(&format!("sent-{look}-{wide}"), wide, 900.0);
-        }
-    }
     // In the least window, and beside another pane where less is left, all of these places are in sight.
     for wide in [crate::stood::LEAST.w, 360.0, 320.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
@@ -977,6 +971,95 @@ fn what_i_sent_stands_apart_and_first_what_nobody_answered() {
     plain(&mut s, Key::Escape);
     s.press("#came-inbox");
     s.until("back", |s| s.each(".mail-one .mail-title") == ["Pears"]);
+}
+
+/// A mailbox from before there was Sent. While it is sorted Sent says so, and what stands there already stays.
+#[test]
+fn sent_says_that_older_mail_is_still_being_sorted() {
+    let mut s = Screen::with(|data| {
+        letters(data, &[("Cleo", "Plums", true)]);
+        let file = data.join("brain.db");
+        let mut it = Brain::open(&file).unwrap();
+        let sent = Came {
+            ext: "s".into(),
+            talk: "s".into(),
+            title: "Proof".into(),
+            mine: true,
+            to: vec!["bo@example.com".into()],
+            at: crate::nova::now(),
+            text: "It is ready.".into(),
+            ..Came::default()
+        };
+        it.put("ada", &[sent], None, crate::nova::now()).unwrap();
+        // Something from before that never gets done, so that one can look at it.
+        rusqlite::Connection::open(&file)
+            .unwrap()
+            .execute_batch(
+                "UPDATE talks SET known = 0 WHERE title = 'Plums';
+                 CREATE TRIGGER waits BEFORE UPDATE ON talks WHEN old.known = 0 AND new.known = 1 BEGIN SELECT raise(FAIL, 'not yet'); END;",
+            )
+            .unwrap();
+    });
+    opens(&mut s);
+    s.press("#way-everything");
+    s.until("nothing is lost", |s| s.each(".mail-one .mail-title") == ["Plums"]);
+    assert!(s.all(".came-says").is_empty());
+    s.press("#way-sent");
+    s.until("it says so", |s| s.each(".came-says") == ["Older mail is still being sorted."]);
+    assert_eq!(s.each(".mail-one .mail-title"), ["Proof"]);
+}
+
+/// `NOVA_PICTURES=<folder> cargo test -- --ignored --exact control::came::tests::pictures_of_received_sent_and_no_answer_yet`
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_received_sent_and_no_answer_yet() {
+    const HOURS: Ms = 3_600_000;
+    const DAYS: Ms = 24 * HOURS;
+    let mut s = Screen::with(|data| {
+        week(data, 12);
+        let mut it = Brain::open(&data.join("brain.db")).unwrap();
+        let sent = |n: usize, who: &str, title: &str, ago: Ms, text: &str| Came {
+            ext: format!("sent {n}"),
+            talk: format!("sent {n}"),
+            title: title.into(),
+            mine: true,
+            seen: true,
+            to: vec![format!("{who}@example.com")],
+            at: crate::nova::now() - ago,
+            text: text.into(),
+            ..Came::default()
+        };
+        let all = [
+            sent(1, "ada", "Paper for the spring list", 5 * DAYS, "When does it come?"),
+            sent(2, "bo", "Labels", 3 * DAYS, "Please send the file to the printer."),
+            sent(3, "dan", "The lease", HOURS, "Friday it is, at ten."),
+            sent(4, "elif", "Plums for the market", 2 * HOURS, "Thanks, twelve crates are enough."),
+        ];
+        it.put("ada", &all, None, crate::nova::now()).unwrap();
+    });
+    opens(&mut s);
+    let mut takes = |s: &mut Screen, name: &str| {
+        for look in ["night", "dusk"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            for wide in [1440.0, 860.0] {
+                s.still_at(&format!("{name}-{look}-{wide}"), wide, 900.0);
+            }
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.run(300.0);
+    };
+    s.press("#way-everything");
+    s.until("what came", |s| s.all(".mail-one").len() > 3);
+    takes(&mut s, "received");
+    s.press("#way-sent");
+    s.until("what went", |s| s.each(".table-part h3").first().is_some_and(|it| it == "No answer yet"));
+    takes(&mut s, "no-answer-yet");
+    for _ in 0..2 {
+        plain(&mut s, Key::Char('e'));
+        s.run(300.0);
+    }
+    s.until("nobody owes an answer", |s| s.each(".table-part h3").first().is_some_and(|it| it != "No answer yet"));
+    takes(&mut s, "sent");
 }
 
 /// A long address does not fit at the left. Who points at it reads all of it, and which key leads there.
@@ -1335,8 +1418,15 @@ fn every_key_works_from_the_first_moment() {
     s.until("cleared", |s| titles(s) == ["Figs", "Plums"]);
     assert_eq!(on(&s), "Plums");
     let lit = |s: &Screen| s.each(".rail-one.on");
-    let keys =
-        [('3', "Everything"), ('1', "Needs you"), ('4', "Later"), ('2', "Important"), ('5', "ada"), ('6', "Messages")];
+    let keys = [
+        ('3', "Everything"),
+        ('1', "Needs you"),
+        ('4', "Sent"),
+        ('5', "Later"),
+        ('2', "Important"),
+        ('6', "ada"),
+        ('7', "Messages"),
+    ];
     for (key, name) in keys {
         plain(&mut s, Key::Char(key));
         s.run(100.0);

@@ -474,7 +474,7 @@ fn slots(d: &Desk, page: &Page, all: Vec<(usize, &One)>) -> Vec<Slot> {
         return out;
     }
     if !empty {
-        out.extend(d.knows_no_ways().map(Slot::Note));
+        out.extend(d.says_of_sent().map(Slot::Note));
     }
     if page.asks_here() && !waits && came.stream().is_some() && d.table().sift.is_empty() {
         // Who has something to do is only asked for the mail, which is the most of it.
@@ -510,7 +510,7 @@ fn nothing(d: &Desk, waits: bool) -> String {
         _ if came.stream().is_none() => "Looking everywhere",
         _ if !came.look.words.trim().is_empty() => "Nothing like it.",
         _ if waits => "Nothing needs you.",
-        _ if came.look.way.is_some() => return d.knows_no_ways().unwrap_or_else(|| "You sent nothing yet.".into()),
+        _ if came.look.way.is_some() => return d.says_of_sent().unwrap_or_else(|| "You sent nothing yet.".into()),
         Which::Open if came.feeds().iter().all(|it| it.kind == Kind::Agent) => "Nothing came in yet.",
         Which::Open if came.look.worth && open > 0 => {
             return format!("Nothing important. {open} more under {}.", came::EVERYTHING);

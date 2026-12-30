@@ -4018,6 +4018,7 @@ dependencies = [
  "nova-setup",
  "nova-terminal",
  "nova-windows",
+ "rusqlite",
  "ruzstd",
  "serde",
  "serde_json",

@@ -34,8 +34,9 @@ fn judged(ext: &str, talk: &str, who: &str, ago: i64, text: &str) -> Came {
     Came { asks: Some(true), ..came(ext, talk, who, ago, text) }
 }
 
+/// To one person, as most letters are.
 fn mine(ext: &str, talk: &str, ago: i64, text: &str) -> Came {
-    Came { mine: true, ..came(ext, talk, "", ago, text) }
+    Came { mine: true, to: vec!["other".into()], ..came(ext, talk, "", ago, text) }
 }
 
 fn all(it: &Brain) -> Stream {
@@ -1836,4 +1837,251 @@ fn what_an_older_nova_wrote_into_the_same_file_stands_right() {
     assert_eq!(titles(&it, "Sent"), ["About came", "About fresh"]);
     assert_eq!(titles(&it, "NoAnswer"), ["About came", "About fresh"]);
     counted(&file);
+}
+
+/// One conversation: whose letter, to how many, how many days ago, and what it says.
+type Said = (bool, usize, i64, &'static str);
+
+const ME: bool = true;
+const THEY: bool = false;
+
+/// A wrong one is worse than a missing one. `true`: somebody owes the person an answer.
+#[test]
+fn no_answer_yet_is_right_in_true_cases() {
+    let cases: &[(&str, &str, &[Said], bool)] = &[
+        ("a question", "Proof", &[(ME, 1, 3, "Hello,\nis the proof ready?\nBest, A")], true),
+        ("a question of a moment ago", "Proof", &[(ME, 1, 0, "Is the proof ready?")], true),
+        (
+            "a question in the middle",
+            "Proof",
+            &[(
+                ME,
+                1,
+                3,
+                "The paper came today. Can you print on Friday? The colours are in the folder, and the shop is open.",
+            )],
+            true,
+        ),
+        ("a request", "Files", &[(ME, 1, 3, "Please send me the files for the cover.")], true),
+        (
+            "a request in an answer",
+            "Files",
+            &[(THEY, 1, 4, "Here are two."), (ME, 1, 3, "Good. Please send me the third one, too.")],
+            true,
+        ),
+        ("a request of yesterday", "Files", &[(ME, 1, 1, "Please send me the files for the cover.")], false),
+        (
+            "the first letter to somebody",
+            "Offer",
+            &[(ME, 1, 3, "I have written down what we need for the new shelves.")],
+            true,
+        ),
+        ("thanks", "Offer", &[(THEY, 1, 4, "Here it is."), (ME, 1, 3, "Thank you!")], false),
+        (
+            "thanks with more words",
+            "Offer",
+            &[(THEY, 1, 4, "Here it is."), (ME, 1, 3, "Thanks a lot for the quick help, that is all I need.")],
+            false,
+        ),
+        ("the answer itself", "Date", &[(THEY, 1, 4, "Which day?"), (ME, 1, 3, "Friday it is, at ten.")], false),
+        (
+            "the answer with a question back",
+            "Date",
+            &[(THEY, 1, 4, "Which day?"), (ME, 1, 3, "Friday. Does ten work for you?")],
+            true,
+        ),
+        ("to many", "Party", &[(ME, 4, 3, "The party begins at eight. Please bring a chair.")], false),
+        ("to many with a question", "Party", &[(ME, 4, 3, "The party begins at eight. Who brings chairs?")], true),
+        ("to nobody one can see", "Party", &[(ME, 0, 3, "The party begins at eight. Please bring a chair.")], false),
+        (
+            "a bill",
+            "Invoice 12",
+            &[(ME, 1, 9, "Hello,\nattached is the invoice for May. Please pay it within 14 days.")],
+            false,
+        ),
+        (
+            "a bill with a question",
+            "Invoice 12",
+            &[(ME, 1, 9, "Attached is the invoice for May. Is the address right?")],
+            true,
+        ),
+        (
+            "an invitation of the calendar",
+            "Invitation: Print day",
+            &[(ME, 1, 3, "You have been invited to the following event.\nWhen: Friday\nGoing? Yes - Maybe - No")],
+            false,
+        ),
+        ("yes to an invitation", "Accepted: Print day", &[(ME, 1, 3, "This invitation was accepted.")], false),
+        ("German thanks", "Angebot", &[(THEY, 1, 4, "Hier ist es."), (ME, 1, 3, "Vielen Dank, das passt so.")], false),
+        (
+            "German without a question",
+            "Angebot",
+            &[(ME, 1, 3, "Anbei die Unterlagen, bitte gib mir bis Montag Bescheid.")],
+            false,
+        ),
+        ("a German question", "Angebot", &[(ME, 1, 3, "Hallo, passt dir der Montag? Dann komme ich vorbei.")], true),
+        (
+            "Dutch, which has words like English",
+            "Drukwerk",
+            &[(ME, 1, 3, "Hier is de rekening, we komen in de week van maandag.")],
+            false,
+        ),
+        ("French", "Devis", &[(ME, 1, 3, "Voici le devis pour les affiches, bonne journ\u{e9}e.")], false),
+        (
+            "passed on",
+            "Proof",
+            &[(ME, 1, 3, "---------- Forwarded message ----------\nFrom: Bo\nCan you print this?")],
+            false,
+        ),
+        (
+            "passed on, as another program writes it",
+            "Proof",
+            &[(
+                ME,
+                1,
+                3,
+                "For your information.\n\nFrom: Bo\nSent: Monday\nTo: Ada\nSubject: Proof\n\nCan you print this?",
+            )],
+            false,
+        ),
+        (
+            "passed on with a question",
+            "Proof",
+            &[(ME, 1, 3, "What do you think?\n\n---------- Forwarded message ----------\nFrom: Bo\nHere it is.")],
+            true,
+        ),
+        (
+            "a question, and more by oneself",
+            "Proof",
+            &[(ME, 1, 4, "Is the proof ready?"), (ME, 1, 3, "Here is page two as well.")],
+            true,
+        ),
+        (
+            "a question, and never mind",
+            "Proof",
+            &[(ME, 1, 4, "Is the proof ready?"), (ME, 1, 3, "Never mind, I found it.")],
+            false,
+        ),
+        ("only quoted", "Proof", &[(THEY, 1, 4, "Is it ready?"), (ME, 1, 3, "It is.\n> Is it ready?")], false),
+        ("answered", "Proof", &[(ME, 1, 4, "Is it ready?"), (THEY, 1, 3, "Yes.")], false),
+        ("a wish", "Birthday", &[(ME, 1, 3, "Happy birthday! I hope you have a wonderful day.")], false),
+        ("see you", "Friday", &[(ME, 1, 3, "See you on Friday at the station.")], false),
+        (
+            "a question that nobody answers",
+            "News",
+            &[(ME, 1, 3, "The files are in the folder.\nAny questions?")],
+            false,
+        ),
+        ("only an address", "Link", &[(ME, 1, 3, "https://example.com/search?")], false),
+    ];
+    let mut wrong = vec![];
+    for (name, title, said, due) in cases {
+        for turned in [false, true] {
+            let (_folder, mut it) = brain();
+            let mut all: Vec<_> = said
+                .iter()
+                .enumerate()
+                .map(|(n, (own, many, days, text))| Came {
+                    title: (*title).into(),
+                    mine: *own,
+                    handle: if *own { String::new() } else { "one@example.com".into() },
+                    to: (0..*many).map(|n| format!("{n}@example.com")).collect(),
+                    ..came(&n.to_string(), "talk", "", days * 24 * HOUR, text)
+                })
+                .collect();
+            // The folder of what was sent can be read before the other one.
+            if turned {
+                all.reverse();
+            }
+            for one in all {
+                it.put("mail", &[one], None, NOW).unwrap();
+            }
+            if (mail_page(&it, "NoAnswer", NOW, "").talks.len() == 1) != *due {
+                wrong.push((*name, turned));
+            }
+        }
+    }
+    assert!(cases.len() >= 30 && wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Somebody answers from the address at home, and their program begins a new conversation.
+#[test]
+fn an_answer_from_another_address_is_an_answer() {
+    for turned in [false, true] {
+        let (_folder, mut it) = brain();
+        let mut all = [
+            mine("1", "asked", 5 * HOUR, "Is the proof ready?"),
+            Came { title: "About asked".into(), ..came("2", "new", "home@example.com", HOUR, "Yes, it is.") },
+            Came { title: "About other".into(), ..mine("3", "other", 4 * HOUR, "And the cover?") },
+            // This one was there before the question.
+            Came { title: "About other".into(), ..came("4", "older", "home@example.com", 9 * HOUR, "The cover.") },
+        ];
+        if turned {
+            all.reverse();
+        }
+        for one in all {
+            it.put("mail", &[one], None, NOW).unwrap();
+        }
+        let titles: Vec<_> = mail_page(&it, "NoAnswer", NOW, "").talks.into_iter().map(|it| it.title).collect();
+        assert_eq!(titles, ["About other"], "{turned}");
+    }
+}
+
+/// One press, and it is out until somebody writes again.
+#[test]
+fn what_needs_no_answer_stays_out_until_somebody_writes_again() {
+    let (_folder, mut it) = brain();
+    let yet = |it: &Brain, at: i64| mail_page(it, "NoAnswer", at, "").talks.len();
+    it.put("mail", &[mine("1", "proof", 3 * HOUR, "Is it ready?")], None, NOW).unwrap();
+    let id = mail_page(&it, "Sent", NOW, "").talks[0].id;
+    let batch = it.does(&[id], &DoTalk::Done, "you", NOW - HOUR).unwrap();
+    assert_eq!((yet(&it, NOW), yet(&it, NOW + 90 * 24 * HOUR)), (0, 0));
+    // What is only read again changes nothing, and neither does one from before that comes late.
+    it.put(
+        "mail",
+        &[mine("1", "proof", 3 * HOUR, "Is it ready?"), mine("2", "proof", 2 * HOUR, "And the cover?")],
+        None,
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(yet(&it, NOW), 0);
+    it.put("mail", &[mine("3", "proof", 0, "Is it ready now?")], None, NOW).unwrap();
+    assert_eq!(yet(&it, NOW), 1, "the person asks again");
+    let page = mail_page(&it, "Sent", NOW, "");
+    assert_eq!(page.talks[0].stand, Stand::Seen);
+    // It is taken back as one step, and what came since stays.
+    it.undo(batch, None).unwrap();
+    assert_eq!(yet(&it, NOW), 1);
+    it.does(&[id], &DoTalk::Done, "you", NOW).unwrap();
+    it.put("mail", &[came("4", "proof", "other", 0, "Which one?")], None, NOW + 1).unwrap();
+    assert_eq!(which(&it, Which::Open), ["About proof"]);
+}
+
+/// What was put away until tomorrow and answered today does not come again tomorrow.
+#[test]
+fn what_was_put_away_and_then_answered_is_sent() {
+    let (_folder, mut it) = brain();
+    it.put("mail", &[came("1", "proof", "other", 3 * HOUR, "Is it ready?")], None, NOW).unwrap();
+    let id = all(&it).talks[0].id;
+    it.does(&[id], &DoTalk::Later(NOW + 24 * HOUR), "you", NOW - HOUR).unwrap();
+    it.put("mail", &[mine("2", "proof", 0, "It is.")], None, NOW).unwrap();
+    assert!(which(&it, Which::Later).is_empty());
+    let sent = mail_page(&it, "Sent", NOW, "");
+    assert_eq!((sent.later, sent.talks.len(), sent.talks[0].stand), (0, 1, Stand::Seen));
+    it.wake(NOW + 25 * HOUR).unwrap();
+    assert_eq!((all(&it).waits, mail_page(&it, "Received", NOW, "").talks.len()), (0, 0));
+}
+
+/// "Open again" is there for what was sent, too, and does something.
+#[test]
+fn what_was_sent_and_cleared_can_be_opened_again() {
+    let (_folder, mut it) = brain();
+    it.put("mail", &[mine("1", "proof", 3 * HOUR, "Is it ready?")], None, NOW).unwrap();
+    let id = mail_page(&it, "Sent", NOW, "").talks[0].id;
+    it.does(&[id], &DoTalk::Done, "you", NOW).unwrap();
+    let batch = it.does(&[id], &DoTalk::New, "you", NOW + 1).unwrap();
+    let page = mail_page(&it, "NoAnswer", NOW, "");
+    assert_eq!(page.talks.iter().map(|it| it.stand).collect::<Vec<_>>(), [Stand::Seen], "never news");
+    assert_eq!(it.undo(batch, None).unwrap(), 1);
+    assert!(mail_page(&it, "NoAnswer", NOW, "").talks.is_empty());
 }

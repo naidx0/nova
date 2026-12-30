@@ -267,7 +267,7 @@ impl Inbox {
                     "then":it.at, "due":d.is_unanswered(it), "url":url})
             });
             json!({"rows":all.collect::<Vec<_>>(), "more":d.came().stream().is_some_and(|it| it.more),
-                "looks":!d.is_all_looked(), "note":d.knows_no_ways()})
+                "looks":!d.is_all_looked(), "note":d.says_of_sent()})
         });
         Some(json!({
             "sent":sent,
