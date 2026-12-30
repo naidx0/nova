@@ -722,23 +722,33 @@ async fn a_storm_loses_no_helper_and_starts_none_twice() {
     assert_eq!(ids(&here), ids(&there));
     let names: std::collections::BTreeSet<_> = here.iter().map(|it| it.name.clone()).collect();
     assert_eq!(names.len(), ALL, "none was started twice: {names:?}");
-    let ends = |s: &Seat, n: usize| came(s, it.boss).join("\n").matches(&format!("\"Helper {n}\" is done")).count();
-    until(&mut near, "what came of each", |s| (0..ALL).all(|n| ends(s, n) > 0)).await;
+    // Done, or cut off: one whose program had not said that it heard is not told a second time, and that is said.
+    let ends = |s: &Seat, n: usize| {
+        let all = came(s, it.boss).join("\n");
+        ["is done", "was cut off in the middle"].map(|end| all.matches(&format!("\"Helper {n}\" {end}")).count())
+    };
+    until(&mut near, "what came of each", |s| (0..ALL).all(|n| ends(s, n) != [0, 0])).await;
     // The talk is the same on both, in the same order, with each message once.
     for id in ids(&here) {
         let (mut one, mut other) = (it.seat(0).await, it.seat(1).await);
         one.open(id);
         other.open(id);
         // One that was cut off goes on by itself there, and then says that.
-        let said = |s: &Seat| answers(s).contains("Found") || answers(s).contains("I went on");
+        let cut = here.iter().any(|it| it.id == id && it.mark == Mark::Stopped);
+        let said = |s: &Seat| cut || answers(s).contains("Found") || answers(s).contains("I went on");
         until(&mut one, "its talk here", said).await;
         until(&mut other, "its talk there", said).await;
+        let ended = |s: &Seat| s.items().iter().any(|i| matches!(i.body, Body::Ended(_)));
+        until(&mut one, "its end here", ended).await;
+        until(&mut other, "its end there", ended).await;
         let whole = |s: &Seat| s.items().into_iter().map(|i| (i.id, i.n, i.body)).collect::<Vec<_>>();
         assert_eq!(whole(&one), whole(&other));
         let begun = one.talk().iter().filter(|said| said.0.is_some() && said.1.starts_with("say Begins")).count();
         assert_eq!(begun, 1);
     }
     for n in 0..ALL {
-        assert_eq!(ends(&near, n), 1, "what came of helper {n} came once: {:?}", came(&near, it.boss));
+        let row = here.iter().find(|it| it.name == format!("Helper {n}")).unwrap();
+        let is = if row.mark == Mark::Stopped { [0, 1] } else { [1, 0] };
+        assert_eq!(ends(&near, n), is, "what came of helper {n} came once: {:?}", came(&near, it.boss));
     }
 }
