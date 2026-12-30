@@ -274,7 +274,7 @@ mod tests {
     const FIRST: u32 = 1;
     const SECOND: u32 = 2;
 
-    /// The card goes away two seconds after this Nova opened, and that is the moment which is given back.
+    /// The card goes away so many seconds after this Nova opened, and that is the moment which is given back.
     fn lost(waits: bool, before: u32, by_hand: bool, after: u64) -> (Card, Instant) {
         let mut card = Card::new(waits, before, by_hand);
         let now = card.since + Duration::from_secs(after);
