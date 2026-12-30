@@ -73,7 +73,13 @@ pub fn listen(doc: &mut Document) {
     use EventKind::*;
     let root = doc.root();
     for what in [PointerDown, PointerMove, PointerUp, Wheel, KeyDown, Input, DragOver, Magnify, Swipe] {
-        doc.on_capture_event(root, what, |doc, _| doc.set_state(doc.root(), Hand));
+        doc.on_capture_event(root, what, |doc, _| {
+            doc.set_state(doc.root(), Hand);
+            // What waits longer at rest is due now.
+            if rests(doc) {
+                doc.wake_at(doc.now);
+            }
+        });
     }
 }
 

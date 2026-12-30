@@ -11,10 +11,14 @@ mod system;
 mod alone;
 mod disk;
 mod lean;
+#[cfg(windows)]
+mod seen;
 pub use alone::{alone, output, status};
 pub use disk::{clears, patient, puts, whole};
 pub use lean::{heard, lean};
 
+#[cfg(windows)]
+pub use seen::{Seen, seen};
 #[cfg(windows)]
 pub use system::{programs, started};
 

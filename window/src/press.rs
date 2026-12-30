@@ -11,6 +11,7 @@ use stencil_ui::{Document, Event, EventKind, InputEvent, Key, NodeId, PointerBut
 
 use crate::nova::Nova;
 use crate::start::Icon;
+use crate::talk::links;
 
 pub type Job = Box<dyn FnOnce(&mut Nova)>;
 
@@ -368,14 +369,21 @@ struct Aim {
     /// What of it was under the pointer, like its sign.
     part: NodeId,
     at: (f32, f32),
-    /// Its selector and words, so a redraw that replaces its node does not lose the press. The line of a link is built anew
-    /// with each word that comes behind it.
-    same: Option<(String, String)>,
+    /// So a redraw that replaces its node does not lose the press.
+    same: Option<Same>,
+}
+
+enum Same {
+    /// Its selector and words.
+    Button(String, String),
+    /// The line of a link is built anew with each word that comes behind it. In which answer it is, which place it has there, its
+    /// name and where it leads. An answer grows at its end, so none comes before it.
+    Link(String, usize, String, Option<String>),
 }
 
 struct Aimed(Option<Aim>);
 
-fn same_button(doc: &Document, button: NodeId) -> Option<(String, String)> {
+fn same_button(doc: &Document, button: NodeId) -> Option<Same> {
     let words = doc.text_content(button);
     let safe = |node, name| {
         let s = doc.attr(node, name)?.text()?;
@@ -383,21 +391,17 @@ fn same_button(doc: &Document, button: NodeId) -> Option<(String, String)> {
             .then(|| s.into_owned())
     };
     if let Some(id) = safe(button, "id") {
-        return Some((format!("#{id}"), words));
+        return Some(Same::Button(format!("#{id}"), words));
     }
     if doc.closest(button, "button").is_none() {
         let answer = doc.inclusive_ancestors(button).skip(1).find_map(|it| safe(it, "id"))?;
-        let there: Vec<_> = LINKS.split(", ").map(|it| format!("#{answer} {it}")).collect();
-        return Some((there.join(", "), leads(doc, button)));
+        let there = LINKS.split(", ").map(|it| format!("#{answer} {it}")).collect::<Vec<_>>().join(", ");
+        let nth = doc.query_all(&there).ok()?.into_iter().position(|it| it == button)?;
+        return Some(Same::Link(there, nth, words, links::address(doc, button)));
     }
     let does = safe(button, "data-does")?;
     let host = doc.inclusive_ancestors(button).skip(1).find_map(|it| safe(it, "id"))?;
-    Some((format!("#{host} [data-does=\"{does}\"]"), words))
-}
-
-/// What a link says, and where it leads.
-fn leads(doc: &Document, link: NodeId) -> String {
-    format!("{} {}", doc.text_content(link), crate::talk::links::address(doc, link).unwrap_or_default())
+    Some(Same::Button(format!("#{host} [data-does=\"{does}\"]"), words))
 }
 
 fn lies_under(doc: &Document, button: NodeId, (x, y): (f32, f32)) -> bool {
@@ -416,14 +420,20 @@ impl Aim {
                 && !(doc.contains(self.part) && lies_under(doc, self.button, (x, y)));
             return missed.then_some(self.button);
         }
-        let (selector, words) = self.same.as_ref()?;
-        let all = doc.query_all(selector).ok()?;
-        if selector.contains(".answer ") {
-            // Two that say the same and lead to the same place are one.
-            return all.into_iter().find(|it| leads(doc, *it) == *words);
+        match self.same.as_ref()? {
+            Same::Button(selector, words) => {
+                let all = doc.query_all(selector).ok()?;
+                let [now] = all.as_slice() else { return None };
+                (doc.attr(*now, "disabled").is_none() && doc.text_content(*now) == *words).then_some(*now)
+            }
+            Same::Link(there, nth, name, to) => {
+                let now = *doc.query_all(there).ok()?.get(*nth)?;
+                let (says, leads) = (doc.text_content(now), links::address(doc, now));
+                // While it comes its name can be a part of it, and nobody knows its address.
+                let comes = to.as_deref() == Some(links::COMES) && leads != *to && says.starts_with(name);
+                (comes || says == *name && leads == *to).then_some(now)
+            }
         }
-        let [now] = all.as_slice() else { return None };
-        (doc.attr(*now, "disabled").is_none() && doc.text_content(*now) == *words).then_some(*now)
     }
 }
 
