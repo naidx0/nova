@@ -523,7 +523,11 @@ fn end_turn(
 
 /// What the agent left running has ended with its program. It may have promised to come back when that is done.
 fn left_ended(w: &mut Write, thing: ThingId) -> Result<()> {
-    let answered = w.turn(thing)?.is_none() && w.thing(thing)?.is_some_and(|it| !it.commands.is_empty());
+    // Of each command that it waited for that is said by itself.
+    let runs = |it: Item| matches!(it.body, Body::Call(call) if call.behind && call.tool == Tool::Run && call.state == CallState::Running);
+    let answered = w.turn(thing)?.is_none()
+        && w.thing(thing)?.is_some_and(|it| !it.commands.is_empty())
+        && w.unfinished(thing).unwrap_or_default().into_iter().any(runs);
     // Of a damaged thread nobody can read what ran. Its worker says so, and the others start all the same.
     let _ = inside::cut(w, thing, |call| call.behind);
     // Words that went to one of its helpers between two turns: no end of a turn says what became of them.
@@ -1243,6 +1247,15 @@ impl Worker {
         }
     }
 
+    /// It comes while the turn that others were said for has not begun, so it is for that one too.
+    fn joins_early(&mut self, order: &Order) {
+        if let Order::Steer(it) | Order::Now(it) = order
+            && !self.early.is_empty()
+        {
+            self.comes_early(*it);
+        }
+    }
+
     /// Some of that waits behind a message that a person is changing.
     fn keeps_early(&self) -> bool {
         let held = |w: &mut Write| {
@@ -1488,11 +1501,7 @@ impl Worker {
                 }
                 match order {
                     Some(order) if order.wakes(&mut self.wants) => {
-                        if let Order::Steer(it) | Order::Now(it) = order
-                            && !self.early.is_empty()
-                        {
-                            self.comes_early(it);
-                        }
+                        self.joins_early(&order);
                         return true;
                     }
                     Some(Order::Leave) => {
@@ -1541,7 +1550,10 @@ impl Worker {
                     return true;
                 }
                 order = self.orders.recv() => match order {
-                    Some(order) if order.wakes(&mut self.wants) => return true,
+                    Some(order) if order.wakes(&mut self.wants) => {
+                        self.joins_early(&order);
+                        return true;
+                    }
                     Some(Order::StopCall(call)) => self.stops_call(call),
                     Some(Order::Ends(all)) => self.ends(all),
                     // Its turn is over, and nobody knows yet whether it was read.
@@ -1931,8 +1943,8 @@ impl Worker {
                 guarded,
                 others: table.is_some(),
                 rights,
-                // It costs, so only where somebody could take it up.
-                offers: !alone && host.core().windows.values().any(|it| it.offers),
+                // It costs, so only where somebody could take it up. In Nova's own talk no window shows it.
+                offers: !alone && self.thing != host.nova && host.core().windows.values().any(|it| it.offers),
             };
             let before = host.who_begins(&agent);
             let (thing, anew, held) = (self.thing, start.resume.is_none(), std::sync::OnceLock::new());
@@ -3111,7 +3123,7 @@ impl Worker {
         }
         let Some(live) = &mut self.live else { return Ok(()) };
         let starts = call.behind
-            && call.tool == Tool::Run
+            && matches!(call.tool, Tool::Run | Tool::Agent)
             && call.state == CallState::Running
             && live.inside.item(&part).is_none();
         let keep = if starts { Keep::Disk } else { Keep::Soon };
@@ -3630,6 +3642,13 @@ fn background_call(host: &Arc<Host>, live: &mut Live, thing: ThingId, part: &str
     let unseen = call.state == CallState::Running && call.result == nova_model::COMMAND_UNSEEN;
     if (call.state == CallState::Running && !unseen) || call.tool != Tool::Run {
         return host.write(Keep::Soon, |w| {
+            // A helper within its program is known before it goes on behind the turn.
+            if call.tool == Tool::Agent && call.state == CallState::Running {
+                let run = w.turn(thing)?.map(|it| it.run);
+                crate::commands::begin(w, thing, id.0, run, false)?;
+            } else if call.tool == Tool::Agent {
+                crate::commands::ended(w, id.0)?;
+            }
             // Stop did not end it, so whoever waits for it waits.
             if call.result == nova_model::NOT_ENDED {
                 crate::commands::stop(w, id.0, false)?;

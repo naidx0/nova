@@ -188,6 +188,10 @@ impl Agent for Another {
         Box::pin(async { Some(self.is_in()) })
     }
 
+    fn plan(&self) -> Later<'_, Option<nova_model::health::Used>> {
+        self.first.plan()
+    }
+
     fn holds(&self, rights: Rights) -> bool {
         self.first.holds(rights)
     }

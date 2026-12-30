@@ -164,12 +164,10 @@ impl Sheet {
 			max_pages,
 			bpp: format.texel_bytes(),
 			edge,
-			// Growing copies in submissions of its own, which D3D11 has a frame
-			// wait for once enough are in flight.
-			rows: match device.info().api {
-				gpu::Api::Direct3D11 => edge,
-				_ => FIRST_ROWS.min(edge),
-			},
+			// Nova: on Direct3D 11 too. There a frame waits once sixteen
+			// submissions are in flight, and a page grows three times in its life
+			// at most; whole from the first letter on, both took 21 MB.
+			rows: FIRST_ROWS.min(edge),
 			grown: 0,
 			overflow: 0,
 			compacted: 0,

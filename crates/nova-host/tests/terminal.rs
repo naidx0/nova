@@ -481,6 +481,36 @@ async fn what_a_command_says_is_told_however_wide_the_window_is() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The prompt of a shell takes its row to the last place, and the cursor stands on the next one. An install, an update or a
+/// sign-out had run, and Nova went on saying that it works.
+#[tokio::test]
+#[cfg(unix)]
+async fn a_command_ends_where_the_prompt_is_as_wide_as_the_window() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let shell = folder.path().join("wide");
+    std::fs::write(&shell, format!("#!/bin/sh\nPS1='{}$ ' exec bash --norc --noprofile -i\n", "a".repeat(70))).unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let mut wrong = vec![];
+    for cols in [35, 36, 37, 72] {
+        let kind = Kind::Terminal { shell: Some(shell.display().to_string()) };
+        let mut nova = Asks::open(folder.path(), &mut w, kind).await;
+        let mut pane = Pane::by(Local::of(folder.path()).unwrap(), nova.1, Size { cols, rows: 24 });
+        pane.until("the prompt", |p| p.screen().contains('$')).await;
+        for (command, says) in [("echo one two", "one two"), ("/bin/echo three", "three")] {
+            let id = Uuid::now_v7();
+            nova.runs(id, command);
+            let said = tokio::time::timeout(std::time::Duration::from_secs(12), nova.until(id, Does::Over)).await;
+            if said.as_deref() != Ok(&[says.to_owned()]) {
+                wrong.push((cols, command, format!("{said:?}"), pane.screen()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// In the shell that a new terminal has there, in the two others, and in one whose profile left a program running, as an agent
 /// for keys. Git's is a small program that has the shell under it, so something always ran in it and nothing was ever typed.
 #[tokio::test(flavor = "multi_thread")]
