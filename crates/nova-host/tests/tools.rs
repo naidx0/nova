@@ -3536,6 +3536,8 @@ async fn a_helper_gets_the_model_that_was_meant_or_does_not_start() {
         (json!({"model": "gemini-4-neon-high"}), "gemini-4-neon", Some("high")),
         // Its program takes the whole name as well.
         (json!({"agent": "other", "model": "claude-haiku-5-5"}), "claude-haiku-5-5", None),
+        // The word for no choice is always one, and what it takes by itself stands first. A helper has it from its session.
+        (json!({"agent": "other", "model": "default", "effort": "low"}), "gemini-4-neon", Some("low")),
     ]
     .into_iter()
     .enumerate()
@@ -3549,7 +3551,7 @@ async fn a_helper_gets_the_model_that_was_meant_or_does_not_start() {
     let count = p.threads();
     p.does(boss, &start("Never", json!({"agent": "other", "model": "sonnet-9"}))).await;
     // Turns that a helper's words began end in between.
-    while p.tool_says("start").len() < 6 {
+    while p.tool_says("start").len() < 7 {
         p.w.wait(20).await;
     }
     let said = p.tool_says("start");
