@@ -166,7 +166,7 @@ async fn how_it_ends_says_what_happened() {
     }
 
     // Stopped by another of its lines.
-    let mut it = nova(folder, &key, &start(&["--follow", "--json", "say On it.\nwait"])).spawn().unwrap();
+    let mut it = nova(folder, &key, &start(&["--follow", "--json", "say On it.\nran ls => x\nwait"])).spawn().unwrap();
     let mut out = BufReader::new(it.stdout.take().unwrap());
     let session = json(&line(&mut out).await)[0]["session"].as_str().unwrap().to_owned();
     while json(&line(&mut out).await)[0]["kind"] != "words" {}
@@ -193,7 +193,7 @@ async fn how_it_ends_says_what_happened() {
 async fn it_goes_on_where_it_was_when_the_engine_comes_again() {
     let (mut house, _owner, _, key) = with_key().await;
     let (folder, work) = (house.folder.path().to_owned(), work(&house));
-    let args = ["new", "--agent", "pretend", "--folder", &work, "--follow", "--json", "say One.\nwait"];
+    let args = ["new", "--agent", "pretend", "--folder", &work, "--follow", "--json", "say One.\nran ls => x\nwait"];
     let mut it = nova(&folder, &key, &args).spawn().unwrap();
     let mut out = BufReader::new(it.stdout.take().unwrap());
     let mut all = vec![];
@@ -261,7 +261,18 @@ async fn without_a_window_the_person_says_yes_in_a_terminal() {
     let (_, out, _) = door(&["end", "My script"]).await;
     assert!(!out.contains("My script"), "{out}");
     assert_eq!(ends(nova(folder, "", &["list", "--key", &file])).await.0, 4);
-    let (_, _out, code) = asks().await;
+    let (_it, _out, code) = asks().await;
     assert_eq!(door(&["no", code.leak()]).await.0, 0);
     assert!(door(&["close"]).await.1.starts_with("Closed"));
+}
+
+/// All of it once more from outside, with an engine that is a program of its own and dies in the middle.
+#[tokio::test]
+async fn the_script_in_tools_plays_all_of_it() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/door.py");
+    let mut it = Command::new(if cfg!(windows) { "python" } else { "python3" });
+    it.arg(script).arg(env!("CARGO_BIN_EXE_nova-host")).kill_on_drop(true);
+    let done = timeout(8 * LONG_ENOUGH, it.output()).await.expect("it never ended").expect("Python is needed for this");
+    let text = |all: &[u8]| String::from_utf8_lossy(all).into_owned();
+    assert!(done.status.success(), "{}{}", text(&done.stdout), text(&done.stderr));
 }

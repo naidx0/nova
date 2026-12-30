@@ -15,6 +15,7 @@ pretend = ["nova-changes/pretend"]
 [dependencies]
 nova-agents.workspace = true
 nova-brain = { path = "../nova-brain" }
+nova-call = { path = "../nova-call" }
 nova-first = { path = "../nova-first" }
 nova-changes = { path = "../nova-changes" }
 nova-link = { path = "../nova-link" }

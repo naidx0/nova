@@ -728,10 +728,7 @@ impl Host {
                 return refuse(NoCode::Invalid, "Say what it should do.");
             }
             if own(w, who.id)?.iter().filter(|it| it.busy()).count() >= AT_WORK {
-                return refuse(
-                    NoCode::Forbidden,
-                    format!("{AT_WORK} sessions of this program work already. Wait for one."),
-                );
+                return refuse(NoCode::Late, format!("{AT_WORK} sessions of this program work already. Wait for one."));
             }
             let pick = Pick { agent: it.agent, model: tools::given(it.model), effort: tools::given(it.effort) };
             self.is_held(&pick.agent, Rights::All)?;
@@ -808,10 +805,7 @@ impl Host {
                 return refuse(NoCode::Late, "Too many messages wait there already.");
             }
             if !row.busy() && own(w, who.id)?.iter().filter(|it| it.busy()).count() >= AT_WORK {
-                return refuse(
-                    NoCode::Forbidden,
-                    format!("{AT_WORK} sessions of this program work already. Wait for one."),
-                );
+                return refuse(NoCode::Late, format!("{AT_WORK} sessions of this program work already. Wait for one."));
             }
             let how = if now { How::KeepDraftNow } else { How::KeepDraftNext };
             self.adds(w, who, may, thing, (item, &text, &files), (how, "Wrote to"))
