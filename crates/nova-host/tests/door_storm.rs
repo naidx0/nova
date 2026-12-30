@@ -26,7 +26,9 @@ use tokio::{
 };
 
 const PROGRAMS: usize = 6;
-const OF_EACH: usize = 6;
+const OF_EACH: usize = 8;
+/// So many of them begin when the engine ends no more, so all of these are done.
+const AFTER: usize = 3;
 
 /// A line to an engine that may just be on its way. Nothing: the person took it back.
 async fn enters(folder: &Path, key: &str) -> Option<Other> {
@@ -118,15 +120,16 @@ async fn a_storm(seed: u64) {
     let (gone, gone_key) = keys.pop().unwrap();
 
     let mut all = JoinSet::new();
-    for (n, (_, key)) in keys.iter().enumerate() {
-        for one in 0..OF_EACH {
+    let begins = |all: &mut JoinSet<_>, luck: &mut Luck, n: usize, some: std::ops::Range<usize>| {
+        for one in some {
             let text = format!("say First {n} {one}.\nsleep {}\nran ls => x\nsay Last {n} {one}.", luck.to(300));
             let it = start(house.work.path(), &text);
             let own = Luck(luck.to(usize::MAX) as u64);
-            let (folder, key) = (folder.clone(), key.clone());
+            let (folder, key) = (folder.clone(), keys[n].1.clone());
             all.spawn(async move { (n, one, works(folder, key, it, own).await) });
         }
-    }
+    };
+    (0..PROGRAMS).for_each(|n| begins(&mut all, &mut luck, n, 0..OF_EACH - AFTER));
     // One whose yes is taken back while all of its sessions work, and what is no program at all.
     let mut taken = JoinSet::new();
     for _ in 0..3 {
@@ -163,21 +166,27 @@ async fn a_storm(seed: u64) {
         (house.door, house.host) = house::start(&folder);
     }
     let mut owner = house::here(&folder).await;
+    (0..PROGRAMS).for_each(|n| begins(&mut all, &mut luck, n, OF_EACH - AFTER..OF_EACH));
 
-    let mut seen = HashSet::new();
+    let (mut seen, mut done_whole) = (HashSet::new(), 0);
     while let Some(done) = timeout(3 * LONG_ENOUGH, all.join_next()).await.expect("one never came to its end") {
         let (n, one, done) = done.unwrap();
         let (thing, words, state) = done.expect("nobody took this one back");
         assert!(seen.insert(thing));
+        assert!(one < OF_EACH - AFTER || state == State::Done, "nothing cut {n} {one} off, and it is {state:?}");
         // One that worked when the engine ended is cut off, and says so. The others are whole.
         let whole = [format!("First {n} {one}."), format!("Last {n} {one}.")];
         assert!(words.iter().all(|it| whole.contains(it)), "it heard what is another's: {words:?}");
         match state {
-            State::Done => assert_eq!(words, whole),
+            State::Done => {
+                assert_eq!(words, whole);
+                done_whole += 1;
+            }
             State::Stopped | State::Failed => {}
             other => panic!("it is over and {other:?}"),
         }
     }
+    assert!(done_whole >= PROGRAMS * AFTER, "only {done_whole} are done");
     let begun: Vec<_> = seen.iter().copied().collect();
     owner.until("all of them", |s| begun.iter().all(|it| rows(s).contains_key(it))).await;
     let of_programs = rows(&owner).into_values().filter(|it| it.caller.is_some()).count();

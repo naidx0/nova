@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use crate::{
-    door::{Other, door, is_no, lets, stands, start, thing, words},
+    door::{Other, door, is_no, lets, stands, start, started_with, thing, words},
     house::{self, House, LONG_ENOUGH, Seat, say},
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
@@ -32,28 +32,6 @@ fn sent(seat: &Seat, words: &str) -> Option<Sent> {
 
 async fn is_read(seat: &mut Seat, words: &str) {
     seat.until("it is read", |s| sent(s, words) == Some(Sent::Taken)).await;
-}
-
-/// What the program of the agent was started with that got these words.
-async fn started_with(house: &House, words: &str) -> Rights {
-    let log = timeout(LONG_ENOUGH, async {
-        loop {
-            let log = house.log();
-            if log.contains(words) {
-                return log;
-            }
-            sleep(Duration::from_millis(10)).await;
-        }
-    });
-    let log = log.await.expect("the words came to nobody");
-    let before = &log[..log.find(words).unwrap()];
-    let (_, since) = before.rsplit_once("\nstart ").or(before.split_once("start ")).expect("no program was started");
-    since.lines().find_map(|it| it.strip_prefix("rights ")).map_or(Rights::All, |it| match it {
-        "Auto" => Rights::Auto,
-        "Asks" => Rights::Asks,
-        "Reads" => Rights::Reads,
-        other => panic!("{other}"),
-    })
 }
 
 fn beside(seat: &Seat, name: &str) -> Option<Thing> {
@@ -359,6 +337,7 @@ async fn a_name_that_turns_the_line_around_stands_nowhere() {
     let named = Start { name: Some(odd.into()), ..start(house.work.path(), "say One.") };
     let nothing = Start { name: Some("\u{202e}\u{200b}".into()), ..start(house.work.path(), "say One.") };
     let by_words = start(house.work.path(), &format!("{odd}\nsay One."));
+    let mut names = vec![];
     for start in [named, nothing, by_words] {
         let (it, n) = other.starts(start).await;
         other.follows(it, n - 1).await;
@@ -367,8 +346,9 @@ async fn a_name_that_turns_the_line_around_stands_nowhere() {
         for it in [&name, &last] {
             assert!(!it.contains(['\u{202e}', '\u{200b}', '\u{1b}']) && !it.trim().is_empty(), "{it:?}");
         }
-        assert!(!name.starts_with("Safe") || name.chars().count() > 40, "it was cut like the name of a person: {name}");
+        names.push(name);
     }
+    assert_eq!(names[0], "Safe gnp.exe[2J and with many more words so that it is long");
 }
 
 #[tokio::test]
@@ -405,10 +385,8 @@ async fn between_two_answers_on_one_line_is_a_pause() {
     // Also when each word ends the one before.
     let since = Instant::now();
     (0..11).for_each(|_| other.says(&Call::Follow { thing: it, after: 0, since: None }));
-    let mut over = 0;
-    while over < 11 {
-        over += u32::from(matches!(other.hears().await.unwrap(), Reply::Over(_)));
-    }
+    other.says(&Call::List);
+    while !matches!(other.hears().await.unwrap(), Reply::Sessions(_)) {}
     assert!(since.elapsed() >= Duration::from_millis(200), "{:?}", since.elapsed());
 }
 

@@ -59,12 +59,26 @@ class Window:
             got += more
         return got
 
+    def hears(self):
+        return json.loads(self.part(struct.unpack("<I", self.part(4))[0]))
+
+    def is_at_work(self, session):
+        """Whether the person sees it work."""
+        self.say({"hello": {"protocol": PROTOCOL, "window": "door.py"}})
+        self.say({"watch": {"since": None}})
+        while True:
+            for row in self.hears().get("rows", {}).get("rows", []):
+                if row.get("thing", {}).get("id") == session:
+                    self.line.close()
+                    mark = row["thing"]["mark"]
+                    return mark == "asks" or "working" in mark
+
     def does(self, act):
         self.say({"hello": {"protocol": PROTOCOL, "window": "door.py"}})
         id = str(uuid.uuid4())
         self.say({"do": {"id": id, "act": act}})
         while True:
-            down = json.loads(self.part(struct.unpack("<I", self.part(4))[0]))
+            down = self.hears()
             if "done" in down and down["done"]["id"] == id:
                 assert down["done"]["outcome"] == "ok", down
                 return self.line.close()
@@ -217,9 +231,12 @@ def plays(nova, home):
     nova.runs("cancel", id)
     nova.runs("follow", id, check=5)
     it = nova.opens(*nova.new("--follow", "--json", "say One.\nran ls => x\nwait"))
+    id = first(it, "started")["session"]
     first(it, "words")
+    assert Window(nova.data).is_at_work(id)
     assert "My script" not in nova.runs("door", "end", "My script").stdout
     assert it.wait(LONG) == 4
+    until("the end of its session", lambda: not Window(nova.data).is_at_work(id))
     nova.runs("list", check=4)
 
     says("closed again")

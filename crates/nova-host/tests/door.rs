@@ -158,6 +158,28 @@ pub fn thing(seat: &Seat, id: ThingId) -> Option<Thing> {
     seat.heard.iter().rev().find_map(of)
 }
 
+/// What the program of the agent was started with that got these words.
+pub async fn started_with(house: &House, words: &str) -> Rights {
+    let log = timeout(LONG_ENOUGH, async {
+        loop {
+            let log = house.log();
+            if log.contains(words) {
+                return log;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    });
+    let log = log.await.expect("the words came to nobody");
+    let before = &log[..log.find(words).unwrap()];
+    let (_, since) = before.rsplit_once("\nstart ").or(before.split_once("start ")).expect("no program was started");
+    since.lines().find_map(|it| it.strip_prefix("rights ")).map_or(Rights::All, |it| match it {
+        "Auto" => Rights::Auto,
+        "Asks" => Rights::Asks,
+        "Reads" => Rights::Reads,
+        other => panic!("{other}"),
+    })
+}
+
 pub fn is_no(reply: &Reply, code: NoCode) -> bool {
     matches!(reply, Reply::No(no) | Reply::Bye(no) if no.code == code && !no.words.is_empty())
 }
@@ -354,6 +376,7 @@ async fn a_session_of_a_program_never_has_more_rights_than_the_program() {
     other.follows(it, n - 1).await;
     owner.until("what the session may", |s| thing(s, it).is_some_and(|it| it.rights.is_some())).await;
     assert_eq!(thing(&owner, it).unwrap().rights.unwrap().counts(Rights::All), Rights::Asks);
+    assert_eq!(started_with(&house, "say One.").await, Rights::Asks);
 
     // The person gives this one session more. Then the program has no say in it any more.
     let say = |text: &str| Call::Say { thing: it, item: ItemId::new(), text: text.into(), files: vec![], now: false };
@@ -381,6 +404,19 @@ async fn a_session_of_a_program_never_has_more_rights_than_the_program() {
     let least =
         |s: &Seat| thing(s, free).and_then(|it| it.rights).is_some_and(|it| it.counts(Rights::All) == Rights::Reads);
     owner.until("less for its sessions", least).await;
+
+    // And that is what the programs of the agents were started with, also when it changed during a turn.
+    assert_eq!(started_with(&house, "say Free.").await, Rights::All);
+    let more = |text: &str| Call::Say { thing: free, item: ItemId::new(), text: text.into(), files: vec![], now: true };
+    owner.does(Act::Door(DoDoor::May { id: asks, may: Rights::Asks })).await;
+    other.asks(more("sleep 700\nsay Reads.")).await;
+    assert_eq!(started_with(&house, "say Reads.").await, Rights::Reads);
+    owner.does(Act::RightsHere { thing: free, rights: Some(Rights::Asks) }).await;
+    other.asks(more("sleep 700\nsay Asks.")).await;
+    assert_eq!(started_with(&house, "say Asks.").await, Rights::Asks);
+    owner.does(Act::Door(DoDoor::May { id: asks, may: Rights::Reads })).await;
+    other.asks(more("say Least.")).await;
+    assert_eq!(started_with(&house, "say Least.").await, Rights::Reads);
 }
 
 #[tokio::test]
