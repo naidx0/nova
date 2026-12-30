@@ -937,10 +937,6 @@ impl Host {
         let core = &mut *self.core();
         let here = core.windows.get(&window).is_some_and(|w| w.guest.is_none() && w.device.is_none());
         let less = matches!(does, DoDoor::Open(false) | DoDoor::No { .. } | DoDoor::End { .. });
-        if !here && !less {
-            // Not noted, so it can still be done here.
-            return Outcome::No(no(NoCode::Forbidden, NOT_HERE));
-        }
         let asking = |id: CallerId| core.door.asks.iter().find(|(_, it)| it.id == id).cloned();
         let asks = match does {
             DoDoor::Let { id, .. } | DoDoor::No { id } => asking(*id),
@@ -949,6 +945,9 @@ impl Host {
         // Twice 122 bits that nobody can guess.
         let key = format!("nova_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let done = core.store.act(it, |w| {
+            if !here && !less {
+                return refuse(NoCode::Forbidden, NOT_HERE);
+            }
             let gone = || refuse(NoCode::Missing, "This program does not ask any more.");
             let mut orders = vec![];
             match does {

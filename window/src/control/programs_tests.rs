@@ -12,12 +12,7 @@ fn other(folder: &std::path::Path, call: Call) -> std::sync::mpsc::Receiver<Repl
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         runtime.block_on(async move {
-            let stream = loop {
-                match Local::of(&folder).unwrap().dial().await {
-                    Ok(it) => break it,
-                    Err(_) => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
-                }
-            };
+            let stream = Local::of(&folder).unwrap().dial().await.expect("the door is open");
             let (mut ear, line, send) = nova_link::open(stream);
             tokio::spawn(send);
             line.send(Out::words(&call).unwrap());
@@ -31,11 +26,30 @@ fn other(folder: &std::path::Path, call: Call) -> std::sync::mpsc::Receiver<Repl
     hear
 }
 
+/// Whatever is further down in the settings comes into sight first.
+fn press(s: &mut Screen, what: &str) {
+    let node = s.one(what);
+    s.window.ui.scroll_into_view(node, stencil_ui::ScrollBlock::Center);
+    s.run(300.0);
+    s.press(what);
+}
+
+fn opens(s: &mut Screen) {
+    super::to_setting(&mut s.window.nova, "programs-open");
+    s.until("the settings", |s| !s.all("#programs-open").is_empty());
+    s.run(400.0);
+    press(s, "#programs-open");
+    s.until("it is open", |s| s.window.nova.desk.doors().first().is_some_and(|it| it.door.open));
+    s.until("how a program asks", |s| !s.all("#programs-how").is_empty());
+}
+
 fn takes(s: &mut Screen, from: &std::sync::mpsc::Receiver<Reply>) -> Reply {
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
-        if let Ok(it) = from.try_recv() {
-            return it;
+        match from.try_recv() {
+            Ok(it) => return it,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => panic!("its line ended without a word"),
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
         assert!(std::time::Instant::now() < end, "no answer came to the program");
         s.frame();
@@ -47,14 +61,11 @@ fn takes(s: &mut Screen, from: &std::sync::mpsc::Receiver<Reply>) -> Reply {
 #[test]
 fn a_program_comes_in_is_seen_and_loses_it_all_with_one_press() {
     let mut s = Screen::new();
-    super::to_setting(&mut s.window.nova, "programs-open");
-    s.run(400.0);
+    opens(&mut s);
     assert!(s.all(".program-one, .program-asks").is_empty());
-    s.press("#programs-open");
-    s.until("it is open", |s| s.window.nova.desk.doors().first().is_some_and(|it| it.door.open));
 
     let folder = s.folder().to_owned();
-    s.press("#programs-how");
+    press(&mut s, "#programs-how");
     let copied = s.clipboard().unwrap_or_default();
     assert!(copied.contains(" ask ") && copied.contains(&folder.display().to_string()), "{copied}");
     let asks = other(&folder, Call::Knock { version: VERSION, name: "My editor".into() });
@@ -62,7 +73,7 @@ fn a_program_comes_in_is_seen_and_loses_it_all_with_one_press() {
     s.until("who asks", |s| !s.all(".program-asks").is_empty());
     let says = s.says(".program-asks");
     assert!(says.contains("My editor") && says.contains(&code), "{says}");
-    s.press(".program-asks .program-yes");
+    press(&mut s, ".program-asks .program-yes");
     let Reply::Key { key, .. } = takes(&mut s, &asks) else { panic!("no key came") };
     s.until("it is in", |s| s.all(".program-one").len() == 1 && s.all(".program-asks").is_empty());
     assert!(!s.text().contains(&key), "nobody sees the key");
@@ -71,7 +82,7 @@ fn a_program_comes_in_is_seen_and_loses_it_all_with_one_press() {
     let works = other(&folder, Call::Enter { version: VERSION, key });
     assert!(matches!(takes(&mut s, &works), Reply::In { .. }));
     s.until("it is here", |s| s.says(".program-one").contains("Here now"));
-    s.press(".program-may");
+    press(&mut s, ".program-may");
     s.run(300.0);
     s.key(Key::Down, Default::default());
     s.key(Key::Enter, Default::default());
@@ -79,7 +90,7 @@ fn a_program_comes_in_is_seen_and_loses_it_all_with_one_press() {
     s.until("it may more", |s| may(s) == Rights::Auto);
     s.run(300.0);
 
-    s.press(".program-end");
+    press(&mut s, ".program-end");
     assert!(matches!(takes(&mut s, &works), Reply::Bye(_)), "its line ends at once");
     s.until("it is gone", |s| s.all(".program-one").is_empty());
 }
@@ -88,9 +99,7 @@ fn a_program_comes_in_is_seen_and_loses_it_all_with_one_press() {
 #[test]
 fn no_is_no_and_the_words_fit_in_a_narrow_window() {
     let mut s = Screen::new();
-    super::to_setting(&mut s.window.nova, "programs-open");
-    s.run(400.0);
-    s.press("#programs-open");
+    opens(&mut s);
     let high = s.window.ui.viewport.h;
     s.window.ui.set_viewport(420.0, high, 1.0);
     let name = "A program with a name that is far too long for one line of a small window";
@@ -103,7 +112,7 @@ fn no_is_no_and_the_words_fit_in_a_narrow_window() {
         let [x, _, w, _] = s.rect(node);
         assert!(x >= 0.0 && x + w <= 420.0, "{what} reaches {}", x + w);
     }
-    s.press(".program-no");
+    press(&mut s, ".program-no");
     assert!(matches!(takes(&mut s, &asks), Reply::Bye(_)));
     s.until("nobody asks", |s| s.all(".program-asks").is_empty());
 }

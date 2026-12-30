@@ -190,16 +190,16 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let one = DoAccount::Remove { agent: "pretend".into(), account: "9".into() };
             return send(act(Act::Account(one)), missing);
         }
-        DoorOpen => return send(act(Act::Door(DoDoor::Open(true))), None),
-        // Nobody asks there, and none may.
+        // Only at that computer itself can one open it or give more. This link is of another device.
+        DoorOpen => return send(act(Act::Door(DoDoor::Open(true))), ended),
         DoorLet => {
             let it = DoDoor::Let { id: CallerId::new(), may: nova_model::Rights::Asks };
-            return send(act(Act::Door(it)), missing);
+            return send(act(Act::Door(it)), ended);
         }
         DoorNo => return send(act(Act::Door(DoDoor::No { id: CallerId::new() })), missing),
         DoorMay => {
             let it = DoDoor::May { id: CallerId::new(), may: nova_model::Rights::Asks };
-            return send(act(Act::Door(it)), missing);
+            return send(act(Act::Door(it)), ended);
         }
         DoorEnd => return send(act(Act::Door(DoDoor::End { id: CallerId::new() })), missing),
         Pin => desk.pin(thread(), true),

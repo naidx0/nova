@@ -35,9 +35,9 @@ fn one_computer(doc: &mut Document, at: NodeId, it: &Doors, several: bool, asks_
     ui!(retain doc, at =>
         <div>
             if here {
-                {|doc: &mut Document, at| switch_line(doc, at, "settings-line", (OPEN, Some(OPEN_ABOUT)), ("programs-open", OPEN), open, move |n| {
+                <div title={OPEN_ABOUT}>{|doc: &mut Document, at| switch_line(doc, at, "settings-line", (OPEN, None), ("programs-open", OPEN), open, move |n| {
                     n.act(|d| d.do_door(on, DoDoor::Open(!open)));
-                })}
+                })}</div>
             }
             if let Some(why) = &it.door.broken { <div class="settings-line"><span class="settings-is">{why}</span></div> }
             if here && open {
