@@ -502,6 +502,31 @@ async fn an_agent_rests_as_long_as_what_it_started_runs() {
     timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays though nothing runs");
 }
 
+/// OMP tells of its helpers only. "Nothing goes on" is then no word about its commands, and a long one ended with it.
+#[tokio::test]
+async fn an_agent_that_tells_only_of_helpers_stays_for_its_command() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("helpers only", Duration::ZERO, true);
+    let idle = Duration::from_millis(500);
+    let _host = Here::with(folder.path(), &[&a], Limits { idle, wakes: idle, again: idle, ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("helpers only")).await;
+    w.say(thing, "run the tests").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let runs = runs_for(thing, folder.path());
+    let call = Call { tool: Tool::Run, target: "cargo test".into(), state: CallState::Done, ..Call::default() };
+    p.tell(Event::Call { part: "c".into(), call }).await;
+    p.tell(Event::Left(1, vec!["Reads the till".into()])).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    p.tell(Event::Left(0, vec![])).await;
+    w.wait(3_000).await;
+    assert!(!p.is_gone(), "it went, and what it started with it");
+    drop(runs);
+    timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays though nothing runs");
+}
+
 /// Nova's own update waited for them, too, for up to ten minutes.
 #[tokio::test]
 async fn an_update_does_not_wait_for_an_agent_that_does_not_say_what_it_left() {
