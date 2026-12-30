@@ -149,12 +149,10 @@ impl Page {
         if shut && !shuts(&inner.data, &inner.shut_began) {
             return self.tell(News::Failed(NOT_SHUT.into()));
         }
-        crate::probe("controller asked");
         let profile = if shut { SHUT.into() } else { profile_name(self.uses()) };
         self.starting.set(true);
         let (page, made_by) = (self.same_profile(), engine.clone());
         let done = CreateCoreWebView2CompositionControllerCompletedHandler::create(Box::new(move |result, by| {
-            crate::probe("controller there");
             let made = result.and_then(|()| by.ok_or_else(windows::core::Error::empty));
             let Some(page) = page().filter(|page| page.starting.get()) else {
                 // It was closed meanwhile.
@@ -250,7 +248,6 @@ impl Page {
     }
 
     pub fn begin(self: &Rc<Self>) {
-        crate::probe("begin");
         let Some(control) = self.control() else { return };
         if self.waits_for_extensions(&control.view) {
             return;
@@ -266,9 +263,7 @@ impl Page {
                 let _ = wait.Complete();
             } else if let Some(address) = self.address.borrow().clone() {
                 self.shared.note(|board| board.loading = true);
-                crate::probe("navigate");
                 self.navigate(&control, &address);
-                crate::probe("navigate said");
             }
         }
         self.shared.note(|board| board.open = true);
