@@ -193,8 +193,7 @@ fn the_list_moves_and_the_talk_stands_still() {
     let end = *seen.last().unwrap();
     assert!((was - end - gap).abs() < 1.0, "from {was} to {end}");
     assert!(seen.windows(2).all(|it| it[1] <= it[0] + 0.1), "it goes one way: {seen:?}");
-    // A bubble with its line is higher than a row was, and in the same time it goes further: a share of the way, not so many dots.
-    assert!(seen.windows(2).all(|it| it[0] - it[1] < gap * 0.25), "without a jump: {seen:?}");
+    assert!(seen.windows(2).all(|it| it[0] - it[1] < 14.0), "without a jump: {seen:?}");
     assert!(seen.iter().filter(|it| **it < was - 0.5 && **it > end + 0.5).count() >= 6, "{seen:?}");
 }
 
