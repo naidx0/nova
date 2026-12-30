@@ -544,7 +544,7 @@ fn room_names_pictures() {
 #[test]
 fn room_names_stay_under_the_hand_when_a_card_arrives() {
     let mut two = Two::new();
-    two.comes(&["#may-ask", "#see-all"], "Visitor");
+    two.comes(&["#may-ask"], "Visitor");
     escape(&mut two.a);
     let thing = two.thing;
     two.a.window.nova.act(|d| d.call_me(thing, "Desk owner"));
@@ -594,7 +594,7 @@ fn room_names_narrow_and_escape_returns_to_the_room() {
 #[test]
 fn room_names_do_not_reveal_the_project_when_the_owner_is_away() {
     let mut two = Two::new();
-    two.comes(&["#may-ask", "#see-all"], "Visitor");
+    two.comes(&["#may-ask"], "Visitor");
     let d = &mut two.b.window.nova.desk;
     let thing = two.thing;
     let road = d.road_of(thing).unwrap().to_owned();
@@ -697,7 +697,7 @@ fn under(s: &mut Screen, y: f32) -> String {
 #[test]
 fn read_the_row_under_the_pointer_stays_when_one_comes() {
     let mut two = Two::new();
-    two.comes(&["#may-ask", "#see-all"], "Visitor");
+    two.comes(&["#may-ask"], "Visitor");
     escape(&mut two.a);
     let thing = two.thing;
     two_cards(&mut two);
@@ -717,7 +717,7 @@ fn read_the_row_under_the_pointer_stays_when_one_comes() {
 #[test]
 fn read_the_row_under_the_pointer_stays_when_one_goes() {
     let mut two = Two::new();
-    two.comes(&["#may-ask", "#see-all"], "Visitor");
+    two.comes(&["#may-ask"], "Visitor");
     escape(&mut two.a);
     let thing = two.thing;
     let cards = two_cards(&mut two);
@@ -797,7 +797,7 @@ fn room_names_the_word_agent_is_whole_beside_a_name_that_begins_with_it() {
 #[test]
 fn room_names_nobody_stands_in_for_the_one_that_went() {
     let mut two = Two::new();
-    two.comes(&["#may-ask", "#see-all"], "Visitor");
+    two.comes(&["#may-ask"], "Visitor");
     escape(&mut two.a);
     let thing = two.thing;
     let cards = two_cards(&mut two);
@@ -851,7 +851,7 @@ fn room_names_a_row_that_cannot_be_chosen_never_holds_enter() {
 #[test]
 fn room_names_who_is_renamed_keeps_their_row() {
     let mut two = Two::new();
-    two.comes(&["#may-ask", "#see-all"], "Visitor");
+    two.comes(&["#may-ask"], "Visitor");
     escape(&mut two.a);
     let thing = two.thing;
     two_cards(&mut two);
@@ -928,7 +928,7 @@ fn hundred_files(s: &mut Screen, thing: ThingId) {
 #[test]
 fn room_names_a_hundred_files_stay_inside_a_narrow_window() {
     let mut two = Two::new();
-    two.comes(&["#may-ask", "#see-all"], "Visitor");
+    two.comes(&["#may-ask"], "Visitor");
     let (s, thing) = (&mut two.b, two.thing);
     hundred_files(s, thing);
     s.window.ui.set_viewport(400.0, 700.0, 1.0);
@@ -952,7 +952,7 @@ fn room_names_a_hundred_files_stay_inside_a_narrow_window() {
 #[ignore = "offscreen room picker pictures"]
 fn room_names_narrow_pictures() {
     let mut two = Two::new();
-    two.comes(&["#may-ask", "#see-all"], "Visitor");
+    two.comes(&["#may-ask"], "Visitor");
     let (s, thing) = (&mut two.b, two.thing);
     hundred_files(s, thing);
     s.window.ui.set_viewport(400.0, 700.0, 2.0);
