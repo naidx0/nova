@@ -490,6 +490,59 @@ fn a_model_is_for_its_chat_until_one_press_makes_it_the_one_of_new_chats() {
     }
 }
 
+/// Two chats beside each other. The box says at once what was chosen in it, the model and how long it thinks, and the other
+/// box does not move.
+#[test]
+fn in_each_half_the_box_says_at_once_what_was_chosen_there_with_all_seven() {
+    const SEVEN: [(&str, &str, &str); 7] = [
+        ("claude", "Claude Code", "Ash"),
+        ("codex", "Codex", "Birch"),
+        ("antigravity", "Antigravity", "Cedar"),
+        ("grok", "Grok Build", "Elm"),
+        ("omp", "OMP", "Fir"),
+        ("devin", "Devin", "Hazel"),
+        ("opencode", "OpenCode", "Larch"),
+    ];
+    let all = SEVEN.map(|(name, label, tree)| {
+        let models = [1, 2].map(|n| json!({"name": format!("{tree} {n}"), "efforts": ["low", "medium", "high"]}));
+        json!({"name": name, "label": label, "version": "1.0.0", "signed_in": true, "models": models})
+    });
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        std::fs::write(data.join("agents.json"), json!(all).to_string()).unwrap();
+    });
+    s.until("who is here", |s| {
+        s.window.nova.desk.agents_at(0).is_some_and(|all| all.len() > 6 && all.iter().all(|it| !it.silent()))
+    });
+    s.window.nova.act(|d| d.begin_with(0, "claude"));
+    assert_eq!(new_chat(&mut s), "Ash 1");
+    s.window.nova.act(|d| d.split(nova_desk::Side::Right)).unwrap();
+    s.run(500.0);
+    let (here, beside) = (".pane.on .box .model", ".pane:not(.on) .box .model");
+    let left = s.says(beside);
+    assert!(left.contains("Ash 1"), "{left}");
+    for (agent, _, tree) in SEVEN {
+        let name = format!("{tree} 2");
+        s.press(here);
+        s.run(500.0);
+        s.types(&name);
+        s.run(300.0);
+        s.key(Key::Enter, Modifiers::default());
+        s.run(400.0);
+        assert_eq!(s.says(".pane.on .box .model-name"), name, "{agent}");
+        let before = s.says(".pane.on .box .model .effort");
+        s.press(here);
+        s.run(500.0);
+        s.key(Key::Left, Modifiers::default());
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+        let after = s.says(".pane.on .box .model .effort");
+        assert!(!after.is_empty() && after != before, "{agent}: {before}, then {after}");
+        assert_eq!(s.says(beside), left, "{agent}: the chat beside it");
+    }
+    assert_eq!(new_chat(&mut s), "Ash 1", "nobody pressed for new chats");
+}
+
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_the_model_for_new_chats() {
