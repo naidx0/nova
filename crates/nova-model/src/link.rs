@@ -480,6 +480,8 @@ pub enum Get {
     Made(String),
     /// As many as come after this one, which was made then: by now it may be gone, or made again. Only for the owner.
     LibraryAfter(Ms, PieceId),
+    /// How often sessions were given what is remembered, in the last four weeks. Only for the owner.
+    Given,
     /// The words of something that an agent only showed in its talk, or their beginning: for its small picture. The answer is
     /// `Got::Shared`. Only for the owner.
     Showed {
@@ -651,6 +653,7 @@ pub enum Got {
     Takes(Vec<Takes>),
     /// The newest first.
     Library(Vec<Piece>),
+    Given(crate::Given),
     /// The last change of that computer that this one knows.
     Shelved(Ms),
     /// Where the file lies on that computer, once all of it is there.

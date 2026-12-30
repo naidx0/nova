@@ -226,8 +226,9 @@ async fn a_guest_sees_none_of_it() {
     let shelve = Get::Shelve { on: HostId::new(), name: "Mac".into(), pieces: vec![] };
     let after = Get::LibraryAfter(0, PieceId::new());
     let showed = Get::Showed { thing: ThingId::new(), id: ItemId::new() };
-    for (n, get) in
-        [Get::Library, Get::Made("tea".into()), Get::MadeSince(0), shelve, showed, after].into_iter().enumerate()
+    for (n, get) in [Get::Library, Get::Made("tea".into()), Get::MadeSince(0), shelve, showed, after, Get::Given]
+        .into_iter()
+        .enumerate()
     {
         let ask = 71 + n as u64;
         guest.up(&Up::Get { id: ask, get });
@@ -240,6 +241,25 @@ async fn a_guest_sees_none_of_it() {
         };
         assert_eq!(got.unwrap_err().code, NoCode::Forbidden);
     }
+}
+
+/// The start of a session gives it what is remembered. That counts, by the day of the person, and nothing else does.
+#[tokio::test]
+async fn how_often_sessions_were_given_a_sentence_can_be_asked_for() {
+    let (mut s, _host) = Shop::new();
+    let [told, never] = [MemoryId::new(), MemoryId::new()];
+    s.w.ok(Act::Remember { id: told, text: "Answers short, please".into(), folder: None, at: None }).await;
+    for _ in 0..2 {
+        let thing = s.session().await;
+        s.tell(thing, "say Yes.").await;
+    }
+    s.w.ok(Act::Remember { id: never, text: "Prices with tax".into(), folder: None, at: None }).await;
+    let had = s.w.got.len();
+    s.w.send(Up::Get { id: 699, get: Get::Given });
+    s.w.until("how often", |w| w.got.len() > had).await;
+    let Some(Got::Given(all)) = s.w.got.last() else { panic!("{:?}", s.w.got) };
+    assert_eq!(all.of, [(told, 2)]);
+    assert_eq!(all.days.iter().map(|it| (it.folder.as_deref(), it.times)).collect::<Vec<_>>(), [(None, 2)]);
 }
 
 /// What came of a page stays that, also when the talk that read it is gone: whoever reads the file has it in mind too.

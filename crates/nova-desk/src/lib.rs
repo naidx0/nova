@@ -74,6 +74,7 @@ mod steers;
 mod story;
 pub use deeds::{Now, Uses};
 pub use story::BLOCK;
+pub mod panels;
 mod swap;
 pub mod table;
 mod takes;
@@ -85,7 +86,6 @@ mod usage;
 mod waits;
 pub mod went;
 pub mod whence;
-pub mod panels;
 pub mod words;
 
 pub use acts::LineNote;
@@ -387,9 +387,10 @@ pub(crate) struct Host {
     logged: Logged,
     /// What takes it, as long as somebody looks at that.
     takes: takes::Heard,
+    /// How often sessions were given there what is remembered, once it has said so, and how it stood when that was asked for.
+    given: Option<nova_model::Given>,
+    given_of: Option<panels::Stood>,
     /// What Nova and its errands made there, once it has said so, and how it stood with them when that was asked for.
-    /// How often sessions were given what it remembers.
-    given: Option<nova_model::tools::Given>,
     library: Option<Vec<nova_model::Piece>>,
     library_of: Option<(usize, Ms)>,
     /// More of it lies there after this one.
@@ -472,6 +473,8 @@ enum Asked {
     /// What takes that computer, or with true its disk.
     Takes(bool),
     Library,
+    /// How often sessions were given what is remembered.
+    Given,
     Came(came::Of),
     LibraryAfter(own::Last),
     Made(String),
@@ -959,6 +962,9 @@ impl Desk {
         // What was not answered is asked for once more.
         if self.asked.values().any(|(at, it)| *at == h && matches!(it, Asked::Library)) {
             self.hosts[h].library_of = None;
+        }
+        if self.asked.values().any(|(at, it)| *at == h && matches!(it, Asked::Given)) {
+            self.hosts[h].given_of = None;
         }
         for (_, it) in self.asked.values().filter(|it| it.0 == h) {
             if let Asked::Showed(item) = it {
@@ -1694,6 +1700,10 @@ impl Desk {
                 self.library_came(h, all);
                 self.show(Show::Control);
             }
+            (Asked::Given, Ok(Got::Given(all))) => {
+                self.hosts[h].given = Some(all);
+                self.show(Show::Control);
+            }
             (Asked::LibraryAfter(after), got) => {
                 self.hosts[h].library_short = matches!(&got, Err(no) if no.code == nova_model::NoCode::Invalid);
                 self.older_library_came(h, after, if let Ok(Got::Library(all)) = got { Some(all) } else { None });
@@ -1716,7 +1726,7 @@ impl Desk {
                 }
             }
             (Asked::Library, _) => _ = self.hosts[h].library.get_or_insert_default(),
-            (Asked::Spent | Asked::Logged, _) => {}
+            (Asked::Spent | Asked::Logged | Asked::Given, _) => {}
             // An older computer does not know these two, and then it does without.
             (Asked::Shelve(from, last), Ok(Got::Shelved(knows))) => self.knows_until(h, from, last, knows),
             (Asked::MadeSince(to), Ok(Got::Library(all))) => self.shelve(h, to, all),

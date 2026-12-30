@@ -22,6 +22,7 @@ mod listed;
 mod names;
 mod notice;
 mod opens;
+mod panels;
 mod plans;
 mod real;
 mod routines;

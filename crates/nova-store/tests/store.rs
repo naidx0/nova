@@ -2090,6 +2090,23 @@ fn how_often_a_sentence_was_given_is_known_by_day_for_four_weeks_and_then_as_a_s
     assert_eq!(given(&mut store, 0), [(0, 4), (today - 27, 1), (today - 1, 1), (today, 4)], "the sum grows");
     let all = store.write(Keep::Soon, |w| w.given(ids[0])).unwrap().0;
     assert_eq!(all[1], (0, "b".into(), 1), "each agent has its own");
+    // Asked for all at once: the last four weeks, by folder, and nothing of what was forgotten.
+    let [shop, lost] = [MemoryId::new(), MemoryId::new()];
+    store
+        .write(Keep::Soon, |w| {
+            for (id, words) in [(shop, "Mint is out"), (lost, "Black tea sells")] {
+                w.put_memory(Memory::new(id, words.into(), Some("/shop".into()), None, w.now))?;
+                w.gave(id, today, "b")?;
+            }
+            w.gave(shop, today, "a")?;
+            w.delete_memory(lost)
+        })
+        .unwrap();
+    let mut all = store.finder().unwrap().given(today).unwrap();
+    all.of.sort_unstable_by_key(|it| it.1);
+    assert_eq!(all.of, [(shop, 2), (ids[0], 6)]);
+    let days: Vec<_> = all.days.iter().map(|it| (it.folder.as_deref(), it.day, it.times)).collect();
+    assert_eq!(days, [(None, today - 27, 1), (None, today - 1, 1), (None, today, 4), (Some("/shop"), today, 2)]);
     // A folder's sentence leaves no row behind, and so no numbers either.
     let id = MemoryId::new();
     store

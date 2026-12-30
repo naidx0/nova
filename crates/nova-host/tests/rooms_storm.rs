@@ -312,9 +312,10 @@ fn get_kind(get: &Get) -> usize {
         Get::Showed { .. } => 30,
         Get::LibraryAfter(..) => 31,
         Get::Renew(_) => 32,
+        Get::Given => 33,
     }
 }
-const GETS: usize = 33;
+const GETS: usize = 34;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -356,6 +357,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
         29 => Get::Seen { thing: own, item: ItemId(id) },
         32 => Get::Renew("pretend".into()),
+        33 => Get::Given,
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

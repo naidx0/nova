@@ -75,6 +75,8 @@ pub struct Engine {
     pub paces: Vec<nova_model::health::Pace>,
     /// The newest first.
     pub made: Vec<Piece>,
+    /// How often sessions were given what it remembers. None: it is from before one could ask for that.
+    pub times: Option<Given>,
     pub spent: Vec<nova_model::health::Spending>,
     pub logged: nova_model::health::Logged,
     pub takes: Vec<nova_model::health::Takes>,
@@ -205,6 +207,7 @@ impl Engine {
             full: false,
             paces: vec![],
             made: vec![],
+            times: Some(Given::default()),
             spent: vec![],
             logged: nova_model::health::Logged { read: 100, ..Default::default() },
             takes: vec![],
@@ -647,6 +650,14 @@ impl Engine {
                     Get::Takes { .. } => Got::Takes(self.takes.clone()),
                     Get::Prints { .. } => Got::Prints { text: String::new(), had: 0, over: true },
                     Get::Library => Got::Library(self.made.iter().take(LIBRARY).cloned().collect()),
+                    Get::Given => match &self.times {
+                        Some(all) => Got::Given(all.clone()),
+                        None => {
+                            let no = No { code: NoCode::Invalid, words: "Update Nova there.".into() };
+                            line.down.push_back(Down::Got { id, got: Err(no) });
+                            return true;
+                        }
+                    },
                     Get::LibraryAfter(..) if self.made_old => {
                         let no = No { code: NoCode::Invalid, words: "Update Nova there.".into() };
                         line.down.push_back(Down::Got { id, got: Err(no) });

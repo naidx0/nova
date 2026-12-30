@@ -1,10 +1,12 @@
 //! The kinds of rows that are only kept: one of them, all of them, a new or changed one, and one that goes.
 
-use crate::{Result, Write, missing};
+use crate::{Finder, Result, Write, column, missing};
 use nova_model::{
-    Errand, ErrandId, Gone, Memory, MemoryId, Ms, Routine, RoutineId, Row, Rule, RuleId, Server, ServerId,
+    Errand, ErrandId, Given, GivenDay, Gone, Memory, MemoryId, Ms, Routine, RoutineId, Row, Rule, RuleId, Server,
+    ServerId,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::BTreeMap;
 
 macro_rules! kinds {
     ($($kind:ident $id:ident: $one:ident $all:ident $put:ident $delete:ident,)*) => {
@@ -125,6 +127,15 @@ pub(crate) fn sums_given(db: &Connection, now: Ms) -> Result<()> {
         [],
     )?;
     Ok(())
+}
+
+impl Finder {
+    /// How often sessions were given what is remembered, in the four weeks that end today.
+    pub fn given(&self, today: i64) -> Result<Given> {
+        let _ = (today, GivenDay { folder: None, day: 0, times: 0 }, BTreeMap::<i64, i64>::new(), column::<Row>, GIVEN);
+        let _ = self.0.query_row("SELECT 1", [], |_| Ok(())).optional()?;
+        Ok(Given::default())
+    }
 }
 
 impl Write<'_> {

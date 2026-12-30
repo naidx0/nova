@@ -1579,6 +1579,7 @@ impl Host {
                 | Get::MadeSince(_)
                 | Get::Showed { .. }
                 | Get::LibraryAfter(..)
+                | Get::Given
                 | Get::Shelve { .. }
                 | Get::Inbox(_)
                 | Get::Renew(_)
@@ -1713,6 +1714,12 @@ impl Host {
             }
             Get::Logged { since } => {
                 tokio::task::spawn_blocking(move || give(host.logged(since).map(Got::Logged).map_err(failed)));
+            }
+            Get::Given => {
+                tokio::task::spawn_blocking(move || {
+                    let got = host.finds().and_then(|it| it.given(routines::day_here(nova_store::now())));
+                    give(got.map(Got::Given).map_err(failed));
+                });
             }
             Get::Takes { disk } => {
                 let here = self.core().windows.get(&window).is_some_and(|w| w.device.is_none());

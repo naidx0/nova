@@ -1,9 +1,12 @@
 //! What Nova knows as panels: one for each thing it is about, with what sessions were given most on it, and how much they were
 //! given on each of the last days.
 
-use crate::{Desk, Sentence, table::day_of, whence::Known};
-use nova_model::{MemoryId, tools::Given};
+use crate::{Asked, Desk, Sentence, table::day_of, whence::Known};
+use nova_model::{Get, Given, Memory, MemoryId, Ms};
 use std::{cmp::Reverse, collections::HashMap};
+
+/// So many sentences a computer has, when the last of them was used, and which day it was.
+pub(crate) type Stood = (usize, Ms, i64);
 
 /// Four weeks, today the last.
 pub const DAYS: usize = 28;
@@ -21,16 +24,34 @@ pub struct Panel {
 }
 
 impl Desk {
-    /// This computer has counted.
-    pub fn given_came(&mut self, h: usize, given: Given) {
-        if let Some(host) = self.hosts.get_mut(h) {
-            host.given = Some(given);
-        }
+    /// How it stands there, as long as the numbers of that were not asked for.
+    fn given_lacks(&self, h: usize) -> Option<Stood> {
+        let its = self.all::<Memory>().filter(|(_, at)| *at == h);
+        let today = day_of(self.now, self.ahead);
+        let now = its.fold((0, 0, today), |(n, last, _), (it, _)| (n + 1, last.max(it.used), today));
+        let asked = || self.asked.values().any(|(at, asked)| *at == h && matches!(asked, Asked::Given));
+        (self.hosts[h].given_of != Some(now) && !asked()).then_some(now)
     }
 
+    /// A session was given something since the numbers were asked for, or it is another day.
+    pub fn given_due(&self) -> bool {
+        self.own_here().into_iter().any(|h| self.given_lacks(h).is_some())
+    }
+
+    /// The person looks at it.
+    pub fn ask_given(&mut self) {
+        // Nobody asks yet.
+    }
+
+    /// What each computer of the person has counted.
+    fn counted(&self) -> impl Iterator<Item = &Given> {
+        (0..self.hosts.len()).filter(|h| self.counts(*h)).filter_map(|h| self.hosts[h].given.as_ref())
+    }
+
+    /// How often sessions were given each of these, on all computers together.
     fn times_given(&self) -> HashMap<MemoryId, u64> {
         let mut all = HashMap::new();
-        for (id, times) in self.hosts.iter().filter_map(|it| it.given.as_ref()).flat_map(|it| &it.of) {
+        for (id, times) in self.counted().flat_map(|it| &it.of) {
             *all.entry(*id).or_default() += times;
         }
         all
@@ -71,7 +92,7 @@ impl Desk {
             panel.used = panel.rows.iter().map(given).sum();
         }
         let today = day_of(self.now, self.ahead);
-        for it in self.hosts.iter().filter_map(|it| it.given.as_ref()).flat_map(|it| &it.days) {
+        for it in self.counted().flat_map(|it| &it.days) {
             let of = it.folder.as_deref().map_or(Known::You, |it| Known::Project(self.project_name(it).to_owned()));
             let day = usize::try_from(it.day - today + DAYS as i64 - 1).ok().filter(|day| *day < DAYS);
             if let Some((panel, day)) = all.iter_mut().find(|it| it.of == of).zip(day) {
