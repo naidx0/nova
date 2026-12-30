@@ -2,8 +2,10 @@
 
 #![allow(dead_code, clippy::unwrap_used)]
 
+#[path = "../../examples/small/makes.rs"]
+mod makes;
+
 use nova_setup::PROGRAM;
-use rune_update::delta::{DiffOptions, create_patch};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -69,7 +71,7 @@ pub fn folder(at: &Path, bytes: &[u8]) -> PathBuf {
 
 /// The small file from one folder to another. From an empty one it is all of it, packed.
 pub fn small(from: &Path, to: &Path, file: &Path) -> Vec<u8> {
-    create_patch(from, to, file, &DiffOptions::default()).unwrap();
+    makes::makes(from, to, file).unwrap();
     let bytes = fs::read(file).unwrap();
     fs::remove_file(file).unwrap();
     bytes

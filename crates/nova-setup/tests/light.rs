@@ -41,9 +41,9 @@ unsafe impl GlobalAlloc for Counts {
 #[global_allocator]
 static COUNTS: Counts = Counts;
 
-/// Forty megabytes, a fourth of the real one, of which most cannot be packed.
+/// Twenty megabytes, of which most cannot be packed.
 fn program(version: &str) -> Vec<u8> {
-    let mut it = [made::noise(30_000_000, 1), vec![7; 10_000_000]].concat();
+    let mut it = [made::noise(15_000_000, 1), vec![7; 5_000_000]].concat();
     it[5_000_000..5_001_000]
         .copy_from_slice(&made::noise(1000, version.len() as u64 + u64::from(version.as_bytes()[2])));
     it.extend(Trial::note(version));
@@ -99,7 +99,7 @@ fn costs(changed: bool, packed: bool, held: usize, writes: u64) {
     MOST.store(before, Relaxed);
     assert_eq!(source.look(&home, &get, &|_: Duration| ()), Ok(Some(Version(0, 3, 0))));
     let most = MOST.load(Relaxed) - before;
-    assert!(most < held, "{most} bytes were held for a program of forty million");
+    assert!(most < held, "{most} bytes were held for a program of twenty million");
     if let Some(wrote) = wrote {
         let wrote = written().unwrap() - wrote;
         assert!(wrote < writes, "{wrote} bytes were written");
@@ -110,15 +110,15 @@ fn costs(changed: bool, packed: bool, held: usize, writes: u64) {
 /// All of a program was in memory while its file was put in its place, and all of it was written twice.
 #[test]
 fn a_program_that_came_is_not_held_in_memory_and_written_once() {
-    costs(false, false, 2_000_000, 42_000_000);
+    costs(false, false, 2_000_000, 21_000_000);
 }
 
 #[test]
 fn a_packed_one_is_opened_piece_by_piece() {
-    costs(false, true, 14_000_000, 42_000_000 + 31_000_000);
+    costs(false, true, 10_000_000, 21_000_000 + 16_000_000);
 }
 
 #[test]
 fn so_is_one_that_is_made_of_what_changed() {
-    costs(true, true, 14_000_000, 42_000_000);
+    costs(true, true, 10_000_000, 21_000_000);
 }

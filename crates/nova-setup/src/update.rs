@@ -7,11 +7,15 @@
 //! 5f0c...e1
 //! {"version":"0.3.0","made":1766400000,"files":[{"system":"windows-x86_64","name":"Nova-0.3.0.exe","size":1,"sha256":"..."}]}
 //! ```
+//!
+//! Beside `files` stands `small`: files that make the very same programs of less, of what changed since a version or of all of it
+//! packed. Each entry has also `whole`, the sum of the finished program, and `from`, the version that has to lie here, by the
+//! name of its folder. The smallest that fits is fetched, and when it does not work, for whatever reason, the next larger one. The
+//! raw file is the last of them. Nova 0.0.10 and those before it know only `files`, so those stay as they are.
 
-use crate::{Home, Places, Version, system, trial::step};
+use crate::{Home, Places, Version, now::summed, opens, system, trial::step, whole};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     cell::Cell,
     fmt,
@@ -43,6 +47,10 @@ const PAUSE: Duration = Duration::from_millis(400);
 
 /// So often it asks again when the line breaks and nothing more comes, after a second, then two, four and so on.
 const AGAIN: u32 = 6;
+/// So often a small file may bring nothing while the list does come. Then it is the next larger one's turn.
+const STUCK: u32 = 3;
+/// With less room than this a disk is full.
+const LEAST: u64 = 16 << 20;
 
 /// How much the next request fetches, after one that brought `came` in `took`.
 fn next(came: u64, took: Duration) -> u64 {
@@ -67,6 +75,39 @@ pub struct List {
     pub files: Vec<Entry>,
 }
 
+/// What the same list says beside its files, and an older Nova passes over: what makes the same programs of less.
+#[derive(Deserialize)]
+struct Beside {
+    #[serde(default)]
+    small: Smalls,
+}
+
+/// A file with what changed since another version, or with all of this one, packed.
+#[derive(Debug, Deserialize)]
+struct Small {
+    #[serde(flatten)]
+    file: Entry,
+    /// The version that it changes, by the name of its folder. Nothing when it needs none.
+    #[serde(default)]
+    from: Option<String>,
+    /// The sum of the finished program: [`whole`]. But for a Mac it is that of the raw file.
+    whole: String,
+}
+
+/// Those that this Nova understands. The list of a later one may say more.
+#[derive(Debug, Default)]
+struct Smalls(Vec<Small>);
+
+impl<'de> Deserialize<'de> for Smalls {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let all = match serde_json::Value::deserialize(from)? {
+            serde_json::Value::Array(all) => all,
+            _ => vec![],
+        };
+        Ok(Self(all.into_iter().filter_map(|it| serde_json::from_value(it).ok()).collect()))
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Entry {
     /// As in `SYSTEM`.
@@ -75,6 +116,18 @@ pub struct Entry {
     pub name: String,
     pub size: u64,
     pub sha256: String,
+}
+
+impl Entry {
+    /// A plain name, a size that a program can have, and a sum.
+    fn is_right(&self) -> bool {
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
+        !self.name.is_empty()
+            && self.name.bytes().all(plain)
+            && !self.name.starts_with('.')
+            && (1..=PROGRAM).contains(&self.size)
+            && bytes::<32>(&self.sha256).is_some()
+    }
 }
 
 pub const SYSTEM: &str = if cfg!(all(windows, target_arch = "x86_64")) {
@@ -158,20 +211,25 @@ impl Source {
 
     /// Checks the signature first. Nothing in a list is looked at before that.
     pub fn list(&self, text: &[u8], now: SystemTime) -> Result<List, No> {
+        self.lists(text, now).map(|it| it.0)
+    }
+
+    fn lists(&self, text: &[u8], now: SystemTime) -> Result<(List, Vec<Small>), No> {
         let end = text.iter().position(|b| *b == b'\n').ok_or(No::Signature)?;
         let (signature, list) = (&text[..end], &text[end + 1..]);
         let key = VerifyingKey::from_bytes(&self.key).map_err(|_| No::Signature)?;
         let signature = std::str::from_utf8(signature).ok().and_then(bytes::<64>).ok_or(No::Signature)?;
         key.verify_strict(&[FOR, list].concat(), &Signature::from_bytes(&signature)).map_err(|_| No::Signature)?;
+        let small = serde_json::from_slice(list).map_or_else(|_| vec![], |it: Beside| it.small.0);
         let list: List = serde_json::from_slice(list).map_err(|_| No::Garbled)?;
         let now = now.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        if list.made > now + AHEAD { Err(No::Later) } else { Ok(list) }
+        if list.made > now + AHEAD { Err(No::Later) } else { Ok((list, small)) }
     }
 
     /// Looks once. When there is a newer version, fetches it slowly and puts it beside the one that runs. Gives the
     /// version that is ready, or nothing when this is the newest.
     pub fn look(&self, home: &Home, get: Get, pause: &dyn Fn(Duration)) -> Result<Option<Version>, No> {
-        self.once(home, get, pause, &|_, _| ())
+        self.once(home, get, pause, &|_, _| (), &Cell::new(0))
     }
 
     /// The same, and goes on soon after a break. `comes` hears which version is on its way, and how much of it is here, in
@@ -184,19 +242,27 @@ impl Source {
         comes: &dyn Fn(Version, u8),
     ) -> Result<Option<Version>, No> {
         let begun = Cell::new(false);
-        let (mut most, mut waits) = (0, 0);
+        let stuck = Cell::new(0);
+        let (mut had, mut waits) = (0, 0);
         loop {
-            let looked = self.once(home, get, pause, &|version, part| {
-                begun.set(true);
-                comes(version, part);
-            });
+            let looked = self.once(
+                home,
+                get,
+                pause,
+                &|version, part| {
+                    begun.set(true);
+                    comes(version, part);
+                },
+                &stuck,
+            );
             // Whoever reaches nobody at all hears so at once.
             if !begun.get() || !matches!(looked, Err(No::Away(_))) {
                 return looked;
             }
             let have = home.fetched();
-            if have > most {
-                (most, waits) = (have, 0);
+            // Less than before, when it went on with another file.
+            if have != had {
+                (had, waits) = (have, 0);
             }
             if waits == AGAIN {
                 return looked;
@@ -212,6 +278,7 @@ impl Source {
         get: Get,
         pause: &dyn Fn(Duration),
         comes: &dyn Fn(Version, u8),
+        stuck: &Cell<u32>,
     ) -> Result<Option<Version>, No> {
         if !home.looks() {
             return Ok(None);
@@ -222,7 +289,7 @@ impl Source {
         if text.len() as u64 > LIST {
             return Err(No::Endless);
         }
-        let list = self.list(&text, SystemTime::now())?;
+        let (list, small) = self.lists(&text, SystemTime::now())?;
         let version: Version = list.version.parse().map_err(|()| No::Garbled)?;
         let now = home.now().map_err(disk)?;
         let mine = now.now.ok_or(No::Disk("Nova is not in its place".into()))?.version;
@@ -235,31 +302,80 @@ impl Source {
         if now.ready.is_some_and(|ready| ready.version >= version) {
             return Ok(now.ready.map(|ready| ready.version));
         }
-        let Some(file) = list.files.iter().find(|f| f.system == SYSTEM) else { return Ok(None) };
-        let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
-        let sum = bytes::<32>(&file.sha256).ok_or(No::Garbled)?;
-        if file.name.is_empty()
-            || !file.name.bytes().all(plain)
-            || file.name.starts_with('.')
-            || file.size == 0
-            || file.size > PROGRAM
-        {
-            return Err(No::Garbled);
+        let Some(raw) = list.files.iter().find(|f| f.system == SYSTEM) else { return Ok(None) };
+        let ways = ways(home, &small, raw)?;
+        // An earlier look brought it to its place and could not say so any more.
+        if let Some(there) = home.has(version, &ways) {
+            return kept(home, version, &there);
         }
-        let part = home.fetch(&file.sha256).map_err(disk)?;
+        // What is begun goes on, or a small file that does not work would come again and again and throw away what came since.
+        let begun = ways.iter().rposition(|it| home.places.root.join("fetch").join(&it.file.sha256).exists());
+        let mut next = begun.unwrap_or(0);
+        loop {
+            let way = &ways[next];
+            let part = home.fetch(&way.file.sha256).map_err(disk)?;
+            if next > 0 {
+                OpenOptions::new().create(true).append(true).open(&part).map_err(disk)?;
+            }
+            let had = home.fetched();
+            let why = match self.takes(home, version, way, &part, get, pause, comes) {
+                Ok(None) => return Ok(None),
+                Ok(Some(program)) => return kept(home, version, &program),
+                Err(why) => why,
+            };
+            if home.fetched() != had {
+                stuck.set(0);
+            }
+            next = match why {
+                why if next + 1 == ways.len() => return Err(why),
+                // The list came a moment ago, so somebody is there. Once or twice says nothing against the file.
+                No::Away(why) if !never(&why) && stuck.replace(stuck.get() + 1) + 1 < STUCK => {
+                    return Err(No::Away(why));
+                }
+                No::Full => match fits(system::room(&home.places.root), home.fetched(), raw.size) {
+                    // It asks for the least room: nothing is made of it.
+                    true => ways.len() - 1,
+                    false => return Err(No::Full),
+                },
+                _ => next + 1,
+            };
+            stuck.set(0);
+        }
+    }
+
+    /// Fetches one file and makes the finished program of it. Nothing when the person said no meanwhile.
+    #[allow(clippy::too_many_arguments)]
+    fn takes(
+        &self,
+        home: &Home,
+        version: Version,
+        way: &Way,
+        part: &Path,
+        get: Get,
+        pause: &dyn Fn(Duration),
+        comes: &dyn Fn(Version, u8),
+    ) -> Result<Option<PathBuf>, No> {
+        let file = way.file;
         let here = |have: u64| comes(version, u8::try_from(have * 100 / file.size).unwrap_or(100));
-        if !self.fetch(home, version, file, &part, get, pause, &here)? {
+        if !self.fetch(home, version, file, part, get, pause, &here)? {
             return Ok(None);
         }
-        // In small pieces: all of it at once was held until the new one was ready.
-        let mut came = Sha256::new();
-        let size = File::open(&part).and_then(|mut it| io::copy(&mut it, &mut Counts(&mut came))).map_err(disk)?;
-        if size != file.size || came.finalize()[..] != sum {
-            fs::remove_file(&part).map_err(disk)?;
+        let is = |sum: &str, made: io::Result<[u8; 32]>| made.map(|it| Some(it) == bytes(sum)).map_err(disk);
+        if fs::metadata(part).map_err(disk)?.len() != file.size || !is(&file.sha256, summed(part))? {
+            fs::remove_file(part).map_err(disk)?;
             return Err(No::Other);
         }
-        home.keep(version, &part).map_err(disk)?;
-        Ok(home.looks().then_some(version))
+        let Some((from, whole_)) = &way.small else { return system::unpack(part).map(Some).map_err(disk) };
+        let to = part.with_extension("open");
+        let made = opens(part, from.as_deref().unwrap_or(part), &to);
+        let program = to.join(system::PROGRAM);
+        if made.is_ok() && is(whole_, whole(&program))? {
+            return Ok(Some(program));
+        }
+        // What wrote it says only in words why it could not.
+        let full = system::room(&home.places.root).is_some_and(|it| it < LEAST);
+        system::remove(&to).map_err(disk)?;
+        Err(if made.is_err() && full { No::Full } else { No::Other })
     }
 
     /// Where a file of this version lies. In the folder of the newest one the rest of it could be of another version, when one
@@ -354,21 +470,66 @@ impl Source {
     }
 }
 
-/// Counts what is written to it.
-struct Counts<'a>(&'a mut Sha256);
+/// One file that a new version can be made of.
+struct Way<'a> {
+    file: &'a Entry,
+    /// Of a small one: the folder with the version that it changes, if it needs one, and the sum of the finished program.
+    small: Option<(Option<PathBuf>, &'a str)>,
+}
 
-impl Write for Counts<'_> {
-    fn write(&mut self, some: &[u8]) -> io::Result<usize> {
-        self.0.update(some);
-        Ok(some.len())
+/// The files that would do here, the smallest first. The raw one is the last, and needs nothing but itself.
+fn ways<'a>(home: &Home, small: &'a [Small], raw: &'a Entry) -> Result<Vec<Way<'a>>, No> {
+    if !raw.is_right() {
+        return Err(No::Garbled);
     }
+    let mut ways = vec![];
+    // A Mac's raw file is packed, so its sum is not that of the finished program.
+    let whole = |it: &'a Small| if cfg!(target_os = "macos") { &it.whole } else { &raw.sha256 };
+    for it in small.iter().filter(|it| it.file.system == SYSTEM && it.file.is_right() && it.file.size < raw.size) {
+        let from = match &it.from {
+            None => None,
+            Some(from) => {
+                let Some(id) = home.all().into_iter().find(|id| id.to_string() == *from) else { continue };
+                home.program(id).parent().map(Into::into)
+            }
+        };
+        ways.push(Way { file: &it.file, small: Some((from, whole(it))) });
+    }
+    ways.sort_by_key(|it| it.file.size);
+    ways.push(Way { file: raw, small: None });
+    Ok(ways)
+}
 
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+/// Whether the server said no for good. Asked again it says the same, but for those that mean "later".
+fn never(why: &str) -> bool {
+    let said = why.strip_prefix("the server says ").and_then(|it| it.parse().ok());
+    said.is_some_and(|it: u16| (400..500).contains(&it) && ![408, 425, 429].contains(&it))
+}
+
+/// Whether the raw file has room where a small one had too little, once that one is gone. On a Mac it is packed too, and asks
+/// for more.
+fn fits(room: Option<u64>, small: u64, raw: u64) -> bool {
+    cfg!(not(target_os = "macos")) && room.is_some_and(|it| it.saturating_add(small) > raw.saturating_add(LEAST))
+}
+
+fn kept(home: &Home, version: Version, program: &Path) -> Result<Option<Version>, No> {
+    if !home.keep(version, program).map_err(disk)? {
+        return Err(No::Away("it was cleared away while it got ready".into()));
     }
+    // What is still open goes with the next one.
+    let _ = home.fetch("");
+    Ok(home.looks().then_some(version))
 }
 
 impl Home {
+    /// The program of this version that lies in its place already and is whole.
+    fn has(&self, version: Version, ways: &[Way]) -> Option<PathBuf> {
+        let raw = ways.last().filter(|_| cfg!(not(target_os = "macos"))).map(|it| &*it.file.sha256);
+        let sum = bytes(ways.iter().find_map(|it| it.small.as_ref().map(|it| it.1)).or(raw)?)?;
+        let there = self.all().into_iter().filter(|it| it.version == version).map(|it| self.program(it));
+        there.into_iter().find(|it| whole(it).is_ok_and(|it| it == sum))
+    }
+
     /// Where the start of a file waits for the rest. Those of other files go.
     fn fetch(&self, sum: &str) -> io::Result<PathBuf> {
         let folder = self.places.root.join("fetch");

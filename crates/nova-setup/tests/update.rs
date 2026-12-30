@@ -521,14 +521,14 @@ fn the_file_comes_from_the_folder_of_its_own_version() {
 
 /// The version that is installed in the tests of small files: half of it cannot be packed.
 fn before() -> Vec<u8> {
-    [made::noise(2_000_000, 1), vec![7; 1_500_000], Trial::note("0.2.0")].concat()
+    [made::noise(1_200_000, 1), vec![7; 800_000], Trial::note("0.2.0")].concat()
 }
 
 /// The one after it: some of it is different, and some of it lies elsewhere.
 fn after() -> Vec<u8> {
     let mut it = before();
     it[100_000..101_000].copy_from_slice(&made::noise(1000, 2));
-    it.splice(1_500_000..1_500_000, made::noise(64, 3));
+    it.splice(900_000..900_000, made::noise(64, 3));
     it.truncate(it.len() - Trial::note("0.2.0").len());
     [it, Trial::note("0.3.0")].concat()
 }
@@ -644,29 +644,35 @@ fn who_has_another_version_gets_all_of_it_packed() {
         let line = Line::new(&[]);
         assert_eq!(t.source.look(&t.home, &|url, part| line.get(url, part), &|_| ()), Ok(Some(Version(0, 3, 0))));
         assert_eq!(t.asked_for(), [PACKED], "{other}");
-        assert!(line.came.get() < 2_100_000, "{} bytes came for what is 3.5 MB raw", line.came.get());
+        assert!(line.came.get() < 1_300_000, "{} bytes came for what is 2 MB raw", line.came.get());
         t.has_it(other);
     }
 }
+
+/// One byte of it is another one.
+fn rots(t: &Try, name: &str) {
+    let file = t.files.join(name);
+    let mut bytes = fs::read(&file).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    fs::write(file, bytes).unwrap();
+}
+
+/// What breaks, and how.
+type Breaks<'a> = &'a dyn Fn(&Try, &mut Vec<serde_json::Value>);
 
 /// Each way in which a small file can fail, and what is asked for then. The person hears of none.
 #[test]
 fn when_a_small_file_fails_the_next_larger_one_brings_the_new_version() {
     let goes = |t: &Try, name: &str| fs::remove_file(t.files.join(name)).unwrap();
-    let rots = |t: &Try, name: &str| {
-        let file = t.files.join(name);
-        let mut bytes = fs::read(&file).unwrap();
-        let middle = bytes.len() / 2;
-        bytes[middle] ^= 1;
-        fs::write(file, bytes).unwrap();
-    };
     // Signed as it is, and yet it makes nothing, or something else.
     fn instead(t: &Try, small: &mut serde_json::Value, bytes: &[u8]) {
         fs::write(t.files.join(small["name"].as_str().unwrap()), bytes).unwrap();
         small["size"] = bytes.len().into();
         small["sha256"] = hex(&Sha256::digest(bytes)).into();
     }
-    let all: [(&str, &[(&str, u64)], &dyn Fn(&Try, &mut Vec<serde_json::Value>), &[&str]); 10] = [
+    #[allow(clippy::type_complexity)]
+    let all: [(&str, &[(&str, u64)], Breaks, &[&str]); 10] = [
         ("no patch lies there", &[], &|t, _| goes(t, CHANGED), &[CHANGED, PACKED]),
         (
             "no small file lies there",
@@ -677,7 +683,7 @@ fn when_a_small_file_fails_the_next_larger_one_brings_the_new_version() {
         ("the patch is not what was signed", &[], &|t, _| rots(t, CHANGED), &[CHANGED, PACKED]),
         ("both are not", &[], &|t, _| [CHANGED, PACKED].iter().for_each(|it| rots(t, it)), &[CHANGED, PACKED, RAW]),
         ("the patch never comes to its end", &[(CHANGED, 900)], &|_, _| (), &[CHANGED, PACKED]),
-        ("no small file does", &[(CHANGED, 900), (PACKED, 1_200_000)], &|_, _| (), &[CHANGED, PACKED, RAW]),
+        ("no small file does", &[(CHANGED, 900), (PACKED, 700_000)], &|_, _| (), &[CHANGED, PACKED, RAW]),
         ("the patch is none", &[], &|t, small| instead(t, &mut small[1], b"nonsense"), &[CHANGED, PACKED]),
         (
             "the patch makes another program",
@@ -741,7 +747,7 @@ fn a_break_in_a_small_file_is_no_reason_for_a_larger_one() {
 /// Else each look would begin with the small file that does not work, and throw away what came of the larger one.
 #[test]
 fn what_is_begun_of_a_larger_file_goes_on_there() {
-    let t = Try::small(|t, _| fs::write(t.files.join(CHANGED), "rot").unwrap());
+    let t = Try::small(|t, _| rots(t, CHANGED));
     let line = Line::new(&[(PACKED, 700_000)]);
     let once = |line: &Line| t.source.look(&t.home, &|url, part| line.get(url, part), &|_| ());
     assert!(matches!(once(&line), Err(No::Away(_))));

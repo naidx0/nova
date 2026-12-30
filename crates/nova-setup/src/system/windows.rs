@@ -1,7 +1,11 @@
-use crate::{Made, Places, Version, now::patient, now::whole};
+use crate::{
+    Made, Places, Version,
+    now::{patient, taken},
+};
 use std::{
     ffi::OsString,
-    fs, io,
+    fs::{self, File, OpenOptions},
+    io,
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
         process::CommandExt,
@@ -13,7 +17,7 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, HWND, LPARAM, WPARAM},
-        Storage::EnhancedStorage::PKEY_AppUserModel_ID,
+        Storage::{EnhancedStorage::PKEY_AppUserModel_ID, FileSystem::GetDiskFreeSpaceExW},
         System::{
             Com::{
                 CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -80,8 +84,29 @@ pub fn unpack(file: &Path) -> io::Result<PathBuf> {
 
 /// Only the bytes: a copy by the system would carry along the mark "came from the internet", and the system would ask
 /// again about what the person has just allowed.
-pub fn copy(_: &Path, bytes: &[u8], to: &Path) -> io::Result<()> {
-    whole(to, bytes)
+pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    let part = to.with_extension("part");
+    taken(File::open(from)?, &part)?;
+    patient(|| fs::rename(&part, to))
+}
+
+/// A program that Nova itself fetched or made goes to its place: it is on the disk before it has its name there.
+pub fn moves(from: &Path, to: &Path) -> io::Result<()> {
+    OpenOptions::new().write(true).open(from)?.sync_all()?;
+    patient(|| fs::rename(from, to))
+}
+
+/// Nothing here says of a file that it runs but its name.
+pub fn runs(_: &fs::Metadata) -> bool {
+    false
+}
+
+/// How many bytes this person may still write to the disk that has this folder.
+pub fn room(folder: &Path) -> Option<u64> {
+    let mut free = 0;
+    // SAFETY: a text that ends with a zero, and a number that lives longer than the call.
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(folder), Some(&raw mut free), None, None) }.ok()?;
+    Some(free)
 }
 
 /// Makes `to` the same program, in one step. Fails while the one that is there runs.
@@ -90,13 +115,15 @@ pub fn same(program: &Path, to: &Path) -> io::Result<()> {
     remove(&part)?;
     // Two names for one file take the space of one.
     if fs::hard_link(program, &part).is_err() {
-        return whole(to, &fs::read(program)?);
+        return copy(program, to);
     }
     fs::rename(&part, to)
 }
 
+/// A program, or the folder that one was made in.
 pub fn remove(program: &Path) -> io::Result<()> {
-    fs::remove_file(program).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+    let gone = if program.is_dir() { fs::remove_dir_all(program) } else { fs::remove_file(program) };
+    gone.or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
 }
 
 /// Windows and pins with this name are one program, whichever version is open.
