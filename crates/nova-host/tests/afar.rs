@@ -1769,9 +1769,12 @@ async fn a_storm_loses_no_helper_and_starts_none_twice() {
     }
     let told = it.told(1);
     for n in 0..ALL {
-        assert_eq!(told.matches(&format!("Begins {n} /")).count(), 1, "helper {n} was told its words once: {told}");
         let row = here.iter().find(|it| it.name == format!("Helper {n}")).unwrap();
-        let is = if row.mark == Mark::Stopped { [0, 1] } else { [1, 0] };
+        let cut = row.mark == Mark::Stopped;
+        // The engine can end when its program runs and has not got the words yet. Then it is cut off, and that is said.
+        let heard = told.matches(&format!("Begins {n} /")).count();
+        assert!(heard == 1 || heard == 0 && cut, "helper {n} was told its words {heard} times: {told}");
+        let is = if cut { [0, 1] } else { [1, 0] };
         assert_eq!(ends(&near, n), is, "what came of helper {n} came once: {:?}", came(&near, it.boss));
     }
 }
