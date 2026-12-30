@@ -4,6 +4,7 @@ use nova_desk::{Desk, View};
 use nova_model::ThingId;
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton};
 
+use crate::control::came::tests::pulled::Film;
 use crate::terminal::tests::shell;
 use crate::tests::Screen;
 
@@ -209,4 +210,65 @@ fn at_480_the_list_comes_for_a_tab_too() {
     assert_eq!(s.says(".gives-to"), "Give to Till");
     lets_go(&mut s, to);
     assert_eq!((s.all(".left.over").len(), files(&s, all[0])), (0, 1));
+}
+
+/// Out of the row it is the same small card as a letter, beside the hand, with its whole name: over the talk, over the list
+/// where nobody takes it, and at each edge of the window. In the row it is a tab again.
+#[test]
+fn out_of_the_row_a_tab_is_a_card_beside_the_hand() {
+    let (mut s, all) = sessions(&["Till", "The receipt is one cent off"]);
+    s.window.ui.set_viewport(480.0, 900.0, 1.0);
+    s.run(600.0);
+    let tab = tab_of(&s, all[1]);
+    let from = s.middle(tab);
+    s.carries(from, (200.0, 300.0));
+    let card = |s: &mut Screen| {
+        let it = s.one(".carried");
+        (s.rect(it), s.says(".carried .gives-what > .fades:not(.gives-to)"))
+    };
+    for at in [(200.0, 300.0), (14.0, 300.0), (470.0, 300.0), (200.0, 890.0)] {
+        moves_to(&mut s, at);
+        moves_to(&mut s, at);
+        let ([x, y, w, h], name) = card(&mut s);
+        assert_eq!(name, "The receipt is one cent off", "{at:?}");
+        assert!(x >= 0.0 && y >= 0.0 && x + w <= 480.0 && y + h <= 900.0, "{at:?}: {:?}", [x, y, w, h]);
+        let beside = x > at.0 || y > at.1 || x + w < at.0 || y + h < at.1;
+        assert!(beside || at.0 > 400.0 || at.1 > 850.0, "one sees what is under the hand at {at:?}");
+    }
+    moves_to(&mut s, from);
+    assert_eq!((s.all(".carried.in-row").len(), s.all(".carried.gives").len()), (1, 0));
+}
+
+/// `NOVA_PICTURES=<folder>`, Ultra black, 60 pictures for each second: a tab onto a session. At 480 the list comes at the
+/// left edge first.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_a_tab_onto_a_session() {
+    film((1440.0, 900.0));
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_a_tab_onto_a_session_at_480() {
+    film((480.0, 900.0));
+}
+
+fn film(size: (f32, f32)) {
+    let Some(mut film) = Film::new(&format!("27-drag-tab-{}-", size.0), size, 2) else { return };
+    let (mut s, all) = sessions(&["Receipt one cent off", "Berth in May", "Till on one page"]);
+    s.window.nova.act(|d| _ = d.set("frame", "black"));
+    film.begins(&mut s, "A tab onto a session");
+    let held = if size.0 < 640.0 { all[2] } else { all[1] };
+    let tab = tab_of(&s, held);
+    film.takes(&mut s, tab);
+    if size.0 < 640.0 {
+        film.moves(&mut s, (5.0, 420.0), 80);
+        film.runs(&mut s, 100);
+    }
+    let line = row_of(&s, all[0]);
+    let to = s.middle(line);
+    film.moves(&mut s, to, 90);
+    film.runs(&mut s, 44);
+    film.lets_go(&mut s, 150);
+    assert_eq!((files(&s, all[0]), way(&s)), (1, Some("Bring back")));
 }
