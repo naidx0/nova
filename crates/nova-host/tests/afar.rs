@@ -30,6 +30,8 @@ use tokio::{
 /// What of these computers meets the other pieces of Nova.
 mod folders;
 mod models;
+mod people;
+mod programs;
 
 /// The way from the first computer to the second. It can be cut, and mended.
 struct Wire {
@@ -217,6 +219,8 @@ struct Two {
     names: [String; 2],
     more: [Vec<Arc<dyn nova_agents::Agent>>; 2],
     hosts: [Option<Within>; 2],
+    /// The way into the first one, for guests.
+    comes: Option<mpsc::Sender<Accepted>>,
     boss: ThingId,
     space: WorkspaceId,
 }
@@ -257,6 +261,7 @@ impl Two {
             names: names.map(Into::into),
             more,
             hosts: [None, None],
+            comes: None,
             boss: ThingId::new(),
             space: WorkspaceId::new(),
         };
@@ -284,10 +289,13 @@ impl Two {
         if which == 1 {
             *self.wire.door.lock().unwrap() = Some(door);
         } else {
-            // Nobody comes in there, and the door stays open.
-            tokio::spawn(async move { door.closed().await });
+            self.comes = Some(door);
         }
         self.hosts[which] = Some(host);
+    }
+
+    async fn comes_in(&self, who: Accepted) -> bool {
+        self.comes.as_ref().unwrap().send(who).await.is_ok()
     }
 
     /// Ends one of them in the middle of whatever it does.

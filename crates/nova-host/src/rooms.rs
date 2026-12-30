@@ -847,7 +847,8 @@ fn called(
 /// what they cannot see by what becomes of a word.
 fn names(w: &Write, thing: ThingId, room: Option<&Room>, after: u64) -> Result<Vec<(Called, String)>> {
     let Some(room) = room else { return Ok(vec![]) };
-    let shared = came_after(w, thing, room.shared.clone(), after)?.into_iter().map(|it| (Called::Shared(it.id), it.name));
+    let shared =
+        came_after(w, thing, room.shared.clone(), after)?.into_iter().map(|it| (Called::Shared(it.id), it.name));
     let people =
         room.guests.iter().map(|g| &g.who).chain([&room.owner]).map(|it| (Called::Person(it.id), it.name.clone()));
     Ok(shared.chain(people).collect())

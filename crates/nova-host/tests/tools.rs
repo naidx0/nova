@@ -2795,7 +2795,8 @@ async fn show_says_what_a_page_is_made_of_when_it_is_asked_for() {
     assert!(said[0].contains("title `page`"), "it is told how to ask: {}", said[0]);
     let said = p.does(one, &tool("show", json!({"title": "page"}))).await;
     let kit = include_str!("../../nova-pages/src/kit/kit.css");
-    for part in ["group", "row", "sign", "card", "two", "three", "numbers", "number", "chip", "time", "tabs", "strong"] {
+    for part in ["group", "row", "sign", "card", "two", "three", "numbers", "number", "chip", "time", "tabs", "strong"]
+    {
         assert!(said[0].contains(part) && kit.contains(&format!(".{part}")), "{part}: {}", said[0]);
     }
     for word in ["data-bars", "data-lines", "data-curve", "data-tab", "data-say", "data-each", "nova.data"] {
