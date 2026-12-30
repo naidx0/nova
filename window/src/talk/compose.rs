@@ -5,7 +5,7 @@ use nova_desk::{Computer, Leads, Round, Shape, View, words};
 use nova_model::{Along, Answer, AskId, How, Letter, ThingId, begins_large, rooms::May, routines, tools::ROUTINE};
 use stencil_kit::MenuItem;
 use stencil_ui::input::FieldIdentity;
-use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ui};
+use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, PointerButton, ui};
 use stencil_window::system::OpenDialog;
 
 use super::ask::{self, Asked};
@@ -461,7 +461,9 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                 <div class="over-view glass" class:over-alone={!there} class:open={inbox || watched.is_some() || nova.is_open_in_box(thing)}>
                     <div class="over-in">
                         for it in watched.into_iter(), key = 0 { <div class="over-crew" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| it.glass(doc, at, nova, thing)}</div> }
-                        for _ in inbox.then_some(()), key = 1 { <div id={beside::host(thing)} class="over-crew over-inbox" exit={ExitTransition::class("bye")}></div> }
+                        // The right button is for its lines. Else the box asks too, at the same place, and that closes their menu.
+                        for _ in inbox.then_some(()), key = 1 { <div id={beside::host(thing)} class="over-crew over-inbox" exit={ExitTransition::class("bye")}
+                            on:pointerdown={|_: &mut Document, ev: &mut Event| if ev.button == PointerButton::Secondary { ev.stop() }}></div> }
                         <div class="over-slot"></div>
                     </div>
                 </div>

@@ -749,6 +749,7 @@ pub fn does(nova: &mut Nova, is: Is, does: DoTalk, says: &str) {
         page.passes(d, is);
         d.do_talks(ids, does, &says);
     });
+    nova.later(beside::keeps_keys);
 }
 
 /// The letters of this sender, one by one, or as one line again.

@@ -252,14 +252,14 @@ fn whole(nova: &mut Nova) {
 /// After a press in it that drew something anew the keys are for it still, unless one writes there.
 pub fn takes_keys(doc: &mut Document, _: &Nova) {
     if !writes(doc)
-        && doc.focused().is_none_or(|it| doc.closest(it, ".sheet").is_none())
+        && doc.focused().is_none_or(|it| doc.closest(it, ".sheet, .pop").is_none())
         && let Some(at) = small(doc)
     {
         doc.focus(at);
     }
 }
 
-/// The field in it is gone, and the keys with it: they are for the letter again.
+/// The field or the line in it is gone, and the keys with it: they are for the rest again.
 pub fn keeps_keys(doc: &mut Document, _: &Nova) {
     if doc.focused().is_none()
         && let Some(at) = small(doc)

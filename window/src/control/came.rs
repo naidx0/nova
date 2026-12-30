@@ -359,7 +359,12 @@ pub fn because(worth: bool, why: &str) -> String {
 pub fn judges(d: &Desk, id: Id) -> Vec<MenuItem> {
     let Some(it) = d.came().of(id).filter(|it| may_judge(it) && d.is_of(id).is_none()) else { return vec![] };
     let (worth, who) = (it.worth, it.who.clone());
-    let says = |worth, always| move |n: &mut Nova| change(n, |_, d| d.say_worth(id, worth, always));
+    let says = |worth, always| {
+        move |n: &mut Nova| {
+            change(n, |_, d| d.say_worth(id, worth, always));
+            n.later(beside::keeps_keys);
+        }
+    };
     let why = Some(&*it.why).filter(|it| !it.is_empty()).map(|why| MenuItem::section(because(worth, why)));
     let mut all: Vec<_> = why.into_iter().collect();
     all.push(if worth {

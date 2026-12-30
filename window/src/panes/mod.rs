@@ -422,10 +422,10 @@ fn host(doc: &mut Document, at: NodeId, key: Key, most: Option<f32>, all: &mut V
 fn focus(nova: &mut Nova, id: PaneId) {
     if nova.desk.tab().is_some_and(|t| t.at != id) {
         nova.act(|d| d.focus_pane(id));
-        // A press into words leaves it there: in a plan, or in what one says to a commit.
+        // A press into words leaves it there: in a plan, or in what one says to a commit. So does one that asked for a menu.
         nova.later(move |doc, _| {
-            let words = format!("#pane-{id} textarea, #pane-{id} input");
-            if doc.focused().is_none_or(|it| doc.closest(it, &words).is_none()) {
+            let there = format!("#pane-{id} textarea, #pane-{id} input, .pop");
+            if doc.focused().is_none_or(|it| doc.closest(it, &there).is_none()) {
                 hand(doc, Nova::focus_box);
             }
         });
