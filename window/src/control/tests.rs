@@ -720,15 +720,19 @@ fn settings_over_a_full_answer_keep_the_glass() {
     s.run(350.0);
     s.shot("settings-talk");
     // "Save some of the glass", and here it is deep: the talk behind is a tone, and no line of it is a shape.
-    let shot = s.image();
-    let [_, top, _, h] = s.rect(s.one(".set"));
-    let rows = top as usize + 24..(top + h) as usize - 24;
-    // Right of the longest name and left of the widest choice.
-    let range = rows.map(|y| shot.pixels[y * shot.width as usize + shot.width as usize / 2 + 50].0[1]);
-    let (low, high) = (range.clone().min().unwrap(), range.clone().max().unwrap());
-    let all: Vec<_> = range.collect();
-    let step = all.windows(2).map(|it| it[0].abs_diff(it[1])).max().unwrap();
-    assert!(step <= 1 && high - low <= 6 && high < 60, "from {low} to {high}, {step} in one pixel");
+    for amount in crate::glass_tests::AMOUNTS {
+        crate::glass_tests::lets_through(&mut s, amount);
+        s.run(100.0);
+        let shot = s.image();
+        let [_, top, _, h] = s.rect(s.one(".set"));
+        let rows = top as usize + 24..(top + h) as usize - 24;
+        // Right of the longest name and left of the widest choice.
+        let range = rows.map(|y| shot.pixels[y * shot.width as usize + shot.width as usize / 2 + 50].0[1]);
+        let (low, high) = (range.clone().min().unwrap(), range.clone().max().unwrap());
+        let all: Vec<_> = range.collect();
+        let step = all.windows(2).map(|it| it[0].abs_diff(it[1])).max().unwrap();
+        assert!(step <= 1 && high - low <= 6 && high < 60, "{amount:?}: from {low} to {high}, {step} in one pixel");
+    }
     let (fill, blur) = crate::glass_tests::glass(&s, s.one(".from-foot-ways"));
     assert!(fill < 1.0 && blur, "it is still glass: {fill}, {blur}");
 }

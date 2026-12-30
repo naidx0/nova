@@ -41,6 +41,15 @@ fn evening() -> crate::files::Seen {
 /// The three kinds: small pills, what one writes in and what opens, and where one reads for minutes.
 const KINDS: [(&str, &str); 3] = [("clear", "glass clear"), ("frost", "glass"), ("deep", "glass deep")];
 
+/// How much colour comes through what opens and through Settings is one value each. What has to hold does so with the amount of
+/// now and with one between that and 0.0.10, which let 0.32 of the light through where these let 0.04 and 0.16.
+pub const AMOUNTS: [(&str, &str); 2] = [("0.3", "0.3"), ("0.55", "1.35")];
+
+pub fn lets_through(s: &mut Screen, (frost, deep): (&str, &str)) {
+    let root = s.window.ui.root();
+    s.window.ui.style(root).var("--frost-colour", frost).var("--deep-colour", deep);
+}
+
 /// How light a grey is to the eye, from 0 to 100 (CIE L*).
 fn lightness(it: stencil_ui::color::Rgb8) -> f64 {
     let lit = |c: u8| {
@@ -256,7 +265,9 @@ fn an_empty_box_does_not_look_like_a_filled_one() {
 fn behind_what_opens_a_line_of_words_is_no_shape() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(900.0, 700.0, 1.0);
-    for (kind, class) in &KINDS[1..] {
+    let mut hues = vec![];
+    for (amount, (kind, class)) in AMOUNTS.into_iter().flat_map(|it| KINDS[1..].iter().map(move |kind| (it, kind))) {
+        lets_through(&mut s, amount);
         let (behind, rows) = sheet_of(&mut s, class);
         rows.iter().for_each(|it| s.window.ui.set_style(*it, "display: none"));
         // White lines of 11 on black, each 22 high.
@@ -268,14 +279,17 @@ fn behind_what_opens_a_line_of_words_is_no_shape() {
         let image = s.image();
         let all: Vec<_> = (250..450).map(|y| image.pixel(450, y).0[0]).collect();
         let (low, high) = (all.iter().min().unwrap(), all.iter().max().unwrap());
-        assert!(high - low <= 2, "{kind}: the lines stand from {low} to {high}");
+        assert!(high - low <= 2, "{kind}, {amount:?}: the lines stand from {low} to {high}");
         // And a colour is one.
         doc_background(&mut s, behind, "rgb(36 84 214)");
         let [r, _, b, _] = s.image().pixel(450, 350).0;
         let least = if *kind == "deep" { 3 } else { 12 };
         assert!(b >= r + least, "{kind}: blue comes through as {r} and {b}");
+        hues.push(b - r);
         s.window.ui.remove(behind);
     }
+    // One value says how much of it: the second amount has more of it on both kinds.
+    assert!(hues[2] > hues[0] + 5 && hues[3] > hues[1] + 5, "{hues:?}");
 }
 
 /// The quietest words of each kind over a white page: at rest, under the pointer and on the row that was chosen. And what is
@@ -286,7 +300,8 @@ fn quiet_words_are_read_over_white_on_each_kind_of_glass() {
     s.window.ui.set_viewport(900.0, 700.0, 1.0);
     let mut wrong = vec![];
     let mut ratios = String::new();
-    for (kind, class) in KINDS {
+    for (amount, (kind, class)) in AMOUNTS.into_iter().flat_map(|it| KINDS.map(|kind| (it, kind))) {
+        lets_through(&mut s, amount);
         let (behind, rows) = sheet_of(&mut s, class);
         for look in nova_desk::Ground::ALL {
             s.window.nova.act(|d| _ = d.set("frame", look.key()));
@@ -299,9 +314,9 @@ fn quiet_words_are_read_over_white_on_each_kind_of_glass() {
                 let paper = image.pixel((x + 60.0) as u32, (y + h / 2.0) as u32).rgb();
                 let ink = s.window.ui.node(row).style().computed.color(Property::Color).to_rgba8().rgb();
                 let is = ink.contrast(paper);
-                ratios.push_str(&format!("{kind}, {look:?}, {state}: {is:.2} on {paper:?}\n"));
+                ratios.push_str(&format!("{kind}, {amount:?}, {look:?}, {state}: {is:.2} on {paper:?}\n"));
                 if is < 4.5 {
-                    wrong.push(format!("{kind}, {look:?}, {state}: {ink:?} on {paper:?} has {is:.2}"));
+                    wrong.push(format!("{kind}, {amount:?}, {look:?}, {state}: {ink:?} on {paper:?} has {is:.2}"));
                 }
             }
             if kind == "clear" {
@@ -573,6 +588,17 @@ fn doc_background(s: &mut Screen, node: NodeId, paper: &str) {
     s.run(500.0);
 }
 
+/// The same with the amount between 0.0.10 and now, and then as it was.
+fn in_the_middle(s: &mut Screen, name: &str) {
+    for (amount, seen) in [(AMOUNTS[1], true), (AMOUNTS[0], false)] {
+        lets_through(s, amount);
+        s.run(100.0);
+        if seen {
+            s.still(name);
+        }
+    }
+}
+
 /// The same screens in every version, so that one can lay them side by side: `NOVA_PICTURES=<folder>`.
 #[test]
 #[ignore = "pictures to look at"]
@@ -627,6 +653,9 @@ fn pictures_of_the_kinds_of_glass() {
                 s.run(200.0);
             }
             shot(&mut s, name);
+            if name == "settings" {
+                in_the_middle(&mut s, &format!("{look}-{size}-settings-middle"));
+            }
             s.key(Key::Escape, Modifiers::default());
             s.run(500.0);
         }
@@ -647,6 +676,7 @@ fn pictures_of_the_kinds_of_glass() {
         s.press("#settings");
         s.run(600.0);
         shot(&mut s, "evening-settings");
+        in_the_middle(&mut s, &format!("{look}-{size}-evening-settings-middle"));
     }
 }
 
