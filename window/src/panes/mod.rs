@@ -620,7 +620,8 @@ fn head(
     if doc.state::<Buttons>(node).is_none() {
         doc.set_state(node, Buttons(0.0));
         doc.observe_size(node, |doc, node, room| {
-            doc.set_state(node, Buttons(room.w));
+            let wide = room.w / doc.current_zoom(node);
+            doc.set_state(node, Buttons(wide));
             clears(doc, node);
         });
     }

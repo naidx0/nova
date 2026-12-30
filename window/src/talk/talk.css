@@ -406,7 +406,7 @@
 .job .hop-all { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 6px; color: var(--words3); }
 .job .hop-all .ico { width: 13px; height: 13px; }
 /* Beside the one that helps its words end where the numbers do, and not the room around them. */
-.job-one > .hop-all { margin-right: -6px; }
+.job-one > .hop-all { padding-right: 0; }
 .job .hop-all:hover { color: var(--words); }
 .job-done, .job-asks { flex: none; white-space: pre; }
 /* When all are done their signs come together before the name. Nothing here moves but by its place, and only where one saw the

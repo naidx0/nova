@@ -8150,13 +8150,13 @@ fn what_stands_first_in_a_talk_leaves_the_buttons_their_room() {
                 let column = s.rect(s.all(".talk-row .answer")[1]);
                 assert!(under > column[0] + column[2] - 90.0, "{wide}: under them it ends at {under} in {column:?}");
             }
-            let scroll = s.one(".talk-scroll");
-            let (was, size) = (s.rect(row), s.window.ui.scroll_size(scroll));
+            let stand = |s: &Screen| s.all(".talk-row")[..3].iter().map(|it| s.rect(*it)).collect::<Vec<_>>();
+            let was = stand(&s);
             for by in [600.0, 100_000.0, -100_000.0] {
                 s.wheel(".talk-scroll", by);
                 s.run(400.0);
             }
-            assert_eq!((s.rect(s.all(".talk-row")[0]), s.window.ui.scroll_size(scroll)), (was, size), "{what} at {wide}");
+            assert_eq!(stand(&s), was, "{what} at {wide}: it and those under it stand where they stood");
         }
     }
 }

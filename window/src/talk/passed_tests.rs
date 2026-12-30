@@ -333,7 +333,9 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
 fn the_way_to_the_messages_of_a_helper_ends_with_the_numbers() {
     let (mut s, helper, other) = three();
     let here = thing(&s);
-    let mut all = busy_turn(helper, other);
+    // What stands first ends before the buttons in the corner, so something else does.
+    let mut all = vec![words("Good morning."), Body::Ended(Ended { why: Why::Done, ..Ended::default() })];
+    all.extend(busy_turn(helper, other));
     all.push(words("The voice works now."));
     all.push(Body::Ended(Ended { why: Why::Done, took: 248_000, ..Ended::default() }));
     hears_in(&mut s, here, all);
