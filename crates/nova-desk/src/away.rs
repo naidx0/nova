@@ -25,6 +25,7 @@ impl Desk {
     /// A window that is only open says nothing about that.
     pub fn somebody_is_here(&mut self) {
         self.uses_what_is_seen();
+        self.hands_are_here();
         let Some(nova) = self.nova().filter(|it| self.focus && self.in_sight().contains(&View::Thing(*it))) else {
             return;
         };

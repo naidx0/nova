@@ -81,6 +81,7 @@ mod taste;
 pub mod there;
 pub mod through;
 mod turns;
+mod unused;
 mod usage;
 mod uses;
 mod waits;
@@ -192,6 +193,8 @@ pub enum Show {
     Thing(ThingId),
     /// The tabs or the panes.
     Tabs,
+    /// What went by itself, see `Desk::tidied_line`.
+    Tidied,
     /// An edge between two panes was pulled, and nothing else is different. It comes with each movement of a hand.
     Edge,
     /// Exactly these rows of a thread. Do them in order.
@@ -642,6 +645,7 @@ pub struct Desk {
     /// Boxes to look at with the next `take`.
     unsent: BTreeSet<Uuid>,
     used: uses::Used,
+    hands: unused::Hands,
 }
 
 /// The first line of a computer's piece. A row stands on each line after it.
@@ -1378,6 +1382,7 @@ impl Desk {
                 self.hosts[h].makes |= a.busy() && !b.busy();
                 if b.settled && !a.settled {
                     self.show(Show::Over(thing));
+                    self.goes_soon(&b);
                     // It was put away elsewhere, or by Nova. Not when the person opened it after that: this is no news then.
                     let known = self.places.away.get(&thing) == Some(&b.put_away());
                     if matches!(b.kind, Kind::Page { .. } | Kind::Terminal { .. }) && !known {
@@ -1385,6 +1390,16 @@ impl Desk {
                         self.places.behind.remove(&thing);
                         self.places.take_out(&[thing], false);
                         self.begin_anew(was);
+                    }
+                }
+                if a.settled && !b.settled {
+                    self.is_there_again(thing);
+                }
+                if a.tidied != b.tidied {
+                    self.stale = true;
+                    self.show(Show::Tidied);
+                    if b.settled && !b.tidied {
+                        self.places.is_heard_of(View::Thing(thing));
                     }
                 }
                 if a.name != b.name
@@ -3547,6 +3562,7 @@ impl Desk {
     /// The person is near the first row.
     pub fn scrolled_up(&mut self, thing: ThingId) {
         self.uses(thing);
+        self.hands_are_here();
         self.ask_older(thing, PAGE);
     }
 
@@ -3828,6 +3844,7 @@ impl Desk {
         // One that rests may begin again before anything ended in it.
         let still: Vec<ThingId> = self.stopped.keys().copied().filter(|it| self.stopping(*it)).collect();
         self.stopped.retain(|it, _| still.contains(it));
+        self.tidies();
         self.told |= self.stale;
         if std::mem::take(&mut self.stale) {
             self.listed += 1;

@@ -45,6 +45,11 @@ impl Desk {
         self.used.new.insert(thing);
     }
 
+    /// When the person had it in hand here last.
+    pub(crate) fn used_at(&self, thing: ThingId) -> Option<Ms> {
+        self.used.at.get(&thing).copied()
+    }
+
     /// Somebody presses, types or scrolls.
     pub(crate) fn uses_what_is_seen(&mut self) {
         let front = if self.focus { self.in_sight() } else { vec![] };
