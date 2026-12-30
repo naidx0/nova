@@ -820,7 +820,7 @@ fn choosing(desk: &Desk) -> Option<Value> {
     let efforts: Vec<_> = it.efforts().iter().map(|it| words::effort(it)).collect();
     Some(
         json!({"asks":it.asks, "rows":it.rows().into_iter().map(row).collect::<Vec<_>>(), "efforts":efforts, "effort":it.effort,
-            "for_new":desk.for_new().map(|_| words::FOR_NEW)}),
+            "for_new":desk.for_new().map(|_| format!("{} on this phone", words::FOR_NEW))}),
     )
 }
 

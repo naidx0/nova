@@ -919,7 +919,17 @@ pub struct ModelInfo {
     pub is: Option<String>,
 }
 
+/// The word for "without a choice". A program that has it takes it always, and lists it only as long as no other line is the
+/// same model.
+pub const DEFAULT: &str = "default";
+
 impl ModelInfo {
+    /// The one with this id. Whoever has the default without a line of its own has the first: what a program takes by itself
+    /// stands there.
+    pub fn listed<'a>(all: &'a [Self], id: &str) -> Option<&'a Self> {
+        all.iter().find(|it| it.id == id).or_else(|| all.first().filter(|_| id == DEFAULT))
+    }
+
     /// Which of these is meant. An agent writes a name otherwise, or with the effort at its end: "Gemini 4 Neon",
     /// "gemini-4-neon-high". An effort that this one does not have is the nearest it has. Nothing: there is none like it.
     pub fn meant(all: &[Self], pick: crate::Pick) -> Option<crate::Pick> {

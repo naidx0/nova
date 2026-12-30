@@ -329,7 +329,7 @@ async fn an_old_session_with_an_agent_that_nova_runs_no_longer_goes_on_with_anot
 }
 
 /// Each talk names the models of its own folder, and the last one is what the engine knows. It says of which project, and
-/// nothing at all where they were heard in none, or from another sign-in.
+/// nothing at all where they were heard in none. Each sign-in has its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_list_from_a_talk_says_of_which_project_it_is_and_never_that_of_another_sign_in() {
     let folder = tempfile::tempdir().unwrap();
@@ -372,6 +372,7 @@ async fn a_list_from_a_talk_says_of_which_project_it_is_and_never_that_of_anothe
             assert_eq!(last, Some((name.to_owned(), Listed::In(*space))), "account {account:?}");
         }
     }
+    // The first one is in use again: what its own last talk named, and nothing of the second.
     w.ok(uses("")).await;
-    assert_eq!(list(&mut w).await[0].listed, Listed::Unknown, "what is known is of the second one");
+    assert_eq!(list(&mut w).await[0].listed, Listed::In(spaces[1]));
 }

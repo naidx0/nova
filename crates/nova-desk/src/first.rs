@@ -2,7 +2,7 @@
 //! command takes it out of the way.
 
 use nova_model::health::{Is, Span};
-use nova_model::{AgentInfo, Ms, Pick, ThingId, of_account};
+use nova_model::{AgentInfo, DEFAULT, Listed, Ms, Pick, ThingId, of_account};
 
 use crate::known::{Known, asks, first_six, known, signs_in, under, wants_key};
 use crate::sorts::Named;
@@ -336,7 +336,7 @@ impl Desk {
             let name = agent.map_or_else(|| self.maker(of_account(&pick.agent).0), |it| it.label.clone());
             let says = match agent {
                 Some(it) => match self.no_more(thing, it, &pick) {
-                    Some(model) => format!("no longer offers {model}"),
+                    Some(says) => says,
                     None => format!("is at its limit until {}", self.used_up(self.host_for(thing), &pick)?),
                 },
                 None => format!("is not on {place}"),
@@ -355,13 +355,26 @@ impl Desk {
         Some(Wrong { says: format!("{} {says}", agent.label), press, next })
     }
 
-    /// The model is not among those of its program, and nobody said a day for that or what comes after it: see `retired`.
+    /// The model is not among those of its program. That it is gone only its maker can say, and with one that comes after it
+    /// `retired` does. Else it is only not in the list, and a list of another project or sign-in says nothing here.
     fn no_more(&self, thing: ThingId, agent: &AgentInfo, pick: &Pick) -> Option<String> {
-        let model = pick.model.as_ref().filter(|_| !agent.models.is_empty())?;
-        let goes = agent.retires.iter().any(|it| it.model == *model && it.at > self.now);
+        let model = pick.model.as_ref().filter(|it| !agent.models.is_empty() && *it != DEFAULT)?;
         // The same one can have another id in the list than when it was chosen.
         let there = Named::find(&models::models(std::slice::from_ref(agent)), &agent.name, model).is_some();
-        (!there && !goes && self.retired(thing).is_none()).then(|| model_name(model))
+        if there || self.retired(thing).is_some() {
+            return None;
+        }
+        let ours = match agent.listed {
+            Listed::Unknown => false,
+            Listed::Program => true,
+            Listed::In(project) => self.project_of(thing) == Some(project),
+        };
+        match agent.retires.iter().find(|it| it.model == *model) {
+            Some(it) if it.at <= self.now => Some(format!("no longer offers {}", model_name(model))),
+            // It says its day in the list.
+            Some(_) => None,
+            None => ours.then(|| format!("does not list {} now", model_name(model))),
+        }
     }
 
     /// Nothing is left of the plan that this one would use: when there is again.
