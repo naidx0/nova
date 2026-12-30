@@ -100,6 +100,11 @@ button.head:hover, button.head.here { background: var(--raised); }
 .row { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px; border-radius: var(--r-row); font: var(--interface); color: var(--menu); }
 .row:hover { background: var(--under); }
 .row.on { background: var(--soft-on); color: var(--words); }
+/* Keep quiet text legible even on the highlight over a white picture. */
+:root.clear .glass .row:hover { background: rgb(255 255 255 / 4%); }
+:root.clear .glass .row.on { background: rgb(255 255 255 / 5%); }
+@media (prefers-reduced-transparency: reduce) { :root.clear .glass .row.on { background: var(--soft-on); } }
+:root.clear :is(.glass, .tooltip) { --on-glass: #e4e4e4; --idle-on-glass: var(--on-glass); --row-read: var(--on-glass); }
 .row > .fades { flex: 1; }
 /* Its place before the words is there without a tick, too. */
 .ticks { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
