@@ -32,7 +32,7 @@ pub async fn keep(host: Arc<Host>) {
         let here = host.clone();
         // What cannot go now is tried again tomorrow.
         let clears = move || {
-            let _ = here.changes.shelf.clears(&|| here.core().works.all.is_empty());
+            let _ = here.changes.shelf.sweeps(&|| here.core().works.all.is_empty());
             left(&here.folder).iter().for_each(|it| _ = fs::remove_file(it).or_else(|_| fs::remove_dir_all(it)));
         };
         let _ = spawn_blocking(clears).await;

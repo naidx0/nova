@@ -83,6 +83,7 @@ use crate::{
     servers::NO_STORE,
     tools::{CAME, COMPUTER_ABOVE, NAMED_ABOVE, NOVA_ABOVE, SESSIONS_ABOVE, TOOL_ABOVE, WANTS_ROUTINE},
     windows::LENDS,
+    words::FOR_NOW,
 };
 use nova_agents::{Agent, Event, Help, Later, Opened, Read, Session, Start, Tell, Tools};
 use nova_model::health::Span;
@@ -291,14 +292,14 @@ impl Agent for MadeUp {
             }
             let text = |key: &str| it[key].as_str().map(str::to_owned);
             let is = self.works.is();
-            // A name, or `{"name", "efforts", "usual"}`.
+            // A name, or `{"name", "label", "efforts", "usual"}`.
             let model = |it: &Value| {
                 let name = it.as_str().or(it["name"].as_str())?;
                 let efforts =
                     it["efforts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(Into::into).collect();
                 Some(ModelInfo {
                     id: name.into(),
-                    label: name.into(),
+                    label: it["label"].as_str().unwrap_or(name).into(),
                     efforts,
                     usual: it["usual"].as_str().map(Into::into),
                     is: None,
@@ -851,6 +852,13 @@ impl Log {
         }
     }
 
+    /// A message without what it missed before it.
+    fn now(&self, text: String) -> String {
+        let Some((missed, now)) = text.split_once(FOR_NOW) else { return text };
+        self.note(&format!("missed {missed}"));
+        now.into()
+    }
+
     fn given(&self, files: &[PathBuf]) {
         files.iter().for_each(|it| self.note(&format!("given {}", it.display())));
     }
@@ -1012,7 +1020,7 @@ impl Talk {
                 match self.told.recv().await {
                     Some(Tell::Say { key, text, files, .. }) => {
                         self.log.given(&files);
-                        (key, text)
+                        (key, self.log.now(text))
                     }
                     Some(Tell::Shorten { key }) => (key, "shorten".into()),
                     Some(Tell::Name(text)) => match self.name(&text).await {
@@ -1372,7 +1380,7 @@ impl Talk {
                     }
                     self.fill().await?;
                 }
-                "fail" => return Err(End::Ended(Why::Failed(rest.into()))),
+                "fail" => return Err(End::Ended(Why::Failed(rest.replace("\\n", "\n")))),
                 "limit" => {
                     let until = Some(nova_store::now() + count as i64 * 60_000);
                     return Err(End::Ended(Why::Limit { until }));
@@ -1823,7 +1831,7 @@ impl Talk {
             }
             Tell::Say { key, text, files, .. } => {
                 self.log.given(&files);
-                self.waits.push((key, text));
+                self.waits.push((key, self.log.now(text)));
                 Ok(None)
             }
             Tell::Shorten { key } => {

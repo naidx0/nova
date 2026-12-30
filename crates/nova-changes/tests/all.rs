@@ -2,6 +2,7 @@
 
 mod world;
 
+mod books;
 mod both;
 mod clears;
 mod clears_storm;

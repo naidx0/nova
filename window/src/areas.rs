@@ -88,6 +88,7 @@ pub fn all(window: NodeId) -> Vec<Box<dyn Area>> {
         Box::new(left::Left::new(window, false)),
         Box::new(control::Control::beside_nova(window, false)),
         Box::new(panes::Panes::new(window)),
+        Box::new(control::beside::Over::default()),
         Box::new(foot::Foot::new(window)),
         Box::new(float::Float::new(window)),
         Box::new(calls::Cards::new(window)),
@@ -118,6 +119,7 @@ pub fn pane(doc: &mut Document, at: NodeId, view: View, nova: &Nova) -> Box<dyn 
         View::Helpers(thing) => Box::new(helpers::Page::new(doc, at, thing)),
         View::Trace(thing) => Box::new(talk::trace::Page::new(doc, at, thing, nova)),
         View::Control => Box::new(control::Control::new(doc, at, nova)),
+        View::Inbox(_) => Box::new(control::Control::small(at)),
         View::Usage => Box::new(usage::Page::new(at)),
         View::Allow(id) => Box::new(pages::allow::Pane::new(at, id)),
     }

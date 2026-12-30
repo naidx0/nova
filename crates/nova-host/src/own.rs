@@ -8,11 +8,21 @@ use crate::{
 };
 use nova_model::{Memory, MemoryId, Ms, NoCode, ROLE, ROLE_LETTERS, ThingId, WANTS, WANTS_LETTERS, What, tools::Own};
 use nova_store::{Result, Write};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
-/// Under this name the store keeps what Nova's agent was last told of it.
-const TOLD: &str = "own";
+/// Under this name the store keeps what each agent of Nova was told of it, at the start of its talk and last.
+const TOLD: &str = "own told";
 const CHANGED: &str =
     "The person changed who you are for them. From now on this holds, in place of what you were told of it before:";
+
+#[derive(Default, Serialize, Deserialize)]
+struct Told {
+    start: String,
+    last: String,
+}
+
+type All = HashMap<String, Told>;
 
 /// As the person writes it. Without words it is gone.
 pub fn write(w: &mut Write, id: MemoryId, text: &str, at: Option<Ms>) -> Result<()> {
@@ -54,21 +64,41 @@ fn says(w: &Write) -> Result<String> {
     Ok(all)
 }
 
-/// Behind all else that Nova is told when its agent begins.
-pub fn begins(w: &mut Write, nova: ThingId) -> Result<String> {
-    let all = says(w)?;
-    w.keep(TOLD, nova.0, Some(&all))?;
-    Ok(if all.is_empty() { all } else { format!("\n\n{all}") })
+/// Behind all else that Nova is told when its agent begins. One that goes on with its talk is told the same as at first:
+/// most hear nothing else there. What is otherwise since comes with a message.
+pub fn begins(w: &mut Write, nova: ThingId, agent: &str, goes_on: bool) -> Result<String> {
+    let mut all = w.kept::<All>(TOLD, nova.0)?.unwrap_or_default();
+    let start = if let Some(it) = all.get(agent).filter(|_| goes_on) {
+        it.start.clone()
+    } else {
+        let start = says(w)?;
+        // What an agent heard in a talk from before this was kept nobody knows. It hears that once more.
+        let last = if goes_on { String::new() } else { start.clone() };
+        all.insert(agent.into(), Told { start: start.clone(), last });
+        w.keep(TOLD, nova.0, Some(&all))?;
+        start
+    };
+    Ok(if start.is_empty() { start } else { format!("\n\n{start}") })
 }
 
 /// With a message, when it is another one than its agent knows.
-pub fn changed(w: &mut Write, nova: ThingId) -> Result<String> {
-    let all = says(w)?;
-    if w.kept::<String>(TOLD, nova.0)?.unwrap_or_default() == all {
+pub fn changed(w: &mut Write, nova: ThingId, agent: &str) -> Result<String> {
+    let is = says(w)?;
+    let mut all = w.kept::<All>(TOLD, nova.0)?.unwrap_or_default();
+    let told = all.entry(agent.into()).or_default();
+    if told.last == is {
         return Ok(String::new());
     }
+    told.last.clone_from(&is);
     w.keep(TOLD, nova.0, Some(&all))?;
-    Ok(format!("\n\n{CHANGED}\n{}", if all.is_empty() { "No role, and nothing that they always want." } else { &all }))
+    Ok(format!("\n\n{CHANGED}\n{}", if is.is_empty() { "No role, and nothing that they always want." } else { &is }))
+}
+
+/// What came with a message may be gone with what was summed up.
+pub fn forgot(w: &mut Write, nova: ThingId) -> Result<()> {
+    let Some(mut all) = w.kept::<All>(TOLD, nova.0)? else { return Ok(()) };
+    all.values_mut().for_each(|it| it.last.clone_from(&it.start));
+    w.keep(TOLD, nova.0, Some(&all))
 }
 
 impl Host {

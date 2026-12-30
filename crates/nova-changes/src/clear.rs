@@ -30,17 +30,17 @@ struct Old {
 impl Shelf {
     /// Gives how many bytes went. It stops as soon as somebody works: `rests` is asked before each step. A project of which
     /// anything cannot be read, or that somebody looks into at this moment, keeps all that it has.
-    pub fn clears(&self, rests: &dyn Fn() -> bool) -> Result<u64> {
+    pub fn sweeps(&self, rests: &dyn Fn() -> bool) -> Result<u64> {
         let Some(tools) = (self.tools)() else { return no(NoCode::Failed, NO_GIT) };
         let Some(until) = SystemTime::now().checked_sub(YOUNG) else { return Ok(0) };
         let all: Vec<PathBuf> = fs::read_dir(&self.home).into_iter().flatten().flatten().map(|it| it.path()).collect();
         // A copy has what it needs in the store of its project.
         let own = |it: &&PathBuf| it.join("objects").is_dir() && !it.join(OF).exists();
-        let one = |it: &PathBuf| self.clears_one(&tools.git, it, &all, until, rests).unwrap_or(0);
+        let one = |it: &PathBuf| self.sweeps_one(&tools.git, it, &all, until, rests).unwrap_or(0);
         Ok(all.iter().filter(own).take_while(|_| rests()).map(one).sum())
     }
 
-    fn clears_one(
+    fn sweeps_one(
         &self,
         git: &Path,
         own: &Path,

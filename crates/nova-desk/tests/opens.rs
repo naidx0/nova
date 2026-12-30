@@ -67,6 +67,7 @@ impl Stage {
             View::Changes(_) => "changes".into(),
             View::Windows(_) => "window".into(),
             View::Helpers(_) => "helpers".into(),
+            View::Inbox(_) => "Inbox beside".into(),
             View::Trace(_) => "trace".into(),
             View::Usage => "usage".into(),
             View::Allow(_) => "allow".into(),

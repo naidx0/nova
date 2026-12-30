@@ -326,7 +326,7 @@ impl Storm {
             self.step();
             if self.clears {
                 ages(&self.w.room.path().join("other"));
-                self.went += self.shelf.clears(&|| true).unwrap();
+                self.went += self.shelf.sweeps(&|| true).unwrap();
             }
             self.looks();
         }

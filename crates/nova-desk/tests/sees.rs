@@ -6044,7 +6044,8 @@ fn my_own_model_that_cannot_answer_now_says_so_in_a_new_chat_and_stays_mine() {
             w.rest();
             let (line, _) = says(&mut w).unwrap_or_else(|| panic!("{agent}: nothing says it, gone: {gone}"));
             let why = if gone { "is not on" } else { "is not signed in" };
-            assert!(line.starts_with(&format!("{label} {why}")) || line == format!("{label} has no key yet"), "{line}");
+            let empty = format!("{label} has nothing to use yet");
+            assert!(line.starts_with(&format!("{label} {why}")) || line == empty, "{line}");
         }
     }
 }
@@ -7028,6 +7029,48 @@ fn the_button_and_the_line_stay_when_the_message_is_there_before_its_session_wor
         }
         desk(&mut w, Down::Rows { rev, rows: vec![Fact::Thing(row)], anew: false });
         assert_eq!(stands(&w), if begins { sent } else { (Round::Rests, None) }, "its session is what counts then");
+    }
+}
+
+/// The list can say that a new session works before its talk has the first message, and the other way round.
+#[test]
+fn the_line_at_the_box_stays_while_the_first_message_becomes_a_session() {
+    for row_first in [true, false] {
+        let mut w = World::new(1);
+        let other = w.thread(0, "Uploads");
+        let mut row = w.app.desk.thing(other).unwrap().clone();
+        let thing = w.app.desk.new_tab(Strip::Agent);
+        w.rest();
+        let stands = |w: &World| (w.app.desk.button(thing), w.app.desk.at_work(thing).map(|it| it.1));
+        w.app.desk.typed(thing, "try it");
+        w.app.desk.send(thing, None);
+        w.act();
+        let sent = stands(&w);
+        assert_eq!(sent, (Round::Waits, Some(words::WAITS.into())));
+        let rev = row.rev + 10;
+        (row.id, row.rev, row.mark, row.line) = (thing, rev, Mark::Working { work: Work::Think }, words::WAITS.into());
+        let said = Said {
+            by: Who::Me,
+            text: "try it".into(),
+            files: vec![],
+            pick: None,
+            sent: Sent::Taken,
+            answers: vec![],
+            left_out: false,
+            chosen: Default::default(),
+        };
+        let (id, at, body) = (w.app.said["try it"], w.all[0].now, Body::Said(said));
+        let item = Item { id, thing, n: 0, rev, at, run: None, stands: None, body };
+        let row = Down::Rows { rev, rows: vec![Fact::Thing(row)], anew: false };
+        let item = Down::Items { thing, rev, items: vec![item], older: None, anew: true };
+        let mut all = vec![("its row", row), ("its message", item)];
+        if !row_first {
+            all.reverse();
+        }
+        for (what, down) in all {
+            w.app.desk.hear(&road(0), down);
+            assert_eq!(stands(&w), sent, "{what} came, and the row was first: {row_first}");
+        }
     }
 }
 

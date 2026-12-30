@@ -129,6 +129,12 @@ pub trait Agent: Send + Sync {
         true
     }
 
+    /// Whether it takes that, and yet goes by what it was told at the start of the talk until all of it is summed up.
+    /// Only what was seen of the real one says yes.
+    fn keeps_start(&self) -> bool {
+        false
+    }
+
     /// Whether its program can wait for a first message that perhaps never comes, and then leaves nothing in its history.
     /// Only what was seen of the real one says yes.
     fn waits_unseen(&self) -> bool {

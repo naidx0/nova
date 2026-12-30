@@ -728,7 +728,9 @@ fn holds_git(nova: &Path) -> std::path::PathBuf {
 #[cfg(unix)]
 fn keeps(nova: &Path, words: &str) -> bool {
     let books = fs::read_dir(nova.join("changes")).into_iter().flatten().flatten();
-    books.filter_map(|it| fs::read_to_string(it.path().join("state.json")).ok()).any(|it| it.contains(words))
+    // What a turn adds stands beside the whole, one line each.
+    let files = books.flat_map(|it| ["state.json", "steps.jsonl"].map(|name| it.path().join(name)));
+    files.filter_map(|it| fs::read_to_string(it).ok()).any(|it| it.contains(words))
 }
 
 /// Every turn waited 20 s for it, and "Waiting for the model" stood there.
@@ -746,7 +748,8 @@ async fn a_git_that_never_comes_back_holds_no_turn() {
     assert_eq!(w.words(thing), ["Done."]);
     assert!(held.exists(), "git has not come back yet");
     fs::remove_file(held).unwrap();
-    w.until("git is back", |_| keeps(&room.path().join("nova"), "\"missed\":[\"")).await;
+    // With the end of a turn that was late and changed nothing, so that the look shows all that is in no commit.
+    w.until("git is back", |_| keeps(&room.path().join("nova"), "\"ends\":[")).await;
     let look = look(&mut w, thing).await;
     assert!(look.notes[0].starts_with("Nova could not note how this folder was"), "{:?}", look.notes);
     assert_eq!(look.files.iter().map(|it| &*it.path).collect::<Vec<_>>(), ["pay.ts"]);

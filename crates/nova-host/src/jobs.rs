@@ -309,13 +309,19 @@ impl Host {
         self.jobs().jobs.iter().any(|it| (it.thing, it.id) == (thing, job))
     }
 
-    /// Whether something of this session goes on now, also when nobody told of it. What a program keeps for itself does not
-    /// count.
+    /// Whether the last look found something that runs for this session.
+    pub fn has_jobs(&self, thing: ThingId) -> bool {
+        self.jobs().jobs.iter().any(|it| it.thing == thing && it.state == JobState::Runs)
+    }
+
+    /// Whether something of this session goes on now, also when nobody told of it, or when the system does not say. What a
+    /// program keeps for itself does not count.
     pub async fn goes_on(self: &Arc<Self>, thing: ThingId) -> bool {
         let host = self.clone();
         let looks = move || {
             let is = |it: &Ran| !it.near || host.write(Keep::Soon, |w| sought(w, it)).is_ok_and(|it| it.is_some());
-            runs::all().iter().any(|it| it.session == thing.0 && is(it))
+            let look = runs::Look::now();
+            !look.is_whole() || runs::all_in(&look).iter().any(|it| it.session == thing.0 && is(it))
         };
         spawn_blocking(looks).await.unwrap_or(true)
     }
@@ -859,6 +865,7 @@ pub async fn keep(host: Arc<Host>) {
     let began = host.core().works.began.clone();
     loop {
         host.settles().await;
+        host.feels();
         let moved = loops::joined(host.looks_now().await).unwrap_or(true);
         loops::point(&host, "background-commands");
         let looked = Instant::now();

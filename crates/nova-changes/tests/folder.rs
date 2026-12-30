@@ -438,7 +438,7 @@ mod unix {
         new.look(w.thing, Span::Folder, "").unwrap();
         fs::remove_file(plain.join("film.bin")).unwrap();
         ages(&room.join("other"));
-        assert!(nova.clears(&|| true).unwrap() > 0);
+        assert!(nova.sweeps(&|| true).unwrap() > 0);
         assert_eq!(began(), BTreeSet::new(), "Nova cleared what it kept");
 
         // Now the person presses, and what is theirs to choose here counts again.

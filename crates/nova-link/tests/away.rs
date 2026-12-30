@@ -197,6 +197,49 @@ mod breaks {
         assert!(far.down.is_empty());
     }
 
+    /// A piece of a row that is not here, or of another state of it: the window sees no row, and the line begins again.
+    #[tokio::test(start_paused = true)]
+    async fn a_piece_that_does_not_fit_is_no_row_for_a_moment_either() {
+        let mut far = Far::new();
+        far._up.send(Up::Watch { since: None }).expect("the window asks");
+        let mut pipe = far.welcomes().await;
+        assert!(matches!(far.down.recv().await, Some(Down::Welcome { .. })));
+        let kind = nova_model::Kind::Thread { pick: None };
+        let mut thing = nova_model::Thing::new(ThingId::new(), nova_model::WorkspaceId::new(), kind, "One".into(), 1);
+        thing.rev = 4;
+        let mut told = nova_link::Told::default();
+        let mut next = |line: &str, rev| {
+            (thing.line, thing.rev) = (line.into(), rev);
+            let rows = vec![nova_model::Row::Thing(thing.clone())];
+            told.tell(&Down::Rows { rev, rows, anew: false }).expect("rows").expect("words")
+        };
+        // The second of three never arrives.
+        let (first, _lost, third) = (next("Reads", 4), next("Runs", 5), next("Writes", 6));
+        for out in [first, third] {
+            let (near, other) = duplex(1 << 16);
+            let (mut ear, _line, _send) = open(Box::new(near));
+            let (_ear, line, send) = open(Box::new(other));
+            line.send(out);
+            let send = tokio::spawn(send);
+            let words = ear.frame().await.expect("frame");
+            send.abort();
+            pipe.write_u32_le(words.len() as u32).await.expect("size");
+            pipe.write_all(&words).await.expect("message");
+        }
+        let line = |down: Option<Down>| match down {
+            Some(Down::Rows { rows, .. }) => match &rows[..] {
+                [nova_model::Row::Thing(it)] => it.line.clone(),
+                other => format!("{other:?}"),
+            },
+            other => format!("{other:?}"),
+        };
+        assert_eq!(line(far.down.recv().await), "Reads");
+        while far.dials.try_recv().is_ok() {}
+        timeout(Duration::from_secs(5), far.dials.recv()).await.expect("the line begins again");
+        let _pipe = far.welcomes().await;
+        assert!(matches!(far.down.recv().await, Some(Down::Welcome { .. })), "and nothing was shown in between");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn who_stays_away_is_called_away_once_when_the_patience_ends() {
         let mut far = Far::new();

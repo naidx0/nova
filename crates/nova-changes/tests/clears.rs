@@ -124,7 +124,7 @@ fn what_no_turn_needs_any_more_goes_and_all_that_one_can_still_ask_for_stays() {
     let runs: Vec<_> = (0..130).map(|n| it.turn("large.txt", text(n, 100_000))).collect();
     it.ages();
     let (was, named, theirs) = (it.size(), it.named(), there(&it.w.root));
-    let went = it.shelf.clears(&|| true).unwrap();
+    let went = it.shelf.sweeps(&|| true).unwrap();
     assert!(it.size() < was * 8 / 10, "{} KB of {} KB are still there", it.size() / 1_000, was / 1_000);
     assert_eq!(went, was - it.size());
     assert_eq!(it.named(), named, "something that a turn names");
@@ -133,7 +133,7 @@ fn what_no_turn_needs_any_more_goes_and_all_that_one_can_still_ask_for_stays() {
     let look = it.book.look(it.w.thing, Span::Job(runs[30]), "").unwrap();
     let lines = it.book.lines(&look.id, 0, 0, 20_000).unwrap();
     assert!(lines.iter().any(|it| text(29, 100_000).contains(&it.text)), "how it was before");
-    assert!(it.shelf.clears(&|| true).unwrap() == 0, "nothing is left to clear");
+    assert!(it.shelf.sweeps(&|| true).unwrap() == 0, "nothing is left to clear");
 }
 
 /// It lies in no turn yet, and git does not write it again as long as the file is as it was.
@@ -143,7 +143,7 @@ fn what_nova_saw_last_stays_though_no_turn_names_it() {
     it.w.write("mine.txt", "of the person\n");
     it.book.look_ahead();
     it.ages();
-    it.shelf.clears(&|| true).unwrap();
+    it.shelf.sweeps(&|| true).unwrap();
     let run = it.turn("mine.txt", "of the agent\n");
     let look = it.book.look(it.w.thing, Span::Job(run), "").unwrap();
     let lines = it.book.lines(&look.id, 0, 0, 100).unwrap();
@@ -161,7 +161,7 @@ fn what_a_copy_needs_stays_and_it_can_still_be_taken_over() {
     assert_eq!(it.shelf.changed(&at).unwrap().0, 1);
     it.ages();
     let named = it.named();
-    it.shelf.clears(&|| true).unwrap();
+    it.shelf.sweeps(&|| true).unwrap();
     assert_eq!(it.named(), named);
     assert!(it.shelf.take(&at, it.w.thing, "one").unwrap().is_empty());
     assert_eq!(it.w.read("new.txt"), b"from the copy\n");
@@ -180,7 +180,7 @@ fn a_large_file_that_nobody_needs_goes_too() {
     it.w.write("film.bin", "short\n");
     it.book.look_ahead();
     it.ages();
-    assert!(it.shelf.clears(&|| true).unwrap() > 4_000_000);
+    assert!(it.shelf.sweeps(&|| true).unwrap() > 4_000_000);
     assert_eq!(packs(&it), 0);
 }
 
@@ -191,14 +191,14 @@ fn what_is_new_stays_and_so_does_all_when_the_project_is_not_there() {
         it.turn("a.txt", text(n, 2_000));
     }
     let was = it.size();
-    assert_eq!(it.shelf.clears(&|| true).unwrap(), 0, "it was written a moment ago");
+    assert_eq!(it.shelf.sweeps(&|| true).unwrap(), 0, "it was written a moment ago");
     it.ages();
     // On a disk that is not plugged in, say: then nobody knows what the trees have in them.
     let away = it.w.room.path().join("away");
     fs::rename(&it.w.root, &away).unwrap();
-    assert_eq!((it.shelf.clears(&|| true).unwrap(), it.size()), (0, was));
+    assert_eq!((it.shelf.sweeps(&|| true).unwrap(), it.size()), (0, was));
     fs::rename(&away, &it.w.root).unwrap();
-    assert!(it.shelf.clears(&|| true).unwrap() > 0);
+    assert!(it.shelf.sweeps(&|| true).unwrap() > 0);
 }
 
 /// Nobody has opened it since Nova started. That is where most of it lies.
@@ -212,7 +212,7 @@ fn a_project_that_nobody_opened_since_the_start_is_cleared_too() {
         it.ages();
         let (was, named) = (it.size(), it.named());
         let next = shelf(&it.w.room.path().join("other"), None);
-        assert!(next.clears(&|| true).unwrap() > was / 20);
+        assert!(next.sweeps(&|| true).unwrap() > was / 20);
         assert_eq!(it.named(), named);
     }
 }
@@ -236,7 +236,7 @@ fn every_turn_of_a_project_that_nobody_opened_again_can_still_be_read() {
     assert!(was.iter().all(|it| it.len() > 100));
     ages(&k.own());
     let next = shelf(&k.w.room.path().join("other"), None);
-    next.clears(&|| true).unwrap();
+    next.sweeps(&|| true).unwrap();
     assert_eq!(reads(&next), was);
 }
 
@@ -255,11 +255,11 @@ fn what_any_file_of_the_project_names_stays() {
     let lines = k.own().join("more.jsonl");
     fs::write(&lines, format!("{{\"note\":{{\"step\":{{\"was\":\"{id}\"}}}}}}\n{{\"note\":{{\"st")).unwrap();
     k.ages();
-    assert!(k.shelf.clears(&|| true).unwrap() > 0);
+    assert!(k.shelf.sweeps(&|| true).unwrap() > 0);
     assert!(there(), "a line beside the book names it");
     fs::remove_file(lines).unwrap();
     k.ages();
-    k.shelf.clears(&|| true).unwrap();
+    k.shelf.sweeps(&|| true).unwrap();
     assert!(!there());
 }
 
@@ -276,7 +276,7 @@ fn where_something_is_damaged_or_cannot_be_read_all_of_it_stays() {
     let homes = fs::read_dir(it.w.room.path().join("other/nova")).unwrap().map(|it| it.unwrap().path());
     let copy = homes.into_iter().find(|it| it.is_dir() && *it != own).unwrap();
     // As the next engine finds it, which has no book open.
-    let clears = || shelf(&it.w.room.path().join("other"), None).clears(&|| true).unwrap();
+    let clears = || shelf(&it.w.room.path().join("other"), None).sweeps(&|| true).unwrap();
     for book in [&own, &copy] {
         let file = book.join("state.json");
         let whole = fs::read(&file).unwrap();
@@ -308,11 +308,11 @@ fn it_stops_at_once_and_what_it_left_half_done_is_done_the_next_time() {
     }
     it.ages();
     let named = it.named();
-    assert_eq!(it.shelf.clears(&|| false).unwrap(), 0);
+    assert_eq!(it.shelf.sweeps(&|| false).unwrap(), 0);
     for many in [3_usize, 5, 9] {
         let (left, was) = (std::cell::Cell::new(many), it.files().len());
         let rests = || left.replace(left.get().saturating_sub(1)) > 0;
-        it.shelf.clears(&rests).unwrap();
+        it.shelf.sweeps(&rests).unwrap();
         assert!(was - it.files().len() <= many + 2, "{} went", was - it.files().len());
         assert_eq!(it.named(), named);
     }
@@ -320,7 +320,7 @@ fn it_stops_at_once_and_what_it_left_half_done_is_done_the_next_time() {
     if let Some(pack) = it.files().into_iter().find(|it| it.extension().is_some_and(|it| it == "pack")) {
         fs::remove_file(pack).unwrap();
     }
-    assert!(it.shelf.clears(&|| true).unwrap() > 0);
+    assert!(it.shelf.sweeps(&|| true).unwrap() > 0);
     assert_eq!(it.named(), named);
     let left = it.files().into_iter().filter(|it| it.extension().is_some());
     assert_eq!(left.collect::<Vec<_>>(), Vec::<PathBuf>::new());
@@ -341,7 +341,7 @@ fn a_goal_can_go_back_to_what_was_good_weeks_ago() {
         it.shelf.changed(&at).unwrap();
     }
     it.ages();
-    assert!(it.shelf.clears(&|| true).unwrap() > 0);
+    assert!(it.shelf.sweeps(&|| true).unwrap() > 0);
     it.shelf.back(&at, &good).unwrap();
     assert_eq!(fs::read_to_string(at.join("a.txt")).unwrap(), text(7, 2_000));
 }
@@ -392,7 +392,7 @@ fn a_year() {
         }
     }
     let (was, many, began) = (it.size(), it.files().len(), std::time::Instant::now());
-    it.shelf.clears(&|| true).unwrap();
+    it.shelf.sweeps(&|| true).unwrap();
     println!(
         "{} turns: {many} files, {} MB. After the clearing {} files, {} MB, in {} ms",
         days * 12,

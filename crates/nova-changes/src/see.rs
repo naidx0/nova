@@ -212,7 +212,9 @@ impl Shown {
     /// About so many bytes in memory.
     fn size(&self) -> usize {
         let parts: usize = self.files.iter().map(|f| f.parts.len()).sum();
-        self.patch.size() + (self.files.len() + parts) * 512
+        // Names of files as they lay there, each with what it was.
+        let raw = self.before.raw.len() + self.now.raw.len();
+        self.patch.size() + (self.files.len() + parts) * 512 + raw * 150
     }
 
     fn is_kept(&self, part: &Hunk, at: usize) -> bool {
@@ -429,7 +431,7 @@ impl Inner {
         let last = matches!(span, Span::Since(_)) || self.last(thing, &now).is_some_and(|j| j.run == job.run);
         // What came after it in this folder is another job's.
         let over = job.after.as_ref().filter(|a| self.state.jobs.iter().any(|j| j.before.at >= a.at));
-        Ok((job.before.clone(), over.cloned().unwrap_or(now), Some(job), last))
+        Ok((self.state.jobs.before(&job), over.cloned().unwrap_or(now), Some(job), last))
     }
 
     pub(crate) fn see(
