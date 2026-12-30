@@ -831,7 +831,8 @@ async fn a_program_of_somebody_else_that_does_not_work_is_not_started_again_by_i
     let _host = Engine::start(at);
     let mut w = Window::open(at);
     let id = add_mail(&mut w, at, &shop.mail()).await;
-    w.until("it brings mail", |w| w.servers[&id].works == Works::Yes && w.servers[&id].mail == Some(true)).await;
+    w.until("it brings mail", |w| w.servers.get(&id).is_some_and(|it| it.works == Works::Yes && it.mail == Some(true)))
+        .await;
     shop.behave("die-start");
     w.ok(Act::Server(DoServer::Try { id })).await;
     w.until("it does not start", |w| matches!(w.servers[&id].works, Works::No(_))).await;

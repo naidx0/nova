@@ -188,6 +188,9 @@ fn is_other_post(it: &Server) -> bool {
     it.is_post() && it.reach.mailbox().is_none()
 }
 
+/// GitHub can refuse this question alone. A sign-in that ended and a missing program are said where the cards are.
+const NOT_SAID: &str = "GitHub did not say what is new. Nova asks again soon.";
+
 /// Why a mailbox that is connected brings nothing now. Empty: it does, or the person does not want it here.
 fn cut_off(it: &Server) -> &str {
     match &it.works {
@@ -795,7 +798,9 @@ impl Host {
         // Whoever took it out of the Inbox, also while it is asked, has nothing left of it, and needs all of it.
         let has = || self.inbox.with(|b| b.place("github")).map(|it| it.is_some()).map_err(|no| no.words);
         let had = has()?;
-        let all = self.source("github").and_then(|it| it.brings(!had));
+        let Some(github) = self.source("github") else { return self.from_services() };
+        let all = github.brings(!had);
+        _ = self.inbox.with(|b| b.looked("github", now(), if all.is_some() { "" } else { NOT_SAID }));
         if let Some(all) = all.filter(|_| !had || has() == Ok(true)) {
             self.inbox.keeps("github", all);
         }

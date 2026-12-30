@@ -136,6 +136,10 @@ impl Gh for PretendGh {
             }
             let by_id = query.contains("nodes(ids:");
             if by_id || query.contains("involves:@me") {
+                if does == "no" {
+                    let no = json!({"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]});
+                    return said(1, &no.to_string(), "gh: API rate limit exceeded");
+                }
                 let mut it = all["involves"].take();
                 if let Some(it) = it.as_array_mut() {
                     it.retain(|it| !by_id || query.contains(&it["id"].to_string()));

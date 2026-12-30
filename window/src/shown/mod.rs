@@ -80,6 +80,8 @@ pub fn parts_cells(doc: &mut Document) {
     }
 }
 
+pub use sort::is_sorted;
+
 /// Looks over the tables that were drawn anew.
 pub fn tables(doc: &mut Document, root: NodeId) {
     doc.query_all_in(root, ".tbl").unwrap_or_default().into_iter().for_each(|it| sort::table(doc, it));
