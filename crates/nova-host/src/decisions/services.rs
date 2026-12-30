@@ -8,7 +8,7 @@
 
 use super::{
     Deed,
-    calls::{Calls, body, given, link, text, words},
+    calls::{Calls, body, given, link, text, well, words},
     letters, lock,
     outside::{Cannot, Found, Out, Seen, Source, There, clean},
 };
@@ -24,7 +24,7 @@ use nova_store::{Keep, now};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, Mutex, Weak},
     time::Duration,
@@ -36,6 +36,8 @@ mod known;
 
 /// So many of a kind in one look, the newest.
 const MOST: usize = 100;
+/// And so many issues are looked through for one that somebody pressed.
+const FAR: usize = 500;
 /// So many issues, pages or projects are looked into in one look.
 const INTO: usize = 10;
 /// Linear gives so many issues at once, and Nova asks for so many comments with each.
@@ -183,6 +185,10 @@ struct Read {
     whole: Vec<&'static str>,
     /// Beginnings of keys. What begins so and is not in the list is over: something newer was said there.
     past: Vec<String>,
+    /// Exactly these are over, also when the list is cut.
+    over: Vec<String>,
+    /// What one could press on these did not load. One that is here already stays as it is.
+    unsure: Vec<String>,
     /// More was touched than one look can look into. The next one goes on here.
     until: Option<Ms>,
     /// What was said on these did not load. They are asked again, touched or not.
@@ -209,6 +215,8 @@ pub struct Service {
     which: Which,
     calls: Calls,
     me: Me,
+    /// What clearly did not go there, until that is told. After a restart nobody knows it any more.
+    refused: Mutex<Vec<Out>>,
 }
 
 /// Who is signed in at a server, as long as the same line to it stands. After another sign-in it is another line.
@@ -216,7 +224,7 @@ type Me = Mutex<HashMap<ServerId, (Weak<Client>, String)>>;
 
 impl Service {
     pub fn new(host: Weak<Host>, every: Duration, which: Which) -> Self {
-        Self { host, every, which, calls: Calls::default(), me: Me::default() }
+        Self { host, every, which, calls: Calls::default(), me: Me::default(), refused: Mutex::default() }
     }
 
     async fn read(&self, host: &Arc<Host>, it: &Server, memory: &Memory) -> Result<Read, String> {
@@ -268,8 +276,7 @@ impl Service {
         writes: bool,
         does: impl AsyncFnOnce(Asks<'_>, To, &str) -> Result<T, Fault>,
     ) -> Result<T, String> {
-        let (Out::Say { url, text } | Out::Set { url, to: text, .. }) = out else { return Err(strange().words()) };
-        let to: To = serde_json::from_str(url).map_err(|_| strange().words())?;
+        let (to, text) = goes(out).ok_or_else(|| strange().words())?;
         let host = self.host.upgrade().ok_or("Nova ends now.")?;
         let it = host.write(Keep::Soon, |w| w.server(to.service)).ok().flatten();
         let it = it.filter(|it| it.on && Which::of(it) == Some(self.which)).ok_or("It is switched off or gone.")?;
@@ -283,6 +290,12 @@ impl Service {
             does(asks, to, text).await.map_err(Fault::words)
         })
     }
+}
+
+/// The place where it goes, and the words or the state for there.
+fn goes(out: &Out) -> Option<(To, &str)> {
+    let (Out::Say { url, text } | Out::Set { url, to: text, .. }) = out else { return None };
+    Some((serde_json::from_str(url).ok()?, text))
 }
 
 /// How often this was said, however the service writes it down.
@@ -310,10 +323,12 @@ impl Source for Service {
                 // It is a talk, so what comes in between changes nothing. One that was asked too often still takes words.
                 return Ok(asks.sees(&to.on).await.map_or(0, |it| times(&it.1, text)));
             }
-            let all = asks.sees(&to.on).await?.1;
-            let same =
-                |(id, words): &(String, String)| all.iter().any(|it| it.id == *id && clean(&it.text, TITLE) == *words);
-            if !to.said.as_ref().is_none_or(same) {
+            let (came, all) = asks.sees(&to.on).await?;
+            let stands = |(id, words): &(String, String)| match all.iter().find(|it| it.id == *id) {
+                Some(it) => clean(&it.text, TITLE) == *words,
+                None => asks.cut(&came),
+            };
+            if !to.said.as_ref().is_none_or(stands) {
                 return Err(Fault::Says("What you answer was changed there, or is gone.".into()));
             }
             Ok(times(&all, text))
@@ -321,12 +336,16 @@ impl Source for Service {
     }
 
     fn answer(&self, out: &Out) -> Result<(), String> {
+        // Nothing went there before the call, nor when its tool says no. After all else that goes wrong nobody knows.
+        let clear = Cell::new(true);
         let went = self.there(out, true, async |asks, to, text| {
             let sets = matches!(out, Out::Set { .. });
             let to = asks.finds(to, sets.then_some(text)).await?;
             let (name, given) =
                 if sets { asks.sets(&to, text) } else { asks.answers(&to, text) }.ok_or_else(strange)?;
-            let went = asks.calls.call(asks.it, asks.client, name, &given).await;
+            let went = asks.calls.answer(asks.it, asks.client, name, &given).await;
+            clear.set(matches!(went, Ok(_) | Err(Fault::SignIn)));
+            let went = went.and_then(well);
             // One that cannot do it may say so as if all were well.
             if let (true, Ok(said)) = (sets, &went) {
                 let is = asks.state(&to).await?;
@@ -336,8 +355,12 @@ impl Source for Service {
                 }
             }
             Ok(went.map(drop))
-        })?;
-        if let Err(Fault::Lost(_)) = went {
+        });
+        if clear.get() && !matches!(went, Ok(Ok(()))) {
+            lock(&self.refused).push(out.clone());
+        }
+        let went = went?;
+        if !clear.get() || matches!(went, Err(Fault::Lost(_))) {
             // It can still be on its way there.
             std::thread::sleep(self.every.min(Duration::from_secs(5)));
         }
@@ -345,22 +368,28 @@ impl Source for Service {
     }
 
     fn happened(&self, out: &Out, before: usize) -> Result<There, String> {
-        self.there(out, false, async |asks, to, text| {
-            let by_view = asks.by_view();
+        let refused = lock(&self.refused).contains(out);
+        let nobody_knows = if refused { There::No } else { There::Unknown };
+        let there = self.there(out, false, async |asks, to, text| {
             // It was taken from them meanwhile, so nobody can look there any more.
-            if by_view && asks.one(&to.on).await?.is_none() {
-                return Ok(There::Unknown);
+            if asks.by_view() && asks.one(&to.on).await?.is_none() {
+                return Ok(nobody_knows);
             }
             if matches!(out, Out::Set { .. }) {
                 return Ok((asks.state(&to).await? == text).into());
             }
             let (came, all) = asks.sees(&to.on).await?;
             Ok(match times(&all, text) > before {
-                // It can be among those that did not come.
-                false if by_view && came["page"]["hasMore"] != false => There::Unknown,
+                false if asks.cut(&came) => nobody_knows,
                 is => is.into(),
             })
-        })
+        })?;
+        lock(&self.refused).retain(|it| it != out);
+        // Its tools can be others by now, and what only reads does not show that.
+        if let (Some(host), Some((to, _))) = (self.host.upgrade().filter(|_| there != There::Yes), goes(out)) {
+            host.look_at_server(to.service);
+        }
+        Ok(there)
     }
 
     fn watch(&self, _: &[Rule], memory: &mut Value) -> Result<Seen, Cannot> {
@@ -378,7 +407,7 @@ impl Source for Service {
             mine.first = now;
         }
         let (mut came, mut whole, mut last) = (vec![], None::<HashSet<&'static str>>, now - MINUTE);
-        let (mut past, mut missed) = (vec![], vec![]);
+        let (mut past, mut missed, mut over, mut unsure) = (vec![], vec![], vec![], vec![]);
         for it in all {
             if it.works != Works::Yes || !it.login.is_none_or(|login| login == Login::Saved) {
                 // Looked at again when it works. Until then what stood stands.
@@ -390,6 +419,8 @@ impl Source for Service {
                     host.inbox.keeps(self.which.name(), read.keeps);
                     came.extend(read.all);
                     past.extend(read.past);
+                    over.extend(read.over);
+                    unsure.extend(read.unsure);
                     missed.extend(read.missed);
                     last = last.min(read.until.unwrap_or(last));
                     let its: HashSet<_> = read.whole.into_iter().collect();
@@ -401,6 +432,7 @@ impl Source for Service {
                 }
             }
         }
+        came.retain(|it| !unsure.contains(&it.key) || !mine.had.contains_key(&it.key));
         if seen.whole {
             came.sort_by_key(|it| std::cmp::Reverse(it.at));
         }
@@ -410,8 +442,9 @@ impl Source for Service {
         if seen.whole {
             let whole = whole.unwrap_or_default();
             mine.had.retain(|key, at| {
-                let over = whole.contains(key.split(' ').next().unwrap_or_default())
+                let ends = whole.contains(key.split(' ').next().unwrap_or_default())
                     || past.iter().any(|begins| key.starts_with(begins));
+                let over = over.contains(key) || ends && !unsure.contains(key);
                 let stays = there.contains(key) || !over && (*at == 0 || *at > now - STANDS);
                 if stays && *at > 0 && !there.contains(key) {
                     seen.unsure.push(format!("{me} {key}"));
@@ -531,11 +564,11 @@ impl Asks<'_> {
         })
     }
 
-    /// The same for what is only offered. A tool that is there and wants what Nova does not know is told: else a button
-    /// would be gone from one day to the next, and nobody would know why.
+    /// The same for what is only offered. A tool that is there and wants what Nova does not know, or says that it destroys
+    /// something, is told: else a button would be gone from one day to the next, and nobody would know why.
     fn offers(&self, call: &Call, knows: &[(&str, Value)]) -> Option<(&str, Value)> {
         let fits = self.fits(call, knows);
-        if let Err((tool, went @ Went::Wants(_))) = &fits {
+        if let Err((tool, went @ (Went::Wants(_) | Went::Changes))) = &fits {
             self.went(call.what, *tool, went.clone());
         }
         fits.ok()
@@ -653,17 +686,19 @@ impl Asks<'_> {
         Came { there: (!acts.is_empty()).then(|| (to.service, to.name.clone())), acts, ..came }
     }
 
-    /// All that an issue of this team in Linear can stand at.
-    async fn states(&self, team: &str) -> Vec<Value> {
+    /// All that an issue of this team in Linear can stand at. None when there is no tool that says it.
+    async fn states(&self, team: &str) -> Result<Vec<Value>, Fault> {
         let (call, knows) = if self.by_view() {
             let scope = json!({"type": "Team", "id": team});
             (&known::linear::OPTIONS, vec![("field", "state".into()), ("scope", scope)])
         } else {
             (&known::linear::STATES, vec![("team", team.into()), ("teamid", team.into())])
         };
-        let Some((name, given)) = self.offers(call, &knows).filter(|_| !team.is_empty()) else { return vec![] };
-        let all = self.calls.call(self.it, self.client, name, &given).await.map(|it| body(&it)).unwrap_or_default();
-        list(&all, call.list).into_iter().cloned().collect()
+        let Some((name, given)) = self.offers(call, &knows).filter(|_| !team.is_empty()) else {
+            return Ok(vec![]);
+        };
+        let all = body(&self.calls.call(self.it, self.client, name, &given).await?);
+        Ok(list(&all, call.list).into_iter().cloned().collect())
     }
 
     /// What it said is no answer to the question. So nobody knows how it stands there.
@@ -766,6 +801,11 @@ impl Asks<'_> {
         self.went(what, tool.as_deref(), went);
     }
 
+    /// Of what was said there more is than came, so nobody can say that something is not among it.
+    fn cut(&self, came: &Value) -> bool {
+        self.by_view() && came["page"]["hasMore"] != false
+    }
+
     /// Linear is asked for its issues by a view, and for that one has to know who the person is. An older one is asked as ever.
     fn by_view(&self) -> bool {
         let has = |it: &Value| {
@@ -794,17 +834,23 @@ impl Asks<'_> {
     }
 
     /// The issues of the person with all that was said on them, those that were touched last first, and whether these are
-    /// all. `until`: this one is enough.
+    /// all. `until`: this one is enough, and somebody waits for it, so it is looked for further down.
     async fn view(&self, until: Option<&str>) -> Result<(Vec<Value>, bool), Fault> {
         let call = &known::linear::VIEW;
         let view = json!({"type": "User", "userId": self.myself().await?, "facet": "assigned"});
         let order = Value::from("updatedAt");
-        let mut knows = vec![("view", view), ("limit", PAGE.into()), ("orderby", order), ("select", everything())];
+        let mut knows = vec![
+            ("view", view),
+            ("limit", PAGE.into()),
+            ("orderby", order),
+            ("select", everything(&self.client.tools)),
+        ];
         let came = self.need(call, &knows).await?;
         let mut all: Vec<Value> = self.listed(call, &came).into_iter().cloned().collect();
         let (mut more, mut from) = (came["page"]["hasMore"].clone(), all.len());
+        let most = if until.is_some() { FAR } else { MOST };
         let found = |all: &[Value]| until.is_some_and(|on| all.iter().any(|it| it["identifier"] == on));
-        while more == true && from < MOST && !found(&all) {
+        while more == true && from < most && !found(&all) {
             // The answer says `offset`. Only a tool that takes that word, too, can be asked for what comes after.
             knows.push(("offset", from.into()));
             let Ok((name, given)) = self.fits(call, &knows) else { break };
@@ -839,8 +885,15 @@ impl Asks<'_> {
     }
 
     async fn mine(&self, on: &str) -> Result<Value, Fault> {
-        let gone = || Fault::Says(format!("Nova does not find {} among your issues any more.", clean(on, 40)));
-        self.one(on).await?.ok_or_else(gone)
+        let (all, whole) = self.view(Some(on)).await?;
+        let (name, many) = (clean(on, 40), all.len());
+        let why = || match whole {
+            true => format!("Nova does not find {name} among your issues any more."),
+            false => {
+                format!("{name} is not among your newest {many} issues, so Nova cannot see how it stands.")
+            }
+        };
+        all.into_iter().find(|it| it["identifier"] == on).ok_or_else(|| Fault::Says(why()))
     }
 
     /// What goes there now, with what the tools call it. `state`: it shall stand so.
@@ -849,7 +902,7 @@ impl Asks<'_> {
             return Ok(to);
         }
         let it = self.mine(&to.on).await?;
-        let states = if state.is_some() { self.states(&team_of(&it)).await } else { vec![] };
+        let states = if state.is_some() { self.states(&team_of(&it)).await? } else { vec![] };
         let its = Its::of(&it, &states);
         if let Some(state) = state.filter(|state| its.as_ref().is_none_or(|its| !its.states.contains_key(*state))) {
             return Err(Fault::Says(format!("Linear has no {} for it now.", clean(state, 40))));
@@ -893,26 +946,32 @@ impl Asks<'_> {
             let state = text(it, &["statusType", "stateType"]).or_else(|| text(&it["state"], &["type"]));
             let team = if by_view { team_of(it) } else { person(it, &["team", "teamId"]).unwrap_or_default() };
             if !teams.contains_key(&team) {
-                teams.insert(team.clone(), self.states(&team).await);
+                teams.insert(team.clone(), without(self.states(&team).await.map(Some))?);
             }
             let kind = state.as_deref().unwrap_or_default();
             let (Some(id), Some(title)) = (text(it, &["identifier", "id"]), text(it, &["title"])) else { continue };
             let over = ["completed", "canceled", "cancelled", "duplicate"].contains(&kind);
             read.keeps.push(issue(it, &id, &title, over, self.since));
+            let url = link(it, &["url"]);
+            let key = format!("issue {}", url.as_deref().map_or(&*id, page));
             if over {
+                read.over.push(key);
                 continue;
             }
+            let states = teams[&team].as_deref().unwrap_or_else(|| {
+                read.unsure.push(key.clone());
+                &[]
+            });
             let made = time(it, &["createdAt", "created_at"]).unwrap_or(self.since);
             let touched = time(it, &["updatedAt", "updated_at"]).unwrap_or(made);
-            let url = link(it, &["url"]);
-            let its = if by_view { Its::of(it, &teams[&team]) } else { None };
+            let its = if by_view { Its::of(it, states) } else { None };
             let on = To { its, ..self.on(&id, &id) };
             // One that somebody is at already is not begun once more.
-            let steps = steps(&teams[&team]);
+            let steps = steps(states);
             let acts = steps.iter().filter(|(label, _)| *label != START || kind != "started");
             let acts: Vec<_> = acts.map(|(label, state)| (*label, &**state)).collect();
             let came = Came {
-                key: format!("issue {}", url.as_deref().map_or(&*id, page)),
+                key,
                 who: person(it, &["createdBy", "creator", "author"]).unwrap_or_else(|| "Linear".into()),
                 title: clean(&title, TITLE),
                 line: format!("{id}, assigned to you"),
@@ -1144,11 +1203,23 @@ fn assigned() -> [(&'static str, Value); 5] {
 }
 
 /// All that Nova reads of an issue in Linear. Its tool brings only what it was asked for.
-fn everything() -> Value {
-    json!({"id": true, "identifier": true, "title": true, "url": true, "status": true, "statusType": true,
+fn everything(tools: &[Value]) -> Value {
+    let mut all = json!({"id": true, "identifier": true, "title": true, "url": true, "status": true, "statusType": true,
         "createdAt": true, "updatedAt": true, "assignee": true, "creator": true, "team": true,
         "comments": {"limit": TALK, "select": {"id": true, "body": true, "author": true, "createdAt": true, "url": true,
-            "isResolved": true, "replies": {"select": {"id": true, "body": true, "author": true, "createdAt": true}}}}})
+            "isResolved": true, "replies": {"select": {"id": true, "body": true, "author": true, "createdAt": true}}}}});
+    // These only where the tool itself names them.
+    let tool = tools.iter().find(|tool| known::linear::VIEW.names.iter().any(|name| called(tool, name)));
+    let has = |name: &&str| tool.is_some_and(|it| takes(&it["inputSchema"]["properties"]["select"], name));
+    ["description", "priority", "project"].into_iter().filter(has).for_each(|name| all[name] = true.into());
+    all
+}
+
+/// Whether it says that one can ask for this there, also as one of several ways.
+fn takes(about: &Value, name: &str) -> bool {
+    let (its, ways) = (&about["properties"][name], [&about["anyOf"], &about["oneOf"]]);
+    its.is_object() && shaped(its, &true.into()).is_some()
+        || ways.into_iter().filter_map(Value::as_array).flatten().any(|it| takes(it, name))
 }
 
 fn team_of(issue: &Value) -> String {
@@ -1395,6 +1466,7 @@ fn issue(it: &Value, id: &str, title: &str, over: bool, since: Ms) -> nova_brain
         handle: clean(&who, 80),
         name: clean(&who, 80),
         at: time(it, &["createdAt", "created_at", "updatedAt", "updated_at"]).unwrap_or(since),
+        part: ["description", "body"].iter().all(|name| it.get(*name).is_none()),
         text: [words].into_iter().filter(|it| !it.is_empty()).chain(about).collect::<Vec<_>>().join("\n"),
         asks: Some(false),
         over,

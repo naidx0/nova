@@ -113,6 +113,19 @@ pub struct Came {
 /// So much of one message goes into a copy.
 const SAID: usize = 8 << 10;
 
+/// What was said before, with these lines of it as they are now.
+fn lines(before: &str, now: &str) -> String {
+    let mut all: Vec<&str> = before.lines().collect();
+    for line in now.lines() {
+        let name = line.split_inclusive(": ").next().unwrap_or(line);
+        match all.iter_mut().rfind(|had| had.starts_with(name)) {
+            Some(had) => *had = line,
+            None => all.push(line),
+        }
+    }
+    all.join("\n")
+}
+
 /// The last that was done with all of these, when it was the very same: the line had dropped, and it came once more.
 fn twice(w: &Connection, talks: &[i64], does: &DoTalk, by: &str) -> Result<Option<i64>> {
     let (stand, until, topic) = match does {
@@ -575,7 +588,14 @@ impl Brain {
         let mut fresh = 0;
         for message in all {
             let it = message.as_ref();
-            let text = cut(&it.text, LONG);
+            let had = || {
+                w.prepare_cached("SELECT text FROM entries WHERE feed = ? AND ext = ?")?
+                    .query_row([feed, &it.ext], |r| r.get::<_, String>(0))
+                    .optional()
+            };
+            let had = if it.part { had()? } else { None };
+            let text = had.map_or(Cow::Borrowed(&*it.text), |had| Cow::Owned(lines(&had, &it.text)));
+            let text = cut(&text, LONG);
             let who = person(&w, &it.handle, &it.name)?;
             let find = |way: &str, by: &str| {
                 w.prepare_cached(&format!("SELECT id, stand, at, ?3 NOT IN ('', title) FROM talks WHERE {way}"))?
