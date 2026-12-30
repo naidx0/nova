@@ -477,6 +477,18 @@ impl Store {
         Ok(all.into_iter().filter(|r| since > 0 || !matches!(r, Row::Gone(_))).collect())
     }
 
+    /// HUNT, only for measuring.
+    pub fn cards(&self) -> Result<Vec<Row>> {
+        let mut found = vec![];
+        for sql in [
+            r#"SELECT json FROM rows WHERE json >= '{"decision"' AND json < '{"decision#' ORDER BY rev"#,
+            r#"SELECT json FROM rows WHERE json >= '{"server"' AND json < '{"server#' ORDER BY rev"#,
+        ] {
+            found.extend(self.db.prepare_cached(sql)?.query_map([], column)?.collect::<rusqlite::Result<Vec<Row>>>()?);
+        }
+        Ok(found)
+    }
+
     /// The newest `last` items, those that changed after `since` (unless 0), and, wherever they stand, those that stream and
     /// open questions. Oldest first. Of what `half` has already comes only what changed since then.
     pub fn open_thread(&self, thing: ThingId, since: Rev, half: Option<Half>, last: u32) -> Result<Vec<Item>> {

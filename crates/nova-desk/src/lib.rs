@@ -1270,6 +1270,18 @@ impl Desk {
         }
         match (old.map(|r| r.row), row) {
             (Some(Said::Thing(a)), Some(Said::Thing(b))) => {
+                // HUNT, only for measuring: one that helps stands in no list by its time, and which kind of work it is moves nobody.
+                let hack = HACK.load(std::sync::atomic::Ordering::Relaxed);
+                let (mut a, mut b) = (a, b);
+                let kept = (a.touched, a.mark, b.mark);
+                if hack {
+                    if b.from.is_some() && b.is_thread() && a.busy() && b.busy() && a.from == b.from {
+                        a.touched = b.touched;
+                    }
+                    if let (Mark::Working { .. }, Mark::Working { .. }) = (a.mark, b.mark) {
+                        a.mark = b.mark;
+                    }
+                }
                 let order = (a.touched, a.settled, a.pinned, a.from) != (b.touched, b.settled, b.pinned, b.from);
                 // Even a rename alone can change the initials and the ends of similar names in the list.
                 let place = (a.workspace, &a.group, &a.name) != (b.workspace, &b.group, &b.name);
@@ -1280,6 +1292,7 @@ impl Desk {
                     || stands(&a) != stands(&b)
                     || (a.times.later, a.without) != (b.times.later, b.without)
                     || a.waiting.held != b.waiting.held;
+                (a.touched, a.mark, b.mark) = kept;
                 self.hosts[h].makes |= a.busy() && !b.busy();
                 if b.settled && !a.settled {
                     self.show(Show::Over(thing));
@@ -3752,3 +3765,6 @@ impl Desk {
         self.outs.extend(chat.splices().into_iter().map(|splice| Out::Show(Show::Rows { thing, splice })));
     }
 }
+
+/// Only for measuring.
+pub static HACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

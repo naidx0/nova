@@ -43,6 +43,8 @@ unsafe impl GlobalAlloc for Counts {
 #[global_allocator]
 static A: Counts = Counts;
 
+/// Nobody ever put a session away.
+static NEVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const ROAD: &str = "here";
 const T: Ms = 1_790_000_000_000;
 
@@ -92,7 +94,7 @@ fn thing(at: usize, rev: Rev, step: u64) -> Thing {
         rev,
         line: format!("Changed the upload page and ran its tests, step {step}"),
         mark: if at < 5 { Mark::Working { work: Work::Write } } else { Mark::Seen },
-        settled: at > 40 && !at.is_multiple_of(10),
+        settled: at > 40 && !at.is_multiple_of(10) && !NEVER.load(Relaxed),
         touched: T - at as i64 * 60_000 + step as i64 * 1_000,
         ..Thing::new(thing_id(at), space, kind, format!("Make the upload page work on phone {at}"), T - at as i64 * 60_000)
     }
@@ -234,6 +236,11 @@ fn main() {
     let warm = App::new(20);
     drop(warm);
 
+    let part = std::env::args().nth(1).unwrap_or_else(|| "abcde".into());
+    if part.contains('n') { NEVER.store(true, Relaxed); }
+    if part.contains('e') { parse(); }
+    if part.contains('s') { steps(); }
+    if !part.contains('a') { return; }
     println!("\nA. A desk with so many sessions, nothing open");
     for n in [0, 200, 2_000, 20_000] {
         let json: usize = (0..n).map(|at| serde_json::to_vec(&Row::Thing(thing(at, 1, 0))).unwrap().len()).sum();
@@ -290,6 +297,7 @@ fn main() {
         println!("  given back when it goes: {:.0} KB of {:.0}", kb(end - live()), kb(end - from));
     }
 
+    if !part.contains('b') { return; }
     println!("\nB. One talk, and a word that streams into it");
     for n in [100u64, 1_000, 10_000, 100_000] {
         let mut app = App::new(200);
@@ -390,6 +398,81 @@ fn main() {
         }
         if [0, 4, 9, 19].contains(&round) { println!("  after round {}: {:+.0} KB, live", round + 1, kb(live()) - kb(from)); }
     }
+}
+
+/// The steps of agents as the engine tells them, in an account where nobody puts sessions away. Every second time with the
+/// shortcut in `put`, and both desks have to show the same after it.
+fn steps() {
+    println!("\nS. Steps of agents: the list is made anew for them (as it is), or only when something in it can move (shortcut)");
+    NEVER.store(true, Relaxed);
+    for n in [200usize, 2_000, 20_000] {
+        println!(" {n} sessions, none put away");
+        let mut shows = vec![];
+        for short in [false, true] {
+            nova_desk::HACK.store(short, Relaxed);
+            let mut app = App::new(n);
+            app.go(0, 100);
+            // Number 3 works by itself, number 4 helps number 0.
+            let step = |at: usize, rev: u64, k: u64, what: u8| {
+                let mut it = thing(at, rev, 0);
+                it.line = format!("Does step {k}");
+                it.mark = match what { 1 | 2 if k.is_multiple_of(2) => Mark::Working { work: Work::Read }, 3 if k.is_multiple_of(2) => Mark::Fresh, _ => Mark::Working { work: Work::Write } };
+                if at == 4 { (it.from, it.inside) = (Some(thing_id(0)), true); }
+                if what == 2 { it.touched = T + rev as i64; }
+                it
+            };
+            for (what, name) in ["only its line", "another kind of work", "a helper's step", "a turn ends or begins"].iter().enumerate() {
+                let at = if what == 2 { 4 } else { 3 };
+                let mut m = Many(vec![]);
+                for k in 0..42u64 {
+                    app.rev += 1;
+                    let row = step(at, app.rev, k, what as u8);
+                    let (a, b, c, ()) = cost(|| {
+                        app.desk.hear(ROAD, Down::Rows { rev: app.rev, rows: vec![Row::Thing(row)], anew: false });
+                        app.act()
+                    });
+                    if k > 1 { m.0.push((a, b, c)); }
+                }
+                m.says(&format!("{}: {name}", if short { "shortcut" } else { "as it is" }));
+                shows.push((short, what, app.desk.threads().to_vec(), app.desk.running().to_vec(), app.desk.needs().to_vec(), format!("{:?}", app.desk.left())));
+            }
+        }
+        let (a, b) = shows.split_at(shows.len() / 2);
+        assert!(a.iter().zip(b).all(|(a, b)| (a.1, &a.2, &a.3, &a.4, &a.5) == (b.1, &b.2, &b.3, &b.4, &b.5)), "the shortcut shows something else");
+    }
+    nova_desk::HACK.store(false, Relaxed);
+    NEVER.store(false, Relaxed);
+}
+
+/// What reading one row or item from its words costs, and what it would without the way for later versions, for which serde
+/// keeps a copy of everything first.
+fn parse() {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum OnlyRow { Thing(Box<Thing>) }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum OnlyBody { Call(Box<Call>), Words { text: String, done: bool } }
+    #[derive(serde::Deserialize)]
+    struct OnlyItem { body: OnlyBody }
+    println!("\nE. Reading from words, bytes asked for, times and time");
+    let row = serde_json::to_string(&Row::Thing(thing(7, 1, 0))).unwrap();
+    let call = serde_json::to_string(&item(1, 8, 0)).unwrap();
+    let words = serde_json::to_string(&item(1, 9, 0)).unwrap();
+    macro_rules! read { ($what:expr, $t:ty, $from:expr) => {{
+        let mut m = Many(vec![]);
+        for _ in 0..200 { let (a, b, c, _) = cost(|| serde_json::from_str::<$t>($from).ok().unwrap()); m.0.push((a, b, c)); }
+        m.says(&format!("{} ({} bytes)", $what, $from.len()));
+    }}; }
+    read!("a session, as it is", Row, &row);
+    read!("a session, known kinds alone", OnlyRow, &row);
+    read!("a command, as it is", Item, &call);
+    read!("a command, known kinds alone", OnlyItem, &call);
+    read!("an answer, as it is", Item, &words);
+    read!("an answer, known kinds alone", OnlyItem, &words);
+    if let OnlyBody::Words { text, done } = serde_json::from_str::<OnlyItem>(&words).ok().unwrap().body { assert!(done && !text.is_empty()); }
+    if let OnlyBody::Call(it) = serde_json::from_str::<OnlyItem>(&call).ok().unwrap().body { assert!(!it.out.is_empty()); }
+    let OnlyRow::Thing(it) = serde_json::from_str(&row).ok().unwrap(); assert!(it.rev == 1);
 }
 
 trait Text { fn body_text(&self) -> usize; }

@@ -501,11 +501,24 @@ impl Host {
         let why = |no: No| no.words;
         self.inbox.with(|b| b.feed(AGENTS, Kind::Agent, "Agents", "")).map_err(why)?;
         let since: Ms = self.inbox.with(|b| b.cursor(AGENTS)).map_err(why)?.parse().unwrap_or(0);
-        let finder = self.finds().map_err(|e| e.to_string())?;
-        let (mut things, _) = finder.things().map_err(|e| e.to_string())?;
-        // What was deleted while this file could not be opened, or before anybody said it here.
-        let there: HashSet<String> = things.iter().map(|it| it.id.to_string()).collect();
-        self.inbox.with(|b| b.only(AGENTS, |ext| there.contains(ext))).map_err(why)?;
+        // HUNT, only for measuring: after the first time only what changed since the last look.
+        static HAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let (had, short) = (HAD.load(Relaxed), std::env::var_os("HUNT_SHORT").is_some());
+        let mut things: Vec<nova_model::Thing>;
+        if short && had > 0 {
+            let core = self.core();
+            HAD.store(core.store.rev(), Relaxed);
+            let rows = core.store.rows(had).map_err(|e| e.to_string())?;
+            drop(core);
+            things = rows.into_iter().filter_map(|it| if let Row::Thing(it) = it { Some(it) } else { None }).collect();
+        } else {
+            HAD.store(self.core().store.rev(), Relaxed);
+            let finder = self.finds().map_err(|e| e.to_string())?;
+            things = finder.things().map_err(|e| e.to_string())?.0;
+            // What was deleted while this file could not be opened, or before anybody said it here.
+            let there: HashSet<String> = things.iter().map(|it| it.id.to_string()).collect();
+            self.inbox.with(|b| b.only(AGENTS, |ext| there.contains(ext))).map_err(why)?;
+        }
         things.retain(|it| it.is_thread() && !it.inside && it.touched >= since);
         // The oldest first, so that whatever cuts this off, the rest is found the next time.
         things.reverse();
@@ -600,7 +613,12 @@ impl Host {
     /// of one that was taken away have none: once they came back as a source called "Mail" that nobody could remove.
     fn from_services(&self) -> Result<(), String> {
         let why = |no: No| no.words;
-        let rows = self.core().store.rows(0).map_err(|e| e.to_string())?;
+        // HUNT, only for measuring: the two kinds that are looked at, by their own indexes.
+        let rows = if std::env::var_os("HUNT_SHORT").is_some() {
+            self.core().store.cards().map_err(|e| e.to_string())?
+        } else {
+            self.core().store.rows(0).map_err(|e| e.to_string())?
+        };
         let cards: Vec<_> =
             rows.iter().filter_map(|row| if let Row::Decision(it) = row { Some(it) } else { None }).collect();
         self.from_cards();

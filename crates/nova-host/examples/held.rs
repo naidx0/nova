@@ -19,9 +19,25 @@ static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 static ALL: AtomicUsize = AtomicUsize::new(0);
 static TIMES: AtomicUsize = AtomicUsize::new(0);
+/// With `HELD_TRACE` in the engine: who asks, one sample for every 16 KB.
+static TRACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WHO: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
+thread_local! { static IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+#[cold]
+fn sample(times: usize) {
+    if IN.try_with(|it| it.replace(true)).unwrap_or(true) { return; }
+    let all = std::backtrace::Backtrace::force_capture().to_string();
+    // The names alone, the innermost first.
+    let names = all.lines().map(str::trim).filter(|it| !it.starts_with("at ")).filter_map(|it| it.split_once(": ").map(|it| it.1));
+    let own: Vec<&str> = names.filter(|it| it.contains("nova_") && !it.contains("held") && !it.contains("serde") && !it.contains("rusqlite") && !it.contains("tokio::")).take(5).collect();
+    let own = own.join(" < ");
+    if let Ok(mut who) = WHO.lock() { (0..times).for_each(|_| who.push(own.clone())); }
+    IN.with(|it| it.set(false));
+}
 fn more(n: usize) {
     TIMES.fetch_add(1, Relaxed);
-    ALL.fetch_add(n, Relaxed);
+    let before = ALL.fetch_add(n, Relaxed);
+    if TRACE.load(Relaxed) && (before + n) / (16 << 10) > before / (16 << 10) { sample((before + n) / (16 << 10) - before / (16 << 10)); }
     PEAK.fetch_max(LIVE.fetch_add(n, Relaxed) + n, Relaxed);
 }
 // SAFETY: it only counts and hands everything on.
@@ -63,9 +79,22 @@ fn main() {
                 // SAFETY: both only look or give back what nobody uses.
                 let sqlite = unsafe { rusqlite::ffi::sqlite3_memory_used() } as usize;
                 let threads = std::fs::read_dir("/proc/self/task").unwrap().count();
+                let line = line.unwrap();
+                if line == "trace on" { TRACE.store(true, Relaxed); }
+                if line == "trace off" {
+                    TRACE.store(false, Relaxed);
+                    let who = std::mem::take(&mut *WHO.lock().unwrap());
+                    let mut sums = std::collections::HashMap::<String, usize>::new();
+                    let all = who.len();
+                    for it in who { *sums.entry(it).or_default() += 1; }
+                    let mut sums: Vec<_> = sums.into_iter().collect();
+                    sums.sort_by_key(|it| std::cmp::Reverse(it.1));
+                    eprintln!("    {all} samples of 16 KB");
+                    for (who, n) in sums.iter().take(28) { eprintln!("    {:4.1}% {who}", *n as f64 * 100.0 / all.max(1) as f64); }
+                }
                 let (peak, rss) = (PEAK.load(Relaxed), anon());
                 PEAK.store(LIVE.load(Relaxed), Relaxed);
-                let trimmed = if line.unwrap() == "trim" {
+                let trimmed = if line == "trim" {
                     // SAFETY: as above.
                     unsafe { malloc_trim(0) };
                     anon()
@@ -92,6 +121,9 @@ fn main() {
         if has("b") { events().await }
         if has("c") { days().await }
         if has("d") { slow().await }
+        if has("e") { looks().await }
+        if has("f") { long_talks().await }
+        if has("g") { rows().await }
     });
 }
 
@@ -176,6 +208,10 @@ fn fill(folder: &Path, threads: usize, each: usize) -> Vec<ThingId> {
 fn pick() -> Pick { Pick { agent: "pretend".into(), model: Some("fine".into()), effort: None } }
 
 struct Window { ear: Ear, line: Line }
+impl Drop for Window {
+    /// Else the half that sends would keep the connection.
+    fn drop(&mut self) { self.line.end(None) }
+}
 
 impl Window {
     async fn open(folder: &Path) -> Self {
@@ -220,14 +256,18 @@ impl Window {
     /// Says it and waits for the end of the turn. Gives pieces of words and items that came.
     async fn turn(&mut self, thing: ThingId, text: &str) -> (usize, usize) {
         let id = ActId::new();
-        self.say(&Up::Do(Do { id, act: Act::Say { thing, item: ItemId::new(), text: text.into(), files: vec![], pick: Some(pick()), how: How::Now } }));
+        let mine = ItemId::new();
+        self.say(&Up::Do(Do { id, act: Act::Say { thing, item: mine, text: text.into(), files: vec![], pick: Some(pick()), how: How::Now } }));
         let (mut grown, mut came) = (0, 0);
+        // A long page may still be on its way, with ends of older turns in it.
+        let mut begun = false;
         loop {
             match self.hear().await {
                 Down::Grow { .. } => grown += 1,
                 Down::Items { items, .. } => {
                     came += items.len();
-                    if items.iter().any(|it| it.thing == thing && matches!(it.body, Body::Ended(_))) { return (grown, came); }
+                    begun |= items.iter().any(|it| it.id == mine);
+                    if begun && items.iter().any(|it| it.thing == thing && matches!(it.body, Body::Ended(_))) { return (grown, came); }
                 }
                 Down::Done { id: it, outcome } if it == id => assert_eq!(outcome, Outcome::Ok),
                 _ => {}
@@ -285,6 +325,7 @@ async fn sizes() {
 async fn events() {
     println!("\nB. What each event asks of the allocator in the engine, one window watching");
     for (n, each) in [(20usize, 20usize), (2_000, 20), (20_000, 5), (20, 20_000)] {
+        if std::env::var("HELD_ONLY").is_ok_and(|it| it != format!("{n}x{each}")) { continue; }
         let folder = tempfile::tempdir().unwrap();
         let all = fill(folder.path(), n, if each > 1_000 { 20 } else { each });
         let thing = all[0];
@@ -299,7 +340,9 @@ async fn events() {
         let mut w = Window::open(folder.path()).await;
         w.watch().await;
         rest(if n > 5_000 { 12_000 } else { 4_000 }).await;
+        w.look(thing, 100).await;
         w.turn(thing, "say hello").await;
+        w.say(&Up::Close { thing });
         rest(500).await;
         let mut idle = host.now("");
         rest(1_000).await;
@@ -336,12 +379,21 @@ async fn events() {
         many!("a command that prints 50 times, 4 KB of it kept", 5, " (for each time)", { w.turn(thing, &text).await; 50 });
         many!("200 thousand letters at once", 5, "", { w.turn(thing, "flood 200").await; 1 });
         host.says("after all that");
+        if std::env::var_os("HELD_TRACE").is_some() {
+            let commands = (0..200).map(|k| format!("run c{k}\nran c{k} => it said this\n")).collect::<String>();
+            for (what, text) in [("a small turn, 10 times", "say hello".to_owned()), ("200 commands", commands), ("a command that prints", text.clone()), ("200 thousand letters", "flood 200".into())] {
+                println!("  who asks: {what}");
+                host.now("trace on");
+                for _ in 0..if text == "say hello" { 10 } else { 1 } { w.turn(thing, &text).await; }
+                host.now("trace off");
+            }
+        }
     }
 }
 
 async fn days() {
     println!("\nC. Days of work: 50 sessions that each work and end, again and again");
-    for quick in [false, true] {
+    for quick in if std::env::var_os("HELD_ONE").is_some() { vec![] } else { vec![false, true] } {
         let folder = tempfile::tempdir().unwrap();
         let all = fill(folder.path(), 400, 10);
         let mut host = Engine::start(folder.path(), quick);
@@ -373,6 +425,8 @@ async fn days() {
     rest(2_000).await;
     println!(" one session, one agent that goes on");
     host.says("before");
+    w.look(all[0], 100).await;
+    w.look(all[1], 100).await;
     for k in 1..=600 {
         w.turn(all[0], "ran npm test => done\nread a.rs, b.rs\nsay Done").await;
         if [50, 200, 600].contains(&k) { rest(300).await; host.says(&format!("after {k} turns")); }
@@ -387,6 +441,114 @@ async fn days() {
         println!("  one turn of {calls} commands: {:.1} KB for each, peak {:+.1} MB, {:.1} s", (after.all - before.all) as f64 / 1024.0 / calls as f64, mb(after.peak) - mb(before.live), t.elapsed().as_secs_f64());
     }
     host.says("after it");
+}
+
+/// The Inbox looks (every 2 minutes by itself, and every 3 s at most while somebody shows it), and what others wait for then.
+async fn looks() {
+    println!("\nE. One look into the Inbox, and how long another window waits meanwhile for the engine");
+    for n in [2usize, 200, 2_000, 20_000] {
+        let folder = tempfile::tempdir().unwrap();
+        let all = fill(folder.path(), n, 5);
+        let mut host = Engine::start(folder.path(), false);
+        let mut w = Window::open(folder.path()).await;
+        let mut probe = Window::open(folder.path()).await;
+        w.watch().await;
+        // The first look of all takes in every session.
+        rest(if n > 5_000 { 14_000 } else { 4_000 }).await;
+        let look = || Up::Get { id: 7, get: Get::Inbox(nova_model::brain::AskBrain::Look(nova_model::brain::Look { count: 50, ..Default::default() })) };
+        let mut got = vec![];
+        let mut quiet = vec![];
+        for turn in 0..7 {
+            rest(3_100).await;
+            // As many opens as fit, without a look.
+            let mut most = 0.0f64;
+            for _ in 0..100 { let t = Instant::now(); probe.look(all[0], 1).await; most = most.max(t.elapsed().as_secs_f64() * 1e3); }
+            quiet.push(most);
+            // What the pretend services do all the time is taken off.
+            let (a, t) = (host.now(""), Instant::now());
+            rest(300).await;
+            let (b, noise) = (host.now(""), t.elapsed().as_secs_f64());
+            let noise = ((b.all - a.all) as f64 / noise, (b.times - a.times) as f64 / noise);
+            let a = host.now("");
+            let t = Instant::now();
+            w.say(&look());
+            let (mut most, mut took) = (0.0f64, 0.0);
+            loop {
+                let one = Instant::now();
+                tokio::select! {
+                    it = w.hear(), if took == 0.0 => { if let Down::Got { id: 7, .. } = it { took = t.elapsed().as_secs_f64(); } }
+                    _ = probe.look(all[0], 1) => { most = most.max(one.elapsed().as_secs_f64() * 1e3); if took > 0.0 { break; } }
+                }
+            }
+            let b = host.now("");
+            let all = t.elapsed().as_secs_f64();
+            if turn > 0 { got.push([((b.all - a.all) as f64 - noise.0 * all) / 1048576.0, (b.times - a.times) as f64 - noise.1 * all, took * 1e3, most, (b.peak as f64 - a.live as f64) / 1048576.0]); }
+        }
+        let mid = |at: usize| { let mut v: Vec<f64> = got.iter().map(|it| it[at]).collect(); v.sort_by(f64::total_cmp); (v[v.len() / 2], v[0], v[v.len() - 1]) };
+        quiet.sort_by(f64::total_cmp);
+        println!(" {n} sessions, n={}", got.len());
+        for (at, what) in ["MB asked for (with the opens of the other window)", "allocations", "ms until its answer", "ms the other window waited at most", "MB peak over rest"].iter().enumerate() {
+            let (m, lo, hi) = mid(at);
+            println!("  {what}: {m:.1} ({lo:.1} to {hi:.1})");
+        }
+        println!("  without a look the other window waits at most {:.1} ms", quiet[quiet.len() / 2]);
+    }
+}
+
+/// What a turn says in rows, and which of those rows make a window sort its whole list again (see `put` in nova-desk).
+async fn rows() {
+    println!("\nG. Rows that a turn tells, one session");
+    let folder = tempfile::tempdir().unwrap();
+    let all = fill(folder.path(), 20, 5);
+    let _host = Engine::start(folder.path(), false);
+    let mut w = Window::open(folder.path()).await;
+    w.watch().await;
+    rest(2_000).await;
+    let steps: String = (0..10).map(|k| format!("run c{k}\nran c{k} => ok\nread a{k}.rs\nthink {WORDS}\nsay Next {k}\n")).collect();
+    let id = ActId::new();
+    w.say(&Up::Do(Do { id, act: Act::Say { thing: all[0], item: ItemId::new(), text: steps, files: vec![], pick: Some(pick()), how: How::Now } }));
+    let (mut last, mut told, mut sorts, mut touched) = (None::<Thing>, 0, 0, 0);
+    loop {
+        match w.hear().await {
+            Down::Rows { rows, .. } => for row in rows {
+                let Row::Thing(it) = row else { continue };
+                if it.id != all[0] { continue; }
+                told += 1;
+                if let Some(was) = &last {
+                    sorts += usize::from(was.mark != it.mark || was.touched != it.touched || was.times.later != it.times.later);
+                    touched += usize::from(was.touched != it.touched);
+                }
+                let over = last.is_some() && !it.busy();
+                last = Some(it);
+                if over { println!("  10 commands, 10 reads, 10 thoughts, 10 answers: {told} rows, {sorts} sort the list, {touched} of them by a new time"); return; }
+            },
+            _ => {}
+        }
+    }
+}
+
+/// Talks that are long: opened, read back to their beginning, and closed.
+async fn long_talks() {
+    println!("\nF. Long talks opened, read to their beginning and closed");
+    let folder = tempfile::tempdir().unwrap();
+    let all = fill(folder.path(), 20, 5_000);
+    let mut host = Engine::start(folder.path(), false);
+    let mut w = Window::open(folder.path()).await;
+    w.watch().await;
+    rest(8_000).await;
+    host.says("before");
+    for (k, thing) in all.iter().enumerate() {
+        w.look(*thing, 100).await;
+        let mut before = 4_901;
+        while before > 1 {
+            w.say(&Up::Get { id: 9, get: Get::Older { thing: *thing, before, count: 100 } });
+            before = loop {
+                if let Down::Got { id: 9, got: Ok(Got::Older { items, .. }) } = w.hear().await { break items.last().map_or(1, |it| it.n); }
+            };
+        }
+        w.say(&Up::Close { thing: *thing });
+        if [0, 4, 19].contains(&k) { host.says(&format!("{} of 5,000 items each", k + 1)); }
+    }
 }
 
 async fn slow() {
