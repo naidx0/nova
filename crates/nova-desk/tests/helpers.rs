@@ -1,6 +1,6 @@
 use crate::world::{App, Engine, Rng};
 use nova_desk::{Desk, Left, View};
-use nova_model::{Kind, Mark, Pick, ThingId, Work, afar::On, computer};
+use nova_model::{AgentInfo, Kind, Listed, Mark, ModelInfo, Pick, ThingId, Work, afar::On, computer};
 
 /// Checking the visible rows must not scan unrelated sessions for a possible question each time.
 #[test]
@@ -89,6 +89,22 @@ fn of(agent: &str, model: &str, effort: Option<&str>) -> Pick {
 fn the_line_of_a_helper_names_the_model_it_works_with_and_a_switch_leaves_the_choice_for_new_chats() {
     let mut host = Engine::new("PC", 7);
     host.calm = true;
+    let model = |id: &str| ModelInfo {
+        id: id.into(),
+        label: id.into(),
+        efforts: vec!["low".into(), "high".into()],
+        usual: None,
+        is: None,
+    };
+    host.agents = vec![AgentInfo {
+        name: "claude".into(),
+        label: "Claude Code".into(),
+        version: Some("1".into()),
+        signed_in: Some(true),
+        models: vec![model("fable"), model("opus")],
+        listed: Listed::Program,
+        ..AgentInfo::default()
+    }];
     let space = host.space("Shop");
     let nova = host.make_nova();
     let (mine, helper) = (host.thread(space, "Mine"), host.thread(space, "Check the order"));
@@ -102,7 +118,11 @@ fn the_line_of_a_helper_names_the_model_it_works_with_and_a_switch_leaves_the_ch
     let mut hosts = [host];
     let mut rng = Rng(1);
     app.settle(&mut hosts, &mut rng);
-    app.desk.pick(mine, of("claude", "fable", Some("high")));
+    app.desk.choose_model(mine);
+    app.desk.take_model(0);
+    app.desk.take_effort(1);
+    app.desk.use_for_new();
+    app.desk.close_models();
     let fresh = |desk: &Desk| desk.pick_of(ThingId::new());
     let chosen = fresh(&app.desk);
     assert_eq!(chosen, Some(of("claude", "fable", Some("high"))));

@@ -468,7 +468,7 @@ mod tests {
             ]
         );
         // Told by the answer of the tool, so that nobody reads them at each step.
-        let told = json!({"step": "x", "after": "x", "drop": true, "folder": "x", "copy": true, "agent": "x", "model": "x", "effort": "x"});
+        let told = json!({"step": "x", "after": "x", "drop": true, "folder": "x", "copy": true, "agent": "x", "model": "x", "effort": "x", "computer": "x"});
         for tool in &tools {
             let schema = &tool["inputSchema"];
             let mut given = serde_json::Map::new();
