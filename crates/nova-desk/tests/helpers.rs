@@ -113,6 +113,6 @@ fn the_line_of_a_helper_names_the_model_it_works_with_and_a_switch_leaves_the_ch
     assert_eq!(by(&app), "Opus Low", "it is still at it");
     hosts[0].change(helper, |t| (t.at_it, t.mark) = (None, Mark::Fresh));
     app.settle(&mut hosts, &mut rng);
-    assert_eq!(by(&app), "sol High", "from now on this one answers");
+    assert_eq!(by(&app), "Sol High", "from now on this one answers");
     assert_eq!(fresh(&app.desk), chosen);
 }

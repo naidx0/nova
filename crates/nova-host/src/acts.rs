@@ -211,6 +211,10 @@ pub fn perform(
             *usual = Some(pick.clone());
             // The one at work is chosen again: then it goes on, and nobody else gets what waits.
             let stays = thing.at_it.as_ref() == Some(pick);
+            // What a program called itself is of the one before. Who is at work keeps that until its end.
+            if other && thing.at_it.is_none() {
+                thing.answers = None;
+            }
             w.put_thing(thing)?;
             if other {
                 decisions::chose(w, *id, &Does::Model)?;

@@ -2096,10 +2096,16 @@ impl Worker {
             w.set_turn(self.thing, Some(&turn))?;
             let who = message.as_ref().map(|(.., pick)| pick).or(self.live.as_ref().map(|live| &live.pick)).cloned();
             // What is known of its memory is about the one before.
-            let other = w.kept::<Pick>(SPOKE, self.thing.0)?.is_some_and(|before| before.agent != agent);
+            let before = w.kept::<Pick>(SPOKE, self.thing.0)?;
+            let other = before.as_ref().is_some_and(|before| before.agent != agent);
+            let switched =
+                |who: &Pick| before.as_ref().is_some_and(|it| (&it.agent, &it.model) != (&who.agent, &who.model));
             windows::over(w, self.thing, false)?;
             if let Some(mut it) = w.thing(self.thing)? {
                 it.at_it = who.as_ref().map(accounts::plain);
+                if who.as_ref().is_some_and(switched) {
+                    it.answers = None;
+                }
                 if other {
                     it.fill = None;
                 }
