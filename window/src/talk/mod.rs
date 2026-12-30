@@ -855,12 +855,6 @@ impl Area for Talk {
         self.waits = doc.query_all_in(self.end, ".waits-all").ok().and_then(|it| it.first().copied());
         if sent {
             self.sent_item = nova.desk.said_waiting(thing).last().map(|it| it.item);
-            #[cfg(test)]
-            eprintln!(
-                "sent {:?} {:?}",
-                self.sent_item,
-                nova.desk.said_waiting(thing).iter().map(|it| (it.text, it.there)).collect::<Vec<_>>()
-            );
         }
         if self.glass {
             let line = first(doc, ".question, .talk-now:not(.only-signs), .looks-now").is_some();
@@ -936,16 +930,6 @@ impl Area for Talk {
             .filter(|it| doc.is_attached(*it))
             .map_or([0.0; 2], |it| self.opens_to(doc, it, rect.h / 2.0, part));
         let dock = (doc.rect(self.dock).raw().h - question - now) / part;
-        #[cfg(test)]
-        if let Some(id) = self.sent_item {
-            eprintln!(
-                "sent item {id:?} follows {} node {:?} list {:?} y {}",
-                self.eye.follows.get(),
-                doc.get_element_by_id(&waits::line_id(id)),
-                self.waits,
-                doc.node(self.scroll).scroll.y
-            );
-        }
         if let Some(item) = self.sent_item.take()
             && self.eye.follows.get()
             && let Some(button) = doc.get_element_by_id(&waits::line_id(item))
@@ -958,8 +942,6 @@ impl Area for Talk {
             } else {
                 // Measure before the reorder animation. The engine can promote this message past a whole screen.
                 let y = (doc.offset_in(line, self.scroll).y - 8.0).max(0.0);
-                #[cfg(test)]
-                eprintln!("moved {y} was {}", doc.node(self.scroll).scroll.y);
                 if y < doc.node(self.scroll).scroll.y {
                     self.eye.follows.set(false);
                     self.eye.y.set(y);
