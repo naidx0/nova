@@ -712,7 +712,8 @@ async fn an_engine_that_dies_while_it_sends_never_sends_twice() {
     let text = format!("{NOVA} pretend-server {} mail", shop.at.path().display());
     add_mail(&mut w, at, &text).await;
     w.until("two mails, both read", |w| mails(w).iter().filter(|it| !it.draft.is_empty()).count() == 2).await;
-    shop.behave("hang-call");
+    // Only the sending: the engine looks into the mailbox all the time, and one that hangs there lets no reply through.
+    shop.behave("hang-reply_to_email");
     let id = from(&w, "The printer").id;
     reply(&mut w, id, "350, please.").await;
     w.until("it is on its way", |_| shop.times("call reply_to_email") == 1).await;

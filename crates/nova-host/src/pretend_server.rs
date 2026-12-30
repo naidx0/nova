@@ -2,8 +2,9 @@
 //! and output, or as an address whose number it writes to `<folder>/port`.
 //!
 //! `<folder>/behave` says, a word a line and looked at each time, how it goes wrong: `hang-start`, `die-start`,
-//! `hang-call`, `die-call`, `refuses-calls`, `slow-call` (says that it is still at it), `leak` (complains with its key),
-//! `more` (one more tool), `bare-list` (its tools are not where they belong), `events` (an address answers with a stream).
+//! `hang-call`, `die-call` (or only one tool, `hang-buy`), `refuses-calls`, `slow-call` (says that it is still at it),
+//! `leak` (complains with its key), `more` (one more tool), `bare-list` (its tools are not where they belong), `events` (an
+//! address answers with a stream).
 //! `<folder>/log` has a line for each start, tool and end.
 //! `<folder>/tools.json` can give it a longer list, and `<folder>/answers.json` what those say: by the name of the tool, or
 //! by that and what it is asked about (`list_comments PAY-12`). `{"refuses": "Not today"}` is no answer, but a no.
@@ -124,6 +125,7 @@ impl PretendServer {
                 let (name, given) = (params["name"].as_str().unwrap_or_default(), &params["arguments"]);
                 self.log(&format!("call {name} {given}"));
                 self.fails("call");
+                self.fails(name);
                 if self.is("slow-call") {
                     for n in 0..12 {
                         sleep(Duration::from_millis(250));
