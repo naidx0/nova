@@ -244,6 +244,22 @@ fn devin_is_not_asked_for_a_new_account_when_it_says_that_it_did_not_sign_out() 
     s.until("the row says that they are in", |s| row(s).starts_with("Devin, signed in"));
 }
 
+/// "Signed in to Devin" stood there after a sign-in that was given up: that was the old account, as it was before.
+#[test]
+fn a_new_account_of_devin_counts_once_a_talk_has_said_it() {
+    let mut s = one("devin", "Devin", true);
+    connected(&mut s);
+    s.window.nova.act(|d| d.check(0, nova_model::health::Part::Agent("devin".into())));
+    s.until("its row", |s| row(s).starts_with("Devin, signed in"));
+    chooses(&mut s, "Change account");
+    s.press("#yes");
+    soon(&mut s, "the new one is asked for", |s| did(s) == ["logout", "login"]);
+    goes(&s, "no");
+    soon(&mut s, "why", |s| s.window.nova.note() == Some("Devin did not sign in. It was stopped"));
+    connected(&mut s);
+    s.until("the row says so", |s| row(s).starts_with("Devin, not signed in"));
+}
+
 /// Two sign-ins waited for the same browser.
 #[test]
 fn sign_in_beside_a_change_that_waits_shows_the_same_terminal() {
@@ -476,8 +492,9 @@ fn a_sign_out_without_a_word_counts_once_a_talk_has_said_it() {
         s.until("it runs", |s| did(s) == ["logout"]);
         if !knows {
             std::fs::write(s.folder().join("sticks"), "").unwrap();
-            let all =
-                json!([{"name": "devin", "label": "Devin", "version": "1.6.5", "says_who": false, "accounts": false}]);
+            let all = std::fs::read(s.folder().join("agents.json")).unwrap();
+            let mut all: serde_json::Value = serde_json::from_slice(&all).unwrap();
+            (all[0]["talks"], all[0]["signed_in"]) = (json!(false), json!(null));
             std::fs::write(s.folder().join("none"), all.to_string()).unwrap();
             std::fs::rename(s.folder().join("none"), s.folder().join("agents.json")).unwrap();
         }
