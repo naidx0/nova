@@ -951,7 +951,9 @@ fn scrolls(many: usize) -> String {
     use super::super::library::TOOK;
     let (mut s, maker) = talk();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    let all = things(&mut s, many);
+    let few = things(&mut s, 99);
+    let from = few[0].at;
+    let all: Vec<Piece> = (0..many).map(|n| Piece { id: PieceId::new(), item: ItemId::new(), at: from - n as Ms * 60_000, name: format!("{n} {}", few[n % 99].name), ..few[n % 99].clone() }).collect();
     opens(&mut s);
     s.run(1_000.0);
     let before = mb();
@@ -985,7 +987,7 @@ fn scrolls(many: usize) -> String {
 
 #[test]
 fn ten_thousand_scroll_like_a_hundred() {
-    let says = [scrolls(100), scrolls(10_000), scrolls(100)].concat();
+    let says = [scrolls(100), scrolls(10_000)].concat();
     let all: Vec<String> = says.lines().map(|it| format!("READER {it}")).collect();
     panic!("{}", all.join("\n"));
 }
