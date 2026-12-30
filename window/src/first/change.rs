@@ -105,6 +105,14 @@ pub(super) fn goes_already(nova: &mut Nova, command: &str, then: Option<ThingId>
     true
 }
 
+/// The same for one of the plans that this agent works with. The others stay.
+pub fn signs_out_of(nova: &mut Nova, at: usize, agent: &str, plan: &str, command: &str) {
+    if nova.desk.plan_at_work(at, agent, plan) {
+        return nova.no_way(marks::agent(agent), AT_WORK);
+    }
+    go(nova, command);
+}
+
 pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, command: &str) {
     if is_on(nova, at, agent) || is_asked(nova) || !may(nova, at, agent) {
         return;

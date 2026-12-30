@@ -824,7 +824,13 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
     // Of the plans of others it is signed out of one at a time.
     for (id, name) in programs::used(it) {
         if let Some((one, out)) = programs::USES.iter().find(|it| it.id == id).zip(programs::signs_out_of(it, id)) {
-            ways.push((Icon::X, way(one.id, format!("Sign out of {name}"), move |n| first::go(n, &out))));
+            let own = it.name.clone();
+            let leaves = move |n: &mut Nova| {
+                if let Some(home) = here(&n.desk) {
+                    first::change::signs_out_of(n, home, &own, one.id, &out);
+                }
+            };
+            ways.push((Icon::X, way(one.id, format!("Sign out of {name}"), leaves)));
         }
     }
     if !matches!(stands.does, Some((_, Does::Program(_) | Does::Back(_)))) {
