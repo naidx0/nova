@@ -709,14 +709,15 @@ pub fn refused() -> Outcome {
 
 /// The agent that a message calls, as it was used here last, and where. Nothing: it is for the people.
 ///
-/// What was chosen is what it is. What was typed is guessed: `@agent`, a whole name with more to it than an agent's word,
+/// What was chosen is what it is, as long as it is `there`: a number that this room does not have, or that who says it may
+/// not see, counts as typed. What was typed is guessed: `@agent`, a whole name with more to it than an agent's word,
 /// the word of an agent that was used here, any whole name, and last an agent that is new here.
 fn called(
     w: &mut Write,
     thing: &Thing,
     text: &str,
     chosen: &[Chosen],
-    names: &[String],
+    there: &[(Called, String)],
     guest: bool,
     here: &impl Fn(&str) -> bool,
 ) -> Result<Option<(usize, Pick)>> {
@@ -728,11 +729,16 @@ fn called(
         if at < past {
             continue;
         }
-        let taken = chosen.iter().filter(|it| it.at == at).find_map(|it| Some((it, it.ends(text)?)));
+        let is_there = |is: &Called| match is {
+            Called::Agent(name) => here(of_account(name).0),
+            is => there.iter().any(|it| it.0 == *is),
+        };
+        let mut picked = chosen.iter().filter(|it| it.at == at && is_there(&it.is));
+        let taken = picked.find_map(|it| Some((it, it.ends(text)?)));
         let (name, by_hand) = match taken {
             Some((Chosen { is: Called::Agent(name), .. }, end)) => {
                 past = end;
-                (name.clone(), false)
+                (of_account(name).0.to_owned(), false)
             }
             Some((_, end)) => {
                 past = end;
@@ -746,7 +752,7 @@ fn called(
             };
             return Ok(Some((at, usual.clone())));
         }
-        let whole = names.iter().filter(|_| by_hand).filter_map(|it| is_named(&text[at + 1..], it)).max();
+        let whole = there.iter().filter(|_| by_hand).filter_map(|it| is_named(&text[at + 1..], &it.1)).max();
         if let Some(long) = whole.filter(|long| *long > word.len()) {
             past = at + 1 + long;
             continue;
@@ -768,10 +774,7 @@ fn called(
             continue;
         }
         if !here(&name) {
-            if by_hand {
-                continue;
-            }
-            return refuse(NoCode::Invalid, "This agent is not on this computer.");
+            continue;
         }
         if guest {
             return refuse(NoCode::Forbidden, format!("{name} is not in this room."));
@@ -809,9 +812,11 @@ pub fn say(
         _ => 0,
     };
     // Nobody hears of what they cannot see by what becomes of a word.
-    let mut names: Vec<_> = seen(w, thing, room.shared.clone(), after)?.into_iter().map(|it| it.name).collect();
-    names.extend(room.guests.iter().map(|g| &g.who).chain([&room.owner]).map(|who| who.name.clone()));
-    if let Some((at, call)) = called(w, &to, text, chosen, &names, guest, &here)? {
+    let shared = seen(w, thing, room.shared.clone(), after)?.into_iter().map(|it| (Called::Shared(it.id), it.name));
+    let people =
+        room.guests.iter().map(|g| &g.who).chain([&room.owner]).map(|it| (Called::Person(it.id), it.name.clone()));
+    let there: Vec<_> = shared.chain(people).collect();
+    if let Some((at, call)) = called(w, &to, text, chosen, &there, guest, &here)? {
         if may.is_some_and(|may| may < May::Ask) {
             let words = format!("You can write here, but not ask the agent. {} can let you.", room.owner.name);
             return refuse(NoCode::Forbidden, words);
