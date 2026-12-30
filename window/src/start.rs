@@ -357,6 +357,19 @@ pub fn of_the_kit() -> Vec<Sheet> {
 pub fn paper() -> Document {
     // A document knows of no glass that is made known after it.
     <stencil_effects::Effects as stencil_ui::Plugin>::register();
+    static GLASS: std::sync::Once = std::sync::Once::new();
+    GLASS.call_once(|| {
+        stencil_ui::register_filter_fn(stencil_ui::FilterFnDesc {
+            name: "nova-glass",
+            parse: |_| Ok(Vec::new()),
+            identity: None,
+            to_gfx: |_, _, out| out.push(stencil_ui::gfx::Filter::ClearGlass(47.0)),
+            active: None,
+            spatial: false,
+            reach: Some(|_, _, _, bounds| bounds.outset(3.0 * 47.0)),
+            escapes: false,
+        });
+    });
     let mut ui = Document::new();
     stencil_window::perf::launch_mark("fonts_begin");
     stencil_kit::install_with(&mut ui, &[&THEME], &of_the_kit());

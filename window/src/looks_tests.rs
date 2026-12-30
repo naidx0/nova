@@ -88,13 +88,17 @@ fn every_look_can_be_read() {
         let image = s.image();
         let scale = s.window.ui.scale;
         let paper = image.pixel(((x + w / 2.0) * scale) as u32, ((y + h - 6.0) * scale) as u32).rgb();
+        // Glass can match the page exactly. What has to stand out is the placeholder on that glass.
+        let placeholder =
+            s.window.ui.node(s.all(".field")[0]).style().computed.var_color("--words3").unwrap().to_rgba8().rgb();
+        let contrast = if cfg!(target_os = "macos") { placeholder.contrast(paper) } else { paper.contrast(page) };
         steps.push((
             ground.name(),
             [
                 bubble.contrast(page),
                 own.contrast(bubble),
                 mine.contrast(page),
-                paper.contrast(page),
+                contrast,
                 // What one can press in a bubble lies between the two bubbles.
                 mine.contrast(bubble),
                 own.contrast(mine),
@@ -104,9 +108,10 @@ fn every_look_can_be_read() {
     let night = steps.iter().find(|it| it.0 == Ground::Night.name()).unwrap().1;
     for (name, has) in &steps {
         let mut least = night;
-        // The box is darker than that where the page is all but black, as its people want it: the edge all round shows where it
-        // ends.
-        if *name == Ground::Black.name() {
+        if cfg!(target_os = "macos") {
+            least[3] = 4.5;
+            assert!(has[3] >= 4.5);
+        } else if *name == Ground::Black.name() {
             least[3] = 1.2;
         }
         assert!(
@@ -128,12 +133,31 @@ fn every_look_can_be_read() {
             let [x, y, w, h] = n.rect(n.one(".from-nova .box"));
             let (image, scale) = (n.image(), n.window.ui.scale);
             let at = |x: f32, y: f32| image.pixel((x * scale) as u32, (y * scale) as u32).rgb();
-            has.push((clear, ground, at(x + w / 2.0, y + 5.0).contrast(at(x - 4.0, y + h / 2.0))));
+            let paper = at(x + w / 2.0, y + 5.0);
+            let ink = n
+                .window
+                .ui
+                .node(n.one(".from-nova .field"))
+                .style()
+                .computed
+                .var_color("--words3")
+                .unwrap()
+                .to_rgba8()
+                .rgb();
+            has.push((
+                clear,
+                ground,
+                if clear { ink.contrast(paper) } else { paper.contrast(at(x - 4.0, y + h / 2.0)) },
+            ));
         }
     }
     for (clear, ground, is) in &has {
         let night = has.iter().find(|it| it.0 == *clear && it.1 == Ground::Night).unwrap().2;
-        assert!(*is >= night.min(1.2) - 0.02, "{} on glass, {clear}: {is:.3} of {has:.3?}", ground.name());
+        assert!(
+            *is >= if *clear { 4.5 } else { night.min(1.2) - 0.02 },
+            "{} on glass, {clear}: {is:.3} of {has:.3?}",
+            ground.name()
+        );
     }
     // And in the small window, whose ground is one for all looks.
     for ground in Ground::ALL {
@@ -187,7 +211,7 @@ fn the_box_has_one_edge_all_round_and_no_shadow() {
             let edge = [top[100], at(x + 0.5, half), at(x + w - 0.5, half), at(middle, y + h - 0.5)];
             let inside = at(middle, y + h - 3.0);
             let even = edge.iter().max().unwrap() - edge.iter().min().unwrap() <= 3;
-            if !even || edge[1] < inside + 8 {
+            if !even || edge.iter().any(|it| (it - inside).abs() >= 6) {
                 wrong.push(format!("{}, {typed}: top, sides and bottom are {edge:?} on {inside}", ground.name()));
             }
             // Under it there are 16 points of page.
