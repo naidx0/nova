@@ -2499,7 +2499,11 @@ fn passwords_come_out_of_a_file_into_the_key_store_and_nowhere_else() {
 }
 
 /// What each of them writes, see `nova_pages::others`, with one entry that is made up.
-const MANAGERS: [(&str, &str); 9] = [
+const MANAGERS: [(&str, &str); 10] = [
+    (
+        "KeePass",
+        "\"Account\",\"Login Name\",\"Password\",\"Web Site\",\"Comments\"\n\"Bread\",\"ada\",\"made-up-word\",\"bread.example\",\"\"\n",
+    ),
     (
         "Bitwarden",
         "folder,type,name,login_uri,login_username,login_password,login_totp\n,login,Bread,bread.example,ada,made-up-word,\n",

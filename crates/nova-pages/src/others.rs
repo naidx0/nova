@@ -935,7 +935,11 @@ mod tests {
     }
 
     /// The first lines as each of them writes it today, and entries that are all made up.
-    const MANAGERS: [(&str, &str); 9] = [
+    const MANAGERS: [(&str, &str); 10] = [
+        (
+            "KeePass",
+            "\"Account\",\"Login Name\",\"Password\",\"Web Site\",\"Comments\"\r\n\"Shop\",\"ada\",\"word-1\",\"shop.example\",\"a \\\"note\\\"\"\r\n",
+        ),
         (
             "Bitwarden",
             "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n\
@@ -998,7 +1002,7 @@ mod tests {
             if ["Bitwarden", "Proton Pass", "NordPass"].contains(&who) {
                 its.push(at("https://mail.shop.example"));
             }
-            let mut stays = if who == "Firefox" { vec![] } else { vec![("codes", 1)] };
+            let mut stays = if ["Firefox", "KeePass"].contains(&who) { vec![] } else { vec![("codes", 1)] };
             match who {
                 "Bitwarden" | "LastPass" => stays.push(("notes", 1)),
                 "Proton Pass" => stays.extend([("cards", 1), ("notes", 1), ("other things", 1)]),
@@ -1063,6 +1067,25 @@ mod tests {
         assert_eq!(origins_of("https://shop.example/a?x=1,2"), (shop, 0, vec![]));
     }
 
+    /// KeePass writes a quote as `\"`, all others write it twice. Read the other way it would be another password.
+    #[test]
+    fn a_backslash_means_something_only_in_the_file_of_keepass() {
+        let secret = |words: &str| {
+            let all = brought(words).logins.unwrap().0;
+            all.into_iter().map(|it| it.secret.into_words().to_string()).collect::<Vec<_>>()
+        };
+        let site = "https://a.example";
+        let keepass = format!(
+            r#""Account","Login Name","Password","Web Site","Comments"
+"A","ada","a\"b\\c,","{site}",""
+"B","ada","end\\","{site}",""
+"#
+        );
+        assert_eq!(secret(&keepass), [r#"a"b\c,"#, r"end\"]);
+        let other = format!("url,username,password\n{site},ada,\"a\\\\b\\\"\n{site},ada,end\\\n");
+        assert_eq!(secret(&other), [r"a\\b\", r"end\"]);
+    }
+
     /// Never half of it, and never to an agent either.
     #[test]
     fn a_file_of_two_makers_or_with_a_column_twice_is_refused_and_still_kept_from_agents() {
@@ -1078,6 +1101,8 @@ mod tests {
             "login_uri,login_username,login_password,username",
             "url,login_username,password",
             "url,username,login,password",
+            "url,login name,password",
+            "web site,username,password",
             "url,additional_urls,username,password,otpsecret",
         ] {
             let words = format!("{head}\n{}\n", "https://a.example,".repeat(head.split(',').count() - 1) + "made-up");
