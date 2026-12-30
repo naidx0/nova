@@ -960,12 +960,14 @@ fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
         s.until("the light", |s| {
             // What stops a command comes a moment after it, and takes room from its words.
             let whole = s.all(".talk-does .line-stop").len() == usize::from(long);
-            whole
-                && s.says(".answer").contains("Good")
-                && s.each(".talk-says").iter().any(|it| it.contains("the till") == long)
+            whole && s.says(".answer").contains("Good") && !s.all(".talk-says").is_empty()
         });
-        s.run(600.0);
         let (words, mut lends) = (s.one(".talk-says"), Lends::default());
+        if long {
+            // The talk says what the command is, and this line only since when. Others can still be longer than their place.
+            s.window.ui.set_text(words, &"Trying again after check the till, ".repeat(5));
+        }
+        s.run(600.0);
         let bare = lends_words(&mut s, &mut lends, words);
         let looks = lends.out[&words];
         let letters = letters::of(&mut s.window.ui, words, looks).unwrap();
