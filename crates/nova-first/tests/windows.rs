@@ -359,3 +359,14 @@ fn a_session_without_animations_is_told_from_a_person_without_them() {
     set(true, SPIF_UPDATEINIFILE);
     assert_eq!(less(), (false, false), "and took it back");
 }
+
+/// Of the second reader: Nova asks this before each picture while the system says less movement. 120 a second for one window.
+#[test]
+fn reader_to_ask_what_the_person_chose_costs_next_to_nothing() {
+    const TIMES: u32 = 12_000;
+    let from = std::time::Instant::now();
+    let less = (0..TIMES).filter(|_| nova_first::less_motion(true)).count();
+    let each = from.elapsed().as_secs_f64() * 1e6 / f64::from(TIMES);
+    println!("READER: {each:.2} microseconds each, {less} of {TIMES} say less");
+    assert!(each < 83.0, "one hundredth of a picture at 120 a second: {each:.2}");
+}
