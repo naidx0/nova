@@ -777,6 +777,39 @@ async fn a_look_at_github_without_news_counts_and_with_nothing_there_it_is_no_so
     assert!(looked(&mut s).await > first);
 }
 
+/// GitHub can refuse this one question and answer all others, say to who asked too much. Then what is here is older, and that
+/// is said. Nothing new is no refusal, and what is said goes with the next answer, also when nothing is there any more.
+#[tokio::test]
+async fn that_github_did_not_say_what_is_new_is_said_and_nothing_new_is_no_refusal() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let one =
+        json!([{"id": "I7", "url": "https://github.com/small/shop/issues/7", "createdAt": "2026-12-01T08:00:00Z"}]);
+    let says = |does: &str, involves: &serde_json::Value| {
+        let all = json!({"data": {}, "does": does, "involves": involves});
+        std::fs::write(at.join("gh.new"), all.to_string()).unwrap();
+        std::fs::rename(at.join("gh.new"), at.join("gh.json")).unwrap();
+    };
+    says("", &one);
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let looks = async |s: &mut Post| {
+        s.asked(AskBrain::Now).await;
+        let feeds = s.stream(Which::Open).await.feeds;
+        feeds.into_iter().find(|it| it.key == "github").map(|it| it.wrong)
+    };
+    let well = Some(String::new());
+    assert_eq!(looks(&mut s).await, well);
+    assert_eq!(looks(&mut s).await, well, "nothing is new");
+    let refused = Some("GitHub did not say what is new. Nova asks again soon.".to_owned());
+    for then in [&one, &json!([])] {
+        says("no", &one);
+        assert_eq!(looks(&mut s).await, refused);
+        says("", then);
+        assert_eq!(looks(&mut s).await, well, "{then}");
+    }
+}
+
 #[tokio::test]
 async fn an_agent_finds_what_was_said_in_its_own_project_and_nova_everything() {
     let folder = tempfile::tempdir().unwrap();

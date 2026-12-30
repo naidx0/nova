@@ -2631,6 +2631,136 @@ fn a_word_in_long_code_makes_only_its_last_lines_anew() {
     assert!(read, "line 256 was not looked at");
 }
 
+/// Of a long list or table only its end is made anew with each word. After every step it stands there as one that was made as a
+/// whole: the same things, words, numbers and places, also where a mark opens, air comes between two, or something else follows.
+#[test]
+fn a_long_list_or_table_that_grows_is_as_one_made_at_once() {
+    let many = |from: usize, to: usize, it: &dyn Fn(usize) -> String| (from..to).map(it).collect::<String>();
+    let rows = |to| many(1, to, &|n| format!("| {n} | The *till* | was read `once` | {} |\n", n * 20));
+    let texts = [
+        ("list", many(1, 14, &|n| format!("- **Part {n}** of the `till` was read, see https://example.com/{n}\n"))),
+        ("numbers", many(1, 14, &|n| format!("{n}. Read **part {n}** again\n")) + "\nThat is all."),
+        ("from 7", many(7, 14, &|n| format!("{n}. Read part {n} again\n"))),
+        ("all one", many(1, 13, &|n| format!("1. Read part {n} again\n"))),
+        ("code", many(1, 12, &|n| format!("{n}. Do this:\n   ```sh\n   cargo run {n}\n\n   ls\n   ```\n"))),
+        ("inside", many(1, 9, &|n| format!("- Part {n}\n  - its *first*\n  - its second\n"))),
+        ("tasks", many(1, 9, &|n| format!("- [{}] Part {n}\n", if n % 2 == 0 { "x" } else { " " }))),
+        ("air", many(1, 9, &|n| format!("{n}. Part {n}\n\n   It waits.\n\n"))),
+        ("late air", many(1, 7, &|n| format!("- Part {n}\n")) + "\n- Part 7\n- Part 8\n"),
+        ("another", many(1, 7, &|n| format!("- Part {n}\n")) + "* Star\n* Star two\n"),
+        ("lazy", many(1, 7, &|n| format!("- Part {n}\n")) + "goes on here\n- Part 8\n"),
+        ("rule", many(1, 7, &|n| format!("- Part {n}\n")) + "- - -\n\nMore.\n"),
+        ("table", format!("Bread:\n\n| No | What | How | Much |\n|---|---|---|---|\n{}\nThat is all.", rows(12))),
+        (
+            "wide cell",
+            format!(
+                "| No | What | How | Much |\n|---|---|---|---|\n{}| 9 | {} | a | 3 |\n",
+                rows(8),
+                "long words ".repeat(9)
+            ),
+        ),
+        (
+            "two",
+            format!("| A | B |\n|---|---|\n| 1 | 2 |\n\n| No | What | How | Much |\n|---|---|---|---|\n{}", rows(9)),
+        ),
+        (
+            "prose",
+            format!(
+                "| No | What | How | Much |\n|---|---|---|---|\n{}| 9 | {} | {} | 3 |\n",
+                rows(7),
+                "so ".repeat(60),
+                "it ".repeat(60)
+            ),
+        ),
+    ];
+    let mut s = talk("say Good");
+    s.until("an answer", |s| s.says(".answer").contains("Good"));
+    // All of it is in sight: what is not has no size.
+    s.window.ui.set_viewport(900.0, 4000.0, 1.0);
+    let row = s.window.ui.body();
+    const PLACE: &str = "position: absolute; top: 0; left: 0; width: 566px";
+    // The words that fade in stand in spans of their own.
+    fn looks(doc: &mut stencil_ui::Document, at: NodeId, top: f32, all: &mut Vec<String>) {
+        for it in doc.children(at).to_vec() {
+            if doc.node(it).is_text() || doc.has_class(it, "comes") {
+                continue;
+            }
+            let r = doc.rect(it).raw();
+            let is =
+                ["leads", "titled", "to-do", "tasks", "task", "done", "even", "broad", "md-recs", "sorts", "printed"];
+            let is: Vec<_> = is.into_iter().filter(|class| doc.has_class(it, class)).collect();
+            // What is not seen has no place.
+            let place = if r.w * r.h == 0.0 { [0.0; 4] } else { [r.x, r.y - top, r.w, r.h] };
+            let place = place.map(|it| (it * 2.0).round() / 2.0);
+            all.push(format!("{:?} {is:?} {place:?} {:?}", doc.node(it).tag(), doc.text_content(it)));
+            looks(doc, it, top, all);
+        }
+    }
+    for (name, text) in texts {
+        let doc = &mut s.window.ui;
+        let grows = doc.create(Tag::Div);
+        doc.set_style(grows, PLACE);
+        doc.append(row, grows);
+        let mut kept = 0;
+        for end in (1..text.len()).step_by(5).chain([text.len()]).filter(|it| text.is_char_boundary(*it)) {
+            let waits = &text[end..(end + 40).min(text.len())];
+            let first = doc.query_all_in(grows, "li, td").unwrap().first().copied();
+            super::rows::say(doc, grows, &text[..end], Some(waits));
+            kept +=
+                usize::from(first.is_some() && doc.query_all_in(grows, "li, td").unwrap().first().copied() == first);
+            let once = doc.create(Tag::Div);
+            doc.set_style(once, PLACE);
+            doc.append(row, once);
+            super::rows::say(doc, once, &text[..end], Some(waits));
+            doc.rect(grows);
+            let [mut is, mut would] = [vec![], vec![]];
+            for (at, all) in [(grows, &mut is), (once, &mut would)] {
+                let top = doc.rect(at).raw().y;
+                looks(doc, at, top, all);
+            }
+            let other = is.iter().zip(&would).find(|(a, b)| a != b);
+            assert!(other.is_none() && is.len() == would.len(), "{name} at {end}: {other:#?}\n{}", &text[..end]);
+            doc.remove(once);
+        }
+        assert!(kept > 5 || matches!(name, "lazy" | "another"), "{name}: made as a whole each time");
+        doc.remove(grows);
+    }
+}
+
+/// A list of 200 things took 30 ms with each word, and a picture has 8.
+#[test]
+fn a_word_in_a_long_list_or_table_makes_only_its_end_anew() {
+    let mut s = talk("say Good");
+    s.until("an answer", |s| s.says(".answer").contains("Good"));
+    let row = s.one(".row-answer");
+    let doc = &mut s.window.ui;
+    let kinds: [(&str, &str, fn(usize) -> String); 3] = [
+        ("", "- And", |n| format!("- **Part {n}** of the `till` was read\n")),
+        ("| No | What |\n|---|---|\n", "| 7 | And", |n| format!("| {n} | was `read` |\n")),
+        ("", "7. And", |n| format!("{n}. Do this:\n     ```sh\n     cargo run {n}\n     ```\n")),
+    ];
+    for (head, begins, makes) in kinds {
+        let mut anew = |many: usize| {
+            let at = doc.create(Tag::Div);
+            doc.append(row, at);
+            let text = head.to_owned() + &(1..=many).map(makes).collect::<String>() + begins;
+            super::rows::say(doc, at, &text, Some(""));
+            let there = doc.query_all_in(at, "*").unwrap();
+            for more in [" one", " one `two`", " one `two` three, and"] {
+                super::rows::say(doc, at, &(text.clone() + more), Some(""));
+            }
+            let new = doc.query_all_in(at, "*").unwrap().into_iter().filter(|it| !there.contains(it)).count();
+            doc.remove(at);
+            new
+        };
+        let (some, many) = (anew(20), anew(200));
+        assert!(
+            some > 0 && many <= some + 2,
+            "{begins}: a word makes {some} parts anew of 20 things, and {many} of 200"
+        );
+    }
+}
+
 /// Who reads in the middle of long code goes on reading there when it becomes one piece: in no picture does the line move.
 #[test]
 fn who_reads_in_long_code_stays_there_when_it_is_whole() {
