@@ -37,6 +37,8 @@ pub struct Whole {
     /// As its page has them.
     style: String,
     data: Option<Rc<str>>,
+    /// What is wrong with its file, for the line above it.
+    pub why: String,
     /// What it wrote into the box last.
     wrote: String,
     says: Shut,
@@ -129,7 +131,7 @@ fn rows(all: Vec<Vec<String>>) -> Value {
 
 fn came(nova: &mut Nova, thing: ThingId, name: String, mut file: File) {
     if let Some(path) = &file.path {
-        nova.see::<Watch>().looks(nova, &files::file_url(&path.to_string_lossy()));
+        nova.see::<Watch>().follows(nova, &files::file_url(&path.to_string_lossy()));
     }
     let all = &mut nova.quiet::<Files>().0;
     let was = all.get(&(thing, name.clone()));
@@ -189,14 +191,15 @@ pub fn of(nova: &Nova, url: &str) -> Option<Opens> {
     let about = std::fs::read(path.with_file_name(ABOUT)).ok().and_then(|it| serde_json::from_slice(&it).ok());
     let about: About = about.unwrap_or(About { thing: ThingId(Default::default()), data: String::new() });
     let style = web_style(nova);
-    let data = file(nova, about.thing, &about.data).and_then(|it| it.json.clone());
+    let (data, why) =
+        file(nova, about.thing, &about.data).map(|it| (it.json.clone(), it.why.clone())).unwrap_or_default();
     let has = data.as_deref().or((!about.data.is_empty()).then_some("null"));
     let small = Small { html: &html, style: &style, letters: tiny::LETTERS, wide: 0, whole: true, data: has };
     // Too long: it says so instead of standing there open.
     let address = small.address().or_else(|| Small { html: "<p>This page is too long.", ..small }.address())?;
     Some(Opens {
         address,
-        is: Whole { about, style, data, wrote: String::new(), says: Shut::default(), loaded: false },
+        is: Whole { about, style, data, why, wrote: String::new(), says: Shut::default(), loaded: false },
     })
 }
 
@@ -214,24 +217,30 @@ pub fn tells(nova: &mut Nova, shown: impl Fn(ThingId) -> bool) {
     let mut all = vec![];
     for (id, page) in seen(nova).open.iter().filter(|it| shown(*it.0)).filter_map(|it| Some((it.1.id?, it.1))) {
         let Some(whole) = &page.whole else { continue };
-        let data = file(nova, whole.about.thing, &whole.about.data).and_then(|it| it.json.clone());
+        let its = file(nova, whole.about.thing, &whole.about.data);
+        // It is not there, or not to be shown: then what it said before is not true any more.
+        let data = its.map(|it| it.json.clone().unwrap_or_else(|| "null".into()));
         let new = data.filter(|it| whole.data.as_ref() != Some(it));
+        let why = its.map_or("", |it| &it.why);
         let told = Told {
             style: (whole.style != style).then(|| style.clone()),
             data: new.as_ref().and_then(|it| serde_json::from_str(it).ok()),
             html: None,
         };
-        if told != Told::default() {
-            all.push((id, told, new));
+        if told != Told::default() || whole.why != why {
+            all.push((id, told, new, why.to_owned()));
         }
     }
-    for (id, told, new) in all {
+    for (id, told, new, why) in all {
         let page = web(nova).open.values_mut().find(|it| it.id == Some(id));
         if let Some(whole) = page.and_then(|it| it.whole.as_mut()) {
             whole.style.clone_from(&style);
             whole.data = new.or_else(|| whole.data.take());
+            whole.why = why;
         }
-        seen(nova).pages.iter().for_each(|pages| pages.tells(id, &told, 0));
+        if told != Told::default() {
+            seen(nova).pages.iter().for_each(|pages| pages.tells(id, &told, 0));
+        }
     }
 }
 

@@ -14,11 +14,11 @@ use crate::nova::Nova;
 use crate::pages;
 
 const LOOKS: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5_000 });
-/// Only what was drawn last.
+/// Only what was drawn last. What a page follows counts as long as the window is there, and is none of these.
 const MOST: usize = 48;
 
-/// Each address, whether it was gone when it was looked at last, and when its file was written.
-type All = Arc<Mutex<Vec<(String, bool, Option<SystemTime>)>>>;
+/// Each address, whether it was gone when it was looked at last, when its file was written, and whether a page follows it.
+type All = Arc<Mutex<Vec<(String, bool, Option<SystemTime>, bool)>>>;
 
 /// It ends with the window, and rests while nobody sees that.
 #[derive(Default)]
@@ -44,16 +44,27 @@ impl Watch {
     }
 
     pub fn looks(&self, nova: &Nova, url: &str) {
+        self.keeps(nova, url, false);
+    }
+
+    /// For a page that shows what this file says. It is asked for only once, so it stays.
+    pub fn follows(&self, nova: &Nova, url: &str) {
+        self.keeps(nova, url, true);
+    }
+
+    fn keeps(&self, nova: &Nova, url: &str, follows: bool) {
         let mut mine = self.0.borrow_mut();
         let (all, new) = mine.get_or_insert_with(|| starts(nova, self.1.clone()));
         let mut all = all.lock().unwrap_or_else(|e| e.into_inner());
-        if all.iter().any(|it| it.0 == url) {
+        if let Some(it) = all.iter_mut().find(|it| it.0 == url) {
+            it.3 |= follows;
             return;
         }
-        if all.len() >= MOST {
-            all.remove(0);
+        if !follows && all.iter().filter(|it| !it.3).count() >= MOST {
+            let oldest = all.iter().position(|it| !it.3);
+            oldest.into_iter().for_each(|n| _ = all.remove(n));
         }
-        all.push((url.into(), nova.see::<Things>().gone.contains(url), written(url)));
+        all.push((url.into(), nova.see::<Things>().gone.contains(url), written(url), follows));
         let _ = new.send(());
     }
 }
@@ -74,7 +85,7 @@ fn starts(nova: &Nova, rests: Arc<AtomicBool>) -> (All, Sender<()>) {
             let known = its.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let other: Vec<_> = known
                 .into_iter()
-                .filter_map(|(url, was, at)| {
+                .filter_map(|(url, was, at, _)| {
                     Some(looked(&url)).filter(|now| *now != (was, at)).map(|now| (url, now, was))
                 })
                 .collect();
@@ -89,8 +100,10 @@ fn starts(nova: &Nova, rests: Arc<AtomicBool>) -> (All, Sender<()>) {
                     let all = &mut n.my::<Things>().gone;
                     _ = if gone { all.insert(url.clone()) } else { all.remove(&url) };
                     match files::file_path(&url) {
-                        Some(path) if !gone => {
-                            card::again(n, Path::new(&path));
+                        Some(path) => {
+                            if !gone {
+                                card::again(n, Path::new(&path));
+                            }
                             pages::written_again(n, Path::new(&path));
                         }
                         None if gone != was => pages::runs(n, &url, !gone),
