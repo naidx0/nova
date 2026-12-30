@@ -70,4 +70,8 @@ fn a_service_of_that_name_that_is_somebody_elses_is_not_touched_and_said() {
     is_as_it_was("a start");
     it.well("off --quiet");
     is_as_it_was("taking it off");
+    // The work can go later too.
+    assert!(it.data().exists());
+    it.well("off --work --quiet");
+    assert!(!it.data().exists());
 }

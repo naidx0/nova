@@ -79,8 +79,8 @@ pub fn start(nova: &Nova, in_file: bool) -> Said<ExitCode> {
         println!("It starts again with this computer.");
     } else {
         println!("Nothing here starts it again with this computer. After that, write: {me} start");
-        if let Some(more) = service::more() {
-            println!("{more}\nThen write: {me} stop && {me} start");
+        if let Some(more) = service::more(nova, &me) {
+            println!("{more}");
         }
     }
     println!("To use it from Nova on your own computer: {me} pair");

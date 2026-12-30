@@ -26,6 +26,15 @@ fn sure(nova: &Nova, work: bool) -> Said<bool> {
 }
 
 pub fn off(nova: &Nova, work: bool, quiet: bool) -> Said<ExitCode> {
+    let (is_here, has_work) = (nova.home.places.root.exists(), nova.data().exists());
+    if !is_here && !(work && has_work) {
+        service::goes(nova);
+        println!("Nova is not on this computer.");
+        if has_work {
+            println!("Your work is still in {}.", nova.data().display());
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     if !quiet && !sure(nova, work)? {
         println!("Nothing was changed.");
         return Ok(ExitCode::SUCCESS);
@@ -42,7 +51,10 @@ pub fn off(nova: &Nova, work: bool, quiet: bool) -> Said<ExitCode> {
     if work && let Err(why) = keys::gone(nova) {
         println!("{why} What Nova kept in it stays there, under the name Nova.");
     }
-    nova.home.off(work, |_| Ok(())).map_err(|why| format!("Not all of it went: {why}. Say it once more: nova off"))?;
+    let gone = nova.home.off(work, |_| Ok(()));
+    // It was taken off before, and the work goes now.
+    let gone = gone.or_else(|why| if !is_here && why.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(why) });
+    gone.map_err(|why| format!("Not all of it went: {why}. Say it once more: nova off"))?;
     println!("Nova is gone from this computer.");
     if !work {
         println!("Your work is still in {}.", nova.data().display());

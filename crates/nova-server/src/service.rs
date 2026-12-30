@@ -18,13 +18,27 @@ fn file() -> Option<PathBuf> {
 }
 
 fn text(door: &Path) -> String {
-    // A percent sign means something there, and so do quotes.
-    let door = door.display().to_string().replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
+    let starts = starts_this(door);
     // The system ends one command of an agent that takes too much memory, and by itself this one would end all sessions then.
     format!(
-        "[Unit]\nDescription=Nova\n\n[Service]\nExecStart=\"{door}\" serve\nRestart=on-failure\nRestartSec=5\n\
+        "[Unit]\nDescription=Nova\n\n[Service]\n{starts}\nRestart=on-failure\nRestartSec=5\n\
          OOMPolicy=continue\nKillMode=mixed\nTimeoutStopSec=30\n\n[Install]\nWantedBy=default.target\n"
     )
+}
+
+fn starts_this(door: &Path) -> String {
+    // A percent sign means something there, and so do quotes.
+    let door = door.display().to_string().replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
+    format!("ExecStart=\"{door}\" serve")
+}
+
+/// One of this name that starts something else. OpenStack has a program called Nova as well.
+fn of_others(nova: &Nova) -> Option<PathBuf> {
+    let starts = starts_this(&nova.home.door());
+    file().filter(|it| match fs::read(it) {
+        Ok(text) => !String::from_utf8_lossy(&text).lines().any(|line| line == starts),
+        Err(why) => why.kind() != std::io::ErrorKind::NotFound,
+    })
 }
 
 /// The word of the system's own program, for this user.
@@ -73,10 +87,21 @@ fn is_systemd() -> bool {
     std::env::var_os("NOVA_SYSTEMD").is_some()
 }
 
-/// What somebody with more rights can do about it that it does not start by itself.
-pub fn more() -> Option<String> {
+/// Why it does not start by itself, and what a person can do about it.
+pub fn more(nova: &Nova, called: &str) -> Option<String> {
+    if let Some(at) = of_others(nova) {
+        return Some(format!(
+            "Another program has a service of the name nova here, and Nova leaves it alone: {}",
+            at.display()
+        ));
+    }
     let it = file().is_some() && is_systemd();
-    it.then(|| format!("Somebody who may use sudo can change that: sudo loginctl enable-linger {}", me()))
+    it.then(|| {
+        format!(
+            "Somebody who may use sudo can change that: sudo loginctl enable-linger {}\nThen write: {called} stop && {called} start",
+            me()
+        )
+    })
 }
 
 /// Whether it starts again with this computer.
@@ -89,6 +114,7 @@ pub fn is_there(nova: &Nova) -> bool {
 pub fn starts(nova: &Nova) -> Said<bool> {
     if let Some(file) = file()
         && is_systemd()
+        && of_others(nova).is_none()
     {
         let stays = lets_it_stay(nova);
         // Its manager needs a moment to begin when nobody was signed in.
@@ -118,7 +144,7 @@ pub fn starts(nova: &Nova) -> Said<bool> {
 
 /// Nothing of it stays with the system.
 pub fn goes(nova: &Nova) {
-    let Some(file) = file().filter(|it| it.exists()) else { return };
+    let Some(file) = file().filter(|it| it.exists() && of_others(nova).is_none()) else { return };
     let _ = user(&["disable", NAME]);
     let _ = fs::remove_file(file);
     let _ = user(&["daemon-reload"]);
