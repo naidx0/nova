@@ -657,6 +657,12 @@ async fn all_that_concerns_the_person_at_github_is_there_and_goes_when_it_is_clo
     }
     s.asked(AskBrain::Now).await;
     assert!(s.stream(Which::Open).await.talks.iter().any(|it| it.id == one.id && it.waits));
+    // Taken out of the Inbox it is back with the next look, all of it and not only its last word.
+    s.asked(AskBrain::Feed { key: "github".into(), does: DoFeed::On(false) }).await;
+    s.asked(AskBrain::Now).await;
+    let seen = s.stream(Which::Open).await;
+    let one = seen.talks.iter().find(|it| it.title == one.title).unwrap_or_else(|| panic!("{seen:?}")).clone();
+    assert!(one.waits && one.who == "bo" && one.many == 2, "{one:?}");
     says("MERGED", json!(day(1)));
     s.asked(AskBrain::Now).await;
     assert!(s.stream(Which::Open).await.talks.iter().all(|it| it.id != one.id));
