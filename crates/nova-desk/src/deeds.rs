@@ -160,6 +160,8 @@ enum Counts<'a> {
     Looked,
     Tool(&'a Tool),
     Command(For),
+    /// It looked for something that is not there.
+    Missed,
     Did(What),
 }
 
@@ -175,6 +177,7 @@ impl<'a> Counts<'a> {
                 Tool::Search => Self::Command(For::Search),
                 _ => Self::Tool(&call.tool),
             },
+            Body::Did(did) if words::missed(did) => Self::Missed,
             Body::Did(did) => Self::Did(did.what),
             _ => return None,
         })
@@ -182,7 +185,7 @@ impl<'a> Counts<'a> {
 
     fn is(self, other: Self) -> bool {
         match (self, other) {
-            (Self::Refused, Self::Refused) | (Self::Looked, Self::Looked) => true,
+            (Self::Refused, Self::Refused) | (Self::Looked, Self::Looked) | (Self::Missed, Self::Missed) => true,
             (Self::Tool(a), Self::Tool(b)) => words::is_same(a, b),
             (Self::Command(a), Self::Command(b)) => a == b,
             (Self::Did(a), Self::Did(b)) => a == b,
@@ -200,7 +203,7 @@ impl<'a> Counts<'a> {
             Self::Command(For::Tests) => 3,
             Self::Command(For::Build) => 4,
             Self::Tool(Tool::Write) => 5,
-            Self::Did(_) => 6,
+            Self::Did(_) | Self::Missed => 6,
             Self::Command(For::Search) => 7,
             Self::Tool(_) => 8,
             Self::Command(For::Packages) => 9,
@@ -228,7 +231,7 @@ impl<'a> Counts<'a> {
             Self::Command(For::Packages) => "installed packages".into(),
             Self::Command(For::Git) => many("used Git", n),
             Self::Command(_) => many("searched", n),
-            Self::Tool(_) | Self::Did(_) => {
+            Self::Tool(_) | Self::Did(_) | Self::Missed => {
                 let says = words::activity(all.iter().copied(), false);
                 let first = says.chars().next().map_or(0, char::len_utf8);
                 // "ChatGPT" and the like stand behind their verb, so the first word is always one.

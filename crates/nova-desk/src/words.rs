@@ -469,6 +469,8 @@ pub const HALTED: &str = "stopped";
 pub const CUT_OFF: &str = "cut off";
 /// In the place of a thing that an agent only had by its number.
 pub const GONE: &str = "something that is not there";
+/// What came of a look for such a thing.
+pub const MISSING: &str = "not found";
 pub const NOT_ALLOWED: &str = "Not allowed";
 /// It wanted another browser, and got the page in Nova.
 pub const KEPT: &str = "Kept in Nova";
@@ -605,12 +607,17 @@ pub(crate) fn why(did: &Did) -> Option<&'static str> {
         () if has(&["did not answer in time"]) => "took too long",
         () if has(&["Nothing was drawn"]) => "a step was wrong",
         () if has(&["outside of your project", "in a folder of your project"]) => "outside its project",
-        () if has(&["There is no", "not there", "is no address"]) => "not found",
+        () if has(&["There is no", "not there", "is no address"]) => MISSING,
         () if has(&["http or https"]) => "not a web address",
         () if has(&["still open", "things here already", "things this turn"]) => "too many open",
         () if has(&["has ended"]) => "its turn was over",
         () => "did not work",
     })
+}
+
+/// It only looked for something, and that is not there. Nothing is broken by it, and nothing can put it right later.
+pub(crate) fn missed(did: &Did) -> bool {
+    matches!(did.what, What::Read | What::Looked) && why(did) == Some(MISSING)
 }
 
 /// Pages, files and terminals that were opened one after the other: "Opened Prices, Docs and 4 more".
@@ -685,6 +692,12 @@ fn of_a_deed(all: &[&Did]) -> String {
     if all[0].what == What::Drew {
         return drew(all);
     }
+    let there: Vec<_> = all.iter().copied().filter(|it| !missed(it)).collect();
+    if there.is_empty() {
+        let times = if all.len() > 1 { format!(" {} times", all.len()) } else { String::new() };
+        return format!("looked for {GONE}{times}");
+    }
+    let all = &there[..];
     let mut names: Vec<_> = all.iter().map(|it| named(it)).collect();
     names.dedup();
     let more = match (names.len(), all.len()) {

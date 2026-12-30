@@ -68,7 +68,7 @@ pub(crate) fn failed(item: &Item) -> bool {
             call.state == CallState::Failed && !crate::deeds::found_nothing(call)
                 || counted(&call.result, words::FAILED).is_some_and(|it| !it.starts_with("0 "))
         }
-        Body::Did(did) => did.no.is_some() && !did.found_nothing(),
+        Body::Did(did) => did.no.is_some() && !did.found_nothing() && !words::missed(did),
         _ => false,
     }
 }

@@ -1534,7 +1534,7 @@ fn work(
     let opens = to.is_none() && leads.is_none() && !is_shot && !bare;
     let undo = it.sorted.and_then(|it| it.1).filter(|_| nova.desk.may_undo_sorted(thing));
     // What it was told is for the agent, and small. The line says it for the person.
-    let told = it.did.is_some() && it.wrong.is_some();
+    let told = it.did.is_some() && (it.wrong.is_some() || it.result == words::MISSING);
     let (site, mut own) = (site(nova, it), None);
     // What is not to be seen: where a file lies, the address of a page, how long it took.
     let place = (file.is_some() || it.did == Some(What::Opened)).then_some(it.whole).filter(|at| *at != it.thing);
