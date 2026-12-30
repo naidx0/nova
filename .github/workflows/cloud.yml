@@ -41,13 +41,17 @@ jobs:
             build() { (cd window; cargo build --release --locked --features measure); cp window/target/release/nova-window.exe "$RUNNER_TEMP/$1.exe"; }
             read -r first more <<< "$ONLY" || true
             exes=(window/target/release/nova-window.exe)
-            if [[ "$first" =~ ^[0-9a-f]{7,40}$ ]]; then
+            # The program that measures is this commit's, whatever it measures.
+            cp -r window/tests "$RUNNER_TEMP/tests"
+            second="$GITHUB_SHA"
+            if [[ "$first" =~ ^([0-9a-f]{7,40})(\.\.([0-9a-f]{7,40}))?$ ]]; then
+              before="${BASH_REMATCH[1]}" second="${BASH_REMATCH[3]:-$GITHUB_SHA}"
               git fetch -q --unshallow origin
-              git checkout -q "$first"; build before; git checkout -q "$GITHUB_SHA"
+              git checkout -q "$before"; build before; git checkout -q "$second"
               exes+=("$RUNNER_TEMP/before.exe")
             else more="$ONLY"; fi
             build this
-            python window/tests/starts.py "${exes[@]}" $more
+            python "$RUNNER_TEMP/tests/starts.py" "${exes[@]}" $more
           } 2>&1 | tee "$RUNNER_TEMP/log.txt"
       - if: matrix.what != 'start'
         name: build and test
@@ -55,7 +59,9 @@ jobs:
         env: { ONLY: "${{ matrix.only }}", WHAT: "${{ matrix.what }}" }
         run: |
           set -o pipefail
-          { cargo nextest run --locked --no-run $WHAT && cargo nextest run --locked --no-fail-fast --status-level fail --final-status-level fail $WHAT -E "$ONLY"; } 2>&1 | tee "$RUNNER_TEMP/log.txt"
+          # The kit's own tests have no lock file of their own: they take the window's.
+          locked=--locked; if [ ! -f Cargo.lock ]; then cp ../../Cargo.lock .; locked=; fi
+          { cargo nextest run $locked --no-run $WHAT && cargo nextest run $locked --no-fail-fast --status-level fail --final-status-level fail $WHAT -E "$ONLY"; } 2>&1 | tee "$RUNNER_TEMP/log.txt"
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "log-${{ strategy.job-index }}", path: "${{ runner.temp }}/log.txt\n${{ runner.temp }}/starts", if-no-files-found: ignore, retention-days: 7 }

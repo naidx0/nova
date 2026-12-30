@@ -6128,6 +6128,99 @@ mod tests {
 		);
 	}
 
+	/// Nova: a frame of one red square, as a window draws its first.
+	#[cfg(windows)]
+	fn nova_frame(gpu: &Gpu, renderer: &mut Renderer) {
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		let red = Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0));
+		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &red);
+		let target = renderer.offscreen_target(&gpu.device, [8, 8], Format::Bgra8);
+		let placement =
+			Placement { size: [8, 8], origin: None, format: Format::Bgra8, opaque: None };
+		let clear = Rgba::TRANSPARENT;
+		renderer.draw_frame(
+			gpu,
+			placement,
+			&scene,
+			&mut NoGlyphs,
+			1.0,
+			clear,
+			Compose::Present,
+			Encoding::Here,
+		);
+		let drawn = renderer.drawn.take().unwrap();
+		renderer.submit_frame(gpu, &target, drawn, None, None);
+		renderer.end_window_frame();
+		assert_eq!(gpu.device.read_texture(&target, [4, 4, 1, 1]), [0, 0, 255, 255]);
+	}
+
+	/// Nova: what the first picture does not need took every core from it.
+	#[cfg(windows)]
+	#[test]
+	fn nova_what_the_first_frame_does_not_need_waits_for_it() {
+		let gpu =
+			Gpu::with_options(crate::GpuOptions { first_frame_first: true, ..Default::default() })
+				.unwrap();
+		if gpu.api() != gpu::Api::Direct3D11 {
+			return;
+		}
+		gpu.warm();
+		let mut renderer = Renderer::new(&gpu);
+		let rest = std::thread::spawn({
+			let gpu = gpu.clone();
+			move || gpu.warm_background()
+		});
+		std::thread::sleep(std::time::Duration::from_millis(500));
+		let warm = Arc::clone(&renderer.sh.pipes.warm);
+		let begun = || {
+			warm.glass.get().is_some() || warm.graph.get().is_some() || warm.noise.get().is_some()
+		};
+		assert!(!begun() && !rest.is_finished(), "it ran beside the first frame");
+		assert!(renderer.sh.pipes.warming());
+		nova_frame(&gpu, &mut renderer);
+		rest.join().unwrap();
+		assert!(begun() && !renderer.sh.pipes.warming(), "it never came");
+	}
+
+	/// Nova: a window that is never drawn has its effects all the same.
+	#[cfg(windows)]
+	#[test]
+	fn nova_without_a_first_frame_the_rest_comes_too() {
+		let gpu =
+			Gpu::with_options(crate::GpuOptions { first_frame_first: true, ..Default::default() })
+				.unwrap();
+		if gpu.api() != gpu::Api::Direct3D11 {
+			return;
+		}
+		gpu.warm();
+		gpu.warm_background();
+		let renderer = Renderer::new(&gpu);
+		assert!(!renderer.sh.pipes.warming() && renderer.sh.pipes.warm.glass.get().is_some());
+	}
+
+	/// Nova: they were half of phase 2, at every start, and nothing drew with
+	/// them. Who asks for MSAA after all still gets it.
+	#[cfg(windows)]
+	#[test]
+	fn nova_msaa_is_built_only_for_who_asks() {
+		let gpu = Gpu::with_options(crate::GpuOptions { never_msaa: true, ..Default::default() })
+			.unwrap();
+		if gpu.api() != gpu::Api::Direct3D11 || supported_samples(&gpu, 8) == 1 {
+			return;
+		}
+		gpu.warm();
+		gpu.warm_background();
+		let mut renderer = Renderer::new(&gpu);
+		let warm = Arc::clone(&renderer.sh.pipes.warm);
+		assert!(warm.glass.get().is_some() && !renderer.sh.pipes.warming());
+		let many = warm.rasters.lock().keys().filter(|(_, samples)| *samples > 1).count();
+		assert_eq!(many, 0, "pipelines that nobody draws with");
+		let on = RenderOptions { msaa: 8, ..RenderOptions::default() };
+		renderer.set_options(&gpu, &on);
+		assert!(renderer.samples() > 1, "whoever asks gets none");
+		nova_frame(&gpu, &mut renderer);
+	}
+
 	/// Metal's warm-up leaves liquid glass, the filter graph and noise to
 	/// phase 2 ([`Gpu::warm_background`]): compiled cold (after an update)
 	/// they take seconds on Intel Macs, which the window frame first drawing

@@ -1,7 +1,8 @@
 """The "Issue:" and "Test:" lines of a commit message, as the jobs of cloud.yml. What it does not know stops the run.
 
 `Test: windows:start:<commit> [words of window/tests/starts.py]` builds that commit and this one and measures how they start, by turns
-in one job. Without a commit it is this one alone."""
+in one job. `<commit>..<commit>` measures the second one instead of this. Without a commit it is this one alone.
+`Test: windows:kit:test(name)` runs the tests of `window/vendor/stencil-gfx`."""
 import json, re, sys
 
 ON = {"mac": "macos-15", "windows": "windows-2025", "linux": "ubuntu-24.04"}
@@ -15,17 +16,19 @@ def jobs(text):
     for line in re.findall(r"^Test:\s*(\S.*?)\s*$", text, re.M):
         on, part, only = (line.split(":", 2) + ["", ""])[:3]
         if (on, part) == ("windows", "start"):
-            if not re.fullmatch(r"([0-9a-f]{7,40})?( ?--?[a-z]+( [\w,-]+)?)*", only):
+            if not re.fullmatch(r"([0-9a-f]{7,40}(\.\.[0-9a-f]{7,40})?)?( ?--?[a-z]+( [\w,-]+)?)*", only):
                 sys.exit(f"not a start that can be measured: {line}")
             out.append({"name": f"{on} {part} {len(out) + 1}", "on": ON[on], "at": "window", "what": "start", "only": only})
             continue
-        if on not in ON or part not in ("engine", "window") or (on, part) == ("linux", "window") or re.search(r"['\"`$\\\\]", only):
+        if on not in ON or part not in ("engine", "window", "kit") or on == "linux" and part != "engine" or re.search(r"['\"`$\\\\]", only):
             sys.exit(f"not a test that can run: {line}")
         what = "--workspace" if part == "engine" else ""
         if (on, part) == ("linux", "engine"):
             what += " " + NO_LINUX
             only = f"({only or 'all()'}) - test(/({NOT_ON_LINUX})$/)"
-        out.append({"name": f"{on} {part} {len(out) + 1}", "on": ON[on], "at": "." if part == "engine" else "window", "what": what, "only": only or "all()"})
+        if part == "kit": what = "--lib --features custom-gpu"
+        at = {"engine": ".", "window": "window", "kit": "window/vendor/stencil-gfx"}[part]
+        out.append({"name": f"{on} {part} {len(out) + 1}", "on": ON[on], "at": at, "what": what, "only": only or "all()"})
     return out
 
 
