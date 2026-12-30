@@ -31,7 +31,7 @@ fn main() {
     let raw = entry(SYSTEM, "Nova.exe", &program, "");
     let packed = entry(&format!("{SYSTEM}-gz"), "Nova.exe.gz", &gz, "");
     let field = format!(
-        r#","gz":{{"name":"Nova.exe.gz","size":{},"sha256":"{}"}},"from":[{{"sha256":"{0:064}","name":"a.patch","size":1}}]"#,
+        r#","gz":{{"name":"Nova.exe.gz","size":{},"sha256":"{}"}},"from":[{{"sha256":"{:064}","name":"a.patch","size":1}}]"#,
         gz.len(),
         hex(&gz),
         0
@@ -40,7 +40,7 @@ fn main() {
         let made = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
         format!(r#"{{"version":"9.0.0","made":{made},"files":[{}]{more}}}"#, files.join(","))
     };
-    let many: Vec<String> = (0..400).map(|i| entry(&format!("{SYSTEM}-from-{i}"), "a.patch", &gz, "")).collect();
+    let many: Vec<String> = (0..800).map(|i| entry(&format!("{SYSTEM}-from-{i}"), "a.patch", &gz, "")).collect();
     let mut long: Vec<&str> = many.iter().map(|it| &**it).collect();
     long.push(&raw);
     let lists = [
