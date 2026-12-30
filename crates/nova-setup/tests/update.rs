@@ -415,3 +415,45 @@ fn the_rest_grows_with_a_large_piece_and_not_on_a_slow_line() {
         assert!(if large { ms >= 600 } else { ms == 400 }, "{rests:?}");
     }
 }
+
+/// A line that was gone for a second cost an hour: then Nova looked again.
+#[test]
+fn after_a_break_it_asks_again_soon_and_gives_up_when_nothing_more_comes() {
+    let t = Try::new(Wrong::Breaks(300_000));
+    t.offer("0.3.0", |_| ());
+    let waits = std::cell::RefCell::new(vec![]);
+    let pause = |it: Duration| waits.borrow_mut().push(it.as_millis());
+    assert_eq!(t.source.watch(&t.home, &get, &pause, &|_, _| ()), Ok(Some(Version(0, 3, 0))));
+    let breaks: Vec<_> = waits.take().into_iter().filter(|it| *it != 400).collect();
+    assert!(breaks.len() > 5 && breaks.iter().all(|it| *it == 1000), "each time some of it came: {breaks:?}");
+
+    // Now nothing comes any more, and then it is said.
+    let t = Try::new(Wrong::Breaks(0));
+    t.offer("0.3.0", |_| ());
+    assert!(matches!(t.source.watch(&t.home, &get, &pause, &|_, _| ()), Err(No::Away(_))));
+    assert_eq!(waits.take(), [1000, 2000, 4000, 8000, 16000, 32000]);
+    // Nobody was there from the start: that is said at once.
+    let gone = |_: &str, _: Option<(u64, u64)>| -> Result<Reply, String> { Err("nobody is there".into()) };
+    assert_eq!(t.source.watch(&t.home, &gone, &pause, &|_, _| ()), Err(No::Away("nobody is there".into())));
+    assert_eq!(waits.take(), [0; 0]);
+}
+
+/// Another version that came out meanwhile changed what `latest` is: the rest of the file was from that one, and all of it
+/// was thrown away.
+#[test]
+fn the_file_comes_from_the_folder_of_its_own_version() {
+    let t = Try::new(Wrong::Nothing);
+    t.offer("0.3.0", |_| ());
+    let from = "https://example.com/it/releases/latest/download/";
+    let asked = std::cell::RefCell::new(vec![]);
+    let gives = |url: &str, part: Option<(u64, u64)>| {
+        asked.borrow_mut().push(url.to_owned());
+        get(&format!("{}{}", t.source.from, url.rsplit('/').next().unwrap()), part)
+    };
+    let source = Source { from: from.into(), key: t.source.key };
+    assert_eq!(source.look(&t.home, &gives, &|_| ()), Ok(Some(Version(0, 3, 0))));
+    let asked = asked.into_inner();
+    assert_eq!(asked[0], format!("{from}latest.txt"));
+    let own = "https://example.com/it/releases/download/v0.3.0/Nova-0.3.0.exe";
+    assert!(asked.len() > 1 && asked[1..].iter().all(|it| it == own), "{asked:?}");
+}
