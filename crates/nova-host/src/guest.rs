@@ -664,4 +664,43 @@ mod tests {
             );
         }
     }
+
+    /// Which computers the owner has, and where in them something lies, also when Nova says it to the session itself.
+    #[test]
+    fn gate_a_guest_never_reads_on_which_computer_a_helper_worked() {
+        let thing = ThingId::new();
+        let mut guest = guest(thing, 1);
+        let unpaired = "the computer Attic is not paired with this one any more. Nobody here knows what became of it, and it may still work there.";
+        for (text, says) in [
+            (
+                "1a \"Builder\" is done:\n\nIt lies on the shelf\nWhat it changed lies on Attic, in its own copy: /home/me/x".into(),
+                "1a \"Builder\" is done:\n\nIt lies on the shelf",
+            ),
+            ("1a \"Builder\" is done:\n\nBoth\nThese files lie on Attic, in /home/me".into(), "1a \"Builder\" is done:\n\nBoth"),
+            ("1a \"Builder\" did not begin on Attic: pretend is not on Attic".into(), "1a \"Builder\" did not begin."),
+            ("1a \"Builder\" never got your message: Attic is away".into(), "1a \"Builder\" never got this message."),
+            (format!("1a \"Builder\": {unpaired}"), "1a \"Builder\": nobody knows what came of it."),
+            (
+                "1a \"Builder\": Attic knows nothing of it any more. Nobody can say what came of it. Its talk stays here as it was.".into(),
+                "1a \"Builder\": nobody knows what came of it.",
+            ),
+            ("The move did not begin on Monday: it rained".into(), "The move did not begin on Monday: it rained"),
+        ] {
+            let said = nova_model::Said {
+                by: Who::Agent(thing),
+                text,
+                files: vec![],
+                pick: None,
+                sent: nova_model::Sent::Taken,
+                answers: vec![],
+                left_out: false,
+                chosen: vec![],
+            };
+            let (id, body) = (nova_model::ItemId::new(), Body::Said(said));
+            let item = Item { id, thing, n: 2, rev: 0, at: 0, run: None, stands: None, body };
+            let (_, items) = guest.items(vec![item]);
+            let Body::Said(said) = &items[0].body else { panic!("{items:?}") };
+            assert_eq!(said.text, says);
+        }
+    }
 }
