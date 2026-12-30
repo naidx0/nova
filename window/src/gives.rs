@@ -36,6 +36,8 @@ const OPENS: f64 = 0.6;
 /// The light in the empty room of the list stays so far away from what is over and under it. Less room than that is none.
 const AIR: f32 = 4.0;
 const LEAST: f32 = 32.0;
+/// So near to the left edge of a window without the list one asks for that.
+const EDGE_OF_ALL: f32 = 12.0;
 const LATELY: usize = 8;
 const ASKS: &str = "Who will see it";
 
@@ -89,7 +91,7 @@ pub enum Below {
     Group(String, Box4),
     /// The list where nothing stands.
     Empty(Box4),
-    /// The button that brings the list, in a window that has no room for it.
+    /// The button that brings the list, in a window that has no room for it, and the left edge of one without the list.
     Fold(Box4),
     /// The button that begins something new, and that of Nova.
     New(Box4),
@@ -108,6 +110,8 @@ pub enum To {
     New(Option<String>),
     /// Nobody takes it there: held still for a moment, the list comes.
     List,
+    /// Nor there, and it says why.
+    No,
 }
 
 /// Over what it is, what is said there, and where the light is.
@@ -126,6 +130,14 @@ pub struct Over {
 
 pub fn under(doc: &mut Document, (x, y): (f32, f32)) -> Option<Below> {
     let hit = doc.hit_test(x, y)?;
+    // Beside the list this is the list.
+    let edge = EDGE_OF_ALL * doc.current_zoom(hit);
+    let shows = |doc: &mut Document, it: NodeId| doc.rect(it).raw().w > 0.0;
+    if (0.0..edge).contains(&x)
+        && !doc.query_all(".left .list").unwrap_or_default().into_iter().any(|it| shows(doc, it))
+    {
+        return Some(Below::Fold([0.0, 0.0, edge, doc.viewport.h]));
+    }
     let find = |doc: &mut Document, what: &str| {
         let node = doc.closest(hit, what)?;
         let id = doc.attr(node, "id").and_then(|it| Some(it.text()?.to_string())).unwrap_or_default();
@@ -142,7 +154,7 @@ pub fn under(doc: &mut Document, (x, y): (f32, f32)) -> Option<Below> {
     if let Some((_, r)) = find(doc, "#fold") {
         return Some(Below::Fold(r));
     }
-    if let Some((_, r)) = find(doc, "#nova, #face") {
+    if let Some((_, r)) = find(doc, "#nova, #nova-tile") {
         return Some(Below::Nova(r));
     }
     if let Some((_, r)) = find(doc, "#tabs") {
@@ -218,12 +230,27 @@ fn empty(doc: &mut Document, left: NodeId) -> Option<Box4> {
 
 /// A talk with a box into which the person can write.
 pub fn takes(nova: &Nova, thing: ThingId) -> bool {
-    let talk = match nova.desk.thing(thing) {
+    talks(nova, thing) && refuses(nova, thing).is_none()
+}
+
+fn talks(nova: &Nova, thing: ThingId) -> bool {
+    match nova.desk.thing(thing) {
         Some(it) => matches!(it.kind, Kind::Thread { .. }) && !it.inside || nova.desk.nova() == Some(thing),
         None => !pages::begins(nova, thing),
-    };
+    }
+}
+
+/// Why this talk takes nothing, in no more than four words.
+fn refuses(nova: &Nova, thing: ThingId) -> Option<&'static str> {
     // Only words go into the room of somebody else, and what came to the person is theirs.
-    talk && !guest(nova, thing) && nova.desk.room(thing).is_none_or(|room| room.may() != May::Read)
+    if guest(nova, thing) {
+        return Some("Not your session");
+    }
+    nova.desk.room(thing).filter(|room| room.may() == May::Read).map(|_| "You can only read")
+}
+
+fn is_settled(nova: &Nova, thing: ThingId) -> bool {
+    nova.desk.thing(thing).is_some_and(|it| it.settled)
 }
 
 /// It can go while one holds something over it, also at another computer. A new tab is no session yet.
@@ -276,7 +303,7 @@ pub fn over(nova: &Nova, given: &Given, at: &Below, was: Option<&Over>) -> Optio
     // Over whom that is, for who takes it there.
     let (place, whose, light) = match at {
         Below::Box(thing, r) => (Place::Box, Some(*thing), *r),
-        Below::Nova(r) => (Place::Box, nova.desk.nova(), *r),
+        Below::Nova(r) => (Place::Row, nova.desk.nova(), *r),
         Below::Line(thing, r) => (Place::Row, Some(*thing), *r),
         Below::New(r) | Below::Empty(r) => (Place::Empty, None, *r),
         Below::Group(_, r) => (Place::Group, None, *r),
@@ -302,8 +329,15 @@ pub fn over(nova: &Nova, given: &Given, at: &Below, was: Option<&Over>) -> Optio
     };
     let (to, says) = match table::does(What::Letter, place) {
         Does::Gives => {
-            let thing = whose.filter(|it| takes(nova, *it))?;
-            (if place == Place::Row { To::Line(thing) } else { To::Box(thing) }, says(nova, thing))
+            let thing = whose.filter(|it| talks(nova, *it))?;
+            match refuses(nova, thing) {
+                Some(why) => (To::No, why.into()),
+                None if place == Place::Box => (To::Box(thing), says(nova, thing)),
+                None if is_settled(nova, thing) => {
+                    (To::Line(thing), format!("{}, back from Settled", says(nova, thing)))
+                }
+                None => (To::Line(thing), says(nova, thing)),
+            }
         }
         Does::Begins => match at {
             Below::Group(name, _) => (To::New(Some(name.clone())), format!("New session in {name}")),
@@ -336,7 +370,7 @@ fn is_over(nova: &Nova, to: To, says: String, light: Box4, like: &'static str, w
 pub fn opens(nova: &mut Nova, over: &Over) -> Result<(), f64> {
     let there = match over.to {
         To::Line(thing) => is_there(nova, thing),
-        To::List => !nova.is_open(left::OVER),
+        To::List => !left::is_there(nova),
         _ => false,
     };
     if !there {
@@ -348,14 +382,14 @@ pub fn opens(nova: &mut Nova, over: &Over) -> Result<(), f64> {
     }
     match over.to {
         To::Line(thing) => nova.act(|d| d.visit(View::Thing(thing))),
-        _ => left::come(nova),
+        _ => left::shows(nova),
     }
     Ok(())
 }
 
 /// It was let go there, with its plate here. False when there is nobody to take it any more.
 pub fn lets_go(nova: &mut Nova, given: &Rc<Given>, to: To, plate: Vec2) -> bool {
-    if to == To::List {
+    if matches!(to, To::List | To::No) {
         return false;
     }
     if let To::Box(thing) | To::Line(thing) = to
@@ -374,7 +408,7 @@ pub fn lands(nova: &mut Nova, given: &Rc<Given>, to: To) {
     match to {
         To::Box(thing) => into(nova, given, thing, true, None),
         To::Line(thing) => into(nova, given, thing, false, None),
-        To::List => {}
+        To::List | To::No => {}
         To::New(group) => {
             let before = nova.desk.front();
             let had: Vec<TabId> = nova.desk.tabs().iter().map(|it| it.id).collect();
@@ -463,7 +497,7 @@ struct Began {
 
 /// Out of that box again. What one wrote meanwhile stays, and so does what lay there before. A session that began with it and
 /// has nothing else goes too.
-fn back(nova: &mut Nova, thing: ThingId, new: &[String], began: Option<Began>) {
+fn back(nova: &mut Nova, thing: ThingId, new: &[String], began: Option<Began>, settled: bool) {
     let paper = nova.desk.paper(thing);
     let files: Vec<String> = paper.files.iter().filter(|it| !new.contains(it)).cloned().collect();
     if files.len() == paper.files.len() {
@@ -471,6 +505,9 @@ fn back(nova: &mut Nova, thing: ThingId, new: &[String], began: Option<Began>) {
     }
     let empty = files.is_empty() && paper.text.trim().is_empty();
     nova.act(|d| d.attach(thing, files));
+    if settled && empty {
+        nova.act(|d| d.settle(thing, true));
+    }
     if let Some(it) = began.filter(|_| empty) {
         let here = nova.desk.front() == View::New(thing);
         nova.act(|d| d.close_tab(it.tab));
@@ -516,6 +553,11 @@ fn puts(nova: &mut Nova, given: &Given, thing: ThingId, goes: bool, began: Optio
     let had = nova.desk.paper(thing).files.len();
     nova.act(|d| d.add_letters(thing, &given.letters));
     says_yes(nova, thing);
+    // It comes back to the others with what lies in its box.
+    let settled = !goes && is_settled(nova, thing);
+    if settled {
+        nova.act(|d| d.settle(thing, false));
+    }
     let new: Vec<String> = nova.desk.paper(thing).files.iter().skip(had).cloned().collect();
     if goes {
         let from = nova.see::<Plate>().0;
@@ -535,7 +577,7 @@ fn puts(nova: &mut Nova, given: &Given, thing: ThingId, goes: bool, began: Optio
     if new.is_empty() {
         return nova.tell(format!("{} already", to));
     }
-    nova.tell_back(to, move |n| back(n, thing, &new, began));
+    nova.tell_back(to, move |n| back(n, thing, &new, began, settled));
 }
 
 struct Asks {

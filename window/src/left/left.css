@@ -180,6 +180,10 @@
    narrower one that would be cut. */
 .session:hover:has(.can) .works-in:has(.alone), .session:has(.can :focus-visible) .works-in:has(.alone) { mask-image: linear-gradient(to right, #000 calc(100% - 68px), transparent calc(100% - 58px)); }
 @container sessions (max-width: 255px) { .session:hover:has(.can) .far, .session:has(.can :focus-visible) .far { opacity: 0; } }
+/* What is in the hand cannot press them, and it covers nothing of the name that one reads. */
+.hand-full .session:hover .can:not(:has(:focus-visible)) { opacity: 0; }
+.hand-full .session:hover:has(.can) :is(.first, .works-in) { mask-image: none; }
+.hand-full .session:hover:has(.can) .far:not(.alone) { opacity: 1; }
 .naming { flex: 1; width: 100%; min-width: 0; color: var(--row-light); }
 .renames { display: flex; width: 300px; padding: 10px 14px; font: var(--name); }
 .deletes { width: 352px; padding: 14px; display: grid; gap: 12px; }

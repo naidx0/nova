@@ -486,7 +486,8 @@ fn films(size: (f32, f32), empty: bool) {
         if empty { ("empty", "A letter onto an empty place") } else { ("session", "A letter onto a session") };
     let Some(mut film) = super::pulled::Film::new(&format!("27-drag-{name}-{}-", size.0), size, 2) else { return };
     let mut s = Screen::with(|data| letters(data, &POST));
-    for (name, says) in [("Receipt one cent off", "The till rounds twice."), ("Till on one page", "It is on one page.")] {
+    for (name, says) in [("Receipt one cent off", "The till rounds twice."), ("Till on one page", "It is on one page.")]
+    {
         s.press("#new-tab");
         s.say(&format!("say {says}"));
         s.until("an answer", |s| s.says(".answer").contains(says));

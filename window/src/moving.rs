@@ -274,8 +274,8 @@ fn ends(doc: &mut Document, lands: bool) {
         return hand(doc, move |n| {
             let Some(mut it) = n.my::<Offered>().0.take() else { return };
             n.act(|d| d.hold(false));
-            if it.list && n.is_open(left::OVER) {
-                n.shut();
+            if it.list {
+                left::hides(n);
             }
             let to = it.over.take().filter(|_| lands).map(|it| it.to);
             if to.is_none_or(|to| !gives::lets_go(n, &it.given, to, it.plate)) {
@@ -816,7 +816,7 @@ impl Area for Moving {
                 if let Some((_, says, r)) = held.and_then(|it| it.room.as_ref()) {
                     <div class="lands in-room" style={place(*r)}>{says}</div>
                 }
-                if let Some(it) = over { <div class={it.like} style={place(it.light)}></div> }
+                if let Some(it) = over.filter(|it| it.to != gives::To::No) { <div class={it.like} style={place(it.light)}></div> }
                 if let Some(it) = offers {
                     <div id="in-hand" class="carried gives glass" class:returns={it.back.is_some()} style={format!("transform: translate({}px, {}px)", it.plate.x / part, it.plate.y / part)}>
                         <span class="sign">{|doc: &mut Document, at| gives::sign(doc, at, nova, it.given.letters.first().map_or("", |it| &it.feed))}</span>
@@ -837,10 +837,16 @@ impl Area for Moving {
                 }
             </div>
         );
-        self.held = drawn_in(doc, node, ".carried");
-        if let Some(it) = self.held {
-            doc.show_top_layer(it, LayerTier::Tooltip, InputTrap::None);
+        // The light too lies over a list that came for the hand, and under what that holds.
+        let had = self.held.take().is_some();
+        self.held = drawn_in(doc, node, ".carried").map(|_| node);
+        match self.held {
+            Some(it) => doc.show_top_layer(it, LayerTier::Tooltip, InputTrap::None),
+            None if had => doc.hide_top_layer(node),
+            None => {}
         }
+        let all = doc.root();
+        doc.toggle_class(all, "hand-full", offers.is_some_and(|it| it.back.is_none()) || held.is_some());
     }
 }
 

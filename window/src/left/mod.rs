@@ -109,6 +109,23 @@ pub fn come(nova: &mut Nova) {
     nova.sheet(under, OVER, |_, at, _| Box::new(Left::new(at, true)));
 }
 
+/// The same for a hand that holds something. While one pane fills the window it comes as it does for a pointer at the edge.
+pub fn shows(nova: &mut Nova) {
+    if nova.large() { edge::comes(nova) } else { come(nova) }
+}
+
+/// And it goes when the hand is empty.
+pub fn hides(nova: &mut Nova) {
+    edge::goes(nova);
+    if nova.is_open(OVER) {
+        nova.shut();
+    }
+}
+
+pub fn is_there(nova: &Nova) -> bool {
+    nova.is_open(OVER) || edge::is_out(nova, Edge::List) || !nova.narrow && !nova.large()
+}
+
 /// Whether its lines are tiles: not while all of it lies over the window.
 fn slim(nova: &Nova) -> bool {
     nova.slim() && !nova.is_open(OVER)
