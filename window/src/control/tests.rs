@@ -4782,6 +4782,7 @@ fn the_empty_inbox_names_the_action_and_has_no_second_logo() {
     inbox(&mut s);
     s.until("what one can connect", |s| !s.all("#connect-mail").is_empty());
     assert_eq!(s.says(".table-none"), "Nothing came in yet.", "one sentence is all");
+    assert!(s.all("#clear-all").is_empty());
     // The table is there also when nothing stands in it, with its head and its search.
     assert_eq!((s.all(".table-head").len(), s.all("#find-came").len()), (1, 1));
     // 25 December: "Inbox: I'd like to see some of the connector stuff."
