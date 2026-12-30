@@ -557,3 +557,50 @@ fn numbers_of_a_turn_wide() {
 fn numbers_of_a_turn_narrow() {
     film(860.0, 900.0, false);
 }
+
+/// The same moments of the same turn in every version, so that one can lay them side by side. `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn photos_of_a_turn() {
+    for look in ["night", "ultra"] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.window.rate.screen = 60.0;
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        let mut reel = turn(&mut s);
+        s.until("the talk stands", |s| s.says(".answer").contains("day 8"));
+        s.run(1500.0);
+        // So many milliseconds after each of these.
+        let mut moments = VecDeque::from([
+            ("thought begins", 1300.0, "1-thinks"),
+            ("command prints", 600.0, "2-runs"),
+            ("helper begins", 900.0, "3-helps"),
+            ("answer begins", 4000.0, "4-writes"),
+            ("turn ends", 1500.0, "5-done"),
+        ]);
+        let (from, ends) = (s.now, reel.at + 2500.0);
+        let mut due: Option<(f64, &str)> = None;
+        for n in 0..(ends * 0.06) as usize {
+            let at = n as f64 * 1000.0 / 60.0;
+            WALL.set(Some(reel.wall + at as Ms));
+            let mut now = vec![];
+            while reel.all.front().is_some_and(|it| it.0 <= at) {
+                let (_, name, down) = reel.all.pop_front().unwrap();
+                if due.is_none() && moments.front().is_some_and(|it| it.0 == name) {
+                    due = moments.pop_front().map(|it| (at + it.1, it.2));
+                }
+                now.push(down);
+            }
+            if !now.is_empty() {
+                s.window.nova.hear(nova_desk::HERE, now);
+                s.pictures.invalidate();
+            }
+            s.frame_at(from + at + 1.0);
+            if let Some((_, called)) = due.take_if(|it| it.0 <= at) {
+                s.shot(&format!("turn-{look}-{called}"));
+            }
+        }
+        WALL.set(None);
+        assert!(moments.is_empty() && due.is_none(), "{look}: {moments:?}");
+    }
+}
