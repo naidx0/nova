@@ -631,6 +631,7 @@ impl Doc for Window {
         if self.says_less {
             self.ui.set_reduced_motion((self.less)(true));
         }
+        crate::glide::goes_on(&mut self.ui);
         self.rate.set(&mut self.ui);
         self.drawing = true;
         self.nova.clock = self.ui.now / 1000.0;

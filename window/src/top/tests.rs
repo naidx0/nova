@@ -271,20 +271,496 @@ fn a_tab_comes_and_goes_in_one_movement_that_can_be_turned_round() {
     assert!(widest < 12.0 && first[0] > first[2] && first[2] < first[16], "it turns round where it is: {first:?}");
 }
 
-/// By key a tab still took its time to come, to go and to get its width: what a key does is there with the next picture.
+/// Who goes from tab to tab by key has the next one at once. Once that was so for a tab that comes or goes, too, and then nobody
+/// saw where it went: that slides again (`decided_tabs_move_by_key_and_by_mouse`), and only its page is there with the next picture.
 #[test]
-fn by_key_a_tab_is_there_and_gone_with_the_next_picture() {
+fn by_key_one_goes_to_another_tab_with_the_next_picture() {
     let mut s = Screen::new();
     many(&mut s, 9);
     sized(&mut s, 1850.0, 700.0);
     s.run(300.0);
     let ctrl = Modifiers { primary: true, ..Modifiers::default() };
-    for key in ['t', 'w', '3', 'w', 't', '1'] {
+    for key in ['3', '5', '1', '9'] {
         s.does(InputEvent::KeyDown { key: Key::Char(key), mods: ctrl, repeat: false, physical: Default::default() });
         s.frame();
         let way = films(&mut s, 14);
         assert!(way.iter().all(|it| *it == way[13]), "{key} moves the row: {way:?}");
+    }
+    for (key, count) in [('t', 10), ('w', 9)] {
+        s.does(InputEvent::KeyDown { key: Key::Char(key), mods: ctrl, repeat: false, physical: Default::default() });
+        s.frame();
+        assert_eq!(s.window.nova.desk.tabs().len(), count, "{key}");
+        let box_ = s.all(".pane.on .field").first().copied();
+        assert!(box_.is_some() && s.window.ui.focused() == box_, "{key}: one can write in the first picture");
+        s.run(400.0);
         assert!(s.all(".tab-place.bye").is_empty(), "{key}");
+    }
+}
+
+/// "Every movement follows the footer cards", tabs too. By key nothing moved at all, and the way is steep at first: one picture
+/// that came 60 ms late showed a tab only where it ends. Now one that comes or goes is seen at seven places and more between
+/// its two ends, also when one types on and the row is drawn anew meanwhile, and it is there after 250 ms at the most.
+#[test]
+fn decided_tabs_move_by_key_and_by_mouse() {
+    const PICTURE: f64 = 1000.0 / 120.0;
+    let mut s = Screen::new();
+    many(&mut s, 4);
+    sized(&mut s, 1800.0, 900.0);
+    s.window.rate.screen = 120.0;
+    s.run(600.0);
+    let ctrl = Modifiers { primary: true, ..Modifiers::default() };
+    let key = |s: &mut Screen, key: char, mods| {
+        s.does(InputEvent::KeyDown { key: Key::Char(key), mods, repeat: false, physical: Default::default() });
+    };
+    let opens = |s: &mut Screen| _ = tap(s, "#new-tab", PointerButton::Primary);
+    let closes = |s: &mut Screen| _ = tap(s, ".tab-place.front:not(.bye) .cross", PointerButton::Primary);
+    let (by_t, by_w) = (|s: &mut Screen| key(s, 't', ctrl), |s: &mut Screen| key(s, 'w', ctrl));
+    // An empty tab goes by itself once one looks at another.
+    let leaves = |s: &mut Screen| key(s, '1', ctrl);
+    let ways: [(&str, &dyn Fn(&mut Screen)); 6] = [
+        ("+", &opens),
+        ("its cross", &closes),
+        ("Cmd+T", &by_t),
+        ("Cmd+W", &by_w),
+        ("+ again", &opens),
+        ("left empty", &leaves),
+    ];
+    // The picture that is late, and by how much. The last: a busy computer that has only twenty a second.
+    let lates: [&[(usize, f64)]; 5] = [&[], &[(2, 60.0)], &[(1, 300.0), (3, 45.0)], &[(5, 100.0)], &[]];
+    let mut ends = vec![];
+    for (n, late) in lates.into_iter().enumerate() {
+        let each = if n == 4 { 50.0 } else { PICTURE };
+        for (what, does) in ways {
+            let at = |s: &Screen| s.window.ui.rect_now(s.one("#new-tab")).raw().x;
+            let (mut way, mut out) = (vec![at(&s)], 0.0);
+            does(&mut s);
+            for picture in 0..60 {
+                if picture == 4 {
+                    // One types, and an agent says that it goes on.
+                    s.window.ui.toggle_class(s.window.ui.root(), "by-key", true);
+                    s.window.nova.changed(nova_desk::Show::Tabs);
+                }
+                let more = late.iter().find(|it| it.0 == picture).map_or(0.0, |it| it.1);
+                s.pictures.invalidate();
+                s.frame_at(s.now + each + more);
+                way.push(at(&s));
+                // The first picture draws the page, and with the second one it sets out.
+                if picture == 1 {
+                    out = s.now;
+                }
+                if s.now - out >= 250.0 && picture > 1 {
+                    ends.push((what, n, at(&s)));
+                }
+            }
+            let (from, to) = (way[0], way[60]);
+            assert!((to - from).abs() > 100.0, "{what}: the row gets longer or shorter: {way:?}");
+            let mut between: Vec<_> =
+                way.iter().copied().filter(|x| (x - from).abs() > 0.5 && (x - to).abs() > 0.5).collect();
+            between.dedup();
+            assert!(
+                between.len() >= if n == 4 { 4 } else { 7 },
+                "{what}, late {late:?}, {each:.0} ms: only at {between:?}"
+            );
+            assert!(way.windows(2).all(|two| (two[1] - two[0]) * (to - from) >= -0.1), "{what}: one way: {way:?}");
+            let late_at = ends.iter().find(|it| (it.2 - to).abs() > 0.1);
+            assert!(late_at.is_none(), "{what}, late {late:?}: still on its way after 250 ms: {late_at:?} {way:?}");
+            ends.clear();
+            let widest = way.windows(2).map(|two| ((two[1] - two[0]) / (to - from)).abs()).fold(0.0, f32::max);
+            assert!(widest < 0.6, "{what}, late {late:?}: {widest:.2} of the way at once: {way:?}");
+            s.over_nothing();
+            s.run(700.0);
+        }
+    }
+    // One after the other, each while the last is on its way: it goes on from where things are, and none waits for another.
+    let at = |s: &Screen| s.window.ui.rect_now(s.one("#new-tab")).raw().x;
+    let mut way = vec![at(&s)];
+    for picture in 0..60 {
+        if picture < 12 && picture % 4 == 0 {
+            by_w(&mut s);
+        }
+        s.pictures.invalidate();
+        s.frame_at(s.now + PICTURE);
+        way.push(at(&s));
+    }
+    assert_eq!(s.window.nova.desk.tabs().len(), 1);
+    assert!(way.windows(2).all(|two| two[1] <= two[0] + 0.1), "always the same way: {way:?}");
+    assert!(way[40..].iter().all(|x| (x - way[60]).abs() < 0.1), "250 ms after the last all stands: {way:?}");
+    // Whoever types at once is heard in the page that comes, before there was any picture of it.
+    by_t(&mut s);
+    s.does(InputEvent::Text("hello".into()));
+    s.frame();
+    let field = s.one(".pane.on .field");
+    assert_eq!(s.window.ui.focused(), Some(field));
+    assert_eq!(s.window.ui.input_value(field), "hello");
+}
+
+/// How much one still sees of the tab that goes. Nothing once it is gone.
+fn fades(s: &Screen) -> f32 {
+    let goes = s.all(".tab-place.bye").into_iter();
+    goes.filter_map(|it| s.window.ui.node(it).style().computed.get(Property::Opacity).to_string().parse().ok())
+        .fold(0.0, f32::max)
+}
+
+/// When one tab went, all others set out once more, also those that stay on their way to the same place. Each goes on by its own
+/// clock, picture for picture as if nothing had changed behind it.
+#[test]
+fn a_tab_on_its_way_does_not_set_out_again_when_another_goes() {
+    let way = |more: bool| {
+        let mut s = Screen::new();
+        many(&mut s, 7);
+        sized(&mut s, 2000.0, 900.0);
+        s.window.rate.screen = 120.0;
+        let ids = order(&s);
+        s.window.nova.act(|d| d.go_tab(ids[1]));
+        s.run(600.0);
+        s.over_nothing();
+        s.window.ui.toggle_class(s.window.ui.root(), "by-key", false);
+        let mut way = vec![];
+        for picture in 0..40 {
+            if picture == 0 {
+                s.window.nova.act(|d| d.close_tab(ids[0]));
+            } else if more && picture % 4 == 0 && picture <= 16 {
+                s.window.nova.act(|d| d.close_tab(ids[7 - picture / 4]));
+            }
+            s.pictures.invalidate();
+            s.frame_at(s.now + 1000.0 / 120.0);
+            let tab = s.one(&format!("#tab-{}", ids[1]));
+            let second = s.window.ui.parent(tab).unwrap();
+            way.push(seen(&mut s, second)[0]);
+        }
+        way
+    };
+    let (alone, among) = (way(false), way(true));
+    assert!(alone[0] - alone[39] > 100.0, "it has a way to go: {alone:?}");
+    let off = alone.iter().zip(&among).position(|(a, b)| (a - b).abs() > 0.1);
+    assert!(off.is_none(), "from picture {off:?} on it goes another way: {alone:?} and {among:?}");
+}
+
+/// Drawn anew every few pictures while a tab is on its way, with the pointer still there: it stands after 250 ms all the same.
+#[test]
+fn a_row_that_is_drawn_again_and_again_stands_after_250_ms() {
+    const PICTURE: f64 = 1000.0 / 120.0;
+    for by_key in [false, true] {
+        let mut s = Screen::new();
+        many(&mut s, 5);
+        sized(&mut s, 1800.0, 900.0);
+        s.window.rate.screen = 120.0;
+        s.run(600.0);
+        for what in ["#new-tab", ".tab-place.front:not(.bye) .cross"] {
+            tap(&mut s, what, PointerButton::Primary);
+            let (mut way, mut out) = (vec![], 0.0);
+            for picture in 0..60 {
+                if picture > 0 && picture % 4 == 0 {
+                    s.window.ui.toggle_class(s.window.ui.root(), "by-key", by_key);
+                    s.window.nova.changed(nova_desk::Show::Tabs);
+                }
+                s.pictures.invalidate();
+                s.frame_at(s.now + PICTURE);
+                if picture == 1 {
+                    out = s.now;
+                }
+                let mut all = vec![s.window.ui.rect_now(s.one("#new-tab")).raw().x];
+                all.extend(s.all(".tab-place:not(.bye)").into_iter().map(|it| seen(&mut s, it)[1]));
+                way.push((s.now - out, all));
+            }
+            let end = way[59].1.clone();
+            let still = way
+                .iter()
+                .skip(2)
+                .filter(|it| it.0 >= 250.0)
+                .find(|it| it.1.len() != end.len() || it.1.iter().zip(&end).any(|(at, to)| (at - to).abs() > 0.1));
+            assert!(still.is_none(), "{what}, by key {by_key}: still on its way: {still:?}, and it ends at {end:?}");
+            assert!(s.all(".tab-place.bye").is_empty(), "{what}: what went is gone");
+        }
+    }
+}
+
+/// The edge waited for a picture that came late and the fading did not: nobody saw the tab go, only the plus. Both have one
+/// clock, however late a picture is.
+#[test]
+fn a_tab_that_goes_is_seen_as_long_as_the_row_is_on_its_way() {
+    const PICTURE: f64 = 1000.0 / 120.0;
+    let ctrl = Modifiers { primary: true, ..Modifiers::default() };
+    let mut s = Screen::new();
+    many(&mut s, 4);
+    sized(&mut s, 1800.0, 900.0);
+    s.window.rate.screen = 120.0;
+    for late in [&[][..], &[(1, 300.0)], &[(2, 300.0)], &[(1, 300.0), (3, 45.0)], &[(5, 1200.0)]] {
+        for by_key in [false, true] {
+            // An empty one, for one window is enough for all of them.
+            tap(&mut s, "#new-tab", PointerButton::Primary);
+            s.over_nothing();
+            s.run(700.0);
+            let at = |s: &Screen| s.window.ui.rect_now(s.one("#new-tab")).raw().x;
+            let from = at(&s);
+            if by_key {
+                s.does(InputEvent::KeyDown {
+                    key: Key::Char('w'),
+                    mods: ctrl,
+                    repeat: false,
+                    physical: Default::default(),
+                });
+            } else {
+                tap(&mut s, ".tab-place.front:not(.bye) .cross", PointerButton::Primary);
+            }
+            let mut way = vec![];
+            for picture in 0..60 {
+                let more = late.iter().find(|it| it.0 == picture).map_or(0.0, |it| it.1);
+                s.pictures.invalidate();
+                s.frame_at(s.now + PICTURE + more);
+                way.push((at(&s), fades(&s)));
+            }
+            let to = way[59].0;
+            let of = |x: f32| (x - to) / (from - to);
+            let between: Vec<_> = way.iter().filter(|it| (0.02..0.98).contains(&of(it.0))).collect();
+            // It has set out with the second picture and stands after 250 ms: one that is later than that shows the end.
+            let least = if late.iter().any(|it| it.0 > 1 && it.1 >= 250.0) { 1 } else { 7 };
+            assert!(between.len() >= least, "{late:?}: {way:?}");
+            let lost = between.iter().find(|it| (it.1 - of(it.0)).abs() > 0.05);
+            assert!(
+                lost.is_none(),
+                "{late:?}, by key {by_key}: the tab and the edge say two things: {lost:?} in {way:?}"
+            );
+            assert!(s.all(".tab-place.bye").is_empty(), "{late:?}: and then it is gone");
+        }
+    }
+}
+
+/// The next one goes while the last still fades: that one fades on and is not whole once more, though its place moves again.
+#[test]
+fn one_that_goes_fades_once_also_when_the_next_goes() {
+    let mut s = Screen::new();
+    many(&mut s, 6);
+    sized(&mut s, 1800.0, 900.0);
+    s.window.rate.screen = 120.0;
+    s.run(600.0);
+    let ctrl = Modifiers { primary: true, ..Modifiers::default() };
+    let mut seen: std::collections::HashMap<NodeId, Vec<f32>> = Default::default();
+    for picture in 0..60 {
+        if picture < 12 && picture % 4 == 0 {
+            s.does(InputEvent::KeyDown {
+                key: Key::Char('w'),
+                mods: ctrl,
+                repeat: false,
+                physical: Default::default(),
+            });
+        }
+        s.pictures.invalidate();
+        s.frame_at(s.now + 1000.0 / 120.0);
+        for it in s.all(".tab-place.bye") {
+            let now = s.window.ui.node(it).style().computed.get(Property::Opacity).to_string();
+            seen.entry(it).or_default().push(now.parse().unwrap());
+        }
+    }
+    assert_eq!(seen.len(), 3);
+    for way in seen.values() {
+        assert!(way.len() >= 15 && way.windows(2).all(|two| two[1] <= two[0] + 0.001), "{way:?}");
+    }
+    assert!(s.all(".tab-place.bye").is_empty());
+}
+
+/// One closes a tab, and before it is gone one to its left. The first goes along with its neighbours, and its edge ends with its
+/// fading. The edge began anew. And in the middle of the row it changed sides with the next one, which then slid over it.
+#[test]
+fn the_edge_and_the_fading_of_one_that_goes_end_together_when_another_goes() {
+    const PICTURE: f64 = 1000.0 / 120.0;
+    for closed in [6, 4] {
+        let mut s = Screen::new();
+        many(&mut s, 7);
+        sized(&mut s, 2000.0, 900.0);
+        s.window.rate.screen = 120.0;
+        s.run(600.0);
+        let ids = order(&s);
+        let place = |s: &Screen, at: usize| s.window.ui.parent(s.one(&format!("#tab-{}", ids[at]))).unwrap();
+        let (it, before, next) =
+            (place(&s, closed), place(&s, closed - 1), ids.get(closed + 1).map(|_| place(&s, closed + 1)));
+        let wide = s.rect(s.one(&format!("#tab-{}", ids[closed])))[2];
+        let closes = |s: &mut Screen, id: u64| {
+            s.over(s.one(&format!("#tab-{id}")));
+            tap(s, &format!("#tab-{id} .cross"), PointerButton::Primary);
+        };
+        closes(&mut s, ids[closed]);
+        let mut way = vec![];
+        for picture in 0..60 {
+            if picture == 3 {
+                closes(&mut s, ids[1]);
+            }
+            s.pictures.invalidate();
+            s.frame_at(s.now + PICTURE);
+            if s.all(".tab-place.bye").contains(&it) {
+                let [from, to] = seen(&mut s, it);
+                let faint = s.window.ui.node(it).style().computed.get(Property::Opacity).to_string();
+                // It is less than nothing by its gap when it is over.
+                way.push((faint.parse::<f32>().unwrap(), (to - from + super::GAP) / (wide + super::GAP)));
+                let ends = seen(&mut s, before)[1];
+                assert!(
+                    ends < from + 0.5,
+                    "{closed}, picture {picture}: the one before it ends at {ends}, it begins at {from}"
+                );
+                if let Some(next) = next {
+                    let begins = seen(&mut s, next)[0];
+                    assert!(
+                        to < begins + 0.5,
+                        "{closed}, picture {picture}: it ends at {to}, the next begins at {begins}"
+                    );
+                }
+            }
+        }
+        assert!(way.len() > 14 && way[0].0 > 0.9 && way.last().unwrap().0 < 0.05, "it fades: {way:?}");
+        // One curve and one clock: they are the same to the dot.
+        let off = way.iter().position(|(faint, edge)| (faint - edge).abs() > 0.01);
+        assert!(off.is_none(), "{closed}: from its picture {off:?} on they say two things: {way:?}");
+        assert_eq!(order(&s).len(), 5);
+    }
+}
+
+/// A tab goes, and before it is gone one goes to another by key. In a full row that makes others wider and narrower: all go on
+/// from where they are. The others jumped, and the name of the one that went lay over the next.
+#[test]
+fn another_tab_by_key_while_one_goes_lays_none_over_another() {
+    const PICTURE: f64 = 1000.0 / 120.0;
+    let mut s = Screen::new();
+    many(&mut s, 9);
+    sized(&mut s, 1240.0, 700.0);
+    s.window.rate.screen = 120.0;
+    s.run(600.0);
+    let ctrl = Modifiers { primary: true, ..Modifiers::default() };
+    let key = |s: &mut Screen, key: char| {
+        s.does(InputEvent::KeyDown { key: Key::Char(key), mods: ctrl, repeat: false, physical: Default::default() });
+    };
+    for after in [2, 5, 9] {
+        key(&mut s, '3');
+        s.run(400.0);
+        key(&mut s, '2');
+        s.run(400.0);
+        let wide: Vec<_> = rects(&mut s).iter().map(|it| it[2]).collect();
+        assert!(wide[1] > wide[2] + 4.0, "the one in front is wider: {wide:?}");
+        let last = char::from_digit(order(&s).len() as u32 - 1, 10).unwrap();
+        key(&mut s, 'w');
+        let mut row = vec![];
+        for picture in 0..60 {
+            if picture == after {
+                key(&mut s, last);
+            }
+            s.pictures.invalidate();
+            s.frame_at(s.now + PICTURE);
+            let mut all = vec![];
+            for place in s.all(".tab-place") {
+                let faint = s.window.ui.node(place).style().computed.get(Property::Opacity).to_string();
+                if faint.parse::<f32>().unwrap() > 0.02 {
+                    all.push(seen(&mut s, place));
+                }
+            }
+            all.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let over = all.windows(2).find(|two| two[1][0] < two[0][1] - 1.0);
+            assert!(over.is_none(), "{after}, picture {picture}: one over another, {over:?} in {all:?}");
+            row.push(all);
+        }
+        assert!(row[after + 32..].iter().all(|it| *it == row[59]), "{after}: 250 ms after the key all stands: {row:?}");
+        assert!(s.all(".tab-place.bye").is_empty());
+        s.press("#new-tab");
+        s.say("say One more session in the row");
+        s.run(700.0);
+    }
+}
+
+/// One that is lifted fades out of the row. Put back before it is gone it is there whole, and does not fade on and then come back.
+#[test]
+fn a_tab_that_is_dropped_back_at_once_is_whole() {
+    let mut s = Screen::new();
+    many(&mut s, 4);
+    s.window.rate.screen = 120.0;
+    s.run(600.0);
+    let before = rects(&mut s);
+    let y = before[3][1] + 12.0;
+    let to = (before[1][0] + 60.0, y);
+    s.carries((before[3][0] + 50.0, y), to);
+    s.pictures.invalidate();
+    s.frame_at(s.now + 1000.0 / 120.0);
+    let (pointer, mods) = Default::default();
+    s.does(InputEvent::PointerUp { x: to.0, y: to.1, button: PointerButton::Primary, pointer, mods });
+    for picture in 0..40 {
+        s.pictures.invalidate();
+        s.frame_at(s.now + 1000.0 / 120.0);
+        let place = s.one(".tab-place.front:not(.bye)");
+        let faint = s.window.ui.node(place).style().computed.get(Property::Opacity).to_string();
+        let [from, end] = seen(&mut s, place);
+        assert!(
+            faint == "1" && (end - from - before[1][2]).abs() < 0.6,
+            "picture {picture}: {faint} of it, and {} of {} wide",
+            end - from,
+            before[1][2]
+        );
+    }
+}
+
+/// A tab in the hand is gone from the row, and stays gone when another one closes meanwhile and its place moves: it fades once.
+#[test]
+fn a_tab_in_the_hand_is_seen_no_second_time_in_the_row() {
+    let mut s = Screen::new();
+    many(&mut s, 5);
+    s.window.rate.screen = 120.0;
+    s.run(600.0);
+    let (ids, before) = (order(&s), rects(&mut s));
+    let y = before[4][1] + 12.0;
+    s.carries((before[4][0] + 50.0, y), (before[3][0] + 60.0, y));
+    s.run(500.0);
+    let x = |s: &mut Screen| {
+        let place = s.one(".tab-place.bye");
+        s.rect(place)[0]
+    };
+    let (stood, mut most) = (x(&mut s), 0.0_f32);
+    s.window.nova.act(|d| d.close_tab(ids[0]));
+    for _ in 0..40 {
+        s.pictures.invalidate();
+        s.frame_at(s.now + 1000.0 / 120.0);
+        let place = s
+            .all(".tab-place.bye")
+            .into_iter()
+            .find(|it| s.window.ui.query_all_in(*it, &format!("#tab-{}", ids[4])).is_ok_and(|it| !it.is_empty()));
+        let faint = s.window.ui.node(place.unwrap()).style().computed.get(Property::Opacity).to_string();
+        most = most.max(faint.parse().unwrap());
+    }
+    assert!((x(&mut s) - stood).abs() > 50.0, "its place moves");
+    assert_eq!(most, 0.0, "so much of it was seen again");
+}
+
+/// Another tab by key while a new one is still on its way, and then a picture that comes late: nothing that was ended sets out
+/// once more.
+#[test]
+fn what_was_ended_on_its_way_stays_where_it_ends_however_late_the_next_picture_is() {
+    const PICTURE: f64 = 1000.0 / 120.0;
+    let ctrl = Modifiers { primary: true, ..Modifiers::default() };
+    for before in [1, 3, 9] {
+        let mut s = Screen::new();
+        many(&mut s, 5);
+        sized(&mut s, 1800.0, 900.0);
+        s.window.rate.screen = 120.0;
+        s.run(600.0);
+        let mut way = vec![];
+        for (key, pictures) in [('t', before), ('3', 60)] {
+            s.does(InputEvent::KeyDown {
+                key: Key::Char(key),
+                mods: ctrl,
+                repeat: false,
+                physical: Default::default(),
+            });
+            for picture in 0..pictures {
+                let more = if key == '3' && picture == 1 { 300.0 } else { 0.0 };
+                s.pictures.invalidate();
+                s.frame_at(s.now + PICTURE + more);
+                way.push(s.window.ui.rect_now(s.one("#new-tab")).raw().x);
+            }
+        }
+        let back = &way[before..];
+        assert!(back.windows(2).skip(1).all(|two| two[1] <= two[0] + 0.1), "{before}: one way back: {way:?}");
+        assert!(back[34..].iter().all(|x| (x - back[59]).abs() < 0.1), "{before}: and there it stands: {way:?}");
+        let ends: Vec<_> = s.all(".tab-place").into_iter().map(|it| (seen(&mut s, it)[1], it)).collect();
+        for (end, it) in ends {
+            let tab = s.part(it, ".tab");
+            let [x, _, wide, _] = s.rect(tab);
+            assert_eq!(end, x + wide, "{before}: each is whole");
+        }
     }
 }
 
@@ -1801,4 +2277,61 @@ fn presses_twice(wide: f32) -> bool {
         s.until("an answer", |s| s.says(".pane.on .answer").contains("Two"));
     }
     stays
+}
+
+/// So many tabs, and one of them is carried along the row and back, a place further with each picture. For each third of the
+/// way: what a picture takes to be worked out, how much of that is styles and places, and what drawing it takes, in
+/// milliseconds. And how many clocks run at the end of each.
+fn moves_in_a_row(count: usize, wide: f32) -> [[f64; 4]; 3] {
+    const EACH: usize = 20;
+    let mut s = Screen::new();
+    for n in 0..count {
+        let kind = Kind::Page { url: format!("https://page-{n}.example/"), profile: Profile::Mine };
+        s.window.nova.act(|d| {
+            let new = d.new_tab(Strip::Browser);
+            d.start(new, kind, &format!("Page {n} of the harbour bakery"));
+        });
+    }
+    sized(&mut s, wide, 900.0);
+    s.window.rate.screen = 120.0;
+    s.run(600.0);
+    let all = rects(&mut s);
+    let (y, pointer, mods, button) =
+        (all[0][1] + 12.0, Pointer::default(), Modifiers::default(), PointerButton::Primary);
+    let at = |n: usize| {
+        let last = all.len() - 1;
+        let n = n % (2 * last);
+        all[if n > last { 2 * last - n } else { n }][0] + 30.0
+    };
+    s.does(InputEvent::PointerMove { x: at(0), y, pointer, mods });
+    s.does(InputEvent::PointerDown { x: at(0), y, button, clicks: 1, pointer, mods });
+    s.frame();
+    let mut n = 0;
+    let row = std::array::from_fn(|_| {
+        let mut sum = [0.0; 4];
+        for _ in 0..EACH {
+            n += 1;
+            s.pictures.invalidate();
+            let it = s.moment_of(|s| s.does(InputEvent::PointerMove { x: at(n), y, pointer, mods }));
+            [it.works, it.lays, it.draws].iter().zip(&mut sum).for_each(|(it, sum)| *sum += it / EACH as f64);
+        }
+        sum[3] = crate::glide::clocks(&s.window.ui) as f64;
+        sum
+    });
+    assert_eq!(s.all(".carried.in-row").len(), 1, "it is in the hand all the while");
+    row
+}
+
+/// The numbers stand in the words of this test, which are kept: `.config/nextest.toml`.
+#[test]
+fn what_many_moves_of_a_tab_in_a_row_cost() {
+    for (count, wide) in [(6, 1440.0), (60, 1440.0), (60, 5000.0)] {
+        for (part, [works, lays, draws, clocks]) in moves_in_a_row(count, wide).into_iter().enumerate() {
+            println!(
+                "{count} tabs in {wide}, pictures {} to {}: {works:.2} ms to work out, {lays:.2} of them styles and places, {draws:.2} to draw, {clocks} clocks",
+                part * 20 + 1,
+                part * 20 + 20
+            );
+        }
+    }
 }
