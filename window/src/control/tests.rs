@@ -4881,7 +4881,7 @@ fn of_many_memories_only_those_in_sight_are_made() {
     assert!(y > 0.0 && y + h < 900.0, "it is in sight: {y}");
 }
 
-/// Does it phone home? One line says it where one looks for that, and whom exactly stands under the pointer.
+/// Does it phone home? It says it where one looks for that, with everybody whom it does ask in sight.
 #[test]
 fn general_says_that_there_is_no_telemetry_and_whom_nova_asks() {
     let mut s = Screen::new();
@@ -4889,10 +4889,26 @@ fn general_says_that_there_is_no_telemetry_and_whom_nova_asks() {
     s.press("#settings");
     s.run(400.0);
     let line = s.one("#tells-nobody");
-    assert_eq!(s.window.ui.text_content(line), "No telemetry. Asks only for updates and prices.");
-    let whom = s.window.ui.attr(line, "title").and_then(|it| Some(it.text()?.into_owned())).unwrap();
+    let whom = s.window.ui.text_content(line);
+    assert!(whom.starts_with("No telemetry") && !whom.contains("only"), "{whom}");
     for one in ["GitHub", "npm", "PyPI", "relay"] {
         assert!(whom.contains(one), "{whom}");
+    }
+}
+
+/// "In every program" stood right over "Nova over every program".
+#[test]
+fn no_heading_of_the_keys_says_what_its_line_says() {
+    let mut s = Screen::new();
+    settings(&mut s, "keys");
+    s.run(400.0);
+    let words =
+        |s: &Screen, what: &str| -> Vec<_> { s.all(what).iter().map(|it| s.window.ui.text_content(*it)).collect() };
+    let (heads, lines) = (words(&s, ".settings-keys h3"), words(&s, ".settings-keys .settings-line"));
+    assert_eq!(heads.len(), 3);
+    for head in heads {
+        let end = head.split(' ').skip(1).collect::<Vec<_>>().join(" ");
+        assert!(end.is_empty() || !lines[0].contains(&end), "{head} and {}", lines[0]);
     }
 }
 

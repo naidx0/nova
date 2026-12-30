@@ -358,6 +358,25 @@ fn devices_of_one_name_are_told_apart() {
     assert_eq!(titles, ["iPhone", "Another computer", "iPhone 2", "A phone", "Another computer 2"]);
 }
 
+/// It had the tick of something that works before anybody knew that it does.
+#[test]
+fn a_phone_that_was_never_heard_has_no_tick() {
+    use nova_desk::connected::{Connected, Row};
+    let mut w = World::new();
+    w.app = App::here(1, 1);
+    w.rest();
+    let device =
+        |at: u8, here, heard| Device { id: format!("{at:02x}").repeat(32), name: "iPhone".into(), here, heard };
+    w.app.desk.hear(HERE, Down::Devices(vec![device(0, false, 0), device(1, true, 0), device(2, false, 5)]));
+    let mut c = Connected::default();
+    c.phones = (0..4).map(|at| [at; 32]).collect();
+    let stands = (0..4).map(|at| c.stands(&w.app.desk, Row::Phone([at; 32])));
+    assert_eq!(
+        stands.map(|it| (it.bad, it.idle)).collect::<Vec<_>>(),
+        [(false, true), (false, false), (false, false), (false, true)]
+    );
+}
+
 /// The kind that a newer version knows was drawn as a tower with a screen, also for a laptop.
 #[test]
 fn a_kind_that_this_version_does_not_know_goes_by_the_battery() {
