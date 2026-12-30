@@ -1340,6 +1340,36 @@ fn a_folder_makes_no_group_and_what_begins_in_it_goes_into_the_one_that_was_pres
     assert_eq!(s.all(".group").len(), 1, "{:?}", s.each(".group"));
 }
 
+/// More repositories lie on the disk than the list has lines, and the folder one worked in last is none.
+#[test]
+fn a_folder_is_opened_from_the_list_with_where_one_worked_last_on_top() {
+    let mut s = Screen::with(|data| {
+        for n in 0..9 {
+            std::fs::create_dir_all(data.join(format!("disk/code/clone-{n}/.git"))).unwrap();
+        }
+        std::fs::create_dir_all(data.join("disk/papers/taxes")).unwrap();
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let disk = s.folder().join("disk");
+    // One that is a repository too, and in which nobody worked.
+    crate::talk::projects::of(&mut s.window.nova, &disk.join("code/clone-0"));
+    let taxes = crate::talk::projects::of(&mut s.window.nova, &disk.join("papers/taxes"));
+    super::begin_in(&mut s.window.nova, taxes);
+    s.run(200.0);
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello"));
+    super::change::list(&mut s.window.nova, crate::float::Under::Point(60.0, 150.0));
+    s.run(200.0);
+    s.choose("Open a folder");
+    let rows = |s: &Screen| s.each(".sheet:not(.bye) .folder-name");
+    s.until("the disk was walked", |s| rows(s).len() >= 9);
+    let all = rows(&s);
+    assert_eq!(all[0], "taxes", "{all:?}");
+    assert!(all[1..8].iter().all(|it| it.starts_with("clone-")), "{all:?}");
+    let once: std::collections::HashSet<_> = all.iter().collect();
+    assert_eq!(once.len(), all.len(), "none stands twice: {all:?}");
+}
+
 /// The same with Cmd+T first: the new tab knows where one stood when it was opened.
 #[test]
 fn a_folder_let_go_on_a_new_tab_begins_in_the_group_one_came_from() {
