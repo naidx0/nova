@@ -91,6 +91,25 @@ if (q.has("check")) {
     show()
     is("another thread shows its talk", !el("plan").offsetHeight && !el("doing").offsetHeight && history.offsetHeight > 200)
     is("one that is not settled says nothing", !el("away").offsetHeight)
+    const seen = Date.now() - 5 * 60_000 - 20_000
+    view.which = {nick:"Studio", made:"studio", seen}
+    view.reach = "Away"
+    show()
+    const gone = document.querySelector("#notice .gone")
+    is("a computer that is away is its sign, dimmed, with its short name", gone?.textContent === "Studio" && gone.querySelector(".computer-is.studio") && getComputedStyle(gone.querySelector(".computer-is")).opacity === "0.5" && getComputedStyle(gone.querySelector(".gone-is"), "::after").maskImage.includes("away.svg"))
+    is("and one hears since when", gone?.ariaLabel === "Studio is away, last seen 5 min ago")
+    is("beside it stands what that means", el("notice").textContent === "StudioWhat you send waits here until it is back.")
+    view.owner = false
+    show()
+    is("a guest has no such sign of somebody else's computer", !document.querySelector("#notice .gone"))
+    view.owner = true
+    view.trouble = "This phone is offline."
+    show()
+    is("where the phone itself is the reason, that is said", el("notice").textContent === "This phone is offline. What you send waits here.")
+    delete view.trouble
+    view.reach = "Here"
+    show()
+    is("and nothing of it stays", !el("notice").textContent)
     view.away = {back:"boss", is:"Settled", says:"With Opening hours for all shops, also those abroad"}
     show()
     const back = press("Bring back")
