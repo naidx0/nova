@@ -18,7 +18,7 @@ pub use nova_model::Wrote as File;
 use nova_model::files::{self, FileKind, one_thing};
 use nova_model::{
     Ask, AskKind, AskState, Body, Call, CallState, Can, Changes, Copied, Ended, Fares, Fill, Item, ItemId, Ms,
-    NOT_ENDED, Plan, Sent, Since, ThingId, Tool, What, Who, Why, plain_line,
+    NOT_ENDED, Plan, Sent, Since, Tail, ThingId, Tool, What, Who, Why, plain_line,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -378,6 +378,12 @@ pub(crate) struct Chat {
     items: VecDeque<Item>,
     /// Items below a place that is not loaded, kept up to date until the person gets there.
     below: BTreeMap<u64, Item>,
+    /// The person reads further up, and not at the end.
+    reads: bool,
+    /// The newest items while there is a hole between them and those that the person reads. They come in as it is filled.
+    above: BTreeMap<u64, Item>,
+    /// A page of that hole is on its way.
+    pub filling: bool,
     /// What each turn wrote, by the place of its end, of those that it let go of.
     wrote: BTreeMap<u64, Vec<File>>,
     /// It let go of its very first turn, too, so with those it is all that the talk wrote.
@@ -615,7 +621,7 @@ impl Chat {
     /// What another window needs to show it at once. The engine says there only what came after it. Nothing while a part of it
     /// is not loaded, for that would be a hole nobody knows of.
     pub fn gives(&self) -> Option<(Option<Since>, Vec<Item>)> {
-        let some = self.loaded() && !self.items.is_empty() && self.below.is_empty() && !self.gap;
+        let some = self.loaded() && !self.items.is_empty() && self.below.is_empty() && !self.has_hole() && !self.gap;
         // Of an answer that is still coming only its end says where it is whole.
         some.then(|| (self.since.filter(|_| !self.coming()), self.items.iter().cloned().collect()))
     }
@@ -626,6 +632,7 @@ impl Chat {
             self.since = None;
         }
         (self.open, self.asked, self.paging, self.gap, self.sought) = (false, 0, false, false, 0);
+        self.filling = false;
     }
 
     /// It holds more than so many items.
@@ -773,7 +780,12 @@ impl Chat {
     /// News or an answer, oldest first. What the host says last is so.
     pub fn take(&mut self, items: Vec<Item>) {
         let (dirty, whole) = self.put(items);
-        self.changed(&dirty, whole);
+        self.came(&dirty, whole);
+    }
+
+    /// These places are new or others now.
+    fn came(&mut self, dirty: &[u64], whole: bool) {
+        self.changed(dirty, whole);
         // The question above an answer does not say it any more.
         let above: Vec<_> = dirty.iter().filter_map(|n| self.asked_above(*n)).collect();
         above.into_iter().for_each(|id| self.touch(id));
@@ -798,6 +810,11 @@ impl Chat {
                 continue;
             }
             if !self.items.is_empty() && n > self.end() {
+                if self.reads {
+                    // A hole. What one reads stays, and the newest waits until all before it is here.
+                    self.above.insert(n, item);
+                    continue;
+                }
                 // A hole. The newest counts; the rest is there when someone scrolls up to it.
                 self.below.extend(self.items.drain(..).map(|i| (i.n, i)));
                 self.forgets();
@@ -813,9 +830,65 @@ impl Chat {
                 self.items[at] = item;
             }
             dirty.push(n);
+            self.joins(&mut dirty);
         }
+        dirty.sort_unstable();
         dirty.dedup();
         (dirty, whole)
+    }
+
+    /// What waits right behind the last item is no longer behind a hole.
+    fn joins(&mut self, dirty: &mut Vec<u64>) {
+        while let Some(item) = self.above.remove(&self.end()) {
+            dirty.push(item.n);
+            self.items.push_back(item);
+        }
+    }
+
+    pub fn has_hole(&self) -> bool {
+        !self.above.is_empty()
+    }
+
+    /// Before which place the next page of the hole ends, when it has so many items.
+    pub fn hole(&self, count: u32) -> Option<u64> {
+        Some((*self.above.first_key_value()?.0).min(self.end() + u64::from(count)))
+    }
+
+    /// The page before this place, which can be older than the news that overtook it. False when it is one of this hole and
+    /// nothing in it is of use.
+    pub fn fill(&mut self, before: u64, items: Vec<Item>) -> bool {
+        // They went to the end meanwhile, and what is missing now came after that.
+        if !self.has_hole() || before <= self.end() {
+            return true;
+        }
+        let (end, had) = (self.end(), self.above.len());
+        for item in items.into_iter().filter(|it| it.n >= end) {
+            let newer = |mine: &Item| (mine.rev, length(mine)) >= (item.rev, length(&item));
+            if !self.above.get(&item.n).is_some_and(newer) {
+                self.above.insert(item.n, item);
+            }
+        }
+        let more = self.above.len() > had;
+        let mut dirty = vec![];
+        self.joins(&mut dirty);
+        self.came(&dirty, false);
+        more
+    }
+
+    /// Whether the person reads further up. True when the newest came into sight by this, because they are at the end.
+    pub fn reads(&mut self, above: bool) -> bool {
+        self.reads = above;
+        !above && self.skips()
+    }
+
+    /// The newest counts now, and what is before the hole is there when someone scrolls up to it.
+    pub fn skips(&mut self) -> bool {
+        let newest: Vec<_> = std::mem::take(&mut self.above).into_values().collect();
+        let reads = std::mem::take(&mut self.reads);
+        let (dirty, whole) = self.put(newest);
+        self.reads = reads;
+        self.came(&dirty, whole);
+        !dirty.is_empty()
     }
 
     /// The page before the first item, newest first. A page can be older than the news that overtook it.
@@ -838,7 +911,8 @@ impl Chat {
     /// More words for an item. False when they do not fit, so that the thread has to be asked for again.
     pub fn grow(&mut self, id: ItemId, at: u64, more: &str) -> bool {
         let Some(place) = self.place(id) else {
-            return self.below.values_mut().find(|i| i.id == id).is_some_and(|i| add(i, at, more));
+            let mut apart = self.below.values_mut().chain(self.above.values_mut());
+            return apart.find(|i| i.id == id).is_some_and(|i| add(i, at, more));
         };
         let item = &mut self.items[place];
         let before = length(item);
@@ -954,9 +1028,13 @@ impl Chat {
     pub fn begin(&mut self, items: Vec<Item>) {
         let old: HashMap<u64, Item> = self.items.drain(..).map(|i| (i.n, i)).collect();
         self.below.clear();
+        self.above.clear();
         self.forgets();
         self.sure = 0;
+        // Where one read is void too.
+        let reads = std::mem::take(&mut self.reads);
         self.put(items);
+        self.reads = reads;
         // What put a failure right can be gone with the rest, and leaves no place that changed.
         self.kept = Default::default();
         self.items.iter().for_each(|i| _ = self.kept.read(i, &self.wrong));
@@ -1111,9 +1189,20 @@ impl Chat {
         all
     }
 
+    /// It was asked for, or a hole in it is being filled.
+    pub fn lacks(&self) -> bool {
+        self.coming() || self.open && self.has_hole()
+    }
+
+    /// Up to where it is known, for the engine that is asked for the rest.
+    pub fn asks_from(&self, last: u32) -> Option<Since> {
+        let n = self.above.last_key_value().map(|it| *it.0).or(self.items.back().map(|it| it.n));
+        self.since.map(|it| Since { tail: n.map(|n| Tail { n, last }), ..it })
+    }
+
     /// All that is known of it, in order, also from far above what is loaded.
     pub fn items(&self) -> impl Iterator<Item = &nova_model::Item> {
-        self.below.values().chain(&self.items)
+        self.below.values().chain(&self.items).chain(self.above.values())
     }
 
     /// No row is another one since they were asked for.
@@ -3488,7 +3577,8 @@ mod tests {
                 }
             }
             let mut chat = Chat::new(ThingId(id(0)), false);
-            (chat.since, chat.stands) = (Some(Since { start: StartId(id(1)), rev: 1, half: None }), u64::MAX);
+            (chat.since, chat.stands) =
+                (Some(Since { start: StartId(id(1)), rev: 1, half: None, tail: None }), u64::MAX);
             chat.begin(all.clone());
             let (said_before, shown_before) = (says(&chat), shows(&chat));
             let works = |it: ThingId| it == ThingId(id(900));

@@ -1004,7 +1004,7 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
         answers(w, upon, item, text, &mut took.orders, &mut took.soon)?;
     }
     if let Some(rev) = news.rev {
-        w.keep(SEEN, from.0, Some(&Since { start, rev, half: None }))?;
+        w.keep(SEEN, from.0, Some(&Since { start, rev, half: None, tail: None }))?;
         if let Some(mut known) = w.kept::<Known>(HOSTS, from.0)?
             && known.nick != news.nick
         {

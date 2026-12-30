@@ -215,6 +215,8 @@ struct Eye {
     room: Cell<f32>,
     /// Where it stood last. Only who goes up from there leaves the end.
     y: Cell<f32>,
+    /// What the desk heard of `follows`: who reads further up keeps the place when much was missed.
+    told: Cell<Option<bool>>,
 }
 
 /// Where in the talk a thought stood that goes, or what Nova did, and how far it is held from its place in the page for that.
@@ -336,6 +338,10 @@ impl Talk {
                         }
                         if !ev.anchored {
                             seen.follows.set(follows);
+                        }
+                        let follows = seen.follows.get();
+                        if seen.told.replace(Some(follows)) != Some(follows) {
+                            soon(doc, move |n| n.act(|d| d.reads_above(thing, !follows)));
                         }
                         if y < NEAR && most > 0.0 {
                             soon(doc, move |n| if n.desk.around(thing).older { n.act(|d| d.scrolled_up(thing)) });
@@ -819,6 +825,8 @@ impl Area for Talk {
                 && *it == thing
             {
                 self.eye.follows.set(false);
+                // The desk knows it, for it led there. So it hears when this is at the end again.
+                self.eye.told.set(Some(false));
                 doc.reveal_item(self.list, *row, ScrollBlock::Center);
                 if let Some((id, _)) = nova.desk.row_ids(thing).nth(*row) {
                     meant(doc, self.list, id);
