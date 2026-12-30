@@ -1050,7 +1050,7 @@ a.named:hover { background: var(--pressed); }
 .typing-words { display: flex; min-width: 0; margin-left: 10px; }
 /* The words that go and those that come take one way, with the edge of the bubble (`glide::ends`). */
 .typing-words.comes { animation: comes var(--slides) var(--lands); }
-.typing-words.bye { position: absolute; top: 0; left: 0; width: max-content; opacity: 0; transform: translateY(-8px); transition: opacity var(--slides) var(--lands), transform var(--slides) var(--lands); }
+.typing-words.bye { position: absolute; top: 0; left: 0; width: var(--wide, max-content); opacity: 0; transform: translateY(-8px); transition: opacity var(--slides) var(--lands), transform var(--slides) var(--lands); }
 /* Its answer comes in its place: it stays where it stood (`Talk::rolls`). */
 .typing-row.bye { position: absolute; left: 0; right: 0; transform: translate(var(--was, 0px, 0px)); opacity: 0; pointer-events: none; transition: opacity var(--slides) var(--lands); }
 @media (prefers-reduced-motion: reduce) { .bubbles .typing, .typing-words.comes { animation: none; } :is(.typing-words, .typing-row).bye { display: none; transition: none; } }

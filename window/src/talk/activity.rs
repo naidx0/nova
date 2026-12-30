@@ -6,35 +6,42 @@ use crate::{clock, glide, signs};
 
 /// Words are said once they have stood for this long, in milliseconds. What is over sooner would only flicker.
 const HOLDS: f64 = 400.0;
-/// But where one short step follows the other, what is no longer so stands for this long at the most.
+/// But where one short step follows the other, what is no longer so stands for this long, and then the next one is said.
 const MOST: f64 = 1200.0;
+/// Not one that began this moment, for the answer may be what comes next.
+const LEAST: f64 = 80.0;
 
 #[derive(Default)]
 struct Says {
     /// What it does now. No words: it types. None: there is no bubble.
     now: Option<String>,
     shown: Option<String>,
-    /// Since when it does something else than what is shown, and what will say so.
+    /// Since when it does something else than what is shown, or works while there is no bubble, and what will say so.
     waits: Option<(f64, TimerId)>,
 }
 
 pub fn draw(doc: &mut Document, parent: NodeId, now: Option<String>) -> NodeId {
     let at = ui!(retain doc, parent => <div></div>);
-    let mut it = doc.take_state::<Says>(at).unwrap_or_default();
+    let had = doc.take_state::<Says>(at);
+    // Whoever opens the talk finds it there.
+    let opens = had.is_none();
+    let mut it = had.unwrap_or_default();
     if it.now != now {
         it.now = now;
         let waited = it.waits.take().map(|(since, timer)| {
             doc.cancel_timer_for(at, timer);
             since
         });
-        // Its sign is there at once, and goes at once for the answer.
-        if it.now.is_none() || it.shown.is_none() {
-            it.shown = it.now.as_ref().map(|_| String::new());
+        // It goes at once for the answer.
+        if it.now.is_none() || opens {
+            it.shown.clone_from(&it.now);
             show(doc, at, it.shown.as_deref());
         }
         if it.shown != it.now {
             let since = waited.unwrap_or(doc.now);
-            let left = HOLDS.min(since + MOST - doc.now).max(0.0);
+            let gone = doc.now - since;
+            // The bubble comes once Nova has worked for a while, with whatever it does then. Other words come once they last.
+            let left = if it.shown.is_none() { (HOLDS - gone).max(0.0) } else { HOLDS.min((MOST - gone).max(LEAST)) };
             let timer = doc.after_for(at, left, move |doc| {
                 let Some(it) = doc.state_mut::<Says>(at) else { return };
                 it.waits = None;
@@ -52,6 +59,11 @@ pub fn draw(doc: &mut Document, parent: NodeId, now: Option<String>) -> NodeId {
 fn show(doc: &mut Document, at: NodeId, says: Option<&str>) {
     let stood = |doc: &Document| doc.query_all_in(at, ".typing-row:not(.bye) .typing").ok()?.first().copied();
     let from = stood(doc).map(|it| glide::shown(doc, it, doc.box_size(it).w));
+    // Words that go keep the end that they had, for their place is as wide as the next ones.
+    if let Some(&goes) = doc.query_all_in(at, ".typing-words:not(.bye)").unwrap_or_default().first() {
+        let wide = doc.box_size(goes).w / doc.current_zoom(goes);
+        doc.style(goes).var("--wide", &format!("{wide}px"));
+    }
     let mut shining = None;
     ui!(retain doc, at =>
         <div>
