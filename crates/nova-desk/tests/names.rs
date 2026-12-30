@@ -403,6 +403,26 @@ fn a_file_that_was_just_written_is_there_behind_the_next_sign() {
     assert_eq!(w.rows("Add the opening hours to @index"), ["File: index.html"]);
 }
 
+/// The phone finishes no words. All names of a project are up to a megabyte, and on a slow line the answer that runs waits
+/// behind them.
+#[test]
+fn who_finishes_no_words_asks_for_the_files_only_behind_a_sign() {
+    let mut w = World::new();
+    w.app.desk.finishes_no_words();
+    for text in ["A", "Add the", "Add the opening hours. /re"] {
+        w.rows(text);
+        w.app.now += 61_000;
+        w.rest();
+    }
+    assert_eq!(w.all[0].asked_names, 0, "nobody names anything");
+    assert_eq!(w.rows("Add them to @pay.md"), ["File: pay.md"], "also when it is put there in one piece");
+    assert_eq!(w.all[0].asked_names, 1);
+    w.rows("Add them to @pay.md and");
+    assert_eq!(w.all[0].asked_names, 1, "they are known for a while");
+    w.rows("Add them to @pay.md and @");
+    assert_eq!(w.all[0].asked_names, 2);
+}
+
 /// "You have to @Nova, @threads, in different chats."
 #[test]
 fn at_offers_nova_then_sessions_then_files_then_the_other_computers() {

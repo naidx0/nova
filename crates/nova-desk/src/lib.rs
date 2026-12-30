@@ -555,6 +555,8 @@ pub struct Desk {
     list: List,
     /// The lists have to be made again.
     stale: bool,
+    /// See `finishes_no_words`.
+    unfinished: bool,
     /// So many sessions have room beside each other. None: nobody said how wide the window is.
     most_beside: Option<usize>,
     /// Sessions that go on with more than the person said last, and when their turn began.
@@ -856,6 +858,11 @@ impl Desk {
     }
 
     // The computers, and what they say.
+
+    /// Nothing is offered here while one types, but behind a sign. So the names of all files can wait until there is one.
+    pub fn finishes_no_words(&mut self) {
+        self.unfinished = true;
+    }
 
     /// The app starts a new link on this road.
     pub fn link(&mut self, road: &str) {
