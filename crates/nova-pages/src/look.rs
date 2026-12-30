@@ -116,8 +116,16 @@ pub fn frames(line: &Line) -> Step<Vec<Frame>> {
     Ok(all_frames(line)?.0)
 }
 
-/// The same, and whether none is missing: one that did not let us in is not among them.
-pub fn all_frames(line: &Line) -> Step<(Vec<Frame>, bool)> {
+/// What is not among the documents that an agent gets.
+pub struct Without {
+    /// One did not let us in.
+    pub any: bool,
+    /// An extension shows something of its own, as a password manager the names in a vault. That is for the person alone.
+    pub extension: bool,
+}
+
+/// The same, and what is missing.
+pub fn all_frames(line: &Line) -> Step<(Vec<Frame>, Without)> {
     let mut sessions = vec![Session::new()];
     sessions.extend(line.shared.board().sessions.iter().cloned());
     let mut found: Vec<(Session, Value, Option<String>)> = Vec::new();
@@ -129,6 +137,9 @@ pub fn all_frames(line: &Line) -> Step<(Vec<Frame>, bool)> {
             Err(no) => return Err(no),
         }
     }
+    let before = found.len();
+    found.retain(|(_, frame, _)| !is_extension(frame["url"].as_str().unwrap_or_default()));
+    let extension = found.len() < before;
     let (mut frames, many): (Vec<Frame>, _) = (Vec::new(), found.len());
     // Parents first, whatever order the programs behind the frames came in.
     while let Some(next) =
@@ -158,8 +169,12 @@ pub fn all_frames(line: &Line) -> Step<(Vec<Frame>, bool)> {
     }
     // Nobody gets a document in the hand without this.
     learn_secrets(line, &frames)?;
-    let all = frames.len() == many;
-    Ok((frames, all))
+    let any = frames.len() < many;
+    Ok((frames, Without { any, extension }))
+}
+
+fn is_extension(address: &str) -> bool {
+    address.split_once("://").is_some_and(|(scheme, _)| scheme.ends_with("-extension"))
 }
 
 fn collect(session: &str, tree: &Value, parent: Option<&str>, into: &mut Vec<(Session, Value, Option<String>)>) {

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::line::{Job, Line, No, Session, Step, asks};
 use crate::log::Log;
-use crate::look::{Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short};
+use crate::look::{Frame, Thing, Without, all_frames, evaluate, frames, is_captcha, look, number, one_line, short};
 use crate::signs::is_door;
 use crate::{Holder, News, Turn};
 
@@ -153,9 +153,9 @@ impl Hand {
     }
 
     pub(crate) fn small(&self) -> Step<(String, [f64; 2])> {
-        let (frames, all) = all_frames(&self.line)?;
+        let (frames, without) = all_frames(&self.line)?;
         let (clip, size) = self.in_sight(&frames, |w, _| WIDE / w)?;
-        Ok((self.taken(&frames, all, json!({ "format": "jpeg", "quality": 75, "clip": clip }))?, size))
+        Ok((self.taken(&frames, &without, json!({ "format": "jpeg", "quality": 75, "clip": clip }))?, size))
     }
 
     /// What of the page is in sight, and how large that is. `scale`: of so many dots, and never more than all of them.
@@ -1320,18 +1320,23 @@ impl Hand {
             });
         }
         // Another document can lie in the part that is cut out.
-        let (frames, all) = all_frames(&self.line)?;
+        let (frames, without) = all_frames(&self.line)?;
         if what.is_null() {
             let (clip, _) = self.in_sight(&frames, |w, h| MOST / w.max(h))?;
             if number(&clip["scale"]) < 1.0 {
                 params["clip"] = clip;
             }
         }
-        self.taken(&frames, all, params)
+        self.taken(&frames, &without, params)
     }
 
-    /// With every password covered, or none. `all`: every document of the page is among them.
-    fn taken(&self, frames: &[Frame], all: bool, params: Value) -> Step<String> {
+    /// With every password covered, or none.
+    fn taken(&self, frames: &[Frame], without: &Without, params: Value) -> Step<String> {
+        if without.extension {
+            return Err(
+                "There is no picture: an extension of the person shows something on this page. read() works.".into()
+            );
+        }
         let cover = |on: bool| {
             for frame in frames {
                 let _ = evaluate(&self.line, &frame.session, frame.context, &format!("nova.cover({on})"));
@@ -1345,7 +1350,7 @@ impl Hand {
         // Where nobody can say it, it counts as one.
         let signs_in = || {
             let says = |f: &Frame| evaluate(&self.line, &f.session, f.context, "nova.asksIn()");
-            !all || frames.iter().any(|f| !says(f).is_ok_and(|it| it.as_str().is_some_and(|at| !is_door(at))))
+            without.any || frames.iter().any(|f| !says(f).is_ok_and(|it| it.as_str().is_some_and(|at| !is_door(at))))
         };
         cover(true);
         let (before, signed) = (stands(), signs_in());
