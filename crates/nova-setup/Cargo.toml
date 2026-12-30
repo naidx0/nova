@@ -43,6 +43,7 @@ windows = { version = "0.62", features = [
 # These two make the small files of an update: `examples/small`.
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "f574de6483338dfbb29744b2a08619036a838e52", default-features = false, features = ["fast-diff"] }
 zstd = { version = "0.13", default-features = false, features = ["zstdmt"] }
+flate2 = "1.1"
 tempfile = "3"
 
 [lints]

@@ -3130,6 +3130,7 @@ name = "nova-setup"
 version = "0.0.10"
 dependencies = [
  "ed25519-dalek",
+ "flate2",
  "nova-first",
  "rune-http",
  "rune-update",

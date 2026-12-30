@@ -70,15 +70,16 @@ fn costs(changed: bool, packed: bool, held: usize, writes: u64) {
     let (new, none) = (made::folder(&at("new"), &program("0.3.0")), at("none"));
     fs::create_dir(&none).unwrap();
     let mut small = vec![];
-    let mut offers = |name: &str, from: Option<String>, bytes: Vec<u8>| {
+    let mut offers = |name: &str, from: Option<serde_json::Value>, bytes: Vec<u8>| {
         small.push(serde_json::json!({"system": SYSTEM, "name": name, "size": bytes.len(), "from": from,
             "sha256": hex(&Sha256::digest(&bytes)), "whole": made::whole(&new.join(PROGRAM))}));
         fs::write(at("served").join(name), bytes).unwrap();
     };
     let id = home.now().unwrap().now.unwrap();
     if changed {
-        let from = home.program(id).parent().unwrap().to_owned();
-        offers("changed", Some(id.to_string()), made::small(&from, &new, &at("patch")));
+        let old = made::folder(&at("old"), &program("0.2.0"));
+        let from = serde_json::json!({"version": id.to_string(), "whole": made::whole(&old.join(PROGRAM))});
+        offers("changed", Some(from), made::small(&old, &new, &at("patch")));
     }
     if packed {
         offers("packed", None, made::small(&none, &new, &at("patch")));
