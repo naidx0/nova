@@ -585,7 +585,7 @@ fn has_its_file(doc: &mut Document, nova: &Nova, at: NodeId) -> bool {
         return true;
     };
     let Some(file) = whole::file(nova, thing, &name) else {
-        hand(doc, move |n| whole::reads(n, thing, &name));
+        hand(doc, move |n| whole::looks_at(n, thing, &name));
         return false;
     };
     let lacks = file.why.clone();
@@ -599,6 +599,12 @@ fn has_its_file(doc: &mut Document, nova: &Nova, at: NodeId) -> bool {
         doc.set_text(line, &lacks);
     }
     true
+}
+
+/// What of its file this place shows.
+#[cfg(test)]
+pub(super) fn holds(doc: &Document, at: NodeId) -> Option<String> {
+    doc.state::<Data>(at).map(|it| it.0.to_string())
 }
 
 /// The file of these pages says something else.

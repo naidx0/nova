@@ -67,7 +67,7 @@ pub fn file<'a>(nova: &'a Nova, thing: ThingId, name: &str) -> Option<&'a File> 
 }
 
 /// Nobody pressed, so it is only what really lies in the folder in which the session works.
-pub fn reads(nova: &mut Nova, thing: ThingId, name: &str) {
+pub fn looks_at(nova: &mut Nova, thing: ThingId, name: &str) {
     if !nova.desk.is_here(thing) {
         let why = format!("{name} lies on another computer, so this page cannot show it.");
         return came(nova, thing, name.into(), File { why, ..File::default() });
@@ -147,7 +147,7 @@ fn came(nova: &mut Nova, thing: ThingId, name: String, mut file: File) {
 pub fn written_again(nova: &mut Nova, path: &Path) {
     let its = |it: &File| it.path.as_ref().is_some_and(|it| files::bare(it) == files::bare(path));
     let all: Vec<_> = nova.see::<Files>().0.iter().filter(|(_, it)| its(it)).map(|(of, _)| of.clone()).collect();
-    all.into_iter().for_each(|(thing, name)| reads(nova, thing, &name));
+    all.into_iter().for_each(|(thing, name)| looks_at(nova, thing, &name));
 }
 
 /// Puts it into a file, and opens that.
@@ -248,7 +248,7 @@ pub fn hear(nova: &mut Nova, thing: ThingId, says: &Says) -> bool {
             }
             (page.loading, page.came) = (false, true);
             if !about.data.is_empty() {
-                reads(nova, about.thing, &about.data);
+                looks_at(nova, about.thing, &about.data);
             }
             true
         }
@@ -339,7 +339,8 @@ mod tests {
         assert!(asked(&s).is_some_and(|it| it.contains("June")), "and what it said counts meanwhile");
         std::fs::write(&file, format!("[{}1]", "1,".repeat(MOST as usize))).unwrap();
         s.until("that it is too long", |s| line(s) == "rooms.json is too long for a page.");
-        s.until("nothing of it", |s| asked(s).as_deref() == Some("null"));
+        // A page with nothing in it was drawn before, so nobody draws it again.
+        s.until("nothing of it", |s| tiny::holds(&s.window.ui, s.one(".inlay")).as_deref() == Some("null"));
     }
 
     #[test]
@@ -367,7 +368,9 @@ mod tests {
             );
         }
         assert_eq!(says(&work, "deep/own.json").as_deref(), Ok("[1]"));
-        assert_eq!(says(&work, "all.csv").as_deref(), Ok(r#"[{"left":"3","name":"Tea, green"}]"#));
+        let rows = says(&work, "all.csv").unwrap();
+        let rows: Value = serde_json::from_str(&rows).unwrap();
+        assert_eq!(rows, serde_json::json!([{ "name": "Tea, green", "left": "3" }]));
         assert_eq!(says(&work, "words.md").as_deref(), Ok(r##""# </script>""##));
         std::fs::remove_dir_all(&at).unwrap();
     }
