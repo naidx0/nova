@@ -100,7 +100,7 @@ impl Desk {
         let edit = self.edits.get(&thing).filter(|it| it.item == id).map(|it| &it.words);
         let there = is_there(item);
         let can = chat.hears.can.unwrap_or_default();
-        let first = chat.listed().first() == Some(&id);
+        let first = chat.at_the_box().first() == Some(&id);
         // `at` is by the clock of its computer. With another one here this says it too long or too short, and no more than
         // that: whether somebody may change it only its computer decides, by its own.
         let elsewhere = held.is_some_and(|it| it.item == id && it.by != self.me && self.now - it.at < SILENT);

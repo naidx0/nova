@@ -2638,6 +2638,10 @@ impl Chat {
         &self.listed
     }
 
+    pub(crate) fn at_the_box(&self) -> &[ItemId] {
+        &self.boxed
+    }
+
     pub(crate) fn typed_here(&self, id: ItemId) -> Option<&Typed> {
         self.typed.iter().find(|it| it.item.id == id)
     }

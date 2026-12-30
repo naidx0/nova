@@ -4919,6 +4919,23 @@ fn a_message_that_waits_says_for_which_command_and_can_be_sent_now() {
     assert_eq!(last(&w), (Some("Steered".into()), false, false));
 }
 
+/// What is on its way into the work goes before it, and stands in the talk. The first at the box says when that one goes all the same.
+#[test]
+fn the_first_at_the_box_says_when_it_goes_also_behind_a_pale_one() {
+    let (mut w, t, run) = at_work(true, true);
+    let call = Call { tool: Tool::Run, target: "npm test".into(), state: CallState::Running, ..Call::default() };
+    let call = w.all[0].item(t, run, Body::Call(call));
+    w.all[0].write(vec![], vec![call]);
+    w.rest();
+    says_to(&mut w, t, "The milk.");
+    w.app.desk.typed(t, "And the docs");
+    w.app.desk.send(t, Some(How::Next));
+    w.act();
+    w.rest();
+    let at_the_box: Vec<_> = w.app.desk.at_the_box(t).into_iter().map(|it| (it.text.to_owned(), it.short)).collect();
+    assert_eq!((pale(&w, t).len(), at_the_box), (1, vec![("And the docs".to_owned(), Some("When it is done"))]));
+}
+
 /// Each command that runs in a turn is there with what it prints, and one can end it by itself.
 #[test]
 fn each_command_in_a_turn_can_be_ended_by_itself() {
