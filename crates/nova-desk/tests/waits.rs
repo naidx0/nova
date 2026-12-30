@@ -641,6 +641,46 @@ fn a_stop_brings_the_new_words_that_were_kept_and_did_not_go_yet() {
     }
 }
 
+/// Its agent has the old words and has not said yet whether it read them. The new ones stand there, and opened once more they
+/// stay as they are, or become what it was at first when somebody types that.
+#[test]
+fn agreed_words_that_did_not_go_yet_stand_in_the_list_and_are_what_one_leaves_as_it_is() {
+    for back in [false, true] {
+        for escape in [false, true] {
+            let (mut w, t) = at_work(&["One."]);
+            let one = of(&w, t, "One.");
+            w.app.desk.edit(t, one);
+            w.act();
+            w.rest();
+            let mut held = w.all[0].things().iter().find_map(|it| it.waiting.held.clone()).unwrap();
+            w.app.desk.let_go(t);
+            w.act();
+            w.rest();
+            (held.draft.text, held.done) = ("One, changed.".into(), true);
+            w.all[0].change(t, |it| it.waiting.held = Some(held));
+            w.rest();
+            assert_eq!(says(&w, t), ["One, changed."]);
+            assert!(w.app.desk.edit(t, one));
+            assert_eq!(w.app.desk.edits(t).unwrap().1.text, "One, changed.");
+            w.act();
+            w.rest();
+            if back {
+                w.app.desk.edited(t, |it| it.text = "One.".into());
+            }
+            if escape {
+                w.app.desk.let_go(t);
+            } else {
+                w.app.desk.keep_edit(t);
+            }
+            w.act();
+            w.rest();
+            let is = if back && !escape { "One." } else { "One, changed." };
+            assert_eq!(says(&w, t), [is], "back {back}, escape {escape}");
+            assert!(w.all[0].things().iter().all(|it| it.waiting.held.is_none()));
+        }
+    }
+}
+
 /// The window that kept them is gone, and the old ones were read. Whoever changes another one here gets them first.
 #[test]
 fn new_words_of_a_window_that_is_gone_are_not_lost_when_another_one_is_changed() {
