@@ -17,6 +17,7 @@ mod helpers;
 mod hints;
 mod inbox;
 mod learns;
+mod library;
 mod listed;
 mod names;
 mod notice;

@@ -391,14 +391,16 @@ impl Page {
         }
     }
 
-    /// Nothing is open or written any longer. What can be taken back stays, and words that one began.
+    /// Nothing is open or written any longer. What can be taken back stays, words that one began, and the card of the
+    /// Library where one was: what one opened there leads away from it.
     fn leave(&mut self) {
         self.through.leave();
         self.connected.leave();
         let (plugs, skills, own) = (self.plugs.leave(), self.skills.leave(), self.own.leave());
+        let library = self.library.leave();
         let Self { list, through, gone, count, connected, drops, begun, .. } = std::mem::take(self);
         let kept = Self { list, through, gone, count, connected, drops, begun, ..Self::default() };
-        *self = Self { plugs, skills, own, left: true, ..kept };
+        *self = Self { plugs, skills, own, library, left: true, ..kept };
     }
 
     fn groups(&self, d: &Desk) -> Vec<(String, Vec<At>)> {
@@ -817,7 +819,7 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         Some(Key::Char(c @ ('1'..='9' | 'X'))) => Key::Char(c),
         Some(Key::Delete | Key::Backspace) if here("#take-all") && !elsewhere => Key::Char('e'),
         Some(Key::Delete | Key::Backspace) if here(".knows.here") && !elsewhere => Key::Delete,
-        Some(Key::Char('/')) if set.is_none() && here("#find-came") => Key::Char('/'),
+        Some(Key::Char('/')) if set.is_none() && here("#find-came, #find-made") => Key::Char('/'),
         Some(Key::Char(c)) if small && "ag".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
         Some(Key::Char(c)) if "jkezuxls".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
         // Other letters are not for the box that is behind the settings.
@@ -827,13 +829,21 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
     // A key that is held goes on through the list, but it does something only once: what comes next was not read yet.
     if !held || matches!(is, Key::Up | Key::Down | Key::Left | Key::Right | Key::Char('j' | 'k')) {
         let more = ev.mods.shift;
-        hand(doc, move |n| pressed(n, is, more));
+        let piece = focused.and_then(|it| library::piece_of(doc, it));
+        hand(doc, move |n| {
+            library::stands_at(n, piece);
+            pressed(n, is, more)
+        });
     }
     true
 }
 
 fn pressed(nova: &mut Nova, key: Key, more: bool) {
     if nova.see::<Mine>().0.borrow().mail && in_table(nova, key, more) {
+        return;
+    }
+    if nova.desk.over() != Over::Settings && nova.see::<Mine>().0.borrow().shows_library() && library::walks(nova, key)
+    {
         return;
     }
     let (list, asks) = {
@@ -952,6 +962,10 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
 }
 
 impl Page {
+    fn shows_library(&self) -> bool {
+        !self.mail && self.only == Some(Only::Library)
+    }
+
     /// Nothing is written any longer. A row that opened for that closes again.
     fn unwrite(&mut self) {
         if let Some(Field::Say(id)) = self.field.take() {
@@ -1178,9 +1192,20 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     let rights = crate::over::rights::turn(nova, nova.desk.over() == Over::Settings && list == List::Mac);
     if (reach::sees_does(nova) && nova.desk.at_library()
         || only == Some(Only::Library) && nova.desk.front() == View::Control)
-        && nova.desk.library_due()
     {
-        nova.act(Desk::ask_library);
+        if nova.desk.library_due() {
+            nova.act(Desk::ask_library);
+        }
+        // How much there is of each group one knows only of all of it.
+        if nova.desk.library_goes_on() {
+            nova.act(Desk::ask_older_library);
+        }
+        if nova.desk.find_due() {
+            nova.act(Desk::find_again);
+        }
+    }
+    if only != Some(Only::Library) || nova.desk.front() != View::Control {
+        library::closes(nova);
     }
     // What came in is asked for while it shows.
     let mut came = None;
@@ -1402,7 +1427,11 @@ impl Area for Control {
                 </div>
             </div>
         );
-        let list = if page.mail { ".mail-lines" } else { ".centre-list" };
+        let list = match page.only {
+            _ if page.mail => ".mail-lines",
+            Some(Only::Library) => ".piece-list",
+            _ => ".centre-list",
+        };
         self.lines = drawn_in(doc, self.at, list);
         // Messages are read from the end, with what led there above.
         let said = page.reading().then(|| d.came().talk.as_ref().map(|it| (it.0, it.1.len()))).flatten();
@@ -1417,7 +1446,12 @@ impl Area for Control {
         if self.is == Is::Small {
             beside::fit(doc, nova, self.at);
         }
-        if matches!(self.is, Is::Inbox | Is::Small)
+        if matches!(self.is, Is::Inbox)
+            && let Some(list) = self.lines.filter(|list| doc.is_attached(*list))
+            && nova.see::<Mine>().0.borrow().shows_library()
+        {
+            library::fit(doc, list, nova, &nova.see::<Mine>().0.borrow());
+        } else if matches!(self.is, Is::Inbox | Is::Small)
             && let Some(list) = self.lines.filter(|list| doc.is_attached(*list) && doc.items_pending(*list))
         {
             let page = nova.see::<Mine>().0.borrow();

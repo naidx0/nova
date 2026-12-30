@@ -390,6 +390,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let it = nova_model::Lasting { agent, tool, target: String::new() };
             return send(act(Act::DropLasting(it)), None);
         }
+        GetLibraryAfter => return send(get(Get::LibraryAfter(0, nova_model::PieceId::new())), None),
+        GetShowed => return send(get(Get::Showed { thing, id: ItemId::new() }), missing),
         GetShared => return send(get(Get::Shared { thing, id: item() }), None),
         GetPrints => return send(get(Get::Prints { thing, item: nova_model::ItemId::new(), had: 0 }), None),
         GetSeen => return send(get(Get::Seen { thing, item: nova_model::ItemId::new() }), missing),
