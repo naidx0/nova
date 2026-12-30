@@ -548,6 +548,9 @@ mod tests {
     const HALVES: Sends = |_| (120, 0.5);
     const LINES: Sends = |n| ([88, 71, 119, 96][n % 4], [1.0, 0.95, 1.05][n % 3]);
     const LETTERS: Sends = |_| (4, 0.015);
+    /// Several close together, and then nothing: so it often looks behind a line.
+    const FOURS: Sends = |n| ([31, 18, 40, 23][n % 4], if n % 4 == 3 { 0.5 } else { 0.016 });
+    const SIXES: Sends = |n| ([12, 31, 20, 26, 17, 24][n % 6], if n % 6 == 5 { 0.7 } else { 0.03 });
 
     /// What such an agent said in so many seconds, seen by a screen of 60, with a stop of two seconds after the first half if
     /// it `stops`. As `play`, with the end 40 ms after the last piece.
@@ -599,9 +602,15 @@ mod tests {
     /// 120 letters every half second were out in 0.3 s, and then nothing moved until the next.
     #[test]
     fn whoever_sends_much_and_seldom_is_read_as_evenly() {
-        for (name, sends) in
-            [("today", TODAY), ("large", LARGE), ("halves", HALVES), ("lines", LINES), ("letters", LETTERS)]
-        {
+        for (name, sends) in [
+            ("today", TODAY),
+            ("large", LARGE),
+            ("halves", HALVES),
+            ("lines", LINES),
+            ("letters", LETTERS),
+            ("fours", FOURS),
+            ("sixes", SIXES),
+        ] {
             let (left, came, ended) = hears(sends, 16.0, false);
             let last = came.last().unwrap().0;
             assert!(left[0].0 - came[0].0 < 0.001, "{name}: the first word came after {:.3} s", left[0].0 - came[0].0);
@@ -625,6 +634,20 @@ mod tests {
                 assert!(out - when <= 1.5, "{name}: {to} came at {when:.3} and left at {out:.3}");
             }
         }
+    }
+
+    /// Small and often, and once nothing for a second. That is no habit: what comes then waits as long as before.
+    #[test]
+    fn one_stop_is_no_habit() {
+        const ONCE: Sends = |n| (TODAY(n).0, if n == 60 { 1.0 } else { TODAY(n).1 });
+        let waits = |sends: Sends| {
+            let (left, came, _) = hears(sends, 12.0, false);
+            let waits = |(when, to): &(f64, usize)| left.iter().find(|(_, out)| out >= to).unwrap().0 - when;
+            came.iter().skip(61).map(waits).collect::<Vec<_>>()
+        };
+        let usual = |all: &[f64]| all.iter().sum::<f64>() / all.len() as f64;
+        let (once, never) = (waits(ONCE), waits(TODAY));
+        assert!(usual(&once) < usual(&never) + 0.01, "{:.3} s and else {:.3} s", usual(&once), usual(&never));
     }
 
     /// What it had sent is read to its end as evenly as before, and then nothing. The pause itself teaches nothing.
@@ -706,6 +729,32 @@ mod tests {
             let first = items(other, vec![item(other, 7, id, body(line))], None);
             assert_eq!(flow.take(HERE, vec![first], 9.0).iter().map(here).collect::<String>(), line);
         }
+    }
+
+    /// Not every agent sends in pieces. What is whole with its first one was there at once, and it stays so.
+    #[test]
+    fn an_answer_of_one_piece_is_there_with_its_end() {
+        let (mut flow, thing, id) = (Flow::default(), ThingId::new(), ItemId::new());
+        let line = "The reader takes a piece as soon as it is there and never waits for a second one.";
+        let items = |n, id, text: &str, done| {
+            let items = vec![item(thing, n, id, Body::Words { text: text.into(), done })];
+            Down::Items { thing, rev: n, items, older: None, anew: false }
+        };
+        flow.take(HERE, vec![items(1, ItemId::new(), "Before.", true)], 1.0);
+        assert_eq!(flow.take(HERE, vec![items(2, id, line, false)], 5.0).len(), 1);
+        assert_eq!(kinds(&flow.take(HERE, vec![items(2, id, line, true)], 5.0)), [&line[4..], "items"]);
+        assert!(flow.next().is_none(), "and nothing is waited for");
+        // One that goes on ends as all do.
+        let id = ItemId::new();
+        flow.take(HERE, vec![items(3, id, line, false)], 9.0);
+        assert!(say(&mut flow, (thing, id), line.len() as u64, " And more of it.", 9.1).is_empty());
+        assert!(flow.take(HERE, vec![items(3, id, "All.", true)], 9.1).is_empty(), "the end waits");
+        // And a whole block at once is enough to read.
+        let block = "It is long. ".repeat(40);
+        let mut other = Flow::default();
+        other.take(HERE, vec![items(1, ItemId::new(), "Before.", true)], 1.0);
+        other.take(HERE, vec![items(2, ItemId::new(), &block, false)], 1.0);
+        assert!(other.next().is_none());
     }
 
     /// Its next answer begins with a short piece, and what is known of its pauses is no reason to wait for that.
@@ -795,7 +844,14 @@ mod tests {
     /// end of a part all of them have to be there in time.
     #[test]
     fn no_word_is_lost_or_thrown_however_an_agent_sends() {
-        for (name, sends) in [("large", LARGE), ("halves", HALVES), ("lines", LINES), ("letters", LETTERS)] {
+        for (name, sends) in [
+            ("large", LARGE),
+            ("halves", HALVES),
+            ("lines", LINES),
+            ("letters", LETTERS),
+            ("fours", FOURS),
+            ("sixes", SIXES),
+        ] {
             for luck in 1..100 {
                 let (usual, worst, lost) = storm(sends, luck, 8, 15);
                 assert!(
