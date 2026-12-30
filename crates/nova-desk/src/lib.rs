@@ -1948,7 +1948,8 @@ impl Desk {
     /// The first session that is settled of those that it helps.
     pub(crate) fn helped_one_settled(&self, it: &Thing) -> Option<ThingId> {
         let away = |id: &ThingId| self.thing(*id).is_some_and(|it| it.settled && it.mark != Mark::Asks);
-        self.above(it).find(away)
+        // A page is no session.
+        self.above(it).take_while(|id| self.thing(*id).is_some_and(Thing::is_thread)).find(away)
     }
 
     /// Whom it helps, and whom that one helps.
