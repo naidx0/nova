@@ -1025,8 +1025,11 @@ impl Desk {
         // One press is enough. It says so at once, however long the program takes.
         if !self.stopping(thing) {
             self.all_back(thing);
-            let end = self.chat(thing).and_then(Chat::last_end);
-            self.stopped.insert(thing, (end, self.now, false));
+            // A command that it waits for ends without an end in the talk.
+            if self.thing(thing).is_some_and(Thing::busy) {
+                let end = self.chat(thing).and_then(Chat::last_end);
+                self.stopped.insert(thing, (end, self.now, false));
+            }
             self.act(thing.0, Act::Stop { thing });
             self.show(Show::Box(thing));
         }

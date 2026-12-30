@@ -564,6 +564,24 @@ async fn a_late_exit_of_a_stopped_or_deleted_terminal_sends_nothing() {
     }
 }
 
+/// The session waits for what it opened there, so Stop in that session ends it.
+#[tokio::test]
+async fn stop_at_rest_ends_what_runs_in_a_terminal_for_it() {
+    let mut p = Place::new().await;
+    let one = p.session("Test").await;
+    let command = if cfg!(windows) { "$ ping -n 60 127.0.0.1" } else { "$ sleep 60" };
+    let ask = serde_json::json!({"what": command, "wake": true});
+    p.w.say(one, &format!("tool open {ask}")).await;
+    p.w.ended(one, 1).await;
+    p.w.until("it waits", |w| w.thing(one).fares(0) == Fares::Waits).await;
+    let terminal =
+        p.w.things.values().find(|it| it.from == Some(one) && matches!(it.kind, Kind::Terminal { .. })).unwrap().id;
+    p.w.ok(Act::Stop { thing: one }).await;
+    p.w.until("stopped", |w| w.thing(terminal).line == "Nova stopped it.").await;
+    assert_ne!(p.w.thing(one).fares(0), Fares::Waits);
+    assert_eq!(p.w.all(one).filter(|it| matches!(it.body, Body::Said(_))).count(), 1, "nobody wakes it for that");
+}
+
 /// What runs is needed, however long nobody looked at it.
 #[tokio::test]
 async fn a_terminal_that_an_agent_opened_stays_while_its_server_runs_and_stops_when_the_agent_says_so() {

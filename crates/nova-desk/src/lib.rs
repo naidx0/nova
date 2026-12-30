@@ -2969,7 +2969,7 @@ impl Desk {
         let goes_on = works || self.helpers(thing) > 0;
         let began = if works { chat.began().unwrap_or(Ms::MIN) } else { chat.wished().unwrap_or(Ms::MAX) };
         let one = |t: &Thing| {
-            let took = (!t.busy()).then(|| t.touched - t.made);
+            let took = (!t.busy() && t.fares(Ms::MIN) != Fares::Waits).then(|| t.touched - t.made);
             let copy = t.copy.clone().filter(|it| it.counts() || it.undoes());
             let asks = t.mark == Mark::Asks || took.is_some() && copy.as_ref().is_some_and(|it| it.stuck.is_some());
             let over = t.goal.as_ref().filter(|it| t.id == thing && it.over());
@@ -2992,7 +2992,7 @@ impl Desk {
         // One within its own program hangs there as the call that asked it.
         let threads = |t: &&Thing| t.is_thread() && !t.inside;
         let for_it = |t: &&Thing| t.from == Some(thing) && threads(t) && !rests(t);
-        let now = |t: &&Thing| goes_on && (t.made >= began || t.busy());
+        let now = |t: &&Thing| t.fares(Ms::MIN) == Fares::Waits || goes_on && (t.made >= began || t.busy());
         // What waits in a copy stays in sight when the turn is over, and in the talk of who made it.
         // What went into the project just now, too, until the next turn begins.
         let waits = |t: &&Thing| {
@@ -3084,7 +3084,7 @@ impl Desk {
     /// One that helps, as it stands: for its own page.
     pub fn helper(&self, id: ThingId) -> Option<Helper> {
         let t = self.thing(id)?;
-        let took = (!t.busy()).then(|| t.touched - t.made);
+        let took = (!t.busy() && t.fares(Ms::MIN) != Fares::Waits).then(|| t.touched - t.made);
         let mut it = Helper {
             thing: Some(id),
             does: t.name.clone(),
@@ -3133,9 +3133,10 @@ impl Desk {
         all
     }
 
-    /// Whether one that works can be ended by itself.
+    /// Whether one that works, or waits for a command, can be ended by itself.
     pub fn can_stop(&self, id: ThingId) -> bool {
-        self.reaches(id) && self.thing(id).is_some_and(|t| t.busy() && (!t.inside || self.stops_helper(id).is_some()))
+        let runs = |t: &Thing| t.busy() || t.fares(Ms::MIN) == Fares::Waits;
+        self.reaches(id) && self.thing(id).is_some_and(|t| runs(t) && (!t.inside || self.stops_helper(id).is_some()))
     }
 
     /// The call that started this helper, when its program can end it by itself and it goes on.
@@ -3220,6 +3221,14 @@ impl Desk {
             let stands = t.stands(Ms::MIN);
             it.stands = Some((stands, t.quiet_from()));
             match stands {
+                Fares::Waits if !t.waits => {
+                    it.took = None;
+                    it.line = if t.commands.is_empty() {
+                        "Waiting".into()
+                    } else {
+                        format!("Waiting for {}", t.commands.join(", "))
+                    };
+                }
                 Fares::Stopped { failed } => it.failed = failed,
                 Fares::Aside => it.failed = false,
                 _ => {}

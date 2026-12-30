@@ -346,6 +346,7 @@ impl Me {
         if self.after > 0 && thing.id == self.thing.id {
             thing.name = "Room".into();
             thing.line.clear();
+            crate::commands::hide(thing);
         }
     }
 }
@@ -401,13 +402,20 @@ fn repository(top: &Path) -> Option<PathBuf> {
 
 fn worktree(host: &Host, project: &Path, name: &str) -> Result<PathBuf> {
     if Path::new(name).is_absolute()
-        && let Some(at) = files::within(project, name).and_then(|path| files::real(path).ok())
-        && !files::real(host.folder.join("copies")).is_ok_and(|copies| at.starts_with(copies))
-        && let Ok(root) = files::real(project)
-        && let Some(common) = repository(&root)
-        && repository(&at).as_ref() == Some(&common)
+        && let Some(path) = files::within(project, name)
     {
-        return Ok(at);
+        let at = files::real(path);
+        if matches!(&at, Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+            return refuse(NoCode::Missing, "The worktree folder is gone.");
+        }
+        if let Ok(at) = at
+            && !files::real(host.folder.join("copies")).is_ok_and(|copies| at.starts_with(copies))
+            && let Ok(root) = files::real(project)
+            && let Some(common) = repository(&root)
+            && repository(&at).as_ref() == Some(&common)
+        {
+            return Ok(at);
+        }
     }
     refuse(NoCode::Invalid, "Give the full path of an existing Git worktree of this project.")
 }
@@ -489,6 +497,14 @@ fn state(thing: &Thing) -> String {
     let now = now();
     if thing.settled && !thing.busy() {
         return with("settled");
+    }
+    if thing.fares(now) == Fares::Waits && !thing.waits {
+        let names = if thing.commands.is_empty() {
+            thing.background.as_ref().map(|it| it.names.join(", ")).unwrap_or_default()
+        } else {
+            thing.commands.join(", ")
+        };
+        return format!("waits for: {}", plain(&names));
     }
     match &thing.mark {
         Mark::Working { .. } if thing.waits => line.to_lowercase(),
@@ -1124,9 +1140,13 @@ impl Host {
                 let rows =
                     |is: &dyn Fn(&Thing) -> bool| near.iter().filter(|t| is(t)).map(|t| row(t, "")).collect::<Vec<_>>();
                 let tool = |t: &Thing| matches!(t.kind, Kind::Page { .. } | Kind::Terminal { .. });
-                part("At work", rows(&|t| !tool(t) && matches!(t.mark, Mark::Working { .. })), "");
+                part(
+                    "At work",
+                    rows(&|t| !tool(t) && (matches!(t.mark, Mark::Working { .. }) || t.fares(Ms::MIN) == Fares::Waits)),
+                    "",
+                );
                 part("Waits for the person", rows(&|t| t.mark == Mark::Asks), "");
-                let mut rest = rows(&|t| !tool(t) && !t.busy() && !t.settled);
+                let mut rest = rows(&|t| !tool(t) && !t.busy() && !t.settled && t.fares(Ms::MIN) != Fares::Waits);
                 let more = rest.len().saturating_sub(FEW);
                 rest.truncate(FEW);
                 part("Lately", rest, "");
@@ -2346,7 +2366,8 @@ impl Host {
                     format!("{name} is settled: the person is done with it. Do not ask it; read tells what it came to. Only if nobody else can know, say it with wake."),
                 );
             }
-            if when == Hurry::Instead && to.busy() && model.is_none() {
+            let works = to.busy() || !to.commands.is_empty();
+            if when == Hurry::Instead && works && model.is_none() {
                 orders.extend(acts::perform(w, &Act::Stop { thing: to.id }, Who::Me, self.nova, true, |name| {
                     self.has(name)
                 })?);
@@ -2356,7 +2377,7 @@ impl Host {
                     return refuse(NoCode::Invalid, "There is nothing to say.");
                 }
                 did(w, &me, What::Stopped, Some(to.id), &to.name)?;
-                let came = if to.busy() { "is told to stop." } else { "was not at work." };
+                let came = if works { "is told to stop." } else { "was not at work." };
                 return Ok(((format!("{name} {came}"), None), orders));
             }
             let hops = w.chain(me.thing.id)?.hops + 1;
@@ -2452,6 +2473,7 @@ impl Host {
         let ready = |it: &Thing| {
             it.from == Some(thing)
                 && !it.busy()
+                && !it.waits()
                 && it.background.is_none()
                 && it.copy.as_ref().is_some_and(|it| it.is == Copying::There && it.changed > 0)
         };
@@ -2898,6 +2920,12 @@ impl Host {
         self.passes.all().values().any(|run| run.thing == thing && run.given_up.contains(&call))
     }
 
+    /// Its command has ended, and it did not wake with what came of it.
+    pub(super) fn nothing_comes(self: &Arc<Self>, thing: ThingId) {
+        let told = self.write(Keep::Disk, |w| waits_no_more(w, thing, "is done"));
+        told.unwrap_or_default().into_iter().for_each(|to| self.brings_soon(to));
+    }
+
     /// Waits a while for what comes, as long as the call that wants it can.
     async fn hold(self: &Arc<Self>, thing: ThingId, id: ItemId) -> Result<Held> {
         let agent = self.write(Keep::Soon, |w| w.turn(thing))?.map(|t| t.agent).unwrap_or_default();
@@ -2925,6 +2953,7 @@ impl Host {
                         if let Some(upon) = upon {
                             let last = answered_by(w, upon, id, &mut History::of(upon))?.last;
                             w.took_answer(id, last)?;
+                            w.keep::<Option<nova_model::RunId>>(GAVE, id.0, None)?;
                         }
                         Some(Held::Came(answer))
                     }
@@ -3924,6 +3953,7 @@ pub fn asks(w: &Write, thing: ThingId) -> Result<bool> {
 /// The person stopped a thread: it waits for nothing any more.
 pub fn let_go(w: &mut Write, thing: ThingId) -> Result<()> {
     goals::stop(w, thing)?;
+    owed_no_more(w, thing)?;
     for wait in w.waits_of(thing)? {
         w.end_wait(wait.id)?;
         if let Some(mut item) = w.item(wait.id)?
@@ -4087,6 +4117,242 @@ fn aggregate(w: &Write, wait: &Wait) -> Result<bool> {
                 w.item(step_of(wait.id))?.map(|it| it.body),
                 Some(Body::Did(Did { what: What::Helper | What::Told, .. }))
             )))
+}
+
+/// Kept of a message that was answered while its session still waited for a command. Whoever got that answer hears the last
+/// one too, as a message of its own: nobody is held for it.
+const OWED: &str = "answer owed";
+const DELETED: &str = "The person deleted this session.";
+/// Kept of such a message from its second answer until that is brought: the turn that gave it, if one did.
+const GAVE: &str = "answer from";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Owed {
+    to: ThingId,
+    from: ThingId,
+    /// A command ended, and nobody knows how.
+    unknown: bool,
+    /// What it waited for when that one heard of it last.
+    #[serde(default)]
+    still: Vec<String>,
+}
+
+fn owed(w: &Write, is: impl Fn(&Owed) -> bool) -> Result<Vec<(ItemId, Owed)>> {
+    let all = w.all_kept::<Owed>(OWED)?.into_iter().filter(|(_, it)| is(it));
+    Ok(all.map(|(id, it)| (ItemId(id), it)).collect())
+}
+
+/// What holds back the last answer to `to`, though the turn is over: whoever owes this one an answer, what is about to be
+/// said to it, and its commands. Never `to` itself, nor one who waits only for these two: they would wait for each other.
+fn still(w: &Write, thing: &Thing, to: ThingId) -> Result<Vec<String>> {
+    let all = owed(w, |_| true)?;
+    let mut names = vec![];
+    for (_, it) in all.iter().filter(|(_, it)| it.to == thing.id && it.from != to) {
+        if goes_on(w, &all, it.from, [thing.id, to])? {
+            names.extend(w.thing(it.from)?.as_ref().map(title));
+        }
+    }
+    for from in on_the_way(w, thing.id)?.into_iter().filter(|it| *it != to) {
+        names.extend(w.thing(from)?.as_ref().map(title));
+    }
+    let own = |it: &Item| matches!(&it.body, Body::Said(it) if it.sent == Sent::Waiting && it.by == Who::Agent(thing.id) && !it.takes_over(thing.id));
+    if w.unfinished(thing.id)?.iter().any(own) {
+        names.push("what came in meanwhile".into());
+    }
+    names.extend(thing.commands.iter().cloned());
+    names.dedup();
+    Ok(names)
+}
+
+/// Whether this one, which owes an answer, will have more to say without a word from those two.
+fn goes_on(w: &Write, all: &[(ItemId, Owed)], thing: ThingId, without: [ThingId; 2]) -> Result<bool> {
+    let (mut seen, mut next) = (HashSet::from(without), vec![thing]);
+    while let Some(id) = next.pop() {
+        let Some(it) = w.thing(id)?.filter(|_| seen.insert(id)) else { continue };
+        let of: Vec<_> = all.iter().filter(|(_, it)| it.to == id).map(|(_, it)| it.from).collect();
+        // One that waits for nobody says its last word soon, by itself or as `Host::nothing_comes`.
+        if it.busy() || !it.commands.is_empty() || of.is_empty() || !on_the_way(w, id)?.is_empty() {
+            return Ok(true);
+        }
+        next.extend(of);
+    }
+    Ok(false)
+}
+
+/// Whose last answer is there and was not brought to this one yet.
+fn on_the_way(w: &Write, thing: ThingId) -> Result<Vec<ThingId>> {
+    let mut all = vec![];
+    for wait in upon_others(w, thing)?.into_iter().filter(|it| it.answer.is_some()) {
+        if w.kept::<Option<nova_model::RunId>>(GAVE, wait.id.0)?.is_some() {
+            all.extend(wait.upon);
+        }
+    }
+    Ok(all)
+}
+
+/// Whether somebody waits for what this one may still say.
+pub(super) fn owes(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(!owed(w, |it| it.from == thing)?.is_empty())
+}
+
+/// This turn is over. Whoever it answers hears the rest later when it still waits for something, and whoever was told so
+/// before hears what came of it now.
+pub(super) fn answers_on(w: &mut Write, thing: &Thing, run: nova_model::RunId, end: &nova_model::Ended) -> Result<()> {
+    let mut now = vec![];
+    for wait in w.waits_upon(thing.id)?.into_iter().filter(|it| it.answer.is_none()) {
+        let taken = |it: &Item| it.run.is_some() && matches!(&it.body, Body::Said(it) if it.sent == Sent::Taken);
+        if w.item(continued(w, wait.id)?)?.as_ref().is_some_and(taken) {
+            now.push(wait);
+        }
+    }
+    let all = owed(w, |_| true)?;
+    let mut history = History::of(thing.id);
+    for (id, it) in all.iter().filter(|(_, it)| it.from == thing.id) {
+        // A new question of the same one is answered by this end, and that says it.
+        if now.iter().any(|wait| wait.thing == it.to) {
+            w.keep::<Owed>(OWED, id.0, None)?;
+            continue;
+        }
+        let still = still(w, thing, it.to)?;
+        if !still.is_empty() {
+            // Two that wait for each other hear only the last word, or each would wake the other with every one.
+            if hears_from(&all, thing.id, it.to) {
+                continue;
+            }
+            // What somebody else asked meanwhile is not theirs.
+            let by = history.find(w, 0, |i| match &i.body {
+                Body::Said(said) if i.run == Some(run) => Some(said.by.clone()),
+                _ => None,
+            })?;
+            // And one that woke by itself, say at a line of a watcher, wakes nobody else before something has ended.
+            if by.map_or(it.still.iter().all(|it| still.contains(it)), |by| by != Who::Agent(thing.id)) {
+                continue;
+            }
+        }
+        let first = w.item(*id)?.map_or(0, |it| it.n);
+        let last = said_in(w, &mut history, first, run)?.map(|(_, text)| text).unwrap_or_default();
+        let files = files_of(history.after(w, first)?, Some(run), Some(end), &base_of(w, thing)?);
+        let how = how(&end.why, &still, it.unknown);
+        gives(w, *id, it, Some(run), format!("{} {how}.{}", title(thing), parts(&last, &files)))?;
+        let more = Owed { still, ..*it };
+        w.keep(OWED, id.0, Some(more).filter(|it| !it.still.is_empty()).as_ref())?;
+    }
+    for wait in now {
+        let still = still(w, thing, wait.thing)?;
+        if !still.is_empty() {
+            w.keep(OWED, wait.id.0, Some(&Owed { to: wait.thing, from: thing.id, unknown: false, still }))?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `thing` waits for the last word of `upon`, over any number of others.
+fn hears_from(all: &[(ItemId, Owed)], thing: ThingId, upon: ThingId) -> bool {
+    let (mut seen, mut next) = (HashSet::new(), vec![thing]);
+    while let Some(id) = next.pop() {
+        if seen.insert(id) {
+            next.extend(all.iter().filter(|(_, it)| it.to == id).map(|(_, it)| it.from));
+        }
+    }
+    thing != upon && seen.contains(&upon)
+}
+
+/// It waits for nothing any more, and nothing more comes of it. Whoever was told that it waits hears that, with the next
+/// change of its row or from `Host::nothing_comes`.
+pub(super) fn waits_no_more(w: &mut Write, thing: ThingId, how: &str) -> Result<Vec<ThingId>> {
+    let Some(there) = w.thing(thing)? else { return Ok(vec![]) };
+    let mut told = vec![];
+    for (id, it) in owed(w, |it| it.from == thing && !there.busy())? {
+        if still(w, &there, it.to)?.is_empty() {
+            gives(w, id, &it, None, format!("{} {how}.", title(&there)))?;
+            w.keep::<Owed>(OWED, id.0, None)?;
+            told.push(it.to);
+        }
+    }
+    Ok(told)
+}
+
+/// The same, brought at once: nothing else changes with it that would bring it.
+pub(super) fn says_no_more(w: &mut Write, thing: ThingId, how: &str) -> Result<()> {
+    waits_no_more(w, thing, how)?.into_iter().try_for_each(|to| come(w, to).map(drop))
+}
+
+/// What the last host still had to say when it ended.
+pub(super) fn owes_from_before(w: &mut Write) -> Result<()> {
+    let all: HashSet<_> = owed(w, |_| true)?.into_iter().map(|(_, it)| it.from).collect();
+    all.into_iter().try_for_each(|it| says_no_more(w, it, "is done"))
+}
+
+/// What this one was told is all that it hears.
+pub(super) fn owed_no_more(w: &mut Write, thing: ThingId) -> Result<()> {
+    for (id, _) in owed(w, |it| it.to == thing)? {
+        w.keep::<Owed>(OWED, id.0, None)?;
+    }
+    Ok(())
+}
+
+/// The person deletes this session.
+pub(super) fn owes_no_more(w: &mut Write, thing: ThingId) -> Result<()> {
+    for (id, it) in owed(w, |it| it.from == thing || it.to == thing)? {
+        w.keep::<Owed>(OWED, id.0, None)?;
+        if it.from == thing {
+            gives(w, id, &it, None, DELETED.into())?;
+        }
+    }
+    Ok(())
+}
+
+/// One more answer to a message that has had one.
+fn gives(w: &mut Write, id: ItemId, it: &Owed, run: Option<nova_model::RunId>, text: String) -> Result<()> {
+    // The one before may still be on its way.
+    let was = w.wait(id)?;
+    let held = was.as_ref().is_some_and(|it| it.held);
+    let answer = was.and_then(|it| it.answer).map_or(text.clone(), |was| format!("{was}\n\n{text}"));
+    foreign::sees(w, it.to, it.from)?;
+    w.keep(GAVE, id.0, Some(&run))?;
+    w.put_wait(&Wait { id, thing: it.to, upon: Some(it.from), held, answer: Some(answer) })
+}
+
+/// Whoever waited for one that rests hears now what came of it, as after each write.
+#[cfg(test)]
+pub(super) fn rested(w: &mut Write, thing: ThingId) -> Result<()> {
+    settle(w, thing)?.into_iter().try_for_each(|to| come(w, to).map(drop))
+}
+
+/// This message is a question, and the answer comes as a message. False: that one waits for it already, as `says` has it.
+#[cfg(test)]
+pub(super) fn asks_with(w: &mut Write, id: ItemId, thing: ThingId, upon: ThingId) -> Result<bool> {
+    let goes = !waits_for(w, upon, thing)?;
+    if goes {
+        w.put_wait(&Wait { id, thing, upon: Some(upon), held: false, answer: None })?;
+    }
+    Ok(goes)
+}
+
+/// How many last answers are still to come.
+#[cfg(test)]
+pub(super) fn owing(w: &Write) -> Result<usize> {
+    Ok(owed(w, |_| true)?.len())
+}
+
+pub(super) fn unknown_exit(w: &mut Write, thing: ThingId) -> Result<()> {
+    for (id, it) in owed(w, |it| it.from == thing)? {
+        w.keep(OWED, id.0, Some(&Owed { unknown: true, ..it }))?;
+    }
+    Ok(())
+}
+
+/// How a turn ended, for whoever waited for it.
+fn how(why: &Why, still: &[String], unknown: bool) -> String {
+    let how = match why {
+        Why::Done if !still.is_empty() => format!("{}{}", crate::commands::WAITS.trim_start(), still.join(", ")),
+        Why::Done => "is done".into(),
+        Why::Stopped => "was stopped by the person".into(),
+        Why::CutOff => "was cut off in the middle, because Nova or the agent ended".into(),
+        Why::Failed(words) => format!("went wrong: {}", plain(words)),
+        Why::Limit { .. } => "stopped, because the plan's limit is reached".into(),
+    };
+    if unknown { format!("{how}. Exit status unknown") } else { how }
 }
 
 /// A fresh message can keep the helper busy. Save the parent's summary before that message runs.
@@ -4332,6 +4598,7 @@ fn bring(w: &mut Write, thing: ThingId, all: Vec<(Wait, Option<Answered>)>) -> R
         }
         answers.extend(answer);
         texts.extend(wait.answer);
+        w.keep::<Option<nova_model::RunId>>(GAVE, wait.id.0, None)?;
         w.end_wait(wait.id)?;
     }
     if copies {
@@ -4397,6 +4664,7 @@ fn answered_by(w: &Write, from: ThingId, to: ItemId, history: &mut History) -> R
     }
     let Some(run) = run else { return Ok(it) };
     let Some(run) = history.last_run(w, n, run)? else { return Ok(it) };
+    let run = w.kept::<Option<nova_model::RunId>>(GAVE, to.0)?.flatten().unwrap_or(run);
     it.why = ended_in(w, history, n, run)?;
     if let Some((last, text)) = said_in(w, history, n, run)? {
         (it.last, it.line) = (Some(last), nova_model::said_line(&text));
@@ -4415,7 +4683,7 @@ fn answered_by(w: &Write, from: ThingId, to: ItemId, history: &mut History) -> R
 /// What came of a message in a thread, or nothing while it is still at it. A helper gives its session few words.
 fn came_of(w: &Write, thing: ThingId, wait: &Wait, history: &mut History, stopping: bool) -> Result<Option<String>> {
     let item = continued(w, wait.id)?;
-    let Some(there) = w.thing(thing)? else { return Ok(Some("The person deleted this session.".into())) };
+    let Some(there) = w.thing(thing)? else { return Ok(Some(DELETED.into())) };
     if !stopping && there.busy() {
         return Ok(None);
     }
@@ -4446,15 +4714,13 @@ fn came_of(w: &Write, thing: ThingId, wait: &Wait, history: &mut History, stoppi
         Body::Ended(end) if summary || run.is_some() && i.run == run => Some((end.clone(), i.run)),
         _ => None,
     })?;
+    // What it waits for may have ended a moment ago. It told of that turn all the same.
+    let still = if w.kept::<Owed>(OWED, wait.id.0)?.is_some() { still(w, &there, wait.thing)? } else { vec![] };
     let how = match ended.as_ref().map(|(e, _)| &e.why) {
         Some(Why::Done) | None if sent != Sent::Taken => String::new(),
-        Some(Why::Done) if again => "is done, at the second try".into(),
-        Some(Why::Done) => "is done".into(),
-        Some(Why::Stopped) => "was stopped by the person".into(),
+        Some(Why::Done) if again && still.is_empty() => "is done, at the second try".into(),
         Some(Why::CutOff) if again => "was cut off twice in the middle, because Nova or the agent ended".into(),
-        Some(Why::CutOff) => "was cut off in the middle, because Nova or the agent ended".into(),
-        Some(Why::Failed(words)) => format!("went wrong: {}", plain(words)),
-        Some(Why::Limit { .. }) => "stopped, because the plan's limit is reached".into(),
+        Some(why) => how(why, &still, false),
         None => "ended".into(),
     };
     if sent == Sent::NotSent && ended.as_ref().is_some_and(|(end, _)| end.why == Why::Stopped) {
@@ -4647,7 +4913,8 @@ pub fn told(
             told.text += &format!("\n\n{TOOL_ABOVE}\n{}", says.collect::<Result<Vec<_>>>()?.join("\n"));
         }
     }
-    if !of_person.is_empty() && !is_command(of_person) {
+    // Behind `/` nothing else may stand.
+    if !is_command(of_person) {
         crate::commands::append(w, thing, item, &mut told.text)?;
     }
     Ok(told)

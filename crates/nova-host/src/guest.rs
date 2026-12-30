@@ -255,6 +255,7 @@ impl Guest {
                     t.times.later = None;
                     // It counts what was said before they came, too.
                     (t.fill, t.at_it, t.spoke) = (None, None, None);
+                    crate::commands::hide(&mut t);
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     t.only = None;
@@ -325,6 +326,9 @@ impl Guest {
                     said.pick = said.pick.as_ref().map(plain);
                     if !matches!(&said.by, Who::Person(by) if by.id == self.id) {
                         said.chosen.clear();
+                    }
+                    if said.by == Who::Agent(item.thing) {
+                        said.text = crate::commands::unnamed(&said.text);
                     }
                     said.by = match &said.by {
                         Who::Me => Who::Person(self.owner.clone()),
@@ -455,6 +459,7 @@ mod tests {
             settled_at: Some(CAME - 1),
             caller: Some(nova_model::Caller { id: nova_model::CallerId::new(), name: "The early secret".into() }),
             on: Some(Box::new(another())),
+            commands: vec!["the early secret".into()],
             ..Thing::new(id, WorkspaceId::new(), Kind::Thread { pick: Some(pick) }, "The early secret".into(), 1)
         };
         was.touched = CAME - 1;
@@ -472,7 +477,7 @@ mod tests {
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
             works, branch, copy, goal, lasting, nick, face, unnamed, renews, browser, differs, before, only, waiting,
-            settled_at, caller,
+            settled_at, caller, commands,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
         assert_eq!(space, Some(CAME));
@@ -482,6 +487,7 @@ mod tests {
         assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));
+        assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
         assert_eq!(on, None, "which computers the owner has is theirs");
         assert_eq!((lasting, nick, face, differs, before), (vec![], None, None, vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty());
@@ -550,6 +556,62 @@ mod tests {
         let words = serde_json::to_string(&items).unwrap();
         assert!(!words.contains("claude@2"), "{words}");
         assert_eq!((words.matches("claude").count(), words.matches("opus").count()), (3, 3), "{words}");
+    }
+
+    #[test]
+    fn gate_a_guest_never_sees_the_commands_a_session_waits_for() {
+        let thing = ThingId::new();
+        let mut guest = guest(thing, 1);
+        let row = Thing {
+            mark: Mark::Fresh,
+            commands: vec!["deploy --to private-host".into()],
+            ..Thing::new(thing, WorkspaceId::new(), Kind::Thread { pick: None }, String::new(), 0)
+        };
+        let (_, rows) = guest.rows(&[Row::Thing(row)]);
+        let seen = rows.iter().find_map(|row| if let Row::Thing(t) = row { Some(t.clone()) } else { None }).unwrap();
+        assert!(!format!("{seen:?}").contains("private-host"), "what ran before the invitation is the owner's");
+        assert_eq!(seen.fares(0), nova_model::Fares::Waits, "that it waits is no secret");
+        // The same of a session that rests, and of one whose program only says how much still runs.
+        for (runs, fares) in [(false, nova_model::Fares::Done), (true, nova_model::Fares::Waits)] {
+            let runs =
+                nova_model::Background { count: 1, names: vec!["deploy --to private-host".into()], serves: !runs };
+            let row = Thing {
+                mark: Mark::Fresh,
+                background: Some(runs),
+                ..Thing::new(thing, WorkspaceId::new(), Kind::Thread { pick: None }, String::new(), 0)
+            };
+            let (_, rows) = guest.rows(&[Row::Thing(row)]);
+            let seen =
+                rows.iter().find_map(|row| if let Row::Thing(t) = row { Some(t.clone()) } else { None }).unwrap();
+            assert!(!format!("{seen:?}").contains("private-host"), "{seen:?}");
+            assert_eq!(seen.fares(0), fares);
+        }
+        // What Nova says to the session itself names them, too.
+        let command = crate::tools::data("command", "deploy --to private-host\nthen more");
+        for (text, says) in [
+            (format!("Your command ended with exit code 3.\n{command}"), "Your command ended with exit code 3."),
+            (format!("{}\n{command}", nova_model::COMMAND_UNSEEN), nova_model::COMMAND_UNSEEN),
+            (
+                "It came.\n\n1a \"Builder\" still waits for: deploy --to private-host. It says:\n\nHalf is done".into(),
+                "It came.\n\n1a \"Builder\" still waits for a command. It says:\n\nHalf is done",
+            ),
+        ] {
+            let said = nova_model::Said {
+                by: Who::Agent(thing),
+                text,
+                files: vec![],
+                pick: None,
+                sent: nova_model::Sent::Taken,
+                answers: vec![],
+                left_out: false,
+                chosen: vec![],
+            };
+            let (id, body) = (nova_model::ItemId::new(), Body::Said(said));
+            let item = Item { id, thing, n: 2, rev: 0, at: 0, run: None, stands: None, body };
+            let (_, items) = guest.items(vec![item]);
+            let Body::Said(said) = &items[0].body else { panic!("{items:?}") };
+            assert_eq!(said.text, says);
+        }
     }
 
     #[test]

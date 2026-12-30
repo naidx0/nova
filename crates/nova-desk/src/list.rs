@@ -798,8 +798,10 @@ impl Desk {
         let trouble = self.trouble();
         let troubled = std::mem::replace(&mut self.list.trouble, trouble);
         for it in self.rows.awake() {
-            if let Thing { from: Some(from), mark: Mark::Working { .. }, .. } = it {
-                *self.list.helpers.entry(*from).or_default() += 1;
+            if let Some(from) = it.from
+                && (matches!(it.mark, Mark::Working { .. }) || it.fares(self.now) == Fares::Waits)
+            {
+                *self.list.helpers.entry(from).or_default() += 1;
             }
         }
         // Whose last helper is done waits for nothing any more, and the list says how many there are.
