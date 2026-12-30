@@ -7,7 +7,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
-use nova_desk::{HERE, Need, View, words};
+use nova_desk::{HERE, View, words};
 use nova_model::ThingId;
 use stencil_ui::{
     Document, Event, ExitTransition, ItemSelection, Key, NodeId, ScrollBehavior, ScrollBlock, Sheet, Tag, sheet, ui,
@@ -23,6 +23,9 @@ use crate::{control, marks, plugs, rove, setup, terminal};
 
 #[cfg(test)]
 mod down_tests;
+pub mod going;
+#[cfg(test)]
+mod going_tests;
 pub mod runs;
 #[cfg(test)]
 mod tests;
@@ -34,8 +37,7 @@ pub const SHEET: Sheet = sheet!("fresh.css");
 const EDGE: f32 = 12.0;
 const LEAST: f32 = 48.0;
 const FADES: f32 = 28.0;
-/// So many that wait stand there, and so many to go on with.
-const WAITS: usize = 3;
+/// So many stand there to go on with.
 const LATELY: usize = 5;
 /// More ways than this nobody reads while they type, and more pages before one types.
 const WAYS: usize = 5;
@@ -137,7 +139,11 @@ fn at(nova: &Nova, thing: ThingId, ways: &[Way]) -> usize {
 }
 
 pub fn changed(news: &crate::news::News) -> bool {
-    news.own::<Meant>() || news.own::<Down>() || news.own::<runs::Still>() || news.own::<runs::Whole>()
+    news.own::<Meant>()
+        || news.own::<Down>()
+        || news.own::<runs::Still>()
+        || news.own::<runs::Whole>()
+        || news.own::<going::Going>()
 }
 
 /// Down and Up in the box.
@@ -232,15 +238,14 @@ fn beside(nova: &Nova, thing: ThingId) -> Option<ThingId> {
     nova.desk.side_for(thing).filter(|_| nova.desk.paper(thing).text.trim().is_empty())
 }
 
-/// What waits for the person, and what they can go on with.
+/// Those at work or waiting for the person, and what they can go on with.
 fn sessions(nova: &Nova) -> (Vec<ThingId>, Vec<ThingId>) {
     if !pages::has_sessions(nova) {
         return (vec![], vec![]);
     }
-    let asks = nova.desk.needs().iter().filter_map(|it| if let Need::Asks(id) = it { Some(*id) } else { None });
-    let waits: Vec<_> = asks.take(WAITS).collect();
-    let lately = nova.desk.threads().iter().copied().filter(|it| !waits.contains(it)).take(LATELY).collect();
-    (waits, lately)
+    let busy = going::sessions(nova);
+    let lately = nova.desk.threads().iter().copied().filter(|it| !busy.contains(it)).take(LATELY).collect();
+    (busy, lately)
 }
 
 /// Who went down on these new tabs, and sees the rest of them.
@@ -250,10 +255,10 @@ struct Down(HashSet<ThingId>);
 /// All that is under the first: also what is settled, what somebody was in last first. When it was put away counts only among
 /// the settled.
 fn rest(nova: &Nova) -> impl Iterator<Item = ThingId> {
-    let (waits, lately) = sessions(nova);
+    let (busy, lately) = sessions(nova);
     let touched = move |id: &ThingId| nova.desk.thing(*id).map(|it| Reverse(it.touched));
     let mut open =
-        nova.desk.threads().iter().copied().filter(move |it| !waits.contains(it) && !lately.contains(it)).peekable();
+        nova.desk.threads().iter().copied().filter(move |it| !busy.contains(it) && !lately.contains(it)).peekable();
     let mut settled = nova.desk.settled().to_vec();
     settled.sort_by_key(touched);
     let mut settled = settled.into_iter().peekable();
@@ -274,8 +279,8 @@ fn goes_on(nova: &Nova, thing: ThingId) -> bool {
 
 /// Whether this new tab shows this session by itself.
 pub fn shows(nova: &Nova, new: ThingId, id: ThingId) -> bool {
-    let (waits, lately) = sessions(nova);
-    (waits.contains(&id) || lately.contains(&id)) && ways(nova, new).is_empty() && beside(nova, new).is_none()
+    let (busy, lately) = sessions(nova);
+    (busy.contains(&id) || lately.contains(&id)) && ways(nova, new).is_empty() && beside(nova, new).is_none()
 }
 
 /// Under the box.
@@ -286,7 +291,7 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
     let turns = other(&ways, meant).filter(|_| !web);
     let side = beside(nova, thing);
     let blank = nova.desk.paper(thing).text.is_empty();
-    let (waits, lately) = sessions(nova);
+    let lately = sessions(nova).1;
     let (more, down) = (goes_on(nova, thing), nova.see::<Down>().0.contains(&thing));
     ui!(retain doc, at_ =>
         <div class="others" class:by-talk={nova.desk.side_for(thing).is_some()} on:keydown={move |doc: &mut Document, ev: &mut Event| walks(doc, ev, thing)}>
@@ -302,10 +307,11 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
                 {|doc: &mut Document, at| pages::sites(doc, at, nova, thing, false)}
             }
             if ways.is_empty() && side.is_none() && !web {
-                for (name, its) in [("Needs you", &waits), ("Go on with", &lately)].into_iter().filter(|it| !it.1.is_empty()), key = name {
-                    <div class="lasts" role="group" aria-label={name}>
-                        <h3 class="head">{name}</h3>
-                        for id in its.iter().copied(), key = id.0 { <div>{|doc: &mut Document, at| last(doc, at, nova, id, false, "")}</div> }
+                if pages::has_sessions(nova) { {|doc: &mut Document, at| going::draw(doc, at, nova, thing)} }
+                if !lately.is_empty() {
+                    <div class="lasts" role="group" aria-label="Go on with">
+                        <h3 class="head">"Go on with"</h3>
+                        for id in lately.iter().copied(), key = id.0 { <div>{|doc: &mut Document, at| last(doc, at, nova, id, false, "")}</div> }
                     </div>
                 }
                 if !more || down {
@@ -388,6 +394,8 @@ pub fn fit(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, stands
     let (Some(paper), Some(under)) = (by_id(doc, "paper"), by_id(doc, "under")) else { return };
     let (part, types) = (nova.larger(), !nova.desk.paper(thing).text.is_empty());
     let went = nova.see::<Down>().0.contains(&thing);
+    let wide = doc.rect(dock).raw().w / part;
+    going::fit(doc, nova, thing, wide);
     // At rest there is none, and one that is on its way out is none either.
     let list = if went { drawn_in(doc, under, ".further:not(.bye) .further-rows") } else { None };
     let (y, high) = (doc.node(dock).scroll.y / part, doc.rect(paper).raw().h / part);

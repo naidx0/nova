@@ -276,6 +276,7 @@ impl Host {
 
     pub fn has_job(&self, thing: ThingId, job: JobId) -> bool {
         self.jobs().jobs.iter().any(|it| (it.thing, it.id) == (thing, job))
+            || job == JobId(thing.0) && self.terminals.shells().iter().any(|it| it.thing == thing)
     }
 
     /// Whether something of this session goes on now, also when nobody told of it. What a program keeps for itself does not

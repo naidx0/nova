@@ -291,6 +291,11 @@ async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_termin
     p.w.until("only that of the session", |w| on(w, one) == [till.port()] && w.jobs.len() == 1).await;
     let job = p.w.jobs[0].clone();
     assert_eq!(job.terminal, Some(made[0]));
+    let there = running(&mut p.w).await;
+    let own: Vec<_> = there.iter().map(|it| (it.terminal, it.port.as_ref().map(|it| it.port))).collect();
+    assert_eq!(own, [(Some(made[1]), Some(mine.port()))], "that of the session is among its jobs");
+    let stops = |thing: ThingId| Act::Job { thing, job: JobId(thing.0), on: false };
+    assert_eq!(p.w.no(stops(ThingId::new())).await, NoCode::Missing, "no such terminal");
     // I stop it by itself, and start it again in the same terminal.
     p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
     p.w.until("stopped", |w| w.jobs.iter().any(|it| it.state == JobState::Stopped && !it.settled) && !till.open())
@@ -301,8 +306,75 @@ async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_termin
     p.settle(one, true).await;
     p.w.until("stopped with it", |w| on(w, one).is_empty() && !till.open()).await;
     assert!(mine.open(), "nobody gave that one to a session");
+    // What runs in a terminal has the number of that terminal, and a press ends it.
+    p.w.ok(stops(made[1])).await;
+    p.w.until("it is gone", |_| !mine.open()).await;
     // One that nobody knows.
     assert_eq!(p.w.no(Act::Job { thing: one, job: JobId::new(), on: false }).await, NoCode::Late);
+}
+
+/// What a person started themselves, in no terminal of Nova. It goes with this.
+struct Theirs(Site, std::process::Child);
+
+impl Drop for Theirs {
+    fn drop(&mut self) {
+        let _ = self.1.kill();
+        let _ = self.1.wait();
+    }
+}
+
+impl Theirs {
+    fn starts(site: Site, program: &std::path::Path) -> Self {
+        let mut it = std::process::Command::new(program);
+        it.arg("pretend-server").arg(&site.0).arg("http").current_dir(&site.0);
+        let child = it.spawn().unwrap();
+        site.port();
+        Self(site, child)
+    }
+
+    /// The same program by another name.
+    fn named(site: Site, name: &str) -> Self {
+        let program = site.0.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        std::fs::copy(NOVA, &program).unwrap();
+        Self::starts(site, &program)
+    }
+}
+
+async fn running(w: &mut Window) -> Vec<Running> {
+    w.got.clear();
+    w.send(Up::Get { id: 9, get: Get::Running });
+    w.until("what runs", |w| !w.got.is_empty()).await;
+    let Got::Running(all) = &w.got[0] else { panic!("{:?}", w.got) };
+    all.clone()
+}
+
+/// The person's own servers stand on a new tab, whoever started them. Of all else that listens on a computer nothing does.
+#[tokio::test]
+async fn a_server_that_i_started_myself_is_found_when_it_is_of_a_project_or_only_shows_pages() {
+    let mut p = Place::new().await;
+    assert_eq!(running(&mut p.w).await, [], "nothing runs in this project");
+    let garden = Theirs::starts(p.site("shop/garden"), std::path::Path::new(NOVA));
+    let store = Theirs::named(p.site("shop/store"), "postgres");
+    let far = Theirs::starts(p.site("far"), std::path::Path::new(NOVA));
+    let notes = Theirs::named(p.site("notes"), "hugo");
+    let all = running(&mut p.w).await;
+    let its = |of: &Theirs| all.iter().find(|it| it.port.as_ref().is_some_and(|it| it.port == of.0.port()));
+    let title = |it: Option<&Running>| it.and_then(|it| it.port.as_ref()?.page.clone());
+    assert_eq!(title(its(&garden)).as_deref(), Some("The shop/garden"), "{all:?}");
+    assert_eq!(title(its(&notes)).as_deref(), Some("The notes"), "{all:?}");
+    assert!(its(&garden).unwrap().terminal.is_none() && its(&garden).unwrap().since > 0);
+    assert_eq!((its(&store), its(&far)), (None, None), "a store of data, and a program of no project");
+    let told = serde_json::to_string(&all).unwrap();
+    assert!(!told.contains("pretend-server"), "nothing of the line it was started with: {told}");
+    // Nobody asks it for its title again.
+    std::fs::write(garden.0.0.join("page.html"), "<title>Another</title>").unwrap();
+    let port = garden.0.port();
+    let again = running(&mut p.w).await;
+    let it = again.iter().filter_map(|it| it.port.as_ref()).find(|it| it.port == port);
+    assert_eq!(it.and_then(|it| it.page.as_deref()), Some("The shop/garden"));
+    drop(garden);
+    let left = running(&mut p.w).await;
+    assert!(left.iter().filter_map(|it| it.port.as_ref()).all(|it| it.port != port), "{left:?}");
 }
 
 #[tokio::test]
