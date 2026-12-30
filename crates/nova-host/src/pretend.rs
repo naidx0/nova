@@ -1321,7 +1321,7 @@ impl Talk {
                     }
                     self.fill().await?;
                 }
-                "fail" => return Err(End::Ended(Why::Failed(rest.into()))),
+                "fail" => return Err(End::Ended(Why::Failed(rest.replace("\\n", "\n")))),
                 "limit" => {
                     let until = Some(nova_store::now() + count as i64 * 60_000);
                     return Err(End::Ended(Why::Limit { until }));

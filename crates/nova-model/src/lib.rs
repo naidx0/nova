@@ -57,7 +57,7 @@ pub use page::*;
 pub use rooms::Person;
 pub use routines::Routine;
 pub use servers::Server;
-pub use service::{service, services, works_with};
+pub use service::{has_sign_in, plan_of, service, services, works_with};
 pub use site::*;
 pub use skills::{Skill, SkillId, SkillLink, SkillNotice, SkillSource};
 pub use thing::*;

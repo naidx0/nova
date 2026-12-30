@@ -41,10 +41,42 @@ const CALLED: [(&str, &str); 35] = [
     ("zai-coding-plan", "Z.AI"),
 ];
 
+/// Those that OMP signs in to in the browser. That can come to its end by itself. For the others it takes a key.
+const IN_THE_BROWSER: [&str; 18] = [
+    "anthropic",
+    "antigravity-cli",
+    "cursor",
+    "devin",
+    "fireworks-nexus",
+    "github-copilot",
+    "gitlab-duo",
+    "gitlab-duo-agent",
+    "google-ai-ultra",
+    "kilo",
+    "kimi-code",
+    "kimi-code-global",
+    "kiro",
+    "muse-code",
+    "openai-codex",
+    "openrouter",
+    "stencil",
+    "xai-oauth",
+];
+
+/// Whether `omp login` with this id leads to a sign-in in the browser.
+pub fn has_sign_in(id: &str) -> bool {
+    IN_THE_BROWSER.contains(&id)
+}
+
+/// Whose plan a model of OMP goes with: "stencil" of "stencil/some-model".
+pub fn plan_of(model: &str) -> Option<&str> {
+    model.split_once('/').map(|it| it.0)
+}
+
 /// Whose these models are, by how their ids begin and as one calls them, in the order of the models.
 pub fn services(models: &[ModelInfo]) -> Vec<(&str, String)> {
     let mut all: Vec<(&str, String)> = vec![];
-    for (id, _) in models.iter().filter_map(|it| it.id.split_once('/')) {
+    for id in models.iter().filter_map(|it| plan_of(&it.id)) {
         if all.iter().all(|it| it.0 != id) {
             all.push((id, service(id)));
         }

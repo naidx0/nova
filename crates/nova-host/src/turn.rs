@@ -395,7 +395,7 @@ fn end_turn(
         (ended.why, ended.steered) = (Why::Stopped, None);
     }
     if let Why::Failed(words) = &mut ended.why {
-        *words = words::clip(decisions::plain(words), RESULT);
+        *words = words::clip(&decisions::plain(words), RESULT);
     }
     let answers = w.thing(thing)?.and_then(|it| it.answers).filter(|it| it.agent == of_account(&turn.agent).0);
     // The one that was chosen for it, unless its program said another name.
@@ -497,13 +497,14 @@ fn end_turn(
     }
     w.put_thing(thing)?;
     rooms::begins(w, id)?;
+    let prompt = prompt.filter(|(_, run, pick)| *run == turn.run && pick.agent == turn.agent);
     match why {
-        Why::Done => decisions::went_well(w, &turn.agent, turn.at),
-        Why::Stopped => Ok(()),
-        why if rests => {
-            let prompt = prompt.filter(|(_, run, pick)| *run == turn.run && pick.agent == turn.agent);
-            decisions::stopped(w, id, &turn, &why, prompt.map(|(id, _, pick)| (id, pick)))
+        Why::Done => {
+            let model = prompt.and_then(|(_, _, pick)| pick.model.as_deref());
+            decisions::went_well(w, &turn.agent, model, turn.at)
         }
+        Why::Stopped => Ok(()),
+        why if rests => decisions::stopped(w, id, &turn, &why, prompt.map(|(id, _, pick)| (id, pick))),
         _ => Ok(()),
     }
 }

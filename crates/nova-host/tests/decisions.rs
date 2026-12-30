@@ -875,9 +875,9 @@ async fn an_agent_without_a_model_says_that_and_not_that_nobody_is_signed_in() {
     assert_eq!(it.choices[way(&it, "Sign in") as usize].does, Does::Open(sign));
 }
 
-/// What OMP says when the sign-in to a plan is over that a session works with. It is told on one line here.
-const ENDED: &str =
-    "fail No API key found for stencil. Use /login, set an API key environment variable, or create /x/agent.db";
+/// What OMP says when the sign-in to a plan is over that a session works with.
+const ENDED: &str = "fail No API key found for stencil.\\n\\nUse /login, set an API key environment variable, \
+                     or create /x/agent.db";
 
 /// One that works with the plans of others: which of them it has, by the models that it has of them.
 fn has_plans(at: &Path, sign_in: &str, models: &[&str]) {
