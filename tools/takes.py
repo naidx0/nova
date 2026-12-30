@@ -87,7 +87,7 @@ class Try:
         self.room, self.root = room, room / "Programs/Nova"
         self.env = {**os.environ, "NOVA_SETUP_TRY": str(room)}
         room.mkdir(parents=True)
-        (room / "source").write_text(f"http://127.0.0.1:{PORT}/\n{key}\n")
+        (room / "source").write_bytes(f"http://127.0.0.1:{PORT}/\n{key}\n".encode())
         if pack.MAC:
             self.first = pack.placed(installs, "macos-aarch64", room / "downloads") / "Nova.app/Contents/MacOS/Nova"
         else:
