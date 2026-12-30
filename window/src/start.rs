@@ -1012,6 +1012,8 @@ mod tests {
         stencil_platform::set_app_identity(<super::Window as stencil_window::App>::identity());
         let icon = stencil_platform::app_identity().icon.expect("Windows would use its generic icon");
         assert!(icon.ico == include_bytes!("../../assets/nova.ico"));
+        // Windows asks for a PNG at registration when showing notifications.
+        assert!(icon.png_for(256) == include_bytes!("../../assets/nova.png"));
     }
 
     /// Else what a window draws with would be missing, and it would wait for it.
