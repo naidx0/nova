@@ -424,6 +424,20 @@ async fn a_server_that_i_started_myself_is_found_when_it_is_of_a_project_or_only
     running_until(&mut p.w, |all| !on(all, port)).await;
 }
 
+/// A project can be reached over a link, as everything in the temporary folder of a Mac is. A program says where it really is.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_is_of_a_project_also_when_its_folder_is_reached_over_a_link() {
+    let mut p = Place::new().await;
+    let garden = Theirs::starts(p.site("garden"), std::path::Path::new(NOVA));
+    let link = p.folder.path().join("over-a-link");
+    std::os::unix::fs::symlink(&garden.0.0, &link).unwrap();
+    let folder = Some(link.display().to_string());
+    p.w.ok(Act::MakeWorkspace { id: WorkspaceId::new(), name: "garden".into(), folder }).await;
+    let its = |it: &Running| it.port.as_ref().is_some_and(|it| it.port == garden.0.port());
+    running_until(&mut p.w, |all| all.iter().any(its)).await;
+}
+
 #[tokio::test]
 async fn an_agent_that_puts_itself_away_says_what_will_stop() {
     let mut p = Place::new().await;
