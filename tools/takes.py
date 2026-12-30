@@ -129,8 +129,9 @@ class Try:
 
     def runs(self):
         ours = []
-        for it in psutil.process_iter(["exe"]):
-            if it.info["exe"] and pathlib.Path(it.info["exe"]).is_relative_to(self.room):
+        for it in psutil.process_iter(["exe", "status"]):
+            # One that has ended stays in the list until this program asks for it.
+            if it.info["status"] != psutil.STATUS_ZOMBIE and it.info["exe"] and pathlib.Path(it.info["exe"]).is_relative_to(self.room):
                 ours.append(it)
         return ours
 
