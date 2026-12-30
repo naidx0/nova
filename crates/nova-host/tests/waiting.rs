@@ -314,6 +314,46 @@ async fn words_that_nobody_has_got_yet_are_not_written_over() {
     w.ok(hold).await;
 }
 
+/// Its new words are agreed, and its agent has not said yet whether it read the old ones. Somebody opens it once more and
+/// leaves it as it is. What was agreed goes, whenever the agent says it, and when it was too late it is still there.
+#[tokio::test]
+async fn new_words_that_are_agreed_stay_agreed_when_it_is_opened_once_more() {
+    for (taken, before) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut s = works().await;
+        let (item, key) = s.steer("The milk").await;
+        s.hold(item, "The milk").await;
+        s.p.hear().await;
+        let keep = s.keep(item, "The oat milk");
+        s.w.ok(keep).await;
+        s.hold(item, "The oat milk").await;
+        let lets_go = s.does(DoWaiting::LetGo { item, by: s.me });
+        let says = Event::Steered { key, taken };
+        let thing = s.thing;
+        if before {
+            s.p.tell(says).await;
+            let said = if taken { Sent::Taken } else { Sent::Waiting };
+            s.w.until("the agent has said it", |w| w.sent(item) == Some(said)).await;
+            s.w.ok(lets_go).await;
+        } else {
+            s.w.ok(lets_go).await;
+            s.p.tell(says).await;
+        }
+        if taken {
+            let late = |w: &Window| w.thing(thing).waiting.held.as_ref().is_some_and(|it| it.read && it.done);
+            s.w.until("the new words are still there", late).await;
+            assert_eq!(s.held().unwrap().draft.text, "The oat milk", "before: {before}");
+            // Once a window has them in its box, they are away here.
+            let lets_go = s.does(DoWaiting::LetGo { item, by: s.me });
+            s.w.ok(lets_go).await;
+            assert_eq!(s.held(), None);
+        } else {
+            let told = s.p.hear().await;
+            assert!(matches!(&told, Tell::Steer { text, .. } if text == "The oat milk"), "before: {before}: {told:?}");
+            s.w.until("nobody holds it", |w| w.thing(thing).waiting.held.is_none()).await;
+        }
+    }
+}
+
 /// Its window is gone, and its agent has read the old words. Another window has the new ones at once, and one press counts.
 #[tokio::test]
 async fn new_words_that_came_too_late_go_once_or_away() {
