@@ -9441,6 +9441,21 @@ fn the_plan_and_the_changes_stand_beside_their_thread() {
     assert_eq!((w.panes(), w.app.desk.front()), (half(View::Changes(a)), View::Changes(a)));
 }
 
+/// Its tab was closed with them at its side. It came back with them, and they were opened beside that once more.
+#[test]
+fn the_changes_of_a_session_whose_tab_was_closed_with_them_are_there_once() {
+    for view in [View::Changes, View::Plan, View::Windows] {
+        let mut w = World::new(1);
+        let (a, _) = (w.thread(0, "a"), w.thread(0, "b"));
+        w.app.desk.go(view(a));
+        w.app.desk.go(View::Thing(a));
+        let tab = w.app.desk.tab().unwrap().id;
+        w.app.desk.close_tab(tab);
+        w.app.desk.go(view(a));
+        assert_eq!(w.tools(), vec![vec![view(a)]]);
+    }
+}
+
 #[test]
 fn tools_beside_a_talk_are_tabs_of_one_pane() {
     let mut w = World::new(1);
