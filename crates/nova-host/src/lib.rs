@@ -97,6 +97,7 @@ use uuid::Uuid;
 pub use awake::{Here as ThisComputer, Power};
 pub use decisions::Source;
 pub use guest::CLOSED;
+pub use place::PIECE_NOW;
 #[cfg(feature = "pretend")]
 pub use pretend::{Pretend, PretendKeys, Within};
 pub use program::{CHECK, program, program_with_door};

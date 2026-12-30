@@ -50,6 +50,8 @@ pub fn folders(at: &str) -> std::io::Result<Folders> {
 }
 
 /// So much of a file goes at once: it has to be over before a line that often breaks does.
+/// MEASUREMENT ONLY.
+pub static PIECE_NOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(PIECE);
 const PIECE: u64 = 128 << 10;
 
 /// What stands from there on in the file that this names in one of these folders.
@@ -71,7 +73,7 @@ pub fn file(folders: &[PathBuf], name: &str, at: u64) -> io::Result<FilePiece> {
     let mut piece = vec![];
     if at < is.len() {
         file.seek(SeekFrom::Start(at))?;
-        file.take(PIECE).read_to_end(&mut piece)?;
+        file.take(PIECE_NOW.load(std::sync::atomic::Ordering::Relaxed)).read_to_end(&mut piece)?;
     }
     let written = is.modified()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |it| it.as_millis() as _);
     let path = path.to_string_lossy().into();

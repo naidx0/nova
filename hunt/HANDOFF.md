@@ -1,5 +1,7 @@
 # Wire between engine and window: where the hunt stands
 
+> Measured since: `REPORT.md` has the numbers and takes the place of this page.
+
 Not to be joined. Base is `next` at 76b8f43.
 
 ## Measured

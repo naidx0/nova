@@ -27,6 +27,8 @@ const ROOM: usize = 64 << 10;
 /// MEASUREMENT ONLY: deflate each frame above a kilobyte alone, no history between frames.
 pub static SQUEEZE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const SMALLER: u32 = 1 << 31;
+/// MEASUREMENT ONLY: large parts of the list let everything else go first.
+pub static LANE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A frame ready to go. Cheap to give to many lines.
 #[derive(Clone)]
@@ -63,7 +65,7 @@ pub fn open(stream: Box<dyn Stream>) -> (Ear, Line, impl Future<Output = io::Res
         loop {
             let (next, ended) = {
                 let mut waiting = queue.lock();
-                let next = waiting.frames.pop_front();
+                let next = waiting.frames.pop_front().or_else(|| waiting.later.pop_front());
                 if let Some((out, news)) = &next {
                     waiting.bytes -= out.0.len();
                     waiting.news -= if *news { out.0.len() } else { 0 };
@@ -141,6 +143,7 @@ struct Queue {
 struct Waiting {
     /// Each with whether it is news: something the other side did not ask for.
     frames: VecDeque<(Out, bool)>,
+    later: VecDeque<(Out, bool)>,
     bytes: usize,
     /// How many of them are news.
     news: usize,
@@ -183,7 +186,10 @@ impl Line {
         if !waiting.ended {
             waiting.bytes += out.0.len();
             waiting.news += if news { out.0.len() } else { 0 };
-            waiting.frames.push_back((out, news));
+            let list = LANE.load(std::sync::atomic::Ordering::Relaxed)
+                && out.0.len() > 20_000
+                && (out.0[HEAD..].starts_with(b"{\"rows\"") || out.0[HEAD..].starts_with(b"{\"got\""));
+            if list { waiting.later.push_back((out, news)) } else { waiting.frames.push_back((out, news)) }
             self.0.wake.notify_one();
         }
     }

@@ -1121,6 +1121,21 @@ impl Talk {
                 }
                 "run" | "ran" => self.call(rest, step == "run", times).await?,
                 "prints" => self.prints(rest).await?,
+                // MEASUREMENT ONLY: `builds 80 4000` prints 80 times, each time what is new behind the last 4000 letters.
+                "builds" => {
+                    let (times, most) = rest.split_once(' ').unwrap_or((rest, "4000"));
+                    let (times, most) = (times.parse().unwrap_or(0), most.parse().unwrap_or(4000));
+                    self.call("build", true, 1).await?;
+                    let mut out = String::new();
+                    for n in 0..times {
+                        for k in 0..4 {
+                            out += &format!("   Compiling part{} v0.{n}.{k}\\n", (n * 7919 + k * 104_729) % 99_991);
+                        }
+                        let from = out.ceil_char_boundary(out.len().saturating_sub(most));
+                        self.rest(Some(250)).await?;
+                        self.prints(&format!("build => {}", &out[from..])).await?;
+                    }
+                }
                 "behind" => self.behind(rest).await?,
                 "serve" | "holds" => {
                     let env = self.tools.as_ref().map_or(vec![], |it| it.env.clone());

@@ -2,12 +2,16 @@
 //! cargo test --release -p nova-road --test simulated -- --ignored --exact company::wire::NAME --nocapture --test-threads 1
 //! WIRE_SIZES=100,2000,20000 WIRE_LINES=good,loss,bad,cable WIRE_WAYS=base,window,deflate,both,bbr,bbrdeflate
 use super::*;
+use crate::company::{Host, Memory};
 use crate::net::{Day, Router};
 use nova_model::*;
 use nova_store::{Keep, Store};
 use std::path::Path;
 use std::sync::atomic::Ordering::Relaxed;
 use tokio::time::Instant;
+
+#[path = "wire_more.rs"]
+mod more;
 
 fn words(n: usize, many: usize) -> String {
     let parts =
@@ -111,8 +115,22 @@ fn nova_text(all: &str) -> String {
 
 fn way(name: &str) {
     nova_link::SQUEEZE.store(matches!(name, "deflate" | "both" | "bbrdeflate"), Relaxed);
-    nova_road::SEND.store(if matches!(name, "base" | "deflate") { 64 << 10 } else { 4 << 20 }, Relaxed);
+    // `lane-p16-w16`: replies first, a file in pieces of 16 KB, a window of 16 KB.
+    let room = match name {
+        "base" | "deflate" | "lane" | "p16" | "lane-p16" => 64 << 10,
+        "lane-p16-w16" => 16 << 10,
+        "256k" | "lane-256k" => 256 << 10,
+        "1m" => 1 << 20,
+        _ => 4 << 20,
+    };
+    nova_host::PIECE_NOW.store(if name.contains("p16") { 16 << 10 } else { 128 << 10 }, Relaxed);
+    nova_road::SEND.store(room, Relaxed);
+    nova_link::LANE.store(name.contains("lane"), Relaxed);
     nova_road::BBR.store(name.starts_with("bbr"), Relaxed);
+}
+
+fn seed() -> u64 {
+    std::env::var("WIRE_SEED").ok().and_then(|it| it.parse().ok()).unwrap_or(71)
 }
 
 fn line(name: &str) -> Net {
@@ -125,7 +143,7 @@ fn line(name: &str) -> Net {
         "bad" => (300, 5, 1_000_000),
         other => panic!("no line {other}"),
     };
-    let net = Net::new(71, Day { delay: rtt / 2, loss, rate, router: [Router::Open; 2], ..clear() });
+    let net = Net::new(seed(), Day { delay: rtt / 2, loss, rate, router: [Router::Open; 2], ..clear() });
     net.fixed(rtt / 2);
     net
 }
