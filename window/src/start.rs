@@ -606,6 +606,7 @@ impl Doc for Window {
         if self.rate.screen == 0.0 {
             self.rate.screen = 120.0;
         }
+        crate::glide::goes_on(&mut self.ui);
         self.rate.set(&mut self.ui);
         self.drawing = true;
         self.nova.clock = self.ui.now / 1000.0;
