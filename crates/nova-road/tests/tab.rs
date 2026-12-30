@@ -989,6 +989,83 @@ async fn a_model_chosen_on_the_phone_is_for_that_chat_until_one_press_makes_it_m
     assert_eq!((&screen["lacks"], &screen["model"]), (&json!("OpenCode is not signed in on that computer"), &own));
 }
 
+/// The rows on top of the list, as the phone presses them: who answers now, the same model in another agent, and one used
+/// last, which brings the effort that it had.
+#[tokio::test]
+async fn a_press_on_the_phone_brings_one_used_last_back_with_its_effort_and_goes_on_in_another_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let agent = |name: &str, label: &str, all: &[&str]| {
+        let models: Vec<_> = all.iter().map(|it| json!({"name":it, "efforts":["low", "high"]})).collect();
+        json!({"name":name, "label":label, "version":"1.0.0", "signed_in":true, "models":models})
+    };
+    let all = json!([
+        agent("claude", "Claude Code", &["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"]),
+        agent("codex", "Codex", &["gpt-6.2-sol", "gpt-6.2-luna"]),
+        agent("omp", "OMP", &["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-luna"]),
+    ]);
+    std::fs::write(dir.path().join("agents.json"), all.to_string()).unwrap();
+    let options = Options {
+        folder: dir.path().into(),
+        name: "Workshop".into(),
+        limits: Limits::default(),
+        agents: nova_host::pretend_agents(dir.path()),
+        tools: None,
+        outside: vec![],
+        keys: None,
+    };
+    let _host = Within::new(options, None);
+    let mut phone = Window::new(dir.path(), Saved::new(), 44);
+    phone.until("the computer", |v| v["reach"] == "Here").await;
+    let all_said = async |phone: &mut Window| {
+        let said = |all: &[nova_model::AgentInfo]| {
+            ["claude", "codex", "omp"].iter().all(|name| all.iter().any(|it| it.name == *name && !it.models.is_empty()))
+        };
+        while !phone.desk.agents_at(0).is_some_and(said) {
+            let down = phone.down.recv().await.unwrap();
+            phone.desk.hear("web", down);
+            phone.flush();
+        }
+    };
+    timeout(Duration::from_secs(20), all_said(&mut phone)).await.expect("the models of all three");
+    // The row whose words begin so.
+    let row = |phone: &mut Window, begins: &str| {
+        let rows = phone.screen()["choosing"]["rows"].as_array().unwrap().clone();
+        let says = |it: &Value| it["title"].as_str().or(it["head"].as_str()).is_some_and(|it| it.starts_with(begins));
+        rows.iter().find(|it| says(it)).cloned().unwrap_or_else(|| panic!("no {begins}: {rows:?}"))
+    };
+    let press = |phone: &mut Window, it: &Value| {
+        phone.press(json!({"action":"model", "n":it["n"], "name":it["name"], "last":it["last"] == true}));
+    };
+    phone.desk.begin_with(0, "claude");
+    phone.press(json!({"action":"new"}));
+    let chat = phone.screen()["current"].clone();
+    phone.press(json!({"action":"models","thread":chat}));
+    let luna = row(&mut phone, "gpt-6.2-luna");
+    press(&mut phone, &luna);
+    phone.press(json!({"action":"effort","step":0}));
+    phone.press(json!({"action":"edit","thread":chat,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":chat}));
+    phone.until("an answer", |v| shows(v, "Hello") && v["running"] == false).await;
+
+    phone.press(json!({"action":"new"}));
+    let chat = phone.screen()["current"].clone();
+    phone.press(json!({"action":"models","thread":chat}));
+    assert_eq!(row(&mut phone, "Now: ")["head"], "Now: claude-opus-5-6, Claude Code");
+    let last = row(&mut phone, "gpt-6.2-luna, Codex, Low");
+    assert_eq!(last["last"], true);
+    // Somebody tries it with more effort first: the line used last still means what it says.
+    press(&mut phone, &luna);
+    phone.press(json!({"action":"effort","step":1}));
+    assert_eq!(phone.screen()["model"], json!(["gpt-6.2-luna", "High"]));
+    press(&mut phone, &last);
+    assert_eq!(phone.screen()["model"], json!(["gpt-6.2-luna", "Low"]));
+    let same = row(&mut phone, "The same in OMP");
+    press(&mut phone, &same);
+    let front = phone.desk.front().thing().unwrap();
+    let pick = phone.desk.pick_of(front).unwrap();
+    assert_eq!((&*pick.agent, pick.model.as_deref()), ("omp", Some("openai-codex/gpt-6.2-luna")));
+}
+
 /// Its program lists "default" only until another line is the same model.
 #[tokio::test]
 async fn whoever_has_the_default_sees_the_line_of_that_model_on_the_phone() {
