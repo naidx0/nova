@@ -1397,6 +1397,7 @@ impl Host {
                         look.await?
                     };
                     let words = data(&format!("page {}", title(&other)), &seen.text);
+                    self.read_there(thing, &seen.read);
                     Ok(self.passes.guided(proof, words, GUIDE))
                 }
                 Kind::Terminal { .. } => {
@@ -1425,7 +1426,9 @@ impl Host {
                             all.into_iter().collect()
                         }
                     };
-                    Ok(talk(&other, items, last, news))
+                    let talk = talk(&other, items, last, news);
+                    self.write(Keep::Soon, |w| crate::sources::carried(w, other.id, thing, &talk))?;
+                    Ok(talk)
                 }
             },
             Is::Made(it, me, learned, text) => {
@@ -1447,7 +1450,10 @@ impl Host {
                         ));
                     }
                     Made::Shown { title, .. } => match text {
-                        Some(text) => data(&plain(title), &text),
+                        Some(text) => {
+                            self.write(Keep::Soon, |w| crate::sources::carried(w, it.thing, thing, &text))?;
+                            data(&plain(title), &text)
+                        }
                         None => return refuse(NoCode::Missing, "Its session is gone."),
                     },
                     Made::File(url) => {
@@ -1548,6 +1554,7 @@ impl Host {
             return refuse(NoCode::Failed, "Nova was started again meanwhile. Read the page to see how far this got.");
         }
         let done = self.on_page(thing, proof, (id, id), &page, PageWant::Run { program, folder }).await?;
+        self.read_there(thing, &done.read);
         Ok(ran(&format!("page {}", title(&page)), done))
     }
 
@@ -2977,6 +2984,8 @@ impl Host {
                             w.took_answer(id, last)?;
                             w.keep::<Option<nova_model::RunId>>(GAVE, id.0, None)?;
                         }
+                        let from = upon.unwrap_or(thing);
+                        crate::sources::carried(w, from, thing, &answer)?;
                         Some(Held::Came(answer))
                     }
                     Some(wait) if late || !wait.held => {
@@ -4643,6 +4652,8 @@ fn bring(w: &mut Write, thing: ThingId, all: Vec<(Wait, Option<Answered>)>) -> R
             hops = hops.max(w.chain(upon)?.hops + 1);
         }
         answers.extend(answer);
+        let text = wait.answer.as_deref().unwrap_or_default();
+        crate::sources::carried(w, wait.upon.unwrap_or(thing), thing, text)?;
         texts.extend(wait.answer);
         w.keep::<Option<nova_model::RunId>>(GAVE, wait.id.0, None)?;
         w.end_wait(wait.id)?;

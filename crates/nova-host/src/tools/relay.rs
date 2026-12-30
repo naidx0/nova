@@ -5,6 +5,7 @@ use super::{afar, *};
 use nova_model::{
     Call, HostId, Plan, Relay,
     parts::{Is, Part, Parts},
+    sources::Read,
 };
 use serde::{Deserialize, Serialize};
 
@@ -174,6 +175,7 @@ pub fn goes_on(
         w.set_chain(new, Chain { by: Some(me.id), depth: chain.depth + 1, hops: chain.hops + 1 })?;
     }
     foreign::sees(w, new, thing)?;
+    crate::sources::carried(w, thing, me.id, "")?;
     w.change_thing(new, |it| it.relay = relay)?;
     w.change_thing(thing, |it| it.relay.to = Some(new))?;
 
@@ -199,6 +201,18 @@ pub fn goes_on(
         w.change_thing(id, |it| it.settled = false)?;
     }
     Ok(orders)
+}
+
+/// The turn of one that was stopped ends there after another one took over. Of all that comes with that only the pages count
+/// that it had read before: they stand behind the parts that it finished.
+pub(super) fn had_read(w: &mut Write, thing: ThingId, read: &Read, on: &str) -> Result<()> {
+    let Some(old) = w.thing(thing)? else { return Ok(()) };
+    let (Some(new), Some(to)) = (old.relay.to.map_or(Ok(None), |it| w.thing(it))?, old.from) else { return Ok(()) };
+    let mut read = read.clone();
+    read.pages.retain(|it| it.at <= new.made);
+    read.against.retain(|two| two.iter().all(|n| read.pages.iter().any(|it| it.n == *n)));
+    crate::sources::comes(w, thing, &mut read, on)?;
+    crate::sources::carried(w, thing, to, "")
 }
 
 /// It worked with files or commands, so its work is nothing without the folder.
@@ -303,7 +317,7 @@ fn ends(w: &mut Write, host: &Host, old: &Thing, name: &str) -> Result<Vec<(Thin
         }
         it.without = it.fares(0) != nova_model::Fares::Done;
     })?;
-    afar::stays_as(w, thing)?;
+    afar::stays_as(w, thing, old.busy())?;
     for to in others {
         orders.extend(come(w, to)?.into_iter().map(|item| (to, Order::Steer(item))));
     }

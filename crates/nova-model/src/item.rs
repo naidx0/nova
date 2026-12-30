@@ -574,6 +574,9 @@ pub struct Ended {
     /// What the person could say next, when its program had an idea. It comes a moment later than the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offers: Option<String>,
+    /// Which pages were read for it, and which could not be, as Nova wrote it down. An older window passes over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<Box<crate::sources::Read>>,
 }
 
 /// A server of this computer that shows pages, by its port: `localhost` and `127.0.0.1` are the same one.

@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use nova_model::sources::Seen;
 use serde_json::Value;
 
 use crate::log::Log;
@@ -152,6 +153,8 @@ pub struct Board {
     pub lines: Vec<String>,
     pub pictures: Vec<String>,
     pub shot: Option<String>,
+    /// The pages of the web that the program read, each once.
+    pub read: Vec<((u64, String), Seen)>,
     /// Whether one signs in on a page that it made a picture of. `None`: it made none.
     pub sign_in: Option<bool>,
     /// What the program did to the page so far, and what it is at now.
@@ -172,6 +175,7 @@ impl Board {
         self.lines.clear();
         self.did = Default::default();
         self.pictures.clear();
+        self.read.clear();
         self.sign_in = None;
         fresh
     }

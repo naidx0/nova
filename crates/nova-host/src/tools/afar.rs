@@ -100,6 +100,9 @@ struct Far {
     /// Why it did not get the model that was asked for last.
     #[serde(default)]
     same: Option<String>,
+    /// It was stopped while it worked there, and another one goes on. That computer is heard until it says that it ended.
+    #[serde(default)]
+    ends: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -772,6 +775,7 @@ pub(super) fn says_home(
     if when == Hurry::Instead || text.trim().is_empty() {
         return refuse(NoCode::Invalid, "It started you. You can tell it something, but not stop it.");
     }
+    crate::sources::carried(w, me.thing.id, it.by, text)?;
     if text.len() > crate::turn::LONG {
         return refuse(NoCode::Invalid, "This is too long to send. Put it in a file and name that.");
     }
@@ -976,13 +980,31 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
         w.set_chain(to, Chain { hops: says.hops, ..w.chain(to)? })?;
     }
     let mut talks = BTreeSet::new();
-    for item in news.items {
+    for mut item in news.items {
         let own = w.item(item.id)?.is_none_or(|old| old.thing == item.thing);
-        if own && mine(w, item.thing)?.is_some() {
+        if let Body::Ended(end) = &mut item.body
+            && let Some(read) = &mut end.read
+            && let Some(it) = there(w, item.thing)?
+        {
+            relay::had_read(w, item.thing, read, &called(&it.on))?;
+        }
+        if own && let Some(it) = mine(w, item.thing)? {
             if matches!(item.body, Body::Plan(_) | Body::Ended(_)) {
                 talks.insert(item.thing);
             }
+            if let Body::Ended(end) = &mut item.body
+                && let Some(read) = &mut end.read
+            {
+                crate::sources::comes(w, item.thing, read, &called(&it.on))?;
+            }
             w.put_item(item)?;
+        }
+    }
+    // Its items came before its row.
+    let ended = news.things.iter().filter(|it| !it.busy()).map(|it| it.id).chain(news.unknown.iter().copied());
+    for thing in ended {
+        if let Some(it) = there(w, thing)?.filter(|it| it.ends) {
+            keeps(w, thing, &Far { ends: false, ..it })?;
         }
     }
     for row in news.things {
@@ -1405,7 +1427,8 @@ impl Host {
 
 /// Something can come of it without being asked for.
 fn listens(w: &Write, thing: ThingId, far: &Far) -> Result<bool> {
-    Ok(w.thing(thing)?.is_some_and(|it| !(it.settled || far.along) || it.busy()))
+    let ends = far.ends && shut(far).is_none();
+    Ok(ends || w.thing(thing)?.is_some_and(|it| !(it.settled || far.along) || it.busy()))
 }
 
 /// Changes what is kept of all that work there. `change` gives nothing where nothing is different.
@@ -2999,10 +3022,11 @@ pub fn place(on: Option<&On>) -> Option<String> {
 }
 
 /// It was stopped, and another one goes on. Its row stays as it stands now, and its own copy there is where that says.
-pub(super) fn stays_as(w: &mut Write, thing: ThingId) -> Result<()> {
+/// `busy`: it worked until now.
+pub(super) fn stays_as(w: &mut Write, thing: ThingId, busy: bool) -> Result<()> {
     let (Some(it), Some(row)) = (far(w, thing)?, w.thing(thing)?) else { return Ok(()) };
     let copy = it.row.as_ref().and_then(|it| it.copy.clone());
-    keeps(w, thing, &Far { row: Some(Thing { copy, ..row }), ..it })
+    keeps(w, thing, &Far { row: Some(Thing { copy, ..row }), ends: busy && it.begun, ..it })
 }
 
 /// Its own copy of the project, on that computer.
@@ -3079,6 +3103,7 @@ fn stands_there(w: &mut Write, home: &Home, it: &Begin) -> Result<()> {
         never: false,
         unknown: false,
         same: None,
+        ends: false,
     };
     w.keep(FAR, it.new.0, Some(&far))?;
     w.put_thing(there)?;

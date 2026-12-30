@@ -11,6 +11,9 @@ use std::time::Duration;
 mod heavy;
 
 const DROP: &str = "(wait)";
+/// Enough that it can be known again.
+pub const FERRY: &str = "The ferry over the harbour leaves every 20 minutes from the old pier. On Sundays it does not run after \
+    eight in the evening. A ticket for one person costs 4 euros and is sold on board.";
 
 /// What a site asks before it offers a passkey, and it tells what it heard.
 const ASKS_KEYS: &str = "<script>(async()=>{const P=PublicKeyCredential,C=navigator.credentials,all=P.getClientCapabilities?await P.getClientCapabilities():{};const here=[await P.isUserVerifyingPlatformAuthenticatorAvailable(),await P.isConditionalMediationAvailable()];const yes=Object.keys(all).filter(k=>all[k]&&/passkey|conditional|hybrid|platform/i.test(k));fetch(`/passkeys-${who}?asks=${[typeof C.get,typeof C.create]}&here=${here}&yes=${yes.join()||'none'}`)})()</script>";
@@ -168,6 +171,11 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             "<h1>Thank you, {}</h1><p>Number <b id=number>4711</b> to {} in {} on {}, terms {}</p>",
             field(body, "name"), field(body, "mail"), field(body, "country"), field(body, "day"), field(body, "terms"),
         )),
+        "/ferry" => page(&format!(
+            r#"<link rel=canonical href="/first"><meta property="article:published_time" content="2026-05-14T10:00:00Z"><nav>Home</nav><main>{FERRY}</main>"#
+        )),
+        "/gone/ferry" => page(FERRY),
+        "/club" => page("<h1>Members</h1><form>Name <input autocomplete=username> Password <input type=password></form>"),
         "/drips" => page(&format!("<h1>The beginning</h1>{DROP}<h2>The end</h2>")),
         "/slow" => {
             std::thread::sleep(Duration::from_millis(1500));
