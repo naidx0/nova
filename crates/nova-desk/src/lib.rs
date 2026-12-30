@@ -75,6 +75,7 @@ pub mod there;
 pub mod through;
 mod turns;
 mod usage;
+mod uses;
 mod waits;
 pub mod went;
 pub mod words;
@@ -607,6 +608,7 @@ pub struct Desk {
     boxes: HashMap<ThingId, drafts::Boxed>,
     /// Boxes to look at with the next `take`.
     unsent: BTreeSet<Uuid>,
+    used: uses::Used,
 }
 
 /// The first line of a computer's piece. A row stands on each line after it.
@@ -708,6 +710,8 @@ impl Desk {
                 serde_json::from_slice(&bytes).map(|stars| desk.stars = stars).is_ok()
             } else if name == control::PIECE {
                 desk.away_was(&bytes)
+            } else if name == uses::PIECE {
+                desk.read_uses(&bytes)
             } else if name == went::WENT {
                 desk.read_went(&bytes)
             } else if name.starts_with("came-") {
@@ -1175,6 +1179,7 @@ impl Desk {
         // Even a partial list can have removed a thread. Only now can its draft enter the inbox.
         self.stale = true;
         self.drafts_listed(h);
+        self.tell_all_uses(h);
         self.gives_again(h);
         self.list_in();
         if self.focus {
@@ -3339,6 +3344,7 @@ impl Desk {
 
     /// The person is near the first row.
     pub fn scrolled_up(&mut self, thing: ThingId) {
+        self.uses(thing);
         let Some(h) = self.host_of(thing.0).filter(|h| self.hosts[*h].reach == Reach::Here) else { return };
         let ready = |c: &Chat| c.thing == thing && c.loaded() && c.older() && !c.paging;
         let Some(at) = self.chats.iter().position(ready) else { return };
@@ -3559,6 +3565,7 @@ impl Desk {
     pub fn leave(&mut self) {
         self.goes();
         self.write_drafts(true);
+        self.tell_uses(true);
         self.writes_came();
         (0..self.hosts.len()).for_each(|h| self.keep_host(h));
     }
@@ -3600,6 +3607,7 @@ impl Desk {
             }
         }
         self.write_drafts(false);
+        self.tell_uses(false);
         let typing = std::mem::take(&mut self.typing);
         typing.into_iter().for_each(|about| self.keep_slip(about, false));
         self.look_at_letters();

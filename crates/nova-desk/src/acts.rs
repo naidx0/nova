@@ -382,6 +382,7 @@ impl Desk {
     /// The same from a box, which knows where the caret stood after it.
     pub fn typed_at(&mut self, thing: ThingId, text: &str, caret: Option<usize>) {
         self.begins_to_type(thing);
+        self.uses(thing);
         self.escape_over(Some(thing));
         let new = self.thing(thing).is_none();
         let answers: Vec<_> =

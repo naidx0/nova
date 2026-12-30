@@ -24,6 +24,7 @@ impl Desk {
     /// With each press and key, and when the window comes to the front: whoever sits there may have Nova's talk before them.
     /// A window that is only open says nothing about that.
     pub fn somebody_is_here(&mut self) {
+        self.uses_what_is_seen();
         let Some(nova) = self.nova().filter(|it| self.focus && self.in_sight().contains(&View::Thing(*it))) else {
             return;
         };

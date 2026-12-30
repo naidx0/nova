@@ -1,44 +1,97 @@
-//! When a session was used last, as the windows tell it. Nobody writes it down yet.
+//! When a session was used last, as the windows tell it. It is written down, so that a start does not make it anew, and
+//! counted by the clock of this computer only.
 
+use crate::Host;
 use nova_model::{Ms, Thing, ThingId, Uses};
-use nova_store::{Result, Write};
+use nova_store::{Keep, Result, Write};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
+use uuid::Uuid;
 
+/// Under these names the store keeps when the person had a thing in hand, since when that is counted, and where words lie
+/// that only one window has.
 const USED: &str = "uses";
 const COUNTS: &str = "uses-since";
+const ONLY_THERE: &str = "only-there";
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 struct Use {
     at: Ms,
+    /// The clock was put back, and up to this time still to come all of it counted as the moment when that was seen.
+    #[serde(default)]
+    ahead: Ms,
 }
 
-pub fn note(_: &mut Write, _: &Uses) -> Result<()> {
-    Ok(())
+fn used(w: &Write, thing: ThingId) -> Result<Use> {
+    Ok(w.kept(USED, thing.0)?.unwrap_or_default())
 }
 
-pub fn only_there(_: &Write) -> Result<HashSet<ThingId>> {
-    Ok(HashSet::new())
+/// What a window says of itself.
+pub fn note(w: &mut Write, it: &Uses) -> Result<()> {
+    for (thing, ago) in &it.things {
+        if w.thing(*thing)?.is_none() {
+            continue;
+        }
+        let (at, was) = (w.now - (*ago).max(0), used(w, *thing)?);
+        if at > was.at || was.at > w.now {
+            w.keep(USED, thing.0, Some(&Use { at, ..was }))?;
+        }
+    }
+    w.keep(ONLY_THERE, it.window, Some(&it.only_here).filter(|it| !it.is_empty()))
 }
 
-pub fn looked_at(_: &Write, _: &Thing) -> Result<bool> {
-    Ok(false)
+/// Where words of the person lie that this computer does not have, also in a window that is shut.
+pub fn only_there(w: &Write) -> Result<HashSet<ThingId>> {
+    Ok(w.all_kept::<Vec<ThingId>>(ONLY_THERE)?.into_iter().flat_map(|it| it.1).collect())
 }
 
-pub fn count_anew(_: &mut Write, _: ThingId) -> Result<()> {
-    Ok(())
+/// Whether the person had it before them since the last thing that happened in it.
+pub fn looked_at(w: &Write, it: &Thing) -> Result<bool> {
+    Ok(w.kept::<Use>(USED, it.id.0)?.is_some_and(|is| (it.touched..=w.now).contains(&is.at)))
 }
 
-pub fn last(_: &mut Write, _: ThingId, all: &[Thing]) -> Result<Ms> {
-    Ok(all.iter().map(|it| it.touched).max().unwrap_or(0))
+/// Nobody can tell what was used until now: this version is new here, or a window is there that does not say it.
+pub fn count_anew(w: &mut Write, nova: ThingId) -> Result<()> {
+    let now = w.now;
+    w.keep(COUNTS, nova.0, Some(&now))
+}
+
+/// When one of these was used last. What lies in a time still to come counts as now, and that only once.
+pub fn last(w: &mut Write, nova: ThingId, all: &[Thing]) -> Result<Ms> {
+    let since = w.kept::<Ms>(COUNTS, nova.0)?.filter(|it| *it <= w.now);
+    if since.is_none() {
+        count_anew(w, nova)?;
+    }
+    let mut last = since.unwrap_or(w.now);
+    for it in all {
+        let mut is = used(w, it.id)?;
+        let far = it.touched.max(is.at);
+        if far > w.now && far != is.ahead {
+            is = Use { at: w.now, ahead: far };
+            w.keep(USED, it.id.0, Some(&is))?;
+        }
+        last = [it.touched, is.at].into_iter().filter(|at| *at <= w.now).fold(last, Ms::max);
+    }
+    Ok(last)
+}
+
+impl Host {
+    pub fn used_in(self: &Arc<Self>, window: u64, it: &Uses) {
+        let mut core = self.core();
+        let Some(from) = core.windows.get_mut(&window) else { return };
+        from.tells_uses = true;
+        // A full disk, say. Then the next minute tells it again, or this counts for less than it could.
+        if let Ok(((), news)) = core.store.write(Keep::Soon, |w| note(w, it)) {
+            self.after(&mut core, news);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use nova_model::{Kind, WorkspaceId};
-    use nova_store::{Keep, Store};
-    use uuid::Uuid;
+    use nova_store::Store;
 
     const HOUR: Ms = 3_600_000;
 

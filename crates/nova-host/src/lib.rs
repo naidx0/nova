@@ -409,6 +409,8 @@ struct Window {
     /// What may not go away there by itself, and the pages that the person took over. None: it never said the first.
     keeps: Option<Vec<ThingId>>,
     yours: Vec<ThingId>,
+    /// It says what the person uses there. One from before that does not, and then nobody knows.
+    tells_uses: bool,
     /// When the person last said something there.
     said: Ms,
     /// It shows how busy this computer is.
@@ -878,6 +880,7 @@ async fn listen(
         pages: vec![],
         keeps: None,
         yours: vec![],
+        tells_uses: false,
         said: 0,
         busy: false,
         offers: false,
@@ -1257,7 +1260,7 @@ impl Host {
             }
             Up::Offers(offers) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.offers = offers),
             Up::Soon(soon) => self.soon(id, soon),
-            Up::Uses(_) => {}
+            Up::Uses(uses) => self.used_in(id, &uses),
             Up::Prints(prints) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.quiet = !prints),
             Up::Hello { .. } => {}
         }

@@ -680,6 +680,7 @@ impl Desk {
         self.drafts_due()
             .into_iter()
             .chain(held)
+            .chain(self.uses_due())
             .chain(self.edits_due())
             .chain(self.escape_due())
             .chain(self.lets_go_next())
