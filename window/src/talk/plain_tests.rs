@@ -876,7 +876,8 @@ fn reader_own_activity_ends_with_its_engine() {
     s.until("it reads", |s| s.says(".typing").contains(SHORT));
     s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Bye { words: "It ended".into() }));
     s.run(900.0);
-    println!("READER gone: {:?}, {:?}, light {:?}", s.says(".typing"), s.says(".talk-now"), crate::clock::runs(&s.window.ui).is_some());
+    let [bubble, over, light] = [s.says(".typing"), s.says(".box-above"), format!("{:?}", crate::clock::runs(&s.window.ui).is_some())];
+    assert!(bubble.is_empty(), "bubble {bubble:?}, over the box {over:?}, light {light}");
 }
 
 /// Of the second reader: one reads further up while steps, words and steps again come. Nothing under the eye moves.
@@ -928,6 +929,11 @@ fn reader_own_activity_makes_no_room_between_the_last_words_and_the_end() {
     holds(&mut s, [mine("Look"), words(long.clone())]);
     let mut ways = vec![];
     for _ in 0..12 {
+        s.frame();
+        ways.push(painted(&s, last(&s))[1] - stood);
+    }
+    holds(&mut s, [mine("Look"), Body::Words { text: long.clone(), done: false }]);
+    for _ in 0..30 {
         s.frame();
         ways.push(painted(&s, last(&s))[1] - stood);
     }
