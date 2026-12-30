@@ -258,6 +258,24 @@ async fn in_an_hour_of_rest_goes_what_a_killed_nova_left() {
     assert!(new.iter().all(|it| it.exists()), "somebody may still need one of {new:?}");
 }
 
+/// Each state of each file that an agent changed was kept for ever. `nova-changes` says which of them somebody can still ask for.
+#[tokio::test]
+async fn in_an_hour_of_rest_goes_a_state_of_a_file_that_no_turn_remembers() {
+    let mut it = Rest::new().await;
+    let one = |folder: &str, days: u64| {
+        let at =
+            it.folder.path().join("changes/one/objects").join(folder).join("0123456789abcdef0123456789abcdef012345");
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, "a state").unwrap();
+        let then = std::time::SystemTime::now() - Duration::from_secs(days * 24 * 3_600);
+        std::fs::File::options().write(true).open(&at).unwrap().set_modified(then).unwrap();
+        at
+    };
+    let (old, young) = (one("ab", 15), one("cd", 13));
+    it.hour().await;
+    assert!(!old.exists() && young.exists());
+}
+
 /// By its number, as anybody on this computer can.
 fn ends(program: &str) {
     let done = if cfg!(windows) {

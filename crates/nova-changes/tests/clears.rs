@@ -1,0 +1,382 @@
+//! Nova keeps each state of a changed file as a copy of its own. Here: which of them go, and that nothing goes that anybody can
+//! still ask for.
+#![allow(clippy::unwrap_used)]
+
+use crate::world;
+
+use nova_changes::{Book, Shelf};
+use nova_model::{RunId, changes::*};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+use world::*;
+
+struct Kept {
+    w: World,
+    shelf: Shelf,
+    book: Arc<Book>,
+}
+
+impl Kept {
+    fn new() -> Self {
+        Self::of(World::new())
+    }
+
+    fn of(w: World) -> Self {
+        // Not the shelf of the world's own book: two of them know a folder twice, as an engine never does.
+        let shelf = shelf(&w.room.path().join("other"), None);
+        let book = shelf.book(&w.root).unwrap();
+        Self { w, shelf, book }
+    }
+
+    fn turn(&self, path: &str, text: impl AsRef<[u8]>) -> RunId {
+        let run = RunId::new();
+        self.book.begins(self.w.thing, run).unwrap();
+        self.w.write(path, text);
+        self.book.step(run, None, Some(&self.w.root.join(path)), "so").unwrap();
+        self.book.ends(run).unwrap();
+        run
+    }
+
+    /// The folder that Nova has for the project, and not that of a copy.
+    fn own(&self) -> PathBuf {
+        let all = fs::read_dir(self.w.room.path().join("other/nova")).unwrap().map(|it| it.unwrap().path());
+        all.into_iter().find(|it| it.join("objects").is_dir()).unwrap()
+    }
+
+    fn files(&self) -> Vec<PathBuf> {
+        let folders = fs::read_dir(self.own().join("objects")).unwrap().map(|it| it.unwrap().path());
+        let folders = folders.filter(|it| it.file_name().is_some_and(|it| it != "info"));
+        folders.flat_map(|it| fs::read_dir(it).unwrap().map(|it| it.unwrap().path())).collect()
+    }
+
+    fn size(&self) -> u64 {
+        self.files().iter().map(|it| fs::metadata(it).unwrap().len()).sum()
+    }
+
+    /// Weeks later, and Nova was started anew meanwhile: with that its book is written whole.
+    fn ages(&self) {
+        shelf(&self.w.room.path().join("other"), None).book(&self.w.root).unwrap().late(RunId::new());
+        ages(&self.own());
+    }
+
+    /// Everything that the books name and that is there, down to the last file of each tree.
+    fn named(&self) -> BTreeSet<String> {
+        let mut all = BTreeSet::new();
+        for own in fs::read_dir(self.w.room.path().join("other/nova")).unwrap() {
+            let Ok(text) = fs::read_to_string(own.unwrap().path().join("state.json")) else { continue };
+            let ids = text.split(|c: char| !c.is_ascii_hexdigit()).filter(|it| it.len() == 40);
+            for id in ids {
+                match self.git(&["cat-file", "-t", id]).trim() {
+                    "" => {}
+                    "tree" => {
+                        all.insert(id.to_owned());
+                        let below = self.git(&["ls-tree", "-r", "-t", id]);
+                        all.extend(below.lines().map(|it| it.split([' ', '\t']).nth(2).unwrap().to_owned()));
+                    }
+                    _ => _ = all.insert(id.to_owned()),
+                }
+            }
+        }
+        all.retain(|id| !self.git(&["cat-file", "-t", id]).is_empty());
+        all
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let mut git = Command::new(nova_changes::find("git").unwrap());
+        git.args(args).current_dir(&self.w.root).env("GIT_OBJECT_DIRECTORY", self.own().join("objects"));
+        String::from_utf8(git.stderr(Stdio::null()).output().unwrap().stdout).unwrap()
+    }
+}
+
+/// A text that packs badly, another one for each number.
+fn text(n: u64, long: usize) -> String {
+    let mut seed = n.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut one = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        format!("{seed:016x}\n")
+    };
+    (0..long / 17).map(|_| one()).collect()
+}
+
+fn there(root: &Path) -> Vec<(PathBuf, u64)> {
+    let (mut all, mut left) = (vec![], vec![root.join(".git")]);
+    while let Some(next) = left.pop() {
+        for it in fs::read_dir(next).unwrap().map(|it| it.unwrap().path()) {
+            if it.is_dir() { left.push(it) } else { all.push((it.clone(), fs::metadata(&it).unwrap().len())) }
+        }
+    }
+    all.sort();
+    all
+}
+
+/// A file of 100 KB that changes in each turn was kept in each of its states for ever. Nova remembers a hundred turns.
+#[test]
+fn what_no_turn_needs_any_more_goes_and_all_that_one_can_still_ask_for_stays() {
+    let it = Kept::new();
+    let runs: Vec<_> = (0..130).map(|n| it.turn("large.txt", text(n, 100_000))).collect();
+    it.ages();
+    let (was, named, theirs) = (it.size(), it.named(), there(&it.w.root));
+    let went = it.shelf.clears(&|| true).unwrap();
+    assert!(it.size() < was * 8 / 10, "{} KB of {} KB are still there", it.size() / 1_000, was / 1_000);
+    assert_eq!(went, was - it.size());
+    assert_eq!(it.named(), named, "something that a turn names");
+    assert_eq!(there(&it.w.root), theirs, "nothing in the person's own git");
+    // The oldest one that is remembered, and a step back.
+    let look = it.book.look(it.w.thing, Span::Job(runs[30]), "").unwrap();
+    let lines = it.book.lines(&look.id, 0, 0, 20_000).unwrap();
+    assert!(lines.iter().any(|it| text(29, 100_000).contains(&it.text)), "how it was before");
+    assert!(it.shelf.clears(&|| true).unwrap() == 0, "nothing is left to clear");
+}
+
+/// It lies in no turn yet, and git does not write it again as long as the file is as it was.
+#[test]
+fn what_nova_saw_last_stays_though_no_turn_names_it() {
+    let it = Kept::new();
+    it.w.write("mine.txt", "of the person\n");
+    it.book.look_ahead();
+    it.ages();
+    it.shelf.clears(&|| true).unwrap();
+    let run = it.turn("mine.txt", "of the agent\n");
+    let look = it.book.look(it.w.thing, Span::Job(run), "").unwrap();
+    let lines = it.book.lines(&look.id, 0, 0, 100).unwrap();
+    assert!(lines.iter().any(|it| it.text == "of the person"), "{lines:?}");
+}
+
+/// A copy keeps what it has in the store of its project.
+#[test]
+fn what_a_copy_needs_stays_and_it_can_still_be_taken_over() {
+    let it = Kept::new();
+    let at = it.w.room.path().join("copies/one");
+    it.w.write("only-here.txt", "in no commit\n");
+    it.shelf.copy(&it.w.root, &at).unwrap();
+    fs::write(at.join("new.txt"), "from the copy\n").unwrap();
+    assert_eq!(it.shelf.changed(&at).unwrap().0, 1);
+    it.ages();
+    let named = it.named();
+    it.shelf.clears(&|| true).unwrap();
+    assert_eq!(it.named(), named);
+    assert!(it.shelf.take(&at, it.w.thing, "one").unwrap().is_empty());
+    assert_eq!(it.w.read("new.txt"), b"from the copy\n");
+    it.book.undo().unwrap();
+    assert!(!it.w.root.join("new.txt").exists());
+}
+
+/// A file of more than 8 MB lies in a pack of its own, and those are the largest.
+#[test]
+fn a_large_file_that_nobody_needs_goes_too() {
+    let it = Kept::new();
+    it.w.write("film.bin", text(1, 9_000_000));
+    it.book.look_ahead();
+    let packs = |it: &Kept| it.files().iter().filter(|it| it.extension().is_some_and(|it| it == "pack")).count();
+    assert_eq!(packs(&it), 1);
+    it.w.write("film.bin", "short\n");
+    it.book.look_ahead();
+    it.ages();
+    assert!(it.shelf.clears(&|| true).unwrap() > 4_000_000);
+    assert_eq!(packs(&it), 0);
+}
+
+#[test]
+fn what_is_new_stays_and_so_does_all_when_the_project_is_not_there() {
+    let it = Kept::new();
+    for n in 0..110 {
+        it.turn("a.txt", text(n, 2_000));
+    }
+    let was = it.size();
+    assert_eq!(it.shelf.clears(&|| true).unwrap(), 0, "it was written a moment ago");
+    it.ages();
+    // On a disk that is not plugged in, say: then nobody knows what the trees have in them.
+    let away = it.w.room.path().join("away");
+    fs::rename(&it.w.root, &away).unwrap();
+    assert_eq!((it.shelf.clears(&|| true).unwrap(), it.size()), (0, was));
+    fs::rename(&away, &it.w.root).unwrap();
+    assert!(it.shelf.clears(&|| true).unwrap() > 0);
+}
+
+/// Nobody has opened it since Nova started. That is where most of it lies.
+#[test]
+fn a_project_that_nobody_opened_since_the_start_is_cleared_too() {
+    for w in [World::new(), World::plain()] {
+        let it = Kept::of(w);
+        for n in 0..120 {
+            it.turn("a.txt", text(n, 20_000));
+        }
+        it.ages();
+        let (was, named) = (it.size(), it.named());
+        let next = shelf(&it.w.room.path().join("other"), None);
+        assert!(next.clears(&|| true).unwrap() > was / 20);
+        assert_eq!(it.named(), named);
+    }
+}
+
+/// Half of a book says nothing of what the other half named.
+/// Which files are the memory of a project may change with each version of Nova. Whatever lies there and names a state keeps it.
+#[test]
+fn what_any_file_of_the_project_names_stays() {
+    let k = Kept::new();
+    let first = text(1, 400);
+    k.turn("a.txt", &first);
+    fs::write(k.w.room.path().join("first"), &first).unwrap();
+    let id = k.git(&["hash-object", "--no-filters", &k.w.room.path().join("first").display().to_string()]);
+    let id = id.trim();
+    (2..=102).for_each(|n| _ = k.turn("a.txt", text(n, 400)));
+    let there = || k.files().iter().any(|it| it.ends_with(format!("{}/{}", &id[..2], &id[2..])));
+    assert!(there());
+    let lines = k.own().join("more.jsonl");
+    fs::write(&lines, format!("{{\"note\":{{\"step\":{{\"was\":\"{id}\"}}}}}}\n{{\"note\":{{\"st")).unwrap();
+    k.ages();
+    assert!(k.shelf.clears(&|| true).unwrap() > 0);
+    assert!(there(), "a line beside the book names it");
+    fs::remove_file(lines).unwrap();
+    k.ages();
+    k.shelf.clears(&|| true).unwrap();
+    assert!(!there());
+}
+
+#[test]
+fn where_something_is_damaged_or_cannot_be_read_all_of_it_stays() {
+    let it = Kept::new();
+    let at = it.w.room.path().join("copies/one");
+    it.shelf.copy(&it.w.root, &at).unwrap();
+    for n in 0..110 {
+        it.turn("a.txt", text(n, 2_000));
+    }
+    it.ages();
+    let (own, was) = (it.own(), it.size());
+    let homes = fs::read_dir(it.w.room.path().join("other/nova")).unwrap().map(|it| it.unwrap().path());
+    let copy = homes.into_iter().find(|it| it.is_dir() && *it != own).unwrap();
+    // As the next engine finds it, which has no book open.
+    let clears = || shelf(&it.w.room.path().join("other"), None).clears(&|| true).unwrap();
+    for book in [&own, &copy] {
+        let file = book.join("state.json");
+        let whole = fs::read(&file).unwrap();
+        fs::write(&file, &whole[..whole.len() / 2]).unwrap();
+        assert_eq!((clears(), it.size()), (0, was), "half of {}", file.display());
+        fs::write(&file, &whole).unwrap();
+        fs::write(book.join("state.broken.json"), "{").unwrap();
+        assert_eq!((clears(), it.size()), (0, was), "one was put aside in {}", book.display());
+        fs::remove_file(book.join("state.broken.json")).unwrap();
+        // No file at all, but something with its name.
+        fs::rename(&file, book.join("away")).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert_eq!((clears(), it.size()), (0, was), "{} cannot be read", file.display());
+        fs::remove_dir(&file).unwrap();
+        fs::rename(book.join("away"), &file).unwrap();
+    }
+    assert!(clears() > 0);
+}
+
+/// Somebody begins to work, or the computer goes off.
+#[test]
+fn it_stops_at_once_and_what_it_left_half_done_is_done_the_next_time() {
+    let it = Kept::new();
+    it.w.write("film.bin", text(1, 9_000_000));
+    it.book.look_ahead();
+    fs::remove_file(it.w.root.join("film.bin")).unwrap();
+    for n in 0..110 {
+        it.turn("a.txt", text(n, 2_000));
+    }
+    it.ages();
+    let named = it.named();
+    assert_eq!(it.shelf.clears(&|| false).unwrap(), 0);
+    for many in [3_usize, 5, 9] {
+        let (left, was) = (std::cell::Cell::new(many), it.files().len());
+        let rests = || left.replace(left.get().saturating_sub(1)) > 0;
+        it.shelf.clears(&rests).unwrap();
+        assert!(was - it.files().len() <= many + 2, "{} went", was - it.files().len());
+        assert_eq!(it.named(), named);
+    }
+    // The pack is gone, and its list is still there.
+    if let Some(pack) = it.files().into_iter().find(|it| it.extension().is_some_and(|it| it == "pack")) {
+        fs::remove_file(pack).unwrap();
+    }
+    assert!(it.shelf.clears(&|| true).unwrap() > 0);
+    assert_eq!(it.named(), named);
+    let left = it.files().into_iter().filter(|it| it.extension().is_some());
+    assert_eq!(left.collect::<Vec<_>>(), Vec::<PathBuf>::new());
+    assert!(it.git(&["count-objects", "-v"]).contains("garbage: 0"));
+}
+
+/// What a goal says was good is asked for again when a round made it worse, which can be weeks later.
+#[test]
+fn a_goal_can_go_back_to_what_was_good_weeks_ago() {
+    let it = Kept::new();
+    let at = it.w.room.path().join("copies/goal");
+    it.shelf.copy(&it.w.root, &at).unwrap();
+    it.shelf.since(&at, None, &["a.txt".into()]).unwrap();
+    fs::write(at.join("a.txt"), text(7, 2_000)).unwrap();
+    let (good, _) = it.shelf.since(&at, None, &[]).unwrap();
+    for n in 10..20 {
+        fs::write(at.join("a.txt"), text(n, 2_000)).unwrap();
+        it.shelf.changed(&at).unwrap();
+    }
+    it.ages();
+    assert!(it.shelf.clears(&|| true).unwrap() > 0);
+    it.shelf.back(&at, &good).unwrap();
+    assert_eq!(fs::read_to_string(at.join("a.txt")).unwrap(), text(7, 2_000));
+}
+
+/// How large it was after a year and is after the clearing. Twelve turns a day on 250 days in a project that is this crate, each
+/// with three changes. `cargo nextest run -p nova-changes --run-ignored all --no-capture -E 'test(a_year)'`, some minutes.
+#[test]
+#[ignore = "a measurement"]
+fn a_year() {
+    let days: u64 = std::env::var("NOVA_DAYS").ok().map_or(250, |it| it.parse().unwrap());
+    let it = Kept::new();
+    let src = fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap().map(|it| it.unwrap().path());
+    let mut files: Vec<_> =
+        src.map(|it| (it.file_name().unwrap().to_owned(), fs::read_to_string(it).unwrap())).collect();
+    files.sort();
+    let mut n = 0;
+    for day in 0..days {
+        for _ in 0..12 {
+            let run = RunId::new();
+            it.book.begins(it.w.thing, run).unwrap();
+            for _ in 0..3 {
+                n += 1;
+                let many = files.len();
+                let (name, text) = &mut files[n * 7 % many];
+                let at = text.match_indices('\n').nth(n * 13 % text.lines().count()).unwrap().0;
+                text.insert_str(at, &format!("\n    // change {n}"));
+                it.w.write(name.to_str().unwrap(), &*text);
+                it.book.step(run, None, Some(&it.w.root.join(&*name)), "so").unwrap();
+            }
+            it.book.ends(run).unwrap();
+        }
+        // What was new today is as old as that day.
+        let then = SystemTime::now() - Duration::from_secs((days - day) * 365 / 250 * 24 * 3_600);
+        for file in it.files() {
+            if fs::metadata(&file)
+                .unwrap()
+                .modified()
+                .unwrap()
+                .elapsed()
+                .is_ok_and(|age| age < Duration::from_secs(3_600))
+            {
+                let mut may = fs::metadata(&file).unwrap().permissions();
+                #[expect(clippy::permissions_set_readonly_false, reason = "a file of this test")]
+                may.set_readonly(false);
+                fs::set_permissions(&file, may).unwrap();
+                fs::File::options().write(true).open(&file).unwrap().set_modified(then).unwrap();
+            }
+        }
+    }
+    let (was, many, began) = (it.size(), it.files().len(), std::time::Instant::now());
+    it.shelf.clears(&|| true).unwrap();
+    println!(
+        "{} turns: {many} files, {} MB. After the clearing {} files, {} MB, in {} ms",
+        days * 12,
+        was / 1_000_000,
+        it.files().len(),
+        it.size() / 1_000_000,
+        began.elapsed().as_millis()
+    );
+}

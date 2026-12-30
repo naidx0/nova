@@ -7,6 +7,7 @@
 
 mod act;
 mod both;
+mod clear;
 mod copy;
 mod edit;
 mod git;
