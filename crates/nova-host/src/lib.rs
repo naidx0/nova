@@ -1206,8 +1206,8 @@ impl Host {
                     (rev, rows) = guest.rows(&rows);
                 }
                 let mut anew = since == 0 && half.is_none();
-                // Below that the list is not longer than a few parts.
-                if anew && !guest && rows.len() > 600 {
+                // One of a single part has them all at once.
+                if anew && !guest && rows.len() > BATCH {
                     say_rows(line, since, since, newest(&rows), true);
                     anew = false;
                 }
