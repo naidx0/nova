@@ -463,7 +463,7 @@ fn end_turn(
         w.put_item(item)?;
     }
     let came = words::came_of(w, thing, Some(turn.run), &ended)?;
-    let why = ended.why.clone();
+    let (why, model) = (ended.why.clone(), ended.model.clone());
     let last = w.add(thing, ItemId::new(), Some(turn.run), Body::Ended(ended))?.n;
     let (resume, _) = w.talk(thing, &turn.agent)?;
     w.set_talk(thing, &turn.agent, resume.as_deref(), last)?;
@@ -502,8 +502,8 @@ fn end_turn(
     let prompt = prompt.filter(|(_, run, pick)| *run == turn.run && pick.agent == turn.agent);
     match why {
         Why::Done => {
-            let model = prompt.and_then(|(_, _, pick)| pick.model.as_deref());
-            decisions::went_well(w, &turn.agent, model, turn.at)
+            let model = prompt.and_then(|(_, _, pick)| pick.model.clone()).or(model);
+            decisions::went_well(w, &turn.agent, model.as_deref(), turn.at)
         }
         Why::Stopped => Ok(()),
         why if rests => decisions::stopped(w, id, &turn, &why, prompt.map(|(id, _, pick)| (id, pick))),
