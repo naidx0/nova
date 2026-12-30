@@ -504,7 +504,7 @@ fn said(desk: &Desk, thread: ThingId, item: ItemId) -> Option<(bool, bool, bool)
 
 /// Whether this is a message of an agent that nobody heard yet.
 fn cancels(desk: &Desk, thread: ThingId, item: ItemId) -> bool {
-    desk.talk(thread).rev().any(|row| matches!(&row.is, Is::Passed { all, .. } if all.iter().any(|it| it.id == item && it.to == thread && it.cancels())))
+    desk.talk(thread).rev().any(|row| matches!(&row.is, Is::Passed { all, .. } if all.iter().flat_map(|it| &it.late).any(|it| it.id == item && it.to == thread)))
 }
 
 /// All that agents said to each other in the work of this session, the oldest first, as far as it is here.

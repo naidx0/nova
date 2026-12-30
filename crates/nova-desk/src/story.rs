@@ -162,7 +162,7 @@ impl Chat {
     /// All rows of what was put away in `it`, in their order.
     pub(crate) fn story(&self, it: &Away) -> Vec<Told> {
         let all = (it.first..=it.last).filter_map(|n| self.at(n));
-        let all: Vec<_> = all.filter(|i| !is_blank(i) && !self.is_told(i)).collect();
+        let all: Vec<_> = all.filter(|i| !is_blank(i) && !self.is_told(i) && !self.is_letter(i)).collect();
         let is_in = |i: &Item| self.is_away(i.n, it) && !decided(i);
         let wrong = &self.wrong;
         let mut chapters: Vec<Vec<&Item>> = vec![vec![]];

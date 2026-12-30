@@ -40,7 +40,7 @@ const FIRST: [Way; 5] = [
     Way { id: "way-later", to: To::Later, name: "Later", icon: Icon::Clock },
 ];
 const KEPT: [Way; 2] = [
-    Way { id: "came-memory", to: To::Kept(Only::Memory), name: "Memory", icon: Icon::Brain },
+    Way { id: "came-memory", to: To::Kept(Only::Memory), name: "Memory", icon: Icon::Memories },
     Way { id: "came-library", to: To::Kept(Only::Library), name: "Library", icon: Icon::Folder },
 ];
 

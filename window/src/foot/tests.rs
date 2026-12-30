@@ -1622,9 +1622,21 @@ fn what_fills_the_context_opens_over_its_number() {
             (number[0] + number[2] - more[0] - more[2]).abs() < 9.0 && more[1] + more[3] <= number[1],
             "{more:?} over {number:?} at {wide}"
         );
+        assert!(!s.says(".foot-more").contains("Shortened"), "nobody did that");
         s.key(stencil_ui::Key::Escape, Default::default());
         s.run(300.0);
     }
+    // Its talk no longer says that the agent made its memory shorter, so it stands here.
+    let run = Some(nova_model::RunId::new());
+    let body = nova_model::Body::Note(nova_model::SHORTENED.into());
+    let at = crate::nova::now() - 5 * 60_000;
+    let note = nova_model::Item { id: nova_model::ItemId::new(), thing, n: 1, rev: 90, at, run, stands: None, body };
+    let down = nova_model::Down::Items { thing, rev: 90, items: vec![note], older: Some(false), anew: true };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+    s.run(200.0);
+    s.press_with(s.one(&format!("#says-context-{thing}")), stencil_ui::PointerButton::Primary);
+    s.run(300.0);
+    assert!(s.each(".foot-fills").iter().any(|it| it.starts_with("Shortened5")), "{:?}", s.each(".foot-fills"));
 }
 
 /// Long names give way, and how full the context is stays. In the foot the memory of the computer goes first.

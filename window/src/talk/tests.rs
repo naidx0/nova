@@ -3107,7 +3107,7 @@ fn a_row_is_never_wider_than_the_talk_and_its_count_is_whole() {
     assert!(wide.iter().all(|it| (it - wide[0]).abs() < 0.6), "cut: {wide:?}");
 }
 
-/// What another agent sends is one line, with whose it is and its beginning, and a press shows all of it.
+/// What another agent sends is one line, with whose it is and its beginning, and a press on how much it is shows all of it.
 #[test]
 fn a_message_of_another_agent_is_one_line_and_opens() {
     let mut s = talk("say The first one");
@@ -3134,7 +3134,7 @@ fn a_message_of_another_agent_is_one_line_and_opens() {
     let line = s.one(".row-hops .work-line");
     let says = s.window.ui.text_content(line);
     assert!(
-        says.contains("From ") && says.contains("Line 1 of what it found out") && !says.contains("Line 2"),
+        says.contains("The first one") && says.contains("Line 1 of what it found out") && !says.contains("Line 2"),
         "{says}"
     );
     assert_eq!(s.rect(line)[3], 28.0);
@@ -3149,7 +3149,9 @@ fn a_message_of_another_agent_is_one_line_and_opens() {
     assert!(s.all(".row-hops .gave").is_empty());
     let line = s.one(".row-hops .work-line");
     let was = s.rect(line)[1];
-    s.press_with(line, PointerButton::Primary);
+    let many = s.one(".row-hops .hop-many");
+    assert_eq!(s.window.ui.text_content(many), "1 message");
+    s.press_with(many, PointerButton::Primary);
     s.run(300.0);
     assert!(s.says(".row-hops .gave").contains("Line 9 of what it found out"), "{}", s.says(".row-hops"));
     assert_eq!(s.rect(s.one(".row-hops .work-line"))[1], was, "it opens under the pointer");
@@ -3171,9 +3173,9 @@ fn waits_for_it() -> (Screen, nova_model::ThingId, nova_model::ThingId) {
         d.rename(from, "Opening hours");
         d.go(nova_desk::View::Thing(busy));
     });
-    // The talk that one leaves has a line of its own, "To …".
+    // The talk that one leaves has a row of its own.
     s.until("it is here", |s| {
-        s.all(".row-hops .work-line").len() == 1 && s.says(".row-hops").contains("From Opening hours")
+        s.all(".row-hops .work-line").len() == 1 && s.says(".row-hops").contains("Opening hours")
     });
     s.run(500.0);
     (s, busy, from)
@@ -3187,19 +3189,21 @@ fn a_message_of_an_agent_that_nobody_heard_is_one_line_and_can_be_cancelled() {
     assert_eq!(s.rect(line)[3], 28.0);
     let says = s.says(".row-hops");
     assert!(
-        says.contains("From Opening hours")
+        says.contains("Opening hours")
             && says.contains("The harbour shop closes")
             && says.contains("Not delivered yet"),
         "{says}"
     );
     let buttons: Vec<_> = s.all(".row-hops button.act").into_iter().map(|it| s.window.ui.text_content(it)).collect();
-    assert_eq!(buttons, ["Cancel"], "neither Take back nor Send now");
-    s.press_with(line, PointerButton::Primary);
+    assert_eq!(buttons, ["Cancel", "1 message"], "neither Take back nor Send now");
+    let many = s.one(".row-hops .hop-many");
+    s.press_with(many, PointerButton::Primary);
     s.run(300.0);
     assert!(
         s.says(".row-hops .gave .pl-reads").contains("Please leave the other shops"),
         "it reads as words, not as output"
     );
+    assert_eq!(s.says(".hop-every"), "1 message");
     let (line, whole) = (s.one(".row-hops .work-head"), s.one(".row-hops .gave"));
     let ([_, y, _, h], [_, under, ..]) = (s.rect(line), s.rect(whole));
     let seen = s.window.ui.node(whole).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
@@ -3220,7 +3224,7 @@ fn a_message_of_an_agent_that_nobody_heard_is_one_line_and_can_be_cancelled() {
 fn pictures_of_a_message_that_waits() {
     let (mut s, _, _) = waits_for_it();
     s.shots("hop-waits", &[(900.0, 900.0), (1500.0, 900.0)], 500.0);
-    let line = s.one(".row-hops .work-line");
+    let line = s.one(".row-hops .hop-many");
     s.press_with(line, PointerButton::Primary);
     s.shots("hop-open", &[(900.0, 900.0), (1500.0, 900.0)], 500.0);
     let cancel = s.one(".row-hops .hop-all");
@@ -6394,7 +6398,6 @@ fn who_was_stopped_is_not_counted_as_done() {
                 .iter()
                 .all(|says| s.each(".row-hops .hop-says").iter().any(|it| it == says))
         });
-        s.until("one way to all", |s| s.each(".hop-all").len() == 1 && s.says(".hop-all").ends_with(" messages"));
         // What they bring begins a turn of the session. They stay all the same, until the person begins something.
         s.until("it has heard of all", |s| {
             s.says(".job-name").starts_with("1 of 3") && s.window.nova.desk.running().is_empty()
@@ -6404,6 +6407,12 @@ fn who_was_stopped_is_not_counted_as_done() {
         s.run(300.0);
         assert_eq!((s.says(".over-sign.broke"), s.all(".crew-glass").len()), ("1 failed".into(), 0));
         s.still(&format!("stopped-block-{order}"));
+        // Those that help lay over them until now. The messages of one session are open on a press, and the way to all of them
+        // stands under those.
+        s.run(400.0);
+        s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
+        s.until("a way to all", |s| s.says(".hop-every").ends_with(" messages"));
+        s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
     }
 }
 
@@ -6444,9 +6453,13 @@ fn the_messages_of_a_block_are_its_own_and_all_of_the_session_are_one_press_away
         format!("tool start {}\n", serde_json::json!({"words": format!("say {name} is right."), "name": name}))
     };
     let mut s = talk(&format!("{}{}say Two are on it.", start("Prices"), start("Till")));
-    // The last line of the talk is that of an answer now, and there the way leads to all: it stands once.
-    s.until("both answered", |s| s.each(".hop-all") == ["All 4 messages"] && s.window.nova.desk.running().is_empty());
+    // Under the messages of one of them, once they are open, the way leads to all.
+    s.until("both answered", |s| s.all(".hop-many").len() == 2 && s.window.nova.desk.running().is_empty());
+    s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
+    s.until("a way to all", |s| s.says(".hop-every") == "All 4 messages");
     let waits = serde_json::json!({"words": "wait", "name": "Letter"});
+    s.window.nova.focus_box();
+    s.run(64.0);
     s.say(&format!("tool start {waits}\nsay One more."));
     s.until("the new block has its own", |s| s.each(".job .hop-all") == ["1 message"]);
     s.run(400.0);
@@ -8209,6 +8222,102 @@ fn the_line_of_all_work_ends_before_the_buttons_in_the_corner() {
         if cut {
             let ([x, _, w, _], [buttons, ..]) = (s.rect(line), s.rect(s.one(".pane.on .head-floats > .pane-head")));
             assert!(x + w <= buttons, "{wide}: it ends at {} and the buttons begin at {buttons}", x + w);
+        }
+    }
+}
+
+/// What runs beside it has its number in the button, and rooms and names bring others: they are wider in one pane than in the
+/// next. The room that is kept free is as wide as they are there, and no wider.
+#[test]
+fn a_talk_leaves_the_buttons_as_much_room_as_they_have() {
+    let mut s = talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    s.window.ui.set_viewport(480.0, 900.0, 1.0);
+    let button = s.all(".pane.on .head-floats button")[0];
+    for wide in ["", "width: 90px", "width: 140px", ""] {
+        s.window.ui.set_style(button, wide);
+        s.run(600.0);
+        let left = s.rect(s.one(".pane.on .head-floats > .pane-head"))[0];
+        // What the person says stands at the right, up to that room.
+        let [x, _, w, _] = s.rect(s.all(".row-mine .said")[0]);
+        assert!((left - x - w - 24.0).abs() < 1.0, "{wide}: it ends at {} and the buttons begin at {left}", x + w);
+    }
+}
+
+/// All words in here, with where each line of them ends.
+fn lines_in(doc: &stencil_ui::Document, at: NodeId) -> Vec<[f32; 2]> {
+    let children = doc.children(at);
+    if children.is_empty() {
+        let end = doc.text_content(at).len();
+        let rects = doc.text_rects(stencil_ui::TextPos::new(doc, at, 0), stencil_ui::TextPos::new(doc, at, end));
+        return rects.into_iter().map(|it| [it.y, it.x + it.w]).collect();
+    }
+    children.iter().flat_map(|it| lines_in(doc, *it)).collect()
+}
+
+/// The buttons of a talk without a head lie over its upper corner. Whatever stands first in it leaves them their room, what is
+/// under them has all of its own, and it is as high after one was somewhere else.
+#[test]
+fn what_stands_first_in_a_talk_leaves_the_buttons_their_room() {
+    const LONG: &str = "The receipt rounds each line by itself and the till rounds only once at the end, so the two of them \
+        differ by a cent whenever three lines end in a half, and that is what the person who answered it saw on that day.";
+    let mut s = talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    let words = |text: String| Body::Words { text, done: true };
+    let long = LONG.replace(' ', "_");
+    let from = Body::Said(Said {
+        by: Who::Agent(nova_model::ThingId::new()),
+        text: LONG.into(),
+        files: vec![],
+        pick: None,
+        sent: Sent::Taken,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    });
+    for (what, first) in [
+        ("words", words(format!("{LONG}\n\n{LONG}"))),
+        ("a heading", words(format!("## {LONG}\n\n{LONG}"))),
+        ("a list", words(format!("- {LONG}\n- {LONG}"))),
+        ("code", words(format!("```\n{long}\n```\n\n{LONG}"))),
+        ("a table", words(format!("| One | Two |\n|---|---|\n| {LONG} | {LONG} |\n\n{LONG}"))),
+        ("what another one asks", from),
+    ] {
+        let more = (0..30).flat_map(|_| [words(LONG.into()), Body::Note("A note".into())]);
+        hears(&mut s, [first].into_iter().chain(more));
+        for wide in [480.0, 900.0, 1440.0] {
+            s.window.ui.set_viewport(wide, 900.0, 2.0);
+            s.run(400.0);
+            s.wheel(".talk-scroll", -100_000.0);
+            s.run(400.0);
+            let row = s.all(".talk-row")[0];
+            let [left, top, _, high] = s.rect(s.one(".pane.on .head-floats > .pane-head"));
+            let (row_at, all) = (s.rect(row), lines_in(&s.window.ui, row));
+            assert!(!all.is_empty() && row_at[1] < top + high, "{what} at {wide}: {row_at:?}");
+            // A long line of code goes on under the edge of its block.
+            let blocks = s.window.ui.query_all_in(row, ".code, .tbl, .bubble").unwrap();
+            let ends: Vec<[f32; 2]> = if blocks.is_empty() {
+                all.iter().copied().filter(|it| it[0] < top + high).collect()
+            } else {
+                let rects = blocks.into_iter().map(|it| s.rect(it));
+                rects.filter(|it| it[1] < top + high).map(|it| [it[1], it[0] + it[2]]).collect()
+            };
+            assert!(ends.iter().all(|it| it[1] <= left + 0.6), "{what} at {wide}: {ends:?} and the buttons at {left}");
+            if what == "words" {
+                let under = all.iter().filter(|it| it[0] >= top + high).map(|it| it[1]).fold(0.0, f32::max);
+                let column = s.rect(s.all(".talk-row .answer")[1]);
+                assert!(under > column[0] + column[2] - 90.0, "{wide}: under them it ends at {under} in {column:?}");
+            }
+            let stand = |s: &mut Screen| {
+                let rows = s.all(".talk-row");
+                rows.into_iter().take(3).map(|it| s.rect(it)).collect::<Vec<_>>()
+            };
+            let was = stand(&mut s);
+            for by in [600.0, 100_000.0, -100_000.0] {
+                s.wheel(".talk-scroll", by);
+                s.run(400.0);
+            }
+            assert_eq!(stand(&mut s), was, "{what} at {wide}: it and those under it stand where they stood");
         }
     }
 }

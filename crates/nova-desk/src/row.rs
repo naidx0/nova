@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use crate::{
     View,
     chat::{Chat, File, Made, Part, RowId, State, read_picture, was_stopped},
-    hops::Passed,
+    hops::Talk,
     words,
 };
 use nova_model::{
@@ -20,7 +20,8 @@ pub struct Row<'a> {
     pub version: u32,
     /// How deep it stands in a turn that is over and was opened: its chapters at 1. Everything else at 0.
     pub inside: u8,
-    /// Its turn is over and was opened. What failed counts then: while it works it mostly goes on another way.
+    /// Its turn is over and was opened. What failed counts then: while it works it mostly goes on another way. A row of
+    /// messages says so also when the turn is shut.
     pub over: bool,
     /// Something that it stands for failed, and nothing in its turn put that right. Also while the turn goes on.
     pub wrong: bool,
@@ -36,10 +37,9 @@ pub enum Is<'a> {
         live: bool,
     },
     Work(Line<'a>),
-    /// What agents said to each other. `whole`: all of it, where it was heard. A press opens that.
+    /// What agents said to each other in one turn, a line for each other session that stands here. Open it has all of it.
     Passed {
-        all: Vec<Passed<'a>>,
-        whole: &'a str,
+        all: Vec<Talk<'a>>,
         open: bool,
     },
     /// Those that one turn put on some work, as `Desk::job` tells. A press opens it.
@@ -335,7 +335,8 @@ fn wants<'a>(tool: &'a Tool, target: &'a str) -> Line<'a> {
     Line {
         tool: Some(tool),
         verb: words::verb(tool, CallState::Running),
-        thing: words::short(tool, target),
+        // Who is asked for leave sees what it is for.
+        thing: if *tool == Tool::Search { target.into() } else { words::short(tool, target) },
         whole: target,
         ..Line::default()
     }
@@ -684,12 +685,12 @@ impl Chat {
             None => match &item.body {
                 Body::Ended(ended) if slot.id.part == Part::Made => Is::Made(ended),
                 _ => {
-                    let letters = if self.nova { None } else { crate::hops::told(item, self.is_open(slot.id)) };
-                    letters.unwrap_or_else(|| is(item, self.thing, sending(item), wall))
+                    let talks = self.talks_at(item, self.is_open(slot.id));
+                    talks.unwrap_or_else(|| is(item, self.thing, sending(item), wall))
                 }
             },
         };
-        let over = slot.inside > 0 && self.away(item.n).is_some();
+        let over = (slot.inside > 0 || matches!(is, Is::Passed { .. })) && self.away(item.n).is_some();
         let wrong = all.iter().any(|i| self.wrong.contains(&i.id));
         match &mut is {
             Is::Work(line) => {
