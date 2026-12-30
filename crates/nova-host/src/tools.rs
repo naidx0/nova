@@ -18,8 +18,8 @@ use crate::{
 use nova_agents::Tools;
 use nova_model::{
     Act, Along, Answer, Answered, Ask, AskId, AskKind, AskState, Body, CallState, CallerId, Choice, Copied, Copying,
-    Decision, DecisionId, Did, Does, Down, Errand, ErrandId, Fares, Got, How, Item, ItemId, Kind, Lies, Made, Mark,
-    Memory, ModelInfo, Ms, No, NoCode, PageAnswer, PageAsk, PageWant, Pick, Piece, Profile, Ran, Rights, Routine,
+    Decision, DecisionId, Did, Does, Down, Errand, ErrandId, Fares, Got, HostId, How, Item, ItemId, Kind, Lies, Made,
+    Mark, Memory, ModelInfo, Ms, No, NoCode, PageAnswer, PageAsk, PageWant, Pick, Piece, Profile, Ran, Rights, Routine,
     RoutineId, Row, Said, Sending, Sent, ServerId, SiteMay, Stands, Thing, ThingId, Tool, Use, WENT_ON, Want, Wants,
     Way, What, Who, Why, Work, Workspace, WorkspaceId, does,
     files::{self, FileKind, file_url},
@@ -380,11 +380,14 @@ fn watches(follows: Option<String>) -> Option<String> {
 }
 
 /// How it ran, for an agent that checks it: a line for each time that something of it was another one. The engine wrote it down.
-fn how_it_ran(thing: &Thing) -> Vec<String> {
+fn how_it_ran(thing: &Thing, here: HostId, paired: &HashSet<HostId>) -> Vec<String> {
     let line = |it: &Ran| {
         let model = it.model.as_ref().filter(|it| !it.is_empty()).or(it.pick.model.as_ref()).cloned();
         let pick = picks::called(&Pick { model, ..it.pick.clone() });
         let mut line = format!("{}: {pick} on {} ({})", ago(it.at), plain(&it.host.name), it.host.system);
+        if it.host.id != here && !paired.contains(&it.host.id) {
+            line += ", not paired any more";
+        }
         if !it.folder.is_empty() {
             line += &format!(", {} {}", it.lies.unwrap_or(Lies::Unknown).says(), plain(&it.folder));
         }
@@ -1246,7 +1249,7 @@ impl Host {
                 // Of a helper one wants to check it. A folder of the person is nothing for a room, nor for a program that only
                 // knows its own sessions.
                 if one.from.is_some() && !me.room && me.program.is_none() {
-                    part(&format!("How {} ran", title(one)), how_it_ran(one), "");
+                    part(&format!("How {} ran", title(one)), how_it_ran(one, host.me.id, &paired), "");
                 }
                 let items = host.write(Keep::Soon, |w| w.newest(one.id, 0, 40))?;
                 let last = items

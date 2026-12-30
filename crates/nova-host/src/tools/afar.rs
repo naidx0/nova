@@ -321,12 +321,15 @@ pub fn paired(w: &Write) -> Result<HashSet<HostId>> {
 }
 
 /// Where it works, for a line of `find`, when that is not this computer. And what it only watches.
-pub fn stands_on(thing: &Thing, here: HostId, _paired: &HashSet<HostId>) -> String {
+pub fn stands_on(thing: &Thing, here: HostId, paired: &HashSet<HostId>) -> String {
     let follows = thing.follows.as_ref().map(|it| format!(" | follows {}", plain(it))).unwrap_or_default();
     let Some(on) = &thing.on else {
         return match thing.ran.last() {
             _ if thing.cloud => " | in the cloud".into(),
-            Some(ran) if ran.host.id != here => format!(" | on {}{follows}", plain(&ran.host.name)),
+            Some(ran) if ran.host.id != here => {
+                let gone = if paired.contains(&ran.host.id) { "" } else { ", which is not paired any more" };
+                format!(" | on {}{gone}{follows}", plain(&ran.host.name))
+            }
             _ => follows,
         };
     };
