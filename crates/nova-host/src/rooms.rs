@@ -670,14 +670,24 @@ impl Host {
     }
 }
 
+/// What an agent said to a session, for who is not to know the owner's other sessions, computers and commands. `itself`:
+/// Nova said it to the session of another one.
+pub fn told_to_others(text: &str, itself: bool) -> String {
+    if !itself {
+        return crate::tools::untitled(text, ANOTHER);
+    }
+    // The name goes last: by it the lines of Nova are known.
+    crate::tools::untitled(&afar::unplaced(&crate::commands::unnamed(text)), ANOTHER)
+}
+
 /// What people and agents said in a thread, newest last. Not what the agent did.
 fn talk(w: &Write, thing: ThingId) -> Result<String> {
     let (mut parts, mut left) = (vec![], COPY / 8);
     for item in w.newest(thing, 0, 2_000)? {
         let part = match item.body {
             Body::Said(Said { by, mut text, sent: Sent::Taken, left_out: false, .. }) => {
-                if let Who::Agent(_) = by {
-                    text = crate::tools::untitled(&text, ANOTHER);
+                if let Who::Agent(from) = by {
+                    text = told_to_others(&text, from == thing);
                 }
                 let by = match by {
                     Who::Me => w.kept(OWNER, Uuid::nil())?.unwrap_or_else(|| "Owner".into()),

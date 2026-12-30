@@ -328,12 +328,8 @@ impl Guest {
                     if !matches!(&said.by, Who::Person(by) if by.id == self.id) {
                         said.chosen.clear();
                     }
-                    if said.by == Who::Agent(item.thing) {
-                        said.text = crate::tools::afar::unplaced(&crate::commands::unnamed(&said.text));
-                    }
-                    // Only now: what goes before is known by who it is about.
-                    if let Who::Agent(_) = said.by {
-                        said.text = crate::tools::untitled(&said.text, ANOTHER);
+                    if let Who::Agent(from) = said.by {
+                        said.text = rooms::told_to_others(&said.text, from == item.thing);
                     }
                     said.by = match &said.by {
                         Who::Me => Who::Person(self.owner.clone()),
