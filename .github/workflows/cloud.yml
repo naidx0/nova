@@ -38,11 +38,11 @@ jobs:
           set -eo pipefail
           {
             python -m pip install -q pillow psutil
+            # What is wrong with the tool itself is said before the long build.
+            python window/tests/starts.py --help > /dev/null
             build() { (cd window; cargo build --release --locked --features measure); cp window/target/release/nova-window.exe "$RUNNER_TEMP/$1.exe"; }
             read -r first more <<< "$ONLY" || true
             exes=(window/target/release/nova-window.exe)
-            # The program that measures is this commit's, whatever it measures.
-            cp -r window/tests "$RUNNER_TEMP/tests"
             second="$GITHUB_SHA"
             if [[ "$first" =~ ^([0-9a-f]{7,40})(\.\.([0-9a-f]{7,40}))?$ ]]; then
               before="${BASH_REMATCH[1]}" second="${BASH_REMATCH[3]:-$GITHUB_SHA}"
@@ -51,7 +51,9 @@ jobs:
               exes+=("$RUNNER_TEMP/before.exe")
             else more="$ONLY"; fi
             build this
-            python "$RUNNER_TEMP/tests/starts.py" "${exes[@]}" $more
+            # The program that measures is this commit's, whatever it measures.
+            git checkout -q "$GITHUB_SHA"
+            python window/tests/starts.py "${exes[@]}" $more
           } 2>&1 | tee "$RUNNER_TEMP/log.txt"
       - if: matrix.what != 'start'
         name: build and test
