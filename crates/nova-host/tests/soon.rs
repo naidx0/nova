@@ -1,0 +1,252 @@
+//! Whoever writes in a new tab finds the agent ready when they press Enter: its program starts with the first letters. One
+//! at most waits like that, and nothing is left of one that nobody needed.
+#![allow(clippy::unwrap_used)]
+
+use crate::desk;
+
+use desk::{puppet::*, *};
+use nova_host::Limits;
+use nova_model::*;
+use std::{
+    path::Path,
+    sync::{Arc, atomic::Ordering::SeqCst},
+    time::Duration,
+};
+use tokio::time::{Instant, sleep};
+
+const NONE: Duration = Duration::ZERO;
+
+fn limits() -> Limits {
+    let long = Duration::from_secs(60);
+    Limits {
+        start: Duration::from_secs(5),
+        quiet: long,
+        idle: long,
+        hold: long,
+        page: long,
+        soon: long,
+        spare: || true,
+        ..Limits::default()
+    }
+}
+
+fn host(folder: &Path, agents: &[&Arc<Puppet>]) -> Here {
+    Here::with(folder, agents, limits())
+}
+
+/// A new tab, with what is chosen in it.
+async fn tab(w: &mut Window, pick: Pick) -> Soon {
+    Soon { thing: ThingId::new(), workspace: w.workspace().await, pick }
+}
+
+fn writes(w: &Window, soon: &Soon) {
+    w.send(Up::Soon(Some(soon.clone())));
+}
+
+/// Enter.
+async fn sends(w: &mut Window, soon: &Soon, text: &str) {
+    let Soon { thing: id, workspace, pick } = soon.clone();
+    w.ok(Act::Make { id, workspace, kind: Kind::Thread { pick: Some(pick) }, name: None }).await;
+    w.look_at(id).await;
+    w.say(id, text).await;
+}
+
+#[tokio::test]
+async fn the_first_message_goes_to_the_program_that_waits_for_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let host_ = host(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let soon = tab(&mut w, pick_of("a")).await;
+    writes(&w, &soon);
+    let mut p = programs.next().await;
+    writes(&w, &soon);
+    w.wait(100).await;
+    assert!(w.things.values().all(|t| t.id != soon.thing), "a session that nobody made is in the list");
+    sends(&mut w, &soon, "Hello").await;
+    p.answer("Here I am.").await;
+    w.until("the answer", |w| w.words(soon.thing) == ["Here I am."]).await;
+    w.say(soon.thing, "And now?").await;
+    p.answer("Still here.").await;
+    w.ended(soon.thing, 2).await;
+    assert!(programs.none(), "it was started twice");
+    // What it said before there was a thread is not lost: the next one goes on with the same talk.
+    drop(host_);
+    let _host = host(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    w.look_at(soon.thing).await;
+    w.say(soon.thing, "Do you remember?").await;
+    assert_eq!(programs.next().await.resume.as_deref(), Some("a-talk"));
+}
+
+#[tokio::test]
+async fn another_choice_ends_it_and_starts_another() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let _host = host(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    let mut soon = tab(&mut w, pick_of("a")).await;
+    writes(&w, &soon);
+    let mut p = of_a.next().await;
+    soon.pick = pick_of("b");
+    writes(&w, &soon);
+    p.gone().await;
+    let mut p = of_b.next().await;
+    soon.pick.effort = Some("high".into());
+    writes(&w, &soon);
+    p.gone().await;
+    let mut p = of_b.next().await;
+    soon.workspace = w.workspace().await;
+    writes(&w, &soon);
+    p.gone().await;
+    let mut p = of_b.next().await;
+    w.ok(Act::Rights(Rights::All)).await;
+    writes(&w, &soon);
+    w.wait(100).await;
+    assert!(of_b.none() && !p.is_gone(), "nothing was chosen anew");
+    // The tab is closed.
+    w.send(Up::Soon(None));
+    p.gone().await;
+    w.wait(100).await;
+    assert!(of_a.none() && of_b.none());
+    sends(&mut w, &soon, "Hello").await;
+    of_b.next().await.answer("Here I am.").await;
+    w.until("the answer", |w| w.words(soon.thing) == ["Here I am."]).await;
+}
+
+#[tokio::test]
+async fn never_more_than_one_waits() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = host(folder.path(), &[&a]);
+    let (mut one, mut two) = (Window::open(folder.path()), Window::open(folder.path()));
+    let first = tab(&mut one, pick_of("a")).await;
+    writes(&one, &first);
+    let mut p = programs.next().await;
+    let second = tab(&mut two, pick_of("a")).await;
+    writes(&two, &second);
+    p.gone().await;
+    let mut p = programs.next().await;
+    // It is not that window's any more.
+    one.send(Up::Soon(None));
+    one.wait(100).await;
+    assert!(!p.is_gone());
+    drop(two);
+    p.gone().await;
+    sends(&mut one, &first, "Hello").await;
+    programs.next().await.answer("Here I am.").await;
+    one.until("the answer", |w| w.words(first.thing) == ["Here I am."]).await;
+}
+
+#[tokio::test]
+async fn left_alone_it_ends_and_every_word_keeps_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(folder.path(), &[&a], Limits { soon: Duration::from_millis(600), ..limits() });
+    let mut w = Window::open(folder.path());
+    let soon = tab(&mut w, pick_of("a")).await;
+    writes(&w, &soon);
+    let mut p = programs.next().await;
+    for _ in 0..4 {
+        w.wait(300).await;
+        assert!(!p.is_gone(), "somebody still writes");
+        writes(&w, &soon);
+    }
+    let since = Instant::now();
+    p.gone().await;
+    assert!(since.elapsed() > Duration::from_millis(400), "{:?}", since.elapsed());
+    assert!(programs.none());
+    writes(&w, &soon);
+    programs.next().await;
+}
+
+#[tokio::test]
+async fn none_waits_where_it_leaves_a_trace_or_there_is_no_room() {
+    for (seen, spare) in [(true, true), (false, false)] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", NONE);
+        a.leaves_a_trace.store(seen, SeqCst);
+        let spare = if spare { || true } else { || false };
+        let _host = Here::with(folder.path(), &[&a], Limits { spare, ..limits() });
+        let mut w = Window::open(folder.path());
+        let soon = tab(&mut w, pick_of("a")).await;
+        writes(&w, &soon);
+        w.wait(300).await;
+        assert!(programs.none(), "leaves a trace: {seen}");
+        sends(&mut w, &soon, "Hello").await;
+        programs.next().await.answer("Here I am.").await;
+        w.until("the answer", |w| w.words(soon.thing) == ["Here I am."]).await;
+    }
+}
+
+#[tokio::test]
+async fn a_message_that_comes_before_the_program_is_ready_waits_for_that_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    a.slow.store(500, SeqCst);
+    let _host = host(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let soon = tab(&mut w, pick_of("a")).await;
+    writes(&w, &soon);
+    sleep(Duration::from_millis(150)).await;
+    sends(&mut w, &soon, "Hello").await;
+    writes(&w, &soon);
+    w.send(Up::Soon(None));
+    programs.next().await.answer("Here I am.").await;
+    w.until("the answer", |w| w.words(soon.thing) == ["Here I am."]).await;
+    assert!(programs.none(), "it was started twice");
+}
+
+/// A computer can take its time to say how much room it has. Enter does not wait for that.
+#[tokio::test]
+async fn nobody_waits_for_the_look_whether_there_is_room() {
+    const LONG: Duration = Duration::from_secs(4);
+    let slow = || {
+        std::thread::sleep(LONG);
+        true
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(folder.path(), &[&a], Limits { spare: slow, ..limits() });
+    let mut w = Window::open(folder.path());
+    let soon = tab(&mut w, pick_of("a")).await;
+    let began = Instant::now();
+    writes(&w, &soon);
+    sends(&mut w, &soon, "Hello").await;
+    let mut p = programs.next().await;
+    assert!(began.elapsed() < LONG, "the message waited {:?}", began.elapsed());
+    p.answer("Here I am.").await;
+    w.until("the answer", |w| w.words(soon.thing) == ["Here I am."]).await;
+    w.wait(LONG.as_millis() as u64).await;
+    assert!(programs.none(), "it was started twice");
+}
+
+/// The agent hears the sentences at its start. One that was written down after that would be missing.
+#[tokio::test]
+async fn what_changed_while_it_waited_it_knows_all_the_same() {
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let starts = || told(folder.path()).iter().filter(|line| line.starts_with("start ")).count();
+    let mut count = 0;
+    for changes in [None, Some(Act::Rights(Rights::Asks)), Some(remember("Red is the colour of the house."))] {
+        let soon = tab(&mut w, pick("fine")).await;
+        writes(&w, &soon);
+        count += 1;
+        w.until("the program", |_| starts() == count).await;
+        if let Some(act) = changes {
+            w.ok(act).await;
+            count += 1;
+        }
+        sends(&mut w, &soon, "say Hello").await;
+        w.until("the answer", |w| w.words(soon.thing) == ["Hello"]).await;
+        assert_eq!(starts(), count);
+    }
+    let all = told(folder.path());
+    assert!(all.iter().any(|line| line.contains("Red is the colour of the house.")), "{all:?}");
+    assert!(all.iter().any(|line| line == "rights Asks"), "{all:?}");
+}
+
+fn remember(text: &str) -> Act {
+    Act::Remember { id: MemoryId::new(), text: text.into(), folder: None, at: None }
+}
