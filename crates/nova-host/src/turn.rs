@@ -3571,6 +3571,12 @@ impl Worker {
         if self.reads_soon(t, attempt) {
             return;
         }
+        // It is on its way there already, and goes once.
+        if t.tell.iter().any(|it| it.1 == Some(attempt) && matches!(it.0, Tell::Steer { .. })) {
+            (self.first, t.now) = (Some(attempt), Some((attempt, true)));
+            t.reads.push((attempt, Instant::now() + READS));
+            return;
+        }
         (self.first, t.now) = (Some(attempt), Some((attempt, false)));
         if !t.steers.contains(&attempt) {
             t.steers.push(attempt);
