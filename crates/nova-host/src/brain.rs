@@ -330,7 +330,11 @@ pub async fn sorts_old(host: Arc<Host>) {
     loop {
         let one = host.clone();
         let more = spawn_blocking(move || one.inbox.with(|b| b.sorts_old(PIECE))).await;
-        let more = matches!(more, Ok(Ok(true)));
+        // The disk is full, or whatever it is. It is not done, so it is tried again.
+        let Ok(Ok(more)) = more else {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            continue;
+        };
         // The windows ask for all of it again each time.
         if !more || said.elapsed() > Duration::from_secs(2) {
             host.says_waits(false);

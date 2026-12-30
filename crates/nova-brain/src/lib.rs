@@ -114,6 +114,9 @@ pub struct Came {
     pub space: Option<String>,
 }
 
+/// A press that is older than this was made while this computer was away.
+const LATE: Ms = 60_000;
+
 /// So much of one message goes into a copy.
 const SAID: usize = 8 << 10;
 
@@ -1513,12 +1516,12 @@ impl Brain {
                 return Ok((batch, vec![]));
             }
         }
-        // The time is in the key. Without one, or from a clock that is wrong, it is now.
+        // The time is in the key. Without one it is now, and so is one of the last minute: no two clocks are the same.
         let pressed = how.key.and_then(|it| it.get_timestamp()).map(|it| {
             let (seconds, nanos) = it.to_unix();
             seconds as Ms * 1000 + Ms::from(nanos / 1_000_000)
         });
-        let pressed = pressed.filter(|at| how.sorted.is_none() && (now - BACK..now).contains(at)).unwrap_or(now);
+        let pressed = pressed.filter(|at| how.sorted.is_none() && (now - BACK..now - LATE).contains(at)).unwrap_or(now);
         let mut talks = talks.to_vec();
         let mut knew = how.at.clone();
         if !how.same.is_empty() {
