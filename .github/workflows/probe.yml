@@ -1,0 +1,38 @@
+# Only for measuring, on this branch alone.
+name: probe
+on: { push: { branches: ["naid/ci-probe"] } }
+permissions: { contents: read }
+concurrency: { group: "probe-${{ github.ref }}", cancel-in-progress: true }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: "0", RUST_BACKTRACE: "1" }
+jobs:
+  p:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux engine, on: ubuntu-24.04, at: ".", what: "--workspace --exclude nova-windows --exclude nova-pages --exclude nova-chrome --lib --bins --tests" }
+          - { name: windows engine, on: windows-2025, at: ".", what: "--workspace" }
+          - { name: windows window, on: windows-2025, at: window, what: "" }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.autocrlf false; git config --global core.longpaths true
+      - uses: actions/checkout@v5
+      - name: tools
+        run: |
+          mkdir -p ~/.cargo/bin
+          case "$RUNNER_OS" in macOS) f=mac;; Windows) f=windows-tar;; *) f=linux;; esac
+          curl -LsSf https://get.nexte.st/0.9/$f | tar zxf - -C ~/.cargo/bin
+          cd ${{ matrix.at }} && rustc -V && cargo nextest --version
+      - if: runner.os == 'Windows'
+        run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
+      - name: machine
+        run: bash tools/cloud/probe.sh machine
+      - name: measure
+        env: { WHAT: "${{ matrix.what }}", AT: "${{ matrix.at }}", KIND: "${{ matrix.name }}" }
+        run: mkdir -p "$RUNNER_TEMP/out" && OUT="$RUNNER_TEMP/out" bash tools/cloud/probe.sh first 2>&1 | tee "$RUNNER_TEMP/out/log.txt"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "probe-${{ strategy.job-index }}", path: "${{ runner.temp }}/out", if-no-files-found: ignore, retention-days: 5 }
