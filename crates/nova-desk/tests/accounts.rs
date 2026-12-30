@@ -237,6 +237,25 @@ fn whoever_works_with_the_only_account_there_holds_it() {
     assert!(!is(&mut w, &|t| t.goal = goal(Stage::Done)));
 }
 
+/// One that works with the plans of others is signed out of one at a time, and the others work on.
+#[test]
+fn whoever_works_with_one_of_several_plans_holds_that_one() {
+    let mut w = World::new(AgentInfo { name: "omp".into(), ..info(vec![], "") });
+    let space = w.all[0].space("shop");
+    let thing = w.all[0].thread(space, "Pay");
+    let mut holds = |mark: Mark, model: Option<&str>| {
+        let who = Pick { agent: "omp".into(), model: model.map(Into::into), effort: None };
+        w.all[0].change(thing, |t| (t.mark, t.at_it) = (mark.clone(), Some(who.clone())));
+        w.rest();
+        ["openai-codex", "anthropic"].map(|plan| w.app.desk.plan_at_work(0, "omp", plan))
+    };
+    let works = || Mark::Working { work: Work::Think };
+    assert_eq!(holds(works(), Some("openai-codex/gpt-6.2-sol")), [true, false]);
+    assert_eq!(holds(works(), Some("anthropic/claude-opus-5-6")), [false, true]);
+    assert_eq!(holds(works(), None), [true, true], "nobody can tell which one");
+    assert_eq!(holds(Mark::Seen, Some("openai-codex/gpt-6.2-sol")), [false, false]);
+}
+
 /// The row said "signed in" again, by an answer from before: the change took that for the new account.
 #[test]
 fn an_answer_from_before_the_sign_out_does_not_say_that_the_old_account_is_in() {

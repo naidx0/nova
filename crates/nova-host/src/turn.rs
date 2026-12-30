@@ -512,7 +512,7 @@ fn end_turn(
     let prompt = prompt.filter(|(_, run, pick)| *run == turn.run && pick.agent == turn.agent);
     match why {
         Why::Done => {
-            let model = prompt.and_then(|(_, _, pick)| pick.model.as_deref());
+            let model = prompt.and_then(|(_, _, pick)| pick.model.as_deref()).or(ended.model.as_deref());
             decisions::went_well(w, &turn.agent, model, turn.at)
         }
         Why::Stopped => Ok(()),

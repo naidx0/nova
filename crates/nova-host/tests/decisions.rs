@@ -977,6 +977,50 @@ async fn what_stands_at_the_limit_of_one_plan_waits_for_that_plan_and_not_for_an
     w.until("nobody has to help", |w| open(w).is_empty()).await;
 }
 
+/// Who chose no model works with the one that OMP takes by itself, and that is one of a plan as well.
+#[tokio::test]
+async fn a_session_without_a_model_of_its_own_waits_for_the_plan_that_answered_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    has_plans(at, "echo In", &["openai-codex/fine", "anthropic/fine"]);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let usual = Pick { model: None, ..of_made("") };
+    let mut on = vec![];
+    for pick in [usual.clone(), of_made("anthropic/fine"), usual] {
+        on.push(w.thread_with(pick).await);
+    }
+    w.say(on[0], "answers openai-codex/fine\nlimit 90").await;
+    let it = card(&mut w, "limit is reached").await;
+    w.say(on[1], "say Another plan works").await;
+    w.ended(on[1], 1).await;
+    w.wait(500).await;
+    assert_eq!((went_on(at), open(&w).len()), (0, 1), "it was sent into the same limit once more");
+    assert_eq!(it.title, "ChatGPT's limit is reached");
+    w.say(on[2], "answers openai-codex/fine\nsay The same plan works again").await;
+    w.until("it goes on", |_| went_on(at) == 1).await;
+    w.until("nobody has to help", |w| open(w).is_empty()).await;
+}
+
+/// A program that begins after the sign-in is over does not know the models of that plan at all, and says other words for it.
+#[tokio::test]
+async fn a_plan_that_ended_before_the_program_began_is_named_too() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    has_plans(at, "echo In", &["openai-codex/fine"]);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(of_made("stencil/fine")).await;
+    w.say(thing, "fail Model not found: stencil/fine").await;
+    let it = card(&mut w, "Made up is signed out of Stencil").await;
+    let sign = Kind::Terminal { shell: Some("echo In stencil".into()) };
+    assert_eq!(it.choices[way(&it, "Sign in") as usize].does, Does::Open(sign));
+    // One that is gone while the plan is there is no sign-in.
+    let other = w.thread_with(of_made("openai-codex/old")).await;
+    w.say(other, "fail Model not found: openai-codex/old").await;
+    card(&mut w, "The agent could not go on").await;
+}
+
 /// It ended, and the agent is still signed out: what it says is what one has to read.
 #[tokio::test]
 async fn the_terminal_of_a_sign_in_that_failed_stays() {

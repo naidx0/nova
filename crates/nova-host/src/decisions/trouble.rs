@@ -194,11 +194,13 @@ pub struct Stopped {
 }
 
 impl Stopped {
-    /// Whose plan was to answer, where an agent works with those of others.
+    /// Whose plan was to answer, where an agent works with those of others. Who chose no model has the one that answered.
     fn plan(&self, thread: &Thing) -> Option<String> {
         let now = if let Kind::Thread { pick } = &thread.kind { pick.as_ref() } else { None };
         let pick = self.target.as_ref().map(|it| &it.pick).or(now)?;
-        nova_model::plan_of(pick.model.as_deref()?).map(Into::into)
+        let answers = thread.answers.as_ref().filter(|it| it.agent == nova_model::of_account(&self.agent).0);
+        let model = pick.model.as_deref().or_else(|| answers?.model.as_deref())?;
+        nova_model::plan_of(model).map(Into::into)
     }
 }
 
@@ -365,6 +367,10 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         };
         // It may have others, and works on with them.
         let over = matches!(&it.why, Why::Failed(words) if words == OUT || words.starts_with(OUT_OF));
+        // One that began after that does not know its models.
+        let unknown = matches!(&it.why, Why::Failed(words) if words.starts_with("Model not found: "));
+        let has = |plan: &str| info.iter().any(|i| nova_model::services(&i.models).iter().any(|it| it.0 == plan));
+        let over = over || unknown && plan.as_deref().is_some_and(|plan| !has(plan));
         let ended = plan.as_deref().filter(|plan| (out || over) && nova_model::has_sign_in(plan));
         if out || ended.is_some() {
             // Its own words know where its program is: an app that was opened from the Dock has none of them on its way.
