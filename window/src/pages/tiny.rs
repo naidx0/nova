@@ -1120,4 +1120,16 @@ mod tests {
         }
         assert_eq!(s.each("#on-its-way .part-title"), ["Lines"]);
     }
+
+    /// The whole window goes into another look, and the pages with it.
+    #[test]
+    fn a_small_page_takes_the_new_look_and_its_old_picture_stays_until_then() {
+        let mut s = stand(PAGE);
+        let was = wants(&s.window.ui, s.one(".inlay")).unwrap();
+        assert!(s.window.nova.act(|d| d.set("frame", nova_desk::Ground::Dusk.key())));
+        s.until("a picture in the new look is asked for", |s| seen(&s.window.nova).tiny.runs.is_some());
+        let now = seen(&s.window.nova).tiny.runs.as_ref().unwrap().is.clone();
+        assert!(now.html == was.html && now.style != was.style, "{}", now.style);
+        assert_eq!(s.all(".inlay-use:not([disabled])").len(), 1, "the old one stands there meanwhile");
+    }
 }
