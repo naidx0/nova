@@ -3648,6 +3648,16 @@ impl Desk {
             self.show(Show::Tabs);
         }
         self.hears_now();
+        // What failed further up in the newest turn is looked for, one page after the other.
+        let sight: Vec<_> = self.in_sight().into_iter().filter_map(View::thing).collect();
+        let mut cut = vec![];
+        for chat in &mut self.chats {
+            if chat.loaded() && !chat.coming() && !chat.paging && sight.contains(&chat.thing) && chat.misses() {
+                chat.sought = chat.from();
+                cut.push(chat.thing);
+            }
+        }
+        cut.into_iter().for_each(|it| self.scrolled_up(it));
         for chat in &mut self.chats {
             let thing = chat.thing;
             let splices = chat.splices();

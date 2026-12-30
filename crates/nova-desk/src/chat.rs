@@ -141,6 +141,8 @@ pub struct Command<'a> {
 
 /// So many colours the signs of helpers have.
 const INKS: usize = 10;
+/// So many items of the newest turn are asked for by themselves. A line says that there are more.
+const AHEAD: usize = 1_500;
 
 /// The colour of the helper with this place. The one that has a drawing for the second time has it in another colour.
 pub fn ink(place: usize) -> usize {
@@ -359,6 +361,10 @@ pub(crate) struct Chat {
     pub gap: bool,
     /// An older page is on its way.
     pub paging: bool,
+    /// Before which item a page was last asked for because the newest turn began there.
+    pub(crate) sought: u64,
+    /// A turn begins with this item, since it let go of all before it.
+    begins: u64,
     pub trouble: Option<String>,
     /// Nobody looks at it since then, by the clock of this window. `Ms::MAX`: and it has let go of its beginning.
     pub left: Option<Ms>,
@@ -602,7 +608,7 @@ impl Chat {
         if self.coming() {
             self.since = None;
         }
-        (self.open, self.asked, self.paging, self.gap) = (false, 0, false, false);
+        (self.open, self.asked, self.paging, self.gap, self.sought) = (false, 0, false, false, 0);
     }
 
     /// It holds more than so many items.
@@ -653,6 +659,7 @@ impl Chat {
         let wrote: Vec<_> = self.items.iter().take(goes).filter_map(files).collect();
         self.wrote.extend(wrote);
         self.items.drain(..goes);
+        self.begins = self.from();
         self.items.shrink_to_fit();
         self.below.retain(|_, i| waits(i));
         self.made.retain(|id, _| !gone.contains(&id.item));
@@ -692,6 +699,24 @@ impl Chat {
 
     pub fn older(&self) -> bool {
         self.from() > 1
+    }
+
+    /// The page before what is here belongs to the newest turn, is not one too many, and did not fail to come.
+    pub(crate) fn misses(&self) -> bool {
+        self.older()
+            && !self.nova
+            && self.items.len() < AHEAD
+            && self.sought != self.from()
+            && !self.items.iter().rev().skip(1).any(is_end)
+    }
+
+    /// It is the first step that is here of a turn of which there is more than one asks for.
+    pub(crate) fn is_cut(&self, n: u64) -> bool {
+        self.older()
+            && self.begins != self.from()
+            && !(self.from()..n).rev().filter_map(|n| self.at(n)).any(|i| is_end(i) || self.is_step(i))
+            && self.items.len() >= AHEAD
+            && !self.items.iter().take(AHEAD - 1).any(is_end)
     }
 
     /// Far enough for any turn, and never a walk through a very long thread.
@@ -900,7 +925,14 @@ impl Chat {
         self.forgets();
         self.sure = 0;
         self.put(items);
-        let dirty: Vec<u64> = self.items.iter().filter(|i| old.get(&i.n) != Some(i)).map(|i| i.n).collect();
+        // What put a failure right can be gone with the rest, and leaves no place that changed.
+        self.kept = Default::default();
+        self.items.iter().for_each(|i| _ = self.kept.read(i, &self.wrong));
+        let turns = self.items.make_contiguous().split(is_end);
+        let wrong = turns.flat_map(|turn| self.kept.still_wrong(turn.iter())).collect();
+        let was = std::mem::replace(&mut self.wrong, wrong);
+        let other = |i: &Item| old.get(&i.n) != Some(i) || was.contains(&i.id) != self.wrong.contains(&i.id);
+        let dirty: Vec<u64> = self.items.iter().filter(|i| other(i)).map(|i| i.n).collect();
         self.arrived();
         self.refresh(0, u64::MAX, &dirty, &[]);
     }
@@ -1694,7 +1726,8 @@ impl Chat {
                     let about = if self.nova {
                         words::many(steps().count(), "step", "steps")
                     } else {
-                        words::work((it.first..=it.last).filter_map(|n| self.at(n)))
+                        let more = if self.is_cut(it.first) { words::MORE_BEFORE } else { "" };
+                        words::work((it.first..=it.last).filter_map(|n| self.at(n))) + more
                     };
                     let fold = Made::Fold { took, about, open };
                     new.push(slot(n, 0, id.item, Part::Fold, made.get(&id) == Some(&fold)));
@@ -2028,7 +2061,11 @@ impl Chat {
                 }));
                 let about = if live > 0 {
                     // Those of them that are done are steps by now, and were sent all the same.
-                    words::were_sent(self.sent_with(slots[at].n).max(mates))
+                    let sent = words::were_sent(self.sent_with(slots[at].n).max(mates));
+                    // Nobody has to wait for the others to hear that.
+                    let failed = all.iter().filter(|i| self.wrong.contains(&i.id)).count();
+                    let ends = Ends { failed, ..Ends::default() };
+                    ends.broke().map_or(sent.clone(), |it| format!("{sent}, {it}"))
                 } else {
                     words::helped(ends, ended.zip(began).map_or(0, |(ended, began)| ended - began))
                 };

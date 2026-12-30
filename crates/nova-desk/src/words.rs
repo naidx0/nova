@@ -467,6 +467,8 @@ pub const HEARD: &str = "Heard from";
 pub const FAILED: &str = "failed";
 pub const HALTED: &str = "stopped";
 pub const CUT_OFF: &str = "cut off";
+/// Behind what is known of a turn whose beginning is not here.
+pub(crate) const MORE_BEFORE: &str = ", and more before";
 /// In the place of a thing that an agent only had by its number.
 pub const GONE: &str = "something that is not there";
 /// What came of a look for such a thing.

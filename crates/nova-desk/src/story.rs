@@ -107,12 +107,19 @@ fn same(item: &Item) -> Option<String> {
     match &item.body {
         // Without a word about what, two of them can be about two things.
         Body::Call(Call { tool: Tool::Other(_), target, .. }) if target.is_empty() => None,
+        Body::Call(call) if crate::kept::is_a_number_of_files(call) => None,
         Body::Call(call) if call.tool != Tool::Agent => Some(format!("{:?} {}", call.tool, call.target)),
         Body::Did(_) if has_picture(item) => Some("seen".into()),
         Body::Did(did) if did.said.is_some() || did.sorted.is_some() => None,
         Body::Did(did) => Some(format!("{} {}", did.verb(), words::named(did))),
         _ => None,
     }
+}
+
+/// How many things these are. The same one that failed three times failed once, and one that is like no other is one of its own.
+fn things(all: &[&Item]) -> usize {
+    let says: Vec<_> = all.iter().map(|i| same(i)).collect();
+    says.iter().filter(|it| it.is_none()).count() + says.iter().flatten().collect::<HashSet<_>>().len()
 }
 
 #[cfg(test)]
@@ -372,12 +379,14 @@ impl Chat {
         }
         // Both can begin with the same step.
         let id = RowId { item, part: if wrong { Part::Kind } else { Part::Rest } };
-        let ((says, mut figure), open) = (crate::deeds::quiet(all, wrong, &self.kept), self.is_open(id));
+        let ((mut says, mut figure), open) = (crate::deeds::quiet(all, wrong, &self.kept), self.is_open(id));
+        if !wrong && [all, thoughts].iter().any(|it| it.first().is_some_and(|i| self.is_cut(i.n))) {
+            says += words::MORE_BEFORE;
+        }
         let looks = !wrong && !self.wrong.is_empty();
         let bad: Vec<_> = all.iter().copied().filter(|i| looks && self.wrong.contains(&i.id)).collect();
         if let Some(last) = bad.last() {
-            // The same one that failed three times failed.
-            let many = bad.iter().filter_map(|i| same(i)).collect::<HashSet<_>>().len();
+            let many = things(&bad);
             figure = if many > 1 { format!("{many} {}", words::FAILED) } else { crate::kept::came_wrong(last) };
         }
         let wrong = wrong || !bad.is_empty();
@@ -480,8 +489,7 @@ fn says(items: &[&Item], name: Option<&str>, wrong: &HashSet<ItemId>) -> Says {
     let calls = || steps.iter().filter_map(|i| call(i));
     let name = name.map_or_else(|| words::work(steps.iter().copied()), Into::into);
     let bad: Vec<_> = steps.iter().copied().filter(|i| wrong.contains(&i.id)).collect();
-    // The same one that failed three times failed.
-    let many = bad.iter().filter_map(|i| same(i)).collect::<HashSet<_>>().len();
+    let many = things(&bad);
     let tests = |i: &&Item| counted(&call(i)?.result, words::FAILED);
     if many > 0 {
         let one = if many == 1 { bad.last().and_then(tests) } else { None };
