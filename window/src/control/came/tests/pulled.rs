@@ -17,7 +17,8 @@ fn with_a_card() -> Screen {
     s.say("say The harbour is far");
     s.until("an answer", |s| s.says(".answer").contains("The harbour is far"));
     std::fs::write(s.folder().join("go"), "").unwrap();
-    s.until("its card", |s| s.all(".call:not(.bye)").len() == 1);
+    // That it asks comes before what it asks.
+    s.until("its card", |s| s.all(".call:not(.bye)").len() == 1 && s.says(".call-about").contains("rm -r"));
     s.run(700.0);
     s
 }

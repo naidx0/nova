@@ -88,6 +88,8 @@ pub struct Nova {
     pub high: f32,
     /// Nobody can see the window: it is small, or others lie over all of it.
     pub unseen: bool,
+    /// Nobody touched it for long: `pace::rests`. The first move brings a picture.
+    pub rests: bool,
     /// Nothing is drawn: the next picture is one that somebody can see. Behind others at rest it is drawn all the same.
     pub undrawn: bool,
     /// Seconds since the window opened, as the pictures count them.
@@ -264,6 +266,7 @@ impl Nova {
             tall: true,
             high: 0.0,
             unseen: false,
+            rests: false,
             undrawn: false,
             clock: 0.0,
             pressed: f64::NEG_INFINITY,
@@ -841,6 +844,13 @@ impl Nova {
         }
         let back = rest.iter().any(|down| matches!(down, Down::Welcome { .. }));
         let list = road == HERE && rest.iter().any(|down| matches!(down, Down::Rows { .. }));
+        for down in &rest {
+            if let Down::Items { thing, .. } | Down::Grow { thing, .. } = down
+                && let Some(nova_model::Kind::Thread { pick: Some(pick) }) = self.desk.thing(*thing).map(|it| &it.kind)
+            {
+                self.flow.answers(road, *thing, &pick.agent);
+            }
+        }
         let ready = self.flow.take(road, rest, self.clock);
         self.desk.time(now());
         ready.into_iter().for_each(|down| self.tells(road, down));

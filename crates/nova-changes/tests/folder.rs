@@ -186,7 +186,7 @@ mod unix {
 
     /// Everything that Nova asks git for. A new one has no line here, and then these tests are red until somebody has
     /// thought about it.
-    const CALLS: [(&str, Call); 41] = [
+    const CALLS: [(&str, Call); 43] = [
         ("add", Word),
         ("branch", Looks),
         ("cat-file", Looks),
@@ -218,8 +218,11 @@ mod unix {
         ("rebase", Word),
         ("remote", Looks),
         ("reset", Looks),
+        // This and show-index only read objects, in a repository of Nova's own that no folder has a setting in.
+        ("rev-list", Looks),
         ("rev-parse", Looks),
         ("revert", Word),
+        ("show-index", Looks),
         ("status", Looks),
         ("switch", Pressed),
         ("symbolic-ref", Looks),
@@ -429,6 +432,14 @@ mod unix {
         new.look(w.thing, Span::Folder, "").unwrap();
         new.ready("Ada Lovelace ada@example.com").unwrap();
         assert_eq!(began(), BTreeSet::new(), "helpers worked in copies");
+
+        // A month later nobody needs most of it any more. A large file is kept in a pack.
+        fs::write(plain.join("film.bin"), vec![7; 9_000_000]).unwrap();
+        new.look(w.thing, Span::Folder, "").unwrap();
+        fs::remove_file(plain.join("film.bin")).unwrap();
+        ages(&room.join("other"));
+        assert!(nova.sweeps(&|| true).unwrap() > 0);
+        assert_eq!(began(), BTreeSet::new(), "Nova cleared what it kept");
 
         // Now the person presses, and what is theirs to choose here counts again.
         look = book.look(w.thing, Span::Folder, "").unwrap();

@@ -163,3 +163,20 @@ pub fn part(file: &FileChange, at: usize) -> What {
 pub fn some(file: &FileChange, at: usize, from: u32, to: u32) -> What {
     What { lines: Some((from, to)), ..part(file, at) }
 }
+
+/// All that Nova keeps of files below this folder was written a month ago.
+pub fn ages(own: &Path) {
+    for it in fs::read_dir(own).unwrap().map(|it| it.unwrap().path()) {
+        if it.is_dir() {
+            ages(&it);
+        } else if it.components().any(|it| it.as_os_str() == "objects") {
+            let mut may = fs::metadata(&it).unwrap().permissions();
+            #[expect(clippy::permissions_set_readonly_false, reason = "a file of this test")]
+            may.set_readonly(false);
+            fs::set_permissions(&it, may).unwrap();
+            let month = std::time::Duration::from_secs(30 * 24 * 3_600);
+            let file = fs::File::options().write(true).open(&it).unwrap();
+            file.set_modified(std::time::SystemTime::now() - month).unwrap();
+        }
+    }
+}
