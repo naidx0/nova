@@ -1707,6 +1707,7 @@ fn the_page_sets_out_softly_for_what_is_there_at_once() {
     let mut s = talk("say Good");
     s.window.ui.set_viewport(1000.0, 480.0, 1.0);
     s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    s.window.nova.by_itself();
     let text = "It goes on, and on.\n\n".repeat(30);
     hears(&mut s, [Body::Words { text: text.clone(), done: false }]);
     let (thing, scroll) = (thing(&s), s.one(".talk-scroll"));
