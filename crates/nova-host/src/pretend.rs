@@ -785,8 +785,13 @@ pub fn fill(all: &mut Options, quick: bool) {
             page: ms(1_500),
             servers: Patience { start: 2_000, silent: 2_500 },
             check: ms(1_000),
+            place: ms(1_000),
             ..all.limits
         };
+    }
+    // With a file `hasty` there the day that a check of a goal has at most is two seconds.
+    if folder.join("hasty").exists() {
+        all.limits.check_ends = ms(2_000);
     }
     // A picture for others has no real name in it.
     all.name = std::env::var("NOVA_COMPUTER").unwrap_or_else(|_| all.name.clone());

@@ -473,8 +473,7 @@ async fn the_servers_of_an_agent_do_not_keep_it() {
     assert_eq!(w.words(all[0].0), ["Done.", "Done."]);
 }
 
-/// Where what an agent started ends with it, it stays as long as that runs, and has a while to say what came of it.
-#[cfg(windows)]
+/// An agent stays as long as what it started runs, and has a while to say what came of it.
 #[tokio::test]
 async fn an_agent_rests_as_long_as_what_it_started_runs() {
     let folder = tempfile::tempdir().unwrap();
