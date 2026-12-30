@@ -31,13 +31,6 @@ jobs:
           cd ${{ matrix.at }} && rustc -V && cargo nextest --version
       - if: runner.os == 'Windows'
         run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
-      # For one run: the finished shaders anew.
-      - if: runner.os == 'Windows' && strategy.job-index == 5
-        working-directory: window
-        run: cargo run --locked --example shaders -- src/shaders.bin
-      - if: runner.os == 'Windows' && strategy.job-index == 5
-        uses: actions/upload-artifact@v4
-        with: { name: shaders, path: "window/src/shaders.*", retention-days: 7 }
       - name: build and test
         working-directory: ${{ matrix.at }}
         env: { ONLY: "${{ matrix.only }}", WHAT: "${{ matrix.what }}" }
