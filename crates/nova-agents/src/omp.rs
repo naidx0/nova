@@ -1016,6 +1016,14 @@ impl Speaks {
             AskKind::Choice { options, many: false, free }
         };
         match text(&line["method"]) {
+            // Its plan. Here stands how it begins, and the file has all of it.
+            "select" if line["planFilePath"].is_string() => {
+                let (asks, begins) = title.split_once('\n').unwrap_or((&title, ""));
+                let whole = fs::read_to_string(text(&line["planFilePath"])).unwrap_or_default();
+                let target = if whole.trim().is_empty() { begins.trim().into() } else { words::plain(&whole) };
+                let kind = AskKind::Permission { tool: Tool::Other("the plan".into()), target, always: false };
+                desk.ask(key(id), kind, asks.into(), "", Wants::Plan, line.clone());
+            }
             "select" if line["approval"] == true => {
                 let call = self.calls.get(text(&line["toolCallId"]));
                 let about = call.map_or_else(
