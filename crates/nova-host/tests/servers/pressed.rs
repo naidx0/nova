@@ -99,25 +99,25 @@ impl Case {
     }
 }
 
-fn of(w: &Window, id: DecisionId) -> &Decision {
+pub(super) fn of(w: &Window, id: DecisionId) -> &Decision {
     w.decisions.iter().find(|it| it.id == id).unwrap()
 }
 
-fn labels(it: &Decision) -> Vec<&str> {
+pub(super) fn labels(it: &Decision) -> Vec<&str> {
     it.choices.iter().map(|way| &*way.label).collect()
 }
 
-fn press(w: &Window, id: DecisionId, label: &str) -> Act {
+pub(super) fn press(w: &Window, id: DecisionId, label: &str) -> Act {
     let choice =
         labels(of(w, id)).iter().position(|it| *it == label).unwrap_or_else(|| panic!("no {label}: {:?}", of(w, id)));
     w.press(id, choice as u32)
 }
 
-fn is_done(w: &Window, id: DecisionId) -> bool {
+pub(super) fn is_done(w: &Window, id: DecisionId) -> bool {
     matches!(of(w, id).state, Decided::Chosen { .. }) && !of(w, id).busy
 }
 
-fn is_open(w: &Window, id: DecisionId) -> bool {
+pub(super) fn is_open(w: &Window, id: DecisionId) -> bool {
     of(w, id).state == Decided::Open && !of(w, id).busy
 }
 
