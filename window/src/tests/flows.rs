@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use nova_model::{Body, Down};
 use stencil_window::perf::thread_cpu_ms;
 
+use stencil_ui::{Modifiers, Pointer, PointerButton};
+
 use super::{InputEvent, Screen, notes};
 use crate::talk::tests::hears;
 
@@ -212,4 +214,35 @@ fn how_an_answer_comes() {
         }
     }
     notes("how-an-answer-comes", &table);
+}
+
+/// Its line is built anew with each word that comes, and whoever presses a link holds the button for a tenth of a second.
+#[test]
+fn a_link_in_an_answer_that_grows_is_pressed() {
+    let mut s = Screen::new();
+    s.say("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    s.window.nova.by_itself();
+    let begins = "See [the notes](gone/notes.md) and [the hours](gone/hours.md) and";
+    hears(&mut s, [Body::Words { text: begins.into(), done: false }]);
+    let thing = s.window.nova.here().unwrap();
+    let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
+    let mut at = begins.len();
+    for name in ["notes.md", "hours.md"] {
+        let links = s.all(".answer a");
+        let link = links[usize::from(name == "hours.md")];
+        let ((x, y), button) = (s.middle(link), PointerButton::Primary);
+        let (pointer, mods) = (Pointer::default(), Modifiers::default());
+        s.does(InputEvent::PointerMove { x, y, pointer, mods });
+        s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+        for more in [" the", " rest", " of", " it"] {
+            s.window.nova.hear(nova_desk::HERE, vec![Down::Grow { thing, item, at: at as u64, text: more.into() }]);
+            at += more.len();
+            s.run(200.0);
+        }
+        s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+        s.run(64.0);
+        let same = s.all(".answer a") == links;
+        assert!(s.text().contains(&format!("{name} is not there")), "the press was lost; the same links: {same}");
+    }
 }
