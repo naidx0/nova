@@ -4492,8 +4492,9 @@ fn pages_of_an_earlier_turn_are_no_activity_and_can_be_closed_there() {
     assert!((s.rect(fold)[1] - stood[1]).abs() < 1.0, "it stays under the pointer");
     let end = s.all(".going-end")[1];
     press_and_look(&mut s, end);
-    let closed = |it: &ThingId| s.window.nova.desk.thing(*it).is_none_or(|it| it.settled);
-    assert!(old[..2].iter().all(closed), "both of that address are closed for the engine too");
+    s.until("both of that address are closed for the engine too", |s| {
+        old[..2].iter().all(|it| s.window.nova.desk.thing(*it).is_none_or(|it| it.settled))
+    });
     s.until("they are out of the menu", |s| s.says(".going").contains("3 earlier pages"));
     assert!(!s.window.nova.desk.thing(old[2]).unwrap().settled);
 }
@@ -4559,7 +4560,7 @@ fn the_memory_of_web_pages_opens_to_each_page_where_one_goes_and_closes() {
     s.shot("monitor-pages");
     let end = s.one("#activity [aria-label='Close Shop']");
     press_and_look(&mut s, end);
-    assert!(s.window.nova.desk.thing(its).is_none_or(|it| it.settled), "it is closed for the engine too");
+    s.until("it is closed for the engine too", |s| s.window.nova.desk.thing(its).is_none_or(|it| it.settled));
     assert!(s.window.nova.desk.paper(talk).stops, "its agent works on");
     s.until("it is closed", |s| rows(s) == ["Plums and pears300 MB"]);
     s.press("#activity button.foot-inner");
