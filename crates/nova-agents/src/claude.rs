@@ -1054,8 +1054,10 @@ impl Speaks {
     /// Says what a call is about as soon as that is written, and not only when the whole file behind it is.
     fn types(&mut self, more: &str, desk: &mut Desk) {
         let Some((block, input)) = &mut self.typed else { return };
+        // What ends at an earlier comma was looked at when that came, and says the same now.
+        let from = input.len();
         input.push_str(more);
-        let ends = input.match_indices(',').map(|(at, _)| &input[..at]);
+        let ends = input[from..].match_indices(',').map(|(at, _)| &input[..from + at]);
         #[cfg(test)]
         let ends = ends.inspect(|_| tests::TRIED.set(tests::TRIED.get() + 1));
         let known = ends.filter_map(|start| serde_json::from_str::<Value>(&format!("{start}}}")).ok());
