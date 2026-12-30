@@ -979,6 +979,7 @@ fn a_row_that_is_my_turn_says_the_thing_itself_and_the_project_is_back_once_it_i
 #[test]
 fn a_question_never_runs_into_how_many_need_me() {
     let mut s = Screen::new();
+    s.asks_first();
     s.say("called Till\ntool start {\"words\": \"ask rm old.txt\", \"name\": \"Cleaner\"}\nask touch a-long-name-of-a-file.txt");
     s.until("both ask", |s| s.says(".session .how-many") == "1 needs you" && !s.all(".session .wants").is_empty());
     for wide in [200, 272, 352] {

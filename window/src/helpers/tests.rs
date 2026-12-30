@@ -336,7 +336,11 @@ fn a_digit_chooses_an_answer_as_in_every_talk() {
         strikes(&mut s, '2');
         assert_eq!(s.each(".helpers .question .lit-one span"), ["Leave it"]);
         goes(&mut s, Key::Enter);
-        s.until("it is answered", |s| s.all(".helpers .question:not(.question-goes)").is_empty());
+        // The engine never asked the made-up one, so it may say at once that this answer came to nothing: it was given.
+        s.until("it is answered", |s| {
+            s.all(".helpers .question:not(.question-goes)").is_empty()
+                || inside && s.window.nova.note().is_some_and(|it| it.contains("did not arrive"))
+        });
         assert_eq!(s.typed(".helpers textarea.field"), "");
         assert!(s.window.nova.desk.waits_to_be_told(helper).is_empty(), "it is no message");
     }
@@ -612,6 +616,9 @@ fn who_one_goes_on_without_is_quiet_in_the_list_and_starts_again_from_its_page()
     );
     assert!(s.all(".helpers-list :is(.sign-wrong, .sign-done)").is_empty());
     let mut s = s.again();
+    // Nova begins without the list, as with every view that belongs to a talk.
+    super::sees(&mut s.window.nova, of);
+    s.run(400.0);
     s.until("the same in a new window", |s| s.each(".helpers-word").last().is_some_and(|it| it == "Set aside"));
     chooses(&mut s, "Bank");
     s.until("its page has the way", |s| s.all(".helpers-talk [data-does=again]").len() == 1);

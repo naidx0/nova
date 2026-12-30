@@ -5790,12 +5790,6 @@ fn all_who_help_stand_under_each_other_beside_the_talk() {
     s.until("its talk", |s| s.says(".helpers-talk .helpers-head b") == "Look at h2.rs");
 }
 
-/// The session at the left of the list of those who help it.
-fn thing_of(s: &Screen) -> nova_model::ThingId {
-    let tab = s.window.nova.desk.tab().unwrap();
-    tab.panes().iter().find_map(|it| if let nova_desk::View::Helpers(of) = it.view { Some(of) } else { None }).unwrap()
-}
-
 /// A question of one who helps stands at the box of its session with its name, and there one answers it: by a press or in
 /// words, which are for that one. Then all is as small as it was.
 #[test]
@@ -5990,6 +5984,8 @@ fn who_was_set_aside_within_the_program_starts_again_from_its_page() {
     s.window.nova.act(|d| d.look_beside(home, id));
     s.until("its page", |s| s.all(".looks-now [data-does=again]").len() == 1);
     assert!(s.says(".looks-now").contains("Set aside"), "{}", s.says(".looks-now"));
+    // Beside the talk it still opens, and what one presses moves with it.
+    s.run(400.0);
     s.still("set-aside-its-page");
     s.press(".looks-now [data-does=again]");
     s.until("its session was told", |s| {
