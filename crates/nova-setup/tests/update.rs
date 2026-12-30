@@ -445,15 +445,24 @@ fn the_file_comes_from_the_folder_of_its_own_version() {
     let t = Try::new(Wrong::Nothing);
     t.offer("0.3.0", |_| ());
     let from = "https://example.com/it/releases/latest/download/";
-    let asked = std::cell::RefCell::new(vec![]);
+    let own = "https://example.com/it/releases/download/v0.3.0/Nova-0.3.0.exe";
+    let (asked, named) = (std::cell::RefCell::new(vec![]), Cell::new(false));
     let gives = |url: &str, part: Option<(u64, u64)>| {
         asked.borrow_mut().push(url.to_owned());
+        if url == own && !named.get() {
+            return Err("the server says 404".into());
+        }
         get(&format!("{}{}", t.source.from, url.rsplit('/').next().unwrap()), part)
     };
     let source = Source { from: from.into(), key: t.source.key };
+    // A release with another name than its version: then where the newest one lies.
+    let off = |_| t.home.look_or_not(false).unwrap();
+    assert_eq!(source.look(&t.home, &gives, &off), Ok(None));
+    assert_eq!(asked.take()[1..], [own.to_owned(), format!("{from}Nova-0.3.0.exe")]);
+    t.home.look_or_not(true).unwrap();
+    named.set(true);
     assert_eq!(source.look(&t.home, &gives, &|_| ()), Ok(Some(Version(0, 3, 0))));
     let asked = asked.into_inner();
     assert_eq!(asked[0], format!("{from}latest.txt"));
-    let own = "https://example.com/it/releases/download/v0.3.0/Nova-0.3.0.exe";
     assert!(asked.len() > 1 && asked[1..].iter().all(|it| it == own), "{asked:?}");
 }
