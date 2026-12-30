@@ -57,7 +57,7 @@ const ERRAND: &str = "errand";
 const AGAIN: &str = "sent-again";
 type Retried = (DecisionId, Option<RunId>);
 /// A computer that slept has another clock than its timers, so they are looked at this often.
-const TIMER: Duration = Duration::from_secs(30);
+pub(crate) const TIMER: Duration = Duration::from_secs(30);
 /// The longest answer to somebody outside, in bytes.
 const REPLY: usize = 20_000;
 

@@ -823,6 +823,23 @@ async fn mail_shows_only_where_the_person_wants_it() {
     shop.none_runs(Duration::from_secs(20)).await;
 }
 
+/// It can open a page to sign in each time that it starts. Only what starts nothing of somebody else is tried by itself.
+#[tokio::test]
+async fn a_program_of_somebody_else_that_does_not_work_is_not_started_again_by_itself() {
+    let (folder, shop) = (tempfile::tempdir().unwrap(), Shop::new());
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let id = add_mail(&mut w, at, &shop.mail()).await;
+    w.until("it brings mail", |w| w.servers[&id].works == Works::Yes && w.servers[&id].mail == Some(true)).await;
+    shop.behave("die-start");
+    w.ok(Act::Server(DoServer::Try { id })).await;
+    w.until("it does not start", |w| matches!(w.servers[&id].works, Works::No(_))).await;
+    let starts = shop.times("start");
+    w.wait(1_500).await;
+    assert_eq!(shop.times("start"), starts);
+}
+
 #[tokio::test]
 async fn a_letter_is_read_in_full_and_its_answer_is_there_before_anybody_asks_and_nothing_is_sent() {
     let (folder, shop) = (tempfile::tempdir().unwrap(), Shop::new());
