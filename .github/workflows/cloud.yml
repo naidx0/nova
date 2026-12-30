@@ -47,13 +47,6 @@ jobs:
         run: |
           set -o pipefail
           { cargo nextest run --locked --no-run $WHAT && cargo nextest run --locked --no-fail-fast --status-level fail --final-status-level fail $WHAT -E "$ONLY"; } 2>&1 | tee "$RUNNER_TEMP/log.txt"
-      # PROBE: the finished shaders anew, for one run.
-      - if: matrix.at == 'window' && runner.os == 'Windows' && strategy.job-index == 0
-        working-directory: window
-        run: cargo run --locked --example shaders -- src/shaders.bin
-      - if: matrix.at == 'window' && runner.os == 'Windows' && strategy.job-index == 0
-        uses: actions/upload-artifact@v4
-        with: { name: shaders, path: "window/src/shaders.*", retention-days: 7 }
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "log-${{ strategy.job-index }}", path: "${{ runner.temp }}/log.txt", if-no-files-found: ignore, retention-days: 7 }
