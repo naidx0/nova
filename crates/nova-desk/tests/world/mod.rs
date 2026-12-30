@@ -110,6 +110,8 @@ pub struct Engine {
     pub old: bool,
     /// Files that were given to its talks from elsewhere, as far as they are there.
     pub given: HashMap<Uuid, Vec<u8>>,
+    /// Its disk is, so it takes no file.
+    pub full: bool,
     /// What each part answers when it is asked how it stands. One that is not here says nothing at all.
     pub parts: HashMap<health::Part, Result<health::Health, No>>,
 }
@@ -185,6 +187,7 @@ impl Engine {
             old: false,
             parts: HashMap::new(),
             given: HashMap::new(),
+            full: false,
             paces: vec![],
             spent: vec![],
             logged: nova_model::health::Logged { read: 100, ..Default::default() },
@@ -530,6 +533,13 @@ impl Engine {
                     if let Some(got) = self.parts.get(part).cloned() {
                         line.down.push_back(Down::Got { id, got: got.map(Got::Checked) });
                     }
+                    return true;
+                }
+                if let Get::Bring { name, .. } = &get
+                    && self.full
+                {
+                    let words = format!("The file {name} did not arrive: No space left on device");
+                    line.down.push_back(Down::Got { id, got: Err(No { code: NoCode::Failed, words }) });
                     return true;
                 }
                 if let Get::Bring { id: file, at, piece, .. } = &get {

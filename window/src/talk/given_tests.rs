@@ -83,15 +83,10 @@ fn copied_files_go_with_it_and_words_stay_words() {
     assert_eq!((files(&s).len(), value(&s).as_str()), (1, "A Tea\t2"));
 }
 
-/// Enter took them out of the box without sending them, and a second Enter sent the words alone.
-#[test]
-fn files_for_a_computer_that_is_away_stay_at_the_box() {
+/// This talk is to be on another computer, and that one is away.
+fn studio_is_away(s: &mut Screen) {
     use nova_model::{Down, Host, HostId, No, NoCode, PROTOCOL, Row, StartId, ThingId, Workspace, WorkspaceId};
-    let mut s = Screen::new();
-    let (it, prices) = (thing(&s), s.folder().join("prices.txt"));
-    std::fs::write(&prices, "Tea 2").unwrap();
-    pastes(&mut s, ClipboardData { files: vec![prices.clone()], ..Default::default() });
-    s.types("Look at these");
+    let it = thing(s);
     s.window.nova.act(|d| {
         let made = None;
         let (name, system, version) = ("Studio".into(), "macos".into(), "1".into());
@@ -109,12 +104,38 @@ fn files_for_a_computer_that_is_away_stay_at_the_box() {
     });
     s.run(48.0);
     assert!(s.window.nova.desk.is_far(it));
+}
+
+/// Enter took them out of the box without sending them, and a second Enter sent the words alone.
+#[test]
+fn files_for_a_computer_that_is_away_stay_at_the_box() {
+    let mut s = Screen::new();
+    let prices = s.folder().join("prices.txt");
+    std::fs::write(&prices, "Tea 2").unwrap();
+    pastes(&mut s, ClipboardData { files: vec![prices.clone()], ..Default::default() });
+    s.types("Look at these");
+    studio_is_away(&mut s);
     for _ in 0..2 {
         s.key(Key::Enter, Modifiers::default());
         s.run(48.0);
-        assert!(s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("Studio is away")));
+        assert!(s.window.nova.note().is_some_and(|it| it.contains("Studio is away")));
         assert_eq!((files(&s), value(&s).as_str()), (vec![prices.display().to_string()], "Look at these"));
     }
+}
+
+/// It was not even at the box, and Enter sent the words alone.
+#[test]
+fn what_is_pasted_while_the_computer_is_away_stays_at_the_box_too() {
+    let mut s = Screen::new();
+    let prices = s.folder().join("prices.txt");
+    std::fs::write(&prices, "Tea 2").unwrap();
+    s.types("Look at these");
+    studio_is_away(&mut s);
+    pastes(&mut s, ClipboardData { files: vec![prices.clone()], ..Default::default() });
+    s.key(Key::Enter, Modifiers::default());
+    s.run(48.0);
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("Studio is away")));
+    assert_eq!((files(&s), value(&s).as_str()), (vec![prices.display().to_string()], "Look at these"));
 }
 
 #[test]
