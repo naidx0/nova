@@ -1,6 +1,6 @@
 # Tests for the branches of agents that build in the cloud: what the last commit asks for with "Test:" lines. See CLOUD.md.
 name: cloud
-on: { push: { branches: ["claude/**"] } }
+on: { push: { branches: ["claude/**", "naid/**"] } }
 permissions: { contents: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }

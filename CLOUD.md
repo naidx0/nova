@@ -7,7 +7,7 @@ Nova is a native Rust desktop app for Mac and Windows in which a person and thei
 - `window/`: the window, a Cargo workspace of its own. It does not build on Linux: its tests run on GitHub's Mac and Windows.
 
 ## The way of working
-1. **Your branch** is the one this session made (`claude/...`), begun at `next`. `main` and `next` are not yours: no push, no merge, no tag, no release. Open no pull request.
+1. **Your branch** is the one this session made (`claude/...` or `naid/...`), begun at `next`. `main` and `next` are not yours: no push, no merge, no tag, no release. Open no pull request.
 2. **Red first.** Each fault or new behaviour begins with a test that fails for the right reason, in a commit of its own, `test(native): ...`. Then the change, `fix(native): ...` or `feat(native): ...`. Never weaken, skip or delete a check to get green. When an old test asks for something that is now wrong, say so in the issue.
 3. **Smallest change that does the whole job.** Reuse what is there: search before you write. No unrelated tidying, no new dependency without a reason in the issue.
 4. **For all agents**: Claude Code, Codex, Antigravity, Grok Build, OMP, Devin and OpenCode. What one of them cannot do is said in one short line, never a button that does nothing.
@@ -25,8 +25,10 @@ Nova is a native Rust desktop app for Mac and Windows in which a person and thei
   Test: windows:window:test(some_name)
   ```
   The filter is that of `cargo nextest -E`, without `'`. Without a filter it is all. Without a `Test:` line nothing runs. The result comes as a comment that begins with `TESTS:` into that issue, and with exit codes and reds by name into the run itself.
-- `Test: windows:start:<commit> --budget` builds that commit and yours, starts them by turns in one job and is red when the first picture takes longer than before. `--why` instead of `--budget` tells what the time goes into (`window/tests/starts.py`).
-- There are five Macs for everybody. Ask for a Mac when Windows and Linux are green, with a narrow filter.
+- `Test: windows:start:<commit> --budget` builds that commit and yours, starts them by turns in one job and is red when the first or the true picture takes longer than before. `--why` instead of `--budget` tells what the time goes into (`window/tests/starts.py`).
+- **What runs where.** Linux is quick and there is plenty: all of the engine goes there first. GitHub has five Macs for everybody, on 30 December six runs stood in line for them, so ask for a Mac only for what draws or exists only there, with a narrow filter. **The whole window on a Mac is never yours to run**: the lead runs it on a real one, in minutes, before a piece is joined. Write `MAC: <filter>` in your `DONE:` for what you want seen there.
+- **What a green run proves.** GitHub's Windows has no graphics card and its Macs are several times slower than a real one. So a time measured there compares two versions in one job and says nothing about what a person waits, and a test that waits for real time can be red there for no fault. Such a red is asked again on `next`: red there too means it is not yours. Say so, and go on. Nobody can see there how a movement feels, what Remote Desktop does, or a real sign-in: that stands under "not proven", and the lead looks on real machines.
+- **One small thing never holds a piece up.** When all else is done and one test is unclear after two tries, write `DONE:` with that test, what you tried and what you think, and end.
 - A new push ends the run before it on the same branch.
 
 ## The issue is the line to the lead
@@ -36,6 +38,7 @@ Nova is a native Rust desktop app for Mac and Windows in which a person and thei
 - After `DONE:` two readers who did not build it read the change. What they find comes as `LEAD:`.
 
 ## What never happens
+- This session may offer tools of the owner's other services (mail, files, calendar, tickets, messages). Use none of them, not even to read. Your tools are this repository, its issue, the shell and public web pages.
 - No real agent, account, sign-in, token or mailbox in a test. The pretend agents are for that: `crates/nova-play`, and the tests of `nova-host`.
 - No key, no name of a person, no address of one, in a file, a log, a commit or an issue.
 - Nova reads, copies or sends no sign-in file, keychain entry or token of another program.

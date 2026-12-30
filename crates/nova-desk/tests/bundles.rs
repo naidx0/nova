@@ -219,3 +219,18 @@ fn what_a_page_of_a_group_opens_is_in_that_group() {
     }
     assert_eq!(s.strip(), "Trip(a map) b c d e other");
 }
+
+#[test]
+fn a_folded_browser_group_keeps_its_order_and_colour_after_restart() {
+    let (mut s, [a, b, _, d, _]) = stage();
+    let trip = s.group("Trip", &[d, b, a]);
+    s.does(|desk| desk.fold_bundle(&trip));
+    s.app.close_and_open(&mut s.pc);
+    s.rest();
+    assert!(s.app.desk.is_folded(&trip));
+    assert_eq!(s.app.desk.bundled(&trip), [d, b, a].map(|page| s.tab(page)));
+    s.does(|desk| desk.close_bundle(&trip));
+    s.app.close_and_open(&mut s.pc);
+    s.rest();
+    assert_eq!(s.kept(), ["Trip: d b a"]);
+}
