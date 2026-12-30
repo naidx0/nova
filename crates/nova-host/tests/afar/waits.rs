@@ -85,3 +85,24 @@ async fn one_elsewhere_that_is_put_away_here_keeps_nobody_waiting() {
     let last = after(&it, &mut near).await;
     assert!(last.len() == 1 && last[0].contains("is done"), "{last:?}");
 }
+
+/// Asked again in the meantime, it owes one last answer and not two. Whoever waits further up hears the end as well.
+#[tokio::test]
+async fn one_elsewhere_that_is_asked_twice_leaves_nobody_waiting_further_up() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    let words = starts("Tests", LEAVES);
+    asks(&mut near, it.boss, &tool("start", json!({"name": "Mid", "words": words}))).await;
+    let mid = helper(&mut near, it.boss, "Mid").await.id;
+    let there = helper(&mut far, mid, "Tests").await.id;
+    until_row(&mut near, there, "its row waits", |it| it.fares(0) == Fares::Waits).await;
+    until(&mut near, "that Mid waits", |s| came(s, it.boss).iter().any(|it| it.contains("still waits for: "))).await;
+    let ask = json!({"to": there.0, "words": "say More", "wait": true});
+    near.open(mid);
+    asks(&mut near, mid, &tool("say", ask)).await;
+    until(&mut near, "the answer in the call", |s| answers(s).contains("More\n")).await;
+    until_row(&mut near, mid, "it rests", |it| !it.busy()).await;
+    near.open(it.boss);
+    far.does(Act::Stop { thing: there }).await;
+    until(&mut near, "the end", |s| came(s, it.boss).iter().any(|it| it.contains("\"Mid\" is done"))).await;
+}
