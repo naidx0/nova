@@ -239,19 +239,19 @@ def say(file):
 def offer(files, raw):
     """The list that `crates/nova-setup/src/update.rs` believes, for the packed files of all systems at once. The key stays in
     the environment."""
-    to, entries, began = files[0].parent / "latest.txt", [], time.time()
-    for file in files:
-        entries.append({"system": SYSTEMS[file.name], "name": file.name, "size": file.stat().st_size, "sha256": summed(file)})
-    says = {"version": version(), "made": int(time.time()), "files": entries}
+    to, began = files[0].parent / "latest.txt", time.time()
+    raws = [{"system": SYSTEMS[it.name], "name": it.name, "size": it.stat().st_size, "sha256": summed(it)} for it in files]
+    says = {"version": version(), "made": int(time.time()), "files": raws}
     # First without the small files: whatever happens to those, this one can go out.
     to.write_bytes(signed(json.dumps(says).encode()))
-    print(to, version(), "for", ", ".join(it["system"] for it in entries), flush=True)
-    more = []
+    print(to, version(), "for", ", ".join(it["system"] for it in raws), flush=True)
+    more, entries = [], []
     if not raw:
         more = for_install(files)
-        says["small"], made = small(files)
+        entries, made = small(files)
         more += made
-        list_ = signed(json.dumps(says).encode())
+    if entries:
+        list_ = signed(json.dumps({**says, "small": entries}).encode())
         if len(list_) > LONGEST:
             sys.exit(f"The list has {len(list_)} bytes and no Nova reads one of more than {LONGEST}. The one without small files stays.")
         to.write_bytes(list_)
@@ -289,23 +289,27 @@ def for_install(files):
 def small(files):
     """Beside each raw file: all of it packed, and what changed since the version before. Gives their entries and the files.
     Whatever goes wrong here is said and left out: every Nova goes on with the next larger file by itself."""
-    entries, made = [], []
+    entries, made, before = [], [], None
     tool = ("cargo", "run", "-q", "--release", "--locked", "-p", "nova-setup", "--example", "small", "--")
-    print("Now the small files that people get in place of the whole ones. A minute or two for each.", flush=True)
-    try:
-        run("cargo", "build", "-q", "--release", "--locked", "-p", "nova-setup", "--example", "small")
-    except (OSError, subprocess.CalledProcessError) as why:
-        print(f"None: what makes them could not be built. {why}")
-        return entries, made
-    before = None
     try:
         before = the_one_before()
-        print(f"The version before is {before}." if before else "No version before this one can read what changed, so all is only packed.")
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as why:
-        print(f"The version before could not be found, so all is only packed. {said(why)}")
+        if not before:
+            print("No small files: no version before this one can read them.")
+            return entries, made
+        print(f"Now the small files that people get in place of the whole ones, a minute or two for each. Most people have {before}.", flush=True)
+    except WRONG as why:
+        print(f"Now the small files that people get in place of the whole ones. The version before could not be found, so all is only packed. {said(why)}", flush=True)
+    try:
+        run("cargo", "build", "-q", "--release", "--locked", "-p", "nova-setup", "--example", "small")
+    except WRONG as why:
+        print(f"None: what makes them could not be built. {said(why)}")
+        return entries, made
     with tempfile.TemporaryDirectory(dir=files[0].parent, prefix="small-") as room:
         for file in files:
             system, most = SYSTEMS[file.name], file.stat().st_size
+            if PLACES[system] == "Nova.app" and os.name == "nt":
+                print(f"  {system}: none. Windows does not keep that a Mac's program may run, so make them on a Mac or on Linux", flush=True)
+                continue
             for from_ in [None, before] if before else [None]:
                 to = file.with_name(f"Nova-{version()}-{system}" + (f"-from-{from_}" if from_ else "") + ".small")
                 what, at = f"{system}, " + (f"what changed since {from_}" if from_ else "all of it, packed"), time.time()
@@ -314,7 +318,7 @@ def small(files):
                     if from_:
                         words += [from_, str(placed(fetched(from_, file), system, pathlib.Path(room) / "old"))]
                     entry = json.loads(ask(*tool, *words))
-                except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as why:
+                except WRONG as why:
                     print(f"  {what}: left out. {said(why)}", flush=True)
                     to.unlink(missing_ok=True)
                     continue
@@ -332,12 +336,23 @@ def small(files):
     return entries, made
 
 
+# What can go wrong with a file, a line or another program.
+WRONG = (OSError, ValueError, KeyError, IndexError, subprocess.CalledProcessError)
+
+
 def said(why):
     return (getattr(why, "stderr", None) or str(why)).strip()
 
 
 def curl(*words):
     return subprocess.run(["curl", "-fsSL", "--retry", "3", *words], check=True, capture_output=True, text=True).stdout
+
+
+def fetches(from_, name, to):
+    """Whole or not at all."""
+    part = to.with_name(to.name + ".part")
+    curl(f"https://github.com/{RELEASES}/download/v{from_}/{name}", "-o", str(part))
+    part.replace(to)
 
 
 def the_one_before():
@@ -355,15 +370,13 @@ def fetched(from_, file):
     there = room / file.name
     room.mkdir(parents=True, exist_ok=True)
     if not (room / "latest.txt").exists():
-        curl(f"https://github.com/{RELEASES}/download/v{from_}/latest.txt", "-o", str(room / "latest.txt"))
+        fetches(from_, "latest.txt", room / "latest.txt")
     list_ = json.loads((room / "latest.txt").read_text(encoding="utf-8").split("\n", 1)[1])
     want = next((it["sha256"] for it in list_["files"] if it["system"] == SYSTEMS[file.name]), None)
     if not want:
         raise ValueError(f"{from_} was not made for it")
     if not there.exists():
-        part = there.with_name(there.name + ".part")
-        curl(f"https://github.com/{RELEASES}/download/v{from_}/{file.name}", "-o", str(part))
-        part.replace(there)
+        fetches(from_, file.name, there)
     if summed(there) != want:
         there.unlink()
         raise ValueError(f"{file.name} of {from_} is not the one that was published")
@@ -377,6 +390,9 @@ def placed(file, system, room):
     if PLACES[system] == "Nova.app":
         words = ["ditto", "-xk", str(file), str(room)] if MAC else ["unzip", "-q", str(file), "-d", str(room)]
         subprocess.run(words, check=True, capture_output=True, text=True)
+        # Without that right a Mac takes the app, cannot start it, goes back and never wants this version again.
+        if not os.access(room / "Nova.app/Contents/MacOS/Nova", os.X_OK):
+            raise ValueError("its program has no right to run")
     else:
         shutil.copy(file, room / PLACES[system])
     return room
