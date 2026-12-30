@@ -10,7 +10,7 @@ struct Can {
     says: &'static str,
 }
 
-const ALL: [Can; 14] = [
+const ALL: [Can; 15] = [
     CANVAS,
     Can {
         words: "model effort quota",
@@ -61,6 +61,11 @@ const ALL: [Can; 14] = [
         words: "memory memories remember",
         tool: "remember",
         says: "Memory: `remember` keeps a sentence for later sessions, and `find` with words looks there too.",
+    },
+    Can {
+        words: "computer computers laptop server",
+        tool: "start",
+        says: "Another computer: `find` with \"computers\" names those of the person. `start` with one of these names as computer has a helper work there.",
     },
     Can {
         words: "helper subagent",

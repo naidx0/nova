@@ -1,7 +1,7 @@
 [
   {
     "name": "find",
-    "description": "Who does what, pages, terminals. words: also files, memory, visits, \"agents and models\"",
+    "description": "Who does what, pages, terminals. words: also files, memory, visits, \"agents and models\", \"computers\"",
     "inputSchema": { "type": "object", "properties": { "words": { "type": "string" }, "sql": { "type": "string" } } },
     "annotations": { "readOnlyHint": true }
   },
@@ -82,7 +82,7 @@
   },
   {
     "name": "say",
-    "description": "Tell another session's agent, also at work. when instead: stop it first, also without words. wait: for its answer.",
+    "description": "Tell another session's agent, also at work. instead: stop it first, also without words. wait: for its answer.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -91,8 +91,8 @@
         "when": { "type": "string", "enum": ["now", "instead"] },
         "wait": { "type": "boolean" },
         "wake": { "type": "boolean" },
-        "take": { "type": "boolean", "description": "Bring in what a helper's copy changed" },
-        "model": { "type": "string", "description": "\"opus high\": your helper's next turn, instead: now" }
+        "take": { "type": "boolean", "description": "Bring in what its copy changed" },
+        "model": { "type": "string", "description": "\"opus high\": its next turn, instead: now" }
       },
       "required": ["to"]
     }
@@ -109,16 +109,17 @@
         "model": { "type": "string" },
         "effort": { "type": "string" },
         "project": { "type": "string", "description": "Only for Nova. Folder or name" },
-        "alone": { "type": "boolean", "description": "For the person, nothing comes back" },
+        "alone": { "type": "boolean", "description": "The person's own" },
         "copy": { "type": "boolean", "description": "It changes files" },
-        "part": { "type": "string" }
+        "part": { "type": "string" },
+        "computer": { "type": "string" }
       },
       "required": ["words"]
     }
   },
   {
     "name": "plan",
-    "description": "Steps that the person changes and starts, for a plan or long work. Empty: how it stands. After your step: state and came. Not wanted: removed.",
+    "description": "Steps that the person changes and starts, for a plan or long work. Empty: how it stands. After a step: state, came. Not wanted: removed.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -131,8 +132,8 @@
             "properties": {
               "words": { "type": "string", "description": "A name of up to 7 words, then all that a helper knows" },
               "done": { "type": "string" },
-              "needs": { "type": "array", "items": { "type": "string" }, "description": "Numbers or ids. Usual: one above" },
-              "helper": { "type": "boolean", "description": "Own session, with agent, model, effort" }
+              "needs": { "type": "array", "items": { "type": "string" }, "description": "Number or id. Usual: one above" },
+              "helper": { "type": "boolean", "description": "Own session, with agent, model, effort, computer" }
             }
           }
         },

@@ -4596,7 +4596,7 @@ fn is_command(text: &str) -> bool {
 
 pub const NOVA_ABOVE: &str = "The person calls their main agent into this. Ask it with nova's tool say what the message wants of it, wait, and answer with what it says:";
 pub const COMPUTER_ABOVE: &str =
-    "The person named another computer of theirs. Your tools do not reach it. What Nova shows of it now:";
+    "The person named another computer of theirs. Your tools do not reach it, a helper that you start with its name as computer does. What Nova shows of it now:";
 pub const SESSIONS_ABOVE: &str = "The person named these sessions. Wherever they are, read them with nova's tool read and tell them something with say. Stop none of another project:";
 pub const NAMED_ABOVE: &str = "The person named these and gives them to you with nova's tool read, only to read:";
 pub const TOOL_ABOVE: &str = "The person chose these of nova's tools for this message. Begin with them as it says here, and look for nothing first:";
