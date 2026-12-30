@@ -1418,10 +1418,17 @@ fn pictures_of_the_comb() {
                 let (body, all) = (doc.body(), doc.create(stencil_ui::Tag::Div));
                 doc.set_style(all, "position: fixed; inset: 0; z-index: 999; display: flex; align-items: center; justify-content: space-around; background: var(--page); color: var(--words2)");
                 doc.append(body, all);
-                super::ring(doc, all, false);
-                super::ring(doc, all, true);
-                for does in [Shape::Think, Shape::Read, Shape::Write, Shape::Run] {
-                    super::now(doc, all, does);
+                // Each in a place of its own, or the next one takes that of the one before.
+                let mut place = || {
+                    let it = doc.create(stencil_ui::Tag::Div);
+                    doc.append(all, it);
+                    it
+                };
+                let places: [_; 6] = std::array::from_fn(|_| place());
+                super::ring(doc, places[0], false);
+                super::ring(doc, places[1], true);
+                for (at, does) in [Shape::Think, Shape::Read, Shape::Write, Shape::Run].into_iter().enumerate() {
+                    super::now(doc, places[at + 2], does);
                 }
                 large = Some(all);
             }
