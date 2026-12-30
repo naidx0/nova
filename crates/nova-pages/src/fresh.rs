@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::others::from_file;
+use crate::others::{Holds, from_file, holds};
 
 /// The clock of a disk goes in steps, on some of two seconds.
 const STEP: Duration = Duration::from_secs(2);
@@ -47,12 +47,15 @@ impl Fresh {
 
     /// Nobody waits for it any more.
     pub fn is_over(&self) -> bool {
-        false
+        Instant::now() >= self.ends
     }
 
     /// To be asked again and again. Each file once, and once more when it has changed since. Of all others only the name is
     /// looked at. Reads for a while, so never where the window draws.
     pub fn looks(&mut self) -> Option<Came> {
+        if self.is_over() {
+            return None;
+        }
         // One that cannot be looked through now says nothing of what went away.
         let there: Vec<_> = std::fs::read_dir(&self.folder).ok()?.collect::<Result<_, _>>().ok()?;
         let names: HashSet<_> = there.iter().map(std::fs::DirEntry::file_name).collect();
@@ -76,6 +79,10 @@ impl Fresh {
                 Some((was, true)) if *was == stands => {}
                 Some((was, read)) if *was == stands => {
                     *read = true;
+                    // Its beginning says what it is, and only then the rest is read.
+                    if holds(&file) != Holds::Passwords {
+                        continue;
+                    }
                     let many = from_file(&file).ok().and_then(|it| it.logins).map_or(0, |it| it.0.len());
                     if many > 0 {
                         return Some(Came { file, many });
