@@ -610,6 +610,7 @@
 .folders-system { padding-top: 8px; }
 .act.word, .act.word-computer { flex: 0 1 auto; min-width: 0; max-width: 180px; }
 /* In a narrow one the computer is its sign alone, with its name in the hint. */
+@container pane (max-width: 640px) { .word-computer .fades { display: none; } }
 .box-above { position: relative; }
 /* One shape with the box: it stands on its straight edge, within its round corners, so that no two corners follow each other. */
 .over-box > .question-place:not(:empty), .box-above > .over-view { position: relative; margin: 0 22px; border-radius: 18px 18px 0 0; box-shadow: none; }

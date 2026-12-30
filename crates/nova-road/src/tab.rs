@@ -44,191 +44,64 @@ thread_local! {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
     New,
-    Open {
-        thread: ThingId,
-    },
-    Fold {
-        group: Option<String>,
-    },
-    More {
-        folders: bool,
-    },
-    Pin {
-        thread: ThingId,
-        pinned: bool,
-    },
-    Rename {
-        thread: ThingId,
-        was: String,
-        name: String,
-    },
-    Group {
-        thread: ThingId,
-        was: Option<String>,
-        group: Option<String>,
-        create: Option<bool>,
-    },
-    Settle {
-        thread: ThingId,
-        settled: bool,
-    },
+    Open { thread: ThingId },
+    Fold { group: Option<String> },
+    More { folders: bool },
+    Pin { thread: ThingId, pinned: bool },
+    Rename { thread: ThingId, was: String, name: String },
+    Group { thread: ThingId, was: Option<String>, group: Option<String>, create: Option<bool> },
+    Settle { thread: ThingId, settled: bool },
     // With what the person changed, as the page had it.
-    Edit {
-        thread: ThingId,
-        text: String,
-        was: Option<String>,
-    },
-    Recover {
-        thread: ThingId,
-        text: String,
-    },
+    Edit { thread: ThingId, text: String, was: Option<String> },
+    Recover { thread: ThingId, text: String },
     // What to do with words from another device, and which of their versions stood on the screen.
-    Draft {
-        thread: ThingId,
-        draft: DraftId,
-        rev: String,
-        with: With,
-    },
+    Draft { thread: ThingId, draft: DraftId, rev: String, with: With },
     // With the words that stood in the box. Another device can have changed them since, and nobody may send, least of all
     // to a guest, what they never saw.
     // `ask`: the question that they answer.
-    Send {
-        thread: ThingId,
-        text: String,
-        ask: Option<AskId>,
-    },
-    Steer {
-        thread: ThingId,
-        text: String,
-    },
-    Choose {
-        thread: ThingId,
-        ask: AskId,
-        index: u32,
-    },
+    Send { thread: ThingId, text: String, ask: Option<AskId> },
+    Steer { thread: ThingId, text: String },
+    Choose { thread: ThingId, ask: AskId, index: u32 },
     // Several of the answers at once.
-    Picks {
-        thread: ThingId,
-        ask: AskId,
-        picks: Vec<u32>,
-    },
-    Stop {
-        thread: ThingId,
-    },
+    Picks { thread: ThingId, ask: AskId, picks: Vec<u32> },
+    Stop { thread: ThingId },
     // One of the rows behind `@`, by its place and its name, for the words with which it was seen.
-    Put {
-        thread: ThingId,
-        text: String,
-        n: usize,
-        name: String,
-    },
+    Put { thread: ThingId, text: String, n: usize, name: String },
     // One of the presses that `Plan` offers. It names what was read, so it never does something else.
-    Plan {
-        act: DoPlan,
-    },
-    Older {
-        thread: ThingId,
-    },
+    Plan { act: DoPlan },
+    Older { thread: ThingId },
     // What a step did, or what a turn did before its last words.
-    Unfold {
-        thread: ThingId,
-        row: String,
-    },
+    Unfold { thread: ThingId, row: String },
     // A message that did not go, or not yet: once more, or back.
-    Again {
-        thread: ThingId,
-        item: ItemId,
-    },
-    TakeBack {
-        thread: ThingId,
-        item: ItemId,
-    },
+    Again { thread: ThingId, item: ItemId },
+    TakeBack { thread: ThingId, item: ItemId },
     // One that waits goes before all that runs.
-    Now {
-        thread: ThingId,
-        item: ItemId,
-    },
+    Now { thread: ThingId, item: ItemId },
     // Who answers: the list opens, and what is pressed in it.
-    Models {
-        thread: ThingId,
-    },
-    OlderModels {
-        group: usize,
-    },
-    // `last`: from the line of those used last, with the effort that it had.
-    Model {
-        n: usize,
-        name: String,
-        #[serde(default)]
-        last: bool,
-    },
-    Effort {
-        step: usize,
-    },
+    Models { thread: ThingId },
+    OlderModels { group: usize },
+    Model { n: usize, name: String, last: Option<bool> },
+    Effort { step: usize },
     // New chats begin with the one that is chosen in the open list.
     ForNew,
     // Where a new thread works, and on which computer.
-    Project {
-        thread: ThingId,
-        project: WorkspaceId,
-    },
-    Computer {
-        thread: ThingId,
-        n: usize,
-        name: String,
-    },
+    Project { thread: ThingId, project: WorkspaceId },
+    Computer { thread: ThingId, n: usize, name: String },
     // A command that runs on behind, or a helper within the program.
-    StopCall {
-        thread: ThingId,
-        call: ItemId,
-    },
+    StopCall { thread: ThingId, call: ItemId },
     // The commands of which one sees what they print.
-    Prints {
-        thread: ThingId,
-        calls: Vec<ItemId>,
-    },
+    Prints { thread: ThingId, calls: Vec<ItemId> },
     // A helper that failed or was stopped is to go on, or its session goes on without it.
-    GoesOn {
-        thread: ThingId,
-        helper: ThingId,
-        without: bool,
-    },
+    GoesOn { thread: ThingId, helper: ThingId, without: bool },
     // What agents said to each other: to where one of it stands, and what was said before.
-    Letter {
-        thread: ThingId,
-        id: ItemId,
-        answer: bool,
-    },
-    OlderLetters {
-        thread: ThingId,
-    },
-    Read {
-        thread: ThingId,
-        item: ItemId,
-        request: u32,
-    },
-    Look {
-        thread: ThingId,
-        file: String,
-        request: u32,
-    },
-    Name {
-        thread: ThingId,
-        was: String,
-        name: String,
-    },
-    Leave {
-        thread: ThingId,
-        discard: bool,
-    },
-    Routine {
-        text: String,
-    },
-    Pause {
-        routine: RoutineId,
-        revision: String,
-        paused: bool,
-    },
+    Letter { thread: ThingId, id: ItemId, answer: bool },
+    OlderLetters { thread: ThingId },
+    Read { thread: ThingId, item: ItemId, request: u32 },
+    Look { thread: ThingId, file: String, request: u32 },
+    Name { thread: ThingId, was: String, name: String },
+    Leave { thread: ThingId, discard: bool },
+    Routine { text: String },
+    Pause { routine: RoutineId, revision: String, paused: bool },
 }
 
 fn thread_view(desk: &Desk, id: ThingId) -> Option<View> {
@@ -508,11 +381,7 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
         Action::Model { n, name, last }
             if desk.choosing().is_some_and(|it| it.all.get(n).is_some_and(|it| it.name == name)) =>
         {
-            if last {
-                desk.take_last(n)
-            } else {
-                desk.take_model(n)
-            }
+            if last == Some(true) { desk.take_last(n) } else { desk.take_model(n) }
         }
         Action::Effort { step } if desk.choosing().is_some_and(|it| step < it.efforts().len()) => {
             desk.take_effort(step)
