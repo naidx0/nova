@@ -1143,6 +1143,34 @@ fn a_page_goes_along_with_its_tab_and_what_it_says_on_the_way_is_heard_there() {
     assert_eq!(other.window.nova.here(), Some(thing));
 }
 
+/// The new window took down that its page is open before there was an engine to hear it. That one went on with the time since
+/// when the talk was out of sight in the old window, and put the page away while one worked with it.
+#[test]
+fn a_page_beside_a_talk_is_told_anew_to_the_engine_when_its_tab_got_a_window_of_its_own() {
+    use crate::pages::tests::{has_arrived, page, stands};
+    use nova_desk::{Hold, Onto, Side};
+    use nova_pages::Stands;
+    let mut one = Screen::new();
+    both(|b| b.larges = vec![Large::of(&one.window.nova)]);
+    let page = page(&mut one);
+    one.press("#new-tab");
+    one.say("say One is here");
+    one.until("the answer", |s| s.says(".talk").contains("One is here"));
+    let (tab, pane) = one.window.nova.desk.tab().map(|it| (it.id, it.at)).unwrap();
+    one.window.nova.act(|d| d.put_down(Hold::Thing(page), Onto::Pane(pane, Side::Right)));
+    one.press("#new-tab");
+    one.types("stays");
+    one.until("the talk is out of sight", |s| stands(s, page) == Some(Stands::Aside));
+    let new = larges::parts(&mut one.window.nova, tab).unwrap().unwrap();
+    let mut other = one.holding(new);
+    other.run(48.0);
+    assert_eq!(stands(&other, page), None, "there is no engine yet that could know it");
+    // The engine is there and has taken it over.
+    has_arrived(&mut other);
+    other.run(48.0);
+    assert_eq!(stands(&other, page), Some(Stands::Open));
+}
+
 /// A shell has one size at a time. That of the window in which nobody types would wrap its lines for whoever types.
 #[test]
 fn a_terminal_in_both_windows_is_as_large_as_in_the_one_in_front() {

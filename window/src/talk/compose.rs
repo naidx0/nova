@@ -693,7 +693,7 @@ pub fn send_as(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>, how: Opt
     {
         return give.answer(nova, Answer::Words(paper.text.trim().into()));
     }
-    if !paper.text.trim().is_empty() && crate::first::holds(nova, thing) {
+    if !paper.text.trim().is_empty() && fresh::link(nova, thing).is_none() && crate::first::holds(nova, thing) {
         return;
     }
     if fresh::goes(nova, thing) || over::takes_along(nova, thing, how) || !given::are_there(nova, thing, how) {

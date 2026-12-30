@@ -509,6 +509,15 @@ impl Window {
         self.does();
     }
 
+    /// All words that somebody copied, with a button or the keys. The kit takes them from the document after this, and hands
+    /// them to the system.
+    fn copies(&self) {
+        #[cfg(windows)]
+        if self.nova.window.is_some() && self.ui.copied().is_some() {
+            crate::copies::watches(self.nova.post());
+        }
+    }
+
     fn does(&mut self) {
         for does in self.nova.take_does() {
             does(&mut self.ui, &self.nova);
@@ -708,6 +717,7 @@ impl Doc for Window {
             self.pressed();
             self.show();
         }
+        self.copies();
     }
 
     /// A picture and files go into the talk. Words go where the keyboard is, as the kit does it.
@@ -791,6 +801,7 @@ impl Doc for Window {
             None => {}
         }
         self.nova.take_asks().into_iter().for_each(|ask| ask(host));
+        self.copies();
         for (dialog, then) in self.nova.take_dialogs() {
             self.dialogs.push((host.open_dialog(&dialog), then));
         }
@@ -879,6 +890,7 @@ impl Doc for Window {
             over::rights::focus(&mut self.nova, focused)
         }
         self.nova.act(|desk| desk.focus(focused));
+        crate::pages::in_front(&mut self.nova, focused);
         if focused {
             crate::alerts::leave::looks(&mut self.nova);
             self.nova.retry_connections();
