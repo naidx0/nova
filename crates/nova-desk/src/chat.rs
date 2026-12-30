@@ -1326,9 +1326,12 @@ impl Chat {
         let all: Vec<_> = match self.talks.rows.get(&item.n) {
             Some(all) => all.iter().filter_map(|(other, places)| one(*other, places)).collect(),
             None if self.talks.told.contains_key(&item.n) => {
-                let mut others = hops::others(item);
-                others.dedup();
-                others.into_iter().filter_map(|other| one(other, &[item.n])).collect()
+                let mut had = HashSet::new();
+                hops::others(item)
+                    .into_iter()
+                    .filter(|it| had.insert(*it))
+                    .filter_map(|other| one(other, &[item.n]))
+                    .collect()
             }
             None => return None,
         };
