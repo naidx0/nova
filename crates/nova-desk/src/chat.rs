@@ -249,8 +249,9 @@ pub(crate) enum Made {
         lines: Vec<crate::deeds::Now>,
         alone: bool,
     },
-    /// The places of steps that say the same. The first of them has the slot.
-    Again(Vec<u64>),
+    /// The places of steps that say the same. The first of them has the slot. Pictures in a turn that is over have the time
+    /// at which that began: it stands behind those with one name.
+    Again(Vec<u64>, Option<Ms>),
     Chapter {
         name: String,
         /// Something in it failed and was never put right.
@@ -1038,7 +1039,7 @@ impl Chat {
         if self.is_late(n) {
             return self.slots.iter().rposition(|s| s.id.item == id);
         }
-        let first = |it: &Made| if let Made::Again(all) = it { all.contains(&n).then(|| all[0]) } else { None };
+        let first = |it: &Made| if let Made::Again(all, _) = it { all.contains(&n).then(|| all[0]) } else { None };
         let n = self.made.values().find_map(first).unwrap_or(n);
         let away = self.nova && self.away(n).is_some_and(|it| self.is_away(n, &it));
         let n = self.turn_of(n).filter(|_| away).map_or(n, |it| it.1);
@@ -1866,11 +1867,11 @@ impl Chat {
         let mut repeats = HashMap::new();
         for (at, all) in again.into_values() {
             let (id, same) = (new[at].id, all.iter().all(|n| same(*n)));
-            let all = (all.len() > 1).then_some(Made::Again(all));
+            let all = (all.len() > 1).then_some(Made::Again(all, None));
             if !same || made.get(&id) != all.as_ref() {
                 new[at].version = version;
             }
-            if let Some(Made::Again(all)) = &all {
+            if let Some(Made::Again(all, _)) = &all {
                 repeats.insert(id, all.clone());
             }
             now_made.extend(all.map(|all| (id, all)));
@@ -1879,13 +1880,13 @@ impl Chat {
         // A line that stands elsewhere now, but says the same, is no new one.
         let before: HashMap<RowId, u32> = old.iter().map(|s| (s.id, s.version)).collect();
         let clean = |id: RowId| match (made.get(&id), again.get(&id)) {
-            (Some(Made::Again(was)), Some(all)) => was == all && all.iter().all(|n| same(*n)),
+            (Some(Made::Again(was, _)), Some(all)) => was == all && all.iter().all(|n| same(*n)),
             (None, None) => self.item(id.item).is_some_and(|i| same(i.n)),
             _ => false,
         };
         let rests = self.rests(&mut new, &again, |id, is| {
             // What is said of several is another as soon as one of them is.
-            let as_before = |is: &Made| !matches!(is, Made::Again(all) if !all.iter().all(|n| same(*n)));
+            let as_before = |is: &Made| !matches!(is, Made::Again(all, _) if !all.iter().all(|n| same(*n)));
             let stays = is.map_or_else(|| clean(id), |is| made.get(&id) == Some(is) && as_before(is));
             before.get(&id).filter(|_| stays).copied().unwrap_or(version)
         });
