@@ -3027,6 +3027,7 @@ dependencies = [
  "nova-road",
  "nova-server",
  "nova-setup",
+ "reqwest",
  "rustix",
  "serde",
  "serde_json",

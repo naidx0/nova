@@ -24,6 +24,8 @@ mod status;
 mod talk;
 #[cfg(target_os = "linux")]
 mod update;
+#[cfg(target_os = "linux")]
+mod web;
 
 use std::process::ExitCode;
 

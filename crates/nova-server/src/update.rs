@@ -1,8 +1,8 @@
 //! Newer versions: they come by themselves, wait beside the one that runs, and count once no session works. See
 //! `nova_setup` for how one that does not run makes room for the one before.
 
-use crate::{Nova, Said, log, start, talk};
-use nova_setup::{Id, Places, Source, Version, get};
+use crate::{Nova, Said, log, start, talk, web};
+use nova_setup::{Id, Places, Source, Version};
 use std::{
     cell::Cell,
     fs::File,
@@ -28,7 +28,7 @@ fn looks(nova: &Nova, comes: &dyn Fn(Version, u8)) -> Said<Option<Version>> {
     let source = Source::of(&nova.home).ok_or("Nova does not know where newer versions are.")?;
     let one = File::create(nova.data().join("looks")).map_err(|e| e.to_string())?;
     one.lock().map_err(|e| e.to_string())?;
-    source.watch(&nova.home, &get, &sleep, comes).map_err(|why| why.to_string())
+    source.watch(&nova.home, &web::get, &sleep, comes).map_err(|why| why.to_string())
 }
 
 /// One that waits, or that somebody brought, and is not the one that runs here.
