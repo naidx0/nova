@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Starting and stopping it, as the person does.
 
 use crate::{Nova, Said, keys, log, service, talk, update};

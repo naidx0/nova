@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Taking it off this computer, with everything that it put there.
 
 use crate::{Nova, Said, keys, pair, service, talk};

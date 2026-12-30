@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Newer versions: they come by themselves, wait beside the one that runs, and count once no session works. See
 //! `nova_setup` for how one that does not run makes room for the one before.
 

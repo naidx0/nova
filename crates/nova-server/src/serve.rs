@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! `nova serve`: the engine, for as long as the person wants it. It is one program that begins anew instead of two of which
 //! one looks after the other:
 //!

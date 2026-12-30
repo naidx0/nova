@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! How it is, for a person and for a script: the exit code is 0 when it runs and 3 when it does not, as services say it.
 
 use crate::{Nova, Said, keys, log, service, start::name, talk};

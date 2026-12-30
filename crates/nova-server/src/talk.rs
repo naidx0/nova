@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! What the commands say to the engine on this computer, over the line that only this user has.
 
 use nova_link::{Ear, Line, Local, Out, Road};

@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Which computers may use this one. The code is made here, by whoever sits at this terminal, and goes into Nova on the
 //! person's own computer. It is good once, for ten minutes and three tries.
 

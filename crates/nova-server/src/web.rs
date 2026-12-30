@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! The requests that `update` makes, with the encryption that the engine has in it. `nova_setup::get` takes that of the
 //! system, which a small server may not have, and which a program that runs on any Linux cannot load. Who can be trusted is
 //! still what the system says.

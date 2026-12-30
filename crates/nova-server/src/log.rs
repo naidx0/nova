@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! What it wrote down, for the person who looks why something is not as it should be. No word of a session, no code and no
 //! key stands in it.
 

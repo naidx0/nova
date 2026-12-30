@@ -4,27 +4,16 @@
 //! The engine runs in this very program (`nova serve`). What keeps it running is the service manager of the person where
 //! there is one. Everything that a window does stays with the window: this one never answers a question.
 
-#[cfg(target_os = "linux")]
 mod keys;
-#[cfg(target_os = "linux")]
 mod log;
-#[cfg(target_os = "linux")]
 mod off;
-#[cfg(target_os = "linux")]
 mod pair;
-#[cfg(target_os = "linux")]
 mod serve;
-#[cfg(target_os = "linux")]
 mod service;
-#[cfg(target_os = "linux")]
 mod start;
-#[cfg(target_os = "linux")]
 mod status;
-#[cfg(target_os = "linux")]
 mod talk;
-#[cfg(target_os = "linux")]
 mod update;
-#[cfg(target_os = "linux")]
 mod web;
 
 use std::process::ExitCode;

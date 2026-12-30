@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Who keeps it running: the service manager of this user, where there is one. It needs no right of an administrator.
 
 use crate::{Nova, Said};

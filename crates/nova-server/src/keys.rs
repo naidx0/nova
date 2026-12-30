@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Where the keys lie: how other computers know this one, and those of servers. Always said, and never changed in silence.
 
 use crate::{Nova, Said, start::name};
