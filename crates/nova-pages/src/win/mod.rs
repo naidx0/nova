@@ -220,7 +220,7 @@ fn runs_out() -> bool {
 }
 
 /// In the order of their numbers, for a number is all that the system gives back.
-const TIMERS: [Timer; 9] = [
+const TIMERS: [Timer; 10] = [
     Timer::Rest,
     Timer::LongRest,
     Timer::Limit,
@@ -229,6 +229,7 @@ const TIMERS: [Timer; 9] = [
     Timer::Whole,
     Timer::Seen,
     Timer::Ends,
+    Timer::There,
     Timer::Away,
 ];
 const _: () = {

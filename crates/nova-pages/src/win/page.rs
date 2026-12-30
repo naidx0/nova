@@ -35,6 +35,9 @@ fn before_first_paint() -> COREWEBVIEW2_COLOR {
 /// So long after its first no Windows is asked once more whether a page may sleep.
 const ASKS_AGAIN: Duration = Duration::from_secs(3);
 
+/// So long after a page began to come it is asked whether it is there, when the engine has not said so, and then again.
+const ASKS_WHETHER_THERE: Duration = Duration::from_secs(5);
+
 /// What a site counts on when it says nothing about its background.
 const PAPER: COREWEBVIEW2_COLOR = COREWEBVIEW2_COLOR { A: 255, R: 255, G: 255, B: 255 };
 
@@ -86,6 +89,10 @@ pub struct Own {
     less: Cell<bool>,
     /// Windows did not let it sleep the last time.
     stayed: Cell<bool>,
+    /// A document came, and nobody has said yet that it is loaded.
+    comes: Cell<bool>,
+    /// The page itself said that it is. The engine can say it a moment later.
+    said_itself: Cell<bool>,
 }
 
 /// And under which name it comes down, which is no other's.
@@ -513,8 +520,64 @@ impl Page {
             self.needs_less(false);
             let _ = control.controller.SetIsVisible(true);
         }
+        if slept {
+            self.waits_until_there();
+        }
         #[cfg(debug_assertions)]
         super::TOLD.set(super::TOLD.get() + 1);
+    }
+
+    fn waits_until_there(&self) {
+        if let Some(inner) = self.up.upgrade().filter(|_| self.comes.get()) {
+            inner.timer(self.id, Timer::There, ASKS_WHETHER_THERE);
+        }
+    }
+
+    /// Now and then the engine shows a page and never says that it is loaded (30 December, WebView2 on Windows Server). So
+    /// the page itself is asked, and until it is whole again and again. One that sleeps is asked when it wakes.
+    pub fn asks_whether_there(self: &Rc<Self>) {
+        if !self.comes.get() || self.asleep.get().is_some() {
+            return;
+        }
+        let (page, document) = (self.same_profile(), self.shared.board().document);
+        let ask = json!({ "expression": "document.readyState", "returnByValue": true });
+        self.call(
+            "",
+            "Runtime.evaluate",
+            &ask,
+            Box::new(move |found| {
+                let Some(page) = page().filter(|it| it.comes.get() && it.shared.board().document == document) else {
+                    return;
+                };
+                if cfg!(debug_assertions) {
+                    eprintln!("{:?} is not said to be loaded, and says {found:?}", page.id);
+                }
+                match found {
+                    Ok(it) if it["result"]["value"] == "complete" => {
+                        page.said_itself.set(true);
+                        page.is_there(!page.broken.get());
+                    }
+                    Ok(_) => page.waits_until_there(),
+                    // Its program is gone, and with the next one it begins anew.
+                    Err(_) => {}
+                }
+            }),
+        );
+    }
+
+    /// All of it is loaded, or what failed is said.
+    fn is_there(self: &Rc<Self>, ok: bool) {
+        self.comes.set(false);
+        if let Some(inner) = self.up.upgrade() {
+            inner.stop_timer(self.id, Timer::There);
+        }
+        self.shared.note(|board| board.loading = false);
+        if let Some(down) = self.down.take().filter(|down| *down > 0.0) {
+            self.fire("", "Runtime.evaluate", &json!({ "expression": format!("scrollTo(0, {down})") }));
+        }
+        self.stays();
+        self.waits_for_site();
+        self.tell(News::Loaded { ok });
     }
 
     pub fn sleep(self: &Rc<Self>) {
@@ -1168,6 +1231,7 @@ impl Page {
                     }
                     *page.folder.borrow_mut() = folder(&address);
                 }
+                page.said_itself.set(false);
                 page.starts_to_load();
                 Ok(())
             });
@@ -1196,6 +1260,9 @@ impl Page {
                 page.signals("");
                 page.cast();
                 page.shared.note(Board::next_document);
+                page.said_itself.set(false);
+                page.comes.set(true);
+                page.waits_until_there();
                 // What was drawn before stays until the page draws, so nothing flashes.
                 page.with(|c| drop(c.controller.SetDefaultBackgroundColor(PAPER)));
                 Ok(())
@@ -1216,6 +1283,9 @@ impl Page {
                     super::LOSES_THE_END.set(left);
                     return Ok(());
                 }
+                if page.said_itself.take() {
+                    return Ok(());
+                }
                 let ok = args.as_ref().is_some_and(|a| ask(|v| a.IsSuccess(v)).as_bool());
                 let why = args.as_ref().map(|a| ask(|v| a.WebErrorStatus(v))).unwrap_or_default();
                 // Something else that loads instead, a download, or a page with a bad code that is there all the same.
@@ -1224,18 +1294,10 @@ impl Page {
                 let harmless = why == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
                     || code != 0
                     || why == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED;
-                page.shared.note(|board| {
-                    board.loading = false;
-                    if !ok && !harmless {
-                        board.trouble = Some(trouble(why).into());
-                    }
-                });
-                if let Some(down) = page.down.take().filter(|down| *down > 0.0) {
-                    page.fire("", "Runtime.evaluate", &json!({ "expression": format!("scrollTo(0, {down})") }));
+                if !ok && !harmless {
+                    page.shared.note(|board| board.trouble = Some(trouble(why).into()));
                 }
-                page.stays();
-                page.waits_for_site();
-                page.tell(News::Loaded { ok });
+                page.is_there(ok);
                 Ok(())
             });
             on!(view, add_NewWindowRequested, NewWindowRequestedEventHandler, |page, _, args| {
