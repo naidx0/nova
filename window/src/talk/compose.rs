@@ -93,7 +93,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     if inside {
         return looks_on(doc, dock, nova, thing, asked);
     }
-    let foot = !new && among.is_none() && nova.desk.nova() != Some(thing);
+    let foot = !new && !said;
     ui!(retain doc, dock =>
         <div class="dock-in" class:has-foot={foot} class:no-agent={first.is_some()} class:writes-on={first.as_ref().is_some_and(|it| it.writes())}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| if !new && !said { float::asks(doc, ev, foot::chooses) }}>
