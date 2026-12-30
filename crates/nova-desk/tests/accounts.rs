@@ -384,9 +384,15 @@ fn the_page_of_a_helper_says_how_it_ran_each_time() {
     w.rest();
     let how = w.app.desk.how_it_ran(thing);
     assert_eq!((how.len(), &*how[0].0.join(" | "), &*how[1].1), (2, "Follows DESKTOP", "/work/shop"));
-    w.all[0].change(thing, |t| (t.ran, t.follows, t.cloud) = (vec![], None, true));
+    w.all[0].change(thing, |t| {
+        (t.ran, t.follows, t.cloud) = (vec![], None, true);
+        t.kind = Kind::Thread { pick: Some(pick("claude-sonnet-5-6", None)) };
+    });
     w.rest();
-    assert_eq!(w.app.desk.how_it_ran(thing)[0].0.join(" | "), format!("Claude Code | Cloud | Ended {}", time(120_000)));
+    assert_eq!(
+        w.app.desk.how_it_ran(thing)[0].0.join(" | "),
+        format!("Claude Code, Sonnet 5.6 | Cloud | Ended {}", time(120_000))
+    );
     w.all[0].change(thing, |t| t.cloud = false);
     let mut says = |all: Vec<Ran>, mark: Mark| {
         w.all[0].change(thing, |t| (t.ran, t.mark) = (all, mark));

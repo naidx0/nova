@@ -3,6 +3,8 @@
 use crate::{Desk, HERE, Helper, Show, View, words};
 use nova_model::{Fares, Host, Kind, Lies, Mark, Ran, Thing, ThingId, Work, of_account};
 
+const CLOUD: &str = "Cloud";
+
 impl Desk {
     /// The one whose talk stands there. None: the list does.
     pub fn looked_at(&self, of: ThingId) -> Option<ThingId> {
@@ -69,6 +71,13 @@ impl Desk {
     /// it has not begun, and what is planned is no fact.
     pub fn where_it_ran(&self, id: ThingId) -> Option<(String, String)> {
         let it = self.thing(id)?;
+        // It only watches, or works at the maker of its agent. That is never told as if it ran here.
+        if let Some(what) = &it.follows {
+            return Some((format!("Follows {what}"), "Follows".into()));
+        }
+        if it.cloud {
+            return Some((CLOUD.into(), CLOUD.into()));
+        }
         // Known before it begins, and when an older engine there wrote nothing down.
         if let Some(on) = self.works_on(it) {
             return Some((on.name.into(), on.nick));
@@ -94,6 +103,10 @@ impl Desk {
         let home = self.thing(of)?.ran.last().map(|it| it.host.id).or(self.hosts[h].id)?;
         let mut all = self.rows.kin(of).filter(|it| it.from == Some(of) && it.is_thread());
         let begun: Vec<_> = all.by_ref().filter(|it| !it.busy() || !it.ran.is_empty() || it.on.is_some()).collect();
+        let apart = |it: &Thing| it.follows.is_some() || it.cloud;
+        if self.rows.kin(of).any(|it| it.from == Some(of) && apart(it)) {
+            return None;
+        }
         let there = |it: &&Thing| {
             let on = it.on.iter().map(|it| it.host.id);
             !it.ran.is_empty() && it.ran.iter().map(|it| it.host.id).chain(on).all(|it| it == home)
@@ -130,16 +143,26 @@ impl Desk {
     /// down.
     pub fn how_it_ran(&self, id: ThingId) -> Vec<(Vec<String>, String)> {
         let Some(it) = self.thing(id) else { return vec![] };
-        if it.ran.is_empty() && !it.busy() && it.on.is_none() {
+        let ended = it.times.last.last().and_then(|it| it.until).filter(|_| !it.busy());
+        let ended = ended.map(|at| format!("Ended {}", self.at_the_wall(at)));
+        if it.cloud {
+            let named = |(agent, model): (String, String)| {
+                let agent = self.agent_called(id, &agent);
+                if agent == model { agent } else { format!("{agent}, {model}") }
+            };
+            let says = self.agent_and_model(id).map(named).into_iter().chain([CLOUD.into()]).chain(ended).collect();
+            return vec![(says, String::new())];
+        }
+        let follows = it.follows.as_ref().map(|it| (vec![format!("Follows {it}")], String::new()));
+        if it.ran.is_empty() && !it.busy() && it.on.is_none() && follows.is_none() {
             return vec![(vec![format!("How it ran: {}", words::NOT_KNOWN)], String::new())];
         }
-        let ended = it.times.last.last().and_then(|it| it.until).filter(|_| !it.busy());
         let last = it.ran.len().saturating_sub(1);
         let line = |(n, ran): (usize, &Ran)| {
             // The branch is that of now, so it belongs to the last one.
             let branch =
                 it.branch.as_ref().filter(|_| n == last).map(|it| format!(", branch {it}")).unwrap_or_default();
-            let ends = ended.filter(|_| n == last).map(|at| format!("Ended {}", self.at_the_wall(at)));
+            let ends = ended.clone().filter(|_| n == last);
             let system = match ran.host.system.as_str() {
                 "macos" => "macOS",
                 "windows" => "Windows",
@@ -161,19 +184,23 @@ impl Desk {
             says.extend(ends);
             (says, ran.folder.clone())
         };
-        it.ran.iter().enumerate().map(line).collect()
+        follows.into_iter().chain(it.ran.iter().enumerate().map(line)).collect()
     }
 
     /// Its program, the model and the effort.
     fn ran_with(&self, id: ThingId, ran: &Ran) -> String {
         let model = ran.model.as_ref().or(ran.pick.model.as_ref()).map(|it| self.model_called(id, it));
         let effort = ran.pick.effort.as_deref().map(words::capital);
-        [Some(self.agent_that_ran(id, ran)), model, effort].into_iter().flatten().collect::<Vec<_>>().join(", ")
+        [Some(self.agent_called(id, &ran.pick.agent)), model, effort]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     /// By the name that people know, also when it is on no computer that this window sees.
-    fn agent_that_ran(&self, id: ThingId, ran: &Ran) -> String {
-        let agent = of_account(&ran.pick.agent).0;
+    fn agent_called(&self, id: ThingId, agent: &str) -> String {
+        let agent = of_account(agent).0;
         let here = self.agents(id).into_iter().flatten().find(|it| it.name == agent).map(|it| it.label.as_str());
         here.or_else(|| crate::known::label(agent)).unwrap_or(agent).to_owned()
     }
@@ -187,7 +214,7 @@ impl Desk {
 
     fn ran_like(&self, id: ThingId, ran: &Ran, moved: bool, other: bool) -> String {
         let model = ran.model.as_ref().or(ran.pick.model.as_ref()).map(|it| self.model_called(id, it));
-        let mut says = model.unwrap_or_else(|| self.agent_that_ran(id, ran));
+        let mut says = model.unwrap_or_else(|| self.agent_called(id, &ran.pick.agent));
         if moved {
             says = format!("{says} on {}", self.names_of(&ran.host).0);
         }
