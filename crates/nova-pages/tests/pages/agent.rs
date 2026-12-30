@@ -809,6 +809,130 @@ fn a_picture_says_whether_one_signs_in_there() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The part of the page in which two pictures of it differ: left, top, right and bottom. `None`: they are the same.
+fn apart(w: &World, (one, size): &(String, [f64; 2]), (two, _): &(String, [f64; 2])) -> Option<[f64; 4]> {
+    use base64::Engine;
+    if one == two {
+        return None;
+    }
+    let html = format!(
+        "<script>(async () => {{
+            const points = async (it) => {{
+                const img = new Image(); img.src = 'data:image/jpeg;base64,' + it; await img.decode();
+                const on = new OffscreenCanvas(img.width, img.height).getContext('2d'); on.drawImage(img, 0, 0);
+                return on.getImageData(0, 0, img.width, img.height);
+            }};
+            const a = await points('{one}'), b = await points('{two}'), box = [1e9, 1e9, -1, -1], css = {} / a.width;
+            if (a.width !== b.width || a.height !== b.height) box.splice(0, 4, 0, 0, a.width, a.height);
+            else a.data.forEach((it, n) => {{
+                if (it === b.data[n]) return;
+                const x = (n >> 2) % a.width, y = Math.floor((n >> 2) / a.width);
+                box.splice(0, 4, Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x + 1), Math.max(box[3], y + 1));
+            }});
+            document.title = 'apart ' + box.map((it) => Math.round(it * css)).join(' ');
+        }})().catch((it) => document.title = 'apart ' + it)</script>",
+        size[0]
+    );
+    let page = w.opens(ACCOUNT, "about:blank");
+    let html = base64::engine::general_purpose::STANDARD.encode(html);
+    w.pages.go(page, &format!("data:text/html;base64,{html}"));
+    let said = || {
+        let news = w.news.borrow();
+        let says = |(id, n): &(PageId, News)| match n {
+            News::Title(it) if *id == page => it.strip_prefix("apart ").map(str::to_owned),
+            _ => None,
+        };
+        news.iter().find_map(says)
+    };
+    w.until("where they differ", || said().is_some());
+    let said = said().expect("just now");
+    let all: Vec<f64> = said.split(' ').map(|it| it.parse().unwrap_or_else(|_| panic!("{said}"))).collect();
+    w.pages.close(page);
+    Some(all.try_into().expect("four sides"))
+}
+
+/// Where two pictures of `/shows` differ, in words, and whether that is the field of the password. Both are kept.
+fn differ(w: &World, name: &str, one: &(String, [f64; 2]), two: &(String, [f64; 2])) -> Option<String> {
+    let [left, top, right, bottom] = apart(w, one, two)?;
+    // A JPEG spreads what is new over its block of 16 points.
+    let inside = left >= 304.0 && top >= 144.0 && right <= 496.0 && bottom <= 208.0;
+    if let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
+        std::fs::create_dir_all(&folder).expect("a folder for pictures");
+        for (n, (jpeg, _)) in [one, two].into_iter().enumerate() {
+            std::fs::write(folder.join(format!("{name}-{n}.jpg")), nova_pages::bytes(jpeg)).expect("a picture is kept");
+        }
+    }
+    let place = if inside { "in the field of the password alone" } else { "not only in the field of the password" };
+    Some(format!("from {left} {top} to {right} {bottom}, {place}"))
+}
+
+/// For one run: whether letters come into a picture on a computer that has too much to do, and what else differs.
+#[cfg_attr(windows, test)]
+fn probe_of_letters_in_a_picture() {
+    let (_data, w) = world();
+    let busy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    for _ in 0..6 {
+        let busy = busy.clone();
+        std::thread::spawn(move || while busy.load(std::sync::atomic::Ordering::Relaxed) {});
+    }
+    // As the test has it, but with every picture that comes and the step it came in.
+    let mut lasts = vec![];
+    for pass in ["tiger", "lions", "tiger", "lions"] {
+        let page = w.open("/shows");
+        w.looks(page);
+        w.pages.follow(page, true);
+        let began = std::time::Instant::now();
+        w.does(page, &format!(r#"type("Name", "Ada"); type("Password", "{pass}"); press("Show"); pause(0.8); hover("Name"); pause(0.6); hover("Name")"#));
+        let mut order = vec![];
+        let mut all = vec![];
+        for (_, n) in w.news.borrow().iter().filter(|it| it.0 == page) {
+            match n {
+                News::Does(it) => order.push(it.clone()),
+                News::Before { jpeg, size } => {
+                    order.push(format!("PICTURE {}", all.len()));
+                    all.push((jpeg.clone(), *size));
+                }
+                _ => {}
+            }
+        }
+        println!("PROBE order {pass} {:?}: {order:?}", began.elapsed());
+        lasts.push(all.pop().expect("a picture"));
+        // The same page, looked at again and again while the letters stand open.
+        let mut kinds: Vec<((String, [f64; 2]), usize)> = vec![];
+        for _ in 0..12 {
+            w.clear();
+            w.does(page, r#"hover("Name")"#);
+            for (_, n) in w.news.borrow().iter().filter(|it| it.0 == page) {
+                if let News::Before { jpeg, size } = n {
+                    match kinds.iter_mut().find(|it| it.0.0 == *jpeg) {
+                        Some(it) => it.1 += 1,
+                        None => kinds.push(((jpeg.clone(), *size), 1)),
+                    }
+                }
+            }
+        }
+        println!("PROBE again {pass}: {:?}", kinds.iter().map(|it| it.1).collect::<Vec<_>>());
+        for (n, it) in kinds.iter().enumerate().skip(1) {
+            println!("PROBE again {pass} {n}: {:?}", differ(&w, "again", &kinds[0].0, &it.0));
+            println!("PICTURE again {pass} {n} {}", it.0.0);
+        }
+        lasts.push(kinds.remove(0).0);
+        w.pages.close(page);
+    }
+    busy.store(false, std::sync::atomic::Ordering::Relaxed);
+    let mut odd = 0;
+    for n in 0..lasts.len() {
+        // The last ones of a run of steps against each other, and those of one step against each other.
+        if let Some(it) = differ(&w, "last", &lasts[n % 2], &lasts[n]) {
+            odd += 1;
+            println!("PROBE differs {n}: {it}");
+            println!("PICTURE usual {} {}", n % 2, lasts[n % 2].0);
+            println!("PICTURE odd {n} {}", lasts[n].0);
+        }
+    }
+    assert_eq!(odd, 0, "PROBE has something to say");
+}
+
 #[cfg_attr(windows, test)]
 fn whoever_follows_sees_what_the_agent_sees() {
     let (_data, w) = world();
@@ -864,13 +988,16 @@ fn whoever_follows_sees_what_the_agent_sees() {
         w.pages.follow(page, true);
         w.does(page, &format!(r#"type("Name", "{name}"); type("Password", "{pass}"); {show}; pause(0.8); hover("Name"); pause(0.6); hover("Name")"#));
         let last = w.news.borrow().iter().rev().find_map(|(id, n)| {
-            if let News::Before { jpeg, .. } = n { (*id == page).then(|| jpeg.clone()) } else { None }
+            if let News::Before { jpeg, size } = n { (*id == page).then(|| (jpeg.clone(), *size)) } else { None }
         });
         last.expect("a picture")
     };
     let (one, two, other) = (with("Ada", "tiger"), with("Ada", "lions"), with("Bob", "tiger"));
-    assert!(one == two, "a password can be read");
-    assert!(one != other, "and this check sees letters");
+    if let Some(it) = differ(&w, "password", &one, &two) {
+        println!("PICTURE one {}\nPICTURE two {}", one.0, two.0);
+        panic!("a password can be read, or the page looked different: {it}");
+    }
+    assert!(one.0 != other.0, "and this check sees letters");
 }
 
 #[cfg_attr(windows, test)]
