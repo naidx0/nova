@@ -180,6 +180,30 @@ fn lies_on(on: &On, it: &Files) -> String {
     }
 }
 
+/// What Nova tells a session of one that works elsewhere, without the name of that computer and where its files lie there.
+pub fn unplaced(text: &str) -> String {
+    let lies = |line: &str| {
+        ["What it changed lies on ", "These files lie on "].iter().any(|it| line.starts_with(it))
+            && line.contains(", in ")
+    };
+    // Only of a line of Nova's, which begins as `title` does. What the session itself says stays.
+    let is_title = |line: &str| {
+        line.split_once(" \"").is_some_and(|(id, _)| !id.is_empty() && id.bytes().all(|it| it.is_ascii_hexdigit()))
+    };
+    let line = |line: &str| {
+        let ends = |mark: &str, says: &str| {
+            line.split_once(mark).filter(|_| is_title(line)).map(|(who, _)| format!("{who}{says}"))
+        };
+        let nobody = line.contains(". Nobody can say what came of it.")
+            || line.contains(" is not paired with this one any more.");
+        ends("\" did not begin on ", "\" did not begin.")
+            .or_else(|| ends("\" never got your message: ", "\" never got this message."))
+            .or_else(|| ends("\": ", "\": nobody knows what came of it.").filter(|_| nobody))
+            .unwrap_or_else(|| line.into())
+    };
+    text.split('\n').filter(|it| !lies(it)).map(line).collect::<Vec<_>>().join("\n")
+}
+
 /// Its files are looked for on this disk only when it works here.
 pub fn lies_here(it: &Thing) -> Result<()> {
     match &it.on {

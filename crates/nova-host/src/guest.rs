@@ -328,7 +328,7 @@ impl Guest {
                         said.chosen.clear();
                     }
                     if said.by == Who::Agent(item.thing) {
-                        said.text = crate::commands::unnamed(&said.text);
+                        said.text = crate::tools::afar::unplaced(&crate::commands::unnamed(&said.text));
                     }
                     said.by = match &said.by {
                         Who::Me => Who::Person(self.owner.clone()),
