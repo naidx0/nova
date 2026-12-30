@@ -331,8 +331,8 @@ pub struct Float {
     hung: bool,
     /// What was pressed for it, until it stands somewhere: it grows from there.
     from: Option<NodeId>,
-    /// Where a note stands: the pane it is over, how high it is, and how far down.
-    noted: Option<(Rect, f32, f32)>,
+    /// Where a note stands: the pane it is over, how high it is, how far down, and how far beside the middle.
+    noted: Option<(Rect, f32, f32, f32)>,
     /// What went by itself, as long as nothing else is said there.
     went: Option<nova_desk::WentAway>,
 }
@@ -509,18 +509,39 @@ impl Float {
             };
             (all(0.0), all(around))
         };
-        if self.noted.is_some_and(|(over, h, top)| over == pane && h == note.h && covers(top).0 == 0) {
-            return;
-        }
         let room = (pane.h - note.h - UNDER * larger).max(0.0);
         let foot = all(doc, ".foot").pop().map(|it| doc.rect(it).raw()).filter(|foot| note.h <= foot.h);
         let foot = foot.map(|foot| foot.y + (foot.h - EDGE * larger - note.h) / 2.0);
+        // In the foot it goes aside for what stands there, as long as it is under its pane.
+        let aside = foot.and_then(|top| {
+            let middle = pane.x + pane.w / 2.0;
+            let (mut from, mut to) = (pane.x, pane.x + pane.w);
+            for it in all(doc, PRESSED).into_iter().filter(|it| !own.contains(it)) {
+                let r = seen(doc, it);
+                if r.w <= 0.0 || r.y >= top + note.h + around || r.y + r.h <= top - around {
+                    continue;
+                }
+                if r.x + r.w / 2.0 < middle { from = from.max(r.x + r.w) } else { to = to.min(r.x) }
+            }
+            let (from, to) = (from + around, to - around - note.w);
+            (from <= to).then(|| (top, left.clamp(from, to) - left))
+        });
+        if let Some((top, aside)) = aside {
+            return self.stands(doc, notes, (pane, note.h, top, aside), larger);
+        }
+        if self.noted.is_some_and(|(over, h, top, _)| over == pane && h == note.h && covers(top).0 == 0) {
+            return;
+        }
         let tops = (0..=(room / (STEP * larger)) as u32).map(|n| pane.y + room - n as f32 * STEP * larger);
         // The lowest that is free. Where all is full it lies over as little as it can, and a press goes through it.
         let top = foot.into_iter().chain(tops).min_by_key(|top| covers(*top)).unwrap_or(pane.y);
-        if self.noted != Some((pane, note.h, top)) {
-            self.noted = Some((pane, note.h, top));
-            let [x, y, w] = [pane.x, top, pane.w].map(|it| it / larger);
+        self.stands(doc, notes, (pane, note.h, top, 0.0), larger);
+    }
+
+    fn stands(&mut self, doc: &mut Document, notes: NodeId, at: (Rect, f32, f32, f32), larger: f32) {
+        if self.noted != Some(at) {
+            self.noted = Some(at);
+            let [x, y, w] = [at.0.x + at.3, at.2, at.0.w].map(|it| it / larger);
             doc.set_style(notes, format!("left: {x}px; top: {y}px; width: {w}px"));
         }
     }
@@ -590,8 +611,15 @@ impl Float {
 
 impl Area for Float {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
-        if news.any(|show| matches!(show, Show::Note(_) | Show::Tidied)) {
-            self.went = nova.desk.went_away().filter(|_| nova.note().is_none() && !nova.small);
+        let opens = news.own::<Mine>() || news.own::<Top>() || news.any(|show| matches!(show, Show::Tabs));
+        if opens || news.any(|show| matches!(show, Show::Note(_) | Show::Tidied)) {
+            // It stays for long, so it lies over nothing that one opened.
+            let free = nova.note().is_none()
+                && !nova.small
+                && told(nova.desk.over()).is_none()
+                && nova.see::<Mine>().0.is_none()
+                && nova.see::<Top>().0.is_none();
+            self.went = free.then(|| nova.desk.went_away()).flatten();
             let notes = ui!(retain doc, self.window =>
                 <div class="notes" role="status">
                     for words in nova.note().into_iter(), key = words.to_owned() {
