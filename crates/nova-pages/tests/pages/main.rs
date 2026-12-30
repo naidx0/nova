@@ -1047,6 +1047,30 @@ fn a_page_that_takes_long_is_not_loaded_before_it_is_whole() {
     assert!(said.is_some_and(|it| it.ends_with("/late-picture")));
 }
 
+/// Only to find out: how often the engine does not say the end, on a machine that has much to do.
+fn many_loads() {
+    let (_data, w) = world();
+    let mut late = vec![];
+    for n in 0..120 {
+        let path = ["/me", "/aside", "/count", "/moving"][n % 4];
+        let from = std::time::Instant::now();
+        let page = w.opens(if n % 2 == 0 { Profile::Mine } else { world::ACCOUNT }, &w.site.at(path));
+        w.until("its end", || w.heard(page, |it| matches!(it, News::Loaded { .. })));
+        if from.elapsed() > Duration::from_millis(4900) {
+            let its: Vec<_> =
+                w.news.borrow().iter().filter(|it| it.0 == page).map(|it| format!("{:?}", it.1)).collect();
+            late.push(format!("{n} {path} after {:?}: {its:?}", from.elapsed()));
+        }
+        w.pages.close(page);
+    }
+    assert!(late.is_empty(), "LATE {late:#?}");
+}
+
+macro_rules! loads {
+    ($($name:ident)*) => { $(#[test] fn $name() { many_loads() })* };
+}
+loads!(zz_a zz_b zz_c zz_d zz_e zz_f zz_g zz_h zz_i zz_j zz_k zz_l);
+
 /// It was the next one to go, and is the one used last now.
 #[test]
 fn a_tab_one_comes_back_to_goes_no_more() {
