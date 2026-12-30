@@ -34,7 +34,7 @@ const SHARED: &str = "shared";
 /// Who was asked in a thread, and up to where of it that is known.
 const USED: &str = "used in room";
 /// The words of a message that begins with a name and not with the word that called its agent.
-const NAMED: &str = "named";
+const NAMED: &str = "begins with somebody";
 /// How long they can be, in bytes, and how many there can be at once.
 const COPY: usize = 1 << 20;
 const COPIES: usize = 100;
@@ -137,18 +137,30 @@ struct Used {
 fn used(w: &mut Write, thing: ThingId) -> Result<Vec<(u64, Pick)>> {
     let mut it: Used = w.kept(USED, thing.0)?.unwrap_or_default();
     let last = w.last(thing)?;
+    let newer = |all: &mut BTreeMap<String, (u64, Pick)>, name: String, one: (u64, Pick)| {
+        if all.get(&name).is_none_or(|it| it.0 <= one.0) {
+            all.insert(name, one);
+        }
+    };
+    let mut waits = vec![];
     if it.upto < last {
         let from = std::mem::replace(&mut it.upto, last);
         for item in w.asked(thing, from)? {
             let Body::Said(Said { pick: Some(pick), sent, .. }) = item.body else { continue };
-            // Until it begins it can still go to another one.
-            if sent == Sent::Waiting {
-                it.upto = it.upto.min(item.n - 1);
+            let name = of_account(&pick.agent).0.to_owned();
+            match sent {
+                // Until it begins it can still go to another one, or back into the box. Then nobody was here.
+                Sent::Waiting => {
+                    it.upto = it.upto.min(item.n - 1);
+                    waits.push((name, (item.n, pick)));
+                }
+                Sent::NotSent | Sent::TakenBack => {}
+                _ => newer(&mut it.agents, name, (item.n, pick)),
             }
-            it.agents.insert(of_account(&pick.agent).0.into(), (item.n, pick));
         }
         w.keep(USED, thing.0, Some(&it))?;
     }
+    waits.into_iter().for_each(|(name, one)| newer(&mut it.agents, name, one));
     let mut all: Vec<_> = it.agents.into_values().collect();
     all.sort_by_key(|it| std::cmp::Reverse(it.0));
     Ok(all)
@@ -158,8 +170,8 @@ fn names_of(used: &[(u64, Pick)], after: u64) -> Vec<String> {
     used.iter().filter(|it| it.0 > after).map(|it| of_account(&it.1.agent).0.into()).collect()
 }
 
-/// Somebody new was asked: everybody in the room can call them from now on.
-pub fn asks(w: &mut Write, thing: ThingId) -> Result<()> {
+/// Somebody new was asked: everybody in the room can call them from now on. `back`: or not after all, and nobody can.
+pub fn asks(w: &mut Write, thing: ThingId, back: bool) -> Result<()> {
     let Some(mut room) = shared_room(w, thing)? else { return Ok(()) };
     let before: Used = w.kept(USED, thing.0)?.unwrap_or_default();
     let now = used(w, thing)?;
@@ -168,11 +180,20 @@ pub fn asks(w: &mut Write, thing: ThingId) -> Result<()> {
         now.iter().any(|(n, it)| *n > after && before.agents.get(of_account(&it.agent).0).is_none_or(|b| b.0 <= after))
     };
     let agents = Some(names_of(&now, 0));
-    if room.agents != agents || table(w, thing)?.is_some_and(new) {
+    if back || room.agents != agents || table(w, thing)?.is_some_and(new) {
         room.agents = agents;
         w.put_room(room)?;
     }
     Ok(())
+}
+
+/// An old message waits anew, perhaps for another one: the talk is read again from there.
+pub fn asks_again(w: &mut Write, thing: ThingId, n: u64) -> Result<()> {
+    if let Some(mut it) = w.kept::<Used>(USED, thing.0)?.filter(|it| it.upto >= n) {
+        it.upto = n - 1;
+        w.keep(USED, thing.0, Some(&it))?;
+    }
+    asks(w, thing, false)
 }
 
 /// What a guest may call behind `@` in each of their sessions, wherever it stands in the talk: agents, and what is open.
@@ -712,20 +733,24 @@ pub fn refused() -> Outcome {
 /// What was chosen is what it is, wherever it stands. A file that is not `there` and an agent that is not here count as
 /// typed, but words that were meant for a person call nobody, also when that person left. What was typed is guessed:
 /// `@agent`, a whole name with more to it than an agent's word, the word of an agent that was used here, any whole name,
-/// and last an agent that is new here. A word that is as well the whole name of somebody calls only when nothing else does.
+/// and last an agent that is new here. `guest`: from where on they see the talk, and what they may. They call only whom they saw here. A word that is as well the whole name of somebody calls only when nothing else does.
 fn called(
     w: &mut Write,
     thing: &Thing,
     text: &str,
     chosen: &[Chosen],
     there: &[(Called, String)],
-    guest: bool,
+    guest: Option<(u64, May)>,
     here: &impl Fn(&str) -> bool,
 ) -> Result<Option<(usize, Pick)>> {
     let Kind::Thread { pick: usual } = &thing.kind else { return Ok(None) };
-    let is = |pick: &Pick, name: &str| pick.agent == name || of_account(&pick.agent).0 == name;
+    let is_one = |pick: &Pick, name: &str| pick.agent == name || of_account(&pick.agent).0 == name;
+    // One that was here and is not on this computer any more is called by nobody.
+    let mut known = used(w, thing.id)?;
+    known.retain(|it| it.0 > guest.map_or(0, |it| it.0) && here(of_account(&it.1.agent).0));
+    let known: Vec<_> = usual.iter().chain(known.iter().map(|it| &it.1)).collect();
     let counts = |is: &Called| match is {
-        Called::Agent(name) => here(of_account(name).0),
+        Called::Agent(name) => guest.is_some() || here(of_account(name).0),
         Called::Person(_) => true,
         Called::Shared(_) => there.iter().any(|it| it.0 == *is),
     };
@@ -734,10 +759,10 @@ fn called(
     chosen.sort_by_key(|it| it.0);
     let mut chosen = chosen.into_iter().peekable();
     let mut typed = calls_at(text).peekable();
-    let mut known = None;
     let mut past = 0;
     // Called by a word that is somebody's name, too.
     let mut perhaps = None;
+    let mut missing = None;
     loop {
         while chosen.next_if(|it| it.0 < past).is_some() {}
         while typed.next_if(|it| it.0 < past).is_some() {}
@@ -748,6 +773,8 @@ fn called(
             past = end;
             let Called::Agent(name) = is else { continue };
             (at, of_account(name).0.to_owned(), false)
+        } else if let (None, Some(name)) = (&perhaps, missing) {
+            return refuse(NoCode::Forbidden, format!("{name} is not in this room."));
         } else {
             return Ok(perhaps);
         };
@@ -766,20 +793,19 @@ fn called(
                 continue;
             }
         }
-        if known.is_none() {
-            known = Some(used(w, thing.id)?);
-        }
-        // One that was here and is not on this computer any more is called by nobody.
-        let was = usual
-            .as_ref()
-            .filter(|it| is(it, &name))
-            .or_else(|| known.iter().flatten().map(|it| &it.1).find(|it| is(it, &name)).filter(|_| here(&name)));
-        match was.cloned() {
+        let was = known.iter().find(|it| is_one(it, &name)).map(|it| (*it).clone());
+        match was {
             Some(pick) if whole.is_none() => return Ok(Some((at, pick))),
             Some(pick) => _ = perhaps.get_or_insert((at, pick)),
-            None if whole.is_some() || !here(&name) => {}
-            None if guest && perhaps.is_some() => return Ok(perhaps),
-            None if guest => return refuse(NoCode::Forbidden, format!("{name} is not in this room.")),
+            None if whole.is_some() => {}
+            // One answer for all of them: which agents the owner has, and had here before, is not theirs to know.
+            // Who may only write calls nobody anyway, so a typed name is one of their words.
+            None if let Some((_, may)) = guest => {
+                if may >= May::Ask || !by_hand {
+                    missing.get_or_insert(name);
+                }
+            }
+            None if !here(&name) => {}
             None => return Ok(Some((at, Pick { agent: name, model: None, effort: None }))),
         }
     }
@@ -799,8 +825,9 @@ fn names(w: &Write, thing: ThingId, room: Option<&Room>, after: u64) -> Result<V
 /// who is here stays with whom it was for. Nothing: it is no room.
 pub fn called_in(w: &mut Write, thing: ThingId, said: &Said, here: &impl Fn(&str) -> bool) -> Result<Option<Pick>> {
     let (Some(room), Some(it)) = (shared_room(w, thing)?, w.thing(thing)?) else { return Ok(None) };
-    let there = names(w, thing, Some(&room), sees_from(w, thing, &said.by)?)?;
-    let guest = matches!(said.by, Who::Person(_));
+    let after = sees_from(w, thing, &said.by)?;
+    let there = names(w, thing, Some(&room), after)?;
+    let guest = matches!(said.by, Who::Person(_)).then_some((after, May::Ask));
     let call = called(w, &it, &said.text, &said.chosen, &there, guest, here)?;
     Ok(call.map(|it| it.1).or_else(|| said.pick.clone()))
 }
@@ -842,8 +869,8 @@ pub fn say(
     if room.is_none() && !chosen.iter().any(|it| matches!(it.is, Called::Person(_))) {
         return acts::say_to(w, to, item, text, files, pick, by, how, &[], here);
     }
-    let guest = may.is_some();
     let after = sees_from(w, thing, &by)?;
+    let guest = may.map(|may| (after, may));
     let there = names(w, thing, room.as_ref(), after)?;
     if let Some((at, call)) = called(w, &to, text, &chosen, &there, guest, &here)? {
         if may.is_some_and(|may| may < May::Ask) {
@@ -853,12 +880,9 @@ pub fn say(
         }
         let own = matches!(&to.kind, Kind::Thread { pick: Some(usual) } if usual.agent == call.agent);
         // Only the owner's box says with which model. Another agent that is called once does not become the usual one.
-        let pick = if own && !guest { pick.or(Some(call)) } else { Some(call) };
-        let restore = (!own || guest).then(|| to.kind.clone());
-        // Its agent is told all of the words when they begin with somebody else.
-        if asked(text) != text && at != text.len() - text.trim_start().len() {
-            w.keep(NAMED, item.0, Some(&text))?;
-        }
+        let pick = if own && guest.is_none() { pick.or(Some(call)) } else { Some(call) };
+        let restore = (!own || guest.is_some()).then(|| to.kind.clone());
+        names_first(w, item, text, Some(at))?;
         let then = acts::say_to(w, to, item, text, files, pick, by, how, &chosen, here)?;
         if let Some(kind) = restore {
             w.change_thing(thing, |it| it.kind = kind)?;
@@ -909,9 +933,30 @@ pub fn asked(text: &str) -> &str {
     }
 }
 
+/// Its agent is told all of the words when they begin with somebody else. `at`: where it is called in them.
+fn names_first(w: &mut Write, item: ItemId, text: &str, at: Option<usize>) -> Result<()> {
+    let other = asked(text) != text && at != Some(text.len() - text.trim_start().len());
+    w.keep(NAMED, item.0, other.then_some(&true))
+}
+
+/// The words of a message that waits became others, or stand in another one now.
+pub fn reworded(w: &mut Write, thing: ThingId, item: ItemId, said: &Said) -> Result<()> {
+    let (Some(room), Some(it)) = (room(w, thing)?, w.thing(thing)?) else { return Ok(()) };
+    let there = names(w, thing, Some(&room), sees_from(w, thing, &said.by)?)?;
+    // Who it goes to is decided: only that one's name is a call.
+    let own = |name: &str| said.pick.as_ref().is_some_and(|it| of_account(&it.agent).0 == of_account(name).0);
+    let at = match called(w, &it, &said.text, &said.chosen, &there, None, &own) {
+        Ok(call) => call.filter(|it| own(&it.1.agent)).map(|it| it.0),
+        // It is with its agent already, whatever these words would be answered now.
+        Err(Error::No(_)) => None,
+        Err(e) => return Err(e),
+    };
+    names_first(w, item, &said.text, at)
+}
+
 /// The same for a message, which can begin with a name that called nobody.
 pub fn asks_for<'a>(w: &Write, item: ItemId, text: &'a str) -> Result<&'a str> {
-    let named = asked(text) != text && w.kept::<String>(NAMED, item.0)?.is_some_and(|it| it == text);
+    let named = asked(text) != text && w.kept::<bool>(NAMED, item.0)?.is_some();
     Ok(if named { text } else { asked(text) })
 }
 

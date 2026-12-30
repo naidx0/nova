@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use iroh::address_lookup::memory::MemoryLookup;
 use nova_desk::{Is, words};
 use nova_model::rooms::{Share, Shared};
-use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
+use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, Pointer, PointerButton};
 
 use super::*;
 use crate::control::came::tests::{boat, opens, row_of};
@@ -998,12 +998,12 @@ fn room_names_the_one_that_stays_is_itself_when_one_written_alike_is_deleted() {
     s.key(Key::Down, Modifiers::default());
     s.key(Key::Enter, Modifiers::default());
     assert_eq!(in_box(s, thing), "@pretend @pretend ");
-    s.key(Key::Home, Modifiers::default());
-    for _ in 0..9 {
-        s.key(Key::Right, Modifiers { shift: true, ..Modifiers::default() });
-    }
-    s.key(Key::Backspace, Modifiers::default());
-    s.key(Key::End, Modifiers::default());
+    let field = s.one(&format!("#box-{thing}"));
+    s.window.ui.select_input_range(field, 0, 9);
+    s.does(InputEvent::Command(EditCommand::DeleteBackward));
+    s.run(32.0);
+    assert_eq!(in_box(s, thing), "@pretend ");
+    s.does(InputEvent::Command(EditCommand::MoveDocEnd { extend: false }));
     s.types("say it is for you");
     assert_eq!(in_box(s, thing), "@pretend say it is for you");
     s.key(Key::Enter, Modifiers::default());

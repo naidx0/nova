@@ -10,6 +10,7 @@ use nova_store::{Result, Write};
 use uuid::Uuid;
 
 use crate::acts::{self, LONG, Then};
+use crate::rooms;
 use crate::tools::refuse;
 use crate::turn::{Attempt, Order};
 use crate::words;
@@ -29,12 +30,21 @@ fn own(w: &Write, thing: ThingId, item: ItemId) -> Result<(Item, Said)> {
 }
 
 fn put(w: &mut Write, item: Item, said: Said) -> Result<()> {
+    rooms::reworded(w, item.thing, item.id, &said)?;
     w.put_item(Item { body: Body::Said(said), ..item })
+}
+
+/// The same words, or new ones, in a message of their own.
+fn add(w: &mut Write, thing: ThingId, said: Said) -> Result<Item> {
+    let id = ItemId::new();
+    rooms::reworded(w, thing, id, &said)?;
+    w.add(thing, id, None, Body::Said(said))
 }
 
 /// It goes where it stands now, into a running turn when it was meant for that.
 fn goes(w: &mut Write, thing: ThingId, item: ItemId) -> Result<Then> {
     acts::goes_on(w, thing)?;
+    rooms::asks(w, thing, false)?;
     looks_at(w, thing, item)
 }
 
@@ -168,7 +178,7 @@ pub fn perform(w: &mut Write, thing: ThingId, does: &DoWaiting) -> Result<Then> 
             fits(&held.draft)?;
             let mut new = Said { sent: Sent::Waiting, left_out: false, chosen: vec![], answers: vec![], ..said };
             says(&mut new, held.draft);
-            let id = w.add(thing, ItemId::new(), None, Body::Said(new))?.id;
+            let id = add(w, thing, new)?.id;
             goes(w, thing, id)
         }
         DoWaiting::Order { items } => {
@@ -221,7 +231,7 @@ pub fn perform(w: &mut Write, thing: ThingId, does: &DoWaiting) -> Result<Then> 
             if said.left_out {
                 // Its agent has the old one and passes over it.
                 let new = Said { sent: Sent::Waiting, left_out: false, chosen: vec![], answers: vec![], ..said };
-                let id = w.add(thing, ItemId::new(), None, Body::Said(new))?.id;
+                let id = add(w, thing, new)?.id;
                 takes_place(w, &it, id)?;
                 return goes(w, thing, id);
             }
@@ -229,7 +239,9 @@ pub fn perform(w: &mut Write, thing: ThingId, does: &DoWaiting) -> Result<Then> 
                 return refuse(NoCode::Late, "It is back already.");
             }
             said.sent = Sent::Waiting;
+            let n = it.n;
             put(w, it, said)?;
+            rooms::asks_again(w, thing, n)?;
             goes(w, thing, *item)
         }
     }
@@ -352,7 +364,7 @@ pub fn came_back(w: &mut Write, thing: ThingId, item: ItemId, left_out: bool) ->
         // The agent has the old one and passes over it, so the new words are a message of their own.
         let new = Said { sent: Sent::Waiting, left_out: false, chosen: vec![], answers: vec![], ..said };
         let old = it;
-        it = w.add(thing, ItemId::new(), None, Body::Said(new.clone()))?;
+        it = add(w, thing, new.clone())?;
         takes_place(w, &old, it.id)?;
         (said, held.item, held.was) = (new, it.id, Some(item));
     }
