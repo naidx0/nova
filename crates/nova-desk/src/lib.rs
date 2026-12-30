@@ -555,6 +555,8 @@ pub struct Desk {
     list: List,
     /// The lists have to be made again.
     stale: bool,
+    /// How often they were.
+    listed: u64,
     /// So many sessions have room beside each other. None: nobody said how wide the window is.
     most_beside: Option<usize>,
     /// Sessions that go on with more than the person said last, and when their turn began.
@@ -3578,6 +3580,12 @@ impl Desk {
         self.rows.seen()
     }
 
+    /// How often the lists were made anew since this window began. Only for tests.
+    #[doc(hidden)]
+    pub fn lists_made(&self) -> u64 {
+        self.listed
+    }
+
     /// Everything there is to do since the last time. Call it after anything that happened, and before drawing.
     pub fn take(&mut self) -> Vec<Out> {
         self.still_here();
@@ -3596,6 +3604,7 @@ impl Desk {
         self.stopped.retain(|it, _| still.contains(it));
         self.told |= self.stale;
         if std::mem::take(&mut self.stale) {
+            self.listed += 1;
             self.leaves_blank();
             self.follow_nova();
             self.two_sides();
