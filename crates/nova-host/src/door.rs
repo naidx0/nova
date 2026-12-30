@@ -7,7 +7,7 @@
 
 use crate::{
     Core, HELLO, Host, acts,
-    given::piece,
+    given::{self, piece},
     health,
     tools::{self, marked, plain, refuse},
     turn::Order,
@@ -17,7 +17,9 @@ use nova_link::{Door as _, Ear, Line, Local, LocalDoor, Out, Stream};
 use nova_model::{
     Act, Body, CallState, Caller, CallerId, Do, DoDoor, Down, How, Item, Kind, Mark, Ms, No, NoCode, Outcome, Pick,
     Rights, Row, Said, Sent, Since, Thing, ThingId, Tool, Who, Why, Workspace,
-    door::{ASKING, AT_WORK, Asking, Call, Door, PLACE, Program, Reply, Session, Start, State, Told, VERSION},
+    door::{
+        A_MINUTE, ASKING, AT_WORK, Asking, Call, Door, PLACE, Program, Reply, Session, Start, State, Told, VERSION,
+    },
     files,
     tools::NAMED,
 };
@@ -29,13 +31,13 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     pin::pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
 use tokio::{
     sync::Notify,
     task::{JoinSet, spawn_blocking},
-    time::{sleep, timeout},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 use uuid::Uuid;
 
@@ -57,11 +59,16 @@ const WAITING: usize = 20;
 const FAR: u64 = 1_000;
 /// So many sessions stand in the list, the newest first.
 const LISTED: usize = 100;
-/// So many bytes of files that a program brought are kept, and none for longer than this.
+/// So many bytes and so many files that a program brought are kept, and none for longer than this.
 const BROUGHT: u64 = 512 << 20;
+const FILES: usize = 1_000;
 const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// What changes within this is told together.
 const TOGETHER: Duration = Duration::from_millis(20);
+/// Between two answers on one line, so that one that asks without end holds up nobody.
+const PAUSE: Duration = Duration::from_millis(20);
+/// So long until the next look whether files are still needed.
+const AGAIN: Duration = Duration::from_secs(1);
 
 const TAKEN: &str = "This program may not start sessions in Nova. The person took that back, or never allowed it.";
 const CLOSED: &str = "The person closed Nova to other programs.";
@@ -86,6 +93,14 @@ pub struct Lines {
     on: HashMap<u64, On>,
     /// Why it is closed though the person opened it.
     broken: Option<String>,
+}
+
+/// Files of programs come one piece after the other, so none of them goes past the most that is kept.
+#[derive(Default)]
+pub struct Brought {
+    one: Mutex<()>,
+    /// A yes was taken back.
+    left: Notify,
 }
 
 struct On {
@@ -155,17 +170,22 @@ pub fn behind(w: &Write, thing: ThingId) -> Result<Option<CallerId>> {
 /// there, ends with the yes, and counts among what works at once.
 pub fn inherits(w: &mut Write, who: CallerId, new: &mut Thing) -> Result<()> {
     let Some(may) = program(w, who)? else { return refuse(NoCode::Forbidden, TAKEN) };
-    has_room(w, who)?;
+    has_room(w, who, true)?;
+    new.name = seen(&new.name);
     new.caller = Some(Caller { id: who, name: may.name });
     w.keep(BEGAN, new.id.0, Some(&who))
 }
 
-/// Only so many sessions of one program work at once.
-fn has_room(w: &Write, who: CallerId) -> Result<()> {
-    if own(w, who)?.iter().filter(|it| it.busy()).count() < AT_WORK {
-        return Ok(());
+/// Only so many sessions of one program work at once, and only so many new ones come in a minute.
+fn has_room(w: &Write, who: CallerId, new: bool) -> Result<()> {
+    let all = own(w, who)?;
+    if all.iter().filter(|it| it.busy()).count() >= AT_WORK {
+        return refuse(NoCode::Late, format!("{AT_WORK} sessions of this program work already. Wait for one."));
     }
-    refuse(NoCode::Late, format!("{AT_WORK} sessions of this program work already. Wait for one."))
+    if new && all.iter().filter(|it| (w.now - it.made).abs() < 60_000).count() >= A_MINUTE {
+        return refuse(NoCode::Late, format!("This program began {A_MINUTE} sessions within a minute. Wait a little."));
+    }
+    Ok(())
 }
 
 /// The sessions that this program began.
@@ -273,6 +293,12 @@ fn named(name: &str, taken: &[String]) -> Result<String> {
     };
     let mut all = std::iter::once(name.clone()).chain((2..).map(|n| format!("{name} {n}")));
     Ok(all.find(|it| !is_taken(it)).unwrap_or(name))
+}
+
+/// The name of a session as a program may give it: nothing in it is hidden or turns the line around.
+fn seen(name: &str) -> String {
+    let name = words::clip(crate::rooms::bare(&words::line(name)).trim(), 60);
+    if name.is_empty() { words::NEW.into() } else { name }
 }
 
 fn state(w: &Write, thing: &Thing) -> Result<State> {
@@ -400,9 +426,9 @@ fn may_have(folders: &[PathBuf], files: &[String]) -> bool {
     files.iter().all(is)
 }
 
-/// Room for one more that a program brings: the oldest that nobody needs any more go.
-fn makes_room(folder: &Path) -> io::Result<()> {
-    let mut left = 0;
+/// Room for one more piece that a program brings, up to this place of its file: the oldest that nobody needs any more go.
+fn makes_room(folder: &Path, file: &Path, begins: bool, to: u64) -> io::Result<()> {
+    let (mut left, mut files) = (to, 0);
     for one in fs::read_dir(folder).into_iter().flatten() {
         let at = one?.path();
         let old = fs::metadata(&at)?.modified()?;
@@ -410,12 +436,37 @@ fn makes_room(folder: &Path) -> io::Result<()> {
             fs::remove_dir_all(&at)?;
             continue;
         }
-        for file in fs::read_dir(&at)? {
-            left += file?.metadata()?.len();
+        let mut here = 0;
+        for one in fs::read_dir(&at)? {
+            let one = one?;
+            here += 1;
+            if one.path() != *file {
+                left += one.metadata()?.len();
+            }
+        }
+        // A folder without a file counts, too.
+        files += here.max(1);
+    }
+    let there = file.exists();
+    if !there && !begins {
+        return Err(io::Error::other("a piece of it is missing"));
+    }
+    if left > BROUGHT || !there && files >= FILES {
+        return Err(io::Error::other("there are too many files of this program here already"));
+    }
+    Ok(())
+}
+
+/// The files of a program go when its yes was taken back, as soon as no session of it works with them any more.
+pub async fn clears(host: Arc<Host>) {
+    loop {
+        let of = host.clone();
+        if spawn_blocking(move || of.clears_brought()).await.unwrap_or(false) {
+            sleep(AGAIN).await;
+        } else {
+            host.brought.left.notified().await;
         }
     }
-    let full = || io::Error::other("there are too many files of this program here already");
-    if left < BROUGHT { Ok(()) } else { Err(full()) }
 }
 
 /// Listens for as long as the person has it open.
@@ -528,13 +579,16 @@ async fn first(host: &Arc<Host>, id: u64, ear: &mut Ear, line: &Line) -> Option<
         Err(e) => return Some(refused(e)),
     };
     say(line, &Reply::In { name: who.name.clone() });
+    let mut next = None;
     loop {
-        let Ok(words) = ear.frame().await else { return None };
-        let mut words = words.to_vec();
-        while let Some(next) = hears(host, id, &who, &words, ear, line).await {
-            words = next;
-        }
+        let words = match next.take() {
+            Some(it) => it,
+            None => ear.frame().await.ok()?.to_vec(),
+        };
+        next = hears(host, id, &who, &words, ear, line).await;
+        let pause = Instant::now() + PAUSE;
         line.room().await;
+        sleep_until(pause).await;
     }
 }
 
@@ -705,15 +759,38 @@ impl Host {
         Ok(spawn_blocking(move || project_of(all, &folder)).await.unwrap_or_default())
     }
 
-    fn brought(&self, who: CallerId) -> PathBuf {
+    fn brought_by(&self, who: CallerId) -> PathBuf {
         self.folder.join("brought").join(who.0.simple().to_string())
+    }
+
+    /// Whether there are some that go later.
+    fn clears_brought(self: &Arc<Self>) -> bool {
+        let mut later = false;
+        for one in fs::read_dir(self.folder.join("brought")).into_iter().flatten().flatten() {
+            let Some(id) = one.file_name().to_str().and_then(|it| Uuid::parse_str(it).ok()).map(CallerId) else {
+                continue;
+            };
+            let needed = self.write(Keep::Soon, |w| {
+                let works = |it: &Thing| it.busy() || it.waits();
+                Ok(if program(w, id)?.is_some() { None } else { Some(own(w, id)?.iter().any(works)) })
+            });
+            later |= match needed {
+                Ok(None) => false,
+                Ok(Some(false)) => {
+                    let _one = crate::lock(&self.brought.one);
+                    fs::remove_dir_all(one.path()).is_err()
+                }
+                Ok(Some(true)) | Err(_) => true,
+            };
+        }
+        later
     }
 
     async fn has_files(&self, who: CallerId, project: Option<PathBuf>, files: &[String]) -> Result<()> {
         if files.is_empty() {
             return Ok(());
         }
-        let folders: Vec<_> = project.into_iter().chain([self.brought(who)]).collect();
+        let folders: Vec<_> = project.into_iter().chain([self.brought_by(who)]).collect();
         let files = files.to_vec();
         if spawn_blocking(move || may_have(&folders, &files)).await.unwrap_or(false) {
             return Ok(());
@@ -765,11 +842,11 @@ impl Host {
             if it.text.trim().is_empty() {
                 return refuse(NoCode::Invalid, "Say what it should do.");
             }
-            has_room(w, who.id)?;
+            has_room(w, who.id, true)?;
             let pick = Pick { agent: it.agent, model: tools::given(it.model), effort: tools::given(it.effort) };
             self.is_held(&pick.agent, Rights::All)?;
             let pick = self.meant(pick, true)?;
-            let name = tools::given(it.name).map_or_else(|| words::NEW.into(), |it| words::clip(&words::line(&it), 60));
+            let name = tools::given(it.name).map_or_else(|| words::NEW.into(), |it| seen(&it));
             let caller = Some(who.clone());
             w.put_thing(Thing {
                 caller,
@@ -801,7 +878,13 @@ impl Host {
         }
         let by = Who::Caller(who.clone());
         let order = acts::say(w, thing, item, text, files, None, by, how, |name| self.has(name))?;
-        let name = w.thing(thing)?.map(|it| it.name).unwrap_or_default();
+        let Some(mut row) = w.thing(thing)? else { return refuse(NoCode::Missing, NOT_ITS) };
+        // Its first words can have become the name.
+        let name = seen(&row.name);
+        if crate::rooms::bare(&row.name) != row.name {
+            (row.name, row.asked) = (name.clone(), row.asked.map(|it| crate::rooms::bare(&it)));
+            w.put_thing(row)?;
+        }
         may.last = Some((w.now, format!("{did} {name}")));
         let n = w.item(item)?.map_or(0, |it| it.n);
         Ok((n, order.into_iter().collect()))
@@ -829,6 +912,9 @@ impl Host {
             if let Some(there) = w.item(item)?.filter(|it| it.thing == thing) {
                 return Ok((there.n, vec![]));
             }
+            if w.workspace(row.workspace)?.is_some_and(|it| it.closed) {
+                return refuse(NoCode::Forbidden, "The person closed this project in Nova, so nothing goes on in it.");
+            }
             let rights = health::rights_of(w, thing)?;
             if rights < may.may {
                 let words = "The person gave this session more than this program may, so only they write there now.";
@@ -841,7 +927,7 @@ impl Host {
                 return refuse(NoCode::Late, "Too many messages wait there already.");
             }
             if !row.busy() {
-                has_room(w, who.id)?;
+                has_room(w, who.id, false)?;
             }
             let how = if now { How::KeepDraftNow } else { How::KeepDraftNext };
             self.adds(w, who, may, thing, (item, &text, &files), (how, "Wrote to"))
@@ -943,7 +1029,7 @@ impl Host {
 
     #[expect(clippy::too_many_arguments, reason = "it is what a `Call::Bring` holds, and who says it")]
     async fn call_brings(
-        &self,
+        self: &Arc<Self>,
         line: u64,
         who: &Caller,
         file: Uuid,
@@ -952,17 +1038,20 @@ impl Host {
         part: String,
         last: bool,
     ) -> Result<Reply> {
-        self.core().is_let(line)?;
-        let home = self.brought(who.id);
+        let (host, home) = (self.clone(), self.brought_by(who.id));
         let done = spawn_blocking(move || {
-            if at == 0 {
-                makes_room(&home.join("pasted"))?;
-            }
-            piece(&home, file, &name, at, &part, last)
+            let _one = crate::lock(&host.brought.one);
+            // The yes can have been taken back while others brought theirs, and its folder is gone then.
+            host.core().is_let(line)?;
+            let all = home.join("pasted");
+            let to = at.saturating_add(part.len() as u64 / 4 * 3);
+            let whole = all.join(file.simple().to_string()).join(given::plain(&name));
+            Ok(makes_room(&all, &whole, at == 0, to).and_then(|()| piece(&home, file, &name, at, &part, last)))
         });
         match done.await {
-            Ok(Ok(path)) => Ok(Reply::Brought(path)),
-            Ok(Err(e)) => refuse(NoCode::Invalid, format!("The file did not come: {e}.")),
+            Ok(Ok(Ok(path))) => Ok(Reply::Brought(path)),
+            Ok(Ok(Err(e))) => refuse(NoCode::Invalid, format!("The file did not come: {e}.")),
+            Ok(Err(e)) => Err(e),
             Err(_) => refuse(NoCode::Failed, "The file did not come."),
         }
     }
@@ -1056,7 +1145,10 @@ impl Host {
                 }
             }
             DoDoor::May { .. } => {}
-            DoDoor::End { id } => core.door.bye(NoCode::Forbidden, TAKEN, |it| it.who == Some(*id)),
+            DoDoor::End { id } => {
+                core.door.bye(NoCode::Forbidden, TAKEN, |it| it.who == Some(*id));
+                self.brought.left.notify_one();
+            }
         }
         for (thing, order) in orders {
             self.order(core, thing, order);

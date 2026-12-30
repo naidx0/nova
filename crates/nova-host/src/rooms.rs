@@ -119,14 +119,18 @@ pub fn table(w: &Write, thing: ThingId) -> Result<Option<u64>> {
     Ok(all.into_iter().filter(|(_, g)| g.came.is_some()).filter_map(|(_, g)| g.cutoff(thing)).max())
 }
 
-/// A name as it is seen. Marks that are not seen or turn the line around would make two names look the same.
-pub fn seen(name: &str) -> String {
+/// Without marks that are not seen or turn the line around.
+pub fn bare(name: &str) -> String {
     let odd = |c: &char| {
         c.is_control()
             || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
     };
-    let name: String = name.chars().filter(|c| !odd(c)).collect();
-    words::clip(&plain(&name), NAME)
+    name.chars().filter(|c| !odd(c)).collect()
+}
+
+/// A name as it is seen. Such marks would make two names look the same.
+pub fn seen(name: &str) -> String {
+    words::clip(&plain(&bare(name)), NAME)
 }
 
 /// The same, unlike all that are there.

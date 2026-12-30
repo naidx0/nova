@@ -333,6 +333,7 @@ struct Host {
     broke: Mutex<HashMap<ThingId, turn::Attempt>>,
     /// The person wants the door for other programs open.
     door: watch::Sender<bool>,
+    brought: door::Brought,
     /// A window shows how busy this computer is.
     looked_at: Notify,
     takes: takes::Seen,
@@ -559,6 +560,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         loops: Default::default(),
         broke: Default::default(),
         door: watch::Sender::new(is_open),
+        brought: door::Brought::default(),
         looked_at: Notify::new(),
         takes: takes::Seen::default(),
         servers: servers::Servers::new(keys, limits.servers),
@@ -596,6 +598,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "the load", load::tell));
     running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
     running.spawn(loops::keeps(host.clone(), "the door for programs", door::keep));
+    running.spawn(loops::keeps(host.clone(), "files of programs", door::clears));
     for source in outside {
         let name = format!("news of {}", source.name());
         running.spawn(loops::keeps(host.clone(), name, move |host| decisions::watch(host, source.clone())));

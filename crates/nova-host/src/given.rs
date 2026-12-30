@@ -31,7 +31,7 @@ pub fn piece(folder: &Path, id: Uuid, name: &str, at: u64, piece: &str, last: bo
 }
 
 /// Only a name, on every system, and never a way to another folder. Of a long one the end stays: it says what kind it is.
-fn plain(name: &str) -> String {
+pub fn plain(name: &str) -> String {
     let safe = |c: char| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '-' } else { c };
     let name: String = name.chars().map(safe).collect();
     let name = name.char_indices().rev().nth(59).map_or(&*name, |(at, _)| &name[at..]).trim_matches(['.', ' ']);

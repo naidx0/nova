@@ -13,6 +13,8 @@ pub const VERSION: u32 = 1;
 pub const ASKING: usize = 5;
 /// So many sessions of one program work at the same time.
 pub const AT_WORK: usize = 5;
+/// So many it begins within a minute.
+pub const A_MINUTE: usize = 20;
 
 /// Another program that the person let start sessions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
