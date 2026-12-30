@@ -773,6 +773,47 @@ async fn a_step_of_a_plan_is_done_on_another_computer() {
     until(&mut near, "and then the next", |s| plan(s).unwrap().steps[1].state == plans::State::Done).await;
 }
 
+/// Its session gives it another model there, from its next turn on.
+#[tokio::test]
+async fn a_helper_elsewhere_gets_another_model() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    let id = helper(&mut near, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    // This one begins only when it finds that file.
+    std::fs::write(it.folders[1].path().join("go"), "").unwrap();
+    asks(&mut near, it.boss, &tool("say", json!({"to": "Count", "model": "slow"}))).await;
+    let has = |it: &Thing| matches!(&it.kind, Kind::Thread { pick: Some(it) } if it.model.as_deref() == Some("slow"));
+    until_row(&mut far, id, "there", has).await;
+    until_row(&mut near, id, "here", has).await;
+    asks(&mut near, it.boss, &tool("say", json!({"to": "Count", "words": "say Two"}))).await;
+    until_row(&mut near, id, "it goes on", |it| !it.busy() && it.line == "Two" && has(it)).await;
+}
+
+/// The names of agents and models count that `find` gives, as for a helper here.
+#[tokio::test]
+async fn a_helper_elsewhere_begins_with_a_model_by_its_name() {
+    let (it, mut near, mut far) = Two::new().await;
+    std::fs::write(it.folders[1].path().join("go"), "").unwrap();
+    let what = json!({"name": "Count", "words": "say One", "computer": "Desk", "agent": "Pretend slow"});
+    asks(&mut near, it.boss, &tool("start", what)).await;
+    let row = helper(&mut far, it.boss, "Count").await;
+    let Kind::Thread { pick: Some(pick) } = &row.kind else { panic!("{row:?}") };
+    assert_eq!((&*pick.agent, pick.model.as_deref()), ("pretend", Some("slow")));
+}
+
+/// That computer does not have that agent, so the helper keeps the one it has and says so.
+#[tokio::test]
+async fn a_switch_that_is_refused_there_says_why() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    let id = helper(&mut far, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    let pick = Pick { agent: "nobody".into(), model: None, effort: None };
+    near.act(Act::Pick { id, pick }).await;
+    until_row(&mut near, id, "why", |it| it.line.starts_with("It keeps its model: ")).await;
+}
+
 /// Its name is not known before it was there once, so nobody can say that there is none of that name.
 #[tokio::test]
 async fn one_that_was_never_heard_may_be_the_one_that_is_meant() {
