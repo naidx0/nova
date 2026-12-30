@@ -544,13 +544,23 @@ async fn storm(seed: u64) {
     let mut all: Vec<(ItemId, String)> = vec![];
     let (mut key, mut read, mut ends) = (s.first.clone(), vec![], 0);
     for step in 0..60 {
+        too_late(&mut s, &mut all, seed).await;
         let who = to(2);
         let some = (!all.is_empty()).then(|| all[to(all.len())].0);
+        // What this window is at itself. As `Desk` does it: that comes first, and words that it is done with are what it
+        // begins with when it opens that message again.
+        let own = [&s.w, &s.other][who].thing(s.thing).waiting.held.as_deref().filter(|it| it.by == ids[who]).cloned();
         let act = match (to(8), some) {
             (0 | 1, _) | (_, None) => {
                 let (item, act) = say(s.thing, &format!("m{step}"));
                 all.push((item, format!("m{step}")));
                 act
+            }
+            (2 | 5, Some(_)) if let Some(Held { item, draft, done: true, .. }) = own => {
+                s.does(DoWaiting::Hold { item, by: ids[who], draft })
+            }
+            (2, Some(item)) if let Some(own) = own.filter(|it| it.item != item) => {
+                s.does(DoWaiting::LetGo { item: own.item, by: ids[who] })
             }
             (2, Some(item)) => s.does(DoWaiting::Hold { item, by: ids[who], draft: words("half") }),
             (3 | 4, Some(item)) => s.does(DoWaiting::Keep { item, by: ids[who], words: words(&format!("k{step}")) }),
@@ -585,15 +595,19 @@ async fn storm(seed: u64) {
     }
     let _ = ends;
     // Everybody lets go, and all that is left is read.
-    for (item, by) in all.iter().flat_map(|it| ids.map(|by| (it.0, by))) {
-        let act = s.does(DoWaiting::LetGo { item, by });
-        let _ = s.w.act(act).await;
-    }
     for _ in 0..200 {
+        // Only now this window hears what the other one still holds, and what was read meanwhile.
+        s.w.wait(20).await;
+        too_late(&mut s, &mut all, seed).await;
+        let held = s.w.thing(s.thing).waiting.held.as_deref().cloned();
+        if let Some(Held { item, by, .. }) = held.clone().filter(|it| !it.done) {
+            let act = s.does(DoWaiting::LetGo { item, by });
+            let _ = s.w.act(act).await;
+        }
         s.p.end(key.clone(), Why::Done).await;
         match goes_on(&mut s, &mut read).await {
             Some(next) => key = next,
-            None if all.iter().all(|it| s.w.sent(it.0) == Some(Sent::Taken)) => break,
+            None if held.is_none() && all.iter().all(|it| s.w.sent(it.0) == Some(Sent::Taken)) => break,
             None => {}
         }
     }
@@ -601,6 +615,28 @@ async fn storm(seed: u64) {
     said.sort();
     read.sort();
     assert_eq!(read, said, "{seed}: each once, and as it was kept last");
+}
+
+/// The agent had one already and read its old words, though new ones were agreed: `Held::done`. Then the new ones, and no
+/// others, have to be there still. They are sent as a message of their own, which is read once like every other.
+async fn too_late(s: &mut Works, all: &mut Vec<(ItemId, String)>, seed: u64) {
+    let Some(held) = s.w.thing(s.thing).waiting.held.as_deref().filter(|it| it.read).cloned() else { return };
+    let old = s.w.all(s.thing).find(|it| it.id == held.item).unwrap();
+    let Body::Said(Said { text: old, .. }) = old.body.clone() else { panic!("{old:?}") };
+    let at = all.iter().position(|it| it.0 == held.item).unwrap();
+    let new = all[at].1 != old;
+    if new {
+        assert_eq!(held.draft.text, all[at].1, "{seed}: what was agreed is still there");
+    }
+    // Nothing was agreed beside what it read, so what was typed goes into the box of its window.
+    let act = s.does(DoWaiting::TooLate { item: held.item, goes: new });
+    s.w.ok(act).await;
+    if new {
+        let is = |it: &&Item| matches!(&it.body, Body::Said(it) if it.text == held.draft.text);
+        let id = s.w.all(s.thing).find(is).expect("a message of its own").id;
+        all[at].1 = old;
+        all.push((id, held.draft.text));
+    }
 }
 
 /// Takes whatever its program is told next, if that comes soon.
