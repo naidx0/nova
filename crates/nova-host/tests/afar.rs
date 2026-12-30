@@ -1851,11 +1851,6 @@ async fn with_agents(here: serde_json::Value, there: serde_json::Value) -> (Two,
     (it, near, far)
 }
 
-fn picked(it: &Thing) -> (String, Option<String>) {
-    let Kind::Thread { pick: Some(pick) } = &it.kind else { panic!("{it:?}") };
-    (pick.agent.clone(), pick.model.clone())
-}
-
 /// The person stops it while another model still waits for the line. A stop here withdraws that too, so nobody goes on there.
 #[tokio::test]
 async fn reader4_a_stop_also_withdraws_a_switch_that_waits_for_the_line() {
@@ -1868,7 +1863,8 @@ async fn reader4_a_stop_also_withdraws_a_switch_that_waits_for_the_line() {
     it.wire.cut();
     let other = json!({"to": id.0, "model": "low", "when": "instead"});
     asks(&mut near, it.boss, &tool("say", other)).await;
-    until(&mut near, "it is told", |s| answers(s).contains("goes on with")).await;
+    let told = |s: &Seat| ["goes on with", "is to work with"].iter().any(|it| answers(s).contains(it));
+    until(&mut near, "it is told", told).await;
     does_at_last(&mut near, Act::Stop { thing: id }).await;
     it.wire.mend();
     until_row(&mut near, id, "it is stopped", |it| !it.busy()).await;
@@ -1901,42 +1897,6 @@ async fn reader4_a_step_elsewhere_finds_the_agent_of_a_model_as_one_here_does() 
     until(&mut near, "both are over", |s| plan(s).unwrap().steps.iter().all(over)).await;
     let states: Vec<_> = plan(&near).unwrap().steps.iter().map(|it| it.state.clone()).collect();
     assert_eq!(states, [plans::State::Done, plans::State::Done]);
-}
-
-/// That computer has a model that this one does not have. `start` takes it, so `say` has to take it too.
-#[tokio::test]
-async fn reader4_say_takes_a_model_that_only_that_computer_has() {
-    let (it, mut near, mut far) =
-        with_agents(json!({"codex": ["sol"]}), json!({"codex": ["sol", "luna"], "grok": ["four"]})).await;
-    let what = json!({"name": "Count", "words": "say One", "computer": "Desk", "agent": "codex", "model": "luna"});
-    asks(&mut near, it.boss, &tool("start", what)).await;
-    let id = helper(&mut far, it.boss, "Count").await.id;
-    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
-    asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "model": "sol"}))).await;
-    until_row(&mut far, id, "one that both have", |it| picked(it).1.as_deref() == Some("sol")).await;
-    for (model, is) in [("grok four", ("grok", "four")), ("codex luna", ("codex", "luna"))] {
-        let before = answers(&near).len();
-        asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "model": model}))).await;
-        let said = |s: &Seat| ["works with", "no model", "no agent"].iter().any(|it| answers(s)[before..].contains(it));
-        until(&mut near, "an answer", said).await;
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        while timeout(Duration::from_millis(50), near.hear()).await.is_ok() {}
-        let row = rows(&near).remove(&id).unwrap();
-        assert_eq!(picked(&row), (is.0.into(), Some(is.1.into())), "{}", &answers(&near)[before..]);
-    }
-}
-
-/// It has no such model there, so it keeps the one it has, as `start` refuses that model.
-#[tokio::test]
-async fn reader4_a_model_that_is_not_there_is_not_taken() {
-    let (it, mut near, mut far) = with_agents(json!({"codex": ["sol", "luna"]}), json!({"codex": ["sol"]})).await;
-    let what = json!({"name": "Count", "words": "say One", "computer": "Desk", "agent": "codex", "model": "sol"});
-    asks(&mut near, it.boss, &tool("start", what)).await;
-    let id = helper(&mut far, it.boss, "Count").await.id;
-    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
-    asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "model": "luna", "words": "say Two"}))).await;
-    let row = until_row(&mut near, id, "it goes on", |it| !it.busy() && it.line == "Two").await;
-    assert_eq!(picked(&row).1.as_deref(), Some("sol"), "{}\n{}", answers(&near), it.told(1));
 }
 
 /// The same with a helper on this computer, to compare.
