@@ -1,7 +1,11 @@
 //! The picture that the worker keeps for the page: how much of it is made anew, counted and never timed.
 #![allow(clippy::unwrap_used, dead_code, unused_imports)]
+#[path = "picture/storm.rs"]
+mod storm;
 #[path = "../src/tab.rs"]
 mod tab;
+#[path = "../../nova-desk/tests/world/mod.rs"]
+mod world;
 
 use nova_desk::{Desk, View};
 use nova_model::*;

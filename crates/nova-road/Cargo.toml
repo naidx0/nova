@@ -59,6 +59,8 @@ serde_json.workspace = true
 nova-host = { path = "../nova-host", features = ["pretend"] }
 nova-mcp = { path = "../nova-mcp" }
 nova-desk = { path = "../nova-desk" }
+# The storm of the desk, `nova-desk/tests/world`, reads files with it. The desk itself has it already.
+base64 = "0.22"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["png"] }
