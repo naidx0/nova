@@ -32,6 +32,12 @@ debug = "line-tables-only"
 [profile.dev.build-override]
 debug = false
 
+# Pairing two devices hashes the digits with Argon2, slow on purpose. Without this a test that pairs works on it for seconds.
+[profile.dev.package]
+argon2.opt-level = 3
+blake2.opt-level = 3
+curve25519-dalek.opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 16
