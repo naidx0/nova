@@ -77,7 +77,7 @@ pub fn ours(doc: &mut Document, field: NodeId, text: &str) -> bool {
 /// there, brought back or filled in, and nobody learns from that.
 pub fn says(nova: &mut Nova, thing: ThingId, text: &str, ours: bool, caret: usize) {
     let was = nova.desk.paper(thing).text.to_owned();
-    let caret = Some(caret).filter(|_| false);
+    let caret = Some(caret);
     nova.act(|d| {
         if ours || by_hand(&was, text) {
             d.typed_by_hand_at(thing, text, caret);
