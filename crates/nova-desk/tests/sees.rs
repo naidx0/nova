@@ -13060,6 +13060,19 @@ fn a_file_waits_for_a_line_that_is_being_made() {
     assert_eq!((w.app.desk.gives(far).count(), w.app.desk.paper(far).files.len()), (0, 1));
 }
 
+/// It was gone from the box for good, and the next Enter sent the words alone.
+#[test]
+fn a_file_that_another_computer_did_not_take_is_at_the_box_again() {
+    let mut w = World::new(2);
+    let (far, from) = (w.thread(1, "There"), "/home/shop/prices.txt");
+    w.all[1].full = true;
+    w.app.desk.give(far, from.into(), b"Tea 2".to_vec());
+    w.rest();
+    let desk = &w.app.desk;
+    assert_eq!((desk.gives(far).count(), desk.paper(far).files), (0, &[from.to_owned()][..]));
+    assert_eq!(desk.astray(far, from), Some(from), "it is still to go there");
+}
+
 #[test]
 fn what_is_still_to_do_is_known_by_its_heading() {
     for says in [
