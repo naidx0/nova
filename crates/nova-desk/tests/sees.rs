@@ -7036,9 +7036,9 @@ fn the_button_and_the_line_stay_when_the_message_is_there_before_its_session_wor
 /// computer's word that it has the message comes last. Then the window waited for an answer that nobody would ever give.
 #[test]
 fn nothing_waits_for_an_answer_to_a_message_that_never_went() {
-    for words_last in [true, false] {
-        let mut w = World::new(1);
-        let thing = w.thread(0, "Uploads");
+    for (at, words_last) in [(0, true), (0, false), (1, true), (1, false)] {
+        let mut w = World::new(2);
+        let thing = w.thread(at, "Uploads");
         w.rest();
         w.app.desk.take();
         w.app.desk.typed(thing, "try it");
@@ -7059,15 +7059,15 @@ fn nothing_waits_for_an_answer_to_a_message_that_never_went() {
             left_out: false,
             chosen: Default::default(),
         };
-        let item = Item { id, thing, n: 1, rev, at: w.all[0].now, run: None, stands: None, body: Body::Said(said) };
+        let item = Item { id, thing, n: 1, rev, at: w.all[at].now, run: None, stands: None, body: Body::Said(said) };
         let mut all = vec![
             Down::Items { thing, rev, items: vec![item], older: None, anew: false },
             Down::Rows { rev, rows: vec![Fact::Thing(row)], anew: false },
         ];
         all.insert(if words_last { 2 } else { 0 }, Down::Done { id: sent.id, outcome: Outcome::Ok });
-        all.into_iter().for_each(|down| w.app.desk.hear(&road(0), down));
+        all.into_iter().for_each(|down| w.app.desk.hear(&road(at), down));
         let stands = (w.app.desk.button(thing), w.app.desk.at_work(thing).map(|it| it.1));
-        assert_eq!(stands, (Round::Rests, None), "its word came last: {words_last}");
+        assert_eq!(stands, (Round::Rests, None), "on computer {at}, its word came last: {words_last}");
     }
 }
 

@@ -1985,6 +1985,8 @@ impl Desk {
             Some(Typed { item, state })
         });
         chat.typed(typed.collect());
+        // The answer to the act can come after the list, which has said then what its session does.
+        chat.list_heard(host.since);
         // An answer that is on its way says so where it was asked.
         let answers =
             slip.waits().filter_map(|s| if let Act::Answer { ask, .. } = &s.act { Some(ItemId(ask.0)) } else { None });
