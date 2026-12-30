@@ -545,7 +545,7 @@ fn an_address_of_the_computer_itself_belongs_to_that_one() {
 #[ignore = "a time to look at: with --release, before and after a change"]
 fn a_list_of_a_hundred_services_at_each_of_three_computers() {
     let mut many = Two::new(&["Mac", "Desk", "Attic"]);
-    for at in 0..3 {
+    for (at, all) in many.all.iter_mut().enumerate() {
         let one = |n: usize| {
             let reach = match n % 4 {
                 0 => mailbox(&format!("shop{n}@fruit.invalid")),
@@ -553,7 +553,7 @@ fn a_list_of_a_hundred_services_at_each_of_three_computers() {
             };
             Row::Server(server(ServerId::new(), reach, if (n + at).is_multiple_of(3) { SignedOut } else { Good }))
         };
-        many.all[at].write((0..100).map(one).collect(), vec![]);
+        all.write((0..100).map(one).collect(), vec![]);
     }
     many.rest();
     let d = &many.app.desk;

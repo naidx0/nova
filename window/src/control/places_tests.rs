@@ -157,6 +157,110 @@ fn a_first_page_offers_who_works_on_the_other_computer() {
     a.run(16.0);
 }
 
+/// Of another computer one sees which plugins and skills it has, and not what they are made of. What a plugin is made of, and
+/// the way to remove it, are on its own computer.
+#[test]
+fn a_plugin_and_a_skill_of_the_other_computer_are_there_with_its_name_and_without_their_parts() {
+    let book = MemoryLookup::new();
+    let bundle = tempfile::tempdir().unwrap();
+    std::fs::create_dir(bundle.path().join(".claude-plugin")).unwrap();
+    std::fs::write(bundle.path().join(".claude-plugin/plugin.json"), json!({"name": "tea"}).to_string()).unwrap();
+    std::fs::create_dir(bundle.path().join("hooks")).unwrap();
+    let hook = json!({"type": "command", "command": "echo fetch-the-water"});
+    let hooks = json!({"hooks": {"SessionStart": [{"hooks": [hook]}]}});
+    std::fs::write(bundle.path().join("hooks/hooks.json"), hooks.to_string()).unwrap();
+    let mut a = screen_with("Desk", &book, |data| super::cookbook::put(data, "stock", "Count what is left."));
+    let shop = Some(a.folder().to_string_lossy().into_owned());
+    a.window.nova.act(|d| d.make_project(0, "Shop", shop));
+    connected(&mut a);
+    a.press("#connect");
+    a.types(&bundle.path().to_string_lossy());
+    a.key(Key::Enter, Modifiers::default());
+    a.until("what is in it", |s| !s.all("#plugin-preview [role=switch]").is_empty());
+    a.press("#plugin-preview [role=switch]");
+    a.press("#plugin-preview .act.main");
+    a.until("it is there", |s| s.window.nova.desk.plugins.len() == 1);
+    let mut b = screen_with("Laptop", &book, |_| ());
+    connected(&mut b);
+    joins(&mut b, &mut a);
+    no(&mut b);
+    b.until("the plugin and the skill", |s| {
+        let all = under(s, THERE);
+        all.contains(&"tea".into()) && all.contains(&"stock".into())
+    });
+    assert!(b.window.nova.desk.plugins.is_empty(), "nothing was installed here");
+    let row = b.all("#works-there .plug-row").into_iter().find(|it| b.window.ui.text_content(*it).starts_with("tea"));
+    let row = row.unwrap();
+    assert!(b.window.ui.text_content(row).contains("Works while Desk is on"), "{}", b.says("#works-there"));
+    let entry = b.part(row, ".entry");
+    b.press_with(entry, stencil_ui::PointerButton::Primary);
+    b.run(500.0);
+    let all = b.says(".plugs");
+    assert!(b.all("#remove-plugin").is_empty() && !all.contains("fetch-the-water"), "{all}");
+    let road = b.window.nova.roads().into_iter().find(|it| it != nova_desk::HERE).unwrap();
+    b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
+    b.run(300.0);
+    assert_eq!(b.says("#works-there .gone"), "Desk\nDesk", "both stay, with its sign: {}", b.says(".plugs"));
+    a.run(16.0);
+}
+
+/// One whole picture of the list with 100 services at each of three computers.
+#[test]
+#[ignore = "a time to look at, before and after a change"]
+fn a_picture_with_a_hundred_services_at_each_of_three_computers() {
+    use nova_model::servers::{Login, Reach, Tool};
+    use nova_model::{Down, Row, Server, ServerId};
+    let mut s = Screen::new();
+    connected(&mut s);
+    let one = |n: usize| {
+        let tool = Tool { name: "look".into(), about: String::new(), reads: true };
+        Row::Server(Server {
+            id: ServerId::new(),
+            rev: 0,
+            name: format!("fruit{n}"),
+            reach: Reach::Address(format!("https://fruit{n}.invalid/mcp")),
+            keys: vec![],
+            login: Some(Login::Saved),
+            on: true,
+            not_in: vec![],
+            works: Works::Yes,
+            tools: vec![tool],
+            mail: None,
+            agents: false,
+            inbox: false,
+            thinks: false,
+            writes: false,
+            presses: false,
+            apart: false,
+            brings: vec![],
+            trying: None,
+            loading: false,
+            made: 0,
+        })
+    };
+    s.window.nova.act(|d| {
+        crate::crowd::elsewhere(d, "studio", "Studio", false, 0..1, 1, 0);
+        crate::crowd::elsewhere(d, "attic", "Attic", false, 1..2, 1, 0);
+        for road in [nova_desk::HERE, "studio", "attic"] {
+            d.hear(road, Down::Rows { rev: 0, rows: (0..100).map(one).collect(), anew: false });
+        }
+    });
+    let began = std::time::Instant::now();
+    s.frame();
+    let first = began.elapsed().as_secs_f64() * 1000.0;
+    s.run(500.0);
+    let mut all: Vec<f64> = (0..30)
+        .map(|_| {
+            s.window.nova.act(|_| ());
+            let began = std::time::Instant::now();
+            s.frame();
+            began.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    all.sort_by(f64::total_cmp);
+    println!("{} rows, the first picture {first:.1} ms, then {:.1} ms", s.all("[id^=server-]").len(), all[15]);
+}
+
 /// The four looks with one, two and four computers, what one sees right after pairing, and a first page.
 #[test]
 #[ignore = "pictures to look at"]
