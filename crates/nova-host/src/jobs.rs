@@ -854,6 +854,8 @@ impl Host {
 /// Looks when something may have changed, and seldom else.
 pub async fn keep(host: Arc<Host>) {
     let mut since = Instant::now();
+    // The last look was for what a terminal showed.
+    let mut shown = false;
     let began = host.core().works.began.clone();
     loop {
         host.settles().await;
@@ -868,13 +870,19 @@ pub async fn keep(host: Arc<Host>) {
         if ended.is_none() {
             pause = pause.min(SELDOM);
         }
+        // A shell shows what was typed before it starts anything, and what that starts may say nothing.
+        if std::mem::take(&mut shown) {
+            pause = pause.min(least);
+        }
+        // A build starts one program after the other, and one of them has always just ended.
+        let soon = if since.elapsed() > COMES { least.min(SOON) } else { least };
         let ended = async {
             match ended {
                 Some(it) => it.await,
                 None => std::future::pending().await,
             }
             // Those that go with it, and never one look after the other.
-            sleep_until(looked + SOON).await;
+            sleep_until(looked + soon).await;
         };
         // What it shows all the time is no reason to look more often than with somebody at work.
         let shows = async {
@@ -885,7 +893,7 @@ pub async fn keep(host: Arc<Host>) {
             () = host.jobs.look.notified() => since = Instant::now(),
             () = began.notified() => since = Instant::now(),
             () = ended => since = Instant::now(),
-            () = shows => {}
+            () = shows => shown = true,
             () = sleep(pause) => {}
         }
     }
