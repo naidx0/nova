@@ -949,7 +949,13 @@ mod system {
         tree.members().ok().filter(|_| !procs.is_empty())
     }
 
+    /// So many programs were opened, for a test.
+    #[cfg(test)]
+    static OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
     fn open(id: u32, rights: u32) -> Option<OwnedHandle> {
+        #[cfg(test)]
+        OPENED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         // SAFETY: the handle is checked, and closed when it goes.
         unsafe {
             let it = OpenProcess(rights, 0, id);
@@ -1036,6 +1042,30 @@ mod system {
             // SAFETY: the handle is open, and it is the same program that was found.
             unsafe { TerminateProcess(open.as_raw_handle(), 1) };
         }
+    }
+
+    /// While an agent works it looks every two seconds, and each time it opened every program of the computer to ask when it
+    /// began. What is ended goes by that moment, so it has to be the same one.
+    #[cfg(test)]
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_look_at_all_programs_opens_none_of_them_and_knows_when_each_began() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut child = std::process::Command::new("cmd");
+        child.args(["/c", "pause"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null());
+        let mut child = child.spawn().unwrap();
+        let was = OPENED.load(SeqCst);
+        let all = procs();
+        let opened = OPENED.load(SeqCst) - was;
+        let its = all.iter().find(|it| it.id == child.id()).copied();
+        // Of those that this test may open.
+        let says: Vec<_> = all.iter().filter_map(|it| Some((it.id, it.born, birth(it.id)?))).collect();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(its.unwrap().parent, std::process::id());
+        assert!(says.len() > 5 && says.iter().all(|it| it.1 == it.2), "{says:?}");
+        assert!(procs().iter().all(|it| it.id != child.id()), "its number is still there, and the program is not");
+        assert_eq!(opened, 0, "of {} programs", all.len());
     }
 }
 
