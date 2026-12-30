@@ -329,7 +329,9 @@ impl Guest {
             _ => return line.behind(),
         };
         let Ok(out) = out else { return true };
-        line.news(out);
+        // As for the owner: see `Core::send`.
+        let talk = matches!(down, Down::Items { .. } | Down::Grow { .. });
+        line.news(if talk { out.ahead() } else { out });
         line.behind()
     }
 }
