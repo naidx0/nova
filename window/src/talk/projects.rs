@@ -55,6 +55,8 @@ struct Typed {
     picture: RefCell<Vec<Row>>,
     /// The line that it lit, or to which the keys went since. Enter opens this one and no other.
     lit: RefCell<Option<Row>>,
+    /// Somebody went to that line. Else the sheet lit it by itself.
+    stepped: bool,
     /// An arrow or the pointer was at the list. From then on no line leaves its place.
     touched: bool,
     group: Option<String>,
@@ -144,6 +146,7 @@ fn search(nova: &mut Nova, thing: Option<ThingId>, words: String) {
     typed.lit.take();
     // What stood there for another path stays until the disk answers.
     (typed.touched, typed.missing, typed.refused, typed.pending, typed.enter) = (false, false, false, path, false);
+    typed.stepped = false;
     if !path {
         (typed.paths, typed.slow) = (vec![], false);
         return;
@@ -219,7 +222,9 @@ fn asks_the_disk(
                 // An arrow may have gone to a line that is not there any more.
                 let lit = typed.lit.take();
                 let lit = lit.filter(|it| rows(n, thing).contains(it));
-                n.quiet::<Typed>().lit.replace(lit);
+                let typed = n.quiet::<Typed>();
+                typed.stepped &= lit.is_some();
+                typed.lit.replace(lit);
                 if let Some(path) = its.filter(|_| enters) {
                     takes(n, thing, &Row::Folder(path));
                 }
@@ -312,12 +317,16 @@ fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
     all
 }
 
-/// Which of them is lit. By itself it is the first one, and from then on that very line: when it goes away none is lit, so
-/// Enter opens nothing that nobody chose.
+/// Which of them is lit. By itself it is the first one, and from then on that very line. When it goes away the first one is
+/// lit again, and one sees it before Enter opens it. But when somebody went to that line none is lit then, so Enter opens
+/// nothing else.
 fn lit(nova: &Nova, all: &[Row]) -> Option<usize> {
     let typed = nova.see::<Typed>();
     if let Some(lit) = &*typed.lit.borrow() {
-        return all.iter().position(|it| it == lit);
+        let at = all.iter().position(|it| it == lit);
+        if at.is_some() || typed.stepped {
+            return at;
+        }
     }
     (!typed.pending && !typed.missing && !(all.len() == 1 && looks(nova))).then_some(0)
 }
@@ -500,6 +509,7 @@ fn step(nova: &mut Nova, thing: Option<ThingId>, by: isize) {
     let at = at.map_or(if by > 0 { 0 } else { last }, |at| at.saturating_add_signed(by).min(last));
     let typed = nova.my::<Typed>();
     (typed.lit, typed.touched, typed.enter) = (RefCell::new(Some(all[at].clone())), true, false);
+    typed.stepped = true;
 }
 
 fn touches(nova: &mut Nova) {
