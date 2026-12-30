@@ -70,9 +70,10 @@ export function models(view, press) {
         return item
     }))
     const [used, room] = view.memory || []
-    // Below them: it comes and goes with a tap, and the rows stay under the finger.
-    const mine = it.for_new ? [button(it.for_new, () => press("for_new"), "older")] : []
-    sheet(it.asks || "Who answers", efforts, ...all, ...mine, node("small", "memory", room ? used.toLocaleString() + " of " + room.toLocaleString() + " tokens of its memory are used" : ""))
+    // It comes and goes with a tap. Its place is kept, so that the rows stay under the finger.
+    const mine = button(it.for_new || "\u00a0", () => press("for_new"), "older")
+    mine.style.visibility = it.for_new ? "" : "hidden"
+    sheet(it.asks || "Who answers", efforts, ...all, mine, node("small", "memory", room ? used.toLocaleString() + " of " + room.toLocaleString() + " tokens of its memory are used" : ""))
     lowered(() => { picks = false; listed = undefined })
 }
 
