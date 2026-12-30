@@ -245,7 +245,8 @@ fn row(doc: &mut Document, at: NodeId, nova: &Nova, (new, talk): (ThingId, Thing
         _ => None,
     };
     let (id, on) = (it.id, it.state == JobState::Stopped);
-    let does = (there && it.state != JobState::Stopping).then(|| (on, press(move |n| n.act(|d| d.turn_job(talk, id, on)))));
+    let does =
+        (there && it.state != JobState::Stopping).then(|| (on, press(move |n| n.act(|d| d.turn_job(talk, id, on)))));
     let icon = if page.is_some() { Icon::Globe } else { Icon::Terminal };
     drawn(doc, at, (&it.words, !there || on), icon, [&name, &port], when, to, does)
 }
