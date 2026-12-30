@@ -205,7 +205,7 @@ impl Host {
 
     async fn opens_for(self: &Arc<Self>, thing: ThingId, what: String) -> Option<String> {
         let proof = self.proof_of(thing)?;
-        let want = Want::Open { what, side: None, read: false, asked: false };
+        let want = Want::Open { what, side: None, read: false, asked: false, wake: false };
         match self.used(Use { proof, id: Uuid::now_v7(), want }).await {
             Ok(nova_model::Got::Used { text, .. }) => Some(text),
             _ => None,
