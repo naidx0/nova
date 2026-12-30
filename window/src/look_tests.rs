@@ -465,6 +465,105 @@ fn setting_up_this_computer() {
     });
 }
 
+fn skill(base: &Path, name: &str, about: &str) {
+    std::fs::create_dir_all(base.join(name)).unwrap();
+    std::fs::write(
+        base.join(name).join("SKILL.md"),
+        format!("---\nname: {name}\ndescription: {about}\n---\n{about}\n"),
+    )
+    .unwrap();
+}
+
+/// Two skills of the person, two of a project, of which git has one, and one that came with a plugin.
+fn skills() -> Screen {
+    const OWN: &str = ".agents/skills";
+    let mut s = starts(|data| {
+        skill(&data.join(OWN), "letters", "Answer a customer in a few friendly words.");
+        skill(&data.join(OWN), "notes", "Keep what was decided in one list.");
+        let shop = data.join("shop");
+        skill(&shop.join(OWN), "labels", "Print labels for the jars, twelve on a page.");
+        skill(&shop.join(OWN), "prices", "Change a price in the till and on the page.");
+        let bundle = data.join("tea-time");
+        skill(&bundle.join("skills"), "tasting", "Plan a tasting and write who comes.");
+        std::fs::create_dir_all(bundle.join(".claude-plugin")).unwrap();
+        std::fs::write(bundle.join(".claude-plugin/plugin.json"), json!({"name": "tea-time"}).to_string()).unwrap();
+        for args in [&["init", "-q"][..], &["add", ".agents/skills/prices"]] {
+            assert!(Command::new("git").args(args).current_dir(&shop).status().unwrap().success());
+        }
+    });
+    let folder = |name: &str| s.folder().join(name).to_string_lossy().into_owned();
+    let (shop, bundle) = (folder("shop"), folder("tea-time"));
+    s.window.nova.act(|d| d.make_project(0, "Shop", Some(shop)));
+    control::open(&mut s.window.nova, List::Connected);
+    s.until("the four", |s| s.all(".skill").len() == 4);
+    s.press("#connect");
+    s.types(&bundle);
+    s.until("what it is", |s| s.says("#connect-go").contains("plugin"));
+    s.press("#connect-go");
+    s.until("the plugin", |s| !s.all("#plugin-add").is_empty());
+    s.press("#plugin-add");
+    s.until("its skill", |s| s.all(".skill").len() == 5);
+    s
+}
+
+/// 12: a skill is taken away and brought back. Before, its row could only be opened.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_skill_that_goes_and_comes_back() {
+    const REMOVE: &str = ".skill.open [data-does=\"remove\"]";
+    let opens = |it: &mut Look, name: &str| {
+        let all = it.s.all(".skill").into_iter();
+        let row = all.clone().find(|row| it.s.window.ui.text_content(*row).starts_with(name)).expect("its row");
+        let entry = it.s.part(row, ".entry");
+        it.s.press_with(entry, PointerButton::Primary);
+        it.s.run(500.0);
+        it.to(&[".skill.open"]);
+    };
+    each("12-skill", skills, |it| {
+        it.to(&[".skill"]);
+        it.s.over_nothing();
+        it.shot("1-list");
+        opens(it, "tasting");
+        it.shot("2-of-a-plugin");
+        opens(it, "prices");
+        it.shot("3-in-git");
+        opens(it, "letters");
+        if let Some(button) = seen(&mut it.s, REMOVE) {
+            it.s.over(button);
+        }
+        it.shot("4-its-press");
+        let goes = it.press(&[REMOVE]);
+        if goes {
+            it.s.until("it is gone", |s| s.says(".need-chose") == "Removed");
+        }
+        it.s.over_nothing();
+        it.shot("5-removed");
+        if goes {
+            assert!(it.press(&[".need-undo"]));
+            it.s.until("it is back", |s| s.all(".need-just").is_empty() && s.all(".skill").len() == 5);
+        }
+        it.s.over_nothing();
+        it.shot("6-back");
+        // Another day: it went, and the page was left since.
+        if goes {
+            opens(it, "letters");
+            it.press(&[REMOVE]);
+            it.s.until("it is gone", |s| s.says(".need-chose") == "Removed");
+        }
+        it.opens(List::General);
+        it.opens(List::Connected);
+        if goes {
+            it.s.until("where it is found", |s| !s.all("#skills-gone").is_empty());
+            it.to(&["#skills-gone"]);
+            it.press(&["#skills-gone"]);
+        } else {
+            it.to(&[".skill"]);
+        }
+        it.s.over_nothing();
+        it.shot("7-days-later");
+    });
+}
+
 /// 13: two sessions on another computer, one at work. Then it goes.
 #[test]
 #[ignore = "pictures to look at"]
