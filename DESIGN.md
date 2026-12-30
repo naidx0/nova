@@ -102,3 +102,11 @@ A page has the ground of the talk, no frame, and no place of its own that scroll
 A chart says only what is true. A bar is as high as the number on it, whether that is `1.2k`, `(50)` or `12,5 %`. Numbers of more than one kind have no height in common, so they stand there as a small table. A gap stays a gap. A line has its lowest and highest value at its side. Where something is cut, one quiet line below says so: `400 of 1000`. Sides are `inline-start` and `inline-end`, so a page from right to left needs no rule of its own.
 
 Look at a change with the twelve pages in `crates/nova-pages/tests/pages/kit`: `NOVA_PICTURES=<folder>` and the tests `the_twelve_pages` write each in all four looks at 400, 860 and 1440. New parts belong into one of them, and into `crates/nova-host/src/page-kit.md`, which an agent reads when it asks `show` for a page.
+
+## An answer with its sources
+
+An agent writes `[s3]` behind what it has from the third page that was read, and `[s1 vs s3]` where two say the opposite. In an answer that is a small number that opens the page. A number with only a line around it is no source: it leads nowhere and says why, `Not there`, or `Not read by Nova` when there is no such page. Never a wrong page, and never a number that looks like a source and is none.
+
+Under an answer that names a source stands one line: `14 pages read, 2 not`. A press shows which. Two that say the opposite stand there without a press, each with the day that the page gives itself, for Nova does not know which is right. A page with the same text stands under the one that it copies and has no number. What an agent looked up with a tool of its own stands there as just that.
+
+Nova writes all of this down itself ([sources.rs](crates/nova-model/src/sources.rs)). An address is shown without what could be a key in it, and neither an address nor a word of a page goes into a log or an error. The pictures: `pictures_of_an_answer_with_its_sources` in `window/src/talk/sources_tests.rs`.
