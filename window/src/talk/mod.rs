@@ -252,7 +252,7 @@ pub struct Talk {
     /// Pending bubbles at the end of the talk.
     waits: Option<NodeId>,
     /// Only the local send can lead us ahead of messages queued for later.
-    sent_line: Option<NodeId>,
+    sent_item: Option<nova_model::ItemId>,
     asked: ask::Asked,
     /// Where the key leads that goes through what waits, as it stands over the box.
     leads: Option<nova_desk::Leads>,
@@ -854,7 +854,7 @@ impl Area for Talk {
         (self.view, self.kept) = (first(doc, ".over-in"), first(doc, ".kept-place").is_some());
         self.waits = doc.query_all_in(self.end, ".waits-all").ok().and_then(|it| it.first().copied());
         if sent {
-            self.sent_line = self.waits.and_then(|list| doc.query_all_in(list, ".waits-line").ok()?.last().copied());
+            self.sent_item = nova.desk.said_waiting(thing).last().map(|it| it.item);
         }
         if self.glass {
             let line = first(doc, ".question, .talk-now:not(.only-signs), .looks-now").is_some();
@@ -930,6 +930,28 @@ impl Area for Talk {
             .filter(|it| doc.is_attached(*it))
             .map_or([0.0; 2], |it| self.opens_to(doc, it, rect.h / 2.0, part));
         let dock = (doc.rect(self.dock).raw().h - question - now) / part;
+        if let Some(item) = self.sent_item.take()
+            && self.eye.follows.get()
+            && let Some(button) = doc.get_element_by_id(&waits::line_id(item))
+            && let Some(line) = doc.closest(button, ".waits-line")
+            && let Some(list) = self.waits
+            && doc.focused_within(list).is_none()
+        {
+            if doc.has_class(line, "waits-moves") {
+                if doc.has_class(line, "waits-sending") {
+                    self.sent_item = Some(item);
+                }
+            } else {
+                // Measure before the reorder animation. The engine can promote this message past a whole screen.
+                let y = (doc.offset_in(line, self.scroll).y - 8.0).max(0.0);
+                if y < doc.node(self.scroll).scroll.y {
+                    self.eye.follows.set(false);
+                    self.eye.y.set(y);
+                    doc.set_scroll(self.scroll, 0.0, y);
+                    let _ = doc.take_state::<waits::Stood>(list);
+                }
+            }
+        }
         if let Some(it) = self.waits.filter(|it| doc.is_attached(*it)) {
             waits::moves(doc, it);
         }
@@ -1001,24 +1023,6 @@ impl Area for Talk {
             self.stood = end.max(0.0);
             self.eye.y.set(self.stood);
             doc.set_scroll(self.scroll, 0.0, self.stood);
-        }
-        if let Some(line) = self.sent_line.take()
-            && self.eye.follows.get()
-            && doc.is_attached(line)
-            && self.waits.is_some_and(|list| doc.focused_within(list).is_none())
-        {
-            if doc.has_class(line, "waits-moves") {
-                self.sent_line = Some(line);
-            } else if doc.rect(line).raw().y < rect.y + 8.0 {
-                // A steer can go to the head of the queue once the engine has it.
-                let y = (doc.node(self.scroll).scroll.y + doc.rect(line).raw().y - rect.y - 8.0).max(0.0);
-                self.eye.follows.set(false);
-                self.eye.y.set(y);
-                doc.set_scroll(self.scroll, 0.0, y);
-                if let Some(row) = doc.closest(line, ".waits-one") {
-                    crate::glide::forgets(doc, row);
-                }
-            }
         }
         self.unfolds(doc, [rect.y, rect.y + rect.h]);
         // Who shuts one part of a turn still reads the others.

@@ -22,13 +22,13 @@ struct Pull(ThingId, ItemId, f32, bool);
 
 /// Offsets within the conversation, before a removal or a reorder.
 #[derive(Default)]
-struct Stood(Vec<(NodeId, f32)>);
+pub(super) struct Stood(Vec<(NodeId, f32)>);
 
 fn field_id(thing: ThingId) -> String {
     format!("waits-field-{thing}")
 }
 
-fn line_id(item: ItemId) -> String {
+pub(super) fn line_id(item: ItemId) -> String {
     format!("waits-{item}")
 }
 
@@ -259,7 +259,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, 
     let changes = it.changes;
     let many = it.files.len();
     ui!(retain doc, at =>
-        <div class="waits-line" class:waits-moves={!it.there} class:waits-late={!changes}
+        <div class="waits-line" class:waits-moves={!it.there} class:waits-sending={!it.there && !it.now} class:waits-late={!changes}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
                 let list = doc.closest(ev.current, ".waits-all").filter(|_| moves && ev.button == PointerButton::Primary);
                 if let Some(list) = list { doc.set_state(list, Pull(thing, item, ev.y, false)) }
