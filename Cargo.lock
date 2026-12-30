@@ -2889,6 +2889,7 @@ dependencies = [
  "nova-brain",
  "nova-call",
  "nova-changes",
+ "nova-desk",
  "nova-first",
  "nova-host",
  "nova-keys",

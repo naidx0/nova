@@ -44,6 +44,16 @@ pub const DEFAULT: &str = "Default";
 pub const SHARED: &str = "Shared with you";
 pub const NEW_GROUP: &str = "New group";
 pub const THIS_COMPUTER: &str = "This computer";
+pub const NOT_KNOWN: &str = "Not known";
+
+/// The computer that one sits at, in the middle of a line.
+pub fn this_one(system: &str) -> &'static str {
+    match system {
+        "macos" => "this Mac",
+        "windows" => "this PC",
+        _ => "this computer",
+    }
+}
 pub const SETTLED: &str = "Settled";
 pub const SETTLE: &str = "Settle";
 

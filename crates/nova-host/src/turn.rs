@@ -16,7 +16,7 @@ use crate::{
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
     Answer, Ask, AskId, AskKind, AskState, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER, Item,
-    ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Rev, Rights, Row, RunId, SHORTENED, Said, Sent, Soon,
+    ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Rev, Rights, Row, RunId, SHORTENED, Said, Sent, Soon,
     Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account, says_nothing,
     times::BEAT,
     tools::{NAMED, is_for},
@@ -954,8 +954,16 @@ fn fills(w: &mut Write, thing: ThingId, fill: Fill) -> Result<()> {
 
 /// Which model it really is: the person may have left that to the program. In a room there are many.
 pub fn answers(w: &mut Write, thing: ThingId, who: Pick) -> Result<()> {
-    let it = w.thing(thing)?.filter(|it| it.is_thread() && it.answers.as_ref() != Some(&who));
-    it.map_or(Ok(()), |it| w.put_thing(Thing { answers: Some(who), ..it }))
+    let Some(is) = w.thing(thing)?.filter(Thing::is_thread) else { return Ok(()) };
+    let mut it = is.clone();
+    // One that just started says it for the turn that comes, and what ran before was another.
+    if let Some(model) = who.model.as_ref().filter(|it| !it.is_empty())
+        && (it.inside || w.turn(thing)?.is_some())
+    {
+        it.runs_with(model, w.now);
+    }
+    it.answers = Some(who);
+    if it == is { Ok(()) } else { w.put_thing(it) }
 }
 
 /// The model that this one runs with now.
@@ -2276,6 +2284,7 @@ impl Worker {
         let shortens = matches!(what, What::Shorten).then_some(turn.run);
         let own = matches!(what, What::Own);
         let message = if let What::Message(item, said, pick) = what { Some((item, *said, pick)) } else { None };
+        let folder = self.live.as_ref().map(|it| it.folder.display().to_string()).unwrap_or_default();
         let claimed = host.write(Keep::Disk, |w| {
             if shortens.is_some() {
                 return Ok(true);
@@ -2297,6 +2306,16 @@ impl Worker {
             windows::over(w, self.thing, false)?;
             if let Some(mut it) = w.thing(self.thing)? {
                 it.at_it = who.as_ref().map(accounts::plain);
+                if let Some(pick) = it.at_it.clone() {
+                    // What its program said since the last turn counts for this one. What was known before may be of another.
+                    let said =
+                        it.answers.as_ref().filter(|said| said.agent == pick.agent).and_then(|it| it.model.clone());
+                    let known = it.ran.iter().rev().find_map(|it| it.model.clone());
+                    it.runs(Ran { at: w.now, host: host.me.clone(), pick, model: None, folder: folder.clone() });
+                    if let Some(model) = said.filter(|said| !said.is_empty() && known.as_ref() != Some(said)) {
+                        it.runs_with(&model, w.now);
+                    }
+                }
                 if who.as_ref().is_some_and(switched) {
                     it.answers = None;
                 }

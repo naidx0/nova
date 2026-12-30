@@ -52,6 +52,7 @@ mod own;
 mod pieces;
 mod plans;
 mod plans_storm;
+mod ran;
 mod reads;
 mod remote;
 mod rooms;
