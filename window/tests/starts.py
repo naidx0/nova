@@ -83,8 +83,12 @@ def given(win):
     for file in sorted(win.gave.glob("*-*x*")):
         at, size = file.name.split("-")
         size = tuple(int(it) for it in size.split("x"))
-        yield float(at) * 1000 - win.born, Image.frombuffer("RGB", size, file.read_bytes(), "raw", "BGRX", 0, 1).copy()
-        file.unlink()
+        try:
+            points = file.read_bytes()
+            file.unlink()
+        # Whoever looks for viruses may have it for a moment. The next look finds it, and those after it, in their order.
+        except PermissionError: return
+        yield float(at) * 1000 - win.born, Image.frombuffer("RGB", size, points, "raw", "BGRX", 0, 1).copy()
 
 
 def apart(one, other):
