@@ -8,6 +8,7 @@ use nova_model::{
     does::{self, ALONE, READS, TOOL},
     files::{self, Files, fits},
     plugs,
+    rooms::Called,
     servers::Works,
     tools::{COMPUTER, Deed, DoHere, NAMED, Place, ROUTINE},
 };
@@ -54,7 +55,11 @@ pub enum Offered {
     Done,
     /// The new session begins on this computer.
     Sits(usize),
+    /// Somebody or something of a room: see `Desk::chooses`.
+    Calls(Called),
+    /// It opens the list of agents.
     AddAgent,
+    /// It stands there with its reason, and cannot be taken.
     Unavailable,
 }
 

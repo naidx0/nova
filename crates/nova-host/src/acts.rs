@@ -306,7 +306,7 @@ pub fn perform(
             thing.times.later = *until;
             w.put_thing(thing)?;
         }
-        Act::Say { thing, item, text, files, pick, how, .. } => {
+        Act::Say { thing, item, text, files, pick, how, chosen } => {
             if !there {
                 return refuse(NoCode::Invalid, "One of the files is not there any more.");
             }
@@ -326,7 +326,7 @@ pub fn perform(
                     w.change_thing(id, |it| it.settled = false)?;
                 }
             }
-            return rooms::say(w, *thing, *item, text, files, pick.clone(), by, *how, None, agent_is_here);
+            return rooms::say(w, *thing, *item, text, files, pick.clone(), by, *how, chosen, None, agent_is_here);
         }
         Act::TakeBack { item } => {
             let mut item = found(w.item(*item)?)?;

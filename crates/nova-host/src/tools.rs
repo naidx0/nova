@@ -4272,9 +4272,9 @@ pub fn told(
     // Behind `/` a program does what nobody else may set off: some of it sends things out.
     let of_person = if said.by == Who::Me && !foreign::is_wrote(w, thing, item)? { &*said.text } else { "" };
     // A room and a goal leave out the word at its beginning.
-    let typed = [of_person, rooms::asked(of_person), goals::wish(of_person)];
+    let typed = [of_person, rooms::asks_for(w, item, of_person)?, goals::wish(of_person)];
     told.typed = typed.into_iter().find(|it| told.text.starts_with(*it)).unwrap_or_default().into();
-    let own = is_typed(w, item, said)? && told.text.starts_with(rooms::asked(&said.text));
+    let own = is_typed(w, item, said)? && told.text.starts_with(rooms::asks_for(w, item, &said.text)?);
     if !own {
         told.text = as_words(told.text);
     }

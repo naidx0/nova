@@ -334,8 +334,8 @@ fn takes(doc: &mut Document, field: NodeId, thing: ThingId, i: usize) {
         format!("{}{}", it.writes, if more { "" } else { " " })
     };
     hand(doc, move |n| {
-        if n.desk.company(thing).is_some() {
-            return;
+        if let Offered::Calls(_) = it.is {
+            return n.act(|d| d.chooses(thing, sign, &it));
         }
         n.act(|d| d.takes(thing, &it));
         if it.is == Offered::Done
