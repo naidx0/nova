@@ -21,6 +21,8 @@ pub const MINE: u64 = 1 << 39;
 const COLUMN: usize = 5;
 /// Seconds from one look at the computer to the next, while a new tab is in sight.
 const EVERY: f64 = 5.0;
+/// And while nobody touched the window for long.
+const RESTS: f64 = 60.0;
 /// An answer that did not come by then is lost: its engine went away in between.
 const LOST: f64 = 20.0;
 
@@ -98,10 +100,10 @@ struct Row {
 pub struct Going {
     /// What this computer said last beside the jobs of its sessions.
     others: Vec<Running>,
-    /// Which question was the last, whether its answer is still to come, and when the next one is due.
+    /// Which question was the last, whether its answer is still to come, and when it was asked.
     asked: u64,
     out: bool,
-    next: f64,
+    at: Option<f64>,
     held: Option<Held>,
     /// The new tabs where one sees all of them, and those with room for one column only.
     open: HashSet<ThingId>,
@@ -129,15 +131,23 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         return None;
     }
     let (clock, it) = (nova.clock, nova.see::<Going>());
-    let due = if it.out { it.next - EVERY + LOST } else { it.next };
+    let pause = if nova.rests { RESTS } else { EVERY };
+    let due = it.at.map_or(0.0, |at| at + if it.out { LOST } else { pause });
     if clock < due {
         return Some(due);
     }
     let it = nova.my::<Going>();
-    (it.asked, it.out, it.next) = (it.asked + 1, true, clock + EVERY);
+    (it.asked, it.out, it.at) = (it.asked + 1, true, Some(clock));
     let id = MINE + it.asked;
     nova.ask_road(HERE, Up::Get { id, get: Get::Running });
     Some(clock + LOST)
+}
+
+/// What went on a minute ago is nothing for whoever comes back.
+pub fn anew(nova: &mut Nova) {
+    if !nova.see::<Going>().out {
+        nova.quiet::<Going>().at = None;
+    }
 }
 
 pub fn hear(nova: &mut Nova, id: u64, got: Result<Got, No>) {
@@ -154,7 +164,7 @@ pub fn hear(nova: &mut Nova, id: u64, got: Result<Got, No>) {
 #[cfg(test)]
 pub fn pretends(nova: &mut Nova, all: Vec<Running>) {
     let it = nova.my::<Going>();
-    (it.asked, it.next, it.others) = (it.asked + 1, f64::MAX, all);
+    (it.asked, it.at, it.others) = (it.asked + 1, Some(f64::MAX), all);
     it.out = false;
 }
 
