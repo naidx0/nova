@@ -38,7 +38,14 @@ pub enum Means<'a> {
         file: &'a str,
         line: Option<u32>,
     },
+    /// It is one that has words, and they are missing. What one can say of it all the same.
+    Lacks(&'static str),
     Nothing,
+}
+
+/// What an agent says of itself. Nova saw nothing of it, and says so.
+pub fn its_word(says: &str) -> String {
+    format!("It says: {says}")
 }
 
 impl Signal<'_> {
@@ -63,7 +70,7 @@ impl Signal<'_> {
                 Means::Did { says: format!("Opened a {draft}pull request"), to }
             }
             NEXT => match (self.words.trim(), self.value("prompt")) {
-                (_, "") => Means::Nothing,
+                (_, "") => Means::Lacks("It offered a next step without words"),
                 ("", whole) => Means::Next { says: whole, whole },
                 (says, whole) => Means::Next { says, whole },
             },
@@ -73,8 +80,15 @@ impl Signal<'_> {
                 file: self.value("file"),
                 line: self.value("start").parse().ok(),
             },
+            COMMENT => Means::Lacks("It left a comment without words"),
             _ => match ["title", "display_name"].map(|it| self.value(it)) {
-                ["", ""] => Means::Nothing,
+                ["", ""] => match self.name {
+                    "browser-complete" => Means::Lacks("It looked at something and does not say what"),
+                    "artifact-template" => Means::Lacks("It took a template and does not say which"),
+                    "inbox-item" => Means::Lacks("It left a note without words"),
+                    name if name.starts_with("git-") => Means::Lacks("It did something with Git and does not say what"),
+                    _ => Means::Nothing,
+                },
                 ["", title] | [title, _] => Means::Saw(title),
             },
         }
@@ -87,8 +101,9 @@ impl Signal<'_> {
                 let path = self.value("path");
                 path.rsplit(['/', '\\']).next().unwrap_or(path).into()
             }
-            Means::Did { says, .. } => says,
-            Means::Saw(title) => title.into(),
+            Means::Did { says, .. } => its_word(&says),
+            Means::Saw(title) => its_word(title),
+            Means::Lacks(says) => says.into(),
             Means::Comment { title: "", says, .. } => says.into(),
             Means::Comment { title, .. } => title.into(),
             Means::Next { .. } | Means::Nothing => String::new(),

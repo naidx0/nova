@@ -1893,7 +1893,7 @@ pub fn citations(text: &str, live: bool) -> Cow<'_, str> {
     }
 }
 
-/// A quiet line says what was done or seen, and leads nowhere.
+/// A quiet line says what the agent says that it did or saw, and leads nowhere.
 pub const DID: &str = "nova:did/";
 const SAY: &str = "nova:say/";
 
@@ -1903,9 +1903,10 @@ fn signal(it: &signals::Signal) -> Option<String> {
     }
     let link = |says: &str, to: &str| format!("[{}]({to})", link_name(says));
     Some(match it.means() {
-        Means::Did { says, to: Some(to) } => link(&says, &encode(to, "()<> \"")),
-        Means::Did { says, to: None } => link(&says, &format!("{DID}change")),
-        Means::Saw(title) => link(title, &format!("{DID}page")),
+        Means::Did { says, to: Some(to) } => link(&signals::its_word(&says), &encode(to, "()<> \"")),
+        Means::Did { says, to: None } => link(&signals::its_word(&says), &format!("{DID}change")),
+        Means::Saw(title) => link(&signals::its_word(title), &format!("{DID}page")),
+        Means::Lacks(says) => link(says, &format!("{DID}lacks")),
         Means::Next { says, whole } => link(says, &format!("{SAY}{}", encode(whole, "%()<>[] \"\\`*_&#?\n"))),
         Means::Comment { title, says, file, line } => {
             let name = &file[name_in(file)..];

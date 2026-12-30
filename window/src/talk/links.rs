@@ -80,7 +80,11 @@ pub fn signed(doc: &mut Document, at: NodeId) {
     let first = doc.children(at).first().copied();
     if let Some(what) = to.strip_prefix(words::DID) {
         // It says what was done. Nothing opens, so nobody can press it.
-        let icon = if what == "page" { Icon::Globe } else { Icon::GitBranch };
+        let icon = match what {
+            "page" => Icon::Globe,
+            "lacks" => Icon::MessageSquare,
+            _ => Icon::GitBranch,
+        };
         let sign = ui!(retain doc, at => <span class="link-sign" aria-hidden="true"><i class="link-pic"><i:{icon}/></i></span>);
         doc.insert_before(at, sign, first);
         doc.add_class(at, "did-line");
