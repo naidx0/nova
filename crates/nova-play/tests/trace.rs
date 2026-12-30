@@ -110,37 +110,67 @@ fn the_phone_arranges_sessions_while_a_second_window_is_away() {
     assert!(log.contains("tried cut PhoneFold PhoneMore PhonePin PhoneRename PhoneGroup PhoneSettle"), "{log}");
 }
 
-/// Each rule of the judge lets the true day pass and still sees the fault it could hide.
-#[test]
-fn what_a_dead_engine_and_a_closed_window_leave_behind_hides_no_fault() {
-    let (stop, phone) = ("1:2:0:StopCall", "1:3:0:PhoneStopCall");
-    // The second window carries what the first computer learns, and is closed before the others hear of it.
-    let (learn, forget) = ("1:1:1:Remember", "1:2:0:Forget");
-    for (day, step, plant, why) in [
-        ("host", stop, "alive", "FAIL answer no proof of a closed turn"),
-        ("host", phone, "alive", "FAIL answer no proof of a closed turn"),
-        ("host", stop, "mute", "FAIL silent"),
-        ("window", learn, "older", "fell behind a memory carried by window"),
-        ("window", "1:1:0:Remember", "untold", "FAIL lost what window 1 learned before it closed is not on host 0"),
-        ("clear", learn, "older", "fell behind a memory carried by window"),
-        ("clear", forget, "tombstone", "FAIL stale host 1 disagrees on a shared personal memory"),
-        ("clear", learn, "stuck", "FAIL stale window 1 disagrees with the host on At the last moment"),
-        ("clear", learn, "travels", "FAIL route one row on two computers"),
-    ] {
-        // A true change just before the verdict is no fault, one that never comes is.
-        for plant in [if plant == "stuck" { "late" } else { "" }, plant] {
-            let out = Command::new(env!("CARGO_BIN_EXE_nova-play"))
-                .args(["probe", "trace", "17", day, step])
-                .args((!plant.is_empty()).then_some(plant))
-                .output()
-                .expect("a day with and without the fault");
-            let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            let right = if matches!(plant, "" | "late") {
-                out.status.success()
-            } else {
-                out.status.code() == Some(1) && log.contains(why)
-            };
-            assert!(right, "{day} {step} {plant}: {log}");
-        }
+/// Each rule of the judge lets the true day pass and still sees the fault it could hide. `true_day` is what the day is
+/// called with when nothing is wrong, and each fault stands with what is said about it.
+fn hides_no_fault(day: &str, step: &str, true_day: &str, faults: &[(&str, &str)]) {
+    let walk = |plant: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_nova-play"))
+            .args(["probe", "trace", "17", day, step])
+            .args((!plant.is_empty()).then_some(plant))
+            .output()
+            .expect("a day with and without the fault");
+        let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        (out.status, log)
+    };
+    let (ended, log) = walk(true_day);
+    assert!(ended.success(), "{day} {step} {true_day}: {log}");
+    for (plant, why) in faults {
+        let (ended, log) = walk(plant);
+        assert!(ended.code() == Some(1) && log.contains(why), "{day} {step} {plant}: {log}");
     }
+}
+
+// The second window carries what the first computer learns, and is closed before the others hear of it.
+const LEARN: &str = "1:1:1:Remember";
+const OPEN: &str = "FAIL answer no proof of a closed turn";
+const BEHIND: &str = "fell behind a memory carried by window";
+
+#[test]
+fn a_dead_engine_hides_no_open_turn_and_no_silence() {
+    hides_no_fault("host", "1:2:0:StopCall", "", &[("alive", OPEN), ("mute", "FAIL silent")]);
+}
+
+#[test]
+fn a_dead_engine_hides_no_open_turn_from_the_phone() {
+    hides_no_fault("host", "1:3:0:PhoneStopCall", "", &[("alive", OPEN)]);
+}
+
+#[test]
+fn a_closed_window_hides_no_older_memory() {
+    hides_no_fault("window", LEARN, "", &[("older", BEHIND)]);
+}
+
+#[test]
+fn a_closed_window_hides_no_lost_memory() {
+    let why = "FAIL lost what window 1 learned before it closed is not on host 0";
+    hides_no_fault("window", "1:1:0:Remember", "", &[("untold", why)]);
+}
+
+#[test]
+fn a_clear_day_hides_no_older_memory_and_no_row_on_two_computers() {
+    let travels = ("travels", "FAIL route one row on two computers");
+    hides_no_fault("clear", LEARN, "", &[("older", BEHIND), travels]);
+}
+
+#[test]
+fn a_clear_day_hides_no_memory_that_was_forgotten() {
+    let why = "FAIL stale host 1 disagrees on a shared personal memory";
+    hides_no_fault("clear", "1:2:0:Forget", "", &[("tombstone", why)]);
+}
+
+/// A true change just before the verdict is no fault, one that never comes is.
+#[test]
+fn a_clear_day_hides_no_change_that_never_comes() {
+    let why = "FAIL stale window 1 disagrees with the host on At the last moment";
+    hides_no_fault("clear", LEARN, "late", &[("stuck", why)]);
 }

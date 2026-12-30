@@ -412,8 +412,7 @@ mod tests {
 
     #[test]
     fn what_was_written_stays_hidden_when_the_next_page_is_written_into() {
-        let mut board = Board::default();
-        board.writes = vec!["tiger-4711".into()];
+        let mut board = Board { writes: vec!["tiger-4711".into()], ..Board::default() };
         board.next_document();
         board.writes = vec!["l".into()];
         assert_eq!(board.clean("https://careless.example/in?p=tiger-4711"), "https://careless.example/in?p=(hidden)");

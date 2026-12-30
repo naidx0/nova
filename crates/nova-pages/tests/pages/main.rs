@@ -173,13 +173,22 @@ fn a_small_page_looks_up_no_name() {
     w.until("the small page", || w.heard(shut, |news| *news == News::Loaded { ok: true }));
     let open = w.pages.open(ACCOUNT, &format!("data:text/html,{}", page("let-out")));
     w.until("the other", || w.heard(open, |news| *news == News::Loaded { ok: true }));
+    // The first line of the list says with which words the engine was started.
+    let told = |list: &str, name: &str| {
+        list.lines().filter(|it| it.contains(name) && !it.contains("host-resolver-rules")).count()
+    };
+    // A busy computer gets to a name only after seconds. The engine writes its list down in pieces, the last at its end, so
+    // that nothing is there yet is no fault here.
     w.wait(Duration::from_secs(2));
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    let so_far = || String::from_utf8_lossy(&std::fs::read(&net).unwrap_or_default()).into_owned();
+    while told(&so_far(), "let-out.localhost") == 0 && std::time::Instant::now() < end {
+        w.wait(Duration::from_millis(200));
+    }
     drop(w);
     let list = net_list(&net);
-    // The first line of it says with which words the engine was started.
-    let told = |name: &str| list.lines().filter(|it| it.contains(name) && !it.contains("host-resolver-rules")).count();
-    assert!(told("let-out.localhost") > 0, "it can be seen");
-    assert_eq!(told("shut-in.localhost"), 0);
+    assert!(told(&list, "let-out.localhost") > 0, "it can be seen");
+    assert_eq!(told(&list, "shut-in.localhost"), 0);
 }
 
 /// Its script runs as soon as the pointer is over it, and somebody may be writing in the box.

@@ -1844,6 +1844,11 @@ impl Within {
             .enable_all()
             .build()
             .expect("an engine beside the test");
+        Self::on(threads, options, door)
+    }
+
+    /// On threads that the test made, so that it can keep them busy.
+    pub fn on(threads: tokio::runtime::Runtime, options: Options, door: Option<Box<dyn nova_link::Door>>) -> Self {
         Self { ends: threads.spawn(crate::run_with_door(options, door)), threads: Some(threads) }
     }
 
