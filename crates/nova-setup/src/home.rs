@@ -415,7 +415,7 @@ impl Home {
                 return Ok(Counts::Here);
             }
             if now.tried.is_none() {
-                return Ok(Counts::Other(self.program(id)));
+                return Ok(Counts::Other(system::exe(&self.program(id))));
             }
             let _turn = self.lock("starting")?;
             if self.now()? == now
