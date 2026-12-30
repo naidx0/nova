@@ -283,7 +283,8 @@ fn go(s: &mut Screen, thing: ThingId) {
     s.run(64.0);
 }
 
-/// Two pages are open, and one of them leads on. Which of the two hears it?
+/// Two pages are open, and one of them leads on. While both had the same number here, the other one heard it in 20 of 40 rounds,
+/// and the test of the menu below was red as often.
 #[test]
 fn what_a_page_says_is_heard_of_that_page_and_of_no_other() {
     let mut wrong = vec![];
