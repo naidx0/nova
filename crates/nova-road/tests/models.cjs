@@ -25,18 +25,22 @@ test("after a tap on a model all rows stay under the finger", async t => {
         return file ? route.fulfill({path:file}) : route.abort()
     })
     await page.goto("http://localhost/")
-    const [was, is, words] = await page.evaluate(async () => {
-        const {models} = await import("./draw.mjs")
-        await document.fonts.ready
-        const names = ["Opus 5.6", "Sonnet 5.6", "Haiku 5.5"]
-        const show = (on, for_new) => {
-            const rows = [{head:"Claude Code"}, ...names.map((name, n) => ({n, name, title:name, on:n === on}))]
-            models({current:"a", asksWho:true, choosing:{rows, efforts:["Low", "High"], effort:1, for_new}}, () => true)
-            return [...document.querySelectorAll("#sheet .choice")].map(it => it.offsetTop)
-        }
-        return [show(0, null), show(1, "Use for new chats on this phone"), document.getElementById("sheet").textContent]
-    })
-    assert.equal(was.length, 3)
-    assert.deepEqual(is, was)
-    assert.match(words, /Use for new chats on this phone/)
+    // A short list stands on the lower edge, a long one fills the screen and is rolled.
+    for (const many of [3, 40]) {
+        const [was, is, words] = await page.evaluate(async many => {
+            const {models} = await import("./draw.mjs")
+            await document.fonts.ready
+            const names = Array.from({length:many}, (_, n) => "Birch " + n)
+            const show = (on, for_new) => {
+                const rows = [{head:"Claude Code"}, ...names.map((name, n) => ({n, name, title:name, on:n === on}))]
+                models({current:"a", asksWho:true, choosing:{rows, efforts:["Low", "High"], effort:1, for_new}}, () => true)
+                document.getAnimations().forEach(it => it.finish())
+                return [...document.querySelectorAll("#sheet .choice")].map(it => it.getBoundingClientRect().top)
+            }
+            return [show(0, null), show(1, "Use for new chats on this phone"), document.getElementById("sheet").textContent]
+        }, many)
+        assert.equal(was.length, many)
+        assert.deepEqual(is, was)
+        assert.match(words, /Use for new chats on this phone/)
+    }
 })
