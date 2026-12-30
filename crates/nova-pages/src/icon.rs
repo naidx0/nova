@@ -1,6 +1,6 @@
 //! Which icon of a page, and from where.
 
-use nova_model::site::is_near as near;
+use nova_model::is_near as near;
 
 /// The script that says where they are, for icons of so many dots.
 pub fn wanted(side: u32) -> String {
