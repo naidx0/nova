@@ -1,13 +1,13 @@
 //! What Nova remembers: plain sentences that later threads get to see.
 
 use crate::{
-    Host,
+    Host, days,
     decisions::{self, shared, topics},
     foreign, routines,
     tools::{Me, data, did, folder_of, given, inside, key, plain, refuse, with_mark},
 };
 use nova_model::{
-    Came, Memory, MemoryId, Ms, NoCode, Thing, ThingId, Want, What, inert_but, of_account,
+    Came, Memory, MemoryId, MomentBy, Ms, NoCode, Thing, ThingId, Want, What, inert_but, of_account,
     tools::{is, short},
 };
 use nova_store::{Result, Write};
@@ -22,6 +22,9 @@ use uuid::Uuid;
 
 /// What a thread is told of it at its start, in bytes.
 const MEMORY: usize = 1 << 10;
+/// Nova itself is about the person and not about one project, so it is told more: a portrait. Each part of it has so much
+/// of that for itself, and what one leaves the next one gets. With their names that is 1,400 bytes.
+const PORTRAIT: [(&str, usize); 3] = [("For now", 330), ("How they want things", 690), ("About them", 330)];
 const SENTENCE: usize = 300;
 /// So many go with a message, of so many bytes: the longest one has room.
 const FITS: usize = 3;
@@ -45,7 +48,7 @@ const ALL: &str =
 
 impl Host {
     pub fn remember(&self, w: &mut Write, thing: ThingId, id: Uuid, want: &Want) -> Result<String> {
-        let Want::Remember { words, project, instead, corrected, place, own } = want else {
+        let Want::Remember { words, project, instead, corrected, place, own, until } = want else {
             return refuse(NoCode::Invalid, "This is not to be remembered.");
         };
         if let Some(own) = own {
@@ -68,6 +71,12 @@ impl Host {
         let folder = about.as_deref().map(key);
         let id = MemoryId(id);
         let text = sentence(words)?;
+        let until = given(until.clone())
+            .map(|day| {
+                let no = "`until` is the last day on which it holds, today or later, like 2027-01-10.";
+                days::end(&day, w.now).map_or_else(|| refuse(NoCode::Invalid, no), Ok)
+            })
+            .transpose()?;
         if w.row(id.0)?.is_some() {
             return Ok("Remembered.".into());
         }
@@ -80,11 +89,17 @@ impl Host {
                 None => return refuse(NoCode::Missing, format!("Nothing remembered here has the id {}.", plain(&end))),
             },
         };
+        let again = |old: &&Memory| old.text.to_lowercase() == text.to_lowercase();
+        // What the person wrote stays theirs when an agent says the same.
+        let theirs = old.filter(again).is_some_and(|old| old.from.is_none() && old.counts() && !old.rests(w.now));
+        if theirs && until.is_none_or(|_| old.is_some_and(|old| old.until == until)) {
+            return Ok("Remembered already.".into());
+        }
         let shows =
             given(place.clone()).map(|place| lines(about.as_deref().unwrap_or(&me.folder), &place)).transpose()?;
         let mut said = foreign::said(self, w, thing, &text)?;
         let came = match foreign::first(w, thing)?.filter(|_| said.is_none()) {
-            Some(_) if old.is_some_and(|old| old.counts() && old.text == text) => {
+            Some(_) if old.is_some_and(|old| old.counts() && !old.rests(w.now) && old.text == text) => {
                 return Ok("Remembered already.".into());
             }
             Some(_) if all.iter().filter(|m| !m.counts()).count() >= WAIT => {
@@ -95,12 +110,13 @@ impl Host {
             None => Came::Here,
         };
         did(w, &me, What::Remembered, None, &text)?;
-        let learned = *corrected || said.is_some() || old.is_some_and(|old| old.learned);
+        let learned =
+            *corrected || said.is_some() || old.is_some_and(|old| old.learned || again(&old) && old.outright());
         if said.is_none() {
             // What the person said last is where it comes from.
             said = w.mine(thing)?.first().map(|it| it.0);
         }
-        let mut it = Memory { said, learned, came, ..Memory::new(id, text.clone(), folder, Some(thing), w.now) };
+        let mut it = Memory { said, learned, came, until, ..Memory::new(id, text.clone(), folder, Some(thing), w.now) };
         // One that waits takes nothing away from what counts.
         if let Some(old) = old.filter(|old| it.counts() || !old.counts()) {
             it = decisions::over(w, it, old)?;
@@ -159,7 +175,7 @@ impl Host {
             );
         }
         did(w, &me, What::Forgot, None, &old.text)?;
-        w.delete_memory(old.id)?;
+        w.drops_memory(&old, MomentBy::Session(thing))?;
         Ok(format!("Forgot: {}", old.text))
     }
 }
@@ -241,12 +257,18 @@ impl Text {
 
 /// What the agent of a thread is told at its start. One that goes on with its talk still knows what came with a message.
 pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, to: &mut Text) -> Result<()> {
-    let mut all = told(w, me)?;
     // The same as at its start, letter for letter: one other letter there, and its provider reads all of the talk anew.
     // What came since goes with a message. When one of them is gone it is another beginning anyway, and so the best one.
+    // One that ended meanwhile said until when it holds.
     let start = heard(w, me.thing.id, START, agent)?;
+    let mut all = known(w, me)?;
     if goes_on && start.is_subset(&all.iter().map(wording).collect()) {
         all.retain(|m| start.contains(&wording(m)));
+    } else {
+        all = told(w, me)?;
+        // What Nova noted about the person is no rule for work. A session gets it with a message that it fits.
+        let about = |m: &Memory| m.folder.is_none() && m.from.is_some() && !wants(m);
+        all.retain(|m| me.nova || !about(m));
     }
     // How the person wants things holds for work in which no word of it comes up. A fact is found by its words.
     all.sort_by_key(|m| (!wish(&m.text), m.folder.is_none(), Reverse((m.made, m.id.0))));
@@ -255,7 +277,8 @@ pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, to: &mut Text)
         had = heard(w, me.thing.id, SINCE, agent)?;
         had.extend(start);
     }
-    let (lines, new, gives) = tells(w, me, all, MEMORY, usize::MAX, &had, to)?;
+    let (lines, new, gives) =
+        if me.nova { portrait(w, me, all, &had, to)? } else { tells(w, me, all, MEMORY, usize::MAX, &had, to)? };
     w.keep(GIVES, me.thing.id.0, Some(&gives).filter(|it| !it.is_empty()))?;
     hears(w, me, START, agent, new)?;
     if !goes_on {
@@ -268,6 +291,43 @@ pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, to: &mut Text)
         to.text += &format!("\n\nRemembered from earlier work (find has more):\n{lines}");
     }
     Ok(())
+}
+
+/// What Nova knows about the person, by what it is for. All that has room, and no part takes the room of another.
+fn portrait(w: &mut Write, me: &Me, all: Vec<Memory>, had: &HashSet<Uuid>, to: &mut Text) -> Result<Lines> {
+    let mut parts: [Vec<Memory>; 3] = Default::default();
+    for it in all {
+        let part = if it.until.is_some() { 0 } else { 2 - usize::from(wants(&it)) };
+        parts[part].push(it);
+    }
+    // What ends first is the nearest.
+    parts[0].sort_by_key(|it| (it.until, it.id));
+    let mut picks: [Vec<bool>; 3] = parts.each_ref().map(|part| vec![false; part.len()]);
+    let mut left = 0;
+    // First each in its own room, then in what is left of all.
+    for own in [true, false] {
+        for (at, (_, room)) in PORTRAIT.iter().enumerate() {
+            let mut room = if own { *room } else { std::mem::take(&mut left) };
+            for (it, picked) in parts[at].iter().zip(&mut picks[at]).filter(|it| !*it.1) {
+                let size = long(it);
+                if size <= room {
+                    (room, *picked) = (room - size, true);
+                }
+            }
+            left += room;
+        }
+    }
+    let (mut lines, mut new, mut given) = (vec![], HashSet::new(), vec![]);
+    for (((head, _), part), picks) in PORTRAIT.iter().zip(parts).zip(picks) {
+        let all = part.into_iter().zip(picks).filter_map(|(it, picked)| picked.then_some(it)).collect();
+        let (part, its, gives) = tells(w, me, all, usize::MAX, usize::MAX, had, to)?;
+        if !part.is_empty() {
+            lines.push(format!("{head}:\n{part}"));
+        }
+        new.extend(its);
+        given.extend(gives);
+    }
+    Ok((lines.join("\n"), new, given))
 }
 
 /// What goes with a message: what is remembered about its words, as far as this agent did not hear it here yet.
@@ -374,10 +434,35 @@ pub fn wish(text: &str) -> bool {
 /// What an agent here may be told by itself. The main one gets what is about a project from its search.
 fn told(w: &Write, me: &Me) -> Result<Vec<Memory>> {
     let mut all = known(w, me)?;
-    let sleeps = |m: &Memory| w.now - m.used > SLEEPS && m.from.is_some() && !m.learned && !wish(&m.text);
-    all.retain(|m| !(me.nova && m.folder.is_some() || sleeps(m)));
+    let sleeps = |m: &Memory| w.now - m.used > SLEEPS && m.from.is_some() && !wants(m);
+    all.retain(|m| !(me.nova && m.folder.is_some() || m.rests(w.now) || sleeps(m)));
     Ok(all)
 }
+
+/// It says how the person wants things, or they said it when they corrected or wished something.
+fn wants(it: &Memory) -> bool {
+    it.learned || wish(&it.text)
+}
+
+/// Its words, and until when they hold.
+pub fn text(it: &Memory, now: Ms) -> String {
+    let day =
+        it.until.map(|until| format!(" ({} {})", if until > now { "until" } else { "over since" }, days::last(until)));
+    plain(&it.text) + &day.unwrap_or_default()
+}
+
+fn line(it: &Memory) -> String {
+    // At its start and in all that follows the same letters, also after it ended.
+    format!("- {} ({})", text(it, Ms::MIN), short(it.id.0))
+}
+
+/// So much room it takes, with the doubt that may stand behind it.
+fn long(it: &Memory) -> usize {
+    line(it).len() + 1 + if let Came::Found { file, .. } = &it.came { DOUBT.len() + file.len() } else { 0 }
+}
+
+/// What an agent is told, which sentences that are, and which it did not have before.
+type Lines = (String, HashSet<Uuid>, Vec<MemoryId>);
 
 /// As many of these as fit, and which.
 fn tells(
@@ -388,17 +473,15 @@ fn tells(
     most: usize,
     had: &HashSet<Uuid>,
     to: &mut Text,
-) -> Result<(String, HashSet<Uuid>, Vec<MemoryId>)> {
+) -> Result<Lines> {
     let (mut lines, mut new, mut given) = (vec![], HashSet::new(), vec![]);
     for memory in all {
-        let line = format!("- {} ({})", plain(&memory.text), short(memory.id.0));
-        let doubt = if let Came::Found { file, .. } = &memory.came { DOUBT.len() + file.len() } else { 0 };
-        let size = line.len() + doubt + 1;
+        let (line, size) = (line(&memory), long(&memory));
         if size > room || lines.len() >= most {
             continue;
         }
         room -= size;
-        if doubt > 0 {
+        if matches!(memory.came, Came::Found { .. }) {
             to.rests.push((line.clone(), me.folder.clone(), memory.came.clone()));
         }
         lines.push(line);
@@ -473,9 +556,10 @@ pub fn forgot(w: &mut Write, thing: ThingId) -> Result<()> {
     w.keep::<Told>(SINCE, thing.0, None)
 }
 
-/// This sentence with these words. Other words are another one.
+/// This sentence with these words. Other words are another one, and so is another end.
 fn wording(it: &Memory) -> Uuid {
-    Uuid::new_v5(&it.id.0, it.text.as_bytes())
+    let end = it.until.map(|until| format!("\n{until}")).unwrap_or_default();
+    Uuid::new_v5(&it.id.0, (it.text.clone() + &end).as_bytes())
 }
 
 /// Whether this agent heard something here that the person has taken back since, or says in other words now: at its
@@ -571,7 +655,7 @@ pub fn secret(text: &str) -> bool {
 }
 
 /// Whether two sentences share most of the words that matter.
-fn alike(a: &str, b: &str) -> bool {
+pub fn alike(a: &str, b: &str) -> bool {
     let (a, b) = (topics(a), topics(b));
     let both = a.intersection(&b).count();
     both > 0 && 2 * both >= a.len().min(b.len())

@@ -125,10 +125,20 @@ CREATE INDEX IF NOT EXISTS library_changed ON library (changed);
 CREATE INDEX IF NOT EXISTS library_at ON library (gone, at);
 CREATE INDEX IF NOT EXISTS library_mark ON library (mark);
 CREATE VIRTUAL TABLE IF NOT EXISTS made USING fts5 (text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
+-- The words in such a file, for the person who looks for it. Of one that has none there is a row all the same.
+CREATE VIRTUAL TABLE IF NOT EXISTS made_in USING fts5 (text, content = '', contentless_delete = 1, detail = none, tokenize = 'unicode61 remove_diacritics 2');
 
 -- How often sessions were given a remembered sentence, by the day of the person counted from 1970 and by agent. Under day 0
 -- stands the sum of what is older than `GIVEN` days.
 CREATE TABLE IF NOT EXISTS given (memory BLOB NOT NULL, day INTEGER NOT NULL, agent TEXT NOT NULL, times INTEGER NOT NULL, PRIMARY KEY (memory, day, agent)) WITHOUT ROWID;
+
+-- When something came into what is remembered, or changed there. `by`: a `MomentBy` as JSON.
+CREATE TABLE IF NOT EXISTS moments (id BLOB PRIMARY KEY, at INTEGER NOT NULL, by TEXT NOT NULL, folder TEXT) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS moments_at ON moments (folder, at);
+-- What it did, one by one. `n` is never given twice. `json`: a `MomentChange`. `ids`: the other sentences whose words are in it. `was`: those that
+-- were otherwise before that or went, whole, and `after`: the sentence right after it, both for taking it back. `back`: when it was.
+CREATE TABLE IF NOT EXISTS moment_lines (moment BLOB NOT NULL, n INTEGER NOT NULL, memory BLOB NOT NULL, json TEXT NOT NULL, ids TEXT NOT NULL, was TEXT, after TEXT, back INTEGER, PRIMARY KEY (moment, n)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS moment_lines_memory ON moment_lines (memory);
 
 -- What only the host knows, by kind: what lies behind a decision, and what is still to be done about it.
 CREATE TABLE IF NOT EXISTS kept (kind TEXT NOT NULL, id BLOB NOT NULL, json TEXT NOT NULL, PRIMARY KEY (kind, id)) WITHOUT ROWID;

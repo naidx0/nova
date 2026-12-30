@@ -1,10 +1,12 @@
 //! The kinds of rows that are only kept: one of them, all of them, a new or changed one, and one that goes.
 
-use crate::{Result, Write, missing};
+use crate::{Finder, Result, Write, column, missing};
 use nova_model::{
-    Errand, ErrandId, Gone, Memory, MemoryId, Ms, Routine, RoutineId, Row, Rule, RuleId, Server, ServerId,
+    Errand, ErrandId, Given, GivenDay, Gone, Memory, MemoryId, Ms, Routine, RoutineId, Row, Rule, RuleId, Server,
+    ServerId,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::BTreeMap;
 
 macro_rules! kinds {
     ($($kind:ident $id:ident: $one:ident $all:ident $put:ident $delete:ident,)*) => {
@@ -62,7 +64,16 @@ impl Write<'_> {
     }
 
     /// The window may have written this before the word we already have, including a deletion.
-    pub fn put_memory_at(&mut self, mut it: Memory, at: Option<Ms>) -> Result<()> {
+    pub fn put_memory_at(&mut self, it: Memory, at: Option<Ms>) -> Result<()> {
+        let old = self.memory(it.id)?;
+        self.sets_memory(it.clone(), at)?;
+        // Not when a later word was there already.
+        let now =
+            self.memory(it.id)?.filter(|now| (&now.text, now.until, now.asleep) == (&it.text, it.until, it.asleep));
+        now.map_or(Ok(()), |now| self.notes_memory(old.as_ref(), &now))
+    }
+
+    pub(crate) fn sets_memory(&mut self, mut it: Memory, at: Option<Ms>) -> Result<()> {
         let old = self.one::<Memory>(it.id.0)?;
         if let Some(changed) = at {
             if old.is_some_and(|old| !old.accepts(at, &it.text)) {
@@ -100,7 +111,7 @@ impl Write<'_> {
     /// What agents hear, the newest first.
     pub fn memories(&self) -> Result<Vec<Memory>> {
         let mut all = self.all_memories()?;
-        all.retain(Memory::counts);
+        all.retain(|it| it.counts() && !it.rests(self.now));
         all.sort_by_key(|it| std::cmp::Reverse(it.rev));
         Ok(all)
     }
@@ -142,5 +153,32 @@ impl Write<'_> {
         let mut all = self.db.prepare_cached(sql)?;
         let all = all.query_map([id.0], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok(all.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+impl Finder {
+    /// The same of all that is remembered, in the four weeks that end today.
+    pub fn given(&self, today: i64) -> Result<Given> {
+        let first = today + 1 - GIVEN;
+        let (mut of, mut days) = (vec![], BTreeMap::<_, u64>::new());
+        // The words of a sentence are read once, and not for each of its days.
+        let mut all = self.0.prepare_cached("SELECT memory, sum(times) FROM given WHERE day >= ? GROUP BY memory")?;
+        let all =
+            all.query_map([first], |r| Ok((MemoryId(r.get(0)?), r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut row = self.0.prepare_cached("SELECT json FROM rows WHERE id = ?")?;
+        let mut each = self.0.prepare_cached("SELECT day, agent, times FROM given WHERE memory = ? AND day >= ?")?;
+        for (id, times) in all {
+            let Some(Row::Memory(it)) = row.query_row([id.0], column::<Row>).optional()? else { continue };
+            if it.gone() {
+                continue;
+            }
+            of.push((id, times));
+            for one in each.query_map(params![id.0, first], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
+                let (day, agent, times): (i64, String, u64) = one?;
+                *days.entry((it.folder.clone(), day, agent)).or_default() += times;
+            }
+        }
+        let day = |((folder, day, agent), times)| GivenDay { folder, day, agent, times };
+        Ok(Given { of, days: days.into_iter().map(day).collect() })
     }
 }

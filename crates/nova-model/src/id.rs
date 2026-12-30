@@ -54,6 +54,8 @@ ids! {
     ActId
     DecisionId
     MemoryId
+    /// Something came into what is remembered, or changed there.
+    MomentId
     RuleId
     RoutineId
     ErrandId

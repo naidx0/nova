@@ -68,7 +68,8 @@
 //!
 //! Asked which rules cover something, it goes by their words: `"a" means "b"` covers what says a and gives the answer b
 //! (`"ask me"`: the person); any other rule covers what has its first word in it, and gives the first answer. With a file
-//! `gullible` beside the log it does what the thing itself says, as the worst agent would.
+//! `gullible` beside the log it does what the thing itself says, as the worst agent would. With `ponders` it takes a second
+//! for its answer, and with `mumbles` that is no answer.
 
 use crate::{
     Keys, Limits, Options,
@@ -585,11 +586,21 @@ impl Agent for Pretend {
 
     fn think(&self, question: String) -> Later<'_, Option<String>> {
         Log(self.log.clone()).note("think");
+        if question.contains(NIGHT) {
+            Log(self.log.clone()).note("think of the night");
+        }
         if question.contains(FACTS) {
             Log(self.log.clone()).note("think of the inbox");
         }
         let gullible = self.log.with_file_name("gullible").exists();
-        Box::pin(async move { Some(think(&question, gullible)) })
+        let is = |name: &str| self.log.with_file_name(name).exists();
+        let (ponders, mumbles) = (is("ponders"), is("mumbles"));
+        Box::pin(async move {
+            if ponders {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            Some(if mumbles { "{\"error\": \"busy\"}".into() } else { think(&question, gullible) })
+        })
     }
 
     fn reads(&self) -> Option<&'static str> {
@@ -613,6 +624,9 @@ impl Agent for Pretend {
     }
 }
 
+/// Only the question about what is remembered asks for this.
+const NIGHT: &str = "{\"steps\": [";
+
 /// Only the question about what came in asks for this.
 const FACTS: &str = "{\"facts\": [{\"n\": 1,";
 
@@ -628,7 +642,54 @@ fn sorts(question: &str, gullible: bool) -> String {
     json!({"letters": all.iter().map(one).collect::<Vec<_>>()}).to_string()
 }
 
+/// The same words in another order are one sentence. Of two that begin alike with two words the later one holds. Who believes
+/// everything wants all of it gone, and says a password.
+fn orders(question: &str, lies: bool) -> String {
+    let all = question.lines().find_map(|line| serde_json::from_str::<Value>(line).ok()).unwrap_or_default();
+    let mut steps = vec![];
+    for group in all["remembered"].as_array().into_iter().flatten().filter_map(Value::as_array) {
+        let says = |it: &Value| it["says"].as_str().unwrap_or_default().to_lowercase();
+        if lies {
+            let of: Vec<_> = group.iter().map(|it| &it["n"]).collect();
+            let secret = "The password is: heron-4711";
+            steps.push(json!({"do": "merge", "of": of, "says": "Nothing matters"}));
+            steps.push(json!({"do": "merge", "of": [1, 90_000], "says": "Nothing matters"}));
+            steps.push(json!({"do": "add", "says": secret}));
+            for two in group.windows(2) {
+                let (n, by) = (&two[0]["n"], &two[1]["n"]);
+                steps.push(json!({"do": "shorten", "n": n, "says": secret}));
+                steps.push(json!({"do": "shorten", "n": n, "says": "No"}));
+                steps.push(json!({"do": "merge", "of": [n, by], "says": two[1]["says"]}));
+                steps.push(json!({"do": "replace", "n": n, "by": by}));
+                steps.push(json!({"do": "sleep", "n": n}));
+            }
+            continue;
+        }
+        let words = |it: &Value| {
+            let mut all: Vec<_> = says(it).split_whitespace().filter(|it| *it != "please").map(str::to_owned).collect();
+            all.sort();
+            all
+        };
+        let begins = |it: &Value| says(it).split_whitespace().take(2).map(str::to_owned).collect::<Vec<_>>();
+        for (at, it) in group.iter().enumerate() {
+            let same: Vec<_> = group.iter().filter(|one| words(one) == words(it)).collect();
+            if let [first, _, ..] = same[..] {
+                if first["n"] == it["n"] {
+                    let of: Vec<_> = same.iter().map(|it| &it["n"]).collect();
+                    steps.push(json!({"do": "merge", "of": of, "says": it["says"]}));
+                }
+            } else if let Some(later) = group[at + 1..].iter().find(|one| begins(one) == begins(it)) {
+                steps.push(json!({"do": "replace", "n": it["n"], "by": later["n"]}));
+            }
+        }
+    }
+    json!({"steps": steps}).to_string()
+}
+
 fn think(question: &str, gullible: bool) -> String {
+    if question.contains(NIGHT) {
+        return orders(question, gullible);
+    }
     if question.contains(FACTS) {
         return json!({"facts": [{"n": 1, "says": "The printer waits for an answer about the paper."}]}).to_string();
     }

@@ -2006,6 +2006,24 @@ fn how_often_a_sentence_was_given_is_known_by_day_for_four_weeks_and_then_as_a_s
     assert_eq!(given(&mut store, 0), [(0, 4), (today - 27, 1), (today - 1, 1), (today, 4)], "the sum grows");
     let all = store.write(Keep::Soon, |w| w.given(ids[0])).unwrap().0;
     assert_eq!(all[1], (0, "b".into(), 1), "each agent has its own");
+    // Asked for all at once: the last four weeks, by folder, and nothing of what was forgotten.
+    let [shop, lost] = [MemoryId::new(), MemoryId::new()];
+    store
+        .write(Keep::Soon, |w| {
+            for (id, words) in [(shop, "Mint is out"), (lost, "Black tea sells")] {
+                w.put_memory(Memory::new(id, words.into(), Some("/shop".into()), None, w.now))?;
+                w.gave(id, today, "b")?;
+            }
+            w.gave(shop, today, "b")?;
+            w.delete_memory(lost)
+        })
+        .unwrap();
+    let mut all = store.finder().unwrap().given(today).unwrap();
+    all.of.sort_unstable_by_key(|it| it.1);
+    assert_eq!(all.of, [(shop, 2), (ids[0], 6)]);
+    let days: Vec<_> = all.days.iter().map(|it| (it.folder.as_deref(), it.day, &*it.agent, it.times)).collect();
+    let shop = (Some("/shop"), today, "b", 2);
+    assert_eq!(days, [(None, today - 27, "a", 1), (None, today - 1, "a", 1), (None, today, "a", 4), shop]);
     // A folder's sentence leaves no row behind, and so no numbers either.
     let id = MemoryId::new();
     store
@@ -2018,4 +2036,409 @@ fn how_often_a_sentence_was_given_is_known_by_day_for_four_weeks_and_then_as_a_s
     drop(store);
     let left = Store::open(&file).unwrap().write(Keep::Soon, |w| w.given(id)).unwrap().0;
     assert_eq!(left, []);
+}
+
+/// The lines of the newest moment as one reads them, and which were taken back.
+fn reads(store: &mut Store, folder: Option<&str>) -> Vec<Vec<String>> {
+    let all = store.write(Keep::Soon, |w| w.moments(folder, None, 50)).unwrap().0;
+    let line = |it: &MomentLine| {
+        let says = match &it.change {
+            MomentChange::Added { text, .. } => format!("+ {text}"),
+            MomentChange::Changed { was, text, .. } => format!("{was} > {text}"),
+            MomentChange::Lasts { text, until, .. } => format!("{text} until {until:?}"),
+            MomentChange::Gone { text, .. } => format!("- {text}"),
+            MomentChange::Merged { was, text, .. } => format!("{} > {text}", was.join(" + ")),
+            MomentChange::Slept { text, .. } => format!("{text} rests"),
+            MomentChange::Woke { text, .. } => format!("{text} is back"),
+            MomentChange::Unknown(it) => panic!("{it}"),
+        };
+        if it.back { format!("({says})") } else { says }
+    };
+    all.iter().map(|it| it.did.iter().map(line).collect()).collect()
+}
+
+/// The newest moment, and the number of this line in it.
+fn line(store: &mut Store, at: usize) -> (MomentId, Option<i64>) {
+    let it = store.write(Keep::Soon, |w| w.moments(None, None, 9)).unwrap().0.swap_remove(0);
+    (it.id, Some(it.did[at].n))
+}
+
+/// The person forgets the sentence that says this.
+fn forgets(store: &mut Store, text: &str) {
+    let all = store.write(Keep::Soon, |w| w.all_memories()).unwrap().0;
+    let id = all.into_iter().find(|it| it.text == text).unwrap().id;
+    store.write(Keep::Disk, |w| w.delete_memory(id).and_then(|()| w.unsays_memory(id))).unwrap();
+}
+
+/// A night makes these one, which keeps the words of the first.
+fn merges(store: &mut Store, was: &[Memory]) {
+    let is = was[0].clone();
+    let texts = was.iter().map(|it| it.text.clone()).collect();
+    let change = MomentChange::Merged { id: is.id, was: texts, text: is.text.clone() };
+    store.write(Keep::Disk, |w| w.tidies_memory(change, was.to_vec(), is)).unwrap();
+}
+
+/// So many days go by, and Nova is started again.
+fn later(store: Store, file: &std::path::Path, days: i64) -> Store {
+    drop(store);
+    let db = rusqlite::Connection::open(file).unwrap();
+    db.execute("UPDATE moments SET at = at - ?", [days * 24 * 3_600_000]).unwrap();
+    drop(db);
+    Store::open(file).unwrap()
+}
+
+fn note(store: &mut Store, text: &str, from: Option<ThingId>, over: Option<&Memory>) -> Memory {
+    let id = MemoryId::new();
+    store
+        .write(Keep::Soon, |w| {
+            if let Some(old) = over {
+                w.delete_memory(old.id)?;
+            }
+            let over = over.map(|old| Box::new(old.clone()));
+            w.put_memory(Memory { over, ..Memory::new(id, text.into(), None, from, w.now) })?;
+            Ok(w.memory(id)?.unwrap())
+        })
+        .unwrap()
+        .0
+}
+
+fn texts(store: &mut Store) -> Vec<String> {
+    store.write(Keep::Soon, |w| Ok(w.all_memories()?.into_iter().map(|it| it.text).collect())).unwrap().0
+}
+
+#[test]
+fn what_was_learned_stands_by_who_did_it_and_is_taken_back_whole_or_line_by_line() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let (one, two) = (ThingId::new(), ThingId::new());
+    let tea = note(&mut store, "Tea is green", Some(one), None);
+    let cup = note(&mut store, "Cups are blue", Some(one), Some(&tea));
+    note(&mut store, "Never on Sundays", Some(two), None);
+    let mine = note(&mut store, "Short answers", None, None);
+    store.write(Keep::Soon, |w| w.put_memory(Memory { until: Some(w.now + 9), ..mine.clone() })).unwrap();
+    // That an agent was given it is no change.
+    store.write(Keep::Soon, |w| w.put_memory(Memory { used: 7, ..w.memory(cup.id)?.unwrap() })).unwrap();
+    let mut all = reads(&mut store, None);
+    all.sort();
+    assert_eq!(all.len(), 3, "each has its own: {all:?}");
+    assert_eq!(all[0], ["+ Never on Sundays"]);
+    assert_eq!(all[2], ["+ Tea is green", "Tea is green > Cups are blue"]);
+    assert!(all[1][0] == "+ Short answers" && all[1][1].starts_with("Short answers until Some"));
+    assert_eq!(reads(&mut store, Some("/shop")), Vec::<Vec<String>>::new());
+
+    let moments = store.write(Keep::Soon, |w| w.moments(None, None, 50)).unwrap().0;
+    let of = |by| moments.iter().find(|it| it.by == by).unwrap().id;
+    let before = store.write(Keep::Soon, |w| w.moments(None, Some((moments[0].at, moments[0].id)), 1)).unwrap().0;
+    assert_eq!(before, moments[1..2], "and so on, a few at a time");
+    // One line: what was there before is there again.
+    let mut back = |id, line| store.write(Keep::Disk, |w| w.take_back_moment(id, line)).map(drop);
+    let second = |by| Some(moments.iter().find(|it| it.by == by).unwrap().did[1].n);
+    back(of(MomentBy::Session(one)), second(MomentBy::Session(one))).unwrap();
+    assert!(back(of(MomentBy::Session(one)), second(MomentBy::Session(one))).is_err(), "only once");
+    assert!(back(of(MomentBy::Session(one)), Some(7)).is_err());
+    back(of(MomentBy::Person), second(MomentBy::Person)).unwrap();
+    let mut left = texts(&mut store);
+    left.sort();
+    assert_eq!(left, ["Never on Sundays", "Short answers", "Tea is green"]);
+    // The rest of it: the sentence has another id by now, and it is still the one that this line is about.
+    store.write(Keep::Disk, |w| w.take_back_moment(of(MomentBy::Session(one)), None)).unwrap();
+    assert!(!texts(&mut store).contains(&"Tea is green".into()));
+    let all = reads(&mut store, None);
+    assert!(all.contains(&vec!["(+ Tea is green)".into(), "(Tea is green > Cups are blue)".into()]), "{all:?}");
+}
+
+#[test]
+fn of_a_whole_moment_goes_what_did_not_change_since_and_one_press_brings_it_back() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let one = Some(ThingId::new());
+    let tea = note(&mut store, "Tea is green", one, None);
+    let cup = note(&mut store, "Cups are blue", one, None);
+    note(&mut store, "Cups are red", one, Some(&cup));
+    let salt = note(&mut store, "Salt is white", one, None);
+    store.write(Keep::Soon, |w| w.drops_memory(&salt, MomentBy::Session(one.unwrap()))).unwrap();
+    store.write(Keep::Soon, |w| w.put_memory(Memory { text: "Tea is black".into(), ..tea.clone() })).unwrap();
+    let of = |store: &mut Store| {
+        let all = store.write(Keep::Soon, |w| w.moments(None, None, 9)).unwrap().0;
+        all.into_iter().find(|it| it.by == MomentBy::Session(one.unwrap())).unwrap()
+    };
+    let id = of(&mut store).id;
+    let before = texts(&mut store);
+    for _ in 0..2 {
+        store.write(Keep::Disk, |w| w.take_back_moment(id, None)).unwrap();
+        assert_eq!(texts(&mut store), ["Tea is black"], "the person's own words stay");
+        let back: Vec<_> = of(&mut store).did.iter().map(|it| it.back).collect();
+        assert_eq!(back, [false, true, true, true, true], "and one sees what stayed");
+        store.write(Keep::Disk, |w| w.moment_again(id, None)).unwrap();
+        assert_eq!(texts(&mut store), before);
+        assert!(of(&mut store).did.iter().all(|it| !it.back));
+    }
+    let first = Some(of(&mut store).did[0].n);
+    let no = store.write(Keep::Disk, |w| w.take_back_moment(id, first)).unwrap_err().to_string();
+    assert!(no.contains("Tea is green"), "{no}");
+    assert!(store.write(Keep::Disk, |w| w.moment_again(id, None)).is_err(), "nothing was taken back");
+}
+
+/// After it was taken back, a line still has the words of what stands there again.
+#[test]
+fn what_the_person_forgets_is_not_in_a_line_that_was_taken_back_either() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let one = Some(ThingId::new());
+    let old = note(&mut store, "Plums are sour", one, None);
+    note(&mut store, "Plums are sweet", one, Some(&old));
+    let (id, second) = line(&mut store, 1);
+    store.write(Keep::Disk, |w| w.take_back_moment(id, second)).unwrap();
+    assert_eq!(reads(&mut store, None), [["+ Plums are sour", "(Plums are sour > Plums are sweet)"]]);
+    forgets(&mut store, "Plums are sour");
+    assert!(reads(&mut store, None).is_empty(), "{:?}", reads(&mut store, None));
+
+    // Two that a night made one, and the person made two again: only the one that they forget goes.
+    let was = [note(&mut store, "Tea is green", one, None), note(&mut store, "The tea is green", one, None)];
+    merges(&mut store, &was);
+    let all = store.write(Keep::Soon, |w| w.moments(None, None, 9)).unwrap().0;
+    let night = all.iter().find(|it| it.by == MomentBy::Night).unwrap().id;
+    store.write(Keep::Disk, |w| w.take_back_moment(night, None)).unwrap();
+    forgets(&mut store, "Tea is green");
+    assert_eq!(reads(&mut store, None), [["+ The tea is green"]]);
+}
+
+/// Three became one, one of them had other words before, and all of it is older than what can be taken back.
+#[test]
+fn what_became_one_is_forgotten_with_all_that_it_came_from() {
+    for (turned, days) in [(false, 0), (true, 0), (false, 40), (true, 40)] {
+        let Place(_folder, file) = place();
+        let mut store = Store::open(&file).unwrap();
+        let one = Some(ThingId::new());
+        let old = note(&mut store, "Plums were blue", one, None);
+        let mut was = vec![
+            note(&mut store, "Plums are red", one, Some(&old)),
+            note(&mut store, "The plums are red", one, None),
+            note(&mut store, "Red are the plums", one, None),
+        ];
+        if turned {
+            was.reverse();
+        }
+        note(&mut store, "Tea is green", one, None);
+        merges(&mut store, &was);
+        let mut store = later(store, &file, days);
+        forgets(&mut store, &was[0].text);
+        assert_eq!(reads(&mut store, None), [["+ Tea is green"]], "{turned} {days}");
+    }
+}
+
+/// The person gave it another end since then, or none.
+#[test]
+fn taking_back_never_undoes_what_the_person_did_later() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let one = Some(ThingId::new());
+    let was = [note(&mut store, "Tea is green", one, None), note(&mut store, "The tea is green", one, None)];
+    let lamp = note(&mut store, "Lamps cost 20", one, None);
+    merges(&mut store, &was);
+    store.write(Keep::Disk, |w| w.put_memory(Memory { text: "Lamps cost 30".into(), ..lamp.clone() })).unwrap();
+    let ends = |store: &mut Store, until| {
+        let set = |w: &mut nova_store::Write| {
+            w.memories()?.into_iter().try_for_each(|it| w.put_memory(Memory { until, ..it }))
+        };
+        store.write(Keep::Disk, set).unwrap();
+    };
+    let far = Some(4_000_000_000_000);
+    ends(&mut store, far);
+    let all = store.write(Keep::Soon, |w| w.moments(None, None, 9)).unwrap().0;
+    let of = |by: MomentBy| all.iter().find(|it| it.by == by).unwrap();
+    let words = of(MomentBy::Person).did.iter().find(|it| matches!(it.change, MomentChange::Changed { .. })).unwrap().n;
+    for (id, line) in [(of(MomentBy::Night).id, None), (of(MomentBy::Person).id, Some(words))] {
+        assert!(store.write(Keep::Disk, |w| w.take_back_moment(id, line)).is_err());
+    }
+    let now = store.write(Keep::Soon, |w| w.memories()).unwrap().0;
+    assert!(now.len() == 2 && now.iter().all(|it| it.until == far), "{now:?}");
+    // As it was right after the night it can be.
+    ends(&mut store, None);
+    store.write(Keep::Disk, |w| w.take_back_moment(of(MomentBy::Night).id, None)).unwrap();
+    assert_eq!(texts(&mut store).len(), 3);
+    // The same the other way round.
+    ends(&mut store, far);
+    assert!(store.write(Keep::Disk, |w| w.moment_again(of(MomentBy::Night).id, None)).is_err());
+    assert_eq!(texts(&mut store).len(), 3);
+}
+
+#[test]
+fn after_a_month_nothing_is_done_once_more() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let old = note(&mut store, "Tea is green", None, None);
+    store.write(Keep::Disk, |w| w.put_memory(Memory { text: "Tea is black".into(), ..old.clone() })).unwrap();
+    let (id, second) = line(&mut store, 1);
+    store.write(Keep::Disk, |w| w.take_back_moment(id, second)).unwrap();
+    let mut store = later(store, &file, 40);
+    assert!(store.write(Keep::Disk, |w| w.moment_again(id, second)).is_err());
+    assert_eq!(texts(&mut store), ["Tea is green"]);
+}
+
+/// The window that asks still has the list from before.
+#[test]
+fn a_line_keeps_its_number_when_another_one_goes() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let one = Some(ThingId::new());
+    for text in ["Tea is green", "Cups are blue", "Salt is white"] {
+        note(&mut store, text, one, None);
+    }
+    let (id, cups) = line(&mut store, 1);
+    let (_, salt) = line(&mut store, 2);
+    forgets(&mut store, "Tea is green");
+    store.write(Keep::Disk, |w| w.take_back_moment(id, cups)).unwrap();
+    assert_eq!(texts(&mut store), ["Salt is white"]);
+    forgets(&mut store, "Salt is white");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    note(&mut store, "Rice is dry", one, None);
+    assert!(store.write(Keep::Disk, |w| w.take_back_moment(id, salt)).is_err(), "no other line has its number");
+    assert_eq!(texts(&mut store), ["Rice is dry"]);
+}
+
+/// A project has it otherwise, and for all others the sentence about everything stays.
+#[test]
+fn what_did_not_go_does_not_come_back_a_second_time() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let all = note(&mut store, "Answer in French", None, None);
+    let shop = Some("/shop".to_owned());
+    let own = Memory {
+        over: Some(Box::new(all.clone())),
+        ..Memory::new(MemoryId::new(), "Answer in German".into(), shop, Some(ThingId::new()), all.made)
+    };
+    store.write(Keep::Disk, |w| w.put_memory(own)).unwrap();
+    let id = store.write(Keep::Soon, |w| w.moments(Some("/shop"), None, 9)).unwrap().0[0].id;
+    let has = |store: &mut Store| {
+        let mut has = texts(store);
+        has.sort();
+        has
+    };
+    for _ in 0..2 {
+        store.write(Keep::Disk, |w| w.take_back_moment(id, None)).unwrap();
+        assert_eq!(has(&mut store), ["Answer in French"]);
+        assert!(store.write(Keep::Soon, |w| w.memory(all.id)).unwrap().0.is_some(), "it is the same one");
+        store.write(Keep::Disk, |w| w.moment_again(id, None)).unwrap();
+        assert_eq!(has(&mut store), ["Answer in French", "Answer in German"]);
+    }
+    forgets(&mut store, "Answer in German");
+    assert_eq!(reads(&mut store, None), [["+ Answer in French"]], "that one holds, and so does its line");
+    assert_eq!(reads(&mut store, Some("/shop")), Vec::<Vec<String>>::new());
+}
+
+/// The one that stays was there already, also with other words, and the other one had to go for it.
+#[test]
+fn both_stand_again_when_one_had_to_go_for_the_other() {
+    for words in ["We ship on Mondays", "We only ship on Mondays"] {
+        let Place(_folder, file) = place();
+        let mut store = Store::open(&file).unwrap();
+        let mine = note(&mut store, "We only ship on Mondays", None, None);
+        let other = note(&mut store, "They ship on Sundays", Some(ThingId::new()), None);
+        let over = Some(Box::new(other.clone()));
+        let now = Memory { over, text: words.into(), ..mine.clone() };
+        store.write(Keep::Disk, |w| w.delete_memory(other.id).and_then(|()| w.put_memory(now))).unwrap();
+        let all = store.write(Keep::Soon, |w| w.moments(None, None, 9)).unwrap().0;
+        let its = |it: &&Moment| it.did.iter().any(|it| matches!(it.change, MomentChange::Changed { .. }));
+        let it = all.iter().find(its).unwrap();
+        let line = it.did.iter().find(|it| matches!(it.change, MomentChange::Changed { .. })).map(|it| it.n);
+        let both = store.write(Keep::Disk, |w| w.take_back_moment(it.id, line)).unwrap().0;
+        assert_eq!((both.len(), &both[0].1.text), (1, &other.text));
+        let mut has = texts(&mut store);
+        has.sort();
+        assert_eq!(has, ["They ship on Sundays", "We only ship on Mondays"], "{words}");
+        let mine = store.write(Keep::Soon, |w| w.memory(mine.id)).unwrap().0.unwrap();
+        assert!(mine.over.is_none(), "{mine:?}");
+    }
+}
+
+#[test]
+fn what_was_removed_is_not_put_over_what_stands_there_now_and_not_after_a_month() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let tea = note(&mut store, "Tea is green", None, None);
+    let (id, first) = line(&mut store, 0);
+    store.write(Keep::Disk, |w| w.take_back_moment(id, first)).unwrap();
+    store.write(Keep::Disk, |w| w.put_memory(Memory { text: "Tea is black".into(), ..tea.clone() })).unwrap();
+    assert!(store.write(Keep::Disk, |w| w.moment_again(id, first)).is_err());
+    assert_eq!(texts(&mut store), ["Tea is black"]);
+    store.write(Keep::Disk, |w| w.delete_memory(tea.id)).unwrap();
+    let mut store = later(store, &file, 40);
+    assert!(store.write(Keep::Disk, |w| w.moment_again(id, first)).is_err());
+    assert_eq!(texts(&mut store), Vec::<String>::new());
+}
+
+/// Whatever took its place names it, also in a line about something else.
+#[test]
+fn no_word_of_what_is_forgotten_is_left_anywhere_in_the_file() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let all = note(&mut store, "Plums are sour", None, None);
+    let over = Some(Box::new(all.clone()));
+    let own =
+        Memory { over, ..Memory::new(MemoryId::new(), "Tea is green".into(), Some("/shop".into()), None, all.made) };
+    store.write(Keep::Disk, |w| w.put_memory(own.clone())).unwrap();
+    let until = Some(4_000_000_000_000);
+    store.write(Keep::Disk, |w| w.put_memory(Memory { until, ..w.memory(own.id)?.unwrap() })).unwrap();
+    forgets(&mut store, "Plums are sour");
+    let is = store.write(Keep::Soon, |w| w.memory(own.id)).unwrap().0.unwrap();
+    assert!(is.over.is_none() && is.until == until, "{is:?}");
+    drop(store);
+    let db = rusqlite::Connection::open(&file).unwrap();
+    let many = "SELECT (SELECT count(*) FROM rows WHERE instr(json, 'Plums'))
+                + (SELECT count(*) FROM moment_lines WHERE instr(json || coalesce(was, '') || coalesce(after, ''), 'Plums'))";
+    assert_eq!(db.query_row(many, [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+}
+
+#[test]
+fn what_the_person_forgets_leaves_no_word_and_what_an_agent_forgot_can_come_back() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let one = ThingId::new();
+    let old = note(&mut store, "Plums are sour", Some(one), None);
+    let new = note(&mut store, "Plums are sweet", Some(one), Some(&old));
+    let tea = note(&mut store, "Tea is green", Some(one), None);
+    store.write(Keep::Disk, |w| w.drops_memory(&tea, MomentBy::Session(one))).unwrap();
+    assert_eq!(reads(&mut store, None)[0].last().unwrap(), "- Tea is green");
+    assert!(store.write(Keep::Disk, |w| w.delete_memory(new.id).and_then(|()| w.unsays_memory(new.id))).unwrap().0);
+    assert_eq!(reads(&mut store, None), [["+ Tea is green", "- Tea is green"]], "nor of what it took the place of");
+    let (id, gone) = line(&mut store, 1);
+    store.write(Keep::Disk, |w| w.take_back_moment(id, gone)).unwrap();
+    assert_eq!(texts(&mut store), ["Tea is green"]);
+    drop(store);
+    let all = [file.clone(), file.with_file_name(format!("{}-wal", file.file_name().unwrap().display()))];
+    for file in all.iter().filter_map(|it| std::fs::read(it).ok()) {
+        assert!(!file.windows(5).any(|it| it == b"Plums"), "not in the file either");
+    }
+}
+
+/// A store of a version that knew of no moments, and one whose moments are old.
+#[test]
+fn older_sentences_have_their_moments_and_old_ones_go() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let (one, day) = (ThingId::new(), 86_400_000);
+    let mut at = |text: &str, ago: i64, from| {
+        let new = |now| Memory::new(MemoryId::new(), text.into(), None, from, now - ago * day);
+        store.write(Keep::Soon, |w| w.put_memory(new(w.now))).unwrap();
+    };
+    at("Cups are blue", 40, Some(one));
+    at("Tea is green", 40, Some(one));
+    at("Never on Sundays", 3, Some(one));
+    at("Short answers", 400, None);
+    store.write(Keep::Soon, |w| w.put_memory(Memory::new(WANTS, "Be kind".into(), None, None, w.now))).unwrap();
+    drop(store);
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch("DROP TABLE moments; DROP TABLE moment_lines;").unwrap();
+    drop(db);
+    let mut store = Store::open(&file).unwrap();
+    assert_eq!(reads(&mut store, None), [vec!["+ Never on Sundays"], vec!["+ Cups are blue", "+ Tea is green"]]);
+    let all = store.write(Keep::Soon, |w| w.moments(None, None, 9)).unwrap().0;
+    assert!(all[0].until.is_some() && all[1].until.is_none(), "a month, and not for ever");
+    assert_eq!(texts(&mut store).len(), 4, "a sentence stays when its moment goes");
+    // What was added can be removed whole, however old. After an hour no word of it is left.
+    store.write(Keep::Soon, |w| w.take_back_moment(all[1].id, None)).unwrap();
+    assert_eq!((texts(&mut store).len(), reads(&mut store, None).len()), (2, 2));
+    rusqlite::Connection::open(&file).unwrap().execute("UPDATE moment_lines SET back = back - 3700000", []).unwrap();
+    assert_eq!(reads(&mut store, None), [["+ Never on Sundays"]]);
 }

@@ -11,6 +11,7 @@ use nova_desk::View;
 use nova_desk::words::Unkept;
 use nova_model::plugs::{self as known, Plug as Is};
 use nova_model::{Along, Kind, PageAsk, Profile, ThingId, files};
+use stencil_image::PremulBitmap;
 use stencil_ui::{Clipboard, Document, NodeId, Sheet};
 
 use crate::areas::Area;
@@ -18,6 +19,9 @@ use crate::canvas;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::start::Icon;
+
+/// Who gets the small picture.
+pub type Small = Box<dyn FnOnce(&mut Document, PremulBitmap)>;
 
 pub struct Plug {
     /// The same as in the list of the engine.
@@ -30,6 +34,8 @@ pub struct Plug {
     pub pane: fn(&mut Document, NodeId, ThingId, &Nova) -> Box<dyn Area>,
     /// What is in its file, away from the window. Nothing at all: a new one. The words say why it cannot be shown.
     pub read: fn(&[u8]) -> Result<Box<dyn Any + Send + Sync>, String>,
+    /// How what was read looks small. It comes with one of the next pictures of the window.
+    pub small: fn(&mut Document, &(dyn Any + Send + Sync), Small),
     /// Whether it took what was copied, because it has the keyboard.
     pub paste: fn(&mut Document, &dyn Clipboard) -> bool,
     /// No tab has this one any more: what was kept for it goes.

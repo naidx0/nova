@@ -4,25 +4,41 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use nova_desk::{Desk, Sentence};
+use nova_desk::{Desk, Sentence, table::MemoryAs};
 use nova_model::{Came, Ms, ThingId};
 use stencil_ui::{Document, NodeId, ui};
 
 use super::itself::fill;
-use super::row::{self, Entry, Item, groups as drawn, way, ways};
-use super::{At, Field, Page, change, visit, write};
+use super::moments::date;
+use super::row::{self, Entry, Item, groups as drawn, switch_line, way, ways};
+use super::{At, Field, Page, change, panels, visit, write};
 use crate::clock;
 use crate::nova::Nova;
+use crate::rove::several;
 
 const DAY: Ms = 24 * 3_600_000;
 /// Nobody needed it for so long: that is worth a word.
 const IDLE: Ms = 21 * DAY;
-const YOU: &str = "You";
-const WAITS: &str = "No agent hears it yet";
+pub const YOU: &str = "You";
+pub const WAITS: &str = "No agent hears it yet";
+const TIDY: &str = "Tidy memory at night";
 const LEARNED: &str = "Learned from what you said";
 
-/// Everything here in its groups, from top to bottom, as far as every typed word is in it.
-pub fn groups(d: &Desk, find: &str) -> Vec<(String, Vec<At>)> {
+/// What of it the keys go through: all of it in words, or the panel that is open.
+pub fn shown(d: &Desk, page: &Page) -> Vec<(String, Vec<At>)> {
+    match (d.memory_as(), &page.panels.open) {
+        (MemoryAs::Words, _) => groups(d, &page.find, true),
+        (MemoryAs::Picture, Some(open)) => {
+            let one = panels::all(d, &page.find).into_iter().find(|it| it.name == *open);
+            one.map(|it| (it.name, it.rows.into_iter().map(|it| At::Sentence(it.0)).collect())).into_iter().collect()
+        }
+        _ => vec![],
+    }
+}
+
+/// Everything here in its groups, from top to bottom, as far as every typed word is in it. `apart`: what was learned from
+/// the person's words is a group of its own, and not with what it is about.
+pub fn groups(d: &Desk, find: &str, apart: bool) -> Vec<(String, Vec<At>)> {
     let words = find.to_lowercase();
     let fits = |it: &Sentence| {
         let text = it.text.to_lowercase();
@@ -32,11 +48,14 @@ pub fn groups(d: &Desk, find: &str) -> Vec<(String, Vec<At>)> {
     let mut learned = vec![];
     // A thousand sentences are of a few projects.
     let mut names: HashMap<String, String> = HashMap::new();
-    for it in d.memories().into_iter().filter(fits) {
+    // What no agent is told any more stands under the rest.
+    let mut there = d.memories();
+    there.sort_by_key(|it| it.rests(d.now()));
+    for it in there.into_iter().filter(fits) {
         let at = At::Sentence(it.id);
         let name = match &it.folder {
             _ if !it.counts() => WAITS.into(),
-            _ if it.learned => {
+            _ if it.learned && apart => {
                 learned.push(at);
                 continue;
             }
@@ -54,7 +73,7 @@ pub fn groups(d: &Desk, find: &str) -> Vec<(String, Vec<At>)> {
 }
 
 /// As it is called here, else as its folder. A project without a folder of the person has one of its own, named by its id.
-fn project(d: &Desk, folder: &str) -> String {
+pub fn project(d: &Desk, folder: &str) -> String {
     let last = folder.rsplit(['/', '\\']).next().unwrap_or(folder);
     let same = |it: &nova_desk::Project| it.folder == Some(folder) || it.id.to_string() == last;
     d.projects().into_iter().find(same).map_or(last, |it| it.name).to_owned()
@@ -67,8 +86,12 @@ fn remember(nova: &mut Nova, words: &str) {
         return;
     }
     let new = change(nova, |page, d| {
-        let found = page.places(d).into_iter().find(|at| matches!(at, At::Sentence(_)));
-        if let Some(at) = found {
+        let picture = d.memory_as() == MemoryAs::Picture;
+        let found = groups(d, &page.find, !picture).into_iter().find_map(|(name, rows)| Some((name, *rows.first()?)));
+        if let Some((name, at)) = found {
+            if picture {
+                page.panels.opens(d, &name);
+            }
             if page.open != Some(at) {
                 page.toggle(at);
             }
@@ -84,23 +107,54 @@ fn remember(nova: &mut Nova, words: &str) {
     }
 }
 
+/// What one looks for, or says, and as what one sees all of it.
+pub fn head(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
+    let types = |n: &mut Nova, text: &str| {
+        change(n, |page, d| {
+            page.find = text.into();
+            if d.memory_as() == MemoryAs::Use {
+                d.show_memory_as(MemoryAs::Picture);
+            }
+        })
+    };
+    let turns = |n: &mut Nova, to: MemoryAs| {
+        change(n, |page, d| {
+            page.shuts();
+            page.panels.open = None;
+            d.show_memory_as(to);
+        })
+    };
+    let now = nova.desk.memory_as();
+    ui!(retain doc, at =>
+        <div class="memory-head">
+            <div class="centre-new">{|doc: &mut Document, at|
+                Entry { id: "remember", name: "Find, or say what to remember", begins: &page.find, secret: false, types: Some(types), enter: Rc::new(remember), leave: None }.draw(doc, at)
+            }</div>
+            {|doc: &mut Document, at| several(doc, at, "Seen as", "several", panels::WAYS.map(|(it, id, says)| (id.into(), says.into(), it)), now, turns)}
+        </div>
+    )
+}
+
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let typed = !page.find.trim().is_empty();
-    let none = groups(&nova.desk, &page.find).is_empty();
+    let none = groups(&nova.desk, &page.find, true).is_empty();
     let gone = page.gone.iter().any(|it| it.list == page.list);
     let words = match () {
         () if none && typed => "Nothing like it. Enter remembers it.",
         () if none && !gone && nova.desk.came().facts.is_empty() => "Nothing is known yet.",
         () => "",
     };
-    let types = |n: &mut Nova, text: &str| change(n, |page, _| page.find = text.into());
+    let all_there = page.panels.open.is_none() && nova.desk.memory_as() != MemoryAs::Use;
+    let tidies = nova.desk.tidies().filter(|_| all_there && !none && !typed);
     ui!(retain doc, at =>
         <div>
-            <div class="centre-new">{|doc: &mut Document, at|
-                Entry { id: "remember", name: "Find, or say what to remember", begins: &page.find, secret: false, types: Some(types), enter: Rc::new(remember), leave: None }.draw(doc, at)
-            }</div>
             if !words.is_empty() { <p class={if none { "centre-none" } else { "centre-lead" }}>{words}</p> }
-            <div>{|doc: &mut Document, at| rows(doc, at, nova, page)}</div>
+            <div>{|doc: &mut Document, at| match (nova.desk.memory_as(), &page.panels.open) {
+                (MemoryAs::Words, _) => rows(doc, at, nova, page),
+                (_, Some(name)) => panels::opened(doc, at, nova, page, name),
+                _ => panels::draw(doc, at, nova, page),
+            }}</div>
+            if let Some(on) = tidies { {|doc: &mut Document, at| switch_line(doc, at, "settings-line memory-tidy", (TIDY, Some("What it did can be taken back for 30 days")), ("tidy-memory", TIDY), on, move |n| n.act(|d| d.tidy_at_night(!on)))} }
         </div>
     )
 }
@@ -161,6 +215,10 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Sentence) 
         );
         rest = on.clone();
     }
+    let (rests, asleep) = (it.rests(now), it.asleep.is_some());
+    if asleep {
+        rest.push_str(" It sleeps, for nobody needed it: no agent is told it.");
+    }
     let there = it.from.filter(|from| d.thing(*from).is_some());
     let said = it.said;
     let more = |doc: &mut Document, at: NodeId| {
@@ -172,6 +230,11 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Sentence) 
         if let Some(over) = it.over.clone() {
             let on = it.at;
             list.push(way("both", "Both are true", move |n| _ = n.act(|d| d.recall(on, *over.clone()))));
+        }
+        if rests {
+            list.push(way("wake", if asleep { "Wake" } else { "It still holds" }, move |n| {
+                n.act(|d| d.wake_memory(id))
+            }));
         }
         list.push(way("change", "Change", move |n| write(n, Field::Sentence(id))));
         list.push(way("forget", "Forget", move |n| change(n, |page, d| page.forget(d, id))));
@@ -193,6 +256,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Sentence) 
         title: it.text.clone(),
         // In its group nobody sees for whom it is.
         about: match &it.folder {
+            _ if asleep => "asleep".into(),
+            _ if rests => it.until.map_or(String::new(), |it| format!("until {}", date(it))),
             _ if idle > IDLE => format!("not used for {} weeks", idle / DAY / 7),
             Some(folder) if it.learned || waits.is_some() => project(d, folder),
             _ => String::new(),

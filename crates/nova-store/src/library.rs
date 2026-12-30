@@ -4,7 +4,7 @@
 
 use crate::{Finder, PLACES, Result, Write, column, json};
 use nova_model::{
-    Body, Errand, HostId, Item, ItemId, Made, Ms, Piece, Row, Thing, ThingId, Version,
+    Body, Errand, HostId, Item, ItemId, Made, Ms, Piece, PieceId, Row, Thing, ThingId, Version,
     tools::{self, Shape},
 };
 use rusqlite::{OptionalExtension, params};
@@ -135,6 +135,13 @@ impl Write<'_> {
         Ok(())
     }
 
+    /// These words are in the file that lies there.
+    pub fn reads(&mut self, place: &str, words: &str) -> Result<()> {
+        let sql = "INSERT OR REPLACE INTO made_in (rowid, text) SELECT key, ? FROM library WHERE place = ?";
+        self.db.prepare_cached(sql)?.execute([words, place])?;
+        Ok(())
+    }
+
     /// Whether something lies there. What is gone from the disk is out of sight, not out of the record.
     pub fn lies(&mut self, place: &str, there: bool) -> Result<()> {
         self.db
@@ -218,6 +225,17 @@ impl Write<'_> {
 }
 
 impl Finder {
+    /// So many after this one, as it was made then. By now it may be gone, or made again.
+    pub fn library_after(&self, nova: ThingId, (at, after): (Ms, PieceId), count: usize) -> Result<Vec<Piece>> {
+        let sql = "SELECT key, place, mark, json FROM library
+                   WHERE gone = 0 AND (at, key) < (?, IFNULL((SELECT key FROM library WHERE id = ?), 9223372036854775807))
+                   ORDER BY at DESC, key DESC LIMIT ?";
+        let mut all = self.0.prepare_cached(sql)?;
+        let all = all.query_map(params![at, after.0, count as i64], kept)?.map(|it| it.map(|it| it.is));
+        let all = all.collect::<rusqlite::Result<Vec<_>>>()?;
+        self.about(nova, all)
+    }
+
     /// The newest first: so many of all, and so many that are Nova's own.
     pub fn library(&self, nova: ThingId, count: usize) -> Result<Vec<Piece>> {
         let mut all = self
@@ -261,6 +279,52 @@ impl Finder {
         let mut all = self.0.prepare_cached(sql)?;
         let all = all.query_map(params![words.join(" ") + "*", count as i64], kept)?.map(|it| it.map(|it| it.is));
         let all = all.collect::<rusqlite::Result<Vec<_>>>()?;
+        self.about(nova, all)
+    }
+
+    /// So many files of this computer of which nobody knows yet which words are in them.
+    pub fn unread(&self, count: usize) -> Result<Vec<String>> {
+        let sql = "SELECT place FROM library WHERE gone = 0 AND place >= 'file:' AND place < 'file;'
+                   AND key NOT IN (SELECT rowid FROM made_in) ORDER BY at DESC LIMIT ?";
+        let mut all = self.0.prepare_cached(sql)?;
+        Ok(all.query_map([count as i64], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// For the person: each of these words is in its name, its line, its topics, the name of its talk or in the file itself.
+    pub fn searches_made(&self, words: &str, nova: ThingId, count: usize) -> Result<Vec<Piece>> {
+        let words: Vec<_> = words.split(|c: char| !c.is_alphanumeric()).filter(|it| !it.is_empty()).collect();
+        if words.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut has = self.0.prepare_cached(
+            "SELECT rowid FROM made WHERE made MATCH ?1 UNION SELECT rowid FROM made_in WHERE made_in MATCH ?1",
+        )?;
+        let mut keys = vec![];
+        for word in &words {
+            // Any of them may be half typed.
+            let its = has.query_map([format!("\"{word}\"*")], |row| row.get(0))?;
+            let its = match its.collect::<rusqlite::Result<HashSet<i64>>>() {
+                // The index takes a word of some scripts for several, and has no answer to those. Then the names have one.
+                Err(rusqlite::Error::SqliteFailure(no, _)) if no.extended_code.get() == 1 => None,
+                its => Some(its?),
+            };
+            keys.push((its, word.to_lowercase()));
+        }
+        let of = self.things()?.0.into_iter().map(|it| (it.id, it.name.to_lowercase())).collect::<HashMap<_, _>>();
+        let mut all = self
+            .0
+            .prepare_cached("SELECT key, place, mark, json FROM library WHERE gone = 0 ORDER BY at DESC, key DESC")?;
+        let all = all.query_map([], kept)?.filter(|it| {
+            it.as_ref().map_or(true, |it| {
+                let from = of.get(&it.is.thing).unwrap_or(&it.is.from);
+                let called = |word| format!("{}\n{}", it.is.name, it.is.line).to_lowercase().contains(word);
+                keys.iter().all(|(keys, word)| {
+                    from.contains(word.as_str())
+                        || keys.as_ref().map_or_else(|| called(word), |keys| keys.contains(&it.key))
+                })
+            })
+        });
+        let all = all.take(count).map(|it| it.map(|it| it.is)).collect::<rusqlite::Result<Vec<_>>>()?;
         self.about(nova, all)
     }
 

@@ -12,9 +12,9 @@ use crate::{
 };
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
-    Act, ActId, AskId, Browser, DecisionId, Do, DoAccount, DoControl, DoDraft, DoWaiting, DraftId, Get, How, ItemId,
-    Kind, Lent, LentId, Memory, MemoryId, NoCode, PageAnswer, PersonId, RoutineId, RuleId, RunId, ServerId, Soon,
-    ThingId, Up, Use, Want, Yours,
+    Act, ActId, AskId, AskMoments, Browser, DecisionId, Do, DoAccount, DoControl, DoDraft, DoWaiting, DraftId, Get,
+    How, ItemId, Kind, Lent, LentId, Memory, MemoryId, MomentId, NoCode, PageAnswer, PersonId, RoutineId, RuleId,
+    RunId, ServerId, Soon, ThingId, Up, Use, Want, Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -262,6 +262,13 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(act(Act::Control(look)), missing);
         }
         Forget => desk.forget_memory(slot.note.expect("note")),
+        Wake => return send(act(Act::Wake { id: MemoryId::new() }), missing),
+        TidyAtNight => return send(act(Act::TidyAtNight(true)), None),
+        Lasts => return send(act(Act::Lasts { id: MemoryId::new(), until: None }), missing),
+        TakeBackMoment => {
+            let act = act(Act::TakeBackMoment { moment: MomentId::new(), line: None, again: false });
+            return send(act, missing);
+        }
         // What another computer of the person knows since long ago, said again after a reconnect.
         Know => {
             let it = Memory::new(MemoryId::new(), "The shop is shut on Mondays".into(), None, None, 1);
@@ -273,6 +280,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetAgents => return send(get(Get::Agents), None),
         GetPlans => return send(get(Get::Plans), None),
         GetRenew => return send(get(Get::Renew("pretend".into())), None),
+        GetMoments => return send(get(Get::Moments(AskMoments { count: 9, ..AskMoments::default() })), None),
+        GetTidies => return send(get(Get::Tidies), None),
         GetPaces => return send(get(Get::Paces), None),
         GetBring => {
             let (id, name, piece) = (Uuid::now_v7(), "stock.txt".into(), "VGVhIDI=".into());
@@ -324,6 +333,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             };
             return send(get(Get::Inbox(ask)), None);
         }
+        MailKeep => return send(get(Get::Inbox(AskBrain::Keep(1))), missing),
         MailPull => return send(get(Get::Inbox(AskBrain::Pull(DecisionId::new()))), Some(NoCode::Failed)),
         MailFromMeetings => {
             let does = DoFeed::Meetings(String::new());
@@ -370,6 +380,9 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let it = nova_model::Lasting { agent, tool, target: String::new() };
             return send(act(Act::DropLasting(it)), None);
         }
+        GetLibraryAfter => return send(get(Get::LibraryAfter(0, nova_model::PieceId::new())), None),
+        GetGiven => return send(get(Get::Given), None),
+        GetShowed => return send(get(Get::Showed { thing, id: item() }), None),
         GetShared => return send(get(Get::Shared { thing, id: item() }), None),
         GetPrints => return send(get(Get::Prints { thing, item: nova_model::ItemId::new(), had: 0 }), None),
         GetSeen => return send(get(Get::Seen { thing, item: nova_model::ItemId::new() }), missing),
@@ -413,6 +426,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     model: None,
                     effort: None,
                     project: None,
+                    folder: None,
                     alone: false,
                     copy: false,
                     part: None,
@@ -422,7 +436,13 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         ToolOpen => {
             return send(
-                tool(Want::Open { what: "https://example.invalid/".into(), side: None, read: false, asked: false }),
+                tool(Want::Open {
+                    what: "https://example.invalid/".into(),
+                    side: None,
+                    read: false,
+                    asked: false,
+                    wake: false,
+                }),
                 ended,
             );
         }
@@ -439,6 +459,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     corrected: false,
                     place: None,
                     own: None,
+                    until: None,
                 }),
                 ended,
             );

@@ -195,7 +195,7 @@ impl Slip {
 
 /// An act about a computer itself rather than a row on it.
 pub(crate) fn for_host(act: &Act) -> bool {
-    matches!(act, Act::Rights(_) | Act::Account(_) | Act::Program { .. } | Act::Clear)
+    matches!(act, Act::Rights(_) | Act::Account(_) | Act::Program { .. } | Act::Clear | Act::TidyAtNight(_))
 }
 
 /// Worth nothing later, so it is never written down: it goes out now or not at all.
@@ -262,6 +262,8 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         }
         (Act::Delete { .. } | Act::Forget { .. }, _) => return None,
         (Act::Know(new), Row::Memory(it)) if new.after(it) => it.clone_from(new),
+        (Act::Lasts { until, .. }, Row::Memory(it)) => it.until = *until,
+        (Act::Wake { .. }, Row::Memory(it)) => it.asleep = None,
         (Act::Remember { text, folder, at: when, .. }, Row::Memory(it)) if it.accepts(*when, text.trim()) => {
             (it.text, it.folder, it.came) = (text.trim().into(), folder.clone(), Came::Here);
             it.changed = when.unwrap_or_else(|| it.next_change(at));
@@ -1250,6 +1252,18 @@ impl Desk {
         self.sentence(id).map(|it| it.1)
     }
 
+    /// One that sleeps, or held only until a day, is told to agents again.
+    pub fn wake_memory(&mut self, id: MemoryId) {
+        let Some((h, it)) = self.sentence(id) else { return };
+        let (asleep, ended) = (it.asleep.is_some(), it.ended(self.now));
+        if asleep {
+            self.act_on_sentence(h, id, Act::Wake { id });
+        }
+        if ended {
+            self.act_on_sentence(h, id, Act::Lasts { id, until: None });
+        }
+    }
+
     pub fn forget_memory(&mut self, id: MemoryId) {
         if let Some((h, it)) = self.sentence(id) {
             self.act_on_sentence(h, id, Act::Forget { id, at: Some(it.next_change(self.now)) });
@@ -1641,6 +1655,9 @@ impl Desk {
                 {
                     self.ask_takes(&road, true);
                 }
+            }
+            if matches!(act, Act::TidyAtNight(_)) && matches!(outcome, Outcome::No(_)) {
+                self.hosts[h].tidies.0 = false;
             }
             if matches!(act, Act::Account(_)) && matches!(outcome, Outcome::No(_)) {
                 self.ask(h, crate::Asked::Agents, nova_model::Get::Agents);

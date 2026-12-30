@@ -254,6 +254,7 @@ pub fn perform(
             if *settled {
                 // Its helpers are away with it, so nothing of them is asked any more either.
                 for it in jobs::with_helpers(w, *id)? {
+                    crate::commands::cancel_for(w, it)?;
                     decisions::helped(w, it)?;
                     decisions::learn::settles(w, it)?;
                 }
@@ -275,6 +276,7 @@ pub fn perform(
                 turn::disallow(w, id)?;
                 foreign::forget(w, id)?;
                 all.extend(w.started_by(id)?.into_iter().filter(|it| it.inside).map(|it| it.id));
+                crate::commands::cancel_for(w, id)?;
                 w.delete_thing(id)?;
             }
             return Ok(Some((*id, Order::Leave)));
@@ -412,6 +414,9 @@ pub fn perform(
                 return refuse(NoCode::Late, "Nothing is running here.");
             }
             turn::nobody_goes_on(w, *thing)?;
+            if row.waits || w.turn(*thing)?.is_none() {
+                crate::commands::cancel_for(w, *thing)?;
+            }
             // Nobody has begun, and nobody will.
             if row.waits {
                 crate::turn::never_sent(w, *thing, &nova_model::Why::Stopped)?;
@@ -465,6 +470,7 @@ pub fn perform(
             if thing_of(w, *thing)?.inside {
                 return refuse(NoCode::Invalid, "It is a command of a helper. Stop the one who asked for it.");
             }
+            crate::commands::cancel(w, call.0)?;
             return Ok(Some((*thing, Order::StopCall(*call))));
         }
         Act::Job { thing, .. } => {
@@ -474,6 +480,7 @@ pub fn perform(
             if !thing_of(w, *thing)?.busy() {
                 return refuse(NoCode::Late, "Nothing is running here.");
             }
+            crate::commands::cancel_for(w, *thing)?;
             return Ok(Some((*thing, Order::End)));
         }
         Act::Shorten { thing } => {
@@ -604,14 +611,39 @@ pub fn perform(
                     // It waited for this press, and so did what it does to another one.
                     let old =
                         if let Came::Outside { instead: Some(old), .. } = before.came { w.memory(old)? } else { None };
-                    let it = Memory { text, folder, came: Came::Here, over: None, ..before };
+                    let it = Memory { text, folder, came: Came::Here, over: None, asleep: None, ..before };
                     if let Some(old) = old { decisions::over(w, it, &old)? } else { it }
                 }
                 None => Memory::new(*id, text, folder, None, at.unwrap_or(w.now)),
             };
             decisions::keeps_at(w, it, *at)?;
         }
-        Act::Forget { id, at } => w.delete_memory_at(*id, *at)?,
+        Act::Forget { id, at } => {
+            let there = w.memory(*id)?.is_some();
+            if there {
+                w.delete_memory_at(*id, *at)?;
+            }
+            // One that is gone already can still stand in the moment in which it went.
+            if w.memory(*id)?.is_none() && !w.unsays_memory(*id)? && !there {
+                w.delete_memory_at(*id, *at)?;
+            }
+        }
+        Act::TakeBackMoment { moment, line, again: false } => {
+            // The person wants both, so nobody holds one against the other again.
+            for (one, other) in w.take_back_moment(*moment, *line)? {
+                decisions::stay(w, &one, &other)?;
+            }
+        }
+        Act::TakeBackMoment { moment, line, again: true } => w.moment_again(*moment, *line)?,
+        Act::Lasts { id, until } => {
+            let it = found(w.memory(*id)?)?;
+            w.put_memory(Memory { until: *until, ..it })?;
+        }
+        Act::Wake { id } => {
+            let it = found(w.memory(*id)?)?;
+            w.put_memory(Memory { asleep: None, ..it })?;
+        }
+        Act::TidyAtNight(on) => decisions::tidies(w, *on)?,
         Act::Know(it) => decisions::knows(w, (**it).clone())?,
         Act::Recall(it) => {
             if w.memory(it.id)?.is_none() {
@@ -714,10 +746,14 @@ pub fn say_to(
     to.touched = w.now;
     let runs = sent == Sent::Waiting;
     if runs {
+        if matches!(by, Who::Agent(_)) {
+            tools::sharing(w, &to)?;
+        }
         starting(&mut to);
     }
     w.put_thing(to)?;
     if by == Who::Me {
+        crate::commands::defer(w, thing, false)?;
         tools::person(w, thing)?;
         tools::names_it(w, thing, files)?;
         decisions::learn::hears(w, thing, text)?;

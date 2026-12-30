@@ -1,5 +1,5 @@
 use crate::{
-    ActId, Answer, AskId, DecisionId, DoControl, DoDraft, ItemId, JobId, Kind, Memory, MemoryId, Ms, ThingId,
+    ActId, Answer, AskId, DecisionId, DoControl, DoDraft, ItemId, JobId, Kind, Memory, MemoryId, MomentId, Ms, ThingId,
     WorkspaceId, changes::DoChanges, plans::DoPlan, rooms::DoRoom, routines::DoRoutine, servers::DoServer,
     waiting::DoWaiting,
 };
@@ -182,6 +182,25 @@ pub enum Act {
         id: MemoryId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<Ms>,
+    },
+    /// Until when it holds. Nothing: for good.
+    Lasts {
+        id: MemoryId,
+        until: Option<Ms>,
+    },
+    /// One that sleeps is told again.
+    Wake {
+        id: MemoryId,
+    },
+    /// Whether Nova may put what it remembers in order while nobody needs the computer.
+    TidyAtNight(bool),
+    /// What was done to what is remembered is as it was before: all of that moment, or its line with this number.
+    /// Whatever changed since stays as it is, and its line says that it was not taken back. `again`: it is done once more.
+    TakeBackMoment {
+        moment: MomentId,
+        line: Option<i64>,
+        #[serde(default)]
+        again: bool,
     },
     /// The person takes back that they forgot this one. It has a new id.
     Recall(Box<Memory>),

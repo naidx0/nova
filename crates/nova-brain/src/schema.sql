@@ -47,9 +47,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (
 );
 CREATE TRIGGER IF NOT EXISTS entries_gone AFTER DELETE ON entries BEGIN DELETE FROM words WHERE rowid = old.id; END;
 
--- `told`: the person has seen it over the list.
+-- `told`: the person has seen it over the list. `until`: from then on it does not hold any more.
 CREATE TABLE IF NOT EXISTS facts (id INTEGER PRIMARY KEY, text TEXT NOT NULL, talk INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL,
-    told INTEGER NOT NULL DEFAULT 0, UNIQUE (talk, text));
+    told INTEGER NOT NULL DEFAULT 0, until INTEGER, UNIQUE (talk, text));
 
 -- What a talk was before something was done with it, so that all that went together is taken back together. `set_stand` and
 -- `set_topic`: what it became, one of them. `says`: that in words.

@@ -10,6 +10,8 @@ use super::cookbook;
 use super::orchard::{Orchard, allow, deny};
 use crate::tests::Screen;
 
+mod library;
+mod panels;
 mod zero;
 
 fn letter(s: &mut Screen, letter: char) {
@@ -123,6 +125,7 @@ fn memory(s: &mut Screen) {
     s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
     super::itself::knows(&mut s.window.nova);
     s.until("what it knows", |s| !s.all("#remember").is_empty());
+    s.press("#memory-words");
 }
 
 /// To a row of the list, wherever it stands in it.
@@ -4629,21 +4632,18 @@ fn what_all_sessions_made_stands_in_the_library_of_the_inbox() {
         s.all(".library .piece").len() == 2
     });
     assert!(!nothing.get(), "it said that there is nothing, and there are two");
-    assert!(s.says(".library").contains("Tea in winter. Green sells best."), "{}", s.says(".library"));
-    s.press("#made-kind");
-    s.run(200.0);
-    s.choose("Table");
+    // What is in it one sees on its picture.
+    s.until("its picture", |s| s.says(".library").contains("Green sells best."));
+    library::takes(&mut s, "#made-kind", "Table");
     s.until("only the table", |s| {
         s.all(".library .piece").len() == 1 && s.says(".library .piece").contains("prices.csv")
     });
-    s.press("#made-kind");
-    s.run(200.0);
-    s.choose("All kinds");
+    library::takes(&mut s, "#made-kind", "All");
     s.run(200.0);
     s.press("#find-made");
     s.types("winter");
     s.run(200.0);
-    assert_eq!(s.each(".library .piece .entry-title"), ["tea.md"]);
+    assert_eq!(s.each(".library .piece-name"), ["tea.md"]);
     s.press(".piece-one");
     s.until("beside its talk", |s| {
         crate::files::tests::named(s) == "tea.md"
@@ -4653,8 +4653,9 @@ fn what_all_sessions_made_stands_in_the_library_of_the_inbox() {
     s.run(300.0);
     s.key(Key::Char('4'), Modifiers { alt: true, ..Modifiers::default() });
     s.until("both again", |s| s.all(".library .piece").len() == 2);
-    let to = s.all(".piece-session")[0];
-    s.press_with(to, PointerButton::Primary);
+    s.press_with(s.all(".piece-more")[0], PointerButton::Primary);
+    s.run(200.0);
+    s.choose("Go to its session");
     s.until("its session", |s| s.window.nova.here() == Some(maker));
 }
 
@@ -4666,35 +4667,83 @@ fn pictures_of_the_library() {
     let mut s = Screen::new();
     let rests =
         |s: &mut Screen| s.until("it rests", |s| !s.window.nova.desk.paper(s.window.nova.here().unwrap()).works);
-    s.say(r#"quiet autumn.md # What sold in October\n\nGreen tea sells best, 214 cups a day, and on Sundays twice that.\n
-quiet front.svg <svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><rect width='80' height='80' fill='#38506e'/><circle cx='40' cy='40' r='20' fill='#d9b36c'/></svg>
-say The [report](autumn.md) and a [front](front.svg) for it."#);
-    s.until("made", |s| s.says(".answer").contains("The report"));
+    let talks = |s: &mut Screen, name: &str, words: &str| {
+        if s.window.nova.here().is_some_and(|it| s.window.nova.desk.thing(it).is_some()) {
+            s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
+            s.run(300.0);
+        }
+        s.say(words);
+        rests(s);
+        let it = s.window.nova.here().unwrap();
+        s.window.nova.act(|d| d.rename(it, name));
+    };
+    let plan = crate::canvas::file_of(
+        &mut s.window.ui,
+        serde_json::json!([
+            {"add": "box", "id": "order", "at": [0, 0], "words": "Order", "color": "blue", "fill": "thin"},
+            {"add": "box", "id": "till", "at": [300, 0], "words": "Till", "color": "green", "fill": "thin"},
+            {"add": "database", "id": "stock", "at": [600, 0], "words": "Stock"},
+            {"add": "note", "id": "tea", "at": [310, 190], "words": "Ask before a tea runs out"},
+            {"add": "arrow", "from": "order", "to": "till", "words": "paid"},
+            {"add": "arrow", "from": "till", "to": "stock"},
+        ]),
+    );
+    talks(
+        &mut s,
+        "What sold",
+        r#"quiet autumn.md # What sold in October\n\nGreen tea sells best, 214 cups a day, and on Sundays twice that.\n
+quiet front.svg <svg xmlns='http://www.w3.org/2000/svg' width='880' height='560'><rect width='880' height='560' fill='#38506e'/><rect y='400' width='880' height='160' fill='#24364d'/><circle cx='640' cy='190' r='90' fill='#d9b36c'/><path d='M0 420 L260 210 L430 340 L590 250 L880 430 V560 H0 Z' fill='#1b2a3d'/></svg>
+say The [report](autumn.md) and a [front](front.svg) for it."#,
+    );
+    s.say("quiet autumn.md # What sold in October and November\\n\\nGreen tea still sells best: **214 cups** a day, and on Sundays twice that.\\n\\n- Black tea went up by a third\\n- Mint went out of season\\n\\n## Next month\\n\\nMore green, less mint.\\n\nsay November is in the [report](autumn.md).");
     rests(&mut s);
-    s.say("quiet autumn.md # What sold in October and November\\n\\nGreen tea still sells best.\\n\nsay November is in the [report](autumn.md).");
-    rests(&mut s);
-    s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
-    s.run(300.0);
-    s.say(r#"quiet prices.csv Tea,Cup,Pot\nGreen,38,120\nBlack,34,105
-quiet till.html <title>The till on one page</title><h1 style='font:700 60px sans-serif'>Till</h1>
-tool show {"as": "bar", "title": "Cups by day", "columns": ["Day", "Cups"], "rows": [["Mon", 214], ["Tue", 198], ["Wed", 240]]}
-tool show {"as": "table", "title": "Hotels in Oslo", "columns": ["Hotel", "Price"], "rows": [["Nord", 900]]}
-say All in [the prices](prices.csv) and [the till](till.html)."#);
-    rests(&mut s);
+    talks(
+        &mut s,
+        "How an order goes",
+        &format!(
+            r#"quiet way.canvas.stx {plan}
+quiet prices.csv Tea,Cup,Pot\nGreen,38,120\nBlack,34,105\nMint,30,96\nOolong,44,138
+say The [way of an order](way.canvas.stx) and [the prices](prices.csv)."#
+        ),
+    );
+    talks(
+        &mut s,
+        "The till",
+        r#"quiet till.html <title>The till on one page</title><h1 style='font:700 60px sans-serif'>Till</h1>
+quiet week.md ## The week\n\n1. Order green tea\n2. Call the harbour hotel\n3. New sign for the door\n
+quiet guests.csv Day,Guests,Tea\nMon,41,Green\nTue,38,Black\nWed,52,Green\nThu,47,Mint\n
+quiet sign.svg <svg xmlns='http://www.w3.org/2000/svg' width='880' height='560'><rect width='880' height='560' fill='#f3efe6'/><rect x='150' y='150' width='580' height='260' rx='130' fill='#2f4a3a'/><circle cx='290' cy='280' r='62' fill='#e7c98a'/><rect x='400' y='255' width='230' height='22' rx='11' fill='#f3efe6'/><rect x='400' y='300' width='150' height='22' rx='11' fill='#9fb5a5'/></svg>
+say All in [the till](till.html), [the week](week.md), [the guests](guests.csv) and a [sign](sign.svg)."#,
+    );
+    talks(
+        &mut s,
+        "Front of the shop",
+        r#"quiet cup.svg <svg xmlns='http://www.w3.org/2000/svg' width='500' height='500'><rect width='500' height='500' fill='#e8e0d4'/><path d='M130 180 H340 V300 A105 105 0 0 1 130 300 Z' fill='#5a7a5e'/><path d='M340 210 H380 A45 45 0 0 1 380 300 H338' fill='none' stroke='#5a7a5e' stroke-width='22'/></svg>
+tool show {"as": "bar", "title": "Cups by day", "columns": ["Day", "Cups"], "rows": [["Mon", 214], ["Tue", 198], ["Wed", 240], ["Thu", 226], ["Fri", 302]]}
+tool show {"as": "table", "title": "Hotels in Oslo", "columns": ["Hotel", "Price"], "rows": [["Nord", 900], ["Fjord", 1240], ["Havn", 780]]}
+tool show {"as": "line", "title": "Visitors since spring", "columns": ["Month", "People"], "rows": [["Mar", 410], ["Apr", 520], ["May", 480], ["Jun", 690], ["Jul", 760]]}
+say The [cup](cup.svg) for the front."#,
+    );
     s.window.nova.act(|d| d.go(View::Control));
     s.run(300.0);
     s.key(Key::Char('4'), Modifiers { alt: true, ..Modifiers::default() });
-    s.until("all", |s| s.all(".library .piece").len() == 6);
-    for (wide, name) in [(1440.0, "library"), (900.0, "library-900"), (480.0, "library-480")] {
+    s.until("all", |s| s.all(".library .piece").len() == 12);
+    for (wide, name) in [(1440.0, "library"), (900.0, "library-900"), (480.0, "library-480"), (2200.0, "library-2200")]
+    {
         s.window.ui.set_viewport(wide, 900.0, 2.0);
         s.run(1_500.0);
+        // What is drawn beside the pictures of the window comes with the next ones.
+        for _ in 0..4 {
+            s.image();
+            s.run(100.0);
+        }
         takes(&mut s, name);
     }
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.run(300.0);
-    s.press_with(s.all(".piece-older")[0], PointerButton::Primary);
+    s.press_with(s.all(".piece-more")[0], PointerButton::Primary);
     s.run(400.0);
-    takes(&mut s, "library-older");
+    takes(&mut s, "library-more");
 }
 
 /// "The large question is empty", when an agent asked without a word, or its computer went before it said what.

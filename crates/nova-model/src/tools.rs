@@ -125,6 +125,9 @@ pub enum Want {
         effort: Option<String>,
         /// A folder, or the name of a project.
         project: Option<String>,
+        /// An existing worktree of this project, owned by the person.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
         /// Not a helper: nobody waits for what comes of it.
         #[serde(default)]
         alone: bool,
@@ -146,6 +149,8 @@ pub enum Want {
         /// The person asked to see it: it comes in front.
         #[serde(default)]
         asked: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        wake: bool,
     },
     /// Columns and rows, seen in one of five ways. The same data does for all of them.
     Show {
@@ -186,6 +191,9 @@ pub enum Want {
         /// For the main agent: these are the words for what the person makes of it, in place of the old ones.
         #[serde(default, rename = "as")]
         own: Option<Own>,
+        /// The last day on which it holds, when it ends by itself: `2027-01-10`.
+        #[serde(default)]
+        until: Option<String>,
     },
     Forget {
         what: String,
@@ -782,6 +790,41 @@ pub struct Memory {
     /// Both could not be true, and this one had to go.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over: Option<Box<Memory>>,
+    /// From then on it does not hold any more. No agent is told it then, and a search still finds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Ms>,
+    /// Nova put it to sleep then, as nobody needs it. No agent is told it, and a search still finds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asleep: Option<Ms>,
+    /// What came in and says so. The person kept it from there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letter: Option<Box<KeptFrom>>,
+}
+
+/// A talk of the Inbox, as it was when something was kept from it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptFrom {
+    pub talk: i64,
+    pub feed: String,
+    pub about: String,
+    pub who: String,
+}
+
+/// How often sessions were given what is remembered, in the last four weeks. Of what was forgotten nothing is said.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Given {
+    pub of: Vec<(MemoryId, u64)>,
+    pub days: Vec<GivenDay>,
+}
+
+/// All sentences of one folder together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GivenDay {
+    pub folder: Option<String>,
+    /// Of the person's calendar, counted from 1970.
+    pub day: i64,
+    pub agent: String,
+    pub times: u64,
 }
 
 /// Where a sentence comes from. Its words cannot tell whether to trust it, this can.
@@ -801,7 +844,24 @@ pub enum Came {
 impl Memory {
     pub fn new(id: MemoryId, text: String, folder: Option<String>, from: Option<ThingId>, now: Ms) -> Self {
         let (by, said, over, learned, came) = (None, None, None, false, Came::Here);
-        Self { id, rev: 0, text, folder, from, made: now, changed: now, used: now, by, said, learned, came, over }
+        Self {
+            id,
+            rev: 0,
+            text,
+            folder,
+            from,
+            made: now,
+            changed: now,
+            used: now,
+            by,
+            said,
+            learned,
+            came,
+            over,
+            until: None,
+            asleep: None,
+            letter: None,
+        }
     }
 
     /// Only the writer advances past the word they saw, even on a stopped clock.
@@ -832,6 +892,20 @@ impl Memory {
     /// Whether this is a later word than that.
     pub fn after(&self, other: &Self) -> bool {
         other.accepts(Some(self.changed), &self.text)
+    }
+
+    pub fn ended(&self, now: Ms) -> bool {
+        self.until.is_some_and(|until| until <= now)
+    }
+
+    /// It ended or sleeps: agents only find it.
+    pub fn rests(&self, now: Ms) -> bool {
+        self.asleep.is_some() || self.ended(now)
+    }
+
+    /// The person said it themselves, wrote it down or kept it. Nova takes none of that away by itself.
+    pub fn outright(&self) -> bool {
+        self.learned || self.from.is_none()
     }
 
     /// Whether agents hear it.

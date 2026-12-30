@@ -148,6 +148,9 @@ pub struct Fact {
     pub who: String,
     #[serde(default)]
     pub said: String,
+    /// From then on it does not hold any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Ms>,
 }
 
 /// What was put in order while nobody looked.
@@ -454,6 +457,8 @@ pub enum AskBrain {
     /// All that was learned, the newest first.
     Facts,
     Forget(i64),
+    /// The person says yes to this one. It is remembered from then on, and agents hear it.
+    Keep(i64),
     /// This was learned, and the person has seen it over the list.
     Told(i64),
     /// The person says whether a talk is worth their time. `always`: all that comes from who wrote it.

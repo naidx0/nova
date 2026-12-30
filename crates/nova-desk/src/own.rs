@@ -2,8 +2,17 @@
 //! way of what is remembered; the second each computer gathers from its own talks.
 
 use crate::{Asked, Desk, Host};
-use nova_model::{Act, Get, LIBRARY, MemoryId, Ms, Piece, Thing};
-use std::{cmp::Reverse, collections::HashSet};
+use nova_model::{
+    Act, Get, Given, GivenDay, ItemId, LIBRARY, Made, Memory, MemoryId, Ms, Piece, PieceId, Thing, ThingId,
+};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+    hash::{Hash, Hasher},
+};
+
+/// The last one of a part, and when it was made.
+pub(crate) type Last = (Ms, PieceId);
 
 impl Desk {
     /// Nova's role, or what the person always wants of it. Empty when there is none.
@@ -45,15 +54,145 @@ impl Desk {
         }
     }
 
+    /// How it stands there with what is remembered, as long as the numbers of that were not asked for.
+    fn given_lacks(&self, h: usize) -> Option<(usize, Ms)> {
+        let its = self.all::<Memory>().filter(|(_, at)| *at == h);
+        let now = its.fold((0, 0), |(n, last), (it, _)| (n + 1, last.max(it.used)));
+        let asked = || self.asked.values().any(|(at, asked)| *at == h && matches!(asked, Asked::Given));
+        (self.hosts[h].given_of != Some(now) && !asked()).then_some(now)
+    }
+
+    /// A session was given something since the numbers were asked for.
+    pub fn given_due(&self) -> bool {
+        self.own_here().into_iter().any(|h| self.given_lacks(h).is_some())
+    }
+
+    pub fn ask_given(&mut self) {
+        for h in self.own_here() {
+            if let Some(now) = self.given_lacks(h) {
+                self.hosts[h].given_of = Some(now);
+                self.ask(h, Asked::Given, Get::Given);
+            }
+        }
+    }
+
+    /// How often sessions were given each of these in the last four weeks, on all computers together.
+    pub fn times_given(&self) -> HashMap<MemoryId, u64> {
+        let mut all = HashMap::new();
+        for (id, times) in self.given_there().flat_map(|it| &it.of) {
+            *all.entry(*id).or_default() += times;
+        }
+        all
+    }
+
+    /// The same by folder, day and agent, as each computer counted it.
+    pub fn days_given(&self) -> impl Iterator<Item = &GivenDay> {
+        self.given_there().flat_map(|it| &it.days)
+    }
+
+    fn given_there(&self) -> impl Iterator<Item = &Given> {
+        self.hosts.iter().filter(|it| !it.room() && !it.over).filter_map(|it| it.given.as_ref())
+    }
+
+    /// The newest of it, as they are now. The older ones that are here stay, and are looked at once more.
+    pub(crate) fn library_came(&mut self, h: usize, all: Vec<Piece>) {
+        let host = &mut self.hosts[h];
+        let last = all.get(LIBRARY - 1).map(|it| (it.at, it.id));
+        let newest = host.library.as_ref().and_then(|it| it.first()).map(|it| it.at);
+        match last {
+            // It goes on where those begin that are here.
+            Some((at, _)) if newest.is_some_and(|it| it >= at) => host.library_again = last,
+            _ => (host.library_to, host.library_again) = (last, None),
+        }
+        self.library_between(h, Ms::MAX, last, all);
+    }
+
+    /// Of what was made between these two there is this and nothing else.
+    fn library_between(&mut self, h: usize, from: Ms, last: Option<Last>, all: Vec<Piece>) {
+        let first = self.hosts[h].library.is_none();
+        let had = self.hosts[h].library.take().unwrap_or_default();
+        let has: HashSet<_> = all.iter().map(|it| it.id).collect();
+        let (was, stays): (Vec<_>, Vec<_>) = had
+            .into_iter()
+            .partition(|it| has.contains(&it.id) || it.at < from && last.is_none_or(|last| it.at > last.0));
+        self.library_rev += u64::from(first || was != all);
+        let (mut now, older): (Vec<_>, Vec<_>) = stays.into_iter().partition(|it| it.at >= from);
+        now.extend(all);
+        now.extend(older);
+        now.sort_by_key(|it| Reverse(it.at));
+        self.hosts[h].library = Some(now);
+    }
+
+    /// Some of the older ones are not here, or were not looked at since the newest came.
+    pub fn library_goes_on(&self) -> bool {
+        self.own_here().into_iter().any(|h| self.library_next(h).is_some())
+    }
+
+    fn library_next(&self, h: usize) -> Option<Last> {
+        let asked = |it: &(usize, Asked)| it.0 == h && matches!(it.1, Asked::Library | Asked::LibraryAfter(_));
+        let next = self.hosts[h].library_to.or(self.hosts[h].library_again);
+        next.filter(|_| !self.asked.values().any(asked))
+    }
+
+    /// The next ones after what is here.
+    pub fn ask_older_library(&mut self) {
+        for h in self.own_here() {
+            if let Some(after) = self.library_next(h) {
+                self.ask(h, Asked::LibraryAfter(after), Get::LibraryAfter(after.0, after.1));
+            }
+        }
+    }
+
+    /// Nothing: that computer cannot say more, and it is done without.
+    pub(crate) fn older_library_came(&mut self, h: usize, after: Last, all: Option<Vec<Piece>>) {
+        let host = &mut self.hosts[h];
+        let last = all.iter().flatten().last().filter(|_| all.iter().flatten().count() >= LIBRARY);
+        let last = last.map(|it| (it.at, it.id));
+        if host.library_to == Some(after) {
+            host.library_to = last;
+            self.library_rev += 1;
+        } else if host.library_again == Some(after) {
+            host.library_again = last;
+        } else {
+            // Meanwhile the list began anew.
+            return;
+        }
+        if let Some(all) = all {
+            self.library_between(h, after.0, last, all);
+        }
+    }
+
+    /// Of what is older than this, some computer has more than is here. Nothing: all of it is here.
+    pub fn library_from(&self) -> Option<Ms> {
+        self.own_here().into_iter().filter_map(|h| self.hosts[h].library_to).map(|it| it.0).max()
+    }
+
     /// The newest first, of all computers of the person, with which one it lies on. Of one that is away what another one
-    /// knows of it.
+    /// knows of it. Code is left out.
     pub fn library(&self) -> Vec<(usize, &Piece)> {
         self.gathers(|host| host.library.as_deref().unwrap_or_default())
     }
 
+    /// Another number when any of it can be different. To look for something in thousands takes a while.
+    pub fn library_state(&self) -> u64 {
+        let mut hash = std::hash::DefaultHasher::new();
+        self.library_rev.hash(&mut hash);
+        for host in &self.hosts {
+            (host.id, host.room(), host.over, host.listed(), host.library_of.is_some()).hash(&mut hash);
+        }
+        self.projects().iter().for_each(|it| (it.id, it.name).hash(&mut hash));
+        hash.finish()
+    }
+
     /// Every computer that is here has said what was made there. Before that nobody can say that it is nothing.
     pub fn knows_library(&self) -> bool {
-        self.own_here().into_iter().all(|h| self.hosts[h].library.is_some())
+        self.library_waits().is_none()
+    }
+
+    /// The first one that has not said yet what was made there, by its name.
+    pub fn library_waits(&self) -> Option<&str> {
+        let waits = self.own_here().into_iter().find(|h| self.hosts[*h].library.is_none());
+        waits.map(|h| &*self.hosts[h].name)
     }
 
     fn gathers<'a>(&'a self, of: impl Fn(&'a Host) -> &'a [Piece]) -> Vec<(usize, &'a Piece)> {
@@ -64,7 +203,7 @@ impl Desk {
             .collect();
         let mut all = vec![];
         for (h, host) in own() {
-            for it in of(host) {
+            for it in of(host).iter().filter(|it| !matches!(&it.is, Made::File(url) if crate::words::is_code(url))) {
                 match &it.on {
                     None => all.push((h, it)),
                     Some((on, _)) if there.contains(on) => {}
@@ -77,13 +216,24 @@ impl Desk {
         all
     }
 
-    /// The person typed this to find something. What a window has is only the newest of it.
+    /// The person typed this to find something. Only its computer knows the words in a file.
     pub fn find_made(&mut self, words: &str) {
         for h in self.own_here() {
-            let all = self.hosts[h].library.as_ref().map_or(0, Vec::len);
-            if !words.trim().is_empty() && all >= LIBRARY && self.hosts[h].found.0 != words {
+            if !words.trim().is_empty() && self.hosts[h].found.0 != words {
                 self.ask(h, Asked::Made(words.into()), Get::Made(words.into()));
             }
+        }
+    }
+
+    /// Something that an agent only showed in its talk, for its small picture.
+    pub fn showed(&self, item: ItemId) -> Option<&str> {
+        self.showed.iter().find(|it| it.0 == item).map(|it| it.1.as_str())
+    }
+
+    /// It came in sight. A computer that does not know it, or is away, is not asked for ever.
+    pub fn ask_showed(&mut self, thing: ThingId, id: ItemId) {
+        if let Some(h) = self.host_of(thing.0).filter(|_| self.showed(id).is_none() && self.asks_showed.insert(id)) {
+            self.ask(h, Asked::Showed(id), Get::Showed { thing, id });
         }
     }
 

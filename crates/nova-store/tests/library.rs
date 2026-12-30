@@ -192,6 +192,61 @@ fn another_computer_hears_of_each_change_once() {
     assert!(there.write(Keep::Soon, |w| w.same("")).unwrap().0.is_empty());
 }
 
+/// The person looks for it by what is in the file, by its name or by its talk, and by several of these together. An agent
+/// finds it by what is said of it.
+#[test]
+fn the_person_finds_a_file_by_the_words_in_it_and_by_its_talk() {
+    let (_folder, mut store) = place();
+    let talk = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Thread { pick: None }, "Hotels".into(), 1);
+    store.write(Keep::Soon, |w| w.put_thing(talk.clone())).unwrap();
+    makes(&mut store, "a", &Piece { thing: talk.id, ..new("oslo.md", "Three nights", DAY) });
+    makes(&mut store, "b", &new("tea.md", "What sold", 2 * DAY));
+    let unread = |store: &Store| store.finder().unwrap().unread(10).unwrap();
+    assert_eq!(unread(&store), [at_shop("tea.md"), at_shop("oslo.md")]);
+    store.write(Keep::Soon, |w| w.reads(&at_shop("oslo.md"), "Near the harbour, with breakfast")).unwrap();
+    store.write(Keep::Soon, |w| w.reads(&at_shop("tea.md"), "")).unwrap();
+    assert!(unread(&store).is_empty());
+    let looks = |store: &Store, words: &str| {
+        let all = store.finder().unwrap().searches_made(words, NOVA, 10).unwrap();
+        all.into_iter().map(|it| it.name).collect::<Vec<_>>()
+    };
+    for words in ["harbour", "BREAK", "hotels", "hotels harb", "oslo breakfast", "nights hotel"] {
+        assert_eq!(looks(&store, words), ["oslo.md"], "{words}");
+    }
+    assert_eq!((looks(&store, "md").len(), looks(&store, "harbour sold").len(), looks(&store, "").len()), (2, 0, 0));
+    // A word of a script whose vowels are signs of their own.
+    makes(&mut store, "c", &new("हिन्दी चाय.md", "", 3 * DAY));
+    assert_eq!(
+        (looks(&store, "हिन्दी"), looks(&store, "harbour")),
+        (vec!["हिन्दी चाय.md".to_owned()], vec!["oslo.md".to_owned()])
+    );
+    assert!(finds(&store, "harbour").is_empty(), "an agent hears nothing of what is in it");
+}
+
+/// In parts, each once and in the order of the whole, also when many are of one moment and one of them is gone.
+#[test]
+fn what_is_more_than_a_window_gets_at_once_comes_in_parts() {
+    let (_folder, mut store) = place();
+    for n in 0..70 {
+        makes(&mut store, &n.to_string(), &new(&format!("sheet {n}.md"), "", n / 20));
+    }
+    let ids = |all: &[Piece]| all.iter().map(|it| (it.at, it.id)).collect::<Vec<_>>();
+    let whole = ids(&all(&store));
+    let mut parts = ids(&store.finder().unwrap().library(NOVA, 15).unwrap());
+    assert_eq!(parts.len(), 15);
+    loop {
+        let next = ids(&store.finder().unwrap().library_after(NOVA, *parts.last().unwrap(), 15).unwrap());
+        if next.is_empty() {
+            break;
+        }
+        parts.extend(next);
+    }
+    assert_eq!(parts, whole);
+    let gone = all(&store)[14].clone();
+    store.write(Keep::Soon, |w| w.lies(&at_shop(&gone.name), false)).unwrap();
+    assert_eq!(ids(&store.finder().unwrap().library_after(NOVA, (gone.at, gone.id), 15).unwrap()), whole[15..30]);
+}
+
 /// Every Nova so far wrote down what a turn made, and in any talk, not only one of Nova.
 #[test]
 fn what_was_made_before_is_known_from_the_talks() {

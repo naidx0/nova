@@ -19,7 +19,7 @@ pub const AWAY: &str = "Nova's engine is not answering. What you send waits here
 /// It answers, and this computer may not use it, or no longer.
 pub const NO_ENTRY: &str = "The other computer did not let you in. Ask for a new code.";
 
-/// So many of what was made a window has at once. Of more it asks for what holds some words.
+/// So many of what was made a window gets at once. It asks for the next ones when somebody comes near the end of them.
 pub const LIBRARY: usize = 200;
 
 /// What a window sends.
@@ -455,6 +455,16 @@ pub enum Get {
     Library,
     /// Of that what holds these words, the newest first. Only for the owner.
     Made(String),
+    /// As many as come after this one, which was made then: by now it may be gone, or made again. Only for the owner.
+    LibraryAfter(Ms, PieceId),
+    /// How often sessions were given what is remembered, in the last four weeks. Only for the owner.
+    Given,
+    /// The words of something that an agent only showed in its talk, or their beginning: for its small picture. The answer is
+    /// `Got::Shared`. Only for the owner.
+    Showed {
+        thing: ThingId,
+        id: ItemId,
+    },
     /// What changed there after this, the first change first, also what is gone: for another computer of the person, whose
     /// agents find it too. Nothing that came from elsewhere. Only for the owner.
     MadeSince(Ms),
@@ -520,6 +530,10 @@ pub enum Get {
     },
     /// Everything that came in. Only for the owner.
     Inbox(crate::brain::AskBrain),
+    /// When something came into what is remembered. Only for the owner.
+    Moments(crate::AskMoments),
+    /// Whether Nova puts what it remembers in order at night.
+    Tidies,
     /// Nova's own command for this terminal, one line. The host types it once the shell stands at its prompt and says as
     /// `Down::Does` how it goes, also when no window looks. Asked again with the same `id` it runs once. Only a window of this
     /// computer's person may.
@@ -620,6 +634,7 @@ pub enum Got {
     Takes(Vec<Takes>),
     /// The newest first.
     Library(Vec<Piece>),
+    Given(crate::Given),
     /// The last change of that computer that this one knows.
     Shelved(Ms),
     /// Where the file lies on that computer, once all of it is there.
@@ -631,6 +646,8 @@ pub enum Got {
         over: bool,
     },
     Inbox(crate::brain::GotBrain),
+    Moments(Vec<crate::Moment>),
+    Tidies(bool),
     Hops {
         hops: Vec<Hop>,
         /// There are some before these.

@@ -5,7 +5,7 @@
 //! A run may read. What goes further is asked of the person first, by the agent's own program (`guarded`) and here, by
 //! the tools that a run and its helpers do not have. See `alone`.
 
-mod clock;
+pub mod clock;
 
 use crate::{
     By, Host,

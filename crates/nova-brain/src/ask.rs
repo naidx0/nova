@@ -28,7 +28,7 @@ pub const GUIDE: &str = "\
 talks(id, source, kind, title, who, line, at, many, state, waits, bulk, until, url, session, topic)
   kind: mail, message, meeting, agent, service. state: new, seen, later, done. waits = 1: somebody whom the person knows asks them something.
 entries(id, talk, source, person, who, mine, at, text): each message. mine = 1: the person wrote it.
-people(id, one, name, handle): e.person = p.id; `one` is the same for all addresses of one person. facts(id, text, talk, at). sources(source, kind, name, looked).
+people(id, one, name, handle): e.person = p.id; `one` is the same for all addresses of one person. facts(id, text, talk, at, until: over then). sources(source, kind, name, looked).
 found(entry, talk): the messages with all of `words` in their text, sender or title, when you give words. Join it.
 Times are ms: datetime(at/1000,'unixepoch','localtime'), and now is unixepoch()*1000.
 SELECT t.id, t.title, t.who FROM talks t WHERE t.waits = 1 AND t.state IN ('new','seen') ORDER BY t.at LIMIT 20
@@ -58,7 +58,7 @@ CREATE TEMP VIEW ~entries AS SELECT e.id, e.talk, e.feed AS source, e.person, (S
     AND (f.kind <> 'agent' OR ~IN((SELECT t.space FROM main.talks t WHERE t.id = e.talk)));
 CREATE TEMP VIEW ~people AS SELECT p.id, coalesce(p.same, p.id) AS one, p.name, p.handle FROM main.people p
     WHERE EXISTS (SELECT 1 FROM ~entries e WHERE e.person = p.id);
-CREATE TEMP VIEW ~facts AS SELECT a.id, a.text, a.talk, a.at FROM main.facts a WHERE a.talk IN (SELECT t.id FROM ~talks t WHERE t.id = a.talk);
+CREATE TEMP VIEW ~facts AS SELECT a.id, a.text, a.talk, a.at, a.until FROM main.facts a WHERE a.talk IN (SELECT t.id FROM ~talks t WHERE t.id = a.talk);
 CREATE TEMP VIEW sources AS SELECT * FROM ~sources;
 CREATE TEMP VIEW talks AS SELECT * FROM ~talks;
 CREATE TEMP VIEW entries AS SELECT * FROM ~entries;

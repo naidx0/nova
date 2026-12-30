@@ -39,6 +39,10 @@ pub(crate) struct Works {
 }
 
 impl Works {
+    pub fn none(&self) -> bool {
+        self.all.is_empty()
+    }
+
     pub fn hear(&mut self, rows: &[Row]) {
         let none = self.all.is_empty();
         for row in rows {

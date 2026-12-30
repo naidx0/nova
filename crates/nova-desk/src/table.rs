@@ -102,6 +102,31 @@ impl Sifted {
     }
 }
 
+/// In which order the things in the Library stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MadeBy {
+    Name,
+    Type,
+    /// Also what an older window makes of one that it does not know.
+    #[default]
+    #[serde(other)]
+    Newest,
+}
+
+/// As what one sees that which Nova knows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryAs {
+    Words,
+    /// How often sessions were given it.
+    Use,
+    /// Also what an older window makes of one that it does not know.
+    #[default]
+    #[serde(other)]
+    Picture,
+}
+
 /// How the person made it. Nothing is as wide as it comes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -195,7 +220,7 @@ pub struct Part<'a, T> {
 pub const NEEDS: &str = "Needs you";
 
 /// Letters and digits as one reads them. Two names that differ only in how large they are written stand together.
-fn reads(a: &str, b: &str) -> Ordering {
+pub fn reads(a: &str, b: &str) -> Ordering {
     let low = |it: &'_ str| it.chars().flat_map(char::to_lowercase).collect::<String>();
     // Most differ in their first letter, and nothing has to be made for that.
     match (a.bytes().next(), b.bytes().next()) {
@@ -211,7 +236,10 @@ pub fn day_of(at: Ms, ahead: Ms) -> Ms {
     (at + ahead).div_euclid(DAY)
 }
 
-fn day(at: Ms, now: Ms, ahead: Ms) -> &'static str {
+/// Which of these it was: these are all there are.
+pub const DAYS: [&str; 4] = ["Today", "Yesterday", "This week", "Earlier"];
+
+pub fn day(at: Ms, now: Ms, ahead: Ms) -> &'static str {
     match day_of(now, ahead) - day_of(at, ahead) {
         ..=0 => "Today",
         1 => "Yesterday",

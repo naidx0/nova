@@ -10,6 +10,7 @@ use std::{
 
 use nova_desk::connected::Row;
 use nova_desk::settings::{may, ways as choices};
+use nova_desk::table::MemoryAs;
 use nova_desk::words::{self, came};
 use nova_desk::{Reach, Sign, View, services};
 use nova_model::{
@@ -21,7 +22,7 @@ use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, ui};
 
 use super::row::{self, Entry, Item, field, id_of, switch, undo_just, way, ways, ways_more};
 use super::{
-    At, Field, List, Only, Page, What, change, connect, library as made, memory, now, open, own, visit, write,
+    At, Field, List, Only, Page, What, change, connect, library as made, memory, now, open, own, panels, visit, write,
 };
 use crate::clock;
 use crate::float::{Under, asks};
@@ -169,17 +170,22 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: bool
     )
 }
 
-/// In the Inbox: what Nova decides by itself, what it knows and what it may do.
+/// In the Inbox: what Nova knows, and in words also what it decides by itself and may do.
 pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let d = &nova.desk;
+    let by = d.memory_as();
     let on = d
         .own_computers()
         .into_iter()
         .filter_map(|(at, it)| Some((at, it.name.to_owned(), d.rights_at(at).filter(|_| it.reach == Reach::Here)?)));
     ui!(retain doc, at =>
         <div class="nova-about">
+            <div>{|doc: &mut Document, at| memory::head(doc, at, nova, page)}</div>
+            if by == MemoryAs::Use { <div>{|doc: &mut Document, at| panels::uses(doc, at, nova)}</div> } else {
             <div>{|doc: &mut Document, at| super::came::knows(doc, at, nova)}</div>
-            <section aria-label={KNOWS}><h3 class="head centre-head">{KNOWS}</h3><div>{|doc: &mut Document, at| memory::draw(doc, at, nova, page)}</div></section>
+            <section aria-label={KNOWS}>if by == MemoryAs::Words { <h3 class="head centre-head">{KNOWS}</h3> }<div>{|doc: &mut Document, at| memory::draw(doc, at, nova, page)}</div></section>
+            }
+            if by == MemoryAs::Words {
             <section aria-label={RULES}>
                 <h3 class="head centre-head">{RULES}</h3>
                 for it in d.rules(), key = it.id.to_string() { <div>{|doc: &mut Document, at| rule(doc, at, nova, page, it)}</div> }
@@ -204,6 +210,7 @@ pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
                     })}</div>
                 }
             </section>
+            }
         </div>
     )
 }
