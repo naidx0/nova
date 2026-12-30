@@ -54,9 +54,6 @@ pub struct Model {
     pub retires: String,
     /// "at its limit until 14:00". Nothing: as far as one knows it answers.
     pub full: String,
-    /// What its maker calls it, and what its program says of its room: `ModelInfo::own_name` and `remark`.
-    pub own: Option<String>,
-    pub remark: String,
 }
 
 /// A program that is there, with all that it offers.
@@ -76,16 +73,14 @@ pub struct Provider {
     pub does: Option<(&'static str, Way)>,
 }
 
-/// Who answers here now, on top of the list.
+/// The model that a chat has although the list has no line of it: it has gone, or nobody knows the list yet.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Now {
+pub struct Unlisted {
     /// What a `Pick` holds, for its sign.
     pub agent: String,
     pub name: String,
     pub effort: String,
-    /// Where it runs: "Claude Code", or "OMP, ChatGPT".
-    pub whose: String,
-    /// Why it would not answer. Empty: nothing is in the way.
+    /// Why it would not answer. Empty: nothing is known to be in the way.
     pub says: String,
 }
 
@@ -120,8 +115,8 @@ pub struct Choosing {
     pub waits: bool,
     /// Why the person is asked, when it was not they who opened it.
     pub asks: Option<String>,
-    /// Nothing: nobody was chosen yet.
-    pub now: Option<Now>,
+    /// The one that the chat has, where it is none of `all`.
+    pub unlisted: Option<Unlisted>,
     /// Why there is no list, where that is not because nobody is there.
     pub lacks: Option<String>,
     /// Which agents there are is still to come.
@@ -147,7 +142,8 @@ pub struct Choosing {
     pub(crate) compared: Vec<usize>,
     /// How long ago each was used, of those that were.
     used: Vec<Option<usize>>,
-    /// The last ones that got a message here, with the effort that they had, without the one of now.
+    /// The one that was chosen when the list opened, and then the last ones that got a message here, with the effort that
+    /// they had.
     last: Vec<(usize, usize)>,
     /// The account in use, of each program that has several.
     pub providers: Vec<Provider>,
@@ -166,10 +162,8 @@ pub struct Choosing {
 /// What stands in the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InList {
-    /// Who answers now.
-    Now,
-    /// The same model in another agent.
-    Same(usize),
+    /// The model that the chat has, which has no line of its own.
+    Unlisted,
     /// The way to the agents that are not here.
     Add,
     /// A computer that is away, by the first of its agents.
@@ -191,11 +185,7 @@ pub enum InList {
 pub fn models(agents: &[AgentInfo]) -> Vec<Model> {
     let mut all = vec![];
     for agent in agents {
-        let model = |id: Option<String>,
-                     name: &str,
-                     efforts: &[String],
-                     usual: Option<&String>,
-                     it: Option<&ModelInfo>| Model {
+        let model = |id: Option<String>, name: &str, efforts: &[String], usual: Option<&String>| Model {
             agent: agent.name.clone(),
             program: agent.label.clone(),
             signed_in: agent.version.is_some() && agent.signed_in != Some(false),
@@ -205,13 +195,9 @@ pub fn models(agents: &[AgentInfo]) -> Vec<Model> {
             usual: usual.and_then(|it| efforts.iter().position(|effort| effort == it)).unwrap_or(efforts.len() / 2),
             retires: String::new(),
             full: String::new(),
-            own: it.and_then(ModelInfo::own_name).map(Into::into),
-            remark: it.map_or("", ModelInfo::remark).into(),
         };
-        all.extend(agent.models.is_empty().then(|| model(None, "", &[], None, None)));
-        all.extend(
-            agent.models.iter().map(|m| model(Some(m.id.clone()), &m.label, &m.efforts, m.usual.as_ref(), Some(m))),
-        );
+        all.extend(agent.models.is_empty().then(|| model(None, "", &[], None)));
+        all.extend(agent.models.iter().map(|m| model(Some(m.id.clone()), &m.label, &m.efforts, m.usual.as_ref())));
     }
     all
 }
@@ -237,7 +223,7 @@ impl Provider {
 
 impl InList {
     pub fn model(self) -> Option<usize> {
-        if let Self::Model(i) | Self::Last(i) | Self::Same(i) = self { Some(i) } else { None }
+        if let Self::Model(i) | Self::Last(i) = self { Some(i) } else { None }
     }
 }
 
@@ -350,9 +336,8 @@ impl Choosing {
     pub fn at(&self) -> Option<InList> {
         let rows = self.rows();
         let of = |i: usize| rows.iter().copied().find(|row| row.model() == Some(i));
-        let now = || rows.first().copied().filter(|it| self.lit.is_none() && *it == InList::Now);
         let lit = || of(self.lit.or(self.chosen)?);
-        self.on.filter(|on| rows.contains(on)).or_else(now).or_else(lit)
+        self.on.filter(|on| rows.contains(on)).or_else(lit)
     }
 
     pub fn rows(&self) -> Vec<InList> {
@@ -385,12 +370,10 @@ impl Choosing {
             }
         };
         let mut rows = vec![];
-        if !finds {
-            rows.extend(self.now.is_some().then_some(InList::Now));
-            rows.extend(self.same().into_iter().map(InList::Same));
-        }
-        if !finds && !self.last.is_empty() {
+        let unlisted = self.unlisted.as_ref().filter(|_| self.chosen.is_none()).map(|_| InList::Unlisted);
+        if !finds && (unlisted.is_some() || !self.last.is_empty()) {
             rows.push(InList::Head(g.stars + 1));
+            rows.extend(unlisted);
             rows.extend(self.last.iter().map(|it| InList::Last(it.0)));
         }
         groups.iter().filter(|all| g.of[all[0]] == g.stars).for_each(|all| put(&mut rows, all, true));
@@ -498,72 +481,22 @@ impl Choosing {
         if self.all.iter().enumerate().any(same) { format!("{title}, {}", m.program) } else { title.into() }
     }
 
-    /// The model of now in the other agents that would answer, one for each. It is the same only where the name of its maker is
-    /// the same to the letter.
-    pub fn same(&self) -> Vec<usize> {
-        let Some(is) = self.chosen.map(|i| &self.all[i]) else { return vec![] };
-        let is_same = |m: &Model| m.own.is_some() && m.own == is.own && m.signed_in && m.full.is_empty();
-        let mut ways: Vec<usize> = vec![];
-        for (n, it) in self.providers.iter().enumerate().filter(|(_, it)| it.usable && it.agent != is.agent) {
-            let own = (0..self.all.len()).filter(|i| self.all[*i].agent == it.agent && is_same(&self.all[*i]));
-            // The same room first, then a plan before what one pays by use, then in the order of the agent.
-            let best = own.min_by_key(|i| {
-                (
-                    self.all[*i].remark != is.remark,
-                    known::pays_at(self.all[*i].id.as_deref().unwrap_or_default(), &self.all[*i].name),
-                    *i,
-                )
-            });
-            debug_assert!(best.is_none_or(|i| self.provider_of(i) == Some(n)));
-            ways.extend(best);
-        }
-        ways
-    }
-
-    /// Where it runs, as one calls it: with its gateway, as several of them can have the same one.
-    pub fn way(&self, i: usize) -> String {
-        let (m, gateway) = (&self.all[i], parts(&self.all[i].name).0);
-        if gateway.is_empty() { m.program.clone() } else { format!("{}, {gateway}", m.program) }
-    }
-
-    /// What one has to know of the room there before one goes on with a long talk. Empty: it is the same as now.
-    pub fn room_there(&self, i: usize) -> String {
-        let is = self.chosen.map_or("", |now| &self.all[now].remark);
-        let there = &self.all[i].remark;
-        match (is, &**there) {
-            _ if is == there => String::new(),
-            ("", there) => format!("{} memory", there.to_uppercase()),
-            // Not every program says how much it has.
-            (is, "") => format!("maybe less than {} memory", is.to_uppercase()),
-            (_, there) => format!("{} memory", there.to_uppercase()),
-        }
-    }
-
-    /// The step that a line of the ones used last takes with it.
+    /// The step that a line of the ones used last says and takes with it. The chosen one goes with the slider.
     pub fn effort_of_last(&self, i: usize) -> Option<usize> {
-        self.last.iter().find(|it| it.0 == i).map(|it| it.1).filter(|step| *step < self.all[i].efforts.len())
+        let step = |it: &(usize, usize)| if self.chosen == Some(i) { self.effort } else { it.1 };
+        self.last.iter().find(|it| it.0 == i).map(step).filter(|step| *step < self.all[i].efforts.len())
     }
 
     /// What is in the way of one, or will be.
     pub fn note(&self, i: usize) -> &str {
         let m = &self.all[i];
-        if m.full.is_empty() { &m.retires } else { &m.full }
-    }
-
-    /// The line on top follows each choice.
-    fn says_now(&mut self) {
-        let Some(i) = self.chosen else { return };
-        let m = &self.all[i];
-        let says = if m.signed_in { self.note(i) } else { "not signed in" };
-        // Of several accounts one says which.
-        let own = self.provider_of(i).map(|n| self.providers[n].named()).filter(|_| parts(&m.name).0.is_empty());
-        self.now = Some(Now {
-            agent: m.agent.clone(),
-            name: parts(&m.name).1.into(),
-            effort: m.efforts.get(self.effort).map(|it| words::effort(it)).unwrap_or_default(),
-            whose: own.unwrap_or_else(|| self.way(i)),
-            says: says.into(),
-        });
+        if !m.signed_in {
+            "not signed in"
+        } else if m.full.is_empty() {
+            &m.retires
+        } else {
+            &m.full
+        }
     }
 
     pub fn efforts(&self) -> &[String] {
@@ -581,7 +514,6 @@ impl Choosing {
         let same = self.efforts().iter().position(|e| Some(e) == step.as_ref());
         self.effort = same.unwrap_or(self.effort.min(self.efforts().len().saturating_sub(1)));
         self.keeps();
-        self.says_now();
     }
 
     fn pick(&self) -> Option<Pick> {
@@ -890,7 +822,7 @@ impl Desk {
     }
 
     /// What the top of the list says of one that has no line in it.
-    fn now_without_line(&self, thing: ThingId, pick: &Pick) -> Now {
+    fn without_line(&self, thing: ThingId, pick: &Pick) -> Unlisted {
         let agent = self.agents_for(thing).iter().find(|it| it.name == pick.agent);
         let (name, effort) = self.pick_said(thing, Some(pick.clone()));
         let says = match (agent, self.agents(thing)) {
@@ -902,8 +834,7 @@ impl Desk {
         };
         let says =
             if self.models_on(thing) == Some(self.home()) { says } else { says.replace("on this computer", "there") };
-        let whose = agent.map_or_else(|| self.maker(of_account(&pick.agent).0), |it| it.label.clone());
-        Now { agent: pick.agent.clone(), name, effort, whose, says }
+        Unlisted { agent: pick.agent.clone(), name, effort, says }
     }
 
     /// Who got the last messages of the person on this computer, each once with its last effort. What was written down here
@@ -962,15 +893,21 @@ impl Desk {
                 m.efforts.iter().position(|e| Some(e) == effort).unwrap_or(m.usual)
             })
             .collect::<Vec<usize>>();
+        let unlisted = has.as_ref().filter(|_| chosen.is_none()).map(|it| self.without_line(thing, it));
         // Where all of them stand in sight anyway they need no lines of their own.
         let many = all.iter().filter(|m| m.signed_in).count() > FEW + 1;
-        let mut last: Vec<usize> = (0..all.len()).filter(|i| many && all[*i].signed_in && used[*i].is_some()).collect();
-        last.retain(|i| chosen != Some(*i));
-        last.sort_by_key(|i| used[*i]);
-        last.truncate(LAST);
-        let last = last.into_iter().map(|i| (i, compared[i])).collect();
+        let stands = |i: &usize| chosen == Some(*i) || all[*i].signed_in && used[*i].is_some();
+        let mut last: Vec<usize> = (0..all.len()).filter(|i| many && stands(i)).collect();
+        // First the one of this chat, which stays there whatever is chosen meanwhile.
+        last.sort_by_key(|i| (chosen != Some(*i), used[*i]));
+        last.truncate(LAST - usize::from(unlisted.is_some()));
+        // Alone, over a list that shows it anyway, the one of now says nothing.
+        if all.iter().filter(|m| m.signed_in).count() <= LONG && last.iter().all(|i| chosen == Some(*i)) {
+            last.clear();
+        }
+        let last = last.into_iter().map(|i| (i, if chosen == Some(i) { effort } else { compared[i] })).collect();
         let (providers, asks) = (self.providers_in(thing), self.who_should(thing));
-        let (now, lacks) = (has.as_ref().map(|it| self.now_without_line(thing, it)), self.lacks_list(thing));
+        let lacks = self.lacks_list(thing);
         let known = self.agents_at(h);
         let more_agents = h == self.home()
             && known.is_some_and(|all| {
@@ -982,7 +919,7 @@ impl Desk {
             thing,
             waits,
             asks,
-            now,
+            unlisted,
             lacks,
             waits_for_list,
             more_agents,
@@ -1001,7 +938,6 @@ impl Desk {
         let first = || new.providers.iter().position(|it| it.usable);
         new.open = chosen.and_then(|i| new.provider_of(i)).or_else(first);
         new.keeps();
-        new.says_now();
         self.choosing = Some(new);
         self.show(Show::Models);
     }
@@ -1130,7 +1066,6 @@ impl Desk {
         self.with_choice(|c| {
             c.choose(i);
             c.effort = step.unwrap_or(c.effort);
-            c.says_now();
         });
         // Its session stands still because it has none that answers: with this one the engine goes on.
         let Some((id, pick)) = self.choosing.as_ref().filter(|c| !c.waits).and_then(|c| Some((c.thing, c.pick()?)))
@@ -1151,7 +1086,6 @@ impl Desk {
     pub fn take_effort(&mut self, step: usize) {
         self.with_choice(|c| {
             c.effort = step.min(c.efforts().len().saturating_sub(1));
-            c.says_now();
         });
     }
 

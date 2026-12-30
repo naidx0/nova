@@ -494,8 +494,7 @@ mod tests {
         s.window.nova.act(|d| d.take_model(sol));
         s.run(400.0);
         assert_eq!(s.says(".model-row.on .model-index"), "46");
-        // On top is what answers now, and then the first of the list.
-        assert_eq!(s.each(".model-index")[..2], ["46", "88"]);
+        assert_eq!(s.each(".model-index")[0], "88");
         let [left, top, width, height] = s.rect(s.one(".slider"));
         let (y, pointer, mods, button) =
             (top + height / 2.0, Pointer::default(), Modifiers::default(), PointerButton::Primary);
@@ -669,7 +668,7 @@ mod tests {
         s.run(48.0);
         assert_eq!((s.says(".model-row.on .models-name"), s.says(".hard-name")), ("Haiku 5.5".into(), "Low".into()));
         assert_eq!(s.says(".model-row.on .models-new"), "Use for new chats", "new chats begin with Opus");
-        let name = s.one(".models-is .models-name");
+        let name = s.one(".model-row.on .models-name");
         assert!(
             s.window.ui.scroll_size(name).w <= s.window.ui.box_size(name).w + 0.5,
             "beside the press its name is cut"

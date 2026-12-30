@@ -875,16 +875,10 @@ fn choosing(desk: &Desk) -> Option<Value> {
                 json!({"group":it.group_of_provider(n), "more":it.providers[n].named(), "open":it.is_open(n)})
             }
             InList::Provider(n) => json!({"head":format!("{}, {}", it.providers[n].label, it.providers[n].says)}),
-            InList::Now => {
-                let now = it.now.as_ref()?;
-                let all = [now.name.as_str(), &now.whose, &now.says];
-                let says: Vec<_> = all.into_iter().filter(|it| !it.is_empty()).collect();
-                json!({"head":format!("Now: {}", says.join(", "))})
-            }
-            InList::Same(n) => {
-                let says = ["The same in ".to_owned() + &it.way(n), it.room_there(n)];
-                let says: Vec<_> = says.into_iter().filter(|it| !it.is_empty()).collect();
-                json!({"n":n, "name":it.all[n].name, "title":says.join(", "), "on":false})
+            InList::Unlisted => {
+                let own = it.unlisted.as_ref()?;
+                let says: Vec<_> = [own.name.as_str(), &own.says].into_iter().filter(|it| !it.is_empty()).collect();
+                json!({"head":says.join(", ")})
             }
             InList::Add | InList::Away(_) | InList::Asleep(_) => return None,
             InList::Last(n) => {

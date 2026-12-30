@@ -1209,29 +1209,17 @@ a.named:hover { background: var(--pressed); }
 /* Also in the small window over other programs it ends under the bar. */
 .models.short .models-all { max-height: min(272px, calc(100vh - 260px)); }
 .models-part { flex: none; }
-/* Each provider is a line, and all of it is one list that scrolls. It keeps its height, so the field stays under the hands.
-   The line of the open one stays on top while one is among its models. */
-.lines .models-all { flex-basis: 400px; scroll-padding: 36px 0 20px; mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent); }
+/* Each provider is a line, and all of it is one list that scrolls. It ends where its last line ends. The line of the one
+   that is open or just closes stays on top while one is among its models. */
+.lines.waiting .models-all { flex-basis: 400px; }
+.lines .models-all { max-height: 400px; scroll-padding: 36px 0 20px; mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent); }
 .lines .models-its { padding-bottom: 8px; }
-.lines .models-provider.open { position: sticky; top: 0; z-index: 1; }
+.lines .models-provider { position: sticky; top: 0; z-index: 1; }
 .lines .models-its.covered { mask-image: linear-gradient(to bottom, transparent var(--covered), #000 calc(var(--covered) + 24px)); }
-/* Who answers now. Its second line is there with one way too, so that nothing below it moves. */
-.models-now { padding-bottom: 6px; }
-.models-all .models-is { gap: 0; height: 26px; padding: 0 0 0 10px; cursor: default; }
-.models-is > .models-name { flex: 0 1 auto; font: var(--name); color: var(--words); }
-.models-rest { flex: 1; }
+.models-all .models-unlisted { gap: 0; height: 26px; cursor: default; }
 .models-effort { flex: none; margin-left: 8px; color: var(--words3); }
 /* Beside the chart it is narrow. The slider says the effort, and its own line has the star. */
-.both .models-is:has(.models-new) :is(.models-effort, .model-star) { display: none; }
-.models-ways { display: flex; flex-wrap: wrap; gap: 4px; min-height: 26px; padding: 0 10px 0 36px; }
-.models-way { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 6px; height: 26px; color: var(--words3); }
-.models-switch { padding-left: 26px; }
-.models-switch > .models-way { height: 26px; gap: 6px; padding: 0 10px; border-radius: var(--r-row); }
-.models-switch > .models-way.is { background: var(--soft-on); color: var(--words); }
-.models-switch > .act.bare.models-way { justify-content: flex-start; color: var(--words3); }
-.models-switch > .act.bare.models-way > .fades { margin-right: -8px; }
-.models-switch > .act.bare.models-way:is(:hover, .on) { background: var(--under); color: var(--words); }
-.models-room { flex: none; color: var(--words3); }
+.both .model-row:has(.models-new) :is(.models-effort, .model-star) { display: none; }
 /* On a computer that is away: there, and not to be chosen. */
 .models-all .models-asleep { gap: 0; height: 26px; }
 .models-away .ico, .models-asleep > .models-mark, .models-asleep > .models-name { opacity: 0.5; }
