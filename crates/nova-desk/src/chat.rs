@@ -1372,9 +1372,7 @@ impl Chat {
 
     /// No thought before it belongs to the work behind it.
     fn parts(&self, i: &Item) -> bool {
-        // Those that were put to work are in the piece that goes on.
-        let is_in = starts(i) && self.is_running(i.n);
-        !matches!(i.body, Body::Words { .. }) && !self.goes_along(i) && !is_in
+        !matches!(i.body, Body::Words { .. }) && !self.goes_along(i)
     }
 
     /// The thoughts before `first` which belong to the steps there: words or a helper stand between, and no work of their own.
@@ -1398,13 +1396,11 @@ impl Chat {
     }
 
     /// The stretch around `n`, and all of the work that goes on when it cuts that: this is one piece, also with those that were
-    /// put to work in it and with the steps right before it.
+    /// put to work in it and with the looks right before it that wait for their pictures.
     fn whole(&self, n: u64) -> (u64, u64) {
         let (first, last) = self.stretch(n);
         let Some(run) = self.run.filter(|it| it.0 <= last && first <= it.1) else { return (first, last) };
-        // A picture with a row of its own parts them. One more of the same, or a look that waits for one, has none.
-        let own = |i: &Item| has_picture(i) && self.slots.binary_search_by_key(&(i.n, ITEM), Slot::key).is_ok();
-        let before = self.before(run.0).next().filter(|i| self.goes_along(i) && !own(i));
+        let before = self.before(run.0).next().filter(|i| self.goes_along(i));
         (before.map_or(run.0, |i| self.stretch(i.n).0).min(first), last.max(run.1))
     }
 
