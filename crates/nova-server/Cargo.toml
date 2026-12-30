@@ -12,6 +12,7 @@ default-run = "nova"
 pretend = ["nova-host/pretend", "nova-road/relay-test", "dep:iroh-relay"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+nova-call = { path = "../nova-call" }
 nova-first = { path = "../nova-first" }
 nova-host = { path = "../nova-host" }
 nova-keys = { path = "../nova-keys" }

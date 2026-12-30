@@ -40,11 +40,28 @@ Nova without a window, for a server or a spare computer.
 #[cfg(target_os = "linux")]
 type More = (&'static str, &'static str, fn(Vec<String>) -> ExitCode);
 #[cfg(target_os = "linux")]
-const MORE: &[More] = &[];
+const MORE: &[More] = &[
+    // The lines of all seven stand together there.
+    ("ask", nova_call::HELP, |rest| calls("ask", rest)),
+    ("new", "", |rest| calls("new", rest)),
+    ("list", "", |rest| calls("list", rest)),
+    ("follow", "", |rest| calls("follow", rest)),
+    ("say", "", |rest| calls("say", rest)),
+    ("cancel", "", |rest| calls("cancel", rest)),
+    ("door", "", |rest| calls("door", rest)),
+];
+
+/// Another program at the door of the Nova that runs here.
+#[cfg(target_os = "linux")]
+fn calls(first: &str, rest: Vec<String>) -> ExitCode {
+    let folder = nova_setup::Places::here().map(|it| it.data);
+    nova_call::program(std::iter::once(first.to_owned()).chain(rest), folder)
+}
 
 #[cfg(target_os = "linux")]
 fn help() -> String {
-    MORE.iter().fold(HELP.to_owned(), |all, (_, lines, _)| all + "\n" + lines)
+    let more = MORE.iter().filter(|(_, lines, _)| !lines.is_empty());
+    more.fold(HELP.to_owned(), |all, (_, lines, _)| all + "\n\n" + lines)
 }
 
 /// A sentence for the person, which ends the program.

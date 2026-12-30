@@ -70,7 +70,8 @@ impl On {
 }
 
 fn nobody() -> Stop {
-    let words = "Nova does not run, or it is closed to other programs. The person opens it in the settings of Nova, or with `nova door open`.";
+    let words = "Nova does not run, or it is closed to other programs. The person starts it (on a computer without a window \
+                 with `nova start`) and opens it in the settings of Nova, or with `nova door open`.";
     Stop::new(NOBODY, words)
 }
 
