@@ -414,6 +414,10 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
         },
         None => mine.clone(),
     };
+    // Nobody will say any more that what it waited for is over.
+    if shut(far).is_some() {
+        row.commands.clear();
+    }
     let (mut goes, mut old) = (false, false);
     let waits = orders_for(w, thing)?;
     let mut left = HashSet::new();
@@ -546,7 +550,7 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
             }
         }
         Act::Stop { .. } => {
-            if !w.thing(thing)?.is_some_and(|it| it.busy()) {
+            if !w.thing(thing)?.is_some_and(|it| it.busy() || !it.commands.is_empty()) {
                 return refuse(NoCode::Late, "Nothing is running here.");
             }
             wants_stop(w, it.on.host.id, thing)?;
@@ -664,6 +668,32 @@ fn answers(
     let (to, held) = (wait.thing, wait.held);
     w.put_wait(&Wait { answer: Some(text), ..wait })?;
     if held { Ok(()) } else { brings(w, to, orders, soon) }
+}
+
+/// One more answer to a message here that has had one. `more`: and it is not the last.
+fn answers_later(w: &mut Write, came: FarCame, item: ItemId, took: &mut Took) -> Result<()> {
+    let Some(it) = w.kept::<Owed>(OWED, came.item.0)?.filter(|it| it.from == came.thing) else { return Ok(()) };
+    // The line broke before that computer heard that it had come.
+    if it.heard == Some(item) {
+        return Ok(());
+    }
+    gives(w, came.item, &it, came.run, came.text)?;
+    let to = it.to;
+    w.keep(OWED, came.item.0, came.more.then_some(Owed { heard: Some(item), ..it }).as_ref())?;
+    if w.wait(came.item)?.is_some_and(|it| it.held) { Ok(()) } else { brings(w, to, &mut took.orders, &mut took.soon) }
+}
+
+/// Nothing more comes from there, also not for those who were told that it waits.
+fn says_why(w: &mut Write, thing: ThingId, text: &str, took: &mut Took) -> Result<()> {
+    for wait in w.waits_upon(thing)? {
+        answers(w, thing, wait.id, text.into(), &mut took.orders, &mut took.soon)?;
+    }
+    for (id, it) in owed(w, |it| it.from == thing)? {
+        gives(w, id, &it, None, text.into())?;
+        w.keep::<Owed>(OWED, id.0, None)?;
+        brings(w, it.to, &mut took.orders, &mut took.soon)?;
+    }
+    Ok(())
 }
 
 /// What a session here says to the one that started it from elsewhere. Nothing: somebody else is meant.
@@ -876,7 +906,7 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
         }
     }
     for came in news.came {
-        took.ids.push(came.item);
+        took.ids.push(came.later.unwrap_or(came.item));
         let Some(it) = mine(w, came.thing)? else { continue };
         if let Some(what) = &came.outside {
             foreign::comes(w, came.thing, what)?;
@@ -884,8 +914,18 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
         if w.wait(came.item)?.is_some_and(|it| it.answer.is_none()) {
             w.keep(CONTINUED, came.item.0, came.now.as_ref())?;
         }
-        let lies = came.lies.map(|files| lies_on(&it.on, &files)).unwrap_or_default();
-        answers(w, came.thing, came.item, came.text + &lies, &mut took.orders, &mut took.soon)?;
+        let lies = came.lies.as_ref().map(|files| lies_on(&it.on, files)).unwrap_or_default();
+        let came = FarCame { text: came.text.clone() + &lies, ..came };
+        if let Some(item) = came.later {
+            answers_later(w, came, item, &mut took)?;
+            continue;
+        }
+        let to = w.wait(came.item)?.filter(|it| it.upon == Some(came.thing) && it.answer.is_none()).map(|it| it.thing);
+        if let Some(to) = to.filter(|_| came.more) {
+            let it = Owed { to, from: came.thing, unknown: false, still: vec![], heard: None };
+            w.keep(OWED, came.item.0, Some(&it))?;
+        }
+        answers(w, came.thing, came.item, came.text, &mut took.orders, &mut took.soon)?;
     }
     for thing in news.unknown {
         // Nobody deleted it. What still waits for that computer goes there, and it says itself that it cannot.
@@ -898,11 +938,8 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
             it.row = Some(last);
         }
         keeps(w, thing, &it)?;
-        for wait in w.waits_upon(thing)? {
-            let text =
-                format!("{}: {why}. Nobody can say what came of it. Its talk stays here as it was.", title(&row));
-            answers(w, thing, wait.id, text, &mut took.orders, &mut took.soon)?;
-        }
+        let text = format!("{}: {why}. Nobody can say what came of it. Its talk stays here as it was.", title(&row));
+        says_why(w, thing, &text, &mut took)?;
     }
     for thing in news.gone {
         if mine(w, thing)?.is_some() {
@@ -1284,13 +1321,11 @@ fn lost(w: &mut Write, host: HostId) -> Result<((), Vec<(ThingId, Order)>)> {
             it.row = Some(last);
         }
         keeps(w, thing, &it)?;
-        for wait in w.waits_upon(thing)? {
-            let text = format!(
-                "{}: the computer {name} is not paired with this one any more. Nobody here knows what became of it, and it may still work there.",
-                title(&row)
-            );
-            answers(w, thing, wait.id, text, &mut took.orders, &mut took.soon)?;
-        }
+        let text = format!(
+            "{}: the computer {name} is not paired with this one any more. Nobody here knows what became of it, and it may still work there.",
+            title(&row)
+        );
+        says_why(w, thing, &text, &mut took)?;
     }
     // Whoever else waits with these hears it with the next that comes, or now.
     for to in took.soon {
@@ -1558,13 +1593,21 @@ impl Host {
                 if is_new {
                     last.things.push(thing.clone());
                 }
-                for wait in w.waits_upon(id)?.into_iter().filter(|it| !it.held && !sent.contains(&it.id)) {
+                let all = w.waits_upon(id)?;
+                // Which message each of them answers. One can have a second answer before the first went.
+                let to = |it: &Wait| Ok::<_, Error>(w.kept::<ItemId>(ANSWERS, it.id.0)?.unwrap_or(it.id));
+                let to: Vec<_> = all.iter().map(to).collect::<Result<_>>()?;
+                for (at, wait) in all.into_iter().enumerate().filter(|(_, it)| !it.held && !sent.contains(&it.id)) {
+                    let item = to[at];
                     let Some(text) = wait.answer.filter(|_| w.thing(wait.thing).is_ok_and(|it| it.is_none())) else {
                         continue;
                     };
                     let lies = where_it_lies(w, &thing, &text)?;
-                    let (now, outside) = (w.kept(CONTINUED, wait.id.0)?, foreign::first(w, id)?);
-                    last.came.push(FarCame { item: wait.id, thing: id, text, now, outside, lies });
+                    let (now, outside) = (w.kept(CONTINUED, item.0)?, foreign::first(w, id)?);
+                    let more = to[at + 1..].contains(&item) || w.kept::<Owed>(OWED, item.0)?.is_some();
+                    let run = w.kept::<Option<nova_model::RunId>>(GAVE, wait.id.0)?.flatten();
+                    let later = Some(wait.id).filter(|it| *it != item);
+                    last.came.push(FarCame { item, thing: id, text, more, later, run, now, outside, lies });
                 }
             }
             for id in there.iter() {
@@ -1614,7 +1657,7 @@ impl Host {
         })?;
         *at = rev;
         for part in &parts {
-            sent.extend(part.came.iter().map(|it| it.item));
+            sent.extend(part.came.iter().map(|it| it.later.unwrap_or(it.item)));
             sent.extend(part.said.iter().map(|it| it.item));
             sent.extend(part.steps.iter().map(|it| it.item));
             marked.extend(part.outside.iter().map(|it| it.0));
@@ -1650,7 +1693,7 @@ impl Host {
                         }
                     }
                     let mine = owner(w, thing)?.is_some_and(|it| it.host == from.id);
-                    let runs = mine && w.thing(thing)?.is_some_and(|it| it.busy());
+                    let runs = mine && w.thing(thing)?.is_some_and(|it| it.busy() || !it.commands.is_empty());
                     if !runs && !all {
                         // It rests already, which is what was wanted. When this comes again it is not about what came after.
                         w.keep(&kind, id, Some(&Outcome::Ok))?;
@@ -2038,6 +2081,8 @@ fn they_have(w: &mut Write, host: HostId, ids: &[ItemId]) -> Result<()> {
             it.sums.retain(|it| it != id);
             it.tells.remove(id);
             w.keep(OWNER, upon.0, Some(&it))?;
+            w.keep::<ItemId>(ANSWERS, id.0, None)?;
+            w.keep::<Option<nova_model::RunId>>(GAVE, id.0, None)?;
             w.end_wait(*id)?;
         }
     }

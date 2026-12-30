@@ -254,6 +254,14 @@ pub struct FarCame {
     pub item: ItemId,
     pub thing: ThingId,
     pub text: String,
+    /// It still waits for something there, so one more answer to this message comes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+    /// Its own id, when it is not the first answer to this message, and the turn that gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<ItemId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<crate::RunId>,
     /// The message that went on in its place, when its agent broke in the middle.
     #[serde(default)]
     pub now: Option<ItemId>,

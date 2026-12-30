@@ -2924,6 +2924,8 @@ impl Host {
     pub(super) fn nothing_comes(self: &Arc<Self>, thing: ThingId) {
         let told = self.write(Keep::Disk, |w| waits_no_more(w, thing, "is done"));
         told.unwrap_or_default().into_iter().for_each(|to| self.brings_soon(to));
+        // One on another computer is told over its line.
+        self.answers.notify_waiters();
     }
 
     /// Waits a while for what comes, as long as the call that wants it can.
@@ -4125,6 +4127,8 @@ const OWED: &str = "answer owed";
 const DELETED: &str = "The person deleted this session.";
 /// Kept of such a message from its second answer until that is brought: the turn that gave it, if one did.
 const GAVE: &str = "answer from";
+/// Under the id of a second answer that goes to another computer: which message it answers. The first one may be on its way.
+const ANSWERS: &str = "answer later to";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Owed {
@@ -4135,6 +4139,9 @@ struct Owed {
     /// What it waited for when that one heard of it last.
     #[serde(default)]
     still: Vec<String>,
+    /// The last of its answers that came from another computer.
+    #[serde(default)]
+    heard: Option<ItemId>,
 }
 
 fn owed(w: &Write, is: impl Fn(&Owed) -> bool) -> Result<Vec<(ItemId, Owed)>> {
@@ -4159,7 +4166,10 @@ fn still(w: &Write, thing: &Thing, to: ThingId) -> Result<Vec<String>> {
     if w.unfinished(thing.id)?.iter().any(own) {
         names.push("what came in meanwhile".into());
     }
-    names.extend(thing.commands.iter().cloned());
+    // Of one elsewhere that computer knows when it is over, and this one says nothing of it before that or a press.
+    if !afar::is_far(w, thing.id)? {
+        names.extend(thing.commands.iter().cloned());
+    }
     names.dedup();
     Ok(names)
 }
@@ -4240,7 +4250,11 @@ pub(super) fn answers_on(w: &mut Write, thing: &Thing, run: nova_model::RunId, e
     for wait in now {
         let still = still(w, thing, wait.thing)?;
         if !still.is_empty() {
-            w.keep(OWED, wait.id.0, Some(&Owed { to: wait.thing, from: thing.id, unknown: false, still }))?;
+            w.keep(
+                OWED,
+                wait.id.0,
+                Some(&Owed { to: wait.thing, from: thing.id, unknown: false, still, heard: None }),
+            )?;
         }
     }
     Ok(())
@@ -4279,7 +4293,9 @@ pub(super) fn says_no_more(w: &mut Write, thing: ThingId, how: &str) -> Result<(
 
 /// What the last host still had to say when it ended.
 pub(super) fn owes_from_before(w: &mut Write) -> Result<()> {
-    let all: HashSet<_> = owed(w, |_| true)?.into_iter().map(|(_, it)| it.from).collect();
+    let mut all: HashSet<_> = owed(w, |_| true)?.into_iter().map(|(_, it)| it.from).collect();
+    // Those elsewhere did not end with it.
+    all.retain(|it| afar::is_far(w, *it).is_ok_and(|far| !far));
     all.into_iter().try_for_each(|it| says_no_more(w, it, "is done"))
 }
 
@@ -4304,11 +4320,18 @@ pub(super) fn owes_no_more(w: &mut Write, thing: ThingId) -> Result<()> {
 
 /// One more answer to a message that has had one.
 fn gives(w: &mut Write, id: ItemId, it: &Owed, run: Option<nova_model::RunId>, text: String) -> Result<()> {
+    foreign::sees(w, it.to, it.from)?;
+    if w.thing(it.to)?.is_none() {
+        // It is on another computer. What went there already is not said again, so this goes by itself.
+        let later = ItemId::new();
+        w.keep(ANSWERS, later.0, Some(&id))?;
+        w.keep(GAVE, later.0, Some(&run))?;
+        return w.put_wait(&Wait { id: later, thing: it.to, upon: Some(it.from), held: false, answer: Some(text) });
+    }
     // The one before may still be on its way.
     let was = w.wait(id)?;
     let held = was.as_ref().is_some_and(|it| it.held);
     let answer = was.and_then(|it| it.answer).map_or(text.clone(), |was| format!("{was}\n\n{text}"));
-    foreign::sees(w, it.to, it.from)?;
     w.keep(GAVE, id.0, Some(&run))?;
     w.put_wait(&Wait { id, thing: it.to, upon: Some(it.from), held, answer: Some(answer) })
 }
