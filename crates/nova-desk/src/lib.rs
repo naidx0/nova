@@ -426,8 +426,8 @@ enum Asked {
     Agents,
     Open,
     Older(ThingId),
-    /// The next page of the hole behind what the person reads.
-    Between(ThingId),
+    /// The next page of the hole behind what the person reads, before this place.
+    Between(ThingId, u64),
     Find,
     Server,
     Plugins,
@@ -1607,11 +1607,14 @@ impl Desk {
                 }
                 self.show(Show::Chat(thing));
             }
-            (Asked::Between(thing), got) => {
-                let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing && c.open) else { return };
+            (Asked::Between(thing, before), got) => {
+                let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) else { return };
                 chat.filling = false;
+                if !chat.open {
+                    return;
+                }
                 let items = if let Ok(Got::Older { items, .. }) = got { items } else { vec![] };
-                if !chat.fill(items) {
+                if !chat.fill(before, items) {
                     // It cannot be had, and nobody may take what is there for all of it.
                     chat.skips();
                 }
@@ -3407,7 +3410,7 @@ impl Desk {
         let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing && c.open && !c.filling) else { return };
         let Some(before) = chat.hole(FILLS) else { return };
         chat.filling = true;
-        self.ask(h, Asked::Between(thing), Get::Older { thing, before, count: FILLS });
+        self.ask(h, Asked::Between(thing, before), Get::Older { thing, before, count: FILLS });
     }
 
     /// How wide the person made the list at the left.

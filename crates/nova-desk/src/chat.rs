@@ -752,7 +752,12 @@ impl Chat {
     /// News or an answer, oldest first. What the host says last is so.
     pub fn take(&mut self, items: Vec<Item>) {
         let (dirty, whole) = self.put(items);
-        self.changed(&dirty, whole);
+        self.came(&dirty, whole);
+    }
+
+    /// These places are new or others now.
+    fn came(&mut self, dirty: &[u64], whole: bool) {
+        self.changed(dirty, whole);
         // The question above an answer does not say it any more.
         let above: Vec<_> = dirty.iter().filter_map(|n| self.asked_above(*n)).collect();
         above.into_iter().for_each(|id| self.touch(id));
@@ -814,9 +819,11 @@ impl Chat {
         Some((*self.above.first_key_value()?.0).min(self.end() + u64::from(count)))
     }
 
-    /// A page of the hole, which can be older than the news that overtook it. False when nothing in it is of use.
-    pub fn fill(&mut self, items: Vec<Item>) -> bool {
-        if !self.has_hole() {
+    /// The page before this place, which can be older than the news that overtook it. False when it is one of this hole and
+    /// nothing in it is of use.
+    pub fn fill(&mut self, before: u64, items: Vec<Item>) -> bool {
+        // They went to the end meanwhile, and what is missing now came after that.
+        if !self.has_hole() || before <= self.end() {
             return true;
         }
         let (end, had) = (self.end(), self.above.len());
@@ -829,7 +836,7 @@ impl Chat {
         let more = self.above.len() > had;
         let mut dirty = vec![];
         self.joins(&mut dirty);
-        self.changed(&dirty, false);
+        self.came(&dirty, false);
         more
     }
 
@@ -845,7 +852,7 @@ impl Chat {
         let reads = std::mem::take(&mut self.reads);
         let (dirty, whole) = self.put(newest);
         self.reads = reads;
-        self.changed(&dirty, whole);
+        self.came(&dirty, whole);
         !dirty.is_empty()
     }
 

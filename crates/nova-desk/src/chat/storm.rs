@@ -520,7 +520,7 @@ impl World {
                 let to = self.chat.hole(count).expect("a hole") as usize - 1;
                 let from = to.saturating_sub(count as usize);
                 let page = self.all[from..to].iter().rev().cloned().collect();
-                assert!(self.chat.fill(page), "a page of the hole is of no use");
+                assert!(self.chat.fill(to as u64 + 1, page), "a page of the hole is of no use");
             }
             Op::Older(s) if self.chat.older() => {
                 let from = self.chat.from() as usize - 1;
