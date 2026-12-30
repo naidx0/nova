@@ -568,9 +568,11 @@ async fn numbers_of_one_at_its_limit() {
     let mut w = Window::open(folder.path());
     let thing = w.thread().await;
     let one = w.say(thing, "limit 90").await;
-    w.ended(thing, 1).await;
+    w.until("the limit", |w| w.thing(thing).limit.is_some()).await;
+    let began = Instant::now();
     println!("| 5 the one that meets it | {} | {:?} |", line(&w, thing), w.sent(one));
     let two = w.say(thing, "say I am back").await;
+    println!("| 5 its sign | {:?} |", began.elapsed());
     w.wait(1_000).await;
     println!("| 5 one written at it | {} | {:?} | {} |", line(&w, thing), w.sent(two), arrived(folder.path()));
     let starts = w.starts.len();
