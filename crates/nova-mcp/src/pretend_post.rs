@@ -12,6 +12,8 @@ use std::{
 struct Post {
     password: String,
     letters: Vec<String>,
+    /// While this stays, a number in the inbox means the same letter.
+    era: u32,
     /// What they have put away. Gmail has a place where all of it is, and others have one for this alone.
     archived: Vec<String>,
     /// What the person wrote.
@@ -50,7 +52,7 @@ pub struct PostOffice {
 impl PostOffice {
     pub fn open(password: &str, letters: &[&str]) -> io::Result<Self> {
         let letters = letters.iter().map(|it| it.replace('\n', "\r\n")).collect();
-        let post = Arc::new(Mutex::new(Post { password: password.into(), letters, ..Post::default() }));
+        let post = Arc::new(Mutex::new(Post { password: password.into(), letters, era: 7, ..Post::default() }));
         let listen = |serves: fn(TcpStream, &Mutex<Post>) -> io::Result<()>| {
             let door = TcpListener::bind("127.0.0.1:0")?;
             let (at, post) = (door.local_addr()?.to_string(), post.clone());
@@ -71,6 +73,13 @@ impl PostOffice {
 
     pub fn comes(&self, letter: &str) {
         self.post().letters.push(letter.replace('\n', "\r\n"));
+    }
+
+    /// The inbox is built anew with these letters, so its numbers mean others from now on.
+    pub fn begins_anew(&self, letters: &[&str]) {
+        let mut post = self.post();
+        post.letters = letters.iter().map(|it| it.replace('\n', "\r\n")).collect();
+        post.era += 1;
     }
 
     pub fn archives(&self, letter: &str) {
@@ -307,7 +316,8 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
         } else if what == "SELECT INBOX" {
             (folder, may) = ("INBOX".into(), true);
             let many = lock(post).letters.len();
-            write!(wire, "* {many} EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n{tag} OK [READ-WRITE] open\r\n")?;
+            let era = lock(post).era;
+            write!(wire, "* {many} EXISTS\r\n* OK [UIDVALIDITY {era}] ok\r\n{tag} OK [READ-WRITE] open\r\n")?;
         } else if let Some((which, how)) = what.strip_prefix("UID STORE ").and_then(|it| it.split_once(' ')) {
             let seen = match how {
                 "+FLAGS.SILENT (\\Seen)" => Some(true),
@@ -334,7 +344,7 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
         } else if let Some(name) = what.strip_prefix("EXAMINE ") {
             may = false;
             folder = name.trim_matches('"').replace("[Gmail]/All Mail", "all");
-            let era = if folder == "all" || folder == "Archive" { 8 } else { 7 };
+            let era = if folder == "all" || folder == "Archive" { 8 } else { lock(post).era };
             write!(wire, "* {} EXISTS\r\n* OK [UIDVALIDITY {era}] ok\r\n", lock(post).folder(&folder).len())?;
             write!(wire, "{tag} OK [READ-ONLY] looked\r\n")?;
         } else if what == "CAPABILITY" && lock(post).is_gmail() {
