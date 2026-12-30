@@ -79,6 +79,7 @@ all! {
     with_memory_to_spare_every_tab_stays_as_it_is,
     a_page_says_what_it_weighs,
     many_sleeping_pages_are_put_away_and_come_back_as_they_were,
+    a_page_whose_tab_went_by_itself_ends_its_program_and_keeps_its_way_back,
     a_file_on_the_way_back_of_a_page_that_was_put_away_keeps_to_its_folder,
     a_sleeping_page_does_what_it_is_told_and_may_be_closed,
     a_sleeping_page_wakes_for_what_cannot_wait_and_keeps_the_rest_for_later,
@@ -1828,6 +1829,25 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
     w.hears(kept, &News::Title("/words".into()));
     w.pages.forward(kept);
     w.hears(kept, &News::Title("/keeps".into()));
+}
+
+/// With memory enough for all, so that nothing else ends its program.
+fn a_page_whose_tab_went_by_itself_ends_its_program_and_keeps_its_way_back() {
+    let (_data, w) = world();
+    let page = w.open_as(Profile::Mine, "/words");
+    w.pages.go(page, &w.site.at("/keeps"));
+    w.hears(page, &News::Title("/keeps".into()));
+    w.pages.put_away(page);
+    assert!(!w.pages.loses_nothing(page), "it is awake");
+    w.hears(page, &News::Asleep(true));
+    w.pages.put_away(page);
+    w.until("the end of its program", || w.pages.weighs(page).is_none());
+    w.clear();
+    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
+    w.pages.place(page, room.place());
+    w.hears(page, &News::Loaded { ok: true });
+    w.pages.back(page);
+    w.hears(page, &News::Title("/words".into()));
 }
 
 fn a_sleeping_page_does_what_it_is_told_and_may_be_closed() {

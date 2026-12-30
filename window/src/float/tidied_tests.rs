@@ -225,6 +225,41 @@ fn an_engine_puts_away_what_lay_there_for_a_night_and_brings_it_back() {
     WALL.set(None);
 }
 
+/// Its way back is only in its engine, and on Windows it gives that to nobody.
+#[test]
+fn a_page_whose_tab_went_by_itself_is_as_it_was_until_the_person_heard_of_it() {
+    let mut s = Screen::new();
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let page = crate::pages::tests::page(&mut s);
+    crate::pages::tests::hears(&mut s, page, nova_pages::News::Asleep(true));
+    s.press("#new-tab");
+    let there = |s: &Screen| crate::pages::tests::is_there(s, page);
+    // It plays, though nobody saw that window for a night.
+    crate::pages::tests::hears(&mut s, page, nova_pages::News::Sound { plays: true, silent: false });
+    let mut night = |s: &mut Screen| {
+        later(s, 13 * 60 * 60_000);
+        for _ in 0..12 {
+            later(s, 60_000);
+            s.window.nova.act(|d| d.hands_are_here());
+        }
+        later(s, 10_000);
+        s.run(200.0);
+    };
+    night(&mut s);
+    assert!(has_tab(&s, page), "it is heard");
+    crate::pages::tests::hears(&mut s, page, nova_pages::News::Sound { plays: false, silent: false });
+    night(&mut s);
+    assert!(!has_tab(&s, page) && there(&s));
+    s.window.nova.act(|d| d.bring_back_tidied());
+    s.run(200.0);
+    assert!(has_tab(&s, page) && there(&s));
+    night(&mut s);
+    assert!(!has_tab(&s, page) && there(&s));
+    s.window.nova.act(|d| d.heard_of_tidied());
+    s.run(200.0);
+    assert!(!there(&s), "it is a closed one as every other");
+}
+
 /// The first row of the talk in front that one sees.
 fn on_top(s: &Screen) -> usize {
     s.window.ui.visible_items(s.one(".talk-rows")).start

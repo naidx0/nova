@@ -97,6 +97,11 @@ pub fn has_keys(s: &Screen) -> bool {
     keyboard(s).is_some() && keyboard(s) == front(s)
 }
 
+/// Its engine still has it.
+pub fn is_there(s: &Screen, thing: ThingId) -> bool {
+    super::page(&s.window.nova, thing).is_some_and(|it| it.id.is_some())
+}
+
 fn front(s: &Screen) -> Option<ThingId> {
     super::front(&s.window.nova)
 }
