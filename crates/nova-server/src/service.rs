@@ -1,16 +1,23 @@
 #![cfg(target_os = "linux")]
-//! Who keeps it running: the service manager of this user, where there is one. It needs no right of an administrator.
+//! Who keeps it running: the service manager of this user, where there is one, else a small Nova that stays beside the engine.
+//! Neither needs a right of an administrator.
 
-use crate::{Nova, Said};
+use crate::{Nova, Said, talk};
 use nova_setup::Places;
 use std::{
     fs,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, ExitCode, Stdio},
+    thread::sleep,
+    time::{Duration, Instant},
 };
 
 const NAME: &str = "nova.service";
+/// Said to the Nova that stays beside the engine where no service manager does.
+pub const KEEPS: &str = "--keeps";
+/// How long it waits before it starts the engine again, as `RestartSec` has it.
+const PAUSE: Duration = Duration::from_secs(if cfg!(feature = "pretend") { 1 } else { 5 });
 
 fn file() -> Option<PathBuf> {
     // One of a try must never be the one of the person.
@@ -121,7 +128,7 @@ pub fn starts(nova: &Nova) -> Said<bool> {
         let there = (0..50).any(|_| {
             let there = user(&["show-environment"]);
             if !there {
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                sleep(Duration::from_millis(100));
             }
             there
         });
@@ -135,11 +142,38 @@ pub fn starts(nova: &Nova) -> Said<bool> {
             goes(nova);
         }
     }
+    let mut keeps = serve(nova);
+    nova_first::alone(|| keeps.arg(KEEPS).spawn()).map_err(|why| format!("Nova could not be started: {why}"))?;
+    Ok(false)
+}
+
+fn serve(nova: &Nova) -> Command {
     let mut run = Command::new(nova.home.door());
     run.arg("serve").current_dir(&nova.home.places.root).process_group(0);
     run.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    nova_first::alone(|| run.spawn()).map_err(|why| format!("Nova could not be started: {why}"))?;
-    Ok(false)
+    run
+}
+
+/// What the service manager does with `Restart=on-failure`: whatever ends the engine, it begins again, so a version that dies
+/// early comes to the one before. It goes when the engine ended well, which is when the person or the system stopped it.
+pub fn keeps(nova: &Nova) -> Said<ExitCode> {
+    let wrong = |e: std::io::Error| e.to_string();
+    let one = fs::File::create(nova.data().join("keeps")).map_err(wrong)?;
+    // There is one from before, and that starts it within a moment.
+    if one.try_lock().is_err() {
+        return Ok(ExitCode::SUCCESS);
+    }
+    while !nova.stopped().exists() {
+        // Two at once would count as a version that dies early.
+        if !talk::run(talk::is_there(nova.data()))? && nova_first::status(&mut serve(nova)).map_err(wrong)?.success() {
+            break;
+        }
+        let until = Instant::now() + PAUSE;
+        while Instant::now() < until && !nova.stopped().exists() {
+            sleep(Duration::from_millis(100));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Nothing of it stays with the system.

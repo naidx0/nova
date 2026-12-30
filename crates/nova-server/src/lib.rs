@@ -135,6 +135,7 @@ pub fn program() -> ExitCode {
             }
             ["serve"] => serve::serve(&nova, false),
             ["serve", serve::UNDER] => serve::serve(&nova, true),
+            ["serve", service::KEEPS] => service::keeps(&nova),
             ["start"] => start::start(&nova, false),
             ["start", keys::IN_FILE] => start::start(&nova, true),
             ["stop"] => start::stop(&nova),

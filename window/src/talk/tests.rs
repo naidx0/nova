@@ -6429,7 +6429,8 @@ fn what_several_were_told_comes_back_to_their_session() {
     s.window.nova.act(|d| d.typed(home, "The milk stays"));
     s.press(".row-mine .arrives .act:last-child");
     s.until("the line says so", |s| s.each(".row-mine .arrives") == ["Taken back"]);
-    assert_eq!(s.window.nova.desk.paper(home).text, "Leave out the tea The milk stays");
+    // The engine says that it was taken back, and then that this is done.
+    s.until("its words are in the box", |s| s.window.nova.desk.paper(home).text == "Leave out the tea The milk stays");
     assert_eq!(s.window.nova.desk.front(), nova_desk::View::Thing(home));
 }
 
@@ -6591,15 +6592,48 @@ fn film_of_helpers_at_work() {
     }
 }
 
+const ANSWERS: [&str; 2] = ["Prices is right.", "Till is right."];
+
+/// Two that help answer in the same moment, when the test says so. `more`: what the talk does after it began them.
+fn two_who_answer(more: &str) -> Screen {
+    let start = |name: &str| {
+        format!("tool start {}\n", serde_json::json!({"words": format!("hold\nsay {name} is right."), "name": name}))
+    };
+    talk(&format!("{}{}{more}say Two are on it.", start("Prices"), start("Till")))
+}
+
+/// What comes before the turn is over belongs to it, so its block has the way to both answers and no row stands below.
+#[test]
+fn both_answers_that_come_in_the_turn_that_began_them_can_be_read_from_its_block() {
+    let mut s = two_who_answer("hold over\n");
+    s.until("both work", |s| s.window.nova.desk.running().len() == 3);
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("both answered", |s| s.each(".job .hop-all") == ["4 messages"]);
+    std::fs::write(s.folder().join("over"), "").unwrap();
+    s.until("all are done", |s| s.window.nova.desk.running().is_empty());
+    assert_eq!((s.each(".job .hop-all"), s.all(".hop-many").len()), (vec!["4 messages".to_owned()], 0));
+    s.run(400.0);
+    s.press(".job .hop-all");
+    s.until("all four", |s| s.all(".trace-row").len() == 4);
+    let rows = s.each(".trace-row");
+    assert!(ANSWERS.iter().all(|it| rows.iter().any(|row| row.contains(it))), "{rows:?}");
+    s.run(400.0);
+    s.shot("messages-of-both");
+}
+
 /// Beside a block stands how many messages are of those in it, they open, and one press more shows all of the session.
 #[test]
 fn the_messages_of_a_block_are_its_own_and_all_of_the_session_are_one_press_away() {
-    let start = |name: &str| {
-        format!("tool start {}\n", serde_json::json!({"words": format!("say {name} is right."), "name": name}))
-    };
-    let mut s = talk(&format!("{}{}say Two are on it.", start("Prices"), start("Till")));
+    // They answer once the turn that began them is over. Those that come before stand at its block, as above.
+    let mut s = two_who_answer("");
+    let here = thing(&s);
+    let rests = nova_model::Mark::Working { work: nova_model::Work::Help };
+    s.until("only they work", |s| s.window.nova.desk.thing(here).is_some_and(|it| it.mark == rests));
+    std::fs::write(s.folder().join("go"), "").unwrap();
     // Under the messages of one of them, once they are open, the way leads to all.
     s.until("both answered", |s| s.all(".hop-many").len() == 2 && s.window.nova.desk.running().is_empty());
+    let lines = s.each(".hop-line");
+    assert!(ANSWERS.iter().all(|it| lines.iter().any(|line| line.contains(it))), "{lines:?}");
     s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
     s.until("a way to all", |s| s.says(".hop-every") == "All 4 messages");
     let waits = serde_json::json!({"words": "wait", "name": "Letter"});

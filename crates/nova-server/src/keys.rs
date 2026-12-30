@@ -29,10 +29,10 @@ pub fn closed(nova: &Nova) -> Option<String> {
 /// Before the engine starts: a line for the person when they are in a file from now on.
 pub fn ready(nova: &Nova, in_file: bool) -> Said<Option<String>> {
     let lies = lies(nova)?;
-    if !in_file && let Some(Lies::Shut { ours }) = lies.iter().max_by_key(|it| matches!(it, Lies::Shut { ours: true }))
-    {
+    let shut = lies.iter().filter_map(|it| if let Lies::Shut { ours } = it { Some(*ours) } else { None });
+    if !in_file && let Some(ours) = shut.max() {
         let me = name(nova);
-        let more = if *ours { "\nThen Nova has new keys, and your computers have to be connected again." } else { "" };
+        let more = if ours { "\nThen Nova has new keys, and your computers have to be connected again." } else { "" };
         return Err(format!(
             "The key store of this computer is shut, so Nova was not started. You choose:\n\n  Open it, mostly by signing in at \
              the screen, and write:  {me} start\n  Or keep the keys in a file that only this user can read:  {me} start \
