@@ -67,6 +67,10 @@ impl<K: Clone + Eq + Hash, V, const MANY: usize, const BYTES: usize> Lately<K, V
         gone
     }
 
+    pub fn retain(&mut self, stays: impl Fn(&K) -> bool) {
+        self.all.retain(|key, _| stays(key));
+    }
+
     /// Before each picture: those that nobody asked for lately go, and are given back. One that is `held` in the window too is
     /// as good as asked for: the memory would stay with it.
     pub fn rests(&mut self, now: f64, held: impl Fn(&V) -> bool) -> Vec<K> {
@@ -82,6 +86,10 @@ impl<K: Clone + Eq + Hash, V, const MANY: usize, const BYTES: usize> Lately<K, V
     #[cfg(test)]
     pub fn len(&self) -> usize {
         self.all.len()
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &K> {
+        self.all.keys()
     }
 
     #[cfg(test)]
