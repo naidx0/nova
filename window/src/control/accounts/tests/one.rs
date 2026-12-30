@@ -75,7 +75,10 @@ fn soon(s: &mut Screen, what: &str, so: impl Fn(&Screen) -> bool) {
         s.run(100.0);
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    panic!("never: {what}\n{}\n{:?}", s.text(), s.window.nova.note());
+    let nova = &s.window.nova;
+    let all = nova.desk.things().filter(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
+    let all = all.map(|it| (it.settled, crate::terminal::rests(nova, it.id), crate::terminal::said(nova, it.id)));
+    panic!("never: {what}\n{}\n{:?}\n{:?}", s.text(), nova.note(), all.collect::<Vec<_>>());
 }
 
 /// The terminals that are not done with.
