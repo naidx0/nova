@@ -1413,6 +1413,55 @@ fn what_is_found_later_stands_below_and_the_chosen_folder_stays_chosen() {
     assert_eq!(s.window.nova.desk.paper(here).project, Some(&*before[1]));
 }
 
+/// A path is pasted, and these keys come before the disk said anything about it.
+fn pastes_and_presses(s: &mut Screen, path: &str, keys: &[Key]) {
+    s.does(InputEvent::Text(path.into()));
+    for &key in keys {
+        let mods = Modifiers::default();
+        s.does(InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() });
+        s.does(InputEvent::KeyUp { key, mods, physical: Default::default() });
+    }
+}
+
+#[test]
+fn enter_before_the_disk_answers_opens_the_very_path_or_nothing() {
+    let mut s = Screen::with(|data| {
+        for name in ["tea-old", "coffee", "coffee-old"] {
+            std::fs::create_dir_all(data.join("disk/work").join(name)).unwrap();
+        }
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let (here, tabs) = (s.window.nova.here(), s.window.nova.desk.tabs().len());
+    opens_a_folder(&mut s);
+    // It is gone, and another one begins so.
+    pastes_and_presses(&mut s, "~/work/tea", &[Key::Enter]);
+    s.until("the disk answers", |s| folders(s).is_empty() || folders(s)[0] == "tea-old");
+    s.run(200.0);
+    assert_eq!(folders(&s).len(), 2, "what is there instead stands there, and nobody opened it");
+    assert_eq!((s.window.nova.here(), s.window.nova.desk.tabs().len()), (here, tabs));
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+    opens_a_folder(&mut s);
+    pastes_and_presses(&mut s, "~/work/coffee", &[Key::Enter]);
+    s.until("a session there", |s| {
+        s.window.nova.here().is_some_and(|it| s.window.nova.desk.paper(it).project == Some("coffee"))
+    });
+}
+
+#[test]
+fn the_window_of_the_system_opens_at_once_while_a_path_is_looked_for() {
+    let mut s = Screen::with(|data| std::fs::create_dir_all(data.join("disk/work/tea")).unwrap());
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    opens_a_folder(&mut s);
+    let tabs = s.window.nova.desk.tabs().len();
+    // It is the last line, and that is where Up begins.
+    pastes_and_presses(&mut s, "~/work/", &[Key::Up, Key::Enter]);
+    assert_eq!(s.window.nova.take_dialogs().len(), 1);
+    s.run(200.0);
+    assert!(folders(&s).is_empty(), "{:?}", folders(&s));
+    assert_eq!(s.window.nova.desk.tabs().len(), tabs, "no session began in a folder that nobody chose");
+}
+
 /// The same with Cmd+T first: the new tab knows where one stood when it was opened.
 #[test]
 fn a_folder_let_go_on_a_new_tab_begins_in_the_group_one_came_from() {
