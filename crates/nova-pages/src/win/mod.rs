@@ -441,6 +441,8 @@ fn of_tests() -> String {
 thread_local! {
     /// How often an engine of this thread was told more of a page's place than where it lies, for the tests.
     pub static TOLD: Cell<usize> = const { Cell::new(0) };
+    /// So often Windows is taken to say no when a page is to sleep, for the tests: no page makes it say so.
+    pub static SAYS_NO: Cell<usize> = const { Cell::new(0) };
 }
 
 impl Inner {

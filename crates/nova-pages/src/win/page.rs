@@ -536,6 +536,11 @@ impl Page {
 
     fn suspends(self: &Rc<Self>) {
         let Some(control) = self.control() else { return };
+        #[cfg(debug_assertions)]
+        if let Some(left) = super::SAYS_NO.get().checked_sub(1) {
+            super::SAYS_NO.set(left);
+            return self.rest();
+        }
         // SAFETY: a live view on its own thread.
         unsafe {
             let _ = control.controller.SetIsVisible(false);

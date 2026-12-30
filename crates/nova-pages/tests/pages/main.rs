@@ -1008,33 +1008,14 @@ fn when_the_system_runs_out_one_tab_goes_before_it_is_asked_again() {
     assert_eq!(loads.iter().filter(|it| **it).count(), 1, "which of them had to load again: {loads:?}");
 }
 
-/// Only to find out what Windows says no to.
-#[test]
-fn zz_what_windows_says_no_to() {
-    let (_data, w) = world();
-    let pages = ["/talking?17", "/talking?90", "/locked?17", "/locked?90", "/me"].map(|it| w.open(it));
-    let from = std::time::Instant::now();
-    let mut slept = [None; 5];
-    while from.elapsed() < Duration::from_secs(50) {
-        w.breathe();
-        for (at, page) in pages.iter().enumerate() {
-            if slept[at].is_none() && w.heard(*page, |n| *n == News::Asleep(true)) {
-                slept[at] = Some(from.elapsed().as_secs_f64());
-            }
-        }
-    }
-    let said: Vec<_> = w.news.borrow().iter().filter(|it| matches!(it.1, News::Title(_))).cloned().collect();
-    panic!("SLEPT {slept:?} {said:?}");
-}
-
-/// Windows says no while something still goes on, and one that was asked in a bad moment stayed awake twice as long.
+/// Windows can say no in a bad moment, and then the page stayed awake for as long once more.
 #[test]
 fn a_page_that_windows_does_not_let_sleep_yet_is_asked_again_shortly_after() {
     let (_data, w) = world();
-    let page = w.open("/talking?17");
-    w.until("its line", || w.heard(page, |n| *n == News::Title("talks".into())));
+    let page = w.open("/me");
+    SAYS_NO.set(1);
     w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true)));
-    assert!(w.heard(page, |n| *n == News::Title("over".into())), "nothing was in its way: {:?}", w.news.borrow());
+    assert_eq!(SAYS_NO.get(), 0, "nothing was in its way");
 }
 
 /// It was the next one to go, and is the one used last now.
