@@ -227,6 +227,7 @@ async fn a_replacement_gets_no_old_questions_pages_or_work_queued_during_hello()
         Up::Get { id: 1, get: Get::Agents },
         Up::Pages(vec![thing]),
         Up::Keeps(vec![thing]),
+        Up::Rests(vec![thing]),
         Up::Yours(vec![Yours { page: thing, by: thing, turn: None }]),
         Up::Lent(vec![Lent {
             id: LentId::new(),

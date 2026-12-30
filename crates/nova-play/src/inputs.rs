@@ -155,6 +155,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let used = nova_model::Uses { window: Uuid::now_v7(), things: vec![(thing, 0)], only_here: vec![] };
             return send(Up::Uses(used), None);
         }
+        LinkRests => return send(Up::Rests(vec![work.page]), None),
         LinkYours => return send(Up::Yours(vec![Yours { page: work.page, by: work.thread, turn: None }]), None),
         LinkPaged => {
             return send(

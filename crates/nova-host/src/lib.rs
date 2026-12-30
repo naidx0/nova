@@ -1395,6 +1395,7 @@ impl Host {
                 self.answers.notify_waiters();
             }
             Up::Keeps(keeps) => self.kept(id, keeps),
+            Up::Rests(_) => {}
             Up::Yours(all) => {
                 if let Some(window) = self.core().windows.get_mut(&id) {
                     window.yours = all.iter().map(|it| it.page).collect();

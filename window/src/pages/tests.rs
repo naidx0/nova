@@ -985,6 +985,27 @@ fn the_engine_hears_what_may_not_go_away_by_itself() {
     assert_eq!(keeps(&s), [one]);
 }
 
+/// Such a one holds no session that was not used for long. One that is awake, heard or in a call does.
+#[test]
+fn the_engine_hears_which_pages_sleep_with_nothing_in_them() {
+    let mut s = Screen::new();
+    let rests = |s: &Screen| seen(&s.window.nova).rests.clone();
+    let one = page(&mut s);
+    new_page(&mut s);
+    assert_eq!(rests(&s), [], "it is awake");
+    hears(&mut s, one, News::Asleep(true));
+    assert_eq!(rests(&s), [one]);
+    says(&mut s, News::Sound { plays: true, silent: false });
+    assert_eq!(rests(&s), [], "it is heard");
+    says(&mut s, News::Sound { plays: false, silent: false });
+    says(&mut s, News::Listens(vec![("https://example.test".into(), nova_pages::May::Hear)]));
+    assert_eq!(rests(&s), [], "a call");
+    says(&mut s, News::Listens(vec![]));
+    assert_eq!(rests(&s), [one]);
+    says(&mut s, News::Asleep(false));
+    assert_eq!(rests(&s), []);
+}
+
 #[test]
 fn nothing_that_was_looked_for_is_kept() {
     let mut s = Screen::new();

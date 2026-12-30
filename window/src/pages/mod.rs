@@ -171,6 +171,8 @@ pub struct Web {
     alive: Vec<ThingId>,
     /// What may not go away by itself, as the engine knows it. None until it was told once.
     keeps: Option<Vec<ThingId>>,
+    /// Which sleep with nothing in them, as the engine knows it.
+    rests: Vec<ThingId>,
     /// Those of them that the person has while an agent waits, as the engine knows it.
     yours: Vec<Yours>,
     known: Known,

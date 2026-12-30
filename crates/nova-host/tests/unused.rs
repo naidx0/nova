@@ -88,6 +88,32 @@ async fn with_never_nothing_goes_and_another_time_counts_at_once() {
     goes(&mut w, used, old).await;
 }
 
+/// A page that sleeps with nothing in it loads again as it was. One of which a window says no such thing holds its session.
+#[tokio::test]
+async fn a_page_holds_its_session_until_every_window_says_that_nothing_is_in_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let _host = host(folder.path());
+    let mut w = Window::open(folder.path());
+    let mut other = Window::open(folder.path());
+    uses(&w, vec![]);
+    uses(&other, vec![]);
+    let (used, old) = (session(&mut w).await, session(&mut w).await);
+    let site = Kind::Page { url: "https://shop.example".into(), profile: Profile::Mine };
+    let page = w.make(site).await;
+    w.ok(Act::With { id: page, to: Some(old) }).await;
+    for it in [&w, &other] {
+        it.send(Up::Pages(vec![page]));
+        it.send(Up::Keeps(vec![]));
+    }
+    w.send(Up::Rests(vec![page]));
+    there(&mut w, used, 12).await;
+    later(13 * HOUR);
+    there(&mut w, used, 20).await;
+    assert!(!w.thing(old).settled, "it is awake in the other window");
+    other.send(Up::Rests(vec![page]));
+    goes(&mut w, used, old).await;
+}
+
 /// Nobody knows what is used in it.
 #[tokio::test]
 async fn nothing_goes_while_a_window_is_there_that_does_not_tell_what_is_used() {

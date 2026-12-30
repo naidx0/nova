@@ -83,6 +83,8 @@ pub enum Up {
     Soon(Option<Soon>),
     /// What the person had in hand here since this was said last.
     Uses(Uses),
+    /// The pages of `Pages` that sleep here, and nothing would be lost if they closed. Each time all of them.
+    Rests(Vec<ThingId>),
 }
 
 /// So that nothing goes away by itself that somebody used a moment ago.
