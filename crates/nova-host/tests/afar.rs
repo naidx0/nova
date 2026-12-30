@@ -32,6 +32,7 @@ mod folders;
 mod models;
 mod people;
 mod programs;
+mod sources;
 mod waits;
 
 /// The way from the first computer to the second. It can be cut, and mended.
