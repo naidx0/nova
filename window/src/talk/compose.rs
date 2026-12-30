@@ -399,7 +399,10 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     }
     // Nova says it in its talk.
     let now = nova.desk.at_work(thing).filter(|_| nova.desk.nova() != Some(thing));
+    let plan = nova.desk.waits_for_plan(thing).filter(|_| now.is_some());
+    let switches = nova.desk.switches_at(thing).filter(|_| plan.is_some());
     let now = now.map(|(since, says)| match sees::doing(nova, thing) {
+        _ if plan.is_some() => (since, says),
         // The talk says what it does, and here stands how long.
         _ if nova.desk.is_at_now(thing) && !words::is_its_own(&says) => (since, words::AT_WORK.to_owned()),
         Some(does) if !words::is_its_own(&says) => (since, does.to_owned()),
@@ -493,9 +496,11 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 aria-label={if printed { format!("{says}. {}", prints::NAME) } else { says.clone() }}
                                 on:click={press(move |n| prints::open(n, thing, None))}>
                                 {|doc: &mut Document, at| signs::now(doc, at, does)}
-                                <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
+                                if plan.is_none() { <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span> }
                                 <span ref={&mut shining} class="talk-says fades" class:brief={words::is_its_own(&says)}>
-                                    if let Some(until) = until {
+                                    if let Some((until, ahead)) = plan.filter(|_| !nova.desk.asks_stop(thing)) {
+                                        {|doc: &mut Document, at| clock::until(doc, at, until, move |ms| words::plan_opens(until, until + ms, ahead))}
+                                    } else if let Some(until) = until {
                                         {|doc: &mut Document, at| { let says = says.clone(); clock::until(doc, at, until, move |ms| words::tries_in(&says, ms)) }}
                                     } else { {says} }
                                 </span>
@@ -506,6 +511,10 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 {|doc: &mut Document, at| prints::stop(doc, at, thing, call, is, true)}
                                 if stays { {|doc: &mut Document, at| prints::stays(doc, at, thing)} }
                             }
+                            // It goes by itself, and at once with another account.
+                            if let Some((h, agent)) = switches { <button id={format!("other-account-{thing}")} class="act bare goes-over" on:click={press(move |n| {
+                                control::accounts::open(n, h, agent.clone(), Under::Node(format!("other-account-{thing}")), Some(thing));
+                            })}>{control::accounts::SWITCH}</button> }
                         </div>
                     }
                     <span class="with-grows"></span>

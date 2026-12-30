@@ -474,6 +474,12 @@ pub fn tries(line: &str) -> bool {
     line.contains(nova_model::TRIES)
 }
 
+/// It has the message and says nothing for a while. The engine says how long Nova waits: "No answer yet. Nova waits 2
+/// minutes".
+pub fn is_silent(line: &str) -> bool {
+    line.starts_with("No answer yet. ")
+}
+
 /// The same line while it still waits before that: "Overloaded. Again in 8 s, 2 of 10". `ms`: since it tries.
 pub fn tries_in(line: &str, ms: Ms) -> String {
     if ms >= 0 { line.into() } else { line.replacen(nova_model::TRIES, &format!(". Again in {}", counts(-ms)), 1) }
@@ -912,6 +918,17 @@ pub fn opens(until: Ms, now: Ms, ahead: Ms) -> String {
         0 => format!("It opens again at {time}."),
         1 => format!("It opens again tomorrow at {time}."),
         days => format!("It opens again in {days} days."),
+    }
+}
+
+/// Over a message that waits for that, and goes by itself then.
+pub fn plan_opens(until: Ms, now: Ms, ahead: Ms) -> String {
+    let says = opens(until, now, ahead);
+    // A narrow window has room for this and "Switch account", and the hour stands at the end.
+    if until <= now {
+        "Plan is open again".into()
+    } else {
+        says.replacen("It opens again", "Plan opens", 1).trim_end_matches('.').to_owned()
     }
 }
 

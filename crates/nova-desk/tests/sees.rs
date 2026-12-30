@@ -5088,6 +5088,42 @@ fn what_is_said_while_it_works_stands_over_its_own_answer() {
     assert_eq!(looks(&w), all, "the same for one that opens now");
 }
 
+/// The engine knows that its program says nothing, and the talk said "Waiting for the model" for two minutes.
+#[test]
+fn a_program_that_does_not_answer_is_said_over_the_box_until_something_comes() {
+    const SILENT: &str = "No answer yet. Nova waits 2 minutes";
+    let mut w = World::new(1);
+    let t = w.thread(0, "Uploads");
+    let run = Some(RunId(w.all[0].id()));
+    let working = |line: &'static str| {
+        move |it: &mut Thing| (it.mark, it.line) = (Mark::Working { work: Work::Think }, line.into())
+    };
+    w.all[0].change(t, working("Waiting for the model"));
+    let said = Body::Said(Said {
+        by: Who::Me,
+        text: "One".into(),
+        files: vec![],
+        pick: None,
+        sent: Sent::Starting,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    });
+    let item = w.all[0].item(t, run, said);
+    w.all[0].write(vec![], vec![item]);
+    w.rest();
+    let says = |w: &World| w.app.desk.at_work(t).unwrap().1;
+    assert_eq!(says(&w), "Waiting for the model");
+    w.all[0].change(t, working(SILENT));
+    w.rest();
+    assert_eq!(says(&w), SILENT);
+    // Words are there before its row says so.
+    let item = w.all[0].item(t, run, Body::Words { text: "Here".into(), done: false });
+    w.all[0].write(vec![], vec![item]);
+    w.rest();
+    assert_eq!(says(&w), "Writing the answer");
+}
+
 /// One of an agent that takes words in the middle of its work, or of one that hears nothing until it is done.
 fn at_work(steer: bool, take_back: bool) -> (World, ThingId, Option<RunId>) {
     let mut w = World::new(1);

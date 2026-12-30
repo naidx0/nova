@@ -2,8 +2,17 @@
 //! so in its row, so the line is the same after a kill. What a person wrote in a session needs no place, but at the limit of
 //! its plan it waits here too, until that opens again.
 
-use crate::{Host, accounts, load::Room, loops, tools, turn::Order, waiting, words};
-use nova_model::{AtLimit, Body, Item, ItemId, Ms, Pick, Sent, Thing, ThingId, health::Used};
+use crate::{
+    Host, accounts,
+    load::Room,
+    loops, tools,
+    turn::{self, Order},
+    waiting, words,
+};
+use nova_model::{
+    AtLimit, Body, Item, ItemId, Ms, Pick, Sent, Thing, ThingId,
+    health::{Span, Used},
+};
 use nova_store::{Keep, Result, Write, now};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -18,6 +27,8 @@ const ALWAYS: usize = 2;
 const EVERY: Duration = Duration::from_secs(5);
 /// So much of a plan is used up, as its maker says it: that may be rounded.
 const NEARLY: u8 = 95;
+/// Two times so close to each other are of the same limit.
+const SAME: Ms = 10 * 60_000;
 /// While nobody knows yet how full the computer is.
 const SOON: Duration = Duration::from_millis(1_200);
 
@@ -93,7 +104,7 @@ impl All {
         self.full.retain(|(agent, model), met| {
             let Some(it) = plans.iter().find(|it| it.agent == *agent && it.at > met.since) else { return true };
             met.since = it.at;
-            let (any, until) = used_up(it, model.as_deref());
+            let (any, until) = used_up(it, model.as_deref(), met.until);
             if let Some(until) = until {
                 (met.until, met.said) = (until, true);
             }
@@ -129,11 +140,15 @@ impl All {
     }
 }
 
-/// Whether the maker said anything of the plan of this model, and until when it is used up.
-fn used_up(plan: &Used, model: Option<&str>) -> (bool, Option<Ms>) {
+/// Whether the maker said anything of the plan of this model, and until when it is used up. `met`: when the limit that a turn met
+/// is over. That very one can be rounded down, and another one that is only nearly used up closes nothing.
+fn used_up(plan: &Used, model: Option<&str>, met: Ms) -> (bool, Option<Ms>) {
     // Who chose no model may have any of them.
     let spans: Vec<_> = plan.spans.iter().filter(|it| model.is_none_or(|model| it.counts(model))).collect();
-    let until = spans.iter().filter(|it| it.percent >= NEARLY).filter_map(|it| it.until).filter(|it| *it > now()).max();
+    let closed = |it: &&&Span| {
+        it.percent >= 100 || it.percent >= NEARLY && it.until.is_some_and(|until| (until - met).abs() < SAME)
+    };
+    let until = spans.iter().filter(closed).filter_map(|it| it.until).filter(|it| *it > now()).max();
     (!spans.is_empty(), until)
 }
 
@@ -144,6 +159,13 @@ fn shows(it: &mut Thing, until: Option<Ms>) {
     } else if it.waits {
         (it.waits, it.limit, it.line) = (false, None, words::STARTING.into());
     }
+}
+
+/// Who is to have the next message of a session, with the account that counts now.
+fn next_of(w: &Write, thing: ThingId) -> Result<Option<Pick>> {
+    let busy = w.thing(thing)?.is_some_and(|it| it.busy());
+    let next = if busy { waiting::next_for(w, thing)? } else { None };
+    next.map(|pick| accounts::resolve(w, thing, &pick)).transpose()
 }
 
 /// The message that a helper waits with. Nothing: it is none, or it waits for nothing.
@@ -176,19 +198,20 @@ impl Swarm {
     }
 
     /// After a start, before anybody begins: whoever stood in line stands there again.
-    pub fn lines_up(&self, w: &Write, busy: &[ThingId]) -> Result<()> {
+    pub fn lines_up(&self, w: &Write, busy: &[ThingId], plans: &[Used]) -> Result<()> {
         for thing in busy {
             if let Some(it) = w.thing(*thing)?.filter(|it| it.waits)
                 && let Some((item, pick)) = begins_with(w, *thing)?
             {
-                let mut all = self.all();
-                if let Some(until) = it.limit.and_then(|it| it.until) {
+                // For a helper that may be only what its maker said, and that is looked at anew.
+                let by_person = w.item(item)?.is_some_and(|it| turn::by_person(&it));
+                if let Some(until) = it.limit.and_then(|it| it.until).filter(|_| by_person) {
                     let who = accounts::resolve(w, *thing, &pick)?;
-                    all.full.insert((who.agent, who.model), Met { until, at: w.now, since: w.now, said: false });
+                    self.limit(&who.agent, who.model, until, plans);
                 }
                 // A session asks by itself, before its message goes.
                 if it.from.is_some() {
-                    all.line.insert(item, (*thing, pick));
+                    self.all().line.insert(item, (*thing, pick));
                 }
             }
         }
@@ -225,7 +248,7 @@ impl Swarm {
     /// A turn ended at the limit of its plan, which opens again then.
     pub fn limit(&self, agent: &str, model: Option<String>, until: Ms, plans: &[Used]) {
         let plan = plans.iter().find(|it| it.agent == agent);
-        let said = plan.is_some_and(|it| used_up(it, model.as_deref()).1.is_some());
+        let said = plan.is_some_and(|it| used_up(it, model.as_deref(), until).1.is_some());
         self.all().full.insert((agent.to_owned(), model), Met { until, at: now(), since: now(), said });
     }
 
@@ -302,7 +325,13 @@ impl Host {
             until
         };
         if stood || until.is_some() {
-            _ = self.change(|w| Ok((w.change_thing(thing, |it| shows(it, until))?, vec![])));
+            _ = self.change(|w| {
+                // Somebody may have stopped it or taken it back just now.
+                if until.is_none() || waiting::next_for(w, thing)?.is_some() {
+                    w.change_thing(thing, |it| shows(it, until))?;
+                }
+                Ok(((), vec![]))
+            });
         }
         if until.is_some() {
             self.swarm.moves.notify_one();
@@ -317,18 +346,22 @@ impl Host {
         if own.is_empty() {
             return;
         }
-        _ = self.change(|w| {
+        let mut over = vec![];
+        let kept = self.change(|w| {
             let mut goes = vec![];
             for thing in own {
-                let busy = w.thing(thing)?.is_some_and(|it| it.busy());
-                let next = if busy { waiting::next_for(w, thing)? } else { None };
-                let next = next.map(|pick| accounts::resolve(w, thing, &pick)).transpose()?;
+                // One that nobody can read says so by its own worker, and holds up no other.
+                let Ok(next) = next_of(w, thing) else { continue };
+                // It works at something else meanwhile, and says that.
+                if w.turn(thing)?.is_some() {
+                    continue;
+                }
                 let until = {
                     let mut all = self.swarm.all();
                     all.hears(plans);
                     let until = next.as_ref().and_then(|pick| all.met(pick));
                     if until.is_none() {
-                        all.own.remove(&thing);
+                        over.extend(all.own.remove(&thing).map(|pick| (thing, pick)));
                     }
                     until
                 };
@@ -339,6 +372,10 @@ impl Host {
             }
             Ok(((), goes))
         });
+        // Nobody was told, so they are looked at once more.
+        if kept.is_err() {
+            self.swarm.all().own.extend(over);
+        }
     }
 
     /// Whoever has a place now begins. The others say what they wait for.

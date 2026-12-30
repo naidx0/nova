@@ -189,6 +189,31 @@ async fn after_a_sleep_one_with_something_running_stays() {
     }
 }
 
+/// A helper of its own runs within it, where the system sees nothing, and would end with it.
+#[tokio::test]
+async fn after_a_sleep_one_whose_own_helper_works_stays() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", NONE, false);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "count them").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let call = Call { tool: Tool::Agent, target: "Count".into(), behind: true, ..Call::default() };
+    p.tell(Event::Call { part: "h".into(), call }).await;
+    let begins = Event::Began(Some("Count all files here.".into()));
+    p.tell(Event::Helper { part: "h".into(), event: Box::new(begins) }).await;
+    w.until("a helper", |w| w.things.values().any(|it| it.from == Some(thing))).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    nova_store::AHEAD.fetch_add(8 * HOUR, Relaxed);
+    w.say(thing, "I am back").await;
+    p.answer("It still counts.").await;
+    w.ended(thing, 2).await;
+    assert!(programs.none(), "another one began");
+}
+
 /// One that says nothing, and nobody slept. For two minutes it said that it waits for the model.
 #[tokio::test]
 async fn one_that_does_not_answer_is_said_with_how_long_nova_waits() {
@@ -199,7 +224,7 @@ async fn one_that_does_not_answer_is_said_with_how_long_nova_waits() {
     let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
     w.say(thing, "I am back").await;
     let Tell::Say { key, .. } = p.hear().await else { panic!("no message") };
-    w.until("why it takes so long", |w| w.thing(thing).line == "a does not answer yet. Nova waits 6 seconds").await;
+    w.until("why it takes so long", |w| w.thing(thing).line == "No answer yet. Nova waits 6 seconds").await;
     // It does after all.
     p.tell(Event::Began(Some(key.clone()))).await;
     w.until("the line is gone", |w| !w.thing(thing).line.contains("answer yet")).await;
@@ -417,6 +442,124 @@ async fn of_two_that_wait_at_a_limit_the_one_that_was_pressed_goes_first() {
     }
     w.until("it is through", |w| !w.busy(thing)).await;
     assert!(programs.none() && w.decisions.is_empty());
+}
+
+/// An agent wakes by itself while a message waits for its plan, say because a command has ended. However that turn ends, the
+/// message waits on, and Stop stops the turn.
+#[tokio::test]
+async fn a_turn_of_its_own_takes_nothing_from_what_waits_at_a_limit() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+    let until = nova_store::now() + 3 * HOUR;
+    let item = refused(&mut w, &mut p, thing, "I am back", until).await;
+    let ends = [Why::Limit { until: Some(until) }, Why::Failed("The line broke".into())];
+    for (n, why) in ends.into_iter().enumerate() {
+        p.tell(Event::Began(None)).await;
+        p.words("o", "It has ended.").await;
+        w.until("it works", |w| w.busy(thing) && !w.thing(thing).waits).await;
+        p.tell(Event::Ended(None, why)).await;
+        w.until("the end of its own turn", |w| w.ends(thing).len() == 3 + n).await;
+        w.until("the message waits on", |w| stands_until(w, thing, until)).await;
+        assert_eq!((w.sent(item), w.decisions.len()), (Some(Sent::Waiting), 0));
+    }
+    p.tell(Event::Began(None)).await;
+    p.words("o", "And another.").await;
+    w.until("it works", |w| w.busy(thing) && !w.thing(thing).waits).await;
+    w.ok(Act::Stop { thing }).await;
+    while !matches!(p.hear().await, Tell::Stop) {}
+    p.tell(Event::Ended(None, Why::Stopped)).await;
+    w.until("it rests", |w| !w.busy(thing)).await;
+    assert_eq!(w.sent(item), Some(Sent::NotSent));
+}
+
+/// Its program dies meanwhile, with something that it left running.
+#[tokio::test]
+async fn what_waits_at_a_limit_goes_also_when_its_program_died() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+    p.tell(Event::Left(1, vec!["npm run dev".into()])).await;
+    w.until("it runs on", |w| w.thing(thing).background.is_some()).await;
+    let until = nova_store::now() + 3 * HOUR;
+    let item = refused(&mut w, &mut p, thing, "I am back", until).await;
+    p.tell(Event::Gone(Why::CutOff)).await;
+    drop(p);
+    w.until("nothing runs on", |w| w.thing(thing).background.is_none()).await;
+    w.wait(300).await;
+    assert!(stands_until(&w, thing, until), "{:?}", w.thing(thing));
+    nova_store::AHEAD.fetch_add(3 * HOUR, Relaxed);
+    let mut p = programs.next().await;
+    assert!(answers(&mut p).await.ends_with("I am back"));
+    w.until("it is through", |w| !w.busy(thing)).await;
+    assert_eq!(w.sent(item), Some(Sent::Taken));
+}
+
+/// The one that was pressed says a word before it is refused, so a card would ask for it. The other one has its own time.
+#[tokio::test]
+async fn one_that_was_pressed_at_a_limit_takes_nothing_from_the_other() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+    let until = nova_store::now() + 3 * HOUR;
+    let one = refused(&mut w, &mut p, thing, "I am back", until).await;
+    let two = w.say(thing, "and this").await;
+    w.ok(Act::SendNow { item: two }).await;
+    let key = p.begin().await;
+    p.words(&key, "I begin").await;
+    p.end(key, Why::Limit { until: Some(until) }).await;
+    w.until("its end", |w| w.ends(thing).len() == 3).await;
+    w.until("the other one waits", |w| stands_until(w, thing, until)).await;
+    assert_eq!([one, two].map(|it| w.sent(it)), [Some(Sent::Waiting), Some(Sent::Taken)]);
+}
+
+/// The week is nearly used up, and that is not the limit that was met. And a new plan is heard of after a start as well.
+#[tokio::test]
+async fn a_limit_ends_when_that_very_one_is_over() {
+    for again in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", NONE);
+        let host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+        let other = w.thread_with(Pick { model: Some("other".into()), ..pick_of("a") }).await;
+        let until = nova_store::now() + 3 * HOUR;
+        let says = |hours| {
+            let span = |minutes, percent, until| health::Span {
+                minutes: Some(minutes),
+                model: String::new(),
+                percent,
+                until: Some(until),
+            };
+            Event::Used(vec![span(300, hours, until), span(10_080, 96, until + 90 * HOUR)], String::new())
+        };
+        p.tell(says(100)).await;
+        refused(&mut w, &mut p, thing, "I am back", until).await;
+        let host = if again {
+            let starts = w.starts.len();
+            drop((host, p));
+            let host = Here::start(folder.path(), &[&a]);
+            w.until("the host again", |w| w.starts.len() > starts).await;
+            host
+        } else {
+            host
+        };
+        w.say(other, "go").await;
+        let mut q = programs.next().await;
+        let _key = q.begin().await;
+        q.tell(says(100)).await;
+        w.wait(5_500).await;
+        assert!(stands_until(&w, thing, until), "{:?}", w.thing(thing).limit);
+        q.tell(says(2)).await;
+        w.until("it goes", |w| w.busy(thing) && !w.thing(thing).waits).await;
+        drop(host);
+    }
 }
 
 /// Then nobody knows when, or something was done already that would be done twice: the person decides, as before.

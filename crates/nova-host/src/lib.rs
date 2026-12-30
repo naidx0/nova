@@ -1969,6 +1969,7 @@ impl Host {
 
     fn pick_up(self: &Arc<Self>) -> nova_store::Result<()> {
         let mut core = self.core();
+        let plans = core.plans.clone();
         let ((busy, orders), news) = core.store.write(Keep::Disk, |w| {
             let mut busy = w.busy()?;
             let far = tools::afar::all(w)?;
@@ -1986,7 +1987,7 @@ impl Host {
             }
             turn::pick_up(w)?;
             tools::pick_up(w)?;
-            self.swarm.lines_up(w, &busy)?;
+            self.swarm.lines_up(w, &busy, &plans)?;
             let mut orders = plans::pick_up(w, self)?;
             crate::commands::restart(w, &mut orders)?;
             Ok((busy, orders))

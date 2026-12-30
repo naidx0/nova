@@ -3471,6 +3471,9 @@ impl Desk {
         if !self.questions(thing).is_empty() {
             return None;
         }
+        if let Some((until, ahead)) = self.waits_for_plan(thing) {
+            return Some((self.thing(thing)?.touched, words::plan_opens(until, self.now, ahead)));
+        }
         // Nothing in the talk stands for that until it is over.
         if line == words::SHORTENS {
             return Some((self.thing(thing)?.touched, line));
@@ -3492,6 +3495,8 @@ impl Desk {
             line if [words::THINKING, words::LOOKS].contains(&&*line) && words::says_nothing(&words) => (since, line),
             // The last step has ended, and what that was for says nothing of it.
             line if words::tries(&line) && !chat.has_in_hand() => (since, line),
+            // It has the message, and nothing at all came back.
+            line if words::is_silent(&line) && words == words::WAITS => (since, line),
             // Its program has not begun, so no model is at it.
             line if self.thing(thing).is_some_and(|it| it.waits) => (since, line),
             _ if !self.stopping(thing) => (since, words),

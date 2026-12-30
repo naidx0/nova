@@ -682,6 +682,8 @@
 .goal-numbers { color: var(--words2); }
 .talk-does { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .talk-does .talk-runs { min-width: 0; }
+/* The hour at which a plan opens stands at the end of its words, so with the way to another account beside it none is cut. */
+@container pane (max-width: 560px) { .talk-does > .goes-over { margin-right: -10px; } .talk-does:has(> .goes-over) + .with-grows { display: none; } }
 .talk-gone { gap: 10px; color: var(--words3); }
 .talk-stays { flex: none; display: flex; align-items: center; gap: 4px; color: var(--words3); }
 /* The name of the command keeps its room: the time goes first, then all but the way that is left. */
