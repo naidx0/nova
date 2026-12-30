@@ -1564,7 +1564,8 @@ mod late_look {
             Typed::OtherModel => {
                 let q = ItemId::new();
                 let (text, pick) = ("Q".into(), Some(other.clone()));
-                it.w.ok(Act::Say { thing: a, item: q, text, files: vec![], pick, how: How::Next }).await;
+                it.w.ok(Act::Say { thing: a, item: q, text, files: vec![], pick, how: How::Next, chosen: vec![] })
+                    .await;
                 Some(q)
             }
             Typed::Picked => None,

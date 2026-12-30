@@ -17,7 +17,7 @@ async fn nova(w: &mut Window) -> ThingId {
 
 async fn tell(w: &mut Window, nova: ThingId, text: &str) {
     let (item, files, pick) = (ItemId::new(), vec![], Some(pick("fine")));
-    w.ok(Act::Say { thing: nova, item, text: text.into(), files, pick, how: How::Next }).await;
+    w.ok(Act::Say { thing: nova, item, text: text.into(), files, pick, how: How::Next, chosen: vec![] }).await;
 }
 
 /// The only one there is.
@@ -466,7 +466,7 @@ async fn who_talks_to_nova_while_its_agent_starts_is_heard_too() {
     let nova = nova(&mut w).await;
     let say = |text: &str| {
         let (item, files, pick) = (ItemId::new(), vec![], Some(pick("slow")));
-        Act::Say { thing: nova, item, text: text.into(), files, pick, how: How::Next }
+        Act::Say { thing: nova, item, text: text.into(), files, pick, how: How::Next, chosen: vec![] }
     };
     w.ok(say("say One")).await;
     w.until("it is at it", |w| w.busy(nova)).await;

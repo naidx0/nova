@@ -533,7 +533,7 @@ impl Desk {
         if let Some(pick) = &pick {
             self.remember_pick(h, pick)
         }
-        self.act_on(h, thing.0, Act::Say { thing, item, text, files, pick, how });
+        self.act_on(h, thing.0, Act::Say { thing, item, text, files, pick, how, chosen: vec![] });
         if let Some(was) = behind {
             self.leaves_empty(thing, was);
         }
@@ -565,7 +565,7 @@ impl Desk {
         let item = ItemId(self.luck.id(self.now));
         let pick = self.message_pick(thing);
         let how = if busy && !waits { How::KeepDraftNow } else { How::KeepDraftNext };
-        self.act_on(h, thing.0, Act::Say { thing, item, text: words.into(), files, pick, how });
+        self.act_on(h, thing.0, Act::Say { thing, item, text: words.into(), files, pick, how, chosen: vec![] });
     }
 
     /// The host of a thread and whether it works, also when it is only about to be made.

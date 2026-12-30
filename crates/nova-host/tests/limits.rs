@@ -107,6 +107,7 @@ async fn a_thread_with_many_files_opens() {
         files: vec![file.clone(); count],
         pick: None,
         how: How::Next,
+        chosen: vec![],
     };
     let most = (1 << 20) / file.len();
     assert_eq!(w.no(with(most)).await, NoCode::Invalid, "a message has no limit");
@@ -227,7 +228,7 @@ async fn looking_for_files_holds_nobody_up() {
     });
     let files = vec![file.display().to_string(); 8_000];
     let (item, text) = (ItemId::new(), "look".into());
-    let act = Act::Say { thing: room, item, text, files, pick: None, how: How::Next };
+    let act = Act::Say { thing: room, item, text, files, pick: None, how: How::Next, chosen: vec![] };
     let began = Instant::now();
     w.send(Up::Do(Do { id: ActId::new(), act }));
     let (mut longest, mut acts) = (Duration::ZERO, 0);

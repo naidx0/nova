@@ -165,7 +165,7 @@ fn show_from(w: &mut Write, thing: ThingId, owner: Option<String>, all: &[(Uuid,
     guests.sort_by_key(|g| (g.came, g.who.id));
     let owner = Person { id: PersonId(id.0), name };
     let shared = before.map(|room| room.shared).unwrap_or_default();
-    w.put_room(Room { id, rev: 0, thing, owner, guests, shared, me: None })
+    w.put_room(Room { id, rev: 0, thing, owner, guests, shared, agents: None, open: vec![], me: None })
 }
 
 /// The thread has a name of its own now, which everybody in it may see.

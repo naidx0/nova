@@ -12,6 +12,11 @@ impl Desk {
         self.one(RoomId::of(thing).0)
     }
 
+    /// The same while anybody is in it beside its owner. An invitation that nobody used, and one that ended, change nothing.
+    pub fn company(&self, thing: ThingId) -> Option<&Room> {
+        self.room(thing).filter(|room| !room.alone())
+    }
+
     /// Every thread that is or was a room, on any computer.
     pub fn rooms(&self) -> impl Iterator<Item = &Room> {
         self.all().map(|it| it.0)
@@ -67,6 +72,9 @@ impl Desk {
 }
 
 impl Desk {
+    /// It was taken from the list of a room, and its `@` stands at this place of the words. They go along alone so far.
+    pub fn chooses(&mut self, _thing: ThingId, _at: usize, _it: &crate::Offer) {}
+
     pub fn room_names(&self, room: &Room, typed: &str, adding: bool) -> Vec<crate::Offer> {
         use crate::{Offer, Offered};
         use nova_model::{Body, Kind};

@@ -372,7 +372,11 @@ impl Desk {
         self.notes_went(&of, Some(&Went::To(thing)));
         let item = ItemId(self.luck.id(self.now));
         let text = format!("{ORDER}\n\n{}", quote.trim_end());
-        self.act_on(h, thing.0, Act::Say { thing, item, text, files: vec![], pick: Some(pick), how: How::Now });
+        self.act_on(
+            h,
+            thing.0,
+            Act::Say { thing, item, text, files: vec![], pick: Some(pick), how: How::Now, chosen: vec![] },
+        );
     }
 
     // What lies in a box.

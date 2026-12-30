@@ -253,8 +253,15 @@ async fn one(agent: &str, model: &str, asks: &str) {
     w.look_at(thing).await;
     let before: Vec<_> = w.things.keys().copied().collect();
     let began = Instant::now();
-    let said =
-        Act::Say { thing, item: ItemId::new(), text: asks.into(), files: vec![], pick: Some(pick), how: How::Next };
+    let said = Act::Say {
+        thing,
+        item: ItemId::new(),
+        text: asks.into(),
+        files: vec![],
+        pick: Some(pick),
+        how: How::Next,
+        chosen: vec![],
+    };
     w.ok(said).await;
     // One that thinks for long is not lost, and none goes on for ever.
     while w.ends(thing).is_empty() && began.elapsed().as_secs() < 300 {

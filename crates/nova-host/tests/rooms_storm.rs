@@ -130,7 +130,15 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         10 => {
             let files = if luck.to(2) == 0 { vec![] } else { vec!["/etc/hosts".into()] };
             let how = if luck.to(2) == 0 { How::Now } else { How::Next };
-            Act::Say { thing, item: ItemId::new(), text: format!("@agent\n{}", text()), files, pick: None, how }
+            Act::Say {
+                thing,
+                item: ItemId::new(),
+                text: format!("@agent\n{}", text()),
+                files,
+                pick: None,
+                how,
+                chosen: vec![],
+            }
         }
         11 => Act::TakeBack { item: ItemId(id) },
         65 => Act::Waiting {
@@ -644,7 +652,7 @@ async fn the_time_that_a_no_takes_does_not_say_whether_something_is_there() {
     owner.does(Act::Make { id: other, workspace: house.space, kind: Kind::Room, name: None }).await;
     let item = ItemId::new();
     let text = "x".repeat(900 << 10);
-    owner.does(Act::Say { thing: other, item, text, files: vec![], pick: None, how: How::Next }).await;
+    owner.does(Act::Say { thing: other, item, text, files: vec![], pick: None, how: How::Next, chosen: vec![] }).await;
     let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
     let mut times = [vec![], vec![]];
     for n in 0..1_000 {

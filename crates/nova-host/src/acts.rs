@@ -306,7 +306,7 @@ pub fn perform(
             thing.times.later = *until;
             w.put_thing(thing)?;
         }
-        Act::Say { thing, item, text, files, pick, how } => {
+        Act::Say { thing, item, text, files, pick, how, .. } => {
             if !there {
                 return refuse(NoCode::Invalid, "One of the files is not there any more.");
             }
@@ -876,6 +876,7 @@ fn a_message_without_paths_does_not_queue_behind_disk_work() {
             files,
             pick: None,
             how: How::Next,
+            chosen: vec![],
         };
         let immediate = async |act: Act| {
             tokio::select! {

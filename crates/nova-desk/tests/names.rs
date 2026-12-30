@@ -610,7 +610,7 @@ fn room_of(w: &mut World, guests: &[&str], me: Option<usize>, shared: Vec<rooms:
         .collect();
     let me = me.map(|n| all[n].who.id);
     let owner = rooms::Person { id: PersonId(id.0), name: "Owner".into() };
-    let room = rooms::Room { id, rev: 0, thing: w.talk, owner, guests: all, shared, me };
+    let room = rooms::Room { id, rev: 0, thing: w.talk, owner, guests: all, shared, agents: None, open: vec![], me };
     w.all[0].write(vec![nova_model::Row::Room(room)], vec![]);
     w.rest();
 }
