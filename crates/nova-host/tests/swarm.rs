@@ -601,10 +601,11 @@ async fn how_a_helper_stands_is_what_its_program_does() {
     boss.ends().await;
 }
 
-/// Ends the turn of the boss, so that what comes next wakes it.
+/// Ends the turn of the boss, so that what comes next wakes it. What comes before that is over goes into the turn.
 async fn rests(w: &mut Window, boss: &Boss) {
+    let before = w.ends(boss.thing).len();
     boss.ends().await;
-    w.until("the boss waits", |w| w.ends(boss.thing).len() == 1).await;
+    w.until("the boss waits", |w| w.ends(boss.thing).len() > before).await;
 }
 
 /// The next message of the boss, and its key.
@@ -2571,11 +2572,11 @@ async fn command_answer(end: CommandEnd) {
     p.tell(Event::Left(1, vec![job.target.clone()])).await;
     p.tell(Event::Serves(server)).await;
     p.words("one", "First answer").await;
+    rests(&mut w, &boss).await;
     p.end(key, Why::Done).await;
     w.until("helper spoke", |w| w.ends(one).len() == 1).await;
-    let found = boss.uses(&mut w, Want::Find { words: String::new() }).await;
-    boss.ends().await;
     let partial = hears(&mut boss).await;
+    let found = boss.uses(&mut w, Want::Find { words: String::new() }).await;
     assert!(partial.contains("First answer"), "{partial}");
     if server {
         assert!(partial.contains("is done") && !partial.contains("still waits"), "{partial}");
@@ -2585,7 +2586,7 @@ async fn command_answer(end: CommandEnd) {
     assert!(partial.contains("still waits for: npm test") && !partial.contains("is done"), "{partial}");
     assert_eq!(w.thing(one).fares(0), Fares::Waits);
     assert!(found.contains("waits for: npm test"), "{found}");
-    boss.ends().await;
+    rests(&mut w, &boss).await;
     if matches!(end, CommandEnd::LateServer | CommandEnd::ProgramGone) {
         if matches!(end, CommandEnd::LateServer) {
             p.tell(Event::Serves(true)).await;
@@ -2667,12 +2668,11 @@ async fn own_wake(left_first: bool) {
     let one = boss.starts(&mut w, "Builder", "a").await;
     let mut p = programs.next().await;
     let key = p.begin().await;
+    rests(&mut w, &boss).await;
     leaves(&p, key, "npm test").await;
     w.until("helper spoke", |w| w.ends(one).len() == 1).await;
-    boss.ends().await;
     println!("BOSS 1: {}", hears(&mut boss).await);
-    boss.ends().await;
-    w.until("boss rests", |w| w.ends(boss.thing).len() == 2).await;
+    rests(&mut w, &boss).await;
     if left_first {
         p.tell(Event::Left(0, vec![])).await;
     }
@@ -2688,7 +2688,7 @@ async fn own_wake(left_first: bool) {
     while let Some(more) = heard_within(&mut boss, 4000).await {
         println!("{left_first}: BOSS more: {more}");
         all += &more;
-        boss.ends().await;
+        rests(&mut w, &boss).await;
     }
     assert!(all.contains("Final answer"), "the parent never got the final answer, only: {all}");
 }
@@ -2756,7 +2756,7 @@ async fn gate_stop_ends_the_wait() {
     let key = p.begin().await;
     leaves(&p, key, "tsc --watch").await;
     w.ended(one, 1).await;
-    w.until("waits", |w| w.thing(one).busy()).await;
+    w.until("waits", |w| w.thing(one).fares(0) == Fares::Waits).await;
     println!("BEFORE {:?} {:?} {:?}", w.thing(one).fares(0), w.thing(one).commands, w.thing(one).mark);
     w.ok(Act::Stop { thing: one }).await;
     w.wait(500).await;
@@ -2789,10 +2789,10 @@ async fn gate_the_exit_is_told_after_a_second_try() {
     let one = boss.starts(&mut w, "Builder", "a").await;
     let mut p = programs.next().await;
     let key = p.begin().await;
+    rests(&mut w, &boss).await;
     p.tell(Event::Call { part: "job".into(), call: job("npm test") }).await;
     p.tell(Event::Left(1, vec!["npm test".into()])).await;
     p.end(key, Why::Failed("The network connection was lost".into())).await;
-    boss.ends().await;
     let Tell::Say { key, text, .. } = p.hear().await else { panic!() };
     println!("AGAIN {text}");
     p.tell(Event::Began(Some(key.clone()))).await;
@@ -2848,13 +2848,13 @@ async fn gate_a_watcher_of_a_helper_holds_nobody_for_ever() {
     middle.starts(&mut w, "Builder", "a").await;
     let mut p = programs.next().await;
     let key = p.begin().await;
-    middle.ends().await;
-    top.ends().await;
+    rests(&mut w, &middle).await;
+    rests(&mut w, &top).await;
     leaves(&p, key, "tsc --watch").await;
     middle.p = programs.next().await;
     println!("MIDDLE {}", hears(&mut middle).await);
     middle.p.words("m", "All is built").await;
-    middle.ends().await;
+    rests(&mut w, &middle).await;
     let came = heard_within(&mut top, 8000).await;
     println!("TOP {came:?}, middle {:?} {:?}", w.thing(mid).mark, w.thing(mid).line);
     assert!(came.is_some(), "the one above never hears that Middle is done");
@@ -2871,12 +2871,11 @@ async fn gate_after_a_restart_in_the_wait() {
     let one = boss.starts(&mut w, "Builder", "a").await;
     let mut p = programs.next().await;
     let key = p.begin().await;
+    rests(&mut w, &boss).await;
     leaves(&p, key, "npm test").await;
     w.until("helper spoke", |w| w.ends(one).len() == 1).await;
-    boss.ends().await;
     println!("BOSS 1: {}", hears(&mut boss).await);
-    boss.ends().await;
-    w.until("boss rests", |w| w.ends(boss.thing).len() == 2).await;
+    rests(&mut w, &boss).await;
     let (top, mark) = (boss.thing, w.thing(boss.thing).mark);
     println!("boss {mark:?} {:?}", w.thing(top).line);
     drop(w);
@@ -2915,8 +2914,8 @@ async fn what_came_of_one_command_is_told_though_another_never_ends() {
     middle.starts(&mut w, "Builder", "a").await;
     let mut p = programs.next().await;
     let key = p.begin().await;
-    middle.ends().await;
-    top.ends().await;
+    rests(&mut w, &middle).await;
+    rests(&mut w, &top).await;
     p.tell(Event::Call { part: "watch".into(), call: job("tsc --watch") }).await;
     p.tell(Event::Call { part: "job".into(), call: job("npm test") }).await;
     p.tell(Event::Left(2, vec!["tsc --watch".into(), "npm test".into()])).await;
@@ -2926,10 +2925,10 @@ async fn what_came_of_one_command_is_told_though_another_never_ends() {
     let first = hears(&mut middle).await;
     assert!(first.contains("First answer") && first.contains("npm test"), "{first}");
     middle.p.words("m", "The tests still run").await;
-    middle.ends().await;
+    rests(&mut w, &middle).await;
     let first = hears(&mut top).await;
     assert!(first.contains("The tests still run"), "{first}");
-    top.ends().await;
+    rests(&mut w, &top).await;
 
     p.tell(Event::Call { part: "job".into(), call: Call { state: CallState::Failed, ..job("npm test") } }).await;
     p.tell(Event::Left(1, vec!["tsc --watch".into()])).await;
@@ -2943,7 +2942,7 @@ async fn what_came_of_one_command_is_told_though_another_never_ends() {
     assert!(last.contains("Three tests are red") && last.contains("tsc --watch"), "{last}");
     assert!(!last.contains("First answer"), "{last}");
     middle.p.words("n", "So it is not done").await;
-    middle.ends().await;
+    rests(&mut w, &middle).await;
     let last = hears(&mut top).await;
     assert!(last.contains("So it is not done") && !last.contains("still run"), "{last}");
 }

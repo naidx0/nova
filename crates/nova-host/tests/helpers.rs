@@ -1094,8 +1094,9 @@ async fn command_wait_keeps_a_delivered_answer_across_restart() {
     drop(host);
     let _host = Here::start(folder.path(), &[&a]);
     let mut w = Window::open(folder.path());
+    w.until("its row", |w| w.things.contains_key(&thing)).await;
     w.look_at(thing).await;
-    assert_eq!(w.thing(thing).fares(0), Fares::Done);
+    w.until("it is over", |w| w.thing(thing).fares(0) == Fares::Done && !w.notes(thing).is_empty()).await;
     assert!(w.notes(thing).iter().any(|line| line.contains("Exit status unknown")), "{:?}", w.notes(thing));
     assert!(w.words(thing).contains(&"Here is the answer"));
     assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 1);
