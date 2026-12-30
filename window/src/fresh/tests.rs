@@ -491,6 +491,30 @@ fn a_folder_is_there_at_once_or_after_a_word_of_its_name() {
     assert_eq!(project(&s), Some("coffee"));
 }
 
+/// Its folder is called something else, and as many folders as the list has lines begin with that very name.
+#[test]
+fn a_project_is_found_by_its_name_before_the_folders_of_the_disk() {
+    let mut s = Screen::with(|data| {
+        for n in 0..8 {
+            std::fs::create_dir_all(data.join(format!("disk/code/shop-{n}/.git"))).unwrap();
+        }
+        std::fs::create_dir_all(data.join("disk/code/backend/.git")).unwrap();
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let backend = data_folder(&s, "code/backend");
+    let shop = crate::talk::projects::of(&mut s.window.nova, &backend);
+    s.window.nova.act(|d| d.rename_project(shop, "Shop"));
+    s.until("its name", |s| s.window.nova.desk.project(shop).is_some_and(|it| it.name == "Shop"));
+    s.press("#new-project");
+    s.types("shop");
+    let rows = |s: &Screen| s.each(".sheet:not(.bye) .folder-name");
+    s.until("the disk was walked", |s| rows(s).len() >= 9);
+    assert_eq!(rows(&s)[0], "Shop", "{:?}", rows(&s));
+    s.key(Key::Enter, PLAIN);
+    s.run(200.0);
+    assert_eq!(project(&s), Some("Shop"));
+}
+
 #[test]
 fn a_folder_is_let_go_over_the_box_or_anywhere_in_the_window() {
     let mut s = Screen::new();
