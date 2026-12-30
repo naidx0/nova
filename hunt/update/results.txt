@@ -1,0 +1,98 @@
+== update/run.sh
+# in its place already: memory and writes, whole file
+{"way": "place", "line": "100,20,0", "bytes": 157858816, "times": 5, "s": [2.17, 2.15, 2.65], "peak_mb": [309.3, 309.2, 309.3], "written_mb": [157.9, 157.9, 157.9], "tells": [0, 0, 0], "breaks": [0, 0, 0], "connections": [6, 6, 6], "down": [9858, 9856, 9860], "up": [3048, 3048, 3048], "queue_ms": [0.0, 0.0, 0.0], "requests": [6, 6, 6]}
+{"way": "placed", "line": "100,20,0", "bytes": 157858816, "times": 5, "s": [2.07, 2.05, 3.9], "peak_mb": [8.4, 8.4, 8.5], "written_mb": [157.9, 157.9, 157.9], "tells": [0, 0, 0], "breaks": [0, 0, 0], "connections": [6, 6, 6], "down": [9857, 9856, 9858], "up": [3048, 3048, 3048], "queue_ms": [0.0, 0.0, 0.0], "requests": [6, 6, 6]}
+# whole file, 100 Mbit 20 ms
+{"way": "stream", "line": "100,20,0", "bytes": 157858816, "times": 5, "s": [15.26, 15.22, 15.37], "peak_mb": [8.4, 8.4, 8.4], "written_mb": [315.7, 315.7, 315.7], "tells": [0, 0, 0], "breaks": [0, 0, 0], "connections": [6, 6, 6], "down": [158080226, 158080226, 158080228], "up": [3093, 3093, 3093], "queue_ms": [113.1, 112.3, 113.4], "requests": [6, 6, 6]}
+{"way": "gz", "line": "100,20,0", "bytes": 59387349, "times": 5, "s": [7.39, 7.38, 7.55], "peak_mb": [8.5, 8.4, 8.5], "written_mb": [217.2, 217.2, 217.2], "tells": [0, 0, 0], "breaks": [0, 0, 0], "connections": [6, 6, 6], "down": [59476541, 59476540, 59476543], "up": [3102, 3102, 3102], "queue_ms": [84.2, 82.3, 84.3], "requests": [6, 6, 6]}
+# 16 MB, 100 Mbit 20 ms
+{"way": "today", "line": "100,20,0", "bytes": 16777216, "times": 5, "s": [16.83, 16.81, 16.85], "peak_mb": [40.2, 40.1, 40.2], "written_mb": [33.6, 33.6, 33.6], "tells": [16, 16, 16], "breaks": [0, 0, 0], "connections": [51, 51, 51], "down": [16876776, 16876765, 16876778], "up": [27273, 27273, 27273], "queue_ms": [0.7, 0.6, 0.7], "requests": [51, 51, 51]}
+{"way": "norest", "line": "100,20,0", "bytes": 16777216, "times": 5, "s": [10.43, 10.4, 10.55], "peak_mb": [40.2, 40.1, 40.4], "written_mb": [33.6, 33.6, 33.6], "tells": [16, 16, 16], "breaks": [0, 0, 0], "connections": [51, 51, 51], "down": [16876769, 16876765, 16876779], "up": [27273, 27273, 27273], "queue_ms": [1.0, 1.0, 1.1], "requests": [51, 51, 51]}
+# 8 MB, 10 Mbit 60 ms
+{"way": "today", "line": "10,60,0", "bytes": 8388608, "times": 5, "s": [18.31, 18.23, 18.31], "peak_mb": [24.2, 24.0, 24.3], "written_mb": [16.8, 16.8, 16.8], "tells": [8, 8, 8], "breaks": [0, 0, 0], "connections": [27, 27, 27], "down": [8440831, 8440829, 8440832], "up": [14370, 14370, 14370], "queue_ms": [36.3, 36.2, 36.4], "requests": [27, 27, 27]}
+{"way": "stream", "line": "10,60,0", "bytes": 8388608, "times": 5, "s": [8.56, 8.56, 8.63], "peak_mb": [8.4, 8.4, 8.4], "written_mb": [16.8, 16.8, 16.8], "tells": [0, 0, 0], "breaks": [0, 0, 0], "connections": [6, 6, 6], "down": [8409296, 8409295, 8409298], "up": [3093, 3093, 3093], "queue_ms": [106.5, 105.6, 106.9], "requests": [6, 6, 6]}
+{"way": "gz", "line": "10,60,0", "bytes": 3629393, "times": 5, "s": [4.76, 4.75, 4.81], "peak_mb": [8.5, 8.5, 8.5], "written_mb": [12.0, 12.0, 12.0], "tells": [0, 0, 0], "breaks": [0, 0, 0], "connections": [6, 6, 6], "down": [3643709, 3643708, 3643711], "up": [3102, 3102, 3102], "queue_ms": [73.5, 72.9, 73.5], "requests": [6, 6, 6]}
+# 3 MB, 1 Mbit 300 ms, 1 % lost
+{"way": "today", "line": "1,300,1", "bytes": 3145728, "times": 5, "s": [50.86, 48.65, 57.53], "peak_mb": [14.2, 14.1, 14.3], "written_mb": [6.3, 6.3, 6.3], "tells": [3, 3, 3], "breaks": [0, 0, 0], "connections": [12, 12, 12], "down": [3168396, 3168394, 3168402], "up": [6330, 6330, 6330], "queue_ms": [8.8, 4.5, 10.6], "requests": [12, 12, 12]}
+{"way": "stream", "line": "1,300,1", "bytes": 3145728, "times": 5, "s": [44.24, 42.23, 50.72], "peak_mb": [8.4, 8.3, 8.4], "written_mb": [6.3, 6.3, 6.3], "tells": [0, 0, 0], "breaks": [0, 0, 0], "connections": [6, 6, 6], "down": [3159383, 3159382, 3159385], "up": [3093, 3093, 3093], "queue_ms": [6.0, 5.3, 7.1], "requests": [6, 6, 6]}
+{"way": "gz", "line": "1,300,1", "bytes": 1436404, "times": 5, "s": [24.72, 21.73, 26.09], "peak_mb": [8.5, 8.5, 8.5], "written_mb": [4.6, 4.6, 4.6], "tells": [0, 0, 0], "breaks": [0, 0, 0], "connections": [6, 6, 6], "down": [1447775, 1447774, 1447781], "up": [3102, 3102, 3102], "queue_ms": [5.9, 4.4, 7.9], "requests": [6, 6, 6]}
+# 8 MB, broken off after 5 MB
+{"way": "today", "line": "100,20,0", "bytes": 8388608, "times": 5, "no": ["Could not look for a new Nova: TLS read failed: unexpected EOF.", "Could not look for a new Nova: TLS read failed: unexpected EOF.", "Could not look for a new Nova: TLS read failed: unexpected EOF.", "Could not look for a new Nova: TLS read failed: unexpected EOF.", "Could not look for a new Nova: TLS read failed: unexpected EOF."], "s": [5.09, 5.08, 5.09], "connections": [18, 18, 18], "down": [5001384, 5000767, 5001392], "up": [9546, 9546, 9546], "queue_ms": [0.7, 0.6, 0.7], "requests": [18, 18, 18]}
+{"way": "again", "line": "100,20,0", "bytes": 8388608, "times": 5, "s": [10.62, 10.61, 10.7], "peak_mb": [24.2, 24.1, 24.2], "written_mb": [16.8, 16.8, 16.8], "tells": [9, 9, 9], "breaks": [1, 1, 1], "connections": [33, 33, 33], "down": [8452553, 8452547, 8453176], "up": [17502, 17502, 17502], "queue_ms": [0.5, 0.5, 0.5], "requests": [33, 33, 33]}
+{"way": "stream", "line": "100,20,0", "bytes": 8388608, "times": 5, "s": [3.27, 3.27, 3.27], "peak_mb": [8.4, 8.4, 8.4], "written_mb": [16.8, 16.8, 16.8], "tells": [0, 0, 0], "breaks": [1, 1, 1], "connections": [9, 9, 9], "down": [8417796, 8417345, 8418214], "up": [4680, 4680, 4680], "queue_ms": [20.5, 20.5, 20.5], "requests": [9, 9, 9]}
+# whole file, today, once: is it as many times as long?
+{"way": "today", "line": "100,20,0", "bytes": 157858816, "times": 1, "s": [155.0, 155.0, 155.0], "peak_mb": [309.4, 309.4, 309.4], "written_mb": [315.7, 315.7, 315.7], "tells": [151, 151, 151], "breaks": [0, 0, 0], "connections": [456, 456, 456], "down": [158756656, 158756656, 158756656], "up": [245496, 245496, 245496], "queue_ms": [0.7, 0.7, 0.7], "requests": [456, 456, 456]}
+== update/run2.sh
+# the patch, 100 Mbit 20 ms
+{"way": "stream", "line": "100,20,0", "bytes": 5860815, "times": 5, "s": [1.52, 1.52, 1.52], "peak_mb": [8.4, 8.4, 8.4], "written_mb": [11.7, 11.7, 11.7], "tells": [0, 0, 0], "breaks": [0, 0, 0], "connections": [6, 6, 6], "down": [5878111, 5878108, 5878111], "up": [3093, 3093, 3093], "queue_ms": [28.2, 28.2, 28.3], "requests": [6, 6, 6]}
+# the patch, 10 Mbit 60 ms
+{"way": "stream", "line": "10,60,0", "bytes": 5860815, "times": 5, "s": [6.5, 6.5, 6.55], "peak_mb": [8.4, 8.4, 8.4], "written_mb": [11.7, 11.7, 11.7], "tells": [0, 0, 0], "breaks": [0, 0, 0], "connections": [6, 6, 6], "down": [5878116, 5878115, 5878117], "up": [3093, 3093, 3093], "queue_ms": [92.9, 91.9, 93.1], "requests": [6, 6, 6]}
+# 2 MB, 1 Mbit 300 ms, nothing lost: what others on the line wait for
+{"way": "today", "line": "1,300,0", "bytes": 2097152, "times": 5, "s": [27.18, 27.16, 27.2], "peak_mb": [12.2, 12.0, 12.2], "written_mb": [4.2, 4.2, 4.2], "tells": [2, 2, 2], "breaks": [0, 0, 0], "connections": [9, 9, 9], "down": [2113905, 2113905, 2113911], "up": [4722, 4722, 4722], "queue_ms": [69.6, 69.1, 69.9], "requests": [9, 9, 9]}
+{"way": "polite", "line": "1,300,0", "bytes": 2097152, "times": 5, "s": [52.74, 52.72, 52.77], "peak_mb": [12.1, 11.8, 12.2], "written_mb": [4.2, 4.2, 4.2], "tells": [2, 2, 2], "breaks": [0, 0, 0], "connections": [9, 9, 9], "down": [2113906, 2113902, 2113907], "up": [4722, 4722, 4722], "queue_ms": [35.9, 35.3, 36.2], "requests": [9, 9, 9]}
+{"way": "stream", "line": "1,300,0", "bytes": 2097152, "times": 5, "s": [23.09, 23.09, 23.11], "peak_mb": [8.4, 8.3, 8.4], "written_mb": [4.2, 4.2, 4.2], "tells": [0, 0, 0], "breaks": [0, 0, 0], "connections": [6, 6, 6], "down": [2109398, 2109396, 2109401], "up": [3093, 3093, 3093], "queue_ms": [86.1, 85.4, 87.1], "requests": [6, 6, 6]}
+# whole file as gz, 10 Mbit 60 ms, once
+{"way": "gz", "line": "10,60,0", "bytes": 59387349, "times": 1, "s": [51.0, 51.0, 51.0], "peak_mb": [8.5, 8.5, 8.5], "written_mb": [217.2, 217.2, 217.2], "tells": [0, 0, 0], "breaks": [0, 0, 0], "connections": [6, 6, 6], "down": [59476528, 59476528, 59476528], "up": [3102, 3102, 3102], "queue_ms": [150.4, 150.4, 150.4], "requests": [6, 6, 6]}
+# 8 MB, 10 Mbit 60 ms, the rest as long as the piece
+{"way": "polite", "line": "10,60,0", "bytes": 8388608, "times": 5, "s": [30.0, 29.99, 30.04], "peak_mb": [24.2, 24.1, 24.3], "written_mb": [16.8, 16.8, 16.8], "tells": [8, 8, 8], "breaks": [0, 0, 0], "connections": [27, 27, 27], "down": [8440860, 8440854, 8440867], "up": [14370, 14370, 14370], "queue_ms": [22.1, 22.1, 22.2], "requests": [27, 27, 27]}
+== update/delta/run.sh
+win 0.0.8 to 0.0.9
+patch of 5.86 MB, made in 56s, peak 937 MB
+used in 1.11s, peak 17.1 MB
+used in 1.48s, peak 17.2 MB
+used in 1.31s, peak 17.2 MB
+used in 1.05s, peak 17.2 MB
+used in 1.03s, peak 17.0 MB
+every file is the same
+mac 0.0.8 to 0.0.9
+patch of 4.37 MB, made in 34s, peak 660 MB
+used in 760.58ms, peak 17.3 MB
+used in 744.85ms, peak 17.4 MB
+used in 824.95ms, peak 17.4 MB
+used in 769.79ms, peak 17.4 MB
+used in 758.93ms, peak 17.4 MB
+every file is the same
+win 0.0.7 to 0.0.8
+patch of 10.67 MB, made in 73s, peak 929 MB
+used in 1.52s, peak 17.1 MB
+used in 1.38s, peak 17.1 MB
+used in 1.52s, peak 17.3 MB
+used in 1.43s, peak 17.1 MB
+used in 1.45s, peak 17.2 MB
+every file is the same
+mac 0.0.7 to 0.0.8
+patch of 29.77 MB, made in 55s, peak 614 MB
+used in 2.58s, peak 17.4 MB
+used in 2.61s, peak 17.3 MB
+used in 2.76s, peak 17.3 MB
+used in 2.56s, peak 17.4 MB
+used in 2.52s, peak 17.4 MB
+every file is the same
+win 0.0.7 to 0.0.9
+patch of 11.19 MB, made in 76s, peak 930 MB
+used in 1.37s, peak 17.1 MB
+used in 1.39s, peak 17.2 MB
+used in 1.38s, peak 17.2 MB
+used in 1.36s, peak 17.2 MB
+used in 1.35s, peak 17.2 MB
+every file is the same
+mac 0.0.7 to 0.0.9
+patch of 29.94 MB, made in 44s, peak 615 MB
+used in 2.64s, peak 17.4 MB
+used in 2.52s, peak 17.3 MB
+used in 2.62s, peak 17.3 MB
+used in 2.66s, peak 17.4 MB
+used in 2.81s, peak 17.4 MB
+every file is the same
+blocks of about 4 KB: 144.9 MB raw are new
+blocks of about 16 KB: 147.8 MB raw are new
+== update/old/run.sh, how many of nine versions
+      9   NEVER: only the gz, under the new name: believes it is the newest, for ever (0 KB fetched)
+      9   NEVER: only the gz, under the old name: takes the packed file for the program (10 KB fetched)
+      9   and a gz under a new system name, after it: UPDATES, byte for byte (2500 KB fetched)
+      9   and a gz under a new system name, before it: UPDATES, byte for byte (2500 KB fetched)
+      9   and new fields beside the files: UPDATES, byte for byte (2500 KB fetched)
+      9   and new fields in the entry: UPDATES, byte for byte (2500 KB fetched)
+      9   another version comes out in the middle: refuses: What came is not the Nova that was signed. It was thrown away. (2500 KB fetched)
+      9   as today: UPDATES, byte for byte (2500 KB fetched)
+      9   NEVER: a list of more than 64 KB: refuses: The list of new versions does not end. Nothing was taken from it.
