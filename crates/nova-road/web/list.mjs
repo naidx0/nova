@@ -3,8 +3,10 @@ import {absent, ago, asleep, button, clock, close, el, icon, keep, lower, node, 
 export function entry(thread, open, gone) {
     const item = button("", () => open(thread.id), "entry")
     item.dataset.state = thread.state
-    const end = node("span", "edge"), under = node("small", "clip", thread.line)
-    end.append(sign(thread.state), !(gone && thread.far && thread.seen != null) && thread.stands || (thread.then == null ? "" : ago(thread.then)))
+    // The sign of its computer says that it is away, and no word does as well.
+    const word = it => gone && thread.far && it === "Away" ? "" : it
+    const end = node("span", "edge"), under = node("small", "clip", word(thread.line))
+    end.append(sign(thread.state), word(thread.stands) || (thread.then == null ? "" : ago(thread.then)))
     if (thread.since != null) {
         const time = node("time")
         time.dataset.since = thread.since
@@ -17,7 +19,6 @@ export function entry(thread, open, gone) {
     item.append(node("span", "clip", thread.name), end, under)
     if (thread.far) {
         const far = node("small", "far")
-        // Its sign says that, so the word for it does not stand at the end as well.
         far.append(...gone ? [asleep({...gone, nick:thread.far, made:thread.made})] : [node("i", `computer-is ${thread.made}`), thread.far])
         item.append(far)
     }
