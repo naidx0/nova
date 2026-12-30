@@ -185,6 +185,7 @@ impl Desk {
         (host.reach, host.road, host.over) = (Reach::Away, None, true);
         let id = host.id.take();
         self.tells_apart();
+        self.offers_no_more(h);
         if let Some(id) = id {
             self.taste.picks.remove(&id);
             self.taste.from_settings.remove(&id);

@@ -222,6 +222,12 @@ impl Host {
         ))
     }
 
+    /// For another computer of the person: their names and which services came with them, and nothing of what they run.
+    pub(crate) fn plugins_there(self: &Arc<Self>) -> Came<super::Got> {
+        let told = |p: Installed| Plugin { parts: vec![], defaults: 0, issue: None, servers: p.servers, ..p.view };
+        Ok(super::Got::Plugins(self.installed()?.into_iter().map(told).collect()))
+    }
+
     pub(super) async fn install(self: &Arc<Self>, folder: String, id: Uuid, selected: Vec<usize>) -> Came<super::Got> {
         let host = self.clone();
         super::spawn_blocking(move || {

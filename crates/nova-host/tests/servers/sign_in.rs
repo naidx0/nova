@@ -53,7 +53,7 @@ pub(super) struct Orchard {
 }
 
 impl Orchard {
-    async fn open() -> Arc<Self> {
+    pub(super) async fn open() -> Arc<Self> {
         Self::with(Discovery::Exact).await
     }
 
@@ -340,8 +340,13 @@ impl Orchard {
         id
     }
 
+    /// The code of this sign-in, and all that it gave.
+    pub(super) fn secrets(&self) -> impl Iterator<Item = &String> {
+        self.access.iter().chain(&self.refresh).chain([&self.code])
+    }
+
     fn private(&self, at: &Path) {
-        for word in self.access.iter().chain(&self.refresh).chain([&self.code]) {
+        for word in self.secrets() {
             assert!(holds(at, word).is_empty(), "a sign-in was written to the project");
         }
     }

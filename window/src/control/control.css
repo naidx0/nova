@@ -286,6 +286,8 @@
 .plugs .connect { margin: 12px -10px 4px calc(-28px - var(--hang)); padding: 12px 10px 12px calc(28px + var(--hang)); }
 /* The ground of a field lies around the words, which stay on their line. */
 .set .connect .types, .plug-more .types { width: calc(100% + 20px); margin: 0 -10px; padding: 0 10px; }
+/* Their card has more room at the left than at the right. They keep the same from both. */
+.plugs .connect .types { width: calc(100% + 2px - var(--hang)); }
 .connect-whose { font: var(--interface); overflow-wrap: anywhere; }
 .connect-came { color: var(--words3); }
 .connect-came.wrong { color: var(--stopped); }

@@ -27,6 +27,7 @@ use tokio::sync::Notify;
 
 use crate::clock;
 use crate::control::switch_line;
+use crate::devices;
 use crate::nova::{HERE, Nova, Post};
 use crate::over;
 use crate::press::press;
@@ -476,6 +477,9 @@ fn go(nova: &mut Nova) {
 }
 
 fn leads(nova: &mut Nova, link: &str) {
+    if link.starts_with(devices::INVITES) {
+        return devices::pressed(nova, link);
+    }
     let (from, link) = whole(nova, link);
     // Another window has it open already.
     if let Some(view) = named(nova, &link).map(View::Thing).filter(|it| over::elsewhere(nova, *it)) {

@@ -1002,6 +1002,13 @@ impl Desk {
         self.choosing.as_ref()
     }
 
+    /// This computer is none of the person's any more. The choice that is open begins anew without it.
+    pub(crate) fn offers_no_more(&mut self, h: usize) {
+        if let Some(c) = self.choosing.take_if(|c| c.all.iter().any(|it| it.computer == h)) {
+            self.choose_model_of(c.thing, c.waits);
+        }
+    }
+
     pub fn close_models(&mut self) {
         self.choosing = None;
         self.show(Show::Models);

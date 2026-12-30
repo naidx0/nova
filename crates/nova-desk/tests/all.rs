@@ -32,6 +32,7 @@ mod storm;
 mod swap;
 mod turns;
 mod waits;
+mod works;
 
 #[test]
 fn every_file_is_in_it() {

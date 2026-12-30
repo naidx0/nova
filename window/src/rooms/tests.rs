@@ -1022,3 +1022,18 @@ fn room_names_the_one_that_stays_is_itself_when_one_written_alike_is_deleted() {
     two.here("the next answer", |s| s.says(".answer").contains("agent replied"));
     assert!(!two.a.says(".answer").contains("it is for you"), "it was for the person: {}", two.a.text());
 }
+
+/// Whoever comes into a room sees nothing of where the things of its owner work, nor that they have another computer.
+#[test]
+fn a_guest_sees_nothing_of_what_works_where() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Ben");
+    crate::control::tests::connected(&mut two.b);
+    two.b.run(400.0);
+    let says = two.b.says(".set");
+    assert!(two.b.all(".plug-places").is_empty(), "one computer of their own: {says}");
+    for word in ["Works here", "Needs the other", "Needs another", "Works while", "Desk"] {
+        assert!(!says.contains(word), "{word} in {says}");
+    }
+    assert_eq!(two.b.window.nova.desk.own_computers().len(), 1);
+}

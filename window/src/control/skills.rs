@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use nova_desk::works::{self, Place};
 use nova_desk::{Desk, words};
 use nova_model::{Skill, SkillId, SkillLink, WorkspaceId};
 use stencil_ui::{Document, NodeId, ui};
@@ -28,10 +29,17 @@ struct In {
 pub struct One {
     pub key: u64,
     skill: Skill,
-    host: Option<usize>,
+    /// The computers that have it. In the home folder of several it is one skill.
+    hosts: Vec<usize>,
     projects: Vec<In>,
     /// One plain reason why it is not quite as the switch says.
     note: Option<&'static str>,
+}
+
+impl One {
+    pub fn place(&self, d: &Desk) -> Place {
+        works::among(d, &self.hosts)
+    }
 }
 
 #[derive(Default)]
@@ -58,29 +66,36 @@ impl Skills {
         let mut rows: Vec<One> = vec![];
         for project in d.projects() {
             let id = project.id;
-            // It is looked at when its computer is back.
-            if project.away {
+            let host = d.host_of(id.0);
+            if host.is_some_and(|at| works::taken_back(d, at)) {
                 self.asked.remove(&id);
                 continue;
             }
-            if self.asked.insert(id) {
-                self.wants.push(id);
+            // It is looked at when its computer is back. What it had stays, with the sign of that computer.
+            if project.away {
+                self.asked.remove(&id);
+            } else {
+                if self.asked.insert(id) {
+                    self.wants.push(id);
+                }
+                match d.skills(id) {
+                    Some(Ok(all)) => _ = self.known.insert(id, all.to_vec()),
+                    Some(Err(why)) => self.trouble = Some(why.into()),
+                    None => {}
+                }
             }
-            match d.skills(id) {
-                Some(Ok(all)) => _ = self.known.insert(id, all.to_vec()),
-                Some(Err(why)) => self.trouble = Some(why.into()),
-                None => {}
-            }
-            let host = d.host_of(id.0);
             for skill in self.known.get(&id).into_iter().flatten() {
-                let key = key(host, id, &skill.id);
+                let key = key(id, &skill.id);
                 let there = In { id, name: project.name.into(), on: d.skill_on(id, &skill.id) };
                 match rows.iter_mut().find(|it| it.key == key) {
-                    Some(it) => it.projects.push(there),
+                    Some(it) => {
+                        it.projects.push(there);
+                        it.hosts.extend(host.filter(|at| !it.hosts.contains(at)));
+                    }
                     None => rows.push(One {
                         key,
                         skill: skill.clone(),
-                        host,
+                        hosts: host.into_iter().collect(),
                         projects: vec![there],
                         note: d.skill_note(id, skill),
                     }),
@@ -101,9 +116,9 @@ impl Skills {
     }
 }
 
-fn key(host: Option<usize>, project: WorkspaceId, id: &SkillId) -> u64 {
+fn key(project: WorkspaceId, id: &SkillId) -> u64 {
     let mut key = DefaultHasher::new();
-    let of = if let SkillId::Home(_) = id { Ok(host) } else { Err(project) };
+    let of = if let SkillId::Home(_) = id { None } else { Some(project) };
     (of, id).hash(&mut key);
     key.finish()
 }
@@ -211,22 +226,33 @@ fn projects(nova: &mut Nova) {
 
 pub fn draw(doc: &mut Document, at: NodeId, d: &Desk, page: &Page) -> NodeId {
     let skills = &page.skills;
-    let (all, shown) = (skills.rows.len(), skills.shown());
+    let shown = skills.shown();
     ui!(retain doc, at =>
         <div role="group" aria-label="Skills">
             <h2 class="head plug-head">"Skills"</h2>
             for it in shown.iter(), key = it.key {
                 <div>{|doc: &mut Document, at| one(doc, at, d, page, it)}</div>
             }
+            {|doc: &mut Document, at| ends(doc, at, page)}
+        </div>
+    )
+}
+
+/// What stands behind them: why some are not there, and the way to all.
+pub fn ends(doc: &mut Document, at: NodeId, page: &Page) -> NodeId {
+    let skills = &page.skills;
+    let (all, shown) = (skills.rows.len(), skills.shown().len());
+    ui!(retain doc, at =>
+        <div>
             if let Some(why) = &skills.trouble { <p class="skills-trouble">{why}</p> }
-            if shown.len() < all {
+            if shown < all {
                 <button id="skills-all" class="act bare need-quiet" on:click={press(|n| change(n, |page, _| page.skills.all = true))}>{format!("Show all {all}")}</button>
             }
         </div>
     )
 }
 
-fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeId {
+pub fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeId {
     let Skill { id, name, description, .. } = &it.skill;
     let switchable = it.skill.switchable();
     let (on, off): (Vec<&In>, Vec<&In>) = it.projects.iter().partition(|p| p.on);
@@ -239,8 +265,11 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
     };
     // Beside the switch it is always said, and before that where one would believe something else.
     let note = it.note.filter(|_| page.open == Some(At::Skill(it.key)) || !switchable || !off.is_empty());
-    let place =
-        it.host.filter(|h| Some(*h) != nova_desk::connected::here(d)).and_then(|h| d.computer_of(h)).unwrap_or("");
+    let place = it.place(d);
+    let gone = super::places::away(d, place);
+    let nick = place.needs.filter(|_| gone.is_none()).map(|at| d.nick(at)).unwrap_or_default();
+    let away = gone.as_ref().map(nova_desk::Absent::says);
+    let heard = note.map(str::to_owned).or(away).unwrap_or_default();
     connected::plug_row(
         doc,
         at,
@@ -249,10 +278,10 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
         "row-of plug-row skill",
         false,
         Some((Icon::FileText, "")),
+        gone.as_ref(),
+        (name, description, note, &heard),
         None,
-        (name, description, note, note.unwrap_or_default()),
-        None,
-        (&[if switchable { &state } else { "" }, place], !on.is_empty() && note.is_none(), false),
+        (&[if switchable { &state } else { "" }, &nick], !on.is_empty() && note.is_none() && gone.is_none(), false),
         None,
         |doc, at| {
             ui!(retain doc, at =>

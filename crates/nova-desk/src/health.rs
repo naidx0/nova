@@ -423,6 +423,19 @@ impl Desk {
         if part == Part::Github && crate::connected::here(self) == Some(h) && self.taste.github != there {
             (self.taste.github, self.stale) = (there, true);
         }
+        if part == Part::Github && crate::connected::here(self) != Some(h) {
+            let github = match is {
+                Is::Good => Some(true),
+                Is::SignedOut => Some(false),
+                Is::Missing | Is::Unused => None,
+                // It did not say it, so what it said before stands.
+                Is::Old | Is::Silent | Is::Wrong => self.hosts[h].github,
+            };
+            if self.hosts[h].github != github {
+                (self.hosts[h].github, self.hosts[h].changed) = (github, true);
+                self.keep_host(h);
+            }
+        }
         self.hosts[h].health.insert(part.clone(), Checked { asked: None, came: Some((self.now, came)), id });
         // What the boxes and the list of models go by is from before.
         // One that was taken out has none in the list, however often it is asked.
