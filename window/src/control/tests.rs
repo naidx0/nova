@@ -3775,15 +3775,42 @@ fn settings_into(folder: &std::path::Path) {
         tells(data, "gh.json", &json!({"does": "well", "data": {}}));
     });
     connected(&mut s);
+    // Two phones of one name, and a computer that only uses this one.
+    let device = |at: u8, name: &str| nova_model::health::Device {
+        id: format!("{at:02x}").repeat(32),
+        name: name.into(),
+        here: false,
+        heard: 0,
+    };
+    s.window.nova.desk.hear(
+        nova_desk::HERE,
+        nova_model::Down::Devices(vec![device(1, "iPhone"), device(2, "window"), device(3, "iPhone")]),
+    );
+    super::change(&mut s.window.nova, |page, _| {
+        (page.connected.phones, page.connected.every) = ([1, 2, 3].map(|at| [at; 32]).into(), true);
+    });
     s.run(800.0);
-    for (_, list, _) in super::SETTINGS {
-        settings(&mut s, list);
+    for (_, name, _) in super::SETTINGS {
+        list(&mut s, name);
         for look in ["dusk", "black"] {
             s.window.nova.act(|d| d.set("frame", look));
-            for (wide, high) in [(1440.0, 1900.0), (560.0, 2300.0)] {
-                s.window.ui.set_viewport(wide, high, 1.0);
+            for wide in [1440.0, 560.0] {
+                s.window.ui.set_viewport(wide, 900.0, 1.0);
                 s.run(700.0);
-                s.picture(&folder.join(format!("settings-{list}-{look}-{wide}.png")));
+                let mut last = vec![];
+                for down in 0..8_u8 {
+                    let page = s.one(".centre-scroll");
+                    s.window.ui.scroll_to(page, 0.0, f32::from(down) * 560.0, stencil_ui::ScrollBehavior::Auto);
+                    s.run(200.0);
+                    let at = folder.join(format!("settings-{name}-{look}-{wide}-{down}.png"));
+                    s.picture(&at);
+                    let now = std::fs::read(&at).unwrap();
+                    if now == last {
+                        std::fs::remove_file(&at).unwrap();
+                        break;
+                    }
+                    last = now;
+                }
             }
         }
         s.window.ui.set_viewport(1440.0, 900.0, 1.0);
