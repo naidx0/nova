@@ -21,7 +21,7 @@ fn begins(s: &mut Screen, name: &str, does: &str) -> ThingId {
     fresh(s);
     s.say(&format!("called {name}\n{does}"));
     let id = s.window.nova.here().unwrap();
-    let asks = does.starts_with("ask");
+    let asks = does.starts_with("choose");
     s.until(name, |s| {
         let d = &s.window.nova.desk;
         d.thing(id).is_some_and(|it| it.name == name)
@@ -71,7 +71,7 @@ fn each_time(mut sees: impl FnMut(&mut Screen, usize)) {
     hears(&mut s, vec![job(1, tea, "npm run dev", Some((5173, "Shop")))], vec![site.clone()]);
     sees(&mut s, 3);
     let cups = begins(&mut s, "Cups in the list", "wait");
-    begins(&mut s, "Clean the builds", "ask rm -r builds/2026");
+    begins(&mut s, "Clean the builds", "choose Clean, Leave");
     fresh(&mut s);
     let more = [job(1, tea, "npm run dev", Some((5173, "Shop"))), job(2, cups, "cargo watch -x test", None)];
     hears(&mut s, more.to_vec(), vec![site.clone(), runs("tail server.log", None, Some(70))]);
@@ -347,9 +347,13 @@ fn a_computer_is_looked_at_only_while_a_new_tab_is_in_sight() {
     s.run(3_000.0);
     assert_eq!(going::looks(&s.window.nova), before + 1, "not sooner than after five seconds");
     s.until("the second look", |s| going::looks(&s.window.nova) == before + 2);
-    s.window.nova.unseen = true;
+    s.window.rate.covered = Some(|_| true);
+    s.run(300.0);
+    let before = going::looks(&s.window.nova);
     s.run(12_000.0);
-    assert!(going::looks(&s.window.nova) <= before + 2, "nobody sees the window");
+    assert_eq!(going::looks(&s.window.nova), before, "other windows lie over it");
+    s.window.rate.covered = Some(|_| false);
+    s.until("it looks again", |s| going::looks(&s.window.nova) > before);
 }
 
 /// To be looked at: `NOVA_PICTURES=<folder>`, run with `--ignored`.

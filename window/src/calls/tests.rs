@@ -552,7 +552,7 @@ fn a_new_tab_that_lists_it_needs_no_card_until_one_types_there() {
     let resting = rests(&mut s);
     asks(&mut s, "choose A, B");
     lets(&s);
-    s.until("the page lists it", |s| s.says(".lasts").contains("Needs you"));
+    s.until("the page lists it", |s| !s.all(".going .goes").is_empty());
     s.run(700.0);
     assert!(titles(&s).is_empty());
     s.types("Some words that are for an agent");
