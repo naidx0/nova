@@ -19,7 +19,7 @@ fn ago(w: &World, since: usize, thing: ThingId) -> Option<Ms> {
 }
 
 /// So much later, with all that is due until then.
-fn later(w: &mut World, time: Ms) {
+pub fn later(w: &mut World, time: Ms) {
     let until = w.app.now + time;
     while let Some(due) = w.app.desk.due().filter(|due| *due <= until) {
         w.app.now = w.app.now.max(due);

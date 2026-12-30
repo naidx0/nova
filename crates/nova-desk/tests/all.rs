@@ -30,6 +30,7 @@ mod skills;
 mod storm;
 mod swap;
 mod turns;
+mod unused;
 mod uses;
 mod waits;
 

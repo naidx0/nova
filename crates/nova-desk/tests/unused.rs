@@ -1,0 +1,229 @@
+//! What a computer put away because nobody used it leaves the tabs and the list gently, and one press brings all of it back.
+#![allow(clippy::unwrap_used)]
+
+use nova_desk::*;
+use nova_model::*;
+
+use crate::{sees::World, uses::later};
+
+const SECOND: Ms = 1_000;
+const MINUTE: Ms = 60 * SECOND;
+
+/// Three sessions, the last one in front, and somebody has been here for longer than ten minutes.
+fn three() -> (World, [ThingId; 3]) {
+    let mut w = World::new(1);
+    let all = ["Till", "Shop", "Stock"].map(|name| w.thread(0, name));
+    here(&mut w, 11);
+    (w, all)
+}
+
+/// Somebody sits here for so many minutes, and then their hands rest.
+fn here(w: &mut World, minutes: usize) {
+    for _ in 0..minutes {
+        later(w, MINUTE);
+        w.app.desk.somebody_is_here();
+        w.act();
+    }
+}
+
+/// Its computer puts it away.
+fn goes(w: &mut World, id: ThingId) {
+    let now = w.app.now;
+    w.all[0].change(id, |it| (it.settled, it.settled_at, it.tidied) = (true, Some(now), true));
+    w.rest();
+}
+
+fn agents(w: &World) -> Vec<String> {
+    w.tabs()[0].iter().map(|it| (*it).to_owned()).collect()
+}
+
+fn line(w: &World) -> Option<String> {
+    w.app.desk.tidied_line()
+}
+
+#[test]
+fn what_was_put_away_leaves_the_tabs_and_comes_back_where_it_stood() {
+    let (mut w, [till, shop, stock]) = three();
+    w.app.desk.go(View::Thing(till));
+    w.app.desk.start_beside(till, Kind::Terminal { shell: None }, "Terminal");
+    w.rest();
+    let shape = w.app.desk.tab().unwrap().clone();
+    w.app.desk.go(View::Thing(stock));
+    here(&mut w, 1);
+    goes(&mut w, till);
+    goes(&mut w, shop);
+    later(&mut w, 10 * SECOND);
+    assert_eq!((agents(&w), w.app.desk.front()), (vec!["Stock".to_owned()], View::Thing(stock)));
+    assert_eq!(line(&w).unwrap(), "Settled 2 sessions and closed 2 tabs");
+    // It stays until somebody says something to it, also in the window that opens tomorrow.
+    w.app.close_and_open(&mut w.all);
+    w.app.now += 20 * 60 * MINUTE;
+    w.rest();
+    assert_eq!(line(&w).unwrap(), "Settled 2 sessions and closed 2 tabs");
+    w.app.desk.bring_back_tidied();
+    w.rest();
+    assert_eq!(
+        (agents(&w), w.app.desk.front()),
+        (["Till", "Shop", "Stock"].map(str::to_owned).to_vec(), View::Thing(stock))
+    );
+    assert!(line(&w).is_none() && w.all[0].things().iter().all(|it| !it.settled));
+    w.app.desk.go(View::Thing(till));
+    let back = w.app.desk.tab().unwrap();
+    assert_eq!((back.views(), back.id), (shape.views(), shape.id));
+}
+
+#[test]
+fn the_tab_in_front_never_goes_and_none_does_that_holds_something_else() {
+    let (mut w, [till, shop, stock]) = three();
+    goes(&mut w, stock);
+    // Another session stands beside this one.
+    let beside = w.app.desk.tabs().iter().find(|it| it.look.name == "Shop").unwrap().id;
+    w.app.desk.put_down(Hold::Thing(till), Onto::Tab(beside));
+    w.app.desk.go(View::Thing(stock));
+    here(&mut w, 1);
+    goes(&mut w, till);
+    later(&mut w, MINUTE);
+    assert!([till, shop, stock].iter().all(|it| w.app.desk.has_tab(View::Thing(*it))));
+    assert_eq!(w.app.desk.front(), View::Thing(stock));
+    // Now all of it is over.
+    goes(&mut w, shop);
+    later(&mut w, MINUTE);
+    assert!(!w.app.desk.has_tab(View::Thing(till)) && !w.app.desk.has_tab(View::Thing(shop)));
+    assert!(w.app.desk.has_tab(View::Thing(stock)));
+}
+
+#[test]
+fn nothing_goes_while_somebody_types_or_has_the_pointer_over_the_list() {
+    let (mut w, [till, _, stock]) = three();
+    w.app.desk.hold(true);
+    goes(&mut w, till);
+    later(&mut w, MINUTE);
+    assert!(w.app.desk.has_tab(View::Thing(till)) && line(&w).is_none());
+    w.app.desk.typed(stock, "A");
+    w.app.desk.hold(false);
+    w.act();
+    for _ in 0..10 {
+        later(&mut w, 2 * SECOND);
+        w.app.desk.typed(stock, "And");
+        w.act();
+        assert!(w.app.desk.has_tab(View::Thing(till)) && line(&w).is_none());
+    }
+    later(&mut w, 4 * SECOND);
+    assert!(!w.app.desk.has_tab(View::Thing(till)));
+    assert_eq!(line(&w).unwrap(), "Settled 1 session and closed 1 tab");
+}
+
+/// The list does not jump either: one without a tab stands there until then.
+#[test]
+fn one_that_only_stands_in_the_list_waits_for_the_same_moment() {
+    let (mut w, [till, ..]) = three();
+    let tab = w.app.desk.tabs().iter().find(|it| it.look.name == "Till").unwrap().id;
+    w.app.desk.close_tab(tab);
+    w.app.desk.somebody_is_here();
+    goes(&mut w, till);
+    assert!(w.app.desk.threads().contains(&till) && !w.app.desk.settled().contains(&till));
+    later(&mut w, 4 * SECOND);
+    assert!(!w.app.desk.threads().contains(&till) && w.app.desk.settled().contains(&till));
+    assert_eq!(line(&w).unwrap(), "Settled 1 session");
+}
+
+/// On a phone, say, while this window was closed.
+#[test]
+fn whoever_comes_back_first_sees_what_stood_there() {
+    let (mut w, [till, _, stock]) = three();
+    w.app.close_and_open(&mut w.all);
+    w.app.now += 14 * 60 * MINUTE;
+    goes(&mut w, till);
+    later(&mut w, 60 * MINUTE);
+    assert!(w.app.desk.has_tab(View::Thing(till)), "nobody has seen it yet");
+    w.app.desk.focus(true);
+    here(&mut w, 9);
+    assert!(w.app.desk.has_tab(View::Thing(till)));
+    here(&mut w, 2);
+    later(&mut w, 4 * SECOND);
+    assert!(!w.app.desk.has_tab(View::Thing(till)) && w.app.desk.has_tab(View::Thing(stock)));
+}
+
+#[test]
+fn whoever_goes_there_before_it_went_keeps_it() {
+    let (mut w, [till, shop, _]) = three();
+    w.app.desk.hold(true);
+    goes(&mut w, till);
+    w.app.desk.go(View::Thing(till));
+    w.app.desk.hold(false);
+    w.act();
+    later(&mut w, MINUTE);
+    w.app.desk.go(View::Thing(shop));
+    later(&mut w, MINUTE);
+    assert!(w.app.desk.has_tab(View::Thing(till)));
+}
+
+#[test]
+fn words_in_an_empty_page_beside_it_keep_the_tab() {
+    let (mut w, [till, _, stock]) = three();
+    w.app.desk.go(View::Thing(till));
+    let pane = w.app.desk.tab().unwrap().at;
+    let new = w.app.desk.new_beside(pane).unwrap();
+    w.app.desk.typed(new, "shop.exam");
+    w.app.desk.go(View::Thing(stock));
+    here(&mut w, 1);
+    goes(&mut w, till);
+    later(&mut w, MINUTE);
+    assert!(w.app.desk.has_tab(View::Thing(till)));
+}
+
+/// Somebody pressed it in another window, or something new came in. One comes after the other, in any order.
+#[test]
+fn what_is_brought_back_elsewhere_has_its_tab_again_here() {
+    for first in [0, 1] {
+        for back in [0, 1] {
+            let (mut w, all) = three();
+            goes(&mut w, all[first]);
+            goes(&mut w, all[1 - first]);
+            later(&mut w, MINUTE);
+            assert_eq!(agents(&w), ["Stock"]);
+            for id in [all[back], all[1 - back]] {
+                w.all[0].change(id, |it| (it.settled, it.settled_at, it.tidied) = (false, None, false));
+                w.rest();
+            }
+            assert_eq!((agents(&w).join(" "), w.app.desk.front()), ("Till Shop Stock".into(), View::Thing(all[2])));
+            assert!(line(&w).is_none());
+        }
+    }
+}
+
+#[test]
+fn a_line_that_was_closed_leaves_all_as_it_is() {
+    let (mut w, [till, ..]) = three();
+    goes(&mut w, till);
+    later(&mut w, MINUTE);
+    let at = w.app.desk.thing(till).unwrap().put_away();
+    w.app.desk.heard_of_tidied();
+    w.rest();
+    assert!(line(&w).is_none());
+    let it = w.all[0].things().into_iter().find(|it| it.id == till).unwrap();
+    assert_eq!((it.settled, it.tidied, it.put_away()), (true, false, at));
+    // The last closed tab still is what it is.
+    w.press("Ctrl+Shift+T");
+    assert_eq!(w.app.desk.front(), View::Thing(till));
+}
+
+/// An errand that is done, a routine, another device: no line, but no tab about nothing either.
+#[test]
+fn a_session_that_was_settled_in_another_way_leaves_its_tab_too() {
+    let (mut w, [till, _, stock]) = three();
+    let now = w.app.now;
+    w.all[0].change(till, |it| (it.settled, it.settled_at) = (true, Some(now)));
+    w.rest();
+    later(&mut w, MINUTE);
+    assert_eq!((agents(&w), line(&w)), (vec!["Shop".to_owned(), "Stock".to_owned()], None));
+    // One with a page stays: nobody asked whether something is typed there.
+    w.app.desk.page_beside(stock, Kind::Page { url: "https://shop.example".into(), profile: Profile::Mine }, "Shop");
+    w.rest();
+    w.app.desk.go(View::Control);
+    here(&mut w, 1);
+    w.all[0].change(stock, |it| (it.settled, it.settled_at) = (true, Some(now + MINUTE)));
+    w.rest();
+    later(&mut w, MINUTE);
+    assert!(w.app.desk.has_tab(View::Thing(stock)));
+}
