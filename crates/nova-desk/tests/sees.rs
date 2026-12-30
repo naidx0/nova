@@ -6100,7 +6100,10 @@ fn a_computer_that_is_away_is_told_in_one_sentence() {
     assert_eq!(Some(&it), w.app.desk.absent_at(&road(1)).as_ref());
     assert_eq!((&*it.nick, it.seen), ("Desktop 2", w.app.desk.computer_at(&road(1)).unwrap().seen));
     assert_eq!(it.tells(0), "Desktop 2 is away. What you send waits here until it is back");
-    assert_eq!(it.tells(5 * 60_000), "Desktop 2 is away, last seen 5 min ago. What you send waits here until it is back");
+    assert_eq!(
+        it.tells(5 * 60_000),
+        "Desktop 2 is away, last seen 5 min ago. What you send waits here until it is back"
+    );
     // One that answers and lets nobody in has said why.
     w.app.desk.hear(&road(1), Down::Bye { words: "It is not open to you.".into() });
     assert_eq!(w.app.desk.absent_from(t).unwrap().tells(0), "Desktop 2 is away. It is not open to you");
@@ -6113,6 +6116,23 @@ fn who_only_reads_in_a_room_is_not_told_that_something_waits() {
     w.app.desk.hear(&road(1), Down::Bye { words: nova_model::AWAY.into() });
     let it = w.app.desk.absent_from(t).unwrap();
     assert!(!it.waits && it.tells(0) == format!("{} is away", it.nick), "{it:?}");
+}
+
+/// And who writes there is.
+#[test]
+fn who_writes_in_a_room_is_told_that_it_waits() {
+    use nova_model::rooms::{Guest, May, Person, Room, See};
+    let who = |n: u128, name: &str| Person { id: PersonId(uuid::Uuid::from_u128(n)), name: name.into() };
+    for (may, waits) in [(May::Read, false), (May::Write, true), (May::Ask, true)] {
+        let (mut w, t) = guest();
+        let guests = vec![Guest { workspace: false, who: who(2, "Guest"), may, see: See::All, came: 1 }];
+        let (id, owner, me) = (RoomId::of(t), who(1, "Owner"), Some(guests[0].who.id));
+        let room = Room { id, rev: 0, thing: t, owner, guests, shared: vec![], agents: None, open: vec![], me };
+        w.all[1].write(vec![nova_model::Row::Room(room)], vec![]);
+        w.rest();
+        w.app.desk.hear(&road(1), Down::Bye { words: nova_model::AWAY.into() });
+        assert_eq!(w.app.desk.absent_from(t).unwrap().waits, waits, "{may:?}");
+    }
 }
 
 /// One sits at this computer, so of it only the engine can be gone.
