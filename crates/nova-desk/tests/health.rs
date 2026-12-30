@@ -801,22 +801,36 @@ fn the_row_of_a_service_says_what_it_brought_and_when_nothing_loads() {
         w.all[0].write(vec![Row::Server(it)], vec![]);
         w.rest();
         let it = Connected::default().stands(&w.app.desk, ConnRow::Server(id));
-        assert!(it.about.split(' ').count() <= 6, "{}", it.about);
+        assert!(it.about.split(". ").all(|one| one.split(' ').count() <= 6), "{}", it.about);
         (it.about, it.bad, it.does)
     };
     // While it is tried again there is no tick yet.
     let tried = seen(id, "https://mcp.linear.app/mcp", Works::Trying, Some(true), vec![one("issues", wants())]);
-    assert_eq!((&*tried.0, tried.1), ("Its issues did not load", true));
+    let changed = |name: &str| format!("{name} changed its tools. A Nova update brings this back");
+    assert_eq!((tried.0, tried.1), (changed("Linear"), true));
     let mut says = |at: &str, mail, brings| seen(id, at, Works::Yes, mail, brings);
     let (linear, wispr) = ("https://mcp.linear.app/mcp", "https://api.wisprflow.ai/connect/mcp");
     let again = || Some(("Try again", Does::Look));
-    // What it needs is there no more, or wants more than Nova knows.
     let failed = |many: &str| (format!("Its {many} did not load"), true, again());
-    assert_eq!(says(linear, Some(true), vec![one("issues", wants())]), failed("issues"));
+    assert_eq!(says(linear, Some(true), vec![one("issues", Went::Refused)]), failed("issues"));
+    // It wants to be told what Nova does not know. Trying again helps nobody.
+    let answers = one("answers", wants());
+    for (at, brings, name) in [
+        (linear, vec![one("me", Went::Well), one("issues", wants())], "Linear"),
+        (linear, vec![one("issues", wants()), answers.clone()], "Linear"),
+        ("https://mcp.notion.com/mcp", vec![one("me", wants())], "Notion"),
+        ("https://mcp.vercel.com", vec![one("teams", Went::Well), one("projects", wants())], "Vercel"),
+    ] {
+        assert_eq!(says(at, Some(true), brings), (changed(name), true, None));
+    }
+    // It loads, and only an answer would not go there. It says no, and a later one wants more: that is still a no.
+    let good = says(linear, Some(true), vec![one("issues", Went::Well), answers.clone()]);
+    assert_eq!(good, ("New issues come to the Inbox".into(), false, None));
+    assert_eq!(says(linear, Some(true), vec![one("issues", Went::Refused), answers]), failed("issues"));
     for (at, brings, many) in [
         ("https://mcp.notion.com/mcp", vec![one("me", Went::Well), one("pages", Went::NoTool)], "pages"),
         ("https://mcp.sentry.dev/mcp", vec![one("organizations", Went::Well), one("errors", Went::Refused)], "errors"),
-        ("https://mcp.vercel.com", vec![one("teams", Went::Well), one("projects", wants())], "failed builds"),
+        ("https://mcp.vercel.com", vec![one("teams", Went::Well), one("projects", Went::Changes)], "failed builds"),
     ] {
         assert_eq!(says(at, Some(true), brings), failed(many));
     }

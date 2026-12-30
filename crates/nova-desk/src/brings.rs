@@ -172,6 +172,16 @@ mod tests {
             says(vec![some.clone(), comments(Went::Strange(vec!["assignee of an issue".into()]))]).unwrap(),
             "Nova reads issues there, but not all about them. It cannot read comments yet."
         );
+        // It reads all of it, and what the person would do there does not go.
+        let wants = |what| one(what, Some("post"), Went::Wants(vec!["audience".into()]));
+        assert_eq!(
+            says(vec![issues(), wants("answers")]).unwrap(),
+            "Nova reads issues there. It cannot send your answers yet."
+        );
+        assert_eq!(
+            says(vec![issues(), comments(Went::NoTool), wants("answers"), wants("states")]).unwrap(),
+            "Nova reads issues there. It cannot read comments yet. It cannot send your answers and change how something stands yet."
+        );
         assert!(comes(&linear(vec![])) && comes(&linear(vec![issues()])) && comes(&linear(vec![some])));
         assert!(!comes(&linear(vec![teams])));
     }
