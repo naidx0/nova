@@ -204,6 +204,91 @@ async fn an_agent_that_does_not_say_what_it_left_leaves_its_folder_as_soon_as_th
     assert!(w.notes(runs).is_empty(), "{:?}", w.notes(runs));
 }
 
+/// It speaks as OpenCode does, starts the servers that it is given, and each of those starts another a while later, as `npx`
+/// does. Who began writes its number down.
+const MADE: &str = r#"
+const fs = require("fs"), path = require("path"), child = require("child_process");
+const [what] = process.argv.slice(2), began = () => fs.appendFileSync(path.join(__dirname, "began"), what + " " + process.pid + "\n");
+if (what === "tools") {
+  process.stdin.resume().on("end", () => process.exit());
+  setTimeout(() => { child.spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore", windowsHide: true }); began(); }, 500);
+} else if (what === "acp") {
+  began();
+  const say = (it) => console.log(JSON.stringify({ jsonrpc: "2.0", ...it }));
+  const tells = (update) => say({ method: "session/update", params: { sessionId: "s", update } });
+  require("readline").createInterface({ input: process.stdin }).on("close", () => process.exit()).on("line", (line) => {
+    const { id, method, params } = JSON.parse(line);
+    if (method === "initialize") say({ id, result: { protocolVersion: 1, agentInfo: { version: "1.0.0" }, agentCapabilities: { loadSession: true } } });
+    if (method === "session/new" || method === "session/load") {
+      for (const it of params.mcpServers) child.spawn(it.command, it.args, { stdio: ["pipe", "ignore", "ignore"], windowsHide: true, env: { ...process.env, ...Object.fromEntries(it.env.map((it) => [it.name, it.value])) } });
+      say({ id, result: { sessionId: "s" } });
+    }
+    if (method !== "session/prompt") return;
+    child.execFileSync(process.execPath, ["-e", ""]);
+    tells({ sessionUpdate: "tool_call", toolCallId: "c" + id, title: "ls", kind: "execute", status: "completed", rawInput: { command: "ls" } });
+    tells({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } });
+    say({ id, result: { stopReason: "end_turn" } });
+  });
+}
+"#;
+
+/// With a real program and the real driver: the servers that it keeps for itself are nothing that it left running.
+#[tokio::test]
+async fn the_servers_of_an_agent_do_not_keep_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let script = folder.path().join("made.js");
+    std::fs::write(&script, MADE).unwrap();
+    let script = script.display().to_string();
+    let args = |what: &str| vec![script.clone(), what.to_owned()];
+    let made = nova_agents::Acp {
+        name: "made".into(),
+        label: "Made".into(),
+        program: "node".into(),
+        args: args("acp"),
+        held: None,
+    };
+    let options = nova_host::Options {
+        folder: folder.path().join("nova"),
+        name: "Here".into(),
+        agents: vec![Arc::new(made)],
+        limits: Limits { wakes: Duration::from_millis(300), ..Limits::default() },
+        tools: Some(("node".into(), args("tools"))),
+        outside: vec![],
+        keys: None,
+    };
+    let at = options.folder.clone();
+    let _host = nova_host::Within::new(options, None);
+    let mut w = Window::open(&at);
+    let began = || std::fs::read_to_string(folder.path().join("began")).unwrap();
+    let mut all = vec![];
+    for _ in 0..7 {
+        let thing = w.thread_with(pick_of("made")).await;
+        w.say(thing, "list them").await;
+        w.ended(thing, 1).await;
+        assert_eq!(w.words(thing), ["Done."]);
+        // Each look starts one, too.
+        let id = began().lines().rfind(|it| it.starts_with("acp ")).unwrap()[4..].parse::<u32>().unwrap();
+        all.push((thing, id));
+    }
+    let end = Instant::now() + LONG_ENOUGH;
+    while began().lines().filter(|it| it.starts_with("tools ")).count() < 7 {
+        assert!(Instant::now() < end, "{}", began());
+        w.wait(100).await;
+    }
+    all.iter().for_each(|(thing, _)| w.send(Up::Close { thing: *thing }));
+    let there = || all.iter().map(|(_, id)| nova_agents::runs::born(*id).is_some()).collect::<Vec<_>>();
+    let end = Instant::now() + LONG_ENOUGH;
+    while there() != [false, false, true, true, true, true, true] {
+        assert!(Instant::now() < end, "{:?}", there());
+        w.wait(100).await;
+    }
+    // Whoever comes back goes on in the same talk.
+    w.look_at(all[0].0).await;
+    w.say(all[0].0, "once more").await;
+    w.ended(all[0].0, 2).await;
+    assert_eq!(w.words(all[0].0), ["Done.", "Done."]);
+}
+
 /// Nova's own update waited for them, too, for up to ten minutes.
 #[tokio::test]
 async fn an_update_does_not_wait_for_an_agent_that_does_not_say_what_it_left() {
