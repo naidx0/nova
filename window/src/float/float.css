@@ -51,7 +51,7 @@ body > .pop.closing .mi.chosen { animation: none; }
 .pop .mi > .mi-lead:has(.pop-shot) { width: 56px; height: 40px; }
 /* One that is longer than its place goes on under a soft end, until its last line is there. The glass itself keeps its edge. */
 .pop.scroll { scroll-timeline-name: --menu; }
-.pop.scroll::after { content: ""; position: sticky; z-index: 1; display: block; bottom: calc(-1 * var(--menu-pad)); height: 40px; margin: -34px calc(-1 * var(--menu-pad)) calc(-1 * var(--menu-pad)); border-radius: 0 0 12px 12px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--pop-over-web) 70%); animation: menu-goes-on both; animation-timeline: --menu; }
+.pop.scroll::after { content: ""; position: sticky; z-index: 1; display: block; bottom: calc(-1 * var(--menu-pad)); height: 40px; margin: -34px calc(-1 * var(--menu-pad)) calc(-1 * var(--menu-pad)); border-radius: 0 0 12px 12px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--over-web) 70%); animation: menu-goes-on both; animation-timeline: --menu; }
 @keyframes menu-goes-on { 0%, 98% { opacity: 1; } 100% { opacity: 0; } }
 /* The parts of a menu are apart by air. The one line of the window is another one. */
 .pop div.sep { height: 7px; margin: 0; background: transparent; }

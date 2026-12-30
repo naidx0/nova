@@ -78,14 +78,18 @@
 /* What a key does is there with the next picture (`listen` in press.rs). */
 :root.by-key { --comes: 0ms; --goes: 0ms; --unrolls: 0ms; --row: 0ms; --lets-go: 0ms; }
 
-/* Glass, in three kinds and no fourth, the same on both systems. The box and small pills are clear: one sees what lies behind.
-   What opens is frosted: a colour lies behind it and never a shape. What one reads for minutes is deep, nearly solid. Each has
+/* Glass, in three kinds and no fourth, the same on both systems. Small pills are clear: one sees what lies behind. The box and
+   what opens are frosted: a colour lies behind them and never a shape. What one reads for minutes is deep, nearly solid. Each has
    the light of its row: under the pointer, and one step more for the one that the keyboard chose. */
 :root {
   --solid: rgb(38 38 38); --frosts: rgb(48 48 48); --clears: 3.5%;
   --clear-fill: rgb(255 255 255 / var(--clears)); --clear-filter: blur(8px) nova-glass(); --clear-over: rgb(255 255 255 / 8%); --clear-held: rgb(255 255 255 / 12%);
   --frost-fill: color-mix(in srgb, var(--frosts) 62%, transparent); --frost-filter: blur(24px) saturate(1.6) brightness(0.3); --frost-over: rgb(255 255 255 / 9%); --frost-held: rgb(255 255 255 / 16%);
   --deep-fill: color-mix(in srgb, var(--solid) 88%, transparent); --deep-filter: blur(32px) saturate(1.6) brightness(0.3); --deep-over: rgb(255 255 255 / 8%); --deep-held: rgb(255 255 255 / 14%);
+  /* The box has more of its own tone than a menu, for it has no rim and stands out from the page by that alone. So less blur is
+     enough, for the words that come behind it draw it again each time. Its quiet words are read over a white picture and are
+     no typed ones. */
+  --writes: rgb(54 54 54); --writes-quiet: #b0b0b0; --writes-filter: blur(12px) saturate(1.6) brightness(0.3);
   /* Over a page of the browser, which is no part of the picture that the kit blurs. */
   --over-web: color-mix(in srgb, var(--solid) 90%, transparent);
 }
