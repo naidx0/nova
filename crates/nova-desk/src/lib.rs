@@ -1279,9 +1279,15 @@ impl Desk {
                 let place = (a.workspace, &a.group, &a.name) != (b.workspace, &b.group, &b.name);
                 // Whether it waits for a place, and whether what it changed waits for the person.
                 let stands = |it: &Thing| (it.mark, it.limit, it.waits, it.waits());
+                // No list asks at what it works, only whether it does: its own row says that.
+                let lists = |it: &Thing| (std::mem::discriminant(&it.mark), it.limit, it.waits, it.waits());
+                let does = a.mark != b.mark;
+                // Those that help are looked at again, and so is what one looks for: it can be in what it does now.
+                self.told |= does;
                 self.stale |= order
                     || place
-                    || stands(&a) != stands(&b)
+                    || lists(&a) != lists(&b)
+                    || does && !self.finds.is_empty()
                     || (a.times.later, a.without) != (b.times.later, b.without)
                     || a.waiting.held != b.waiting.held;
                 self.hosts[h].makes |= a.busy() && !b.busy();
