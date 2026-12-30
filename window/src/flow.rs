@@ -83,6 +83,8 @@ struct Beat {
     lowest: u64,
     /// What has only its first piece until now.
     only: Option<ItemId>,
+    /// What begins with a table, and how many lines of its head are still to come.
+    head: Option<(ItemId, usize)>,
     /// When its last piece came.
     came: f64,
     /// So many seconds of words came until then, without what was no pause between two pieces.
@@ -170,7 +172,14 @@ impl Flow {
             match down {
                 Down::Grow { thing, item, at, text } => {
                     self.beat(road, thing).only = None;
-                    self.wait(road, thing, (item, at, text), clock, &mut now);
+                    let head = self.head(road, thing, item, &text);
+                    let rest = text[head..].to_owned();
+                    if head > 0 {
+                        now.push(Down::Grow { thing, item, at, text: text[..head].into() });
+                    }
+                    if head == 0 || !rest.is_empty() {
+                        self.wait(road, thing, (item, at + head as u64, rest), clock, &mut now);
+                    }
                 }
                 Down::Welcome { .. } | Down::Bye { .. } | Down::Rows { anew: true, .. } => {
                     self.lines.extract_if(.., |it| it.road == road).for_each(|mut it| it.out(&mut now));
@@ -240,11 +249,27 @@ impl Flow {
         };
         // What it did before this is no pause between two pieces.
         beat.came = clock;
+        // Nothing of a table is seen before its head is whole.
+        if text.starts_with('|') {
+            let lines = text.matches('\n').count();
+            beat.head = (lines < 2).then_some((last.id, 2 - lines.min(2)));
+            return None;
+        }
         // A sign of Markdown alone is no word.
         let letter = text.find(char::is_alphanumeric)?;
         let rest = text.split_off(letter + first(&text[letter..])?);
         beat.only = Some(last.id);
         (!rest.is_empty()).then_some((last.id, text.len() as u64, rest))
+    }
+
+    /// So much of this belongs to the head of a table with which its words begin. Nothing where something waits before it.
+    fn head(&mut self, road: &str, thing: ThingId, item: ItemId, text: &str) -> usize {
+        let waits = self.lines.iter().any(|it| it.road == road && it.thing == thing);
+        let head = &mut self.beat(road, thing).head;
+        let Some((_, lines)) = head.filter(|it| it.0 == item && !waits) else { return 0 };
+        let end = text.match_indices('\n').nth(lines - 1).map(|it| it.0 + 1);
+        *head = end.is_none().then(|| (item, lines - text.matches('\n').count()));
+        end.unwrap_or(text.len())
     }
 
     fn wait(&mut self, road: &str, thing: ThingId, more: (ItemId, u64, String), clock: f64, now: &mut Vec<Down>) {
@@ -302,6 +327,7 @@ impl Flow {
             thing,
             lowest: 0,
             only: None,
+            head: None,
             came: f64::MIN,
             said: 0.0,
             pauses: VecDeque::new(),
