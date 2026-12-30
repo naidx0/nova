@@ -254,7 +254,7 @@ fn a_helper_on_another_computer_never_shows_the_models_of_this_one() {
     w.app.desk.choose_model(t);
     let c = w.app.desk.choosing().unwrap();
     assert!(c.all.is_empty() && c.providers.is_empty(), "{:?}", c.all);
-    assert_eq!(c.lacks.as_deref(), Some("It works on Mini. Its models are chosen there."));
+    assert_eq!(c.lacks.as_deref(), Some("It works on another computer. Its models are chosen there."));
     assert_eq!(c.rows()[1..], [InList::Unlisted]);
     assert_eq!(c.unlisted.as_ref().unwrap().says, "", "nobody here knows better");
     assert!(w.app.desk.wrong(t).is_none());
@@ -372,81 +372,22 @@ fn the_last_line_leads_to_the_agents_that_are_not_here() {
     assert_ne!(w.app.desk.choosing().unwrap().rows().last(), Some(&InList::Add), "one looks for a model");
 }
 
-/// Those at the end whose computer is away, each under its name, as one reads them.
-fn asleep(d: &Desk) -> Vec<String> {
-    let c = d.choosing().unwrap();
-    let one = |it| match it {
-        InList::Away(i) => Some(format!("{}:", c.asleep[i].nick)),
-        InList::Asleep(i) => Some(format!("{} {}", c.asleep[i].label, c.needs(i)).trim().to_owned()),
-        _ => None,
-    };
-    c.rows().into_iter().filter_map(one).collect()
-}
-
+/// "We don't need a now, you're only going to see the models and providers on that device so no reason to specify that in the
+/// model picker." So what sleeps on another computer is no line here either.
 #[test]
-fn agents_of_a_computer_that_sleeps_stand_at_the_end_and_say_what_they_need() {
+fn no_computer_is_named_in_the_list_also_when_there_are_several() {
     let mut w = World::new(3);
-    w.all[0].agents = seven();
-    w.all[1].agents = vec![seven().remove(1), AgentInfo { signed_in: Some(false), ..seven().remove(0) }];
-    w.all[2].agents = vec![seven().remove(3)];
-    w.app.desk.look_again();
-    w.rest();
-    let t = w.app.desk.new_tab(Strip::Agent);
-    w.app.desk.choose_model(t);
-    assert!(asleep(&w.app.desk).is_empty(), "all of them are awake");
-    let (all, pick) = (w.app.desk.choosing().unwrap().rows(), w.app.desk.pick_of(t));
-    let nick = w.app.desk.nick(1);
-    let first = w.app.desk.choosing().unwrap().chosen.unwrap();
-
-    // It goes while the list is open: what stands there stays where it is.
-    w.away(1);
-    let rows = w.app.desk.choosing().unwrap().rows();
-    assert_eq!(rows[..all.len()], all);
-    assert_eq!(
-        asleep(&w.app.desk),
-        [format!("{nick}:"), "Codex".into()],
-        "one that is signed out there needs more than that"
-    );
-
-    // By the keys, and as a press does it: it says it there, the list stays, and nothing is chosen.
-    w.app.desk.move_model(Move::Up);
-    w.app.desk.move_model(Move::Enter);
-    assert_eq!(asleep(&w.app.desk), [format!("{nick}:"), format!("Codex {nick} has to be on")]);
-    assert_eq!(w.app.desk.pick_of(t), pick);
-    w.app.desk.move_model(Move::Down);
-    assert_eq!(
-        w.app.desk.choosing().unwrap().at(),
-        Some(InList::Last(first)),
-        "the name of the computer is no row for the keys"
-    );
-
-    // Who looks for one finds it, and it goes when its computer is back.
-    w.app.desk.find_model("luna");
-    assert!(asleep(&w.app.desk).is_empty());
-    w.app.desk.find_model("codex");
-    assert_eq!(asleep(&w.app.desk).len(), 2);
-    w.app.desk.find_model("");
-    w.app.link_anew(&mut w.all, 1);
-    w.rest();
-    assert!(asleep(&w.app.desk).is_empty());
-    assert_eq!(w.app.desk.choosing().unwrap().rows(), all);
-}
-
-#[test]
-fn a_chat_that_is_there_and_a_computer_that_never_answered_say_nothing_of_sleep() {
-    let mut w = World::new(2);
     w.all.iter_mut().for_each(|it| it.agents = seven());
     w.app.desk.look_again();
     w.rest();
-    let talk = w.thread(0, "a");
-    w.away(1);
-    w.app.desk.choose_model(talk);
-    assert!(asleep(&w.app.desk).is_empty(), "this chat stays on its computer");
     let t = w.app.desk.new_tab(Strip::Agent);
     w.app.desk.choose_model(t);
-    assert_eq!(asleep(&w.app.desk).len(), 8);
-    // One that is only a road so far.
-    w.app.desk.link("never");
-    w.app.desk.choose_model(t);
-    assert_eq!(asleep(&w.app.desk).len(), 8);
+    let rows = w.app.desk.choosing().unwrap().rows();
+    w.away(1);
+    let c = w.app.desk.choosing().unwrap();
+    assert_eq!(c.rows(), rows, "the list is that of the chosen one");
+    let all = format!("{c:?}");
+    for h in 0..3 {
+        assert!(!all.contains(&w.app.desk.nick(h)), "{} in {all}", w.app.desk.nick(h));
+    }
 }

@@ -953,37 +953,26 @@ fn desk_sleeps(s: &mut Screen) {
     });
 }
 
-/// A press on an agent whose computer is away says there what is needed. Nothing is chosen, and nothing moves.
+/// The list is that of the chosen computer, which stands at the box: neither a line of it nor what a screen reader says names
+/// one, also when another one sleeps.
 #[test]
-fn who_is_on_a_computer_that_sleeps_stands_at_the_end_and_cannot_be_chosen() {
+fn no_computer_is_named_in_the_list_of_models() {
     let mut s = with_ways();
     desk_sleeps(&mut s);
     for (wide, high) in SIZES {
         s.window.ui.set_viewport(wide, high, 1.0);
         s.run(400.0);
-        let before = box_says(&s);
         s.press(".model");
-        s.run(400.0);
-        assert_eq!(
-            (s.says(".models-away"), s.each(".models-asleep")),
-            ("Desk".into(), vec!["Grok Build".into(), "OMP".into()]),
-            "{wide}"
-        );
-        assert!(s.each(".models-needs").iter().all(String::is_empty), "{wide}: no sentence before one asks");
-        let it = scrolled_to(&mut s, ".models-asleep", "OMP").unwrap();
-        let stood = s.rect(it);
-        s.press_with(it, PointerButton::Primary);
-        s.run(400.0);
-        let it = s.all(".models-asleep")[1];
-        assert_eq!((s.window.ui.text_content(it), s.rect(it)), ("OMPDesk has to be on".into(), stood), "{wide}");
-        let (name, needs) = (s.part(it, ".models-name"), s.part(it, ".models-needs"));
-        assert!(s.rect(needs)[0] - s.rect(name)[0] - s.rect(name)[2] < 24.0, "{wide}: it stands beside the name");
-        assert!(!s.all(".models").is_empty(), "{wide}: the list stays");
-        s.key(Key::Up, Modifiers::default());
-        s.key(Key::Enter, Modifiers::default());
-        s.run(100.0);
-        assert_eq!(s.each(".models-asleep"), ["Grok BuildDesk has to be on", "OMP"], "{wide}: by the keys too");
-        assert_eq!(box_says(&s), before, "{wide}: somebody else was chosen");
+        s.run(500.0);
+        let mut all = s.says(".models");
+        for it in s.all(".models, .models *") {
+            for name in ["title", "aria-label"] {
+                all += &s.window.ui.attr(it, name).and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
+            }
+        }
+        assert!(all.contains("Find a model"), "{wide}: {all}");
+        let names = [0, 1].map(|h| s.window.nova.desk.nick(h));
+        assert!(!names.iter().any(|it| all.contains(&**it)), "{wide}: {names:?} in {all}");
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
     }
@@ -1033,9 +1022,6 @@ fn pictures_of_the_list_with_a_computer_that_sleeps() {
             s.press(".model");
             s.run(500.0);
             s.shot(&format!("ways-{}-{wide}", look.key()));
-            s.window.nova.act(|d| d.ask_asleep(1));
-            s.run(400.0);
-            s.shot(&format!("ways-{}-{wide}-end", look.key()));
             s.key(Key::Escape, Modifiers::default());
             s.run(400.0);
         }

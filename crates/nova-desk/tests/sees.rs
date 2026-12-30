@@ -11969,7 +11969,7 @@ fn of_six_providers_each_is_one_line_and_only_one_is_open() {
             InList::Model(i) => Some(c.title(i).to_owned()),
             InList::More(group) => Some(c.more(group)),
             InList::Head(_) | InList::Unlisted => None,
-            InList::Add | InList::Away(_) | InList::Asleep(_) => None,
+            InList::Add => None,
         };
         c.rows().into_iter().filter_map(line).collect::<Vec<_>>()
     };
