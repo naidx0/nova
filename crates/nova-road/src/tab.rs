@@ -901,7 +901,7 @@ pub fn view(desk: &Desk) -> Value {
         })
         .collect();
     json!({
-        "computer":computers.first().map(|c|c.name), "status":computers.first().map(|c|&c.words),
+        "computer":computers.first().map(|c|c.name), "made":computers.first().map(|c|c.made.key()), "status":computers.first().map(|c|&c.words),
         "owner":owner, "room":room, "people":people, "guest":guest,
         "unsent":guest && current.is_some_and(|id|unsent(desk,id)),
         "model":current.filter(|id|owner && !inside(desk, *id)).map(|id| desk.pick_words(id)),

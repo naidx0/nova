@@ -3,7 +3,7 @@
 
 use crate::world;
 
-use nova_desk::{Command, Fact, Out, Show, Strip, View, load_meters, words};
+use nova_desk::{Command, Fact, HERE, Out, Show, Strip, View, load_meters, words};
 use nova_model::{
     health::{By, Device, Health, Is, Load, Part, Span, Spending, Takes, Used},
     *,
@@ -334,6 +334,58 @@ fn the_phones_of_a_computer_are_what_it_last_said() {
     assert!(w.app.desk.devices_at(0)[0].here);
     w.app.desk.hear(&road(0), Down::Devices(vec![phone(false)]));
     assert_eq!(w.app.desk.devices_at(0), [phone(false)]);
+}
+
+/// Two of one name stood there twice, and nobody knew which of them had been taken away.
+#[test]
+fn devices_of_one_name_are_told_apart() {
+    use nova_desk::connected::{Connected, Row};
+    let mut w = World::new();
+    w.app = App::here(1, 1);
+    w.rest();
+    let names = ["iPhone", "window", "iPhone", "tab", "window"];
+    let device = |(at, name): (usize, &&str)| Device {
+        id: format!("{at:02x}").repeat(32),
+        name: (*name).into(),
+        here: false,
+        heard: 0,
+    };
+    w.app.desk.hear(HERE, Down::Devices(names.iter().enumerate().map(device).collect()));
+    let mut c = Connected::default();
+    c.phones = (0..5).map(|at| [at; 32]).collect();
+    let rows = (0..5).map(|at| Row::Phone([at; 32]));
+    let titles: Vec<_> = rows.map(|row| c.stands(&w.app.desk, row).title).collect();
+    assert_eq!(titles, ["iPhone", "Another computer", "iPhone 2", "A phone", "Another computer 2"]);
+}
+
+/// It had the tick of something that works before anybody knew that it does.
+#[test]
+fn a_phone_that_was_never_heard_has_no_tick() {
+    use nova_desk::connected::{Connected, Row};
+    let mut w = World::new();
+    w.app = App::here(1, 1);
+    w.rest();
+    let device =
+        |at: u8, here, heard| Device { id: format!("{at:02x}").repeat(32), name: "iPhone".into(), here, heard };
+    w.app.desk.hear(HERE, Down::Devices(vec![device(0, false, 0), device(1, true, 0), device(2, false, 5)]));
+    let mut c = Connected::default();
+    c.phones = (0..4).map(|at| [at; 32]).collect();
+    let stands = (0..4).map(|at| c.stands(&w.app.desk, Row::Phone([at; 32])));
+    assert_eq!(
+        stands.map(|it| (it.bad, it.idle)).collect::<Vec<_>>(),
+        [(false, true), (false, false), (false, false), (false, true)]
+    );
+}
+
+/// The kind that a newer version knows was drawn as a tower with a screen, also for a laptop.
+#[test]
+fn a_kind_that_this_version_does_not_know_goes_by_the_battery() {
+    use nova_model::{Host, computer::Kind};
+    let host = |made: &str| -> Host {
+        let it = serde_json::json!({ "id": uuid::Uuid::nil(), "name": "Notebook", "system": "macos", "laptop": true, "made": made, "version": "9" });
+        serde_json::from_value(it).unwrap()
+    };
+    assert_eq!((host("folds").made, host("mini").made), (None, Some(Kind::Mini)));
 }
 
 /// The list of all agents waits for the slowest of them, so it can be older than a check that began after it.
