@@ -309,3 +309,78 @@ fn doc_background(s: &mut Screen, node: NodeId, paper: &str) {
     s.window.ui.set_style(node, format!("position: fixed; inset: 0; z-index: 99; background: {paper}"));
     s.run(500.0);
 }
+
+/// The same screens in every version, so that one can lay them side by side: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_kinds_of_glass() {
+    let picture = evening();
+    for (look, key) in [("night", "night"), ("ultra-black", "black")] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.window.nova.act(|d| _ = d.set("frame", key));
+        s.run(400.0);
+        // A turn before it, and this one goes on, with helpers and a command at the end of the line.
+        s.say(&format!("say {}", RECEIPT.repeat(6)));
+        s.until("the first answer", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
+        s.say(&format!("plan Read the code, Mend it, Run the checks\nsay {}\nrun npm test\nhold", RECEIPT.repeat(5)));
+        s.until("it works", |s| {
+            s.all(".answer").len() > 1 && !s.all(".talk-now").is_empty() && !s.all(".step-now").is_empty()
+        });
+        s.run(900.0);
+        let shot = |s: &mut Screen, name: &str| s.still(&format!("{look}-{name}"));
+        s.over_nothing();
+        shot(&mut s, "end");
+        s.wheel(".talk-scroll", -330.0);
+        s.over_nothing();
+        s.run(600.0);
+        shot(&mut s, "row");
+        s.press(".step-now");
+        s.run(500.0);
+        shot(&mut s, "row-open");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(500.0);
+        s.types("/");
+        s.run(500.0);
+        let second = s.all(".name-row")[2];
+        s.over(second);
+        s.run(200.0);
+        shot(&mut s, "names");
+        s.key(Key::Escape, Modifiers::default());
+        s.does(InputEvent::Command(EditCommand::DeleteBackward));
+        s.run(400.0);
+        for (name, open, row) in [
+            ("models", ".model", ".sheet .model-row:not(.on)"),
+            ("connections", "#connections", ""),
+            ("settings", "#settings", ""),
+        ] {
+            s.press(open);
+            s.run(600.0);
+            if !row.is_empty() {
+                let row = s.all(row)[1];
+                s.over(row);
+                s.run(200.0);
+            }
+            shot(&mut s, name);
+            s.key(Key::Escape, Modifiers::default());
+            s.run(500.0);
+        }
+        let row = *s.all(".answer").last().unwrap();
+        crate::talk::sees::paint(&mut s.window.ui, row, "evening", &picture);
+        s.window.ui.add_sheet("picture", ".answer > * { visibility: hidden; }");
+        s.over_nothing();
+        s.run(400.0);
+        shot(&mut s, "evening-row");
+        s.press(".model");
+        s.run(600.0);
+        let row = s.all(".sheet .model-row:not(.on)")[1];
+        s.over(row);
+        s.run(200.0);
+        shot(&mut s, "evening-models");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+        s.press("#settings");
+        s.run(600.0);
+        shot(&mut s, "evening-settings");
+    }
+}
