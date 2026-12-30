@@ -84,6 +84,7 @@ fn start(name: &str, agent: &str) -> Want {
         model: None,
         effort: None,
         project: None,
+        folder: None,
         alone: false,
         copy: false,
         part: Some("All of it".into()),
@@ -871,11 +872,11 @@ async fn an_order_that_goes_once_more_is_never_a_command() {
     let mut w = Window::open(folder.path());
     let boss = Boss::new(&mut w, &mut programs).await;
     a.slow.store(60_000, SeqCst);
-    let Want::Start { name, agent, model, effort, project, alone, copy, part, .. } = start("one", "a") else {
+    let Want::Start { name, agent, model, effort, project, folder, alone, copy, part, .. } = start("one", "a") else {
         panic!()
     };
     let words = "/share it".into();
-    boss.uses(&mut w, Want::Start { words, name, agent, model, effort, project, alone, copy, part }).await;
+    boss.uses(&mut w, Want::Start { words, name, agent, model, effort, project, folder, alone, copy, part }).await;
     w.wait(300).await;
     a.slow.store(0, SeqCst);
     let mut p = programs.next().await;
@@ -2543,4 +2544,98 @@ async fn who_dies_while_it_works_on_a_page_lets_go_of_it() {
     w.wait(1_000).await;
     assert_eq!((w.pages.len(), w.ends(thing).len()), (1, 1), "{:?}", w.ends(thing));
     w.assert_closed(thing);
+}
+
+enum CommandEnd {
+    Exit,
+    Unknown,
+    Server,
+    LateServer,
+    ProgramGone,
+}
+
+async fn command_answer(end: CommandEnd) {
+    let server = matches!(end, CommandEnd::Server);
+    let unknown = matches!(end, CommandEnd::Unknown);
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let mut boss = Boss::new(&mut w, &mut programs).await;
+    let one = boss.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let job =
+        Call { tool: Tool::Run, target: "npm test".into(), behind: true, state: CallState::Running, ..Call::default() };
+    p.tell(Event::Call { part: "job".into(), call: job.clone() }).await;
+    p.tell(Event::Left(1, vec![job.target.clone()])).await;
+    p.tell(Event::Serves(server)).await;
+    p.words("one", "First answer").await;
+    p.end(key, Why::Done).await;
+    w.until("helper spoke", |w| w.ends(one).len() == 1).await;
+    let found = boss.uses(&mut w, Want::Find { words: String::new() }).await;
+    boss.ends().await;
+    let partial = hears(&mut boss).await;
+    assert!(partial.contains("First answer"), "{partial}");
+    if server {
+        assert!(partial.contains("is done") && !partial.contains("still waits"), "{partial}");
+        assert_eq!(w.thing(one).fares(0), Fares::Done);
+        return;
+    }
+    assert!(partial.contains("still waits for: npm test") && !partial.contains("is done"), "{partial}");
+    assert_eq!(w.thing(one).fares(0), Fares::Waits);
+    assert!(found.contains("waits for: npm test"), "{found}");
+    boss.ends().await;
+    if matches!(end, CommandEnd::LateServer | CommandEnd::ProgramGone) {
+        if matches!(end, CommandEnd::LateServer) {
+            p.tell(Event::Serves(true)).await;
+        } else {
+            drop(p);
+        }
+        let last = hears(&mut boss).await;
+        assert!(!last.contains("First answer") && !last.contains("still waits"), "{last}");
+        assert_eq!(last.contains("Exit status unknown"), matches!(end, CommandEnd::ProgramGone), "{last}");
+        w.until("helper rests", |w| w.thing(one).fares(0) == Fares::Done).await;
+        return;
+    }
+    p.tell(Event::Left(0, vec![])).await;
+    p.tell(Event::Call {
+        part: "job".into(),
+        call: Call { state: CallState::Done, exit_unknown: unknown, report_exit: (!unknown).then_some(0), ..job },
+    })
+    .await;
+    let Tell::Say { key, text, .. } = p.hear().await else { panic!("no exit") };
+    assert!(text.contains(if unknown { "Exit status unknown" } else { "exit code 0" }), "{text}");
+    p.tell(Event::Began(Some(key.clone()))).await;
+    p.words("two", "Final answer").await;
+    p.end(key, Why::Done).await;
+    let last = hears(&mut boss).await;
+    assert!(last.contains("Final answer") && !last.contains("First answer") && !last.contains("still waits"), "{last}");
+    assert_eq!(last.contains("Exit status unknown"), unknown, "{last}");
+    w.until("helper finished", |w| w.thing(one).fares(0) == Fares::Done).await;
+}
+
+#[tokio::test]
+async fn command_wait_reaches_parent_twice() {
+    command_answer(CommandEnd::Exit).await;
+}
+
+#[tokio::test]
+async fn command_wait_unknown_ends_the_wait() {
+    command_answer(CommandEnd::Unknown).await;
+}
+
+#[tokio::test]
+async fn command_wait_excludes_servers() {
+    command_answer(CommandEnd::Server).await;
+}
+
+#[tokio::test]
+async fn command_wait_ends_when_a_server_is_recognized() {
+    command_answer(CommandEnd::LateServer).await;
+}
+
+#[tokio::test]
+async fn command_wait_program_loss_preserves_the_handoff() {
+    command_answer(CommandEnd::ProgramGone).await;
 }

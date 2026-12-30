@@ -377,7 +377,7 @@ impl Desk {
         let fares = |it: &&Thing| if it.busy() && asking.contains(&it.id) { Fares::Needs } else { it.fares(self.now) };
         // One that is gone is over.
         let gone = std::iter::repeat_n((Fares::Done, true), who.len() - things.len());
-        let stand = Stand::of(things.iter().map(|it| (fares(it), !it.busy())).chain(gone));
+        let stand = Stand::of(things.iter().map(|it| (fares(it), !it.busy() && fares(it) != Fares::Waits)).chain(gone));
         let (asks, ends) = (stand.needs, stand.ends);
         let works = ends.all - ends.over;
         let signs = things.iter().take(SIGNS).map(|it| self.who(it)).collect();

@@ -761,6 +761,7 @@ fn does(it: &Helper) -> String {
     match it.took {
         _ if let Some((says, _)) = &it.away => says.clone(),
         None if it.asks => words::sign(Sign::NeedsYou).into(),
+        None if it.line.is_empty() && it.fares(0) == Fares::Waits => "Waiting".into(),
         _ if it.runs.is_some() => if it.line == NOT_ENDED { NOT_ENDED } else { "Still runs" }.into(),
         _ if !it.line.is_empty() => it.line.clone(),
         None => words::AT_WORK.into(),
@@ -1036,6 +1037,25 @@ pub fn with_saved(desk: &Desk, saved: &mut Vec<u8>) -> (Value, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_wait_on_the_phone_shows_no_finished_time() {
+        let desk = Desk::open(Vec::new(), 0, [1; 16]);
+        let mut row =
+            nova_model::Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Thread { pick: None }, "Build".into(), 0);
+        row.mark = Mark::Fresh;
+        for serves in [false, true] {
+            row.background = Some(nova_model::Background { count: 1, names: vec!["build".into()], serves });
+            let helper =
+                Helper { stands: Some((row.fares(0), None)), took: serves.then_some(1000), ..Helper::default() };
+            let all = crew(&desk, ThingId::new(), vec![helper]);
+            assert_eq!(all[0]["state"], if serves { "fresh" } else { "waits" });
+            if !serves {
+                assert!(all[0]["took"].is_null());
+                assert_eq!(all[0]["says"], "Waiting");
+            }
+        }
+    }
 
     #[test]
     fn explanations_distinguish_identical_phone_choices() {

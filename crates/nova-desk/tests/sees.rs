@@ -13167,6 +13167,26 @@ fn the_note_of_a_program_that_rested_is_not_shown_and_what_ended_with_it_is() {
 }
 
 #[test]
+fn command_wait_has_no_done_tick_in_the_list_or_parent() {
+    use nova_model::{Background, Fares};
+    let mut w = World::new(1);
+    let a = w.thread(0, "Build");
+    w.app.desk.focus(false);
+    for serves in [false, true] {
+        w.all[0].change(a, |t| {
+            t.mark = Mark::Fresh;
+            t.background = Some(Background { count: 1, names: vec!["build".into()], serves });
+        });
+        w.rest();
+        let row = w.app.desk.entry(a).unwrap();
+        let helper = w.app.desk.helper(a).unwrap();
+        assert_eq!(row.sign, if serves { Sign::New } else { Sign::Waits });
+        assert_eq!(helper.fares(0), if serves { Fares::Done } else { Fares::Waits });
+        assert_eq!(helper.took.is_some(), serves);
+    }
+}
+
+#[test]
 fn an_open_session_keeps_default_when_a_newer_one_arrives() {
     let mut w = World::new(1);
     let shop = w.all[0].spaces()[0];
