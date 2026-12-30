@@ -35,6 +35,13 @@ impl Write<'_> {
         if there { self.item(id) } else { Ok(None) }
     }
 
+    /// The messages after this place that some agent was to answer, oldest first.
+    pub fn asked(&self, thing: ThingId, after: u64) -> Result<Vec<Item>> {
+        let Some(key) = key(&self.db, thing.0)? else { return Ok(vec![]) };
+        let sql = "SELECT json FROM items WHERE key > ? AND key < ? AND instr(json, '\"pick\":{') > 0 ORDER BY key";
+        self.items(sql, [key * PLACES + after as i64, (key + 1) * PLACES])
+    }
+
     /// A private resume can contain tool results even when all messages are shared.
     /// Only the agent starting a turn needs to switch to the visible conversation.
     pub fn prepare_talk(&mut self, thing: ThingId, agent: &str, after: Option<u64>) -> Result<()> {

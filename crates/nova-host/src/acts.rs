@@ -737,6 +737,7 @@ pub fn say_to(
         added.stands = Some(added.n);
         w.put_item(added.clone())?;
     }
+    rooms::asks(w, thing)?;
     decisions::helped(w, thing)?;
     let order = match how {
         How::Now | How::KeepDraftNow => Order::Steer(turn::Attempt::of(&added)),

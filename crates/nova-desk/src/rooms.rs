@@ -118,12 +118,17 @@ impl Desk {
         if let Some(Kind::Thread { pick: Some(pick) }) = self.thing(thing).map(|t| &t.kind) {
             agent(&pick.agent);
         }
+        // An engine from before does not say what is there, and then this window knows what it has of the talk.
         let recent = || self.chat(thing).into_iter().flat_map(|chat| chat.newest().take(1000));
-        for item in recent() {
-            if let Body::Said(said) = &item.body
-                && let Some(pick) = &said.pick
-            {
-                agent(&pick.agent);
+        if let Some(used) = &room.agents {
+            used.iter().for_each(|it| agent(it));
+        } else {
+            for item in recent() {
+                if let Body::Said(said) = &item.body
+                    && let Some(pick) = &said.pick
+                {
+                    agent(&pick.agent);
+                }
             }
         }
         for who in std::iter::once(&room.owner).chain(room.guests.iter().map(|g| &g.who)) {
@@ -136,15 +141,17 @@ impl Desk {
                 add("Shared", it.name.clone(), format!("@{}", it.name), "", Offered::Word);
             }
         };
-        if room.me.is_some() {
+        if room.me.is_none() {
+            room.shared.iter().for_each(shared);
+            add("", "Add an agent".into(), String::new(), "", Offered::AddAgent);
+        } else if room.agents.is_some() {
+            room.open.iter().rev().for_each(shared);
+        } else {
             for item in recent() {
                 if let Body::Shared(it) = &item.body {
                     shared(it);
                 }
             }
-        } else {
-            room.shared.iter().for_each(shared);
-            add("", "Add an agent".into(), String::new(), "", Offered::AddAgent);
         }
         all
     }

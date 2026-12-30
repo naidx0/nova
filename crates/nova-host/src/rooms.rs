@@ -15,12 +15,13 @@ use nova_link::Line;
 use nova_model::{
     Act, Body, Do, Down, How, Item, ItemId, Kind, Mark, Ms, No, NoCode, Outcome, Person, PersonId, Pick, RoomId, Row,
     Said, Sent, Thing, ThingId, Who, WorkspaceId,
+    of_account,
     rooms::{AGENT, DoRoom, Guest, May, Room, See, Share, Shared, SharedIs, calls},
 };
 use nova_store::{Error, Keep, Result, Store, Write, no};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
 };
@@ -31,6 +32,8 @@ const GRANT: &str = "guest";
 const OWNER: &str = "owner";
 /// The words of what was put into a room, by its item.
 const SHARED: &str = "shared";
+/// Who was asked in a thread, and up to where of it that is known.
+const USED: &str = "used in room";
 /// How long they can be, in bytes, and how many there can be at once.
 const COPY: usize = 1 << 20;
 const COPIES: usize = 100;
@@ -119,6 +122,80 @@ pub fn table(w: &Write, thing: ThingId) -> Result<Option<u64>> {
     Ok(all.into_iter().filter(|(_, g)| g.came.is_some()).filter_map(|(_, g)| g.cutoff(thing)).max())
 }
 
+/// Every agent that was asked in a thread, as it was asked last and where.
+#[derive(Default, Serialize, Deserialize)]
+struct Used {
+    /// Up to here the talk was read. An older engine that worked in between left the rest to be read.
+    upto: u64,
+    agents: BTreeMap<String, (u64, Pick)>,
+}
+
+/// The last one first. However long the talk is, only what is new in it is read.
+fn used(w: &mut Write, thing: ThingId) -> Result<Vec<(u64, Pick)>> {
+    let mut it: Used = w.kept(USED, thing.0)?.unwrap_or_default();
+    let last = w.last(thing)?;
+    if it.upto < last {
+        let from = std::mem::replace(&mut it.upto, last);
+        for item in w.asked(thing, from)? {
+            let Body::Said(Said { pick: Some(pick), sent, .. }) = item.body else { continue };
+            // Until it begins it can still go to another one.
+            if sent == Sent::Waiting {
+                it.upto = it.upto.min(item.n - 1);
+            }
+            it.agents.insert(of_account(&pick.agent).0.into(), (item.n, pick));
+        }
+        w.keep(USED, thing.0, Some(&it))?;
+    }
+    let mut all: Vec<_> = it.agents.into_values().collect();
+    all.sort_by_key(|it| std::cmp::Reverse(it.0));
+    Ok(all)
+}
+
+fn names_of(used: &[(u64, Pick)], after: u64) -> Vec<String> {
+    used.iter().filter(|it| it.0 > after).map(|it| of_account(&it.1.agent).0.into()).collect()
+}
+
+/// Somebody new was asked: everybody in the room can call them from now on.
+pub fn asks(w: &mut Write, thing: ThingId) -> Result<()> {
+    let Some(mut room) = shared_room(w, thing)? else { return Ok(()) };
+    let before: Used = w.kept(USED, thing.0)?.unwrap_or_default();
+    let now = used(w, thing)?;
+    // For who hears nothing of what was before them, one that was asked long ago is new as well.
+    let new = |after: u64| {
+        now.iter().any(|(n, it)| *n > after && before.agents.get(of_account(&it.agent).0).is_none_or(|b| b.0 <= after))
+    };
+    let agents = Some(names_of(&now, 0));
+    if room.agents != agents || table(w, thing)?.is_some_and(new) {
+        room.agents = agents;
+        w.put_room(room)?;
+    }
+    Ok(())
+}
+
+/// What a guest may call behind `@` in each of their sessions, wherever it stands in the talk: agents, and what is open.
+pub type There = HashMap<ThingId, (Vec<String>, Vec<Shared>)>;
+
+pub fn there(w: &mut Write, grant: &Grant) -> Result<There> {
+    let mut all = There::new();
+    for id in grant.sessions() {
+        let Some(after) = grant.cutoff(id) else { continue };
+        let shared = room(w, id)?.map(|room| room.shared).unwrap_or_default();
+        all.insert(id, (names_of(&used(w, id)?, after), seen(w, id, shared, after)?));
+    }
+    Ok(all)
+}
+
+/// Those that came after this place.
+fn seen(w: &Write, thing: ThingId, shared: Vec<Shared>, after: u64) -> Result<Vec<Shared>> {
+    let mut all = vec![];
+    for it in shared {
+        if after == 0 || w.item_in(thing, it.id)?.is_some_and(|i| i.n > after) {
+            all.push(it);
+        }
+    }
+    Ok(all)
+}
+
 /// A name as others can read it, unlike all that are there.
 fn named(room: &Room, me: PersonId, name: &str) -> Result<String> {
     // Marks that are not seen or turn the line around would make two names look the same.
@@ -165,7 +242,8 @@ fn show_from(w: &mut Write, thing: ThingId, owner: Option<String>, all: &[(Uuid,
     guests.sort_by_key(|g| (g.came, g.who.id));
     let owner = Person { id: PersonId(id.0), name };
     let shared = before.map(|room| room.shared).unwrap_or_default();
-    w.put_room(Room { id, rev: 0, thing, owner, guests, shared, agents: None, open: vec![], me: None })
+    let agents = if guests.is_empty() { None } else { Some(names_of(&used(w, thing)?, 0)) };
+    w.put_room(Room { id, rev: 0, thing, owner, guests, shared, agents, open: vec![], me: None })
 }
 
 /// The thread has a name of its own now, which everybody in it may see.

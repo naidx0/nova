@@ -31,6 +31,8 @@ pub struct Guest {
     named: HashSet<ThingId>,
     /// They go by themselves, so there is time for a last answer.
     leaves: bool,
+    /// What they can call behind `@`.
+    there: rooms::There,
     /// The terminals that are in the room for them.
     terminals: Vec<ThingId>,
     /// Those that were, until their window knows that they are not, and until the terminal does.
@@ -93,16 +95,17 @@ fn names(w: &Write, grant: &Grant) -> nova_store::Result<HashSet<ThingId>> {
 
 /// Lets a guest in, when the invitation is good.
 pub fn enter(host: &Arc<Host>, id: PersonId, shut: Shut) -> Option<Guest> {
-    let ((grant, owner), named, terminals) = host
+    let ((grant, owner), named, terminals, there) = host
         .write(Keep::Disk, |w| {
             let came = rooms::enters(w, id)?;
             let Some((grant, owner)) = came else { return Ok(None) };
             let terminals = rooms::terminals(w, &grant)?;
             let named = names(w, &grant)?;
-            Ok(Some(((grant, owner), named, terminals)))
+            let there = rooms::there(w, &grant)?;
+            Ok(Some(((grant, owner), named, terminals, there)))
         })
         .ok()??;
-    Some(Guest { id, grant, owner, named, leaves: false, terminals, gone: vec![], closed: vec![], rev: 0, shut })
+    Some(Guest { id, grant, owner, named, leaves: false, there, terminals, gone: vec![], closed: vec![], rev: 0, shut })
 }
 
 /// The few requests that may enter the usual handlers. Answer the others here.
@@ -150,10 +153,16 @@ pub fn look_again(core: &mut Core) {
         let Some(guest) = &mut window.guest else { continue };
         let now = store.write(Keep::Soon, |w| {
             let Some(grant) = rooms::grant(w, guest.id)? else { return Ok(None) };
-            Ok(Some((grant.owner(w)?, names(w, &grant)?, rooms::terminals(w, &grant)?, grant)))
+            Ok(Some((
+                grant.owner(w)?,
+                names(w, &grant)?,
+                rooms::terminals(w, &grant)?,
+                rooms::there(w, &grant)?,
+                grant,
+            )))
         });
         match now {
-            Ok((Some((owner, named, terminals, grant)), _)) => {
+            Ok((Some((owner, named, terminals, there, grant)), _)) => {
                 for id in guest.grant.sessions().filter(|id| grant.cutoff(*id).is_none()) {
                     window.open.remove(&id);
                     guest.gone.push(id);
@@ -161,7 +170,7 @@ pub fn look_again(core: &mut Core) {
                 let over: Vec<_> = guest.terminals.iter().filter(|t| !terminals.contains(t)).copied().collect();
                 guest.gone.extend(&over);
                 guest.closed.extend(over);
-                guest.terminals = terminals;
+                (guest.terminals, guest.there) = (terminals, there);
                 (guest.grant, guest.owner, guest.named) = (grant, owner, named);
             }
             // Also when it cannot be read: not known is no.
@@ -246,6 +255,11 @@ impl Guest {
                 Row::Room(room) if self.grant.cutoff(room.thing).is_some() => {
                     let mut room = room.clone();
                     (room.rev, room.me, room.shared) = (rev, Some(self.id), vec![]);
+                    let (agents, open) = self.there.get(&room.thing).cloned().unwrap_or_default();
+                    (room.agents, room.open) = (Some(agents), open);
+                    for it in room.open.iter_mut().filter(|it| it.is != SharedIs::Terminal) {
+                        it.from = None;
+                    }
                     // That others see more would say that there is more.
                     for g in &mut room.guests {
                         g.see = See::FromNow;
@@ -358,6 +372,7 @@ mod tests {
             owner: Person { id: PersonId::new(), name: String::new() },
             named: HashSet::new(),
             leaves: false,
+            there: rooms::There::new(),
             terminals: vec![],
             gone: vec![],
             closed: vec![],
