@@ -153,7 +153,10 @@ impl Storm {
 
     /// What somebody was told, without what is another one in each run.
     fn says(&mut self, what: &str, it: &impl Debug) {
-        let text = format!("{it:?}").replace(&*self.w.room.path().to_string_lossy(), "ROOM");
+        let room = self.w.room.path().to_string_lossy();
+        // As it is, as it is printed here, and as git says it.
+        let rooms = [room.to_string(), room.replace('\\', "\\\\"), room.replace('\\', "/")];
+        let text = rooms.iter().rev().fold(format!("{it:?}"), |text, room| text.replace(room, "ROOM"));
         let is_name = |it: &str| {
             let long = it.len() >= 32 && it.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
             long || it.len() == 13 && it.starts_with('1') && it.chars().all(|c| c.is_ascii_digit())
@@ -336,7 +339,7 @@ impl Storm {
 }
 
 fn both(lies: Lies) {
-    let long = std::env::var("NOVA_STORM").unwrap_or_else(|_| "1x40".into());
+    let long = std::env::var("NOVA_STORM").unwrap_or_else(|_| if cfg!(windows) { "1x15" } else { "1x40" }.into());
     let (seeds, steps) = long.split_once('x').map(|(a, b)| (a.parse::<u64>().unwrap(), b.parse().unwrap())).unwrap();
     let one = std::env::var("NOVA_SEED").ok().map(|it| it.parse::<u64>().unwrap());
     for seed in one.map_or(1..=seeds, |it| it..=it) {

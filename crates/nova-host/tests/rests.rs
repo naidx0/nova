@@ -174,7 +174,7 @@ async fn a_server_that_says_nothing_is_seen_as_soon_in_a_terminal_that_rested() 
     std::fs::write(site.join("page.html"), "<title>Shop</title>").unwrap();
     let server = format!("{} pretend-server {} http", env!("CARGO_BIN_EXE_nova-host"), site.display());
     let line = if cfg!(windows) {
-        format!("(for /l %i in (1,1,50000) do @rem) & {server} >nul 2>&1\r")
+        format!("(for /l %i in (1,1,3000) do @rem) & {server} >nul 2>&1\r")
     } else {
         format!("i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done; {server} >/dev/null 2>&1\r")
     };

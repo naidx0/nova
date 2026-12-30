@@ -1057,8 +1057,9 @@ mod system {
     #[test]
     #[allow(clippy::unwrap_used)]
     fn a_look_at_all_programs_opens_none_of_them_and_knows_when_each_began() {
-        use std::sync::atomic::Ordering::SeqCst;
+        use std::{os::windows::process::CommandExt as _, sync::atomic::Ordering::SeqCst};
         let mut child = std::process::Command::new("cmd");
+        child.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         child.args(["/c", "pause"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null());
         let mut child = child.spawn().unwrap();
         let was = OPENED.load(SeqCst);
