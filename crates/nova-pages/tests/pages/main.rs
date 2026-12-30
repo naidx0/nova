@@ -977,9 +977,18 @@ fn left_shortly_after_each_other(w: &World, room: &Room) -> [PageId; 4] {
         w.pages.place(tab, None);
         w.wait(Duration::from_millis(300));
     }
-    for tab in tabs {
-        w.until("its sleep", || w.heard(tab, |n| *n == News::Asleep(true)));
+    let from = std::time::Instant::now();
+    let mut slept = [None; 4];
+    while from.elapsed() < Duration::from_secs(50) && slept.iter().any(Option::is_none) {
+        w.breathe();
+        for (at, tab) in tabs.iter().enumerate() {
+            if slept[at].is_none() && w.heard(*tab, |n| *n == News::Asleep(true)) {
+                slept[at] = Some(from.elapsed().as_secs_f64());
+            }
+        }
     }
+    println!("SLEPT {slept:?}");
+    assert!(slept.iter().all(|it| it.is_some_and(|it| it < 18.0)), "SLEPT {slept:?}");
     tabs
 }
 
