@@ -294,7 +294,11 @@ async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_termin
     let job = p.w.jobs[0].clone();
     assert_eq!(job.terminal, Some(made[0]));
     let there = running_until(&mut p.w, |all| all.iter().any(|it| it.port.is_some())).await;
+    // Another test beside this one may show its pages, and those are found wherever they run.
+    let ours = [till.port(), mine.port()];
     let own: Vec<_> = there.iter().map(|it| (it.terminal, it.port.as_ref().map(|it| it.port))).collect();
+    let own: Vec<_> =
+        own.into_iter().filter(|it| it.0.is_some() || it.1.is_some_and(|port| ours.contains(&port))).collect();
     assert_eq!(own, [(Some(made[1]), Some(mine.port()))], "that of the session is among its jobs");
     let stops = |thing: ThingId| Act::Job { thing, job: JobId(thing.0), on: false };
     assert_eq!(p.w.no(stops(ThingId::new())).await, NoCode::Late, "no such terminal");
