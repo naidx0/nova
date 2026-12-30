@@ -10,6 +10,9 @@ start of the process:
     seen                  the window stands there
     true                  the first picture that is the same as the one at rest
     cpu                   seconds of all processors, of this program alone, until it was seen
+    right                 in which part of the starts the first picture was the one at rest already, but for the caret and the
+                          computer's own numbers in the footer
+    called ... read       the engine: called, greeted, met by the thread that draws, asked for the session, answered, read
     MB                    what it alone holds when the picture is at rest
     first picture         which part of its points differs from the picture at rest, and the box that holds them all
 
@@ -26,12 +29,18 @@ from PIL import Image, ImageChops
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from hidden import Control, Window, user
 
-MARKS = ["main", "card", "driver", "gpu", "gpu_warm", "boot", "window", "gpu_joined", "renderer", "attached", "hooks", "frame", "interactive"]
-SHOWN = ["main", "boot", "window", "hooks", "frame", "seen", "true", "cpu", "MB"]
+MARKS = ["main", "card", "driver", "gpu", "gpu_warm", "boot", "window", "gpu_joined", "renderer", "attached", "hooks", "frame", "interactive", "called", "greeted", "answered", "met", "asked", "read"]
+SHOWN = ["main", "boot", "window", "hooks", "frame", "seen", "true", "right", "cpu", "MB"]
+# From the call for the engine to its words in the picture: they came to the program, and the thread that draws read them.
+WORDS = ["called", "greeted", "met", "asked", "answered", "read"]
 # A tenth slower has to be red each time and not every second time, so the line is where the same program never comes.
 TOO_SLOW = 1.05
 # The caret blinks and the clock goes on.
 SAME = 0.004
+# And nothing else in the first picture: a word is ten times as much.
+CARET = 0.0002
+# The frame of the window, which a picture of it can have around what Nova draws.
+EDGE = 10
 
 
 def free():
@@ -62,6 +71,11 @@ def apart(one, other):
     if one.size != other.size: return 1.0
     grey = ImageChops.difference(one, other).convert("L").point(lambda it: 255 if it > 12 else 0)
     return grey.histogram()[255] / (one.size[0] * one.size[1])
+
+
+def without(picture, box):
+    if box: (picture := picture.copy()).paste((0, 0, 0), [round(it) for it in (box[0] - EDGE, box[1] - EDGE, box[0] + box[2] + EDGE, box[1] + box[3] + EDGE)])
+    return picture
 
 
 class Program:
@@ -118,6 +132,9 @@ class Program:
             row = {"main": base + launch.get("main", 0), **{it: base + launch[it] for it in MARKS[1:] if it in launch}, "seen": win.seen, "cpu": win.cpu}
             row["true"] = next(t for n, (t, _) in enumerate(shots) if all(apart(it, last) < SAME for _, it in shots[n:]))
             row["first"] = apart(shots[0][1], last)
+            # The computer's own numbers are not known sooner than they were counted, and they push nothing aside.
+            meter = next((it["rect"] for it in line("tree #foot-says").get("nodes") or []), None)
+            row["right"] = float(apart(without(shots[0][1], meter), without(last, meter)) < CARET)
             row["MB"] = psutil.Process(win.pid).memory_info().private / 1e6
             # Painted: many colours. Content: what a person writes into is there. The same window: no other came instead.
             colours = len(last.resize((160, 100)).getcolors(20000) or [0] * 20000)
@@ -197,7 +214,12 @@ def table(rows, programs):
     print(f"\n{'middle, ms from the start of the process':44}" + "".join(f"{it:>9}" for it in SHOWN))
     for (kind, name), them in rows.items():
         if kind == "types": continue
-        print(f"{kind:20}{name:14}n {len(them):<8}" + "".join(f"{middle(it[key] for it in them if key in it):9.{2 if key == 'cpu' else 0}f}" for key in SHOWN))
+        print(f"{kind:20}{name:14}n {len(them):<8}" + "".join(f"{(statistics.mean if key == 'right' else middle)(it[key] for it in them if key in it):9.{2 if key in ('cpu', 'right') else 0}f}" for key in SHOWN))
+    print(f"\n{'the words of the session':44}" + "".join(f"{it:>9}" for it in WORDS))
+    for (kind, name), them in rows.items():
+        if kind == "types": continue
+        have = {key: [it[key] for it in them if key in it] for key in WORDS}
+        print(f"{kind:20}{name:24}" + "".join(f"{middle(all_):9.0f}" if all_ else f"{'-':>9}" for all_ in have.values()))
     for name in programs:
         if them := rows.get(("types", name)): print(f"a key to its picture {name:12}" + "  ".join(f"{side}: middle {middle(them[side]):.1f}, 19 of 20 within {sorted(them[side])[int(len(them[side]) * .95)]:.1f}, n {len(them[side])}" for side in them if them[side]))
 
