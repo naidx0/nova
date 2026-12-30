@@ -772,6 +772,7 @@ impl Nova {
                     // Whoever greets again knows of no window, and who says goodbye works in none.
                     if matches!(down, Down::Bye { .. } | Down::Welcome { .. }) {
                         windows::left(self, road);
+                        files::far::cancel_opens(self, road);
                     }
                     if let Down::Welcome { host, .. } = &down {
                         let old = self.desk.host_on(road);

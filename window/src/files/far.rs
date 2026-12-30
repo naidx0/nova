@@ -125,6 +125,8 @@ pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
             let apart = nova.desk.in_a_tab().or(alone.then_some(true));
             let front = nova.desk.front();
             let Some(road) = nova.desk.road_of(from).map(str::to_owned) else { return };
+            // Following a link keeps a sidebar visit open while its file is on the way.
+            nova.act(|d| d.keep_tab(View::Thing(from)));
             let opens = &mut nova.my::<Files>().far.opens;
             opens.retain(|_, pending| pending.from != from);
             opens.insert(id, Opening { road, from, front, apart });
@@ -201,6 +203,11 @@ pub fn rests(nova: &mut Nova) {
     gone.iter().for_each(|it| _ = nova.my::<Files>().far.old.remove(it));
 }
 
+/// A new connection cannot answer a file link pressed on the previous one.
+pub fn cancel_opens(nova: &mut Nova, road: &str) {
+    nova.quiet::<Files>().far.opens.retain(|_, pending| pending.road != road);
+}
+
 /// A link that only broke asks again by itself. This one is taken away, and nobody answers any more what was asked on it.
 pub fn ended(nova: &mut Nova, road: &str) {
     let far = &nova.see::<Files>().far;
@@ -210,8 +217,8 @@ pub fn ended(nova: &mut Nova, road: &str) {
         nova.quiet::<Files>().far.small.remove(&id);
         sees::not_yet(nova, &place);
     }
+    cancel_opens(nova, road);
     let far = &mut nova.quiet::<Files>().far;
-    far.opens.retain(|_, pending| pending.road != road);
     far.all.iter_mut().filter(|it| large.contains(it.0)).for_each(|it| it.1.waits = None);
 }
 
@@ -753,6 +760,28 @@ mod tests {
             }),
             "the first talk lost its file"
         );
+        if matches!(layout, Layout::Split) && reverse && std::env::var_os("NOVA_PICTURES").is_some() {
+            s.window.ui.set_viewport(1720., 960., 1.);
+            s.run(300.);
+            let requests: Vec<_> = s
+                .window
+                .nova
+                .see::<Files>()
+                .far
+                .all
+                .values()
+                .filter_map(|it| Some((it.waits?, it.name.clone())))
+                .collect();
+            for (id, path) in requests {
+                let text = if path == AT { "IyBNaWxrCg==" } else { "IyBTYWxlCg==" };
+                let file = FilePiece { path, written: 7, size: 7, at: 0, piece: text.into() };
+                hear(&mut s.window.nova, id, Ok(Answer::File(file)));
+            }
+            for look in ["dusk", "night"] {
+                s.window.nova.act(|d| _ = d.set("frame", look));
+                s.still(&format!("two-files-{look}"));
+            }
+        }
     }
 
     #[test]
