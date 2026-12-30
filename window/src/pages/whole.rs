@@ -300,6 +300,7 @@ fn writes(nova: &mut Nova, to: ThingId, wrote: &str, words: &str) {
 #[cfg(test)]
 mod tests {
     use nova_desk::Ground;
+    use nova_model::{Copied, Copying};
     use nova_pages::PageId;
 
     use super::*;
@@ -362,6 +363,50 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         s.until("that it is gone", |s| line(s) == "rooms.json is not in the folder of this session.");
         assert_eq!(holds(&s), "null", "no number stands there that is not true any more");
+    }
+
+    /// Who works in a copy of the project writes its file there, and once that went into the project it lies there.
+    #[test]
+    fn a_page_follows_its_session_into_its_copy_and_back() {
+        let mut s = answer("Good");
+        web(&mut s.window.nova).tiny.pretend();
+        let own = folder(&s);
+        std::fs::write(own.join("rooms.json"), r#"{"title":"Project"}"#).unwrap();
+        let copy = own.join("its-copy");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join("rooms.json"), r#"{"title":"Copy"}"#).unwrap();
+        let of = thing(&s);
+        let is = |s: &mut Screen, rev, is| {
+            let mut it = s.window.nova.desk.thing(of).unwrap().clone();
+            it.rev = rev;
+            it.copy = Some(Box::new(Copied { folder: copy.to_string_lossy().into(), is, ..Copied::default() }));
+            let rows = vec![nova_model::Row::Thing(it)];
+            s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Rows { rev, rows, anew: false }));
+            s.frame();
+        };
+        is(&mut s, 900, Copying::There);
+        assert_eq!(works(&s), copy);
+        says_page(&mut s, PAGE);
+        let holds =
+            |s: &Screen| s.all(".inlay").first().and_then(|it| tiny::holds(&s.window.ui, *it)).unwrap_or_default();
+        s.until("what lies in the copy", |s| holds(s).contains("Copy"));
+        is(&mut s, 901, Copying::Taken);
+        assert_eq!(works(&s), own);
+        s.until("what lies in the project", |s| holds(s).contains("Project"));
+    }
+
+    /// Nobody writes into it, and nobody waits for that.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_with_the_name_of_a_file_holds_nothing_up() {
+        let work = std::env::temp_dir().join(format!("nova-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&work).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(work.join("rooms.json")).status().unwrap().success());
+        let (tell, hears) = std::sync::mpsc::channel();
+        let its = work.clone();
+        std::thread::spawn(move || tell.send(says(&its, "rooms.json")));
+        assert_eq!(hears.recv_timeout(std::time::Duration::from_secs(10)).expect("it waits"), Err(AWAY));
+        std::fs::remove_dir_all(&work).unwrap();
     }
 
     #[test]

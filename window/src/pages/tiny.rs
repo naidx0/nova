@@ -124,6 +124,8 @@ struct Writes {
     /// All that is written, and what of it the page was told last, as its how manieth word.
     html: Rc<str>,
     told: Rc<str>,
+    /// The same for what its file says.
+    knows: Option<Rc<str>>,
     n: u64,
     /// It has not given its picture of that yet.
     busy: bool,
@@ -695,8 +697,19 @@ fn writes(nova: &mut Nova, thing: ThingId, html: Rc<str>, style: String, wide: f
     let is =
         Wants { page: 0, key: key_of_written(thing), html: "".into(), style: style.clone(), data: None, wide, thing };
     let Some(id) = opens(nova, &is) else { return };
-    web(nova).tiny.writes =
-        Some(Writes { id, thing, style, wide, loaded: false, html, told: "".into(), n: 0, busy: false, high });
+    web(nova).tiny.writes = Some(Writes {
+        id,
+        thing,
+        style,
+        wide,
+        loaded: false,
+        html,
+        told: "".into(),
+        knows: None,
+        n: 0,
+        busy: false,
+        high,
+    });
     after(nova, LONGEST, move |n| {
         if web(n).tiny.writes.as_ref().is_some_and(|it| it.id == id && !it.loaded) {
             writes_no_more(n, id);
@@ -1622,6 +1635,37 @@ mod tests {
         s.window.ui.remove(all);
         s.until("nothing runs for it any more", |s| seen(&s.window.nova).tiny.writes.is_none());
         assert_eq!(seen(&s.window.nova).closed, [id]);
+    }
+
+    /// Its file is read when its head line is there, so no word of the page stands there without its numbers.
+    #[test]
+    fn a_page_on_its_way_has_what_its_file_says() {
+        let mut s = answer("Good");
+        web(&mut s.window.nova).tiny.pretends = Some(10);
+        let thing = crate::talk::tests::thing(&s);
+        let folder = crate::files::works_in(&s.window.nova, thing).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("rooms.json"), r#"{"open":3}"#).unwrap();
+        let comes = |s: &mut Screen, page: &str| {
+            comes_so_far(s, &format!("So it goes:\n\n```page\ndata rooms.json\n{page}"));
+            let row = s.one("#on-its-way");
+            stands(&mut s.window.ui, row, thing);
+            s.run(48.0);
+        };
+        comes(&mut s, "");
+        s.until("its file", |s| whole::file(&s.window.nova, thing, "rooms.json").is_some());
+        assert!(seen(&s.window.nova).tiny.writes.is_none(), "there is no word of the page yet");
+        comes(&mut s, "<p>{open} still open</p>\n");
+        s.until("a page for it", |s| seen(&s.window.nova).tiny.writes.is_some());
+        let knows = |s: &Screen| seen(&s.window.nova).tiny.writes.as_ref().and_then(|it| it.knows.clone());
+        assert_eq!(knows(&s).as_deref(), Some(r#"{"open":3}"#), "it begins with it");
+        // And while it is written the file can change.
+        let id = seen(&s.window.nova).tiny.writes.as_ref().unwrap().id;
+        hears(&mut s, id.0, Says::Loaded { ok: true });
+        web(&mut s.window.nova).tiny.writes.as_mut().unwrap().busy = false;
+        std::fs::write(folder.join("rooms.json"), r#"{"open":20}"#).unwrap();
+        s.until("what it says now", |s| knows(s).as_deref() == Some(r#"{"open":20}"#));
+        assert_eq!(seen(&s.window.nova).tiny.writes.as_ref().unwrap().id, id, "in the same page");
     }
 
     /// The whole window goes into another look, and the pages with it.

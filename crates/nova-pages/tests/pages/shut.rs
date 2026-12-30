@@ -23,6 +23,12 @@ pub const ALL: &[(&str, fn())] = &[
     ("a_bar_is_as_high_as_the_number_on_it", a_bar_is_as_high_as_the_number_on_it),
     ("a_list_by_itself_is_called_rows", a_list_by_itself_is_called_rows),
     ("new_data_leaves_a_folded_table_folded", new_data_leaves_a_folded_table_folded),
+    ("what_is_cut_is_said", what_is_cut_is_said),
+    (
+        "a_page_that_is_written_has_its_file_and_never_gets_lower",
+        a_page_that_is_written_has_its_file_and_never_gets_lower,
+    ),
+    ("names_and_sides_stand_where_one_reads_them", names_and_sides_stand_where_one_reads_them),
     ("the_twelve_pages_stand_well_at_1440", the_twelve_pages_stand_well_at_1440),
 ];
 
@@ -220,7 +226,7 @@ fn a_small_page_has_the_kit_without_a_word_of_its_agent() {
                     "is('button').borderRadius === '999px'",
                     "at('button').height >= 32",
                     "at('progress').height === 6 && at('progress').width === 640",
-                    "is('td:last-child').textAlign === 'right' && is('td').textAlign === 'left'",
+                    "is('td:last-child').textAlign === 'end' && is('td').textAlign === 'start'",
                 ],
             ),
         ),
@@ -454,10 +460,84 @@ fn new_data_leaves_a_folded_table_folded() {
     let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
     w.until("it stands", || last(&w, id).is_some_and(|it| it.high > 100.0));
     let was = last(&w, id).expect("it said").high;
-    assert!(was < 700.0, "folded at first: {was}");
+    assert!(was < 1000.0, "60 rows would be 2000 high: {was}");
     tells(&w, id, says(rows(1000)), 1);
     w.wait(Duration::from_millis(200));
     assert_eq!(last(&w, id).expect("it said").high, was);
+}
+
+/// Nobody takes a part for all of it.
+#[cfg_attr(windows, test)]
+fn what_is_cut_is_said() {
+    let (_data, w) = world();
+    let many: Vec<_> = (0..1000).map(|n| serde_json::json!([format!("d{n}"), n])).collect();
+    let data = serde_json::json!({ "week": [90, 31, 35, 33, 5], "many": many, "all": (0..2500).collect::<Vec<_>>() })
+        .to_string();
+    let html = "<div class=number data-curve='{week}'><b>5</b></div><figure id=long data-lines='{many}'></figure>
+        <figure id=wide data-lines='A|1|2|3|4|5; B|2|3|4|5|6'></figure><ul data-each=all><li>{value}</li></ul>";
+    let so = [
+        "$('.number path').getAttribute('d').split('L').length === 5 && $('.number path').getAttribute('d').startsWith('M0.00 4.00')",
+        "$('#long .lost').textContent === '400 of 1000'",
+        "$('#wide .lost').textContent === '4 of 5 lines'",
+        "$('ul + .lost').textContent === '2000 of 2500' && document.querySelectorAll('li').length === 2000",
+    ];
+    stands(&w, "what is cut", html, Some(&data), &so);
+}
+
+/// What a file says stands there from the first word on, and a table folds without getting lower.
+#[cfg_attr(windows, test)]
+fn a_page_that_is_written_has_its_file_and_never_gets_lower() {
+    let (_data, w) = world();
+    let small = Small { html: "", style: "", letters: &[], wide: 640, whole: false, data: Some(r#"{"open":3}"#) };
+    let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
+    let told = |html: &str| Told { html: Some(html.into()), ..Told::default() };
+    let head =
+        "<style>p{margin:0;height:{open}0px;overflow:hidden}</style><p style='height:{open}0px'>{open} still open</p>";
+    tells(&w, id, told(head), 1);
+    high(&w, id, 30.0);
+    tells(&w, id, says(serde_json::json!({ "open": 5 })), 2);
+    high(&w, id, 50.0);
+    let (mut html, mut was) = (format!("{head}<table>"), 0.0);
+    for n in 0..30 {
+        html += &format!("<tr><td>Room {n}</td><td>{n}</td></tr>");
+        tells(&w, id, told(&html), n + 3);
+        w.wait(Duration::from_millis(60));
+        let is = last(&w, id).expect("it said").high;
+        assert!(is >= was, "row {n}: {was} and then {is}");
+        was = is;
+    }
+    assert!(was < 1000.0, "it folded: {was}");
+}
+
+/// The side of each thing is that of the language, and nothing stands on or over the edge.
+#[cfg_attr(windows, test)]
+fn names_and_sides_stand_where_one_reads_them() {
+    let (_data, w) = world();
+    let html = "<div dir=rtl><table><tr><th>A<th>B</tr><tr><td>Tea<td>31</tr></table><ol class=time><li id=one><b>One</b></li></ol></div>";
+    let so = [
+        "at('td').right === innerWidth && at('td:last-child').left < at('td').left",
+        "is('td').paddingRight === '0px' && is('td').paddingLeft === '24px'",
+        "at('#one b').right === innerWidth - 24 && getComputedStyle($('#one'), '::before').right === '4px'",
+    ];
+    stands(&w, "from right to left", html, None, &so);
+    let days = |to: u32| (1..=to).map(|n| format!("{n} Sep | {}", 200 + n * 10)).collect::<Vec<_>>().join("; ");
+    let html = format!(
+        "<figure id=bars data-bars='{}'></figure><figure id=line data-lines='{}'></figure>
+         <div class=row style='width:400px'><b>{}</b><span id=mid>Waits for it</span><button>Call</button></div>
+         <div class=card><b id=two>Two</b><button id=take>Take it</button></div>",
+        days(60),
+        days(14),
+        "Infrastructure".repeat(5)
+    );
+    let so = [
+        "$('#bars .names span').textContent === '1 Sep' && at('#bars .names span').left >= 0",
+        "[...document.querySelectorAll('#bars .names span')].every((it) => it.scrollWidth <= it.clientWidth && it.getBoundingClientRect().right <= innerWidth)",
+        "[...document.querySelectorAll('#line .side')].map((it) => it.textContent).join() === '210,340' && at('#line .side').left >= 0",
+        "at('#line .side').right < at('#line .field').left && !$('#bars .side')",
+        "at('#mid').width >= 90",
+        "at('#take').top - at('#two').bottom >= 8",
+    ];
+    stands(&w, "names and sides", &html, None, &so);
 }
 
 /// Data is words, wherever it stands. And of a page that is still written nothing runs before all of it is there.
