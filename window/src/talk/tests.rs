@@ -8065,6 +8065,80 @@ fn the_line_of_all_work_ends_before_the_buttons_in_the_corner() {
     }
 }
 
+/// All words in here, with where each line of them ends.
+fn lines_in(doc: &stencil_ui::Document, at: NodeId) -> Vec<[f32; 2]> {
+    let children = doc.children(at);
+    if children.is_empty() {
+        let end = doc.text_content(at).len();
+        let rects = doc.text_rects(stencil_ui::TextPos::new(doc, at, 0), stencil_ui::TextPos::new(doc, at, end));
+        return rects.into_iter().map(|it| [it.y, it.x + it.w]).collect();
+    }
+    children.iter().flat_map(|it| lines_in(doc, *it)).collect()
+}
+
+/// The buttons of a talk without a head lie over its upper corner. Whatever stands first in it leaves them their room, what is
+/// under them has all of its own, and it is as high after one was somewhere else.
+#[test]
+fn what_stands_first_in_a_talk_leaves_the_buttons_their_room() {
+    const LONG: &str = "The receipt rounds each line by itself and the till rounds only once at the end, so the two of them \
+        differ by a cent whenever three lines end in a half, and that is what the person who answered it saw on that day.";
+    let mut s = talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    let words = |text: String| Body::Words { text, done: true };
+    let long = LONG.replace(' ', "_");
+    let from = Body::Said(Said {
+        by: Who::Agent(nova_model::ThingId::new()),
+        text: LONG.into(),
+        files: vec![],
+        pick: None,
+        sent: Sent::Taken,
+        answers: vec![],
+        left_out: false,
+    });
+    for (what, first) in [
+        ("words", words(format!("{LONG}\n\n{LONG}"))),
+        ("a heading", words(format!("## {LONG}\n\n{LONG}"))),
+        ("a list", words(format!("- {LONG}\n- {LONG}"))),
+        ("code", words(format!("```\n{long}\n```\n\n{LONG}"))),
+        ("a table", words(format!("| One | Two |\n|---|---|\n| {LONG} | {LONG} |\n\n{LONG}"))),
+        ("what another one asks", from),
+    ] {
+        let more = (0..30).flat_map(|_| [words(LONG.into()), Body::Note("A note".into())]);
+        hears(&mut s, [first].into_iter().chain(more));
+        for wide in [480.0, 900.0, 1440.0] {
+            s.window.ui.set_viewport(wide, 900.0, 2.0);
+            s.run(400.0);
+            s.wheel(".talk-scroll", -100_000.0);
+            s.run(400.0);
+            let row = s.all(".talk-row")[0];
+            let [left, top, _, high] = s.rect(s.one(".pane.on .head-floats > .pane-head"));
+            let (row_at, all) = (s.rect(row), lines_in(&s.window.ui, row));
+            assert!(!all.is_empty() && row_at[1] < top + high, "{what} at {wide}: {row_at:?}");
+            // A long line of code goes on under the edge of its block.
+            let blocks = s.window.ui.query_all_in(row, ".code, .tbl, .bubble").unwrap();
+            let ends: Vec<[f32; 2]> = if blocks.is_empty() {
+                all.iter().copied().filter(|it| it[0] < top + high).collect()
+            } else {
+                let rects = blocks.into_iter().map(|it| s.rect(it));
+                rects.filter(|it| it[1] < top + high).map(|it| [it[1], it[0] + it[2]]).collect()
+            };
+            assert!(ends.iter().all(|it| it[1] <= left + 0.6), "{what} at {wide}: {ends:?} and the buttons at {left}");
+            if what == "words" {
+                let under = all.iter().filter(|it| it[0] >= top + high).map(|it| it[1]).fold(0.0, f32::max);
+                let column = s.rect(s.all(".talk-row .answer")[1]);
+                assert!(under > column[0] + column[2] - 90.0, "{wide}: under them it ends at {under} in {column:?}");
+            }
+            let scroll = s.one(".talk-scroll");
+            let (was, size) = (s.rect(row), s.window.ui.scroll_size(scroll));
+            for by in [600.0, 100_000.0, -100_000.0] {
+                s.wheel(".talk-scroll", by);
+                s.run(400.0);
+            }
+            assert_eq!((s.rect(s.all(".talk-row")[0]), s.window.ui.scroll_size(scroll)), (was, size), "{what} at {wide}");
+        }
+    }
+}
+
 /// Six pages, a file, a command and two that did not open, as an agent leaves them.
 fn opened() -> Screen {
     let mut s = talk("say Good");

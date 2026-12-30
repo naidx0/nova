@@ -11,6 +11,8 @@ use crate::tests::Screen;
 const SHORTENED: &str = "The agent has shortened its memory. Of what stands above it knows only a summary now.";
 const PATTERNS: [&str; 3] = [r"apiKey\.resolve|getApiKey|resolveAuth", "getApiKey", r"modelOf\(|\.own\b"];
 
+const LOOKS: [&str; 4] = ["black", "ultra", "night", "dusk"];
+
 fn words(text: &str) -> Body {
     Body::Words { text: text.into(), done: true }
 }
@@ -187,14 +189,17 @@ fn pictures_of_messages_between_sessions() {
     let mut over = live.clone();
     over.push(words("The voice works now. Two things stopped it, and both are mended."));
     over.push(Body::Ended(Ended { why: Why::Done, took: 248_000, ..Ended::default() }));
-    for (name, all) in [("live", live), ("over", over)] {
+    let asks = step(What::Asked, other, "Old receipts", SAYS[0]);
+    let ends = Body::Ended(Ended { why: Why::Done, took: 248_000, ..Ended::default() });
+    let first = vec![asks, from(other, SAYS[0]), words(SAYS[3]), ends];
+    for (name, all) in [("live", live), ("over", over), ("first", first)] {
         hears_in(&mut s, here, all);
-        if name == "over" {
+        if name != "live" {
             s.window.nova.act(|d| d.stand(here, u64::MAX));
         }
-        for look in ["black", "night", "dusk"] {
+        for look in LOOKS {
             s.window.nova.act(|d| _ = d.set("frame", look));
-            for wide in [1440.0, 860.0, 480.0] {
+            for wide in [1440.0, 900.0, 480.0] {
                 s.window.ui.set_viewport(wide, 900.0, 2.0);
                 s.run(500.0);
                 s.wheel(".talk-scroll", 100_000.0);
@@ -323,6 +328,48 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
     }
 }
 
+/// The way to the messages of one that helps ends where the numbers of the rows around it do. At 480 it is only its sign.
+#[test]
+fn the_way_to_the_messages_of_a_helper_ends_with_the_numbers() {
+    let (mut s, helper, other) = three();
+    let here = thing(&s);
+    let mut all = busy_turn(helper, other);
+    all.push(words("The voice works now."));
+    all.push(Body::Ended(Ended { why: Why::Done, took: 248_000, ..Ended::default() }));
+    hears_in(&mut s, here, all);
+    s.window.nova.act(|d| d.stand(here, u64::MAX));
+    for wide in [1440.0, 900.0, 480.0] {
+        s.window.ui.set_viewport(wide, 4_000.0, 1.0);
+        s.run(600.0);
+        let ends = |s: &mut Screen, what: &str| {
+            let all = s.all(what).into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.5);
+            all.map(|it| it[0] + it[2]).collect::<Vec<_>>()
+        };
+        let (way, many) = (ends(&mut s, ".job-one > .hop-all > *"), ends(&mut s, ".row-hops .hop-many > *"));
+        assert!(!way.is_empty() && !many.is_empty(), "{wide}: {}", s.text());
+        assert!((way[way.len() - 1] - many[0]).abs() < 0.6, "{wide}: {way:?} and {many:?}");
+    }
+}
+
+/// When it is the very first thing in a talk, the buttons in the corner do not lie on its count.
+#[test]
+fn messages_that_stand_first_leave_the_buttons_their_room() {
+    let (mut s, _, other) = three();
+    let here = thing(&s);
+    let ends = Body::Ended(Ended { why: Why::Done, took: 248_000, ..Ended::default() });
+    let asks = step(What::Asked, other, "Old receipts", SAYS[0]);
+    hears_in(&mut s, here, [asks, from(other, SAYS[0]), words("That is all."), ends]);
+    for wide in [1440.0, 900.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(600.0);
+        let first = s.all(".talk-row")[0];
+        assert!(s.window.ui.has_class(first, "row-hops"), "{wide}: {}", s.text());
+        let ([x, _, w, _], [left, ..]) =
+            (s.rect(s.one(".row-hops .hop-many")), s.rect(s.one(".pane.on .head-floats > .pane-head")));
+        assert!(x + w <= left + 0.6, "{wide}: it ends at {} and the buttons begin at {left}", x + w);
+    }
+}
+
 /// Shut, the turn has its messages and, in red, what failed at the end of it.
 #[test]
 fn what_failed_is_red_beside_the_messages_of_a_turn_that_is_shut() {
@@ -359,9 +406,9 @@ fn pictures_of_messages_in_the_work_of_a_turn() {
             }
         }
         s.run(900.0);
-        for look in ["black", "night", "dusk"] {
+        for look in LOOKS {
             assert!(s.window.nova.act(|d| d.set("frame", look)));
-            for wide in [1440.0, 860.0, 480.0] {
+            for wide in [1440.0, 900.0, 480.0] {
                 s.window.ui.set_viewport(wide, 900.0, 2.0);
                 s.run(500.0);
                 if name.starts_with("opened") {
