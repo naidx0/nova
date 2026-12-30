@@ -1,0 +1,194 @@
+//! What is known of each step of a talk. It is read once, when the step comes or becomes another, so that a turn of a thousand
+//! steps does not read all its commands again for every one more.
+
+use crate::{
+    chat,
+    command::{self, For},
+    deeds::{self, Now},
+    story::{counted, failed},
+    words,
+};
+use nova_model::{Body, Call, CallState, Item, ItemId, Tool};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
+
+/// How a step went, as far as that says something of another try.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Went {
+    Well,
+    Wrong,
+    /// It goes on, was stopped, was not allowed, or nobody knows, as where another command after it hides how it ended.
+    Nobody,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Known {
+    /// What a command is for.
+    pub what: For,
+    /// The place in which it only looked.
+    pub looks: Option<String>,
+    /// Two with the same say the same, as `chat::says` has it.
+    pub says: Option<u64>,
+    /// What it is about: only a step with the same one can put it right. Nothing: nobody knows.
+    aim: Option<u64>,
+    went: Went,
+    /// Its line while it is new.
+    pub now: Option<Now>,
+    /// "2 failed" or "14 passed", of one that is over.
+    pub figure: Option<String>,
+}
+
+fn hash(it: impl Hash) -> u64 {
+    let mut hash = DefaultHasher::new();
+    it.hash(&mut hash);
+    hash.finish()
+}
+
+impl Known {
+    pub(crate) fn of(item: &Item) -> Self {
+        #[cfg(test)]
+        tests::READ.set(tests::READ.get() + u64::from(matches!(item.body, Body::Call(_) | Body::Did(_))));
+        let read = match &item.body {
+            Body::Call(call) if call.tool == Tool::Run => command::read(&call.target),
+            _ => command::Read::default(),
+        };
+        let aim = match &item.body {
+            // Without a word about what, two of them can be about two things.
+            Body::Call(call) if call.target.trim().is_empty() => None,
+            Body::Call(call) if call.tool == Tool::Run => Some(hash(("run", &read.does))),
+            Body::Call(call) => Some(hash((format!("{:?}", call.tool), &call.target))),
+            Body::Did(did) if did.name.trim().is_empty() && did.thing.is_none() => None,
+            Body::Did(did) => {
+                Some(hash((format!("{:?}", did.what), &did.name, did.thing.filter(|_| did.name.is_empty()))))
+            }
+            _ => None,
+        };
+        let went = match &item.body {
+            _ if failed(item) => Went::Wrong,
+            Body::Call(call) => match call.state {
+                CallState::Done if read.hides => Went::Nobody,
+                // A search that found nothing went well.
+                CallState::Done | CallState::Failed => Went::Well,
+                CallState::Running | CallState::CutOff | CallState::Refused => Went::Nobody,
+            },
+            Body::Did(_) if !chat::is_looking(item) => Went::Well,
+            _ => Went::Nobody,
+        };
+        // "46 passed" of "46 passed, 2 failed" would say that all is well.
+        let figure = |result: &str| {
+            counted(result, words::FAILED).filter(|it| !it.starts_with("0 ")).or_else(|| counted(result, "passed"))
+        };
+        Self {
+            figure: match &item.body {
+                Body::Call(call) if call.state == CallState::Done => figure(&call.result),
+                _ => None,
+            },
+            what: read.what,
+            looks: deeds::looked(item),
+            says: chat::says(item).map(hash),
+            aim,
+            went,
+            now: deeds::now(item, read.what),
+        }
+    }
+}
+
+/// The ids of items are made by chance, and so are these numbers. A step in a long turn asks for thousands of them.
+#[derive(Default)]
+pub(crate) struct Quick(u64);
+
+impl Hasher for Quick {
+    fn write(&mut self, bytes: &[u8]) {
+        for it in bytes.chunks(8) {
+            let mut eight = [0; 8];
+            eight[..it.len()].copy_from_slice(it);
+            self.write_u64(u64::from_le_bytes(eight));
+        }
+    }
+
+    fn write_u64(&mut self, it: u64) {
+        // Both halves of the product: ids that differ only at one end would else fall in one place.
+        let all = u128::from(self.0.rotate_left(5) ^ it) * 0x9e37_79b9_7f4a_7c15;
+        self.0 = all as u64 ^ (all >> 64) as u64;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+pub(crate) type Quickly = BuildHasherDefault<Quick>;
+
+#[derive(Default)]
+pub(crate) struct Kept(HashMap<ItemId, Known, Quickly>);
+
+impl Kept {
+    /// The item is new, or another one than it was. Whether what is `wrong` in its turn stays as it is.
+    pub(crate) fn read(&mut self, item: &Item, wrong: &HashSet<ItemId>) -> bool {
+        if !matches!(item.body, Body::Call(_) | Body::Did(_)) {
+            return self.0.remove(&item.id).is_none();
+        }
+        let new = Known::of(item);
+        let leaves = self.leaves(&new, self.0.get(&item.id), wrong);
+        self.0.insert(item.id, new);
+        leaves
+    }
+
+    pub(crate) fn lets_go(&mut self, gone: &HashSet<ItemId>) {
+        self.0.retain(|id, _| !gone.contains(id));
+        self.0.shrink_to_fit();
+    }
+
+    pub(crate) fn get(&self, item: &Item) -> Cow<'_, Known> {
+        #[cfg(test)]
+        tests::ASKED.set(tests::ASKED.get() + 1);
+        self.0.get(&item.id).map_or_else(|| Cow::Owned(Known::of(item)), Cow::Borrowed)
+    }
+
+    /// Whether these, which are new or others than they `were`, leave what is `wrong` in their turn as it is. Then nobody has to
+    /// go through all of it.
+    fn leaves(&self, new: &Known, was: Option<&Known>, wrong: &HashSet<ItemId>) -> bool {
+        let same = |id: &ItemId| self.0.get(id).is_none_or(|it| it.aim == new.aim);
+        let says_nothing = was.is_none_or(|it| it.went == Went::Nobody);
+        match new.went {
+            _ if !says_nothing => false,
+            Went::Nobody => true,
+            Went::Well => !wrong.iter().any(same),
+            Went::Wrong => false,
+        }
+    }
+
+    /// What failed and was not put right by anything after it.
+    pub(crate) fn still_wrong<'a>(&self, items: impl DoubleEndedIterator<Item = &'a Item>) -> HashSet<ItemId> {
+        let (mut well, mut wrong) = (HashSet::new(), HashSet::new());
+        for item in items.rev().filter(|i| matches!(i.body, Body::Call(_) | Body::Did(_))) {
+            let known = self.get(item);
+            match known.went {
+                Went::Well => well.extend(known.aim),
+                Went::Wrong if known.aim.is_some_and(|it| well.contains(&it)) => {}
+                Went::Wrong => _ = wrong.insert(item.id),
+                Went::Nobody => {}
+            }
+        }
+        wrong
+    }
+}
+
+/// How it went wrong, in its own words where they are short: "2 failed", "exit 2".
+pub(crate) fn came_wrong(item: &Item) -> String {
+    let result = if let Body::Call(Call { result, .. }) = &item.body { result.trim() } else { "" };
+    let exit = Some(result).filter(|it| it.starts_with("exit ") && !it.contains('\n')).map(str::to_owned);
+    counted(result, words::FAILED).or(exit).unwrap_or_else(|| words::FAILED.into())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// How many steps were read, and how often one asked for what is known of one.
+        pub(crate) static READ: Cell<u64> = const { Cell::new(0) };
+        pub(crate) static ASKED: Cell<u64> = const { Cell::new(0) };
+    }
+}

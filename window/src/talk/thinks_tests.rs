@@ -3,7 +3,7 @@
 use nova_desk::Round;
 use stencil_ui::PointerButton;
 
-use super::tests::thing;
+use super::tests::{opens_work, thing};
 use crate::tests::Screen;
 
 /// Two thoughts with work between them, as Claude and Codex send theirs: word by word, and with a bold first line.
@@ -32,15 +32,14 @@ fn a_thought_reads_like_an_answer() {
     assert!(!says.contains(['`', '*']), "raw marks: {says}");
     assert!(s.says(".thinks-now .link-to").contains("orders.ts"), "a file is a link: {says}");
     std::fs::write(s.folder().join("go"), "").unwrap();
-    s.until("it is over", ends);
-    s.press(".row-work .work-line");
+    s.until("it is over", |s| ends(s) && !s.all(".took").is_empty());
+    opens_work(&mut s);
+    assert!(s.says(".told-thought").starts_with("The rows come twice"), "its line says what it was about");
+    s.press(".told-thought");
     s.run(300.0);
-    let line = s.all(".work-line").into_iter().find(|it| s.window.ui.text_content(*it).contains("The rows come"));
-    s.press_with(line.expect("its line says what it was about"), PointerButton::Primary);
-    s.run(300.0);
-    let whole = s.says(".gave.thought");
+    let whole = s.says(".told-thought");
     assert!(whole.contains("page that shows them") && !whole.contains(['`', '*']), "raw marks: {whole}");
-    assert!(s.says(".gave.thought .link-to").contains("orders.ts"));
+    assert!(s.says(".told-thought .link-to").contains("orders.ts"));
 }
 
 /// Told by a person, 27 December: they asked something while it worked, and the answer stood grey among its thoughts.
@@ -55,17 +54,17 @@ fn what_it_says_between_two_steps_reads_like_an_answer() {
     assert_eq!(said, "We work on the till, and src/till/orders.ts is next.");
     let grey = s.says(".thinks-now");
     assert!(!grey.contains("We work on") && !grey.contains("They ask"), "{grey}");
-    let line = |s: &mut Screen| s.rect(s.all(".row-answer p")[0])[3];
-    let note = line(&mut s);
+    let colour = |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
+    let (bright, dim) = (colour(&s, ".row-answer p"), colour(&s, ".thinks-now"));
+    assert_ne!(bright, dim);
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it is over", ends);
-    // Steps in sight stay there when the turn is over, so both stand under each other.
-    s.until("its last words", |s| s.all(".row-answer").len() == 2);
-    s.run(300.0);
-    let texts: Vec<_> = s.all(".row-answer p").into_iter().map(|it| s.window.ui.text_content(it)).collect();
-    assert_eq!(texts, [&*said, "All of it is done."]);
-    let highs: Vec<f32> = s.all(".row-answer p").into_iter().map(|it| s.rect(it)[3]).collect();
-    assert_eq!(highs, [note, note], "both are one line of the same letters");
+    // Its work goes into one line when the turn is over. In there it is the name of what came under it.
+    s.until("its last words", |s| s.each(".answer") == ["All of it is done."] && !s.all(".took").is_empty());
+    assert_ne!(colour(&s, ".row-answer p"), dim, "nothing that is said to a person is grey");
+    opens_work(&mut s);
+    assert_eq!((s.each(".told-head").len(), s.says(".told-head").starts_with("Work on the till")), (1, true), "{}", s.text());
+    assert_eq!(colour(&s, ".told-head"), bright);
 }
 
 /// What a person sees who asks something in the middle of the work: as it goes, when it is over, and that opened.
@@ -128,7 +127,7 @@ fn thoughts_stream_in_one_place_and_move_nothing() {
         if let [place] = place[..] {
             let now = s.rect(place)[3];
             assert!(now >= high - 0.6, "it got lower while one reads: {high} to {now}");
-            assert!(now <= 3.0 * 22.0 + 20.0, "more than three lines: {now}");
+            assert!(now <= 2.0 * 22.0 + 20.0, "more than two lines: {now}");
             high = now;
             let says = s.says(".thinks-words:not(.bye)");
             for it in ["The rows come", "Asking once is enough"] {
@@ -180,19 +179,16 @@ fn rolls_up_in(wide: f32) {
         }
     }
     let last = *stood.last().unwrap();
-    assert!(stood[0] > last + 20.0 && stood[0] < y + h + 6.0, "they follow its edge at {}: {stood:?}", y + h);
+    // Two lines give their place to one.
+    assert!(stood[0] > last + 10.0 && stood[0] < y + h + 6.0, "they follow its edge at {}: {stood:?}", y + h);
     assert!(stood.windows(2).all(|it| it[1] <= it[0] + 0.1), "never down: {stood:?}");
-    // Its work comes under both, and it goes in there.
+    // Its work comes under both, and what it thought goes in there.
     std::fs::write(s.folder().join("go"), "").unwrap();
-    s.until("its work", |s| s.says(".work-line").contains("Read"));
-    let from = s.rect(words)[1];
+    s.until("it is over", |s| ends(s) && !s.all(".took").is_empty());
     s.run(300.0);
-    let there = s.rect(words)[1];
-    assert!(
-        from > there + 10.0 && from <= last + 0.1,
-        "the words go up from where they stood: {last}, {from}, {there}"
-    );
-    assert_eq!(s.all(".row-work").len(), 1, "{:?}", s.each(".work-line"));
+    assert!(s.all(".row-work").is_empty() && !s.says(".talk-row:not(.row-mine)").contains("It asks once more"), "{}", s.text());
+    opens_work(&mut s);
+    assert!(s.says(".told-thought").contains("It asks once more"), "{}", s.text());
 }
 
 /// The film of Codex, 28 December: "Ran  rg -n roundCents src  1 line" lost its colours, its gap and its figure when the
@@ -207,8 +203,8 @@ fn a_step_stays_to_the_dot_when_a_thought_goes_in() {
         s.until("it is open", |s| s.all(".thinks-row").len() == 1);
         s.run(400.0);
         let looks = |s: &mut Screen| -> Vec<(String, [f32; 4], String)> {
-            let line = s.all(".work-line")[0];
-            let parts: Vec<_> = s.window.ui.query_all_in(line, ".ico, .verb, .thing, .arrow, .result").unwrap();
+            let line = s.all(".told-now:not(.bye)")[0];
+            let parts: Vec<_> = s.window.ui.query_all_in(line, ".ico, .told-what").unwrap();
             let all = std::iter::once(line).chain(parts);
             all.map(|it| {
                 let colour = s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
@@ -218,26 +214,33 @@ fn a_step_stays_to_the_dot_when_a_thought_goes_in() {
             .collect()
         };
         let was = looks(&mut s);
-        assert!(was.len() == 6 && !was[0].0.contains("exit 0"), "that it went well is not said: {was:?}");
-        std::fs::write(s.folder().join("go"), "").unwrap();
-        s.until("something newer", |s| s.says(".talk-says").contains("npm test"));
+        assert!(was.len() == 3 && !was[0].0.contains("exit 0"), "that it went well is not said: {was:?}");
         for _ in 0..40 {
-            assert_eq!(looks(&mut s), was, "at {wide}");
+            assert_eq!(looks(&mut s), was, "while it thinks, at {wide}");
             s.run(8.0);
         }
-        // Its arrow opens both.
-        s.press_with(s.all(".work-line")[0], PointerButton::Primary);
-        s.run(400.0);
-        assert!(!s.all(".gave").is_empty() && s.says(".under-work").contains("It asks once more"), "{}", s.text());
+        std::fs::write(s.folder().join("go"), "").unwrap();
+        s.until("something newer", |s| s.says(".told-now:not(.bye)").contains("Running the tests"));
+        // Only the newest is bright.
+        let stands = |all: Vec<(String, [f32; 4], String)>| all.into_iter().map(|it| (it.0, it.1)).collect::<Vec<_>>();
+        for _ in 0..40 {
+            assert_eq!(stands(looks(&mut s)), stands(was.clone()), "at {wide}");
+            s.run(8.0);
+        }
+        // The line of its work opens into both.
+        s.until("it is over", |s| ends(s) && !s.all(".took").is_empty());
+        opens_work(&mut s);
+        assert!(s.says(".told-line").contains("rg -n roundCents src"), "{}", s.text());
+        assert!(s.says(".told-thought").contains("It asks once more"), "{}", s.text());
     }
 }
 
-/// One that is over in less than that would only flicker.
+/// One that is over in less than that would only flicker. It is over with its words: steps leave it where it is.
 #[test]
 fn a_short_thought_does_not_open() {
     let mut s = Screen::new();
     s.say(
-        "think Where is it? In the list.\nsleep 250\nread a.ts, b.ts\nsleep 1200\nthink It is there. I take it.\nhold",
+        "think Where is it? In the list.\nsleep 250\nsay I look there.\nread a.ts, b.ts\nsleep 1200\nthink It is there. I take it.\nhold",
     );
     // As much time passes in there as here: a clock that runs ahead makes the first one long.
     let (mut opened, from, start) = (vec![], std::time::Instant::now(), s.now);
@@ -249,20 +252,29 @@ fn a_short_thought_does_not_open() {
     assert!(opened[0].contains("It is there"), "{opened:?}");
 }
 
-/// What the person opened stays open when something newer comes.
+/// What the person opened stays open when a step comes. Once it speaks it is in the line of its work.
 #[test]
 fn a_thought_that_was_opened_stays_open() {
     let mut s = Screen::new();
     let long = "It asks once more, and then again. ".repeat(20);
-    s.say(&format!("read 0.ts\nthink {long}The end.\nhold\nread a.ts, b.ts\nsleep 300\nsay Good."));
+    s.say(&format!("read 0.ts\nthink {long}The end.\nhold\nread a.ts, b.ts\nsleep 1500\nsay Good."));
     s.until("it is open", |s| s.says(".thinks-now").contains("The end."));
     s.run(300.0);
     s.press(".thinks-now");
     s.run(300.0);
     std::fs::write(s.folder().join("go"), "").unwrap();
-    s.until("something newer", |s| s.says(".answer").contains("Good."));
+    let high = s.rect(s.one(".thinks-now"))[3];
+    assert!(high > 100.0, "all of it: {high}");
+    s.until("something newer", |s| s.says(".told-now:not(.bye)").contains("b.ts"));
     s.run(400.0);
-    assert!(s.all(".thinks-now").is_empty() && s.says(".gave.thought").contains("The end."), "{}", s.text());
+    assert!((s.rect(s.one(".thinks-now"))[3] - high).abs() < 0.6 && s.says(".thinks-now").contains("The end."));
+    s.until("its words", |s| s.says(".answer").contains("Good.") && !s.all(".took").is_empty());
+    s.run(400.0);
+    let whole = |s: &Screen| s.says(".talk-row:not(.row-mine)");
+    assert!(s.all(".thinks-now").is_empty() && !whole(&s).contains("The end."), "{}", whole(&s));
+    opens_work(&mut s);
+    s.press(".told-thought");
+    assert!(s.says(".told-thought").contains("The end."), "{}", s.text());
 }
 
 /// Who reads further up sees nothing move, whatever goes on at the end.
@@ -510,12 +522,7 @@ fn pictures_of_what_it_thinks() {
             let name = format!("thinks{dark}-{n:03}-{at}.png");
             stencil_image::write_png(&folder.join(name), image.width, image.height, &image.pixels).unwrap();
         }
-        s.press(".steps-more");
-        s.run(300.0);
-        let line = s.all(".work-line").into_iter().find(|it| s.window.ui.text_content(*it).contains("The rows come"));
-        if let Some(line) = line {
-            s.press_with(line, PointerButton::Primary);
-        }
+        opens_work(&mut s);
         s.shots(&format!("thinks{dark}-open"), &[(860.0, 700.0), (1440.0, 900.0)], 400.0);
     }
 }
@@ -534,14 +541,14 @@ fn pictures_of_many_thoughts() {
         "say I look at each part.\n{}hold\nsay Three parts ask twice.",
         (0..40).map(step).collect::<String>()
     ));
-    s.until("all steps", |s| s.says(".row-older").contains("+75"));
+    s.until("all steps", |s| s.says(".told-quiet").contains("Ran the tests") && s.says(".told-now").contains("part-38"));
     let sizes = [(1440.0, 900.0), (860.0, 900.0), (400.0, 900.0)];
     s.shots("many-now", &sizes, 500.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    s.press(".row-run .took");
+    s.press(".told-quiet");
     s.shots("many-now-open", &sizes, 500.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    s.press(".row-run .took");
+    s.press(".told-quiet");
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it is over", ends);
     let it = thing(&s);
@@ -551,8 +558,6 @@ fn pictures_of_many_thoughts() {
     s.shots("many-over", &sizes, 500.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.run(300.0);
-    if let Some(chapter) = s.all(".row-chapter .work-line").first().copied() {
-        s.press_with(chapter, PointerButton::Primary);
-    }
+    opens_work(&mut s);
     s.shots("many-over-open", &sizes, 500.0);
 }
