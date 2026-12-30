@@ -42,6 +42,18 @@ fn a_thought_reads_like_an_answer() {
     assert!(s.says(".told-thought .link-to").contains("orders.ts"));
 }
 
+/// What it thought is words. The sign before a line says what was done, and nothing was.
+#[test]
+fn a_thought_that_stands_alone_has_no_sign() {
+    let mut s = Screen::new();
+    s.say("think The rows come twice.\nsay I look at the reader.\nwait");
+    s.until("what it says", |s| s.says(".row-answer").contains("the reader"));
+    s.run(500.0);
+    let own = s.all(".row-work").into_iter().filter(|it| super::rows::is_thought(&s.window.ui, *it)).count();
+    assert_eq!(own, 1, "{}", s.text());
+    assert!(s.all(".row-work .work-line > .ico").is_empty(), "{}", s.text());
+}
+
 /// Told by a person, 27 December: they asked something while it worked, and the answer stood grey among its thoughts.
 /// Claude Code sends both alike, and says a moment later which was for them.
 #[test]

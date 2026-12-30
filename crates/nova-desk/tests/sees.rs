@@ -1462,6 +1462,9 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
     w.act();
     w.rest();
     assert_eq!(last(&w), (Arrived::Cancelled, None, "Cancelled", 2));
+    let row = w.app.desk.row(b, 1).unwrap().id.item;
+    assert_eq!(w.app.desk.follows_at(b), Some(row), "it stands in the row that says the last one, whoever began that");
+    assert_ne!(row, id);
     assert_eq!(w.app.desk.paper(b).text, "", "they are no words of the person");
 }
 
@@ -1771,6 +1774,7 @@ fn novas_talk_has_no_rows_of_messages() {
 /// The same message stands in both talks. From either one goes to it in the other, and from all messages to its very words.
 #[test]
 fn a_message_is_found_in_the_talk_of_who_said_it_and_of_who_got_it() {
+    use nova_model::Answered;
     let mut w = World::new(1);
     let (a, b) = (w.thread(0, "Till"), w.thread(0, "Prices"));
     w.all[0].add(a, Body::Words { text: "I ask.".into(), done: true });
@@ -1798,6 +1802,20 @@ fn a_message_is_found_in_the_talk_of_who_said_it_and_of_who_got_it() {
         w.rest();
         assert!(open(&w), "its very words are what one went for: {:?}", w.rows(thing));
     }
+    // A press on the row goes to the newest one: that has its name on both sides, and an answer the place where it was said.
+    let place = |w: &World, thing| {
+        let rows = w.rows(thing);
+        rows.iter().find_map(|it| if let Is::Passed { all, .. } = it { Some(all[0].place()) } else { None }).unwrap()
+    };
+    assert_eq!((place(&w, a), place(&w, b)), ((b, Some(said)), (a, Some(said))));
+    let last = w.all[0].add(b, Body::Words { text: "Yes, up.".into(), done: true });
+    let answer = Answered { to: said, from: b, last: Some(last), why: Some(Why::Done), line: "Yes, up.".into() };
+    let Body::Said(came) = letter(a, "It says:\nYes, up.", Sent::Taken) else { panic!() };
+    w.all[0].add(a, Body::Said(Said { answers: vec![answer], ..came }));
+    w.app.desk.go(View::Thing(a));
+    w.act();
+    w.rest();
+    assert_eq!(place(&w, a), (b, Some(last)));
 }
 
 /// The turn ends while its messages are open, and one of them still waits: they stay open where one reads them, and it can be
@@ -1992,6 +2010,7 @@ fn several_that_help_are_one_block_in_the_talk() {
     w.rest();
     assert_eq!((job(&w).0, job(&w).1, job(&w).2.len()), ("3 helpers".into(), "2 at work, 1 done".into(), 3));
     assert_ne!(version(&w), was, "the window hears of it");
+    assert_eq!(w.app.desk.follows(a), "1 message");
     add(&mut w, words("They are at it."));
     add(&mut w, Body::Ended(Ended::default()));
     // The answer of one stands below, so its order is not said again above it.
