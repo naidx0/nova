@@ -4,6 +4,7 @@
 
 use crate::{
     chat::{self, Away, Chat, Made, Part, RowId, has_picture, is_blank, is_looking, read_picture},
+    deeds::OpenPlace,
     words,
 };
 use nova_model::{
@@ -96,10 +97,14 @@ pub(crate) fn thought(text: &str) -> (Option<String>, String) {
     };
     let bare = |it: &str| it.trim().trim_end_matches(['.', ':', '!', '?', '…']).to_lowercase();
     let rest = if name.as_deref().is_some_and(|it| bare(it) == bare(rest)) { "" } else { rest };
-    // Its pieces come with as much air as its program likes.
-    let mut lines: Vec<_> = rest.trim().lines().map(str::trim_end).collect();
+    (name, without_holes(rest))
+}
+
+/// Its pieces come with as much air as its program likes.
+pub(crate) fn without_holes(text: &str) -> String {
+    let mut lines: Vec<_> = text.trim().lines().map(str::trim_end).collect();
     lines.dedup_by(|a, b| a.is_empty() && b.is_empty());
-    (name, lines.join("\n"))
+    lines.join("\n")
 }
 
 /// Steps with the same one are one line. Nothing: it stands alone.
@@ -153,7 +158,7 @@ impl Chat {
         let mut told = vec![];
         for all in [bad, steps().filter(|i| is_aside(i)).collect()] {
             if let Some(first) = all.first() {
-                self.quiet(&all, true, (first.id, it.first), &[], &mut told);
+                self.quiet(&all, true, (first.id, it.first), &mut told);
             }
         }
         told
@@ -334,62 +339,72 @@ impl Chat {
         }
         left.sort_by_key(|i| i.n);
         strip(&seen, |n| self.turn_began(n), told);
-        self.quiet(&bad, true, (bad.first().map_or(first.id, |i| i.id), last.n), &[], told);
-        self.quiet(&left, false, (first.id, last.n), &[], told);
+        self.quiet(&bad, true, (bad.first().map_or(first.id, |i| i.id), last.n), told);
+        self.quiet(&left, false, (first.id, last.n), told);
         for (n, from, all) in under {
             block(&all, (n, from), told);
         }
     }
 
-    /// The same while the turn goes on: all of it is in the one line, but for what one looks at. `runs`: nothing was said
-    /// behind these steps yet, so the newest of them stand there one by one, and so do those that somebody opened.
+    /// The same while the turn goes on: each step has a line where it was done, with what the agent thought between them, and stays
+    /// there. `runs`: nothing was said behind these steps yet, so what the newest of them says stands under it.
     pub(crate) fn goes(&self, items: &[&Item], runs: bool, told: &mut Vec<Told>) {
-        // A thought comes and goes at the place that says it, so no line has its name from one.
-        let first = items.iter().find(|i| !is_thought(i)).or(items.first());
-        let (Some(first), Some(last)) = (first, items.last()) else { return };
-        let (mut seen, mut bad, mut steps) = (vec![], vec![], vec![]);
-        for item in items.iter().copied().filter(|i| !is_thought(i)) {
-            // One whose picture is still to come has its place, too: there one sees what it does now.
+        let small = |i: &&&Item| match &i.body {
+            // What it did in Nova's own place says it.
+            Body::Call(call) => call.tool != Tool::Agent && (!call.is_in_nova() || failed(i)),
+            Body::Did(did) => is_small(did),
+            _ => false,
+        };
+        let places = if runs {
+            crate::deeds::places(&items.iter().copied().filter(|i| small(&i) && !has_picture(i)).collect::<Vec<_>>())
+        } else {
+            vec![]
+        };
+        let mut seen: Vec<&Item> = vec![];
+        for item in items.iter().copied() {
+            // One whose picture is still to come has its place, too: there one sees what it does now. Those that follow each
+            // other stand side by side.
             if has_picture(item) || is_looking(item) {
                 seen.push(item);
                 continue;
             }
-            match &item.body {
-                _ if is_not_let(item) => told.push(alone(item)),
-                Body::Call(call) if call.is_refused() && !call.is_in_nova() => bad.push(item),
-                Body::Call(call) if call.tool != Tool::Agent => steps.push(item),
-                Body::Did(did) if is_small(did) => steps.push(item),
-                _ => told.push(alone(item)),
-            }
+            let row = |part, made| Told {
+                n: item.n,
+                order: ITEM,
+                id: RowId { item: item.id, part },
+                inside: 2,
+                made: Some(made),
+                of: vec![item.n],
+            };
+            let row = match &item.body {
+                Body::Thought { .. } => {
+                    let open = self.is_open(RowId { item: item.id, part: Part::Item });
+                    let live = matches!(item.body, Body::Thought { took: None, .. }) && self.turn_of(item.n).is_none();
+                    row(Part::Item, Made::Thought { open, live })
+                }
+                _ if is_not_let(item) => alone(item),
+                Body::Call(call) if call.is_refused() && !call.is_in_nova() => {
+                    strip(&std::mem::take(&mut seen), |n| self.turn_began(n), told);
+                    self.quiet(&[item], true, (item.id, item.n), told);
+                    continue;
+                }
+                Body::Call(call) if call.is_in_nova() && !failed(item) => continue,
+                _ if small(&&item) => {
+                    let open = self.is_open(RowId { item: item.id, part: Part::Live });
+                    let under = places.iter().find(|it| it.0 == item.id).map_or(OpenPlace::No, |it| it.1);
+                    let step = crate::deeds::step(item, &self.kept, self.wrong.contains(&item.id), under, open);
+                    step.map_or_else(|| alone(item), |it| row(Part::Live, Made::Live(it)))
+                }
+                _ => alone(item),
+            };
+            strip(&std::mem::take(&mut seen), |n| self.turn_began(n), told);
+            told.push(row);
         }
         strip(&seen, |n| self.turn_began(n), told);
-        if let [one, ..] = bad[..] {
-            self.quiet(&bad, true, (one.id, bad[bad.len() - 1].n), &[], told);
-        }
-        // What stands by itself stands under the steps before it, and only those behind it are still one by one.
-        let from = told.iter().map(|it| it.n).max().unwrap_or(0);
-        // Behind words that came since only those stand like that which somebody opened.
-        let opened = |item: ItemId| self.is_open(RowId { item, part: Part::Live });
-        let (goes_on, runs) = (runs, runs || steps.iter().any(|i| i.n > from && opened(i.id)));
-        let newest: Vec<_> = steps.iter().copied().filter(|i| runs && i.n > from).collect();
-        let mut all = crate::deeds::newest(&newest, &self.kept, &self.wrong, &opened);
-        all.retain(|it| goes_on || it.0.open.is_some());
-        let of: HashSet<_> = all.iter().flat_map(|it| it.1.iter().copied()).collect();
-        let lines: Vec<_> = all.into_iter().map(|it| it.0).collect();
-        steps.retain(|i| !of.contains(&i.id));
-        let thoughts: Vec<_> = items.iter().copied().filter(|i| is_thought(i) && !self.is_thinking(i.id)).collect();
-        let place = steps.first().map_or(last.n, |i| i.n);
-        self.quiet(&steps, false, (first.id, place), &thoughts, told);
-        if !lines.is_empty() {
-            let id = RowId { item: first.id, part: Part::Live };
-            let made = Made::Live { lines, alone: steps.is_empty() };
-            told.push(Told { n: last.n, order: ITEM + 3 * QUIET, id, inside: 2, made: Some(made), of: vec![] });
-        }
     }
 
-    /// One line in words for all of these, at the end of their stretch, and open all of them under it with these `thoughts`
-    /// between them. `wrong`: it is only for what went wrong. Else it says so of those among them that nothing put right.
-    fn quiet(&self, all: &[&Item], wrong: bool, (item, n): (ItemId, u64), thoughts: &[&Item], told: &mut Vec<Told>) {
+    /// One line in words for all of these, at the end of their stretch, and open all of them under it. `wrong`: it is only for what went wrong. Else it says so of those among them that nothing put right.
+    fn quiet(&self, all: &[&Item], wrong: bool, (item, n): (ItemId, u64), told: &mut Vec<Told>) {
         if all.is_empty() {
             return;
         }
@@ -398,7 +413,7 @@ impl Chat {
         // Both can begin with the same step.
         let id = RowId { item, part: if wrong { Part::Kind } else { Part::Rest } };
         let ((mut says, mut figure), open) = (crate::deeds::quiet(all, wrong, &self.kept), self.is_open(id));
-        if !wrong && [all, thoughts].iter().any(|it| it.first().is_some_and(|i| self.is_cut(i.n))) {
+        if !wrong && all.first().is_some_and(|i| self.is_cut(i.n)) {
             says += words::MORE_BEFORE;
         }
         let looks = !wrong && !self.wrong.is_empty();
@@ -414,9 +429,7 @@ impl Chat {
         let made = Made::Quiet { says, figure, wrong, reads: small(all, open), open };
         told.push(Told { n, order, id, inside: 2, made: Some(made), of: vec![] });
         if open {
-            let mut all = [all, thoughts].concat();
-            all.sort_by_key(|i| i.n);
-            block(&all, (n, order + 1), told);
+            block(all, (n, order + 1), told);
         }
     }
 }
@@ -442,7 +455,7 @@ fn is_small(did: &Did) -> bool {
     did.said.is_none() && did.sorted.is_none() && !matches!(did.what, What::Helper | What::Started)
 }
 
-fn words_in(thought: &Item) -> &str {
+pub(crate) fn words_in(thought: &Item) -> &str {
     if let Body::Thought { text, .. } = &thought.body { text.trim() } else { "" }
 }
 

@@ -8,7 +8,6 @@ use crate::{
 };
 use nova_model::{Body, Call, CallState, Changes, Item, ItemId, Ms, Tool, tools::What, used};
 use std::borrow::Cow;
-use std::collections::HashSet;
 
 /// What stands before a line of what goes on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,20 +30,22 @@ pub struct Now {
     pub sign: Uses,
     /// The service that it uses for that.
     pub who: String,
-    /// While it is at it. Two that say the same are one line.
+    /// While it is at it.
     pub says: String,
     /// Once it is over.
     pub did: String,
     pub runs: bool,
     /// It went wrong, and what it said of that: "2 failed". Empty for one that did not.
     pub wrong: String,
+    /// Nothing put that right yet.
+    pub broken: bool,
     /// What came of it, in a word or two: "46 passed", "3 matches". Empty where nothing is worth it.
     pub came: String,
     pub changes: Option<Changes>,
-    /// When the last of them began, and how many they are.
     pub since: Ms,
-    pub times: usize,
-    /// Of one that runs or went wrong the last lines that it said, and of a change the first ones, each with its sign. How many
+    /// Whether what it says stands under it by itself.
+    pub under: OpenPlace,
+    /// What stands there: the last lines of a command, the first ones of a change, each with its sign, and of a search. How many
     /// more lines the change has.
     pub last: Vec<String>,
     pub more: usize,
@@ -52,11 +53,19 @@ pub struct Now {
     pub open: Option<Opened>,
 }
 
+/// There is one open place in the work: under the newest step that has something to show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OpenPlace {
+    #[default]
+    No,
+    Yes,
+    /// It goes on to the next step at that time.
+    Until(Ms),
+}
+
 /// All of a step: the command or the file as its agent wrote it, and what came out until now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opened {
-    /// Whose words these are: the last one that the line stands for.
-    pub of: ItemId,
     pub whole: String,
     pub out: String,
 }
@@ -69,9 +78,9 @@ impl Now {
 
     /// Whether nothing but what it says is another one now, in as many lines. A step can say a thousand of them in a second, and
     /// each row that is another one costs a picture.
-    fn only_says_more(&self, now: &Self) -> bool {
+    pub(crate) fn only_says_more(&self, now: &Self) -> bool {
         let one = |a: &Option<Opened>, b: &Option<Opened>| match (a, b) {
-            (Some(a), Some(b)) => (a.of, &a.whole, a.out.is_empty()) == (b.of, &b.whole, b.out.is_empty()),
+            (Some(a), Some(b)) => (&a.whole, a.out.is_empty()) == (&b.whole, b.out.is_empty()),
             (a, b) => a.is_none() && b.is_none(),
         };
         self.runs
@@ -82,19 +91,16 @@ impl Now {
     }
 }
 
-/// Whether of all these only one that runs says more.
-pub(crate) fn only_say_more(was: &[Now], now: &[Now]) -> bool {
-    was.len() == now.len() && was.iter().zip(now).all(|(was, now)| was == now || was.only_says_more(now))
-}
-
-/// So many lines say what goes on.
-const LINES: usize = 5;
 /// What came of a step has so many letters at most, or it is not said.
 const FIGURE: usize = 24;
 
 /// What came of a step, where that says more than that it is over. A line says itself what was read and which lines changed.
 fn came(item: &Item) -> String {
-    let Body::Call(call) = &item.body else { return String::new() };
+    let call = match &item.body {
+        Body::Call(call) => call,
+        Body::Did(did) => return words::became(did).into(),
+        _ => return String::new(),
+    };
     match call.state {
         CallState::Running => return String::new(),
         CallState::Refused if call.is_in_nova() => return words::KEPT.into(),
@@ -153,9 +159,12 @@ fn says_of(call: &Call, what: For) -> Option<[String; 2]> {
         }
         _ if let Some(why) = words::purpose(call) => [why.into(), why.into()],
         Tool::Write if !of.is_empty() => {
-            ["Working in", "Changed"].map(|it| format!("{it} {}", words::short(&call.tool, &call.target)))
+            let did = if call.result == nova_model::NEW_FILE { "Made" } else { "Changed" };
+            ["Working in", did].map(|it| format!("{it} {}", words::short(&call.tool, &call.target)))
         }
-        Tool::Search if !of.is_empty() => ["Searching", "Searched"].map(|it| format!("{it} the project for {of}")),
+        Tool::Search if !of.is_empty() => {
+            ["Searching", "Searched"].map(|it| format!("{it} {}", words::searched_in("the project", of)))
+        }
         Tool::Run => match what {
             For::Tests => ["Running the tests", "Ran the tests"],
             For::Build => ["Building it", "Built it"],
@@ -191,13 +200,17 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
             says_of(call, what)?
         }
         Body::Did(did) => {
-            [did.now().unwrap_or_else(|| did.verb()), did.verb()].map(|it| format!("{it} {}", words::named(did)))
+            [did.now().unwrap_or_else(|| did.verb()), words::deed(did)].map(|it| format!("{it} {}", words::named(did)))
         }
         _ => return None,
     };
     let changes = if let Body::Call(call) = &item.body { words::lines_of(call) } else { None };
     let changes = changes.filter(|it| it.added + it.removed > 0);
-    let (wrong, came) = (String::new(), came(item));
+    // Whoever was stopped did not do it.
+    let cut = matches!(&item.body, Body::Call(call) if call.state == CallState::CutOff);
+    let (did, came) = if cut { (says.clone(), words::HALTED.into()) } else { (did, came(item)) };
+    let (wrong, last) = (String::new(), vec![]);
+    let (broken, under, more, open) = (false, OpenPlace::No, 0, None);
     Some(Now {
         id: item.id,
         sign,
@@ -206,13 +219,14 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
         did,
         runs,
         wrong,
+        broken,
         came,
         changes,
         since: item.at,
-        times: 1,
-        last: vec![],
-        more: 0,
-        open: None,
+        under,
+        last,
+        more,
+        open,
     })
 }
 
@@ -224,96 +238,73 @@ pub(crate) fn found_nothing(call: &Call) -> bool {
         && command::only_searches(&call.target)
 }
 
-/// A line, the item that has its name, and all that it stands for.
-type Stands<'a> = (Cow<'a, Known>, ItemId, Vec<&'a Item>);
+/// What a step says stands under it from then on.
+pub const OPENS: Ms = 300;
+/// A place that would be open for less only flickers.
+const SHORT: Ms = 250;
 
-/// The newest lines of these, and whether they are the same with whatever stood before. What somebody opened stays, also
-/// when it is none of the newest.
-fn lines<'a>(items: &[&'a Item], kept: &'a Kept, opened: &impl Fn(ItemId) -> bool) -> (Vec<Stands<'a>>, bool) {
-    let mut all: Vec<(Stands, bool)> = vec![];
-    let mut full = false;
-    for item in items.iter().copied() {
-        let known = kept.get(item);
-        let Some(it) = &known.now else { continue };
-        let same = |had: &(Stands, _)| had.0.0.now.as_ref().is_some_and(|had| had.says == it.says && had.who == it.who);
-        let ((id, mut of), sure) = match all.iter().position(same) {
-            Some(at) => {
-                let ((_, id, of), sure) = all.remove(at);
-                ((id, of), sure)
-            }
-            None => ((item.id, vec![]), full),
-        };
-        of.push(item);
-        all.push(((known, id, of), sure));
-        full |= all.len() == LINES;
-        // What went up is counted there, and never comes back down.
-        let shut = |it: &(Stands, _)| !it.0.2.iter().any(|i| opened(i.id));
-        if all.iter().filter(|it| shut(it)).count() > LINES
-            && let Some(first) = all.iter().position(shut)
-        {
-            all.remove(first);
-        }
-    }
-    let sure = full && all.iter().all(|it| it.1);
-    (all.into_iter().map(|it| it.0).collect(), sure)
+/// Whether there is something to show under it, without reading all of that.
+fn has_lines(item: &Item) -> bool {
+    let Body::Call(call) = &item.body else { return false };
+    let reads = call.tool == Tool::Write && words::lines_of(call).is_some();
+    (reads || matches!(call.tool, Tool::Run | Tool::Search)) && !call.out.trim_start().is_empty()
 }
 
-/// The newest of these in words that all differ, each with the items that it stands for. The same once more moves its line to
-/// the newest place. `wrong`: what failed and nothing put right. A line that stands for one of those says so, also when
-/// another one with the same words went well. `opened`: what somebody opened, by any item of its line.
-pub(crate) fn newest(
-    items: &[&Item],
-    kept: &Kept,
-    wrong: &HashSet<ItemId>,
-    opened: &impl Fn(ItemId) -> bool,
-) -> Vec<(Now, Vec<ItemId>)> {
-    // What was long ago says nothing any more once each line began after others had taken all the places.
-    let mut many = if items.iter().any(|i| opened(i.id)) { items.len().max(1) } else { 32 };
-    let all = loop {
-        let from = items.len().saturating_sub(many);
-        let (all, sure) = lines(&items[from..], kept, opened);
-        if sure || from == 0 {
-            break all;
-        }
-        many *= 4;
+/// Under which of these the open place is, the newest first, and when it went or goes on from the one before. The next one takes
+/// it over in the moment in which it opens, so that all above stands still.
+pub(crate) fn places(steps: &[&Item]) -> Vec<(ItemId, OpenPlace)> {
+    let mut all = steps.iter().rev().filter(|i| has_lines(i));
+    let Some(newest) = all.next() else { return vec![] };
+    let mut next = newest.at;
+    let before = all.find(|i| std::mem::replace(&mut next, i.at) - i.at >= SHORT);
+    let before = before.map(|i| (i.id, OpenPlace::Until(newest.at + OPENS)));
+    [(newest.id, OpenPlace::Yes)].into_iter().chain(before).collect()
+}
+
+/// A line for this step, which stays where it is until its turn is put away. `broken`: it went wrong and nothing put it right.
+pub(crate) fn step(item: &Item, kept: &Kept, broken: bool, under: OpenPlace, open: bool) -> Option<Now> {
+    let mut it = kept.get(item).into_owned().now?;
+    if broken || crate::story::failed(item) {
+        let why = if let Body::Did(did) = &item.body { words::why(did) } else { None };
+        (it.wrong, it.came) = (why.map_or_else(|| came_wrong(item), Into::into), String::new());
+    }
+    if broken || under != OpenPlace::No {
+        (it.last, it.more) = lines(item);
+    }
+    (it.broken, it.under) = (broken, under);
+    let all = match &item.body {
+        Body::Call(call) => Some((&*call.target, &*call.out)),
+        Body::Did(did) => Some((&*did.name, did.no.as_deref().filter(|_| !did.found_nothing()).unwrap_or_default())),
+        _ => None,
     };
-    let line = |(known, id, of): Stands| {
-        let bad = of.iter().rev().find(|i| wrong.contains(&i.id)).map_or_else(String::new, |i| came_wrong(i));
-        let runs = of.iter().any(|i| matches!(&i.body, Body::Call(call) if call.state == CallState::Running));
-        let open = of.last().filter(|_| of.iter().any(|i| opened(i.id))).and_then(|i| {
-            let Body::Call(call) = &i.body else { return None };
-            Some(Opened { of: i.id, whole: call.target.trim().to_owned(), out: call.out.trim_end().to_owned() })
-        });
-        let now = known.into_owned().now?;
-        let came = if runs { String::new() } else { now.came };
-        let (last, more) = of.last().map_or_else(Default::default, |i| shows(i, !bad.is_empty()));
-        Some((
-            Now { id, wrong: bad, times: of.len(), runs, came, last, more, open, ..now },
-            of.iter().map(|i| i.id).collect(),
-        ))
-    };
-    all.into_iter().filter_map(line).collect()
+    it.open =
+        all.filter(|_| open).map(|(whole, out)| Opened { whole: whole.trim().into(), out: out.trim_end().into() });
+    Some(it)
 }
 
 /// So many lines of what a step says stand under it.
-const SHOWS: usize = 3;
+const LINES: usize = 5;
 
-/// What stands under a step by itself: of a command that runs or went wrong the last lines, of a change the first ones that came
-/// or went. And how many more there are of those.
-fn shows(item: &Item, wrong: bool) -> (Vec<String>, usize) {
+/// Of a command the last lines, of a search its first hits, of a change the first lines that came or went, and how many more there
+/// are of those.
+fn lines(item: &Item) -> (Vec<String>, usize) {
     let Body::Call(call) = &item.body else { return Default::default() };
     let own = |all: Vec<&str>| all.into_iter().map(|it| it.trim_end().to_owned()).collect::<Vec<_>>();
-    if call.tool == Tool::Write && words::lines_of(call).is_some() {
-        let mut new = call.out.lines().filter(|it| it.starts_with(['+', '-']) && !it[1..].trim().is_empty());
-        let first = own(new.by_ref().take(SHOWS).collect());
-        return (first, new.count());
+    let all = || call.out.lines().filter(|it| !it.trim().is_empty());
+    match call.tool {
+        Tool::Write if words::lines_of(call).is_some() => {
+            let mut new = all().filter(|it| it.starts_with(['+', '-']) && !it[1..].trim().is_empty());
+            let first = own(new.by_ref().take(LINES).collect());
+            (first, new.count())
+        }
+        Tool::Search => (own(all().take(LINES).collect()), 0),
+        Tool::Run => {
+            let mut last: Vec<_> = all().rev().take(LINES).collect();
+            last.reverse();
+            (own(last), 0)
+        }
+        _ => Default::default(),
     }
-    if call.tool != Tool::Run || !(wrong || call.state == CallState::Running) {
-        return Default::default();
-    }
-    let mut last: Vec<_> = call.out.lines().rev().filter(|it| !it.trim().is_empty()).take(SHOWS).collect();
-    last.reverse();
-    (own(last), 0)
 }
 
 fn many(says: &str, n: usize) -> String {
@@ -504,51 +495,32 @@ mod tests {
         }
     }
 
-    /// What went up to the quiet line stays there, and what still stands under it is not counted yet.
+    /// One place is open, under the newest step that has something to show. The one before it closes in the moment in which that
+    /// opens, and what comes and goes at once takes it from nobody.
     #[test]
-    fn of_the_newest_no_two_say_the_same_and_what_went_up_stays_there() {
-        let all = [
-            "npm test",
-            "rg a",
-            "npm test",
-            "git diff",
-            "npm run build",
-            "npm test",
-            "ls",
-            "rg b",
-            "rg c",
-            "npm test",
-            "git add a",
-            "git commit -m b",
-            "npm ci",
-            "ls",
-            "npm test",
-            "rg d",
-            "git status",
-            "npm run build",
-            "npm ci",
-            "ls",
-            "node a.mjs",
-        ];
-        let all: Vec<_> = all.iter().map(|it| ran(it)).collect();
-        let mut up: Vec<ItemId> = vec![];
-        for n in 1..=all.len() {
+    fn the_open_place_goes_on_to_the_next_step_that_has_something_to_show() {
+        let all: Vec<_> = [(1_000, "one"), (2_000, ""), (3_000, "three"), (3_100, "four"), (3_200, "five")]
+            .iter()
+            .map(|(at, out)| {
+                let mut it = ran("npm test");
+                it.at = *at;
+                if let Body::Call(call) = &mut it.body {
+                    call.out = (*out).into();
+                }
+                it
+            })
+            .collect();
+        let of = |n: usize| {
             let items: Vec<_> = all[..n].iter().collect();
-            let all = newest(&items, &Kept::default(), &HashSet::new(), &|_| false);
-            let of: Vec<_> = all.iter().flat_map(|it| it.1.clone()).collect();
-            let lines: Vec<_> = all.into_iter().map(|it| it.0).collect();
-            let says: std::collections::HashSet<_> = lines.iter().map(|it| &it.says).collect();
-            assert!(says.len() == lines.len() && lines.len() <= LINES, "{lines:?}");
-            assert_eq!(
-                lines.last().map(|it| it.says.clone()),
-                now(items[n - 1], Known::of(items[n - 1]).what).map(|it| it.says),
-                "the newest is last"
-            );
-            let new: Vec<_> = items.iter().map(|i| i.id).filter(|it| !of.contains(it)).collect();
-            assert!(up.iter().all(|it| new.contains(it)), "after {n} one came back down");
-            up = new;
-        }
-        assert!(up.len() > 5);
+            let at = |id| all.iter().position(|it| it.id == id).unwrap();
+            places(&items).into_iter().map(|it| (at(it.0), it.1)).collect::<Vec<_>>()
+        };
+        assert_eq!(of(0), []);
+        assert_eq!(of(1), [(0, OpenPlace::Yes)]);
+        assert_eq!(of(2), [(0, OpenPlace::Yes)], "it has nothing to show");
+        assert_eq!(of(3), [(2, OpenPlace::Yes), (0, OpenPlace::Until(3_300))]);
+        assert_eq!(of(4), [(3, OpenPlace::Yes), (0, OpenPlace::Until(3_400))], "the third was over at once");
+        assert_eq!(of(5), [(4, OpenPlace::Yes), (0, OpenPlace::Until(3_500))]);
     }
 
     #[test]

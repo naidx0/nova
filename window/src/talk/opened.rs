@@ -1,11 +1,11 @@
-//! What one sees of the work of a turn: a sentence for each thing that it set out to do, what it thought, the services it used, the
-//! lines it changed, and one quiet line for all else. Raw commands lie only behind that, in one block.
+//! What one sees of the work of a turn. While it goes on each step and each thought stands where it was, with an open place under
+//! the newest step that says something. Over: a sentence for each thing that it set out to do, what it thought, the services it used,
+//! the lines it changed, and one quiet line for all else. Raw commands lie only behind that, in one block.
 
-use nova_desk::{Line, Now, Part, RowId, Uses, words};
-use nova_model::{Changes, ItemId, ThingId, Tool};
-use stencil_ui::{Document, Event, ExitTransition, NodeId, ui};
+use nova_desk::{Line, Now, OPENS, OpenPlace, Part, RowId, Uses, words};
+use nova_model::{Changes, ThingId, Tool};
+use stencil_ui::{Document, Event, NodeId, ui};
 
-use super::Vec2;
 use super::rows::{lines, unfold};
 use super::{sees, thinks};
 use crate::clock;
@@ -18,111 +18,91 @@ const LINES: usize = 6;
 type At = (ThingId, RowId);
 
 /// How high one line of what goes on is.
-pub const LINE: f32 = 28.0;
-/// A line stands for so many milliseconds before the next one comes, or a quick step would only flicker.
-const STANDS: f64 = 400.0;
-/// What a step says stands under it by itself once it runs for so many milliseconds, and goes so long after its end. A change
-/// stays a little longer, so that one can read it.
-const RUNS: f64 = 300.0;
-const ENDS: f64 = 150.0;
-const READS: f64 = 350.0;
+pub const LINE: f32 = 30.0;
 /// What began so long ago came just now.
 const LATELY: f64 = 2_000.0;
+/// So long the open place takes to open or to close: `--place`.
+const PLACE: f64 = 250.0;
+/// So high are the six lines of a thought that is over, and so much longer it has to be to be cut.
+const SIX: f32 = 6.0 * 22.0;
+const CUT: f32 = 4.0;
 
-/// The newest things that it does. When the last of them came, and what comes once that stood long enough.
-struct Newest {
+/// A step as it stands there: whose it is, and from when on what it says is under it, and until when.
+struct Step {
     of: ThingId,
-    came: f64,
-    all: Vec<Now>,
-    next: Option<Vec<Now>>,
-    /// Of each step what stands under it by itself.
-    under: Vec<(ItemId, Under)>,
-    /// The next moment at which one of these comes or goes.
-    wakes: Option<f64>,
+    it: Now,
+    under: [f64; 2],
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Under {
-    /// It runs, and has said nothing yet.
-    Nothing,
-    /// It began just now, and comes at that time if the step still runs.
-    Comes(f64),
-    Stands,
-    /// The step is over.
-    Goes(f64),
-    Gone,
+/// The open place goes on from one step to the next, or closes: since when.
+/// And the step whose place opens.
+struct GoesOn(f64, Option<NodeId>);
+/// What stood last in the talk in the picture before.
+struct Last(Option<NodeId>);
+
+/// Whether it does so now. The one that closes may be higher than the one that opens.
+pub fn goes_on(doc: &Document) -> bool {
+    doc.state::<GoesOn>(doc.root()).is_some_and(|it| doc.now - it.0 < ROLLS)
 }
 
-pub fn live(doc: &mut Document, node: NodeId, of: ThingId, lines: &[Now]) {
-    let last = |all: &[Now]| all.last().map(|it| it.id);
-    let now = doc.now;
-    let had = doc.take_state::<Newest>(node).filter(|it| it.of == of);
-    let fresh = had.is_none();
-    let mut it = had.unwrap_or(Newest { of, came: now, all: vec![], next: None, under: vec![], wakes: None });
-    let left = it.came + STANDS - now;
-    if !fresh && last(&it.all) != last(lines) && left > 0.0 {
-        // Those that stand there say at once what became of them, and what somebody pressed opens.
-        for line in &mut it.all {
-            if let Some(new) = lines.iter().find(|new| new.id == line.id) {
-                *line = new.clone();
-            }
-        }
-        if it.next.replace(lines.to_vec()).is_none() {
-            doc.after_for(node, left, move |doc| {
-                let Some(it) = doc.state_mut::<Newest>(node) else { return };
-                if let Some(next) = it.next.take() {
-                    it.all = next;
-                    it.came = now + left;
-                    steps(doc, node);
-                }
-            });
-        }
-    } else {
-        if last(&it.all) != last(lines) {
-            it.came = now;
-        }
-        (it.all, it.next) = (lines.to_vec(), None);
+/// What the clock of this computer said in this picture. The steps of one picture are drawn one after the other, and the place
+/// that closes and the one that opens go by the same time.
+struct Wall(f64, nova_model::Ms);
+
+fn wall(doc: &mut Document) -> nova_model::Ms {
+    let (root, now) = (doc.root(), doc.now);
+    if let Some(it) = doc.state::<Wall>(root).filter(|it| it.0 == now) {
+        return it.1;
     }
-    doc.set_state(node, it);
-    steps(doc, node);
+    let it = crate::nova::now();
+    doc.set_state(root, Wall(now, it));
+    it
 }
 
-/// Whether what a step says stands under it now.
-fn under(it: &Now, was: Option<Under>, now: f64, still: bool) -> Under {
-    let change = it.changes.is_some();
-    let ago = (crate::nova::now() - it.since).max(0) as f64;
-    match was {
-        _ if it.open.is_some() => Under::Gone,
-        _ if it.last.is_empty() => {
-            if it.runs {
-                Under::Nothing
-            } else {
-                Under::Gone
-            }
-        }
+/// From when on what a step says is under it, and until when, by the clock of the document. `was`: as it was until now.
+fn under(it: &Now, was: Option<[f64; 2]>, now: f64, wall: nova_model::Ms) -> [f64; 2] {
+    const NEVER: [f64; 2] = [f64::INFINITY; 2];
+    if it.open.is_some() || it.last.is_empty() {
+        return NEVER;
+    }
+    // The clock of its computer may be another one than ours.
+    let at = |at: nova_model::Ms| now + ((at - wall) as f64).clamp(-LATELY, OPENS as f64);
+    let from = was.map_or_else(|| at(it.since + OPENS), |it| it[0]);
+    let from = if from.is_finite() { from } else { at(it.since + OPENS) };
+    match it.under {
         // What went wrong stays until the same goes well.
-        _ if !it.wrong.is_empty() => Under::Stands,
-        Some(Under::Comes(at)) if it.runs => {
-            if now < at {
-                Under::Comes(at)
-            } else {
-                Under::Stands
-            }
+        _ if it.broken => [from, f64::INFINITY],
+        OpenPlace::Yes => [from, f64::INFINITY],
+        // It goes on to the next one in the moment in which it opens there. One that is only just opening then goes back: else it
+        // would push down the line that came under it.
+        OpenPlace::Until(until) => {
+            let until = was.filter(|it| it[1].is_finite()).map_or_else(|| at(until), |it| it[1]);
+            if until > now && from + PLACE <= now { [from, until] } else { NEVER }
         }
-        Some(Under::Stands) if it.runs => Under::Stands,
-        _ if it.runs => {
-            if ago < RUNS {
-                Under::Comes(now + RUNS - ago)
-            } else {
-                Under::Stands
-            }
-        }
-        // Nothing opens for a change that stood there when one came to this talk.
-        None if change && !still && ago < LATELY => Under::Goes(now + READS),
-        Some(Under::Nothing | Under::Comes(_)) if change && !still => Under::Goes(now + READS),
-        Some(Under::Stands) => Under::Goes(now + if change { READS } else { ENDS }),
-        Some(Under::Goes(at)) if now < at => Under::Goes(at),
-        _ => Under::Gone,
+        OpenPlace::No => NEVER,
+    }
+}
+
+/// A step stands where it was done, and stays there.
+pub fn live(doc: &mut Document, node: NodeId, of: ThingId, it: &Now) {
+    let now = doc.now;
+    let was = doc.take_state::<Step>(node).filter(|was| was.of == of && was.it.id == it.id);
+    let wall = wall(doc);
+    let under = under(it, was.as_ref().map(|it| it.under), now, wall);
+    let next = under.into_iter().filter(|at| at.is_finite() && *at > now).reduce(f64::min);
+    doc.set_state(node, Step { of, it: it.clone(), under });
+    if let Some(at) = next {
+        doc.after_for(node, at - now, move |doc| draws(doc, node));
+    }
+    draws(doc, node);
+    let came = was.is_none() && crate::nova::now() - it.since < LATELY as nova_model::Ms;
+    comes(doc, node, came);
+}
+
+/// It came just now, and not with the talk.
+fn comes(doc: &mut Document, node: NodeId, came: bool) {
+    if came && let Some(line) = doc.children(node).first().copied() {
+        doc.add_class(line, "told-comes");
     }
 }
 
@@ -138,38 +118,34 @@ fn icon(it: &Now) -> Icon {
     }
 }
 
-/// Each under the one before it, with what came of it at its end. A press opens it, also while it runs.
-fn steps(doc: &mut Document, node: NodeId) {
-    let (now, still) = (doc.now, doc.reduced_motion);
-    let Some(it) = doc.state_mut::<Newest>(node) else { return };
-    let of = it.of;
-    let was = |id| it.under.iter().find(|it| it.0 == id).map(|it| it.1);
-    let all: Vec<_> = it.all.iter().map(|line| (line.id, under(line, was(line.id), now, still))).collect();
-    let next = all.iter().filter_map(|it| if let Under::Comes(at) | Under::Goes(at) = it.1 { Some(at) } else { None });
-    let next = next.reduce(f64::min);
-    let wakes = next.filter(|at| it.wakes.is_none_or(|was| was <= now || *at < was));
-    it.wakes = wakes.or(it.wakes);
-    it.under.clone_from(&all);
-    let lines = it.all.clone();
-    if let Some(at) = wakes {
-        doc.after_for(node, (at - now).max(1.0), move |doc| steps(doc, node));
+/// With what came of it at its end. A press opens it, also while it runs.
+fn draws(doc: &mut Document, node: NodeId) {
+    let now = doc.now;
+    let Some((of, it, under)) = doc.state::<Step>(node).map(|it| (it.of, it.it.clone(), it.under)) else { return };
+    let it = &it;
+    // A timer comes a little early at times.
+    let shows = under[0] <= now + 1.0 && now + 1.0 < under[1];
+    if doc.query_all_in(node, ".told-place > .rolls.opens").is_ok_and(|it| it.is_empty() == shows) {
+        let root = doc.root();
+        doc.remove_class(node, "told-there");
+        doc.set_state(root, GoesOn(now, shows.then_some(node)));
     }
-    let newest = lines.len().saturating_sub(1);
     // Each of the two that roll has a node around it: beside each other the kit takes the second one for the first.
     ui!(retain doc, node =>
-        <div class="told-live">
-            for (n, (it, under)) in lines.iter().zip(&all).enumerate(), key = it.id {
-                <div class="told-now" class:newest={n == newest} class:opened={it.open.is_some()} exit={ExitTransition::class("bye")}>
-                    {|doc: &mut Document, at| line(doc, at, (of, it), n == newest)}
-                    <div>{|doc: &mut Document, at| crate::unroll::rolls(doc, at, matches!(under.1, Under::Stands | Under::Goes(_)), |doc, at| says(doc, at, it))}</div>
-                    <div>{|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open.is_some(), |doc, at| whole(doc, at, it))}</div>
-                </div>
-            }
+        <div class="told-now" class:told-open={it.open.is_some()} class:told-runs={it.runs}>
+            {|doc: &mut Document, at| line(doc, at, (of, it))}
+            <div class="told-place">{|doc: &mut Document, at| crate::unroll::rolls(doc, at, shows, |doc, at| room(doc, at, |doc, at| says(doc, at, it)))}</div>
+            <div>{|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open.is_some(), |doc, at| room(doc, at, |doc, at| whole(doc, at, it)))}</div>
         </div>
     );
 }
 
-fn line(doc: &mut Document, at: NodeId, (of, it): (ThingId, &Now), newest: bool) -> NodeId {
+/// With the air under it, which comes and goes with it: a margin would be there at once.
+fn room(doc: &mut Document, at: NodeId, draws: impl Fn(&mut Document, NodeId) -> NodeId) -> NodeId {
+    ui!(retain doc, at => <div class="told-room">{|doc: &mut Document, at| draws(doc, at)}</div>)
+}
+
+fn line(doc: &mut Document, at: NodeId, (of, it): (ThingId, &Now)) -> NodeId {
     let id = RowId { item: it.id, part: Part::Live };
     let changes = it.changes.filter(|_| !it.runs && it.wrong.is_empty());
     let came = if it.wrong.is_empty() && changes.is_none() { &*it.came } else { "" };
@@ -178,9 +154,8 @@ fn line(doc: &mut Document, at: NodeId, (of, it): (ThingId, &Now), newest: bool)
         <button class="told-does" aria-expanded={it.open.is_some().to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, of, id)}>
             if it.wrong.is_empty() { <i:{icon(it)}/> } else { <span class="told-cross">{|doc: &mut Document, at| super::crew::over(doc, at, true, false)}</span> }
             if !it.who.is_empty() { <span class="told-who">{&it.who}</span> }
-            if it.runs && newest { <span ref={&mut lit} class="fades told-what step-lit told-lit">{it.words()}</span> } else { <span class="fades told-what">{it.words()}</span> }<span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
+            if it.runs { <span ref={&mut lit} class="fades told-what step-lit told-lit">{it.words()}</span> } else { <span class="fades told-what">{it.words()}</span> }<span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
             <span class="told-figure digits">
-                if it.times > 1 && !it.runs { <span class="times">{format!("{} times", it.times)}</span> }
                 if it.runs { <span class="told-long">{|doc: &mut Document, at| clock::short(doc, at, it.since)}</span> }
                 if let Some(c) = changes { {|doc: &mut Document, at| lines(doc, at, c.added, c.removed)} }
                 if !it.wrong.is_empty() { <span class="told-result told-wrong">{&it.wrong}</span> } else if !came.is_empty() { <span class="told-result">{came}</span> }
@@ -231,23 +206,16 @@ fn whole(doc: &mut Document, at: NodeId, it: &Now) -> NodeId {
     )
 }
 
-/// Steps that run said more, and nothing else is another: it stands there with the next second, and costs no picture of its own.
-pub fn says_more(doc: &mut Document, live: NodeId, lines: &[Now]) {
-    let Some(node) = doc.parent(live) else { return };
-    let Some(newest) = doc.state_mut::<Newest>(node) else { return };
-    let new = |id: ItemId| lines.iter().find(|it| it.id == id);
-    for line in newest.all.iter_mut().chain(newest.next.iter_mut().flatten()) {
-        new(line.id).into_iter().for_each(|it| line.clone_from(it));
-    }
-    let all: Vec<_> = newest.all.iter().map(|it| it.id).collect();
-    let nodes = doc.query_all_in(live, ".told-now:not(.bye)").unwrap_or_default();
-    for (node, line) in nodes.into_iter().zip(all).filter_map(|(node, id)| Some((node, new(id)?))) {
-        let last = doc.query_all_in(node, ".told-says pre").unwrap_or_default();
-        last.iter().zip(&line.last).for_each(|(node, says)| clock::held(doc, *node, says));
-        if let Some(open) = &line.open {
-            let out = doc.query_all_in(node, ".told-out pre").unwrap_or_default();
-            out.iter().for_each(|node| clock::held(doc, *node, &open.out));
-        }
+/// A step that runs said more, and nothing else is another: it stands there with the next second, and costs no picture of its own.
+/// `row`: the one that has it.
+pub fn says_more(doc: &mut Document, row: NodeId, it: &Now) {
+    let Some(had) = doc.state_mut::<Step>(row).filter(|had| had.it.id == it.id) else { return };
+    had.it.clone_from(it);
+    let last = doc.query_all_in(row, ".told-says pre").unwrap_or_default();
+    last.iter().zip(&it.last).for_each(|(node, says)| clock::held(doc, *node, says));
+    if let Some(open) = &it.open {
+        let out = doc.query_all_in(row, ".told-out pre").unwrap_or_default();
+        out.iter().for_each(|node| clock::held(doc, *node, &open.out));
     }
 }
 
@@ -269,28 +237,51 @@ fn follows(doc: &mut Document, out: NodeId) {
     }
 }
 
-/// Where each line stood.
-struct Stood(Vec<(NodeId, f32)>);
+/// How high a thought is, and whether it was all there until now.
+struct High(f32, bool);
 
-/// Once all is laid out: a line that stands elsewhere now goes there from where it stood.
-pub fn moves(doc: &mut Document, live: NodeId) {
-    for out in doc.query_all_in(live, ".told-out pre").unwrap_or_default() {
+/// Once all is laid out. Whether a thought got lower, and what stands under it comes up.
+pub fn fit(doc: &mut Document, list: NodeId, part: f32) -> bool {
+    for out in doc.query_all_in(list, ".told-out.goes-on pre").unwrap_or_default() {
         follows(doc, out);
     }
-    let lines = doc.query_all_in(live, ".told-now:not(.bye)").unwrap_or_default();
-    let now: Vec<_> = lines.iter().map(|it| (*it, doc.offset_in(*it, live).y)).collect();
-    let was = doc.take_state::<Stood>(live).map(|it| it.0).unwrap_or_default();
-    if !doc.reduced_motion {
-        for (node, y) in &now {
-            let from = was.iter().find(|it| it.0 == *node).map(|it| it.1 - y);
-            // What unrolls over it takes it along by itself.
-            if let Some(by) = from.filter(|by| *by > LINE / 2.0) {
-                crate::glide::goes(doc, *node, Vec2::new(0.0, by), crate::glide::SLIDES);
-            }
-        }
+    let last = doc.children(list).last().copied();
+    let was = doc.take_state::<Last>(list).map(|it| it.0);
+    doc.set_state(list, Last(last));
+    let opens = doc.state::<GoesOn>(doc.root()).filter(|it| doc.now - it.0 < PLACE).and_then(|it| it.1);
+    // The next one came under it: it is open at once, or that line would go down with its lower edge.
+    if let Some(place) =
+        opens.filter(|it| was.is_some_and(|was| was != last) && Some(*it) != last && doc.is_attached(*it))
+    {
+        doc.add_class(place, "told-there");
     }
-    doc.set_state(live, Stood(now));
+    let mut cut = false;
+    for node in doc.query_all_in(list, ".told-thought").unwrap_or_default() {
+        let Some(clip) = doc.children(node).first().copied() else { continue };
+        let Some(words) = doc.children(clip).first().copied() else { continue };
+        let whole = doc.rect(words).raw().h / part;
+        let all = doc.has_class(node, "live") || doc.has_class(node, "open");
+        let long = whole > SIX + CUT;
+        let had = doc.state::<High>(node).map(|it| (it.0, it.1));
+        // All of it was there: it goes from that height to its six lines, and the other way round.
+        let moves = had.is_some_and(|had| had.1 != all) && long;
+        let high = if all { whole } else { whole.min(SIX) };
+        if had != Some((high, all)) {
+            if moves {
+                cut |= !all;
+                doc.add_class(node, "told-rolls");
+                doc.after_for(node, ROLLS, move |doc| doc.remove_class(node, "told-rolls"));
+            }
+            doc.set_state(node, High(high, all));
+            doc.style(clip).var("--high", &format!("{high}px"));
+        }
+        doc.toggle_class(node, "long", long);
+    }
+    cut
 }
+
+/// Longer than `--place`, so that the last picture is in it.
+const ROLLS: f64 = 300.0;
 
 pub fn chapter(
     doc: &mut Document,
@@ -311,16 +302,31 @@ pub fn chapter(
     )
 }
 
-/// Two lines of it, and a press shows all.
-pub fn thinks(doc: &mut Document, node: NodeId, nova: &Nova, (thing, id): At, text: &str, open: bool) -> NodeId {
-    let plain = if open { String::new() } else { nova_model::plain_line(text) };
-    ui!(retain doc, node =>
-        <div class="told-thought" class:thought={open} role="button" aria-expanded={open.to_string()} aria-label="All of the thought" on:click={move |doc: &mut Document, ev: &mut Event| {
+/// All of it while it comes, word by word. Over, a long one shows its first six lines, and a press all of it.
+pub fn thinks(
+    doc: &mut Document,
+    node: NodeId,
+    nova: &Nova,
+    (thing, id): At,
+    text: &str,
+    [open, live]: [bool; 2],
+) -> NodeId {
+    let fresh = doc.children(node).is_empty();
+    let it = ui!(retain doc, node =>
+        <div class="told-thought thought" class:open={open} class:live={live} role="button" aria-expanded={open.to_string()} aria-label="All of the thought" on:click={move |doc: &mut Document, ev: &mut Event| {
             if stencil_ui::input::selection_text(doc).is_empty() {
                 unfold(doc, ev, thing, id);
             }
-        }}>if open { {|doc: &mut Document, at| thinks::says(doc, at, nova, thing, text, None)} } else { <p>{&plain}</p> }</div>
-    )
+        }}>
+            <div class="told-thinks"><div>{|doc: &mut Document, at| thinks::says(doc, at, nova, thing, text, live.then_some(id.item))}</div></div>
+            <span class="told-rest" aria-hidden="true">"more"</span>
+        </div>
+    );
+    // Blanks and marks have a height, too: its place opens with the first word that one can see.
+    let words = doc.children(it).first().copied().map(|it| doc.text_content(it));
+    doc.toggle_class(it, "no-words", !words.is_some_and(|it| it.contains(char::is_alphanumeric)));
+    comes(doc, node, fresh && live);
+    it
 }
 
 pub fn service(

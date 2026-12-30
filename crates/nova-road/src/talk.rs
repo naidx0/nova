@@ -149,8 +149,8 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         Is::Chapter { name, wrong, figure, changes, open, .. } => {
             json!({"line":name, "sign":if wrong { "cross" } else { "check" }, "result":figure, "wrong":wrong, "lines":changes.map(|it| (it.added, it.removed)), "open":open})
         }
-        Is::Thinks { text, open } => {
-            json!({"line":nova_model::plain_line(text), "open":open, "whole":open.then_some(text)})
+        Is::Thinks { text, open, .. } => {
+            json!({"line":nova_model::plain_line(&text), "open":open, "whole":open.then_some(text)})
         }
         Is::Service { name, says, figure, open, .. } => {
             json!({"line":format!("{name} {says}"), "result":figure, "open":open})
@@ -164,10 +164,16 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         Is::Quiet { says, figure, wrong, open, .. } => {
             json!({"line":says, "result":figure, "wrong":wrong, "folds":true, "open":open})
         }
-        Is::Live { lines, .. } => {
-            let line =
-                |it: &nova_desk::Now| json!({"says":format!("{} {}", it.who, it.words()).trim(), "wrong":it.wrong});
-            json!({"now":lines.iter().map(line).collect::<Vec<_>>()})
+        Is::Live { it, .. } if it.runs => {
+            json!({"now":[{"says":format!("{} {}", it.who, it.words()).trim(), "wrong":it.wrong}]})
+        }
+        // Over, it opens as each other step does.
+        Is::Live { it, .. } => {
+            let open = it.open.as_ref();
+            let out = open.map(|it| &it.out[it.out.ceil_char_boundary(it.out.len().saturating_sub(OUT))..]);
+            json!({"verb":it.who, "thing":it.words(), "lines":it.changes.map(|it| (it.added, it.removed)),
+                "result":if it.wrong.is_empty() { &it.came } else { &it.wrong }, "wrong":it.broken, "open":open.is_some(),
+                "whole":open.map(|it| &it.whole).filter(|whole| !whole.is_empty()), "out":out, "changed":it.changes.is_some()})
         }
         // Of those who helped it says how many failed.
         Is::Rest { about, open, .. } => {

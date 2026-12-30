@@ -72,7 +72,7 @@ pub mod skills;
 pub mod sorts;
 mod steers;
 mod story;
-pub use deeds::{Now, Opened, Uses};
+pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses};
 pub use story::BLOCK;
 mod swap;
 pub mod table;

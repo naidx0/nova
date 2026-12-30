@@ -65,10 +65,10 @@ pub enum Is<'a> {
         about: &'a str,
         open: bool,
     },
-    /// The newest things that it does, each in words of now. `alone`: no line stands over them that counts the older ones.
+    /// A step of the turn that goes on, and the picture that it read.
     Live {
-        lines: &'a [crate::deeds::Now],
-        alone: bool,
+        it: &'a crate::deeds::Now,
+        reads: Vec<Shot<'a>>,
     },
     /// What it did next, by the agent's own words for it. A press opens it: its steps follow as rows of their own.
     Chapter {
@@ -82,10 +82,11 @@ pub enum Is<'a> {
         changes: Option<Changes>,
         open: bool,
     },
-    /// What it thought in a chapter, all of it.
+    /// What it thought, all of it. `live`: more of it comes.
     Thinks {
-        text: &'a str,
+        text: Cow<'a, str>,
         open: bool,
+        live: bool,
     },
     /// What it did with a service: the key of its sign, empty when Nova has none, its name, what it was about and one figure.
     Service {
@@ -471,13 +472,7 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             set: did.set.as_ref(),
             drew: did.drew.as_ref(),
             leads: did.leads.as_deref(),
-            result: match did {
-                it if it.found_nothing() => nova_model::tools::NOTHING,
-                it if words::missed(it) => words::MISSING,
-                it if it.sorted.is_some_and(|it| it.back) => words::TAKEN_BACK,
-                it if it.drew.as_ref().is_some_and(|it| it.unseen) => words::UNSEEN,
-                _ => "",
-            },
+            result: words::became(did),
             sorted: did.sorted.map(|it| (it.back, Some(it.batch).filter(|_| !it.back && item.at > wall.now - BACK))),
             to: did.thing.filter(|_| did.what != What::Removed).map(if did.what == What::Plan {
                 View::Plan
@@ -685,7 +680,7 @@ impl Chat {
                 let reads = if *open { vec![] } else { self.shots(reads) };
                 Is::Rest { steps: *steps, kinds: self.signs(kinds, wall), reads, about, open: *open }
             }
-            Some(Made::Live { lines, alone }) => Is::Live { lines, alone: *alone },
+            Some(Made::Live(it)) => Is::Live { it, reads: shot(item).into_iter().collect() },
             Some(Made::Saw(all)) => Is::Saw(all.iter().filter_map(|n| seen(self.at(*n)?)).collect()),
             Some(Made::Files(files)) => Is::Files(files),
             Some(Made::Chapter { name, wrong, services, figure, changes, open }) => {
@@ -693,7 +688,11 @@ impl Chat {
             }
             Some(Made::Job { away, open, .. }) => Is::Job { away: *away, open: *open },
             Some(Made::Says(text)) => Is::Words { text, live: false },
-            Some(Made::Thinks { text, open }) => Is::Thinks { text, open: *open },
+            Some(Made::Thinks { text, open }) => Is::Thinks { text: text.into(), open: *open, live: false },
+            Some(Made::Thought { open, live }) => {
+                let text = crate::story::without_holes(crate::story::words_in(item)).into();
+                Is::Thinks { text, open: *open, live: *live }
+            }
             Some(Made::Service { key, name, says, figure, reads, open }) => {
                 Is::Service { key, name, says, figure, reads: self.shots(reads), open: *open }
             }

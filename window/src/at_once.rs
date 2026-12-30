@@ -288,6 +288,7 @@ fn the_way_to_the_end_and_what_is_kept_leave_the_figures_free() {
     s.until("the row", |s| !s.all(".made-one").is_empty());
     let keeps = s.all(".made-keeps")[1];
     press(&mut s, keeps);
+    crate::talk::tests::later(&mut s);
     for (wide, high) in SIZES {
         s.window.ui.set_viewport(wide, high, 1.0);
         s.run(400.0);
@@ -418,6 +419,7 @@ fn chapters_that_are_done_are_quieter_than_the_answer() {
     let mut s = Screen::new();
     s.say(&turn(5, "A second tap is ignored now."));
     rests(&mut s, "A second tap");
+    crate::talk::tests::later(&mut s);
     s.press(".took");
     s.over_nothing();
     s.run(300.0);
@@ -477,6 +479,7 @@ fn a_turn_that_was_opened() {
         let mut s = Screen::new();
         s.say(&turn(many, "A second tap is ignored now, so nobody pays twice."));
         rests(&mut s, "A second tap");
+        crate::talk::tests::later(&mut s);
         both(&mut s, &format!("a-{many}-closed"));
         s.press(".took");
         s.over_nothing();
@@ -601,6 +604,7 @@ fn all_of_it_at_once() {
     s.until("the row", |s| !s.all(".made-one").is_empty());
     let of = thing(&s);
     runs(&mut s, of, 5);
+    crate::talk::tests::later(&mut s);
     s.press(".took");
     s.run(400.0);
     let keeps = s.all(".made-keeps")[1];

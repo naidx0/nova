@@ -255,11 +255,8 @@ pub(crate) enum Made {
         about: String,
         open: bool,
     },
-    /// The newest things that it does. `alone`: nothing came before them in this stretch.
-    Live {
-        lines: Vec<crate::deeds::Now>,
-        alone: bool,
-    },
+    /// A step of the turn that goes on.
+    Live(crate::deeds::Now),
     /// The places of steps that say the same. The first of them has the slot. Pictures in a turn that is over have the time
     /// at which that began: it stands behind those with one name.
     Again(Vec<u64>, Option<Ms>),
@@ -279,6 +276,11 @@ pub(crate) enum Made {
     Thinks {
         text: String,
         open: bool,
+    },
+    /// What it thought or thinks where that was: its words are read from the item, so that more of them make only its row anew.
+    Thought {
+        open: bool,
+        live: bool,
     },
     /// What it did with a service: the key of its sign and its name.
     Service {
@@ -431,8 +433,6 @@ pub(crate) struct Chat {
     pub held: Option<(ItemId, Ms)>,
     /// The look that its agent has in front of it. Its row is another once it is not that any more.
     looks: Option<ItemId>,
-    /// The thought that streams at the end. The one before it goes to its line.
-    thinks: Option<ItemId>,
     /// The first and last place of the work that goes on, and that nothing was said behind.
     run: Option<(u64, u64)>,
     /// How all that stands in blocks of helpers looked last.
@@ -944,21 +944,9 @@ impl Chat {
         match self.made(id) {
             Some(Made::Again(places, _)) => places.clone(),
             Some(Made::Change { places, .. }) => places.clone(),
-            _ if id.part == Part::Live => self.opened_in(id.item).into_iter().collect(),
-            None if id.part == Part::Item => self.item(id.item).map(|i| i.n).into_iter().collect(),
+            _ if matches!(id.part, Part::Item | Part::Live) => self.item(id.item).map(|i| i.n).into_iter().collect(),
             _ => vec![],
         }
-    }
-
-    /// The place of the step whose words stand under this one of the newest lines, once that is open.
-    fn opened_in(&self, item: ItemId) -> Option<u64> {
-        let says = |i: &Item| self.kept.get(i).now.as_ref().map(|it| (it.who.clone(), it.says.clone()));
-        let one = says(self.item(item)?)?;
-        let of = |made: &Made| {
-            let Made::Live { lines, .. } = made else { return None };
-            lines.iter().find(|it| (&it.who, &it.says) == (&one.0, &one.1))?.open.as_ref().map(|it| it.of)
-        };
-        self.made.values().find_map(of).and_then(|id| self.item(id)).map(|i| i.n)
     }
 
     /// So many lines of what this row tells are not here, and whether some of them could not be had.
@@ -1013,12 +1001,10 @@ impl Chat {
         };
         let item = &mut self.items[place];
         let before = length(item);
-        // More of the thought that streams already changes no row.
-        let streams = !is_blank(item) && self.thinks == Some(id);
         if !add(item, at, more) {
             return false;
         }
-        if length(item) > before && !streams {
+        if length(item) > before {
             self.touch(id);
         }
         true
@@ -1027,6 +1013,16 @@ impl Chat {
     /// Something else about this item's row is different now.
     pub fn touch(&mut self, id: ItemId) {
         let Some(n) = self.item(id).map(|i| i.n) else { return };
+        let line = RowId { item: id, part: Part::Item };
+        // More of a thought is only its own line, and that stands with the steps around it.
+        if matches!(self.made(line), Some(Made::Thought { live: true, .. }))
+            && let Some(at) = self.slots.iter().rposition(|s| s.id == line)
+        {
+            self.tick += 1;
+            self.slots[at].version = self.tick;
+            self.splices.push(Splice { at, gone: 1, new: 1 });
+            return;
+        }
         let from = self.slots.partition_point(|s| s.key() < (n, ITEM));
         let to = self.slots.partition_point(|s| s.n <= n);
         // It is put away, or goes on, or did until now.
@@ -1069,21 +1065,6 @@ impl Chat {
             return self.refresh(u64::MAX, u64::MAX, &[], &[id.item]);
         }
         let Some(n) = self.item(id.item).map(|i| i.n) else { return };
-        if id.part == Part::Live {
-            // Its line can stand for others with the same words, and was opened by the name of any of them.
-            let says = |i: &Item| self.kept.get(i).now.as_ref().map(|it| (it.who.clone(), it.says.clone()));
-            let one = self.at(n).and_then(says);
-            let (first, last) = self.whole(n);
-            let same = (first..=last).filter_map(|n| self.at(n)).filter(|i| says(i) == one);
-            let same: Vec<_> = same.map(|i| RowId { item: i.id, part: Part::Live }).collect();
-            let was = self.unfolded.len();
-            same.iter().for_each(|id| _ = self.unfolded.remove(id));
-            if self.unfolded.len() == was {
-                self.unfolded.insert(id);
-                same.iter().for_each(|it| _ = self.refused.remove(&it.item));
-            }
-            return self.refresh(n, n, &[n], &[]);
-        }
         let (first, last) = match id.part {
             Part::Fold => self.away(n).map_or((n, n), |it| (it.first, it.last)),
             Part::Rest
@@ -1408,13 +1389,14 @@ impl Chat {
         if self.nova || !self.loaded() || self.coming() || self.stands == u64::MAX {
             return None;
         }
-        let end = self.items.iter().rev().find(|i| is_end(i))?.n;
+        let next = self.wish()?.n;
+        let end = self.items.iter().rev().find(|i| is_end(i) && i.n < next)?.n;
         let (first, end, _) = self.turn_of(end).filter(|it| it.2 && it.1 >= self.stands)?;
         self.steps(first, end).map(|_| end + 1)
     }
 
     /// The first and last place of the turn that `n` is in, when that is over, and whether it ended well.
-    fn turn_of(&self, n: u64) -> Option<(u64, u64, bool)> {
+    pub(crate) fn turn_of(&self, n: u64) -> Option<(u64, u64, bool)> {
         let end = (n..self.end()).find(|n| self.at(*n).is_some_and(is_end))?;
         let Body::Ended(ended) = &self.at(end)?.body else { return None };
         let first = self.before(n).last().map_or(n, |i| i.n);
@@ -1469,7 +1451,9 @@ impl Chat {
         }
         let n = self.slots.get(row).map(|it| it.n.min(self.end())).filter(|n| *n >= self.stands)?;
         let over = self.turn_of(n).filter(|(first, end, _)| self.steps(*first, *end).is_none_or(|it| it.last < n));
-        Some(over.map_or(n, |it| it.1 + 1)).filter(|from| *from > self.stands)
+        // What it did for the last message of the person stays as it stood, also where nobody sees it.
+        let next = self.wish().map_or(0, |i| i.n);
+        Some(over.map_or(n, |it| it.1 + 1).min(next)).filter(|from| *from > self.stands)
     }
 
     /// Steps that stand only from here on. Those before it are put away, and stay so: `from` was asked for a moment ago, and
@@ -1660,11 +1644,6 @@ impl Chat {
         // One of several that were put to work is in the row of the first.
         let joins = || starts(i) && self.job(i.n).first().is_some_and(|it| it.n != i.n);
         is_blank(i) || self.is_told(i) || self.is_letter(i) || self.is_late(i.n) || self.is_at_the_box(i) || joins()
-    }
-
-    /// The place at the end says this thought.
-    pub(crate) fn is_thinking(&self, id: ItemId) -> bool {
-        self.thinks == Some(id)
     }
 
     /// `n` is in the work that goes on.
@@ -2013,9 +1992,6 @@ impl Chat {
         };
         let run = self.at_it();
         let was = std::mem::replace(&mut self.run, run);
-        // Which thought stands is asked of the work that goes on now.
-        let thinks = self.thinks().map(|it| it.id);
-        let thought = std::mem::replace(&mut self.thinks, thinks).filter(|it| Some(*it) != thinks);
         // It is one piece, and once it is over or another it looks another way.
         let begins = |it: Option<(u64, u64)>| it.map(|it| it.0);
         for it in was.into_iter().chain(run) {
@@ -2207,14 +2183,10 @@ impl Chat {
                     // Until it ends it stands over the box.
                     away || runs_behind(item) || is_plan(item)
                 } else {
-                    // One place says what it thinks, and what goes on in no stretch of work is said over the box.
-                    is_live(item)
-                        && (self.nova
-                            || tool_of(item) != Some(&Tool::Agent)
-                                && (crate::story::is_thought(item) || !self.is_running(n)))
+                    // What runs on behind is said over the box.
+                    is_live(item) && (self.nova || runs_behind(item) && !self.is_running(n))
                         || self.nova && (self.is_step(item) || matches!(item.body, Body::Plan(_)))
                         || is_plan(item)
-                        || self.thinks == Some(item.id)
                 };
                 let hides = hides || self.is_at_the_box(item) || self.is_said(item);
                 // What is done again after a picture is said behind it.
@@ -2252,13 +2224,15 @@ impl Chat {
         let says_more = std::cell::Cell::new(false);
         let rests = self.rests(&mut new, &again, |id, is| {
             // What is said of several is another as soon as one of them is.
-            let as_before = |is: &Made| !matches!(is, Made::Again(all, _) if !all.iter().all(|n| same(*n)));
+            let as_before = |is: &Made| match is {
+                Made::Again(all, _) => all.iter().all(|n| same(*n)),
+                Made::Thought { .. } => self.item(id.item).is_some_and(|i| same(i.n)),
+                _ => true,
+            };
             let stays = is.map_or_else(|| clean(id), |is| made.get(&id) == Some(is) && as_before(is));
             // It is the same row, and whoever shows it is told so by itself.
             let more = match (made.get(&id), is) {
-                (Some(Made::Live { lines: was, alone: a }), Some(Made::Live { lines, alone })) if !stays => {
-                    a == alone && crate::deeds::only_say_more(was, lines)
-                }
+                (Some(Made::Live(was)), Some(Made::Live(now))) => !stays && was.only_says_more(now),
                 _ => false,
             };
             says_more.set(says_more.get() || more);
@@ -2315,9 +2289,6 @@ impl Chat {
         }
         // What a turn made again is only a name where it stood before. One that is told so is not the last, so this ends.
         self.made_before(dirty).into_iter().for_each(|n| self.refresh(n, n, &[n], &[]));
-        if let Some(n) = thought.and_then(|id| self.item(id)).map(|i| i.n).filter(|n| dirty.binary_search(n).is_err()) {
-            self.refresh(n, n, &[n], &[]);
-        }
         let (there, here): (Vec<_>, Vec<_>) = moved.into_iter().partition(|id| self.item(*id).is_some());
         for n in there.into_iter().filter_map(|id| self.item(id)).map(|i| i.n).collect::<Vec<_>>() {
             // The row of one that came late stands behind an end, and not at its own place.
@@ -2435,10 +2406,6 @@ impl Chat {
             here.or_else(|| self.item(slot.id.item)).filter(|_| slot.id.part == Part::Item)
         };
         let folds = |slot: &Slot| its(slot).is_some_and(|i| self.folds(i) || has_picture(i) && self.is_step(i));
-        let passes = |slot: &Slot| {
-            let passes = |i: &Item| self.is_step(i) || has_picture(i) || self.is_letter(i);
-            its(slot).is_some_and(|i| matches!(i.body, Body::Words { .. }) || passes(i))
-        };
         // A message that was read behind a helper stands at the same place, and is none.
         let helped = |slot: &Slot| its(slot).is_some_and(|i| tool_of(i) == Some(&Tool::Agent));
         if self.nova {
@@ -2449,15 +2416,8 @@ impl Chat {
             let one = [slot.n];
             again.get(&slot.id).map_or(&one[..], |all| all).iter().filter_map(|n| self.at(*n)).collect()
         };
-        // Thoughts without work of their own go into the next line of work, and where these stand.
-        let (mut carried, mut stood) = (Vec::<usize>::new(), 0);
         let mut at = 0;
         while at < slots.len() {
-            let n = slots[at].n;
-            if !carried.is_empty() && (stood..n.min(self.end())).any(|n| self.at(n).is_some_and(|i| self.parts(i))) {
-                carried.clear();
-            }
-            stood = n;
             let goes = |it: &Slot| {
                 self.is_running(it.n) && (it.id.part == Part::Job || its(it).is_some_and(|i| self.is_step(i)))
             };
@@ -2466,12 +2426,8 @@ impl Chat {
                 // Who still helps has a line of their own, behind it.
                 let stays = |it: &Slot| its(it).is_none_or(|i| helped(it) && is_live(i));
                 let (kept, all): (Vec<Slot>, Vec<Slot>) = slots[at..at + many].iter().partition(|it| stays(it));
-                // Who helped alone holds no thought: that waits for a line that opens into it.
-                let work = |it: &&Slot| its(it).is_some_and(|i| !crate::story::is_thought(i)) && !helped(it);
-                if all.iter().any(|it| work(&it)) {
+                if all.iter().any(|it| !helped(it)) {
                     let first = Slot { n: slots[at].n, ..all[0] };
-                    // What it thought before its last words stands there until this has a line to open.
-                    carried.clear();
                     let steps: Vec<Step> = all.into_iter().map(|it| (it, items(&it))).collect();
                     let (new, mut made) = self.activity(first, &steps, &version);
                     let len = new.len();
@@ -2481,7 +2437,18 @@ impl Chat {
                     continue;
                 }
             }
-            let mates = slots[at..].iter().take_while(|it| helped(it)).count();
+            let mut was = slots[at].n;
+            // Who is done is a step among the others here too, so nothing moves once it speaks.
+            let done = |it: &Slot| helped(it) && !self.at(it.n).is_some_and(is_live);
+            let goes_on = |it: &&Slot| {
+                (folds(it) || done(it))
+                    && !(std::mem::replace(&mut was, it.n)..it.n).any(|n| self.at(n).is_some_and(is_end))
+            };
+            let mut many = slots[at..].iter().take_while(goes_on).count();
+            if slots[at..at + many].iter().all(helped) {
+                many = 0;
+            }
+            let mates = if many > 0 { 0 } else { slots[at..].iter().take_while(|it| helped(it)).count() };
             let live = slots[at..at + mates].iter().filter_map(|it| self.at(it.n)).filter(|i| is_live(i)).count();
             // Who was sent has one line, and so have those that are done: it says how many, and opens into them.
             if (live > 0 || mates > 1) && self.away(slots[at].n).is_none_or(|it| slots[at].n > it.last) {
@@ -2520,37 +2487,16 @@ impl Chat {
                 at += 1 + if open { mates } else { 0 };
                 continue;
             }
-            let mut was = slots[at].n;
-            let goes_on = |it: &&Slot| {
-                folds(it) && !(std::mem::replace(&mut was, it.n)..it.n).any(|n| self.at(n).is_some_and(is_end))
-            };
-            let many = slots[at..].iter().take_while(goes_on).count();
             if self.away(slots[at].n).is_some_and(|it| slots[at].n <= it.last) {
-                carried.clear();
                 at += many.max(1);
                 continue;
             }
             if many == 0 {
-                if !passes(&slots[at]) {
-                    carried.clear();
-                }
                 at += 1;
                 continue;
             }
-            let mut steps: Vec<Step> = slots[at..at + many].iter().map(|slot| (*slot, items(slot))).collect();
-            // What it thought is with the work it belongs to. Without any it is a line itself.
-            let works = steps.iter().any(|it| !crate::story::is_thought(it.1[0]));
-            if !works {
-                carried.extend(at..at + many);
-                at += many;
-                continue;
-            }
+            let steps: Vec<Step> = slots[at..at + many].iter().map(|slot| (*slot, items(slot))).collect();
             let first = steps[0].0;
-            steps.splice(0..0, carried.iter().map(|at| (slots[*at], items(&slots[*at]))));
-            for gone in carried.drain(..).rev() {
-                slots.remove(gone);
-                at -= 1;
-            }
             let (new, mut under) = self.activity(first, &steps, &version);
             let len = new.len();
             rests.append(&mut under);
@@ -2744,7 +2690,8 @@ impl Chat {
         let alone = says.starts_with(|c: char| c.is_ascii_digit()) && !says.contains(" and ");
         let says = if alone { says.replacen(" more step", " step", 1) } else { says };
         // Of those who helped it says how many failed, unless that was decided.
-        let failed = |i: &&&Item| matches!(&i.body, Body::Call(it) if it.tool == Tool::Agent && it.result != words::ASIDE);
+        let failed =
+            |i: &&&Item| matches!(&i.body, Body::Call(it) if it.tool == Tool::Agent && it.result != words::ASIDE);
         let failed = steps.iter().filter(failed).filter(|i| self.wrong.contains(&i.id)).count();
         if failed > 0 { format!("{says}, {failed} {}", words::FAILED) } else { says }
     }
@@ -2936,18 +2883,13 @@ impl Chat {
         let mut all =
             self.turn().filter(|i| !is_blank(i) && !waits(i) && !is_plan(i) && !matches!(i.body, Body::Plan(_)));
         let mut newest = all.next()?;
-        let spoken = said(newest);
         while said(newest) {
             newest = all.next()?;
         }
-        // It stands under what goes on until there is another one.
-        if !spoken && !crate::story::is_thought(newest) && self.is_running(newest.n) {
-            newest = all.take_while(|i| self.is_running(i.n)).find(|i| crate::story::is_thought(i))?;
-        }
         match &newest.body {
-            Body::Thought { text, took } if took.is_none() || !spoken => {
+            Body::Thought { text, took: None } => {
                 let open = self.is_open(RowId { item: newest.id, part: Part::Item });
-                Some(Thinks { id: newest.id, text, live: took.is_none(), since: newest.at, open })
+                Some(Thinks { id: newest.id, text, live: true, since: newest.at, open })
             }
             _ => None,
         }
@@ -3243,7 +3185,8 @@ mod tests {
                     }
                     4 if rev < 7 => chat.take_older((1..first).rev().map(|n| any(n, 1)).collect()),
                     5 => {
-                        let line = chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest);
+                        let opens = |id: &RowId| matches!(id.part, Part::Rest | Part::Live);
+                        let line = chat.slots.iter().map(|s| s.id).find(opens);
                         line.into_iter().for_each(|id| chat.unfold(id));
                     }
                     _ => {
@@ -3614,7 +3557,6 @@ mod tests {
         let words = |rev, text: &str| item(2, rev, Some(1), Body::Words { text: text.into(), done: true });
         let thought = Body::Thought { text: "It could be the till".into(), took: Some(900) };
         chat.take(vec![item(1, 1, Some(1), thought), words(1, "Both of you.")]);
-        // The newest five stand one by one, and those before them in the line.
         let steps = [Tool::Read, Tool::Run, Tool::Search, Tool::Write, Tool::Web, Tool::Read, Tool::Run];
         let step = |(at, tool)| {
             let Body::Call(it) = call(tool, CallState::Failed) else { unreachable!() };
@@ -3622,7 +3564,7 @@ mod tests {
         };
         let more = [put_to_work(3), put_to_work(4)].into_iter().chain((0..).zip(steps).map(step));
         chat.take((3..).zip(more).map(|(n, body)| item(n, 1, Some(1), body)).collect());
-        chat.unfold(chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest).expect("the line of the work"));
+        chat.unfold(chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Live).expect("a line of the work"));
         stands_once(&mut chat, vec![words(2, "Both of you, please.")]);
     }
 
@@ -3638,7 +3580,6 @@ mod tests {
         };
         let step = |n, tool| item(n, 1, Some(1), call(tool, CallState::Failed));
         let thought = |n| item(n, 1, Some(1), Body::Thought { text: format!("Thought {n}"), took: Some(900) });
-        // The newest few stand one by one, and those before them in the line.
         let steps = [Tool::Run, Tool::Write, Tool::Read, Tool::Search, Tool::Web];
         let step = |n, tool| {
             let mut it = step(n, tool);
@@ -3649,7 +3590,7 @@ mod tests {
         };
         let steps = steps.into_iter().chain([Tool::Read, Tool::Write]);
         chat.take([look(1)].into_iter().chain((2..).zip(steps).map(|(n, tool)| step(n, tool))).collect());
-        chat.unfold(chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest).expect("the line of the steps"));
+        chat.unfold(chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Live).expect("a line of the steps"));
         stands_once(&mut chat, vec![look(9), thought(10), item(11, 1, Some(1), put_to_work(11)), thought(12)]);
     }
 
@@ -3662,11 +3603,11 @@ mod tests {
         let step = |n, tool| item(n, 1, Some(1), call(tool, CallState::Failed));
         let all = vec![words(1, 1, "I look."), read, step(3, Tool::Run), item(4, 1, Some(1), thought)];
         let more = vec![words(5, 1, "Now you."), step(6, Tool::Agent), step(7, Tool::Read)];
-        // While the work goes on, and once words stand behind it: then its line opens into the thought.
+        // While the work goes on, and once words stand behind it.
         for ends in [vec![], vec![words(8, 1, "It is mended.")]] {
             let mut chat = Chat::new(ThingId(id(0)), false);
             [all.clone(), more.clone(), ends].into_iter().for_each(|items| chat.take(items));
-            let line = chat.slots.iter().rev().find(|it| it.id.part == Part::Rest).map(|it| it.id);
+            let line = chat.slots.iter().rev().find(|it| it.id.part == Part::Live).map(|it| it.id);
             line.into_iter().for_each(|id| chat.unfold(id));
             stands_once(&mut chat, vec![words(1, 2, "I look at it.")]);
         }
@@ -3706,9 +3647,8 @@ mod tests {
         chat.take((1..).zip(before).map(|(n, body)| item(n, 1, Some(1), body)).collect());
         chat.take(vec![runs(1, CallState::Failed)]);
         chat.take(vec![item(5, 1, Some(1), words)]);
-        // The one that was put to work in between has no row of its own, so the line of both steps opens.
-        let line = chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest);
-        chat.unfold(line.expect("the line of both steps"));
+        let line = chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Live);
+        chat.unfold(line.expect("the line of a step"));
         stands_once(&mut chat, vec![runs(2, CallState::Done)]);
     }
 

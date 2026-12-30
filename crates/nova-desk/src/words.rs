@@ -532,12 +532,16 @@ pub fn messages(many: usize) -> String {
 
 /// "the code for getApiKey". A pattern of signs says nothing to a person, so it is only "the code", and stands under the line.
 fn searched(target: &str) -> String {
+    searched_in("the code", target)
+}
+
+pub(crate) fn searched_in(place: &str, target: &str) -> String {
     let what = target.trim();
     let plain = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-');
     if what.contains(char::is_alphanumeric) && what.chars().all(plain) {
-        format!("the code for {what}")
+        format!("{place} for {what}")
     } else {
-        "the code".into()
+        place.into()
     }
 }
 
@@ -657,6 +661,17 @@ pub(crate) fn why(did: &Did) -> Option<&'static str> {
 /// It only looked for something, and that is not there. Nothing is broken by it, and nothing can put it right later.
 pub(crate) fn missed(did: &Did) -> bool {
     matches!(did.what, What::Read | What::Looked) && why(did) == Some(MISSING)
+}
+
+/// What came of it, where that is worth a word.
+pub(crate) fn became(did: &Did) -> &'static str {
+    match did {
+        it if it.found_nothing() => nova_model::tools::NOTHING,
+        it if missed(it) => MISSING,
+        it if it.sorted.is_some_and(|it| it.back) => TAKEN_BACK,
+        it if it.drew.as_ref().is_some_and(|it| it.unseen) => UNSEEN,
+        _ => "",
+    }
 }
 
 /// Pages, files and terminals that were opened one after the other: "Opened Prices, Docs and 4 more".

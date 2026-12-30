@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use nova_desk::{Close, End, File, Is, Line, Message, Need, Passed, Question, Row, RowId, Talk, Told, View, words};
 use nova_model::{
-    Along, Changes, ItemId, Ms, NOT_LET, Plan, StepState, ThingId, Tool, What, Who,
+    Along, ItemId, Ms, NOT_LET, Plan, StepState, ThingId, Tool, What, Who,
     plans::DoPlan,
     plugs,
     tools::{Lead, Place, ROUTINE},
@@ -839,13 +839,14 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             }
         }
         Is::Rest { about, .. } => (*about).into(),
-        Is::Live { lines, .. } => {
-            lines.iter().map(|it| some(&[&it.who, it.words(), &it.came, &it.wrong])).collect::<Vec<_>>().join("\n")
+        Is::Live { it, .. } => {
+            let changes = it.changes.map_or_else(String::new, |it| words::lines(it.added, it.removed));
+            some(&[&it.who, it.words(), &changes, &it.came, &it.wrong])
         }
         Is::Chapter { name, figure, changes, .. } => {
             some(&[name, figure, &changes.map_or_else(String::new, |it| words::lines(it.added, it.removed))])
         }
-        Is::Thinks { text, .. } => (*text).into(),
+        Is::Thinks { text, .. } => text.to_string(),
         Is::Service { name, says, figure, .. } => some(&[name, says, figure]),
         Is::Change { path, out, changes, .. } => {
             format!("{} {}\n{out}", plugs::called(path), words::lines(changes.added, changes.removed))
@@ -981,7 +982,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         Is::Work(it) if shown.inside == nova_desk::BLOCK && (it.tool.is_some() || it.thought) => {
             _ = opened::step(doc, node, nova, (thing, id), &it, shown.ends)
         }
-        Is::Thinks { text, open } => _ = opened::thinks(doc, node, nova, (thing, id), text, open),
+        Is::Thinks { text, open, live } => _ = opened::thinks(doc, node, nova, (thing, id), &text, [open, live]),
         Is::Service { key, name, says, figure, open, .. } => {
             _ = opened::service(doc, node, (thing, id), key, [name, says, figure], open)
         }
@@ -1026,7 +1027,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             _ = fold(doc, node, thing, id, if shown.messenger || about.is_empty() { &took } else { about }, about, open)
         }
         Is::Rest { kinds, about, open, .. } => _ = rest(doc, node, nova, (thing, id), &kinds, about, open),
-        Is::Live { lines, .. } => opened::live(doc, node, thing, lines),
+        Is::Live { it, .. } => opened::live(doc, node, thing, it),
         Is::Made(it) => {
             _ = with(doc, node, thing, id, told, shown.worked, |doc, at| {
                 crate::files::card(doc, at, nova, thing, id.item, it)
@@ -1097,7 +1098,7 @@ fn with(
             if let Some((it, below)) = told {
                 <div class="told digits">
                     if let Some(end) = it.end.as_ref().filter(|_| below.is_none()) {
-                        <div>{|doc: &mut Document, at| outcome(doc, at, end)}</div>
+                        <div class="ended-how">{|doc: &mut Document, at| outcome(doc, at, end)}</div>
                         if !end.tests.is_empty() { <span class="told-tests">{&end.tests}</span> }
                     }
                     <button class="icon small told-copy" title="Copy the answer" aria-label="Copy the answer" on:click={move |doc: &mut Document, ev: &mut Event| copies(doc, ev.current, thing, id)}>
@@ -1398,7 +1399,7 @@ fn grows(doc: &mut Document, at: NodeId) {
             doc.state_mut::<Draws>(at).filter(|it| it.next.is_none()).and_then(|it| it.rest.take())
             && let Some(node) = doc.parent(at)
         {
-            write(doc, node, &text, Some(&waits), doc.closest(node, ".thinks-words").is_none());
+            write(doc, node, &text, Some(&waits), doc.closest(node, ".thought").is_none());
         }
     });
 }
@@ -2015,11 +2016,6 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
         });
     }
     let now = now(nova, thing);
-    let thinks = nova.desk.thinks(thing).filter(|it| {
-        // Where one stands already the next one takes its place at once.
-        let stands = doc.query_all_in(at, ".thinks-row:not(.bye)").is_ok_and(|it| !it.is_empty());
-        thinks::opens(doc, at, thing, it) || it.open || stands
-    });
     // It stands in the Inbox, and here too: who reads what went wrong wants to go on from there.
     let helps = nova.desk.needs().iter().copied().find(|it| {
         let Need::Decision(id) = it else { return false };
@@ -2034,7 +2030,6 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
     ui!(retain doc, at =>
         <div>
         {|doc: &mut Document, at| reach::first(doc, at, nova, thing)}
-        if let Some(it) = thinks { {|doc: &mut Document, at| thinks::draw(doc, at, nova, thing, &it)} }
         if nova.desk.nova() == Some(thing) { {|doc: &mut Document, at| activity::draw(doc, at, now.clone())} }
         if left.is_some_and(|left| left <= 0) {
             <div class="talk-row"><p class="slow" role="status">
