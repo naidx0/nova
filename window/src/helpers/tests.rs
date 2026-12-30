@@ -292,6 +292,9 @@ fn one_that_follows_and_one_in_the_cloud_say_so() {
             s.still(&format!("follows-cloud-{wide}-{look}"));
         }
     }
+    let title = s.window.ui.attr(s.all(".helpers-line")[0], "title").and_then(|it| it.text().map(|it| it.into_owned()));
+    let title = title.unwrap();
+    assert!(title.contains("\nFollows DESKTOP\n") && title.contains("Works without asking"), "{title}");
     chooses(&mut s, "Part 1");
     assert_eq!(s.each(".helpers-how p")[0], "Follows DESKTOP");
     s.still("follows-page");
