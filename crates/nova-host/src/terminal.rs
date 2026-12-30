@@ -914,6 +914,13 @@ impl Terminal {
         if let Some(it) = self.runs.as_mut().filter(|it| it.is != is) {
             it.is = is;
             let id = it.id;
+            // Before anybody hears of it and asks who is in.
+            if is == Does::Over
+                && it.typed
+                && let Some(host) = self.host.upgrade()
+            {
+                host.signed_out(&it.command);
+            }
             self.says_how(id, is);
         }
     }

@@ -429,11 +429,26 @@ impl Host {
         AgentInfo { accounts: Some(accounts), ..is }
     }
 
+    /// The agent whose only account goes with this command. By the command itself: what the person or the program said since
+    /// the yes, and a new start of the engine, change nothing about that.
+    fn whose_sign_out(&self, command: &str) -> Option<&str> {
+        let only = |it: &&Arc<dyn Agent>| it.at(Path::new("")).is_none();
+        let its = |it: &&Arc<dyn Agent>| it.help().sign_out.is_some_and(|it| it == command);
+        self.agents.iter().filter(only).find(its).map(|it| it.name())
+    }
+
     /// The sign-out that Nova is about to type would take the account away from who began to work since the engine said yes.
     pub fn signs_out_at_work(self: &Arc<Self>, command: &str) -> bool {
-        let its = |it: &&Arc<dyn Agent>| it.help().sign_out.is_some_and(|it| it == command);
-        let Some(agent) = self.agents.iter().find(its).map(|it| it.name()) else { return false };
-        self.is_out(agent) && self.write(Keep::Soon, |w| at_work(w, agent)).unwrap_or(false)
+        let Some(agent) = self.whose_sign_out(command) else { return false };
+        self.write(Keep::Soon, |w| at_work(w, agent)).unwrap_or(false)
+    }
+
+    /// That command is over. What began since the yes began with the old account, and what was said since is of that one.
+    pub fn signed_out(self: &Arc<Self>, command: &str) {
+        let Some(agent) = self.whose_sign_out(command) else { return };
+        let mut core = self.core();
+        let _ = core.store.write(Keep::Soon, |w| crate::said::is_out(w, agent));
+        self.account_done(&mut core, &DoAccount::SignsOut { agent: agent.into() });
     }
 
     /// Its folder is there before its sign-in begins, and who there is, is looked at anew.
