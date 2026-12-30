@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 
-use nova_model::{Down, ItemId, Mark, Row, ThingId};
+use nova_model::{Body, Down, Item, ItemId, Mark, Row, ThingId};
 
 /// So many seconds of words wait while they come evenly. More, and they leave faster; less, and slower.
 const HOLDS: f64 = 0.17;
@@ -20,8 +20,8 @@ const TOGETHER: f64 = 0.01;
 /// The usual pause is the middle one of so many, or one time that the engine stood still would count for long.
 const COUNTS: usize = 9;
 /// Letters a second that an agent usually writes, and the longest pause that is guessed from it.
-const USUAL: f64 = 240.0;
-const GUESS: f64 = 0.4;
+const USUAL: f64 = 150.0;
+const GUESS: f64 = 0.6;
 /// Of so many threads at the most it is known how they send.
 const KNOWN: usize = 32;
 /// What follows words, like the end of an answer, waits for them, but no longer than this.
@@ -74,6 +74,8 @@ struct Line {
 struct Beat {
     road: String,
     thing: ThingId,
+    /// The place of the lowest thing in it that was heard of. 0 when there was none.
+    lowest: u64,
     /// When its last piece came.
     came: f64,
     /// The last pauses between two of them, in seconds.
@@ -83,8 +85,7 @@ struct Beat {
 impl Beat {
     /// One more piece of it came. Until when what waits is to last.
     fn comes(&mut self, letters: usize, clock: f64) -> f64 {
-        #[cfg(test)]
-        if AS_BEFORE.get() {
+        if as_before() {
             return clock + HOLDS;
         }
         let since = clock - std::mem::replace(&mut self.came, clock);
@@ -107,10 +108,17 @@ thread_local! {
     pub static AS_BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+fn as_before() -> bool {
+    #[cfg(test)]
+    return AS_BEFORE.get();
+    #[cfg(not(test))]
+    false
+}
+
 #[derive(Default)]
 pub struct Flow {
     lines: Vec<Line>,
-    /// The one that was heard last at the end.
+    /// The one that was heard last comes first.
     beats: Vec<Beat>,
     /// When words left last.
     left: f64,
@@ -131,9 +139,13 @@ impl Flow {
                     self.lines.extract_if(.., |it| it.road == road).for_each(|mut it| it.out(&mut now));
                     now.push(down);
                 }
-                Down::Items { thing, .. } | Down::NotOpen { thing, .. } => {
+                Down::Items { thing, rev, mut items, older, anew } => {
+                    let more = self.begins(road, &mut items, older.is_none() && !anew, clock);
+                    let down = Down::Items { thing, rev, items, older, anew };
                     self.after(road, down, clock, &mut now, |it| it.thing == thing);
+                    more.into_iter().for_each(|more| self.wait(road, thing, more, clock, &mut now));
                 }
+                Down::NotOpen { thing, .. } => self.after(road, down, clock, &mut now, |it| it.thing == thing),
                 // What it did came right before it. If that waits, what the person sent would be gone until it is there.
                 Down::Done { .. } => self.after(road, down, clock, &mut now, |it| it.holds(|_| true)),
                 // How a thread is doing comes after what it said: else it asks, or is done, before one can read what.
@@ -158,12 +170,36 @@ impl Flow {
         }
         match last {
             Some(line) => {
-                let until = clock + (line.waits() as f64 / HURRIES).clamp(ENDS, LATEST);
+                let until =
+                    clock + (line.waits() as f64 / HURRIES).clamp(ENDS, if as_before() { ENDS } else { LATEST });
                 line.all.push_back(Next::Other(Box::new(down), until));
             }
             None => now.push(down),
         }
         self.lines.retain(|it| !it.all.is_empty());
+    }
+
+    /// The first piece of new words comes with their place. Its first word stays there, and this is the rest, which flows like
+    /// what follows. `live`: it came by itself, and not because somebody opened the thread. Known words can come once more, and
+    /// all of them have to be there. Only what is new stands below all that was heard of.
+    fn begins(&mut self, road: &str, items: &mut [Item], live: bool, clock: f64) -> Option<(ItemId, u64, String)> {
+        let last = items.last_mut()?;
+        let beat = self.beat(road, last.thing);
+        let before = beat.lowest;
+        beat.lowest = before.max(last.n);
+        if !live || before == 0 || last.n <= before || as_before() {
+            return None;
+        }
+        let text = match &mut last.body {
+            Body::Words { text, done: false } | Body::Thought { text, took: None } => text,
+            _ => return None,
+        };
+        // What it did before this is no pause between two pieces.
+        beat.came = clock;
+        // A sign of Markdown alone is no word.
+        let letter = text.find(char::is_alphanumeric)?;
+        let rest = text.split_off(letter + first(&text[letter..])?);
+        (!rest.is_empty()).then_some((last.id, text.len() as u64, rest))
     }
 
     fn wait(&mut self, road: &str, thing: ThingId, more: (ItemId, u64, String), clock: f64, now: &mut Vec<Down>) {
@@ -211,17 +247,16 @@ impl Flow {
     /// How this thread sends, as far as that is known.
     fn beat(&mut self, road: &str, thing: ThingId) -> &mut Beat {
         let known = self.beats.iter().position(|it| it.road == road && it.thing == thing);
-        let beat = known.map(|at| self.beats.remove(at));
-        if self.beats.len() >= KNOWN {
-            self.beats.remove(0);
-        }
-        self.beats.push(beat.unwrap_or_else(|| Beat {
+        let beat = known.map(|at| self.beats.remove(at)).unwrap_or_else(|| Beat {
             road: road.into(),
             thing,
+            lowest: 0,
             came: f64::MIN,
             pauses: VecDeque::new(),
-        }));
-        self.beats.last_mut().unwrap()
+        });
+        self.beats.truncate(KNOWN - 1);
+        self.beats.insert(0, beat);
+        &mut self.beats[0]
     }
 
     /// Nobody waits any more for what was asked of a page.
@@ -613,17 +648,15 @@ mod tests {
         }
     }
 
-    fn item(thing: ThingId, n: u64, id: ItemId, body: nova_model::Body) -> nova_model::Item {
-        nova_model::Item { id, thing, n, rev: n, at: 0, run: None, stands: None, body }
+    fn item(thing: ThingId, n: u64, id: ItemId, body: Body) -> Item {
+        Item { id, thing, n, rev: n, at: 0, run: None, stands: None, body }
     }
 
     /// The engine sends the first piece of new words with the place where they stand. A whole line of it was there at once, and
     /// then nothing for a second.
     #[test]
     fn the_first_piece_of_an_answer_flows_like_the_others() {
-        use nova_model::Body;
-        let items =
-            |thing, all: Vec<nova_model::Item>, older| Down::Items { thing, rev: 9, items: all, older, anew: false };
+        let items = |thing, all: Vec<Item>, older| Down::Items { thing, rev: 9, items: all, older, anew: false };
         let line = "The reader takes a piece as soon as it is there and never waits for a second one of them.";
         let here = |down: &Down| match down {
             Down::Items { items, .. } => match &items.last().unwrap().body {
