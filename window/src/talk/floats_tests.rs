@@ -610,3 +610,27 @@ fn solid_composer_stands_out_from_the_sheet_and_page() {
         }
     }
 }
+
+/// Of the second reader: in Nova's own glass, what it asks and what it does stand on that glass, and are no solid slab in it.
+#[test]
+fn reader_what_nova_asks_is_no_slab_in_its_glass() {
+    let mut said = vec![];
+    for look in nova_desk::Ground::ALL {
+        let mut s = novas(false);
+        s.window.ui.set_viewport(1280.0, 800.0, 2.0);
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        s.say("choose Refund both, Only tell me");
+        s.until("it asks", |s| !s.all(".messenger .question .pill").is_empty());
+        s.over_nothing();
+        s.run(600.0);
+        let clear = s.window.ui.has_class(s.window.ui.root(), "clear");
+        let [x, y, w, h] = s.rect(s.one(".from-nova .question-place"));
+        let sheet = s.rect(s.one(".from-nova"));
+        let at = [(x + 2.0, y + h / 2.0), ((sheet[0] + x) / 2.0, y + h / 2.0), (x + w / 2.0, y + 2.0)];
+        let dots = grounds(&mut s, ".none", &at);
+        s.shot(&format!("slab-{look:?}"));
+        println!("READER {look:?} clear={clear} sheet {sheet:?} question {:?} dots {dots:?}", [x, y, w, h]);
+        said.push((look, clear, dots[0].rgb().contrast(dots[1].rgb()), dots));
+    }
+    assert!(said.iter().all(|it| it.2 < 1.03), "{said:#?}");
+}
