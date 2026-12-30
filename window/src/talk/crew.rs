@@ -598,12 +598,6 @@ pub struct Card<'a> {
     pub goes: Option<Press>,
 }
 
-/// The sign of the computer that it works on, when that is another one.
-pub fn works_on(doc: &mut Document, at: NodeId, on: Option<&(nova_model::computer::Kind, String)>) -> NodeId {
-    let Some((made, name)) = on else { return at };
-    ui!(retain doc, at => <span class="helper-on" title={name.clone()}><i:{marks::computer(*made)}/></span>)
-}
-
 pub fn card(doc: &mut Document, at: NodeId, it: &Card) -> NodeId {
     #[cfg(test)]
     crate::tests::BUILT.set(crate::tests::BUILT.get() + 1);
@@ -615,7 +609,7 @@ pub fn card(doc: &mut Document, at: NodeId, it: &Card) -> NodeId {
                 <span class="helper-says">
                     <span class="helper-first">
                         <span class="helper-name"><span class="fades">{it.name}</span>if !it.kind.is_empty() { <span class="helper-role">{it.kind}</span> }</span>
-                        {|doc: &mut Document, at| works_on(doc, at, it.on)}
+                        if let Some((made, name)) = it.on { <span class="helper-on" title={name.clone()}><i:{marks::computer(*made)}/></span> }
                         if let Some(time) = it.time { <span class="helper-time">{|doc: &mut Document, at| time(doc, at)}</span> }
                     </span>
                     <span retain="fragment" class="helper-now fades">{|doc: &mut Document, at| (it.step)(doc, at)}</span>
