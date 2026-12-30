@@ -1,0 +1,188 @@
+//! Which of the person's sleeping tabs are put away: their programs end, and they load again. Asleep one costs no processor,
+//! so what stands in the bar on top stays there. What stands beside a talk goes a while after the talk is out of sight.
+
+use std::time::{Duration, Instant};
+
+/// How much of its memory the computer has free.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Free {
+    /// A quarter or more.
+    Enough,
+    Little,
+    /// The system itself says that it is running out.
+    Critical,
+}
+
+/// The memory of the computer, all of it in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Memory {
+    pub all: u64,
+    pub free: Free,
+}
+
+/// Those of the bar used last are there whatever they weigh: people go to and fro between a few.
+const LAST: usize = 3;
+/// So long after its talk went out of sight a page beside it is put away, and so long while little memory is free.
+const ASIDE: Duration = Duration::from_secs(600);
+const ASIDE_WITH_LITTLE: Duration = Duration::from_secs(300);
+/// After so long asleep the engine has said what a page weighs, if it can.
+const SAID: Duration = Duration::from_secs(30);
+const BREATH: Duration = Duration::from_secs(5);
+/// What one weighs when the engine cannot say it, in bytes.
+const UNKNOWN: u64 = 200 << 20;
+
+/// One of the person's tabs that sleeps and could load again.
+pub struct Slept {
+    pub used: Instant,
+    /// None: the engine has not said it yet.
+    pub weighs: Option<u64>,
+    /// It is pinned, or stands in the window though nobody sees that now.
+    pub stays: bool,
+    /// Since when the talk beside which it stands is out of sight.
+    pub aside: Option<Instant>,
+}
+
+/// The one that is put away now, by its place in the list. After it the memory is asked again.
+pub fn goes(tabs: &[Slept], memory: Memory, now: Instant) -> Option<usize> {
+    let mut all: Vec<_> = (0..tabs.len()).collect();
+    // Those beside a talk first, and then the ones used longest ago.
+    all.sort_by_key(|at| (tabs[*at].aside.is_none(), tabs[*at].used));
+    if memory.free == Free::Critical {
+        // With each of them the system may have enough again. The last one stays.
+        all.pop();
+        return all.first().copied();
+    }
+    let rests = if memory.free == Free::Enough { ASIDE } else { ASIDE_WITH_LITTLE };
+    let bar = all.iter().filter(|at| tabs[**at].aside.is_none()).count();
+    let weigh: u64 = tabs.iter().filter(|tab| tab.aside.is_none()).filter_map(|tab| tab.weighs).sum();
+    let mut free = bar.saturating_sub(LAST);
+    all.into_iter().find(|at| {
+        let tab = &tabs[*at];
+        if let Some(since) = tab.aside {
+            return !tab.stays && now.saturating_duration_since(since) >= rests;
+        }
+        let goes = free > 0 && !tab.stays && weigh > memory.all / 4;
+        free = free.saturating_sub(1);
+        goes
+    })
+}
+
+/// How long the next one waits after the last one went. A system that runs out needs a moment to say that it has enough.
+pub fn waits(memory: Memory, last: Option<Instant>) -> Duration {
+    let went = last.filter(|_| memory.free == Free::Critical).map(|at| BREATH.saturating_sub(at.elapsed()));
+    went.unwrap_or_default()
+}
+
+/// `asleep`: for how long. An engine that is too old never says what a page weighs.
+pub fn weight(said: u64, asleep: Duration) -> Option<u64> {
+    match said {
+        0 => (asleep >= SAID).then_some(UNKNOWN),
+        said => Some(said),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GB: u64 = 1 << 30;
+
+    /// So many tabs of 300 MB in the bar, the first one used longest ago, a minute apart.
+    fn tabs(many: u64, now: Instant) -> Vec<Slept> {
+        let used = |n| now - Duration::from_secs(60 * (many - n));
+        (0..many).map(|n| Slept { used: used(n), weighs: Some(300 << 20), stays: false, aside: None }).collect()
+    }
+
+    /// All that go, one after the other, by their places at the beginning.
+    fn goes(tabs: &[Slept], memory: Memory, now: Instant) -> Vec<usize> {
+        let mut left: Vec<_> = (0..tabs.len()).collect();
+        let mut gone = vec![];
+        loop {
+            let there: Vec<_> = left.iter().map(|at| Slept { ..tabs[*at] }).collect();
+            let Some(at) = super::goes(&there, memory, now) else { return gone };
+            gone.push(left.remove(at));
+        }
+    }
+
+    fn of(all: u64, free: Free) -> Memory {
+        Memory { all: all * GB, free }
+    }
+
+    /// Late enough to look back a day, however short the computer runs.
+    fn now() -> Instant {
+        Instant::now() + Duration::from_secs(86_400)
+    }
+
+    #[test]
+    fn those_of_the_bar_may_weigh_a_quarter_of_the_memory() {
+        let now = now();
+        for (all, gone) in [(24, 0), (16, 0), (8, 4), (4, 7)] {
+            for free in [Free::Enough, Free::Little] {
+                let goes = goes(&tabs(10, now), of(all, free), now);
+                assert_eq!(goes, (0..gone).collect::<Vec<_>>(), "{all} GB, {free:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_time_puts_one_of_the_bar_away() {
+        let now = now();
+        let mut all = tabs(8, now);
+        all.iter_mut().for_each(|tab| tab.used -= Duration::from_secs(80_000));
+        assert_eq!(goes(&all, of(24, Free::Little), now), [0usize; 0]);
+    }
+
+    #[test]
+    fn the_three_used_last_stay_whatever_they_weigh() {
+        let now = now();
+        let mut all = tabs(5, now);
+        all.iter_mut().for_each(|tab| tab.weighs = Some(4 * GB));
+        // Used last, though it stands first.
+        all[0].used = now;
+        assert_eq!(goes(&all, of(8, Free::Little), now), [1, 2]);
+        assert_eq!(goes(&all[..3], of(8, Free::Little), now), [0usize; 0]);
+    }
+
+    #[test]
+    fn one_that_is_pinned_or_stands_in_the_window_stays() {
+        let now = now();
+        let mut all = tabs(6, now);
+        all[0].stays = true;
+        assert_eq!(goes(&all, of(0, Free::Little), now), [1, 2]);
+        all[0].aside = Some(now - ASIDE);
+        assert_eq!(goes(&all, of(0, Free::Little), now), [1, 2]);
+    }
+
+    #[test]
+    fn one_beside_a_talk_goes_a_while_after_the_talk_is_out_of_sight() {
+        let now = now();
+        let mut all = tabs(2, now);
+        for (free, rests) in [(Free::Enough, ASIDE), (Free::Little, ASIDE_WITH_LITTLE)] {
+            all[1].aside = Some(now - rests + Duration::from_secs(1));
+            assert_eq!(goes(&all, of(24, free), now), [0usize; 0], "{free:?}");
+            all[1].aside = Some(now - rests);
+            assert_eq!(goes(&all, of(24, free), now), [1], "{free:?}");
+        }
+    }
+
+    #[test]
+    fn when_the_system_runs_out_they_go_one_by_one_and_the_last_one_never() {
+        let now = now();
+        let mut all = tabs(4, now);
+        all[0].stays = true;
+        all[2].aside = Some(now);
+        let mut gone = vec![];
+        while let Some(at) = super::goes(&all, of(24, Free::Critical), now) {
+            let it = all.remove(at);
+            gone.push((it.aside.is_some(), it.stays));
+        }
+        assert_eq!((gone, all.len()), (vec![(true, false), (false, true), (false, false)], 1));
+    }
+
+    #[test]
+    fn a_weight_that_nobody_said_counts_after_a_while() {
+        assert_eq!(weight(0, Duration::from_secs(1)), None);
+        assert_eq!(weight(0, Duration::from_secs(60)), Some(UNKNOWN));
+        assert_eq!(weight(7, Duration::ZERO), Some(7));
+    }
+}

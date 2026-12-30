@@ -1,0 +1,469 @@
+//! The folders of this computer, to find one by a word of its name. Nobody walks the disk before somebody looks for one.
+
+use std::collections::{HashSet, VecDeque};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use nova_model::files::{Files, names, words};
+
+use crate::nova::Nova;
+
+/// The nearest to the root come first, and a person has no more than this.
+const MOST: usize = 60_000;
+/// What was found so far can be looked through after this, and then each time it took twice as long.
+const FIRST: Duration = Duration::from_millis(60);
+/// Seconds after which it is walked again when somebody looks. Until that is done the old ones stand.
+const FRESH: f64 = 30.0;
+/// Others make these, and nobody works in them.
+const MADE: &[&str] = &["node_modules", "target", "__pycache__", "venv", "vendor"];
+/// Those of the system, right below a disk and below the person's own folder.
+#[cfg(windows)]
+const SYSTEMS: &[&str] = &[
+    "windows",
+    "program files",
+    "program files (x86)",
+    "programdata",
+    "recovery",
+    "perflogs",
+    "system volume information",
+];
+#[cfg(not(windows))]
+const SYSTEMS: &[&str] = &[
+    "applications",
+    "library",
+    "system",
+    "volumes",
+    "network",
+    "cores",
+    "private",
+    "bin",
+    "boot",
+    "dev",
+    "etc",
+    "lib",
+    "lib32",
+    "lib64",
+    "lost+found",
+    "media",
+    "mnt",
+    "opt",
+    "proc",
+    "root",
+    "run",
+    "sbin",
+    "snap",
+    "srv",
+    "sys",
+    "tmp",
+    "usr",
+    "var",
+];
+const OF_PROGRAMS: &[&str] = &["appdata", "library"];
+/// In the person's own folder: a Mac asks them before a program may read one of these. So nothing looks there before a project
+/// of theirs lies in it. The first three are where one works.
+#[cfg(any(target_os = "macos", test))]
+const ASKED_FOR: &[&str] = &["documents", "desktop", "downloads", "pictures", "music", "movies"];
+#[cfg(not(any(target_os = "macos", test)))]
+const ASKED_FOR: &[&str] = &[];
+
+#[derive(Default)]
+pub struct Folders {
+    /// Those with a repository, and all others.
+    found: [Files; 2],
+    /// The projects that were known then.
+    known: Vec<PathBuf>,
+    /// Folders of the person where nobody looked, and all that the system refused: those are not asked for again.
+    closed: Vec<String>,
+    refused: HashSet<PathBuf>,
+    walks: bool,
+    /// When it was done, by the clock.
+    done: Option<f64>,
+}
+
+impl Folders {
+    /// The best for these words: by their own name before those that only lie in one of that name, and a repository first.
+    pub fn find(&self, typed: &str, most: usize) -> Vec<&str> {
+        let plain = words(typed).0;
+        if plain.is_empty() {
+            return vec![];
+        }
+        let mut all = vec![];
+        for (other, files) in self.found.iter().enumerate() {
+            // The one that is called just that is among the first of those that begin so.
+            let its = files.find(&plain, 8 * most).into_iter();
+            all.extend(its.map(|(far, path)| {
+                ((far > 1, other, far, words(names(path).next().unwrap_or(path)).0 != plain), path)
+            }));
+        }
+        all.sort_by_key(|it| it.0);
+        all.into_iter().take(most).map(|it| it.1).collect()
+    }
+
+    /// Why there is nothing.
+    pub fn says(&self) -> String {
+        let those: Vec<_> = self
+            .closed
+            .iter()
+            .filter(|it| ASKED_FOR[..3.min(ASKED_FOR.len())].contains(&&*it.to_lowercase()))
+            .map(|it| &**it)
+            .collect();
+        match &*those {
+            _ if self.walks => "Looking.".into(),
+            [] => "No folder has this name.".into(),
+            [one] => format!("Not found. Nova looks in {one} once you work there."),
+            [all @ .., last] => format!("Not found. Nova looks in {} and {last} once you work there.", all.join(", ")),
+        }
+    }
+}
+
+/// Somebody is about to look for one.
+pub fn look(nova: &mut Nova, known: Vec<PathBuf>) {
+    let it = nova.see::<Folders>();
+    if it.walks || it.known == known && it.done.is_some_and(|done| nova.clock - done < FRESH) {
+        return;
+    }
+    let refused = it.refused.clone();
+    nova.my::<Folders>().walks = true;
+    let (post, roots) = (nova.post(), roots(&nova.data));
+    // What stands there from the last time is more than the beginning of this one.
+    let stands = nova.see::<Folders>().done.is_some();
+    std::thread::spawn(move || {
+        walk(roots, Folders { known, refused, ..Folders::default() }, |it, over| {
+            if over || !stands {
+                post.send(move |n| {
+                    let done = over.then_some(n.clock);
+                    *n.my::<Folders>() = Folders { walks: !over, done, ..it };
+                });
+            }
+        });
+    });
+}
+
+/// The person's own folder first, then every disk that is built in.
+#[cfg(not(any(test, feature = "harness")))]
+fn roots(_: &Path) -> Vec<PathBuf> {
+    std::env::home_dir().into_iter().chain(disks()).collect()
+}
+
+/// A test and a picture have a disk of their own.
+#[cfg(any(test, feature = "harness"))]
+fn roots(data: &Path) -> Vec<PathBuf> {
+    vec![data.join("disk")]
+}
+
+#[cfg(all(windows, not(any(test, feature = "harness"))))]
+fn disks() -> Vec<PathBuf> {
+    use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+    const FIXED: u32 = 3;
+    // SAFETY: neither keeps anything of ours, and the name ends with a zero.
+    let there = unsafe { GetLogicalDrives() };
+    let all = (0..26u8).filter(|n| there >> n & 1 == 1).map(|n| format!("{}:\\", char::from(b'A' + n)));
+    all.filter(|it| unsafe { GetDriveTypeW(&windows::core::HSTRING::from(&**it)) } == FIXED)
+        .map(PathBuf::from)
+        .collect()
+}
+
+#[cfg(all(not(windows), not(any(test, feature = "harness"))))]
+fn disks() -> Vec<PathBuf> {
+    vec!["/".into()]
+}
+
+/// Level by level, so what is near is there first. In a repository it goes no deeper: one works in all of it.
+fn walk(roots: Vec<PathBuf>, mut it: Folders, mut tell: impl FnMut(Folders, bool)) {
+    let own = roots.first().cloned().unwrap_or_default();
+    let mut next: VecDeque<_> = roots.into_iter().map(|it| (it, true)).collect();
+    let mut found: [Vec<String>; 2] = Default::default();
+    let (began, mut tells) = (Instant::now(), FIRST);
+    let so_far = |it: &Folders, found: &[Vec<String>; 2]| Folders {
+        found: found.clone().map(|all| Files::of(String::new(), all)),
+        known: it.known.clone(),
+        closed: it.closed.clone(),
+        refused: it.refused.clone(),
+        ..Folders::default()
+    };
+    while let Some((folder, root)) = next.pop_front().filter(|_| found[0].len() + found[1].len() < MOST) {
+        let all = match std::fs::read_dir(&folder) {
+            Ok(all) => all,
+            Err(why) => {
+                if why.kind() == ErrorKind::PermissionDenied {
+                    it.refused.insert(folder);
+                }
+                continue;
+            }
+        };
+        let (mut below, mut repository) = (vec![], false);
+        for one in all.flatten() {
+            let name = one.file_name();
+            let name = name.to_string_lossy();
+            repository |= name == ".git";
+            if !one.file_type().is_ok_and(|kind| kind.is_dir())
+                || is_hidden(&one, &name)
+                || skips(&name, root, folder == own)
+            {
+                continue;
+            }
+            let path = one.path();
+            if folder == own
+                && ASKED_FOR.contains(&&*name.to_lowercase())
+                && !it.known.iter().any(|known| known.starts_with(&path))
+            {
+                it.closed.push(name.into_owned());
+            } else if !it.refused.contains(&path) {
+                below.push(path);
+            }
+        }
+        if !root {
+            found[usize::from(!repository)].push(folder.to_string_lossy().into_owned());
+        }
+        if root || !repository {
+            below.sort_unstable();
+            next.extend(below.into_iter().filter(|it| *it != own).map(|it| (it, false)));
+        }
+        if began.elapsed() > tells {
+            tell(so_far(&it, &found), false);
+            tells = began.elapsed() * 2;
+        }
+    }
+    tell(so_far(&it, &found), true);
+}
+
+fn skips(name: &str, root: bool, own: bool) -> bool {
+    let name = name.to_lowercase();
+    // A program of a Mac is a folder, too.
+    MADE.contains(&&*name)
+        || name.ends_with(".app")
+        || own && OF_PROGRAMS.contains(&&*name)
+        || root && !own && SYSTEMS.contains(&&*name)
+}
+
+fn is_hidden(it: &std::fs::DirEntry, name: &str) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const HIDDEN_OR_SYSTEM: u32 = 2 | 4;
+        if it.metadata().is_ok_and(|it| it.file_attributes() & HIDDEN_OR_SYSTEM != 0) {
+            return true;
+        }
+    }
+    let _ = it;
+    name.starts_with(['.', '$'])
+}
+
+/// What somebody writes as a path, and `~` is their own folder. Names of others in the network are not asked for while one
+/// types.
+fn written(typed: &str) -> Option<PathBuf> {
+    let path = match typed.strip_prefix('~') {
+        Some(rest) => std::env::home_dir()?.join(rest.trim_start_matches(['/', '\\'])),
+        None => PathBuf::from(typed),
+    };
+    let far = typed.starts_with("//") || typed.starts_with("\\\\");
+    (!far && path.is_absolute()).then_some(path)
+}
+
+/// The folder with this path, if it is there.
+pub fn at(typed: &str) -> Option<PathBuf> {
+    // Without a slash at its end, so that it is the same one again.
+    written(typed).filter(|it| it.is_dir()).map(|it| it.components().collect())
+}
+
+/// The folders that a path can go on with.
+pub fn below(typed: &str, most: usize) -> Vec<PathBuf> {
+    let Some(path) = written(typed) else { return vec![] };
+    let whole = typed == "~" || typed.ends_with(['/', '\\']);
+    let begins =
+        if whole { String::new() } else { path.file_name().unwrap_or_default().to_string_lossy().to_lowercase() };
+    let folder = if whole { Some(&*path) } else { path.parent() };
+    let Some(all) = folder.and_then(|it| std::fs::read_dir(it).ok()) else { return vec![] };
+    let fits = |it: &std::fs::DirEntry| {
+        let name = it.file_name().to_string_lossy().to_lowercase();
+        // The list itself says what each one is. To ask for each by its path took seconds in a folder of thousands.
+        let folder = || it.file_type().is_ok_and(|kind| kind.is_dir() || kind.is_symlink() && it.path().is_dir());
+        name.starts_with(&begins) && folder() && (begins.starts_with('.') || !is_hidden(it, &name))
+    };
+    let mut all: Vec<PathBuf> = all.flatten().filter(fits).map(|it| it.path().components().collect()).collect();
+    all.sort_unstable();
+    all.truncate(most);
+    all
+}
+
+/// Where a folder lies, as one reads it beside its name. Of a long path the end says it.
+pub fn lies(path: &str) -> String {
+    const LONG: usize = 44;
+    let Some(over) = Path::new(path).parent() else { return String::new() };
+    let own = std::env::home_dir().and_then(|own| over.strip_prefix(own).ok().map(|rest| Path::new("~").join(rest)));
+    let whole = own.as_deref().unwrap_or(over).to_string_lossy();
+    let whole = whole.trim_end_matches(['/', '\\']);
+    let from = whole.char_indices().rev().nth(LONG).map_or(0, |it| it.0);
+    match whole[from..].find(['/', '\\']).filter(|_| from > 0) {
+        Some(at) => format!("\u{2026}{}", &whole[from + at..]),
+        None => whole.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn walked(root: &Path) -> Folders {
+        walks(vec![root.into()], Folders::default())
+    }
+
+    fn walks(roots: Vec<PathBuf>, before: Folders) -> Folders {
+        let mut last = Folders::default();
+        walk(roots, before, |it, _| last = it);
+        last
+    }
+
+    /// A Mac asks the person for each of these, and they only wanted to choose a folder.
+    #[test]
+    fn nothing_looks_where_the_person_would_be_asked_before_they_work_there() {
+        let home = tempfile::tempdir().unwrap();
+        for it in [
+            "Documents/code/shop/.git",
+            "Desktop/shop",
+            "Downloads/shop",
+            "Pictures/shop",
+            "Music/shop",
+            "Movies/shop",
+            "work/shop",
+            "work/Documents/shop",
+        ] {
+            std::fs::create_dir_all(home.path().join(it)).unwrap();
+        }
+        let found = |it: &Folders| {
+            let below =
+                |it: &str| Path::new(it).strip_prefix(home.path()).unwrap().to_string_lossy().replace('\\', "/");
+            it.find("shop", 9).into_iter().map(below).collect::<Vec<_>>()
+        };
+        let mut none = walked(home.path());
+        assert_eq!(found(&none), ["work/shop", "work/Documents/shop"], "one that is only called so asks for nothing");
+        none.closed.sort();
+        assert_eq!(none.says(), "Not found. Nova looks in Desktop, Documents and Downloads once you work there.");
+        let known = vec![home.path().join("Documents/code/tea")];
+        let some = walks(vec![home.path().into()], Folders { known, ..Folders::default() });
+        assert_eq!(
+            found(&some),
+            ["Documents/code/shop", "work/shop", "work/Documents/shop"],
+            "where one project lies the others are"
+        );
+    }
+
+    #[test]
+    fn what_was_refused_is_not_asked_for_again() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join("work/shop")).unwrap();
+        let refused = HashSet::from([home.path().join("work")]);
+        let it = walks(vec![home.path().into()], Folders { refused: refused.clone(), ..Folders::default() });
+        assert_eq!((it.find("shop", 9), &it.refused), (vec![], &refused));
+    }
+
+    #[test]
+    fn a_repository_is_first_and_what_others_made_is_not_there() {
+        let disk = tempfile::tempdir().unwrap();
+        for it in [
+            "taxes/shop",
+            "code/my-shop/.git",
+            "code/my-shop/src",
+            "code/shop/.git",
+            "code/node_modules/shop",
+            ".hidden/shop",
+            "shop papers/old",
+        ] {
+            std::fs::create_dir_all(disk.path().join(it)).unwrap();
+        }
+        let all = walked(disk.path());
+        let found = |typed: &str| {
+            let below =
+                |it: &str| Path::new(it).strip_prefix(disk.path()).unwrap().to_string_lossy().replace('\\', "/");
+            all.find(typed, 8).into_iter().map(below).collect::<Vec<_>>()
+        };
+        assert_eq!(found("shop"), ["code/shop", "code/my-shop", "taxes/shop", "shop papers", "shop papers/old"]);
+        assert_eq!(found("myshop"), ["code/my-shop"]);
+        assert_eq!(found("Shop Pap")[0], "shop papers");
+        assert_eq!(found("src"), [""; 0], "one works in all of a repository");
+        assert_eq!(found(""), [""; 0]);
+    }
+
+    /// On Windows people keep their work in `C:/dev`. On a Mac that is the system's.
+    #[test]
+    fn right_below_a_disk_only_the_folders_of_this_system_are_left_out() {
+        let disk = tempfile::tempdir().unwrap();
+        for it in ["me", "disk/dev/shop", "disk/Program Files/shop"] {
+            std::fs::create_dir_all(disk.path().join(it)).unwrap();
+        }
+        let last = walks(vec![disk.path().join("me"), disk.path().join("disk")], Folders::default());
+        let found = last.find("shop", 8);
+        assert_eq!((found.len(), found[0].contains("dev")), (1, cfg!(windows)), "{found:?}");
+    }
+
+    #[test]
+    fn a_path_goes_on_with_what_is_there() {
+        let disk = tempfile::tempdir().unwrap();
+        for it in ["Shop", "shelf", ".secret", "tea"] {
+            std::fs::create_dir_all(disk.path().join(it)).unwrap();
+        }
+        std::fs::write(disk.path().join("sheet.txt"), "").unwrap();
+        let root = disk.path().to_string_lossy();
+        let names = |typed: &str| {
+            below(typed, 8).iter().map(|it| it.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&format!("{root}/")), ["Shop", "shelf", "tea"]);
+        assert_eq!(names(&format!("{root}/sh")), ["Shop", "shelf"]);
+        assert_eq!(names(&format!("{root}/.s")), [".secret"]);
+        assert_eq!(names("//server/share"), [""; 0]);
+        assert_eq!(at(&format!("{root}/tea/")), Some(disk.path().join("tea")));
+    }
+
+    /// The folder of the system for what is thrown away held 18,866 of them. Each letter of a path through it asked for every one
+    /// by its path, and the window stood still for seconds. Now it takes about as long as reading the list. Only Windows opens each
+    /// file for that, 77 ms for 3,000; elsewhere it is 7 and nothing one could tell from the rest.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_through_a_folder_of_thousands_asks_for_none_of_them_alone() {
+        let disk = tempfile::tempdir().unwrap();
+        (0..3_000).for_each(|n| std::fs::create_dir(disk.path().join(format!("it{n}"))).unwrap());
+        let typed = format!("{}/", disk.path().display());
+        let least = |does: &dyn Fn()| {
+            (0..5)
+                .map(|_| {
+                    let began = Instant::now();
+                    does();
+                    began.elapsed()
+                })
+                .min()
+                .unwrap()
+        };
+        let list = least(&|| _ = std::fs::read_dir(disk.path()).unwrap().flatten().map(|it| it.file_name()).count());
+        let each =
+            least(&|| _ = std::fs::read_dir(disk.path()).unwrap().flatten().filter(|it| it.path().is_dir()).count());
+        let took = least(&|| _ = below(&typed, 8));
+        println!("the list {list:?}, each of them {each:?}, what a letter takes {took:?}");
+        assert!(took < (list + each) / 2, "{took:?}, the list takes {list:?} and each of them {each:?}");
+    }
+
+    #[test]
+    fn a_long_path_is_told_by_its_end() {
+        assert_eq!(lies("/work/shop"), "/work");
+        assert_eq!(
+            lies("/var/a/very/long/way/down/into/some/corner/of/the/disk/shop"),
+            "\u{2026}/long/way/down/into/some/corner/of/the/disk"
+        );
+    }
+
+    /// As many as a full disk has, and each letter of a word.
+    #[test]
+    fn a_letter_looks_through_all_of_them_in_a_moment() {
+        let path = |n: usize| format!("/home/me/part-{}/work {}/thing_{n}", n % 97, n % 1_009);
+        let found = [(0..2_000).map(|n| path(n) + "-shop").collect(), (0..MOST).map(path).collect()];
+        let all = Folders { found: found.map(|it| Files::of(String::new(), it)), ..Folders::default() };
+        let mut took = vec![];
+        for typed in ["t", "th", "thi", "thing", "thing 59", "work", "shop", "nothing"] {
+            let began = Instant::now();
+            all.find(typed, 8);
+            took.push(began.elapsed().as_secs_f64() * 1e3);
+        }
+        println!("ms for each: {took:.1?}");
+        assert!(took.iter().all(|it| *it < 50.0), "{took:.1?}");
+    }
+}
