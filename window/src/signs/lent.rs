@@ -155,7 +155,7 @@ impl Lends {
             }
             match looks(doc, layer, &self.layers[at + 1..], &self.holes) {
                 Some(looks) => now.push((layer.node, looks)),
-                None if doc.painted::<Gleam>(layer.node).is_some() || clock::title(doc, layer.node).is_some() => {}
+                None if doc.painted::<Gleam>(layer.node).is_some() || clock::title(doc, layer.node) => {}
                 None => {
                     self.seen.clear();
                     return None;
@@ -209,11 +209,9 @@ impl Looks {
     }
 }
 
-/// It stands still, and asks for no pictures. A title keeps its place among them when it does not work any more.
+/// It stands still, and asks for no pictures.
 fn rests(doc: &Document, node: NodeId) -> bool {
-    doc.painted::<Ring>(node).is_some_and(|it| it.still)
-        || doc.painted::<Cells>(node).is_some_and(|it| it.still)
-        || clock::title(doc, node) == Some(false)
+    doc.painted::<Ring>(node).is_some_and(|it| it.still) || doc.painted::<Cells>(node).is_some_and(|it| it.still)
 }
 
 fn ours(doc: &Document, layer: &NativeLayer) -> bool {
@@ -237,7 +235,7 @@ fn looks(doc: &Document, layer: &NativeLayer, later: &[NativeLayer], holes: &[Na
         return None;
     }
     // Words that fade at their end do so in the picture of their letters, too.
-    let (words, title) = (doc.has_class(node, "talk-says"), clock::title(doc, node).is_some());
+    let (words, title) = (doc.has_class(node, "talk-says"), clock::title(doc, node));
     let from = if words || title { doc.parent(node)? } else { node };
     if doc.closest(from, ".fades").is_some() {
         return None;

@@ -480,9 +480,9 @@ pub fn began(doc: &Document) -> Option<f64> {
 
 /// The system has this light, or it is ours again and goes on where it is.
 pub fn lends(doc: &mut Document, node: NodeId, it: bool) {
-    if let Some(works) = title(doc, node) {
+    if title(doc, node) {
         doc.toggle_class(node, "title-played", it);
-        if works && !it {
+        if !it {
             goes_over(doc, node);
         }
         return;
@@ -539,12 +539,11 @@ pub const TITLE_LIGHT: f64 = 288.0;
 pub const TITLES: f64 = PASSES;
 pub const TITLE_WAY: f64 = (264.0 + TITLE_LIGHT) * PASSES / CROSSES;
 
-/// At a title: whether the light goes over it now and then.
-struct Title(bool);
+/// At a title: the light goes over it now and then.
+struct Title;
 
-/// The same. None: it is no title, or none of one that ever worked.
-pub fn title(doc: &Document, node: NodeId) -> Option<bool> {
-    doc.state::<Title>(node).map(|it| it.0)
+pub fn title(doc: &Document, node: NodeId) -> bool {
+    doc.state::<Title>(node).is_some()
 }
 
 /// Whether a light is on its way over a title or a helper now.
@@ -570,14 +569,17 @@ pub fn passes(doc: &mut Document, name: Option<NodeId>, busy: bool) {
         crate::signs::lent::offers(doc, name);
         goes_over(doc, name);
         doc.set_state(name, Lit);
-        doc.set_state(name, Title(true));
+        doc.set_state(name, Title);
         let root = doc.root();
         match doc.state_mut::<Lights>(root) {
             Some(lights) => lights.0.push(name),
             None => doc.set_state(root, Lights(vec![name])),
         }
     } else if !busy && doc.take_state::<Lit>(name).is_some() {
-        doc.set_state(name, Title(false));
+        doc.take_state::<Title>(name);
+        doc.toggle_class(name, "title-played", false);
+        // In every picture the kit looks what lies over each that is offered.
+        doc.unembed_native(name);
         doc.set_style(name, "");
     }
 }

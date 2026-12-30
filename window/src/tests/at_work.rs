@@ -175,7 +175,7 @@ fn where_the_system_plays_the_signs_the_light_over_titles_is_not_drawn_either() 
 fn while_words_come_nova_paints_the_signs_and_the_system_has_them_after_that() {
     let mut s = Screen::new();
     let mut lends = Some(played(&mut s));
-    agents(&mut s, 1, "stream 150\n");
+    agents(&mut s, 1, "stream 6\nwait\n");
     seen(&mut s, &mut lends, 1.5, false);
     let (words, begins) = (s.says(".answer").len(), s.now);
     let mut had = 0;
