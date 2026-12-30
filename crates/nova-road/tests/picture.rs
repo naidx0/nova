@@ -343,3 +343,196 @@ fn an_answer_does_not_say_its_question_again_once_that_stands_above_it() {
     assert_eq!(kept["rows"][2]["to"], Value::Null);
     assert_eq!(kept["rows"], fresh["rows"]);
 }
+
+/// A computer with one workspace, and a phone that has seen it.
+struct Seen {
+    app: world::App,
+    all: Vec<world::Engine>,
+    rng: world::Rng,
+}
+
+impl Seen {
+    fn new() -> Self {
+        let mut one = world::Engine::new("PC", 7);
+        (one.calm, one.part) = (true, 1_000);
+        one.space("Shop");
+        let mut seen = Self { app: world::App::new(1, 1), all: vec![one], rng: world::Rng(1) };
+        seen.rest();
+        seen
+    }
+
+    fn rest(&mut self) {
+        self.app.settle(&mut self.all, &mut self.rng);
+    }
+}
+
+/// Over a slow line only the end of what a step said comes by itself. Nobody sees that while it is shut, and who opens it has
+/// all of it, asked for once.
+#[test]
+fn a_phone_asks_for_all_that_a_step_said_when_it_is_opened() {
+    let long = |n: usize| (0..60).map(|line| format!("part {n} line {line}\n")).collect::<String>();
+    let make = |less: bool| {
+        let mut w = Seen::new();
+        w.all[0].page = 1_000;
+        if less {
+            w.app.desk.asks_for_less();
+        }
+        let space = w.all[0].spaces()[0];
+        let t = w.all[0].thread(space, "Long");
+        for n in 0..700 {
+            let (tool, state, result) = match n % 7 {
+                0 => (Tool::Write, CallState::Done, "ok"),
+                1 | 2 => (Tool::Read, CallState::Done, "60 lines"),
+                3 if n % 5 == 0 => (Tool::Run, CallState::Failed, "exit 1"),
+                4 if n % 5 == 0 => (Tool::Run, CallState::Done, "2 failed"),
+                _ => (Tool::Run, CallState::Done, "ok"),
+            };
+            let changes = (tool == Tool::Write).then_some(Changes { files: 1, added: 3, removed: 1 });
+            let target = format!("src/part_{}.rs", n % 90);
+            let call = Call { tool, state, result: result.into(), target, out: long(n), changes, ..Call::default() };
+            w.all[0].add(
+                t,
+                if n % 40 == 39 {
+                    Body::Words { text: format!("Next is part {n}."), done: true }
+                } else {
+                    Body::Call(call)
+                },
+            );
+        }
+        w.rest();
+        w.app.desk.go(View::Thing(t));
+        w.rest();
+        (w, t)
+    };
+    let ((mut all, t), (mut few, same)) = (make(false), make(true));
+    assert_eq!(t, same);
+    let asked = |w: &mut Seen| {
+        let of = |up: &Up| {
+            if let Up::Get { get: Get::Older { count, light, .. }, .. } = up { Some((*count, *light)) } else { None }
+        };
+        w.app.ups.drain(..).filter_map(|up| of(&up)).filter(|it| it.0 > 0).collect::<Vec<_>>()
+    };
+    assert_eq!(asked(&mut all), [(100, false); 6], "a window has all of it, as before");
+    assert_eq!(asked(&mut few), [(100, true), (250, true), (250, true)]);
+    // As the phone draws them.
+    let rows = |w: &Seen| {
+        let (view, _) = tab::with_saved(&w.app.desk, &mut tab::Pictures::default(), &mut vec![]);
+        view.whole()["rows"].as_array().expect("rows").clone()
+    };
+    let (mut opened, mut fetched) = (std::collections::HashSet::new(), 0);
+    for _ in 0..120 {
+        let (is, would) = (rows(&few), rows(&all));
+        let other = is.iter().zip(&would).find(|(a, b)| a != b);
+        assert!(other.is_none() && is.len() == would.len(), "after {} presses: {other:#?}", opened.len());
+        // The deepest first, so that steps come before the next chapter.
+        let next =
+            (0..few.app.desk.rows(t)).rev().filter_map(|at| few.app.desk.row(t, at)).map(|it| (it.inside, it.id));
+        let Some((_, id)) = next.filter(|it| !opened.contains(&it.1)).max_by_key(|it| it.0) else { break };
+        opened.insert(id);
+        all.app.desk.unfold(t, id);
+        all.rest();
+        few.app.desk.unfold(t, id);
+        // It says that its words come, and once they are here no other row is a new one.
+        let numbers = |w: &Seen| {
+            let all = (0..w.app.desk.rows(t)).filter_map(|at| w.app.desk.row(t, at));
+            all.map(|it| (it.id, it.version)).collect::<Vec<_>>()
+        };
+        let (before, coming) = (numbers(&few), rows(&few).iter().filter(|it| !it["comes"].is_null()).count());
+        few.rest();
+        let after = numbers(&few);
+        let new: Vec<_> = before.iter().zip(&after).filter(|(a, b)| a != b).map(|it| it.1.0).collect();
+        let more = asked(&mut few);
+        assert!(more.iter().all(|it| !it.1 && it.0 <= 8), "{more:?}");
+        assert_eq!((coming > 0, new), (!more.is_empty(), if more.is_empty() { vec![] } else { vec![id] }));
+        fetched += more.len();
+        assert_eq!(asked(&mut all), []);
+        // Shut and open again it asks for nothing.
+        if fetched > 0 && opened.len() % 10 == 0 {
+            for _ in 0..2 {
+                few.app.desk.unfold(t, id);
+                few.rest();
+            }
+            assert_eq!(asked(&mut few), []);
+        }
+    }
+    assert!(opened.len() > 100 && fetched > 20, "{} presses asked {fetched} times", opened.len());
+}
+
+/// An answer ends where it is long enough, and now and then there is none. What did not come is asked for again, or its row says
+/// where it is, and never that it is on its way for good.
+#[test]
+fn what_a_step_said_comes_in_several_answers_and_after_one_that_failed() {
+    let mut w = Seen::new();
+    w.app.desk.asks_for_less();
+    let space = w.all[0].spaces()[0];
+    let t = w.all[0].thread(space, "Long");
+    let out = |n: usize| (0..60).map(|line| format!("run {n} line {line}\n")).collect::<String>();
+    // Six times the same, so one row stands for all of them.
+    for n in 0..200 {
+        let target = if n < 6 { "cargo test".into() } else { format!("part {n}") };
+        let call = Call {
+            tool: Tool::Run,
+            state: CallState::Done,
+            result: "ok".into(),
+            target,
+            out: out(n),
+            ..Call::default()
+        };
+        w.all[0].add(t, Body::Call(call));
+    }
+    w.all[0].add(t, Body::Ended(Ended { why: Why::Done, ..Ended::default() }));
+    w.rest();
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    let row = |w: &Seen, says: &str| {
+        let (view, _) = tab::with_saved(&w.app.desk, &mut tab::Pictures::default(), &mut vec![]);
+        let all = view.whole()["rows"].as_array().unwrap().clone();
+        all.into_iter().find(|it| it["thing"].as_str().is_some_and(|it| it.contains(says)))
+    };
+    // Everything that stands for others is opened until the steps are there.
+    while row(&w, "cargo test").is_none() || row(&w, "part 8").is_none() {
+        let shut = |it: &nova_desk::Row| match it.is {
+            Is::Fold { open, .. } | Is::Chapter { open, .. } | Is::Rest { open, .. } | Is::Quiet { open, .. } => !open,
+            _ => false,
+        };
+        let id = w.app.desk.talk(t).find(shut).expect("something to open").id;
+        w.app.desk.unfold(t, id);
+        w.rest();
+    }
+    let id = |w: &Seen, says: &str| {
+        let of = |it: &nova_desk::Row| matches!(&it.is, Is::Work(it) if it.thing.contains(says));
+        w.app.desk.talk(t).find(of).expect("the step").id
+    };
+    // One item in each answer, as when what they said is long.
+    w.all[0].page = 1;
+    let several = id(&w, "cargo test");
+    w.app.desk.unfold(t, several);
+    w.rest();
+    let is = row(&w, "cargo test").unwrap();
+    let said = is["out"].as_str().unwrap();
+    assert!(is["comes"].is_null() && (0..6).all(|n| said.contains(&format!("run {n} line 0\n"))), "{is}");
+
+    w.all[0].refuses = true;
+    let one = id(&w, "part 8");
+    w.app.desk.unfold(t, one);
+    w.app.ups.clear();
+    w.rest();
+    let asked = |w: &Seen| {
+        w.app.ups.iter().filter(|up| matches!(up, Up::Get { get: Get::Older { count: 1.., .. }, .. })).count()
+    };
+    let is = row(&w, "part 8").unwrap();
+    assert_eq!(
+        (asked(&w), &is["comes"], &is["kept"]),
+        (1, &json!(59), &json!(true)),
+        "once, and it says where the rest is"
+    );
+    assert!(is["out"].as_str().unwrap().contains("run 8 line 59"));
+    w.all[0].refuses = false;
+    w.app.desk.unfold(t, one);
+    w.rest();
+    assert_eq!(asked(&w), 1, "nobody asks for a step that is shut");
+    w.app.desk.unfold(t, one);
+    w.rest();
+    let is = row(&w, "part 8").unwrap();
+    assert!(is["comes"].is_null() && is["out"].as_str().unwrap().contains("run 8 line 0\n"), "{is}");
+}

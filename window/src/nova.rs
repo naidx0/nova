@@ -153,6 +153,9 @@ pub struct Nova {
     /// In place of the line from the system when something cannot be kept.
     #[cfg(test)]
     pub told: Option<Box<dyn FnMut(&str)>>,
+    /// All that was said in a note, in its order: the next can take its place before anybody looks.
+    #[cfg(test)]
+    pub notes: Vec<String>,
 }
 
 /// What time it is in a test that goes by the clock of its pictures.
@@ -302,6 +305,8 @@ impl Nova {
             asked: vec![],
             #[cfg(test)]
             told: None,
+            #[cfg(test)]
+            notes: vec![],
         };
         plugs::starts(&nova);
         pages::cuts_passwords(&mut nova);
@@ -507,7 +512,10 @@ impl Nova {
 
     /// Words for the person that go away by themselves.
     pub fn tell(&mut self, words: impl Into<String>) {
-        self.note = Some((words.into(), self.clock + READ));
+        let words = words.into();
+        #[cfg(test)]
+        self.notes.push(words.clone());
+        self.note = Some((words, self.clock + READ));
         (self.way, self.note_at) = (None, None);
         self.news.add(Show::Note(String::new()));
     }

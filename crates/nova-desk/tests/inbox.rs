@@ -524,6 +524,55 @@ fn a_letter_goes_only_when_all_of_it_is_there_and_as_the_person_changed_it() {
     assert_eq!((&*whole, answer), ("All of it", Some(("Your answer", "Mine".into()))));
 }
 
+/// Thousands of them are done, and only their line is looked at after that. Whoever takes one back reads it again as soon as
+/// its computer answers.
+#[test]
+fn a_letter_that_is_done_leaves_its_words_with_its_computer() {
+    let (body, answer) = ("The till took it twice. ".repeat(300), "It is on its way back to you. ".repeat(60));
+    let mut w = World::new();
+    let ids: Vec<_> = (0..40)
+        .map(|n| {
+            w.put(if n % 2 == 0 { MAIL } else { "linear" }, "Ada", &format!("Order {n}"), |it| {
+                (it.why, it.replies) = (format!("On PAY-{n}"), true);
+                (it.whole, it.draft) = (format!("{n}\n{body}"), answer.clone());
+                it.choices = vec![Way::new("Done", Does::Back)];
+            })
+        })
+        .collect();
+    w.rest();
+    let kept = |w: &World| w.app.desk.lists().map(|it| it.1.len()).sum::<usize>();
+    let has = |w: &World, id| {
+        let it = w.app.desk.decision(id).unwrap();
+        (it.whole.len() > 5_000, it.draft.len() > 1_000)
+    };
+    assert!(kept(&w) > 40 * 8_000, "open ones are read here");
+    let (first, line) = (ids[0], |w: &World, id| {
+        let it = w.card(Need::Decision(id));
+        (it.who, it.what, w.app.desk.decided(id))
+    });
+    // Pressed, and its computer has not heard of it yet.
+    w.app.desk.decide(first, 0);
+    assert!(matches!(w.app.desk.decision(first).unwrap().state, Decided::Chosen { .. }));
+    assert_eq!(has(&w, first), (true, true), "what is not told yet can still be refused");
+    ids[1..].iter().for_each(|id| w.app.desk.decide(*id, 0));
+    w.rest();
+    assert!(ids.iter().all(|id| has(&w, *id) == (false, false)), "nobody reads them any more");
+    assert_eq!(line(&w, first), ("Ada".into(), "Order 0".into(), "Done".into()));
+    assert_eq!(w.app.desk.decision(ids[1]).unwrap().why, "On PAY-1");
+    assert!(kept(&w) < 40 * 1_000, "{} bytes are kept", kept(&w));
+    // The next window begins with what this one kept.
+    w.app.close_and_open(&mut w.all);
+    assert_eq!(has(&w, first), (false, false));
+    w.rest();
+    // Taken back it is there at once, and its words with the answer of its computer.
+    w.app.desk.undo(first);
+    assert_eq!(w.app.desk.decision(first).unwrap().state, Decided::Open);
+    w.rest();
+    assert_eq!(has(&w, first), (true, true));
+    let Shows::Letter { whole, .. } = w.card(Need::Decision(first)).shows else { panic!("a letter") };
+    assert!(whole.starts_with("0\nThe till"));
+}
+
 #[test]
 fn several_of_a_kind_are_one_card_and_nothing_explains_its_button() {
     let mut w = World::new();

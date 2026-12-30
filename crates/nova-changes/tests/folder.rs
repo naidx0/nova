@@ -466,3 +466,21 @@ mod unix {
         assert_eq!(asked, table, "left is what this folder was asked, right the table");
     }
 }
+
+/// Somebody looked at a folder under more than one name, and then it got its git.
+#[test]
+fn a_look_is_of_the_book_that_made_it_when_the_folder_got_its_git_later() {
+    let w = World::plain();
+    let shelf = shelf(&w.room.path().join("books"), None);
+    // Other names of the same folder. A book without git stands under each of them.
+    let mut name = w.root.clone();
+    for _ in 0..12 {
+        name = name.join("..").join(w.root.file_name().unwrap());
+        shelf.book(&name).unwrap();
+    }
+    w.git(&["init", "-q", "-b", "main"]);
+    w.write("a.txt", "one\n");
+    let book = shelf.book(&w.root).unwrap();
+    let look = book.look(w.thing, Span::Folder, "").unwrap();
+    assert!(std::sync::Arc::ptr_eq(&shelf.with(&look.id).unwrap(), &book), "a commit would go to the old one");
+}

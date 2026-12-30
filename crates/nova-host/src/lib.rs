@@ -951,7 +951,7 @@ async fn listen(
         }
         // Asked right behind a talk it is only about that: whether the list is there has a question behind the list.
         if std::mem::replace(&mut opened, matches!(up, Up::Open { .. }))
-            && let Up::Get { id, get: Get::Older { thing, before: 0, count: 0 } } = up
+            && let Up::Get { id, get: Get::Older { thing, before: 0, count: 0, .. } } = up
             && thing.0.is_nil()
         {
             say_ahead(line, &Down::Got { id, got: Ok(Got::Older { items: vec![], older: false }) });
@@ -1554,7 +1554,7 @@ impl Host {
             return give(Err(guest::forbidden()));
         }
         match get {
-            Get::Older { thing, before, count } => {
+            Get::Older { thing, before, count, light } => {
                 // Under the lock until it is on its way, or newer words could overtake it.
                 let core = &mut *self.core();
                 let quiet = core.windows.get(&window).is_some_and(|w| w.quiet);
@@ -1564,6 +1564,10 @@ impl Host {
                 };
                 let items = core.store.older(thing, before.saturating_add(hidden), count.min(500));
                 let got = items.map(|mut items| {
+                    // A guest gets nothing of that at all.
+                    if light && guest.is_none() {
+                        items.iter_mut().for_each(Item::cut);
+                    }
                     // The window asks on from the last one it gets.
                     items.truncate(that_fit(&items, 4 * PART));
                     if let Some(guest) = &mut guest {
