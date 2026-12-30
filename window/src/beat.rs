@@ -3,11 +3,15 @@
 //! work took 1 ms (`docs/proof/smooth-windows.md`). Windows 11 has a clock for this very thing that keeps the beat of the
 //! screen. The kit's thread that waits for a picture gets that one where it asks for the other. Where there is none, or it
 //! says nothing because the screen is off, it is as it was.
+//!
+//! After a rest there is no beat to keep: the last picture was shown long ago, and a key would wait for up to a whole refresh
+//! and more before anything is done for it. So the first picture after one comes at once.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Dwm::{DWM_TIMING_INFO, DwmGetCompositionTimingInfo};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
@@ -29,6 +33,14 @@ unsafe extern "C" {
 
 static REAL: OnceLock<Flush> = OnceLock::new();
 static BEAT: OnceLock<Beat> = OnceLock::new();
+/// Of a refresh. An answer within a quarter counts for the kit as none, and it would sleep for the rest of a whole one.
+const AT_ONCE: f64 = 0.3;
+
+thread_local! {
+    /// When this thread was last told to draw.
+    static TOLD: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
 /// How often the kit was given the better one.
 static KEPT: AtomicU32 = AtomicU32::new(0);
 
@@ -50,12 +62,27 @@ pub fn keep() -> Result<()> {
 
 /// Stands where the system's own call stood.
 unsafe extern "system" fn flush() -> HRESULT {
-    if std::thread::current().name() == Some(WAITS) && strikes() {
-        KEPT.fetch_add(1, Ordering::Relaxed);
-        return HRESULT(0);
-    }
     // SAFETY: the system's own, which takes nothing.
-    REAL.get().map_or(HRESULT(-1), |real| unsafe { real() })
+    let real = || REAL.get().map_or(HRESULT(-1), |real| unsafe { real() });
+    if std::thread::current().name() != Some(WAITS) {
+        return real();
+    }
+    let said = if rested() {
+        std::thread::sleep(Duration::from_secs_f64(apart() * AT_ONCE));
+        HRESULT(0)
+    } else if strikes() {
+        KEPT.fetch_add(1, Ordering::Relaxed);
+        HRESULT(0)
+    } else {
+        real()
+    };
+    TOLD.set(Some(Instant::now()));
+    said
+}
+
+/// Nothing was drawn for longer than a refresh. While pictures follow each other the kit asks again at once.
+fn rested() -> bool {
+    TOLD.get().is_some_and(|told| told.elapsed().as_secs_f64() > apart())
 }
 
 /// Waits for the next strike. One that comes at once counts for the kit as none, and it would sleep past the one after it
