@@ -17,7 +17,16 @@ async fn nova(w: &mut Window) -> ThingId {
 /// Says it, and waits for the end of the turn that it began.
 async fn tell(w: &mut Window, thing: ThingId, text: &str) {
     let item = ItemId::new();
-    w.ok(Act::Say { thing, item, text: text.into(), files: vec![], pick: Some(pick("fine")), how: How::Next }).await;
+    w.ok(Act::Say {
+        thing,
+        item,
+        text: text.into(),
+        files: vec![],
+        pick: Some(pick("fine")),
+        how: How::Next,
+        chosen: vec![],
+    })
+    .await;
     let over = |w: &Window| {
         let run = w.all(thing).find(|it| it.id == item).and_then(|it| it.run);
         run.is_some() && w.all(thing).any(|it| it.run == run && matches!(it.body, Body::Ended(_)))

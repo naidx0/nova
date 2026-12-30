@@ -53,6 +53,7 @@ impl Window {
         Self { desk, up, down, saved, inbox: tab::Inbox::default() }
     }
     fn flush(&mut self) {
+        self.inbox.asks(&mut self.desk);
         let outputs = tab::takes(&mut self.desk);
         self.deliver(outputs);
     }
@@ -102,7 +103,7 @@ impl Window {
             }
         })
         .await
-        .unwrap_or_else(|_| panic!("still waiting for {label}"))
+        .unwrap_or_else(|_| panic!("still waiting for {label}: {}", self.screen()["inbox"]))
     }
 }
 
@@ -1581,6 +1582,7 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
             sent: Sent::Taken,
             answers,
             left_out: false,
+            chosen: vec![],
         }),
         Body::Said(Said {
             by: Who::Me,
@@ -1590,6 +1592,7 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
             sent: Sent::Unsure,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         }),
     ];
     let items = (1..)
@@ -1677,6 +1680,7 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
             sent,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         }),
     };
     for (rev, sent, stands, cancels) in
@@ -1820,6 +1824,10 @@ async fn a_helper_that_failed_can_try_again_or_be_left_out_on_the_phone() {
     phone.press(json!({"action":"goes_on","thread":id,"helper":all[0]["thread"],"without":true}));
     let left = phone.until("without that one", |v| names(v).len() == 1).await;
     assert_eq!(left["helping"]["all"][0]["name"], all[1]["name"]);
+    // What the talk says of that turn counts one failure less, too.
+    let failed = |v: &Value, many: &str| v["rows"].to_string().contains(many);
+    assert!(failed(&screen, "2 failed"), "{}", screen["rows"]);
+    phone.until("one failure in the talk", |v| failed(v, "1 failed") && !failed(v, "2 failed")).await;
     let again = json!({"action":"goes_on","thread":id,"helper":all[1]["thread"],"without":false});
     phone.press(again.clone());
     phone
@@ -1828,6 +1836,104 @@ async fn a_helper_that_failed_can_try_again_or_be_left_out_on_the_phone() {
         })
         .await;
     assert!(!tab::act(&mut phone.desk, &again.to_string()), "a late press is no second one");
+}
+
+/// Who was set aside starts again, once: from its own page, which leads to its session then. One that is done offers nothing.
+#[tokio::test]
+async fn a_helper_that_was_set_aside_starts_again_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 46);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let id = phone.screen()["current"].clone();
+    let script = "help t asks Explore | The till | Look.\nhelp p asks Explore | The prices | Look.\nhelp t fail It is shut.\nhelp p done Fine.\nsay That is all.";
+    phone.press(json!({"action":"edit","thread":id,"text":script}));
+    phone.press(json!({"action":"send","thread":id}));
+    let one = |v: &Value| v["helping"]["all"].as_array().is_some_and(|it| it.len() == 1);
+    let screen = phone.until("one failed", |v| shows(v, "That is all.") && v["running"] == false && one(v)).await;
+    let helper = screen["helping"]["all"][0]["thread"].clone();
+    let goes_on = |on: &Value, without: bool| json!({"action":"goes_on","thread":on,"helper":helper,"without":without});
+    phone.press(goes_on(&id, true));
+    phone.until("without it", |v| v["helping"].is_null()).await;
+    assert!(!tab::act(&mut phone.desk, &goes_on(&id, true).to_string()), "it is set aside already");
+    phone.press(json!({"action":"open","thread":helper}));
+    let page = phone.until("its page", |v| v["current"] == helper && v["helper"].is_object()).await;
+    assert_eq!((&page["away"]["is"], &page["away"]["again"]), (&json!("Set aside"), &json!("Start it again")));
+    assert_eq!(page["away"]["back"], Value::Null, "it is not settled, so nothing brings it back");
+    phone.press(goes_on(&helper, false));
+    phone
+        .until("its session was told, and is in front", |v| {
+            v["current"] == id && v["rows"].as_array().unwrap().iter().any(|it| it["passed"][0]["says"] == "Try again")
+        })
+        .await;
+    assert!(!tab::act(&mut phone.desk, &goes_on(&id, false).to_string()), "a late press is no second one");
+    phone.press(json!({"action":"open","thread":helper}));
+    let page = phone.until("its page", |v| v["current"] == helper).await;
+    assert_eq!(page["away"], Value::Null, "it was told");
+    let all = phone.desk.helpers_of(serde_json::from_value(id).unwrap());
+    let done = json!(all.iter().find(|it| it.does == "The prices").unwrap().thing);
+    phone.press(json!({"action":"open","thread":done}));
+    assert_eq!(phone.until("the other page", |v| v["current"] == done).await["away"], Value::Null);
+}
+
+/// It failed, and one wrote something else since: over the box of its session it stands no more. Its own page has both ways.
+#[tokio::test]
+async fn a_helper_that_failed_has_both_ways_on_its_page_after_the_next_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 46);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let id = phone.screen()["current"].clone();
+    let says = |text: &str| json!({"action":"edit","thread":id,"text":text});
+    phone.press(says("help t asks Explore | The till | Look.\nhelp t fail It is shut.\nsay That is all."));
+    phone.press(json!({"action":"send","thread":id}));
+    let one = |v: &Value| v["helping"]["all"].as_array().is_some_and(|it| it.len() == 1);
+    let screen = phone.until("it failed", |v| shows(v, "That is all.") && v["running"] == false && one(v)).await;
+    let helper = screen["helping"]["all"][0]["thread"].clone();
+    phone.press(says("say Something else."));
+    phone.press(json!({"action":"send","thread":id}));
+    phone.until("gone from the box", |v| shows(v, "Something else.") && v["helping"].is_null()).await;
+    phone.press(json!({"action":"open","thread":helper}));
+    let page = phone.until("its page", |v| v["current"] == helper && v["away"].is_object()).await;
+    assert_eq!(
+        page["away"],
+        json!({"back":null, "is":"Failed", "says":"", "again":"Start it again", "without":"Carry on without it"})
+    );
+    phone.press(json!({"action":"goes_on","thread":helper,"helper":helper,"without":true}));
+    let page = phone.until("it is decided", |v| v["away"]["is"] == "Set aside").await;
+    assert_eq!((&page["current"], &page["away"]["without"]), (&helper, &Value::Null));
+    phone.press(json!({"action":"goes_on","thread":helper,"helper":helper,"without":false}));
+    phone.until("its session was told, and is in front", |v| v["current"] == id).await;
+}
+
+/// A helper with a session of its own is settled by that. Its line over the box has the way back and the way on.
+#[tokio::test]
+async fn a_helper_with_its_own_session_that_was_set_aside_starts_again_on_the_phone() {
+    use nova_model::{Mark, Row, ThingId};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 46);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    let mut all = vec![];
+    for name in ["The shop", "The bank"] {
+        phone.press(json!({"action":"new"}));
+        let id = phone.screen()["current"].clone();
+        phone.press(json!({"action":"edit","thread":id,"text":format!("say {name}")}));
+        phone.press(json!({"action":"send","thread":id}));
+        phone.until("it answered", |v| shows(v, name) && v["running"] == false).await;
+        all.push(id);
+    }
+    let [of, bank]: [ThingId; 2] = [0, 1].map(|at| serde_json::from_value(all[at].clone()).unwrap());
+    let mut it = phone.desk.thing(bank).unwrap().clone();
+    (it.rev, it.from, it.mark, it.settled) = (it.rev + 1, Some(of), Mark::Stopped, true);
+    phone.desk.hear("web", Down::Rows { rev: 0, rows: vec![Row::Thing(it)], anew: false });
+    let page = phone.until("its page", |v| v["current"] == all[1] && v["away"].is_object()).await;
+    assert_eq!((&page["away"]["back"], &page["away"]["again"]), (&all[1], &json!("Start it again")));
+    phone.press(json!({"action":"goes_on","thread":all[1],"helper":all[1],"without":false}));
+    let page = phone.screen();
+    assert_eq!((&page["current"], &page["away"]), (&all[1], &Value::Null), "it is at it again");
 }
 
 /// Leave can be given for more than once on the phone, and of several answers one can take more than one.
@@ -2071,4 +2177,76 @@ async fn the_phone_offers_what_nova_can_do_behind_at() {
     let view = win.until("the message", |v| mine(v).is_some()).await;
     let row = mine(&view).unwrap();
     assert_eq!((&row["text"], &row["files"]), (&json!("Make it wider"), &json!(["Frame Basket"])));
+}
+
+/// Where the person wrote last a talk is in no list of what came. On the phone it is one press away, those that nobody
+/// answered first.
+#[tokio::test]
+async fn what_the_person_sent_is_there_on_the_phone_too() {
+    use nova_brain::{Brain, Came};
+    use nova_model::brain::Kind;
+    let dir = tempfile::tempdir().unwrap();
+    const HOUR: i64 = 3_600_000;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let one = |ext: &str, talk: &str, mine: bool, ago: i64, text: &str| Came {
+        ext: ext.into(),
+        talk: talk.into(),
+        title: talk.into(),
+        handle: if mine { String::new() } else { "ada@example.com".into() },
+        name: if mine { String::new() } else { "Ada".into() },
+        to: if mine { vec!["ada@example.com".into()] } else { vec![] },
+        mine,
+        at: now - ago * HOUR,
+        text: text.into(),
+        url: mine.then(|| format!("https://mail.example.com/{ext}")),
+        ..Came::default()
+    };
+    {
+        let mut it = Brain::open(&dir.path().join("brain.db")).unwrap();
+        it.feed("post", Kind::Mail, "Post", "").unwrap();
+        let all = [
+            one("1", "Paper", false, 9, "Is 300 g right?"),
+            one("2", "Paper", true, 8, "Yes. When does it come?"),
+            one("3", "Plums", false, 5, "Twelve crates."),
+            one("4", "Plums", true, 4, "Thank you."),
+            one("5", "Labels", false, 3, "The green is darker now."),
+        ];
+        it.put("post", &all, None, now).unwrap();
+    }
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 61);
+    let screen = phone.until("the computer", |v| v["reach"] == "Here").await;
+    assert_eq!(screen["inbox"]["sent"], Value::Null, "nobody asked for it");
+    phone.desk.time(now);
+    phone.press(json!({"action":"sent", "on":true}));
+    let screen =
+        phone.until("what was sent", |v| v["inbox"]["sent"]["rows"].as_array().is_some_and(|it| !it.is_empty())).await;
+    let sent = &screen["inbox"]["sent"];
+    let rows: Vec<_> =
+        sent["rows"].as_array().unwrap().iter().map(|it| (&it["title"], &it["to"], &it["due"])).collect();
+    assert_eq!(
+        rows,
+        [(&json!("Paper"), &json!("To Ada"), &json!(true)), (&json!("Plums"), &json!("To Ada"), &json!(false))]
+    );
+    assert_eq!(
+        (&sent["rows"][0]["url"], &sent["more"], &sent["note"]),
+        (&json!("https://mail.example.com/2"), &json!(false), &Value::Null)
+    );
+    // One press says that it needs no answer, and it is still there.
+    let first = json!({"action":"settled", "talk":sent["rows"][0]["talk"]});
+    phone.press(first.clone());
+    let screen = phone
+        .until("no answer needed", |v| {
+            v["inbox"]["sent"]["rows"].as_array().unwrap().iter().all(|it| it["due"] == false)
+        })
+        .await;
+    assert_eq!(screen["inbox"]["sent"]["rows"].as_array().unwrap().len(), 2);
+    assert!(!phone.takes(&first), "pressed twice");
+    phone.press(json!({"action":"sent", "on":false}));
+    assert_eq!(phone.screen()["inbox"]["sent"], Value::Null);
+    // What needs the person does not hang on that look.
+    assert_eq!(screen["inbox"]["count"][0], 0);
+    let page = include_str!("../web/index.html");
+    let places = page.split_once("id=\"counts\"").unwrap().1.split_once("</div>").unwrap().0;
+    assert!(places.contains("<button>Sent<"), "{places}");
 }

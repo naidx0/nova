@@ -77,15 +77,17 @@ export function models(view, press) {
     lowered(() => { picks = false; listed = undefined })
 }
 
-// What is settled looks as before, so it says so over its box.
+// What is settled, set aside or failed looks as before, so it says so over its box. Only what is settled has the check mark.
 let stays
-function settled(it, press) {
-    const key = JSON.stringify(it || null)
+function settled(it, thread, press) {
+    const key = JSON.stringify([it || null, thread])
     if (stays === key) return
     stays = key
     el("away").hidden = !it
-    el("away").replaceChildren(...it ? [icon("check"), node("b", "", it.is), node("span", "clip", it.says),
-        button("Bring back", () => press("settle", {thread:it.back, settled:false}))] : [])
+    el("away").replaceChildren(...it ? [it.back ? icon("check") : "", node("b", "", it.is), node("span", "clip", it.says),
+        ...it.again ? [button(it.again, () => press("goes_on", {thread, helper:thread, without:false}))] : [],
+        ...it.without ? [button(it.without, () => press("goes_on", {thread, helper:thread, without:true}))] : [],
+        ...it.back ? [button("Bring back", () => press("settle", {thread:it.back, settled:false}))] : []] : [])
 }
 
 // The one that would answer cannot, and no other one is taken in silence.
@@ -161,7 +163,7 @@ export function draw(view, screen, open, press, choose, reply) {
         const changed = prior !== view.current || page !== screen
         plan(view, press, open, changed)
         names(view, press)
-        settled(view.away, press)
+        settled(view.away, view.current, press)
         lacks(view.lacks, view.current, press)
         also(view.rows.some(row => row.choices?.length) ? null : view.also, view.current, press)
         const now = JSON.stringify([view.current, view.model, view.memory, view.places])

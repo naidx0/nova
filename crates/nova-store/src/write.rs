@@ -70,6 +70,7 @@ impl Write<'_> {
     pub fn put_thing(&mut self, mut thing: Thing) -> Result<()> {
         let before = self.thing(thing.id)?;
         thing.times.note(&thing.mark, self.now);
+        thing.was_settled(before.as_ref(), self.now);
         // Both are said only of one that works, whoever ends that.
         thing.waits &= matches!(thing.mark, nova_model::Mark::Working { .. });
         thing.did = thing.did.filter(|_| matches!(thing.mark, nova_model::Mark::Working { .. }) && !thing.waits);
@@ -318,7 +319,7 @@ impl Write<'_> {
         self.items(sql, [key * PLACES, (key + 1) * PLACES, i64::from(count)])
     }
 
-    fn items(&self, sql: &str, by: impl Params) -> Result<Vec<Item>> {
+    pub(crate) fn items(&self, sql: &str, by: impl Params) -> Result<Vec<Item>> {
         let mut all = self.db.prepare_cached(sql)?;
         all.query_map(by, column)?.map(|item| Ok(self.whole(item?))).collect()
     }

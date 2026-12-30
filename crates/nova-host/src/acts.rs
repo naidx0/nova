@@ -254,9 +254,9 @@ pub fn perform(
                 decisions::chose(w, *id, &Does::Folder)?;
             }
         }
-        Act::Settle { id, settled } => {
+        Act::Settle { id, settled, at } => {
             let mut row = thing_of(w, *id)?;
-            row.settle(*settled);
+            row.pressed(*settled, Thing::pressed_at(*at, w.now));
             row.shut = *settled && row.from.is_some() && !row.is_thread();
             w.put_thing(row)?;
             if *settled {
@@ -316,7 +316,7 @@ pub fn perform(
             thing.times.later = *until;
             w.put_thing(thing)?;
         }
-        Act::Say { thing, item, text, files, pick, how } => {
+        Act::Say { thing, item, text, files, pick, how, chosen } => {
             if !there {
                 return refuse(NoCode::Invalid, "One of the files is not there any more.");
             }
@@ -336,7 +336,7 @@ pub fn perform(
                     w.change_thing(id, |it| it.settled = false)?;
                 }
             }
-            return rooms::say(w, *thing, *item, text, files, pick.clone(), by, *how, None, agent_is_here);
+            return rooms::say(w, *thing, *item, text, files, pick.clone(), by, *how, chosen, None, agent_is_here);
         }
         Act::TakeBack { item } => {
             let mut item = found(w.item(*item)?)?;
@@ -364,6 +364,7 @@ pub fn perform(
             let from = if let Who::Agent(from) = said.by { Some((from, said.text.clone())) } else { None };
             let thing = item.thing;
             w.put_item(item.clone())?;
+            rooms::asks(w, thing, true)?;
             // Before that one rests: whoever waits for it hears why, and not only that it is over.
             let then = from
                 .filter(|it| it.0 != thing)
@@ -393,7 +394,9 @@ pub fn perform(
                 said.pick = Some(pick.clone());
                 w.put_thing(thread)?;
             } else {
-                if let Some(Kind::Thread { pick: Some(chosen) }) = w.thing(item.thing)?.map(|it| it.kind) {
+                if let Some(called) = rooms::called_in(w, item.thing, said, &agent_is_here)? {
+                    said.pick = Some(called);
+                } else if let Some(Kind::Thread { pick: Some(chosen) }) = w.thing(item.thing)?.map(|it| it.kind) {
                     said.pick = Some(chosen);
                 }
                 here(&agent_is_here, &found(said.pick.clone())?)?;
@@ -637,8 +640,8 @@ pub fn perform(
                 }
             }
         }
-        // See `Host::act`, and `Host::do_changes`.
-        Act::Unknown(_) | Act::Changes(_) | Act::AddSkill { .. } => return refuse(NoCode::Invalid, OLD),
+        // See `Host::act`, `Host::do_door` and `Host::do_changes`.
+        Act::Unknown(_) | Act::Door(_) | Act::Changes(_) | Act::AddSkill { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)
 }
@@ -697,7 +700,7 @@ pub fn say(
     if tools::afar::say(w, &to, item, text, files, &by, how)? {
         return Ok(None);
     }
-    say_to(w, to, item, text, files, pick, by, how, agent_is_here)
+    say_to(w, to, item, text, files, pick, by, how, &[], agent_is_here)
 }
 
 #[expect(clippy::too_many_arguments, reason = "it is what an `Act::Say` holds, and who says it")]
@@ -710,6 +713,7 @@ pub fn say_to(
     pick: Option<Pick>,
     by: Who,
     how: How,
+    chosen: &[nova_model::rooms::Chosen],
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
     let thing = to.id;
@@ -750,7 +754,16 @@ pub fn say_to(
         thing,
         item,
         None,
-        Body::Said(Said { by, text: text.into(), files: files.into(), pick, sent, answers: vec![], left_out: false }),
+        Body::Said(Said {
+            by,
+            text: text.into(),
+            files: files.into(),
+            pick,
+            sent,
+            answers: vec![],
+            left_out: false,
+            chosen: chosen.into(),
+        }),
     )?;
     if !runs {
         return Ok(None);
@@ -759,6 +772,7 @@ pub fn say_to(
         added.stands = Some(added.n);
         w.put_item(added.clone())?;
     }
+    rooms::asks(w, thing, false)?;
     decisions::helped(w, thing)?;
     let order = match how {
         How::Now | How::KeepDraftNow => Order::Steer(turn::Attempt::of(&added)),
@@ -808,7 +822,8 @@ pub fn withdraw(w: &mut Write, row: &Thing, mut item: Item, run: Option<RunId>) 
         }
     }
     item.run = run;
-    w.put_item(item)
+    w.put_item(item)?;
+    rooms::asks(w, row.id, true)
 }
 
 /// The person sends a message again, also one between agents.
@@ -818,8 +833,9 @@ pub fn send_again(w: &mut Write, mut item: Item) -> Result<Then> {
     if let Body::Said(said) = &mut item.body {
         said.sent = Sent::Waiting;
     }
-    let thing = item.thing;
+    let (thing, n) = (item.thing, item.n);
     w.put_item(item)?;
+    rooms::asks_again(w, thing, n)?;
     tools::person(w, thing)?;
     goes_on(w, thing)?;
     Ok(Some((thing, Order::Look)))
@@ -898,6 +914,7 @@ fn a_message_without_paths_does_not_queue_behind_disk_work() {
             files,
             pick: None,
             how: How::Next,
+            chosen: vec![],
         };
         let immediate = async |act: Act| {
             tokio::select! {

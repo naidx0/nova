@@ -932,9 +932,10 @@ fn a_letter_goes_to_an_agent_with_one_press_and_the_person_stays_where_they_are(
     w.looks();
     assert_eq!(w.shows().len(), 2);
     let did = &w.all[0].came_did;
-    // Also what its mailbox has of the same conversation is only read.
-    let read = |it: &AskBrain| matches!(it, AskBrain::Talk(_) | AskBrain::Whole(_));
-    assert!(did.iter().all(read), "its words were read, and no more: {did:?}");
+    // Also what its mailbox has of the same conversation is only read. The Inbox counts that it went to an agent, once.
+    let read = |it: &&AskBrain| !matches!(it, AskBrain::Talk(_) | AskBrain::Whole(_));
+    let more: Vec<_> = did.iter().filter(read).collect();
+    assert_eq!(more, [&AskBrain::Given(letter.n)], "its words were read, and no more: {did:?}");
     // With another agent, too, and the line of it leads there.
     let (_, other) = w.app.desk.may_get().into_iter().find(|it| it.0 == "second").unwrap();
     let second = w.id(1, 1);
@@ -1215,4 +1216,146 @@ fn a_letter_in_a_box_does_not_need_its_line() {
     w.rest();
     let along = w.along(&w.sessions()[0]);
     assert!(along[0].tells.contains("The plums are ripe.") && along[0].tells.contains("> About: Of the Studio"));
+}
+
+#[test]
+fn mail_review_a_sent_match_says_you() {
+    let w = World::new(1);
+    let it = Talk { hit_mine: Some(true), ..talk(1, "Proof", 1) };
+    assert_eq!(w.app.desk.line_of_talk((), &it, "Mail").who, "You");
+}
+
+#[test]
+fn mail_review_older_engines_cannot_supply_direction() {
+    use nova_model::brain::MailWay;
+    let mut w = World::new(1);
+    w.all[0].came_old = true;
+    for way in [MailWay::Received, MailWay::Sent, MailWay::NoAnswer] {
+        w.app.desk.look_for(|it| it.way = Some(way));
+        w.looks();
+        assert!(w.shows().is_empty());
+    }
+}
+
+#[test]
+fn mail_review_an_online_mailbox_supersedes_a_cached_question() {
+    let mut w = World::new(2);
+    w.all[0].came.clear();
+    w.all[1].came = vec![Talk {
+        feed: "slack".into(),
+        kind: Kind::Message,
+        mine: true,
+        answer_at: Some(1),
+        ..talk(1, "Ready?", 1)
+    }];
+    w.all[1].feeds = vec!["slack".into()];
+    w.laptop_sleeps();
+    w.begins_without_the_laptop();
+    w.app.desk.hear(&road(1), Down::Bye { words: "Away".into() });
+    w.app.desk.look_for(|it| it.way = Some(nova_model::brain::MailWay::NoAnswer));
+    w.without_the_laptop();
+    assert_eq!(w.shows(), ["Ready?"]);
+    w.all[0].feeds = vec!["slack".into()];
+    w.app.desk.look_at_came();
+    w.without_the_laptop();
+    assert!(w.shows().is_empty());
+}
+
+/// A computer with an older Nova cannot say what was sent. That is said, and not that nothing was.
+#[test]
+fn an_older_computer_that_knows_no_ways_is_named() {
+    use nova_model::brain::MailWay;
+    let mut w = World::new(2);
+    w.all[1].came_old = true;
+    w.looks();
+    assert_eq!(w.app.desk.says_of_sent(), None, "all that came is there");
+    w.app.desk.look_for(|it| it.way = Some(MailWay::Sent));
+    w.rest();
+    assert_eq!(
+        w.app.desk.says_of_sent().as_deref(),
+        Some("Laptop has an older Nova. What you sent there is not here.")
+    );
+    w.all[1].came_old = false;
+    w.looks();
+    assert_eq!(w.app.desk.says_of_sent(), None);
+}
+
+/// While mail from before is sorted, what was sent says so, and only there.
+#[test]
+fn older_mail_that_is_still_sorted_is_said_in_sent() {
+    use nova_model::brain::MailWay;
+    let mut w = World::new(2);
+    w.all[1].came_sorting = true;
+    w.looks();
+    assert_eq!(w.app.desk.says_of_sent(), None);
+    w.app.desk.look_for(|it| it.way = Some(MailWay::Sent));
+    w.rest();
+    assert_eq!(w.app.desk.says_of_sent().as_deref(), Some("Older mail is still being sorted."));
+    w.all[0].came_old = true;
+    w.looks();
+    assert_eq!(
+        w.app.desk.says_of_sent().as_deref(),
+        Some("Older mail is still being sorted. Studio has an older Nova. What you sent there is not here.")
+    );
+    (w.all[0].came_old, w.all[1].came_sorting) = (false, false);
+    w.looks();
+    assert_eq!(w.app.desk.says_of_sent(), None);
+}
+
+/// What was sent and cleared opens again at once, here and there, and is not new.
+#[test]
+fn what_was_sent_and_cleared_opens_again() {
+    use nova_model::brain::MailWay;
+    let mut w = World::new(1);
+    w.all[0].came = vec![Talk { mine: true, answer_at: Some(1), stand: Stand::Done, ..talk(1, "Proof", 1) }];
+    w.app.desk.look_for(|it| it.way = Some(MailWay::Sent));
+    w.looks();
+    let (id, yet) = (w.id(0, 1), |w: &World| {
+        let d = &w.app.desk;
+        d.came().talks().filter(|it| d.is_unanswered(it)).count()
+    });
+    assert_eq!(yet(&w), 0);
+    w.app.desk.do_talks(vec![id], DoTalk::New, "Open again");
+    assert_eq!(yet(&w), 1, "at once");
+    assert_eq!(w.app.desk.came().talks().next().map(|it| it.stand), Some(Stand::Seen));
+    w.rest();
+    assert!(
+        matches!(w.all[0].came_did.last(), Some(AskBrain::Do { does: DoTalk::New, .. })),
+        "{:?}",
+        w.all[0].came_did
+    );
+    assert_eq!(yet(&w), 1);
+}
+
+/// The same message was sent from an account that two computers have. It is one line, one press takes it out of "No answer
+/// yet" on both, and the one that was away hears it when it is back.
+#[test]
+fn what_needs_no_answer_is_said_on_the_computer_that_was_away_too() {
+    use nova_model::brain::MailWay;
+    let mut w = World::new(2);
+    let one = Talk {
+        feed: "slack".into(),
+        kind: Kind::Message,
+        same: "proof".into(),
+        mine: true,
+        answer_at: Some(1),
+        stand: Stand::Seen,
+        ..talk(1, "Proof", 1)
+    };
+    for it in &mut w.all {
+        (it.came, it.feeds) = (vec![one.clone()], vec!["slack".into()]);
+    }
+    w.app.desk.look_for(|it| it.way = Some(MailWay::Sent));
+    w.looks();
+    assert_eq!(w.shows(), ["Proof"], "once");
+    w.laptop_sleeps();
+    let yet = |w: &World| w.app.desk.came().talks().filter(|it| w.app.desk.is_unanswered(it)).count();
+    let id = w.app.desk.came().talks().next().unwrap().id;
+    w.app.desk.do_talks(vec![id], DoTalk::Done, "Done");
+    assert_eq!(yet(&w), 0, "at once");
+    w.without_the_laptop();
+    assert_eq!((yet(&w), w.all[0].came[0].stand, w.all[1].came[0].stand), (0, Stand::Done, Stand::Seen));
+    w.rest();
+    w.looks();
+    assert_eq!((w.shows().len(), yet(&w), w.all[1].came[0].stand), (1, 0, Stand::Done));
 }

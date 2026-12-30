@@ -43,7 +43,7 @@ struct By {
     /// Sessions that are not settled, or work or ask all the same.
     awake: BTreeSet<ThingId>,
     /// The settled ones that ask nothing, the last one first.
-    settled: BTreeSet<(Reverse<Ms>, ThingId)>,
+    settled: BTreeSet<PutAway>,
     /// Whoever names this one as whom it helps, or as what it goes with.
     kin: HashMap<ThingId, BTreeSet<ThingId>>,
     /// Those that help and failed or ask.
@@ -77,6 +77,13 @@ fn less<K: std::hash::Hash + Eq, V: Ord>(all: &mut HashMap<K, BTreeSet<V>>, of: 
     }
 }
 
+/// The place of a settled one: what was put away last is first. When it last worked counts for nothing, because that changes.
+pub type PutAway = (Reverse<Ms>, ThingId);
+
+pub fn put_away(it: &Thing) -> PutAway {
+    (Reverse(it.put_away()), it.id)
+}
+
 impl By {
     fn goes_in(&mut self, id: Uuid, held: &Held) {
         let Row::Thing(it) = &held.row else {
@@ -91,7 +98,7 @@ impl By {
             self.awake.insert(id);
         }
         if it.settled && it.mark != Mark::Asks {
-            self.settled.insert((Reverse(it.touched), id));
+            self.settled.insert(put_away(it));
         }
         for of in [it.from, it.with].into_iter().flatten() {
             self.kin.entry(of).or_default().insert(id);
@@ -122,7 +129,7 @@ impl By {
         };
         let id = ThingId(id);
         self.awake.remove(&id);
-        self.settled.remove(&(Reverse(it.touched), id));
+        self.settled.remove(&put_away(it));
         for of in [it.from, it.with].into_iter().flatten() {
             less(&mut self.kin, of, &id);
         }
@@ -187,7 +194,7 @@ impl Rows {
         };
         self.turns.works += u64::from(works(old) != works(new));
         let (old, new) = (old.and_then(|it| Thing::seen(&it.row)), new.and_then(|it| Thing::seen(&it.row)));
-        let rests = |it: &Thing| (it.settled && it.mark != Mark::Asks).then_some((it.touched, it.mark == Mark::Idle));
+        let rests = |it: &Thing| (it.settled && it.mark != Mark::Asks).then_some((put_away(it), it.mark == Mark::Idle));
         let kin = old.map(kin) != new.map(kin);
         self.turns.kin += u64::from(kin);
         self.turns.settled += u64::from(kin || old.and_then(rests) != new.and_then(rests));
@@ -231,7 +238,7 @@ impl Rows {
         self.of(self.by.awake.iter())
     }
 
-    /// What is settled and asks nothing, the last one first.
+    /// What is settled and asks nothing, what was put away last first.
     pub fn settled(&self) -> impl Iterator<Item = &Thing> {
         self.of(self.by.settled.iter().map(|it| &it.1))
     }
@@ -327,6 +334,7 @@ mod tests {
                     it.mark = [Mark::Seen, Mark::Asks, Mark::Stopped, Mark::Idle, Mark::Working { work: Work::Run }]
                         [to(5) as usize];
                     (it.settled, it.touched) = (to(2) == 0, to(50) as Ms);
+                    it.settled_at = (to(2) == 0).then(|| to(50) as Ms);
                     it.from = (to(2) == 0).then(|| ThingId(id(to(60))));
                     it.with = (to(4) == 0).then(|| ThingId(id(to(60))));
                     it.group = (to(3) == 0).then(|| format!("Group {}", to(4)));

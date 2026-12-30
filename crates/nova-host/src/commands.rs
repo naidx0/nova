@@ -220,7 +220,7 @@ mod tests {
                 _ => {
                     let id = if case == "owner" { owner } else { old };
                     for settled in [true, false] {
-                        act(w, Act::Settle { id, settled })?;
+                        act(w, Act::Settle { id, settled, at: None })?;
                     }
                 }
             }
@@ -366,7 +366,7 @@ mod tests {
                             pending = false;
                         }
                         5 if began && w.thing(term)?.is_some() => {
-                            act(w, Act::Settle { id: term, settled: true })?;
+                            act(w, Act::Settle { id: term, settled: true, at: None })?;
                             pending = false;
                         }
                         6 if began && w.thing(term)?.is_some() => {

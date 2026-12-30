@@ -21,9 +21,6 @@ const LINE: [usize; 2] = [84, 50];
 const AROUND: usize = 5;
 /// A second press comes this soon, in seconds. It is not for the question that took the place of the first.
 const TWICE: f64 = 0.35;
-/// In a list of those who help one goes on with a key, and an answer is one, too. For so long after a question appears, or
-/// after another helper is chosen, no key answers: it was meant for what stood there before.
-const READS: f64 = 0.5;
 
 /// What is ticked as an answer, before it is given.
 #[derive(Default)]
@@ -39,32 +36,6 @@ pub struct Asked {
     own: Option<Give>,
     /// When the last one went.
     gone: Option<f64>,
-    /// Since when this one stands there.
-    since: f64,
-}
-
-/// An answer by its number, with one key.
-#[derive(Clone, Copy)]
-pub struct ByKey {
-    give: Give,
-    pub since: f64,
-}
-
-impl ByKey {
-    pub fn id(self) -> AskId {
-        self.give.id
-    }
-
-    pub fn gives(self, nova: &mut Nova, nth: usize) {
-        if nova.clock < self.since + READS {
-            return;
-        }
-        let (_, all) = asked(nova, self.give.to);
-        let one = all.first().filter(|q| q.id == self.give.id).and_then(|q| gives(q).into_iter().nth(nth));
-        if let Some((_, _, answer)) = one {
-            self.give.answer(nova, answer);
-        }
-    }
 }
 
 /// Whose questions stand at this box, and which. A helper within the program of its session asks through that.
@@ -109,7 +80,6 @@ impl Asked {
             }
             let next = self.gone.is_some_and(|at| nova.clock - at < 1.0);
             let not_before = if next { nova.clock + TWICE } else { 0.0 };
-            self.since = nova.clock;
             self.shown = all.first().map(|q| Give { thing: of, to: thing, id: q.id, free: q.free, not_before });
         }
         if nova.desk.paper(thing).text.is_empty() || self.own.map(Give::key) == self.shown.map(Give::key) {
@@ -117,19 +87,10 @@ impl Asked {
         }
     }
 
-    /// What a key can answer. Of several things to tick none, and nothing is allowed by a digit.
-    pub fn by_key(&self, nova: &Nova) -> Option<ByKey> {
-        let give = self.shown?;
-        let (_, all) = asked(nova, give.to);
-        all.first().filter(|q| q.id == give.id && !q.many && !q.allows)?;
-        Some(ByKey { give, since: self.since })
-    }
-
     /// Its place, which is empty while nothing is asked.
     pub fn draw(&self, doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
         let (to, thing) = (thing, self.shown.map_or(thing, |it| it.thing));
         let all = if self.open() { asked(nova, to).1 } else { vec![] };
-        let by_key = helpers::of(doc, at).is_some();
         // One within the program of the session asks through it.
         let by = self.shown.and_then(|it| nova.desk.asker(it.thing, it.id)).unwrap_or(thing);
         let who = nova.desk.thing(by).filter(|_| to != by).map(|it| &*it.name);
@@ -142,14 +103,14 @@ impl Asked {
                     <div class="question" role="group" aria-label={q.text} exit={ExitTransition::class("question-goes")}><div class="question-in">
                         <div class="question-words scrolls">
                             <p class="asked" title={q.why}><i class="needs" aria-hidden="true"><i:asks/></i><span>{goal::asks(nova, thing, q)}</span>
-                                if let Some(who) = who { <button class="act bare question-of" title="Show its page" on:click={opens(move |n| n.act(|d| d.look_beside(to, by)))}><span class="fades">{who}</span></button> }
+                                if let Some(who) = who { <button class="act bare question-of" title="Show its page" on:click={opens(move |n| helpers::shows(n, to, by))}><span class="fades">{who}</span></button> }
                                 if more > 0 { <span class="question-more">{format!("{more} more")}</span> }
                             </p>
                             if nova.desk.begins(thing, q.id).is_some() { {|doc: &mut Document, at| goal::draw(doc, at, nova, thing, q)} } else if (q.needs || q.text == nova_model::SIGN_INS) && !q.why.is_empty() { <p class="why">{q.why}</p> }
                             if let Some(window) = windows::meant(nova, q) { <p class="meant"><i:{Icon::Monitor}/><span class="fades">{window}</span></p> }
                             if let Some(wants) = q.wants.as_ref() { <pre class="output">{wants.whole}</pre> }
                         </div>
-                        {|doc: &mut Document, at| answers(doc, at, nova, give, q, own, by_key)}
+                        {|doc: &mut Document, at| answers(doc, at, nova, give, q, own)}
                     </div></div>
                 }
                 if all.is_empty() && let Some(it) = plan { {|doc: &mut Document, at| plans::comes(doc, at, nova, it)} }
@@ -227,6 +188,14 @@ impl Give {
         (self.thing, self.id)
     }
 
+    /// What stands in the box of a helper within a program answers it: one of the choices, by its name or its number, or own
+    /// words where they are an answer. Other words are for the helper.
+    pub fn takes_words(self, nova: &Nova) -> bool {
+        let (of, all) = asked(nova, self.to);
+        let q = all.first().filter(|q| (of, q.id) == self.key());
+        q.is_none_or(|q| q.free || typed(nova, of, self.to, q).is_some())
+    }
+
     pub fn answer(self, nova: &mut Nova, answer: Answer) {
         if nova.clock < self.not_before {
             return;
@@ -256,12 +225,11 @@ impl Give {
     }
 }
 
-/// `by_key`: a digit answers at once, as long as the box is empty.
-fn answers(doc: &mut Document, at: NodeId, nova: &Nova, give: Give, q: &Question, own: bool, by_key: bool) -> NodeId {
+fn answers(doc: &mut Document, at: NodeId, nova: &Nova, give: Give, q: &Question, own: bool) -> NodeId {
     let (id, many, leave_to, messenger) = (q.id, q.many, q.wants.is_some(), nova.desk.nova() == Some(give.thing));
     let ticks = nova.see::<Mine>().ticks.get(&id).cloned().unwrap_or_default();
     let all = gives(q);
-    let numbers = has_numbers(nova, give.thing, q) || by_key && !q.many && !q.allows;
+    let numbers = has_numbers(nova, give.thing, q);
     let lit = if own { typed(nova, give.thing, give.to, q) } else { None };
     let long = |says: &str| says.chars().count();
     let short = all.iter().all(|(says, why, _)| why.is_empty() && long(says) <= SHORT);

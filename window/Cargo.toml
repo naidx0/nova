@@ -21,6 +21,7 @@ measure = ["harness"]
 # Pictures go to an agent as text. The engine has the same one.
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+nova-call = { path = "../crates/nova-call" }
 nova-chrome = { path = "../crates/nova-chrome" }
 nova-desk = { path = "../crates/nova-desk" }
 nova-first = { path = "../crates/nova-first" }
@@ -69,6 +70,8 @@ winresource = { version = "0.1.34", default-features = false }
 
 [dev-dependencies]
 nova-brain = { path = "../crates/nova-brain" }
+# A mailbox from before lies in the file of the engine before it begins.
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint", "functions", "hooks", "limits"] }
 nova-host = { path = "../crates/nova-host", features = ["pretend"] }
 nova-mcp = { path = "../crates/nova-mcp", features = ["pretend"] }
 tempfile = "3"
@@ -128,6 +131,7 @@ debug = "line-tables-only"
 # Only what is not ours is worth it: the tests take as long, and our own is built anew after nearly every change.
 package.nova-agents.opt-level = 0
 package.nova-brain.opt-level = 0
+package.nova-call.opt-level = 0
 package.nova-changes.opt-level = 0
 package.nova-chrome.opt-level = 0
 package.nova-desk.opt-level = 0

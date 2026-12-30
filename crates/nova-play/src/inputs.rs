@@ -8,13 +8,13 @@ use crate::{
     storefront::Shop,
     tab,
     wire::{Receipt, Wire},
-    world::{GUEST, PHONE, World},
+    world::{GUEST, PHONE, Player, World},
 };
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
-    Act, ActId, AskId, Browser, DecisionId, Do, DoAccount, DoControl, DoDraft, DoWaiting, DraftId, Get, How, ItemId,
-    Kind, Lent, LentId, Memory, MemoryId, NoCode, PageAnswer, PersonId, RoutineId, RuleId, RunId, ServerId, Soon,
-    ThingId, Up, Use, Want, Yours,
+    Act, ActId, AskId, Browser, CallerId, DecisionId, Do, DoAccount, DoControl, DoDoor, DoDraft, DoWaiting, DraftId,
+    Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, NoCode, PageAnswer, PersonId, RoutineId, RuleId, RunId,
+    ServerId, Soon, ThingId, Up, Use, Want, Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -47,7 +47,7 @@ pub fn deck(seed: u64, shift: usize) -> Vec<Step> {
                 | PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneNow | PhoneModels | PhoneOlderModels | PhoneModel
                 | PhoneEffort | PhoneForNew | PhoneProject | PhoneComputer | PhoneStopCall | PhonePrints
                 | PhoneGoesOn | PhoneLook | PhoneLetter | PhoneOlderLetters | InboxTurn | InboxPress | InboxReply
-                | InboxTicked | InboxUndo | InboxHalt => (PHONE, 0),
+                | InboxTicked | InboxUndo | InboxHalt | InboxSent | InboxOlder | InboxSettled => (PHONE, 0),
                 RoomName | PhoneRead | PhoneLeave => (GUEST, 0),
                 // The new account on the first host must not be needed for a switch on the second.
                 AccountUse => (2, 1),
@@ -190,6 +190,18 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let one = DoAccount::Remove { agent: "pretend".into(), account: "9".into() };
             return send(act(Act::Account(one)), missing);
         }
+        // Only at that computer itself can one open it or give more. This link is of another device.
+        DoorOpen => return send(act(Act::Door(DoDoor::Open(true))), ended),
+        DoorLet => {
+            let it = DoDoor::Let { id: CallerId::new(), may: nova_model::Rights::Asks };
+            return send(act(Act::Door(it)), ended);
+        }
+        DoorNo => return send(act(Act::Door(DoDoor::No { id: CallerId::new() })), missing),
+        DoorMay => {
+            let it = DoDoor::May { id: CallerId::new(), may: nova_model::Rights::Asks };
+            return send(act(Act::Door(it)), ended);
+        }
+        DoorEnd => return send(act(Act::Door(DoDoor::End { id: CallerId::new() })), missing),
         Pin => desk.pin(thread(), true),
         Pick => return send(act(Act::Pick { id: work.thread, pick: fine() }), None),
         Switch => return send(act(Act::Switch { thing: work.thread, pick: fine() }), None),
@@ -289,8 +301,9 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(get(Get::Shelve { on, name: "Studio".into(), pieces: vec![] }), None);
         }
         MailLook | MailTalk | MailWhole | MailPlace | MailCopy | MailTells | MailMoved | MailBack | MailUndo
-        | MailFacts | MailForget | MailTold | MailWorth | MailReads | MailNow | MailToNew | MailToSeen | MailToDone
-        | MailToLater | MailToTopic | MailFromMessages | MailFromOn | MailFromAgents | MailFromAsks => {
+        | MailFacts | MailForget | MailTold | MailUnlearn | MailGiven | MailWorth | MailReads | MailNow | MailToNew
+        | MailToSeen | MailToDone | MailToLater | MailToTopic | MailFromMessages | MailFromOn | MailFromAgents
+        | MailFromAsks => {
             // Of what is not there nothing is done, and nobody is told that it went wrong.
             let to = |does| AskBrain::Do { talks: vec![1], does, how: brain::How::default() };
             let from = |key: &str, does| AskBrain::Feed { key: key.into(), does };
@@ -307,6 +320,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 MailFacts => AskBrain::Facts,
                 MailForget => AskBrain::Forget(1),
                 MailTold => AskBrain::Told(1),
+                MailUnlearn => AskBrain::Unlearn(1),
+                MailGiven => AskBrain::Given(1),
                 MailWorth => AskBrain::Worth { talk: 1, worth: false, always: true },
                 MailReads => AskBrain::Reads(None),
                 MailNow => AskBrain::Now,
@@ -732,6 +747,25 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             if actor.presses[before..] != [(home, Stop)] {
                 return Err(issue("press", format!("{verb:?} did not reach its host link")));
             }
+            return Ok(Receipt::Window);
+        }
+        // No letter lies in these shops. The place shows and goes again, and nothing in it may be taken for one.
+        InboxSent | InboxOlder | InboxSettled => {
+            let shows = |actor: &mut Player| actor.inbox.view(&actor.desk).is_some_and(|it| it["sent"].is_object());
+            let press = |actor: &mut Player, it| finger::press(actor, &it).is_some();
+            if !press(actor, json!({"action":"sent", "on":true})) || !shows(actor) {
+                return Err(issue("press", "what was sent does not show on the phone"));
+            }
+            if verb == InboxOlder && !press(actor, json!({"action":"older"})) {
+                return Err(issue("press", "the phone shows no more of what was sent"));
+            }
+            if verb == InboxSettled && press(actor, json!({"action":"settled", "talk":"1"})) {
+                return Err(issue("press", "the phone settled a letter that is not there"));
+            }
+            if !press(actor, json!({"action":"sent", "on":false})) || shows(actor) {
+                return Err(issue("press", "what was sent stays on the phone"));
+            }
+            actor.flush("")?;
             return Ok(Receipt::Window);
         }
         InboxTurn | InboxPress | InboxReply | InboxTicked | InboxUndo => {

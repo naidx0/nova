@@ -168,7 +168,7 @@ impl Helper {
             _ if self.asks || self.waits() => Fares::Needs,
             (None, Some((_, Some(from)))) if self.heard.is_some() && now >= from => Fares::Quiet,
             (None, Some((stands, _))) => stands,
-            (Some(_), Some((stands @ Fares::Stopped { .. }, _))) => stands,
+            (Some(_), Some((stands @ (Fares::Stopped { .. } | Fares::Aside), _))) => stands,
             (Some(_), _) if self.failed => Fares::Stopped { failed: true },
             (Some(_), _) => Fares::Done,
             // No session of its own: only its call is known.
@@ -369,6 +369,8 @@ pub(crate) struct Chat {
     pub holds: Option<ItemId>,
     /// How its agent hears what is said to it now.
     pub hears: Hears,
+    /// What its program said of the calls whose helpers are set aside.
+    aside: HashMap<ItemId, (CallState, String)>,
     /// How the person put what waits, and what is being changed of it.
     waiting: nova_model::Waiting,
     /// The places of all that the person said and nobody has read, also behind a turn that is over.
@@ -464,9 +466,10 @@ fn of_routine(item: &Item) -> Option<(ThingId, &nova_model::tools::Set)> {
     Some((did.thing?, set))
 }
 
-/// A helper that the person stopped: nothing went wrong, and it is not done.
+/// A helper that the person stopped or goes on without: nothing went wrong, and it is not done.
 pub(crate) fn was_stopped(call: &Call) -> bool {
-    call.state == CallState::CutOff && [nova_model::STOPPED, nova_model::LEFT_OFF].contains(&&*call.result)
+    call.state == CallState::CutOff
+        && [nova_model::STOPPED, nova_model::LEFT_OFF, words::ASIDE].contains(&&*call.result)
 }
 
 /// The agent wrote a plan. That is said at the box, and here only among the steps that one opens.
@@ -832,6 +835,14 @@ impl Chat {
                 self.splices.push(Splice { at, gone: 1, new: 1 });
             }
         }
+    }
+
+    /// Whether the person pressed here that this helper is to go on. Its session sends another one then.
+    pub fn told_to_start(&self, helper: &str) -> bool {
+        self.items.iter().chain(self.typed.iter().map(|it| &it.item)).any(|it| {
+            matches!(&it.body, Body::Said(said) if said.sent != Sent::TakenBack
+                && said.files.iter().any(|it| it == helper) && nova_model::own_words(&said.text).is_empty())
+        })
     }
 
     /// What was typed here and is not on the host yet.
@@ -1975,6 +1986,7 @@ impl Chat {
                 let took = |i: &Item| if let Body::Call(call) = &i.body { call.took.unwrap_or(0) } else { 0 };
                 let (began, ended) = (all.iter().map(|i| i.at).min(), all.iter().map(|i| i.at + took(i)).max());
                 let ends = Ends::of(all.iter().map(|i| match &i.body {
+                    Body::Call(call) if call.result == words::ASIDE => (Fares::Aside, true),
                     Body::Call(call) if was_stopped(call) => (Fares::Stopped { failed: false }, true),
                     _ if went_wrong(i) => (Fares::Stopped { failed: true }, true),
                     _ => (Fares::Done, true),
@@ -2297,6 +2309,31 @@ impl Chat {
         };
         let held = held();
         self.held = held.map(|it| self.held.filter(|was| was.0 == it.0).unwrap_or(it));
+    }
+
+    /// These did not get to their end, and that is decided: their calls are neither done nor failed from now on, in every line
+    /// and every count of this talk. One that works again has back what its program said.
+    pub(crate) fn sets_aside(&mut self, who: &BTreeSet<ThingId>) {
+        if who.is_empty() && self.aside.is_empty() {
+            return;
+        }
+        let mut dirty = vec![];
+        for item in self.items.iter_mut() {
+            let Body::Call(call) = &mut item.body else { continue };
+            let Some(helper) = call.helper else { continue };
+            let is = call.result == words::ASIDE;
+            if !who.contains(&helper) {
+                if let Some(was) = self.aside.remove(&item.id).filter(|_| is) {
+                    (call.state, call.result) = was;
+                    dirty.push(item.n);
+                }
+            } else if !is && call.state != CallState::Running {
+                let result = std::mem::replace(&mut call.result, words::ASIDE.into());
+                self.aside.insert(item.id, (std::mem::replace(&mut call.state, CallState::CutOff), result));
+                dirty.push(item.n);
+            }
+        }
+        dirty.into_iter().for_each(|n| self.refresh(n, n, &[n], &[]));
     }
 
     /// Every row that says when it is read is another one when that is.
@@ -2678,6 +2715,7 @@ mod tests {
             sent,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     }
 

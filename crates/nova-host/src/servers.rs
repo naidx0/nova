@@ -18,7 +18,7 @@ use crate::{
     Host,
     acts::Then,
     decisions::{self, Which, clean, offers_mail},
-    foreign, health, loops, rooms, tools,
+    door, foreign, health, loops, rooms, tools,
 };
 pub(crate) use nova_keys::NO_ROOM as NO_STORE;
 use nova_mcp::client::{self, Client, Fault};
@@ -279,9 +279,12 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
 }
 
 /// Whether the agent of this thread may use it. Not where others are in the room: it reaches what is the owner's, and
-/// words of a guest come in many ways. And not the person's own letters and talks while they say no.
+/// words of a guest come in many ways. For the same reason not where another program stands behind it. And not the
+/// person's own letters and talks while they say no.
 fn may(w: &Write, thing: ThingId, it: &Server) -> Result<bool> {
-    Ok(w.thing(thing)?.is_some_and(|t| enabled(it, t.workspace)) && rooms::table(w, thing)?.is_none())
+    Ok(w.thing(thing)?.is_some_and(|t| enabled(it, t.workspace))
+        && rooms::table(w, thing)?.is_none()
+        && door::behind(w, thing)?.is_none())
 }
 
 pub(crate) fn enabled(it: &Server, space: WorkspaceId) -> bool {

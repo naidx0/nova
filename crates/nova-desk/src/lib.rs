@@ -19,6 +19,7 @@ mod chat;
 pub mod connected;
 mod control;
 mod does;
+pub mod door;
 mod drafts;
 mod eight;
 mod errands;
@@ -353,6 +354,8 @@ pub(crate) struct Host {
     there: bool,
     pub agents: Vec<AgentInfo>,
     pub devices: Vec<Device>,
+    /// The door for other programs there. Nothing until it said so, or it is from before there was one.
+    pub door: Option<nova_model::door::Door>,
     rights: Option<Rights>,
     /// The last press on them, until it is done.
     lets: Option<health::Lets>,
@@ -526,6 +529,8 @@ pub struct Desk {
     /// What was removed of those that wait, the last one last, and whether it is to come back once its agent has given it
     /// back.
     removed: Vec<(ThingId, ItemId, waits::Undo)>,
+    /// The message whose late words went last.
+    late: HashMap<ThingId, ItemId>,
     chats: Vec<Chat>,
     /// The files of projects, or of the folder in which one works for them, and when they were asked for.
     names: HashMap<(WorkspaceId, Option<String>), (Ms, Arc<Files>)>,
@@ -581,14 +586,10 @@ pub struct Desk {
     going_on: Option<holds::GoesOn>,
     /// The main agent's talk lies over the window, whatever is in front.
     reached: Option<ThingId>,
-    /// One who helps, and the person reads its last steps without going there.
-    peeked: Option<ThingId>,
     folds: folds::Folds,
     eight: eight::Eight,
     /// Of each session whom of its helpers the person looks at below the list of them.
     looks: HashMap<ThingId, ThingId>,
-    /// And whose talk the window draws there. A pane can be too low for it, and then nobody has seen it.
-    draws: HashMap<ThingId, ThingId>,
     /// When somebody last looked at Nova's talk, and from when to when nobody did before they came back.
     looked: Ms,
     back: Option<(Ms, Ms)>,
@@ -971,6 +972,10 @@ impl Desk {
                     self.tell(at, Up::Soon(Some(soon)));
                 }
             }
+            Down::Door(door) => {
+                self.hosts[h].door = Some(door);
+                self.show(Show::Control);
+            }
             Down::Devices(all) => {
                 self.hosts[h].devices = all;
                 self.show(Show::Control);
@@ -1287,7 +1292,8 @@ impl Desk {
         }
         match (old.map(|r| r.row), row) {
             (Some(Said::Thing(a)), Some(Said::Thing(b))) => {
-                let order = (a.touched, a.settled, a.pinned, a.from) != (b.touched, b.settled, b.pinned, b.from);
+                let order = (a.touched, a.settled, a.settled_at, a.pinned, a.from)
+                    != (b.touched, b.settled, b.settled_at, b.pinned, b.from);
                 // Even a rename alone can change the initials and the ends of similar names in the list.
                 let place = (a.workspace, &a.group, &a.name) != (b.workspace, &b.group, &b.name);
                 // Whether it waits for a place, and whether what it changed waits for the person.
@@ -1315,7 +1321,8 @@ impl Desk {
                     chat.called(|id| (id == thing).then(|| b.name.clone()));
                 }
                 if let Some(of) = b.from.filter(|_| {
-                    (&a.line, a.touched, stands(&a), a.without) != (&b.line, b.touched, stands(&b), b.without)
+                    (&a.line, a.touched, stands(&a), a.without, a.settled)
+                        != (&b.line, b.touched, stands(&b), b.without, b.settled)
                         && b.is_thread()
                 }) {
                     // Whom it helps says what the newest of them does.
@@ -1743,27 +1750,6 @@ impl Desk {
         self.go(View::Thing(nova));
     }
 
-    /// Its last steps are read somewhere else than on its page, or no longer.
-    pub fn peek(&mut self, helper: Option<ThingId>) {
-        self.stale |= self.peeked != helper;
-        self.peeked = helper;
-    }
-
-    /// What it read and ran and said, one line each, the last one at the end.
-    pub fn steps_of(&self, helper: ThingId) -> Vec<String> {
-        let line = |it: &nova_model::Item| match &it.body {
-            Body::Call(call) => Some(words::line(call)),
-            Body::Words { text, .. } => {
-                Some(nova_model::clip(&nova_model::plain_line(text), nova_model::LINE)).filter(|it| !it.is_empty())
-            }
-            _ => None,
-        };
-        let mut all: Vec<_> =
-            self.chat(helper).into_iter().flat_map(|it| it.newest().filter_map(line).take(PAGE as usize)).collect();
-        all.reverse();
-        all
-    }
-
     /// Its talk lies over the window, or no longer. While it does the person sees it, as if it stood in a pane.
     pub fn reach(&mut self, open: bool) {
         self.reached = if open { self.nova() } else { None };
@@ -1787,7 +1773,8 @@ impl Desk {
     /// Everything that is in front of the person.
     fn in_sight(&self) -> Vec<View> {
         let mut all = self.places.in_front();
-        let more: Vec<_> = self.reached.map(View::Thing).into_iter().chain(self.helpers_drawn()).collect();
+        let more: Vec<_> =
+            self.reached.map(View::Thing).into_iter().chain(self.helpers_in_front().map(View::Thing)).collect();
         all.extend(more.into_iter().filter(|it| !self.places.in_front().contains(it)));
         all
     }
@@ -2842,7 +2829,10 @@ impl Desk {
             let thing = self.chats[at].thing;
             let works = self.thing(thing).is_some_and(|it| it.busy() && !it.waits && !it.inside);
             let can = if works { self.can_at_work(thing) } else { None };
+            let aside = |t: &&Thing| t.inside && t.from == Some(thing) && t.stands(Ms::MIN) == Fares::Aside;
+            let aside = self.rows.kin(thing).filter(aside).map(|t| t.id).collect();
             let chat = &mut self.chats[at];
+            chat.sets_aside(&aside);
             chat.holds_up(works, self.now);
             let after = chat.held.filter(|(_, since)| since + MOVES <= self.now).map(|it| it.0);
             chat.hears(chat::Hears { can, after });
@@ -3038,7 +3028,7 @@ impl Desk {
                 .filter(|t| for_it(t) && (now(t) || rests_here(t)) || (for_it(t) || t.id == thing) && waits(t))
                 .map(one),
         );
-        let decided = |t: &Thing| matches!(t.fares(Ms::MIN), Fares::Stopped { .. }) && !t.undecided();
+        let decided = |t: &Thing| t.stands(Ms::MIN) == Fares::Aside;
         all.retain(|it| it.thing.filter(|id| *id != thing).and_then(|id| self.thing(id)).is_none_or(|t| !decided(t)));
         let asking = self.helpers_asking(thing);
         for (place, it) in all.iter_mut().enumerate() {
@@ -3109,6 +3099,11 @@ impl Desk {
         let first =
             self.rows.kin(thing).filter(asks).filter_map(|t| Some((self.open_asks(t.id).next()?.0, t.id))).min();
         first.map_or(thing, |it| it.1)
+    }
+
+    /// It helped, did not get to its end, and that is decided.
+    pub fn is_set_aside(&self, id: ThingId) -> bool {
+        self.thing(id).is_some_and(|t| t.is_thread() && t.stands(Ms::MIN) == Fares::Aside)
     }
 
     /// Everybody whom this session ever sent, in that order, so that nobody changes place while one reads.
@@ -3207,9 +3202,12 @@ impl Desk {
             it.part = hops::part_of(t).unwrap_or_default().into();
             it.on = self.far_from_sender(t);
             it.who = self.who(t);
-            it.stands = Some((t.fares(Ms::MIN), t.quiet_from()));
-            if let Fares::Stopped { failed } = t.fares(Ms::MIN) {
-                it.failed = failed;
+            let stands = t.stands(Ms::MIN);
+            it.stands = Some((stands, t.quiet_from()));
+            match stands {
+                Fares::Stopped { failed } => it.failed = failed,
+                Fares::Aside => it.failed = false,
+                _ => {}
             }
             it.heard = t.did.or(Some(if t.inside { t.touched } else { t.times.heard })).filter(|at| *at > 0);
         }
@@ -3224,9 +3222,6 @@ impl Desk {
     /// The same with anything that can stand there.
     pub fn view_beside(&mut self, from: ThingId, view: View) {
         self.stale = true;
-        if view == View::Helpers(from) && self.places.tab_of(view).is_none() {
-            self.begins_to_look(from);
-        }
         if self.apart.is_none() && self.places.tab_of(view).is_none() {
             self.stand_beside(from, view, true);
         }
@@ -3552,7 +3547,10 @@ impl Desk {
     pub(crate) fn keep_slip(&mut self, about: Uuid, now: bool) {
         self.typing.remove(&about);
         let slip = self.slips.get(&about).cloned();
-        let edit = self.untold(ThingId(about)).cloned();
+        let edit = self.untold(ThingId(about)).cloned().map(|mut it| {
+            it.chosen = self.chosen_in(ThingId(about), it.item, &it.words.text);
+            it
+        });
         let kept = slip.and_then(|mut slip| {
             slip.acts.retain(|s| !s.done && !acts::passes(&s.act));
             slip.edit = edit;
@@ -3690,14 +3688,7 @@ impl Desk {
     fn look_at(&mut self) {
         let mut near: Vec<ThingId> = self.in_sight().into_iter().filter_map(View::thing).collect();
         let front = near.len();
-        near.extend(
-            self.list
-                .asks()
-                .chain(self.peeked)
-                .chain(self.helpers_looked_at())
-                .filter(|t| !near.contains(t))
-                .collect::<Vec<_>>(),
-        );
+        near.extend(self.list.asks().filter(|t| !near.contains(t)).collect::<Vec<_>>());
         // Removing each question from the front and appending it moves the whole list once per question.
         let mut order: HashMap<_, _> = near.iter().enumerate().map(|(i, &id)| (id, (i, None))).collect();
         for at in 0..self.chats.len() {

@@ -512,6 +512,8 @@ fn head(
     let file = files::of(nova, view);
     let shuts = if tools.is_empty() { "Close the pane" } else { HIDES };
     let floats = !several && alone(nova, pane);
+    // The talk of one who helps has its own arrow, to the list of them. One is enough.
+    let listed = matches!(view, View::Helpers(of) if nova.desk.looked_at(of).is_some());
     let web = tools.is_empty() && (file.is_some() || pages::has_line(nova, view));
     // Changes say themselves what they are, and what there is to do stands where it is done.
     let change = if let View::Changes(it) = view { tools.is_empty().then_some(it) } else { None };
@@ -561,7 +563,7 @@ fn head(
                 float::asks(doc, ev, move |n, at| more(n, id, at));
             }
         }}>
-            for other in behind.iter().filter(|it| !is_talk || !its(it)), key = other.id {
+            for other in behind.iter().filter(|it| !listed && (!is_talk || !its(it))), key = other.id {
                 <div class="other-place">{|doc: &mut Document, at| to_other(doc, at, nova, other)}</div>
             }
             if let Some(it) = change {
@@ -693,12 +695,23 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
             }));
     let (larger, fills) = if full { (Icon::Smaller, "Back to its place") } else { (Icon::Larger, "Fill the room") };
     let shared = thing.is_some_and(|it| rooms::of(nova, it).is_some());
-    let people = thing.filter(|it| shared || rooms::invites(nova, *it) && talks(nova, *it));
+    let people = thing.filter(|it| shared || rooms::local_session(nova, *it) && talks(nova, *it));
     // What it is, where it stands, and what ends it: three kinds of things, each by itself.
     let its = [
         thing.map(|it| item(Icon::Pencil, "Rename", move |n| change::name(n, Named::Session(it)))),
         people.map(|it| {
-            item(Icon::Users, if shared { "People in it" } else { "Invite somebody" }, move |n| rooms::open(n, it))
+            let line =
+                item(Icon::Users, if shared { "People in it" } else { "Invite somebody" }, move |n| rooms::open(n, it));
+            if shared || rooms::invites(nova, it) {
+                line
+            } else {
+                let why = if nova.desk.tells_own(it).is_some() {
+                    "Shares personal instructions"
+                } else {
+                    "Can leave the folder"
+                };
+                line.sub(why).disabled(true)
+            }
         }),
         view.and_then(|view| rooms::could_share(nova, view)).map(|(room, what)| {
             let names = rooms::of(nova, room).map_or(String::new(), rooms::names);

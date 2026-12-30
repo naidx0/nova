@@ -20,7 +20,7 @@ mod trial;
 mod update;
 mod version;
 
-pub use home::{Brought, HANDED, Home, OLDER, Only, SHADERS, Start, went_back};
+pub use home::{Brought, Counts, HANDED, Home, OLDER, Only, SHADERS, Start, went_back};
 pub use net::get;
 pub use places::Places;
 pub use system::{PROGRAM, exe, known_as, made, runs_on};

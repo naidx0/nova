@@ -716,6 +716,7 @@ fn not_sent(w: &mut Write, mut item: Item, pick: &Pick, why: &Why) -> Result<()>
     (item.run, item.stands) = (Some(run), None);
     tools::helper_order(w, &item)?;
     w.put_item(item.clone())?;
+    rooms::asks(w, thing, true)?;
     w.set_turn(thing, Some(&Turn { run, agent: pick.agent.clone(), at: w.now }))?;
     let (resume, knows) = w.talk(thing, &pick.agent)?;
     let ended = Ended { why: why.clone(), took: 0, goes_on: goes_on.then_some(item.id), ..Ended::default() };
@@ -849,7 +850,16 @@ pub fn hands_over(w: &mut Write, thing: ThingId, who: &Pick) -> Result<acts::The
         Some(item) => item,
         None => {
             let (by, text, pick) = (Who::Agent(thing), nova_model::TAKES_OVER.into(), Some(who.clone()));
-            let said = Said { by, text, files: vec![], pick, sent: Sent::Waiting, answers: vec![], left_out: false };
+            let said = Said {
+                by,
+                text,
+                files: vec![],
+                pick,
+                sent: Sent::Waiting,
+                answers: vec![],
+                left_out: false,
+                chosen: vec![],
+            };
             w.add(thing, ItemId::new(), None, Body::Said(said))?
         }
     };
@@ -1335,7 +1345,7 @@ impl Worker {
                     nova_model::passes_on(&said.text).filter(|(names, _)| any(names, false) && !any(names, true));
                 let about = told.map(|(names, text)| nova_model::for_helpers(&names, false, text));
                 if let Some(text) = about {
-                    said.text = text;
+                    said.becomes(text);
                     item.body = Body::Said(said.clone());
                     w.put_item(item.clone())?;
                     // put_item assigns the revision to the stored copy.
@@ -2096,9 +2106,9 @@ impl Worker {
 
     /// What stands before a message because of the skills in it, and its files.
     fn goes_along(&self, said: &Said) -> (String, Vec<PathBuf>) {
-        // A guest calls none, and neither does what somebody else is quoted with.
+        // A guest or another program calls none, and neither does what somebody else is quoted with.
         let own: Vec<_> = said.text.lines().filter(|it| !it.trim_start().starts_with('>')).collect();
-        let own = if matches!(said.by, Who::Person(_)) { String::new() } else { own.join("\n") };
+        let own = if matches!(said.by, Who::Person(_) | Who::Caller(_)) { String::new() } else { own.join("\n") };
         let skills = self.live.as_ref().map(|it| skills::asked_for(&it.skills, &own)).unwrap_or_default();
         (skills, said.files.iter().filter(|it| !it.starts_with(NAMED)).map(Into::into).collect())
     }
@@ -2285,7 +2295,7 @@ impl Worker {
                             let run = t.message.filter(|_| says).map_or(t.run, |it| it.1);
                             let stops = matches!(tell, Tell::Stop)
                                 || matches!(&tell, Tell::Answer { key, .. } if key == nova_agents::END_PROGRAM);
-                            let goes = host.goes(self.thing, attempt, run, stops, || {
+                            let goes = host.goes(self.thing, attempt.map(|it| (it, live.rights)), run, stops, || {
                                 if let (Tell::Steer { key, .. }, Some(attempt)) = (&tell, attempt) {
                                     live.steering.insert(key.clone(), Steering { attempt, run: t.run, until: None, back: false, now: false, helper: false });
                                 }
@@ -3303,7 +3313,7 @@ impl Worker {
         if live.steering.contains_key(&key) {
             return false;
         }
-        host.goes(self.thing, Some(attempt), run, false, || {
+        host.goes(self.thing, Some((attempt, live.rights)), run, false, || {
             let steering = Steering { attempt, run, until: None, back: false, now: false, helper: true };
             live.steering.insert(key.clone(), steering);
             room.send(Tell::ToHelper { key, part, text: text.to_owned() });
@@ -3450,7 +3460,7 @@ impl Host {
     fn goes(
         self: &Arc<Self>,
         thing: ThingId,
-        attempt: Option<Attempt>,
+        attempt: Option<(Attempt, Rights)>,
         run: RunId,
         stop: bool,
         send: impl FnOnce(),
@@ -3460,8 +3470,13 @@ impl Host {
             if w.thing(thing)?.is_none() || (!stop && stopping(w, run)?) {
                 return Ok(false);
             }
-            let Some(Attempt { id: item, rev }) = attempt else { return Ok(true) };
+            let Some((Attempt { id: item, rev }, has)) = attempt else { return Ok(true) };
             let Some(message) = w.item(item)?.filter(|it| it.rev == rev) else { return Ok(false) };
+            if matches!(&message.body, Body::Said(it) if matches!(it.by, Who::Caller(_)))
+                && !self.counts(w, thing, has)?
+            {
+                return Ok(false);
+            }
             if !claim(w, message, run, true)? {
                 return Ok(false);
             }
@@ -3475,6 +3490,16 @@ impl Host {
             }
         })
         .unwrap_or(false)
+    }
+
+    /// Whether the program that has the turn was started with the rights that count now. Another program on this computer
+    /// says nothing into one that was started with others: its words wait for the next turn.
+    fn counts(&self, w: &Write, thing: ThingId, has: Rights) -> Result<bool> {
+        let Some(turn) = w.turn(thing)? else { return Ok(false) };
+        let (name, _) = of_account(&turn.agent);
+        let Some(agent) = self.agents.iter().find(|it| it.name() == name) else { return Ok(false) };
+        let guarded = rooms::table(w, thing)?.is_some() || routines::alone(w, thing)?;
+        Ok(nova_agents::told(&**agent, health::rights_with(w, thing, Some(name))?, guarded) == has)
     }
 
     fn shows(&self, thing: ThingId) -> bool {

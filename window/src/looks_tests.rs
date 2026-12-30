@@ -8,7 +8,7 @@ use stencil_ui::{InputEvent, Key, Modifiers};
 use crate::start::{first_ground, page_ground};
 use crate::tests::Screen;
 
-fn wears(s: &mut Screen, ground: Ground) {
+pub fn wears(s: &mut Screen, ground: Ground) {
     assert!(s.window.nova.act(|d| d.set("frame", ground.key())));
     s.run(400.0);
     assert_eq!(s.window.nova.desk.ground(), ground);
@@ -451,6 +451,7 @@ fn talk() -> Screen {
             sent: nova_model::Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     let call = Call {

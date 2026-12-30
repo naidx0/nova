@@ -9,6 +9,10 @@ for n, job in enumerate(json.loads(os.environ["JOBS"])):
         # With one artifact alone the folder is not named after it.
         log = pathlib.Path("logs/log.txt")
     text = log.read_text(errors="replace") if log.exists() else ""
+    if job["what"] == "start":
+        said = re.search(r"^middle, ms from .*?(?=^marks in the profile|\Z)", text, re.M | re.S)
+        print(f"- {job['name']} `{job['only']}`\n\n```\n{(said[0] if said else text[-1500:]).strip()[:6000]}\n```")
+        continue
     total = re.findall(r"Summary \[.*", text)
     print(f"- {job['name']} `{job['only'][:200]}`: {total[-1] if total else 'no test ran'}")
     # Each red stands there twice: as it happened, and again below the summary.

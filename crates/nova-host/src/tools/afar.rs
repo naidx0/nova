@@ -388,14 +388,14 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
             ToDo::Rights { rights, .. } => old = rights > far.rights,
             ToDo::Act(act) => match *act {
                 Act::Say { .. } => goes |= !left.contains(&id),
-                Act::Settle { settled, .. } => row.settle(settled),
+                Act::Settle { settled, at, .. } => row.pressed(settled, Thing::pressed_at(at, w.now)),
                 _ => {}
             },
             _ => {}
         }
     }
     if far.along {
-        row.settle(mine.settled);
+        (row.settled, row.settled_at) = (mine.settled, mine.settled_at);
     }
     if goes {
         if !row.busy() {
@@ -534,6 +534,7 @@ pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String]
             sent: Sent::Waiting,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         };
         plans::told(w, to.id, item, &said)?
     } else {
@@ -1238,7 +1239,7 @@ fn goes_along(w: &mut Write) -> Result<()> {
         }
         it.along = away;
         w.keep(FAR, id, Some(&it))?;
-        wants(w, it.on.host.id, thing, ToDo::Act(Box::new(Act::Settle { id: thing, settled: away })))?;
+        wants(w, it.on.host.id, thing, ToDo::Act(Box::new(Act::Settle { id: thing, settled: away, at: None })))?;
     }
     Ok(())
 }

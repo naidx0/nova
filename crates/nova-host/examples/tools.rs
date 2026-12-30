@@ -159,7 +159,8 @@ impl Place {
 
     async fn tell(&mut self, thing: ThingId, text: &str) {
         let (files, pick) = (vec![], Some(self.pick.clone()));
-        let act = Act::Say { thing, item: ItemId::new(), text: text.into(), files, pick, how: How::Next };
+        let act =
+            Act::Say { thing, item: ItemId::new(), text: text.into(), files, pick, how: How::Next, chosen: vec![] };
         self.w.ok(act).await;
     }
 
@@ -906,7 +907,7 @@ async fn learns(p: &mut Place, data: &Path, part: usize) -> (bool, String) {
     p.w = Window::open(data);
     let began = Instant::now();
     for id in things.clone() {
-        p.w.ok(Act::Settle { id, settled: true }).await;
+        p.w.ok(Act::Settle { id, settled: true, at: None }).await;
     }
     done(p, data).await;
     let took = began.elapsed().as_secs();

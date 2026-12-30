@@ -551,10 +551,10 @@ async fn it_asks_here_and_is_put_away_with_its_parent() {
     near.does(Act::Answer { ask, answer: Answer::Allow }).await;
     near.until_said("Went on").await;
     until_row(&mut near, there, "it rests", |it| !it.busy()).await;
-    near.does(Act::Settle { id: it.boss, settled: true }).await;
+    near.does(Act::Settle { id: it.boss, settled: true, at: None }).await;
     until_row(&mut far, there, "put away there", |it| it.settled).await;
     // Here it is away under it, as every helper is, and it comes back with it.
-    near.does(Act::Settle { id: it.boss, settled: false }).await;
+    near.does(Act::Settle { id: it.boss, settled: false, at: None }).await;
     until_row(&mut far, there, "back there", |it| !it.settled).await;
 }
 

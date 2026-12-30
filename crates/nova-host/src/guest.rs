@@ -31,6 +31,8 @@ pub struct Guest {
     named: HashSet<ThingId>,
     /// They go by themselves, so there is time for a last answer.
     leaves: bool,
+    /// What they can call behind `@`.
+    there: rooms::There,
     /// The terminals that are in the room for them.
     terminals: Vec<ThingId>,
     /// Those that were, until their window knows that they are not, and until the terminal does.
@@ -93,16 +95,17 @@ fn names(w: &Write, grant: &Grant) -> nova_store::Result<HashSet<ThingId>> {
 
 /// Lets a guest in, when the invitation is good.
 pub fn enter(host: &Arc<Host>, id: PersonId, shut: Shut) -> Option<Guest> {
-    let ((grant, owner), named, terminals) = host
+    let ((grant, owner), named, terminals, there) = host
         .write(Keep::Disk, |w| {
             let came = rooms::enters(w, id)?;
             let Some((grant, owner)) = came else { return Ok(None) };
             let terminals = rooms::terminals(w, &grant)?;
             let named = names(w, &grant)?;
-            Ok(Some(((grant, owner), named, terminals)))
+            let there = rooms::there(w, &grant)?;
+            Ok(Some(((grant, owner), named, terminals, there)))
         })
         .ok()??;
-    Some(Guest { id, grant, owner, named, leaves: false, terminals, gone: vec![], closed: vec![], rev: 0, shut })
+    Some(Guest { id, grant, owner, named, leaves: false, there, terminals, gone: vec![], closed: vec![], rev: 0, shut })
 }
 
 /// The few requests that may enter the usual handlers. Answer the others here.
@@ -150,10 +153,16 @@ pub fn look_again(core: &mut Core) {
         let Some(guest) = &mut window.guest else { continue };
         let now = store.write(Keep::Soon, |w| {
             let Some(grant) = rooms::grant(w, guest.id)? else { return Ok(None) };
-            Ok(Some((grant.owner(w)?, names(w, &grant)?, rooms::terminals(w, &grant)?, grant)))
+            Ok(Some((
+                grant.owner(w)?,
+                names(w, &grant)?,
+                rooms::terminals(w, &grant)?,
+                rooms::there(w, &grant)?,
+                grant,
+            )))
         });
         match now {
-            Ok((Some((owner, named, terminals, grant)), _)) => {
+            Ok((Some((owner, named, terminals, there, grant)), _)) => {
                 for id in guest.grant.sessions().filter(|id| grant.cutoff(*id).is_none()) {
                     window.open.remove(&id);
                     guest.gone.push(id);
@@ -161,7 +170,7 @@ pub fn look_again(core: &mut Core) {
                 let over: Vec<_> = guest.terminals.iter().filter(|t| !terminals.contains(t)).copied().collect();
                 guest.gone.extend(&over);
                 guest.closed.extend(over);
-                guest.terminals = terminals;
+                (guest.terminals, guest.there) = (terminals, there);
                 (guest.grant, guest.owner, guest.named) = (grant, owner, named);
             }
             // Also when it cannot be read: not known is no.
@@ -243,6 +252,8 @@ impl Guest {
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     t.only = None;
+                    // When the owner put it away, and which of their programs began it.
+                    (t.settled_at, t.caller) = (None, None);
                     // It can hold what came before they did, or what only the owner may answer.
                     t.line = match t.mark {
                         Mark::Working { work, .. } => match work {
@@ -271,6 +282,11 @@ impl Guest {
                 Row::Room(room) if self.grant.cutoff(room.thing).is_some() => {
                     let mut room = room.clone();
                     (room.rev, room.me, room.shared) = (rev, Some(self.id), vec![]);
+                    let (agents, open) = self.there.get(&room.thing).cloned().unwrap_or_default();
+                    (room.agents, room.open) = (Some(agents), open);
+                    for it in room.open.iter_mut().filter(|it| it.is != SharedIs::Terminal) {
+                        it.from = None;
+                    }
                     // That others see more would say that there is more.
                     for g in &mut room.guests {
                         g.see = See::FromNow;
@@ -297,12 +313,18 @@ impl Guest {
             match &mut item.body {
                 Body::Said(said) => {
                     said.files.clear();
+                    if !matches!(&said.by, Who::Person(by) if by.id == self.id) {
+                        said.chosen.clear();
+                    }
                     said.by = match &said.by {
                         Who::Me => Who::Person(self.owner.clone()),
                         Who::Person(by) if by.id == self.id => Who::Me,
                         Who::Person(by) => Who::Person(by.clone()),
                         Who::Agent(_) => {
                             Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another agent".into() })
+                        }
+                        Who::Caller(_) => {
+                            Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another program".into() })
                         }
                     };
                 }
@@ -374,6 +396,7 @@ mod tests {
             owner: Person { id: PersonId::new(), name: String::new() },
             named: HashSet::new(),
             leaves: false,
+            there: rooms::There::new(),
             terminals: vec![],
             gone: vec![],
             closed: vec![],
@@ -405,6 +428,8 @@ mod tests {
             account: Some("claude@2".into()),
             at_it: Some(pick.clone()),
             spoke: Some(CAME - 1),
+            settled_at: Some(CAME - 1),
+            caller: Some(nova_model::Caller { id: nova_model::CallerId::new(), name: "The early secret".into() }),
             ..Thing::new(id, WorkspaceId::new(), Kind::Thread { pick: Some(pick) }, "The early secret".into(), 1)
         };
         was.touched = CAME - 1;
@@ -422,11 +447,13 @@ mod tests {
             call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
             works, branch, copy, goal, lasting, nick, face, unnamed, renews, browser, differs, before, only, waiting,
+            settled_at, caller,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
         assert_eq!(space, Some(CAME));
         assert_eq!((mark, limit, made, touched, did, again), (Mark::Idle, None, CAME, CAME, None, None));
         assert_eq!((times, answers, account, at_it, spoke, fill), (Default::default(), None, None, None, None, None));
+        assert_eq!((settled_at, caller), (None, None));
         assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));

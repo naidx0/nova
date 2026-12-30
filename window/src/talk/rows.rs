@@ -17,11 +17,10 @@ use stencil_markdown::{Options, Schemes};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView};
 use stencil_ui::{Document, Event, NodeId, Tag, ui};
 
-use super::{given, passed, sees, swap, thinks};
+use super::{activity, given, passed, sees, swap, thinks};
 use crate::nova::Nova;
 use crate::over::rights;
 use crate::press::{self, hand, open, press};
-use crate::signs;
 use crate::start::Icon;
 use crate::{all, changes, clock, control, marks, reach, rooms, shown};
 
@@ -169,7 +168,7 @@ fn open_code(text: &str) -> Option<(usize, &str)> {
     }
     // A chart is one thing, however long.
     let (from, head) = open.filter(|(_, head)| {
-        !["mermaid", "canvas", "excalidraw"].iter().any(|lang| head[3..].trim().eq_ignore_ascii_case(lang))
+        !["mermaid", "canvas", "excalidraw", "page"].iter().any(|lang| head[3..].trim().eq_ignore_ascii_case(lang))
     })?;
     let mut ends = text[from..].trim_end().match_indices('\n');
     let whole = ends.clone().count() / PART * PART;
@@ -190,8 +189,19 @@ fn open_line(doc: &Document, node: NodeId) -> Option<NodeId> {
     (matches!(doc.node(at).tag(), Some(Tag::P | Tag::Li)) || doc.has_class(at, "li-t")).then_some(at)
 }
 
-/// Goes on with what this view shows, or shows this instead. `coming`: all that is here of it while more comes.
+/// Goes on with what this view shows, or shows this instead. `coming`: all that is here of it while more comes. A page that
+/// comes has one place from its first line on, and the page itself hears the rest.
 fn show(doc: &mut Document, view: &mut MarkdownHandle, text: &str, coming: Option<&str>) {
+    match coming.and_then(|_| crate::pages::tiny_on_its_way(text)) {
+        Some((until, page)) => {
+            shows(doc, view, &text[..until], coming);
+            crate::pages::tiny_so_far(doc, view.root, page);
+        }
+        None => shows(doc, view, text, coming),
+    }
+}
+
+fn shows(doc: &mut Document, view: &mut MarkdownHandle, text: &str, coming: Option<&str>) {
     #[cfg(test)]
     tests::READ.set(tests::READ.get() + text.len());
     view.set_streaming(coming.is_some());
@@ -1204,6 +1214,7 @@ fn said(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: RowId
     let from = match it.by {
         Who::Me => None,
         Who::Person(by) => Some((by.name.clone(), None)),
+        Who::Caller(by) => Some((nova_desk::door::program(&by.name), None)),
         Who::Agent(id) => Some((nova.desk.thing(*id).map_or("another agent".into(), |t| t.name.clone()), Some(*id))),
     };
     // What another agent sends can be a whole report, and what a person pastes a whole page. They come with their beginning.
@@ -1393,11 +1404,13 @@ fn rest(
         let live = about.starts_with("Sent");
         let (says, took) = about
             .rsplit_once(", ")
-            .filter(|(_, it)| !live && ![words::FAILED, words::HALTED].iter().any(|no| it.contains(no)))
+            .filter(|(_, it)| {
+                !live && ![words::FAILED, words::HALTED, words::PUT_ASIDE].iter().any(|no| it.contains(no))
+            })
             .map_or((about, None), |(says, took)| (says, Some(took)));
         return ui!(retain doc, node =>
             <button class="work-line helpers-done" class:helpers-sent={live} aria-expanded={open.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
-                <span class="helper-sign">if live { <i:{picture(nova, &kinds[0])}/> } else { {|doc: &mut Document, at| super::crew::over(doc, at, about.contains(words::FAILED), about.contains(words::HALTED))} }</span><span class="sent-says">{says}</span>if let Some(took) = took { <span class="digits sent-took">{took}</span> }<span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
+                <span class="helper-sign">if live { <i:{picture(nova, &kinds[0])}/> } else { {|doc: &mut Document, at| super::crew::over(doc, at, about.contains(words::FAILED), [words::HALTED, words::PUT_ASIDE].iter().any(|it| about.contains(it)))} }</span><span class="sent-says">{says}</span>if let Some(took) = took { <span class="digits sent-took">{took}</span> }<span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
             </button>
         );
     }
@@ -1667,7 +1680,9 @@ fn work(
 /// it took. A press goes to its talk. Without one it opens what it reported.
 fn helped(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: RowId, it: &Line) -> NodeId {
     let (to, came) = (it.to.and_then(View::thing), nova_model::plain_line(&it.out));
+    let aside = it.result == words::ASIDE;
     let came = match it.wrong {
+        _ if aside => it.result.to_owned(),
         Some(wrong) if came.is_empty() => wrong.to_owned(),
         None if came.is_empty() && !it.result.is_empty() => it.result.to_owned(),
         None if came.is_empty() && !it.live => "Done".to_owned(),
@@ -1681,9 +1696,9 @@ fn helped(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: Row
             <button class="work-line helped" class:broke={broke} aria-expanded={to.is_none().then(|| it.open.to_string())} aria-label={marks::listed(&[&it.thing, it.role, &came, it.took.as_deref().unwrap_or("")])}
                 on:click={move |doc: &mut Document, ev: &mut Event| match to {
                     None => unfold(doc, ev, thing, id),
-                    Some(to) => open(doc, move |n| n.act_then_type(|d| d.look_beside(thing, to))),
+                    Some(to) => open(doc, move |n| crate::helpers::shows(n, thing, to)),
                 }}>
-                <span class="helper-sign">if it.live { {|doc: &mut Document, at| crate::signs::works(doc, at, who)} } else { {|doc: &mut Document, at| super::crew::over(doc, at, broke, it.result == nova_model::STOPPED)} }</span>
+                <span class="helper-sign">if it.live { {|doc: &mut Document, at| crate::signs::works(doc, at, who)} } else { {|doc: &mut Document, at| super::crew::over(doc, at, broke, aside || it.result == nova_model::STOPPED)} }</span>
                 <span class="helper-name"><span class="fades">{&it.thing}</span>if !it.role.is_empty() { <span class="helper-role">{it.role}</span> }</span>
                 <span class="helper-now fades">{came}</span>
                 <span class="helper-time digits">{it.took.as_deref().unwrap_or("")}</span>
@@ -1867,11 +1882,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
         <div>
         {|doc: &mut Document, at| reach::first(doc, at, nova, thing)}
         if let Some(it) = thinks { {|doc: &mut Document, at| thinks::draw(doc, at, nova, thing, &it)} }
-        if let Some(says) = now {
-            <div class="talk-row row-answer"><div class="bubbles" role="status" aria-label={if says.is_empty() { "Nova is writing" } else { &says }}>
-                <div class="bubble typing">{|doc: &mut Document, at| signs::writes(doc, at)}if !says.is_empty() { <span class="fades">{says}</span> }</div>
-            </div></div>
-        }
+        if nova.desk.nova() == Some(thing) { {|doc: &mut Document, at| activity::draw(doc, at, now.clone())} }
         if left.is_some_and(|left| left <= 0) {
             <div class="talk-row"><p class="slow" role="status">
                 <span>{words::SLOW_STOP}</span>

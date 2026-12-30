@@ -2,13 +2,16 @@
 //! Here it becomes rows for a page that only draws. A press names the card as it was read, so it never answers another one.
 use nova_desk::{
     Button, Card, Desk, Done, Need, Notice, Press, Shows, Sign,
-    came::Id,
+    came::{FIRST, Id, MOST, One},
     notice::{self, About},
     sends,
     through::{At, Row, Then, Through},
     words,
 };
-use nova_model::{Does, Kind, Ms, ThingId};
+use nova_model::{
+    Does, Kind, Ms, ThingId,
+    brain::{DoTalk, Look, MailWay},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -47,10 +50,23 @@ enum Action {
     Halt {
         thread: ThingId,
     },
+    /// What the person sent shows, or does not any more. Nothing is asked for before that.
+    Sent {
+        on: bool,
+    },
+    /// More of it.
+    Older,
+    /// This one needs no answer.
+    Settled {
+        talk: String,
+    },
 }
 
 #[derive(Default)]
-pub struct Inbox(Through);
+pub struct Inbox {
+    through: Through,
+    sent: bool,
+}
 
 fn buttons(card: &Card) -> impl Iterator<Item = &Button> {
     card.answers.iter().chain(&card.quiets).chain(&card.own).chain(&card.opens)
@@ -105,19 +121,35 @@ fn of_talk(at: &str) -> Option<Id> {
 impl Inbox {
     /// Before each view. Gives when something here is over though nothing happens.
     pub fn turn(&mut self, d: &Desk) -> Option<Ms> {
-        self.0.turn(d)
+        let sent = if self.sent { d.came_due() } else { None };
+        self.through.turn(d).into_iter().chain(sent).min()
+    }
+
+    /// Before what the desk says goes out. What was sent is asked for again as long as it shows.
+    pub fn asks(&self, d: &mut Desk) {
+        if self.sent && d.came_due().is_some_and(|at| at <= d.now()) {
+            d.look_at_came();
+        }
+    }
+
+    /// Those that nobody answered first, the oldest on top.
+    fn sent<'a>(&self, d: &'a Desk) -> Vec<&'a One> {
+        let mut all: Vec<_> = d.came().talks().filter(|it| it.mine).collect();
+        all.sort_by_key(|it| if d.is_unanswered(it) { (false, it.at) } else { (true, -it.at) });
+        all
     }
 
     fn find(&self, d: &Desk, name: &str) -> Option<At> {
-        let away = self.0.away(d).into_iter().map(|(_, need)| At::Away(need));
-        let rows = self.0.rows(d).into_iter().filter_map(|row| if let Row::At(at) = row { Some(at) } else { None });
+        let away = self.through.away(d).into_iter().map(|(_, need)| At::Away(need));
+        let rows =
+            self.through.rows(d).into_iter().filter_map(|row| if let Row::At(at) = row { Some(at) } else { None });
         rows.chain(away).find(|at| format!("{at:?}") == name)
     }
 
     /// The card as it was read. Another one, or other words on it: nothing.
     fn read(&self, d: &Desk, at: &str, was: &str) -> Option<(At, Card)> {
         let at = self.find(d, at)?;
-        Some((at, self.0.card(d, at)?)).filter(|(_, card)| seen(card) == was)
+        Some((at, self.through.card(d, at)?)).filter(|(_, card)| seen(card) == was)
     }
 
     /// Nothing: it is no press of the Inbox, or it is not there any longer.
@@ -127,7 +159,7 @@ impl Inbox {
         Some(match action {
             Action::Turn { at } => {
                 let at = self.find(d, &at)?;
-                self.0.toggle(at);
+                self.through.toggle(at);
                 Then::Nothing
             }
             Action::Press { at, seen, button, .. } if of_talk(&at).is_some() => {
@@ -143,22 +175,38 @@ impl Inbox {
                 if final_one(d, &does) && !sure || elsewhere(d, &does) || leads(d, &does).is_some() {
                     return None;
                 }
-                self.0.press(d, &does)
+                self.through.press(d, &does)
             }
             Action::Reply { at, seen, button, text } => {
                 let (_, card) = self.read(d, &at, &seen)?;
                 let does = buttons(&card).nth(button).filter(|it| writes(&it.does))?.does.clone();
-                self.0.press(d, &does);
-                self.0.written(d, &text)
+                self.through.press(d, &does);
+                self.through.written(d, &text)
             }
             Action::Ticked { at, seen } => {
                 let (at, card) = self.read(d, &at, &seen)?;
                 let (At::Need(Need::Asks(thing)), Some(Press::Tick(ask, _))) = (at, card.press(0)) else { return None };
-                self.0.answer_ticked(d, thing, *ask)
+                self.through.answer_ticked(d, thing, *ask)
             }
             Action::Undo { just } => {
-                self.0.just(just).filter(|it| it.undo)?;
-                self.0.undo(d, just);
+                self.through.just(just).filter(|it| it.undo)?;
+                self.through.undo(d, just);
+                Then::Nothing
+            }
+            Action::Sent { on } => {
+                self.sent = on;
+                if on {
+                    d.look_for(|it| *it = Look { way: Some(MailWay::Sent), count: FIRST, ..Look::default() });
+                }
+                Then::Nothing
+            }
+            Action::Older => {
+                d.look_for(|it| it.count = (it.count + FIRST).min(MOST));
+                Then::Nothing
+            }
+            Action::Settled { talk } => {
+                let id = self.sent(d).into_iter().find(|it| it.id.to_string() == talk && d.is_unanswered(it))?.id;
+                d.do_talks(vec![id], DoTalk::Done, "");
                 Then::Nothing
             }
             Action::Halt { thread } => {
@@ -186,10 +234,10 @@ impl Inbox {
         let done: Vec<_> = d.done_lately().into_iter().filter(|it| it.0 >= d.today()).collect();
         // The same number as in the window: what holds up work, and who waits for a word of the person.
         let waits = d.needs_me();
-        let rows = self.0.rows(d).into_iter().filter_map(|row| match row {
+        let rows = self.through.rows(d).into_iter().filter_map(|row| match row {
             Row::At(at) => self.row(d, at),
             Row::Just(id) => {
-                let it = self.0.just(id)?;
+                let it = self.through.just(id)?;
                 Some(json!({"just":id, "at":format!("just {id}"), "title":it.title, "chose":it.chose, "undo":it.undo}))
             }
         });
@@ -207,10 +255,22 @@ impl Inbox {
             }
             row
         });
-        let away = self.0.away(d);
+        let away = self.through.away(d);
         let later = (!away.is_empty()).then(|| json!({"at":"later", "kind":"Later", "count":away.len()}));
         let away = away.into_iter().filter_map(|(_, need)| self.row(d, At::Away(need)));
+        let sent = self.sent.then(|| {
+            let all = self.sent(d).into_iter().map(|it| {
+                let feed = d.came().feed(&it.feed).map_or("", |it| &*it.name);
+                let to = if it.who.is_empty() { feed.to_owned() } else { format!("To {}", it.who) };
+                let url = it.url.as_ref().filter(|it| it.starts_with("https://"));
+                json!({"at":format!("sent {}", it.id), "talk":it.id.to_string(), "title":it.title, "to":to, "line":it.line,
+                    "then":it.at, "due":d.is_unanswered(it), "url":url})
+            });
+            json!({"rows":all.collect::<Vec<_>>(), "more":d.came().stream().is_some_and(|it| it.more),
+                "looks":!d.is_all_looked(), "note":d.says_of_sent()})
+        });
         Some(json!({
+            "sent":sent,
             "count":[waits, works.len(), learned.len(), done.len()],
             "rows":rows.chain(talks).chain(later).chain(away).collect::<Vec<_>>(),
             "through":(waits == 0).then(|| d.goes_on_without().into_iter().map(|it| (it.before, it.time, it.behind)).collect::<Vec<_>>()),
@@ -229,12 +289,12 @@ impl Inbox {
 
     fn row(&self, d: &Desk, at: At) -> Option<Value> {
         let name = format!("{at:?}");
-        let card = self.0.card(d, at)?;
+        let card = self.through.card(d, at)?;
         let short =
             d.short(&card).into_iter().filter_map(|it| Some((buttons(&card).position(|all| all == it)?, &it.words)));
         let mut row = json!({"at":name, "seen":seen(&card), "who":card.who, "what":card.what,
             "about":card.about, "then":card.made.filter(|_| !card.busy), "goes":card.busy, "short":short.collect::<Vec<_>>()});
-        if self.0.open() == Some(at) {
+        if self.through.open() == Some(at) {
             row["card"] = self.whole(d, &card);
         } else if let At::Need(need) = at {
             // Somebody waits with this letter, or it needs the person. What only came in stays a line.
@@ -270,10 +330,10 @@ impl Inbox {
     }
 
     fn button(&self, d: &Desk, card: &Card, n: usize, it: &Button) -> Value {
-        let ticked = if let Press::Tick(ask, n) = it.does { Some(self.0.ticks(ask).contains(&n)) } else { None };
+        let ticked = if let Press::Tick(ask, n) = it.does { Some(self.through.ticks(ask).contains(&n)) } else { None };
         // The words that stand there when one begins to write, and what the button under them is called.
         let begins = match it.does {
-            Press::Write(id) => Some((self.0.words(d, id), d.decision(id).map(sends).unwrap_or_default())),
+            Press::Write(id) => Some((self.through.words(d, id), d.decision(id).map(sends).unwrap_or_default())),
             Press::Own(..) => Some((String::new(), "Answer".into())),
             _ => None,
         };

@@ -14,7 +14,7 @@ use nova_mcp::mailbox::{BRINGS, MARKS as MARKS_MAIL, PLACE, WHOLE_TALK, looked_f
 use nova_model::{
     Body, Decided, DecisionId, Does, Down, Gone, HostId, ItemId, MAIL, Ms, No, NoCode, Pick, Row, Sent, Server,
     ThingId, What, Who,
-    brain::{AskBrain, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, Talk, Which},
+    brain::{AskBrain, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, MailWay, Talk, Which},
     health::{QUARTER, Spending, Tokens, Used},
     servers::{Login, Works},
     tools::{Did, Sorted},
@@ -33,6 +33,7 @@ use std::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicI64, Ordering::Relaxed},
     },
+    time::{Duration, Instant},
 };
 use tokio::{sync::Notify, task::spawn_blocking, time::timeout};
 use uuid::Uuid;
@@ -49,8 +50,8 @@ const PACKS: usize = 40;
 const ITEMS: u32 = 500;
 const WORDS: usize = 4 << 10;
 const MANY: usize = 5_000;
-/// What another computer keeps of this one: so many talks that are open and that are put off, of each so many of the last
-/// messages, and so many bytes of words.
+/// What another computer keeps of this one: so many talks that are open, as many that were sent, those that are put off, of
+/// each so many of the last messages, and so many bytes of words. What was sent has its own bytes: it takes none from the rest.
 const COPIES: u32 = 500;
 const PUT_OFF: u32 = 100;
 const LAST: usize = 8;
@@ -137,6 +138,8 @@ fn letters_in(came: &Value) -> Vec<Came> {
             ext: text(one, "id"),
             talk: text(one, "talk"),
             title: about(one["subject"].as_str().unwrap_or_default()).to_owned(),
+            re: about(one["subject"].as_str().unwrap_or_default())
+                != one["subject"].as_str().unwrap_or_default().trim(),
             handle: if mine { String::new() } else { text(one, "from") },
             name: text(one, "name"),
             mine,
@@ -314,6 +317,33 @@ impl Inbox {
             }
             Err(why) => Err(no(NoCode::Failed, why.clone())),
         }
+    }
+}
+
+/// What is there from before gets sorted in pieces of so many talks, and in between everybody else has a turn.
+const PIECE: usize = 200;
+const BREATH: Duration = Duration::from_millis(20);
+
+/// Each piece is whole by itself, so it goes on wherever this computer was switched off.
+pub async fn sorts_old(host: Arc<Host>) {
+    let mut said = Instant::now();
+    loop {
+        let one = host.clone();
+        let more = spawn_blocking(move || one.inbox.with(|b| b.sorts_old(PIECE))).await;
+        // The disk is full, or whatever it is. It is not done, so it is tried again.
+        let Ok(Ok(more)) = more else {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            continue;
+        };
+        // The windows ask for all of it again each time.
+        if !more || said.elapsed() > Duration::from_secs(2) {
+            host.says_waits(false);
+            said = Instant::now();
+        }
+        if !more {
+            return;
+        }
+        tokio::time::sleep(BREATH).await;
     }
 }
 
@@ -502,10 +532,17 @@ impl Host {
         self.inbox.with(|b| b.feed(AGENTS, Kind::Agent, "Agents", "")).map_err(why)?;
         let since: Ms = self.inbox.with(|b| b.cursor(AGENTS)).map_err(why)?.parse().unwrap_or(0);
         let finder = self.finds().map_err(|e| e.to_string())?;
-        let (mut things, _) = finder.things().map_err(|e| e.to_string())?;
+        let (mut things, spaces) = finder.things().map_err(|e| e.to_string())?;
         // What was deleted while this file could not be opened, or before anybody said it here.
         let there: HashSet<String> = things.iter().map(|it| it.id.to_string()).collect();
         self.inbox.with(|b| b.only(AGENTS, |ext| there.contains(ext))).map_err(why)?;
+        self.inbox
+            .with(|b| {
+                b.projects(spaces.into_iter().map(|it| (it.id.to_string(), it.name)));
+                b.agents(self.agents.iter().map(|it| (it.name().into(), it.label())));
+                Ok(())
+            })
+            .map_err(why)?;
         things.retain(|it| it.is_thread() && !it.inside && it.touched >= since);
         // The oldest first, so that whatever cuts this off, the rest is found the next time.
         things.reverse();
@@ -1078,6 +1115,8 @@ impl Host {
                 host.waits_now();
                 Ok(GotBrain::Well)
             }
+            AskBrain::Unlearn(person) => host.inbox.with(|b| b.unlearns(person).map(|()| GotBrain::Well)),
+            AskBrain::Given(talk) => host.inbox.with(|b| b.given(talk, now()).map(|()| GotBrain::Well)),
             AskBrain::Forget(fact) => host.inbox.with(|b| b.forget(fact).map(|_| GotBrain::Well)),
             AskBrain::Pull(id) => {
                 let card = host.core().store.rows(0).ok().and_then(|all| {
@@ -1107,7 +1146,12 @@ impl Host {
         let (mut stream, said) = self.inbox.with(|b| {
             let mut it = b.stream(&look(Which::Open, COPIES), now())?;
             it.talks.extend(b.stream(&look(Which::Later, PUT_OFF), now())?.talks);
-            let said = b.said(&it.talks.iter().map(|it| it.id).collect::<Vec<_>>(), LAST, COPIED)?;
+            let mut said = b.said(&it.talks.iter().map(|it| it.id).collect::<Vec<_>>(), LAST, COPIED)?;
+            let had: HashSet<_> = it.talks.iter().map(|it| it.id).collect();
+            let sent = Look { way: Some(MailWay::Sent), ..look(Which::Open, COPIES) };
+            let sent: Vec<_> = b.stream(&sent, now())?.talks.into_iter().filter(|it| !had.contains(&it.id)).collect();
+            said.extend(b.said(&sent.iter().map(|it| it.id).collect::<Vec<_>>(), LAST, COPIED)?);
+            it.talks.extend(sent);
             Ok((it, said))
         })?;
         self.inbox.carded(&letters, &mut stream.talks);
@@ -1175,6 +1219,12 @@ impl Host {
         let me = self.write(Keep::Soon, |w| self.me(w, thing))?;
         if me.room {
             return refuse(NoCode::Forbidden, "Others are in this room, so its agent does not see the person's inbox.");
+        }
+        if me.program.is_some() {
+            return refuse(
+                NoCode::Forbidden,
+                "Another program started this session, so it does not see the person's inbox.",
+            );
         }
         self.mailboxes();
         // It finds what the person sees as a card.

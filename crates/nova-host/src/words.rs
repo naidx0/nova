@@ -162,6 +162,7 @@ pub fn before(w: &Write, thing: ThingId, after: u64) -> Result<String> {
                 Who::Person(by) => crate::rooms::quoted(&by.name, &text),
                 Who::Agent(by) if by == thing => format!("What the agent waited for: {text}"),
                 Who::Agent(_) => format!("Another agent: {text}"),
+                Who::Caller(by) => crate::door::quoted(&by.name, &text),
             },
             Body::Words { text, .. } => {
                 last = false;

@@ -76,6 +76,12 @@ pub fn covered(window: isize) -> bool {
     system::covered(window)
 }
 
+/// Whether the person wants less movement, where the system says so in this session. Remote Desktop switches the animations of
+/// a session off by itself, whatever the person chose.
+pub fn less_motion(system: bool) -> bool {
+    system::less_motion(system)
+}
+
 /// Something moves in a window that can be seen, as long as this is held, also when another window is in front.
 #[must_use = "it ends when this is dropped"]
 pub struct AtWork(#[allow(dead_code, reason = "held for its end")] system::Work);

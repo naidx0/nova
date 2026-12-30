@@ -1,10 +1,10 @@
 //! A talk: its rows, of which only those near the eye exist, over their end the box, and in that a question.
 
+mod activity;
 mod ask;
 mod chart;
 pub mod compose;
 pub mod crew;
-pub use ask::ByKey;
 pub use crew::Watched;
 pub use passed::chosen_blocks;
 #[cfg(test)]
@@ -211,7 +211,7 @@ struct Eye {
     y: Cell<f32>,
 }
 
-/// Where in the talk a thought stood that goes, and how far it is held from its place in the page for that.
+/// Where in the talk a thought stood that goes, or what Nova did, and how far it is held from its place in the page for that.
 struct Stood {
     at: [f32; 2],
     by: [f32; 2],
@@ -470,7 +470,7 @@ impl Talk {
     fn rolls(&mut self, doc: &mut Document, nova: &Nova) {
         self.rolled(doc, nova);
         // It stands behind the rows, and how high the new ones are is known a picture later.
-        for goes in doc.query_all_in(self.end, ".thinks-row.bye").unwrap_or_default() {
+        for goes in doc.query_all_in(self.end, ".thinks-row.bye, .typing-row.bye").unwrap_or_default() {
             let Some(mut it) = doc.take_state::<Stood>(goes) else { continue };
             let (list, now) = (doc.rect(self.list).raw(), doc.rect(goes).raw());
             it.by = [it.by[0] + it.at[0] - (now.x - list.x), it.by[1] + it.at[1] - (now.y - list.y)];
@@ -649,18 +649,6 @@ impl Talk {
     }
 }
 
-impl Talk {
-    /// The question over its box that a key can answer.
-    pub fn by_key(&self, nova: &Nova) -> Option<ask::ByKey> {
-        self.asked.by_key(nova)
-    }
-
-    /// How much of the talk one sees over its box.
-    pub fn in_sight(&self, doc: &mut Document) -> f32 {
-        doc.rect(self.scroll).raw().h - doc.rect(self.dock).raw().h
-    }
-}
-
 impl Area for Talk {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         let thing = self.thing;
@@ -690,10 +678,6 @@ impl Area for Talk {
                         || it.before.iter().any(|it| given.contains(it))
                 })
             });
-        // A step of the one whose last ones are read over the box.
-        let read = crew::read(nova);
-        let read = read.is_some()
-            && news.any(|show| matches!(show, Show::Rows { thing: it, .. } | Show::Chat(it) if Some(*it) == read));
         let lent = news.own::<crate::windows::Lending>() || news.own::<crate::pages::Web>();
         let own = news.own::<ask::Mine>()
             || news.own::<sees::Sees>()
@@ -708,7 +692,6 @@ impl Area for Talk {
             || crate::over::rights::changed(news)
             || crate::plugs::changed(news)
             || crew::changed(news)
-            || read
             || crate::plans::changed(news)
             || crate::files::changed(news);
         if !news.any(mine) && !own {
@@ -739,6 +722,14 @@ impl Area for Talk {
         }
         if std::mem::replace(&mut self.rows, count) == 0 || sent {
             self.at_once = f64::INFINITY;
+        }
+        // Nova speaks now, or rests: what it did goes where it stood, also when new rows push its place down.
+        if nova.desk.nova() == Some(thing)
+            && rows::now(nova, thing).is_none()
+            && let Ok([goes, ..]) = doc.query_all_in(self.end, ".typing-row:not(.bye)").as_deref()
+        {
+            let (list, now) = (doc.rect(self.list).raw(), doc.rect(*goes).raw());
+            doc.set_state(*goes, Stood { at: [now.x - list.x, now.y - list.y], by: [0.0; 2] });
         }
         let fresh = count == 0 && nova.desk.thing(thing).is_none();
         // The page under the box goes with the first message, and how far down one was.

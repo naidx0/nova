@@ -146,7 +146,7 @@
 @keyframes word-comes { from { opacity: 0.35; } to { opacity: 1; } }
 /* A row of one line is 34 high, as in a file. What it is about is as bright as a bold word, so one finds the row and reads across. */
 .answer .md table { margin: 0; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.answer .md :is(th, td) { padding: 6px 24px 6px 0; text-align: left; vertical-align: top; }
+.answer .md :is(th, td) { padding: var(--cell); text-align: left; vertical-align: top; }
 .cell-parts { display: inline-block; }
 .answer .md th { font: var(--second); color: var(--words3); }
 /* Who points at a row reads across it. */
@@ -594,7 +594,7 @@
 .talk-runs .fades { margin-right: 0; }
 .talk-runs .fades + .arrow { margin-left: -8px; }
 .talk-says.brief { --light-end: 264px; }
-.talk-runs .talk-says { --calm: var(--row-rests); --light: #fff; }
+.typing-says .talk-says, .talk-runs .talk-says { --calm: var(--row-rests); --light: #fff; }
 .talk-runs:not([disabled]):hover { color: var(--words); }
 .talk-runs .arrow { display: grid; place-items: center; flex: none; width: 9px; height: 9px; color: var(--words3); transform: rotate(-90deg); }
 .talk-runs .arrow .ico { width: 9px; height: 9px; }
@@ -666,7 +666,9 @@
 .helper-now { display: block; height: 18px; color: var(--words3); }
 .helper-step { white-space: pre; }
 /* Six lights at most over who helps, and none over one of whom nothing was heard for a while. */
-.silent .shines, .crew-card:nth-child(n+7) .shines, .comb + .crew-list .shines { animation: none; background: none; color: inherit; }
+.silent .shines, .silent .step-lit, .crew-card:nth-child(n+7) .shines, .crew-card:nth-child(n+7) .step-lit, .comb + .crew-list .shines, .comb + .crew-list .step-lit { animation: none; background: none; color: inherit; }
+/* As bright as the line under them, or nobody sees it from the side. */
+.helper-step .step-lit { --calm: var(--words3); --light: var(--words); }
 .helper-step .shines { --row-works: var(--words3); --row-shade: var(--idle); }
 .helpers-sent .sent-says { color: var(--words2); font-weight: 400; }
 .sent-says { flex: none; color: var(--words); font-weight: 500; }
@@ -683,7 +685,6 @@
 .who-helps .helper-now { flex: 1; min-width: 0; order: 1; }
 .who-helps :is(.helper-on, .helper-time) { order: 2; }
 .who-helps .helper-end { top: 4px; }
-.who-helps .helper-acts { bottom: 6px; }
 .helper-on { flex: none; align-self: center; display: flex; color: var(--words3); }
 .helper-time { flex: none; font: var(--second); color: var(--words3); text-align: right; }
 /* What it did last stands behind that only when it has room for all of it. */
@@ -702,14 +703,17 @@
 :is(.helper-stop, .line-stop) .ico { width: 12.8px; height: 12.8px; }
 :is(.helper-stop, .line-stop, .going-end) .ico { color: var(--words3); }
 :is(.helper-stop, .line-stop, .going-end):hover .ico { color: var(--words); }
-.helper-acts { position: absolute; right: 4px; bottom: 0; display: flex; align-items: center; }
+/* They stand behind the line and never over it: the name and what it did have the room that is left. */
+.helper-acts { flex: none; display: flex; align-items: center; }
+.who-helps .helps:has(.helper-acts) { display: flex; align-items: center; padding-right: 4px; border-radius: 10px; }
+.who-helps .helps:has(.helper-acts) .helper { flex: 1; width: auto; min-width: 0; background: none; }
+.who-helps .helps:has(.helper-acts) .helper-name { flex: 0 1 auto; max-width: none; }
+@container pane (max-width: 480px) { .who-helps .helps:has(.helper-acts) .helper-now { display: none; } }
+.who-helps .helps:has(.helper-acts):hover { background: var(--helper-over, var(--soft)); }
 .helper-acts .act { height: 20px; }
 .helper-acts.goes-on { flex-wrap: nowrap; }
 .helper-acts .icon { width: 20px; height: 20px; }
-.helps:has(.helper-acts) .helper-now { margin-right: 132px; }
 .who-helps .helps:has(.goes-on) .helper-time { display: none; }
-.helps:has(.goes-on) .helper-now { margin-right: 104px; }
-.helps:has([data-does="without"]) .helper-now { margin-right: 260px; }
 /* How all of a swarm stand: a comb, in which each keeps its place. */
 .comb { position: relative; width: calc((var(--columns) + 0.5) * var(--wide)); height: calc(var(--wide) * 2.85); --wide: 16px; margin: 4px 10px 8px; }
 .comb-one { position: absolute; left: calc(var(--column) * var(--wide)); top: calc(var(--row) * var(--wide) * 0.87); width: var(--wide); height: calc(var(--wide) * 1.1); display: grid; place-items: center; border-radius: var(--r-chip); color: var(--who); }
@@ -717,10 +721,6 @@
 .comb-one.rests { opacity: 0.3; }
 .comb-one:hover { opacity: 0.75; }
 @container pane (max-width: 640px) { .comb { --wide: 12px; } }
-/* What one of them did last, under its line. */
-.helper-did { padding: 0 34px 6px 36px; font: var(--second); color: var(--words3); }
-.helper-did p { height: 20px; line-height: 20px; }
-.helper-ways { display: flex; gap: 2px; margin-left: -10px; }
 /* Who helps, one over the other. Where the next one lies over it a sign is cut, so its rim is whatever lies behind. They stand
    still: the one light is that of the words beside them. */
 .helper-stack { display: flex; align-items: center; flex: none; }
@@ -760,7 +760,7 @@
 .crew-list .helps:has(.helper-end):hover .helper-time { visibility: visible; }
 .crew-list .helps .helper-now { margin-right: 0; font: var(--second); line-height: 18px; }
 .crew-list .broke .helper-now { color: var(--words2); }
-.crew-list .helper-acts { position: static; height: 28px; padding: 0 0 6px 35px; }
+.crew-list .helper-acts { height: 28px; padding: 0 0 6px 35px; }
 .crew-list .crew-of { margin-left: 25px; }
 /* The same parts in one line: done, in the talk, and at the foot of its own page. Every part begins where it begins in the
    line above, so several read as columns. */
@@ -772,6 +772,9 @@
 @container pane (max-width: 560px) { :is(.helped, .helper-line) .helper-name { width: 42%; } .helped .helper-role { display: none; } }
 /* Over the box of a helper stands what it does now. */
 .looks-now { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 12px 8px; font: var(--interface); }
+.looks-now > .helper-line { flex: 1; min-width: 0; }
+.looks-now:has(.looks-ways) .helper-time { display: none; }
+.looks-ways { flex: none; display: flex; align-items: center; gap: 6px; }
 .looks-about { flex: 0 1 auto; min-width: 0; margin-right: 8px; font: var(--second); color: var(--words3); }
 .looks-waits { display: flex; align-items: center; gap: 10px; min-width: 0; height: 28px; padding: 0 4px 0 37px; margin-bottom: 6px; font: var(--interface); }
 .looks-says { flex: 1; min-width: 0; color: var(--words); }
@@ -805,9 +808,11 @@ div.quiet svg { display: inline-block; margin: 0 5px 0 4px; }
 .named { margin: 0 -2px; padding: 1px 2px; border-radius: 6px; background: var(--soft-on); color: inherit; text-decoration: none; }
 a.named:hover { background: var(--pressed); }
 /* What `@` and `/` bring, as wide as the box it stands over. */
-.names { position: fixed; width: var(--wide); max-height: 316px; overflow-y: auto; padding: 6px; border-radius: var(--r-sheet); }
+.names { position: fixed; width: var(--wide); height: var(--tall); max-height: 316px; overflow-y: auto; padding: 6px; border-radius: var(--r-sheet); }
 .name-row { color: var(--on-glass); text-align: left; }
-.name-row.apart { margin-top: 8px; }
+/* Where one stood that went while a hand is on the list: see `stay` in names.rs. */
+.name-gone { visibility: hidden; }
+.name-row.apart, .name-gone.apart { margin-top: 8px; }
 .name-row .is { flex: none; max-width: 60%; color: var(--words); }
 .name-row .tells { flex: 1; min-width: 0; }
 .name-row .whose { flex: none; font: var(--second); }
@@ -845,7 +850,6 @@ a.named:hover { background: var(--pressed); }
 /* Where the project and the computer stand in the box too, how hard it thinks is said in its menu alone. */
 @container pane (max-width: 440px) { .with:has(:is(.word, .word-computer)) .model .effort { display: none; } }
 /* Who hears it matters more than how much its model thinks. */
-@container pane (max-width: 440px) { .with:has(.helpers-to) .model .effort { display: none; } }
 .send { flex: none; width: 28px; height: 28px; margin-left: 4px; display: grid; place-items: center; border-radius: 50%; background: var(--words); color: var(--on-white); transition: transform var(--goes) var(--lands); }
 .send:is(.send-waits, .send-below) { background: var(--soft); color: var(--words); }
 .send:active { transform: scale(0.94); }
@@ -1053,7 +1057,17 @@ a.named:hover { background: var(--pressed); }
 @keyframes meant { 0% { opacity: 0; } 12%, 55% { opacity: 1; } 100% { opacity: 0; } }
 .bubbles { display: grid; justify-items: start; gap: 4px; }
 .bubbles .bubble { animation: comes var(--comes) var(--lands); }
-.typing { display: flex; align-items: center; gap: 10px; max-width: 100%; height: 40px; font: var(--work); color: var(--words2); }
+.typing { display: flex; align-items: center; max-width: 100%; height: 40px; font: var(--work); color: var(--words2); border-right: 0 solid transparent; }
+/* As high as the bubble that will come there, with the same room around it. */
+.typing-room { box-sizing: content-box; height: 40px; }
+.typing-says { position: relative; min-width: 0; }
+.typing-words { display: flex; min-width: 0; margin-left: 10px; }
+/* The words that go and those that come take one way, with the edge of the bubble (`glide::ends`). */
+.typing-words.comes { animation: comes var(--slides) var(--lands); }
+.typing-words.bye { position: absolute; top: 0; left: 0; width: var(--wide, max-content); opacity: 0; transform: translateY(-8px); transition: opacity var(--slides) var(--lands), transform var(--slides) var(--lands); }
+/* Its answer comes in its place: it stays where it stood (`Talk::rolls`). */
+.typing-row.bye { position: absolute; left: 0; right: 0; transform: translate(var(--was, 0px, 0px)); opacity: 0; pointer-events: none; transition: opacity var(--slides) var(--lands); }
+@media (prefers-reduced-motion: reduce) { .bubbles .typing, .typing-words.comes { animation: none; } :is(.typing-words, .typing-row).bye { display: none; transition: none; } }
 
 
 /* Who answers. As good as solid: one reads and works in it. As high as what it holds, or as the room beside its box. */

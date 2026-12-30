@@ -10,7 +10,7 @@ struct Can {
     says: &'static str,
 }
 
-const ALL: [Can; 15] = [
+const ALL: [Can; 16] = [
     CANVAS,
     Can {
         words: "model effort quota",
@@ -78,6 +78,11 @@ const ALL: [Can; 15] = [
         says: "Connected services: `find_tool` with the service or the task, then `use_tool`.",
     },
     Can { words: "chart graph", tool: "show", says: "Chart: `show`, or a fence in your answer." },
+    Can {
+        words: "board dashboard report html",
+        tool: "show",
+        says: "Page in your answer: `show` with the title page says how.",
+    },
 ];
 
 const CANVAS: Can = Can {

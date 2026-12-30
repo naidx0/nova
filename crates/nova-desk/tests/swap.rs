@@ -17,7 +17,16 @@ fn of(agent: &str, model: &str, effort: &str) -> Pick {
 }
 
 fn said(by: Who, text: &str, pick: Pick, sent: Sent) -> Body {
-    Body::Said(Said { by, text: text.into(), files: vec![], pick: Some(pick), sent, answers: vec![], left_out: false })
+    Body::Said(Said {
+        by,
+        text: text.into(),
+        files: vec![],
+        pick: Some(pick),
+        sent,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    })
 }
 
 impl World {

@@ -699,9 +699,15 @@ impl Did {
         Some((["Made", "Changed", "Paused", "Removed"].into_iter().find(|it| *it == how)?, rest))
     }
 
+    /// Its name as one says it today. A step from before 0.0.9 has a look by the word under which it is kept, and another look
+    /// is called that now.
+    pub fn called(&self) -> &str {
+        if self.what == What::Set && self.name == "frame to black" { "frame to Ultra black" } else { &self.name }
+    }
+
     /// The whole of it in one line.
     pub fn line(&self) -> String {
-        format!("{} {}", self.verb(), self.of_routine().map_or(&*self.name, |it| it.1))
+        format!("{} {}", self.verb(), self.of_routine().map_or(self.called(), |it| it.1))
     }
 
     /// While it is at it, when that is worth a word.

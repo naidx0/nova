@@ -7,3 +7,8 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 platform = 'cfg(windows)'
 filter = 'all()'
 threads-required = 2
+
+# Its words are numbers that somebody asked for.
+[[profile.default.overrides]]
+filter = 'test(twenty_signs_with_less_motion)'
+success-output = "final"

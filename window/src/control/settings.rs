@@ -9,7 +9,7 @@ use stencil_kit::MenuItem;
 use stencil_ui::{Document, NodeId, ui};
 
 use super::row::{field, switch_line, way, ways};
-use super::{Field, Page, may, write};
+use super::{Field, Page, may, programs, write};
 use crate::alerts::leave;
 use crate::float::Under;
 use crate::nova::Nova;
@@ -53,6 +53,8 @@ pub fn general(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
                     if all.iter().any(|it| it.key == SEARCH) { {|doc: &mut Document, at| crate::pages::imported(doc, at, nova)} }
                 } </div>
             }
+            {|doc: &mut Document, at| super::came::reader(doc, at, nova)}
+            {|doc: &mut Document, at| programs::draw(doc, at, nova)}
             <h3 class="head centre-head">"This Nova"</h3>
             {|doc: &mut Document, at| crate::setup::update(doc, at, nova)}
             <div class="settings-line"><span id="tells-nobody" title={ASKS_WHOM}>{TELLS_NOBODY}</span></div>
