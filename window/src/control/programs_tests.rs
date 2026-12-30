@@ -1,7 +1,6 @@
 use nova_link::{Local, Out, Road};
 use nova_model::Rights;
 use nova_model::door::{Call, PLACE, Reply, VERSION};
-use stencil_ui::Key;
 
 use crate::tests::Screen;
 
@@ -83,9 +82,11 @@ fn a_program_comes_in_is_seen_and_loses_it_all_with_one_press() {
     assert!(matches!(takes(&mut s, &works), Reply::In { .. }));
     s.until("it is here", |s| s.says(".program-one").contains("Here now"));
     press(&mut s, ".program-may");
+    s.until("what it may", |s| !s.all(".pop:not(.closing) .mi").is_empty());
     s.run(300.0);
-    s.key(Key::Down, Default::default());
-    s.key(Key::Enter, Default::default());
+    // Behind its name stands what it means.
+    let auto = s.all(".pop:not(.closing) .mi").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("Auto"));
+    s.press_with(auto.expect("Auto is offered"), stencil_ui::PointerButton::Primary);
     let may = |s: &Screen| s.window.nova.desk.doors()[0].door.programs[0].may;
     s.until("it may more", |s| may(s) == Rights::Auto);
     s.run(300.0);
