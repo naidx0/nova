@@ -27,6 +27,8 @@ mod changes;
 mod chart;
 mod clock;
 mod control;
+#[cfg(windows)]
+mod copies;
 mod count;
 #[cfg(test)]
 mod crowd;
