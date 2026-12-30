@@ -111,6 +111,8 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 mod top;
+#[cfg(test)]
+mod trial;
 mod unroll;
 mod usage;
 mod windows;

@@ -39,5 +39,9 @@ tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt", "sy
 name = "all"
 path = "tests/all.rs"
 
+[[test]]
+name = "holds"
+path = "tests/holds.rs"
+
 [lints]
 workspace = true

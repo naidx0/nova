@@ -24,7 +24,7 @@ pub struct Screen {
     data: Rc<TempDir>,
     pub pictures: FrameState,
     /// What draws it, as in a window: one document has one renderer.
-    draws: Option<(stencil_ui::gfx::Gpu, stencil_ui::gfx::Renderer)>,
+    pub draws: Option<(stencil_ui::gfx::Gpu, stencil_ui::gfx::Renderer)>,
 }
 
 /// An engine for this folder, in this process. It ends with the test.
@@ -197,7 +197,7 @@ impl Screen {
 
     /// As a window draws it, until the graphics card is ready with it: nothing is read back, which took longer than drawing in
     /// a large one. What the card took.
-    fn draw(&mut self) -> f64 {
+    pub fn draw(&mut self) -> f64 {
         let (gpu, renderer) = self.draws.get_or_insert_with(renders);
         let ui = &mut self.window.ui;
         let (size, scale, ground) = (ui.viewport, ui.scale, ui.canvas_color());
