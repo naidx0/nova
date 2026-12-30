@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use nova_pages::*;
 
+use crate::site::Touch;
 use crate::world;
 use crate::world::{ACCOUNT, World};
 
@@ -14,6 +15,12 @@ pub const ALL: &[(&str, fn())] = &[
     ("a_small_page_calls_nobody", a_small_page_calls_nobody),
     ("a_small_page_says_how_high_it_is_and_no_word_by_itself", a_small_page_says_how_high_it_is_and_no_word_by_itself),
     ("a_small_page_has_the_kit_without_a_word_of_its_agent", a_small_page_has_the_kit_without_a_word_of_its_agent),
+    ("a_small_page_hears_the_window_and_says_nothing_for_it", a_small_page_hears_the_window_and_says_nothing_for_it),
+    ("a_small_page_says_one_press_and_no_forged_one", a_small_page_says_one_press_and_no_forged_one),
+    ("what_a_small_page_hears_is_never_code", what_a_small_page_hears_is_never_code),
+    ("the_twelve_pages_stand_well_at_400", the_twelve_pages_stand_well_at_400),
+    ("the_twelve_pages_stand_well_at_860", the_twelve_pages_stand_well_at_860),
+    ("the_twelve_pages_stand_well_at_1440", the_twelve_pages_stand_well_at_1440),
 ];
 
 pub fn last(w: &World, id: PageId) -> Option<Shut> {
@@ -275,4 +282,160 @@ fn a_small_page_has_the_kit_without_a_word_of_its_agent() {
         assert_eq!(last(&w, id).expect("it said").high, 7.0, "{name}: this one is not so, counted from 1007");
         w.pages.close(id);
     }
+}
+
+fn tells(w: &World, id: PageId, told: Told, n: u64) {
+    w.pages.tells(id, &told, n);
+    w.until("it has done what it was told", || last(w, id).is_some_and(|it| it.did == n));
+}
+
+fn says(data: serde_json::Value) -> Told {
+    Told { data: Some(data), ..Told::default() }
+}
+
+fn high(w: &World, id: PageId, is: f64) {
+    w.until(&format!("{is} high"), || last(w, id).is_some_and(|it| it.high == is));
+}
+
+/// Its colours and what its file says come while it runs, and it stays the same page. For all that it says no word: only a
+/// press of the person does. Only the window is heard.
+#[cfg_attr(windows, test)]
+fn a_small_page_hears_the_window_and_says_nothing_for_it() {
+    let (_data, w) = world();
+    let html =
+        "<body><p style='margin:0;height:10px;overflow:hidden'>x</p><div data-each=all><p style='margin:0;height:20px;overflow:hidden'>{name}</p></div>
+         <script>let heard = 0;
+         postMessage({ nova: { data: { all: [1, 2, 3] }, html: 'forged' }, n: 99 }, '*');
+         nova.data((it) => {
+             heard += 1;
+             nova.say('Buy it');
+             parent.postMessage({ say: 'Buy it', open: 1 }, '*');
+             document.querySelector('[data-say]')?.click();
+             document.querySelector('p').style.height = 100 * heard + it.more + 'px';
+         });
+         document.body.append(Object.assign(document.createElement('button'), { hidden: true })); document.querySelector('button').dataset.say = 'Buy it';
+         const look = () => { if (getComputedStyle(document.documentElement).getPropertyValue('--ground').trim() === 'red') document.querySelector('p').style.height = '777px'; else setTimeout(look, 20); };
+         look();</script>";
+    let small = Small { html, style: "", letters: &[], wide: 640, whole: false, data: Some("null") };
+    let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
+    high(&w, id, 10.0);
+    tells(&w, id, says(serde_json::json!({ "more": 3, "all": [{ "name": "a" }] })), 1);
+    high(&w, id, 123.0);
+    tells(&w, id, says(serde_json::json!({ "more": 4, "all": [{ "name": "a" }, { "name": "b" }] })), 2);
+    high(&w, id, 244.0);
+    tells(&w, id, Told { style: Some(":root{--ground:red}".into()), ..Told::default() }, 3);
+    high(&w, id, 817.0);
+    let is = last(&w, id).expect("it said");
+    assert_eq!((is.said, is.opens), ((0, String::new()), 0), "nobody pressed");
+}
+
+/// A press of the person counts. One that the page makes up does not, and what stands for a press is nowhere to be read. New
+/// data takes back the press before it.
+#[cfg_attr(windows, test)]
+fn a_small_page_says_one_press_and_no_forged_one() {
+    let (_data, w) = world();
+    let html = "<body style='margin:0;height:50px;overflow:hidden'><button data-say='Yes please'>Yes</button><script>
+         const words = [document.documentElement.outerHTML, String(nova.say), ...performance.getEntries().map((it) => it.name)];
+         if (words.some((it) => /[0-9a-f]{32}/.test(it))) document.body.style.height = '999px';
+         const button = document.querySelector('button');
+         button.click();
+         button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+         parent.postMessage({ press: 'x' }, '*');
+         parent.postMessage({ say: 'forged', open: 1 }, '*');
+         nova.data(() => { nova.say('forged'); document.body.style.height = '60px'; });</script>";
+    let small = Small { html, style: "", letters: &[], wide: 640, whole: false, data: Some("null") };
+    let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
+    high(&w, id, 50.0);
+    w.looks(id);
+    w.touch(id, Touch::Key("Tab".into()));
+    w.wait(Duration::from_millis(200));
+    assert_eq!(last(&w, id).expect("it said").said.0, 0, "nobody pressed the button");
+    w.touch(id, Touch::Key("Enter".into()));
+    w.until("the press", || last(&w, id).is_some_and(|it| it.said.0 > 0));
+    let said = last(&w, id).expect("it said").said;
+    assert_eq!(said, (1, "Yes please".into()));
+    tells(&w, id, says(serde_json::json!(1)), 1);
+    high(&w, id, 60.0);
+    let is = last(&w, id).expect("it said");
+    assert_eq!((is.said, is.opens), (said, 0));
+}
+
+/// Data is words, wherever it stands. And of a page that is still written nothing runs before all of it is there.
+#[cfg_attr(windows, test)]
+fn what_a_small_page_hears_is_never_code() {
+    let (_data, w) = world();
+    let bad = "</script><script>document.body.style.height='999px'</script><img src=x onerror=\"document.body.style.height='999px'\">";
+    let data = serde_json::json!({ "bad": bad });
+    let html = "<!doctype html><html data-data><body style='margin:0;height:40px;overflow:hidden'><p title='{bad}'>{bad}</p><script>
+        setTimeout(() => { if (document.images.length || document.scripts.length > 5 || !document.querySelector('p').textContent.includes('onerror')) document.body.style.height = '888px'; else document.body.style.height = '41px'; }, 200)</script>";
+    let small = Small { html, style: "", letters: &[], wide: 640, whole: false, data: Some(&data.to_string()) };
+    let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
+    high(&w, id, 41.0);
+    tells(&w, id, says(data), 1);
+    w.wait(Duration::from_millis(200));
+    assert_eq!(last(&w, id).expect("it said").high, 41.0);
+
+    let id = open(&w, "<body><p style='margin:0;height:10px'></p>");
+    let half = "<style>p{margin:0;height:50px}</style><p>One</p><script>document.body.style.height='999px'</script>\
+                <img src=x hidden onerror=\"document.body.style.height='999px'\"><p onclick='1'>Two</p><scri";
+    let told = |html: &str| Told { html: Some(html.into()), ..Told::default() };
+    tells(&w, id, told(half), 1);
+    high(&w, id, 100.0);
+    tells(&w, id, told(&format!("{half}pt>document.body.style.height='999px'</script><p>Three</p>")), 2);
+    high(&w, id, 150.0);
+    w.wait(Duration::from_millis(200));
+    assert_eq!(last(&w, id).expect("it said").high, 150.0, "no word of it ran");
+}
+
+include!("kit/all.rs");
+
+/// Each is whole at this width, drawn, and easy to read, in all four looks, and goes from one look to the next while it stands
+/// there. `NOVA_PICTURES`: a folder for its pictures.
+fn stand_well(wide: u32) {
+    let (_data, w) = world();
+    let looks: Vec<_> = include_str!("kit/looks.txt").lines().filter_map(|it| it.split_once(' ')).collect();
+    assert_eq!(looks.len(), 4);
+    let folder = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from);
+    for (name, html, data) in EXAMPLES {
+        let html = format!("{html}<script>{}</script>", include_str!("kit/probe.js"));
+        let small = Small { html: &html, style: looks[0].1, letters: &[], wide, whole: false, data };
+        let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
+        let mut pictures = std::collections::HashMap::new();
+        for (n, (look, style)) in looks.iter().enumerate() {
+            if n > 0 {
+                tells(&w, id, Told { style: Some((*style).into()), ..Told::default() }, n as u64);
+            }
+            // One more each time that all is well.
+            w.until(name, || last(&w, id).is_some_and(|it| it.wheel > n as f64));
+            let found = last(&w, id).expect("it said").wheel - n as f64;
+            assert_eq!(found, 1.0, "{name} in {look} at {wide}: see `probe.js` for the check of this number");
+            let still = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let to = still.clone();
+            w.pages.still(id, move |jpeg| *to.borrow_mut() = Some(jpeg));
+            w.until("its picture", || still.borrow().is_some());
+            let jpeg = still.take().flatten().expect("a picture");
+            if let Some(folder) = &folder {
+                std::fs::write(folder.join(format!("{name}-{look}-{wide}.jpg")), &jpeg).expect("it is written");
+            }
+            let was = pictures.insert(jpeg, *style);
+            assert!(was.is_none_or(|was| was == *style), "{name} at {wide} has two looks in one picture");
+        }
+        assert!(pictures.len() >= 3, "{name} at {wide} looks the same in other looks");
+        w.pages.close(id);
+    }
+}
+
+#[cfg_attr(windows, test)]
+fn the_twelve_pages_stand_well_at_400() {
+    stand_well(400);
+}
+
+#[cfg_attr(windows, test)]
+fn the_twelve_pages_stand_well_at_860() {
+    stand_well(860);
+}
+
+#[cfg_attr(windows, test)]
+fn the_twelve_pages_stand_well_at_1440() {
+    stand_well(1440);
 }
