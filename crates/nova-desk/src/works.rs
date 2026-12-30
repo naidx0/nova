@@ -10,8 +10,10 @@ use crate::{Desk, Reach, connected, known};
 use nova_model::{
     AgentInfo, Server, ServerId, files,
     health::{Is, Part},
-    servers::{Login, Reach as NetReach, Works},
+    servers::{Login, Plugin, Reach as NetReach, Works},
 };
+use std::{collections::HashMap, rc::Rc};
+use uuid::Uuid;
 
 /// The three groups, in the order in which they stand.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -36,7 +38,10 @@ const HERE: Place = Place { at: Where::Here, needs: None, good: true };
 /// A plugin of any computer of the person.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Plugged {
+    pub id: Uuid,
     pub name: String,
+    /// Those that came with it, on every computer that has it.
+    pub servers: Vec<ServerId>,
     pub place: Place,
 }
 
@@ -141,51 +146,129 @@ fn of_server(d: &Desk, it: &Server) -> Fare {
     }
 }
 
-/// The same mailbox, or the same service. One at `localhost` is another one on each computer.
-fn same(one: &Server, other: &Server) -> bool {
-    match (one.reach.mailbox(), other.reach.mailbox()) {
-        (Some(one), Some(other)) => one.eq_ignore_ascii_case(other),
-        (None, None) => one.reach == other.reach && !is_local(&one.reach),
-        _ => false,
+/// Something that runs on its computer, at `localhost` and without a sign-in, is another one on each.
+fn is_local(it: &Server) -> bool {
+    it.login.is_none() && matches!(&it.reach, NetReach::Address(url) if files::local(url).is_some())
+}
+
+/// The services of all computers of the person, the same ones together: one mailbox, or one address or program. It is worked
+/// out once for a whole list, as that asks each row for its place before each picture.
+#[derive(Default)]
+pub(crate) struct Same {
+    home: Option<usize>,
+    own: Vec<usize>,
+    of: HashMap<ServerId, Rc<Vec<(usize, ServerId)>>>,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum Key<'a> {
+    Mailbox(String),
+    Address(&'a str),
+    Program(&'a str, &'a [String]),
+}
+
+impl Same {
+    pub fn new(d: &Desk) -> Self {
+        let own: Vec<usize> = d.own_computers().iter().map(|it| it.0).collect();
+        let mut all: HashMap<Key, Vec<(usize, ServerId)>> = HashMap::new();
+        let mut of = HashMap::new();
+        for it in d.servers() {
+            let Some(at) = d.host_of(it.id.0).filter(|at| own.contains(at)) else { continue };
+            let key = match (it.reach.mailbox(), &it.reach) {
+                (Some(address), _) => Key::Mailbox(address.to_ascii_lowercase()),
+                _ if is_local(it) => {
+                    of.insert(it.id, Rc::new(vec![(at, it.id)]));
+                    continue;
+                }
+                (None, NetReach::Address(url)) => Key::Address(url),
+                (None, NetReach::Program { command, args }) => Key::Program(command, args),
+            };
+            all.entry(key).or_default().push((at, it.id));
+        }
+        for all in all.into_values().map(Rc::new) {
+            of.extend(all.iter().map(|it| (it.1, all.clone())));
+        }
+        Self { home: here(d), own, of }
     }
-}
 
-fn is_local(it: &NetReach) -> bool {
-    matches!(it, NetReach::Address(url) if files::local(url).is_some())
-}
-
-fn home_of(d: &Desk, it: &Server) -> Option<usize> {
-    let at = d.host_of(it.id.0)?;
-    d.own_computers().iter().any(|own| own.0 == at).then_some(at)
-}
-
-/// The same thing on the others.
-fn twins<'a>(d: &'a Desk, it: &'a Server) -> impl Iterator<Item = (usize, &'a Server)> + 'a {
-    let home = here(d);
-    let own = move |one: &'a Server| Some((home_of(d, one).filter(|at| Some(*at) != home)?, one));
-    d.servers().into_iter().filter(move |one| one.id == it.id || same(one, it)).filter_map(own)
-}
-
-/// The one that has the row: the one of this computer, else the first of the others.
-fn head(d: &Desk, it: &Server) -> ServerId {
-    let home = here(d);
-    if home_of(d, it) == home {
-        return it.id;
+    /// It is on this computer.
+    fn is_here(&self, d: &Desk, id: ServerId) -> bool {
+        d.host_of(id.0).filter(|at| self.own.contains(at)) == self.home
     }
-    let own = d.servers().into_iter().find(|one| home_of(d, one) == home && same(one, it));
-    own.or_else(|| twins(d, it).next().map(|it| it.1)).map_or(it.id, |it| it.id)
-}
 
-/// It stands in the row of the same thing, and has none of its own.
-pub(crate) fn folded(d: &Desk, row: Row) -> bool {
-    matches!(row, Row::Server(id) if d.server(id).is_some_and(|it| head(d, it) != id))
+    fn all(&self, id: ServerId) -> &[(usize, ServerId)] {
+        self.of.get(&id).map(|it| &***it).unwrap_or_default()
+    }
+
+    /// The same thing on the others.
+    fn twins(&self, id: ServerId) -> impl Iterator<Item = (usize, ServerId)> + '_ {
+        self.all(id).iter().copied().filter(|it| Some(it.0) != self.home)
+    }
+
+    /// The rows of the same thing, this one too.
+    pub fn like(&self, row: Row) -> impl Iterator<Item = Row> + '_ {
+        let id = if let Row::Server(id) = row { Some(id) } else { None };
+        id.into_iter().flat_map(|id| self.all(id)).map(|it| Row::Server(it.1))
+    }
+
+    /// The row in which this one stands: that of this computer, else that of the first of the others.
+    pub fn head(&self, row: Row) -> Row {
+        let Row::Server(id) = row else { return row };
+        let all = self.all(id);
+        let is_here = |it: &&(usize, ServerId)| Some(it.0) == self.home;
+        if all.iter().filter(is_here).any(|it| it.1 == id) {
+            return row;
+        }
+        all.iter().find(is_here).or(all.first()).map_or(row, |it| Row::Server(it.1))
+    }
+
+    /// It stands in the row of the same thing, and has none of its own.
+    pub fn folds(&self, row: Row) -> bool {
+        self.head(row) != row
+    }
 }
 
 /// The same service or mailbox on the other computers, whose part stands in this row.
 pub fn others_in(d: &Desk, row: Row) -> Vec<(usize, ServerId)> {
     let Row::Server(id) = row else { return vec![] };
-    let of = |it| twins(d, it).filter(|it| it.1.id != id).map(|(at, it)| (at, it.id)).collect();
-    d.server(id).map(of).unwrap_or_default()
+    Same::new(d).twins(id).filter(|it| it.1 != id).collect()
+}
+
+/// An agent that another computer of the person has while nobody can answer at this one.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Lends {
+    pub computer: usize,
+    pub agent: String,
+    pub label: String,
+}
+
+/// The beginning of that list for a first page: the agents that work now, on a computer that is on.
+pub fn lends(d: &Desk) -> Vec<Lends> {
+    let same = Same::new(d);
+    let Some(own) = same.home.and_then(|at| d.agents_at(at)) else { return vec![] };
+    let rows = (0..own.len()).map(Row::Agent).chain(theirs(d));
+    let of = |row| {
+        let it = match row {
+            Row::Theirs { computer, at } => their(d, computer, at),
+            Row::Agent(at) => own.get(at),
+            _ => None,
+        }?;
+        let place = place(d, &same, row, None);
+        let computer = place.needs.filter(|at| place.good && d.hosts[*at].reach == Reach::Here)?;
+        (place.at == Where::There).then(|| Lends { computer, agent: it.name.clone(), label: it.label.clone() })
+    };
+    rows.filter_map(of).collect()
+}
+
+/// The account that this agent uses, on each computer where it is another one than here. Nothing where not both say one. Of
+/// a service nobody is told an account.
+pub fn accounts(d: &Desk, row: Row) -> Vec<(usize, String)> {
+    let Row::Agent(at) = row else { return vec![] };
+    let (Some(home), Some(it)) = (here(d), agent(d, at)) else { return vec![] };
+    let Some(own) = d.account_in_use(home, &it.name) else { return vec![] };
+    let other = |at| Some((at, d.account_in_use(at, &it.name).filter(|it| *it != own)?.to_owned()));
+    let others: Vec<_> = others(d).filter_map(other).collect();
+    if others.is_empty() { others } else { [vec![(home, own.to_owned())], others].concat() }
 }
 
 /// GitHub on the others, as they last said it.
@@ -249,14 +332,12 @@ fn comes(name: &str) -> bool {
     known::known(name).is_some() || known::page(name).is_some()
 }
 
-pub(crate) fn place(d: &Desk, row: Row, was: Option<Place>) -> Place {
+pub(crate) fn place(d: &Desk, same: &Same, row: Row, was: Option<Place>) -> Place {
     // Without a computer of one's own there is none that lacks something.
-    if here(d).is_none() {
-        return HERE;
-    }
+    let Some(home) = same.home else { return HERE };
     match row {
         Row::Agent(at) => {
-            let (Some(it), Some(home)) = (agent(d, at), here(d)) else { return HERE };
+            let Some(it) = agent(d, at) else { return HERE };
             settle(d, of_agent(d, home, it), &agents(d, &it.name), true, was)
         }
         Row::Theirs { computer, at } => {
@@ -265,9 +346,9 @@ pub(crate) fn place(d: &Desk, row: Row, was: Option<Place>) -> Place {
         }
         Row::Server(id) => {
             let Some(it) = d.server(id) else { return HERE };
-            let own = (home_of(d, it) == here(d)).then(|| of_server(d, it));
-            let all: Vec<_> = twins(d, it).map(|(at, it)| (at, of_server(d, it))).collect();
-            settle(d, own, &all, signs_in(&it.reach), was)
+            let own = same.is_here(d, id).then(|| of_server(d, it));
+            let all: Vec<_> = same.twins(id).filter_map(|(at, id)| Some((at, of_server(d, d.server(id)?)))).collect();
+            settle(d, own, &all, signs_in(it), was)
         }
         Row::GitHub => settle(d, github_here(d), &githubs(d), true, was),
         Row::This | Row::Computer(_) | Row::Way | Row::Phone(_) | Row::Offer => HERE,
@@ -275,8 +356,8 @@ pub(crate) fn place(d: &Desk, row: Row, was: Option<Place>) -> Place {
 }
 
 /// One can sign in to it from any computer. A program lies on its own.
-fn signs_in(it: &NetReach) -> bool {
-    it.mailbox().is_some() || matches!(it, NetReach::Address(_)) && !is_local(it)
+fn signs_in(it: &Server) -> bool {
+    it.reach.mailbox().is_some() || matches!(it.reach, NetReach::Address(_)) && !is_local(it)
 }
 
 /// Where something is that is only there or not, like a skill of the home folder. `has`: the computers that have it.
@@ -288,25 +369,36 @@ pub fn among(d: &Desk, has: &[usize]) -> Place {
 
 /// The plugins of all computers of the person, by their names. Of another one nothing is known but that and its services.
 pub fn plugins(d: &Desk) -> Vec<Plugged> {
-    let mut all: Vec<_> = d.plugins.iter().map(|it| Plugged { name: it.name.clone(), place: HERE }).collect();
+    let of = |it: &Plugin, place| Plugged { id: it.id, name: it.name.clone(), servers: it.servers.clone(), place };
+    let mut all: Vec<_> = d.plugins.iter().map(|it| of(it, HERE)).collect();
     // What is here is not known yet, so nobody knows whether it is only there.
     if !d.plugins_known {
         return all;
     }
-    let has =
-        |name: &str| others(d).filter(|at| d.hosts[*at].plugins.iter().any(|it| it.name == name)).collect::<Vec<_>>();
-    for it in others(d).flat_map(|at| &d.hosts[at].plugins) {
-        if !all.iter().any(|one| one.name == it.name) {
-            all.push(Plugged { name: it.name.clone(), place: among(d, &has(&it.name)) });
+    let mut has: Vec<Vec<usize>> = vec![vec![]; all.len()];
+    for (at, it) in others(d).flat_map(|at| d.hosts[at].plugins.iter().map(move |it| (at, it))) {
+        match all.iter().position(|one| one.name == it.name) {
+            Some(one) => {
+                all[one].servers.extend(&it.servers);
+                has[one].push(at);
+            }
+            None => {
+                all.push(of(it, HERE));
+                has.push(vec![at]);
+            }
         }
+    }
+    for (it, has) in all.iter_mut().zip(has).skip(d.plugins.len()) {
+        it.place = among(d, &has);
     }
     all
 }
 
-/// The plugin that this service came with, on any computer of the person.
-pub fn plugin_of(d: &Desk, id: ServerId) -> Option<&str> {
+/// The plugin that this service came with, on any computer of the person: it has no row of its own.
+pub fn plugin_of(d: &Desk, id: ServerId) -> Option<Uuid> {
     let all = d.plugins.iter().chain(others(d).flat_map(|at| &d.hosts[at].plugins));
-    all.into_iter().find(|it| it.servers.contains(&id)).map(|it| &*it.name)
+    let name = &all.into_iter().find(|it| it.servers.contains(&id))?.name;
+    plugins(d).iter().find(|it| it.name == *name).map(|it| it.id)
 }
 
 /// What the button is called where the other one stands beside it. What only helps with a fault stands in the opened row.
@@ -323,7 +415,7 @@ fn here_too(does: Pill) -> Pill {
 }
 
 /// The one press that gives this computer what it lacks. `own`: how the row stands without the others.
-fn press(d: &Desk, row: Row, own: &Stands) -> Pill {
+fn press(d: &Desk, same: &Same, row: Row, own: &Stands) -> Pill {
     match row {
         Row::Agent(at) => {
             let off = here(d).and_then(|home| of_agent(d, home, agent(d, at)?)) == Some(Fare::Off);
@@ -337,12 +429,12 @@ fn press(d: &Desk, row: Row, own: &Stands) -> Pill {
         }
         Row::Server(id) => {
             let it = d.server(id)?;
-            if home_of(d, it) == here(d) {
+            if same.is_here(d, id) {
                 return here_too(own.does.clone());
             }
             match it.reach.mailbox() {
                 Some(address) => Some(("Connect here", Does::Password(address.into()))),
-                None => signs_in(&it.reach).then_some(("Sign in here too", Does::Here(id))),
+                None => signs_in(it).then_some(("Sign in here too", Does::Here(id))),
             }
         }
         _ => None,
@@ -360,7 +452,7 @@ fn goes_on(c: &Connected, d: &Desk, row: Row) -> bool {
 }
 
 /// How a row stands when the others count too. `own`: how it stands without them.
-pub(crate) fn says(c: &Connected, d: &Desk, row: Row, place: Place, own: Stands) -> Stands {
+pub(crate) fn says(c: &Connected, d: &Desk, same: &Same, row: Row, place: Place, own: Stands) -> Stands {
     let Some(at) = place.needs.filter(|_| place.at != Where::Here && !goes_on(c, d, row)) else { return own };
     let nick = d.nick(at);
     let away = d.hosts[at].reach == Reach::Away;
@@ -375,12 +467,12 @@ pub(crate) fn says(c: &Connected, d: &Desk, row: Row, place: Place, own: Stands)
     // What that computer itself says of it.
     let theirs = match row {
         Row::Server(id) => {
-            let it = d.server(id).and_then(|it| twins(d, it).find(|it| it.0 == at));
-            it.map(|(_, it)| (it, c.alone(d, Row::Server(it.id))))
+            let it = same.twins(id).find(|it| it.0 == at).and_then(|it| d.server(it.1));
+            it.map(|it| (it, c.alone(d, Row::Server(it.id))))
         }
         _ => None,
     };
-    let does = press(d, row, &own);
+    let does = press(d, same, row, &own);
     if place.good {
         if away {
             return gone(does);
@@ -427,10 +519,12 @@ pub(crate) fn says(c: &Connected, d: &Desk, row: Row, place: Place, own: Stands)
 pub fn wrong_here(c: &Connected, d: &Desk, row: Row) -> Option<Stands> {
     let place = c.place(d, row);
     let own = c.alone(d, row);
+    let same = Same::new(d);
     let is_here = match row {
         Row::Agent(_) | Row::GitHub => true,
-        Row::Server(id) => home_of(d, d.server(id)?) == here(d),
+        Row::Server(id) => same.is_here(d, id),
         _ => false,
     };
-    (is_here && place.good && place.at == Where::There && own.bad && press(d, row, &own).is_none()).then_some(own)
+    (is_here && place.good && place.at == Where::There && own.bad && press(d, &same, row, &own).is_none())
+        .then_some(own)
 }

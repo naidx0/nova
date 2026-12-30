@@ -147,6 +147,9 @@ pub struct Connected {
     pub still: bool,
     /// The group in which each row stands.
     places: std::collections::HashMap<Row, Place>,
+    /// Where each works at this moment, and which services are the same: worked out once for each `turn`.
+    now: std::collections::HashMap<Row, Place>,
+    same: works::Same,
     /// Since when it shows without a break.
     shows: bool,
     /// Everything was asked, then.
@@ -283,7 +286,8 @@ impl Connected {
 
     /// Where one has it: here, on another computer of the person, or nowhere yet.
     pub fn place(&self, d: &Desk, row: Row) -> Place {
-        works::place(d, row, self.places.get(&row).copied())
+        let now = self.now.get(&row).copied();
+        now.unwrap_or_else(|| works::place(d, &works::Same::new(d), row, self.places.get(&row).copied()))
     }
 
     /// The rows under their heads, agents before services, once the person has a second computer. Nothing with one: there is
@@ -303,11 +307,15 @@ impl Connected {
 
     /// How a row stands, with what the other computers of the person give it.
     pub fn stands(&self, d: &Desk, row: Row) -> Stands {
-        works::says(self, d, row, self.place(d, row), self.alone(d, row))
+        let fresh = self.now.is_empty().then(|| works::Same::new(d));
+        let same = fresh.as_ref().unwrap_or(&self.same);
+        // Only the place of a row waits for the pointer. What it says is true at once.
+        let head = same.head(row);
+        works::says(self, d, same, head, self.place(d, row), self.alone(d, head))
     }
 
     /// The same without the other computers.
-    pub(crate) fn alone(&self, d: &Desk, row: Row) -> Stands {
+    pub fn alone(&self, d: &Desk, row: Row) -> Stands {
         match row {
             Row::Theirs { computer, at } => {
                 let label = works::their(d, computer, at).map(|it| it.label.clone());
@@ -588,10 +596,17 @@ impl Connected {
         }
         let mut asks: Vec<_> = self.asks.take_if(|at| clock >= *at).map(|_| Row::GitHub).into_iter().collect();
         // Each comes to its place among those that are there already, and those stay.
-        let all: Vec<_> = self.there(d).into_iter().filter(|row| !works::folded(d, *row)).collect();
+        self.same = works::Same::new(d);
+        let has = |row: Row| self.still && self.rows.contains(&row);
+        // Who is at the list keeps the row that they are at, until they leave. Then the one of this computer has its place.
+        let kept = |row: Row| self.same.like(row).any(|it| has(it) && self.same.folds(it));
+        let shows = |row: &Row| if self.same.folds(*row) { has(*row) } else { !kept(*row) };
+        let all: Vec<_> = self.there(d).into_iter().filter(shows).collect();
+        let place = |row: &Row| works::place(d, &self.same, self.same.head(*row), self.places.get(row).copied());
+        self.now = all.iter().map(|row| (*row, place(row))).collect();
         let mut rows = std::mem::take(&mut self.rows);
-        rows.retain(|row| all.contains(row));
-        let place = |row: &Row| {
+        rows.retain(|row| self.now.contains_key(row));
+        let place = |(at, row): (usize, &Row)| {
             let s = self.stands(d, *row);
             // Group first, then needs-you, then connected, then not-on-this-computer or off.
             (
@@ -603,16 +618,20 @@ impl Connected {
                 } else {
                     2
                 },
-                all.iter().position(|it| it == row),
+                at,
             )
         };
+        // Only when one comes in, and then once for each.
+        let come = all.iter().any(|row| !rows.contains(row));
+        let at: std::collections::HashMap<_, _> =
+            all.iter().enumerate().filter(|_| come).map(|(at, row)| (*row, place((at, row)))).collect();
         let shown = !rows.is_empty();
         for row in &all {
             if !rows.contains(row) {
                 // What one just connected stands where one looks. The next time it has its place among the others.
                 let first = shown && matches!(row, Row::Server(_));
-                let to = if first { Some(0) } else { rows.iter().position(|it| place(it) > place(row)) }
-                    .unwrap_or(rows.len());
+                let to =
+                    if first { Some(0) } else { rows.iter().position(|it| at[it] > at[row]) }.unwrap_or(rows.len());
                 rows.insert(to, *row);
             }
         }
@@ -620,9 +639,7 @@ impl Connected {
         let mut places = std::mem::take(&mut self.places);
         places.retain(|row, _| self.still && self.rows.contains(row));
         for row in &self.rows {
-            if !places.contains_key(row) {
-                places.insert(*row, self.place(d, *row));
-            }
+            places.entry(*row).or_insert(self.now[row]);
         }
         self.places = places;
         // Who opens a row wants to know more about it than its two grey words. A server has said what it can do already.
@@ -653,6 +670,7 @@ impl Connected {
     /// Another list or view is in front.
     pub fn leave(&mut self) {
         self.shows = false;
+        self.now.clear();
     }
 
     /// A sign-in or an install that was begun here may be on its way in its terminal.
