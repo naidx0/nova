@@ -1476,8 +1476,9 @@ impl Desk {
     fn heard_renewal(&mut self, h: usize, it: nova_model::Renewal) {
         let mut agents = self.hosts[h].agents.clone();
         let Some(agent) = agents.iter_mut().find(|agent| agent.name == it.agent) else { return };
-        if !it.models.is_empty() {
-            agent.models = it.models;
+        if !it.models.is_empty() && agent.models != it.models {
+            // It does not say where they were heard.
+            (agent.models, agent.listed) = (it.models, nova_model::Listed::Unknown);
         }
         let other = agent.version.as_ref() != Some(&it.version);
         agent.version = Some(it.version);

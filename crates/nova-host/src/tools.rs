@@ -2974,9 +2974,9 @@ impl Host {
     /// be a model of another one.
     pub fn meant(&self, pick: Pick, named: bool) -> Result<Pick> {
         let models = crate::lock(&self.models);
-        let (Some(model), Some(all)) = (&pick.model, models.get(&pick.agent).filter(|all| !all.is_empty())) else {
-            return Ok(pick);
-        };
+        let Some(all) = models.get(&pick.agent).filter(|all| !all.is_empty()) else { return Ok(pick) };
+        let pick = ModelInfo::as_listed(all, pick);
+        let Some(model) = &pick.model else { return Ok(pick) };
         if let Some(it) = ModelInfo::meant(all, pick.clone()) {
             return Ok(it);
         }

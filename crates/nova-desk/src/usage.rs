@@ -1,12 +1,6 @@
 //! What is used of the plans, as the computers heard it.
 
-use crate::{
-    Asked, Desk, Host, Reach, Show, View,
-    known::{known, pays},
-    models::models,
-    sorts::Named,
-    words,
-};
+use crate::{Asked, Desk, Host, Reach, Show, View, known::pays, models::models, sorts::Named, words};
 use nova_model::{
     Get, Ms, ThingId,
     brain::LETTERS,
@@ -611,7 +605,7 @@ impl Desk {
     }
 
     /// "14:00", "Tuesday 14:00", "23 December": as exactly as it can be known of a stretch that is so long.
-    fn about(&self, at: Ms, long: Ms) -> String {
+    pub(crate) fn about(&self, at: Ms, long: Ms) -> String {
         let step = if long > DAY { HOUR } else { HOUR / 6 };
         let wall = (at + self.ahead + step / 2).div_euclid(step) * step;
         match wall.div_euclid(DAY) - (self.now + self.ahead).div_euclid(DAY) {
@@ -700,8 +694,8 @@ impl Desk {
         if agent == LETTERS {
             return "Reading letters".into();
         }
-        known(agent)
-            .map(|it| it.label.to_owned())
+        crate::known::label(agent)
+            .map(str::to_owned)
             .or_else(|| label().map(|it| it.label.clone()))
             .or_else(|| nova_model::gone(agent).map(Into::into))
             .unwrap_or_else(|| words::capital(agent))

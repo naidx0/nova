@@ -60,11 +60,9 @@ impl Drop for Given<'_> {
 impl All {
     /// Until when the plan of this one is used up.
     fn full(&self, pick: &Pick, plans: &[Used]) -> Option<Ms> {
-        let model = pick.model.as_deref().unwrap_or_default().to_lowercase();
-        // Of a group of models each is named: "Claude and GPT".
-        let counts = |of: &str| of.is_empty() || of.to_lowercase().split(" and ").any(|it| model.contains(it));
+        let model = pick.model.as_deref().unwrap_or_default();
         let spans = plans.iter().filter(|it| it.agent == pick.agent).flat_map(|it| &it.spans);
-        let said = spans.filter(|it| it.percent >= 100 && counts(&it.model)).filter_map(|it| it.until);
+        let said = spans.filter(|it| it.percent >= 100 && it.counts(model)).filter_map(|it| it.until);
         let met = self.full.get(&(pick.agent.clone(), pick.model.clone())).copied();
         said.chain(met).filter(|until| *until > now()).max()
     }

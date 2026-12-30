@@ -804,6 +804,9 @@ pub struct AgentInfo {
     pub version: Option<String>,
     pub signed_in: Option<bool>,
     pub models: Vec<ModelInfo>,
+    /// Whose list that is.
+    #[serde(default, skip_serializing_if = "Listed::is_unknown")]
+    pub listed: Listed,
     pub can: Can,
     /// The version that can be had in the place of this one. Empty: there is none, or nobody knows.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -847,6 +850,25 @@ pub struct AgentInfo {
     /// The person took it out of Nova there, and its program may still be there. So it has no version.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub out: bool,
+}
+
+/// Of whom the models are that an agent names, for the sign-in that is in use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Listed {
+    /// An older engine did not say it, or they were heard where nobody works, or from another sign-in or version.
+    #[default]
+    Unknown,
+    /// The program gave them without a talk.
+    Program,
+    /// A talk in this project named them. In another one it can name others.
+    In(WorkspaceId),
+}
+
+impl Listed {
+    pub fn is_unknown(&self) -> bool {
+        *self == Self::Unknown
+    }
 }
 
 /// What is known of the updates of one agent, as in its `AgentInfo`. An older window does not know this and asks later.
@@ -897,7 +919,24 @@ pub struct ModelInfo {
     pub is: Option<String>,
 }
 
+/// The word for "without a choice". It is always one, also where its program lists no such line.
+pub const DEFAULT: &str = "default";
+
 impl ModelInfo {
+    /// The one that this agent lists with this id. Only the driver of Claude Code puts first what its program takes by itself,
+    /// so only there that is the default when it has no line of its own.
+    pub fn listed<'a>(agent: &str, all: &'a [Self], id: &str) -> Option<&'a Self> {
+        let first = || all.first().filter(|_| id == DEFAULT && crate::of_account(agent).0 == "claude");
+        all.iter().find(|it| it.id == id).or_else(first)
+    }
+
+    /// The same pick with the id that its model has in the list of its agent. A default that nobody lists is no model at all:
+    /// its program takes what it takes.
+    pub fn as_listed(all: &[Self], pick: crate::Pick) -> crate::Pick {
+        let there = pick.model.as_ref().and_then(|id| Self::listed(&pick.agent, all, id)).map(|it| it.id.clone());
+        crate::Pick { model: there.or_else(|| pick.model.filter(|id| id != DEFAULT)), ..pick }
+    }
+
     /// Which of these is meant. An agent writes a name otherwise, or with the effort at its end: "Gemini 4 Neon",
     /// "gemini-4-neon-high". An effort that this one does not have is the nearest it has. Nothing: there is none like it.
     pub fn meant(all: &[Self], pick: crate::Pick) -> Option<crate::Pick> {

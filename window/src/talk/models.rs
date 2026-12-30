@@ -2,7 +2,7 @@
 //! thinks. Where there is room a chart stands beside them. What stands in the list, and where, the desk knows.
 
 use nova_desk::connected::Row;
-use nova_desk::{Choosing, Did, InList, Move, Show, words};
+use nova_desk::{Choosing, Desk, Did, InList, Move, Show, words};
 use nova_model::{Rights, ThingId};
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, ui};
 
@@ -195,7 +195,9 @@ impl Area for Models {
             }
         }
         let over = nova.see::<chart::Over>().0.filter(|_| self.charts);
-        let beside = Beside { over, scores, charts: self.charts };
+        // It can stand there twice, and says so on the first of its lines.
+        let for_new = rows_first(&all, c.chosen).filter(|_| nova.desk.for_new().is_some());
+        let beside = Beside { over, scores, charts: self.charts, for_new };
         let one =
             |doc: &mut Document, at_: NodeId, row: InList| row_of(doc, at_, c, row, at == Some(row), &beside, &rests);
         ui!(retain doc, self.at =>
@@ -280,12 +282,20 @@ impl Area for Models {
     }
 }
 
-/// What the chart and the index say to the lines of the list.
+/// The first line of the model that answers.
+fn rows_first(all: &[(InList, Vec<InList>)], chosen: Option<usize>) -> Option<InList> {
+    let mut rows = all.iter().flat_map(|(row, its)| std::iter::once(row).chain(its));
+    rows.find(|it| chosen.is_some() && it.model() == chosen).copied()
+}
+
+/// What the chart, the index and the choice for new chats say to the lines of the list.
 struct Beside<'a> {
     over: Option<usize>,
     /// By the place of the model. Nothing where nobody measured it at its effort.
     scores: Vec<Option<&'a Did>>,
     charts: bool,
+    /// New chats begin with another one than this.
+    for_new: Option<InList>,
 }
 
 /// One line of the list: a head, a provider, a model, or that there are more.
@@ -305,6 +315,7 @@ fn row_of(
                 on:pointerleave={move |doc: &mut Document, _: &mut Event| chart::over(doc, i, false)}>
                 <button class="model-one" tabindex="-1" role="option" aria-selected={(c.chosen == Some(i)).to_string()}
                     on:click={press(move |n| takes(n, i))}>if let Some(mark) = mark { <i:{mark} class="models-mark"/> }<span class="fades models-name">{title}</span>if !c.all[i].retires.is_empty() { <span class="fades models-retires">{&c.all[i].retires}</span> }</button>
+                if beside.for_new == Some(row) { <button class="act bare models-new" tabindex="-1" on:click={press(|n| n.act(Desk::use_for_new))}>{words::FOR_NEW}</button> }
                 if let Some(did) = beside.scores[i] {
                     <div class="model-result" title={format!("{}{}", c.title(i), did.says)}
                         on:click={press(move |n| takes(n, i))}>

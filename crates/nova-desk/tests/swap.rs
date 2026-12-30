@@ -353,3 +353,38 @@ fn a_switch_that_waits_for_a_tool_says_so_until_that_is_through() {
     w.rest();
     assert_eq!(waits(&w), Some((true, false)));
 }
+
+/// Of the third reader. Whoever has "default" and only turns the effort has the same model as before.
+#[test]
+fn reader3_default_that_thinks_less_is_the_same_model() {
+    let mut w = World::new();
+    let model = |id: &str, label: &str| ModelInfo {
+        id: id.into(),
+        label: label.into(),
+        efforts: vec!["low".into(), "high".into()],
+        usual: None,
+        is: None,
+    };
+    w.all[0].agents = vec![AgentInfo {
+        name: "claude".into(),
+        label: "Claude Code".into(),
+        version: Some("1".into()),
+        signed_in: Some(true),
+        models: vec![model("opus", "Opus 5.6"), model("sonnet", "Sonnet 5.6")],
+        listed: Listed::Program,
+        ..AgentInfo::default()
+    }];
+    w.app.desk.look_again();
+    w.rest();
+    let own = of("claude", "default", "high");
+    w.all[0].change(w.talk, |it| (it.kind, it.at_it) = (Kind::Thread { pick: Some(own.clone()) }, Some(own.clone())));
+    w.rest();
+    assert_eq!(w.swap(), None);
+    w.app.desk.choose_model(w.talk);
+    let c = w.app.desk.choosing().unwrap();
+    assert_eq!((c.chosen.map(|i| &*c.all[i].name), c.effort), (Some("Opus 5.6"), 1));
+    w.app.desk.take_effort(0);
+    w.app.desk.close_models();
+    let it = w.app.desk.swap(w.talk).unwrap();
+    assert!(it.same, "{} works, then {}, as another model", it.now.whole(), it.next.whole());
+}

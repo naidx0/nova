@@ -152,10 +152,11 @@ header::after {content:"";position:absolute;z-index:1;inset:100% 0 auto;height:1
 .settled {display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;height:59px;padding:0 20px;overflow:hidden;font:var(--goes);color:var(--quiet)}
 .settled button {min-height:44px;min-width:44px;color:var(--ink)}
 #away {height:44px;padding:0 6px 0 12px}
+#lacks {min-height:44px;padding:4px 6px 4px 12px}
 #away i {flex:none;width:16px;height:16px}
 #away b {flex:none;font-weight:500;color:var(--ink)}
-#away span {flex:1}
-#away button {flex:none;padding:0 10px}
+#away span,#lacks span {flex:1}
+#away button,#lacks button {flex:none;padding:0 10px}
 /* What one is done with has its place at the foot. */
 #sessions>.foot {position:sticky;bottom:0;margin-top:auto;padding-bottom:var(--foot);background:var(--page);box-shadow:0 -10px 14px var(--page)}
 #sessions>.foot+* {scroll-margin-top:50vh}

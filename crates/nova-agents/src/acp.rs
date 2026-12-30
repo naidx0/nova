@@ -651,8 +651,9 @@ impl Speak for Speaks {
     }
 
     fn say(&mut self, text: String, files: Vec<PathBuf>, pick: Pick, desk: &mut Desk) {
-        let Some(pick) = ModelInfo::meant(&self.choices.models(), pick) else {
-            let all: Vec<_> = self.choices.models().into_iter().map(|it| it.id).collect();
+        let models = self.choices.models();
+        let Some(pick) = ModelInfo::meant(&models, ModelInfo::as_listed(&models, pick)) else {
+            let all: Vec<_> = models.into_iter().map(|it| it.id).collect();
             return desk.ended(
                 None,
                 Why::Failed(format!("{} has no model with that name. It has: {}.", self.label, all.join(", "))),

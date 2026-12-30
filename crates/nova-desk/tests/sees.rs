@@ -4543,6 +4543,7 @@ fn remote_model_the_same_program_can_offer_different_models_and_efforts() {
     d.choose_model(t);
     d.take_model(2);
     d.take_effort(4);
+    d.use_for_new();
     d.typed(t, "keep this draft");
     let local = d.pick_of(t).unwrap();
     d.choose_computer(t, 1);
@@ -4555,9 +4556,11 @@ fn remote_model_the_same_program_can_offer_different_models_and_efforts() {
     d.take_model(1);
     let remote = d.pick_of(t).unwrap();
     assert_eq!((remote.model.as_deref(), remote.effort.as_deref()), (Some("claude-haiku-5-5-20261001"), None));
+    d.use_for_new();
     d.close_models();
+    // Chosen for this chat, so it stays where the other computer has it too. A new one begins with that computer's own.
     d.choose_computer(t, 0);
-    assert_eq!(d.pick_of(t), Some(local.clone()));
+    assert_eq!(d.pick_of(t), Some(remote.clone()));
     w.app.close_and_open(&mut w.all);
     w.rest();
     let d = &mut w.app.desk;
@@ -4783,6 +4786,687 @@ fn when_the_first_agent_never_answers_the_message_goes_to_the_one_the_person_pre
     w.rest();
     let later = w.app.desk.new_tab(Strip::Agent);
     assert_eq!(w.app.desk.pick_of(later).unwrap().agent, "codex", "also tomorrow");
+}
+
+/// The seven that Nova runs, each with two models.
+fn all_seven() -> Vec<AgentInfo> {
+    let one = |(name, label): (&str, &str)| {
+        let mut it = agents().remove(0);
+        (it.name, it.label, it.listed) = (name.into(), label.into(), Listed::Program);
+        it.models.truncate(2);
+        for (at, model) in it.models.iter_mut().enumerate() {
+            (model.id, model.label) = (format!("{name}-{at}"), format!("{label} {at}"));
+        }
+        it
+    };
+    [
+        ("claude", "Claude Code"),
+        ("codex", "Codex"),
+        ("antigravity", "Antigravity"),
+        ("grok", "Grok Build"),
+        ("omp", "OMP"),
+        ("devin", "Devin"),
+        ("opencode", "OpenCode"),
+    ]
+    .map(one)
+    .into()
+}
+
+fn with_seven() -> World {
+    let mut w = World::new(1);
+    w.all[0].agents = all_seven();
+    w.app = App::here(1, 0);
+    w.rest();
+    w
+}
+
+fn chooses(w: &mut World, thing: ThingId, agent: &str, at: usize) -> Pick {
+    let d = &mut w.app.desk;
+    d.choose_model(thing);
+    let id = format!("{agent}-{at}");
+    let i = d.choosing().unwrap().all.iter().position(|it| it.id.as_deref() == Some(&*id)).unwrap();
+    d.take_model(i);
+    d.close_models();
+    d.pick_of(thing).unwrap()
+}
+
+fn begins_a_chat(w: &mut World) -> (ThingId, Pick) {
+    let new = w.app.desk.new_tab(Strip::Agent);
+    (new, w.app.desk.pick_of(new).unwrap())
+}
+
+#[test]
+fn a_model_chosen_in_a_chat_is_for_that_chat_and_a_new_one_begins_with_my_own() {
+    for agent in all_seven().iter().map(|it| &*it.name) {
+        for sends in [false, true] {
+            let mut w = with_seven();
+            w.app.desk.begin_with(0, "claude");
+            let (chat, own) = begins_a_chat(&mut w);
+            let other = chooses(&mut w, chat, agent, 1);
+            assert_ne!(own, other);
+            // An empty tab goes when another one is opened.
+            w.app.desk.typed(chat, "Hello");
+            assert_eq!(begins_a_chat(&mut w).1, own, "{agent}: chosen in another chat");
+            if sends {
+                w.app.desk.send(chat, None);
+                w.rest();
+                assert_eq!(went_to(&w, chat).as_deref(), Some(agent));
+            }
+            assert_eq!(w.app.desk.pick_of(chat), Some(other.clone()), "{agent}: that chat has what I chose there");
+            assert_eq!(begins_a_chat(&mut w).1, own, "{agent}: sent: {sends}");
+            w.app.close_and_open(&mut w.all);
+            w.rest();
+            assert_eq!(begins_a_chat(&mut w).1, own, "{agent}: also tomorrow");
+        }
+    }
+}
+
+/// The tab that stays when its session begins behind it is a new chat, too.
+#[test]
+fn the_new_tab_that_stays_begins_with_my_own_model_too() {
+    let mut w = with_seven();
+    w.app.desk.begin_with(0, "claude");
+    let (chat, own) = begins_a_chat(&mut w);
+    chooses(&mut w, chat, "codex", 1);
+    w.app.desk.typed(chat, "Hello");
+    w.app.desk.begins_behind(chat, true);
+    w.app.desk.send(chat, None);
+    let View::New(next) = w.app.desk.front() else { panic!("{:?}", w.app.desk.front()) };
+    assert_ne!(next, chat);
+    assert_eq!(w.app.desk.pick_of(next), Some(own));
+}
+
+#[test]
+fn one_press_in_the_open_list_makes_it_my_own_for_new_chats() {
+    let mut w = with_seven();
+    w.app.desk.begin_with(0, "claude");
+    for agent in all_seven().iter().map(|it| &*it.name) {
+        let (chat, _) = begins_a_chat(&mut w);
+        let own = chooses(&mut w, chat, agent, 1);
+        let d = &mut w.app.desk;
+        d.choose_model(chat);
+        assert_eq!(d.for_new().as_ref(), Some(&own), "{agent}");
+        d.use_for_new();
+        assert_eq!(d.for_new(), None, "{agent}: it is");
+        assert_eq!(begins_a_chat(&mut w).1, own);
+        // The effort is part of it.
+        let d = &mut w.app.desk;
+        d.choose_model(chat);
+        d.take_effort(0);
+        assert_eq!(d.for_new().unwrap().effort.as_deref(), Some("low"));
+        d.close_models();
+        assert_eq!(d.for_new(), None);
+        let named = w.app.desk.pick_name(chat, &own);
+        let row = w.app.desk.setting("begins-with").unwrap();
+        assert_eq!(row.now, format!("{} {}", named.0, own.effort.clone().unwrap()), "the settings show the same");
+        w.app.close_and_open(&mut w.all);
+        w.rest();
+        assert_eq!(begins_a_chat(&mut w).1, own, "{agent}: also tomorrow");
+    }
+}
+
+/// Nobody said yet which one is theirs: the one that has the first message is, and not one that was only tried.
+#[test]
+fn the_first_message_on_a_computer_says_which_model_is_mine() {
+    let mut w = with_seven();
+    let (chat, _) = begins_a_chat(&mut w);
+    chooses(&mut w, chat, "grok", 0);
+    let own = chooses(&mut w, chat, "codex", 1);
+    w.app.desk.typed(chat, "Hello");
+    w.app.desk.send(chat, None);
+    w.rest();
+    let (next, begins) = begins_a_chat(&mut w);
+    assert_eq!(begins, own);
+    chooses(&mut w, next, "devin", 0);
+    w.app.desk.typed(next, "Hello");
+    w.app.desk.send(next, None);
+    w.rest();
+    assert_eq!(begins_a_chat(&mut w).1, own, "only the first one");
+}
+
+#[test]
+fn my_own_model_that_cannot_answer_now_says_so_in_a_new_chat_and_stays_mine() {
+    for (agent, label) in all_seven().iter().map(|it| (&*it.name, &*it.label)) {
+        let says = |w: &mut World| {
+            let (chat, pick) = begins_a_chat(w);
+            assert_eq!(pick.agent, agent);
+            w.app.desk.wrong(chat).map(|it| (it.says, it.press))
+        };
+        let mut w = with_seven();
+        w.app.desk.begin_with(0, agent);
+        assert_eq!(says(&mut w), None);
+        // Its plan is used up. The hour is that of the plan.
+        let now = w.app.desk.now();
+        let used = |percent| Used {
+            agent: agent.into(),
+            at: now,
+            spans: vec![Span { minutes: Some(300), model: String::new(), percent, until: Some(now + 3_600_000) }],
+            ..Used::default()
+        };
+        w.app.desk.hear(HERE, Down::Plans(vec![used(99)]));
+        assert_eq!(says(&mut w), None, "{agent}: there is something left");
+        w.app.desk.hear(HERE, Down::Plans(vec![used(100)]));
+        let (line, press) = says(&mut w).unwrap_or_else(|| panic!("{agent}: nothing says it"));
+        assert!(line.starts_with(&format!("{label} is at its limit until ")), "{line}");
+        assert_eq!(press, "Choose another");
+        w.app.now += 3_600_000;
+        w.rest();
+        assert_eq!(says(&mut w), None, "{agent}: the hour has come");
+        for gone in [false, true] {
+            let all = &mut w.all[0].agents;
+            let at = all.iter().position(|it| it.name == agent).unwrap();
+            if gone {
+                drop(all.remove(at))
+            } else {
+                all[at].signed_in = Some(false)
+            }
+            w.app.desk.look_again();
+            w.rest();
+            let (line, _) = says(&mut w).unwrap_or_else(|| panic!("{agent}: nothing says it, gone: {gone}"));
+            let why = if gone { "is not on" } else { "is not signed in" };
+            assert!(line.starts_with(&format!("{label} {why}")) || line == format!("{label} has no key yet"), "{line}");
+        }
+    }
+}
+
+/// A chat that has its first answer, or an empty tab with a word in the box.
+fn chat_with(w: &mut World, begun: bool) -> ThingId {
+    let chat = w.app.desk.new_tab(Strip::Agent);
+    w.app.desk.typed(chat, "Hello");
+    if begun {
+        w.app.desk.send(chat, None);
+        w.rest();
+        assert!(w.app.desk.thing(chat).is_some());
+    }
+    chat
+}
+
+/// What was chosen in this chat is drawn at once, stands in no other one, and is so after a restart.
+fn only_there(w: &mut World, chat: ThingId, chosen: &Pick, own: &Pick, how: &str) {
+    w.act();
+    let shows = &w.app.shows;
+    assert!(shows.contains(&Show::Box(chat)) || shows.contains(&Show::Thing(chat)), "{how}: not drawn: {shows:?}");
+    w.rest();
+    for tomorrow in [false, true] {
+        if tomorrow {
+            w.app.close_and_open(&mut w.all);
+            w.rest();
+        }
+        assert_eq!(w.app.desk.pick_of(chat).as_ref(), Some(chosen), "{how}: this chat, tomorrow: {tomorrow}");
+        assert_eq!(begins_a_chat(w).1, *own, "{how}: a new one, tomorrow: {tomorrow}");
+    }
+}
+
+fn of(agent: &str, at: usize, effort: &str) -> Pick {
+    Pick { agent: agent.into(), model: Some(format!("{agent}-{at}")), effort: Some(effort.into()) }
+}
+
+/// Each way to say who answers in a chat, with each agent, before its first message and after it: the program, the model and
+/// how long it thinks.
+#[test]
+fn whatever_way_a_model_is_chosen_in_a_chat_it_is_for_that_chat() {
+    let list = |w: &mut World, chat: ThingId, agent: &str| {
+        chooses(w, chat, agent, 1);
+        w.app.desk.choose_model(chat);
+        w.app.desk.take_effort(0);
+        w.app.desk.close_models();
+    };
+    let keys = |w: &mut World, chat: ThingId, agent: &str| {
+        let d = &mut w.app.desk;
+        d.choose_model(chat);
+        d.find_model(
+            &d.choosing().unwrap().all.iter().find(|it| it.id == of(agent, 1, "").model).unwrap().name.clone(),
+        );
+        d.move_model(Move::Enter);
+        d.choose_model(chat);
+        (0..5).for_each(|_| _ = d.move_model(Move::Left));
+        d.close_models();
+    };
+    let told = |w: &mut World, chat: ThingId, agent: &str| {
+        let (ok, says) = w.nova_does(Deed::Model, Some(chat), None, &format!("{agent}-1 low"));
+        assert!(ok, "{says}");
+    };
+    type Way<'a> = &'a dyn Fn(&mut World, ThingId, &str);
+    let ways: [(&str, Way); 3] = [("the list", &list), ("the keys", &keys), ("a command", &told)];
+    for agent in all_seven().iter().map(|it| &*it.name) {
+        for (name, chooses) in ways {
+            for begun in [false, true] {
+                let mut w = with_seven();
+                w.app.desk.begin_with(0, "claude");
+                let own = begins_a_chat(&mut w).1;
+                let (chat, other) = (chat_with(&mut w, begun), chat_with(&mut w, true));
+                w.app.shows.clear();
+                chooses(&mut w, chat, agent);
+                let how = format!("{agent}, {name}, begun: {begun}");
+                only_there(&mut w, chat, &of(agent, 1, "low"), &own, &how);
+                assert_eq!(w.app.desk.pick_of(other).as_ref(), Some(&own), "{how}: another chat");
+            }
+        }
+    }
+}
+
+/// "Use ..." over the box of a chat whose model its maker took away. New chats begin with my own one until I say another.
+#[test]
+fn the_one_that_comes_after_a_retired_model_is_for_that_chat() {
+    for agent in all_seven().iter().map(|it| &*it.name) {
+        for begun in [false, true] {
+            let mut w = with_seven();
+            w.app.desk.begin_with(0, agent);
+            let own = begins_a_chat(&mut w).1;
+            assert_eq!(own, of(agent, 0, "high"));
+            let chat = chat_with(&mut w, begun);
+            let at = w.app.now - 1;
+            let it = w.all[0].agents.iter_mut().find(|it| it.name == agent).unwrap();
+            let gone = it.models.remove(0);
+            it.retires = vec![Retires { model: gone.id, label: gone.label, at, then: format!("{agent}-1") }];
+            w.app.desk.look_again();
+            w.rest();
+            let next = w.app.desk.retired(chat).unwrap_or_else(|| panic!("{agent}: nothing says it")).2;
+            w.app.shows.clear();
+            w.app.desk.pick(chat, next);
+            only_there(&mut w, chat, &of(agent, 1, "high"), &own, &format!("{agent}, begun: {begun}"));
+            assert_eq!(w.app.desk.retired(chat), None);
+            let new = begins_a_chat(&mut w).0;
+            assert!(w.app.desk.retired(new).is_some(), "{agent}: a new one says it, too");
+            assert_eq!(w.app.desk.wrong(new), None, "{agent}: once");
+        }
+    }
+}
+
+/// Nobody says when it went or what comes after it. The box does not leave that to the first message.
+#[test]
+fn my_own_model_that_its_program_has_no_more_is_said_in_a_new_chat() {
+    for (agent, label) in all_seven().iter().map(|it| (&*it.name, &*it.label)) {
+        let mut w = with_seven();
+        w.app.desk.begin_with(0, agent);
+        let own = begins_a_chat(&mut w).1;
+        w.all[0].agents.iter_mut().find(|it| it.name == agent).unwrap().models.remove(0);
+        w.app.desk.look_again();
+        w.rest();
+        let (new, pick) = begins_a_chat(&mut w);
+        assert_eq!(pick, own, "{agent}: no other one in silence");
+        let wrong = w.app.desk.wrong(new).unwrap_or_else(|| panic!("{agent}: nothing says it"));
+        // Without a list that has it only its id is left: "claude-0" is "0". That it is gone for good nobody said.
+        let says = wrong.says.strip_prefix(&format!("{label} does not list "));
+        assert!(says.is_some_and(|it| it.ends_with(" now")), "{}", wrong.says);
+        assert_eq!(wrong.press, "Choose another");
+        chooses(&mut w, new, agent, 1);
+        assert_eq!(w.app.desk.wrong(new), None);
+    }
+}
+
+/// Of the second reader. Claude Code lists "default" only as long as no other line is the same model (`models` in claude.rs),
+/// and takes that word always. It was mine, then the program got a line of its own for it: nothing went away.
+#[test]
+fn reader_my_default_model_is_still_offered_when_it_gets_a_line_of_its_own() {
+    let mut w = with_seven();
+    let model = |id: &str, label: &str, is: &str| nova_model::ModelInfo {
+        id: id.into(),
+        label: label.into(),
+        efforts: vec!["low".into(), "high".into()],
+        usual: None,
+        is: Some(is.into()),
+    };
+    let sonnet = || model("sonnet", "Sonnet 5.6", "claude-sonnet-5-6");
+    w.all[0].agents[0].models = vec![model("default", "Default", "claude-opus-5-6"), sonnet()];
+    w.app.desk.look_again();
+    w.rest();
+    w.app.desk.begin_with(0, "claude");
+    assert_eq!(begins_a_chat(&mut w).1.model.as_deref(), Some("default"));
+    w.all[0].agents[0].models = vec![model("opus", "Opus 5.6", "claude-opus-5-6"), sonnet()];
+    w.app.desk.look_again();
+    w.rest();
+    let (new, _) = begins_a_chat(&mut w);
+    assert_eq!(w.app.desk.wrong(new).map(|it| it.says), None);
+}
+
+/// Of the second reader, to the question of the lead: a list without my model says a line, and the message goes all the same,
+/// with my model.
+#[test]
+fn reader_a_model_that_is_not_in_the_list_holds_no_message_back() {
+    for agent in all_seven().iter().map(|it| &*it.name) {
+        let mut w = with_seven();
+        w.app.desk.begin_with(0, agent);
+        let own = begins_a_chat(&mut w).1;
+        w.all[0].agents.iter_mut().find(|it| it.name == agent).unwrap().models.remove(0);
+        w.app.desk.look_again();
+        w.rest();
+        let chat = w.app.desk.new_tab(Strip::Agent);
+        assert!(w.app.desk.wrong(chat).is_some());
+        w.app.desk.typed(chat, "Hello");
+        w.app.desk.send(chat, None);
+        w.rest();
+        assert!(w.app.desk.thing(chat).is_some(), "{agent}: it never went");
+        assert_eq!(w.app.desk.pick_of(chat), Some(own), "{agent}");
+        assert_eq!(w.app.desk.wrong(chat), None, "{agent}");
+    }
+}
+
+/// Of the second reader. A look that came back with no list at all, or an older engine without one, says nothing.
+#[test]
+fn reader_no_list_at_all_says_nothing_about_my_model() {
+    let mut w = with_seven();
+    w.app.desk.begin_with(0, "opencode");
+    w.all[0].agents.iter_mut().for_each(|it| it.models.clear());
+    w.app.desk.look_again();
+    w.rest();
+    let (new, _) = begins_a_chat(&mut w);
+    assert_eq!(w.app.desk.wrong(new), None);
+}
+
+/// "default" is the word for "without a choice", so it is always there. Its program lists it only as long as no other line is
+/// the same model. Claude Code puts what it takes by itself first: that line is the one of whoever has "default". What the
+/// others take is not known, so no line is called the chosen one.
+#[test]
+fn whoever_has_the_default_has_the_line_of_that_same_model() {
+    for it in all_seven() {
+        let agent = &*it.name;
+        let claude = agent == "claude";
+        let mut w = with_seven();
+        let model = |id: &str, label: &str| nova_model::ModelInfo {
+            id: id.into(),
+            label: label.into(),
+            efforts: vec!["low".into(), "medium".into(), "high".into()],
+            usual: None,
+            is: None,
+        };
+        let lists = |w: &mut World, first: nova_model::ModelInfo| {
+            let it = w.all[0].agents.iter_mut().find(|it| it.name == agent).unwrap();
+            it.models = vec![first, model("other", "Other 1")];
+            w.app.desk.look_again();
+            w.rest();
+        };
+        lists(&mut w, model("default", "Default"));
+        w.app.desk.begin_with(0, agent);
+        let begun = chat_with(&mut w, true);
+        let own = begins_a_chat(&mut w).1;
+        assert_eq!(own.model.as_deref(), Some("default"));
+        lists(&mut w, model("best", "Best 2"));
+        for tomorrow in [false, true] {
+            if tomorrow {
+                w.app.close_and_open(&mut w.all);
+                w.rest();
+            }
+            let new = begins_a_chat(&mut w).0;
+            for chat in [new, begun] {
+                let d = &mut w.app.desk;
+                assert_eq!(d.wrong(chat), None, "{agent}, tomorrow: {tomorrow}");
+                let name = if claude { "Best 2" } else { &*it.label };
+                assert_eq!(d.pick_words(chat), (name.into(), "Medium".into()), "{agent}, tomorrow: {tomorrow}");
+                d.choose_model(chat);
+                let c = d.choosing().unwrap();
+                let line = c.chosen.map(|i| (&*c.all[i].agent, &*c.all[i].name));
+                assert_eq!(line, claude.then_some((agent, "Best 2")));
+                assert!(!claude || c.efforts()[c.effort] == "medium");
+                assert_eq!(d.for_new(), None, "{agent}: new chats begin with it already");
+                d.close_models();
+                assert_eq!(d.pick_of(chat).as_ref(), Some(&own), "{agent}: to look changes nothing");
+            }
+        }
+    }
+}
+
+/// Grok Build has a line "default", which it calls "Auto". Without that, "low" chooses no model that nobody named.
+#[test]
+fn only_an_effort_names_no_model_where_it_is_not_known() {
+    let mut w = with_seven();
+    let model = |id: &str| third_model(id, id, &["low", "high"]);
+    third_lists(&mut w, "grok", vec![model("default"), model("dear")]);
+    w.app.desk.begin_with(0, "grok");
+    third_lists(&mut w, "grok", vec![model("dear"), model("dearest")]);
+    let chat = chat_with(&mut w, true);
+    let was = w.app.desk.pick_words(chat);
+    let (ok, says) = w.nova_does(Deed::Model, Some(chat), None, "low");
+    let pick = w.app.desk.pick_of(chat).unwrap();
+    assert!(ok && w.app.desk.pick_words(chat) == (was.0, "Low".into()), "{says}: {pick:?}");
+    assert_eq!((pick.model.as_deref(), pick.effort.as_deref()), (Some("default"), Some("low")));
+}
+
+/// Whoever has no effort in their model and turns one has another than that of their own.
+#[test]
+fn an_effort_that_my_own_model_does_not_say_can_be_made_mine() {
+    let mut w = with_seven();
+    third_lists(&mut w, "claude", vec![third_model("opus", "Opus 5.6", &[])]);
+    w.app.desk.begin_with(0, "claude");
+    third_lists(&mut w, "claude", vec![third_model("opus", "Opus 5.6", &["low", "medium", "high"])]);
+    let (new, _) = begins_a_chat(&mut w);
+    let d = &mut w.app.desk;
+    d.choose_model(new);
+    assert_eq!(d.for_new(), None);
+    d.take_effort(2);
+    assert_eq!(d.for_new().and_then(|it| it.effort).as_deref(), Some("high"));
+}
+
+fn third_model(id: &str, label: &str, efforts: &[&str]) -> nova_model::ModelInfo {
+    let efforts = efforts.iter().map(|it| (*it).to_owned()).collect();
+    nova_model::ModelInfo { id: id.into(), label: label.into(), efforts, usual: None, is: None }
+}
+
+fn third_lists(w: &mut World, agent: &str, models: Vec<nova_model::ModelInfo>) {
+    let it = w.all[0].agents.iter_mut().find(|it| it.name == agent).unwrap();
+    it.models = models;
+    w.app.desk.look_again();
+    w.rest();
+}
+
+fn third_full(w: &mut World, agent: &str, model: &str) {
+    let now = w.app.desk.now();
+    let spans = vec![Span { minutes: Some(300), model: model.into(), percent: 100, until: Some(now + 3_600_000) }];
+    w.app.desk.hear(HERE, Down::Plans(vec![Used { agent: agent.into(), at: now, spans, ..Used::default() }]));
+}
+
+/// Of the third reader. Antigravity counts in groups, "Claude and GPT" (`antigravity` in limits.rs).
+#[test]
+fn reader3_a_group_that_is_used_up_is_said_for_each_model_in_it() {
+    let mut w = with_seven();
+    third_lists(&mut w, "antigravity", vec![third_model("claude-neon-7", "Claude Neon 7", &["low", "high"])]);
+    w.app.desk.begin_with(0, "antigravity");
+    third_full(&mut w, "antigravity", "Claude and GPT");
+    let (new, _) = begins_a_chat(&mut w);
+    let says = w.app.desk.wrong(new).map(|it| it.says);
+    assert!(says.as_ref().is_some_and(|it| it.contains("is at its limit until")), "{says:?}");
+}
+
+/// Of the third reader. Whoever has "default" has the first line of the list, also where that model alone is used up.
+#[test]
+fn reader3_default_is_at_the_limit_of_the_model_that_it_is() {
+    let mut w = with_seven();
+    let (low, sonnet) = (["low", "high"], || third_model("sonnet", "Sonnet 5.6", &["low", "high"]));
+    third_lists(&mut w, "claude", vec![third_model("default", "Default", &low), sonnet()]);
+    w.app.desk.begin_with(0, "claude");
+    third_lists(&mut w, "claude", vec![third_model("opus", "Opus 5.6", &low), sonnet()]);
+    third_full(&mut w, "claude", "Opus");
+    let (new, pick) = begins_a_chat(&mut w);
+    assert_eq!((pick.model.as_deref(), &*w.app.desk.pick_words(new).0), (Some("default"), "Opus 5.6"));
+    let says = w.app.desk.wrong(new).map(|it| it.says);
+    assert!(says.as_ref().is_some_and(|it| it.contains("is at its limit until")), "{says:?}");
+}
+
+/// Of the third reader. "Think low" is about the model that the box names.
+#[test]
+fn reader3_only_an_effort_keeps_the_model_of_whoever_has_the_default() {
+    let mut w = with_seven();
+    let sonnet = || third_model("sonnet", "Sonnet 5.6", &["low", "high"]);
+    third_lists(&mut w, "claude", vec![third_model("default", "Default (recommended)", &["low", "high"]), sonnet()]);
+    w.app.desk.begin_with(0, "claude");
+    third_lists(&mut w, "claude", vec![third_model("opus[1m]", "Opus 5.6 (1M context)", &["low", "high"]), sonnet()]);
+    let chat = chat_with(&mut w, true);
+    let was = w.app.desk.pick_words(chat);
+    let (ok, says) = w.nova_does(Deed::Model, Some(chat), None, "low");
+    let is = w.app.desk.pick_words(chat);
+    assert!(ok && is == (was.0.clone(), "Low".into()), "it was {was:?}, and is {is:?}: {says}");
+    // And in the settings.
+    assert!(w.app.desk.set("begins-with", "low"));
+    let new = begins_a_chat(&mut w).0;
+    assert_eq!(w.app.desk.pick_words(new), (was.0, "Low".into()));
+}
+
+/// Of the third reader. The list opens with an effort that the box does not say, and offers the person's own as another one.
+#[test]
+fn reader3_the_effort_in_the_open_list_is_that_of_the_box() {
+    let mut w = with_seven();
+    let sonnet = || third_model("sonnet", "Sonnet 5.6", &["low", "medium", "high"]);
+    third_lists(&mut w, "claude", vec![third_model("default", "Default", &[]), sonnet()]);
+    w.app.desk.begin_with(0, "claude");
+    third_lists(&mut w, "claude", vec![third_model("opus", "Opus 5.6", &["low", "medium", "high"]), sonnet()]);
+    let (new, _) = begins_a_chat(&mut w);
+    let says = w.app.desk.pick_words(new);
+    let d = &mut w.app.desk;
+    d.choose_model(new);
+    let c = d.choosing().unwrap();
+    let opens = c.efforts().get(c.effort).cloned();
+    assert_eq!(d.for_new(), None, "new chats begin with it. The box: {says:?}, the list: {opens:?}");
+}
+
+/// Of the third reader. Another sign-in has the same model without the long memory. The line must not deny what the list shows.
+#[test]
+fn reader3_the_line_never_denies_a_model_that_stands_in_the_list() {
+    let mut w = with_seven();
+    let sonnet = || third_model("sonnet", "Sonnet 5.6", &["low", "high"]);
+    third_lists(&mut w, "claude", vec![third_model("opus[1m]", "Opus 5.6 (1M context)", &["low", "high"]), sonnet()]);
+    w.app.desk.begin_with(0, "claude");
+    third_lists(&mut w, "claude", vec![third_model("opus", "Opus 5.6", &["low", "high"]), sonnet()]);
+    let (new, _) = begins_a_chat(&mut w);
+    let (says, box_) = (w.app.desk.wrong(new).map(|it| it.says), w.app.desk.pick_words(new));
+    w.app.desk.choose_model(new);
+    let lists: Vec<_> = w.app.desk.choosing().unwrap().all.iter().take(2).map(|it| it.name.clone()).collect();
+    assert_ne!(says.as_deref(), Some("Claude Code does not list Opus now"), "the box: {box_:?}, the list: {lists:?}");
+}
+
+/// "No longer offers" is only for what its maker retired, here without one that comes after it.
+#[test]
+fn a_model_that_its_maker_retired_is_no_longer_offered() {
+    for (agent, label) in all_seven().iter().map(|it| (&*it.name, &*it.label)) {
+        let mut w = with_seven();
+        w.app.desk.begin_with(0, agent);
+        let at = w.app.now - 1;
+        let it = w.all[0].agents.iter_mut().find(|it| it.name == agent).unwrap();
+        let gone = it.models.remove(0);
+        it.retires = vec![Retires { model: gone.id, label: gone.label, at, then: String::new() }];
+        // The maker says it for every project, so it does not matter whose list this is.
+        it.listed = Listed::Unknown;
+        w.app.desk.look_again();
+        w.rest();
+        let new = begins_a_chat(&mut w).0;
+        let says = w.app.desk.wrong(new).unwrap().says;
+        assert!(says.starts_with(&format!("{label} no longer offers ")), "{says}");
+    }
+}
+
+/// Some name their models only in a talk, and in another project they can name others. Such a list says nothing here.
+#[test]
+fn a_list_of_another_project_says_nothing_about_my_model() {
+    for agent in all_seven().iter().map(|it| &*it.name) {
+        let mut w = with_seven();
+        w.app.desk.begin_with(0, agent);
+        let project = w.all[0].spaces()[0];
+        let mut says = |listed| {
+            let it = w.all[0].agents.iter_mut().find(|it| it.name == agent).unwrap();
+            it.models.retain(|it| !it.id.ends_with("-0"));
+            it.listed = listed;
+            w.app.desk.look_again();
+            w.rest();
+            let new = begins_a_chat(&mut w).0;
+            w.app.desk.choose_project(new, project);
+            w.app.desk.wrong(new).is_some()
+        };
+        let all = [Listed::Unknown, Listed::In(WorkspaceId::new()), Listed::In(project), Listed::Program];
+        assert_eq!(all.map(&mut says), [false, false, true, true], "{agent}");
+    }
+}
+
+/// The settings say it for new chats, with its model and how long it thinks. A chat that has one keeps it.
+#[test]
+fn what_i_choose_in_the_settings_is_for_new_chats_and_leaves_the_others() {
+    for agent in all_seven().iter().map(|it| &*it.name) {
+        let mut w = with_seven();
+        w.app.desk.begin_with(0, "codex");
+        let was = begins_a_chat(&mut w).1;
+        let (begun, chosen) = (chat_with(&mut w, true), chat_with(&mut w, false));
+        let there = chooses(&mut w, chosen, "grok", 1);
+        w.app.shows.clear();
+        assert!(w.app.desk.set("begins-with", &format!("{agent}-1 low")));
+        w.act();
+        assert!([Show::Tabs, Show::Control].iter().all(|it| w.app.shows.contains(it)), "{agent}: not drawn");
+        for tomorrow in [false, true] {
+            if tomorrow {
+                w.app.close_and_open(&mut w.all);
+                w.rest();
+            }
+            assert_eq!(begins_a_chat(&mut w).1, of(agent, 1, "low"), "{agent}, tomorrow: {tomorrow}");
+            assert_eq!(w.app.desk.pick_of(begun).as_ref(), Some(&was), "{agent}, tomorrow: {tomorrow}");
+            assert_eq!(w.app.desk.pick_of(chosen).as_ref(), Some(&there), "{agent}, tomorrow: {tomorrow}");
+        }
+        // Only the program: then with what it begins with by itself.
+        w.app.desk.begin_with(0, agent);
+        assert_eq!(begins_a_chat(&mut w).1, of(agent, 0, "high"));
+    }
+}
+
+/// A model that only my other computer has takes the chat there. What is mine on either one stays.
+#[test]
+fn a_model_of_my_other_computer_is_for_that_chat_and_each_computer_keeps_my_own() {
+    for agent in all_seven().iter().map(|it| &*it.name) {
+        let mut w = World::new(2);
+        w.all.iter_mut().for_each(|it| it.agents = all_seven());
+        w.app.desk.look_again();
+        w.rest();
+        w.app.desk.begin_with(0, "claude");
+        w.app.desk.begin_with(1, "devin");
+        let chat = chat_with(&mut w, false);
+        w.app.shows.clear();
+        let d = &mut w.app.desk;
+        d.choose_model(chat);
+        let is = |it: &nova_desk::Model| it.computer == 1 && it.id == of(agent, 1, "").model;
+        let at = d.choosing().unwrap().all.iter().position(is).unwrap();
+        d.take_model(at);
+        d.take_effort(0);
+        d.close_models();
+        w.act();
+        assert!(w.app.shows.contains(&Show::Box(chat)), "{agent}: not drawn");
+        for tomorrow in [false, true] {
+            if tomorrow {
+                w.app.close_and_open(&mut w.all);
+                w.rest();
+            }
+            assert_eq!(w.app.desk.host_for(chat), 1, "{agent}, tomorrow: {tomorrow}");
+            assert_eq!(w.app.desk.pick_of(chat), Some(of(agent, 1, "low")), "{agent}, tomorrow: {tomorrow}");
+            for (computer, own) in [(0, "claude"), (1, "devin")] {
+                let new = w.app.desk.new_tab(Strip::Agent);
+                w.app.desk.choose_project(new, w.all[computer].spaces()[0]);
+                assert_eq!(w.app.desk.pick_of(new), Some(of(own, 0, "high")), "{agent}, tomorrow: {tomorrow}");
+            }
+        }
+    }
+}
+
+/// Two chats side by side: each has its own, and a third one beside them begins with mine.
+#[test]
+fn in_a_split_view_a_model_is_for_the_half_it_was_chosen_in() {
+    for agent in all_seven().iter().map(|it| &*it.name) {
+        let mut w = with_seven();
+        w.app.desk.begin_with(0, "claude");
+        let own = begins_a_chat(&mut w).1;
+        let left = chat_with(&mut w, true);
+        let first = chooses(&mut w, left, "grok", 1);
+        let right = w.app.desk.split(Side::Right).unwrap();
+        assert_eq!(w.app.desk.pick_of(right).as_ref(), Some(&own), "{agent}: not that of the chat beside it");
+        w.app.desk.typed(right, "Hello");
+        w.app.shows.clear();
+        chooses(&mut w, right, agent, 1);
+        w.app.desk.choose_model(right);
+        w.app.desk.take_effort(0);
+        w.app.desk.close_models();
+        w.act();
+        assert!(w.app.shows.contains(&Show::Box(right)), "{agent}: not drawn");
+        let below = w.app.desk.split(Side::Down).unwrap();
+        assert_eq!(w.app.desk.pick_of(below).as_ref(), Some(&own), "{agent}: the third");
+        w.app.close_and_open(&mut w.all);
+        w.rest();
+        let now = [left, right].map(|it| w.app.desk.pick_of(it).unwrap());
+        assert_eq!(now, [first, of(agent, 1, "low")], "{agent}: tomorrow");
+        assert_eq!(begins_a_chat(&mut w).1, own, "{agent}");
+    }
 }
 
 #[test]

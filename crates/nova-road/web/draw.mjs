@@ -52,7 +52,7 @@ function choice(name, under, on, tap) {
 
 // Who answers. The list is the desk's own: what is used, what is a favourite, what is older.
 let picks = false, listed
-function models(view, press) {
+export function models(view, press) {
     const it = view.choosing
     // Nobody is there who could answer: the message waits until one is chosen.
     if (view.asksWho && !picks) picks = press("models", {thread:view.current})
@@ -70,7 +70,10 @@ function models(view, press) {
         return item
     }))
     const [used, room] = view.memory || []
-    sheet(it.asks || "Who answers", efforts, ...all, node("small", "memory", room ? used.toLocaleString() + " of " + room.toLocaleString() + " tokens of its memory are used" : ""))
+    // It comes and goes with a tap. Its place is kept, so that the rows stay under the finger.
+    const mine = button(it.for_new || "\u00a0", () => press("for_new"), "older")
+    mine.style.visibility = it.for_new ? "" : "hidden"
+    sheet(it.asks || "Who answers", efforts, ...all, mine, node("small", "memory", room ? used.toLocaleString() + " of " + room.toLocaleString() + " tokens of its memory are used" : ""))
     lowered(() => { picks = false; listed = undefined })
 }
 
@@ -83,6 +86,17 @@ function settled(it, press) {
     el("away").hidden = !it
     el("away").replaceChildren(...it ? [icon("check"), node("b", "", it.is), node("span", "clip", it.says),
         button("Bring back", () => press("settle", {thread:it.back, settled:false}))] : [])
+}
+
+// The one that would answer cannot, and no other one is taken in silence.
+let wants
+function lacks(says, thread, press) {
+    const key = JSON.stringify([says, thread])
+    if (wants === key) return
+    wants = key
+    el("lacks").hidden = !says
+    el("lacks").replaceChildren(...says ? [node("span", "", says),
+        button("Choose another", () => { picks = press("models", {thread}) })] : [])
 }
 
 function box(view, thread, press) {
@@ -148,6 +162,7 @@ export function draw(view, screen, open, press, choose, reply) {
         plan(view, press, open, changed)
         names(view, press)
         settled(view.away, press)
+        lacks(view.lacks, view.current, press)
         also(view.rows.some(row => row.choices?.length) ? null : view.also, view.current, press)
         const now = JSON.stringify([view.current, view.model, view.memory, view.places])
         if (boxed !== now) box(view, thread, press)
