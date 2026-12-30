@@ -1,0 +1,698 @@
+//! A look: what is different between two moments, in an order that explains it, with who did it and why.
+
+use crate::{
+    Book, Inner, Job, LOOKS, Step,
+    act::Turn,
+    git::{Result, no},
+    lines::{self, Origins},
+    out,
+    patch::{self, File, Hunk, Patch, Side},
+    repo::{LARGE, Moment, Repo},
+    steps,
+};
+use nova_model::{
+    NoCode, ThingId, Wrote,
+    changes::{Became, Because, By, CanCommit, FileChange, Holds, Is, Kept, Line, Look, Needs, Part, Span},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    sync::atomic::Ordering::Relaxed,
+    sync::{Arc, PoisonError},
+};
+use uuid::Uuid;
+
+/// The most of anything that goes to a window at once, in bytes. More comes when it asks on.
+const PORTION: usize = 512 << 10;
+/// Files with more lines than this are not searched for who wrote what.
+const SEARCHED: usize = 8 << 20;
+
+/// What a person sees, as it was at one moment.
+pub struct Shown {
+    pub look: Look,
+    pub files: Vec<FileChange>,
+    /// Where each file of the list stands in the patch. One that is too large to be compared stands nowhere.
+    pub from: Vec<Option<usize>>,
+    pub patch: Patch,
+    pub before: Moment,
+    pub now: Moment,
+    kept: BTreeMap<String, Option<Vec<u32>>>,
+}
+
+/// Who changed a line.
+#[derive(Clone, Copy, PartialEq)]
+enum Who {
+    /// Place in the steps that tell of this file.
+    Step(usize),
+    /// Another thread.
+    Other,
+    Unclear,
+    Later,
+}
+
+/// Every path that is different, with what was and is there.
+pub fn turns(repo: &Repo, old: &str, new: &str) -> Result<Vec<Turn>> {
+    let out = repo.mine.run(&["diff-tree", "-r", "--raw", "-z", "--no-renames", old, new], b"")?;
+    Ok(patch::raw(&mut &out[..]).into_iter().map(|it| (it.path, it.sides)).collect())
+}
+
+/// Every path that is different, and the name of what is there now.
+pub fn names(repo: &Repo, old: &str, new: &str) -> Result<Vec<(String, String)>> {
+    let id = |it: Option<Side>| it.map_or_else(|| out::NOTHING.into(), |it| it.id);
+    Ok(turns(repo, old, new)?.into_iter().map(|(path, [_, new])| (path, id(new))).collect())
+}
+
+/// Every path that is different, with its lines. What has none, like a picture, counts as nothing.
+pub fn counts(repo: &Repo, old: &str, new: &str) -> Result<Vec<Wrote>> {
+    let out = repo.mine.run(&["diff-tree", "-r", "-z", "--numstat", "--no-renames", old, new], b"")?;
+    let all = out.split(|b| *b == 0).filter_map(|line| {
+        let line = String::from_utf8_lossy(line);
+        let mut fields = line.splitn(3, '\t');
+        let mut count = || Some(fields.next()?.parse().unwrap_or_default());
+        let (added, removed) = (count()?, count()?);
+        Some(Wrote { path: fields.next()?.into(), added, removed })
+    });
+    Ok(all.collect())
+}
+
+/// Reading order for what nobody explained: what does the work, then what checks and tells of it, then what a program
+/// wrote.
+pub fn rank(path: &str) -> u32 {
+    let low = path.to_ascii_lowercase();
+    let name = low.rsplit('/').next().unwrap_or(&low);
+    let made = ["cargo.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "go.sum", "poetry.lock"];
+    if made.contains(&name) || name.ends_with(".lock") || name.contains(".min.") || name.ends_with(".snap") {
+        3
+    } else if is_test(&low) || low.split('/').any(|p| p == "docs") || name.ends_with(".md") {
+        2
+    } else {
+        1
+    }
+}
+
+pub fn is_test(path: &str) -> bool {
+    let low = path.to_ascii_lowercase();
+    let name = low.rsplit('/').next().unwrap_or(&low);
+    let beside = low.split('/').any(|it| matches!(it, "test" | "tests" | "__tests__" | "spec"));
+    beside || name.contains("test") || name.contains(".spec.")
+}
+
+impl Shown {
+    fn is_kept(&self, part: &Hunk, at: usize) -> bool {
+        match self.kept.get(&part.id) {
+            Some(None) => true,
+            Some(Some(some)) => some.contains(&((at - part.rows.start) as u32)),
+            None => false,
+        }
+    }
+
+    pub fn is_kept_at(&self, file: &File, at: usize) -> bool {
+        file.parts.iter().any(|p| p.rows.contains(&at) && self.is_kept(p, at))
+    }
+
+    /// As many lines as fit, counted over all parts of the file.
+    fn lines(&self, file: u32, from: u32, count: u32) -> Vec<Line> {
+        let Some(Some(at)) = self.from.get(file as usize) else { return vec![] };
+        let file = &self.patch.files[*at];
+        let all = file.rows();
+        // Whole runs of changed lines, so that what is different inside of a line is found.
+        let start = (all.start + from as usize).min(all.end);
+        let end = (start + count as usize).min(all.end);
+        let same = |at: usize| self.patch.rows[at].is == Is::Same;
+        let from = (all.start..start).rev().take(400).take_while(|at| !same(*at)).last().unwrap_or(start);
+        let to = (end..all.end).take(400).take_while(|at| !same(*at)).last().map_or(end, |at| at + 1);
+        let mut lines = self.patch.lines(from..to, |at| self.is_kept_at(file, at));
+        lines.truncate(end - from);
+        lines.drain(..start - from);
+        let mut size = 0;
+        let fits = lines.iter().take_while(|l| {
+            size += l.text.len() + 60;
+            size < PORTION
+        });
+        let fits = fits.count().max(1);
+        lines.truncate(fits);
+        lines
+    }
+}
+
+/// How many of these go into one answer.
+fn that_fit(files: &[FileChange]) -> usize {
+    let mut size = 0;
+    let fits = files.iter().take_while(|f| {
+        size += 300 + f.path.len() + f.parts.len() * 240 + f.whys.iter().map(|w| w.words.len() + 120).sum::<usize>();
+        size < PORTION
+    });
+    fits.count().max(1).min(files.len())
+}
+
+impl Book {
+    /// What changed, now. `message` is what a commit could say.
+    pub fn look(&self, thing: ThingId, span: Span, message: &str) -> Result<Look> {
+        let shown = self.shown(thing, span)?;
+        let mut look = shown.look.clone();
+        look.commit.message = message.into();
+        look.files = shown.files[..that_fit(&shown.files)].to_vec();
+        Ok(look)
+    }
+
+    pub(crate) fn shown(&self, thing: ThingId, span: Span) -> Result<Arc<Shown>> {
+        let mut inner = self.inner();
+        inner.finish_commit();
+        let (before, now, job, last) = inner.ends_of(thing, span)?;
+        let of = named(span, job.as_ref());
+        let missed = job.is_none() && span == Span::Last && inner.missed(thing);
+        let id = format!(
+            "{thing}{of:?}{missed}{last}{}{}{:?}{:?}{:?}{}",
+            before.tree, now.tree, before.large, now.large, now.head, inner.state.turn
+        );
+        let steps = inner
+            .state
+            .jobs
+            .iter()
+            .map(|j| j.steps.len() + 1 + usize::from(j.after.is_some()) + usize::from(j.late))
+            .sum::<usize>();
+        // What was sent or fetched by hand changes what is still to be sent.
+        let there = ["for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes"];
+        let there = inner.repo.git.word(&there).unwrap_or_default();
+        // What cannot be read is in no tree, and is said all the same.
+        let not = format!("{:?}{:?}", now.locked, now.closed);
+        let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("{id}{steps}{there}{not}").as_bytes()).simple().to_string();
+        if let Ok(known) = self.known(&id) {
+            return Ok(known);
+        }
+        let mut shown = inner.see(id, span, before, now, job)?;
+        shown.look.last = last;
+        if missed {
+            shown.look.notes.insert(0, MISSED.into());
+        }
+        let shown = Arc::new(shown);
+        let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+        looks.push(shown.clone());
+        if looks.len() > LOOKS {
+            looks.remove(0);
+        }
+        Ok(shown)
+    }
+
+    pub(crate) fn known(&self, look: &str) -> Result<Arc<Shown>> {
+        let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(at) = looks.iter().position(|l| l.look.id == look) else {
+            return no(NoCode::Late, OLD);
+        };
+        let known = looks.remove(at);
+        looks.push(known.clone());
+        Ok(known)
+    }
+
+    pub fn files(&self, look: &str, from: u32) -> Result<Vec<FileChange>> {
+        let shown = self.known(look)?;
+        let rest = shown.files.get(from as usize..).unwrap_or_default();
+        Ok(if rest.is_empty() { vec![] } else { rest[..that_fit(rest)].to_vec() })
+    }
+
+    pub fn lines(&self, look: &str, file: u32, from: u32, count: u32) -> Result<Vec<Line>> {
+        Ok(self.known(look)?.lines(file, from, count.min(2_000)))
+    }
+
+    /// All of it in the way that a patch is read, up to about `most` bytes, and a name for it.
+    pub fn words(&self, thing: ThingId, span: Span, most: usize) -> Result<(String, String)> {
+        let shown = self.shown(thing, span)?;
+        let name = match &shown.files[..] {
+            [] => return no(NoCode::Invalid, "Nothing changed here."),
+            [file] => file.path.clone(),
+            files => format!("{} files", files.len()),
+        };
+        let (mut out, patch) = (String::new(), &shown.patch);
+        for (file, from) in shown.files.iter().zip(&shown.from) {
+            out += &format!("{} +{} -{}\n", file.path, file.added, file.removed);
+            let parts = if let Some(at) = from { &patch.files[*at].parts[..] } else { &[] };
+            for part in parts {
+                out += &format!("@@ {} {}\n", part.new, part.inside);
+                for row in &patch.rows[part.rows.clone()] {
+                    if out.len() > most {
+                        break;
+                    }
+                    let line = String::from_utf8_lossy(patch.words(row));
+                    out += &format!("{}{}\n", [' ', '+', '-'][row.is as usize], line.trim_end_matches('\r'));
+                }
+            }
+            out.push('\n');
+        }
+        Ok((format!("{name}, +{} -{}", shown.look.added, shown.look.removed), out))
+    }
+}
+
+pub const OLD: &str = "This changed since it was shown.";
+const MISSED: &str = "Nova could not note how this folder was before the last turn. So this is all that is in no commit yet, whoever did it.";
+const LATE: &str =
+    "The agent was at work before Nova had noted how this folder was. What it changed first may be missing here.";
+const GOES: &str = "The agent still works. This is how it is so far.";
+const CUT_OFF: &str = "The agent was cut off here. This is how it was left.";
+
+/// What a look calls itself: the last job by its own name, for it is not the last for ever.
+fn named(span: Span, job: Option<&Job>) -> Span {
+    if matches!(span, Span::Since(_)) { span } else { job.map_or(span, |j| Span::Job(j.run)) }
+}
+
+impl Inner {
+    fn missed(&self, thing: ThingId) -> bool {
+        self.state.missed.contains(&thing)
+    }
+
+    /// The last job of a thread that changed something. One that goes on and has changed nothing yet is it only when there
+    /// is no other.
+    fn last(&self, thing: ThingId, now: &Moment) -> Option<&Job> {
+        let mut all = self.state.jobs.iter().rev().filter(|j| j.thing == thing);
+        let newest = all.next()?;
+        let same = newest.before.tree == now.tree && newest.before.large == now.large;
+        let begun = newest.after.is_none() && newest.steps.is_empty() && same;
+        all.next().filter(|_| begun).or(Some(newest))
+    }
+
+    /// A job and those of the same thread after it, as if they were one.
+    fn with_later(&self, first: &Job) -> Job {
+        let mut all = first.clone();
+        for job in self.state.jobs.iter().skip_while(|j| j.run != first.run).skip(1).filter(|j| j.thing == first.thing)
+        {
+            all.after.clone_from(&job.after);
+            all.steps.extend_from_slice(&job.steps);
+        }
+        all
+    }
+
+    /// The two moments of a span, the job when it is one, and whether that is the last.
+    fn ends_of(&mut self, thing: ThingId, span: Span) -> Result<(Moment, Moment, Option<Job>, bool)> {
+        let now = self.repo.moment()?;
+        let job = match span {
+            Span::At(_) => return no(NoCode::Invalid, "This is no job."),
+            // In a copy for one helper all of it is one thing.
+            Span::Last if self.state.origin.is_none() && !self.missed(thing) => self.last(thing, &now).cloned(),
+            Span::Job(run) | Span::Since(run) => match self.state.jobs.iter().find(|j| j.run == run) {
+                Some(job) if span == Span::Job(run) => Some(job.clone()),
+                Some(job) => Some(self.with_later(job)),
+                None => return no(NoCode::Missing, "Nova does not remember what this changed."),
+            },
+            Span::Last | Span::Folder | Span::Branch => None,
+        };
+        let Some(job) = job else {
+            if let Some(origin) = self.state.origin.as_ref().filter(|_| span != Span::Branch) {
+                return Ok((origin.began.clone(), now, None, false));
+            }
+            let base = match span {
+                Span::Branch => out::left_from(&self.repo)?,
+                _ => now.head.clone(),
+            };
+            let tree = match base {
+                Some(commit) => self.repo.mine.word(&["rev-parse", &format!("{commit}^{{tree}}")])?,
+                None => self.repo.empty()?,
+            };
+            return Ok((Moment { tree, head: now.head.clone(), ..Moment::default() }, now, None, false));
+        };
+        let last = matches!(span, Span::Since(_)) || self.last(thing, &now).is_some_and(|j| j.run == job.run);
+        // What came after it in this folder is another job's.
+        let over = job.after.as_ref().filter(|a| self.state.jobs.iter().any(|j| j.before.at >= a.at));
+        Ok((job.before.clone(), over.cloned().unwrap_or(now), Some(job), last))
+    }
+
+    pub(crate) fn see(
+        &mut self,
+        id: String,
+        span: Span,
+        before: Moment,
+        now: Moment,
+        job: Option<Job>,
+    ) -> Result<Shown> {
+        let patch = Patch::between(&self.repo, &before.tree, &now.tree)?;
+        let mut look = Look { id, span: named(span, job.as_ref()), ..Look::default() };
+        if job.is_none() && span == Span::Last {
+            look.span = Span::Folder;
+        }
+        look.folder = self.repo.root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        look.branch = out::branch(&self.repo);
+        self.notes(&mut look, &now, job.as_ref());
+
+        let steps = self.steps_for(&before, job.as_ref());
+        let others = self.others(job.as_ref());
+        let ended = job.as_ref().and_then(|j| j.after.as_ref());
+        let after: Option<BTreeMap<String, String>> = match ended.filter(|a| a.tree != now.tree) {
+            Some(after) => Some(names(&self.repo, &before.tree, &after.tree)?.into_iter().collect()),
+            None => None,
+        };
+        let head = self.in_head(&patch, now.head.as_deref())?;
+        let texts = self.texts(&patch, steps.iter().chain(&others).copied(), after.as_ref())?;
+        let mut left_out = 0;
+        let mut files: Vec<(u32, u64, FileChange, Option<usize>)> = vec![];
+        for (at, file) in patch.files.iter().enumerate() {
+            let mine: Vec<&Step> =
+                steps.iter().filter(|s| s.path == file.path || s.path == file.from()).copied().collect();
+            let theirs: Vec<&Step> = others.iter().filter(|s| s.path == file.path).copied().collect();
+            if !theirs.is_empty() && mine.is_empty() {
+                left_out += 1;
+                continue;
+            }
+            let mut it = self.file(&patch, file, &head);
+            if job.is_some() {
+                let told = if mine.is_empty() { By::Unclear } else { By::Agent };
+                let since = after.as_ref().map(|all| all.get(&file.path).cloned());
+                self.who(&patch, file, &mut it, (&mine, &theirs), told, since.as_ref(), &texts);
+                if !theirs.is_empty() {
+                    it.note = Some("Another session says that it changed this file too.".into());
+                }
+            } else {
+                self.who(&patch, file, &mut it, (&mine, &[]), By::Any, None, &texts);
+            }
+            let first = mine.first().map(|s| steps.iter().position(|o| std::ptr::eq(*o, *s)).unwrap_or(0) as u64);
+            let place = rank(&file.path);
+            let place = if first.is_some() && place < 3 { 0 } else { place };
+            files.push((place, first.unwrap_or(0), it, Some(at)));
+        }
+        for path in before.large.keys().chain(now.large.keys()).collect::<BTreeSet<_>>() {
+            let (was, is) = (before.large.get(path), now.large.get(path));
+            if was == is || files.iter().any(|f| f.2.path == *path) {
+                continue;
+            }
+            files.push((3, 0, self.large(path, was, is), None));
+        }
+        files.sort_by(|a, b| (a.0, a.1, &a.2.path).cmp(&(b.0, b.1, &b.2.path)));
+        if left_out > 0 {
+            let what = if left_out == 1 { "1 file that".to_owned() } else { format!("{left_out} files that") };
+            look.notes.push(format!("{what} another session changed at the same time are not in here."));
+        }
+        let (mut files, from): (Vec<_>, Vec<_>) = files.into_iter().map(|(_, _, f, from)| (f, from)).unzip();
+        look.steps = steps::steps(&patch, &mut files, &from);
+        look.count = files.len() as u32;
+        look.added = files.iter().map(|f| f.added).sum();
+        look.removed = files.iter().map(|f| f.removed).sum();
+        look.moved = patch.moved().len() as u32 / 2;
+        look.parts = files.iter().map(|f| f.parts.len().max(1) as u32).sum();
+        let count = |f: &FileChange, is: &dyn Fn(&String) -> bool| match f.parts.len() {
+            0 => usize::from(is(&f.id)),
+            _ => f.parts.iter().filter(|p| is(&p.id)).count(),
+        };
+        let all = |is: &dyn Fn(&String) -> bool| files.iter().map(|f| count(f, is)).sum::<usize>() as u32;
+        look.kept = all(&|id| self.state.waits(id));
+        look.committed = all(&|id| self.state.done.get(id) == Some(&None));
+        look.dropped = self.state.undo.iter().filter(|u| u.base == before.tree).map(|u| u.dropped).sum();
+        look.undo = self.state.undo.last().map(|u| u.words.clone());
+        let no = self.no_commit();
+        let open = |f: &FileChange| {
+            let parts = f.parts.iter().any(|p| p.kept != Kept::Committed);
+            f.holds != Holds::Large && !f.committed && (parts || f.parts.is_empty())
+        };
+        let all = no.is_none() && files.iter().any(open);
+        look.commit = CanCommit {
+            message: String::new(),
+            no: no.or_else(|| self.nothing_kept(&patch, &files)),
+            all,
+            needs: self.needs(),
+        };
+        look.out = out::goes_out(&self.repo, self.gh.is_some(), &self.state.urls);
+        Ok(Shown { look, files, from, patch, before, now, kept: self.state.kept.clone() })
+    }
+
+    /// Why nothing at all can be committed here.
+    pub(crate) fn no_commit(&self) -> Option<String> {
+        if self.repo.git_dir.is_none() {
+            return Some("This folder has no history yet, so nothing can be committed.".into());
+        }
+        if let Some(what) = self.repo.unfinished() {
+            return Some(format!("A {what} is not finished here. Finish it first, then commit."));
+        }
+        // A commit there would go with the copy.
+        if self.state.origin.is_some() {
+            return Some("This is a copy. Take it over, then commit in the project.".into());
+        }
+        (self.needs() == Needs::Name).then(|| "Git puts a name on each commit, and does not know yours.".into())
+    }
+
+    fn needs(&self) -> Needs {
+        if self.repo.git_dir.is_none() {
+            return Needs::History;
+        }
+        let named = self.named.load(Relaxed) || self.repo.git.run(&["var", "GIT_COMMITTER_IDENT"], b"").is_ok();
+        self.named.store(named, Relaxed);
+        if named { Needs::Nothing } else { Needs::Name }
+    }
+
+    fn nothing_kept(&self, patch: &Patch, files: &[FileChange]) -> Option<String> {
+        let parts = patch.files.iter().any(|f| f.parts.iter().any(|p| self.state.waits(&p.id)));
+        let whole = files.iter().any(|f| f.kept && f.parts.is_empty() && self.state.waits(&f.id));
+        (!parts && !whole).then(|| "Keep something first. Only what you keep is committed.".into())
+    }
+
+    fn notes(&self, look: &mut Look, now: &Moment, job: Option<&Job>) {
+        let since = matches!(look.span, Span::Since(_));
+        let mut say = |words: String| look.notes.push(words);
+        if let Some(what) = self.repo.unfinished() {
+            say(format!("A {what} is not finished in this folder."));
+        }
+        if let Some(job) = job {
+            if job.late {
+                say(LATE.into());
+            }
+            if job.after.is_none() {
+                let last = self.state.jobs.iter().rfind(|j| j.thing == job.thing).filter(|_| since);
+                let goes = self.going.contains(&last.unwrap_or(job).run);
+                say(if goes { GOES } else { CUT_OFF }.into());
+            } else if job.after.as_ref().is_some_and(|a| a == now) {
+                let later = self.state.jobs.iter().any(|j| j.run != job.run && j.before.at >= now.at);
+                if later {
+                    say("This is how it was when the job ended. Others have worked here since.".into());
+                }
+            }
+        }
+        if !now.locked.is_empty() {
+            let names = now.locked.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+            say(format!("Not everything could be read: {names}. Another program may hold it."));
+        }
+        if !now.closed.is_empty() {
+            let names = now.closed.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+            say(format!(
+                "Not shown: {names}. This folder's own git settings name a program for it, and Nova does not start that. \
+                 If you trust it, name it in your own settings, with git config --global."
+            ));
+        }
+    }
+
+    /// Everything agents said about files, oldest first: for a job its own, else what was said since the last commit.
+    fn steps_for<'a>(&'a self, before: &Moment, job: Option<&'a Job>) -> Vec<&'a Step> {
+        let jobs = self.state.jobs.iter();
+        let mut steps: Vec<&Step> = match job {
+            Some(job) => job.steps.iter().collect(),
+            None => jobs.filter(|j| j.before.head == before.head).flat_map(|j| &j.steps).collect(),
+        };
+        steps.sort_by_key(|s| s.at);
+        steps
+    }
+
+    /// What agents of other threads said that they changed while this job ran.
+    fn others<'a>(&'a self, job: Option<&Job>) -> Vec<&'a Step> {
+        let Some(job) = job else { return vec![] };
+        let end = job.after.as_ref().map_or(i64::MAX, |a| a.at);
+        let others = self.state.jobs.iter().filter(|j| j.thing != job.thing);
+        let during = |s: &&Step| s.at >= job.before.at && s.at <= end;
+        others.flat_map(|j| &j.steps).filter(during).collect()
+    }
+
+    /// Which of the changed files are in the last commit as they are now.
+    fn in_head(&self, patch: &Patch, head: Option<&str>) -> Result<BTreeSet<String>> {
+        let Some(head) = head else { return Ok(BTreeSet::new()) };
+        let ask: String =
+            patch.files.iter().filter(|f| !f.path.contains('\n')).map(|f| format!("{head}:{}\n", f.path)).collect();
+        if ask.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let out = self.repo.mine.run(&["cat-file", "--batch-check=%(objectname)"], ask.as_bytes())?;
+        let ids = String::from_utf8_lossy(&out).into_owned();
+        let files = patch.files.iter().filter(|f| !f.path.contains('\n')).zip(ids.lines());
+        let same = |(file, id): &(&File, &str)| match &file.new {
+            Some(new) => new.id == *id,
+            None => id.ends_with(" missing"),
+        };
+        Ok(files.filter(same).map(|(f, _)| f.path.clone()).collect())
+    }
+
+    /// All versions of the files that an agent told of.
+    fn texts<'a>(
+        &self,
+        patch: &Patch,
+        steps: impl Iterator<Item = &'a Step> + Clone,
+        after: Option<&BTreeMap<String, String>>,
+    ) -> Result<BTreeMap<String, Vec<u8>>> {
+        let mut ids = BTreeSet::new();
+        for file in patch.files.iter().filter(|f| !f.parts.is_empty()) {
+            let mine = || steps.clone().filter(|s| s.path == file.path || s.path == file.from());
+            let since = after.and_then(|a| a.get(&file.path));
+            if mine().next().is_some() || since.is_some() {
+                ids.extend(mine().flat_map(|s| [&s.was, &s.is]).flatten().cloned());
+                ids.extend(since.cloned());
+                ids.extend([&file.old, &file.new].into_iter().flatten().map(|s| s.id.clone()));
+            }
+        }
+        self.repo.objects(ids.iter().map(|id| &**id))
+    }
+
+    fn file(&self, patch: &Patch, file: &File, head: &BTreeSet<String>) -> FileChange {
+        let kept = |id: &str| match self.state.kept.get(id) {
+            None => Kept::No,
+            Some(None) if self.state.done.get(id) == Some(&None) => Kept::Committed,
+            Some(None) => Kept::All,
+            Some(Some(_)) => Kept::Some,
+        };
+        let part = |p: &Hunk| Part {
+            id: p.id.clone(),
+            old: p.old,
+            new: p.new,
+            lines: p.rows.len() as u32,
+            added: p.added,
+            removed: p.removed,
+            runs: patch.runs(p),
+            inside: p.inside.clone(),
+            why: None,
+            step: 0,
+            by: By::Any,
+            kept: kept(&p.id),
+        };
+        let mode = |side: &Option<Side>| side.as_ref().map(|s| s.mode.clone());
+        let (old, new) = (mode(&file.old), mode(&file.new));
+        let note = if file.became == Became::Gone && self.repo.place(&file.path).is_file() {
+            Some("It is still in the folder, but git does not follow it any more.".into())
+        } else if file.holds == Holds::Repository {
+            Some("Another repository stands at another commit.".into())
+        } else if file.became == Became::OtherKind {
+            Some("It became a link, or stopped being one.".into())
+        } else {
+            match (old.as_deref(), new.as_deref()) {
+                (Some("100644"), Some("100755")) => Some("It can be run as a program now.".into()),
+                (Some("100755"), Some("100644")) => Some("It can no longer be run as a program.".into()),
+                _ => None,
+            }
+        };
+        let size = matches!(file.holds, Holds::Binary | Holds::Picture).then(|| {
+            let size = |side: &Option<Side>| side.as_ref().map_or(0, |s| self.repo.size(&s.id));
+            (size(&file.old), size(&file.new))
+        });
+        FileChange {
+            id: file.id.clone(),
+            path: file.path.clone(),
+            was: file.was.clone(),
+            became: file.became,
+            holds: file.holds,
+            size,
+            added: file.added,
+            removed: file.removed,
+            moved: file.moved,
+            lines: file.rows().len() as u32,
+            parts: file.parts.iter().map(part).collect(),
+            whys: vec![],
+            note,
+            step: 0,
+            committed: head.contains(&file.path) || file.parts.is_empty() && self.state.done.contains_key(&file.id),
+            kept: if file.parts.is_empty() {
+                kept(&file.id) != Kept::No
+            } else {
+                file.parts.iter().all(|p| matches!(kept(&p.id), Kept::All | Kept::Committed))
+            },
+        }
+    }
+
+    fn large(&self, path: &str, was: Option<&(u64, i64)>, is: Option<&(u64, i64)>) -> FileChange {
+        let became = match (was, is) {
+            (None, Some(_)) => Became::New,
+            (Some(_), None) => Became::Gone,
+            _ => Became::Changed,
+        };
+        FileChange {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("{path}{was:?}{is:?}").as_bytes()).simple().to_string(),
+            path: path.into(),
+            became,
+            holds: Holds::Large,
+            size: Some((was.map_or(0, |s| s.0), is.map_or(0, |s| s.0))),
+            note: Some(format!(
+                "Larger than {} MB: Nova keeps no copy, so it cannot be shown, kept or dropped here.",
+                LARGE >> 20
+            )),
+            ..FileChange::default()
+        }
+    }
+
+    /// Says for each part who changed it and why. `since` is what the file was when the job had ended.
+    #[expect(clippy::too_many_arguments, reason = "one caller, and all of it is needed at once")]
+    fn who(
+        &self,
+        patch: &Patch,
+        file: &File,
+        it: &mut FileChange,
+        (steps, others): (&[&Step], &[&Step]),
+        told: By,
+        since: Option<&Option<String>>,
+        texts: &BTreeMap<String, Vec<u8>>,
+    ) {
+        // Nothing at the path when the job ended means that it was then as it had been before.
+        let since = since.map(|id| id.clone().or_else(|| file.old.as_ref().map(|s| s.id.clone())));
+        let since = since.filter(|id| *id != file.new.as_ref().map(|s| s.id.clone()));
+        for step in steps.iter().filter(|s| !s.why.is_empty()) {
+            if !it.whys.iter().any(|w| w.words == step.why) {
+                it.whys.push(Because { words: step.why.clone(), item: step.item, at: step.at });
+            }
+        }
+        let place = |step: &Step| it.whys.iter().position(|w| w.words == step.why).map(|p| p as u32);
+        let text = |id: &Option<String>| match id {
+            Some(id) => texts.get(id).map(Vec::as_slice),
+            None => Some(&b""[..]),
+        };
+        let old = text(&file.old.as_ref().map(|s| s.id.clone()));
+        let new = text(&file.new.as_ref().map(|s| s.id.clone()));
+        let found = old.zip(new).filter(|(a, b)| a.len() + b.len() < SEARCHED).and_then(|(old, new)| {
+            let mut versions = vec![];
+            let mine = steps.iter().enumerate().map(|(at, s)| (Who::Step(at), *s));
+            let mut all: Vec<(Who, &Step)> = mine.chain(others.iter().map(|s| (Who::Other, *s))).collect();
+            all.sort_by_key(|(_, s)| s.at);
+            for (who, step) in all {
+                // In a job that is how it began, and others may have written since.
+                if step.was.is_some() && who != Who::Other && (told == By::Any || versions.is_empty()) {
+                    versions.push((Who::Unclear, text(&step.was)?));
+                }
+                versions.push((who, text(&step.is)?));
+            }
+            if let Some(since) = &since {
+                versions.push((Who::Unclear, text(since)?));
+            }
+            versions.push((if since.is_some() { Who::Later } else { Who::Unclear }, new));
+            lines::origins(old, &versions)
+        });
+        for (part, hunk) in it.parts.iter_mut().zip(&file.parts) {
+            let Some(found) = &found else {
+                part.by = told;
+                part.why = steps.last().copied().and_then(&place);
+                continue;
+            };
+            let who = who_of(patch, hunk.rows.clone(), found);
+            let step = who.iter().find_map(|w| match w {
+                Who::Step(at) => Some(steps[*at]),
+                _ => None,
+            });
+            part.why = step.and_then(&place);
+            part.by = match told {
+                By::Any => By::Any,
+                _ if step.is_some() => By::Agent,
+                _ if !who.is_empty() && who.iter().all(|w| *w == Who::Later) => By::Later,
+                _ if !who.is_empty() && who.iter().all(|w| *w == Who::Other) => By::Other,
+                _ => By::Unclear,
+            };
+        }
+    }
+}
+
+fn who_of(patch: &Patch, rows: Range<usize>, found: &Origins<Who>) -> Vec<Who> {
+    let who = |at: usize| {
+        let row = &patch.rows[at];
+        let lines = match row.is {
+            Is::Same => return None,
+            Is::Added => &found.came,
+            Is::Removed => &found.gone,
+        };
+        *lines.get(row.n as usize - 1)?
+    };
+    rows.filter_map(who).collect()
+}

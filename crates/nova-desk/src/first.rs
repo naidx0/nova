@@ -1,0 +1,422 @@
+//! What stands in the way of the first answer: no agent on this computer, or one that nobody signed in to. The vendor's own
+//! command takes it out of the way.
+
+use nova_model::health::{Is, Span};
+use nova_model::{AgentInfo, Ms, Pick, ThingId, of_account};
+
+use crate::known::{Known, asks, first_six, known, signs_in, under, wants_key};
+use crate::{Desk, Reach, words};
+
+/// Why the agent that would answer here cannot, and what the one button does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wrong {
+    pub says: String,
+    pub press: &'static str,
+    /// Its next step. None: the person chooses another model.
+    pub next: Option<Could>,
+}
+
+/// One that could answer here, and the vendor's own command for the next step to that.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Could {
+    pub agent: String,
+    pub name: String,
+    /// The plan that it needs, where its name does not say it, or that it takes a key.
+    pub plan: &'static str,
+    /// It is on this computer, and nobody is signed in.
+    pub here: bool,
+    /// Its next step asks something in the terminal.
+    pub talks: bool,
+    /// It takes a key in the place of a sign-in.
+    pub key: bool,
+    pub command: String,
+}
+
+fn answers(agent: &AgentInfo) -> bool {
+    !matches!(agent.is(), Is::Missing | Is::SignedOut)
+}
+
+fn goes_with(agent: &str) -> &'static str {
+    if wants_key(agent) { "Your own key" } else { under(agent) }
+}
+
+fn comes(it: &Known) -> Could {
+    Could {
+        agent: it.agent.into(),
+        name: it.label.into(),
+        plan: goes_with(it.agent),
+        here: false,
+        talks: asks(it.agent, false),
+        key: wants_key(it.agent),
+        command: it.installs(),
+    }
+}
+
+/// The next step of one that cannot answer. None: Nova does not know how it comes to a computer.
+fn could(it: &AgentInfo) -> Option<Could> {
+    let own = known(&it.name);
+    if it.is() == Is::SignedOut {
+        return Some(Could {
+            agent: it.name.clone(),
+            name: it.label.clone(),
+            plan: goes_with(&it.name),
+            here: true,
+            talks: asks(&it.name, true),
+            key: wants_key(&it.name),
+            command: signs_in(it),
+        });
+    }
+    own.map(comes)
+}
+
+/// Why an installer or a sign-in came to nothing, as far as one can tell it from what the program said.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fails {
+    Offline,
+    /// The server of the maker has a fault of its own, or says nothing.
+    Down,
+    Refused,
+    Full,
+    /// This account may not write there.
+    Locked,
+    /// The program came and this computer cannot run it.
+    Dead,
+    /// It is made of Git, which is not on this computer. A Mac without the tools of Apple says it in its own way.
+    NoGit,
+    /// Who signed in pays for nothing that it goes with.
+    NoPlan,
+    Cancelled,
+}
+
+/// What curl, tar, npm, a shell and PowerShell say then, in small letters.
+const SAID: [(Fails, &[&str]); 7] = [
+    (
+        Fails::Offline,
+        &[
+            "could not resolve",
+            "couldn't resolve",
+            "could not be resolved",
+            "failed to connect",
+            "couldn't connect",
+            "unable to connect",
+            "network is unreachable",
+            "network is down",
+            "no such host",
+            "enotfound",
+            "error sending request",
+            "nodename nor servname",
+        ],
+    ),
+    (Fails::Down, &["timed out", "empty reply from server", "service unavailable", "bad gateway"]),
+    (
+        Fails::Full,
+        &["no space left", "enospc", "not enough space on the disk", "disk is full", "disk full", "quota exceeded"],
+    ),
+    (
+        Fails::Locked,
+        &[
+            "permission denied",
+            "eacces",
+            "eperm",
+            "operation not permitted",
+            "access is denied",
+            "access denied",
+            "is denied.",
+            "unauthorizedaccess",
+            "read-only file system",
+        ],
+    ),
+    (
+        Fails::Dead,
+        &[
+            "cannot execute",
+            "bad cpu type",
+            "exec format error",
+            "not a valid win32",
+            "not a valid application for this os",
+            "not compatible with the version of windows",
+            "library not loaded",
+            "illegal instruction",
+            "killed: 9",
+        ],
+    ),
+    (
+        Fails::NoGit,
+        &[
+            "git is required",
+            "requires git",
+            "git: command not found",
+            "git: not found",
+            "no developer tools were found",
+        ],
+    ),
+    (Fails::Cancelled, &["^c", "cancelled", "canceled", "interrupted", "aborted"]),
+];
+
+impl Fails {
+    /// The last line that tells decides: what went wrong before it was tried again.
+    pub fn of(said: &[String]) -> Option<Self> {
+        said.iter().rev().find_map(|line| {
+            let line = line.to_lowercase();
+            let is = |words: &&str| line.contains(*words);
+            // A server that answers says it with a number, and some with words of ours beside it.
+            let no_plan = || nova_model::no_plan(&line).then_some(Self::NoPlan);
+            answered(&line)
+                .or_else(no_plan)
+                .or_else(|| SAID.iter().find(|(_, all)| all.iter().any(|it| is(it))).map(|it| it.0))
+        })
+    }
+
+    /// One sentence: what is so, and what one does about it. The button beside it does it again.
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::Offline => "You are offline",
+            Self::Down => "Its server does not answer. Try again soon",
+            Self::Refused => "Its server refused. Try another network",
+            Self::Full => "The disk is full. Make room",
+            Self::Locked => "Your account may not install it",
+            Self::Dead => "It does not start. Try again",
+            Self::NoGit => "Install Git first",
+            Self::NoPlan => "This account has no plan for it",
+            Self::Cancelled => "It was stopped",
+        }
+    }
+}
+
+/// "The requested URL returned error: 503", "Response status code does not indicate success: 403 (Forbidden)".
+fn answered(line: &str) -> Option<Fails> {
+    let tells = ["returned error", "returned an error", "status", "http/", "http error"];
+    let after = tells.iter().find_map(|it| line.split_once(it))?.1;
+    let all = after.split(|it: char| !it.is_ascii_alphanumeric()).filter(|it| it.len() == 3);
+    all.filter_map(|it| it.parse::<u16>().ok()).find_map(|it| match it {
+        500..=599 => Some(Fails::Down),
+        401 | 403 | 429 | 451 => Some(Fails::Refused),
+        _ => None,
+    })
+}
+
+/// What a person reads when an installer ended and its agent is not here. What it said itself is one press away.
+pub fn did_not_install(name: &str, said: &[String]) -> String {
+    Fails::of(said).map_or_else(|| format!("The installer of {name} stopped"), |it| it.says().into())
+}
+
+pub fn did_not_sign_in(said: &[String]) -> String {
+    Fails::of(said).map_or("The sign-in did not finish", Fails::says).into()
+}
+
+pub fn is_offline(said: &[String]) -> bool {
+    Fails::of(said) == Some(Fails::Offline)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How each of the six comes here on both systems, with what the programs in its command say when it goes wrong. curl has
+    /// the first word on a Mac and on Linux, PowerShell on Windows, and what they fetched the last.
+    #[test]
+    fn each_known_failure_has_one_sentence_for_all_six_on_both_systems() {
+        let unix = [
+            ("curl: (6) Could not resolve host: maker.example", Some(Fails::Offline)),
+            (
+                "curl: (7) Failed to connect to maker.example port 443 after 21 ms: Couldn't connect to server",
+                Some(Fails::Offline),
+            ),
+            ("curl: (28) Operation timed out after 300001 milliseconds with 0 bytes received", Some(Fails::Down)),
+            ("curl: (22) The requested URL returned error: 500", Some(Fails::Down)),
+            ("curl: (22) The requested URL returned error: 503", Some(Fails::Down)),
+            ("curl: (22) The requested URL returned error: 403", Some(Fails::Refused)),
+            ("curl: (22) The requested URL returned error: 429", Some(Fails::Refused)),
+            ("tar: write error: No space left on device", Some(Fails::Full)),
+            ("mkdir: /usr/local/bin: Permission denied", Some(Fails::Locked)),
+            ("npm error code EACCES", Some(Fails::Locked)),
+            ("install: /opt/agent: Read-only file system", Some(Fails::Locked)),
+            ("bash: line 12: /opt/agent/bin/agent: Bad CPU type in executable", Some(Fails::Dead)),
+            ("bash: ./agent: cannot execute binary file: Exec format error", Some(Fails::Dead)),
+            ("Error: git is required but was not found.", Some(Fails::NoGit)),
+            ("xcode-select: note: No developer tools were found, requesting install.", Some(Fails::NoGit)),
+            ("^C", Some(Fails::Cancelled)),
+            ("curl: (22) The requested URL returned error: 404", None),
+            ("Checksum verification failed", None),
+            ("Unsupported architecture: riscv64", None),
+        ];
+        let windows = [
+            ("irm : The remote name could not be resolved: 'maker.example'", Some(Fails::Offline)),
+            ("irm : Unable to connect to the remote server", Some(Fails::Offline)),
+            ("irm : No such host is known. (maker.example:443)", Some(Fails::Offline)),
+            ("irm : The operation has timed out.", Some(Fails::Down)),
+            ("irm : The remote server returned an error: (503) Server Unavailable.", Some(Fails::Down)),
+            ("irm : Response status code does not indicate success: 502 (Bad Gateway).", Some(Fails::Down)),
+            ("irm : The remote server returned an error: (403) Forbidden.", Some(Fails::Refused)),
+            ("irm : Response status code does not indicate success: 429 (Too Many Requests).", Some(Fails::Refused)),
+            ("Expand-Archive : There is not enough space on the disk.", Some(Fails::Full)),
+            ("New-Item : Access to the path 'C:\\Program Files\\agent' is denied.", Some(Fails::Locked)),
+            (
+                "Program 'agent.exe' failed to run: The specified executable is not a valid application for this OS platform.",
+                Some(Fails::Dead),
+            ),
+            (
+                "This version of agent.exe is not compatible with the version of Windows you're running.",
+                Some(Fails::Dead),
+            ),
+            ("The operation was canceled by the user.", Some(Fails::Cancelled)),
+            ("^C", Some(Fails::Cancelled)),
+            ("irm : The remote server returned an error: (404) Not Found.", None),
+            ("Get-FileHash : the sums differ", None),
+        ];
+        for known in first_six() {
+            for (line, is) in unix.iter().chain(&windows) {
+                // What comes before and after it says nothing.
+                let said = ["Downloading 120 MB", line, "At line:1 char:1", "Cleaning up", "$"].map(str::to_owned);
+                assert_eq!(Fails::of(&said), *is, "{}: {line}", known.label);
+                let says = did_not_install(known.label, &said);
+                let own = format!("The installer of {} stopped", known.label);
+                assert_eq!(says, is.map_or(own, |it| it.says().to_owned()), "{line}");
+                // A few words that one reads at a glance, and never those of the program.
+                assert!(says.split(' ').count() <= 8, "{says}");
+                assert!(!says.contains(line), "{says}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_was_said_last_decides_and_nothing_is_made_up() {
+        let of = |said: &[&str]| Fails::of(&said.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>());
+        let tried = ["Failed to connect, trying again", "Unpacking", "tar: No space left on device"];
+        assert_eq!(of(&tried), Some(Fails::Full));
+        assert_eq!(of(&[]), None);
+        assert_eq!(of(&["Opening your browser", "Bye"]), None);
+        assert_eq!(of(&["Fetched 503 files, status good"]), None, "a number of files is no answer of a server");
+        assert_eq!(did_not_sign_in(&["Bye".into()]), "The sign-in did not finish");
+        let none = "This account has no plan for it";
+        assert_eq!(did_not_sign_in(&["Error: This account has no plan that includes it.".into()]), none);
+        assert_eq!(did_not_sign_in(&["Login canceled".into()]), "It was stopped");
+    }
+}
+
+/// What the button for its sign-in says.
+pub fn signs(it: &Could) -> &'static str {
+    if it.key { "Add a key" } else { "Sign in" }
+}
+
+impl Desk {
+    /// Nobody can answer here yet, and that is known.
+    pub fn nobody(&self, thing: ThingId) -> bool {
+        self.agents(thing).is_some_and(|all| !all.iter().any(answers))
+    }
+
+    /// Its computer is still finding out who can answer there.
+    pub fn looks_for_agents(&self, thing: ThingId) -> bool {
+        let h = self.host_for(thing);
+        let looks = self.hosts.get(h).is_some_and(|it| it.reach != Reach::Away) && self.waits_for_agents(h);
+        looks && self.pick_of(thing).is_none() && self.who_should(thing).is_none()
+    }
+
+    /// A command runs on this computer only.
+    fn at_hand(&self, thing: ThingId) -> bool {
+        self.hosts
+            .get(self.host_for(thing))
+            .is_some_and(|h| h.reach == Reach::Here && h.road.as_deref() == Some(crate::HERE))
+    }
+
+    /// What is wrong with the agent that would answer here.
+    pub fn wrong(&self, thing: ThingId) -> Option<Wrong> {
+        let pick = self.pick_of(thing)?;
+        let agent = self.agents(thing)?.iter().find(|it| it.name == pick.agent);
+        let here = self.at_hand(thing);
+        let place =
+            if here { "this computer" } else { self.computer_of(self.host_for(thing)).unwrap_or("that computer") };
+        let Some(agent) = agent.filter(|it| !answers(it)) else {
+            // A session that is there says these itself.
+            if self.thing(thing).is_some() {
+                return None;
+            }
+            let name = agent.map_or_else(|| self.maker(of_account(&pick.agent).0), |it| it.label.clone());
+            let says = match agent {
+                Some(_) => format!("is at its limit until {}", self.used_up(self.host_for(thing), &pick)?),
+                None => format!("is not on {place}"),
+            };
+            return Some(Wrong { says: format!("{name} {says}"), press: "Choose another", next: None });
+        };
+        let out = agent.is() == Is::SignedOut;
+        let next = could(agent).filter(|_| here);
+        let says = match (out, here) {
+            (true, true) if wants_key(&agent.name) => "has no key yet".into(),
+            (true, true) => "is not signed in".into(),
+            (true, false) => format!("is not signed in on {place}"),
+            (false, _) => format!("is not on {place}"),
+        };
+        let press = next.as_ref().map_or("Choose another", |it| if it.here { signs(it) } else { "Install" });
+        Some(Wrong { says: format!("{} {says}", agent.label), press, next })
+    }
+
+    /// Nothing is left of the plan that this one would use: when there is again.
+    fn used_up(&self, h: usize, pick: &Pick) -> Option<String> {
+        let (key, model) = (self.in_use(h, &pick.agent), pick.model.as_deref().unwrap_or_default().to_lowercase());
+        let counts = |it: &Span| it.model.is_empty() || model.contains(&it.model.to_lowercase());
+        let plan = self.plans_at(h).into_iter().find(|it| it.agent == key)?;
+        let full = plan.spans.iter().filter(|it| it.percent >= 100 && counts(it));
+        let (until, minutes) = full.filter_map(|it| Some((it.until?, it.minutes.unwrap_or(0)))).max()?;
+        Some(self.about(until, Ms::from(minutes) * 60_000))
+    }
+
+    /// The same for one that somebody is bringing here, until it can answer.
+    pub fn brings(&self, thing: ThingId, agent: &str) -> Option<Could> {
+        match self.agents(thing)?.iter().find(|it| it.name == agent) {
+            Some(it) if answers(it) => None,
+            Some(it) => could(it),
+            None => known(agent).map(comes),
+        }
+    }
+
+    /// Who could answer here, while nobody can. None: they are on another computer, and have to be brought to it there.
+    pub fn could(&self, thing: ThingId) -> Option<Vec<Could>> {
+        let all = self.agents(thing).filter(|_| self.nobody(thing) && self.at_hand(thing))?;
+        let out = |name: &str| all.iter().find(|it| it.name == name && it.is() == Is::SignedOut);
+        // An engine without a driver for Devin could bring it and never start it.
+        let ours = first_six().filter(|it| it.agent != "devin" || all.iter().any(|one| one.name == it.agent));
+        let ours = ours.map(|it| out(it.agent).and_then(could).unwrap_or_else(|| comes(it)));
+        // The question does not name them, but they are here.
+        let others = all
+            .iter()
+            .filter(|it| first_six().all(|one| one.agent != it.name) && it.is() == Is::SignedOut)
+            .filter_map(could);
+        Some(ours.chain(others).collect())
+    }
+
+    /// Nobody has worked here yet.
+    pub fn is_new(&self) -> bool {
+        !self.things().any(|it| it.is_thread() && self.nova() != Some(it.id))
+    }
+
+    /// Before the first thread: a newer program of the agent that would answer is there. What it says, as in Connections, and
+    /// whose it is as long as one can press for it.
+    pub fn newer(&self, thing: ThingId) -> Option<(String, Option<String>)> {
+        let pick = self.pick_of(thing).filter(|_| self.is_new() && self.at_hand(thing))?;
+        let it = self.agents(thing)?.iter().find(|it| it.name == pick.agent && it.is() == Is::Good)?;
+        if it.renewing {
+            return Some((format!("{}, updating to {}", it.label, it.newer), None));
+        }
+        let has = it.version.as_deref().filter(|_| !it.newer.is_empty() && it.stuck.is_empty())?;
+        Some((format!("{} {has}, {} is there", it.label, it.newer), Some(it.name.clone())))
+    }
+
+    /// Before the first thread: who can answer, as the person lets agents work. Once one has worked here, one knows.
+    pub fn ready(&self, thing: ThingId) -> Option<String> {
+        if !self.is_new() {
+            return None;
+        }
+        // The one that would answer comes first, and the others in their order.
+        let (own, h) = (self.pick_of(thing).map(|it| it.agent), self.host_for(thing));
+        let mut all: Vec<_> =
+            self.agents(thing)?.iter().filter(|it| answers(it) && self.unheld(h, &it.name).is_none()).collect();
+        all.sort_by_key(|it| own.as_ref() != Some(&it.name));
+        let all: Vec<_> = all.into_iter().map(|it| it.label.clone()).collect();
+        Some(match all.len() {
+            0 => return None,
+            1 => format!("{} is ready", all[0]),
+            2 | 3 => format!("{} are ready", words::and(all)),
+            _ => format!("{}, {} and others are ready", all[0], all[1]),
+        })
+    }
+}
