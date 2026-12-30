@@ -57,6 +57,8 @@ const FILES: [(&str, &str); 7] = [
           it.value = 'tiger-4711';
           it.dispatchEvent(new Event('input', { bubbles: true }));
         }
+        // As a password manager shows its list at the field.
+        if (location.hash === '#list') document.body.append(Object.assign(document.createElement('iframe'), { src: chrome.runtime.getURL('own.html') }));
         chrome.runtime.sendMessage('who').then(async (said) => {
           const came = (what) => fetch(what).then(() => 'came', () => 'kept out');
           if (location.pathname === '/words') said += ` ${await came('/words?good')} ${await came('/words?ad')}`;
@@ -237,6 +239,28 @@ fn an_agent_reads_no_password_that_an_extension_filled_in() {
     assert!(!leaks(&said) && said.contains("p=(hidden)"), "{said}");
     let shown = w.news.borrow().iter().any(|(_, n)| matches!(n, News::Address(it) | News::Title(it) if leaks(it)));
     assert!(!shown, "the window writes addresses and titles down");
+}
+
+/// The names in a vault stand there, and a press fills in. It is for the person alone.
+#[test]
+fn what_an_extension_shows_in_a_page_is_not_there_for_an_agent() {
+    let data = Data::new();
+    let w = World::new(data.path());
+    on(&w, &added(data.path()));
+    w.pages.sites(vec![(site_of(&w.site.at("/")).expect("a site"), true)]);
+    let page = w.open("/count#list");
+    w.until("the extension to write", || hat(&w, page).is_some());
+    w.wait(Duration::from_secs(1));
+    let all = r#"look({ all: true }) + read() + readAll("p").join()"#;
+    assert_eq!(w.does(page, r#"return readAll("iframe").length"#), "1", "the list is there");
+    assert!(!w.does(page, &format!("return {all}")).contains("ords of its own"));
+    let why = w.fails(page, r#"press("Words of its own")"#);
+    assert!(!why.contains("own.html"), "{why}");
+    assert!(w.fails(page, "picture()").contains("There is no picture"));
+    // Where there is none everything is as ever.
+    w.does(page, &format!(r#"goto("{}")"#, w.site.at("/")));
+    let (_, said, pictures) = w.asks(page, "picture()");
+    assert_eq!((&*said, pictures), ("", 1));
 }
 
 #[test]
