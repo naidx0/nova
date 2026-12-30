@@ -420,6 +420,7 @@ fn resume(
 
 /// The person sends it themselves, so it is not taken back with an earlier choice.
 pub fn sent_by_hand(w: &mut Write, item: ItemId) -> Result<()> {
+    crate::turn::refused_no_more(w, item)?;
     w.keep::<Retried>(AGAIN, item.0, None)
 }
 

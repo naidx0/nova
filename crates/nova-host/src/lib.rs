@@ -1949,7 +1949,7 @@ impl Host {
             // All of them first: what one thread waited for may be another one that was cut off, too.
             for thing in &busy {
                 windows::over(w, *thing, true)?;
-                turn::cut_off(w, *thing)?;
+                turn::cut_off_by_start(w, *thing)?;
             }
             turn::pick_up(w)?;
             tools::pick_up(w)?;
