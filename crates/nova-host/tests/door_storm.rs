@@ -53,7 +53,7 @@ async fn works(folder: PathBuf, key: String, it: Start, mut luck: Luck) -> Optio
         match timeout(LONG_ENOUGH, other.ear()).await.unwrap() {
             Ok(Reply::Said { thing: its, .. }) => assert_eq!(its, thing),
             // So many of it work already.
-            Ok(Reply::No(no)) if no.code == NoCode::Forbidden => {
+            Ok(Reply::No(no)) if no.code == NoCode::Late => {
                 sleep(Duration::from_millis(30)).await;
                 continue;
             }

@@ -306,10 +306,14 @@ async fn a_program_starts_a_session_follows_it_says_more_and_stops_it() {
     assert_eq!(second.asks(Call::Stop { thing: it }).await, Reply::Stops);
     let (_, over) = other.follows(it, n - 1).await;
     assert_eq!(over.state, State::Stopped);
+    // Faster than its agent begins.
+    let quick = other.starts(start(house.work.path(), "wait")).await.0;
+    assert_eq!(second.asks(Call::Stop { thing: quick }).await, Reply::Stops);
+    assert_eq!(other.follows(quick, 0).await.1.state, State::Stopped);
     // The same start again is the same session.
     assert_eq!(other.starts(first).await.0, it);
     let Reply::Sessions(all) = second.asks(Call::List).await else { panic!("no list") };
-    assert_eq!(all.len(), 1);
+    assert_eq!(all.len(), 2);
 }
 
 #[tokio::test]
@@ -472,7 +476,7 @@ async fn so_many_sessions_of_one_program_work_at_once_and_no_more() {
     for _ in 0..door::AT_WORK {
         all.push(other.starts(start(house.work.path(), "wait")).await.0);
     }
-    assert!(is_no(&other.asks(Call::Start(start(house.work.path(), "wait"))).await, NoCode::Forbidden));
+    assert!(is_no(&other.asks(Call::Start(start(house.work.path(), "wait"))).await, NoCode::Late));
     other.asks(Call::Stop { thing: all[0] }).await;
     other.follows(all[0], 0).await;
     other.starts(start(house.work.path(), "wait")).await;

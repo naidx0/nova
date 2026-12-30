@@ -254,7 +254,8 @@ fn state(w: &Write, thing: &Thing) -> Result<State> {
             Why::Stopped | Why::CutOff => State::Stopped,
             Why::Failed(_) | Why::Limit { .. } => State::Failed,
         }),
-        Body::Said(Said { sent: Sent::NotSent | Sent::Unsure, .. }) => Some(State::Failed),
+        // Nothing came of it, and no turn says why: somebody was faster than its agent.
+        Body::Said(Said { sent: Sent::NotSent | Sent::Unsure, .. }) => Some(State::Stopped),
         _ => None,
     });
     Ok(last.unwrap_or(State::Done))
