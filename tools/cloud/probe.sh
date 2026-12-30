@@ -71,4 +71,84 @@ first() {
   rm -rf "$RUNNER_TEMP/un" "$RUNNER_TEMP/target.tzst"
 }
 
+
+# Ours as after a new checkout, what lies in vendor as it was.
+ours_new() {
+  local places=("$GITHUB_WORKSPACE/crates" "$GITHUB_WORKSPACE/assets") it
+  if [ "$AT" = window ]; then for it in src tests icons build.rs; do [ -e "$GITHUB_WORKSPACE/window/$it" ] && places+=("$GITHUB_WORKSPACE/window/$it"); done; fi
+  find "${places[@]}" -exec touch {} +
+}
+build() { local n="$1"; shift; t "$n" "$@" 2>&1 | grep -vE "^ +(Compiling|Downloaded|Downloading)|^warning|^ +(\||=|-->|[0-9]+ \|)|^$" | tail -12; keep "$(tr ' ,' '__' <<<"$n")" > /dev/null; }
+
+# Does another place for what cargo fetched unpack faster?
+places() {
+  rm -rf ~/.cargo/registry/src
+  t "unpack crates in home" cargo fetch --locked --offline
+  mkdir -p /d/cargo && cp -r ~/.cargo/registry ~/.cargo/git /d/cargo/ && rm -rf /d/cargo/registry/src
+  CARGO_HOME='D:\cargo' t "unpack crates on D" cargo fetch --locked --offline
+}
+
+# The engine on Windows: the linker, the examples, one package with the features of the whole workspace.
+engine2() {
+  cd "$GITHUB_WORKSPACE"
+  t fetch cargo fetch --locked 2>&1 | tail -1
+  places
+  build "cold, link.exe" cargo test --locked --no-run --timings $WHAT
+  ours_new; build "ours new, link.exe" cargo test --locked --no-run --timings $WHAT
+  ours_new; build "ours new, link.exe, no examples" cargo test --locked --no-run --timings $WHAT --lib --bins --tests
+  rm -rf target
+  export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld
+  build "cold, lld" cargo test --locked --no-run --timings $WHAT
+  ours_new; build "ours new, lld" cargo test --locked --no-run --timings $WHAT
+  ours_new; build "ours new, lld, no examples" cargo test --locked --no-run --timings $WHAT --lib --bins --tests
+  rm -rf target
+  whole
+  build "cold, lld, unified" cargo +$NIGHTLY test --locked --no-run --timings $WHAT
+  for p in nova-desk nova-host nova-windows nova-pages; do ours_new; build "$p alone, lld, unified" cargo +$NIGHTLY test --locked --no-run --timings -p $p --lib --bins --tests; done
+}
+
+NIGHTLY=nightly-2026-12-13
+# A cargo that can take the features of the whole workspace for one package, with the compiler that the repository pins.
+whole() {
+  t "get the other cargo" rustup toolchain install $NIGHTLY --profile minimal --no-self-update 2>&1 | tail -2
+  RUSTC="$(rustup which rustc)"; export RUSTC CARGO_UNSTABLE_FEATURE_UNIFICATION=true CARGO_RESOLVER_FEATURE_UNIFICATION=workspace
+  echo "compiler: $("$RUSTC" -V); cargo: $(cargo +$NIGHTLY -V)"
+}
+
+# Linux: with the features of the whole, has each package alone the same tests as in the whole?
+alone2() {
+  cd "$GITHUB_WORKSPACE"
+  t fetch cargo fetch --locked 2>&1 | tail -1
+  cargo nextest list --locked $WHAT --message-format json > "$OUT/whole-as-now.json" 2> "$OUT/whole-as-now.err"; tail -3 "$OUT/whole-as-now.err"
+  rm -rf target
+  whole
+  build "cold, unified" cargo +$NIGHTLY test --locked --no-run --timings $WHAT
+  cargo +$NIGHTLY nextest list --locked $WHAT --message-format json > "$OUT/whole-unified.json" 2> "$OUT/whole-unified.err"; tail -3 "$OUT/whole-unified.err"
+  for p in $(own); do
+    case $p in nova-windows|nova-pages|nova-chrome) continue;; esac
+    ours_new; build "$p alone, unified" cargo +$NIGHTLY test --locked --no-run --timings -p $p --lib --bins --tests
+    cargo +$NIGHTLY nextest list --locked -p $p --lib --bins --tests --message-format json > "$OUT/alone-$p.json" 2> "$OUT/alone-$p.err" || tail -5 "$OUT/alone-$p.err"
+  done
+  gzip -9 "$OUT"/*.json
+}
+
+# The window: where the time of its one big program goes, and what makes that shorter.
+window2() {
+  cd "$GITHUB_WORKSPACE/window"
+  t fetch cargo fetch --locked 2>&1 | tail -1
+  places
+  build "cold" cargo test --locked --no-run --timings
+  ours_new; build "ours new" cargo test --locked --no-run --timings
+  w() { local n="$1"; shift; find src tests -exec touch {} +; build "$n" cargo test --locked --no-run --timings "$@"; }
+  w "window new"
+  local f='profile.dev.package.nova-window.rustflags'
+  find src tests -exec touch {} +
+  t "window new, time-passes" cargo test --locked --no-run -Zprofile-rustflags --config "$f=['-Ztime-passes']" > "$OUT/passes.txt" 2>&1; grep -E "^time: +[0-9.]+; .*(total|link|codegen|LLVM|MIR_borrow|type_check|expand|coherence|monomorph|finish_ongoing|pre_lint|parse|resolve|generate_crate_metadata|run_linker)" "$OUT/passes.txt" | tail -40
+  w "window new, threads 4" -Zprofile-rustflags --config "$f=['-Zthreads=4']"
+  w "window new, threads 8" -Zprofile-rustflags --config "$f=['-Zthreads=8']"
+  w "window new, lld" -Zprofile-rustflags --config "$f=['-Clinker=rust-lld']"
+  w "window new, lld, threads 4" -Zprofile-rustflags --config "$f=['-Clinker=rust-lld','-Zthreads=4']"
+  w "window new again"
+}
+
 "$@"
