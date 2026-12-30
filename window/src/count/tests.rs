@@ -29,7 +29,9 @@ impl Count {
         let doc = &mut self.doc;
         let body = doc.body();
         // A layer of its own: Windows colours the edges of still words on a solid ground (ClearType), never of moving ones.
-        ui!(retain doc, body => <div style="display:flex;align-items:center;opacity:.99">
+        // It is as large as the picture and has an edge there. Else it grows while a digit is on its way, and a card that is
+        // made up lays a layer of another size down with other last bits: the still digits were one grey of 255 off.
+        ui!(retain doc, body => <div style="display:flex;align-items:center;opacity:.99;box-sizing:border-box;width:100%;height:100px;border:1px solid #111">
             {|doc: &mut Document, at| draw(doc, at, value)}<span id="next">"x"</span>
         </div>);
     }
