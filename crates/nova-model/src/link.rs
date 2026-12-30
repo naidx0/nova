@@ -752,6 +752,16 @@ pub enum Rights {
 }
 
 impl Rights {
+    /// What one may that was started with it, in the middle of a line.
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::All => "works without asking",
+            Self::Auto => "decides itself what to ask",
+            Self::Asks => "asks before commands",
+            Self::Reads => "only reads",
+        }
+    }
+
     fn less(self) -> u8 {
         match self {
             Self::All => 0,

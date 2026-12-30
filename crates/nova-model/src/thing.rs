@@ -288,6 +288,18 @@ pub enum Lies {
     Unknown,
 }
 
+impl Lies {
+    /// In the middle of a line.
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::Project => "in the folder of the project",
+            Self::Copy => "in its own copy",
+            Self::Worktree => "in a worktree",
+            Self::Unknown => "in",
+        }
+    }
+}
+
 /// Which browser an agent uses.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -345,7 +357,8 @@ fn name<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
 impl Thing {
     /// A turn begins like this. Of what was before the first one stays, whatever comes later.
     pub fn runs(&mut self, it: Ran) {
-        let same = |last: &Ran| (last.host.id, &last.pick, &last.folder) == (it.host.id, &it.pick, &it.folder);
+        let how = |it: &Ran| (it.host.id, it.pick.clone(), it.folder.clone(), it.lies, it.rights, it.account.clone());
+        let same = |last: &Ran| how(last) == how(&it);
         if self.ran.last().is_some_and(same) {
             return;
         }

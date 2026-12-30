@@ -190,6 +190,8 @@ async fn an_agent_finds_out_how_one_ran() {
     shop.w.say(shop.home, &helper("Prices", "say ready")).await;
     let id = shop.named("Prices").await;
     shop.w.ended(id, 1).await;
+    // What came of it is told to who started it, in a turn of its own.
+    shop.w.ended(shop.home, 2).await;
     shop.only(0).await;
     let (copy, host) = (shop.copy(id), shop.w.thing(id).ran[0].host.name.clone());
     shop.w.ok(Act::Rights(Rights::Reads)).await;
