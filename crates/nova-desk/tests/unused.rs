@@ -367,11 +367,14 @@ fn a_talk_that_was_closed_opens_where_the_person_read_also_after_a_restart() {
 #[test]
 fn a_place_that_is_gone_is_not_looked_for_in_the_whole_talk() {
     let mut w = World::new(1);
-    let (talk, all) = w.long_talk(1_250);
+    let (talk, _) = w.long_talk(1_250);
     reads(&mut w, talk, 1_200);
     w.app.desk.run(Command::Close);
     w.rest();
-    w.all[0].file.items.get_mut(&talk).unwrap().retain(|it| it.id != all[1_200]);
+    w.all[0].file.items.get_mut(&talk).unwrap().truncate(1_190);
+    // Of the newest turn the window asks for all by itself, so that one is short.
+    w.all[0].add(talk, Body::Ended(Ended { why: Why::Done, ..Ended::default() }));
+    w.all[0].add(talk, Body::Words { text: "Last".into(), done: true });
     w.app.close_and_open(&mut w.all);
     w.app.ups.clear();
     w.app.desk.go(View::Thing(talk));

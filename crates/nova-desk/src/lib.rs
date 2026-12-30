@@ -1537,6 +1537,7 @@ impl Desk {
             self.drop_chat(chat, h);
         }
         self.boxes.remove(&thing);
+        self.places.read.remove(&thing);
         // A full list can omit a thread after rollback. Only an explicit Delete discards saved words.
         let deleting = |s: &Slip| s.waits().any(|it| matches!(it.act, nova_model::Act::Delete { .. }));
         if self.slips.get(&thing.0).is_some_and(deleting) {
@@ -3827,6 +3828,7 @@ impl Desk {
     /// The window closes. After this the app writes everything `take` gives, and is done.
     pub fn leave(&mut self) {
         self.goes();
+        self.keeps_where_one_reads(true);
         self.write_drafts(true);
         self.tell_uses(true);
         self.writes_came();
@@ -3889,6 +3891,7 @@ impl Desk {
             was.share(divider, share);
             shown && was == self.places
         });
+        self.keeps_where_one_reads(false);
         // This comes several times in a picture, and written down is only what changed.
         let taste = self.keep_taste();
         if !std::mem::replace(&mut self.wrote_places, true) || self.shown_places != self.places {

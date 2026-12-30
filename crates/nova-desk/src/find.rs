@@ -20,6 +20,9 @@ pub(crate) struct Looked {
     found: Vec<Found>,
 }
 
+/// Of so many talks it is remembered where the person read. Then the oldest is forgotten.
+const READ: usize = 200;
+
 /// What the person wants to see of a talk, which may not have been read so far back yet.
 #[derive(Clone, Copy)]
 pub(crate) enum Seek {
@@ -30,6 +33,8 @@ pub(crate) enum Seek {
     Said(ItemId),
     /// The same item as `Item`, and seen whole.
     Open(ItemId),
+    /// What stood on top when the person left the talk, and its place. If it is gone nobody looks further up than that.
+    Read(ItemId, u64),
 }
 
 pub(crate) struct Place {
@@ -179,6 +184,42 @@ impl Desk {
         self.seek = Some((thing, Seek::Wish(quote), PAGE));
     }
 
+    /// Where one reads in a talk goes with its tab, so it is written down when they leave the talk, and one that opens
+    /// again begins there. As long as the tab is there whoever draws it knows the place. `leaves`: the window goes.
+    pub(crate) fn keeps_where_one_reads(&mut self, leaves: bool) {
+        let sight: Vec<_> = self.in_sight().into_iter().filter_map(View::thing).collect();
+        let seeks = self.seek.map(|it| it.0);
+        for chat in &self.chats {
+            let thing = chat.thing;
+            let left = self.seen_since.contains(&thing) && (leaves || !sight.contains(&thing));
+            if !left || !chat.loaded() || seeks == Some(thing) {
+                continue;
+            }
+            match chat.reads_where() {
+                Some(Some(place)) => _ = self.places.read.insert(thing, place),
+                // Nothing was drawn since it opened there.
+                Some(None) => {}
+                None => _ = self.places.read.remove(&thing),
+            }
+        }
+        while self.places.read.len() > READ {
+            self.places.read.pop_first();
+        }
+        let gone = |it: &ThingId| !sight.contains(it) && self.places.tab_of(View::Thing(*it)).is_none();
+        let gone: Vec<_> = self.seen_since.iter().copied().filter(gone).collect();
+        gone.iter().for_each(|it| _ = self.seen_since.remove(it));
+        for thing in sight {
+            if self.seen_since.insert(thing)
+                && !leaves
+                && self.seek.is_none()
+                && self.front() == View::Thing(thing)
+                && let Some((item, n)) = self.places.read.get(&thing)
+            {
+                self.seek = Some((thing, Seek::Read(*item, *n), PAGE));
+            }
+        }
+    }
+
     /// One step nearer to the item the person wants to see.
     pub(crate) fn step_to(&mut self) {
         let Some((thing, seek, count)) = self.seek else { return };
@@ -197,12 +238,12 @@ impl Desk {
             return;
         };
         let (item, session) = match seek {
-            Seek::Item(item) | Seek::Open(item) => (Some(item), None),
+            Seek::Item(item) | Seek::Open(item) | Seek::Read(item, _) => (Some(item), None),
             Seek::Said(said) => (chat.said_as(said), None),
             Seek::Wish(quote) => chat.quoted(quote).unwrap_or_default(),
         };
         match item.and_then(|item| chat.row_of(item)) {
-            None if matches!(seek, Seek::Said(_)) => {}
+            None if matches!(seek, Seek::Said(_)) || matches!(seek, Seek::Read(_, n) if chat.from() <= n) => {}
             None if chat.older() => {
                 // Most are near. One that is not in the first page is far, and each page costs the way there and back.
                 if self.ask_older(thing, count) {
@@ -212,7 +253,7 @@ impl Desk {
             }
             Some(row) => {
                 self.reads_above(thing, true);
-                self.show(Show::At { thing, row });
+                self.show(if let Seek::Read(..) = seek { Show::On { thing, row } } else { Show::At { thing, row } });
             }
             // It quotes no message, only what the work was called.
             None => session.into_iter().for_each(|it| self.go(View::Thing(it))),
