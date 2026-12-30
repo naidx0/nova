@@ -191,7 +191,7 @@ function came_out(row) {
     // Until all of it is here it says so in the first of the lines whose room it keeps.
     if (row.comes) {
         out.style.minHeight = `min(46vh, ${(row.comes + row.out.split("\n").length) * 20 + 24}px)`
-        out.append(node("span", "comes", "The rest is on its way"))
+        out.append(node("span", "comes", row.kept ? "The rest is on your computer" : "The rest is on its way"))
     }
     if (row.changed) out.append(...row.out.split("\n").map(line => node("span", {"+":"added", "-":"less", "@":"where"}[line[0]], line + "\n")))
     else out.append(row.out)

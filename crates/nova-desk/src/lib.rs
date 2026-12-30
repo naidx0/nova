@@ -3365,9 +3365,9 @@ impl Desk {
         }
     }
 
-    /// So many lines of what this row tells are not here yet. They come once it is open.
-    pub fn lines_to_come(&self, thing: ThingId, row: RowId) -> usize {
-        self.chat(thing).map_or(0, |it| it.lines_to_come(row))
+    /// So many lines of what this row tells are not here, and whether they could not be had. They come once it is open.
+    pub fn lines_to_come(&self, thing: ThingId, row: RowId) -> (usize, bool) {
+        self.chat(thing).map_or((0, false), |it| it.lines_to_come(row))
     }
 
     /// The command that runs in a thread or what is thought there, and what it has printed until now.
@@ -3520,9 +3520,10 @@ impl Desk {
 
     fn fill_hole(&mut self, h: usize, thing: ThingId) {
         let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing && c.open && !c.filling) else { return };
-        let Some(before) = chat.hole(FILLS) else { return };
+        let count = if self.less { LIGHT } else { FILLS };
+        let Some(before) = chat.hole(count) else { return };
         chat.filling = true;
-        self.ask(h, Asked::Between(thing, before), Get::Older { thing, before, count: FILLS, light: false });
+        self.ask(h, Asked::Between(thing, before), Get::Older { thing, before, count, light: self.less });
     }
 
     /// How wide the person made the list at the left.

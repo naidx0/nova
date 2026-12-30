@@ -378,8 +378,10 @@ pub(crate) struct Chat {
     pub(crate) sought: u64,
     /// The last older page said little.
     pub(crate) light: bool,
-    /// All of these steps was asked for, and until when no other is.
-    fetched: (HashSet<ItemId>, bool),
+    /// All of these steps is on its way, and no other is asked for until then.
+    fetches: Vec<ItemId>,
+    /// And of these it could not be had. They are asked for when somebody opens them once more.
+    refused: HashSet<ItemId>,
     /// A turn begins with this item, since it let go of all before it.
     begins: u64,
     pub trouble: Option<String>,
@@ -651,7 +653,8 @@ impl Chat {
         if self.coming() {
             self.since = None;
         }
-        self.fetched = Default::default();
+        self.fetches.clear();
+        self.refused.clear();
         (self.open, self.asked, self.paging, self.gap, self.sought) = (false, 0, false, false, 0);
         self.filling = false;
     }
@@ -918,8 +921,6 @@ impl Chat {
         let first = self.from();
         self.light = items.iter().map(says_much).sum::<usize>() < FEW;
         for item in items {
-            // It was here before, and then too much stood above.
-            self.fetched.0.remove(&item.id);
             if item.n + 1 == self.from() {
                 let newer = |mine: &Item| (mine.rev, length(mine)) >= (item.rev, length(&item));
                 let item = self.below.remove(&item.n).filter(newer).unwrap_or(item);
@@ -942,41 +943,45 @@ impl Chat {
         }
     }
 
-    /// So many lines of what this row tells are not here yet.
-    pub(crate) fn lines_to_come(&self, id: RowId) -> usize {
-        self.told_in(id).into_iter().filter_map(|n| self.at(n)).map(is_cut_by).sum()
+    /// So many lines of what this row tells are not here, and whether some of them could not be had.
+    pub(crate) fn lines_to_come(&self, id: RowId) -> (usize, bool) {
+        let cut = self.told_in(id).into_iter().filter_map(|n| self.at(n)).filter(|i| is_cut_by(i) > 0);
+        cut.fold((0, false), |(lines, no), i| (lines + is_cut_by(i), no || self.refused.contains(&i.id)))
     }
 
-    /// The steps that somebody has open and of which only the end is here: those before this place, and how many. Each is asked
-    /// for once, the newest first, and a few that lie together in one question.
+    /// The steps that somebody has open and of which only the end is here: those before this place, and how many. The newest
+    /// come first, and a few that lie together in one question.
     pub(crate) fn wants_whole(&mut self) -> Option<(u64, u32)> {
-        if self.fetched.1 || !self.loaded() || self.unfolded.is_empty() {
+        if !self.fetches.is_empty() || !self.loaded() || self.unfolded.is_empty() {
             return None;
         }
-        let wants = |n: &u64| self.at(*n).is_some_and(|i| is_cut_by(i) > 0 && !self.fetched.0.contains(&i.id));
+        let wants = |n: &u64| self.at(*n).is_some_and(|i| is_cut_by(i) > 0 && !self.refused.contains(&i.id));
         let all = self.unfolded.iter().flat_map(|id| self.told_in(*id));
         let mut all: Vec<_> = all.filter(wants).collect();
         all.sort_unstable();
         let last = *all.last()?;
         all.retain(|n| n + TOGETHER > last);
-        let ids: Vec<_> = all.iter().filter_map(|n| self.at(*n)).map(|i| i.id).collect();
-        self.fetched.0.extend(ids);
-        self.fetched.1 = true;
+        self.fetches = all.iter().filter_map(|n| self.at(*n)).map(|i| i.id).collect();
         Some((last + 1, (last + 1 - all[0]) as u32))
     }
 
-    /// Only what was asked for. What lies between is shut, and stays the row that it was.
+    /// Only what was asked for. What lies between is shut, and stays the row that it was. An answer can end before all of it,
+    /// so the rest is asked for again, as long as something came.
     pub(crate) fn take_whole(&mut self, items: Vec<Item>) {
-        self.fetched.1 = false;
+        let asked = std::mem::take(&mut self.fetches);
         let mut new = vec![];
-        for item in items.into_iter().filter(|it| self.fetched.0.contains(&it.id)).collect::<Vec<_>>() {
+        for item in items.into_iter().filter(|it| asked.contains(&it.id)) {
             if let Some(place) = self.place(item.id)
-                && is_cut_by(&self.items[place]) > 0
+                && is_cut_by(&self.items[place]) > is_cut_by(&item)
                 && item.rev >= self.items[place].rev
             {
                 new.push(item.n);
                 self.items[place] = item;
             }
+        }
+        if new.is_empty() {
+            new.extend(asked.iter().filter_map(|id| Some(self.item(*id)?.n)));
+            self.refused.extend(asked);
         }
         new.sort_unstable();
         self.changed(&new, false);
@@ -1067,6 +1072,9 @@ impl Chat {
         let open: Vec<_> = ids.filter(|id| self.unfolded.contains(id)).collect();
         if open.is_empty() {
             self.unfolded.insert(id);
+            for id in self.told_in(id).into_iter().filter_map(|n| Some(self.at(n)?.id)).collect::<Vec<_>>() {
+                self.refused.remove(&id);
+            }
         }
         open.iter().for_each(|id| _ = self.unfolded.remove(id));
         // So does a kind, and what is open in it does not stay behind.
