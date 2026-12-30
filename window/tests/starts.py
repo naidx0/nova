@@ -351,6 +351,7 @@ def pieces(pid):
     kernel.OpenProcess.restype = ctypes.c_void_p
     kernel.VirtualQueryEx.argtypes = [ctypes.c_void_p, ctypes.c_ulonglong, ctypes.c_void_p, ctypes.c_size_t]
     kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel.ReadProcessMemory.argtypes = [ctypes.c_void_p, ctypes.c_ulonglong, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]
     it, at, all_ = kernel.OpenProcess(0x400 | 0x10, False, pid), 0, {}
     if not it: raise SystemExit(f"the program does not open: {ctypes.get_last_error()}")
     piece = Piece()
@@ -358,6 +359,10 @@ def pieces(pid):
         # Committed. Of what lies in a file only the pages that were written count, and those the system does not tell here.
         if piece.state == 0x1000 and piece.kind == 0x20000:
             one = all_.setdefault(piece.whole, [0, "data"])
+            if not one[0]:
+                begins, got = ctypes.create_string_buffer(48), ctypes.c_size_t()
+                kernel.ReadProcessMemory(it, piece.base, begins, 48, ctypes.byref(got))
+                one += [piece.first, begins.raw[:got.value]]
             one[0] += piece.size
             # The page under a stack that says when it has to grow.
             if piece.may & 0x100: one[1] = "stack"
@@ -368,19 +373,23 @@ def pieces(pid):
 
 def says(name, win, line):
     """One moment: what the system counts, what the kit counts, and the largest pieces."""
-    run, all_ = psutil.Process(win.pid), sorted(pieces(win.pid), reverse=True)
+    run, all_ = psutil.Process(win.pid), sorted(pieces(win.pid), key=lambda it: -it[0])
     stats = line("stats")
     stats = stats.get("stats") or stats
     card = stats.get("gpu") or {}
-    stacks = [n for n, kind in all_ if kind == "stack"]
+    stacks = [n for n, kind, *_ in all_ if kind == "stack"]
     print(f"HOLDS {name:44} {run.memory_info().private / 1e6:6.1f} MB, in RAM {run.memory_info().rss / 1e6:6.1f}, {run.num_threads()} threads with {sum(stacks) / 1e6:.1f}, nodes {stats.get('nodes')}, images {stats.get('images')}")
     print(f"      the card: {json.dumps(card)[:700]}")
     sizes = collections.Counter()
-    for n, kind in all_:
+    for n, kind, *_ in all_:
         if kind == "data": sizes[next((it for it in (16, 4, 1) if n >= it << 20), 0)] += n
-    small = [n for n, kind in all_ if kind == "data" and n < 1 << 20]
+    small = [n for n, kind, *_ in all_ if kind == "data" and n < 1 << 20]
     print(f"      {len(small)} smaller ones, most often " + ", ".join(f"{c} of {n / 1e3:.0f} KB" for n, c in collections.Counter(small).most_common(8)))
-    print("      pieces of 16, 4, 1 MB and more, and smaller: " + ", ".join(f"{sizes[it] / 1e6:.1f}" for it in (16, 4, 1, 0)) + ". The largest: " + " ".join(f"{n / 1e6:.1f}" for n, kind in all_[:24]), flush=True)
+    # Who asked for many of one size: how it may be used (4 written, 40 hexadecimal run), and what it begins with.
+    most = collections.Counter(small).most_common(1)[0][0]
+    those = [it for it in all_ if it[0] == most]
+    print(f"      those of {most}: {dict(collections.Counter(hex(it[2]) for it in those))}, begin with " + " | ".join(those[n * len(those) // 6][3].hex() for n in range(6)))
+    print("      pieces of 16, 4, 1 MB and more, and smaller: " + ", ".join(f"{sizes[it] / 1e6:.1f}" for it in (16, 4, 1, 0)) + ". The largest: " + " ".join(f"{n / 1e6:.1f}" for n, *_ in all_[:24]), flush=True)
 
 
 FENCE = "```"
@@ -406,7 +415,7 @@ def holds(program, kind, rounds=3, many=10):
                 words += "say | Day | Sum |\\n|---|---|\\n" + "".join(f"| {n} | {n * count} |\\n" for n in range(9)) + "\n"
                 words += f"say {FENCE}mermaid\\nflowchart LR\\nA[Order {count}] --> B[Paid {count}]\\nB --> C[Sent]\\n{FENCE}\n"
                 words += f"say Over {count}."
-                does('click "#new-tab"', 'click ".pane.on .talk .field"', "commit " + json.dumps(words), "key Enter")
+                does('click "#new-tab"', 'click ".pane.on .talk .field"', "commit " + json.dumps(words), 'click ".pane.on .send"')
                 end = time.time() + 20
                 while f"Over {count}." not in (stands := json.dumps(line("tree .pane.on .talk"), ensure_ascii=False).replace("\u00a0", " ")):
                     if time.time() > end: raise SystemExit(f"it never said Over {count}. {stands[-1500:]}")
