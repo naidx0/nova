@@ -11,8 +11,11 @@
 .minute-plan { width: 136px; height: 92px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; border-radius: var(--r-sheet); background: var(--kind); color: var(--words); font: var(--name); }
 /* One line or two, the marks stand in one row. */
 .minute-name { display: grid; justify-items: center; align-content: start; gap: 2px; min-height: 36px; }
-.minute-pays { font: var(--second); color: var(--words3); }
+.minute-pays { font: var(--second); color: var(--words3); text-align: center; }
 .minute-plan:hover { background: var(--raised); }
+/* Here what pays may take two lines. */
+.minute-uses > .minute-plan { height: 108px; }
+.minute-uses .minute-name { min-height: 52px; }
 /* The one that takes all of them stands over the others, as wide as three. */
 .minute-all { width: min(424px, 100%); height: 76px; flex-direction: row; justify-content: flex-start; gap: 16px; padding: 0 20px; text-align: left; }
 .minute-all > .minute-name { flex: 1; min-width: 0; justify-items: start; min-height: 0; }
@@ -37,6 +40,8 @@
   .minute-plan { height: 48px; flex-direction: row; gap: 10px; }
   .minute-plan .minute-mark svg { width: 20px; height: 20px; }
   .minute-plan .minute-name { justify-items: start; min-height: 0; }
+  .minute-uses > .minute-plan { height: 64px; }
+  .minute-uses .minute-pays { text-align: left; }
   .minute-in.one { margin-top: 0; }
   .minute-kinds { margin-top: 8px; }
   .minute-all { padding: 0 16px; gap: 10px; }

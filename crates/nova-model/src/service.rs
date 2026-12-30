@@ -73,12 +73,16 @@ pub fn plan_of(model: &str) -> Option<&str> {
     model.split_once('/').map(|it| it.0)
 }
 
+/// Behind the name of one that nobody signed in to: a key pays for it, and that lies where OMP finds it by itself.
+pub const BY_KEY: &str = " by key";
+
 /// Whose these models are, by how their ids begin and as one calls them, in the order of the models.
 pub fn services(models: &[ModelInfo]) -> Vec<(&str, String)> {
     let mut all: Vec<(&str, String)> = vec![];
-    for id in models.iter().filter_map(|it| plan_of(&it.id)) {
+    for (id, it) in models.iter().filter_map(|it| Some((plan_of(&it.id)?, it))) {
         if all.iter().all(|it| it.0 != id) {
-            all.push((id, service(id)));
+            let by = it.label.split(" / ").next().is_some_and(|who| who.ends_with(BY_KEY));
+            all.push((id, service(id) + if by { BY_KEY } else { "" }));
         }
     }
     all

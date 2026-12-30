@@ -136,7 +136,7 @@ pub fn takes_others(agent: &str) -> bool {
 pub struct Use {
     /// As its own `omp login` takes it, and as its models begin.
     pub id: &'static str,
-    /// What one needs for it.
+    /// What one needs for it, or what stands against it.
     pub pays: &'static str,
     /// It asks something in the terminal, or shows a code there.
     asks: bool,
@@ -150,7 +150,7 @@ pub const USES: [Use; 6] = [
     // https://code.claude.com/docs/en/legal-and-compliance.
     Use {
         id: "anthropic",
-        pays: "Your plan",
+        pays: "Not permitted by Anthropic",
         asks: false,
         says: "Anthropic does not permit its plans in other programs",
     },
@@ -189,6 +189,11 @@ pub fn used(agent: &AgentInfo) -> Vec<(&str, String)> {
     if takes_others(&agent.name) { nova_model::services(&agent.models) } else { vec![] }
 }
 
+/// Whether somebody signed in to this one there. A key that it found does not go away with a sign-out, nor come with a sign-in.
+pub fn has_signed_in(agent: &AgentInfo, id: &str) -> bool {
+    used(agent).iter().any(|it| it.0 == id && !it.1.ends_with(nova_model::BY_KEY))
+}
+
 /// The command that signs it out of one of them. `omp logout` would begin a talk.
 pub fn signs_out_of(agent: &AgentInfo, id: &str) -> Option<String> {
     let own = signs_in(agent);
@@ -199,7 +204,7 @@ pub fn signs_out_of(agent: &AgentInfo, id: &str) -> Option<String> {
 /// Whether what this command does to one of them has come about. Nothing: it is about none of them.
 pub fn is_so(agent: &AgentInfo, command: &str) -> Option<bool> {
     let of = |begin: &str| command.strip_prefix(begin).filter(|it| !it.is_empty() && takes_others(&agent.name));
-    let there = |id: &str| used(agent).iter().any(|it| it.0 == id);
+    let there = |id: &str| has_signed_in(agent, id);
     let comes = of(&format!("{} ", signs_in(agent))).map(there);
     comes.or_else(|| of(&signs_out_of(agent, "")?).map(|id| !there(id)))
 }

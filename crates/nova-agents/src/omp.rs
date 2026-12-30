@@ -102,21 +102,27 @@ impl Agent for Omp {
                 ..Can::default()
             };
             let mut info = crate::unasked("omp", LABEL, can);
-            let Some(program) = find(&self.program).map(Program::quietly) else { return info };
+            let Some(program) = self.found().map(Program::quietly) else { return info };
             (info.program, info.others) = crate::process::several(&self.program);
             info.sign_in = self.help().sign_in.unwrap_or_default();
             let here = env::temp_dir();
-            let asks = json!({"id": OPEN, "type": "get_state"});
-            let state = self.says(&here, Some(&asks), |line| (line["id"] == OPEN).then(|| line["data"].clone()));
-            let (version, all, state) =
-                tokio::join!(program.print(&["--version"], &here), program.print(&["models", "--json"], &here), state);
+            let (version, all, mut has) = tokio::join!(
+                program.print(&["--version"], &here),
+                program.print(&["models", "--json"], &here),
+                self.has(&[])
+            );
             let version = version.unwrap_or_default();
             info.version = Some(version.trim().rsplit(['/', ' ']).next().unwrap_or_default().into());
             if let Some(all) = all.and_then(|all| serde_json::from_str::<Value>(&all).ok()) {
-                info.models = models(list(&all["models"]));
+                info.models = models(list(&all["models"]), &has.by_key);
+                // By itself it may begin with a key that it found, also when somebody is signed in to a plan.
+                let by_key =
+                    |it: &String| nova_model::plan_of(it).is_some_and(|who| has.by_key.iter().any(|it| it == who));
+                if has.signed_in && has.begins.as_ref().is_some_and(by_key) {
+                    has.begins = self.has(&has.by_key).await.begins;
+                }
                 // Its list goes by letter. First comes what the person set there, else the best of what they are signed in to.
-                let own = state.as_ref().and_then(works_with);
-                if let Some(at) = info.models.iter().position(|it| Some(&it.id) == own.as_ref()) {
+                if let Some(at) = info.models.iter().position(|it| Some(&it.id) == has.begins.as_ref()) {
                     info.models[..=at].rotate_right(1);
                 }
                 // Somebody can be signed in to many there. What counts is whether any model can be used.
@@ -131,7 +137,7 @@ impl Agent for Omp {
         Box::pin(async move {
             let commands =
                 |line: &Value| (line["type"] == "available_commands_update").then(|| line["commands"].clone());
-            let all = self.says(&folder, None, commands).await?;
+            let all = self.says(&folder, &[], &[], |line, _| commands(line)).await?;
             let one = |it: &Value| Slash {
                 writes: format!("/{}", text(&it["name"])),
                 about: words::one_line(text(&it["description"]), 200),
@@ -177,7 +183,10 @@ impl Agent for Omp {
             let model = model.map(|it| format!("--model={it}"));
             let more = ["--no-rules", "--no-context-files", &system].into_iter().chain(model.as_deref());
             let args: Vec<_> = alone.into_iter().chain(more).collect();
-            reads::omp(&find(&self.program)?.think(&args, question).await?)
+            // Nothing of Nova's runs in it here, so SuperGrok would borrow the key of xAI.
+            let plan = model.as_ref().is_some_and(|it| it.starts_with("--model=xai-oauth/"));
+            let program = self.found()?.blank(if plan { &["XAI_API_KEY"] } else { &[] });
+            reads::omp(&program.think(&args, question).await?)
         })
     }
 
@@ -185,7 +194,7 @@ impl Agent for Omp {
         Box::pin(async move {
             start.pick = ModelInfo::as_listed(&[], false, start.pick);
             let program = find(&self.program);
-            let files = match Files::new(start.tools.as_ref(), start.rights, start.guarded) {
+            let files = match Files::new(start.tools.as_ref(), start.rights, start.guarded, &[]) {
                 Ok(files) => files,
                 Err(error) => return talk::refuse(format!("{LABEL} could not be started: {error}")),
             };
@@ -208,6 +217,7 @@ impl Agent for Omp {
                 add("--skill", &entry.file.to_string_lossy());
             }
             add("--config", &files.0.join("config.yml").to_string_lossy());
+            add("--extension", &files.0.join(KEYS).to_string_lossy());
             if start.tools.is_some() {
                 add("--extension", &files.0.to_string_lossy());
             }
@@ -237,19 +247,70 @@ impl Agent for Omp {
     }
 }
 
+/// What it says about itself before a talk.
+#[derive(Default)]
+struct Has {
+    /// The model that it begins with.
+    begins: Option<String>,
+    /// Somebody signed in there, to a plan or with a key.
+    signed_in: bool,
+    /// Whose models it has only by a key that it found, in the environment or in a file `.env`. It counts these as signed in.
+    by_key: Vec<String>,
+}
+
 impl Omp {
-    /// It starts, and no talk begins. `finds` is in what it says by itself, or in its answer to this.
-    async fn says<T>(&self, folder: &Path, to: Option<&Value>, finds: impl Fn(&Value) -> Option<T>) -> Option<T> {
-        let program = find(&self.program)?.quietly();
-        let files = Files::new(None, Rights::Reads, false).ok()?;
+    /// It takes a key of Claude wherever it finds one: as if it were the plan, and without a word once a sign-in has ended. This
+    /// is for a question. What runs in a session needs the environment as it is, so there `KEYS` sees to it.
+    fn found(&self) -> Option<Program> {
+        Some(find(&self.program)?.blank(&["ANTHROPIC_API_KEY", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_FOUNDRY_API_KEY"]))
+    }
+
+    /// `without`: whose models it leaves out for this answer. An older one does not know all of these questions, and says so.
+    async fn has(&self, without: &[String]) -> Has {
+        let (mut has, mut waits) = (Has::default(), 2);
+        let asks = [json!({"id": OPEN, "type": "get_state"}), json!({"id": PLANS, "type": "get_login_providers"})];
+        let hears = |line: &Value, process: &Process| {
+            let id = line["id"].as_str().filter(|_| line["type"] == "response")?;
+            waits -= 1;
+            match (id, &line["data"]) {
+                (OPEN, state) => has.begins = works_with(state),
+                (PLANS, all) => {
+                    for plan in list(&all["providers"]).iter().filter(|it| it["authenticated"] == true) {
+                        waits += 1;
+                        process
+                            .write(&json!({"id": plan["id"], "type": "get_logout_accounts", "providerId": plan["id"]}));
+                    }
+                }
+                (plan, its) => match its["accounts"].as_array() {
+                    Some(none) if none.is_empty() => has.by_key.push(plan.into()),
+                    all => has.signed_in |= all.is_some(),
+                },
+            }
+            (waits == 0).then_some(())
+        };
+        self.says(&env::temp_dir(), &asks, without, hears).await;
+        has
+    }
+
+    /// It starts, and no talk begins. `finds` is in what it says by itself, or in its answers to these.
+    async fn says<T>(
+        &self,
+        folder: &Path,
+        asks: &[Value],
+        without: &[String],
+        mut finds: impl FnMut(&Value, &Process) -> Option<T>,
+    ) -> Option<T> {
+        let program = self.found()?.quietly();
+        let files = Files::new(None, Rights::Reads, false, without).ok()?;
         let mut args: Vec<String> = ["--mode", "rpc-ui", "--no-title"].map(Into::into).into();
         args.push(format!("--config={}", files.0.join("config.yml").to_string_lossy()));
         let mut process = Process::asks(&program, &args, folder).ok()?;
-        to.into_iter().for_each(|to| process.write(to));
+        asks.iter().for_each(|it| process.write(it));
         let (mut speaks, mut found) = (Speaks::default(), None);
         let reads = async {
             while found.is_none() {
-                found = speaks.whole(process.lines.recv().await?).as_ref().and_then(&finds);
+                let line = speaks.whole(process.lines.recv().await?);
+                found = line.and_then(|line| finds(&line, &process));
             }
             Some(())
         };
@@ -265,15 +326,17 @@ impl Omp {
     }
 }
 
-/// Each stands behind the plan that pays for it, as with other gateways: "ChatGPT / GPT-6.2 Sol".
-fn models(all: &[Value]) -> Vec<ModelInfo> {
+/// Each stands behind the plan that pays for it, as with other gateways: "ChatGPT / GPT-6.2 Sol". Or behind the key that
+/// does: "Gemini by key / Gemini 4 Neon".
+fn models(all: &[Value], by_key: &[String]) -> Vec<ModelInfo> {
     let chat = |model: &&Value| model["kind"].as_str().is_none_or(|kind| kind == "chat");
     let info = |model: &Value| {
         let (who, name) = (nova_model::service(text(&model["provider"])), text(&model["name"]));
+        let by = if by_key.iter().any(|it| model["provider"] == **it) { nova_model::BY_KEY } else { "" };
         ModelInfo {
             id: format!("{}/{}", text(&model["provider"]), text(&model["id"])),
             // Not "Claude / Claude Opus 5.6".
-            label: format!("{who} / {}", name.strip_prefix("Claude ").filter(|_| who == "Claude").unwrap_or(name)),
+            label: format!("{who}{by} / {}", name.strip_prefix("Claude ").filter(|_| who == "Claude").unwrap_or(name)),
             efforts: list(&model["thinking"]).iter().map(|effort| text(effort).into()).collect(),
             usual: None,
             is: None,
@@ -319,11 +382,15 @@ const KEPT: [&str; 8] = [
 const ASKED: [&str; 11] =
     ["read", "grep", "glob", "bash", "eval", "write", "edit", "ast_edit", "web_search", "browser", "computer"];
 
+/// What runs in it as a session begins, so that no key stands in for a plan there.
+const KEYS: &str = "keys.js";
+
 /// Settings for this one run, in a folder of their own. The person's settings stay as they are.
 struct Files(PathBuf);
 
 impl Files {
-    fn new(tools: Option<&Tools>, rights: Rights, guarded: bool) -> io::Result<Self> {
+    /// `without`: whose models it leaves out.
+    fn new(tools: Option<&Tools>, rights: Rights, guarded: bool, without: &[String]) -> io::Result<Self> {
         let files = Self(env::temp_dir().join(format!("nova-omp-{}", Uuid::now_v7())));
         fs::create_dir(&files.0)?;
         let mut config = json!({
@@ -361,8 +428,12 @@ impl Files {
             // about its browser by itself.
             config["tools"]["approval"] = json!({ITS: "prompt"});
         }
+        if !without.is_empty() {
+            config["disabledProviders"] = json!(without);
+        }
         // YAML takes JSON as it is.
         fs::write(files.0.join("config.yml"), config.to_string())?;
+        fs::write(files.0.join(KEYS), include_str!("omp/keys.js"))?;
         if let Some(tools) = tools {
             // It keeps the list of tools for 30 days, as long as nothing here changes. What the tools need to know
             // they get from its own environment, so it stands in no file.
@@ -403,6 +474,7 @@ impl Drop for Files {
 
 /// The ids of our own commands whose answer matters.
 const OPEN: &str = "open";
+const PLANS: &str = "plans";
 const SWITCH: &str = "switch";
 /// With a number behind it: an answer that comes late is about a message that was stopped.
 const MODEL: &str = "model:";

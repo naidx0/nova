@@ -574,10 +574,10 @@ fn chooses(nova: &mut Nova, page: ThingId, next: Could, it: &'static Use) {
 pub fn offers(nova: &mut Nova, agent: &str, under: Under) {
     let agents = nova_desk::connected::here(&nova.desk).and_then(|at| nova.desk.agents_at(at)).unwrap_or_default();
     let Some(of) = agents.iter().find(|it| it.name == agent) else { return };
-    let (asks, used) = (known::signs_in(of), known::used(of));
+    let asks = known::signs_in(of);
     let line = |it: &'static Use| {
         let command = it.signs_in(&asks);
-        let says = if used.iter().any(|(id, _)| *id == it.id) { "Signed in" } else { it.pays };
+        let says = if known::has_signed_in(of, it.id) { "Signed in" } else { it.pays };
         let line = item(marks::service(it.id), it.name(), move |n| {
             n.shut_over();
             go(n, &command);
@@ -958,7 +958,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
         Stands::Uses { next, since } => ui!(retain doc, at =>
             <div class="minute-in">
                 <h1 class="fresh-asks">{format!("What should {} use?", next.name)}</h1>
-                <div class="minute-plans">
+                <div class="minute-plans minute-uses">
                     for it in known::USES.iter(), key = it.id {
                         <button id={format!("uses-{}", it.id)} class="minute-plan" on:click={press({
                             let next = next.clone();
