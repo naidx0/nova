@@ -95,6 +95,8 @@ pub struct Came {
     pub aside: bool,
     pub at: Ms,
     pub text: String,
+    /// Only these lines of it were read, each `Name: how it is`. What else it said before stays.
+    pub part: bool,
     /// The person has read it there.
     pub seen: bool,
     pub bulk: bool,

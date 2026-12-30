@@ -4,6 +4,7 @@ use super::{
     answered::{is_answered, may, one, says},
     came::{Service, ago, came, tool},
     pressed::{is_done, is_open, labels, of, press},
+    slack::talks,
     *,
 };
 use serde_json::Value;
@@ -117,6 +118,26 @@ fn went(w: &Window, id: ServerId) -> Vec<(&str, Went)> {
 
 fn has(w: &Window, title: &str) -> bool {
     came(w, "linear").iter().any(|it| it.title == title)
+}
+
+/// It took them, or says why not.
+fn ended(w: &Window, card: DecisionId) -> bool {
+    is_done(w, card) || is_open(w, card) && !of(w, card).came.is_empty()
+}
+
+/// The tools of the service are others from now on.
+fn turns(linear: &Service, tools: &Value) {
+    fs::write(linear.shop.at.path().join("tools.json"), tools.to_string()).unwrap();
+}
+
+/// What the Inbox keeps of this issue itself.
+async fn kept(w: &mut Window, name: &str) -> String {
+    let id = talks(w, "").await.iter().find(|it| it.title.starts_with(name)).unwrap().id;
+    let had = w.got.len();
+    w.send(Up::Get { id: 72, get: Get::Inbox(brain::AskBrain::Talk(id)) });
+    w.until("the talk", |w| w.got.len() > had).await;
+    let Some(Got::Inbox(brain::GotBrain::Talk { entries, .. })) = w.got.last() else { panic!("{:?}", w.got.last()) };
+    entries[0].text.clone()
 }
 
 /// It is connected anew, and what came stays where it is.
@@ -431,4 +452,237 @@ async fn a_word_that_nova_does_not_know_is_named_and_the_rest_goes_on() {
         w.ok(Act::Server(DoServer::Drop { id })).await;
         w.until("it is gone", |w| came(w, "linear").is_empty()).await;
     }
+}
+
+/// Not being in a list that is cut says nothing. That it stands in it as done does.
+#[tokio::test]
+async fn an_issue_that_is_done_there_goes_also_when_i_have_more_than_a_page() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let mut all: Vec<_> = (1..=60).map(|n| issue(n, n as i64, &[])).collect();
+    let linear = Service::new("linear", tools(), &there(&all)).await;
+    linear.add(&mut w, at).await;
+    w.until("a page", |w| came(w, "linear").len() == PAGE).await;
+    (all[0]["status"], all[0]["statusType"], all[0]["updatedAt"]) = ("Done".into(), "completed".into(), ago(0).into());
+    linear.says(&there(&all));
+    w.until("the first is over", |w| !has(w, "The till 1")).await;
+    linear.looks(&mut w, "ListIssues").await;
+    assert_eq!(came(&w, "linear").len(), PAGE - 1, "and none whose name only begins like that one");
+}
+
+/// Others were touched after it, so it is not on the first page any more. Its buttons look on, where that can be asked for,
+/// and else say what is so.
+#[tokio::test]
+async fn a_card_of_an_issue_that_is_further_down_does_what_its_buttons_say_or_tells_why_not() {
+    let mut further = tools()[1].clone();
+    further["inputSchema"]["properties"]["offset"] = json!({"type": "integer"});
+    let why = "SHOP-1 is not among your newest 50 issues, so Nova cannot see how it stands.";
+    for (tools, says, sets) in [(tools(), why, 0), (instead(&further), "", 1)] {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        let _host = Engine::start(at);
+        let mut w = Window::open(at);
+        let mut all: Vec<_> = (1..=130).map(|n| issue(n, n as i64, &[])).collect();
+        let linear = Service::new("linear", tools, &there(&all)).await;
+        let id = linear.add(&mut w, at).await;
+        w.until("its card", |w| has(w, "The till 1")).await;
+        may(&mut w, id, May::Presses).await;
+        all.rotate_left(1);
+        linear.says(&there(&all));
+        w.until("the next one", |w| has(w, "The till 51")).await;
+        linear.looks(&mut w, "ListIssues").await;
+        let card = one(&w, "The till 1").id;
+        assert_eq!(labels(of(&w, card)), ["Done", "Start", "Done there"]);
+        w.ok(press(&w, card, "Done there")).await;
+        w.until("it ended", |w| ended(w, card)).await;
+        assert_eq!((&*of(&w, card).came, linear.told("UpdateIssue").len()), (says, sets));
+        assert!(linear.told("ListIssues").iter().all(|it| it["limit"] == PAGE), "a page at a time");
+    }
+}
+
+/// The new tool brings a description only where it says that it can. What the Inbox has of it already stays.
+#[tokio::test]
+async fn what_an_issue_says_stays_when_the_new_tools_do_not_bring_it() {
+    let yes = json!({"type": "boolean"});
+    let mut more = tools()[1].clone();
+    more["inputSchema"]["properties"]["select"] = json!({"anyOf": [{"type": "null"},
+        {"type": "object", "properties": {"id": yes, "description": yes, "priority": yes, "project": yes}}]});
+    let was = "It gives too much back.\nStatus: Todo\nPriority: High\nProject: Tills";
+    for (tools, asked, now) in [
+        (tools(), Value::Null, "It gives too much back.\nStatus: In Review\nPriority: High\nProject: Tills"),
+        (instead(&more), true.into(), "It gives too little back.\nStatus: In Review\nPriority: Low\nProject: Tills"),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        let _host = Engine::start(at);
+        let mut w = Window::open(at);
+        let mut it = issue(25, 10, &[]);
+        (it["description"], it["priority"], it["project"]) =
+            ("It gives too much back.".into(), json!({"value": 2, "name": "High"}), "Tills".into());
+        let mut old = it.clone();
+        (old["id"], old["team"]) = ("SHOP-25".into(), "Shop".into());
+        let answers = json!({"list_issues": {"issues": [old]}, "list_comments": []});
+        let linear = Service::new("linear", super::came::linear_tools(), &answers).await;
+        let id = linear.add(&mut w, at).await;
+        w.until("its card", |w| has(w, "The till 25")).await;
+        assert_eq!(kept(&mut w, "SHOP-25").await, was);
+
+        turns(&linear, &tools);
+        (it["description"], it["priority"]) = ("It gives too little back.".into(), json!({"value": 4, "name": "Low"}));
+        (it["status"], it["statusType"], it["updatedAt"]) = ("In Review".into(), "started".into(), ago(0).into());
+        linear.says(&there(&[it]));
+        again(&mut w, id).await;
+        linear.looks(&mut w, "ListIssues").await;
+        assert_eq!(kept(&mut w, "SHOP-25").await, now);
+        let select = linear.told("ListIssues").pop().unwrap()["select"].take();
+        assert!(["description", "priority", "project"].iter().all(|name| select[*name] == asked), "{select}");
+    }
+}
+
+/// What I answer is there as it was, and others wrote after it. When all that was said is there and it is not, it is gone.
+#[tokio::test]
+async fn a_question_is_answered_also_when_many_wrote_after_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let mut all = vec![comment(1, &bo(), ASKED, 9), comment(30, &bo(), "And the other one?", 9)];
+    let linear = Service::new("linear", tools(), &there(&[issue(25, 10, &all)])).await;
+    let id = linear.add(&mut w, at).await;
+    w.until("the questions", |w| has(w, ASKED) && has(w, "And the other one?")).await;
+    may(&mut w, id, May::Presses).await;
+    // The newest first.
+    for n in 2..=21 {
+        all.insert(0, comment(n, &bo(), &format!("And {n}"), 8));
+    }
+    linear.says(&there(&[issue(25, 10, &all)]));
+    w.until("the others", |w| has(w, "And 21")).await;
+    assert!(one(&w, ASKED).replies);
+    w.ok(says(one(&w, ASKED).id, "Yes")).await;
+    let lost = |w: &Window| w.decisions.iter().find(|it| it.title == LOST).map(|it| it.why.clone());
+    w.until("it ended", |w| is_answered(w, ASKED) || lost(w).is_some()).await;
+    assert_eq!((lost(&w), linear.told("PostComment").len()), (None, 1));
+
+    all.truncate(3);
+    linear.says(&there(&[issue(25, 10, &all)]));
+    linear.looks(&mut w, "ListIssues").await;
+    w.ok(says(one(&w, "And the other one?").id, "No")).await;
+    w.until("it is gone", |w| lost(w).is_some()).await;
+    assert_eq!(lost(&w).unwrap(), "No\nWhat you answer was changed there, or is gone.");
+    assert_eq!(linear.told("PostComment").len(), 1);
+}
+
+/// It said no, clearly, and nothing went there. That is known, however many comments there are.
+#[tokio::test]
+async fn words_that_it_refused_are_not_called_unknown() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let mut all: Vec<_> = (2..=21).map(|n| comment(n, &ada(), "So it is", 60)).collect();
+    all.insert(0, comment(1, &bo(), ASKED, 9));
+    let linear = Service::new("linear", tools(), &there(&[issue(25, 10, &all)])).await;
+    let id = linear.add(&mut w, at).await;
+    w.until("the question", |w| has(w, ASKED)).await;
+    may(&mut w, id, May::Presses).await;
+    linear.shop.behave("only-listed\nrefuses");
+    w.ok(says(one(&w, ASKED).id, "Yes")).await;
+    let trouble =
+        |w: &Window| w.decisions.iter().find(|it| it.source == "trouble").map(|it| (it.title.clone(), it.why.clone()));
+    w.until("it ended", |w| trouble(w).is_some()).await;
+    assert_eq!(trouble(&w).unwrap(), (LOST.into(), "Yes\nYou may only read here".into()));
+}
+
+/// That is no word about what states there are: the buttons stand, and a press says what the service said.
+#[tokio::test]
+async fn a_list_of_states_that_does_not_load_takes_no_button_and_is_not_called_empty() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let mut says = there(&[issue(25, 10, &[])]);
+    let linear = Service::new("linear", tools(), &says).await;
+    let id = linear.add(&mut w, at).await;
+    w.until("its card", |w| has(w, "The till 25")).await;
+    may(&mut w, id, May::Presses).await;
+    let card = one(&w, "The till 25").id;
+    says["ListIssues"]["issues"] = json!([issue(25, 10, &[]), issue(26, 1, &[])]);
+    let states = says["SuggestIssueProperties"].take();
+    says["SuggestIssueProperties"] = json!({"refuses": "Too many requests"});
+    linear.says(&says);
+    w.until("a new one comes all the same", |w| has(w, "The till 26")).await;
+    linear.looks(&mut w, "ListIssues").await;
+    assert_eq!(labels(of(&w, card)), ["Done", "Start", "Done there"]);
+    w.ok(press(&w, card, "Start")).await;
+    w.until("it ended", |w| ended(w, card)).await;
+    assert_eq!((&*of(&w, card).came, linear.told("UpdateIssue").len()), ("Too many requests", 0));
+    says["SuggestIssueProperties"] = states;
+    linear.says(&says);
+    w.until("its buttons, too", |w| labels(one(w, "The till 26")).len() == 3).await;
+    says["ListIssues"]["issues"] = json!([]);
+    linear.says(&says);
+    w.until("they are over", |w| came(w, "linear").is_empty()).await;
+}
+
+/// The list of its tools changes while Nova runs, and what reads goes on as before. So only the refusal shows it.
+#[tokio::test]
+async fn a_tool_that_wants_more_while_nova_runs_is_told_after_it_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let all = [issue(25, 10, &[comment(1, &bo(), ASKED, 9)])];
+    for (tool, what) in [(5, "answers"), (4, "states")] {
+        let linear = Service::new("linear", tools(), &there(&all)).await;
+        let id = linear.add(&mut w, at).await;
+        w.until("the question", |w| has(w, ASKED) && has(w, "The till 25")).await;
+        may(&mut w, id, May::Presses).await;
+        // The line to it is another one after that, and this one stays.
+        linear.looks(&mut w, "ListIssues").await;
+        let mut new = tools()[tool].clone();
+        new["inputSchema"]["properties"]["audience"] = json!({"type": "string"});
+        new["inputSchema"]["required"].as_array_mut().unwrap().push("audience".into());
+        turns(&linear, &instead(&new));
+        linear.looks(&mut w, "ListIssues").await;
+        let does =
+            if tool == 5 { says(one(&w, ASKED).id, "Yes") } else { press(&w, one(&w, "The till 25").id, "Start") };
+        w.ok(does).await;
+        w.until("it is told", |w| went(w, id).contains(&(what, Went::Wants(vec!["audience".into()])))).await;
+        w.ok(Act::Server(DoServer::Drop { id })).await;
+        w.until("it is gone", |w| came(w, "linear").is_empty()).await;
+    }
+}
+
+/// There is no field for an answer then, and somebody has to say why.
+#[tokio::test]
+async fn a_tool_for_answers_that_says_it_destroys_is_not_used_and_that_is_told() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let mut post = tools()[5].clone();
+    post["annotations"]["destructiveHint"] = true.into();
+    let all = [issue(25, 10, &[comment(1, &bo(), ASKED, 9)])];
+    let linear = Service::new("linear", instead(&post), &there(&all)).await;
+    let id = linear.add(&mut w, at).await;
+    w.until("the question", |w| has(w, ASKED)).await;
+    assert!(!one(&w, ASKED).replies);
+    w.until("it is told", |w| went(w, id).contains(&("answers", Went::Changes))).await;
+}
+
+/// The old tools go while Nova runs, and nobody presses anything.
+#[tokio::test]
+async fn new_tools_are_found_while_nova_runs() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let linear = Service::linear(&[super::came::issue(12, 10)], &json!([])).await;
+    linear.add(&mut w, at).await;
+    w.until("the old", |w| came(w, "linear").len() == 1).await;
+    turns(&linear, &tools());
+    linear.says(&there(&[issue(25, 10, &[])]));
+    w.until("the new", |w| has(w, "The till 25") && came(w, "linear").len() == 1).await;
 }
