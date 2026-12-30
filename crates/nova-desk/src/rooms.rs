@@ -62,7 +62,7 @@ impl Desk {
     }
 
     pub(crate) fn room_hint(&self, thing: ThingId) -> Option<&'static str> {
-        let room = self.room(thing).filter(|r| !r.alone())?;
+        let room = self.company(thing)?;
         Some(match room.may() {
             May::Read => words::ONLY_READ,
             May::Write => words::TO_THE_ROOM,

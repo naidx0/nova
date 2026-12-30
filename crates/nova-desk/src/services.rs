@@ -298,7 +298,7 @@ impl Desk {
         // What is connected here is used by who works here, and never by a guest.
         let of = self.host_of(thing.0).or_else(|| self.project_of(thing).and_then(|it| self.host_of(it.0)));
         let here = self.own_computers().iter().find(|(_, it)| it.road == Some(HERE)).map(|(h, _)| *h);
-        if self.room(thing).is_some() || of.is_some_and(|h| Some(h) != here) {
+        if self.company(thing).is_some() || of.is_some_and(|h| Some(h) != here) {
             return None;
         }
         let why = |it: &Service| {

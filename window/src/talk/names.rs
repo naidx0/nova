@@ -88,7 +88,7 @@ pub fn looks(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
     it.sign = it.sign.filter(|_| here);
     let before = &text[..caret];
     let sign = it.sign.filter(|_| still);
-    let room = nova.desk.room(thing).filter(|room| !room.alone());
+    let room = nova.desk.company(thing);
     let adding = sign.filter(|_| it.adding).and_then(|at| {
         let (start, '@', typed) = nova_desk::sign(before)? else { return None };
         (start == at).then_some((room?, typed))
@@ -106,7 +106,7 @@ pub fn looks(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
         if all != it.all {
             all.sort_by_cached_key(|one| it.all.iter().position(|was| same(was, one)).unwrap_or(usize::MAX));
         }
-    } else if it.held && !all.is_empty() && nova.desk.room(thing).is_none() {
+    } else if it.held && !all.is_empty() && room.is_none() {
         // What came since stands under them, and none goes because another one is newer now.
         let mut stay = it.all.clone();
         for one in all {
@@ -334,7 +334,7 @@ fn takes(doc: &mut Document, field: NodeId, thing: ThingId, i: usize) {
         format!("{}{}", it.writes, if more { "" } else { " " })
     };
     hand(doc, move |n| {
-        if n.desk.room(thing).is_some() {
+        if n.desk.company(thing).is_some() {
             return;
         }
         n.act(|d| d.takes(thing, &it));

@@ -59,7 +59,7 @@ pub struct Rooms {
 
 /// The room of this thread, when somebody else is in it.
 pub fn of(nova: &Nova, thing: ThingId) -> Option<&Room> {
-    nova.desk.room(thing).filter(|room| !room.alone())
+    nova.desk.company(thing)
 }
 
 /// Invitations are made by the computer that has the thread. Nova's own talk is for its person alone,
