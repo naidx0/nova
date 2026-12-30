@@ -932,9 +932,10 @@ fn a_letter_goes_to_an_agent_with_one_press_and_the_person_stays_where_they_are(
     w.looks();
     assert_eq!(w.shows().len(), 2);
     let did = &w.all[0].came_did;
-    // Also what its mailbox has of the same conversation is only read.
-    let read = |it: &AskBrain| matches!(it, AskBrain::Talk(_) | AskBrain::Whole(_));
-    assert!(did.iter().all(read), "its words were read, and no more: {did:?}");
+    // Also what its mailbox has of the same conversation is only read. The Inbox counts that it went to an agent, once.
+    let read = |it: &&AskBrain| !matches!(it, AskBrain::Talk(_) | AskBrain::Whole(_));
+    let more: Vec<_> = did.iter().filter(read).collect();
+    assert_eq!(more, [&AskBrain::Given(letter.n)], "its words were read, and no more: {did:?}");
     // With another agent, too, and the line of it leads there.
     let (_, other) = w.app.desk.may_get().into_iter().find(|it| it.0 == "second").unwrap();
     let second = w.id(1, 1);

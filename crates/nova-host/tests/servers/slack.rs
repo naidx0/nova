@@ -214,7 +214,7 @@ impl Slack {
                 let fits = |it: &&(String, String, String, String, String)| match what {
                     "to:me" => it.0.starts_with('D') && it.2 != ME,
                     "from:me" => it.2 == ME,
-                    _ if what == format!("with:{named}") => it.0.starts_with('D') || mine(it),
+                    _ if what == format!("with:{named}") => it.0.starts_with('D') || (it.2 != ME && mine(it)),
                     _ => it.4.contains(what),
                 };
                 let mut found: Vec<_> = all.iter().filter(fits).collect();
@@ -561,4 +561,21 @@ async fn i_sign_in_through_an_app_of_my_own_and_again_after_a_restart() {
     // Another one of theirs takes its place, and the sign-in through the first one counts no more.
     slack.there().app = "4711001122.5500660077".into();
     assert_eq!(slack.connected_anew(&mut w, at).await, id);
+}
+
+#[tokio::test]
+async fn mail_ways_slack_keeps_standalone_channel_posts_without_a_card() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let slack = Slack::open().await;
+    slack.says("C00DESIGN", "", ME, 1, "Standalone question?");
+    slack.says("D0000ADA", "", "U0000ADA", 2, "Ready?");
+    slack.connected(&mut w, at).await;
+    w.until("one waits", |w| came(w, "slack").len() == 1).await;
+    slack.looks(&mut w).await;
+    let got = talks(&mut w, "Standalone").await;
+    assert_eq!(got.len(), 1);
+    assert_eq!(cards(&w).len(), 1);
 }

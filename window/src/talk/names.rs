@@ -376,7 +376,7 @@ fn goes(nova: &Nova, thing: ThingId, what: &str) -> Option<Goes> {
 pub fn follow(nova: &mut Nova, thing: ThingId, what: &str) {
     match goes(nova, thing, what) {
         Some(Goes::Thing(it)) => nova.act_then_type(|d| d.go(View::Thing(it))),
-        Some(Goes::Inbox) => nova.act(|d| d.go(View::Control)),
+        Some(Goes::Inbox) => control::front(nova),
         Some(Goes::To(it)) => control::to(nova, it),
         Some(Goes::Plan) => plans::open(nova, thing),
         Some(Goes::Service(id)) => control::connected::to(nova, id),

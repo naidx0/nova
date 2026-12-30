@@ -8,8 +8,8 @@ use crate::{Asked, Desk, HERE, Need, Reach, Show};
 use nova_model::{
     Decided, DecisionId, Get, Got, HostId, Ms, No, Pick, Server, ThingId,
     brain::{
-        AskBrain, DoFeed, DoTalk, Entry, Fact, Feed, GotBrain, How, Kind, Look, Moved, Pull, Same, Sift, Sifts, Stand,
-        Stream, Talk, Which,
+        AskBrain, DoFeed, DoTalk, Entry, Fact, Feed, GotBrain, Habit, How, Kind, Look, MailWay, Moved, Pull, Same,
+        Sift, Sifts, Stand, Stream, Talk, Which,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -206,22 +206,54 @@ impl Copied {
     }
 
     /// What that one would give for this look, as far as it is known here.
-    fn finds(&self, look: &Look, names: &Names) -> Vec<One> {
+    fn finds(&self, look: &Look, names: &Names, now: Ms) -> Vec<One> {
         let words = look.words.trim().to_lowercase();
-        let has = |it: &Talk| {
+        let hit = |it: &Talk| {
+            let fits = |mine: bool| match look.way {
+                Some(MailWay::Received) => !mine,
+                Some(MailWay::Sent) => mine,
+                _ => true,
+            };
+            let matches = |body: &str| {
+                let text = format!("{} {} {body}", it.title, it.who).to_lowercase();
+                words.split_whitespace().all(|word| text.contains(word))
+            };
             let said = self.said.iter().find(|said| said.0 == it.id);
-            let said = said.into_iter().flat_map(|it| &it.1).map(|it| &*it.text);
-            let all: Vec<_> =
-                [&*it.title, &*it.who, &*it.line].into_iter().chain(said).map(str::to_lowercase).collect();
-            words.split_whitespace().all(|word| all.iter().any(|it| it.contains(word)))
+            said.into_iter()
+                .flat_map(|it| &it.1)
+                .filter(|e| fits(e.mine) && matches(&e.text))
+                .max_by_key(|e| (e.at, e.id))
+                .map(|e| e.mine)
+                .or_else(|| (fits(it.mine) && matches(&it.line)).then_some(it.mine))
         };
         let is = |it: &&Talk| {
             look.feed.as_ref().is_none_or(|key| *key == it.feed)
-                && if words.is_empty() { stays(look, it.stand) } else { has(it) }
+                && stays(look, it.stand)
+                && (look.way.is_none() || matches!(it.kind, Kind::Mail | Kind::Message))
+                && match look.way {
+                    Some(MailWay::NoAnswer) => it.mine && it.answer_at.is_some_and(|at| at <= now),
+                    Some(way) if words.is_empty() => it.mine == (way == MailWay::Sent),
+                    None if words.is_empty() && look.which == Which::Open => {
+                        !it.mine || !matches!(it.kind, Kind::Mail | Kind::Message)
+                    }
+                    _ => true,
+                }
                 && (!look.worth || !words.is_empty() || look.which != Which::Open || it.worth || it.waits)
                 && fits(&look.sift, it, &self.stream.feeds)
         };
-        let mut all: Vec<_> = self.stream.talks.iter().filter(is).cloned().collect();
+        let mut all: Vec<_> = self
+            .stream
+            .talks
+            .iter()
+            .filter(is)
+            .filter_map(|it| {
+                let mut it = it.clone();
+                if !words.is_empty() {
+                    it.hit_mine = Some(hit(&it)?);
+                }
+                Some(it)
+            })
+            .collect();
         all.sort_by_key(|it| stands(look, it));
         One::all(self.on, all, names)
     }
@@ -238,7 +270,7 @@ fn fits(sift: &Sift, it: &Talk, feeds: &[Feed]) -> bool {
 fn stays(look: &Look, stand: Stand) -> bool {
     !look.words.trim().is_empty()
         || match look.which {
-            Which::Open => matches!(stand, Stand::New | Stand::Seen),
+            Which::Open => look.way == Some(MailWay::Sent) || matches!(stand, Stand::New | Stand::Seen),
             Which::Later => stand == Stand::Later,
             Which::Done => stand == Stand::Done,
         }
@@ -317,6 +349,7 @@ fn moves(stream: &mut Stream, it: &Talk, to: Stand) {
     if let Some(feed) = stream.feeds.iter_mut().find(|feed| feed.key == it.feed) {
         shifts(&mut feed.open, was, is);
         shifts(&mut feed.later, it.stand == Stand::Later, to == Stand::Later);
+        shifts(&mut feed.new, it.stand == Stand::New, to == Stand::New);
         if it.worth {
             shifts(&mut feed.worth, was, is);
         }
@@ -399,6 +432,9 @@ pub struct Came {
 
 /// How a list is ordered, as `nova_brain` does it.
 fn stands(look: &Look, it: &Talk) -> (bool, bool, Ms) {
+    if let Some(way) = look.way {
+        return (false, false, if way == MailWay::NoAnswer { it.at } else { -it.at });
+    }
     match look.which {
         Which::Open if look.words.trim().is_empty() => (!it.waits, it.bulk, -it.at),
         Which::Later if look.words.trim().is_empty() => (false, false, it.until.unwrap_or(Ms::MAX)),
@@ -408,7 +444,8 @@ fn stands(look: &Look, it: &Talk) -> (bool, bool, Ms) {
 
 /// The same is looked for, however much of it.
 fn is_alike(a: &Look, b: &Look) -> bool {
-    (&a.words, &a.feed, a.which, a.pile, a.worth, &a.sift) == (&b.words, &b.feed, b.which, b.pile, b.worth, &b.sift)
+    (a.way, &a.words, &a.feed, a.which, a.pile, a.worth, &a.sift)
+        == (b.way, &b.words, &b.feed, b.which, b.pile, b.worth, &b.sift)
 }
 
 impl Came {
@@ -502,11 +539,11 @@ impl Came {
                         let one = &mut sum.feeds[n];
                         if matches!(one.kind, Kind::Agent | Kind::Meeting) {
                             (one.open, one.worth) = (one.open + feed.open, one.worth + feed.worth);
-                            one.later += feed.later;
+                            (one.later, one.new) = (one.later + feed.later, one.new + feed.new);
                         } else {
                             twice.push((one.open.min(feed.open), one.worth.min(feed.worth), one.later.min(feed.later)));
                             (one.open, one.worth) = (one.open.max(feed.open), one.worth.max(feed.worth));
-                            one.later = one.later.max(feed.later);
+                            (one.later, one.new) = (one.later.max(feed.later), one.new.max(feed.new));
                         }
                         (one.agents, one.asks) = (one.agents && feed.agents, one.asks && feed.asks);
                         one.looked = one.looked.min(feed.looked);
@@ -534,6 +571,9 @@ impl Came {
             sum.piles.iter_mut().zip(it.piles).for_each(|(a, b)| *a += b);
             sum.letters.extend(&it.letters);
             sum.sorted.extend(it.sorted.iter().cloned());
+            let new = |one: &&Habit| !sum.habits.iter().any(|it| it.handle == one.handle);
+            let more: Vec<_> = it.habits.iter().filter(new).cloned().collect();
+            sum.habits.extend(more);
             sum.dream = sum.dream.take().or_else(|| it.dream.clone());
             sum.reader = sum.reader.take().or_else(|| it.reader.clone());
             for one in &it.readers {
@@ -1086,10 +1126,16 @@ impl Desk {
         }
     }
 
+    /// The same for all of the person's computers.
+    pub fn is_all_looked(&self) -> bool {
+        self.own_came().into_iter().all(|(_, on)| self.is_looked(on))
+    }
+
     /// How many each filter lets through is known, as far as anybody can say it.
     pub fn is_counted(&self) -> bool {
         let sifts = self.came.stream().and_then(|it| it.sifts.as_ref());
-        self.came.look.which != Which::Done || self.came.counts && sifts.is_none_or(|it| !it.days.is_empty())
+        (self.came.look.which != Which::Done && self.came.look.way.is_none())
+            || self.came.counts && sifts.is_none_or(|it| !it.days.is_empty())
     }
 
     /// Somebody wants to choose from the archive.
@@ -1163,7 +1209,7 @@ impl Desk {
         let (it, today) = (self.taste.table.sift.clone(), self.today());
         let since = |days: Ms| today - days * 24 * 3_600_000;
         // The archive has years in it: it is counted for whoever wants to choose, and not for everybody who looks into it.
-        let counts = self.came.counts || self.came.look.which != Which::Done;
+        let counts = self.came.counts || self.came.look.which != Which::Done && self.came.look.way.is_none();
         self.came.look.days = if counts { SPANS.map(|it| since(it.2)).into() } else { vec![] };
         self.came.only = it.on;
         self.came.look.sift = Sift {
@@ -1196,7 +1242,7 @@ impl Desk {
                 continue;
             }
             let Some(copy) = &it.copy else { continue };
-            it.talks = copy.finds(&its, &names);
+            it.talks = copy.finds(&its, &names, self.now);
             it.stream = Some(copy.beside());
             it.look = look.clone();
             filled = true;
@@ -1393,7 +1439,7 @@ impl Desk {
         let was = self.came.look.clone();
         change(&mut self.came.look);
         if self.came.look != was {
-            self.came.counts &= self.came.look.which == was.which;
+            self.came.counts &= self.came.look.which == was.which && self.came.look.way == was.way;
             self.fills_came();
             self.look_at_came();
             self.show(Show::Control);
@@ -1448,6 +1494,9 @@ impl Desk {
         let mut of: Vec<(HostId, Vec<i64>, Vec<Same>)> = own.iter().map(|it| (it.1, vec![], vec![])).collect();
         let mut has: HashMap<(HostId, String), bool> = HashMap::new();
         for id in talks {
+            if does == DoTalk::New && self.came.of(id).is_some_and(|one| one.mine) {
+                continue;
+            }
             for (on, numbers, same) in &mut of {
                 if *on == id.on {
                     numbers.push(id.n);
@@ -1589,7 +1638,7 @@ impl Desk {
                 // How it stood before nobody has to know: it was read by who put it away.
                 part.puts(&it, Stand::Seen, &names);
                 if let Some(copy) = &part.copy {
-                    (part.talks, part.look) = (copy.finds(&its, &names), look);
+                    (part.talks, part.look) = (copy.finds(&its, &names, self.now), look);
                     part.stream = Some(copy.beside());
                 }
             }
@@ -1614,6 +1663,21 @@ impl Desk {
         self.keep_held(true);
         for g in self.own_here() {
             self.hands_came(g);
+        }
+        self.joins_came();
+        self.show(Show::Control);
+    }
+
+    /// What was learned of somebody is taken back on every computer that has learned it.
+    pub fn unlearns(&mut self, handle: &str) {
+        let mut asks = vec![];
+        for part in &mut self.came.parts {
+            let Some(stream) = &mut part.stream else { continue };
+            asks.extend(stream.habits.iter().filter(|it| it.handle == handle).map(|it| (part.on, it.person)));
+            stream.habits.retain(|it| it.handle != handle);
+        }
+        for (on, person) in asks {
+            self.ask_came(on, Of::Rest, AskBrain::Unlearn(person));
         }
         self.joins_came();
         self.show(Show::Control);

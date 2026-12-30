@@ -289,8 +289,9 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(get(Get::Shelve { on, name: "Studio".into(), pieces: vec![] }), None);
         }
         MailLook | MailTalk | MailWhole | MailPlace | MailCopy | MailTells | MailMoved | MailBack | MailUndo
-        | MailFacts | MailForget | MailTold | MailWorth | MailReads | MailNow | MailToNew | MailToSeen | MailToDone
-        | MailToLater | MailToTopic | MailFromMessages | MailFromOn | MailFromAgents | MailFromAsks => {
+        | MailFacts | MailForget | MailTold | MailUnlearn | MailGiven | MailWorth | MailReads | MailNow | MailToNew
+        | MailToSeen | MailToDone | MailToLater | MailToTopic | MailFromMessages | MailFromOn | MailFromAgents
+        | MailFromAsks => {
             // Of what is not there nothing is done, and nobody is told that it went wrong.
             let to = |does| AskBrain::Do { talks: vec![1], does, how: brain::How::default() };
             let from = |key: &str, does| AskBrain::Feed { key: key.into(), does };
@@ -307,6 +308,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 MailFacts => AskBrain::Facts,
                 MailForget => AskBrain::Forget(1),
                 MailTold => AskBrain::Told(1),
+                MailUnlearn => AskBrain::Unlearn(1),
+                MailGiven => AskBrain::Given(1),
                 MailWorth => AskBrain::Worth { talk: 1, worth: false, always: true },
                 MailReads => AskBrain::Reads(None),
                 MailNow => AskBrain::Now,

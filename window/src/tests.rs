@@ -626,6 +626,43 @@ impl Screen {
         self.press_with(line, PointerButton::Primary);
     }
 
+    /// In the menu of the Inbox: this line, or one of those behind it.
+    pub fn sifts(&mut self, path: &[&str]) {
+        self.press("#filter-by");
+        self.run(300.0);
+        for says in path {
+            self.picks(says);
+        }
+    }
+
+    /// Only what comes from there, by its name at the left of the Inbox.
+    pub fn comes_from(&mut self, name: &str) {
+        let all = self.all("[id^=\"from-\"]");
+        let whole = |it| self.window.ui.attr(it, "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
+        let is =
+            |it: &NodeId| self.window.ui.text_content(*it) == name || whole(*it).is_some_and(|it| it.starts_with(name));
+        let one = all.into_iter().find(is);
+        let one = one.unwrap_or_else(|| panic!("no {name}: {:?}", self.origins()));
+        self.press_with(one, PointerButton::Primary);
+        self.run(300.0);
+    }
+
+    /// Every place it comes from, as it stands at the left of the Inbox.
+    pub fn origins(&self) -> Vec<String> {
+        self.each("[id^=\"from-\"]")
+    }
+
+    /// The line of the menu that begins so.
+    pub fn picks(&mut self, says: &str) {
+        let all = self.all(".pop:not(.closing) .mi");
+        // Of a long menu only what is in sight can be pressed.
+        let one =
+            all.into_iter().rfind(|it| self.window.ui.text_content(*it).starts_with(says) && self.rect(*it)[3] > 0.0);
+        let one = one.unwrap_or_else(|| panic!("no {says}: {:?}", self.each(".pop:not(.closing) .mi")));
+        self.press_with(one, PointerButton::Primary);
+        self.run(400.0);
+    }
+
     pub fn key(&mut self, key: Key, mods: Modifiers) {
         self.holds(key, mods, false);
         self.lets_go(key, mods);

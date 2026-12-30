@@ -1,9 +1,13 @@
 //! Whether somebody waits for a word of the person, as far as that can be told without a model: a person whom they know
 //! asks them something. What a shop, a machine or a list writes never does, however it asks.
 
-use crate::{Came, Result, machine, talk_kind};
-use nova_model::brain::Kind;
+use crate::{Came, Result, learns, machine, talk_kind};
+use nova_model::{
+    begins_large,
+    brain::{Kind, past_greeting},
+};
 use rusqlite::{Connection, OptionalExtension, params};
+use std::borrow::Cow;
 
 /// With these begins what stands under every letter of a shop. Nobody means the person with it.
 const EVERYBODY: &[&str] = &[
@@ -57,14 +61,30 @@ fn own(text: &str) -> String {
 }
 
 /// What a text asks: whether there is a question in it to the person, and whether it ends with one.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Asks {
     any: bool,
     last: bool,
+    /// The last of them.
+    says: String,
 }
 
 /// After the question may stand so many words: "Thanks, Bo".
 const GOODBYE: usize = 8;
+
+/// A question longer than this is no line that one reads at a glance.
+const LINE: usize = 90;
+
+/// The last sentence that asks the person something.
+pub(crate) fn question(text: &str) -> Option<String> {
+    let it = asks(text).says;
+    (!it.is_empty() && it.chars().count() <= LINE).then_some(it)
+}
+
+/// It ends with a question to the person.
+pub(crate) fn ends_asking(text: &str) -> bool {
+    asks(text).last
+}
 
 fn asks(text: &str) -> Asks {
     let own = own(text);
@@ -79,6 +99,7 @@ fn asks(text: &str) -> Asks {
             if !address && bare.ends_with('?') {
                 if !to_everybody(&sentence) {
                     (it.any, after) = (true, 0);
+                    it.says = begins_large(past_greeting(&sentence.join(" ")));
                 }
                 sentence.clear();
             } else if !address && bare.ends_with(['.', '!', ':']) {
@@ -92,6 +113,53 @@ fn asks(text: &str) -> Asks {
     }
     it.last = it.any && after <= GOODBYE;
     it
+}
+
+/// No answer yet is only for mail and messages the person wrote last. A direct question is due at once,
+/// otherwise after 48 hours. Ignore quoted history, signatures, links, lists and automatic messages. A short
+/// acknowledgement, thanks or closing answer needs no reply. A fresh question takes precedence over a sign-off.
+pub(crate) fn answer_at(text: &str, at: i64) -> Option<i64> {
+    if asks(text).any {
+        return Some(at);
+    }
+    let own = own(text).to_lowercase();
+    let words = own.trim_matches(|c: char| !c.is_alphanumeric());
+    let closes = [
+        "thanks",
+        "thank you",
+        "many thanks",
+        "thanks a lot",
+        "thank you very much",
+        "done",
+        "all done",
+        "resolved",
+        "fixed",
+        "all set",
+        "sounds good",
+        "got it",
+        "yes",
+        "no",
+        "ok",
+        "okay",
+        "perfect",
+        "that works",
+        "works for me",
+        "approved",
+        "confirmed",
+        "no problem",
+        "will do",
+        "agreed",
+    ];
+    let ends = ["no reply needed", "no need to reply", "no response needed", "that settles it", "nothing else needed"];
+    if words.is_empty() || ends.iter().any(|end| words.contains(end)) {
+        return None;
+    }
+    let mut parts = words.split([',', '!', '.', '\n']).map(str::trim).filter(|part| !part.is_empty());
+    if parts.all(|part| closes.contains(&part) || part.starts_with("thanks for ") || part.starts_with("thank you for "))
+    {
+        return None;
+    }
+    Some(at.saturating_add(2 * crate::DAY))
 }
 
 fn to_everybody(sentence: &[&str]) -> bool {
@@ -126,11 +194,13 @@ pub(crate) fn waits(w: &Connection, kind: Kind, it: &Last<'_>) -> Result<bool> {
 }
 
 /// Whether a talk is worth the person's time, who says so, and why.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Worth {
     pub worth: bool,
     pub said: u8,
-    pub why: &'static str,
+    pub why: Cow<'static, str>,
+    /// What it would be without that which was learned.
+    pub ruled: Option<Box<Worth>>,
 }
 
 /// The rules are not sure, so a model may say it.
@@ -138,8 +208,16 @@ const OPEN: u8 = 0;
 const SURE: u8 = 1;
 const PERSON: u8 = 3;
 
-pub(crate) fn worth(w: &Connection, kind: Kind, it: &Last<'_>, came: &Came, robot: bool, waits: bool) -> Result<Worth> {
-    let says = |worth, said, why| Ok(Worth { worth, said, why });
+pub(crate) fn worth(
+    w: &Connection,
+    kind: Kind,
+    it: &Last<'_>,
+    came: &Came,
+    robot: bool,
+    waits: bool,
+    at_work: &learns::AtWork<'_>,
+) -> Result<Worth> {
+    let says = |worth, said, why: &'static str| Ok(Worth { worth, said, why: why.into(), ruled: None });
     if !came.mine
         && let Some(worth) = told(w, it.person)?
     {
@@ -149,6 +227,33 @@ pub(crate) fn worth(w: &Connection, kind: Kind, it: &Last<'_>, came: &Came, robo
     if !matches!(kind, Kind::Mail | Kind::Message) || waits || came.mine {
         return says(true, SURE, "");
     }
+    let mail = kind == Kind::Mail;
+    if mail && took_part(w, it.talk)? {
+        return says(true, SURE, "You wrote in this conversation");
+    }
+    if mail
+        && let Some((worth, why)) = learns::learned(w, it.person)?
+        && (worth
+            || !(wrote(w, it.person)?
+                || is_safety(&came.title, it.text)
+                || !robot && !came.bulk && ends_asking(it.text)))
+    {
+        let ruled = Some(Box::new(by_rules(w, kind, it, came, robot, at_work)?));
+        return Ok(Worth { worth, said: SURE, why: why.into(), ruled });
+    }
+    by_rules(w, kind, it, came, robot, at_work)
+}
+
+/// The same for a letter of which nothing was learned.
+fn by_rules(
+    w: &Connection,
+    kind: Kind,
+    it: &Last<'_>,
+    came: &Came,
+    robot: bool,
+    at_work: &learns::AtWork<'_>,
+) -> Result<Worth> {
+    let says = |worth, said, why: &'static str| Ok(Worth { worth, said, why: why.into(), ruled: None });
     if came.aside {
         return says(false, SURE, "Your mailbox has it among adverts, networks and lists");
     }
@@ -161,8 +266,16 @@ pub(crate) fn worth(w: &Connection, kind: Kind, it: &Last<'_>, came: &Came, robo
     if kind == Kind::Message {
         return says(!robot, SURE, "");
     }
-    if !robot && (wrote(w, it.person)? || took_part(w, it.talk)?) {
+    if !robot && wrote(w, it.person)? {
         return says(true, SURE, "You have written to them");
+    }
+    if let Some(session) = at_work.names(w, &came.name, &came.title, robot)? {
+        return Ok(Worth {
+            worth: true,
+            said: SURE,
+            why: format!("It names what the session {session} is about").into(),
+            ruled: None,
+        });
     }
     // A mailbox that marks what is important did not mark this one. Of any other only a machine is told from a person.
     says(came.important.is_none() && !robot, OPEN, "")
@@ -182,12 +295,42 @@ fn took_part(w: &Connection, talk: i64) -> Result<bool> {
         .query_row([talk], |r| r.get(0))
 }
 
-fn wrote(w: &Connection, person: Option<i64>) -> Result<bool> {
+pub(crate) fn wrote(w: &Connection, person: Option<i64>) -> Result<bool> {
     w.prepare_cached(
         "SELECT EXISTS (SELECT 1 FROM people a JOIN people b ON coalesce(b.same, b.id) = coalesce(a.same, a.id)
          WHERE a.id = ? AND b.wrote = 1)",
     )?
     .query_row([person], |r| r.get(0))
+}
+
+/// It is about who gets in where the person has an account. Nothing that is only learned hides that.
+fn is_safety(title: &str, text: &str) -> bool {
+    const SAYS: &[&str] = &[
+        "security",
+        "verification",
+        "verify your",
+        "password",
+        "passcode",
+        "one-time",
+        " code",
+        "sign-in",
+        "signed in",
+        "sign in to",
+        "log in to",
+        "login",
+        "new device",
+        "two-factor",
+        "suspicious",
+        "unusual activity",
+        "sicherheit",
+        "passwort",
+        "anmeldung",
+        "mot de passe",
+        "connexion",
+        "contrase\u{f1}a",
+    ];
+    let low = format!(" {title} {}", crate::cut(text, 400)).to_lowercase();
+    SAYS.iter().any(|it| low.contains(it))
 }
 
 /// It matters while it happens, and a day later to nobody.
@@ -285,6 +428,15 @@ mod tests {
         ] {
             assert_eq!(of(text), (true, true), "{text}");
         }
+        for (text, says) in [
+            ("Hello Ada, is Thursday fine?\n\nThanks,\nBo", "Is Thursday fine?"),
+            ("The paper is out. Do you want\n350 g instead?\n\nBo", "Do you want 350 g instead?"),
+            ("Is it red? And is it large? I can wait.", "And is it large?"),
+            ("Yes.\n\nOn Monday Ada wrote:\n> Is Thursday fine?", ""),
+        ] {
+            assert_eq!(question(text).unwrap_or_default(), says, "{text}");
+        }
+        assert_eq!(question(&format!("Is it {}?", "very ".repeat(20))), None, "no line is as long as that");
         let long = "Is it fast? I tried it on two of them, and both took longer than the one that we had before.";
         assert_eq!(of(long), (true, false));
     }

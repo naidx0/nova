@@ -502,10 +502,16 @@ impl Host {
         self.inbox.with(|b| b.feed(AGENTS, Kind::Agent, "Agents", "")).map_err(why)?;
         let since: Ms = self.inbox.with(|b| b.cursor(AGENTS)).map_err(why)?.parse().unwrap_or(0);
         let finder = self.finds().map_err(|e| e.to_string())?;
-        let (mut things, _) = finder.things().map_err(|e| e.to_string())?;
+        let (mut things, spaces) = finder.things().map_err(|e| e.to_string())?;
         // What was deleted while this file could not be opened, or before anybody said it here.
         let there: HashSet<String> = things.iter().map(|it| it.id.to_string()).collect();
         self.inbox.with(|b| b.only(AGENTS, |ext| there.contains(ext))).map_err(why)?;
+        self.inbox
+            .with(|b| {
+                b.projects(spaces.into_iter().map(|it| (it.id.to_string(), it.name)));
+                Ok(())
+            })
+            .map_err(why)?;
         things.retain(|it| it.is_thread() && !it.inside && it.touched >= since);
         // The oldest first, so that whatever cuts this off, the rest is found the next time.
         things.reverse();
@@ -1078,6 +1084,8 @@ impl Host {
                 host.waits_now();
                 Ok(GotBrain::Well)
             }
+            AskBrain::Unlearn(person) => host.inbox.with(|b| b.unlearns(person).map(|()| GotBrain::Well)),
+            AskBrain::Given(talk) => host.inbox.with(|b| b.given(talk, now()).map(|()| GotBrain::Well)),
             AskBrain::Forget(fact) => host.inbox.with(|b| b.forget(fact).map(|_| GotBrain::Well)),
             AskBrain::Pull(id) => {
                 let card = host.core().store.rows(0).ok().and_then(|all| {

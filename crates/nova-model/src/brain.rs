@@ -51,6 +51,9 @@ pub struct Feed {
     pub worth: u32,
     #[serde(default)]
     pub later: u32,
+    /// How many of the open ones nobody has read.
+    #[serde(default)]
+    pub new: u32,
     pub looked: Ms,
     /// What the site is called where its letters can be opened. Empty: nobody knows one, or the engine is older.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -76,9 +79,21 @@ pub struct Talk {
     pub line: String,
     pub at: Ms,
     pub many: u32,
+    /// The person wrote the latest entry, breaking ties by insertion order.
+    #[serde(default)]
+    pub mine: bool,
+    /// When it belongs in No answer yet if nobody else writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_at: Option<Ms>,
+    /// Author of the newest matching entry, which can differ from the latest writer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_mine: Option<bool>,
     pub stand: Stand,
     /// Somebody waits for a word of the person.
     pub waits: bool,
+    /// The sentence that asks, in what came last. Empty: nobody waits, or it is too long for a line.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub asks: String,
     /// Sent to many at once.
     pub bulk: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,6 +121,81 @@ pub struct Entry {
     pub mine: bool,
     pub at: Ms,
     pub text: String,
+}
+
+/// With these a letter begins. In more than one word: "Good morning Ada".
+const GREETINGS: &[&str] = &[
+    "hi",
+    "hello",
+    "hey",
+    "dear",
+    "good morning",
+    "good afternoon",
+    "good evening",
+    "greetings",
+    "hallo",
+    "liebe",
+    "lieber",
+    "guten tag",
+    "guten morgen",
+    "bonjour",
+    "bonsoir",
+    "salut",
+    "cher",
+    "ch\u{e8}re",
+    "hola",
+    "buenos d\u{ed}as",
+    "ciao",
+];
+/// A greeting and a name have no more letters.
+const GREETED: usize = 48;
+
+/// "Ada", "Mr. Byron" and "team" are whom one greets. "can you send it by Friday" is what one says.
+fn is_name(it: &str) -> bool {
+    let words: Vec<_> = it.split_whitespace().collect();
+    words.len() < 2 || words.len() < 4 && words.iter().all(|it| it.starts_with(char::is_uppercase))
+}
+
+/// The words of a letter after whom it greets: "is Thursday fine?" of "Hello Ada, is Thursday fine?".
+pub fn past_greeting(text: &str) -> &str {
+    let text = text.trim_start();
+    let low = text.chars().take(GREETED).flat_map(char::to_lowercase).collect::<String>();
+    let greets = |it: &&&str| low.strip_prefix(**it).is_some_and(|rest| !rest.starts_with(char::is_alphanumeric));
+    let Some(greeting) = GREETINGS.iter().find(greets) else { return text };
+    let begins = text.char_indices().nth(greeting.chars().count()).map_or(text.len(), |it| it.0);
+    let ends = |it: &(usize, char)| {
+        let title = ["Mr", "Mrs", "Ms", "Dr", "Prof"].iter().any(|title| text[..it.0].ends_with(title));
+        matches!(it.1, ',' | '!' | ':' | '?' | '\n' | '\u{2013}' | '\u{2014}') || it.1 == '.' && !title
+    };
+    let end = text.char_indices().take(GREETED).skip(greeting.chars().count()).find(ends);
+    let end = end.filter(|it| is_name(&text[begins..it.0]));
+    // "Hi, is it ready?" has no name, and "Hello again?" is what it says itself.
+    let rest = end.filter(|it| it.1 != '?').map_or(text, |(at, sign)| text[at + sign.len_utf8()..].trim_start());
+    if rest.is_empty() { text } else { rest }
+}
+
+#[test]
+fn a_line_begins_after_the_greeting() {
+    for (text, says) in [
+        ("Hello Ada, is Thursday fine?", "is Thursday fine?"),
+        ("Good morning Ada! The paper is out.", "The paper is out."),
+        ("Hi, the paper is out", "the paper is out"),
+        ("Ch\u{e8}re Ada, le papier est l\u{e0}", "le papier est l\u{e0}"),
+        ("Highlights of the week, and more", "Highlights of the week, and more"),
+        ("Hello Ada", "Hello Ada"),
+        ("Dear Mr. Byron, is Thursday fine?", "is Thursday fine?"),
+        ("Hi team, the paper is out", "the paper is out"),
+        ("Hi can you send it by Friday, please?", "Hi can you send it by Friday, please?"),
+        ("Hey are you free Thursday, or Friday?", "Hey are you free Thursday, or Friday?"),
+        ("Hello Ada,", "Hello Ada,"),
+        (
+            "Hi can you look at the third page of the long plan for me, please",
+            "Hi can you look at the third page of the long plan for me, please",
+        ),
+        ("", ""),
+    ] {
+        assert_eq!(past_greeting(text), says);
+    }
 }
 
 /// Where in a letter that begins what it only repeats of the ones before: all after it. Its length: it repeats nothing,
@@ -172,6 +262,25 @@ pub struct Sorting {
     pub at: Ms,
 }
 
+/// What Nova learned of somebody from what the person did with their letters.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Habit {
+    pub person: i64,
+    /// By this it is the same person on another computer.
+    pub handle: String,
+    pub who: String,
+    /// They are important from now on, or are not.
+    pub worth: bool,
+    /// After so many letters.
+    pub many: u32,
+}
+
+/// As one says it in a sentence.
+pub fn counted(many: usize) -> String {
+    const WORDS: [&str; 11] = ["none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    WORDS.get(many).map_or_else(|| many.to_string(), |it| (*it).into())
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stream {
     pub feeds: Vec<Feed>,
@@ -199,6 +308,9 @@ pub struct Stream {
     /// What agents did in the last day, the newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sorted: Vec<Sorting>,
+    /// What was learned in the last hour.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub habits: Vec<Habit>,
     /// The model that reads what the rules leave open. Nothing: the person chose none. And which agents can,
     /// each with who gets the words. Empty: that hangs on the model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -258,8 +370,17 @@ pub struct Pull {
     pub said: Vec<Entry>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MailWay {
+    Received,
+    Sent,
+    NoAnswer,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Look {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub way: Option<MailWay>,
     #[serde(default)]
     pub words: String,
     #[serde(default)]
@@ -462,6 +583,10 @@ pub enum AskBrain {
         worth: bool,
         always: bool,
     },
+    /// What was learned of this person is taken back, and nothing is learned of them again.
+    Unlearn(i64),
+    /// An agent got this talk from the person.
+    Given(i64),
     /// The pull request that this card is about.
     Pull(DecisionId),
     Feed {

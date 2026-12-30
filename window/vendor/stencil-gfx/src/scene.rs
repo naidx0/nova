@@ -828,6 +828,8 @@ pub enum Filter {
 	Saturate(f32),
 	/// CSS `brightness()` (linear slope in sRGB).
 	Brightness(f32),
+	/// Nova: retain local detail over a dimmed background of this Gaussian sigma.
+	ClearGlass(f32),
 	/// CSS `opacity()`.
 	Opacity(f32),
 	/// CSS `drop-shadow()` of the layer's alpha.
