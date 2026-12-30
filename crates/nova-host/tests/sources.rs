@@ -192,22 +192,30 @@ async fn an_answer_with_its_sources(agent: &'static str) {
     let heard = p.reads(&talk, &other, OTHER).await;
     assert!(heard.contains("source s3, of 2026-09-02"), "a price is another: {heard}");
     let heard = p.reads(&talk, &gone, GONE).await;
-    assert!(heard.contains("Not there (404)") && heard.contains("no source"), "{agent}: {heard}");
+    assert!(heard.contains("s4 is no source. Not there (404)"), "{agent}: {heard}");
     let heard = p.reads(&talk, &closed, "Sign in to go on").await;
-    assert!(heard.contains("Needs a sign-in") && heard.contains("no source"), "{agent}: {heard}");
+    assert!(heard.contains("s5 is no source. Needs a sign-in"), "{agent}: {heard}");
 
     let all = p.does(&talk, json!({"read": {"what": "sources"}})).await;
-    for it in ["s1 2026-05-14", "s2 same text as s1", "s3 2026-09-02", "Not there (404)", "Needs a sign-in"] {
+    for it in [
+        "s1 2026-05-14",
+        "s2 same text as s1",
+        "s3 2026-09-02",
+        "s4 no source, Not there (404)",
+        "s5 no source, Needs a sign-in",
+    ] {
         assert!(all.contains(it), "{it} in {all}");
     }
     assert!(!all.contains("k7Qm2pXw9ZtR4vLs"), "{all}");
 
-    let words = "It runs every 20 minutes [s2]. One site says 4 euros, the other one 6 [s1 vs s3].";
+    let words = "It runs every 20 minutes [s2]. One site says 4 euros, the other one 6 [s1 vs s3]. An old page is gone [s4], and a mark is made up [s9].";
     let read = p.answers(&talk, words).await.unwrap_or_else(|| panic!("{agent}: nothing was written down"));
     let sources: Vec<_> = read.sources().into_iter().map(|(it, copies)| (it.n, copies.len(), it.day())).collect();
     assert_eq!(sources, [(1, 1, Some("2026-05-14")), (3, 0, Some("2026-09-02"))], "{agent}: the same text counts once");
     assert_eq!(read.against, [[1, 3]], "{agent}: both sides stand there");
-    assert_eq!(read.counts(), [3, 2]);
+    // Neither the one that could not be read nor the one that never was counts as a source, whatever the answer names.
+    assert_eq!((read.counts(), &*read.named), ([3, 2], &[1, 2, 3, 4][..]), "{agent}");
+    assert!(read.names_one() && read.page(9).is_none(), "{agent}");
     let no: Vec<_> = read.unread().map(|(it, why)| (it.host(), why)).collect();
     assert_eq!(no, [("town.example", Unread::NotThere), ("club.example", Unread::SignIn)], "{agent}");
     let address = |it: &Page| it.address.clone();
@@ -351,9 +359,10 @@ async fn what_was_read_is_there_after_a_new_start_and_goes_with_its_session() {
     assert_eq!((read.counts(), read.before.clone(), read.named), ([0, 0], vec![1], vec![1]), "read for the one before");
     let kept = || {
         let db = rusqlite::Connection::open(p.folder.path().join("nova.db")).unwrap();
-        db.query_row("SELECT count(*) FROM kept WHERE kind = 'sources'", [], |row| row.get::<_, u32>(0)).unwrap()
+        let count = "SELECT (SELECT count(*) FROM kept WHERE kind = 'sources') + (SELECT count(*) FROM sources)";
+        db.query_row(count, [], |row| row.get::<_, u32>(0)).unwrap()
     };
-    assert_eq!(kept(), 1);
+    assert_eq!(kept(), 2, "the page, and what is known of all of them");
     p.w.ok(Act::Delete { id: talk.thing }).await;
     assert_eq!(kept(), 0);
 }

@@ -215,6 +215,11 @@ impl Read {
     pub fn page(&self, n: u32) -> Option<&Page> {
         self.pages.iter().find(|it| n > 0 && it.n == n)
     }
+
+    /// The answer names a source, and not only what could not be read.
+    pub fn names_one(&self) -> bool {
+        !self.named.is_empty()
+    }
 }
 
 /// All that was read for one session, as the engine keeps it.
@@ -746,8 +751,24 @@ mod tests {
         let gone = Page::new(&Seen { address: "https://a.example/old".into(), ..gone }, 1);
         let mut kept = Kept::default();
         kept.takes(gone);
-        assert_eq!((kept.pages[0].n, kept.pages[0].no), (0, Some(Unread::NotThere)), "however much stands there");
+        assert_eq!((kept.pages[0].n, kept.pages[0].no), (1, Some(Unread::NotThere)), "however much stands there");
         assert!(kept.pages[0].print.is_empty());
+    }
+
+    /// An answer can say by its number what could not be read. That makes no source of it.
+    #[test]
+    fn a_page_that_could_not_be_read_has_a_number_and_is_no_source() {
+        let mut kept = Kept::default();
+        let gone =
+            |at| Page::new(&Seen { address: "https://a.example/old".into(), status: Some(404), ..Seen::default() }, at);
+        kept.takes(gone(1));
+        kept.takes(page("https://a.example/new", TEXT));
+        kept.stands_against(1, 2, 1);
+        assert!(kept.against.is_empty(), "it says nothing, so it says not the opposite");
+        let read = kept.since(1, &[1, 9].into());
+        assert_eq!((read.named.clone(), read.counts(), read.sources().len()), (vec![1], [1, 1], 1));
+        assert!(!read.names_one(), "neither of them is a source, so nothing stands under the answer");
+        assert!(kept.since(1, &[1, 2].into()).names_one());
     }
 
     #[test]
@@ -767,6 +788,25 @@ mod tests {
             ("https://a.example/in/eyJhbGciOi.eyJzdWIi.c2ln", "https://a.example/in/"),
             ("https://a.example/back#access_token=abc", "https://a.example/back"),
             ("https://a.example/list;jsessionid=12", "https://a.example/list"),
+            // The name of a change in git is no key, and without it the address leads nowhere.
+            (
+                "https://git.example/ada/nova/commit/06103c5e2f9a77c1d2e84b60aa513f9a77c1d2e8",
+                "https://git.example/ada/nova/commit/06103c5e2f9a77c1d2e84b60aa513f9a77c1d2e8",
+            ),
+            (
+                "https://git.example/nova/blob/06103c5e2f9a77c1d2e84b60aa513f9a77c1d2e8/src/a.rs?token=ab#L7",
+                "https://git.example/nova/blob/06103c5e2f9a77c1d2e84b60aa513f9a77c1d2e8/src/a.rs#L7",
+            ),
+            (
+                "https://git.example/nova/pull/12/commits/06103c5e2f9a77c1d2e84b60aa513f9a77c1d2e8",
+                "https://git.example/nova/pull/12/commits/06103c5e2f9a77c1d2e84b60aa513f9a77c1d2e8",
+            ),
+            (
+                "https://git.example/nova/compare/06103c5e2f9a77c1d2e84b60aa513f9a77c1d2e8...aedd3642f9a77c1d2e84b60aa513f9a77c1d2e81",
+                "https://git.example/nova/compare/06103c5e2f9a77c1d2e84b60aa513f9a77c1d2e8...aedd3642f9a77c1d2e84b60aa513f9a77c1d2e81",
+            ),
+            ("https://git.example/nova/raw/k7Qm2pXw9ZtR4vLs8a1b/a.rs", "https://git.example/nova/raw/"),
+            ("https://a.example/share/06103c5e2f9a77c1d2e84b60aa513f9a77c1d2e8", "https://a.example/share/"),
             ("data:text/html,<p>secret", ""),
         ] {
             assert_eq!(shown(address), is, "{address}");
@@ -877,6 +917,19 @@ mod tests {
         assert!(text[all[3].at.clone()].ends_with("/x)"));
         let to = |n: u32| (n != 2).then(|| format!("s{}", n + 10));
         assert_eq!(changed("A [s1, s2 vs s3], b [s2], c [s2 vs s4].", to), "A [s11 vs s13], b, c [s14].");
+    }
+
+    #[test]
+    fn what_stands_in_an_example_of_code_is_no_source() {
+        let text = "Take `rows[s1]` or ``a[`s1`][s2]``, as here [s3]:\n\n```rs\nlet a = [s4];\n~~~\nall[s5]\n```\n\
+                    It's 5` long [s6].\n~~~\n[s7]\n";
+        assert_eq!(marks(text).iter().flat_map(|it| it.all().collect::<Vec<_>>()).collect::<Vec<_>>(), [3, 6]);
+        assert_eq!(changed("It is `rows[s1]` [s1].", |_| None), "It is `rows[s1]`.");
+    }
+
+    #[test]
+    fn a_list_shows_an_answer_without_its_numbers() {
+        assert_eq!(crate::plain_line("It runs **daily** [s1, s2]. See `a[s1]`."), "It runs daily. See a[s1].");
     }
 
     #[test]

@@ -241,3 +241,58 @@ pub fn comes(w: &mut Write, thing: ThingId, read: &mut Read, on: &str) -> Result
     all.pages.drain(..more);
     keep(w, thing, &all)
 }
+
+/// Changes what is kept.
+#[cfg(test)]
+fn change<T>(w: &mut Write, thing: ThingId, does: impl FnOnce(&mut Kept) -> T) -> Result<T> {
+    let mut all = kept(w, thing)?;
+    let done = does(&mut all);
+    keep(w, thing, &all)?;
+    Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nova_model::sources::Print;
+    use nova_store::Store;
+
+    /// A long search reads hundreds of pages, and with each of them only that one is written.
+    #[test]
+    fn one_more_page_writes_a_few_kilobytes_also_behind_three_hundred() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("nova.db");
+        let mut store = Store::open(&file).unwrap();
+        let looks = rusqlite::Connection::open(&file).unwrap();
+        let thing = ThingId::new();
+        // What the last write put on the disk: from here on the log begins anew.
+        let written = || {
+            looks.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| row.get::<_, usize>(1)).unwrap() * (4096 + 24)
+        };
+        let word = |n: usize| (0..8).map(|at| char::from(b'a' + (n >> (at * 3) & 7) as u8)).collect::<String>();
+        let page = |n: usize| {
+            let line =
+                |at: usize| format!("Of {} and {} a page says something of its own. ", word(n), word(at + 1_000));
+            Seen {
+                address: format!("https://harbour.example/boats/{n}?q=when+does+the+ferry+to+the+island+leave"),
+                title: format!("Boat {n}: when it leaves, what it costs and who may come along on it"),
+                status: Some(200),
+                print: Print::of(&(0..200).map(line).collect::<String>()),
+                ..Seen::default()
+            }
+        };
+        let mut all = vec![];
+        written();
+        for n in 0..300 {
+            let new = Page::new(&page(n), 1);
+            store.write(Keep::Soon, |w| change(w, thing, |all| all.takes(new))).unwrap();
+            all.push(written());
+        }
+        let (most, sum) = (all.iter().max().unwrap(), all.iter().sum::<usize>());
+        assert!(*most < 64_000 && sum < 300 * 32_000, "at the most {most} bytes for one page, {sum} for all");
+        let there = store.write(Keep::Soon, |w| kept(w, thing)).unwrap().0;
+        let numbers: Vec<_> = there.pages.iter().map(|it| it.n).collect();
+        assert_eq!((numbers, there.last), ((1..=300).collect(), 300), "in the order in which they were read");
+        assert!(there.pages.iter().all(|it| !it.print.is_empty()));
+    }
+}
