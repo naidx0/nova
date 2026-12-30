@@ -480,6 +480,13 @@ pub fn began(doc: &Document) -> Option<f64> {
 
 /// The system has this light, or it is ours again and goes on where it is.
 pub fn lends(doc: &mut Document, node: NodeId, it: bool) {
+    if let Some(works) = title(doc, node) {
+        doc.toggle_class(node, "title-played", it);
+        if works && !it {
+            goes_over(doc, node);
+        }
+        return;
+    }
     let Some(start) = began(doc) else { return };
     for (light, played) in [("edge-light", "edge-played"), ("talk-says", "says-played")] {
         if doc.has_class(node, light) {
@@ -526,6 +533,20 @@ const CROSSES: f64 = 2_000.0;
 
 struct Lights(Vec<NodeId>);
 
+/// How wide the light over a title is, as in left.css. It begins right before the title, and after `CROSSES` it is so far that
+/// it has left every one. Where the system plays it, it goes on as fast until it begins anew after `TITLES`.
+pub const TITLE_LIGHT: f64 = 288.0;
+pub const TITLES: f64 = PASSES;
+pub const TITLE_WAY: f64 = (264.0 + TITLE_LIGHT) * PASSES / CROSSES;
+
+/// At a title: whether the light goes over it now and then.
+struct Title(bool);
+
+/// The same. None: it is no title, or none of one that ever worked.
+pub fn title(doc: &Document, node: NodeId) -> Option<bool> {
+    doc.state::<Title>(node).map(|it| it.0)
+}
+
 /// Whether a light is on its way over a title or a helper now.
 pub fn crosses(doc: &mut Document) -> bool {
     let root = doc.root();
@@ -546,17 +567,24 @@ pub fn crosses(doc: &mut Document) -> bool {
 pub fn passes(doc: &mut Document, name: Option<NodeId>, busy: bool) {
     let Some(name) = name else { return };
     if busy && doc.state::<Lit>(name).is_none() {
-        // It begins now, as the light of a talk does.
-        let at = doc.now % PASSES;
-        doc.set_style(name, format!("animation-delay: -{at}ms"));
-        doc.resolve_pending_styles(name);
+        crate::signs::lent::offers(doc, name);
+        goes_over(doc, name);
         doc.set_state(name, Lit);
+        doc.set_state(name, Title(true));
         let root = doc.root();
         match doc.state_mut::<Lights>(root) {
             Some(lights) => lights.0.push(name),
             None => doc.set_state(root, Lights(vec![name])),
         }
     } else if !busy && doc.take_state::<Lit>(name).is_some() {
+        doc.set_state(name, Title(false));
         doc.set_style(name, "");
     }
+}
+
+/// It begins now, as the light of a talk does, where all the others are.
+fn goes_over(doc: &mut Document, title: NodeId) {
+    let at = doc.now % PASSES;
+    doc.set_style(title, format!("animation-delay: -{at}ms"));
+    doc.resolve_pending_styles(title);
 }

@@ -1017,6 +1017,73 @@ fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
     assert!(seen[0] > 5000 && seen[1] > 200, "dots of letters, and lit ones: {seen:?}");
 }
 
+/// The same for the title of a session that works. A long one fades at its end, and the light goes over all in the same moment.
+#[test]
+fn what_the_system_shows_of_a_lit_title_looks_as_what_we_paint() {
+    use super::lent::{Lends, May};
+    use super::{letters, still::over_title};
+    use crate::clock::{TITLE_LIGHT, TITLE_WAY, TITLES};
+    let mut lit = 0;
+    for (scale, long) in [(1.0, false), (1.5, true), (2.0, false)] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1100.0, 800.0, scale);
+        let root = s.window.ui.root();
+        s.window.ui.set_state(root, May(true));
+        s.say(if long { "say Good\nCheck the till and what was paid back this week\nwait" } else { "say Good\nwait" });
+        s.until("it works", |s| s.says(".answer").contains("Good") && !s.all(".session.busy .name").is_empty());
+        s.press("#new-tab");
+        s.window.ui.blur();
+        let (title, mut lends) = (s.one(".session.busy .name"), Lends::default());
+        // The rows come to their places in pictures that somebody sees.
+        for _ in 0..150 {
+            s.frame();
+            s.image();
+        }
+        // Right before the light comes.
+        s.jump((TITLES - 1200.0 - s.now % TITLES) / 1000.0);
+        let bare = lends_words(&mut s, &mut lends, title);
+        let looks = lends.out[&title];
+        let letters = letters::of(&mut s.window.ui, title, looks).unwrap();
+        s.window.ui.set_state(root, May(false));
+        assert!(lends.looks(&mut s.window.ui));
+        let stood = s.rect(title);
+        let (dots, still) = (f64::from(scale), &letters.still);
+        let colours = ["--row-works", "--row-shade", "--row-light"]
+            .map(|it| s.window.ui.node(title).style().computed.var_color(it).unwrap());
+        let (calm, light) =
+            ([colours[0].r(), colours[0].g(), colours[0].b()].map(f64::from), over_title(dots, colours));
+        let (mut most, mut where_) = (0.0_f64, [0.0; 3]);
+        for _ in 0..24 {
+            s.run(130.0);
+            assert_eq!(s.rect(title), stood, "it stands elsewhere, and the system would not have it");
+            let ours = s.image();
+            let gone = s.window.ui.now.rem_euclid(TITLES) / TITLES;
+            let from = (f64::from(stood[0]) - TITLE_LIGHT + TITLE_WAY * gone) * dots;
+            for (i, dot) in still.dots.chunks(4).enumerate() {
+                let covers = f64::from(dot[3]) / 255.0;
+                let [x, y] = [letters.at[0] as usize + i % still.wide, letters.at[1] as usize + i / still.wide];
+                let (at, near) = ((x as f64 - from).floor(), (x as f64 - from).rem_euclid(1.0));
+                let there = y * ours.width as usize + x;
+                for part in 0..3 {
+                    let of = |at: f64| {
+                        let is = (at >= 0.0).then(|| light.get(4 * at as usize + part)).flatten();
+                        is.map_or(calm[part], |it| f64::from(*it) / 255.0)
+                    };
+                    let shows = of(at) * (1.0 - near) + of(at + 1.0) * near;
+                    let theirs = f64::from(bare.pixels[there].0[part]) * (1.0 - covers) + 255.0 * shows * covers;
+                    let off = (theirs - f64::from(ours.pixels[there].0[part])).abs();
+                    if off > most {
+                        (most, where_) = (off, [x as f64, y as f64, gone]);
+                    }
+                }
+                lit += usize::from(covers > 0.9 && (0.0..light.len() as f64 / 4.0).contains(&at));
+            }
+        }
+        assert!(most <= 6.0, "{most} of 255 at {where_:?}, at {scale}, long: {long}, {stood:?}");
+    }
+    assert!(lit > 2000, "the light went over {lit} dots of letters");
+}
+
 /// Nova draws nothing for the light over what an agent does now while the system has it. It comes back in the same picture in
 /// which the words are others.
 #[test]

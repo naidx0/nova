@@ -25,6 +25,14 @@ struct World {
     beats: f64,
 }
 
+/// One test after the other has the screen, also where each is a program of its own: a window of another one would lie over it.
+/// The system takes it back when the program ends.
+fn waits_for_the_screen() {
+    use windows::Win32::System::Threading::{CreateMutexW, INFINITE, WaitForSingleObject};
+    // SAFETY: a name, and a handle that stays as long as this program.
+    unsafe { WaitForSingleObject(CreateMutexW(None, false, w!("nova-has-the-screen")).unwrap(), INFINITE) };
+}
+
 /// None in the session of services, which has no screen.
 fn bare() -> Option<(HWND, ID3D11Device)> {
     let mut session = 0;
@@ -35,6 +43,7 @@ fn bare() -> Option<(HWND, ID3D11Device)> {
             println!("NOT CHECKED: there is no screen here");
             return None;
         }
+        waits_for_the_screen();
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let class = WNDCLASSW {
             lpfnWndProc: Some(plain),
@@ -257,7 +266,8 @@ fn a_light_goes_through_its_place_and_rests() {
 #[test]
 fn a_light_goes_over_letters_and_is_cut_out_by_them() {
     let Some(w) = world() else { return };
-    let covers = |x: usize, y: usize| if (x / 5 + y / 4).is_multiple_of(2) { ((x * 37 + y * 11) % 256) as u8 } else { 0 };
+    let covers =
+        |x: usize, y: usize| if (x / 5 + y / 4).is_multiple_of(2) { ((x * 37 + y * 11) % 256) as u8 } else { 0 };
     let letters: Vec<_> = (0..20).flat_map(|y| (0..200).flat_map(move |x| [covers(x, y); 4])).collect();
     let letters = Still { wide: 200, high: 20, dots: letters };
     // As wide as two of its lights, with nothing between them.

@@ -28,7 +28,7 @@ use crate::{Room, Still};
 /// Between two parts of one picture, so that none is seen in the other.
 const GAP: usize = 2;
 /// So many pictures and films are kept, for the same signs come again and again.
-const KEEPS: usize = 16;
+const KEEPS: usize = 48;
 /// Into so many parts a way is cut that begins slowly, goes fast and ends slowly. Then it is off by a thousandth of a dot.
 const PARTS: usize = 16;
 

@@ -78,6 +78,13 @@ fn screen([x, y, wide, high]: [i32; 4]) -> Vec<[u8; 3]> {
     dots.into_iter().map(|[b, g, r, _]| [r, g, b]).collect()
 }
 
+/// As in the tests of `nova-windows`.
+fn waits_for_the_screen() {
+    use windows::Win32::System::Threading::{CreateMutexW, INFINITE, WaitForSingleObject};
+    // SAFETY: a name, and a handle that stays as long as this program.
+    unsafe { WaitForSingleObject(CreateMutexW(None, false, w!("nova-has-the-screen")).unwrap(), INFINITE) };
+}
+
 impl Real {
     /// An agent works on one step, its talk is in front.
     fn new(scale: f32) -> Option<Self> {
@@ -85,6 +92,9 @@ impl Real {
             println!("NOT CHECKED: there is no screen here");
             return None;
         }
+        waits_for_the_screen();
+        // As at the start: the window gets a tree of ours, and from there comes what the signs are made with.
+        crate::pages::listen();
         let mut s = Screen::new();
         s.window.rate.plays = true;
         agents(&mut s, 1, "wait\n");
@@ -215,7 +225,7 @@ impl Real {
         }
         turns(self, true);
         self.s.draws.as_mut().unwrap().1.forget_screen();
-        let (_, ms, all, ours) = best.unwrap();
+        let (_, ms, all, ours) = best.expect("some moments");
         if let Some(to) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
             std::fs::create_dir_all(&to).unwrap();
             let write = |which: &str, dots: &[stencil_ui::color::Rgba8]| {
@@ -260,7 +270,7 @@ fn what_windows_plays_looks_on_the_screen_as_what_we_paint() {
     }
     println!("{told}");
     notes("what-windows-plays", &told);
-    assert!(wrong.is_empty(), "{wrong:#?}\n{told}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// They go to the system and come back again and again, and somebody watches the screen all the time. No picture lacks one, and

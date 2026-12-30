@@ -161,7 +161,8 @@ fn where_the_system_plays_the_signs_the_light_over_titles_is_not_drawn_either() 
     agents(&mut s, 2, "wait\n");
     s.press("#new-tab");
     s.window.ui.blur();
-    seen(&mut s, &mut lends, 0.1, false);
+    // The rows of the list have come to their places.
+    seen(&mut s, &mut lends, 2.0, false);
     s.jump((68_500.0 - s.now % 23_000.0) / 1000.0);
     let it = seen(&mut s, &mut lends, 3.0, true);
     println!("{:.1} pictures a second, for {:.1?}", it.drawn, it.why);

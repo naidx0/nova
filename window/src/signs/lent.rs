@@ -20,7 +20,7 @@ use super::gleam::{self, Gleam};
 use super::letters::{self, Letters};
 use super::players::Players;
 use super::small::Dots;
-use super::still::{Covers, LIGHT, Plays, light, lights, lit, whole};
+use super::still::{Covers, LIGHT, Plays, light, lights, lit, over_title, whole};
 use super::{WHO, under};
 use crate::clock;
 use crate::pages::{meet, shown};
@@ -85,6 +85,8 @@ enum What {
     Words(u64, Rgba, Rgba),
     /// The light over the sign of a helper that has this drawing.
     Gleam(usize),
+    /// The title of a session that works: its words, their colour, the shade beside the light and the light.
+    Title(u64, [Rgba; 3]),
 }
 
 /// All that what one sees of it follows from.
@@ -138,8 +140,8 @@ impl Lends {
     }
 
     /// All that move and can be seen, once nothing about any of them has changed for a while. One that is drawn brings
-    /// the pictures that the others would save, so it is all of them or none. Only the light over a helper needs none
-    /// for most of its time, so nobody waits for that.
+    /// the pictures that the others would save, so it is all of them or none. Only the lights over helpers and titles
+    /// need none for most of their time, so nobody waits for those.
     fn calm(&mut self, doc: &mut Document) -> Option<HashMap<NodeId, Looks>> {
         if !asks(doc) || doc.state::<Cannot>(doc.root()).is_some() {
             self.seen.clear();
@@ -153,7 +155,7 @@ impl Lends {
             }
             match looks(doc, layer, &self.layers[at + 1..], &self.holes) {
                 Some(looks) => now.push((layer.node, looks)),
-                None if doc.painted::<Gleam>(layer.node).is_some() => {}
+                None if doc.painted::<Gleam>(layer.node).is_some() || clock::title(doc, layer.node).is_some() => {}
                 None => {
                     self.seen.clear();
                     return None;
@@ -169,7 +171,7 @@ impl Lends {
             Some(was) => Looks { since: it.1.since, ..*was } == it.1 && (it.1.what == What::Line || *was == it.1),
             None => doc.now - it.2 >= CALM,
         };
-        if now.len() > FEW || !self.seen.iter().all(|it| it.1.is_gleam() || calm(it)) {
+        if now.len() > FEW || !self.seen.iter().all(|it| it.1.is_seldom() || calm(it)) {
             return None;
         }
         let mut goes: HashMap<_, _> = self.seen.iter().filter(|it| calm(it)).map(|it| (it.0, it.1)).collect();
@@ -177,7 +179,7 @@ impl Lends {
         let mut lacks = false;
         goes.retain(|node, it| {
             let has = !it.has_letters() || letters::of(doc, *node, *it).is_some();
-            lacks |= !has && !it.is_gleam();
+            lacks |= !has && !it.is_seldom();
             has
         });
         (!lacks).then_some(goes)
@@ -186,7 +188,12 @@ impl Lends {
 
 impl Looks {
     fn has_letters(&self) -> bool {
-        matches!(self.what, What::Words(..) | What::Gleam(_))
+        matches!(self.what, What::Words(..) | What::Gleam(_) | What::Title(..))
+    }
+
+    /// Most of the time it asks for no pictures when we have it.
+    fn is_seldom(&self) -> bool {
+        matches!(self.what, What::Gleam(_) | What::Title(..))
     }
 
     fn is_gleam(&self) -> bool {
@@ -202,9 +209,11 @@ impl Looks {
     }
 }
 
-/// It stands still, and asks for no pictures.
+/// It stands still, and asks for no pictures. A title keeps its place among them when it does not work any more.
 fn rests(doc: &Document, node: NodeId) -> bool {
-    doc.painted::<Ring>(node).is_some_and(|it| it.still) || doc.painted::<Cells>(node).is_some_and(|it| it.still)
+    doc.painted::<Ring>(node).is_some_and(|it| it.still)
+        || doc.painted::<Cells>(node).is_some_and(|it| it.still)
+        || clock::title(doc, node) == Some(false)
 }
 
 fn ours(doc: &Document, layer: &NativeLayer) -> bool {
@@ -226,8 +235,8 @@ fn looks(doc: &Document, layer: &NativeLayer, later: &[NativeLayer], holes: &[Na
         return None;
     }
     // Words that fade at their end do so in the picture of their letters, too.
-    let words = doc.has_class(node, "talk-says");
-    let from = if words { doc.parent(node)? } else { node };
+    let (words, title) = (doc.has_class(node, "talk-says"), clock::title(doc, node).is_some());
+    let from = if words || title { doc.parent(node)? } else { node };
     if doc.closest(from, ".fades").is_some() {
         return None;
     }
@@ -250,11 +259,19 @@ fn looks(doc: &Document, layer: &NativeLayer, later: &[NativeLayer], holes: &[Na
         // What is dimmed has its drawing dimmed, too.
         let (place, since) = it.round(doc).filter(|_| layer.alpha >= 1.0)?;
         (What::Gleam(place % WHO.len()), since)
-    } else if words {
+    } else if words || title {
         let mut says = DefaultHasher::new();
         doc.text_content(node).hash(&mut says);
-        let style = &doc.node(node).style().computed;
-        (What::Words(says.finish(), style.var_color("--calm")?, style.var_color("--light")?), clock::began(doc)?)
+        let (says, style) = (says.finish(), &doc.node(node).style().computed);
+        if words {
+            (What::Words(says, style.var_color("--calm")?, style.var_color("--light")?), clock::began(doc)?)
+        } else if doc.closest(node, ".no-light").is_some() {
+            return None;
+        } else {
+            let [works, shade, light] = ["--row-works", "--row-shade", "--row-light"].map(|it| style.var_color(it));
+            // It goes over all of them at once, by the clock of the document.
+            (What::Title(says, [works?, shade?, light?]), 0.0)
+        }
     } else {
         (What::Line, clock::line(doc)?)
     };
@@ -364,6 +381,16 @@ fn plays(player: &Player, it: &Looks, starts: f64, letters: Option<&Rc<Letters>>
             let lights = lights(it.dots, shines);
             let lights = Still { wide: lights.len() / 4, high: 1, dots: lights };
             player.shines(&letters.still, calm, &lights, room, [from, way], began, clock::WORDS / 1000.0)
+        }
+        What::Title(_, [works, shade, light]) => {
+            let Some(letters) = letters else { return false };
+            let [left, top] = letters.at;
+            let room = room([left, top, letters.still.wide as f64, letters.still.high as f64]);
+            let [from, way] = [x - left - clock::TITLE_LIGHT * it.dots, clock::TITLE_WAY * it.dots];
+            let calm = [works.r(), works.g(), works.b(), works.a()].map(f64::from);
+            let lights = over_title(it.dots, [works, shade, light]);
+            let lights = Still { wide: lights.len() / 4, high: 1, dots: lights };
+            player.shines(&letters.still, calm, &lights, room, [from, way], began, clock::TITLES / 1000.0)
         }
         What::Gleam(_) => {
             let Some(drawing) = letters else { return false };
