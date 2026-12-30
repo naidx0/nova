@@ -859,6 +859,28 @@
       return "done";
     },
     text: () => document.body?.innerText ?? "",
+    // What the page says of itself, and its words without what stands around them, for whoever names it as a source.
+    source() {
+      const one = (path) => document.querySelector(path), about = [];
+      const holds = (it) => { if (Array.isArray(it)) it.forEach(holds); else if (it && typeof it === "object") { about.push(it); holds(it["@graph"]); } };
+      for (const it of document.querySelectorAll('script[type="application/ld+json"]')) try { holds(JSON.parse(it.textContent)); } catch { /* Many are not right. */ }
+      const meta = (name) => one(`meta[property="${name}"], meta[name="${name}" i], meta[itemprop="${name}"]`)?.content?.trim();
+      const says = (name) => about.map((it) => it[name]).find((it) => typeof it === "string");
+      const times = document.querySelectorAll("time[datetime]"), articles = document.querySelectorAll("article");
+      // A part that costs something and is not there.
+      const shut = (path) => { try { return ![...document.querySelectorAll(path)].some(isSeen); } catch { return false; } };
+      const costs = (it) => /^false$/i.test(it.isAccessibleForFree) && [it.hasPart ?? []].flat().some((part) => typeof part?.cssSelector === "string" && shut(part.cssSelector));
+      const main = one("main, [role=main]") ?? (articles.length === 1 ? articles[0] : document.body);
+      return {
+        dated: meta("article:modified_time") || says("dateModified") || meta("article:published_time") || says("datePublished") || meta("dateModified") || meta("datePublished")
+          || meta("dcterms.modified") || meta("dc.date") || meta("date") || (times.length === 1 ? times[0].dateTime : ""),
+        first: one("link[rel=canonical]")?.href ?? "",
+        costs: about.some(costs),
+        asksIn: nova.asksIn() === true,
+        password: everywhere("input").some((el) => el.type === "password" && isSeen(el)),
+        text: (main?.innerText ?? "").slice(0, 400_000),
+      };
+    },
     // The words of a page do not hold what stands in its fields.
     fields: () => [...document.querySelectorAll(FIELDS)].filter((el) => el.getClientRects().length).slice(0, 100)
       .map((el) => `\n${titled(el)}: ${nova.value(el)}${el.matches(":invalid") ? " (not right yet)" : ""}`.replace("  (", " ("))

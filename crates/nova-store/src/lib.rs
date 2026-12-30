@@ -11,6 +11,7 @@ pub mod logs;
 mod pieces;
 mod plans;
 mod rooms;
+mod sources;
 mod tools;
 mod write;
 

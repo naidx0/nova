@@ -53,9 +53,11 @@ mod servers;
 mod show;
 pub mod site;
 mod skills;
+mod sources;
 mod swarm;
 pub mod takes;
 mod terminal;
+mod tidy;
 mod tools;
 mod turn;
 mod updates;
@@ -103,7 +105,9 @@ pub use awake::{Here as ThisComputer, Power};
 pub use decisions::Source;
 pub use guest::CLOSED;
 #[cfg(feature = "pretend")]
-pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents};
+pub use jobs::LOOKED;
+#[cfg(feature = "pretend")]
+pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents, fill as pretends};
 pub use program::{CHECK, program, program_with_door};
 pub use servers::{Keys, Looked, SystemKeys, forget, look_at};
 pub use terminal::keep_places;
@@ -213,6 +217,10 @@ pub struct Limits {
     pub well: Duration,
     /// All programs that run on this computer.
     pub programs: fn() -> Vec<takes::Program>,
+    /// So long the command that decides a goal has the computer for itself. It goes on after that, beside the next one.
+    pub place: Duration,
+    /// And so long it has at all.
+    pub check_ends: Duration,
     /// How often it is looked whether a computer that was taken away is paired again, while one has helpers of here.
     pub paired: Duration,
 }
@@ -255,6 +263,8 @@ impl Default for Limits {
             room: 20 << 30,
             well: Duration::from_secs(10 * 60),
             programs: takes::programs,
+            place: Duration::from_secs(10 * 60),
+            check_ends: Duration::from_secs(24 * 60 * 60),
             paired: Duration::from_secs(60),
         }
     }
@@ -295,6 +305,8 @@ struct Host {
     folder: PathBuf,
     home: Option<PathBuf>,
     skill_site: Option<String>,
+    /// Held while a skill is put aside or comes back.
+    skills_move: Mutex<()>,
     agents: Vec<Arc<dyn Agent>>,
     limits: Limits,
     /// How many programs may start at the same time.
@@ -540,6 +552,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         } else {
             Some("https://api.github.com".into())
         },
+        skills_move: Mutex::default(),
         agents,
         limits,
         starts: Semaphore::new(STARTS),
@@ -617,6 +630,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         _lock: lock,
     });
     host.clean_plugins();
+    host.settle_skills();
     host.programs();
     host.core().read_devices();
     host.core().read_plans();
@@ -629,6 +643,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "saved words", save_words));
     running.spawn(loops::keeps(host.clone(), "steps", tell_steps));
     running.spawn(loops::keeps(host.clone(), "cleaning up", clear_away));
+    running.spawn(loops::keeps(host.clone(), "old files", tidy::keep));
     running.spawn(loops::keeps(host.clone(), "background commands", jobs::keep));
     running.spawn(loops::keeps(host.clone(), "updates", updates::keep));
     running.spawn(loops::keeps(host.clone(), "staying awake", awake::keep));
@@ -649,6 +664,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
     running.spawn(loops::keeps(host.clone(), "the door for programs", door::keep));
     running.spawn(loops::keeps(host.clone(), "files of programs", door::clears));
+    running.spawn(loops::keeps(host.clone(), "skills put aside", skills::gone::keep));
     for source in outside {
         let name = format!("news of {}", source.name());
         running.spawn(loops::keeps(host.clone(), name, move |host| decisions::watch(host, source.clone())));
@@ -1281,6 +1297,8 @@ impl Host {
                     core.told.forget();
                 }
                 if !guest {
+                    // While nobody was there it looked seldom.
+                    self.look_at_jobs();
                     say(line, &Down::Devices(core.devices.clone()));
                     say(line, &Down::Plans(core.plans.clone()));
                     say(line, &Down::Jobs(jobs));
@@ -1344,7 +1362,14 @@ impl Host {
                 }
                 self.ready.send_modify(|_| {});
             }
-            Up::Do(it) if matches!(it.act, Act::Changes(_) | Act::AddSkill { .. }) => self.do_changes(it, line.clone()),
+            Up::Do(it)
+                if matches!(
+                    it.act,
+                    Act::Changes(_) | Act::AddSkill { .. } | Act::RemoveSkill { .. } | Act::BringSkill { .. }
+                ) =>
+            {
+                self.do_changes(it, line.clone())
+            }
             Up::Do(it) if matches!(it.act, Act::Room(nova_model::rooms::DoRoom::Share { .. })) => {
                 self.share(it, line.clone())
             }
@@ -1490,7 +1515,7 @@ impl Host {
                     }
                     match it.act {
                         Act::Job { job, on, .. } => self.job(job, on),
-                        Act::Settle { .. } => self.look_at_jobs(),
+                        Act::Settle { .. } | Act::With { .. } => self.look_at_jobs(),
                         _ => {}
                     }
                     if let Act::Say { thing, .. } = it.act
@@ -1531,6 +1556,7 @@ impl Host {
             | Get::Names { .. }
             | Get::Slashes { .. }
             | Get::Skills(_)
+            | Get::SkillWays(_)
             | Get::SkillLinks { .. }
             | Get::Hops { .. }
             | Get::Prints { .. }
@@ -1676,6 +1702,9 @@ impl Host {
             }),
             Get::Skills(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skills(workspace).map(Got::Skills)));
+            }
+            Get::SkillWays(workspace) => {
+                tokio::task::spawn_blocking(move || give(host.skill_ways(workspace).map(Got::SkillWays)));
             }
             Get::Inbox(it) => self.spawn(async move { give(host.asked_of_inbox(it).await.map(Got::Inbox)) }),
             Get::Plans => self.spawn(async move {

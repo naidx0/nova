@@ -454,6 +454,7 @@ enum Asked {
     /// Whether somebody had typed the sign.
     Slashes(ThingId, (WorkspaceId, String), bool),
     Skills(WorkspaceId),
+    SkillWays(WorkspaceId),
     SkillLinks(WorkspaceId, String),
     Plans,
     Renew,
@@ -555,6 +556,10 @@ pub struct Desk {
     slashes: HashMap<(WorkspaceId, String), (Ms, Vec<Slash>)>,
     skills: HashMap<WorkspaceId, skills::List>,
     skill_links: HashMap<WorkspaceId, skills::Preview>,
+    /// Which of them can go, and which did.
+    skill_ways: HashMap<WorkspaceId, nova_model::SkillWays>,
+    /// Those that went from here.
+    skills_went: Vec<skills::Went>,
     asked: HashMap<u64, (usize, Asked)>,
     asks: u64,
     /// Where an agent starts already, for which tab, and when that was said last.
@@ -1674,6 +1679,7 @@ impl Desk {
             (Asked::MadeSince(to), Ok(Got::Library(all))) => self.shelve(h, to, all),
             (Asked::Shelve(..) | Asked::MadeSince(_), _) => {}
             (Asked::Skills(project), got) => self.skills_came(project, got),
+            (Asked::SkillWays(project), got) => self.skill_ways_came(project, got),
             (Asked::SkillLinks(project, link), got) => self.links_came(project, link, got),
             (Asked::SignIn(server), Ok(Got::Visit(visit))) => {
                 self.visits.push_back((server, visit));
@@ -3465,7 +3471,9 @@ impl Desk {
             .or_else(|| chat.now())
             // Its row can be here before its first message is.
             .or_else(|| Some((chat.sent()?, words::WAITS.into())))
-            .or_else(|| goal().map(|it| (it.touched, it.line.clone())))
+            .or_else(|| {
+                goal().map(|it| (it.goal.as_ref().and_then(|goal| goal.since).unwrap_or(it.touched), it.line.clone()))
+            })
             .or_else(|| Some((chat.handed_on()?, self.thing(thing)?.line.clone())))?;
         // What the list says last can be of a call that has ended.
         Some(match line {
