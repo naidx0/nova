@@ -97,7 +97,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     ui!(retain doc, at =>
         <div>
             <div class="centre-new">{|doc: &mut Document, at|
-                Entry { id: "remember", name: "Find, or say what to remember", begins: &page.find, secret: false, types: Some(types), enter: Rc::new(remember), leave: None }.draw(doc, at)
+                Entry { id: "remember", name: "Find, or say what to remember", begins: &page.find, secret: false, types: Some(Rc::new(types)), enter: Rc::new(remember), leave: None }.draw(doc, at)
             }</div>
             if !words.is_empty() { <p class={if none { "centre-none" } else { "centre-lead" }}>{words}</p> }
             <div>{|doc: &mut Document, at| rows(doc, at, nova, page)}</div>

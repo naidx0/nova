@@ -625,6 +625,8 @@
    its last one and stands still. It grows upwards, so what is in it hangs at its lower edge. */
 .box-above > .over-view { margin-bottom: -36px; padding-bottom: 36px; opacity: 0; pointer-events: none; transition: opacity var(--unrolls) var(--lands); }
 .box-above > .over-view.open { opacity: 1; pointer-events: auto; transition: opacity var(--comes) var(--lands); }
+/* Nothing is said over the box: the glass ends at its edge, and there is no line behind which it goes on. */
+.box-above > .over-view.over-alone { margin-bottom: 0; padding-bottom: 0; }
 .over-in { position: relative; height: var(--high, 0px); overflow: hidden; transition: height var(--unrolls) var(--lands); }
 .over-in.at-once { transition: none; }
 /* A press on the head of what is open folds it. The light is that of a row, and goes out to the edges of the glass. */

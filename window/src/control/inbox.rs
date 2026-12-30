@@ -9,8 +9,8 @@ use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, ui};
 
 use super::connect;
-use super::row::{self, Entry, WORDS, just};
-use super::{Page, answers, change};
+use super::row::{self, WORDS, just};
+use super::{Page, answers, beside, change};
 use crate::clock;
 use crate::float::Under;
 use crate::marks;
@@ -99,7 +99,7 @@ pub fn one(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At) -
                 <h2>if let Some(it) = card.opens.clone() {
                     <button class="need-opens" aria-label={format!("Open {}", card.title)} on:click={press(move |n| pressed(n, &it.does))}>{&card.title}<i:{Icon::ChevronRight12}/></button>
                 } else { {&card.title} }</h2>
-                <div>{|doc: &mut Document, host| more(doc, host, nova, through, at, &card)}</div>
+                <div>{|doc: &mut Document, host| more(doc, host, nova, page, at, &card)}</div>
             </div>
         </article>
     )
@@ -205,11 +205,14 @@ fn goes(nova: &mut Nova, does: &Press, press: impl FnOnce(&mut Through, &mut Des
     answers(nova, press);
     if matches!(does, Press::Write(_)) {
         nova.focus_on(WORDS, None);
+    } else {
+        nova.later(beside::keeps_keys);
     }
 }
 
 /// Under the large words: what there is to read, and the answers.
-pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, through: &Through, at: At, card: &Card) -> NodeId {
+pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, card: &Card) -> NodeId {
+    let through = &page.through;
     let reply = match through.writes() {
         Some(Writes::Reply(id)) if card.answers.iter().chain(&card.quiets).any(|it| it.does == Press::Write(id)) => {
             Some(id)
@@ -271,9 +274,8 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, through: &Through, at
                 if let Some(own) = card.own.clone() {
                     <div class="need-own">{|doc: &mut Document, at| {
                         let does = own.does.clone();
-                        let enter = std::rc::Rc::new(move |n: &mut Nova, text: &str| answers(n, |through, d| { through.press(d, &does); through.written(d, text) }));
-                        let leave = |n: &mut Nova| n.later(|doc, _| super::inbox(doc));
-                        Entry { id: "own-words", name: &own.words, begins: "", secret: false, types: None, enter, leave: Some(leave) }.draw(doc, at)
+                        let says = move |n: &mut Nova, text: &str| answers(n, |through, d| { through.press(d, &does); through.written(d, text) });
+                        row::begun(doc, at, page, ("own-words", &own.words, format!("{:?}", own.does)), says)
                     }}</div>
                 }
             }
@@ -309,6 +311,7 @@ fn others(nova: &mut Nova, under: String, all: &[Button]) {
 /// Escape: what is being written goes, and nothing has changed.
 fn leave(nova: &mut Nova) {
     change(nova, |page, _| page.through.shut());
+    nova.later(beside::keeps_keys);
 }
 
 /// An answer, as large as what it answers. The likely one is lighter, and its number is white.
@@ -395,6 +398,7 @@ fn editor(doc: &mut Document, at: NodeId, nova: &Nova, begins: &str, id: Decisio
                     // The one that led here may still be held.
                     let same = || !crate::keys::is_held(doc) && as_it_is.as_ref().is_some_and(|it| doc.focused().is_some_and(|at| doc.input_value(at) == it));
                     match ev.key {
+                        _ if super::fills(ev) => return,
                         Some(Key::Enter) if ev.mods.primary || !ev.mods.shift && same() => hand(doc, send),
                         Some(Key::Escape) => hand(doc, leave),
                         _ => return,
