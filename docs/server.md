@@ -41,7 +41,7 @@ An agent needs its own program and its own sign-in on that computer, as it does 
 
 **No port is open.** The server calls out to a relay, and so does your computer. What goes between them is encrypted from one to the other, so the relay cannot read it. No firewall has to change. The server needs to reach the internet by HTTPS.
 
-**The keys** by which computers know each other lie in the key store of the system when that user has one. Most servers have none. Then they lie in a file that only this user can read, and Nova says so. When there is a key store and it is shut, Nova does not start: open it, or choose the file with `nova start --keys-in-file`.
+**The keys** by which computers know each other lie in the key store of the system when that user has one. Most servers have none. Then they lie in a file that only this user can read, and Nova says so. When there is a key store and it is shut, Nova does not start: open it, or choose the file with `nova start --keys-in-file`. After a start of the computer it waits until somebody opens it.
 
 **Whoever is paired can do there what that user can.** Make a user for Nova that has only what the agents need. If one of your computers is lost, say `nova forget` on the server. That ends its connection at once.
 
