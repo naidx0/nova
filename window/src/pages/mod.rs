@@ -35,7 +35,7 @@ pub fn plain<T>(opens: impl FnOnce() -> T) -> T {
     opens()
 }
 #[cfg(windows)]
-pub use under::{leaves, plain, swap};
+pub use under::{card, leaves, plain, swap};
 /// What a walk over the real window wants of it: see `unseen`. Nobody can want anything of the program that people get.
 pub fn asks(what: &str) -> bool {
     cfg!(feature = "harness")
@@ -88,9 +88,7 @@ pub use behind::{large, lines, rests, shows};
 pub use brings::{brings, ends, first_setup, imported, marked, marks, setup};
 pub use does::{opens as says_why, was_slow};
 pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};
-pub use glass::tells;
-#[cfg(target_os = "macos")]
-pub use glass::{meet, shown};
+pub use glass::{meet, shown, tells};
 pub use hand::{asked, cut, waits_there};
 pub use hits::{Hit, Is};
 #[cfg(test)]

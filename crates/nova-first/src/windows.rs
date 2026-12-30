@@ -37,8 +37,9 @@ use windows_sys::Win32::System::Threading::{
 
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, GW_HWNDPREV, GWL_EXSTYLE, GetWindow, GetWindowLongW,
-    IsIconic, IsWindowVisible, KillTimer, SetTimer, WINEVENT_OUTOFCONTEXT, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, GW_HWNDPREV, GWL_EXSTYLE, GetSystemMetrics, GetWindow,
+    GetWindowLongW, IsIconic, IsWindowVisible, KillTimer, SM_REMOTESESSION, SetTimer, WINEVENT_OUTOFCONTEXT,
+    WS_EX_LAYERED, WS_EX_TRANSPARENT,
 };
 
 #[link(name = "ntdll")]
@@ -226,6 +227,11 @@ pub fn saves_power() -> bool {
         let mut now: SYSTEM_POWER_STATUS = std::mem::zeroed();
         GetSystemPowerStatus(&mut now) != 0 && now.SystemStatusFlag == 1
     }
+}
+
+pub fn remote() -> bool {
+    // SAFETY: it only asks.
+    unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
 }
 
 /// A computer that does not know it has no battery.
