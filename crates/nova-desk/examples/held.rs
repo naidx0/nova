@@ -45,6 +45,8 @@ static A: Counts = Counts;
 
 /// Nobody ever put a session away.
 static NEVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The longest letter that the engine keeps.
+const WHOLE: usize = 8_000;
 const ROAD: &str = "here";
 const T: Ms = 1_790_000_000_000;
 
@@ -229,6 +231,7 @@ impl App {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("again") { return again(); }
     macro_rules! sizes { ($($t:ty),*) => { $(print!("{} {}  ", stringify!($t), size_of::<$t>());)* println!(); } }
     print!("sizes: ");
     sizes!(Row, Thing, Decision, Item, Body, Call, Said, Ended, Desk);
@@ -240,6 +243,7 @@ fn main() {
     if part.contains('n') { NEVER.store(true, Relaxed); }
     if part.contains('e') { parse(); }
     if part.contains('s') { steps(); }
+    if part.contains('l') { letters(); }
     if !part.contains('a') { return; }
     println!("\nA. A desk with so many sessions, nothing open");
     for n in [0, 200, 2_000, 20_000] {
@@ -442,6 +446,97 @@ fn steps() {
     }
     nova_desk::HACK.store(false, Relaxed);
     NEVER.store(false, Relaxed);
+}
+
+/// A finished letter with so many letters of words and of an answer, or the same card without them.
+fn letter(at: usize, whole: usize, draft: usize, words: bool) -> Decision {
+    let text = |n: usize| if words { WORDS.chars().cycle().take(n).collect::<String>() } else { String::new() };
+    let made = T - at as i64 * 600_000;
+    let mut it = Decision::new(DecisionId(id(50_000_000 + at as u128)), MAIL, format!("Your order {at} is on its way"), text(240), made);
+    it.rev = 1;
+    it.from = "A pretend shop".into();
+    it.url = Some(format!("https://mail.example.com/letters/{at:016}"));
+    it.same = format!("<{at:024}@mail.example.com>");
+    it.choices = vec![Way::new("Done", Does::Back)];
+    it.replies = true;
+    (it.whole, it.draft) = (text(whole), text(draft));
+    it.state = Decided::Chosen { choice: 0, at: made + 60_000 };
+    it
+}
+
+/// Finished letters, with their words and without. Every reading makes a desk of its own.
+fn letters() {
+    println!("\nL. Finished letters: with their words (as it is), or the card alone");
+    let middle = |mut all: Vec<f64>| {
+        all.sort_by(f64::total_cmp);
+        format!("{:.2} ({:.2} to {:.2})", all[all.len() / 2], all[0], all[all.len() - 1])
+    };
+    for (whole, draft) in [(2_000, 0), (WHOLE, 600)] {
+        for n in [300usize, 3_000, 20_000] {
+            println!(" {n} letters of {whole}, answer {draft}");
+            for words in [true, false] {
+                let [mut held, mut file, mut leaves, mut opens, mut came, mut again] = [const { Vec::<f64>::new() }; 6];
+                for _ in 0..7 {
+                    let mut app = App::new(0);
+                    let from = live();
+                    let rows = (0..n).map(|at| Row::Decision(letter(at, whole, draft, words))).collect();
+                    app.desk.hear(ROAD, Down::Rows { rev: 2, rows, anew: false });
+                    app.act();
+                    held.push((live() - from) as f64 / 1048576.0);
+                    let (_, _, us, all) = cost(|| app.desk.came_in().len());
+                    assert_eq!(all, 0, "all are finished");
+                    came.push(us / 1e3);
+                    let (_, _, us, kept) = cost(|| app.desk.lists().collect::<Vec<_>>());
+                    leaves.push(us / 1e3);
+                    file.push(kept.iter().map(|it| it.1.len()).sum::<usize>() as f64 / 1048576.0);
+                    drop(app);
+                    let from = live() - kept.iter().map(|it| it.0.capacity() + it.1.capacity()).sum::<usize>();
+                    let (_, _, us, desk) = cost(|| Desk::open(kept, T, [7; 16]));
+                    opens.push(us / 1e3);
+                    assert_eq!(desk.decisions().count(), n, "every card is read again");
+                    again.push((live() - from) as f64 / 1048576.0);
+                }
+                let what = if words { "as it is " } else { "card only" };
+                println!("  {what}: holds {} MB, read again {} MB, list {} MB", middle(held), middle(again), middle(file));
+                println!("             writes {} ms, opens {} ms, came_in {} ms", middle(leaves), middle(opens), middle(came));
+            }
+        }
+    }
+}
+
+/// `again <letters> <their words> <r: room by lines> <c: card only>`: what a window holds that begins from its kept list,
+/// in a process of its own because of what the system counts.
+fn again() {
+    let args: Vec<String> = std::env::args().collect();
+    let (n, whole): (usize, usize) = (args[2].parse().unwrap(), args[3].parse().unwrap());
+    let how = args.get(4).map_or("", |it| it);
+    nova_desk::ROOM.store(how.contains('r'), Relaxed);
+    let resident = || {
+        let all = std::fs::read_to_string("/proc/self/statm").unwrap();
+        all.split(' ').nth(1).unwrap().parse::<f64>().unwrap() * 4.0 / 1024.0
+    };
+    let file = std::env::temp_dir().join(format!("held-{}", std::process::id()));
+    if args.last().unwrap() != "read" {
+        let mut app = App::new(200);
+        let rows = (0..n).map(|at| Row::Decision(letter(at, whole, 0, !how.contains('c')))).collect();
+        app.desk.hear(ROAD, Down::Rows { rev: 2, rows, anew: false });
+        app.act();
+        let (name, bytes) = app.desk.lists().next().unwrap();
+        std::fs::write(&file, bytes).unwrap();
+        // The desk is made in a new process, so nothing that was freed here stands ready there.
+        let mut to = std::process::Command::new(std::env::current_exe().unwrap());
+        to.args(["again", &args[2], &args[3], if how.is_empty() { "-" } else { how }, &name, file.to_str().unwrap(), "read"]);
+        assert!(to.status().unwrap().success());
+        return std::fs::remove_file(&file).unwrap();
+    }
+    let (name, bytes) = (args[5].clone(), std::fs::read(&args[6]).unwrap());
+    let (size, was, held) = (bytes.capacity(), resident(), live() - bytes.capacity());
+    let (_, _, us, desk) = cost(|| Desk::open([(name, bytes)], T, [7; 16]));
+    // The file's own room was resident before, and is given back.
+    let mb = |it: usize| it as f64 / 1048576.0;
+    let (asked, resides) = (mb(live() - held), resident() - was + mb(size));
+    let (_, _, scan, _) = cost(|| desk.came_in().len());
+    println!("{asked:.1} {resides:.1} {:.1} {:.2}", us / 1e3, scan / 1e3);
 }
 
 /// What reading one row or item from its words costs, and what it would without the way for later versions, for which serde

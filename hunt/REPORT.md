@@ -1,11 +1,12 @@
 # Memory of the engine and the desk: what was measured
 
 Base: `next` at 76b8f43. Pretend data. Linux, 4 cores, release without LTO, 16 units. A counting allocator in both examples. Middle, and
-in brackets least and most. This branch is measuring code with two throwaway shortcuts, both off by default, not to be joined.
+in brackets least and most. This branch is measuring code with three throwaway shortcuts, both off by default, not to be joined.
 
 **In short:** neither the engine nor the desk leaks or holds what nobody needs. There is no 10x in memory at rest. There are two real
 10x in work and bytes per event: the desk makes its whole list anew for nearly every step of an agent, and a look into the Inbox reads
-every session, twice, while others wait.
+every session, twice, while others wait. Finished letters (section 3, asked for later) are no 10x in real memory: 3x to 8x, and mostly on
+letters of the greatest length.
 
 ```
 cargo run --release --locked -p nova-desk --example held -- s     # s: steps, a b: sizes and talks, n: nobody puts away, e: reading words
@@ -64,6 +65,67 @@ for what was deleted stays at the start and after a failed look; while the engin
 
 **Risk:** low for cards and servers. Medium for sessions: one whose look failed must be found again. `AskBrain::Pull` in the same file reads
 all rows for one card, which `w.decision(id)` gives; seldom, but free.
+
+## 3. Desk: finished letters keep their words, and a window that begins again makes far too much room for them
+
+Asked for by the lead, from a claim of 10.5 MB that could be 3.6 at 3,000 letters. The claim holds roughly: 12.0 MB and 5.5 MB with letters
+of 2,000 bytes. Beside it stands a second cause that the claim did not name.
+
+**a. The words stay.** `nova-desk/src/lib.rs` `read_host` and `list`: a card with `Decided::Chosen`, `Handled` or `Passed` keeps `whole` (up
+to 8,000 bytes) and `draft` (up to 3,000) in the window and in its kept list. I found no code that ever removes a finished card.
+
+**b. Room by bytes.** `read_host` calls `rows.reserve(bytes.len() / 400)`, as if each line were a session of 400 bytes. A letter has 2,600 to
+9,000, so the table gets room for 6 to 22 times the rows, at about 1.2 KB each, and never gives it back.
+
+**How often:** the memory is held as long as a window is open. b happens at each start of a window that has a kept list. Writing the list: when
+a window closes and when a computer goes.
+
+Resident memory above that of a window without letters (4.2 MB), read from its kept list in a new process, n=5, spread under 0.5 MB:
+
+| letters, bytes each | as it is | only b mended | card alone | gain of all |
+|---|---|---|---|---|
+| 300 of 2,000 | 2.3 MB | 1.2 MB | 0.6 MB | 4x |
+| 3,000 of 2,000 | 21 MB | 12 MB | 5.4 MB | 3.9x |
+| 20,000 of 2,000 | 140 MB | 87 MB | 44 MB | 3.2x |
+| 300 of 8,000 | 4.3 MB | 3.0 MB | 0.6 MB | 7x |
+| 3,000 of 8,000 | 40 MB | 29 MB | 5.3 MB | 7.5x |
+| 20,000 of 8,000 | 261 MB | 202 MB | 44 MB | 5.9x |
+
+What is asked of the system is more, since much of the empty table is never touched. Windows counts such room against what all programs may
+have together (known of Windows, not measured here):
+
+| letters, bytes each | as it is | only b mended | card alone | opens, as it is | b mended | card alone |
+|---|---|---|---|---|---|---|
+| 300 of 2,000 | 5.5 MB | 2.0 MB | 1.3 MB | 3.3 ms | 2.6 ms | 1.8 ms |
+| 3,000 of 2,000 | 46 MB | 12 MB | 5.6 MB | 19 ms | 24 ms | 12 ms |
+| 20,000 of 2,000 | 355 MB | 87 MB | 44 MB | 131 ms | 151 ms | 75 ms |
+| 300 of 8,000 | 12 MB | 3.7 MB | 1.3 MB | 4.3 ms | 5.0 ms | 2.1 ms |
+| 3,000 of 8,000 | 178 MB | 29 MB | 5.6 MB | 35 ms | 54 ms | 11 ms |
+| 20,000 of 8,000 | 775 MB | 201 MB | 44 MB | 247 ms | 325 ms | 73 ms |
+
+That is 4x to 32x, but on room, not on memory in use. b alone opens slower here because the shortcut counts lines byte by byte.
+Heard live and not read again (n=7), 3,000 letters of 2,000 hold 12.0 MB and 5.5 MB without words. The kept list is 7.6 MB and 1.1 MB,
+written in 9 ms and 3 ms; at 20,000 it is 50 MB and 7.4 MB, in 79 ms and 26 ms. `came_in()` hardly changes (1.8 and 1.5 ms at 3,000, 27 and
+25 ms at 20,000): it goes through the cards, not the words.
+
+The words are pretend, and all letters in a row have one length. How long real ones are and how many a person has was not measured.
+
+**What a person feels:** at 300 nothing. At 3,000 a window is 15 to 35 MB smaller. At 20,000 it is 100 to 220 MB smaller and opens 55 to
+170 ms sooner.
+
+**Fix:** b first, in one line: room by the number of lines, or no reserve. Then take `whole` and `draft` off a card when it comes in finished,
+both from the engine and from the kept list.
+
+**Risk:** b none that I see. a is medium. `why` has to stay: the list of what is done shows a card of a service by it (`card.rs` `came`), and the
+table above is without it, so add 0.7 MB at 3,000. Undo makes the card open at once in the window (`acts.rs` `Act::Undo`), without its words until
+the engine answers, and with none while that computer is away. The row under a press that is not yet told (`under`) has to keep them.
+
+**How sure:** b and the ceiling are measured. That nothing else reads the words of a finished card is from reading the code, not from a test.
+
+```
+cargo run --release --locked -p nova-desk --example held l                       # held live, the list, came_in
+cargo run --release --locked -p nova-desk --example held again 3000 2000 -      # one start: MB asked, MB resident, ms open, ms came_in; r: b mended, c: card alone
+```
 
 ## Looked at and dropped
 
