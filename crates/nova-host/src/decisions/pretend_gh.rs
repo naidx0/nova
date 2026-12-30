@@ -63,6 +63,10 @@ fn said(code: i32, out: &str, err: &str) -> Result<Heard> {
 
 impl Gh for PretendGh {
     fn say(&self, _: &Path, args: &[&str], input: &str) -> Result<Heard> {
+        // Each is a program that starts, with the real one. `gh.asked` counts them where somebody put it.
+        if let Ok(mut asked) = OpenOptions::new().append(true).open(self.folder.join("gh.asked")) {
+            let _ = asked.write_all(b"gh\n");
+        }
         let mut all = self.read().ok_or_else(|| No { code: NoCode::Missing, words: NO_GH.into() })?;
         let does = all["does"].as_str().unwrap_or("").to_owned();
         if args[..] == ["auth", "status"] {

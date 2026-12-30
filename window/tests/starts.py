@@ -21,6 +21,7 @@ to show it, and from a key to the picture, for which a window waits for a screen
 `cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
 `--budget`: red when the first one is a tenth slower than the one before it.
+`--rest`: no start, but what one hour costs in which nobody does anything (`rests.py`).
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
@@ -375,6 +376,8 @@ def main():
     ask.add_argument("--budget", action="store_true")
     ask.add_argument("--proof", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
+    ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
+    ask.add_argument("--seconds", type=int, default=60)
     ask = ask.parse_args()
     out = pathlib.Path(os.environ.get("STARTS_OUT") or tempfile.mkdtemp(prefix="starts-out-"))
     out.mkdir(exist_ok=True)
@@ -386,6 +389,9 @@ def main():
     if not SCREEN: print("NO SCREEN: session 0. The card draws, nothing is shown, and no key is measured")
     print(f"{psutil.cpu_count()} processors, {psutil.virtual_memory().total >> 30} GB, rounds {ask.rounds}, " + ", ".join(f"{name} {exe.stat().st_size / 1e6:.1f} MB" for name, exe in zip(names, ask.exes)), flush=True)
     try:
+        if ask.rest:
+            from rests import rest
+            return rest(programs, ask.seconds, ask.rest.split(","))
         for kind in kinds:
             for it in programs:
                 if kind == "warm-2000": fills(it, kind)
