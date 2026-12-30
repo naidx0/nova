@@ -445,6 +445,8 @@ fn a_sign_out_that_failed_says_so_and_keeps_its_terminal() {
     for (says, note) in [
         ("error sending request for url\n", "Devin did not sign out. You are offline"),
         ("Error: the vault said no\n", "Devin did not sign out"),
+        // Silence is no proof.
+        ("", "Devin did not sign out"),
     ] {
         let mut s = one("devin", "Devin", true);
         std::fs::write(s.folder().join("sticks"), says).unwrap();
@@ -458,6 +460,43 @@ fn a_sign_out_that_failed_says_so_and_keeps_its_terminal() {
         assert_eq!(terminals(&s), 1, "what it said is there to be read");
         connected(&mut s);
         s.until("the row says that they are in", |s| row(s).starts_with("Devin, signed in"));
+    }
+}
+
+/// The command says nothing in either case. Only a talk tells them apart, and one that says nothing proves nothing.
+#[test]
+fn a_sign_out_without_a_word_counts_once_a_talk_has_said_it() {
+    for knows in [true, false] {
+        let mut s = one("devin", "Devin", true);
+        std::fs::write(s.folder().join("asks"), "").unwrap();
+        connected(&mut s);
+        s.window.nova.act(|d| d.check(0, nova_model::health::Part::Agent("devin".into())));
+        s.until("its row", |s| row(s).starts_with("Devin, signed in"));
+        chooses(&mut s, "Sign out");
+        s.until("it runs", |s| did(s) == ["logout"]);
+        if !knows {
+            std::fs::write(s.folder().join("sticks"), "").unwrap();
+            let all =
+                json!([{"name": "devin", "label": "Devin", "version": "1.6.5", "says_who": false, "accounts": false}]);
+            std::fs::write(s.folder().join("none"), all.to_string()).unwrap();
+            std::fs::rename(s.folder().join("none"), s.folder().join("agents.json")).unwrap();
+        }
+        let opens = |s: &Screen| {
+            let all = std::fs::read_to_string(s.folder().join("pretend.log")).unwrap_or_default();
+            all.lines().filter(|it| *it == "opens devin").count()
+        };
+        let before = opens(&s);
+        std::fs::remove_file(s.folder().join("asks")).unwrap();
+        if knows {
+            soon(&mut s, "its terminal has gone", |s| terminals(s) == 0);
+            assert_eq!(opens(&s), before + 1, "a talk has said it");
+            assert_eq!(s.window.nova.note(), None);
+            connected(&mut s);
+            s.until("the row says so", |s| row(s).starts_with("Devin, not signed in"));
+        } else {
+            soon(&mut s, "so", |s| s.window.nova.note() == Some("Nova cannot tell whether Devin signed out"));
+            assert_eq!(terminals(&s), 1);
+        }
     }
 }
 

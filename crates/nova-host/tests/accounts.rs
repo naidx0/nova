@@ -1295,36 +1295,66 @@ async fn the_program_that_waits_in_a_new_tab_goes_with_the_old_account() {
     }
 }
 
-/// The engine said yes, and a session began before the command was typed: it was signed out in the middle of its work.
+/// Nova types the command that signs out in a new terminal, as the window has it do. What came of it.
+async fn types(at: &Path, w: &mut Window) -> Vec<String> {
+    let shell = Some(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into());
+    let (terminal, id) = (w.make(Kind::Terminal { shell }).await, uuid::Uuid::new_v4());
+    let mut own = Raw::open(at).await;
+    own.say(&Up::Watch { since: None });
+    own.say(&Up::Get { id: 9, get: Get::Runs { thing: terminal, id, command: "echo Goodbye".into() } });
+    loop {
+        if let Down::Does { id: of, is: terminal::Does::Over, said, .. } = own.hear().await
+            && of == id
+        {
+            return said;
+        }
+    }
+}
+
+/// The engine said yes, and a session began before the command was typed: it was signed out in the middle of its work. Also
+/// where the program says without a talk that somebody is in, which is so until the command has run.
 #[tokio::test]
 async fn what_begins_before_the_command_is_typed_is_not_signed_out() {
-    let folder = tempfile::tempdir().unwrap();
-    let at = folder.path();
-    one(at, Some(true), true);
-    let _host = Engine::start(at);
-    let mut w = Window::open(at);
-    let thing = w.thread_with(other()).await;
-    w.ok(out()).await;
-    w.say(thing, "say Slow\nhold").await;
-    w.until("at work", |w| spoke(w, thing, "Slow")).await;
-    let shell = Some(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into());
-    let mut types = async |w: &mut Window| {
-        let (terminal, id) = (w.make(Kind::Terminal { shell: shell.clone() }).await, uuid::Uuid::new_v4());
-        let mut own = Raw::open(at).await;
-        own.say(&Up::Watch { since: None });
-        own.say(&Up::Get { id: 9, get: Get::Runs { thing: terminal, id, command: "echo Goodbye".into() } });
-        loop {
-            if let Down::Does { id: of, is: terminal::Does::Over, said, .. } = own.hear().await
-                && of == id
-            {
-                return said;
-            }
+    for talks in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        one(at, Some(true), talks);
+        let _host = Engine::start(at);
+        let mut w = Window::open(at);
+        let thing = w.thread_with(other()).await;
+        w.ok(out()).await;
+        if !talks {
+            assert_eq!(heard(&mut w).await.signed_in, Some(true), "nothing is typed yet");
         }
-    };
-    assert_eq!(types(&mut w).await, ["A session works with this account. Stop it, or wait until it is done."]);
-    fs::write(at.join("go"), "").unwrap();
-    w.ended(thing, 1).await;
-    assert_eq!(types(&mut w).await, ["Goodbye"]);
+        w.say(thing, "say Slow\nhold").await;
+        w.until("at work", |w| spoke(w, thing, "Slow")).await;
+        let said = types(at, &mut w).await;
+        assert_eq!(said, ["A session works with this account. Stop it, or wait until it is done."], "talks: {talks}");
+        fs::write(at.join("go"), "").unwrap();
+        w.ended(thing, 1).await;
+        assert_eq!(types(at, &mut w).await, ["Goodbye"]);
+    }
+}
+
+/// It began after the yes and was done before the command was typed, so nothing held the sign-out up. The next message went
+/// to that program, with the old account.
+#[tokio::test]
+async fn a_program_that_began_after_the_yes_does_not_go_on_with_the_old_account() {
+    for talks in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        one(at, Some(true), talks);
+        let _host = Engine::start(at);
+        let mut w = Window::open(at);
+        let thing = w.thread_with(other()).await;
+        w.ok(out()).await;
+        says(&mut w, thing, "say One").await;
+        says(&mut w, thing, "say Two").await;
+        assert_eq!(starts(at).len(), 1, "one program has both");
+        assert_eq!(types(at, &mut w).await, ["Goodbye"]);
+        says(&mut w, thing, "say Three").await;
+        assert_eq!(starts(at).len(), 2, "talks: {talks}");
+    }
 }
 
 /// The answer was on its way while the person signed out: the limits of the old account stood at the new one.
