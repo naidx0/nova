@@ -1,0 +1,37 @@
+/* What comes while one works: under the top at the right and the buttons of the pane there (`stands_under_buttons`), one below the other. Nothing here takes the keyboard. */
+.call-all { position: absolute; top: 64px; right: 20px; width: min(348px, 100% - 32px); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+/* The glass of the family in a tone of its own: it has to be read at a glance. */
+:is(.call, .calls-more) { --pop-fill: var(--call-fill); --pop-filter: var(--call-filter); }
+.call { position: relative; padding: 12px 12px 12px 14px; border-radius: var(--r-sheet); pointer-events: auto; animation: none; transition: opacity var(--comes) var(--lands), transform var(--comes) var(--lands), translate var(--comes) var(--lands); }
+.call.thin { padding: 0; }
+@starting-style { .call { opacity: 0; transform: translateX(12px); } }
+/* Under two fingers it is where they are. */
+.call.call-pushed { transition: none; }
+.call.bye { opacity: 0; transition-duration: var(--goes); }
+/* It is over, and only keeps its place while the pointer is on them. */
+.call.call-gone { opacity: 0; }
+/* For whoever hears the window. */
+.calls-heard { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; white-space: nowrap; }
+/* There is no room for it over the box that one writes in: it leaves no hole, and its size stays known. */
+.call.call-far, .calls-more.call-far { position: absolute; top: 0; left: 0; right: 0; visibility: hidden; pointer-events: none; background: none; backdrop-filter: none; box-shadow: none; }
+.call-open { width: 100%; display: flex; flex-direction: column; text-align: left; color: var(--words); }
+.call-head { display: flex; align-items: center; gap: 9px; font: var(--second); line-height: 18px; color: var(--words3); }
+.call-sign { flex: none; width: 16px; height: 16px; display: grid; place-items: center; }
+.call-who, .call-place { flex: 0 1 auto; }
+.call-place { color: var(--words3); }
+.call-when { flex: none; margin-left: auto; }
+.call-title { margin-top: 4px; font: var(--asked); line-height: 20px; overflow-wrap: anywhere; }
+.call-about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 2px; overflow-wrap: anywhere; font: var(--interface); color: var(--words2); }
+.call-note { margin-top: 4px; font: var(--second); color: var(--words3); }
+/* All of a command that can be allowed is seen, so it is never cut here. */
+.call-about.runs { display: block; margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: var(--under); font: var(--code); line-height: 18px; white-space: pre-wrap; word-break: break-all; color: var(--words); }
+.call-acts { display: flex; gap: 6px; margin-top: 10px; }
+.call-acts .call-later { margin-left: auto; background: none; font: var(--interface); color: var(--words2); }
+.call-acts .call-later:hover { background: var(--under); }
+/* What is only good to know: one line. */
+.call-thin { flex-direction: row; align-items: center; gap: 9px; height: 36px; padding: 0 14px; font: var(--interface); }
+.call-thin .call-who { flex: 0 1 auto; font: var(--name); }
+/* It ends at the air of the card, and not in it. */
+.call-thin .call-line { flex: 1 1 0; margin-right: 0; color: var(--words2); }
+.call-field textarea { display: block; width: 100%; margin-top: 10px; padding: 7px 10px; border-radius: var(--r-row); background: var(--under); font: var(--interface); color: var(--words); resize: none; }
+.calls-more { align-self: flex-end; pointer-events: auto; font: var(--second); }
