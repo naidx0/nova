@@ -563,6 +563,8 @@ pub struct Desk {
     list: List,
     /// The lists have to be made again.
     stale: bool,
+    /// How often they were.
+    listed: u64,
     /// So many sessions have room beside each other. None: nobody said how wide the window is.
     most_beside: Option<usize>,
     /// Sessions that go on with more than the person said last, and when their turn began.
@@ -1038,6 +1040,8 @@ impl Desk {
                     self.show(Show::Box(thing));
                 }
                 self.came_back(back);
+                // A helper that failed counts since the last wish of the person, which is in there.
+                self.stale |= (said || anew) && self.rows.kin(thing).next().is_some();
                 if said {
                     // What waits for a helper stands on the page of that one too.
                     let its: Vec<_> =
@@ -1282,15 +1286,24 @@ impl Desk {
         }
         match (old.map(|r| r.row), row) {
             (Some(Said::Thing(a)), Some(Said::Thing(b))) => {
-                let order = (a.touched, a.settled, a.settled_at, a.pinned, a.from)
-                    != (b.touched, b.settled, b.settled_at, b.pinned, b.from);
+                // A helper within a program stands in no list, so while it works its time moves nothing in one.
+                let inside = |it: &Thing| it.inside && matches!(it.mark, nova_model::Mark::Working { .. });
+                let word = a.touched != b.touched;
+                let order = word && !(inside(&a) && inside(&b))
+                    || (a.settled, a.settled_at, a.pinned, a.from) != (b.settled, b.settled_at, b.pinned, b.from);
                 // Even a rename alone can change the initials and the ends of similar names in the list.
                 let place = (a.workspace, &a.group, &a.name) != (b.workspace, &b.group, &b.name);
                 // Whether it waits for a place, and whether what it changed waits for the person.
                 let stands = |it: &Thing| (it.mark, it.limit, it.waits, it.waits());
+                // No list asks at what it works, only whether it does: its own row says that.
+                let lists = |it: &Thing| (std::mem::discriminant(&it.mark), it.limit, it.waits, it.waits());
+                let does = a.mark != b.mark || word;
+                // Those that help are looked at again, and so is what one looks for: it can be in what it does now.
+                self.told |= does;
                 self.stale |= order
                     || place
-                    || stands(&a) != stands(&b)
+                    || lists(&a) != lists(&b)
+                    || does && !self.finds.is_empty()
                     || (a.times.later, a.without) != (b.times.later, b.without)
                     || a.waiting.held != b.waiting.held;
                 self.hosts[h].makes |= a.busy() && !b.busy();
@@ -3583,6 +3596,12 @@ impl Desk {
         self.rows.seen()
     }
 
+    /// How often the lists were made anew since this window began. Only for tests.
+    #[doc(hidden)]
+    pub fn lists_made(&self) -> u64 {
+        self.listed
+    }
+
     /// Everything there is to do since the last time. Call it after anything that happened, and before drawing.
     pub fn take(&mut self) -> Vec<Out> {
         self.still_here();
@@ -3601,6 +3620,7 @@ impl Desk {
         self.stopped.retain(|it, _| still.contains(it));
         self.told |= self.stale;
         if std::mem::take(&mut self.stale) {
+            self.listed += 1;
             self.leaves_blank();
             self.follow_nova();
             self.two_sides();
