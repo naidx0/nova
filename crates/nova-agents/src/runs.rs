@@ -15,6 +15,10 @@ use uuid::Uuid;
 /// The mark, and behind it the id of the session.
 pub const SESSION: &str = "NOVA_SESSION";
 
+/// OMP has one helper for all its talks on this computer. The first of them starts it, so it has the mark of that one. What
+/// it runs has the mark of whoever asked for it.
+const SHARED: &str = "__omp_worker_daemon";
+
 /// How long they have to end by themselves, and how long until the system has taken away what was ended.
 const LEAVES: Duration = Duration::from_millis(1_000);
 const GONE: Duration = Duration::from_millis(700);
@@ -274,14 +278,14 @@ pub fn all_in(look: &Look) -> Vec<Ran> {
         .filter_map(|id| by_id.get(id))
         .filter(|it| cfg!(unix) && it.group == it.id)
         .for_each(|it| _ = groups.insert(it.group));
+    let read = procs.iter().filter_map(|it| Some((it.id, system::mark(it)?)));
+    let (of_all, read): (HashMap<_, _>, HashMap<_, _>) =
+        read.partition(|(id, _)| system::line(*id).iter().any(|word| word == SHARED));
+    own.extend(of_all.keys());
     let ours = |it: &Proc| {
         it.id == std::process::id() || programs.contains(&it.id) || own.contains(&it.id) || groups.contains(&it.group)
     };
-    for it in procs {
-        if let Some(mark) = system::mark(it) {
-            marks.insert(it.id, mark);
-        }
-    }
+    marks.extend(read);
     #[cfg(target_os = "macos")]
     for (id, session) in starts::theirs(look.asked, procs) {
         if by_id.get(&id).is_some_and(|it| !ours(it)) {
@@ -305,7 +309,11 @@ pub fn all_in(look: &Look) -> Vec<Ran> {
     let marked = marks.clone();
     let up = |it: &Proc| {
         let mut at = it.parent;
+        // Nobody knows whose it is once the way leads through the helper of all.
         for _ in 0..64 {
+            if of_all.contains_key(&at) {
+                return None;
+            }
             if let Some(mark) = marked.get(&at) {
                 return Some(*mark);
             }
@@ -1012,6 +1020,36 @@ mod system {
             unsafe { TerminateProcess(open.as_raw_handle(), 1) };
         }
     }
+}
+
+/// The first talk starts the helper, and later ones ask that very one for what they run. Seen of the real one, 19.9.0: Stop
+/// in one project ended the site of another.
+#[cfg(all(test, unix))]
+#[test]
+fn what_omp_runs_for_another_talk_is_no_command_of_the_first() {
+    use std::{os::unix::process::CommandExt, process::Command};
+    let [first, second] = [Uuid::now_v7(), Uuid::now_v7()];
+    // Of the second one nobody can read whose it is, as a Mac has it with its own programs.
+    let does = "import os, subprocess, sys
+runs = lambda env: subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(6)'], env=env, start_new_session=True)
+all = [runs({**os.environ, sys.argv[2]: sys.argv[3]}), runs({})]
+[it.wait() for it in all]";
+    let mut helper = Command::new("/usr/bin/env");
+    helper
+        .args(["python3", "-c", does, "__omp_worker_daemon", SESSION, &second.to_string()])
+        .env(SESSION, first.to_string());
+    let mut helper = helper.process_group(0).spawn().unwrap();
+    let of = |session| all().into_iter().filter(|it| it.session == session).collect::<Vec<_>>();
+    let end = Instant::now() + Duration::from_secs(15);
+    while of(second).is_empty() {
+        assert!(Instant::now() < end, "it never ran");
+        sleep(Duration::from_millis(30));
+    }
+    let (theirs, firsts) = (of(second), of(first));
+    assert!(theirs.iter().all(stop));
+    helper.wait().unwrap();
+    assert_eq!(theirs.len(), 1, "{theirs:?}");
+    assert!(firsts.is_empty(), "Stop in the first one would end it: {firsts:?}");
 }
 
 #[cfg(all(test, target_os = "macos"))]
