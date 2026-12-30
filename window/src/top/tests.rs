@@ -714,6 +714,47 @@ fn a_tab_that_is_dropped_back_at_once_is_whole() {
     }
 }
 
+/// The hand is not the only way: a tab that has the keyboard goes past its neighbour, and whoever does not see it hears where it
+/// is now, as after the hand.
+#[test]
+fn a_tab_is_moved_by_key_and_is_heard_where_it_stands() {
+    let mut s = Screen::new();
+    many(&mut s, 3);
+    page(&mut s, "The harbour bakery");
+    let was = order(&s);
+    let stands = |s: &Screen, id: u64, at: usize| {
+        !s.all(&format!("#tab-{id}[aria-posinset=\"{at}\"][aria-setsize=\"4\"]")).is_empty()
+    };
+    assert!((0..4).all(|at| stands(&s, was[at], at + 1)));
+    let tab = s.one(&format!("#tab-{}", was[2]));
+    s.window.ui.focus(tab);
+    let mods = Modifiers { primary: true, shift: true, ..Modifiers::default() };
+    // The page keeps its side, so there is no place behind the last session.
+    for (key, stand, says) in [
+        (Key::Right, [0, 1, 2], None),
+        (Key::Left, [0, 2, 1], Some("2 of 4")),
+        (Key::Left, [2, 0, 1], Some("1 of 4")),
+        (Key::Left, [2, 0, 1], Some("1 of 4")),
+        (Key::Right, [0, 2, 1], Some("2 of 4")),
+    ] {
+        s.key(key, mods);
+        s.run(32.0);
+        let now: Vec<_> = stand.iter().map(|at| was[*at]).chain([was[3]]).collect();
+        assert_eq!(order(&s), now, "{key:?}");
+        assert_eq!(s.window.ui.focused(), Some(tab), "it keeps the keyboard");
+        let heard = s.says("[role=status].heard");
+        assert!(says.map_or(heard.is_empty(), |it| heard.ends_with(&format!("is tab {it} now"))), "{key:?}: {heard}");
+    }
+    assert!(stands(&s, was[2], 2));
+    // By hand it is said, too.
+    let all = rects(&mut s);
+    let y = all[0][1] + 12.0;
+    s.pulls((all[1][0] + 40.0, y), (all[0][0] + 10.0, y));
+    s.run(400.0);
+    assert_eq!(order(&s)[0], was[2]);
+    assert!(s.says("[role=status].heard").ends_with("is tab 1 of 4 now"), "{}", s.says("[role=status].heard"));
+}
+
 /// Lifted, put back and lifted again before the first fading would have been over: the second goes its whole way too. The end of
 /// the first took it out at once.
 #[test]
@@ -2398,6 +2439,58 @@ fn what_many_moves_of_a_tab_in_a_row_cost() {
                 part * 20 + 1,
                 part * 20 + 20
             );
+        }
+    }
+}
+
+/// The row at rest, in the middle of a drag, and while a tab comes: `look-size-what.png`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_row_and_of_a_drag() {
+    if std::env::var_os("NOVA_PICTURES").is_none() {
+        return;
+    }
+    let mut s = Screen::new();
+    for (n, words) in
+        ["Look at the till", "Prices of flour", "A letter to the oven maker", "What is left to do", "Bread"]
+            .into_iter()
+            .enumerate()
+    {
+        if n > 0 {
+            s.press("#new-tab");
+        }
+        s.say(&format!("say {words}"));
+        s.until("it is there", |s| s.window.nova.desk.tabs().len() == n + 1 && s.window.nova.desk.running().is_empty());
+    }
+    page(&mut s, "The harbour bakery");
+    let (pointer, mods, button) = (Pointer::default(), Modifiers::default(), PointerButton::Primary);
+    for (look, key) in [("night", "night"), ("black", "ultra"), ("dusk", "dusk"), ("ultra-black", "black")] {
+        s.window.nova.act(|d| d.set("frame", key));
+        for (wide, high) in [(1440.0, 900.0), (700.0, 800.0)] {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.over_nothing();
+            s.run(500.0);
+            s.shot(&format!("{look}-{wide}-rests"));
+            let all = rects(&mut s);
+            let y = all[0][1] + 12.0;
+            let (from, to) = (all[1][0] + 30.0, all[(all.len() - 1).min(3)][0] + 30.0);
+            s.carries((from, y), (to, y));
+            s.shot(&format!("{look}-{wide}-carried"));
+            s.run(400.0);
+            s.shot(&format!("{look}-{wide}-held"));
+            s.key(Key::Escape, mods);
+            s.does(InputEvent::PointerUp { x: to, y, button, pointer, mods });
+            s.over_nothing();
+            s.run(400.0);
+            tap(&mut s, "#new-tab", PointerButton::Primary);
+            s.over_nothing();
+            for _ in 0..5 {
+                s.pictures.invalidate();
+                s.frame_at(s.now + 1000.0 / 120.0);
+            }
+            s.shot(&format!("{look}-{wide}-comes"));
+            s.run(400.0);
+            tap(&mut s, ".tab-place.front:not(.bye) .cross", PointerButton::Primary);
         }
     }
 }

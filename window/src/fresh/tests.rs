@@ -819,6 +819,17 @@ fn beside_a_talk_the_row_stands_in_the_middle_and_the_list_begins_with_the_words
     assert_eq!(s.says(".kinds-last"), "Changed last");
 }
 
+/// In a narrow window the way back to the session stands before the tabs of a pane. Its name was cut at the edge of the first.
+#[test]
+fn the_name_of_the_way_back_fades_before_the_first_tab() {
+    let mut s = beside_a_talk();
+    s.window.ui.set_viewport(480.0, 800.0, 1.0);
+    s.run(500.0);
+    let (name, tab) = (s.one(".other .fades"), s.all(".tools .tool")[0]);
+    let ([x, _, wide, _], [tab, ..]) = (s.rect(name), s.rect(tab));
+    assert!(wide > 40.0 && x + wide + 3.0 <= tab, "it ends at {}, and the tab begins at {tab}", x + wide);
+}
+
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_a_new_tab_beside_a_talk() {
