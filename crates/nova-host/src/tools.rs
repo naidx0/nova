@@ -1394,7 +1394,12 @@ impl Host {
                         return refuse(NoCode::Failed, "This terminal does not answer now.");
                     };
                     let state = words.ended.unwrap_or_else(|| "It runs.".into());
-                    let end = &words.text[words.text.ceil_char_boundary(words.text.len().saturating_sub(THREAD))..];
+                    let Some(text) = words.text else {
+                        return Ok(format!(
+                            "{state} Somebody signs in there, so only they see it. Ask them how it went."
+                        ));
+                    };
+                    let end = &text[text.ceil_char_boundary(text.len().saturating_sub(THREAD))..];
                     Ok(format!(
                         "{state} The end of what it shows:\n{}",
                         data(&format!("terminal {}", title(&other)), end)

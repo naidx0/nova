@@ -1696,30 +1696,48 @@ fn what_is_lit_by_itself_stays_lit_while_the_list_settles_until_a_hand_is_on_it(
     assert_eq!(s.window.nova.desk.paper(here).project, Some("early"));
 }
 
+/// Enter opens what a picture lit. Where somebody went to the line that goes, that is nothing more. Where the sheet had lit it
+/// by itself, that is the next one, and only once one sees it.
 #[test]
 fn when_the_first_line_goes_enter_opens_no_other_in_its_place() {
-    let mut s = Screen::with(|data| {
-        ["one", "two"].iter().for_each(|it| std::fs::create_dir_all(data.join("disk").join(it)).unwrap());
-    });
-    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
-    let disk = s.folder().join("disk");
-    let [one, _] = ["one", "two"].map(|it| crate::talk::projects::of(&mut s.window.nova, &disk.join(it)));
-    super::begin_in(&mut s.window.nova, one);
-    s.run(200.0);
-    s.say("say Hello");
-    s.until("an answer", |s| s.says(".answer").contains("Hello"));
-    opens_a_folder(&mut s);
-    s.until("both", |s| folders(s).len() == 3);
-    assert_eq!(s.says(".folder-row.on .folder-name"), "one");
-    let tabs = s.window.nova.desk.tabs().len();
-    s.window.nova.act(|d| d.close_project(one, true));
-    s.until("it is gone", |s| folders(s)[0] == "two");
-    assert!(s.all(".folder-row.on").is_empty());
-    s.key(Key::Enter, Modifiers::default());
-    s.run(200.0);
-    assert_eq!((s.window.nova.desk.tabs().len(), s.all(".sheet:not(.bye) .folders").len()), (tabs, 1));
-    s.key(Key::Down, Modifiers::default());
-    assert_eq!(s.says(".folder-row.on .folder-name"), "two");
+    for by_key in [true, false] {
+        let mut s = Screen::with(|data| {
+            ["one", "two"].iter().for_each(|it| std::fs::create_dir_all(data.join("disk").join(it)).unwrap());
+        });
+        s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+        let disk = s.folder().join("disk");
+        let [one, _] = ["one", "two"].map(|it| crate::talk::projects::of(&mut s.window.nova, &disk.join(it)));
+        super::begin_in(&mut s.window.nova, one);
+        s.run(200.0);
+        s.say("say Hello");
+        s.until("an answer", |s| s.says(".answer").contains("Hello"));
+        opens_a_folder(&mut s);
+        s.until("both", |s| folders(s).len() == 3);
+        if by_key {
+            s.key(Key::Down, Modifiers::default());
+            s.key(Key::Up, Modifiers::default());
+        }
+        assert_eq!(s.says(".folder-row.on .folder-name"), "one");
+        let tabs = s.window.nova.desk.tabs().len();
+        s.window.nova.act(|d| d.close_project(one, true));
+        // The hand was on its way to the line that was still lit.
+        s.key(Key::Enter, Modifiers::default());
+        s.until("it is gone", |s| folders(s)[0] == "two");
+        let still = |s: &Screen| (s.window.nova.desk.tabs().len(), s.all(".sheet:not(.bye) .folders").len());
+        assert_eq!(still(&s), (tabs, 1));
+        if by_key {
+            assert!(s.all(".folder-row.on").is_empty());
+            s.key(Key::Enter, Modifiers::default());
+            s.run(200.0);
+            assert_eq!(still(&s), (tabs, 1));
+            s.key(Key::Down, Modifiers::default());
+        }
+        assert_eq!(s.says(".folder-row.on .folder-name"), "two");
+        s.key(Key::Enter, Modifiers::default());
+        s.until("a session there", |s| {
+            s.window.nova.here().is_some_and(|it| s.window.nova.desk.paper(it).project == Some("two"))
+        });
+    }
 }
 
 #[test]

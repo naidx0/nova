@@ -984,7 +984,7 @@ fn dismiss_remains_reachable_in_a_split_with_a_running_command_and_a_long_title(
     let field = format!("#{}", box_id(home));
     shop.press(&field);
     shop.s.say("run npm run build\nwait");
-    shop.s.until("the next turn", |s| s.says(".talk-says").contains("npm run build"));
+    shop.s.until("the next turn", |s| s.says(".told-now:not(.bye)").contains("Building it"));
     // Below the split breakpoint the new pane takes the place of the talk.
     shop.s.press(".side-turns");
     shop.s.window.ui.set_viewport(900.0, 710.0, 1.0);
@@ -997,7 +997,7 @@ fn dismiss_remains_reachable_in_a_split_with_a_running_command_and_a_long_title(
     assert!(shop.s.rect(says)[2] >= 52.0, "the offer obscures what is running: {:?}", shop.s.rect(says));
     shop.press(&dismiss);
     assert!(!shop.there(".step-now, .plan-starts") && shop.plan().waits());
-    assert!(shop.s.says(".talk-says").contains("npm run build"), "dismissing should never stop a turn");
+    assert!(shop.s.says(".told-now:not(.bye)").contains("Building it"), "dismissing should never stop a turn");
 }
 
 #[test]

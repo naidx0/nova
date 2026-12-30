@@ -562,6 +562,8 @@ impl Window {
 pub fn window_of(host: &Host) -> Option<isize> {
     #[cfg(windows)]
     return Some(host.hwnd().get());
+    #[cfg(target_os = "linux")]
+    return Some(host).and(None);
     #[cfg(target_os = "macos")]
     nova_pages::window_of(host.metal_layer())
 }
@@ -914,7 +916,7 @@ impl Doc for Window {
         if self.nova.small {
             return over::BACKDROP;
         }
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         return crate::pages::backdrop(&self.nova);
         #[cfg(target_os = "macos")]
         crate::pages::backdrop()

@@ -336,16 +336,31 @@ fn the_list_goes_only_when_the_talk_covers_it() {
     assert_eq!(shows(&s), 0.0);
 }
 
+/// Later than all that the engine says of them itself.
+const LATER: u64 = 1 << 40;
+
 /// What one began to write to one comes back with it. Who begins, asks or ends meanwhile takes nobody's place.
 #[test]
 fn half_typed_words_come_back_with_their_helper() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1600.0, 900.0, 1.0);
-    let (_, who) = parts(&mut s, 5);
+    // The engine knows all of them. What one types to somebody whom it does not know is gone soon, as with a session that
+    // was deleted elsewhere.
+    let all: String = (1..=5).map(|n| start(&format!("Part {n}"), "wait")).collect();
+    s.say(&format!("{all}say They are at it."));
+    let of = thing(&s);
+    s.until("all are there", |s| s.window.nova.desk.helpers_of(of).len() == 5 && s.says(".answer").contains("at it."));
+    super::sees(&mut s.window.nova, of);
+    s.run(400.0);
+    let id = |n: usize| {
+        let mut all = s.window.nova.desk.things().filter(|it| it.from == Some(of));
+        all.find(|it| it.name == format!("Part {n}")).unwrap().id
+    };
+    let who: Vec<_> = (1..=5).map(id).collect();
     chooses(&mut s, "Part 2");
     s.types("The bl");
-    turns(&mut s, &who[..2], 700, done);
-    turns(&mut s, &who[4..], 701, |it| it.mark = Mark::Asks);
+    turns(&mut s, &who[..2], LATER, done);
+    turns(&mut s, &who[4..], LATER + 1, |it| it.mark = Mark::Asks);
     s.run(300.0);
     assert_eq!((here(&s), field(&s, who[1])), ("Part 2".into(), "The bl".into()));
     s.press(".helpers-back");

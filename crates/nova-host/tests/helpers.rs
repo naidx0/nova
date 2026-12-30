@@ -801,6 +801,43 @@ async fn what_runs_behind_goes_on_after_the_turn_and_says_its_end() {
     w.assert_closed(it);
 }
 
+/// The end of a command is written where it began, and is no entry of its own: between two turns, and in the middle of the next.
+#[tokio::test]
+async fn what_ends_behind_its_turn_changes_in_its_place() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "start both").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let both = ["serve", "watch"].map(|it| Call { behind: true, ..runs(Tool::Run, it) });
+    for it in &both {
+        call(&p, &it.target, it).await;
+    }
+    p.words("w", "They run.").await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    let places = |w: &Window| -> Vec<_> {
+        w.all(thing).filter(|i| matches!(i.body, Body::Call(_))).map(|i| (i.n, i.id, i.run, i.at)).collect()
+    };
+    let states = |w: &Window| calls(w, thing).iter().map(|it| it.state).collect::<Vec<_>>();
+    let (began, whole) = (places(&w), w.all(thing).count());
+    use CallState::{Done, Running};
+    assert_eq!((began.len(), states(&w)), (2, vec![Running; 2]));
+    call(&p, "serve", &done(&both[0], "stopped by itself")).await;
+    w.until("the first end", |w| states(w) == [Done, Running]).await;
+    assert_eq!((places(&w), w.all(thing).count()), (began.clone(), whole), "between two turns");
+    w.say(thing, "and now?").await;
+    let key = p.begin().await;
+    call(&p, "watch", &done(&both[1], "")).await;
+    w.until("the second end", |w| states(w) == [Done; 2]).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    assert_eq!(places(&w), began, "in the middle of the next");
+}
+
 /// Nothing looks as if it still went on when its program is gone, or the host was killed under it.
 #[tokio::test]
 async fn with_the_program_or_the_host_everything_behind_ends() {
