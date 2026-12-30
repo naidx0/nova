@@ -1,6 +1,6 @@
 //! Only this computer's window can ask its engine to pair. The remote stream never enters this listener.
 use crate::{
-    Device, Door, EndpointId, Identity, Invitation, KeyStore, Peer, RelayMode, Road, SystemStore,
+    Device, Door, EndpointId, Identity, Invitation, Invited, KeyStore, Peer, RelayMode, Road, SystemStore,
     dial::{JOIN_LIMIT, parse},
     exchange::refused,
     wire::gone,
@@ -44,6 +44,7 @@ enum Ask {
     Connect(EndpointId),
     InviteThread(ThingId),
     Guests,
+    Invited,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -57,6 +58,7 @@ enum Answer {
     Guests(Vec<(EndpointId, ThingId)>),
     /// Its key lies where only the person can open it.
     Closed,
+    Invited(Invited),
 }
 
 async fn send(stream: &mut dyn Stream, message: impl Serialize) -> io::Result<()> {
@@ -121,6 +123,12 @@ impl Control {
     async fn offer(&self, request: Ask) -> io::Result<Invitation> {
         let (Answer::Invitation(link, digits), _) = self.ask(request).await? else { return Err(refused(())) };
         Ok(Invitation { link, digits })
+    }
+
+    /// What became of the last code. Whoever shows one asks this, as the computer that used it may be known already.
+    pub async fn invited(&self) -> io::Result<Invited> {
+        let (Answer::Invited(it), _) = self.ask(Ask::Invited).await? else { return Err(refused(())) };
+        Ok(it)
     }
 
     pub async fn cancel(&self) -> io::Result<()> {
@@ -351,6 +359,8 @@ impl Service {
                 .await?;
                 Answer::Invitation(offer.link, offer.digits)
             }
+            Ask::Invited if !self.known()? => Answer::Invited(Invited::Gone),
+            Ask::Invited => Answer::Invited(self.get().await?.invited()?),
             Ask::List if !self.known()? => Answer::List(vec![]),
             Ask::List => Answer::List(self.get().await?.devices()?),
             Ask::Guests if !self.known()? => Answer::Guests(vec![]),

@@ -18,7 +18,7 @@ mod access;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
-pub use access::{DEVICE_CODE, Invitation, Path, ROOM_CODE};
+pub use access::{DEVICE_CODE, Invitation, Invited, Path, ROOM_CODE};
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{Device, Door, Road};
 #[cfg(not(target_arch = "wasm32"))]

@@ -3,12 +3,15 @@
 //! person's own computer. It is good once, for ten minutes and three tries.
 
 use crate::{Nova, Said, keys, start::name, talk};
-use nova_road::{Control, EndpointId, Peer};
+use nova_road::{Control, EndpointId, Invited, Peer};
 use std::{process::ExitCode, time::Duration};
 use tokio::time::{Instant, sleep};
 
 /// As long as a code is good.
 const GOOD: Duration = Duration::from_secs(600);
+
+/// A last try can be right and just be under way.
+const LAST: Duration = Duration::from_secs(5);
 
 /// So much of a key is enough to tell computers apart.
 const SHORT: usize = 8;
@@ -31,7 +34,6 @@ pub fn pair(nova: &Nova) -> Said<ExitCode> {
     }
     talk::run(async {
         let wrong = |e: std::io::Error| e.to_string();
-        let before = incoming(control.devices().await.map_err(wrong)?);
         let code = control.invite().await.map_err(wrong)?;
         println!("In Nova on your own computer, open Connections and choose \"I have a link\".\n");
         println!("The link:        {}", code.link());
@@ -41,32 +43,34 @@ pub fn pair(nova: &Nova) -> Said<ExitCode> {
         );
         println!("This waits until it is done. Ctrl C takes them back.");
         drop(code);
-        let until = Instant::now() + GOOD;
+        let (until, mut spent) = (Instant::now() + GOOD, None);
         let comes = async {
             while Instant::now() < until {
                 sleep(Duration::from_millis(300)).await;
-                // The engine can change in the middle of it. Then the code is gone with it.
-                let now = incoming(control.devices().await.map_err(wrong)?);
-                if let Some(new) = now.iter().find(|it| !before.contains(it)) {
-                    return Ok(Some(*new));
+                match control
+                    .invited()
+                    .await
+                    .map_err(|_| "Nova does not answer any more, and the code is gone with it.")?
+                {
+                    Invited::Used(_) => return Ok(()),
+                    Invited::Open => {}
+                    Invited::Spent if spent.get_or_insert_with(Instant::now).elapsed() < LAST => {}
+                    Invited::Spent => {
+                        return Err("The six digits were wrong three times, so the code is not good any more.");
+                    }
+                    Invited::Gone => break,
                 }
             }
-            Ok(None)
+            Err("Nobody used the code, and it is not good any more.")
         };
-        let came: Said<Option<EndpointId>> = tokio::select! {
-            came = comes => came,
+        let came = tokio::select! {
+            came = comes => came.map_err(|why| format!("{why} For a new one: {} pair", name(nova))),
             _ = tokio::signal::ctrl_c() => Err("The code was taken back.".into()),
         };
         let _ = control.cancel().await;
-        match came? {
-            Some(_) => {
-                println!("\nConnected. Start a session there and choose this computer for it.");
-                Ok(ExitCode::SUCCESS)
-            }
-            None => {
-                Err(format!("Nobody used the code, and it is not good any more. For a new one: {} pair", name(nova)))
-            }
-        }
+        came?;
+        println!("\nConnected. Start a session there and choose this computer for it.");
+        Ok(ExitCode::SUCCESS)
     })?
 }
 
