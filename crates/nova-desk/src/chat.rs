@@ -19,6 +19,7 @@ use nova_model::{
     NOT_ENDED, Plan, Sent, Since, ThingId, Tool, What, Who, Why, plain_line,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// What of an item a row shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -389,6 +390,8 @@ pub(crate) struct Chat {
     /// What the person opened: a step, or what was put away, by any item of it.
     unfolded: HashSet<RowId>,
     tick: u32,
+    /// Another one for each talk that was ever opened here, also for the same one.
+    pub(crate) born: u32,
     splices: Vec<Splice>,
 }
 
@@ -594,7 +597,8 @@ const MOMENT: Ms = 10_000;
 
 impl Chat {
     pub fn new(thing: ThingId, nova: bool) -> Self {
-        Self { thing, nova, stands: u64::MAX, ..Self::default() }
+        static BORN: AtomicU32 = AtomicU32::new(1);
+        Self { thing, nova, stands: u64::MAX, born: BORN.fetch_add(1, Ordering::Relaxed), ..Self::default() }
     }
 
     pub fn loaded(&self) -> bool {

@@ -12,9 +12,12 @@ use nova_model::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 #[path = "inbox.rs"]
 mod inbox;
+#[path = "picture.rs"]
+mod picture;
 #[path = "prints.rs"]
 mod prints;
 #[path = "reading.rs"]
@@ -23,7 +26,19 @@ mod reading;
 mod small;
 #[path = "talk.rs"]
 mod talk;
-pub use {inbox::Inbox, prints::Prints, reading::Reading, small::Small};
+pub use {
+    inbox::Inbox,
+    picture::{Picture, Pictures, news},
+    prints::Prints,
+    reading::Reading,
+    small::Small,
+};
+
+#[cfg(test)]
+thread_local! {
+    /// How many sessions and how many rows of a talk were made for the page so far.
+    pub static MADE: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -540,6 +555,8 @@ fn left(desk: &Desk, line: &Left) -> Option<Value> {
 
 fn thread(desk: &Desk, id: ThingId) -> Option<Value> {
     let view = thread_view(desk, id)?;
+    #[cfg(test)]
+    MADE.set((MADE.get().0 + 1, MADE.get().1));
     let look = desk.look(view);
     let (entry, thing) = (desk.entry(id), desk.thing(id));
     let sign = if desk.waits(id) { Sign::NeedsYou } else { look.sign };
@@ -867,7 +884,8 @@ fn also(desk: &Desk, id: ThingId) -> Option<Value> {
     )
 }
 
-pub fn view(desk: &Desk) -> Value {
+/// All that the page shows, with what is the same as in the last one taken from there.
+pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
     let computers = desk.computers();
     let reach = match computers.first().map(|computer| computer.reach) {
         Some(Reach::Here) => "Here",
@@ -885,30 +903,17 @@ pub fn view(desk: &Desk) -> Value {
         names.extend(r.guests.iter().map(|g| json!({"name":g.who.name, "me":r.me==Some(g.who.id), "role":g.may})));
         names
     });
-    let tabs = desk.tabs();
-    let open = tabs.iter().filter_map(|tab| tab.main.thing());
-    let mut seen = std::collections::HashSet::new();
-    // A helper has no line in the list, but its page has its name.
-    let threads =
-        open.chain(desk.threads().iter().chain(desk.settled()).copied()).chain(current).filter(|id| seen.insert(*id));
-    let threads: Vec<_> = threads.filter_map(|id| thread(desk, id)).collect();
+    let (threads, settled) = last.threads(desk);
     let (around, helps) = (current.map(|id| desk.around(id)), current.and_then(|id| helping(desk, id)));
-    let rows: Vec<_> = current
-        .into_iter()
-        .flat_map(|id| {
-            let rows = (0..desk.rows(id)).filter_map(move |i| talk::row(desk, id, allowed, i));
-            rows.chain(talk::waits(desk, id))
-        })
-        .collect();
-    json!({
+    let rows = current.map(|id| last.rows(desk, id, allowed)).unwrap_or_default();
+    let rest = json!({
         "computer":computers.first().map(|c|c.name), "status":computers.first().map(|c|&c.words),
         "owner":owner, "room":room, "people":people, "guest":guest,
         "unsent":guest && current.is_some_and(|id|unsent(desk,id)),
         "model":current.filter(|id|owner && !inside(desk, *id)).map(|id| desk.pick_words(id)),
         "routines":desk.nova().map(|_|desk.routines().into_iter().map(routine).collect::<Vec<_>>()),
-        "reach":reach, "threads":threads, "left":desk.left().iter().filter_map(|line|left(desk,line)).collect::<Vec<_>>(),
-        "settled":desk.put_by().into_iter().filter(|id| desk.thing(*id).is_some_and(|it| it.settled && matches!(it.kind, Kind::Thread { .. }))).collect::<Vec<_>>(),
-        "current":current, "rows":rows, "helper":current.and_then(|id| helper(desk, id)),
+        "reach":reach, "left":desk.left().iter().filter_map(|line|left(desk,line)).collect::<Vec<_>>(),
+        "current":current, "helper":current.and_then(|id| helper(desk, id)),
         "running":current.and_then(|id|desk.thing(id)).is_some_and(|t|if t.inside { desk.stops_helper(t.id).is_some() } else { matches!(t.mark, Mark::Working{..} | Mark::Asks) }),
         "draft":current.map(|id|desk.paper(id).text).unwrap_or(""),
         "away":current.filter(|_| owner).and_then(|id| desk.settled_by(id)).map(|(back, name)| json!({"back":back, "is":words::SETTLED, "says":words::put_away(name)})),
@@ -923,7 +928,21 @@ pub fn view(desk: &Desk) -> Value {
         "letters":current.and_then(|id| letters(desk, id)),
         "older":around.as_ref().is_some_and(|a|a.older),
         "memory":around.and_then(|a|a.memory).map(|it|(it.used,it.all)).filter(|&(_,total)|owner && total>0),
-    })
+    });
+    let Value::Object(rest) = rest else { unreachable!("an object is made above") };
+    Picture { rest, threads, settled, rows }
+}
+
+/// Those that the page shows as put away, the last one first.
+fn settled(desk: &Desk) -> Value {
+    let is = |id: &ThingId| desk.thing(*id).is_some_and(|it| it.settled && matches!(it.kind, Kind::Thread { .. }));
+    json!(desk.put_by().into_iter().filter(is).collect::<Vec<_>>())
+}
+
+/// All of it made from nothing.
+#[cfg(test)]
+pub fn view(desk: &Desk) -> Value {
+    picture(desk, &mut Pictures::default()).whole()
 }
 
 // A small reading copy, never fed to the desk. A guest has no main agent, hence no copy.
@@ -968,37 +987,15 @@ fn capture(desk: &Desk, owner: ThingId, thread: ThingId) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// What the page has to hear: every part that is another one than it has, and of a talk only the rows between those that
-/// are the same. What an agent wrote is made into a page here, so that nothing is made twice.
-pub fn news(shown: &mut Value, view: Value) -> Value {
-    let was = std::mem::replace(shown, view);
-    let new =
-        shown.as_object().into_iter().flatten().filter(|(key, value)| was[key.as_str()] != **value || was.is_null());
-    let mut new: serde_json::Map<_, _> = new.map(|(key, value)| (key.clone(), value.clone())).collect();
-    if let Some(Value::Array(rows)) = new.get_mut("rows") {
-        let old = was["rows"].as_array().map_or(&[][..], |all| all);
-        let same = |(a, b): &(&Value, &Value)| a == b;
-        let from = rows.iter().zip(old).take_while(same).count();
-        let end = rows[from..].iter().rev().zip(old[from..].iter().rev()).take_while(same).count();
-        let mut fresh: Vec<_> = rows.drain(from..rows.len() - end).collect();
-        for row in fresh.iter_mut().filter(|row| row["md"] == true) {
-            row["html"] = json!(talk::read(row["text"].as_str().unwrap_or_default(), row["live"] == true));
-            row["text"].take();
-        }
-        new["rows"] = json!({"from":from, "gone":old.len() - from - end, "fresh":fresh});
-    }
-    Value::Object(new)
-}
-
 /// The copy holds what was said and is finished, also while the agent works on. Never combine it with a received page.
-pub fn with_saved(desk: &Desk, saved: &mut Vec<u8>) -> (Value, bool) {
-    let mut screen = view(desk);
+pub fn with_saved(desk: &Desk, last: &mut Pictures, saved: &mut Vec<u8>) -> (Picture, bool) {
+    let mut screen = picture(desk, last);
     let View::Thing(thread) = desk.front() else {
         return (screen, false);
     };
     let Some(owner) = desk.nova() else { return (screen, false) };
     if desk.around(thread).loaded {
-        if screen["reach"] == "Here"
+        if screen.rest["reach"] == "Here"
             && let Some(bytes) = capture(desk, owner, thread)
             && bytes != *saved
         {
@@ -1009,26 +1006,29 @@ pub fn with_saved(desk: &Desk, saved: &mut Vec<u8>) -> (Value, bool) {
         && who == owner
         && which == thread
         && !lines.is_empty()
-        && (screen["reach"] != "Here" || desk.thing(thread).is_some())
+        && (screen.rest["reach"] != "Here" || desk.thing(thread).is_some())
     {
         // A hard close can leave the saved list one thread behind the tab.
-        if desk.thing(thread).is_none()
-            && let Some(threads) = screen["threads"].as_array_mut()
-        {
-            threads.insert(0, json!({"id":thread, "name":name, "state":"idle", "line":"Saved messages"}));
+        if desk.thing(thread).is_none() {
+            let line = json!({"id":thread, "name":name, "state":"idle", "line":"Saved messages"});
+            Rc::make_mut(&mut screen.threads).insert(0, Rc::new(line));
         }
         // An outbox can already contain words, including a send that raced the previous shutdown.
         let known: std::collections::HashSet<_> = desk.talk(thread).map(|row| row.id.item).collect();
-        let copy = lines.into_iter().filter(|(id, ..)| !known.contains(id)).map(|(id, mine, by, text)| {
-            json!({"id":id, "text":text, "by":mine.then_some("you"), "from":by, "md":!mine && by.is_none()})
-        });
-        if let Some(rows) = screen["rows"].as_array_mut() {
-            rows.splice(..0, copy);
+        let copy: Vec<_> = lines
+            .into_iter()
+            .filter(|(id, ..)| !known.contains(id))
+            .map(|(id, mine, by, text)| {
+                Rc::new(
+                    json!({"id":id, "text":text, "by":mine.then_some("you"), "from":by, "md":!mine && by.is_none()}),
+                )
+            })
+            .collect();
+        screen.rows.splice(..0, copy);
+        if screen.rest["reach"] == "Here" {
+            screen.rest["reach"] = json!("Connecting");
         }
-        if screen["reach"] == "Here" {
-            screen["reach"] = json!("Connecting");
-        }
-        screen["saved"] = json!(true);
+        screen.rest.insert("saved".into(), json!(true));
     }
     (screen, false)
 }
@@ -1065,14 +1065,14 @@ mod tests {
 
     #[test]
     fn only_what_changed_goes_to_the_page() {
-        let mut shown = Value::Null;
+        let mut shown = None;
         let row = |id: u8, text: &str| json!({"id":id, "md":true, "live":true, "text":text});
-        let view = |rows: Vec<Value>, draft: &str| json!({"draft":draft, "rows":rows, "plan":null});
-        let all = news(&mut shown, view(vec![row(1, "One"), row(2, "Two **is**")], ""));
-        assert_eq!(all.as_object().unwrap().len(), 3, "all of it the first time, also what is nothing: {all}");
+        let view = |rows: Vec<Value>, draft: &str| Picture::of(json!({"draft":draft, "rows":rows, "plan":null}));
+        let all = news(&mut shown, view(vec![row(1, "One"), row(2, "Two **is**")], ""), true);
+        assert_eq!(all.as_object().unwrap().len(), 5, "all of it the first time, also what is nothing: {all}");
         assert_eq!(all["rows"]["fresh"][0]["html"], json!(["<p>One</p>\n"]));
         assert_eq!(all["rows"]["fresh"][0]["text"], Value::Null, "once, and not as its signs too");
-        let mut next = |rows, draft| news(&mut shown, view(rows, draft));
+        let mut next = |rows, draft| news(&mut shown, view(rows, draft), true);
         assert_eq!(next(vec![row(1, "One"), row(2, "Two **is**")], ""), json!({}));
         let grown = next(vec![row(1, "One"), row(2, "Two **is** more")], "");
         assert_eq!((&grown["rows"]["from"], &grown["rows"]["gone"]), (&json!(1), &json!(1)));
