@@ -7615,8 +7615,10 @@ fn a_star_puts_a_model_on_top() {
     let (name, star) = (s.window.ui.text_content(last), *s.all(".model-star").last().unwrap());
     s.press_with(star, PointerButton::Primary);
     s.run(100.0);
-    assert_eq!(s.window.ui.text_content(s.all(".models-of")[0]), "Favourites");
+    // Over them only who answers now, which stays there whatever has a star.
+    assert_eq!(s.each(".models-of")[..2], ["Now", "Favourites"]);
     assert_eq!(s.window.ui.text_content(s.all(".model-one")[0]), name);
+    assert!(s.window.ui.has_class(s.all(".model-row:not(.models-is) .model-star")[0], "on"));
 }
 
 #[test]
