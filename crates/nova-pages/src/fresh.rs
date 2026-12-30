@@ -17,6 +17,11 @@ const LONG: Duration = Duration::from_secs(10 * 60);
 /// Where a browser puts what somebody saves, as this system says. A person can have it on another disk. Nothing where the
 /// system does not say.
 pub fn folder() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return crate::win::programs::downloads();
+    #[cfg(target_os = "macos")]
+    return crate::mac::files::downloads();
+    #[cfg(not(any(windows, target_os = "macos")))]
     None
 }
 

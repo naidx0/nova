@@ -1,4 +1,5 @@
-//! Where a browser is, as Windows itself starts it by its name, and the sign that lies in its program.
+//! Where a browser is, as Windows itself starts it by its name, the sign that lies in its program, and the folder that it
+//! saves into.
 
 use std::path::{Path, PathBuf};
 
@@ -6,12 +7,26 @@ use windows::Win32::Foundation::{ERROR_SUCCESS, SIZE};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits,
 };
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
-use windows::Win32::UI::Shell::{ExtractIconExW, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY};
+use windows::Win32::UI::Shell::{
+    ExtractIconExW, FOLDERID_Downloads, IShellItemImageFactory, KF_FLAG_DONT_VERIFY, SHCreateItemFromParsingName,
+    SHGetKnownFolderPath, SIIGBF_ICONONLY,
+};
 use windows::core::{HSTRING, PCWSTR};
 
 use crate::programs::Sign;
+
+/// Also one that the person has put on another disk.
+pub fn downloads() -> Option<PathBuf> {
+    // SAFETY: the words are read before they are given back, once.
+    unsafe {
+        let says = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DONT_VERIFY, None).ok()?;
+        let folder = says.to_hstring().to_os_string();
+        CoTaskMemFree(Some(says.as_ptr().cast()));
+        Some(folder.into())
+    }
+}
 
 pub fn place(browser: &str) -> Option<PathBuf> {
     let program = match browser {
