@@ -144,7 +144,7 @@ fn the_list_says_where_they_ran_once_or_in_each_line() {
         (s.all(".helpers-where").len(), says(&s)),
         (0, ["DESKTOP", "MacBook Pro", "Not known"].map(String::from).into())
     );
-    for wide in [1600.0, 860.0, 480.0] {
+    for wide in [1600.0, 860.0, 480.0, 440.0, 400.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(400.0);
         s.still(&format!("where-each-{wide}"));
@@ -618,7 +618,12 @@ fn pictures_of_those_who_help() {
                 };
             });
         }
-        for ground in [Ground::Night, Ground::Ultra, Ground::Black] {
+        // One ran elsewhere and was switched, and of one nobody knows it.
+        turns(&mut s, &who[1..2], 1100, |it| {
+            it.ran = vec![ran("DESKTOP", "claude-opus-5-6"), ran("DESKTOP", "claude-sonnet-5-6")];
+        });
+        turns(&mut s, &who[2..3], 1101, |it| (it.mark, it.ran) = (Mark::Seen, vec![]));
+        for ground in Ground::ALL {
             crate::looks_tests::wears(&mut s, ground);
             let look = ground.key();
             for (wide, high) in [(1440.0, 900.0), (860.0, 800.0), (480.0, 800.0)] {

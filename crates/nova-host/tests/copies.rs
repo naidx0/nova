@@ -107,6 +107,28 @@ async fn three_helpers_write_the_same_line_at_once_and_each_result_is_whole() {
     assert_eq!(shop.git(&["branch", "--list"]).lines().count(), 1, "nothing new among the branches");
 }
 
+/// Where each really ran, also when its copy is long gone and after the engine was killed.
+#[tokio::test]
+async fn one_in_a_copy_and_one_in_the_project_each_say_in_which_folder_they_ran() {
+    let mut shop = Shop::open().await;
+    let start = [helper("One", "say ready"), tool("start", json!({"name": "Two", "words": "say ready"}))];
+    shop.w.say(shop.home, &start.join("\n")).await;
+    let ids = [shop.named("One").await, shop.named("Two").await];
+    for id in ids {
+        shop.w.ended(id, 1).await;
+    }
+    shop.only(0).await;
+    shop.kill().await;
+    for (id, folder) in ids.into_iter().zip([shop.copy(ids[0]), shop.at("")]) {
+        let ran = &shop.w.thing(id).ran;
+        assert_eq!(ran.len(), 1, "{ran:?}");
+        assert_eq!(
+            PathBuf::from(&ran[0].folder).components().collect::<PathBuf>(),
+            folder.components().collect::<PathBuf>()
+        );
+    }
+}
+
 impl Shop {
     fn copied(&self, of: ThingId) -> &Copied {
         self.w.thing(of).copy.as_ref().unwrap()
