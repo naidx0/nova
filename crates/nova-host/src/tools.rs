@@ -4164,7 +4164,7 @@ fn bring(w: &mut Write, thing: ThingId, all: Vec<(Wait, Option<Answered>)>) -> R
         w.end_wait(wait.id)?;
     }
     if copies {
-        texts.push("What they changed lies in their copies. The tool say with take: true, to: all brings all of it into the project.".into());
+        texts.push(nova_model::IN_COPIES.into());
     }
     let item = ItemId::new();
     let goes_away = crate::jobs::goes_away(w, thing)?;

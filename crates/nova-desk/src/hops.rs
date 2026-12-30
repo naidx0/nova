@@ -106,6 +106,12 @@ pub(crate) fn others(item: &Item) -> Vec<ThingId> {
     }
 }
 
+/// The questions that this item brings the answers to.
+pub(crate) fn answers(item: &Item) -> impl Iterator<Item = ItemId> {
+    let all = if let Body::Said(said) = &item.body { &said.answers[..] } else { &[] };
+    all.iter().map(|it| it.to)
+}
+
 /// The messages with this other one that the item is, each with all of its words, as far as they are here.
 fn letters<'a>(item: &'a Item, other: ThingId) -> Vec<(Passed<'a>, &'a str)> {
     let me = item.thing;
@@ -163,13 +169,11 @@ fn words_of<'a>(item: &'a Item, of: &nova_model::Answered) -> &'a str {
         from = at + name.len();
     }
     let Some(at) = begins.iter().position(|it| it.0 == of.to) else { return whole };
-    let its = &text[begins[at].1..begins.get(at + 1).map_or(text.len(), |it| it.1)];
-    let (first, rest) = its.split_once('\n').unwrap_or((its, ""));
-    if first.ends_with(':') {
-        return rest.trim();
-    }
-    // It said nothing, or why there is no answer.
-    first.rsplit_once("\" ").map_or(its, |it| it.1).trim()
+    let its = text[begins[at].1..begins.get(at + 1).map_or(text.len(), |it| it.1)].trim_end();
+    let its = its.strip_suffix(nova_model::IN_COPIES).unwrap_or(its);
+    // Without its name, which stands beside it. That it did not simply end well is a part of what came back.
+    let its = its.splitn(3, '"').nth(2).unwrap_or(its).trim_start_matches(':').trim();
+    its.strip_prefix("is done. It says:").map_or(its, str::trim)
 }
 
 /// What this talk and another session said to each other in one turn: one row, however much it is.
@@ -188,7 +192,13 @@ pub struct Talk<'a> {
 
 impl<'a> Talk<'a> {
     /// `items`: those that have a message with the other one, the oldest first.
-    pub(crate) fn of(other: ThingId, items: &[&'a Item], open: bool) -> Option<Self> {
+    /// `answered`: whether the answer to a question is in the talk already, also in a later turn.
+    pub(crate) fn of(
+        other: ThingId,
+        items: &[&'a Item],
+        open: bool,
+        answered: impl Fn(ItemId) -> bool,
+    ) -> Option<Self> {
         let mut newest = items.last().and_then(|it| letters(it, other).pop())?.0;
         // An answer does not say what the one was called that is gone since, and the question before it does.
         let name = items.iter().rev().flat_map(|it| letters(it, other)).map(|it| it.0.name).find(|it| !it.is_empty());
@@ -197,8 +207,7 @@ impl<'a> Talk<'a> {
         named(&mut newest);
         let many = items.iter().map(|it| others(it).iter().filter(|it| **it == other).count()).sum();
         let all = || items.iter().flat_map(|it| letters(it, other)).map(|it| it.0);
-        let answered: HashSet<ItemId> = all().filter(|it| it.answer).map(|it| it.id).collect();
-        let waits = all().filter(|it| it.is == Arrived::Waits && !answered.contains(&it.id)).last();
+        let waits = all().rfind(|it| it.is == Arrived::Waits && !answered(it.id));
         Some(Self {
             other,
             newest,

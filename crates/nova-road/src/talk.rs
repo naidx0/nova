@@ -84,10 +84,17 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
                 }
                 line
             };
-            let whole = |(it, whole): &(nova_desk::Passed, &str)| {
-                if whole.is_empty() { it.line.to_string() } else { whole.trim().to_owned() }
+            let said: Vec<_> = all.iter().flat_map(|it| &it.all).collect();
+            let whole = |(it, whole): &&(nova_desk::Passed, &str)| {
+                let says = if whole.is_empty() { &*it.line } else { whole.trim() };
+                // Of several it says whose each is.
+                match it.from == thread {
+                    _ if said.len() == 1 => says.to_owned(),
+                    true => format!("This session\n{says}"),
+                    false => format!("{}\n{says}", desk.name_then(it.from, it.name)),
+                }
             };
-            let out = open.then(|| all.iter().flat_map(|it| &it.all).map(whole).collect::<Vec<_>>().join("\n\n"));
+            let out = open.then(|| said.iter().map(whole).collect::<Vec<_>>().join("\n\n"));
             json!({"passed":all.iter().map(one).collect::<Vec<_>>(), "out":out, "opens":true, "open":open, "follows":follows})
         }
         Is::Made(ended) => json!({"made":desk.made(thread, row.id.item, ended).iter().map(|it| {

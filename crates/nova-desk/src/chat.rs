@@ -770,6 +770,13 @@ impl Chat {
         // The question above an answer does not say it any more.
         let above: Vec<_> = dirty.iter().filter_map(|n| self.asked_above(*n)).collect();
         above.into_iter().for_each(|id| self.touch(id));
+        // Nor does the row of a question to another session say that it waits, when the answer begins a later turn.
+        let answered: HashSet<ItemId> = dirty.iter().filter_map(|n| self.at(*n)).flat_map(hops::answers).collect();
+        if !answered.is_empty() {
+            let asks = |i: &&Item| matches!(&i.body, Body::Did(did) if did.said.as_ref().is_some_and(|it| answered.contains(&it.id)));
+            let rows: HashSet<ItemId> = self.items.iter().filter(asks).map(|i| self.told_at(i)).collect();
+            rows.into_iter().for_each(|id| self.touch(id));
+        }
     }
 
     /// Which places changed, and whether work became something else there.
@@ -1339,7 +1346,8 @@ impl Chat {
     /// The rows of the talks with other sessions that begin here. One that has none is seen whole once it was gone to.
     pub(crate) fn talks_at(&self, item: &Item, open: bool) -> Option<Is<'_>> {
         let one = |other: ThingId, places: &[u64]| {
-            Talk::of(other, &places.iter().filter_map(|n| self.at(*n)).collect::<Vec<_>>(), open)
+            let items: Vec<_> = places.iter().filter_map(|n| self.at(*n)).collect();
+            Talk::of(other, &items, open, |it| self.items.iter().rev().any(|i| hops::answers(i).any(|to| to == it)))
         };
         let all: Vec<_> = match self.talks.rows.get(&item.n) {
             Some(all) => all.iter().filter_map(|(other, places)| one(*other, places)).collect(),

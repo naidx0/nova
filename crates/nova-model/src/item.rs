@@ -142,6 +142,10 @@ impl Said {
 /// A note in the talk of an agent whose program made its memory shorter by itself.
 pub const SHORTENED: &str = "The agent has shortened its memory. Of what stands above it knows only a summary now.";
 
+/// The engine adds it to the answers of helpers that worked in copies. It is for the agent, and none of them said it.
+pub const IN_COPIES: &str =
+    "What they changed lies in their copies. The tool say with take: true, to: all brings all of it into the project.";
+
 /// The note in a talk when the program of its agent could not give a message back. The message stays as it was, and comes
 /// again right with this, so that whoever wanted it back knows which one it is.
 pub const NOT_BACK: &str = "Could not take it back.";
