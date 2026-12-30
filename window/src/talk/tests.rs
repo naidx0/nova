@@ -9082,12 +9082,22 @@ fn a_number_that_changes_moves_nothing_beside_it() {
     stands(".session .end .clock", ".session .end", &short.iter().map(|it| &**it).collect::<Vec<_>>());
 }
 
+/// The engine says that it works, and the light is on its way over these words. Until then the line is that of a message on its way, and now and then it is made anew with
+/// the first word of the engine, and its light begins again.
+fn lit(s: &mut Screen) {
+    s.until("it works", |s| s.window.nova.desk.paper(thing(s)).works && !s.all(".talk-says").is_empty());
+    // However long that took, the light is where it is a tenth of a second after its beginning.
+    while !(100.0..120.0).contains(&crate::clock::light(&s.window.ui)) {
+        s.frame();
+    }
+}
+
 /// One light in the talk. It goes on its way whatever the words under it say, as fast over few as over many, and with "less
 /// motion" there is none.
 #[test]
 fn the_light_goes_on_when_the_words_change() {
     let mut s = talk("wait");
-    s.until("it works", |s| !s.all(".talk-says").is_empty());
+    lit(&mut s);
     let glides = |it: &AnimInfo| matches!(&it.kind, AnimKind::Css { name } if name == "at-work");
     let lights = |s: &Screen| {
         let talk = s.all(".talk *");
@@ -9684,7 +9694,7 @@ fn pictures_of_what_an_agent_sees() {
 fn the_light_stops_painting_past_the_words_and_returns_on_time() {
     use stencil_ui::css::Property;
     let mut s = talk("wait");
-    s.until("working", |s| !s.all(".talk-says").is_empty());
+    lit(&mut s);
     let says = s.one(".talk-says");
     let positions = |s: &Screen| s.window.ui.node(says).style().computed.get(Property::BackgroundPosition).clone();
     let first = positions(&s);
