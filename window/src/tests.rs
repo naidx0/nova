@@ -2428,7 +2428,7 @@ fn behind_other_windows_and_at_rest_nothing_wakes_it_and_what_comes_is_drawn() {
     // Its engine says so in real time. Pictures come there only with news and with a look: one after the other would be
     // something that moves.
     let end = Instant::now() + Duration::from_secs(20);
-    while !s.says(".talk-scroll").contains("You stopped it.") || s.window.nova.desk.due().is_some() {
+    while !s.says(".talk-scroll").contains("Stopped after") || s.window.nova.desk.due().is_some() {
         assert!(Instant::now() < end, "the end of it is not drawn: {}", s.text());
         std::thread::sleep(Duration::from_millis(20));
         s.pictures.invalidate();
@@ -2528,7 +2528,7 @@ fn stop_is_one_press_and_the_box_keeps_the_keyboard() {
     s.until("the button stops", |s| s.window.nova.desk.paper(here).stops);
     s.press(".send");
     s.until("it stopped", |s| !s.window.nova.desk.paper(here).stops);
-    s.until("the note", |s| s.says(".talk-scroll").contains("You stopped it."));
+    s.until("the note", |s| s.says(".talk-scroll").contains("Stopped after"));
     let row = s.says(".session");
     assert!(!row.contains("Error") && s.all(".session.wrong").is_empty(), "nothing went wrong: {row}");
     s.types("next");

@@ -412,7 +412,23 @@ impl World {
             }
             Is::Rest { about, open, .. } => format!("Rest {about} {open}"),
             Is::Live { lines, .. } => {
-                format!("Live {:?}", lines.iter().map(|it| (&it.who, &it.says, &it.wrong)).collect::<Vec<_>>())
+                format!(
+                    "Live {:?}",
+                    lines
+                        .iter()
+                        .map(|it| (
+                            &it.who,
+                            it.words(),
+                            &it.wrong,
+                            &it.came,
+                            &it.last,
+                            it.more,
+                            it.times,
+                            it.changes,
+                            &it.open
+                        ))
+                        .collect::<Vec<_>>()
+                )
             }
             Is::Chapter { name, wrong, figure, changes, open, .. } => {
                 format!("Chapter {:?}", (name, wrong, figure, changes, open))

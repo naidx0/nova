@@ -237,7 +237,7 @@ fn no_command_stands_there_as_it_was_typed_until_one_opens_its_line() {
         let many = now.len();
         now.sort();
         now.dedup();
-        assert_eq!((now.len(), many <= 3), (many, true), "after {n} steps two lines say the same: {now:?}");
+        assert_eq!((now.len(), many <= 5), (many, true), "after {n} steps two lines say the same: {now:?}");
     }
     // What it says and what it does begin at one edge.
     let left = |s: &mut Screen, what: &str| s.all(what).into_iter().map(|it| s.rect(it)[0]).collect::<Vec<_>>();

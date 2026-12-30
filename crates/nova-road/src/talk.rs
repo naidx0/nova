@@ -51,7 +51,7 @@ fn stays(row: &Row) -> bool {
         Is::Fold { .. } | Is::Rest { .. } | Is::Live { .. } | Is::Chapter { .. } | Is::Thinks { .. } => true,
         Is::Service { .. } | Is::Change { .. } | Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) => true,
         Is::Passed { .. } | Is::Job { .. } | Is::Made(_) | Is::Plan { .. } | Is::Ask(_) => false,
-        Is::Words { live: true, .. } | Is::Shared(_) | Is::Speaks(_) | Is::End(_) => false,
+        Is::Words { live: true, .. } | Is::Shared(_) | Is::Speaks(_) | Is::End(_) | Is::Over(..) => false,
     }
 }
 
@@ -165,7 +165,8 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
             json!({"line":says, "result":figure, "wrong":wrong, "folds":true, "open":open})
         }
         Is::Live { lines, .. } => {
-            let line = |it: &nova_desk::Now| json!({"says":format!("{} {}", it.who, it.says).trim(), "wrong":it.wrong});
+            let line =
+                |it: &nova_desk::Now| json!({"says":format!("{} {}", it.who, it.words()).trim(), "wrong":it.wrong});
             json!({"now":lines.iter().map(line).collect::<Vec<_>>()})
         }
         // Of those who helped it says how many failed.
@@ -174,6 +175,10 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         }
         Is::Shared(it) => json!({"shared":it.id, "name":it.name, "kind":it.is, "open":it.open}),
         Is::End(words) => json!({"note":words}),
+        Is::Over(end, why) => {
+            let all = [&*end.says, &end.tests, &why];
+            json!({"note":all.into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(". ")})
+        }
         Is::Speaks(who) => json!({"note":desk.speaker(thread, who).name}),
     };
     shown["id"] = json!(name(row.id));

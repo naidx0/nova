@@ -470,7 +470,7 @@ fn nothing_is_asked_for_until_the_pictures_have_a_place() {
     let mut a = of(1, false, false);
     a.reads(2);
     a.s.run(300.0);
-    assert_eq!(a.s.each(".told-now:not(.bye)").len(), 3, "{}", a.s.text());
+    assert_eq!(a.s.each(".told-now:not(.bye)").len(), 4, "{}", a.s.text());
     assert!(far::asked(&a.s.window.nova).is_empty() && a.s.all(".seen-stage").is_empty());
     a.ends();
     assert_eq!(a.gives_all().0, 2);

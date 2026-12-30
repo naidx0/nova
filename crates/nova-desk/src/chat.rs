@@ -10,7 +10,7 @@
 
 use crate::{
     hops::{self, Talk, Talks},
-    row::Is,
+    row::{Close, Is},
     story::{ITEM, Told},
     words::{self, Ends},
 };
@@ -146,6 +146,8 @@ pub struct Command<'a> {
 }
 
 /// So many colours the signs of helpers have.
+/// So many steps are looked at for the one that ended last.
+const SIDE_BY_SIDE: usize = 12;
 const INKS: usize = 10;
 /// A page with fewer letters than this is light.
 const FEW: usize = 40_000;
@@ -448,6 +450,7 @@ pub(crate) struct Chat {
     /// Another one for each talk that was ever opened here, also for the same one.
     pub(crate) born: u32,
     splices: Vec<Splice>,
+    says_more: bool,
 }
 
 /// A thought that is the newest thing in a turn that goes on. `live`: more of it comes.
@@ -460,13 +463,6 @@ pub struct Thinks<'a> {
     pub since: Ms,
     /// The person wants to see all of it.
     pub open: bool,
-}
-
-/// One thing in the stretch of thoughts and steps that goes on.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Piece<'a> {
-    Thought(Thinks<'a>),
-    Step(crate::Now),
 }
 
 /// A line of what was done, and all the items that say the same, the newest last.
@@ -948,9 +944,21 @@ impl Chat {
         match self.made(id) {
             Some(Made::Again(places, _)) => places.clone(),
             Some(Made::Change { places, .. }) => places.clone(),
+            _ if id.part == Part::Live => self.opened_in(id.item).into_iter().collect(),
             None if id.part == Part::Item => self.item(id.item).map(|i| i.n).into_iter().collect(),
             _ => vec![],
         }
+    }
+
+    /// The place of the step whose words stand under this one of the newest lines, once that is open.
+    fn opened_in(&self, item: ItemId) -> Option<u64> {
+        let says = |i: &Item| self.kept.get(i).now.as_ref().map(|it| (it.who.clone(), it.says.clone()));
+        let one = says(self.item(item)?)?;
+        let of = |made: &Made| {
+            let Made::Live { lines, .. } = made else { return None };
+            lines.iter().find(|it| (&it.who, &it.says) == (&one.0, &one.1))?.open.as_ref().map(|it| it.of)
+        };
+        self.made.values().find_map(of).and_then(|id| self.item(id)).map(|i| i.n)
     }
 
     /// So many lines of what this row tells are not here, and whether some of them could not be had.
@@ -1061,6 +1069,21 @@ impl Chat {
             return self.refresh(u64::MAX, u64::MAX, &[], &[id.item]);
         }
         let Some(n) = self.item(id.item).map(|i| i.n) else { return };
+        if id.part == Part::Live {
+            // Its line can stand for others with the same words, and was opened by the name of any of them.
+            let says = |i: &Item| self.kept.get(i).now.as_ref().map(|it| (it.who.clone(), it.says.clone()));
+            let one = self.at(n).and_then(says);
+            let (first, last) = self.whole(n);
+            let same = (first..=last).filter_map(|n| self.at(n)).filter(|i| says(i) == one);
+            let same: Vec<_> = same.map(|i| RowId { item: i.id, part: Part::Live }).collect();
+            let was = self.unfolded.len();
+            same.iter().for_each(|id| _ = self.unfolded.remove(id));
+            if self.unfolded.len() == was {
+                self.unfolded.insert(id);
+                same.iter().for_each(|it| _ = self.refused.remove(&it.item));
+            }
+            return self.refresh(n, n, &[n], &[]);
+        }
         let (first, last) = match id.part {
             Part::Fold => self.away(n).map_or((n, n), |it| (it.first, it.last)),
             Part::Rest
@@ -1301,6 +1324,11 @@ impl Chat {
     /// No row is another one since they were asked for.
     pub fn rows_stand(&self) -> bool {
         self.splices.is_empty()
+    }
+
+    /// A step that runs said more since this was asked last, and nothing else of its row is another.
+    pub fn says_more(&mut self) -> bool {
+        std::mem::take(&mut self.says_more)
     }
 
     pub fn splices(&mut self) -> Vec<Splice> {
@@ -2115,7 +2143,7 @@ impl Chat {
                         words::many(steps().count(), "step", "steps")
                     } else {
                         let more = if self.is_cut(it.first) { words::MORE_BEFORE } else { "" };
-                        words::work((it.first..=it.last).filter_map(|n| self.at(n))) + more
+                        self.sums_up(it) + more
                     };
                     let fold = Made::Fold { took, about, open };
                     new.push(slot(n, HEAD, id.item, Part::Fold, made.get(&id) == Some(&fold)));
@@ -2221,10 +2249,20 @@ impl Chat {
             (None, None) => self.item(id.item).is_some_and(|i| same(i.n)),
             _ => false,
         };
+        let says_more = std::cell::Cell::new(false);
         let rests = self.rests(&mut new, &again, |id, is| {
             // What is said of several is another as soon as one of them is.
             let as_before = |is: &Made| !matches!(is, Made::Again(all, _) if !all.iter().all(|n| same(*n)));
             let stays = is.map_or_else(|| clean(id), |is| made.get(&id) == Some(is) && as_before(is));
+            // It is the same row, and whoever shows it is told so by itself.
+            let more = match (made.get(&id), is) {
+                (Some(Made::Live { lines: was, alone: a }), Some(Made::Live { lines, alone })) if !stays => {
+                    a == alone && crate::deeds::only_say_more(was, lines)
+                }
+                _ => false,
+            };
+            says_more.set(says_more.get() || more);
+            let stays = stays || more;
             before.get(&id).filter(|_| stays).copied().unwrap_or(version)
         });
         now_made.extend(rests);
@@ -2251,6 +2289,7 @@ impl Chat {
         let (gone, more) = (old.len() - start - end, new.len() - start - end);
         // Also when nothing differs: the order of what waits may have.
         self.slots.splice(from..to, new);
+        self.says_more |= says_more.get();
         if gone + more > 0 {
             self.splices.push(Splice { at: from + start, gone, new: more });
         }
@@ -2693,6 +2732,32 @@ impl Chat {
         if ended.took > 0 { ended.took } else { self.turn_began(end.n).map_or(0, |began| end.at - began) }
     }
 
+    /// What it did before its last words, as the line says it that counts steps while it works.
+    fn sums_up(&self, away: &Away) -> String {
+        let all = || (away.first..=away.last).filter_map(|n| self.at(n));
+        let steps: Vec<_> = all().filter(|i| matches!(i.body, Body::Call(_) | Body::Did(_))).collect();
+        if steps.is_empty() {
+            return words::work(all());
+        }
+        let says = crate::deeds::quiet(&steps, false, &self.kept).0;
+        // Where nothing has a name they are not more of anything.
+        let alone = says.starts_with(|c: char| c.is_ascii_digit()) && !says.contains(" and ");
+        let says = if alone { says.replacen(" more step", " step", 1) } else { says };
+        // Of those who helped it says how many failed, unless that was decided.
+        let failed = |i: &&&Item| matches!(&i.body, Body::Call(it) if it.tool == Tool::Agent && it.result != words::ASIDE);
+        let failed = steps.iter().filter(failed).filter(|i| self.wrong.contains(&i.id)).count();
+        if failed > 0 { format!("{says}, {failed} {}", words::FAILED) } else { says }
+    }
+
+    /// How the turn ended that ends here, with what the last run of its tests said.
+    pub(crate) fn outcome(&self, end: &Item) -> Option<Close> {
+        let Body::Ended(ended) = &end.body else { return None };
+        let tests = self.before(end.n).find_map(|i| crate::deeds::tested(i, &self.kept));
+        let (fails, tests) = tests.unwrap_or_default();
+        let (is, says) = words::outcome(&ended.why, self.took(end), fails)?;
+        Some(Close { is, says, tests })
+    }
+
     fn at_it_since(&self, n: u64) -> Option<Ms> {
         let before = self.at(n.checked_sub(1)?)?;
         (!matches!(before.body, Body::Ended(_))).then_some(before.at)
@@ -2727,7 +2792,14 @@ impl Chat {
         });
         let mut runs: Vec<_> = runs.collect();
         runs.reverse();
-        let says = words::runs(&runs.iter().map(|it| it.1).collect::<Vec<_>>());
+        let calls: Vec<_> = runs.iter().map(|it| it.1).collect();
+        // Several of a kind are counted. One is said as its line in the talk says it.
+        let says = match calls[..] {
+            [.., last] if calls.iter().filter(|it| words::is_same(&it.tool, &last.tool)).count() == 1 => {
+                Some(words::step(last))
+            }
+            _ => words::runs(&calls),
+        };
         let Some(last) = came else {
             let sent = |i: &&Item| !matches!(&i.body, Body::Said(it) if it.sent == Sent::Waiting);
             return Some((self.turn().find(sent).unwrap_or(last).at, idle.into()));
@@ -2739,7 +2811,22 @@ impl Chat {
             // Its hand is on a page or in a program.
             (Body::Did(_), None) if is_looking(last) => (last.at, words::small(last).unwrap_or_else(|| idle.into())),
             // What the last step was for stays until something else is said, so the line does not jump between two of them.
+            (Body::Call(call), None) if !call.behind && call.tool != Tool::Agent => {
+                // Of several that ran side by side it is the one that ended last: its words stood there.
+                let mut newest = (last.at + call.took.unwrap_or(0), call);
+                for i in self.turn().skip_while(|i| i.id != last.id).take(SIDE_BY_SIDE) {
+                    let Body::Call(call) = &i.body else { break };
+                    let ended = i.at + call.took.unwrap_or(0);
+                    if !call.behind && call.tool != Tool::Agent && ended > newest.0 {
+                        newest = (ended, call);
+                    }
+                }
+                (newest.0, words::step(newest.1))
+            }
             (Body::Call(call), None) => (last.at + call.took.unwrap_or(0), words::purpose(call).unwrap_or(idle).into()),
+            (Body::Did(did), None) if did.no.is_none() && !starts(last) => {
+                (last.at, words::small(last).unwrap_or_else(|| idle.into()))
+            }
             (Body::Thought { took, .. }, None) => (last.at + took.unwrap_or(0), idle.into()),
             _ => (last.at, idle.into()),
         })
@@ -2864,28 +2951,6 @@ impl Chat {
             }
             _ => None,
         }
-    }
-
-    /// The newest thoughts and steps since it spoke last, `most` of them in their order. Nothing once it speaks.
-    pub fn pieces(&self, most: usize) -> Vec<Piece<'_>> {
-        let newest = self.thinks();
-        let Some((from, to)) = self.at_it() else { return newest.map(Piece::Thought).into_iter().collect() };
-        let mut all = vec![];
-        for item in (from..=to).rev().filter_map(|n| self.at(n)).filter(|i| !is_blank(i)) {
-            match &item.body {
-                Body::Thought { text, took } => {
-                    let open = self.is_open(RowId { item: item.id, part: Part::Item });
-                    let live = took.is_none();
-                    all.push(Piece::Thought(Thinks { id: item.id, text, live, since: item.at, open }));
-                }
-                _ => all.extend(self.kept.get(item).now.clone().map(Piece::Step)),
-            }
-            if all.len() == most {
-                break;
-            }
-        }
-        all.reverse();
-        all
     }
 
     /// Helpers of its own program that it asked in the turn that runs, in that order, and before them what runs on behind
@@ -3549,7 +3614,7 @@ mod tests {
         let words = |rev, text: &str| item(2, rev, Some(1), Body::Words { text: text.into(), done: true });
         let thought = Body::Thought { text: "It could be the till".into(), took: Some(900) };
         chat.take(vec![item(1, 1, Some(1), thought), words(1, "Both of you.")]);
-        // The newest few stand one by one, and those before them in the line.
+        // The newest five stand one by one, and those before them in the line.
         let steps = [Tool::Read, Tool::Run, Tool::Search, Tool::Write, Tool::Web, Tool::Read, Tool::Run];
         let step = |(at, tool)| {
             let Body::Call(it) = call(tool, CallState::Failed) else { unreachable!() };
@@ -3575,9 +3640,17 @@ mod tests {
         let thought = |n| item(n, 1, Some(1), Body::Thought { text: format!("Thought {n}"), took: Some(900) });
         // The newest few stand one by one, and those before them in the line.
         let steps = [Tool::Run, Tool::Write, Tool::Read, Tool::Search, Tool::Web];
+        let step = |n, tool| {
+            let mut it = step(n, tool);
+            if let Body::Call(call) = &mut it.body {
+                call.target = format!("{n}");
+            }
+            it
+        };
+        let steps = steps.into_iter().chain([Tool::Read, Tool::Write]);
         chat.take([look(1)].into_iter().chain((2..).zip(steps).map(|(n, tool)| step(n, tool))).collect());
         chat.unfold(chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest).expect("the line of the steps"));
-        stands_once(&mut chat, vec![look(7), thought(8), item(9, 1, Some(1), put_to_work(9)), thought(10)]);
+        stands_once(&mut chat, vec![look(9), thought(10), item(11, 1, Some(1), put_to_work(11)), thought(12)]);
     }
 
     #[test]

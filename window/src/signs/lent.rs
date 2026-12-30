@@ -235,7 +235,8 @@ fn looks(doc: &Document, layer: &NativeLayer, later: &[NativeLayer], holes: &[Na
         return None;
     }
     // Words that fade at their end do so in the picture of their letters, too.
-    let (words, title) = (doc.has_class(node, "talk-says"), clock::title(doc, node));
+    let says = ["talk-says", "told-lit"].iter().any(|it| doc.has_class(node, it));
+    let (words, title) = (says, clock::title(doc, node));
     let from = if words || title { doc.parent(node)? } else { node };
     if doc.closest(from, ".fades").is_some() {
         return None;

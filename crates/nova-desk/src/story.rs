@@ -342,7 +342,7 @@ impl Chat {
     }
 
     /// The same while the turn goes on: all of it is in the one line, but for what one looks at. `runs`: nothing was said
-    /// behind these steps yet, so the newest of them stand there one by one.
+    /// behind these steps yet, so the newest of them stand there one by one, and so do those that somebody opened.
     pub(crate) fn goes(&self, items: &[&Item], runs: bool, told: &mut Vec<Told>) {
         // A thought comes and goes at the place that says it, so no line has its name from one.
         let first = items.iter().find(|i| !is_thought(i)).or(items.first());
@@ -368,10 +368,14 @@ impl Chat {
         }
         // What stands by itself stands under the steps before it, and only those behind it are still one by one.
         let from = told.iter().map(|it| it.n).max().unwrap_or(0);
+        // Behind words that came since only those stand like that which somebody opened.
+        let opened = |item: ItemId| self.is_open(RowId { item, part: Part::Live });
+        let (goes_on, runs) = (runs, runs || steps.iter().any(|i| i.n > from && opened(i.id)));
         let newest: Vec<_> = steps.iter().copied().filter(|i| runs && i.n > from).collect();
-        let (lines, of) = crate::deeds::newest(&newest, &self.kept, &self.wrong);
-        // One line of them is no more than what stands there already.
-        let of: HashSet<_> = of.into_iter().collect();
+        let mut all = crate::deeds::newest(&newest, &self.kept, &self.wrong, &opened);
+        all.retain(|it| goes_on || it.0.open.is_some());
+        let of: HashSet<_> = all.iter().flat_map(|it| it.1.iter().copied()).collect();
+        let lines: Vec<_> = all.into_iter().map(|it| it.0).collect();
         steps.retain(|i| !of.contains(&i.id));
         let thoughts: Vec<_> = items.iter().copied().filter(|i| is_thought(i) && !self.is_thinking(i.id)).collect();
         let place = steps.first().map_or(last.n, |i| i.n);

@@ -205,7 +205,7 @@ fn keeps_the_rules(agent: &str, thinks: bool) {
             let below: Vec<_> = s.all(".talk-rows .talk-row").into_iter().filter(|it| s.rect(*it)[1] > y).collect();
             assert!(below.is_empty(), "{agent}: a thought stands over something newer: {}", s.text());
             assert!(
-                !works.starts_with("Running") && !works.starts_with("Waiting for Who"),
+                !works.starts_with("Running") && !works.starts_with("Waits for Who"),
                 "{agent}: open beside {works}"
             );
             let grey = colour(&s, open);

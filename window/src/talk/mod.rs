@@ -180,7 +180,7 @@ fn guess(nova: &Nova, thing: ThingId, i: usize) -> f32 {
             }
         }
         // One line. Taken for higher, what is under it would jump by the rest a picture later.
-        Some(Is::Live { alone, .. }) => opened::LIVE + if alone { opened::QUIET } else { 0.0 },
+        Some(Is::Live { lines, .. }) => lines.len() as f32 * opened::LINE,
         Some(Is::Chapter { .. } | Is::Service { .. } | Is::Quiet { .. }) => line,
         // A thought alone rolls up to its line by itself: `Talk::rolls`.
         Some(Is::Work(it)) if !it.open && it.reads.is_empty() && (inside || !it.thought) => line,
@@ -728,6 +728,14 @@ impl Area for Talk {
             || crew::changed(news)
             || crate::plans::changed(news)
             || crate::files::changed(news);
+        if news.any(|show| matches!(show, Show::Says(it) if *it == thing)) {
+            let lives = doc.query_all_in(self.list, ".told-live").unwrap_or_default();
+            let rows = nova.desk.row_ids(thing).enumerate().filter(|_| !lives.is_empty());
+            for (at, _) in rows.filter(|(_, it)| it.0.part == nova_desk::Part::Live) {
+                let Some(Is::Live { lines, .. }) = nova.desk.row(thing, at).map(|it| it.is) else { continue };
+                lives.iter().for_each(|it| opened::says_more(doc, *it, lines));
+            }
+        }
         if !news.any(mine) && !own {
             if news.any(|show| matches!(show, Show::Thinks(it) if *it == thing)) {
                 rows::end(doc, self.end, nova, thing);
@@ -934,6 +942,9 @@ impl Area for Talk {
         let thought = nova.clock - self.thought < SOON && self.pressed.is_none();
         if thinks::fit(doc, self.end, part) {
             self.thought = nova.clock;
+        }
+        for it in doc.query_all_in(self.list, ".told-live").unwrap_or_default() {
+            opened::moves(doc, it);
         }
         let folds = self.folds(doc, nova) | self.closes(doc, nova, rect.y) || thought;
         self.gives(doc, nova);

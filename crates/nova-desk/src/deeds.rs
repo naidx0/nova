@@ -6,7 +6,7 @@ use crate::{
     kept::{Kept, Known, came_wrong},
     words,
 };
-use nova_model::{Body, Call, CallState, Item, ItemId, Tool, tools::What, used};
+use nova_model::{Body, Call, CallState, Changes, Item, ItemId, Ms, Tool, tools::What, used};
 use std::borrow::Cow;
 use std::collections::HashSet;
 
@@ -31,58 +31,189 @@ pub struct Now {
     pub sign: Uses,
     /// The service that it uses for that.
     pub who: String,
+    /// While it is at it. Two that say the same are one line.
     pub says: String,
+    /// Once it is over.
+    pub did: String,
     pub runs: bool,
     /// It went wrong, and what it said of that: "2 failed". Empty for one that did not.
     pub wrong: String,
+    /// What came of it, in a word or two: "46 passed", "3 matches". Empty where nothing is worth it.
+    pub came: String,
+    pub changes: Option<Changes>,
+    /// When the last of them began, and how many they are.
+    pub since: Ms,
+    pub times: usize,
+    /// Of one that runs or went wrong the last lines that it said, and of a change the first ones, each with its sign. How many
+    /// more lines the change has.
+    pub last: Vec<String>,
+    pub more: usize,
+    /// Somebody opened it, and sees all of it.
+    pub open: Option<Opened>,
+}
+
+/// All of a step: the command or the file as its agent wrote it, and what came out until now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opened {
+    /// Whose words these are: the last one that the line stands for.
+    pub of: ItemId,
+    pub whole: String,
+    pub out: String,
+}
+
+impl Now {
+    /// What it does, or did when that is over.
+    pub fn words(&self) -> &str {
+        if self.runs { &self.says } else { &self.did }
+    }
+
+    /// Whether nothing but what it says is another one now, in as many lines. A step can say a thousand of them in a second, and
+    /// each row that is another one costs a picture.
+    fn only_says_more(&self, now: &Self) -> bool {
+        let one = |a: &Option<Opened>, b: &Option<Opened>| match (a, b) {
+            (Some(a), Some(b)) => (a.of, &a.whole, a.out.is_empty()) == (b.of, &b.whole, b.out.is_empty()),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        self.runs
+            && now.runs
+            && self.last.len() == now.last.len()
+            && one(&self.open, &now.open)
+            && *now == Self { last: now.last.clone(), open: now.open.clone(), ..self.clone() }
+    }
+}
+
+/// Whether of all these only one that runs says more.
+pub(crate) fn only_say_more(was: &[Now], now: &[Now]) -> bool {
+    was.len() == now.len() && was.iter().zip(now).all(|(was, now)| was == now || was.only_says_more(now))
 }
 
 /// So many lines say what goes on.
-const LINES: usize = 3;
+const LINES: usize = 5;
+/// What came of a step has so many letters at most, or it is not said.
+const FIGURE: usize = 24;
+
+/// What came of a step, where that says more than that it is over. A line says itself what was read and which lines changed.
+fn came(item: &Item) -> String {
+    let Body::Call(call) = &item.body else { return String::new() };
+    match call.state {
+        CallState::Running => return String::new(),
+        CallState::Refused if call.is_in_nova() => return words::KEPT.into(),
+        CallState::Refused => return words::NOT_ALLOWED.into(),
+        CallState::CutOff => return words::HALTED.into(),
+        CallState::Failed if found_nothing(call) => return "no matches".into(),
+        _ if crate::story::failed(item) => return came_wrong(item),
+        CallState::Done | CallState::Failed => {}
+    }
+    let passed = crate::story::counted(&call.result, "passed");
+    let result = call.result.trim();
+    let says_nothing = matches!(call.tool, Tool::Read | Tool::Write)
+        || result.contains('\n')
+        || result.chars().count() > FIGURE
+        || matches!(result, "no output" | "exit 0");
+    passed.unwrap_or_else(|| if says_nothing { String::new() } else { result.to_owned() })
+}
+
+/// What a run of the tests said, and whether some of them fail: "48 tests passed", "1 test fails". Nothing for all else, and
+/// for one that did not come to its end.
+pub(crate) fn tested(item: &Item, kept: &Kept) -> Option<(bool, String)> {
+    let Body::Call(call) = &item.body else { return None };
+    let ended = matches!(call.state, CallState::Done | CallState::Failed);
+    if !ended || kept.get(item).what != For::Tests {
+        return None;
+    }
+    let many = |what| {
+        let it = crate::story::counted(&call.result, what)?;
+        it.split(' ').next()?.parse::<usize>().ok()
+    };
+    if crate::story::failed(item) {
+        let says = match many(words::FAILED).filter(|n| *n > 0) {
+            Some(1) => "1 test fails".into(),
+            Some(n) => format!("{n} tests fail"),
+            None => "The tests fail".into(),
+        };
+        return Some((true, says));
+    }
+    let passed =
+        many("passed").map_or_else(|| "The tests passed".into(), |n| words::many(n, "test passed", "tests passed"));
+    Some((false, passed))
+}
+
+/// What a call does and what it did, in words of a person. Those of a service stand beside its name.
+pub(crate) fn says(call: &Call) -> Option<[String; 2]> {
+    says_of(call, if call.tool == Tool::Run { command::read(&call.target).what } else { For::Other })
+}
+
+fn says_of(call: &Call, what: For) -> Option<[String; 2]> {
+    let of = call.target.lines().next().unwrap_or_default().trim();
+    let line = |state| words::line(&Call { state, ..call.clone() });
+    Some(match &call.tool {
+        Tool::Agent => return None,
+        Tool::Other(name) if let Some((_, place, used)) = used::service(name) => {
+            [used.now(&place, of), used.did(&place, of)]
+        }
+        _ if let Some(why) = words::purpose(call) => [why.into(), why.into()],
+        Tool::Write if !of.is_empty() => {
+            ["Working in", "Changed"].map(|it| format!("{it} {}", words::short(&call.tool, &call.target)))
+        }
+        Tool::Search if !of.is_empty() => ["Searching", "Searched"].map(|it| format!("{it} the project for {of}")),
+        Tool::Run => match what {
+            For::Tests => ["Running the tests", "Ran the tests"],
+            For::Build => ["Building it", "Built it"],
+            For::Packages => ["Installing packages", "Installed packages"],
+            For::Git => ["Using Git", "Used Git"],
+            For::Search => ["Searching the project", "Searched the project"],
+            For::Script => ["Running a script", "Ran a script"],
+            For::Other => ["Working in the terminal", "Worked in the terminal"],
+        }
+        .map(Into::into),
+        _ => [line(CallState::Running), line(CallState::Done)],
+    })
+}
 
 /// `what`: what its command is for. Whether it went wrong is not said yet: that is so only while nothing put it right.
 pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
     let (mut sign, mut who, mut runs) = (Uses::Deed, String::new(), false);
-    let says = match &item.body {
+    let [says, did] = match &item.body {
         Body::Call(call) => {
             runs = call.state == CallState::Running;
-            let of = call.target.lines().next().unwrap_or_default().trim();
-            let line = || words::line(&Call { state: CallState::Running, ..call.clone() });
             sign = match &call.tool {
                 Tool::Read => Uses::Read,
                 Tool::Write => Uses::Write,
                 Tool::Run => Uses::Run,
                 Tool::Search => Uses::Search,
                 Tool::Web => Uses::Web,
-                Tool::Other(name) => Uses::Service(used::used(name).service.unwrap_or_default()),
+                Tool::Other(name) => {
+                    who = used::service(name).map_or_else(String::new, |it| it.1);
+                    Uses::Service(used::used(name).service.unwrap_or_default())
+                }
                 Tool::Agent => return None,
             };
-            match &call.tool {
-                Tool::Other(name) if let Some((_, place, used)) = used::service(name) => {
-                    let says = used.now(&place, of);
-                    who = place;
-                    says
-                }
-                _ if let Some(why) = words::purpose(call) => why.into(),
-                Tool::Write if !of.is_empty() => format!("Working in {}", words::short(&call.tool, &call.target)),
-                Tool::Search if !of.is_empty() => format!("Searching the project for {of}"),
-                Tool::Run => match what {
-                    For::Tests => "Running the tests",
-                    For::Build => "Building it",
-                    For::Packages => "Installing packages",
-                    For::Git => "Using Git",
-                    For::Search => "Searching the project",
-                    For::Script => "Running a script",
-                    For::Other => "Working in the terminal",
-                }
-                .into(),
-                _ => line(),
-            }
+            says_of(call, what)?
         }
-        Body::Did(did) => format!("{} {}", did.now().unwrap_or_else(|| did.verb()), words::named(did)),
+        Body::Did(did) => {
+            [did.now().unwrap_or_else(|| did.verb()), did.verb()].map(|it| format!("{it} {}", words::named(did)))
+        }
         _ => return None,
     };
-    Some(Now { id: item.id, sign, who, says, runs, wrong: String::new() })
+    let changes = if let Body::Call(call) = &item.body { words::lines_of(call) } else { None };
+    let changes = changes.filter(|it| it.added + it.removed > 0);
+    let (wrong, came) = (String::new(), came(item));
+    Some(Now {
+        id: item.id,
+        sign,
+        who,
+        says,
+        did,
+        runs,
+        wrong,
+        came,
+        changes,
+        since: item.at,
+        times: 1,
+        last: vec![],
+        more: 0,
+        open: None,
+    })
 }
 
 /// A program that searches ends with 1 when there is nothing to find.
@@ -96,8 +227,9 @@ pub(crate) fn found_nothing(call: &Call) -> bool {
 /// A line, the item that has its name, and all that it stands for.
 type Stands<'a> = (Cow<'a, Known>, ItemId, Vec<&'a Item>);
 
-/// The newest lines of these, and whether they are the same with whatever stood before.
-fn lines<'a>(items: &[&'a Item], kept: &'a Kept) -> (Vec<Stands<'a>>, bool) {
+/// The newest lines of these, and whether they are the same with whatever stood before. What somebody opened stays, also
+/// when it is none of the newest.
+fn lines<'a>(items: &[&'a Item], kept: &'a Kept, opened: &impl Fn(ItemId) -> bool) -> (Vec<Stands<'a>>, bool) {
     let mut all: Vec<(Stands, bool)> = vec![];
     let mut full = false;
     for item in items.iter().copied() {
@@ -115,34 +247,73 @@ fn lines<'a>(items: &[&'a Item], kept: &'a Kept) -> (Vec<Stands<'a>>, bool) {
         all.push(((known, id, of), sure));
         full |= all.len() == LINES;
         // What went up is counted there, and never comes back down.
-        if all.len() > LINES {
-            all.remove(0);
+        let shut = |it: &(Stands, _)| !it.0.2.iter().any(|i| opened(i.id));
+        if all.iter().filter(|it| shut(it)).count() > LINES
+            && let Some(first) = all.iter().position(shut)
+        {
+            all.remove(first);
         }
     }
     let sure = full && all.iter().all(|it| it.1);
     (all.into_iter().map(|it| it.0).collect(), sure)
 }
 
-/// The newest of these in words that all differ, and the items that they stand for. The same once more moves its line to the
-/// newest place. `wrong`: what failed and nothing put right. A line that stands for one of those says so, also when another
-/// one with the same words went well.
-pub(crate) fn newest(items: &[&Item], kept: &Kept, wrong: &HashSet<ItemId>) -> (Vec<Now>, Vec<ItemId>) {
+/// The newest of these in words that all differ, each with the items that it stands for. The same once more moves its line to
+/// the newest place. `wrong`: what failed and nothing put right. A line that stands for one of those says so, also when
+/// another one with the same words went well. `opened`: what somebody opened, by any item of its line.
+pub(crate) fn newest(
+    items: &[&Item],
+    kept: &Kept,
+    wrong: &HashSet<ItemId>,
+    opened: &impl Fn(ItemId) -> bool,
+) -> Vec<(Now, Vec<ItemId>)> {
     // What was long ago says nothing any more once each line began after others had taken all the places.
-    let mut many = 32;
+    let mut many = if items.iter().any(|i| opened(i.id)) { items.len().max(1) } else { 32 };
     let all = loop {
         let from = items.len().saturating_sub(many);
-        let (all, sure) = lines(&items[from..], kept);
+        let (all, sure) = lines(&items[from..], kept, opened);
         if sure || from == 0 {
             break all;
         }
         many *= 4;
     };
-    let of = all.iter().flat_map(|it| it.2.iter().map(|i| i.id)).collect();
     let line = |(known, id, of): Stands| {
-        let bad = of.iter().rev().find(|i| wrong.contains(&i.id));
-        Some(Now { id, wrong: bad.map_or_else(String::new, |i| came_wrong(i)), ..known.into_owned().now? })
+        let bad = of.iter().rev().find(|i| wrong.contains(&i.id)).map_or_else(String::new, |i| came_wrong(i));
+        let runs = of.iter().any(|i| matches!(&i.body, Body::Call(call) if call.state == CallState::Running));
+        let open = of.last().filter(|_| of.iter().any(|i| opened(i.id))).and_then(|i| {
+            let Body::Call(call) = &i.body else { return None };
+            Some(Opened { of: i.id, whole: call.target.trim().to_owned(), out: call.out.trim_end().to_owned() })
+        });
+        let now = known.into_owned().now?;
+        let came = if runs { String::new() } else { now.came };
+        let (last, more) = of.last().map_or_else(Default::default, |i| shows(i, !bad.is_empty()));
+        Some((
+            Now { id, wrong: bad, times: of.len(), runs, came, last, more, open, ..now },
+            of.iter().map(|i| i.id).collect(),
+        ))
     };
-    (all.into_iter().filter_map(line).collect(), of)
+    all.into_iter().filter_map(line).collect()
+}
+
+/// So many lines of what a step says stand under it.
+const SHOWS: usize = 3;
+
+/// What stands under a step by itself: of a command that runs or went wrong the last lines, of a change the first ones that came
+/// or went. And how many more there are of those.
+fn shows(item: &Item, wrong: bool) -> (Vec<String>, usize) {
+    let Body::Call(call) = &item.body else { return Default::default() };
+    let own = |all: Vec<&str>| all.into_iter().map(|it| it.trim_end().to_owned()).collect::<Vec<_>>();
+    if call.tool == Tool::Write && words::lines_of(call).is_some() {
+        let mut new = call.out.lines().filter(|it| it.starts_with(['+', '-']) && !it[1..].trim().is_empty());
+        let first = own(new.by_ref().take(SHOWS).collect());
+        return (first, new.count());
+    }
+    if call.tool != Tool::Run || !(wrong || call.state == CallState::Running) {
+        return Default::default();
+    }
+    let mut last: Vec<_> = call.out.lines().rev().filter(|it| !it.trim().is_empty()).take(SHOWS).collect();
+    last.reverse();
+    (own(last), 0)
 }
 
 fn many(says: &str, n: usize) -> String {
@@ -352,12 +523,20 @@ mod tests {
             "npm ci",
             "ls",
             "npm test",
+            "rg d",
+            "git status",
+            "npm run build",
+            "npm ci",
+            "ls",
+            "node a.mjs",
         ];
         let all: Vec<_> = all.iter().map(|it| ran(it)).collect();
         let mut up: Vec<ItemId> = vec![];
         for n in 1..=all.len() {
             let items: Vec<_> = all[..n].iter().collect();
-            let (lines, of) = newest(&items, &Kept::default(), &HashSet::new());
+            let all = newest(&items, &Kept::default(), &HashSet::new(), &|_| false);
+            let of: Vec<_> = all.iter().flat_map(|it| it.1.clone()).collect();
+            let lines: Vec<_> = all.into_iter().map(|it| it.0).collect();
             let says: std::collections::HashSet<_> = lines.iter().map(|it| &it.says).collect();
             assert!(says.len() == lines.len() && lines.len() <= LINES, "{lines:?}");
             assert_eq!(

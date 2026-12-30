@@ -125,20 +125,20 @@ fn works() -> (Screen, Told) {
     (s, told)
 }
 
-/// The newest things it does are only words, in a place that is as high from the first one on. Once it speaks what it read is
-/// one line, with the pictures small under it.
+/// The newest things it does are only words, each of what it did once that is over. Once it speaks what it read is one line, with
+/// the pictures small under it. There were three in a place as high from the first one on, until the owner said what is wrong:
+/// "the tools you see, how they appear and all of that the folds and workstream" (#730).
 #[test]
 fn what_it_reads_while_it_works_is_words_and_no_picture() {
     let (mut s, mut told) = works();
-    let words = ["Reading notes.md", "Reading im_3.2_outline.png", "Reading im_3.3_section.png"];
-    assert_eq!(s.each(".told-now:not(.bye) .told-what"), words);
+    let words = ["Read im_3.1_ground.png", "Read notes.md", "Read im_3.2_outline.png", "Read im_3.3_section.png"];
+    s.until("all four", |s| s.each(".told-now:not(.bye) .told-what") == words);
     let place = s.one(".told-live");
-    let at = s.rect(place);
     told.read(&s, "im_3.4_roof.png");
     told.hears(&mut s);
     s.run(600.0);
-    assert_eq!(s.each(".told-now:not(.bye) .told-what")[2], "Reading im_3.4_roof.png");
-    assert!(s.one(".told-live") == place && s.rect(place) == at, "in the same place");
+    assert_eq!(s.each(".told-now:not(.bye) .told-what")[4], "Read im_3.4_roof.png");
+    assert_eq!(s.one(".told-live"), place, "in the same place");
     assert!(s.all(".row-live :is(.seen-stage, .read-tiny)").is_empty());
     told.says(&s, "All of them have the same outline.");
     told.hears(&mut s);

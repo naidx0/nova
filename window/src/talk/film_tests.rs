@@ -171,6 +171,13 @@ impl Reel {
         self.item("command ends", id, n, Body::Call(call));
     }
 
+    /// The command that ended last did not go well.
+    fn fails(&mut self) {
+        let Some((_, _, Down::Items { items, .. })) = self.all.back_mut() else { panic!("a command") };
+        let Body::Call(call) = &mut items[0].body else { panic!("a command") };
+        call.state = CallState::Failed;
+    }
+
     fn helps(&mut self, name: &str, ms: f64) {
         self.works(Work::Help);
         let mut helper =
@@ -597,21 +604,20 @@ fn film(wide: f32, high: f32, pictures: bool) {
 fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mut Screen) -> Reel) {
     let folder = std::env::var("NOVA_PICTURES").expect("a folder for the film");
     let folder = Path::new(&folder);
+    std::fs::create_dir_all(folder).unwrap();
     // A red test runs once more, and what the first one made is what one looks at.
     let mut names = (1..).map(|n| if n == 1 { called.to_owned() } else { format!("{called}-again-{n}") });
     let name = names.find(|it| !folder.join(format!("{it}.jsonl")).exists()).unwrap();
+    // GitHub's machines have none: then its pictures lie there one by one, 30 for each second, in dots of 100 %.
+    let joins = pictures && Command::new("ffmpeg").arg("-version").stdout(Stdio::null()).status().is_ok();
     let mut s = Screen::new();
-    s.window.ui.set_viewport(wide, high, 2.0);
+    s.window.ui.set_viewport(wide, high, if pictures && !joins { 1.0 } else { 2.0 });
     s.window.rate.screen = 60.0;
-    if super::thinks::WAY.get() == 2 {
-        let root = s.window.ui.root();
-        s.window.ui.add_class(root, "way-two");
-    }
     let mut reel = turn(&mut s);
     s.until("the talk stands", |s| s.says(".answer").contains("day 8"));
     s.run(1500.0);
     let size = format!("{}x{}", wide * 2.0, high * 2.0);
-    let mut ffmpeg = pictures.then(|| {
+    let mut ffmpeg = joins.then(|| {
         Command::new("ffmpeg")
             .args([
                 "-y",
@@ -670,6 +676,9 @@ fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mu
                 drawn += 1;
             }
             to.write_all(&image).unwrap();
+        } else if pictures && n % 2 == 0 {
+            s.shot(&format!("{name}-{:03}", n / 2));
+            drawn += 1;
         }
         let line = json!({"ms": at, "drawn": draws, "fed": fed, "what": what, "seen": seen(&mut s.window.ui)});
         writeln!(numbers, "{line}").unwrap();
@@ -720,7 +729,7 @@ fn numbers_of_a_turn_narrow() {
 #[test]
 #[ignore = "pictures to look at"]
 fn photos_of_a_turn() {
-    for look in ["night", "ultra"] {
+    for look in ["night", "black"] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
         s.window.rate.screen = 60.0;
@@ -760,6 +769,103 @@ fn photos_of_a_turn() {
         }
         WALL.set(None);
         assert!(moments.is_empty() && due.is_none(), "{look}: {moments:?}");
+    }
+}
+
+/// A turn in which the tests fail, what is wrong is mended and they pass. `red`: they fail once more at its end.
+fn mends(s: &mut Screen, red: bool) -> Reel {
+    let mut reel = begins(s);
+    reel.writes("line", "I'll run the tests of the receipt first.");
+    reel.at += 400.0;
+    reel.calls(By::Claude, Tool::Search, "round(", "", "14 matches", 500.0);
+    reel.calls(By::Claude, Tool::Read, "src/receipt.ts", "", "", 300.0);
+    let lines = [
+        "> shop@4.1.0 test",
+        "> node --test test",
+        "ok 1 - adds up the lines",
+        "ok 2 - takes the tax",
+        "not ok 3 - ends as the till does",
+        "  expected 10.00, got 9.99",
+    ];
+    reel.runs("npm test receipt", "Run the tests of the receipt", &lines, 2400.0, "1 failed");
+    reel.fails();
+    reel.at += 1500.0;
+    reel.changes(
+        "src/receipt.ts",
+        "@@ Line 24\n   for (const line of lines) {\n-    total += round(line.price * line.count)\n+    total += line.price * line.count\n   }\n-  return total\n+  return round(total)",
+        900.0,
+    );
+    reel.at += 900.0;
+    let good = ["ok 1 - adds up the lines", "ok 2 - takes the tax", "ok 3 - ends as the till does"];
+    reel.runs("npm test receipt", "Run the tests of the receipt", &good, 1500.0, "48 passed");
+    reel.at += 1500.0;
+    if red {
+        reel.runs("npm test", "Run all tests", &lines, 1200.0, "1 failed");
+        reel.fails();
+    }
+    reel.works(Work::Write);
+    reel.writes(
+        "answer",
+        "The receipt rounds once at the end now, and it is the same as what the till prints them anew.",
+    );
+    reel.at += 120.0;
+    let ((id, n), took) = (reel.next(), reel.at as Ms);
+    reel.item("turn ends", id, n, Body::Ended(Ended { took, ..Ended::default() }));
+    reel.thing.mark = Mark::Seen;
+    reel.marks(&reel.thing.clone());
+    reel.at += 1500.0;
+    reel
+}
+
+/// The moments of a step, as `photos_of_a_turn` has those of a turn: it prints, it failed, what it changes, it is right, and
+/// the end of a turn whose tests pass and of one whose tests fail. `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn photos_of_a_step() {
+    let ran = |n, after, called| ("command ends", n, after, called);
+    for (look, wide, red) in
+        [("night", 1440.0, false), ("night", 480.0, false), ("black", 1440.0, false), ("black", 480.0, true)]
+    {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(wide, 900.0, 2.0);
+        s.window.rate.screen = 60.0;
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        let mut reel = mends(&mut s, red);
+        s.until("the talk stands", |s| s.says(".answer").contains("day 8"));
+        s.run(1500.0);
+        let moments = [
+            ("command prints", 5, 250.0, "1-prints"),
+            ran(1, 1000.0, "2-failed"),
+            ("step ends", 3, 200.0, "3-changes"),
+            ran(2, 1200.0, "4-right"),
+            ("turn ends", 1, 1500.0, "5-over"),
+        ];
+        let (from, ends) = (s.now, reel.at + 1000.0);
+        let (mut seen, mut due) = (std::collections::HashMap::<&str, usize>::new(), vec![]);
+        for n in 0..(ends * 0.06) as usize {
+            let at = n as f64 * 1000.0 / 60.0;
+            WALL.set(Some(reel.wall + at as Ms));
+            let mut now = vec![];
+            while reel.all.front().is_some_and(|it| it.0 <= at) {
+                let (_, name, down) = reel.all.pop_front().unwrap();
+                if let Some((known, _, _, _)) = moments.iter().find(|it| it.0 == name) {
+                    let nth = seen.entry(known).or_default();
+                    *nth += 1;
+                    due.extend(moments.iter().filter(|it| it.0 == name && it.1 == *nth).map(|it| (at + it.2, it.3)));
+                }
+                now.push(down);
+            }
+            if !now.is_empty() {
+                s.window.nova.hear(nova_desk::HERE, now);
+                s.pictures.invalidate();
+            }
+            s.frame_at(from + at + 1.0);
+            for (_, called) in due.extract_if(.., |it| it.0 <= at).collect::<Vec<_>>() {
+                s.shot(&format!("step-{look}-{wide}-{called}"));
+            }
+        }
+        WALL.set(None);
+        assert!(due.is_empty() && seen.len() == 4, "{look}: {seen:?} {due:?}");
     }
 }
 
@@ -860,22 +966,8 @@ fn stretch(s: &mut Screen) -> Reel {
 
 #[test]
 #[ignore = "a film to look at"]
-fn film_of_a_stretch_one() {
-    film_of("one-place", 1100.0, 760.0, true, stretch);
-}
-
-#[test]
-#[ignore = "a film to look at"]
-fn film_of_a_stretch_two() {
-    super::thinks::WAY.set(2);
-    film_of("one-thread", 1100.0, 760.0, true, stretch);
-}
-
-#[test]
-#[ignore = "a film to look at"]
-fn film_of_a_stretch_three() {
-    super::thinks::WAY.set(3);
-    film_of("one-sentence", 1100.0, 760.0, true, stretch);
+fn film_of_a_stretch() {
+    film_of("stretch", 1100.0, 760.0, true, stretch);
 }
 
 /// How often what somebody reads there moves, in a turn of twelve short thoughts and steps.

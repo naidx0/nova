@@ -208,6 +208,15 @@
 .under { display: flex; align-items: center; gap: 4px; padding-top: 2px; font: var(--second); color: var(--words3); }
 .row-ended { padding-bottom: 18px; }
 .ended { padding: 6px 0; font: var(--second); color: var(--words3); }
+/* How a turn ended: a sign of its own for each way, in one place under its last words. */
+.told-end { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font: var(--second); font-weight: 500; color: var(--words2); }
+.told-end .ico { flex: none; width: 15px; height: 15px; color: var(--words3); }
+.end-done .ico { color: var(--ok-ink); }
+:is(.end-wrong, .end-failed) .ico { color: var(--bad); }
+:is(.end-stopped, .end-limit) .ico { color: var(--stopped); }
+.told-tests { color: var(--words3); }
+.ended-how { display: flex; align-items: center; gap: 10px; min-height: 26px; font: var(--second); }
+.ended-by .ended { padding: 0 0 0 22px; }
 /* From here on somebody else answers. */
 .speaks .swap-sign { width: 15px; }
 .speaks { display: flex; align-items: center; gap: 10px; padding: 6px 0; font: var(--second); color: var(--words3); }
@@ -293,20 +302,39 @@
 .told-service .ico { flex: none; width: 16px; height: 16px; }
 .told-who { flex: none; color: var(--words3); }
 .told-what { min-width: 0; color: var(--words); }
-/* What goes on: three lines at the most, in a place that is as high from the first one on. */
-.row-live.live-alone { padding-top: 26px; }
-.told-live { position: relative; height: 84px; overflow: hidden; }
-.told-now { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 9px; height: 28px; font: var(--work); color: var(--words3); transform: translateY(var(--at)); transition: transform var(--slides) var(--lands), opacity var(--slides) var(--lands), color var(--slides) var(--lands); animation: told-comes var(--slides) var(--lands); }
-@keyframes told-comes { from { transform: translateY(84px); opacity: 0; } }
-.told-now.bye { transform: translateY(-28px); opacity: 0; }
-@media (prefers-reduced-motion: reduce) { .told-now { transition: none; animation: none; } }
-.told-now .ico { flex: none; width: 16px; height: 16px; }
-.told-now .told-what { color: inherit; }
+/* What goes on: the newest five lines, each under the one before it. A press opens one, also while it runs. */
+.told-live { position: relative; }
+.told-now { font: var(--work); color: var(--words3); transition: color var(--slides) var(--lands), opacity var(--slides) var(--lands); animation: told-comes var(--slides) var(--lands); }
+@keyframes told-comes { from { transform: translateY(14px); opacity: 0; } }
+/* The oldest goes up into the line over them. */
+.told-now.bye { position: absolute; top: 0; left: 0; right: 0; transform: translateY(-14px); opacity: 0; transition: transform var(--slides) var(--lands), opacity var(--goes) var(--lands); }
+@media (prefers-reduced-motion: reduce) { .told-now, .told-now.bye { transition: none; animation: none; } }
+.told-does { display: flex; align-items: center; gap: 9px; width: 100%; height: 28px; font: var(--work); color: inherit; text-align: left; }
+.told-does .ico { flex: none; width: 16px; height: 16px; }
+.told-does .told-what { color: inherit; }
+.told-does:hover { color: var(--words2); }
+.told-does .arrow { flex: none; display: grid; place-items: center; width: 9px; height: 9px; margin-left: -2px; opacity: 0; transition: opacity var(--comes) var(--lands), transform var(--unrolls) var(--lands); }
+.told-does .arrow .ico { width: 9px; height: 9px; }
+.told-does:is(:hover, :focus-visible, [aria-expanded="true"]) .arrow { opacity: 1; }
+.told-does[aria-expanded="true"] .arrow { transform: rotate(90deg); }
+/* How long it runs, from its first half second on. */
+.told-long .clock { animation: told-long 180ms 500ms var(--lands) both; }
+@keyframes told-long { from { opacity: 0; } }
+.told-says, .told-now .told-came { margin: 0 0 6px 25px; padding: 6px 12px; border-radius: var(--r-row); background: var(--under-output); }
+.told-says pre { min-height: 19px; margin: 0; font: var(--output-type); color: var(--words3); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.told-says.wrong pre { color: var(--output); }
+.told-says p { margin: 0; font: var(--output-type); color: var(--words3); }
+.told-says.told-code { padding: 6px 0; overflow: hidden; }
+.told-says.told-code pre { padding: 0 12px; white-space: pre; color: inherit; }
+.told-says.told-code p { padding: 2px 12px 0; }
+.told-now .told-came .told-ran { color: var(--words); }
+.told-now .told-came .told-ran:not(:last-child) { margin-bottom: 6px; }
+.told-now .told-came .told-code { margin: 0 -12px; padding: 0; }
 .told-cross { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--bad); }
 .told-line .told-cross { margin-right: 6px; }
 .told-wrong { color: var(--stopped); }
-.told-now.newest .told-what:not(.shone) { color: var(--words); }
-.told-now .told-what.shone { color: transparent; }
+.told-now.newest .told-what:not(.told-lit), .told-now.opened .told-what:not(.told-lit) { color: var(--words); }
+.told-now .told-lit { color: transparent; --calm: var(--words3); --light: var(--words); }
 .told-change { margin: 4px 0 8px; border-radius: var(--r-row); background: var(--under-output); overflow: hidden; }
 .told-file { height: 32px; padding: 4px 12px 0; font: var(--second); color: var(--words); }
 .told-code { padding: 4px 0 9px; }
@@ -526,27 +554,13 @@
 /* Bright is only what is said to the person. */
 :is(.thought, .thinks-now) .answer .md :is(h1, h2, h3, h4, .titled, .leads, strong, em, code:not(.link-to)) { color: inherit; }
 /* What it thinks now, where its answer will stand. The newest lines are in sight. */
-.thinks-now { display: flex; padding: 3px 0 11px; color: var(--words2); cursor: default; }
+.thinks-now { display: flex; padding: 3px 0 11px; color: var(--words3); cursor: default; }
 .thinks-now:not(.has-words) { padding: 0; }
 .thinks-clip { position: relative; flex: 1; min-width: 0; height: var(--high, 0px); overflow: hidden; }
-/* The newest line is bright, and those over it go out upwards. The light stands still, and the words go through it. */
-.thinks-moves { position: absolute; inset: 0; transform: translateY(var(--up, 0px)); mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 34%) 22px, rgb(0 0 0 / 56%) 56px, #000 90px); }
-.thinks-now.open .thinks-moves { mask-image: none; }
-.thinks-words { position: absolute; top: 0; left: 0; right: 0; transform-origin: 0 0; transform: translateY(var(--up, 0px)); }
-.thinks-on { transition: transform var(--rises) var(--calm-way), opacity var(--rises) var(--calm-way); }
-.thinks-words.comes .thinks-in { animation: thinks-comes var(--rises) var(--calm-way); }
-@keyframes thinks-comes { from { transform: translateY(var(--from)); opacity: 0; } }
-.thinks-now { --rises: 320ms; --calm-way: cubic-bezier(0.3, 0.1, 0.2, 1); }
-.thinks-now .answer .md { color: var(--words2); }
-.thinks-step { display: flex; align-items: center; gap: 9px; height: 22px; font: var(--work); color: var(--words3); }
-.thinks-step .told-what:not(.shone) { color: inherit; }
-.thinks-step .ico { flex: none; width: 14px; height: 14px; }
-.way-2 .answer .md { color: var(--words2); }
-.way-two :is(.row-live, .row-rest) { display: none; }
-.way-3 .thinks-words { padding-bottom: 2px; }
-.way-3 .thinks-words .answer .md, .way-3 .thinks-words .answer .md :is(p, li) { font: 500 16.5px/25px "Geist"; line-height: 25px; color: var(--words); }
-.way-3 .thinks-words:not(.newest) { opacity: 0.6; transform: translateY(var(--up, 0px)) scale(0.8); }
-.way-3 .thinks-moves { mask-image: linear-gradient(to bottom, transparent, #000 60px); }
+.thinks-clip.goes-up { mask-image: linear-gradient(to bottom, transparent, #000 22px); }
+.thinks-now.open .thinks-clip { mask-image: none; }
+.thinks-words { position: absolute; top: 0; left: 0; right: 0; transform: translateY(var(--up, 0px)); animation: appears var(--comes) var(--lands); }
+.thinks-words.thinks-on { transition: transform var(--changes) var(--lands), opacity var(--goes) var(--lands); }
 /* Something newer stands there: it rolls up from its lower edge, over the line that it is now. */
 .thinks-row.bye { position: absolute; left: 0; right: 0; transform: translate(var(--was, 0px, 0px)); opacity: 0; pointer-events: none; transition: opacity var(--slides) var(--lands); }
 .thinks-words.bye { opacity: 0; transition: opacity var(--goes) var(--lands); }

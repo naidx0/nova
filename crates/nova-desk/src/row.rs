@@ -10,7 +10,7 @@ use crate::{
 };
 use nova_model::{
     Answer, Ask, AskId, AskKind, AskState, Body, CallState, Changes, Choice, Ended, Item, Ms, Pick, Plan, Said, Sent,
-    StepState, ThingId, Tool, Wants, What, Who, brain::BACK, clip, rooms::Shared,
+    StepState, ThingId, Tool, Wants, What, Who, Why, brain::BACK, clip, rooms::Shared,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -129,6 +129,8 @@ pub enum Is<'a> {
     Speaks(&'a Pick),
     /// A quiet line of Nova's own: how a turn ended when it did not simply end well, or what else there is to know.
     End(String),
+    /// A turn is over and did not come to its end by itself: how it ended, and why where that says more.
+    Over(Close, String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -316,6 +318,25 @@ impl Question<'_> {
     }
 }
 
+/// How a turn ended. Each has a sign of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum End {
+    Done,
+    /// It says that it is done, and the last run of the tests says that it is not.
+    Wrong,
+    Stopped,
+    Failed,
+    Limit,
+}
+
+/// "Done in 18 s", and what the last run of the tests in it said: "48 tests passed".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Close {
+    pub is: End,
+    pub says: String,
+    pub tests: String,
+}
+
 /// What is told of an answer when somebody points at it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Told {
@@ -327,8 +348,10 @@ pub struct Told {
     pub model: Option<String>,
     /// Of the last turn that is over.
     pub newest: bool,
-    /// Its steps are put away, and the line over them says how long it worked.
+    /// Its steps are put away, and the line over them says what it did.
     pub folded: bool,
+    /// How it ended. Nothing where a row of its own says that.
+    pub end: Option<Close>,
 }
 
 fn wants<'a>(tool: &'a Tool, target: &'a str) -> Line<'a> {
@@ -688,6 +711,13 @@ impl Chat {
             }
             None => match &item.body {
                 Body::Ended(ended) if slot.id.part == Part::Made => Is::Made(ended),
+                Body::Ended(ended) if ended.why != Why::Done => {
+                    let why = words::end(&ended.why, wall.now, wall.ahead).unwrap_or_default();
+                    match self.outcome(item) {
+                        Some(end) => Is::Over(end, why),
+                        None => Is::Over(Close { is: End::Limit, says: why, tests: String::new() }, String::new()),
+                    }
+                }
                 _ => {
                     let talks = self.talks_at(item, self.is_open(slot.id));
                     talks.unwrap_or_else(|| is(item, self.thing, sending(item), wall))

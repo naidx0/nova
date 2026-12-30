@@ -1,4 +1,6 @@
-//! The work of an agent as it goes on: the newest three things that it does, and all that came before them in one line.
+//! The work of an agent as it goes on: the newest five things that it does, and all that came before them in one line. They
+//! were three in a place that was as high from the first one on, until the owner said what is wrong with it: "the tools you
+//! see, how they appear and all of that the folds and workstream" (#730).
 
 use nova_model::{Body, Call, CallState, Down, Ended, Item, ItemId, Tool, Why};
 
@@ -50,7 +52,7 @@ fn shown(s: &Screen) -> (String, usize) {
     (s.says(".told-quiet"), s.all(".told-now:not(.bye)").len())
 }
 
-/// What failed is red in the line over the newest three while it works on, and stays so until the same goes well.
+/// What failed is red in the line over the newest five while it works on, and stays so until the same goes well.
 #[test]
 fn what_failed_is_red_while_it_works_until_the_same_goes_well() {
     let (mut s, mut n) = works(9);
@@ -64,18 +66,18 @@ fn what_failed_is_red_while_it_works_until_the_same_goes_well() {
         s.run(400.0);
     };
     goes(&mut s, ran("npm run deploy", CallState::Failed, "exit 2"));
-    (20..24).for_each(|n| goes(&mut s, read(n)));
+    (20..26).for_each(|n| goes(&mut s, read(n)));
     s.run(1200.0);
     assert_eq!(s.each(".told-quiet.wrong .told-result"), ["exit 2"], "{}", s.text());
     let colour =
         |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
     assert_ne!(colour(&s, ".told-quiet.wrong .told-result"), colour(&s, ".told-quiet.wrong .fades"));
-    let high = high(&mut s, ".told-now:not(.bye)", "part-23.ts");
+    let high = high(&mut s, ".told-now:not(.bye)", "part-25.ts");
     goes(&mut s, ran("npm run deploy --silent", CallState::Done, ""));
-    goes(&mut s, read(24));
+    goes(&mut s, read(26));
     s.run(1200.0);
     assert!(s.all(".told-quiet.wrong").is_empty(), "{}", s.text());
-    assert!((self::high(&mut s, ".told-now:not(.bye)", "part-24.ts") - high).abs() < 1.0, "nothing one reads moved");
+    assert!((self::high(&mut s, ".told-now:not(.bye)", "part-26.ts") - high).abs() < 1.0, "nothing one reads moved");
 }
 
 /// Who opened the line and reads it goes on when the turn ends, also with the hand off it and back in the box. What it did is
@@ -101,11 +103,11 @@ fn what_one_opened_and_reads_stays_open_when_the_turn_ends() {
     assert_eq!((s.all(".in-story").len(), s.all(".took").len()), (0, 1), "{}", s.text());
 }
 
-/// Its three lines stay as high for the hundredth step, and the line over them does not move while they pass.
+/// Its five lines stay as high for the hundredth step, and the line over them does not move while they pass.
 #[test]
 fn one_more_step_moves_the_others_up_and_not_the_line_over_them() {
     let (mut s, mut n) = works(9);
-    assert_eq!((s.all(".row-live").len(), shown(&s)), (1, ("Read 6 files".into(), 3)));
+    assert_eq!((s.all(".row-live").len(), shown(&s)), (1, ("Read 4 files".into(), 5)));
     let head = high(&mut s, ".told-quiet", "Read");
     let mut from = high(&mut s, ".told-now:not(.bye)", "part-8.ts");
     for step in 9..12 {
@@ -123,16 +125,16 @@ fn one_more_step_moves_the_others_up_and_not_the_line_over_them() {
         assert!(from - way[PICTURES - 1] > 20.0);
         // A line stands for a moment before the next one comes.
         s.run(400.0);
-        assert_eq!(shown(&s), (format!("Read {} files", step - 2), 3));
+        assert_eq!(shown(&s), (format!("Read {} files", step - 4), 5));
         from = high(&mut s, ".told-now:not(.bye)", &format!("part-{step}.ts"));
     }
 }
 
-/// It speaks: the three go into their one line, and the words come up into the room in one movement.
+/// It speaks: the five go into their one line, and the words come up into the room in one movement.
 #[test]
 fn a_run_that_is_over_gives_its_room_back_in_one_movement() {
     let (mut s, n) = works(9);
-    let head = high(&mut s, ".told-quiet", "Read 6 files");
+    let head = high(&mut s, ".told-quiet", "Read 4 files");
     comes(&mut s, n, words("Now I know."));
     let mut way = vec![];
     for _ in 0..PICTURES {
@@ -146,11 +148,13 @@ fn a_run_that_is_over_gives_its_room_back_in_one_movement() {
     assert_eq!(s.all(".row-live, .row-work").len(), 0);
 }
 
-/// The first line of what it does has the room of three, and of the line that counts what came before. So nothing makes room
-/// for the second one or for that line: not in a long talk, and not in one that does not fill its page.
+/// No empty place waits for steps ("An empty place of 84 points stands under the first step until there are three", #730): each
+/// comes under the one before it. A talk that does not fill its page stands still for that. In a long one what is over it goes
+/// up by that line, in one movement and never in a jump. So it is over a message that waits under them, a bubble at the end of
+/// the talk (LEAD, 30 December). With the sixth step the first one goes up into a line over the rest.
 #[test]
-fn the_first_step_stays_where_it_is_until_the_fourth_comes() {
-    for long in [true, false] {
+fn each_step_comes_under_the_one_before_it_and_nothing_jumps() {
+    for (long, bubble) in [(true, false), (true, true), (false, false)] {
         let (mut s, mut n) = if long {
             works(1)
         } else {
@@ -163,30 +167,45 @@ fn the_first_step_stays_where_it_is_until_the_fourth_comes() {
             s.run(1200.0);
             (s, 3)
         };
-        let said = high(&mut s, ".answer", "I look.");
-        let was = high(&mut s, ".told-now:not(.bye)", "part-0.ts");
-        for step in 1..3 {
+        if bubble {
+            let ends = "padding-bottom: calc(var(--air, 106px) + var(--room, 0px) + 72px)";
+            s.window.ui.add_sheet("bubble", &format!(".talk-on-glass .talk-end, .talk-end {{ {ends}; }}"));
+            s.run(1200.0);
+        }
+        for step in 1..6 {
+            let said = high(&mut s, ".answer", "I look.");
             comes(&mut s, n, read(step));
             n += 1;
+            let mut way = vec![said];
             for _ in 0..PICTURES * 2 {
                 s.moment();
-                let now = [high(&mut s, ".answer", "I look."), high(&mut s, ".told-now:not(.bye)", "part-0.ts")];
-                assert!(
-                    (now[0] - said).abs() < 0.6 && (now[1] - was).abs() < 0.6,
-                    "{said} {was} {now:?}, long: {long}"
-                );
+                way.push(high(&mut s, ".answer", "I look."));
             }
+            println!("long {long}, step {step}: {way:.1?}");
+            let most = way.windows(2).map(|it| (it[1] - it[0]).abs()).fold(0.0, f32::max);
+            assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6) && most < 12.0, "{most}: {way:?}");
+            let up = if !long {
+                0.0
+            } else if step < 5 {
+                28.0
+            } else {
+                26.0
+            };
+            assert!((said - way[way.len() - 1] - up).abs() < 1.0, "long {long}, step {step}: {way:?}");
         }
-        comes(&mut s, n, read(3));
-        for _ in 0..PICTURES * 2 {
-            s.moment();
-            assert!((high(&mut s, ".answer", "I look.") - said).abs() < 0.6, "what was said stays");
-        }
-        assert_eq!(shown(&s), ("Read part-0.ts".into(), 3));
-        // The newest three are where three stood, and the first one went up into its line.
-        let (line, first) =
-            (high(&mut s, ".told-quiet", "part-0.ts"), high(&mut s, ".told-now:not(.bye)", "part-1.ts"));
-        assert!((first - was).abs() < 0.6 && was - line > 20.0 && was - line < 40.0, "{line} {first} {was}");
+        assert_eq!(shown(&s), ("Read part-0.ts".into(), 5));
+        let mut at = |what: &str, says: &str| high(&mut s, what, says);
+        let (line, first, last) = (
+            at(".told-quiet", "part-0.ts"),
+            at(".told-now:not(.bye)", "part-1.ts"),
+            at(".told-now:not(.bye)", "part-5.ts"),
+        );
+        assert!(
+            (last - first - 4.0 * 28.0).abs() < 0.6 && first - line > 20.0 && first - line < 40.0,
+            "{line} {first} {last}"
+        );
+        let free = s.rect(s.one(".dock"))[1] - last - 28.0;
+        assert!(!bubble || free >= 60.0, "{free} under the last step");
     }
 }
 
@@ -258,10 +277,10 @@ fn a_press_shows_all_steps_before_the_last_ones_and_the_next_puts_them_away() {
     for _ in 0..2 {
         s.press(".told-quiet");
         s.run(500.0);
-        assert_eq!((s.all(".told-step").len(), shown(&s)), (6, ("Read 6 files".into(), 3)));
+        assert_eq!((s.all(".told-step").len(), shown(&s)), (4, ("Read 4 files".into(), 5)));
         s.press(".told-quiet");
         s.run(500.0);
-        assert_eq!((s.all(".told-step").len(), shown(&s)), (0, ("Read 6 files".into(), 3)));
+        assert_eq!((s.all(".told-step").len(), shown(&s)), (0, ("Read 4 files".into(), 5)));
     }
 }
 

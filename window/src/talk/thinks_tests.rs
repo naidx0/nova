@@ -226,7 +226,7 @@ fn a_step_stays_to_the_dot_when_a_thought_goes_in() {
         s.run(400.0);
         let looks = |s: &mut Screen| -> Vec<(String, [f32; 4], String)> {
             let line = s.all(".told-now:not(.bye)")[0];
-            let parts: Vec<_> = s.window.ui.query_all_in(line, ".ico, .told-what").unwrap();
+            let parts: Vec<_> = s.window.ui.query_all_in(line, ".told-does > .ico, .told-what").unwrap();
             let all = std::iter::once(line).chain(parts);
             all.map(|it| {
                 let colour = s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
