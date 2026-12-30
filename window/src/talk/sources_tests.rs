@@ -32,7 +32,7 @@ fn photos_of_an_answer_with_its_sources() {
     s.over_nothing();
     for look in ["night", "ultra"] {
         s.window.nova.act(|d| _ = d.set("frame", look));
-        s.shots(&format!("answer-rest-{look}"), &[(1440.0, 900.0), (860.0, 900.0)], 600.0);
+        s.shots(&format!("answer-rest-{look}"), &[(1440.0, 900.0), (860.0, 900.0), (400.0, 900.0)], 600.0);
     }
     crate::nova::WALL.set(None);
 }
