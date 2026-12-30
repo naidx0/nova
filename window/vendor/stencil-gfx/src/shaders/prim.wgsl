@@ -185,17 +185,17 @@ fn shade_rrect(pr: Prim, p: vec2f) -> Shaded {
 		inner = rrect_cov(p, ir, i0, i1, e);
 	}
 	var cov = outer * (1.0 - inner);
-	if cov <= 0.0 {
-		return shaded_color(vec4f(0.0));
-	}
-	if any(pr.p1 != vec4f(0.0)) {
+	if cov > 0.0 && any(pr.p1 != vec4f(0.0)) {
 		cov = border_pattern(p, pr, cov);
-		if cov <= 0.0 {
-			return shaded_color(vec4f(0.0));
-		}
 	}
+	// Nova: before what has no coverage goes. That one said INK_NONE beside
+	// covered pixels of INK_FILL, and WARP then left out the foot of a ring
+	// on an odd row (see `fs_prim`).
 	if pr.extra == NONE {
 		return shaded_fill(cov);
+	}
+	if cov <= 0.0 {
+		return shaded_color(vec4f(0.0));
 	}
 	// Side ownership: the side whose width-normalized distance is smallest;
 	// equal normalized distances trace the outer->inner corner diagonal.
@@ -639,6 +639,11 @@ fn shade_glyph_effect(pr: Prim, pc: vec2f) -> Shaded {
 	let colored = pr.kind == 9u;
 	var local = (pc - pr.rect.xy) / pr.rect.zw * uv.zw;
 	local = select(local, uv.zw - local, pr.r0.xy < vec2f(0.0));
+	// Nova: a glyph that stands still falls on its texels, but for the last
+	// bits of that division. Between two texels those are a grey of 255, and
+	// a digit beside one that rolls changed with it.
+	let texel = floor(local) + 0.5;
+	local = select(local, texel, abs(local - texel) < vec2f(1e-3));
 	let sample = glyph_blur(pr, local, colored);
 	let opacity = clamp(pr.p0.y, 0.0, 1.0);
 	if colored {

@@ -54,9 +54,14 @@ impl Shelf {
 
     /// Makes one. What a kill left of an earlier one there goes first.
     pub fn copy(&self, project: &Path, to: &Path) -> Result<()> {
+        let _alone = self.alone(to);
+        self.makes(project, to)
+    }
+
+    fn makes(&self, project: &Path, to: &Path) -> Result<()> {
         #[cfg(feature = "pretend")]
         crate::holds(&self.home, "a copy");
-        self.throw(to)?;
+        self.clears(to)?;
         let book = self.book(project)?;
         let mut it = book.inner();
         let (now, place) = (it.repo.moment()?, to.to_string_lossy());
@@ -67,7 +72,7 @@ impl Shelf {
         let of = it.repo.own.join("objects").display().to_string();
         let failed = |e| no(NoCode::Failed, format!("The copy of the project could not be written: {e}"));
         fs::create_dir_all(&own).and_then(|()| fs::write(own.join(OF), of)).or_else(failed)?;
-        let book = self.book(to)?;
+        let book = self.opens(to, true)?;
         let mut copy = book.inner();
         // Checkout would expand even the short lines of a mixed file. Restore only the exceptions to the index.
         let ends = if it.repo.converts()? { it.repo.mine.run(&["ls-files", "--eol", "-z"], b"")? } else { vec![] };
@@ -152,18 +157,19 @@ impl Shelf {
 
     /// Takes what a copy brought out of the project again, and makes the copy anew with it, so that nothing is lost.
     pub fn gives_back(&self, project: &Path, at: &Path, thing: ThingId, name: &str) -> Result<()> {
+        let _alone = self.alone(at);
         // A whole one is there when the engine died after this, or when something in it could not go along.
-        if self.book(at).is_ok_and(|copy| copy.inner().state.origin.is_none()) || !at.exists() {
-            self.copy(project, at)?;
+        if self.opens(at, true).is_ok_and(|copy| copy.inner().state.origin.is_none()) || !at.exists() {
+            self.makes(project, at)?;
         }
-        let (copy, book) = (self.book(at)?, self.book(project)?);
+        let (copy, book) = (self.opens(at, true)?, self.book(project)?);
         let (mut copy, mut it) = (copy.inner(), book.inner());
         let Some(job) = it.state.jobs.iter().rfind(|job| job.thing == thing && job.after.is_some()).cloned() else {
             return no(NoCode::Missing, "Nova does not remember what this changed.");
         };
-        let (now, after) = (it.repo.moment()?, job.after.unwrap_or_default());
+        let (now, before, after) = (it.repo.moment()?, it.state.jobs.before(&job), job.after.unwrap_or_default());
         if let Some((_, clash)) =
-            it.lays_over([&after.tree, &job.before.tree], &now, &job.before.raw, format!("Undo {name}"), None)?
+            it.lays_over([&after.tree, &before.tree], &now, &before.raw, format!("Undo {name}"), None)?
         {
             return no(
                 NoCode::Clash,
@@ -179,9 +185,14 @@ impl Shelf {
 
     /// Clears a copy away, with all that Nova knows of it.
     pub fn throw(&self, at: &Path) -> Result<()> {
+        let _alone = self.alone(at);
+        self.clears(at)
+    }
+
+    fn clears(&self, at: &Path) -> Result<()> {
         // Half of one is none: from now on nobody takes it for whole.
         let forgets = |copy: &mut Inner| copy.state.origin.take().inspect(|_| _ = copy.save());
-        if let Some(origin) = self.book(at).ok().and_then(|copy| forgets(&mut copy.inner()))
+        if let Some(origin) = self.opens(at, true).ok().and_then(|copy| forgets(&mut copy.inner()))
             && let Ok(book) = self.book(&origin.project)
         {
             let place = at.to_string_lossy();
@@ -189,6 +200,8 @@ impl Shelf {
         }
         let root = whole(at);
         self.books.lock().unwrap_or_else(PoisonError::into_inner).retain(|_, book| book.root != root);
+        self.opening.lock().unwrap_or_else(PoisonError::into_inner).retain(|folder, _| !folder.starts_with(at));
+        self.looks.forget(&root);
         // A program that worked there may still be on its way out.
         let mut tries = 0..10;
         while let Err(e) = fs::remove_dir_all(at)
@@ -294,7 +307,8 @@ impl Inner {
             let first = self.state.undo.pop().map_or(vec![], |it| it.files);
             files.extend(first.into_iter().filter(|it| all.iter().all(|now| now.0 != it.path)));
         } else if let (Some(run), Some(thing)) = (run, thing) {
-            self.state.jobs.push(Job { run, thing, before: ours.clone(), after: None, steps: vec![], late: false });
+            let begins = self.state.begins(thing, run, ours.clone());
+            self.state.adds(begins);
         }
         self.lays(Undo { words, base: ours.tree.clone(), dropped: 0, files, kept: BTreeMap::new(), run }, blobs)?;
         // It is found in the project like what every agent changed there.
@@ -304,6 +318,7 @@ impl Inner {
         } else {
             self.repo.moment()?
         };
+        let after = Moment { raw: BTreeMap::new(), ..after };
         self.state.jobs.iter_mut().filter(|it| Some(it.run) == run).for_each(|it| it.after = Some(after.clone()));
         self.save().map(|()| None)
     }

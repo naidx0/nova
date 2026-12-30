@@ -8,8 +8,8 @@ use crate::{Host, decisions::clean, tools::refuse};
 use nova_agents::{Agent, Key};
 use nova_model::health::Who;
 use nova_model::{
-    ACCOUNT_LETTERS, Account, Accounts, AgentInfo, DoAccount, NoCode, Pick, ThingId, account_folder, account_key, gone,
-    of_account, unnamed,
+    ACCOUNT_LETTERS, Account, Accounts, AgentInfo, Body, DoAccount, Item, KEEPS_ACCOUNT, Kind, NoCode, Pick, Stage,
+    Thing, ThingId, account_folder, account_key, gone, of_account, unnamed,
 };
 use nova_store::{Keep, Result, Write};
 use serde::{Deserialize, Serialize};
@@ -120,12 +120,49 @@ fn kept(w: &Write, agent: &str) -> Result<Kept> {
     Ok(w.kept(ACCOUNTS, id(agent))?.unwrap_or_default())
 }
 
+/// A turn runs with the only account of this agent or is about to, or something that such a turn left behind.
+fn at_work(w: &Write, agent: &str) -> Result<bool> {
+    if w.running_with(agent)? {
+        return Ok(true);
+    }
+    // Between two turns of a goal Nova runs its command, and nobody is busy.
+    let goes_on = |it: &Thing| it.goal.as_ref().is_some_and(|goal| goal.is == Stage::Works);
+    let its = |it: Thing| if let Kind::Thread { pick } = it.kind { pick } else { None };
+    if w.copied()?.into_iter().filter(goes_on).filter_map(its).any(|it| it.agent == agent) {
+        return Ok(true);
+    }
+    for id in w.busy()? {
+        let Some(it) = w.thing(id)?.filter(|it| it.busy() || it.background.is_some()) else { continue };
+        let chosen = if let Kind::Thread { pick } = &it.kind { pick.clone() } else { None };
+        if it.background.is_some() && it.answers.clone().or(chosen.clone()).is_some_and(|it| it.agent == agent) {
+            return Ok(true);
+        }
+        if !it.busy() {
+            continue;
+        }
+        // What was just sent has no turn yet.
+        let comes = |it: Item| if let Body::Said(said) = it.body { Some(said) } else { None };
+        let mut comes = w.unfinished(id)?.into_iter().filter_map(comes);
+        if comes.any(|said| said.pick.or(chosen.clone()).is_some_and(|it| it.agent == agent)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// What the person does with one.
 pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
     let (DoAccount::New { agent, account }
     | DoAccount::Name { agent, account, .. }
     | DoAccount::Use { agent, account }
-    | DoAccount::Remove { agent, account }) = it;
+    | DoAccount::Remove { agent, account }) = it
+    else {
+        if at_work(w, it.agent())? {
+            return refuse(NoCode::Late, KEEPS_ACCOUNT);
+        }
+        crate::said::is_out(w, it.agent())?;
+        return Ok(None);
+    };
     let mut all = kept(w, agent)?;
     if !matches!(it, DoAccount::New { .. }) && !all.has(account) {
         return refuse(NoCode::Missing, "This account is not there any more.");
@@ -158,6 +195,7 @@ pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
             return refuse(NoCode::Late, "A turn still uses this account. Wait for it to finish, then try again.");
         }
         DoAccount::Remove { .. } => all.more.retain(|it| it.id != *account),
+        DoAccount::SignsOut { .. } => {}
     }
     w.keep(ACCOUNTS, id(agent), Some(&all))?;
     Ok(None)
@@ -391,8 +429,31 @@ impl Host {
         AgentInfo { accounts: Some(accounts), ..is }
     }
 
+    /// The agent whose only account goes with this command. By the command itself: what the person or the program said since
+    /// the yes, and a new start of the engine, change nothing about that.
+    fn whose_sign_out(&self, command: &str) -> Option<&str> {
+        let only = |it: &&Arc<dyn Agent>| it.at(Path::new("")).is_none();
+        let its = |it: &&Arc<dyn Agent>| it.help().sign_out.is_some_and(|it| it == command);
+        self.agents.iter().filter(only).find(its).map(|it| it.name())
+    }
+
+    /// The sign-out that Nova is about to type would take the account away from who began to work since the engine said yes.
+    /// Also when nobody can read who works.
+    pub fn signs_out_at_work(self: &Arc<Self>, command: &str) -> bool {
+        let Some(agent) = self.whose_sign_out(command) else { return false };
+        self.write(Keep::Soon, |w| at_work(w, agent)).unwrap_or(true)
+    }
+
+    /// That command is over. What began since the yes began with the old account, and what was said since is of that one.
+    pub fn signed_out(self: &Arc<Self>, command: &str) {
+        let Some(agent) = self.whose_sign_out(command) else { return };
+        let mut core = self.core();
+        let _ = core.store.write(Keep::Soon, |w| crate::said::is_out(w, agent));
+        self.account_done(&mut core, &DoAccount::SignsOut { agent: agent.into() });
+    }
+
     /// Its folder is there before its sign-in begins, and who there is, is looked at anew.
-    pub fn account_done(&self, core: &mut crate::Core, it: &DoAccount) {
+    pub fn account_done(self: &Arc<Self>, core: &mut crate::Core, it: &DoAccount) {
         if let DoAccount::New { agent, account } = it {
             self.home(agent, account);
         }
@@ -400,6 +461,22 @@ impl Host {
             let key = account_key(agent, account);
             crate::lock(&self.accounts).remove(&key);
             core.forget_plan(&key);
+        }
+        if let DoAccount::SignsOut { agent } = it {
+            core.forget_plan(agent);
+            core.plans_asked.remove(agent);
+            let all: Vec<_> = core.workers.keys().copied().collect();
+            for id in all {
+                let spoke = core.store.write(Keep::Soon, |w| Ok(w.talk(id, agent)? != (None, 0)));
+                // Who never did loses nothing by hearing it, so it hears it as well when that cannot be read.
+                if spoke.map_or(true, |(is, _)| is) {
+                    self.order(core, id, crate::turn::Order::SignedOut(agent.clone()));
+                }
+            }
+            // One that waits in a new tab has no talk yet.
+            if let Some(window) = core.soon.as_ref().filter(|(_, it)| it.pick.agent == *agent).map(|it| it.0) {
+                core.not_soon(window);
+            }
         }
         // A look that has begun is about the one before.
         core.programs += 1;

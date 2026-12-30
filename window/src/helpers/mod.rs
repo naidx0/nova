@@ -279,12 +279,13 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
         Some((Fares::Stopped { failed: true }, _)) => "broke",
         _ => "",
     };
+    let on = it.on.as_ref().map_or("", |it| &*it.1);
     ui!(retain doc, at =>
         <button id={line_id(to)} class={format!("helpers-line {class}")} title={if it.whole.is_empty() { &it.does } else { &it.whole }}
-            aria-label={marks::listed(&[&it.does, &one.model, one.word])} on:click={opens(move |n| shows(n, of, to))}>
+            aria-label={marks::listed(&[&it.does, &one.model, on, one.word])} on:click={opens(move |n| shows(n, of, to))}>
             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
             <span class="helpers-name fades">{&it.does}</span>
-            <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="fades">{&one.model}</span></span>
+            <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="fades">{&one.model}</span>if let Some((made, name)) = &it.on { <span class="helper-on" title={name.clone()}><i:{marks::computer(*made)}/></span> }</span>
             <span class="helpers-word">{one.word}</span>
             <span class="helper-time">{|doc: &mut Document, at| crew::time(doc, at, it)}</span>
         </button>

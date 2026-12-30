@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use crate::{
     View,
     chat::{Chat, File, Made, Part, RowId, State, read_picture, was_stopped},
-    hops::Passed,
+    hops::Talk,
     words,
 };
 use nova_model::{
@@ -20,8 +20,11 @@ pub struct Row<'a> {
     pub version: u32,
     /// How deep it stands in a turn that is over and was opened: its chapters at 1. Everything else at 0.
     pub inside: u8,
-    /// Its turn is over and was opened. What failed counts then: while it works it mostly goes on another way.
+    /// Its turn is over and was opened. What failed counts then: while it works it mostly goes on another way. A row of
+    /// messages says so also when the turn is shut.
     pub over: bool,
+    /// Something that it stands for failed, and nothing in its turn put that right. Also while the turn goes on.
+    pub wrong: bool,
     pub is: Is<'a>,
 }
 
@@ -34,10 +37,9 @@ pub enum Is<'a> {
         live: bool,
     },
     Work(Line<'a>),
-    /// What agents said to each other. `whole`: all of it, where it was heard. A press opens that.
+    /// What agents said to each other in one turn, a line for each other session that stands here. Open it has all of it.
     Passed {
-        all: Vec<Passed<'a>>,
-        whole: &'a str,
+        all: Vec<Talk<'a>>,
         open: bool,
     },
     /// Those that one turn put on some work, as `Desk::job` tells. A press opens it.
@@ -63,36 +65,49 @@ pub enum Is<'a> {
         about: &'a str,
         open: bool,
     },
-    /// The head of the work that goes on, and what that changed so far. Its newest steps follow, and once it is open all.
-    Run {
-        changes: Option<Changes>,
-        reads: Vec<Shot<'a>>,
-        open: bool,
-    },
-    /// How many lines came before those, one of each kind for its sign, and what they came to. A press opens the head.
-    Older {
-        steps: usize,
-        kinds: Vec<Line<'a>>,
-        about: &'a str,
+    /// The newest things that it does, each in words of now. `alone`: no line stands over them that counts the older ones.
+    Live {
+        lines: &'a [crate::deeds::Now],
+        alone: bool,
     },
     /// What it did next, by the agent's own words for it. A press opens it: its steps follow as rows of their own.
     Chapter {
         name: &'a str,
         /// Something in it failed and was never put right.
         wrong: bool,
+        /// The keys of the signs of the services it used, while it is shut.
+        services: &'a [&'static str],
         /// "1 failed", "14 passed" or "9 steps". Empty where the lines say more.
         figure: &'a str,
         changes: Option<Changes>,
         open: bool,
     },
-    /// Steps of a kind that stand together: "Read 4 files". A press opens it. Without a tool they are thoughts, or what was
-    /// opened: then `did` is the first of it.
-    Kind {
-        tool: Option<&'a Tool>,
-        did: Option<&'a nova_model::tools::Did>,
+    /// What it thought in a chapter, all of it.
+    Thinks {
+        text: &'a str,
+        open: bool,
+    },
+    /// What it did with a service: the key of its sign, empty when Nova has none, its name, what it was about and one figure.
+    Service {
+        key: &'static str,
+        name: &'a str,
         says: &'a str,
-        failed: Option<&'a str>,
-        changes: Option<Changes>,
+        figure: &'a str,
+        reads: Vec<Shot<'a>>,
+        open: bool,
+    },
+    /// The lines of a file that it changed, each with its sign.
+    Change {
+        path: &'a str,
+        out: &'a str,
+        changes: Changes,
+        open: bool,
+    },
+    /// All else in words, and what came of it. A press shows its steps in one block.
+    Quiet {
+        says: &'a str,
+        figure: &'a str,
+        wrong: bool,
         reads: Vec<Shot<'a>>,
         open: bool,
     },
@@ -189,8 +204,6 @@ pub struct Line<'a> {
     pub open: bool,
     /// What it thought, and not what it did.
     pub thought: bool,
-    /// Thoughts belong to it, which stand under it once it is open.
-    pub thoughts: bool,
     /// It looks at a page or a program: whether its picture is still to come, and whether that is what it has in front of it.
     pub looks: Option<[bool; 2]>,
     /// Pictures of what it looked at, oldest first: each with its file, what the step did there and what that is called.
@@ -322,7 +335,8 @@ fn wants<'a>(tool: &'a Tool, target: &'a str) -> Line<'a> {
     Line {
         tool: Some(tool),
         verb: words::verb(tool, CallState::Running),
-        thing: words::short(tool, target),
+        // Who is asked for leave sees what it is for.
+        thing: if *tool == Tool::Search { target.into() } else { words::short(tool, target) },
         whole: target,
         ..Line::default()
     }
@@ -410,7 +424,7 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             } else if call.is_in_nova() {
                 words::KEPT
             } else {
-                words::verb(&call.tool, call.state)
+                words::verb_of(call)
             },
             changes: words::lines_of(call),
             live: call.state == CallState::Running,
@@ -430,12 +444,13 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             thing: words::named(did),
             whole: &did.name,
             out: did.no.as_deref().filter(|_| !did.found_nothing()).unwrap_or_default().into(),
-            wrong: words::why(did),
+            wrong: words::why(did).filter(|_| !words::missed(did)),
             set: did.set.as_ref(),
             drew: did.drew.as_ref(),
             leads: did.leads.as_deref(),
             result: match did {
                 it if it.found_nothing() => nova_model::tools::NOTHING,
+                it if words::missed(it) => words::MISSING,
                 it if it.sorted.is_some_and(|it| it.back) => words::TAKEN_BACK,
                 it if it.drew.as_ref().is_some_and(|it| it.unseen) => words::UNSEEN,
                 _ => "",
@@ -524,8 +539,10 @@ const LAST: usize = 3;
 
 /// A step of a turn that went well and is over.
 fn in_story<'a>(line: &mut Line<'a>, item: &'a Item, over: bool) {
-    // It is over, so none of them is the one in front of it now.
-    line.looks = None;
+    if over {
+        // None of them is the one in front of it now.
+        line.looks = None;
+    }
     match &item.body {
         // Its program did not say how it ended. The turn did not wait for more.
         Body::Call(call) if over && call.state == CallState::CutOff && call.tool != Tool::Agent => {
@@ -605,9 +622,8 @@ pub(crate) fn question(ask: &Ask, sending: bool) -> Question<'_> {
 
 impl Chat {
     /// Looks with one name have the time behind it, from the beginning of their turn.
-    fn tell_apart(&self, line: &mut Line, all: &[&Item]) {
+    fn tell_apart(line: &mut Line, all: &[&Item], since: Ms) {
         let names: Vec<_> = line.pictures.iter().map(|it| it.2.clone()).collect();
-        let Some(since) = all.first().filter(|_| names.len() > 1).and_then(|i| self.turn_began(i.n)) else { return };
         let seen = all.iter().filter(|i| crate::chat::has_picture(i));
         for ((_, _, name), item) in line.pictures.iter_mut().zip(seen) {
             if names.iter().filter(|it| *it == name).count() > 1 {
@@ -636,7 +652,7 @@ impl Chat {
     /// `sending` says whether an act about this item has no answer yet.
     pub(crate) fn row(&self, at: usize, sending: impl Fn(&Item) -> bool, wall: Wall) -> Option<Row<'_>> {
         let (slot, item, typed) = self.slot_item(at)?;
-        let mut all = vec![item];
+        let (mut all, mut began) = (vec![item], None);
         let mut is = match self.made(slot.id) {
             Some(Made::Fold { took, about, open }) => Is::Fold { took: *took, about, open: *open },
             Some(Made::Rest { steps, kinds, reads, about, open }) => {
@@ -644,26 +660,26 @@ impl Chat {
                 let reads = if *open { vec![] } else { self.shots(reads) };
                 Is::Rest { steps: *steps, kinds: self.signs(kinds, wall), reads, about, open: *open }
             }
-            Some(Made::Run { changes, reads, open }) => {
-                Is::Run { changes: *changes, reads: self.shots(reads), open: *open }
-            }
-            Some(Made::Older { steps, kinds, about }) => {
-                Is::Older { steps: *steps, kinds: self.signs(kinds, wall), about }
-            }
+            Some(Made::Live { lines, alone }) => Is::Live { lines, alone: *alone },
             Some(Made::Saw(all)) => Is::Saw(all.iter().filter_map(|n| seen(self.at(*n)?)).collect()),
             Some(Made::Files(files)) => Is::Files(files),
-            Some(Made::Chapter { name, wrong, figure, changes, open }) => {
-                Is::Chapter { name, wrong: *wrong, figure, changes: *changes, open: *open }
-            }
-            Some(Made::Kind { says, failed, changes, reads, open }) => {
-                let tool = if let Body::Call(call) = &item.body { Some(&call.tool) } else { None };
-                let did = if let Body::Did(did) = &item.body { Some(did) } else { None };
-                let (failed, reads) = (failed.as_deref(), self.shots(reads));
-                Is::Kind { tool, did, says, failed, changes: *changes, reads, open: *open }
+            Some(Made::Chapter { name, wrong, services, figure, changes, open }) => {
+                Is::Chapter { name, wrong: *wrong, services, figure, changes: *changes, open: *open }
             }
             Some(Made::Job { away, open, .. }) => Is::Job { away: *away, open: *open },
             Some(Made::Says(text)) => Is::Words { text, live: false },
-            Some(Made::Again(places)) => {
+            Some(Made::Thinks { text, open }) => Is::Thinks { text, open: *open },
+            Some(Made::Service { key, name, says, figure, reads, open }) => {
+                Is::Service { key, name, says, figure, reads: self.shots(reads), open: *open }
+            }
+            Some(Made::Change { path, out, changes, open, .. }) => {
+                Is::Change { path, out, changes: *changes, open: *open }
+            }
+            Some(Made::Quiet { says, figure, wrong, reads, open }) => {
+                Is::Quiet { says, figure, wrong: *wrong, reads: self.shots(reads), open: *open }
+            }
+            Some(Made::Again(places, since)) => {
+                began = *since;
                 all = places.iter().filter_map(|n| self.at(*n)).collect();
                 let newest = all.iter().rev().find(|i| crate::chat::has_picture(i)).or(all.last())?;
                 is(newest, self.thing, false, wall)
@@ -671,22 +687,22 @@ impl Chat {
             None => match &item.body {
                 Body::Ended(ended) if slot.id.part == Part::Made => Is::Made(ended),
                 _ => {
-                    let letters = if self.nova { None } else { crate::hops::told(item, self.is_open(slot.id)) };
-                    letters.unwrap_or_else(|| is(item, self.thing, sending(item), wall))
+                    let talks = self.talks_at(item, self.is_open(slot.id));
+                    talks.unwrap_or_else(|| is(item, self.thing, sending(item), wall))
                 }
             },
         };
-        let over = slot.inside > 0 && self.away(item.n).is_some();
+        let over = (slot.inside > 0 || matches!(is, Is::Passed { .. })) && self.away(item.n).is_some();
+        let wrong = all.iter().any(|i| self.wrong.contains(&i.id));
         match &mut is {
             Is::Work(line) => {
                 line.open = self.is_open(slot.id);
-                line.thoughts = slot.thoughts;
                 line.shown = read_picture(item).is_some() && self.is_under(at);
                 together(line, &all);
                 line.changes = line.changes.filter(|it| !self.is_counted_below(item.n, *it));
                 if slot.inside > 0 {
                     in_story(line, all.last().copied().unwrap_or(item), over);
-                    self.tell_apart(line, &all);
+                    began.into_iter().for_each(|since| Self::tell_apart(line, &all, since));
                 }
                 if let Some(looks) = &mut line.looks {
                     looks[1] = self.last_look().is_some_and(|it| all.iter().any(|i| i.id == it));
@@ -725,6 +741,6 @@ impl Chat {
             }
             _ => {}
         }
-        Some(Row { id: slot.id, version: slot.version, inside: slot.inside, over, is })
+        Some(Row { id: slot.id, version: slot.version, inside: slot.inside, over, wrong, is })
     }
 }

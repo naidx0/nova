@@ -32,6 +32,8 @@ mod holds;
 pub const WITH_SIDE: (f32, f32) = (480.0, 328.0);
 /// Three sessions beside each other, or more: each no narrower than this.
 const EACH: f32 = 420.0;
+/// Two beside each other: each no narrower than this.
+const TALK: f32 = 368.0;
 /// In a window that is narrower the side lies over its talk.
 pub const OVER: f32 = 900.0;
 
@@ -108,11 +110,23 @@ pub fn most_beside(nova: &Nova) -> usize {
     ((room + GAP) / (EACH + GAP)) as usize
 }
 
+/// The side of a session has room beside it, with the list as the person has it.
+pub fn has_side(nova: &Nova) -> bool {
+    let list = if nova.desk.slim() { SLIM } else { nova.list_wide() };
+    let wants = match nova.desk.tab().map_or(1, Tab::sessions_beside) {
+        0 | 1 => WITH_SIDE.0 + WITH_SIDE.1,
+        2 => 2.0 * (TALK + GAP) + WITH_SIDE.1,
+        // It comes in as one more column, as wide as they are. See `needs`.
+        many => (many + 1) as f32 * (EACH + GAP),
+    };
+    !nova.large() && nova.wide >= OVER.max(list + wants + 24.0 + reach::panel(nova))
+}
+
 // A middle column gives four points to each divider. Of three sessions or more in `shown` none gives its room to a page.
 fn needs<'a>(nova: &'a Nova, room: f32, shown: &Tab) -> impl Fn(&Pane) -> f32 + Copy + use<'a> {
     let tab = nova.desk.tab();
     let sessions = shown.sessions_beside();
-    let least = if sessions > 2 && shown.panes().len() > sessions { EACH + GAP } else { 368.0 };
+    let least = if sessions > 2 && shown.panes().len() > sessions { EACH + GAP } else { TALK };
     move |p: &Pane| match p.view {
         _ if tab.is_some_and(|t| !t.tools(p.id).is_empty()) => {
             if nova.wide < OVER { room } else { WITH_SIDE.1 }
@@ -404,6 +418,7 @@ fn host(doc: &mut Document, at: NodeId, key: Key, most: Option<f32>, all: &mut V
         }}>for it in [key], key = format!("{:?} {}", it.1, it.2) { <div ref={&mut inside} class="inside"></div> }</div>
     );
     all.push((key, inside));
+    clears(doc, node);
     node
 }
 
@@ -411,10 +426,10 @@ fn host(doc: &mut Document, at: NodeId, key: Key, most: Option<f32>, all: &mut V
 fn focus(nova: &mut Nova, id: PaneId) {
     if nova.desk.tab().is_some_and(|t| t.at != id) {
         nova.act(|d| d.focus_pane(id));
-        // A press into words leaves it there: in a plan, or in what one says to a commit.
+        // A press into words leaves it there: in a plan, or in what one says to a commit. So does one that asked for a menu.
         nova.later(move |doc, _| {
-            let words = format!("#pane-{id} textarea, #pane-{id} input");
-            if doc.focused().is_none_or(|it| doc.closest(it, &words).is_none()) {
+            let there = format!("#pane-{id} textarea, #pane-{id} input, .pop");
+            if doc.focused().is_none_or(|it| doc.closest(it, &there).is_none()) {
                 hand(doc, Nova::focus_box);
             }
         });
@@ -551,7 +566,7 @@ fn head(
     let more_label = words::many(overflow, "more tab", "more tabs");
     let of = nova.desk.talk_of(id);
     let holder = of.filter(|_| overflow > 0);
-    ui!(retain doc, at =>
+    let node = ui!(retain doc, at =>
         <div class="pane-head" class:web-head={web} class:glass={floats} on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
             // By all of it but what is typed in, pressed small, or pulled by itself. The address is pressed and pulled.
             if ev.button == PointerButton::Primary && doc.closest(ev.target, "input, .icon, .tools").is_none() {
@@ -617,7 +632,36 @@ fn head(
                     on:click={press(move |n| n.act_then_type(|d| d.close_pane(id)))}><i:x/></button>
             }
         </div>
-    )
+    );
+    if doc.state::<Buttons>(node).is_none() {
+        doc.set_state(node, Buttons(0.0));
+        doc.observe_size(node, |doc, node, room| {
+            let wide = room.w / doc.current_zoom(node);
+            doc.set_state(node, Buttons(wide));
+            clears(doc, node);
+        });
+    }
+    node
+}
+
+/// How wide the buttons of a pane are.
+struct Buttons(f32);
+/// The room that what is in a pane keeps free for them.
+struct Clear(f32);
+
+/// Over a talk without a head its buttons lie on its upper corner. What stands there hears how much of it they take, with the
+/// air around them: from pane to pane they are more or fewer.
+fn clears(doc: &mut Document, at: NodeId) {
+    const AIR: f32 = 8.0 + 24.0;
+    let Some(pane) = doc.closest(at, ".pane") else { return };
+    let head = doc.query_all_in(pane, ".head-floats > .pane-head").unwrap_or_default().first().copied();
+    let clear = head.and_then(|it| doc.state::<Buttons>(it)).filter(|it| it.0 > 0.0).map_or(0.0, |it| it.0 + AIR);
+    for inside in doc.query_all_in(pane, ".body > .inside").unwrap_or_default() {
+        if doc.state::<Clear>(inside).map_or(0.0, |it| it.0) != clear {
+            doc.set_state(inside, Clear(clear));
+            doc.style(inside).var("--clear", &format!("{clear}px"));
+        }
+    }
 }
 
 fn talks(nova: &Nova, thing: ThingId) -> bool {

@@ -187,8 +187,15 @@ impl Brain {
                 " AND t.source IN (SELECT s.source FROM sources s WHERE s.kind = '{kind}' OR s.name {it} OR s.source {it})"
             );
         }
-        sql += if searches { " ORDER BY t.at DESC LIMIT 20" } else { " ORDER BY t.waits DESC, t.at DESC LIMIT 20" };
-        self.ask(&sql, words, space)
+        // One more than it shows, to know whether there are others.
+        sql += if searches { " ORDER BY t.at DESC LIMIT 21" } else { " ORDER BY t.waits DESC, t.at DESC LIMIT 21" };
+        let mut table = self.ask(&sql, words, space)?;
+        if table.rows == 21 {
+            (table.rows, _) = (20, table.ids.pop());
+            table.text.truncate(table.text.rfind('\n').unwrap_or_default());
+            table.text += "\nThere are more than these 20. Words, from, source or days narrow it.";
+        }
+        Ok(table)
     }
 
     /// `space`: the project of who asks, or nothing for one that reaches everything.

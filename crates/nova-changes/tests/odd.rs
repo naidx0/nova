@@ -57,6 +57,120 @@ fn names_of_every_kind() {
     });
 }
 
+/// Most disks of a Mac and of Windows take both spellings for one file: git says that the new one is new, and still opens the old
+/// one. Only there these show what they are for. Git is asked in one way about a few new files, and in another about many.
+fn few_and_many(check: impl Fn(&World, &dyn Fn(&str, &str), &dyn Fn() -> Vec<FileChange>)) {
+    for many in [0, 100] {
+        let w = World::new();
+        let rename = |from: &str, to: &str| fs::rename(w.root.join(from), w.root.join(to)).unwrap();
+        let look = || {
+            (0..many).for_each(|n| w.write(&format!("fill/{n}.txt"), format!("{n}\n")));
+            let mut files = w.look(SPAN).files;
+            files.retain(|it| !it.path.starts_with("fill/"));
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+            files
+        };
+        check(&w, &rename, &look);
+    }
+}
+
+#[test]
+fn a_name_in_other_capitals_is_one_file_that_moved() {
+    few_and_many(|w, rename, look| {
+        let names = [
+            ("docs/with space.txt", "Docs/with space.txt"),
+            ("node_modules/left.js", "Node_Modules/left.js"),
+            ("readme.txt", "README.txt"),
+            ("Été/日本.txt", "ÉTé/日本.txt"),
+        ];
+        names.iter().for_each(|(name, _)| w.write(name, format!("one of {name}\ntwo\nthree\n")));
+        w.git(&["add", "-A"]);
+        w.git(&["commit", "-qm", "Second"]);
+        assert!(look().is_empty());
+        for (from, to) in names {
+            let top = |path: &'static str| path.split('/').next().unwrap();
+            rename(top(from), top(to));
+        }
+        let moved = || {
+            let all = look().into_iter();
+            all.map(|it| (it.became, it.was.unwrap_or_default(), it.path)).collect::<Vec<_>>()
+        };
+        let expected = names.map(|(from, to)| (Became::Moved, from.to_owned(), to.to_owned()));
+        assert_eq!(moved(), expected);
+        w.write("README.txt", "one of readme.txt\ntwo\nthree\nfour\n");
+        assert_eq!(moved(), expected, "and it is still one after an edit");
+    });
+}
+
+/// What tools leave behind is nobody's change, also when it lay there under other capitals. What git follows stays followed.
+#[test]
+fn a_file_that_git_follows_does_not_go_when_its_folder_is_named_as_tools_name_theirs() {
+    few_and_many(|w, rename, look| {
+        if !w.root.join("A.TXT").exists() {
+            return; // This disk takes them for two files, and the one that git follows is gone.
+        }
+        w.write("Node_Modules/x.js", "one\n");
+        w.git(&["add", "-A"]);
+        w.git(&["commit", "-qm", "Second"]);
+        rename("Node_Modules", "node_modules");
+        w.write("other.txt", "new\n");
+        let paths = || look().into_iter().map(|it| (it.became, it.path)).collect::<Vec<_>>();
+        assert_eq!(paths(), [(Became::New, "other.txt".into())]);
+        w.write("node_modules/x.js", "two\n");
+        assert_eq!(paths(), [(Became::Changed, "Node_Modules/x.js".into()), (Became::New, "other.txt".into())]);
+    });
+}
+
+#[test]
+fn two_names_that_differ_only_in_capitals_are_two_files_where_the_disk_says_so() {
+    few_and_many(|w, _, look| {
+        if w.root.join("A.TXT").exists() {
+            return; // Here there is no second one.
+        }
+        w.write("A.txt", "another\n");
+        w.write("sub/a.txt", "one\n");
+        w.git(&["add", "-A"]);
+        w.git(&["commit", "-qm", "Second"]);
+        w.write("A.TXT", "a third\n");
+        w.write("Sub/a.txt", "one\n");
+        let paths = || look().into_iter().map(|it| (it.became, it.path)).collect::<Vec<_>>();
+        assert_eq!(paths(), [(Became::New, "A.TXT".into()), (Became::New, "Sub/a.txt".into())]);
+    });
+}
+
+/// A folder went to a name in other letters, and a link stands where it was: git can still open its files there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_that_left_a_link_behind_has_moved() {
+    few_and_many(|w, rename, look| {
+        w.write("sub/a.txt", "one\ntwo\n");
+        w.git(&["add", "-A"]);
+        w.git(&["commit", "-qm", "Second"]);
+        rename("sub", "Sub");
+        std::os::unix::fs::symlink("Sub", w.root.join("sub")).unwrap();
+        let paths = || look().into_iter().map(|it| (it.became, it.path)).collect::<Vec<_>>();
+        assert_eq!(paths(), [(Became::Moved, "Sub/a.txt".into()), (Became::New, "sub".into())]);
+    });
+}
+
+/// Such a name cannot be shown. It holds nothing else up, however many files there are.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_is_no_text_holds_nothing_up() {
+    use std::os::unix::ffi::OsStrExt;
+    few_and_many(|w, rename, look| {
+        let odd = |bytes: &[u8]| w.root.join(std::ffi::OsStr::from_bytes(bytes));
+        fs::write(odd(b"caf\xe9.txt"), "one\n").unwrap();
+        w.write("two\nlines.txt", "one\ntwo\n");
+        w.git(&["add", "-A"]);
+        w.git(&["commit", "-qm", "Second"]);
+        fs::write(odd(b"CAF\xe9.txt"), "one\n").unwrap();
+        rename("two\nlines.txt", "Two\nlines.txt");
+        let paths = || look().into_iter().map(|it| (it.became, it.path)).collect::<Vec<_>>();
+        assert_eq!(paths(), [(Became::Moved, "Two\nlines.txt".to_owned())]);
+    });
+}
+
 #[test]
 fn ends_of_lines_stay_as_they_are() {
     for settings in [&[("core.autocrlf", "false")][..], &[("core.autocrlf", "true")], &[("core.autocrlf", "input")]] {

@@ -346,9 +346,9 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Waiting { does, .. }, Row::Thing(it)) => match does {
             DoWaiting::Order { items } => it.waiting.order.clone_from(items),
             DoWaiting::Hold { item, by, draft } if it.waiting.held.as_ref().is_none_or(|it| it.by == *by) => {
-                let draft = draft.clone();
-                it.waiting.held =
-                    Some(Box::new(Held { item: *item, by: *by, at, draft, done: false, read: false, was: None }));
+                let (draft, done, read) = (draft.clone(), false, false);
+                let kept = it.waiting.held.as_ref().filter(|it| it.item == *item).and_then(|it| it.agreed().cloned());
+                it.waiting.held = Some(Box::new(Held { item: *item, by: *by, at, draft, done, read, was: None, kept }));
             }
             DoWaiting::Keep { item, by, .. } | DoWaiting::LetGo { item, by } => {
                 it.waiting.held.take_if(|it| it.item == *item && it.by == *by);
@@ -432,14 +432,19 @@ impl Desk {
         self.slips.get(&thing.0).map_or(&[], |s| &s.notes)
     }
 
-    /// Who answers the next message here, and new threads on this computer.
+    /// Who answers the next message here, and nowhere else.
     pub fn pick(&mut self, thing: ThingId, pick: Pick) {
-        self.remember_pick(self.host_for(thing), &pick);
+        // A message went before anybody could answer it: this says who does on this computer.
+        if self.slips.get(&thing.0).is_some_and(|s| s.waits().any(Sending::needs_pick)) {
+            self.first_pick(self.host_for(thing), &pick);
+        }
         self.stays(thing, &pick);
         let slip = self.slip(thing);
         slip.pick = Some(pick);
         slip.picked = true;
         self.soon(thing);
+        // The box says who answers, and so do the tabs and the list.
+        [Show::Box(thing), Show::Tabs].into_iter().for_each(|it| self.show(it));
     }
 
     /// Somebody writes in a tab without a thread: the agent that would answer there starts now, so that it is ready for the
@@ -554,8 +559,9 @@ impl Desk {
         self.letters_go(thing, &mut files);
         // Also when nothing runs as far as this window knows: the engine may be at the message before this one.
         let how = how.unwrap_or(How::Now);
-        if let Some(pick) = &pick {
-            self.remember_pick(h, pick)
+        // What waits elsewhere for somebody who answers goes to this one, too.
+        if pick.as_ref().is_some_and(|it| self.first_pick(h, it)) {
+            self.agents_in(h);
         }
         self.act_on(h, thing.0, Act::Say { thing, item, text, files, pick, how, chosen });
         if let Some(was) = behind {
@@ -568,12 +574,11 @@ impl Desk {
         self.stays_new = stays.then_some(thing);
     }
 
-    /// The session goes on behind an empty new tab, which stands where its own would, with its project and its model.
+    /// The session goes on behind an empty new tab, which stands where its own would, with its project.
     fn leaves_empty(&mut self, thing: ThingId, was: Slip) {
         let new = ThingId(self.luck.id(self.now));
         let slip = self.slip(new);
-        (slip.h, slip.project, slip.group, slip.pick, slip.picked) =
-            (was.h, was.project, was.group, was.pick, was.picked);
+        (slip.h, slip.project, slip.group) = (was.h, was.project, was.group);
         self.places.becomes(View::Thing(thing), View::New(new));
         self.stale = true;
     }
@@ -693,16 +698,20 @@ impl Desk {
         Some(new)
     }
 
+    /// What is to run in this new tab is for this computer, also where the session beside it is on another one.
+    pub fn stays_here(&mut self, thing: ThingId) {
+        let home = self.home();
+        if self.host_for(thing) != home {
+            self.choose_computer(thing, home);
+        }
+    }
+
     /// The project a new thread is made in, when it is not to be that of the tab it came from.
     pub fn choose_project(&mut self, thing: ThingId, project: WorkspaceId) {
         let h = self.host_of(project.0).filter(|h| *h != self.host_for(thing));
         let carry = h.is_some_and(|h| {
-            self.last_pick(h).is_none()
-                && self
-                    .slips
-                    .get(&thing.0)
-                    .and_then(|s| s.pick.as_ref())
-                    .is_some_and(|p| crate::models::offered(&self.hosts[h].agents, p))
+            let own = self.slips.get(&thing.0).and_then(|s| s.pick.as_ref());
+            own.is_some_and(|p| crate::models::offered(&self.hosts[h].agents, p))
         });
         let slip = self.slip(thing);
         slip.project = Some(project);
@@ -1024,8 +1033,11 @@ impl Desk {
         // One press is enough. It says so at once, however long the program takes.
         if !self.stopping(thing) {
             self.all_back(thing);
-            let end = self.chat(thing).and_then(Chat::last_end);
-            self.stopped.insert(thing, (end, self.now, false));
+            // A command that it waits for ends without an end in the talk.
+            if self.thing(thing).is_some_and(Thing::busy) {
+                let end = self.chat(thing).and_then(Chat::last_end);
+                self.stopped.insert(thing, (end, self.now, false));
+            }
             self.act(thing.0, Act::Stop { thing });
             self.show(Show::Box(thing));
         }
@@ -1510,6 +1522,14 @@ impl Desk {
         self.keep_slip(thing.0, true);
     }
 
+    /// Into this box, behind what one has begun to write there.
+    pub fn adds_words(&mut self, thing: ThingId, words: &str) {
+        let was = self.paper(thing).text.trim_end();
+        let all = if was.is_empty() { words.to_owned() } else { format!("{was}\n{words}") };
+        self.typed(thing, &all);
+        self.show(Show::Box(thing));
+    }
+
     /// The person does not want these words any more.
     pub fn throw_away(&mut self, thing: ThingId) {
         self.slips.remove(&thing.0);
@@ -1537,7 +1557,7 @@ impl Desk {
 
     /// It is on this computer, so its files are too.
     pub fn is_here(&self, thing: ThingId) -> bool {
-        self.host_of(thing.0) == Some(self.home())
+        self.host_of(thing.0) == Some(self.home()) && self.thing(thing).is_none_or(|it| it.on.is_none())
     }
 
     /// The place of this computer among them. Kept from the last time, they stand in any order.
@@ -1615,6 +1635,13 @@ impl Desk {
         self.show(Show::Box(ThingId(about)));
     }
 
+    /// Its computer has it or hears of it with the next `take`. Before its engine is there nobody was told to make it, and
+    /// what is said to it until then is lost.
+    pub fn is_told(&self, thing: ThingId) -> bool {
+        let waits = |it: &Sending| !it.said && matches!(it.act, Act::Make { .. });
+        !self.slips.get(&thing.0).is_some_and(|it| it.acts.iter().any(waits))
+    }
+
     /// Everything for this computer that the link does not have, in order.
     pub(crate) fn hand_over(&mut self, h: usize) {
         let Some(road) = self.hosts[h].road.clone().filter(|_| self.hosts[h].reach == Reach::Here) else { return };
@@ -1677,8 +1704,8 @@ impl Desk {
         for about in mine.map(|(about, _)| *about).collect::<Vec<_>>() {
             let usual = self.pick_of(ThingId(about));
             // It goes now, so from here on this one answers until the person chooses another.
-            if let Some(pick) = usual.as_ref().filter(|_| self.last_pick(h).is_none()) {
-                self.remember_pick(h, pick)
+            if let Some(pick) = &usual {
+                self.first_pick(h, pick);
             }
             let acts = self.slips.get_mut(&about).into_iter().flat_map(|s| &mut s.acts);
             for sending in acts.filter(|s| early(s)) {
@@ -1709,7 +1736,11 @@ impl Desk {
             let let_done = self.let_done(h, id, &outcome);
             let cleared = !let_done && self.cleared(h, id, &outcome);
             if !let_done && !cleared {
-                if let Outcome::No(no) = &outcome {
+                if let Act::Account(nova_model::DoAccount::SignsOut { .. }) = act {
+                    let said = if let Outcome::No(no) = &outcome { Err(no.words.clone()) } else { Ok(()) };
+                    self.signed_out.push((id, said));
+                    self.show(Show::Control);
+                } else if let Outcome::No(no) = &outcome {
                     self.say_note(&no.words);
                 } else if matches!(act, Act::Clear)
                     && let Some(road) = self.hosts[h].road.clone()
@@ -1883,7 +1914,7 @@ impl Desk {
     pub(crate) fn settle_acts(&mut self) {
         for about in std::mem::take(&mut self.answered) {
             let Some(slip) = self.slips.get_mut(&about) else { continue };
-            if !self.hosts[slip.h].listed() || self.chats.iter().any(|c| c.thing.0 == about && c.coming()) {
+            if !self.hosts[slip.h].listed() || self.chats.iter().any(|c| c.thing.0 == about && c.lacks()) {
                 self.answered.insert(about);
                 continue;
             }

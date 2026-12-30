@@ -249,7 +249,8 @@ impl Desk {
         };
         // Folders differ at their end.
         let last = step.folder.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default();
-        [last, &step.folder].map(|to| if to.is_empty() { name.clone() } else { format!("{name} in {to}") })
+        let on = step.on.as_ref().map(|it| format!(" on {}", it.name)).unwrap_or_default();
+        [last, &step.folder].map(|to| if to.is_empty() { format!("{name}{on}") } else { format!("{name} in {to}{on}") })
     }
 
     /// Since when a step is at work, when it has a thread of its own.

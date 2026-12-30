@@ -30,9 +30,15 @@ pub fn table(doc: &mut Document, at: NodeId) {
     if rows.is_empty() {
         rows = all(doc, "tbody > tr");
     }
-    if rows.len() < ROWS
-        || doc.state::<Table>(at).is_some_and(|it| it.rows.first().is_some_and(|row| doc.is_attached(*row)))
-    {
+    if rows.len() < ROWS {
+        return;
+    }
+    let had = doc.state::<Table>(at).filter(|it| it.rows.first().is_some_and(|row| doc.is_attached(*row))).cloned();
+    if let Some(had) = had {
+        // More rows can have come at its end. In another order they say nothing of how they were written.
+        if had.rows != rows && !is_sorted(doc, at) {
+            doc.set_state(at, Table { rows, ..had });
+        }
         return;
     }
     let heads = all(doc, "thead th");
@@ -51,6 +57,11 @@ pub fn table(doc: &mut Document, at: NodeId) {
     }
     doc.set_state(at, Table { key: key.finish(), heads, rows });
     order(doc, at);
+}
+
+/// Whether it stands in another order than it was written.
+pub fn is_sorted(doc: &Document, at: NodeId) -> bool {
+    doc.query_all_in(at, "th:is([aria-sort='ascending'], [aria-sort='descending'])").is_ok_and(|it| !it.is_empty())
 }
 
 fn press(doc: &mut Document, at: NodeId, n: usize) {

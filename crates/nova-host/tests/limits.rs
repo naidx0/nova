@@ -286,7 +286,8 @@ async fn an_older_page_never_takes_words_back() {
     let raw = &mut Raw::open(folder.path()).await;
     raw.say(&Up::Open { thing, since: None, last: 9 });
     let (mut back, mut length) = (0, 0);
-    let ask = |raw: &Raw, id| raw.say(&Up::Get { id, get: Get::Older { thing, before: 1 << 30, count: 1 } });
+    let ask =
+        |raw: &Raw, id| raw.say(&Up::Get { id, get: Get::Older { thing, before: 1 << 30, count: 1, light: false } });
     for id in 0..20 {
         ask(raw, id);
     }

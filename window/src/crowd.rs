@@ -197,9 +197,12 @@ fn what_each_of_them_does_is_seen_beside_the_longest_name_and_without_my_own_com
     let mut s = some();
     s.press("#control");
     s.sifts(&["In progress"]);
-    // "At work" is all there is to say until one says what it does.
-    let all_say = |it: &[String]| it.iter().any(|it| it.contains("Writing")) && !it.iter().any(|it| it == "At work");
-    s.until("what they do", |s| all_say(&s.each(".right-now .entry-about")));
+    // Between two steps it says "At work". So one waits for the last thing that each of them does, which goes on.
+    let last = |it: &String| ["Running ", "Writing"].iter().any(|does| it.starts_with(does));
+    s.until("what they do", |s| {
+        let all = s.each(".right-now .entry-about");
+        all.len() == 3 && all.iter().all(last)
+    });
     s.run(300.0);
     for row in s.all(".right-now .entry-about") {
         let ([x, _, w, _], says) = (s.rect(row), s.window.ui.text_content(row));

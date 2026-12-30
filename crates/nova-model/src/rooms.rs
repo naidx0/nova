@@ -70,7 +70,8 @@ pub struct Room {
     /// What the owner put in and did not end. Only the owner's windows get it: the others have the cards in the talk.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared: Vec<Shared>,
-    /// Every agent that was asked here and that this window may know of, without its account, the last one first. Nothing:
+    /// Every agent that was asked here and that this window may know of, without its account, the last one first. For a
+    /// guest from now on who may ask, the one that answers now stands before them, also when nobody asked it yet. Nothing:
     /// an engine from before, whose windows can only look into the talk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents: Option<Vec<String>>,
@@ -305,8 +306,15 @@ pub fn calls_at(text: &str) -> impl Iterator<Item = (usize, &str)> {
         let end = rest.find(|c: char| !c.is_alphanumeric() && c != '-' && c != '_').unwrap_or(rest.len());
         // `@types/node` is a package and `@one.example` an address.
         let more = rest[end..].strip_prefix(['/', '.']).is_some_and(|r| r.starts_with(char::is_alphanumeric));
-        (end > 0 && !more).then(|| (at, &rest[..end]))
+        (end > 0 && !more && !is_drive(&rest[..end], &rest[end..])).then(|| (at, &rest[..end]))
     })
+}
+
+/// `C:/` and `C:\` begin a path on Windows, so what stands before the `:` is nobody.
+pub fn is_drive(name: &str, behind: &str) -> bool {
+    name.len() == 1
+        && name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && (behind.starts_with(":/") || behind.starts_with(":\\"))
 }
 
 /// The agent of the thread, whatever its maker calls it.
@@ -327,5 +335,17 @@ mod tests {
         assert_eq!(all("@agent look, and @claude-code too."), ["agent", "claude-code"]);
         assert_eq!(all("(@Codex)"), ["Codex"]);
         assert!(all("me@one.example, npm i @types/node, a @ b, @@agent, x/@agent").is_empty());
+    }
+
+    /// A file on Windows begins with the letter of its drive.
+    #[test]
+    fn a_drive_is_nobody() {
+        let all = |text: &str| calls(text).map(String::from).collect::<Vec<_>>();
+        for path in ["C:/plans/note.txt", "C:\\plans\\note.txt", "d:/note.txt", "d:\\note.txt"] {
+            assert!(all(&format!("@{path}")).is_empty(), "{path} at the beginning");
+            assert_eq!(all(&format!("Look at @{path}, @agent")), ["agent"], "{path} in the middle");
+        }
+        assert_eq!(all("@d: look"), ["d"]);
+        assert_eq!(all("@d:look, @pretend:/ and @d"), ["d", "pretend", "d"]);
     }
 }

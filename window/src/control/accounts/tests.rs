@@ -8,6 +8,7 @@ use stencil_window::Doc;
 
 use crate::tests::Screen;
 
+mod one;
 mod remote;
 
 const SWITCH: &str = "[id^=\"does-program-\"]";

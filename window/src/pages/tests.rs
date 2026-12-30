@@ -5113,3 +5113,85 @@ fn after_a_sign_in_one_is_where_one_wanted_to_and_not_at_the_start() {
     says(&mut s, News::Address("https://mail.example.com/mail/u/0/#inbox".into()));
     assert_eq!(went(&s, other), 0);
 }
+
+#[test]
+fn setup_here_finds_saved_passwords_and_pairs_a_computer_from_a_new_tab() {
+    for (look, width) in [("dusk", 480.), ("night", 1000.)] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(width, 830., 1.);
+        page(&mut s);
+        s.window.nova.act(|d| {
+            let _ = d.set("frame", look);
+            let _ = d.new_tab(Strip::Agent);
+        });
+        s.run(400.);
+        assert!(s.says("#bring-first").contains("Set up this computer"));
+        s.press("#bring-first");
+        s.run(400.);
+        s.shot(&format!("setup-menu-{look}"));
+        s.choose("Saved passwords");
+        s.run(400.);
+        assert!(s.says(".yes-line").contains("Google Password Manager") && s.says(".yes-line").contains("CSV"));
+        assert!(s.window.nova.take_dialogs().is_empty());
+        assert!(s.says(".yes-line").contains("sign in") && s.says(".yes-line").contains("this computer"));
+        s.shot(&format!("setup-passwords-{look}"));
+        s.press("#yes");
+        let (_, then) = s.window.nova.take_dialogs().pop().expect("choose the export");
+        then(&mut s.window.nova, vec![]);
+        s.run(400.);
+        assert!(s.all(ASKS).is_empty() && !s.all("#bring-first").is_empty());
+        s.press("#bring-first");
+        s.run(300.);
+        s.choose("Use another computer");
+        s.until("it asks for the link", |s| !s.all("#join-link").is_empty());
+        s.run(500.);
+        assert!(s.says(".device").contains("Add a device"));
+        assert_eq!(s.window.ui.focused(), Some(s.one("#join-link")));
+        s.shot(&format!("setup-join-{look}"));
+        s.press("#device-cancel");
+        s.run(400.);
+        assert!(s.all("#join-link").is_empty());
+    }
+}
+
+#[test]
+fn setup_here_explains_what_stays_in_chrome_before_reading_any_profile() {
+    let mut s = Screen::new();
+    let home = s.window.nova.data.join("other browser");
+    let chrome = if cfg!(target_os = "macos") {
+        "Library/Application Support/Google/Chrome"
+    } else {
+        "AppData/Local/Google/Chrome/User Data"
+    };
+    let default = home.join(chrome).join("Default");
+    std::fs::create_dir_all(&default).unwrap();
+    let bookmarks = default.join("Bookmarks");
+    std::fs::write(&bookmarks, "{}").unwrap();
+    web(&mut s.window.nova).brings.home = Some(home);
+    s.press("#connections");
+    let preview = |s: &mut Screen| {
+        s.press("#setup-here");
+        s.run(300.);
+        s.choose("Chrome bookmarks and history");
+        s.run(400.);
+        assert!(s.says(".yes-line").contains("profiles") && s.says(".yes-line").contains("stay in Chrome"));
+    };
+    preview(&mut s);
+    s.press("#yes-no");
+    s.run(400.);
+    assert!(s.all(ASKS).is_empty());
+    preview(&mut s);
+    for look in ["dusk", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.run(400.);
+        s.shot(&format!("setup-chrome-{look}"));
+    }
+    let leaf = serde_json::json!({"type":"url","name":"Orchard","url":"https://orchard.example/"});
+    let all = serde_json::json!({"roots":{"bookmark_bar":{"children":[leaf]}}});
+    std::fs::write(bookmarks, all.to_string()).unwrap();
+    s.press("#yes");
+    s.until("preview after consent", |s| s.says(".yes-line").contains("1 bookmark"));
+    assert!(!seen(&s.window.nova).known.is_marked("https://orchard.example/"));
+    says_yes(&mut s);
+    assert!(seen(&s.window.nova).known.is_marked("https://orchard.example/"));
+}

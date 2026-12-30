@@ -25,6 +25,8 @@ pub const LARGE: u64 = 32 << 20;
 const ALL: u64 = 512 << 20;
 /// A folder without git is looked at only up to here: there is no index that would make a second look cheap.
 const FILES: usize = 20_000;
+/// Git is asked for the old names of so many new files one by one, and above that for its whole list.
+const NAMED: usize = 64;
 pub const LOOK: Duration = Duration::from_secs(60);
 /// A helper writes to the project's Nova store. Undo still needs those objects after the copy goes.
 pub const OF: &str = "of";
@@ -315,7 +317,7 @@ impl Repo {
         if !said.status.success() {
             return no(NoCode::Failed, complaint(&said.err));
         }
-        let (mut kept, mut apart) = (HashMap::new(), vec![]);
+        let (mut kept, mut apart, mut fresh) = (HashMap::new(), vec![], vec![]);
         let mut path = |record: &[u8]| {
             let parts = match record.first()? {
                 b'1' if record.get(3) != Some(&b'.') => 8,
@@ -331,21 +333,32 @@ impl Repo {
                 apart.extend((parts == 1 && !built).then(|| path.to_owned()));
                 return None;
             }
-            (parts > 1 || !self.is_left_over(path, &mut kept)).then(|| path.to_owned())
+            if parts == 1 {
+                if self.is_left_over(path, &mut kept) {
+                    return None;
+                }
+                fresh.push(path.to_owned());
+            }
+            Some(path.to_owned())
         };
         let head = records(&said.out).find_map(|r| words(r.strip_prefix(b"# branch.oid ")?));
         let head = head.filter(|h| self.git_dir.is_some() && !h.starts_with('(')).map(str::to_owned);
         let mut changed: Vec<_> = records(&said.out).filter_map(&mut path).collect();
         // On a case-insensitive volume git reports the new spelling but can still open the old one.
-        let fresh: Vec<_> = records(&said.out).filter_map(|r| words(r.strip_prefix(b"? ")?)).collect();
-        for some in fresh.chunks(64) {
-            let names: HashMap<_, _> = some.iter().map(|p| (p.to_lowercase(), *p)).collect();
+        if !fresh.is_empty() {
+            let mut names = HashMap::<_, Vec<&str>>::new();
+            for new in &fresh {
+                names.entry(new.to_ascii_lowercase()).or_default().push(new);
+            }
             let mut ask = ["--no-literal-pathspecs", "ls-files", "-z", "--"].map(String::from).to_vec();
-            ask.extend(some.iter().map(|p| format!(":(icase,literal){p}")));
+            // Here git looks past capitals only in letters of ASCII. So does `names`: few and many get the same answer.
+            if fresh.len() <= NAMED {
+                ask.extend(fresh.iter().map(|p| format!(":(icase,literal){p}")));
+            }
             let index = self.mine.run(&ask, b"")?;
             let gone = |old: &&str| {
-                names.get(&old.to_lowercase()).is_some_and(|new| {
-                    new != old
+                names.get(&old.to_ascii_lowercase()).into_iter().flatten().any(|new| {
+                    *new != *old
                         && !self.place(old).is_symlink()
                         && files::real(self.place(old))
                             .is_ok_and(|it| files::bare(&it) == files::bare(&self.place(new)))
@@ -475,8 +488,18 @@ impl Repo {
         Ok(found)
     }
 
-    pub fn size(&self, id: &str) -> u64 {
-        self.mine.word(&["cat-file", "-s", id]).ok().and_then(|s| s.parse().ok()).unwrap_or(0)
+    /// How large each of these is. One that is not there is not in it.
+    pub fn sizes<'a>(&self, ids: impl Iterator<Item = &'a str>) -> HashMap<String, u64> {
+        let ask: String = ids.collect::<BTreeSet<_>>().into_iter().flat_map(|id| [id, "\n"]).collect();
+        if ask.is_empty() {
+            return HashMap::new();
+        }
+        let out = self.mine.run(&["cat-file", "--batch-check"], ask.as_bytes()).unwrap_or_default();
+        let one = |line: &str| {
+            let mut parts = line.split(' ');
+            Some((parts.next()?.to_owned(), parts.nth(1)?.parse().ok()?))
+        };
+        String::from_utf8_lossy(&out).lines().filter_map(one).collect()
     }
 
     /// The object at a path of a tree.

@@ -3,7 +3,10 @@
   python tools/pack.py [--out <folder>]        builds, and writes Nova.exe there (on a Mac: Nova.app and Nova.dmg, on Linux
                                                the Nova without a window for a computer like this one: it needs musl-gcc)
   python tools/pack.py --list <file>...        writes latest.txt beside all packed files: what is offered to every
-                                               Nova that looks, signed with the key in NOVA_SIGN (64 letters of hex)
+                                               Nova that looks, signed with the key in NOVA_SIGN (64 letters of hex).
+                                               It fetches the version before this one, makes the small files that people
+                                               get in place of a whole one, and says at the end what to put into the
+                                               release. Some minutes and 1 GB of memory; --raw makes only the list
   python tools/pack.py --as "0.2.0" <file>     for tries: a copy of <file> that says it is 0.2.0 when it runs with
                                                NOVA_SETUP_TRY. "0.2.0 ends" and "0.2.0 no-window" fail on purpose
 
@@ -12,7 +15,7 @@ its version, commit, size and sum, and refuses one that names the folders of who
 takes half an hour.
 """
 
-import argparse, hashlib, json, os, pathlib, plistlib, re, shutil, subprocess, sys, time
+import argparse, gzip, hashlib, json, os, pathlib, plistlib, re, shutil, subprocess, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
 MAC = sys.platform == "darwin"
@@ -21,6 +24,13 @@ ID = "app.trysequence.nova"
 # The packed files, and for whom each is.
 SYSTEMS = {"Nova-mac.zip": "macos-aarch64", "Nova.exe": "windows-x86_64",
            "nova-linux-x86_64": "linux-x86_64", "nova-linux-aarch64": "linux-aarch64"}
+# What each of them is called in its place on a computer: `PROGRAM` in crates/nova-setup.
+PLACES = {"macos-aarch64": "Nova.app", "windows-x86_64": "Nova.exe", "linux-x86_64": "nova", "linux-aarch64": "nova"}
+RELEASES = "naidx0/nova/releases"
+# The first version that can read small files. One before it fetches the raw file, so nothing is made for it.
+READS = (0, 0, 11)
+# No Nova reads a list that is longer: `LIST` in crates/nova-setup/src/update.rs.
+LONGEST = 64 << 10
 
 
 def run(*words, **more):
@@ -28,7 +38,7 @@ def run(*words, **more):
 
 
 def ask(*words):
-    return run(*words, capture_output=True, text=True).stdout.strip()
+    return run(*words, stdout=subprocess.PIPE, text=True).stdout.strip()
 
 
 def version():
@@ -72,10 +82,16 @@ def checked(program):
 
 
 def tells(bytes_):
-    """The folders of whoever built it that stand in the program. A path in a message of an error has their name in it."""
-    bytes_ = bytes_.lower()
-    ways = [way for place in (pathlib.Path.home(), HERE) for way in {str(place), place.as_posix()}]
-    return [way for way in ways if any(way.lower().encode(how) in bytes_ for how in ("utf-8", "utf-16-le"))]
+    """The folders of whoever built it that stand in the program, each with what follows it there. A path in a message of an
+    error has their name in it."""
+    small, found = bytes_.lower(), []
+    for way in {it for place in (pathlib.Path.home(), HERE) for it in (str(place), place.as_posix())}:
+        for how in ("utf-8", "utf-16-le"):
+            at = small.find(way.lower().encode(how))
+            while at >= 0 and len(found) < 20:
+                found.append(bytes_[at:at + 200].decode(how, "replace").split("\0")[0])
+                at = small.find(way.lower().encode(how), at + 1)
+    return found
 
 
 def pretends(bytes_):
@@ -220,16 +236,166 @@ def say(file):
     print(f"{len(bytes_):,} bytes ({len(bytes_) / 1e6:.1f} MB)\nsha256 {hashlib.sha256(bytes_).hexdigest()}")
 
 
-def offer(files):
+def offer(files, raw):
     """The list that `crates/nova-setup/src/update.rs` believes, for the packed files of all systems at once. The key stays in
     the environment."""
-    to, entries = files[0].parent / "latest.txt", []
+    to, began = files[0].parent / "latest.txt", time.time()
+    raws = [{"system": SYSTEMS[it.name], "name": it.name, "size": it.stat().st_size, "sha256": summed(it)} for it in files]
+    says = {"version": version(), "made": int(time.time()), "files": raws}
+    # First without the small files: whatever happens to those, this one can go out.
+    to.write_bytes(signed(json.dumps(says).encode()))
+    print(to, version(), "for", ", ".join(it["system"] for it in raws), flush=True)
+    more, entries = [], []
+    if not raw:
+        more = for_install(files)
+        entries, made = small(files)
+        more += made
+    if entries:
+        list_ = signed(json.dumps({**says, "small": entries}).encode())
+        if len(list_) > LONGEST:
+            sys.exit(f"The list has {len(list_)} bytes and no Nova reads one of more than {LONGEST}. The one without small files stays.")
+        to.write_bytes(list_)
+    all_ = ", ".join(f"{it.name} ({size(it.stat().st_size)})" for it in [to, *files, *more])
+    print(f"Done in {time.time() - began:.0f} s. Put these into the release v{version()}, beside Nova.dmg, the install scripts "
+          f"and SHA256SUMS: {all_}.")
+
+
+def size(bytes_):
+    return f"{bytes_ / 1e6:.1f} MB" if bytes_ >= 1e5 else f"{bytes_ / 1e3:.1f} KB"
+
+
+def summed(file):
+    sum_ = hashlib.sha256()
+    with open(file, "rb") as it:
+        while some := it.read(1 << 20):
+            sum_.update(some)
+    return sum_.hexdigest()
+
+
+def for_install(files):
+    """What `install/install.ps1` fetches: Windows opens this kind of packed file by itself."""
+    made = []
     for file in files:
-        bytes_ = file.read_bytes()
-        entries.append({"system": SYSTEMS[file.name], "name": file.name, "size": len(bytes_),
-                        "sha256": hashlib.sha256(bytes_).hexdigest()})
-    to.write_bytes(signed(json.dumps({"version": version(), "made": int(time.time()), "files": entries}).encode()))
-    print(to, version(), "for", ", ".join(it["system"] for it in entries))
+        if file.name != "Nova.exe":
+            continue
+        to = file.with_name("Nova.exe.gz")
+        # The one that was made with the program stays: its sum may stand somewhere already.
+        if not to.exists() or hashlib.sha256(gzip.decompress(to.read_bytes())).hexdigest() != summed(file):
+            to.write_bytes(gzip.compress(file.read_bytes(), 9, mtime=0))
+        made.append(to)
+    return made
+
+
+def small(files):
+    """Beside each raw file: all of it packed, and what changed since the version before. Gives their entries and the files.
+    Whatever goes wrong here is said and left out: every Nova goes on with the next larger file by itself."""
+    entries, made, before = [], [], None
+    tool = ("cargo", "run", "-q", "--release", "--locked", "-p", "nova-setup", "--example", "small", "--")
+    try:
+        before = the_one_before()
+        if not before:
+            print("No small files: no version before this one can read them.")
+            return entries, made
+        print(f"Now the small files that people get in place of the whole ones, a minute or two for each. Most people have {before}.", flush=True)
+    except WRONG as why:
+        print(f"Now the small files that people get in place of the whole ones. The version before could not be found, so all is only packed. {said(why)}", flush=True)
+    try:
+        run("cargo", "build", "-q", "--release", "--locked", "-p", "nova-setup", "--example", "small")
+    except WRONG as why:
+        print(f"None: what makes them could not be built. {said(why)}")
+        return entries, made
+    with tempfile.TemporaryDirectory(dir=files[0].parent, prefix="small-") as room:
+        for file in files:
+            system, most = SYSTEMS[file.name], file.stat().st_size
+            if PLACES[system] == "Nova.app" and os.name == "nt":
+                print(f"  {system}: none. Windows does not keep that a Mac's program may run, so make them on a Mac or on Linux", flush=True)
+                continue
+            for from_ in [None, before] if before else [None]:
+                to = file.with_name(f"Nova-{version()}-{system}" + (f"-from-{from_}" if from_ else "") + ".small")
+                what, at = f"{system}, " + (f"what changed since {from_}" if from_ else "all of it, packed"), time.time()
+                try:
+                    words = [str(placed(file, system, pathlib.Path(room) / "new")), str(to)]
+                    if from_:
+                        words += [from_, str(placed(fetched(from_, file), system, pathlib.Path(room) / "old"))]
+                    entry = json.loads(ask(*tool, *words))
+                except WRONG as why:
+                    print(f"  {what}: left out. {said(why)}", flush=True)
+                    to.unlink(missing_ok=True)
+                    continue
+                if entry["size"] >= most:
+                    print(f"  {what}: left out, it is no smaller", flush=True)
+                    to.unlink()
+                    continue
+                # What changed is worth a file only where it is less than all of it packed.
+                most = entry["size"]
+                entries.append({"system": system, "name": to.name, **{key: it for key, it in entry.items() if it is not None}})
+                made.append(to)
+                print(f"  {what}: {size(most)} in place of {size(file.stat().st_size)}, in {time.time() - at:.0f} s", flush=True)
+    if made:
+        print("Each of them was opened once and made the very same program.")
+    return entries, made
+
+
+# What can go wrong with a file, a line or another program.
+WRONG = (OSError, ValueError, KeyError, IndexError, subprocess.CalledProcessError)
+
+
+def said(why):
+    return (getattr(why, "stderr", None) or str(why)).strip()
+
+
+def curl(*words):
+    return subprocess.run(["curl", "-fsSL", "--retry", "3", *words], check=True, capture_output=True, text=True).stdout
+
+
+def fetches(from_, name, to):
+    """Whole or not at all."""
+    part = to.with_name(to.name + ".part")
+    curl(f"https://github.com/{RELEASES}/download/v{from_}/{name}", "-o", str(part))
+    part.replace(to)
+
+
+def the_one_before():
+    """The version that most people have. Nothing when it cannot read small files."""
+    number = lambda it: tuple(int(n) for n in it.split("."))
+    all_ = [it["tag_name"][1:] for it in json.loads(curl(f"https://api.github.com/repos/{RELEASES}?per_page=30"))
+            if re.fullmatch(r"v\d+\.\d+\.\d+", it["tag_name"]) and not it["draft"] and not it["prerelease"]]
+    before = max((it for it in all_ if number(it) < number(version())), key=number, default=None)
+    return before if before and number(before) >= READS else None
+
+
+def fetched(from_, file):
+    """The same file of an earlier version. It is kept beside the new ones."""
+    room = file.parent / "before" / from_
+    there = room / file.name
+    room.mkdir(parents=True, exist_ok=True)
+    if not (room / "latest.txt").exists():
+        fetches(from_, "latest.txt", room / "latest.txt")
+    list_ = json.loads((room / "latest.txt").read_text(encoding="utf-8").split("\n", 1)[1])
+    want = next((it["sha256"] for it in list_["files"] if it["system"] == SYSTEMS[file.name]), None)
+    if not want:
+        raise ValueError(f"{from_} was not made for it")
+    if not there.exists():
+        fetches(from_, file.name, there)
+    if summed(there) != want:
+        there.unlink()
+        raise ValueError(f"{file.name} of {from_} is not the one that was published")
+    return there
+
+
+def placed(file, system, room):
+    """A new folder with nothing in it but the program, as it lies on a computer."""
+    shutil.rmtree(room, ignore_errors=True)
+    room.mkdir()
+    if PLACES[system] == "Nova.app":
+        words = ["ditto", "-xk", str(file), str(room)] if MAC else ["unzip", "-q", str(file), "-d", str(room)]
+        subprocess.run(words, check=True, capture_output=True, text=True)
+        # Without that right a Mac takes the app, cannot start it, goes back and never wants this version again.
+        if not os.access(room / "Nova.app/Contents/MacOS/Nova", os.X_OK):
+            raise ValueError("its program has no right to run")
+    else:
+        shutil.copy(file, room / PLACES[system])
+    return room
 
 
 def signed(words):
@@ -240,6 +406,7 @@ def main():
     words = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     words.add_argument("--out", type=pathlib.Path)
     words.add_argument("--list", dest="offer", type=pathlib.Path, nargs="+")
+    words.add_argument("--raw", action="store_true")
     words.add_argument("--as", dest="says")
     words.add_argument("file", nargs="?", type=pathlib.Path)
     it = words.parse_args()
@@ -251,7 +418,7 @@ def main():
         shutil.copymode(it.file, to)
         return print(to)
     if it.offer:
-        return offer(it.offer)
+        return offer([file.resolve() for file in it.offer], it.raw)
     if sys.platform == "linux":
         to = out / f"nova-linux-{os.uname().machine}"
         shutil.copy(server(), to)
@@ -270,6 +437,7 @@ def main():
         return say(whole)
     to = out / "Nova.exe"
     shutil.copy(program, to)
+    for_install([to])
     say(to)
 
 

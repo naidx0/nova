@@ -45,6 +45,8 @@ use uuid::Uuid;
 const OPEN: &str = "door";
 const PROGRAM: &str = "door program";
 const BEGAN: &str = "door began";
+/// The program behind a session that another computer of the person began here. The person says yes to it there, not here.
+const BEGAN_THERE: &str = "door far";
 
 /// So many lines at once, of all programs and of one.
 const LINES: usize = 64;
@@ -146,9 +148,14 @@ fn program(w: &Write, id: CallerId) -> Result<Option<May>> {
     w.kept(PROGRAM, id.0)
 }
 
-/// The program that began this session.
+/// The program that began this session, or had it begun from another computer.
 fn began(w: &Write, thing: ThingId) -> Result<Option<CallerId>> {
-    w.kept(BEGAN, thing.0)
+    w.kept(BEGAN, thing.0).and_then(|it| if it.is_some() { Ok(it) } else { w.kept(BEGAN_THERE, thing.0) })
+}
+
+/// Another computer of the person begins this one here, and this program is behind it there.
+pub fn comes_from(w: &mut Write, thing: ThingId, program: Option<CallerId>) -> Result<()> {
+    w.keep(BEGAN_THERE, thing.0, program.as_ref())
 }
 
 /// The program that is behind this one: it began it, or the session that this works for or that opened it.
@@ -266,13 +273,17 @@ fn is_its_work(w: &Write, thing: ThingId, who: CallerId) -> Result<bool> {
 }
 
 /// Stops what works there, and what that started.
-fn stops(w: &mut Write, host: &Host, thing: ThingId, deep: u32) -> Result<Vec<(ThingId, Order)>> {
+pub fn stops(w: &mut Write, host: &Host, thing: ThingId, deep: u32) -> Result<Vec<(ThingId, Order)>> {
+    // What it started there is known only there.
+    if crate::tools::afar::stops_all(w, thing)? {
+        return Ok(vec![]);
+    }
     let mut all = vec![];
     if w.thing(thing)?.is_some_and(|it| it.busy() && !it.inside) {
         all.extend(acts::perform(w, &Act::Stop { thing }, Who::Me, host.nova, true, |name| host.has(name))?);
     }
     if deep > 0 {
-        for helper in w.started_by(thing)?.into_iter().filter(|it| it.is_thread() && it.busy()) {
+        for helper in w.started_by(thing)?.into_iter().filter(|it| it.is_thread()) {
             all.extend(stops(w, host, helper.id, deep - 1)?);
         }
     }
@@ -460,7 +471,7 @@ fn makes_room(folder: &Path, file: &Path, begins: bool, to: u64) -> io::Result<(
 pub async fn clears(host: Arc<Host>) {
     loop {
         let of = host.clone();
-        if spawn_blocking(move || of.clears_brought()).await.unwrap_or(false) {
+        if spawn_blocking(move || of.clears_files()).await.unwrap_or(false) {
             sleep(AGAIN).await;
         } else {
             host.brought.left.notified().await;
@@ -763,7 +774,7 @@ impl Host {
     }
 
     /// Whether there are some that go later.
-    fn clears_brought(self: &Arc<Self>) -> bool {
+    fn clears_files(self: &Arc<Self>) -> bool {
         let mut later = false;
         for one in fs::read_dir(self.folder.join("brought")).into_iter().flatten().flatten() {
             let Some(id) = one.file_name().to_str().and_then(|it| Uuid::parse_str(it).ok()).map(CallerId) else {
@@ -1008,7 +1019,7 @@ impl Host {
                         say(to, &Reply::Told(told));
                     }
                 }
-                let now = Since { start: self.start, rev, half: None };
+                let now = Since { start: self.start, rev, half: None, tail: None };
                 since = Some(now);
                 say(to, &Reply::UpTo(now));
                 let over = !matches!(it.state, State::Works | State::Asks);

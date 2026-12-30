@@ -59,6 +59,8 @@ pub enum Does {
     Back(usize),
     /// The person shows where the program is.
     Program(usize),
+    /// They say which plan it is to use.
+    Uses(usize),
     /// It is asked once more.
     Look,
     /// Nova brings the newer program of this agent.
@@ -337,15 +339,22 @@ impl Connected {
     fn of_server(&self, d: &Desk, it: &Server, row: Row) -> Stands {
         let mailbox = it.reach.mailbox();
         let title = mailbox.map_or_else(|| it.name.clone(), Into::into);
-        let at = d.host_of(it.id.0).filter(|at| Some(*at) != here(d));
+        let home = here(d);
+        let at = d.host_of(it.id.0).filter(|at| Some(*at) != home);
+        let mut local = None;
         if let Some(there) = at.and_then(|at| d.computer_of(at)).filter(|_| it.on && mailbox.is_none()) {
-            let same = |one: &&Server| one.reach == it.reach && d.host_of(one.id.0) == here(d);
             let signs = it.login.is_some_and(|login| login != Login::Saved);
-            if signs || !d.is_there(it) {
+            let away = !d.is_there(it);
+            let signed = it.login == Some(Login::Saved) && it.works == Works::Yes;
+            if (signs || away || signed)
+                && matches!(it.reach, NetReach::Address(_))
+                && home.is_some_and(|here| !d.all::<Server>().any(|(one, at)| at == here && one.reach == it.reach))
+            {
+                local = Some(("Sign in here too", Does::Here(it.id)));
+            }
+            if signs || away {
                 let about = if signs { format!("Signed out on {there}") } else { format!("{there} is away") };
-                let too = matches!(it.reach, NetReach::Address(_)) && !d.servers().iter().any(same);
-                let does = too.then_some(("Sign in here too", Does::Here(it.id)));
-                return stands(title, IDLE, about, does);
+                return stands(title, IDLE, about, local);
             }
         }
         if it.on && it.login.is_some_and(|login| login != Login::Saved) {
@@ -432,7 +441,7 @@ impl Connected {
             Works::No(why) => (BAD, why.clone()),
             Works::Yes if self.adds.no_mail(d, it) => (IDLE, "works, but Nova finds no mail in it".into()),
             Works::Trying | Works::Yes if lacks => {
-                return stands(title, BAD, good, Some(("Try again", Does::Look)));
+                return stands(title, BAD, good, (!brings::changed(it)).then_some(("Try again", Does::Look)));
             }
             Works::Trying | Works::Yes => (GOOD, good),
         };
@@ -443,7 +452,7 @@ impl Connected {
             None if mailbox.is_none() && wants_key(&about) => ("Give it a key", Does::Key(it.id)),
             None => runs_with(&about).map_or(("Connect again", Does::Look), |(words, page)| (words, Does::Page(page))),
         });
-        stands(title, is, about, does)
+        stands(title, is, about, does.or(local))
     }
 
     /// Each part for real, all at the same time. `relay`: something comes to this computer from outside.
@@ -678,7 +687,10 @@ pub fn signed_in(d: &Desk, at: usize) -> bool {
 pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
     let Some(it) = agent(d, at) else { return Stands::default() };
     let is = asked(d, row).map_or(it.is(), |(_, came)| came.is);
-    let signs_in = || Some(("Sign in", Does::Run(known::signs_in(it))));
+    let signs_in = || match known::takes_others(&it.name) {
+        true => Some(("Choose", Does::Uses(at))),
+        false => Some(("Sign in", Does::Run(known::signs_in(it)))),
+    };
     let (is, about, does) = match is {
         Is::Unused => {
             let own = known::first_six().any(|six| six.agent == it.name);
@@ -703,11 +715,9 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::Good if it.signed_in.is_none() && !it.says_who && asked(d, row).is_none() => {
             (IDLE, "not checked yet".into(), Some(("Check", Does::Look)))
         }
+        Is::Good | Is::Old if let Some(uses) = uses(it) => (GOOD, uses, None),
         Is::Good | Is::Old => (GOOD, if signed_in(d, at) { "signed in" } else { "on this computer" }.into(), None),
-        Is::SignedOut if known::wants_key(&it.name) => {
-            let does = ("Add a key", Does::Run(known::signs_in(it)));
-            (BAD, "needs a key, or a model on this computer".into(), Some(does))
-        }
+        Is::SignedOut if known::takes_others(&it.name) => (BAD, "has nothing to use yet".into(), signs_in()),
         Is::SignedOut => (BAD, "not signed in".into(), signs_in()),
         Is::Wrong if asked(d, row).is_none() && it.version.as_deref() == Some("") => (IDLE, "asking it".into(), None),
         Is::Wrong => (BAD, "does not say if you are signed in".into(), signs_in()),
@@ -719,7 +729,7 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
                 (None, None) => ("Choose the program", Does::Program(at)),
             };
             let with = match known {
-                Some(it) if it.plan.is_empty() => ", takes a key of yours".into(),
+                Some(it) if it.plan.is_empty() => ", takes all your plans".into(),
                 Some(it) => format!(", goes with a {} plan", it.plan),
                 None => String::new(),
             };
@@ -729,6 +739,16 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::Silent => (BAD, "did not answer".into(), Some(LOOK)),
     };
     stands(&*it.label, is, about, does)
+}
+
+/// "uses ChatGPT and Claude".
+fn uses(it: &AgentInfo) -> Option<String> {
+    let mut all: Vec<_> = known::used(it).into_iter().map(|it| it.1).collect();
+    if all.len() > 3 {
+        let more = all.split_off(2).len();
+        all.push(format!("{more} more"));
+    }
+    (!all.is_empty()).then(|| format!("uses {}", words::and(all)))
 }
 
 /// What Nova does by itself on this computer and what stops again and again.

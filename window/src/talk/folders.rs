@@ -795,6 +795,47 @@ mod finder_tests {
         });
     }
 
+    /// The disk says only after the first picture that the folder of the session is gone, and that one was lit.
+    #[test]
+    fn finder_lights_the_next_one_when_a_line_goes_away_that_nobody_chose() {
+        use crate::talk::projects::{begin, is_gone};
+        for by_key in [false, true] {
+            let mut s = Screen::new();
+            s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+            let thing = s.window.nova.here().unwrap();
+            for name in ["third", "second", "first"] {
+                let folder = s.folder().join(name);
+                std::fs::create_dir(&folder).unwrap();
+                begin(&mut s.window.nova, thing, &folder);
+                s.until("its project", |s| s.window.nova.desk.projects().iter().any(|it| it.name == name));
+            }
+            // Until this test says so the disk has not answered.
+            is_gone(&mut s.window.nova, &[]);
+            s.run(300.0);
+            s.press(&format!("#project-{thing}"));
+            s.run(300.0);
+            let lit = |s: &Screen| s.each(".folder-row.on .folder-name");
+            assert_eq!(lit(&s), ["first"]);
+            let gone = if by_key {
+                s.key(Key::Down, Modifiers::default());
+                lit(&s).concat()
+            } else {
+                "first".into()
+            };
+            is_gone(&mut s.window.nova, &[&gone]);
+            s.run(64.0);
+            assert!(!s.each(".folders .folder-name").contains(&gone));
+            if by_key {
+                assert!(lit(&s).is_empty(), "somebody went to that one, and to no other");
+                continue;
+            }
+            let next = lit(&s).concat();
+            assert!(["second", "third"].contains(&&*next), "one sees where Enter goes: {next:?}");
+            s.key(Key::Enter, Modifiers::default());
+            s.until("the next folder", |s| s.window.nova.desk.paper(thing).project == Some(&*next));
+        }
+    }
+
     #[test]
     fn finder_keeps_to_its_eight_and_the_newest_is_first_until_a_key_is_at_the_list() {
         let mut s = Screen::with(|data| std::fs::create_dir_all(data.join("disk/a/.git")).unwrap());
@@ -857,7 +898,10 @@ mod finder_tests {
         let rows = s.each(".sheet:not(.bye) .folder-name");
         #[cfg(unix)]
         assert_eq!(rows[..2], ["z-latest", "a-old"]);
-        assert_eq!(rows.last().unwrap(), if cfg!(windows) { "Choose in Explorer" } else { "Choose in Finder" });
+        assert_eq!(
+            rows.last().unwrap(),
+            if cfg!(target_os = "macos") { "Choose in Finder" } else { "Choose in Explorer" }
+        );
         // The glass is as wide as what is in it, and in the middle, also in the least window.
         for wide in [860.0, 480.0] {
             s.window.ui.set_viewport(wide, 700.0, 2.0);

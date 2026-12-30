@@ -8,13 +8,13 @@ use crate::{
     Host,
     acts::{self, Then},
     foreign,
-    tools::{marked, plain, refuse},
+    tools::{afar, marked, plain, refuse},
     words,
 };
 use nova_link::Line;
 use nova_model::{
-    Act, Body, Do, Down, How, Item, ItemId, Kind, Mark, Ms, No, NoCode, Outcome, Person, PersonId, Pick, RoomId, Row,
-    Said, Sent, Thing, ThingId, Who, WorkspaceId, of_account,
+    Act, Body, Do, How, Item, ItemId, Kind, Mark, Ms, No, NoCode, Outcome, Person, PersonId, Pick, RoomId, Row, Said,
+    Sent, Thing, ThingId, Who, WorkspaceId, of_account,
     rooms::{AGENT, Called, Chosen, DoRoom, Guest, May, Room, See, Share, Shared, SharedIs, calls, calls_at, is_named},
 };
 use nova_store::{Error, Keep, Result, Store, Write, no};
@@ -41,6 +41,8 @@ const COPIES: usize = 100;
 /// An invitation that nobody used by then counts no more. The digits end sooner.
 const UNUSED: Ms = 10 * 60_000;
 const NAME: usize = 40;
+/// Who comes into a room does not learn which other sessions there are.
+pub const ANOTHER: &str = "Another agent";
 const GUESTS: usize = 32;
 /// The longest message of a guest, in bytes.
 const LONG: usize = 64 << 10;
@@ -212,7 +214,17 @@ pub fn there(w: &mut Write, grant: &Grant) -> Result<There> {
     for id in grant.sessions() {
         let Some(after) = grant.cutoff(id) else { continue };
         let shared = room(w, id)?.map(|room| room.shared).unwrap_or_default();
-        all.insert(id, (names_of(&used(w, id)?, after), came_after(w, id, shared, after)?));
+        let mut agents = names_of(&used(w, id)?, after);
+        // Their row of the session does not say who answers now. Who may ask can call that one, also before anybody did.
+        if after > 0
+            && grant.may >= May::Ask
+            && let Some(Kind::Thread { pick: Some(pick) }) = w.thing(id)?.map(|it| it.kind)
+        {
+            let usual = of_account(&pick.agent).0;
+            agents.retain(|it| it != usual);
+            agents.insert(0, usual.into());
+        }
+        all.insert(id, (agents, came_after(w, id, shared, after)?));
     }
     Ok(all)
 }
@@ -605,7 +617,7 @@ impl Host {
                     Err(e) => Outcome::No(crate::failed(e)),
                 }
             };
-            crate::say(&line, &Down::Done { id: it.id, outcome });
+            crate::say_done(&line, it.id, outcome);
         });
     }
 
@@ -658,16 +670,29 @@ impl Host {
     }
 }
 
+/// What an agent said to a session, for who is not to know the owner's other sessions, computers and commands. `itself`:
+/// Nova said it to the session of another one.
+pub fn told_to_others(text: &str, itself: bool) -> String {
+    if !itself {
+        return crate::tools::untitled(text, ANOTHER);
+    }
+    // The name goes last: by it the lines of Nova are known.
+    crate::tools::untitled(&afar::unplaced(&crate::commands::unnamed(text)), ANOTHER)
+}
+
 /// What people and agents said in a thread, newest last. Not what the agent did.
 fn talk(w: &Write, thing: ThingId) -> Result<String> {
     let (mut parts, mut left) = (vec![], COPY / 8);
     for item in w.newest(thing, 0, 2_000)? {
         let part = match item.body {
-            Body::Said(Said { by, text, sent: Sent::Taken, left_out: false, .. }) => {
+            Body::Said(Said { by, mut text, sent: Sent::Taken, left_out: false, .. }) => {
+                if let Who::Agent(from) = by {
+                    text = told_to_others(&text, from == thing);
+                }
                 let by = match by {
                     Who::Me => w.kept(OWNER, Uuid::nil())?.unwrap_or_else(|| "Owner".into()),
                     Who::Person(by) => by.name,
-                    Who::Agent(_) => "Another agent".into(),
+                    Who::Agent(_) => ANOTHER.into(),
                     Who::Caller(by) => by.name,
                 };
                 format!("**{by}**\n\n{text}")
@@ -733,6 +758,10 @@ pub fn does(w: &mut Write, me: PersonId, act: &Act, nova: ThingId, here: impl Fn
             if text.len() > LONG || chosen.len() > CHOSEN {
                 return refuse(NoCode::Invalid, "This is too long for one message.");
             }
+            // An agent of this computer would answer in its place.
+            if afar::is_far(w, *thing)? {
+                return refuse(NoCode::Forbidden, afar::NO_GUESTS);
+            }
             begins(w, *thing)?;
             if self::grant(w, me)?.and_then(|g| g.cutoff(*thing)).is_some_and(|after| after >= PENDING) {
                 return refuse(NoCode::Invalid, EARLIER);
@@ -754,6 +783,8 @@ pub fn does(w: &mut Write, me: PersonId, act: &Act, nova: ThingId, here: impl Fn
 }
 
 const EARLIER: &str = "The agent still works on something from before the invitation. Try again when it is done.";
+/// Of what a session left running, when a guest presses Stop.
+pub const NOT_THEIRS: &str = "Only its owner can end what runs there.";
 const NOT_YOURS: &str = "You cannot do this in this room.";
 
 pub fn refused() -> Outcome {
@@ -765,21 +796,22 @@ pub fn refused() -> Outcome {
 /// What was chosen is what it is, wherever it stands. A file that is not `there` and an agent that is not here count as
 /// typed, but words that were meant for a person call nobody, also when that person left. What was typed is guessed:
 /// `@agent`, a whole name with more to it than an agent's word, the word of an agent that was used here, any whole name,
-/// and last an agent that is new here. `guest`: from where on they see the talk, and what they may. They call only whom they saw here. A word that is as well the whole name of somebody calls only when nothing else does.
+/// and last an agent that is new here. A word that is as well the whole name of somebody calls only when nothing else
+/// does. `guest`: from where on they see the talk. They call only whom they saw here.
 fn called(
     w: &mut Write,
     thing: &Thing,
     text: &str,
     chosen: &[Chosen],
     there: &[(Called, String)],
-    guest: Option<(u64, May)>,
+    guest: Option<u64>,
     here: &impl Fn(&str) -> bool,
 ) -> Result<Option<(usize, Pick)>> {
     let Kind::Thread { pick: usual } = &thing.kind else { return Ok(None) };
     let is_one = |pick: &Pick, name: &str| pick.agent == name || of_account(&pick.agent).0 == name;
     // One that was here and is not on this computer any more is called by nobody.
     let mut known = used(w, thing.id)?;
-    known.retain(|it| it.0 > guest.map_or(0, |it| it.0) && here(of_account(&it.1.agent).0));
+    known.retain(|it| it.0 > guest.unwrap_or_default() && here(of_account(&it.1.agent).0));
     let known: Vec<_> = usual.iter().chain(known.iter().map(|it| &it.1)).collect();
     let counts = |is: &Called| match is {
         Called::Agent(name) => guest.is_some() || here(of_account(name).0),
@@ -830,14 +862,10 @@ fn called(
             Some(pick) if whole.is_none() => return Ok(Some((at, pick))),
             Some(pick) => _ = perhaps.get_or_insert((at, pick)),
             None if whole.is_some() => {}
-            // One answer for all of them: which agents the owner has, and had here before, is not theirs to know.
-            // Who may only write calls nobody anyway, so a typed name is one of their words.
-            None if let Some((_, may)) = guest => {
-                if may >= May::Ask || !by_hand {
-                    missing.get_or_insert(name);
-                }
-            }
-            None if !here(&name) => {}
+            // What Nova knows as no agent is one of the words of whoever typed it.
+            None if by_hand && !here(&name) => {}
+            // One answer for all others: which agents the owner has, and had here before, is not a guest's to know.
+            None if guest.is_some() => _ = missing.get_or_insert(name),
             None => return Ok(Some((at, Pick { agent: name, model: None, effort: None }))),
         }
     }
@@ -847,7 +875,8 @@ fn called(
 /// what they cannot see by what becomes of a word.
 fn names(w: &Write, thing: ThingId, room: Option<&Room>, after: u64) -> Result<Vec<(Called, String)>> {
     let Some(room) = room else { return Ok(vec![]) };
-    let shared = came_after(w, thing, room.shared.clone(), after)?.into_iter().map(|it| (Called::Shared(it.id), it.name));
+    let shared =
+        came_after(w, thing, room.shared.clone(), after)?.into_iter().map(|it| (Called::Shared(it.id), it.name));
     let people =
         room.guests.iter().map(|g| &g.who).chain([&room.owner]).map(|it| (Called::Person(it.id), it.name.clone()));
     Ok(shared.chain(people).collect())
@@ -859,7 +888,7 @@ pub fn called_in(w: &mut Write, thing: ThingId, said: &Said, here: &impl Fn(&str
     let (Some(room), Some(it)) = (shared_room(w, thing)?, w.thing(thing)?) else { return Ok(None) };
     let after = sees_from(w, thing, &said.by)?;
     let there = names(w, thing, Some(&room), after)?;
-    let guest = matches!(said.by, Who::Person(_)).then_some((after, May::Ask));
+    let guest = matches!(said.by, Who::Person(_)).then_some(after);
     let call = called(w, &it, &said.text, &said.chosen, &there, guest, here)?;
     Ok(call.map(|it| it.1).or_else(|| said.pick.clone()))
 }
@@ -902,7 +931,7 @@ pub fn say(
         return acts::say_to(w, to, item, text, files, pick, by, how, &[], here);
     }
     let after = sees_from(w, thing, &by)?;
-    let guest = may.map(|may| (after, may));
+    let guest = may.map(|_| after);
     let there = names(w, thing, room.as_ref(), after)?;
     if let Some((at, call)) = called(w, &to, text, &chosen, &there, guest, &here)? {
         if may.is_some_and(|may| may < May::Ask) {
@@ -1059,4 +1088,36 @@ pub fn about(room: &Room) -> String {
 /// Words into the turn that runs come only from who may know all that its agent knows.
 pub fn steers(w: &Write, thing: ThingId, said: &Said, table_then: Option<u64>) -> Result<bool> {
     Ok(!matches!(said.by, Who::Person(_)) || table(w, thing)? == table_then)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever puts a talk into a room gives away no name of another computer and no folder there, as a guest reads it.
+    #[test]
+    fn a_talk_that_is_put_into_a_room_does_not_say_on_which_computer_a_helper_worked() -> Result<()> {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&folder.path().join("nova.db"))?;
+        let (thing, space) = (ThingId::new(), WorkspaceId::new());
+        let text = "1a2b3c \"Builder\" is done:\n\nBoth\nThese files lie on Attic, in /home/me";
+        let (told, _) = store.write(Keep::Soon, |w| {
+            let said = Said {
+                by: Who::Agent(thing),
+                text: text.into(),
+                files: vec![],
+                pick: None,
+                sent: Sent::Taken,
+                answers: vec![],
+                left_out: false,
+                chosen: vec![],
+            };
+            w.put_workspace(nova_model::Workspace::new(space, "Work".into(), None, w.now))?;
+            w.put_thing(Thing::new(thing, space, Kind::Thread { pick: None }, "Work".into(), w.now))?;
+            w.add(thing, ItemId::new(), None, Body::Said(said))?;
+            talk(w, thing)
+        })?;
+        assert_eq!(told, "**Another agent**\n\nAnother agent is done:\n\nBoth");
+        Ok(())
+    }
 }

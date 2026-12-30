@@ -190,11 +190,10 @@ pub fn gpu() -> GpuOptions {
     wishes()
 }
 
-/// What Nova asks of the graphics card. On Windows the first picture goes first: beside it the kit made every other shader, on
-/// each core. And nothing here is drawn with more than one sample for a point (`render_options`): the kit made each shader for
-/// that too, at every start, and no driver keeps what is never drawn.
+/// What Nova asks of the graphics card. Nothing here is drawn with more than one sample for a point (`render_options`): the kit
+/// made each shader for that too, at every start, and no driver keeps what is never drawn.
 fn wishes() -> GpuOptions {
-    GpuOptions { first_frame_first: cfg!(windows), never_msaa: true, ..GpuOptions::default() }
+    GpuOptions { never_msaa: true, ..GpuOptions::default() }
 }
 
 /// What is done once, without a window. `all`, or what the first picture needs, because somebody waits: on Windows this
@@ -206,8 +205,7 @@ pub fn shaders_made(all: bool) -> Result<(), String> {
         return Ok(());
     }
     keeps_shaders();
-    // No window waits here, so there is no first picture to wait for.
-    crate::shaders::make(GpuOptions { first_frame_first: false, ..wishes() }, all)
+    crate::shaders::make(wishes(), all)
 }
 
 fn keeps_shaders() {
@@ -250,6 +248,17 @@ pub fn folder(args: &[String]) -> Option<PathBuf> {
     let told = args.iter().position(|a| a == "--data").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     // Also when it could not be put into its place: what is done now has to be there when it can.
     told.or_else(|| setup::settles(args).then(setup::data).flatten()).or_else(home)
+}
+
+#[cfg(windows)]
+pub fn desktop_identity() -> stencil_platform::AppIdentity {
+    // Explorer reads the executable resource. Stencil uses its own identity for the taskbar and Alt+Tab.
+    static ICON: stencil_platform::AppIcon = stencil_platform::AppIcon {
+        png: &[(512, include_bytes!("../../assets/nova.png"))],
+        icns: &[],
+        ico: include_bytes!("../../assets/nova.ico"),
+    };
+    stencil_platform::AppIdentity { icon: Some(&ICON), ..<Window as stencil_window::App>::identity() }
 }
 
 /// The folder of the Nova that was set up, or else that one.
@@ -562,6 +571,8 @@ impl Window {
 pub fn window_of(host: &Host) -> Option<isize> {
     #[cfg(windows)]
     return Some(host.hwnd().get());
+    #[cfg(target_os = "linux")]
+    return Some(host).and(None);
     #[cfg(target_os = "macos")]
     nova_pages::window_of(host.metal_layer())
 }
@@ -914,7 +925,7 @@ impl Doc for Window {
         if self.nova.small {
             return over::BACKDROP;
         }
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         return crate::pages::backdrop(&self.nova);
         #[cfg(target_os = "macos")]
         crate::pages::backdrop()
@@ -996,11 +1007,16 @@ impl Drop for Window {
 
 #[cfg(test)]
 mod tests {
-    /// Somebody waits for the first picture, and a program without a window draws none and would wait for nothing.
+    #[cfg(windows)]
     #[test]
-    fn only_a_window_on_windows_lets_its_first_picture_go_first() {
-        assert_eq!(super::wishes().first_frame_first, cfg!(windows));
-        assert!(!stencil_window::GpuOptions::default().first_frame_first);
+    fn the_running_window_has_the_same_icon_as_the_launcher() {
+        stencil_platform::set_app_identity(super::desktop_identity());
+        // The kit registers the generated identity a second time as its event loop starts.
+        stencil_platform::set_app_identity(<super::Window as stencil_window::App>::identity());
+        let icon = stencil_platform::app_identity().icon.expect("Windows would use its generic icon");
+        assert!(icon.ico == include_bytes!("../../assets/nova.ico"));
+        // Windows asks for a PNG at registration when showing notifications.
+        assert!(icon.png_for(256) == include_bytes!("../../assets/nova.png"));
     }
 
     /// Else what a window draws with would be missing, and it would wait for it.

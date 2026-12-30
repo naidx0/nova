@@ -58,13 +58,13 @@ class Window:
         assert ok, ctypes.get_last_error()
         self.pid, self.hwnd = self.pi.pid, None
 
-    def all(self):
-        """Each window that would be seen: how large, which one, whose, and its class."""
+    def all(self, unseen=False):
+        """Each window that would be seen, or each at all: how large, which one, whose, and its class."""
         got = []
         def each(h, _):
             pid, r, name = w.DWORD(), w.RECT(), ctypes.create_unicode_buffer(99)
             user.GetWindowThreadProcessId(w.HWND(h), ctypes.byref(pid))
-            if user.IsWindowVisible(w.HWND(h)):
+            if unseen or user.IsWindowVisible(w.HWND(h)):
                 user.GetClientRect(h, ctypes.byref(r)); user.GetClassNameW(w.HWND(h), name, 99)
                 got.append((r.right * r.bottom, h, pid.value, name.value))
             return True

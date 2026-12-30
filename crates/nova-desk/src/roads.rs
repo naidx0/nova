@@ -30,10 +30,15 @@ impl Desk {
         Some(self.computer(h))
     }
 
-    /// The computer that it is on, or that a new one would be on.
+    /// The computer that it is on, or that a new one would be on. Of one that is only a copy here, the one that it works on, by
+    /// the road on which that copy came.
     pub fn computer_for(&self, thing: ThingId) -> Option<Computer<'_>> {
         let h = self.host_for(thing);
-        (h < self.hosts.len()).then(|| self.computer(h))
+        let at = (h < self.hosts.len()).then(|| self.computer(h))?;
+        let it = self.thing(thing);
+        let Some(on) = it.and_then(|it| self.works_on(it)) else { return Some(at) };
+        let reach = if it.is_some_and(|it| self.nobody_hears(it, h)) { Reach::Away } else { at.reach };
+        Some(Computer { name: on.name, laptop: on.laptop, made: on.made, reach, ..at })
     }
 
     /// The person's own computers, where new work can go, with the number that `choose_computer` takes.

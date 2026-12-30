@@ -456,7 +456,7 @@ pub(super) async fn visit(world: &mut World, case: &str, actions: &[usize], tell
         if send(world, t, PHONE, &ask).await? != "find: tea" {
             return Err(issue("server", "the call from the phone did not reach the service"));
         }
-        let (screen, _) = tab::with_saved(&world.players[PHONE].desk, &mut vec![]);
+        let (screen, _) = tab::whole_with_saved(&world.players[PHONE].desk, &mut vec![]);
         if !pocket::lines(&screen)?.contains(&"find: tea") {
             return Err(issue("pocket", "the phone has no answer in the thread"));
         }

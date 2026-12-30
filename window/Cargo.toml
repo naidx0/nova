@@ -6,7 +6,7 @@ exclude = ["vendor"]
 [package]
 name = "nova-window"
 description = "Nova's window: it draws what `nova-desk` knows and hands presses over."
-version = "0.0.9"
+version = "0.0.10"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -160,7 +160,8 @@ codegen-units = 16
 strip = "debuginfo"
 
 # What people get (`tools/pack.py`): small, because it is downloaded and copied before the first window. What draws, lays out,
-# reads shaders or keeps things stays quick; diagrams, rare kinds of pictures and the network are built for size.
+# reads shaders, searches, compares or keeps things stays quick; diagrams, rare kinds of pictures and the network are built for
+# size. So is what Nova itself says to those, a third of all: `window/tests/starts.py` and `streams.py` see no difference.
 [profile.packed]
 inherits = "release"
 codegen-units = 1
@@ -206,6 +207,23 @@ package.mail-parser.opt-level = "s"
 package.nova-small.opt-level = "s"
 package.opaque-ke.opt-level = "s"
 package.quick-xml.opt-level = "s"
+package.noq.opt-level = "s"
+package.noq-proto.opt-level = "s"
+package.rustls.opt-level = "s"
+package.n0-dns-resolver.opt-level = "s"
+package.netwatch.opt-level = "s"
+package.stencil-mesh.opt-level = "s"
+package.stencil-model.opt-level = "s"
+package.draco-core.opt-level = "s"
+package.sqzer-rav1d.opt-level = "s"
+package.nova-call.opt-level = "s"
+package.nova-host.opt-level = "s"
+package.nova-link.opt-level = "s"
+package.nova-mcp.opt-level = "s"
+package.nova-road.opt-level = "s"
+package.nova-setup.opt-level = "s"
+package.nova-window.opt-level = "s"
+package.nova-windows.opt-level = "s"
 
 # The kit's own patched sources, those this window reaches; Cargo does not take them from a dependency.
 [patch.crates-io]

@@ -150,7 +150,7 @@ fn cell(cx: &mut PaintCx<'_>, turn: f64, paint: &Paint) {
     let rect = cx.content.raw();
     let size = f64::from(rect.w);
     let (sin, cos) = turn.sin_cos();
-    let edge = cells::blunt([0.0, 0.0], HALF).map(|[x, y]| {
+    let edge = cells::blunt([0.0, 0.0], HALF, 0.0).map(|[x, y]| {
         let [x, y] = [x * cos - y * sin + 0.5, x * sin + y * cos + 0.5];
         Vec2::new(rect.x + (x * size) as f32, rect.y + (y * size) as f32)
     });

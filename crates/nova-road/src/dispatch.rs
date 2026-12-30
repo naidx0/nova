@@ -40,7 +40,10 @@ impl Wake {
             return None;
         }
         self.sent = wanted;
-        Some(Up::Get { id: 0, get: Get::Older { thing: ThingId(Default::default()), before: 0, count: 0 } })
+        Some(Up::Get {
+            id: 0,
+            get: Get::Older { thing: ThingId(Default::default()), before: 0, count: 0, light: false },
+        })
     }
 
     pub fn heard(&mut self, down: &Down) -> bool {

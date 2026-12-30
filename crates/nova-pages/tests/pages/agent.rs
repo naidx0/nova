@@ -809,6 +809,70 @@ fn a_picture_says_whether_one_signs_in_there() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The part of the page in which two pictures of it differ: left, top, right and bottom. `None`: they are the same.
+fn apart(w: &World, (one, size): &(String, [f64; 2]), (two, _): &(String, [f64; 2])) -> Option<[f64; 4]> {
+    use base64::Engine;
+    if one == two {
+        return None;
+    }
+    let html = format!(
+        "<script>(async () => {{
+            const points = async (it) => {{
+                const img = new Image(); img.src = 'data:image/jpeg;base64,' + it; await img.decode();
+                const on = new OffscreenCanvas(img.width, img.height).getContext('2d'); on.drawImage(img, 0, 0);
+                return on.getImageData(0, 0, img.width, img.height);
+            }};
+            const a = await points('{one}'), b = await points('{two}'), box = [1e9, 1e9, -1, -1], css = {} / a.width;
+            if (a.width !== b.width || a.height !== b.height) box.splice(0, 4, 0, 0, a.width, a.height);
+            else a.data.forEach((it, n) => {{
+                if (it === b.data[n]) return;
+                const x = (n >> 2) % a.width, y = Math.floor((n >> 2) / a.width);
+                box.splice(0, 4, Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x + 1), Math.max(box[3], y + 1));
+            }});
+            document.title = 'apart ' + box.map((it) => Math.round(it * css)).join(' ');
+        }})().catch((it) => document.title = 'apart ' + it)</script>",
+        size[0]
+    );
+    let page = w.opens(ACCOUNT, "about:blank");
+    // One that nobody sees sleeps.
+    w.looks(page);
+    let html = base64::engine::general_purpose::STANDARD.encode(html);
+    w.pages.go(page, &format!("data:text/html;base64,{html}"));
+    let said = || {
+        let news = w.news.borrow();
+        let says = |(id, n): &(PageId, News)| match n {
+            News::Title(it) if *id == page => it.strip_prefix("apart ").map(str::to_owned),
+            _ => None,
+        };
+        news.iter().find_map(says)
+    };
+    w.until("where they differ", || said().is_some());
+    let said = said().expect("just now");
+    let all: Vec<f64> = said.split(' ').map(|it| it.parse().unwrap_or_else(|_| panic!("{said}"))).collect();
+    w.pages.close(page);
+    Some(all.try_into().expect("four sides"))
+}
+
+/// Where two pictures of `/shows` differ, in words, and whether the field of the password does. Both are kept where
+/// `NOVA_PICTURES` says.
+fn differ(w: &World, one: &(String, [f64; 2]), two: &(String, [f64; 2])) -> Option<String> {
+    let [left, top, right, bottom] = apart(w, one, two)?;
+    if let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
+        std::fs::create_dir_all(&folder).expect("a folder for pictures");
+        for (n, (jpeg, _)) in [one, two].into_iter().enumerate() {
+            std::fs::write(folder.join(format!("password-{n}.jpg")), nova_pages::bytes(jpeg))
+                .expect("a picture is kept");
+        }
+    }
+    let reaches = left < 480.0 && right > 320.0 && top < 192.0 && bottom > 160.0;
+    let place = if reaches {
+        "and that reaches into the field of the password"
+    } else {
+        "and not in the field of the password"
+    };
+    Some(format!("from {left} {top} to {right} {bottom}, {place}"))
+}
+
 #[cfg_attr(windows, test)]
 fn whoever_follows_sees_what_the_agent_sees() {
     let (_data, w) = world();
@@ -862,15 +926,25 @@ fn whoever_follows_sees_what_the_agent_sees() {
         let page = w.open("/shows");
         w.looks(page);
         w.pages.follow(page, true);
-        w.does(page, &format!(r#"type("Name", "{name}"); type("Password", "{pass}"); {show}; pause(0.8); hover("Name"); pause(0.6); hover("Name")"#));
+        w.does(
+            page,
+            &format!(r#"type("Name", "{name}"); type("Password", "{pass}"); {show}; pause(0.8); hover("Name")"#),
+        );
+        // A slow computer leaves pictures out between the steps, and the last one can be from when the pointer still lay on
+        // the button. The first step of a new program always has one.
+        w.clear();
+        w.does(page, r#"hover("Name")"#);
         let last = w.news.borrow().iter().rev().find_map(|(id, n)| {
-            if let News::Before { jpeg, .. } = n { (*id == page).then(|| jpeg.clone()) } else { None }
+            if let News::Before { jpeg, size } = n { (*id == page).then(|| (jpeg.clone(), *size)) } else { None }
         });
         last.expect("a picture")
     };
     let (one, two, other) = (with("Ada", "tiger"), with("Ada", "lions"), with("Bob", "tiger"));
-    assert!(one == two, "a password can be read");
-    assert!(one != other, "and this check sees letters");
+    if let Some(it) = differ(&w, &one, &two) {
+        panic!("a password can be read, or it was another moment: {it}");
+    }
+    let name = apart(&w, &one, &other).expect("this check sees letters");
+    assert!(name[3] < 144.0, "and where they stand: {name:?}");
 }
 
 #[cfg_attr(windows, test)]
@@ -899,6 +973,53 @@ fn a_cookie_stays_in_its_profile_also_after_a_restart() {
         let page = w.open_as(profile, "/me");
         assert_eq!(me(&w, page), who);
     }
+}
+
+/// The files of the sign-ins, each held as the last part of an engine holds it that ends just now.
+#[cfg(windows)]
+fn holds_the_sign_ins(data: &std::path::Path) -> Vec<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let profiles = std::fs::read_dir(data.join("EBWebView")).expect("the engine's folder").flatten();
+    let all: Vec<_> = profiles.map(|it| it.path().join("Network").join("Cookies")).filter(|it| it.exists()).collect();
+    assert!(!all.is_empty(), "nobody signed in");
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    let hold = |path| loop {
+        match std::fs::OpenOptions::new().read(true).share_mode(0).open(path) {
+            Ok(file) => return file,
+            Err(why) => assert!(std::time::Instant::now() < end, "the engine did not end: {why}"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    all.iter().map(hold).collect()
+}
+
+/// Nova is closed and opened again at once, as after an update.
+#[cfg(windows)]
+#[test]
+fn one_stays_signed_in_when_the_last_engine_still_holds_the_sign_ins() {
+    let data = tempfile::tempdir().expect("a folder");
+    {
+        let w = World::new(data.path());
+        let page = w.open_as(Profile::Mine, "/login");
+        let signs_in = r#"type("User", "ada"); type("Password", "x"); press("Sign in"); return read("css=#who")"#;
+        assert_eq!(w.does(page, signs_in), "who=ada");
+    }
+    let held = holds_the_sign_ins(data.path());
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        drop(held);
+    });
+    {
+        let w = World::new(data.path());
+        let page = w.open_as(Profile::Mine, "/me");
+        assert_eq!(w.does(page, r#"return read("css=#who")"#), "who=ada");
+    }
+    ends.join().expect("let go");
+    // Whoever never lets go of them holds no page up for good.
+    let _held = holds_the_sign_ins(data.path());
+    let w = World::new(data.path());
+    let page = w.open_as(Profile::Mine, "/me");
+    assert_eq!(w.does(page, r#"return read("css=#who")"#), "nobody");
 }
 
 #[cfg_attr(windows, test)]

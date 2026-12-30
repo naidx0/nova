@@ -19,6 +19,7 @@ mod places_tests;
 pub use hand::page_of;
 mod keys;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
+#[cfg_attr(target_os = "linux", path = "lin.rs")]
 mod seat;
 #[cfg(test)]
 mod storm;
@@ -46,6 +47,8 @@ mod known;
 mod loads;
 pub mod makes;
 mod near;
+#[cfg(all(windows, feature = "measure"))]
+mod nowhere;
 mod open;
 mod places;
 mod ports;
@@ -82,7 +85,7 @@ use crate::setup;
 use crate::talk::sees;
 
 pub use behind::{large, lines, rests, shows};
-pub use brings::{brings, ends, imported, marked, marks};
+pub use brings::{brings, ends, first_setup, imported, marked, marks, setup};
 pub use does::{opens as says_why, was_slow};
 pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};
 pub use glass::tells;

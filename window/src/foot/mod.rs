@@ -534,12 +534,22 @@ pub fn branches(nova: &mut Nova, thing: ThingId, all: Vec<String>) {
 fn pressed(nova: &mut Nova, fact: Fact, of: Option<ThingId>, agent: &str, key: &str) {
     let own =
         of.filter(|it| nova.desk.road_of(*it).and_then(|road| nova.desk.computer_at(road)).is_some_and(|it| !it.room));
+    // This computer has no numbers of the one on which a helper works.
+    if let Some(name) = own.filter(|_| fact == Fact::Computers).and_then(|it| elsewhere(nova, it)) {
+        return nova.tell(format!("It works on {name}"));
+    }
     match (fact, own) {
         (Fact::Folder, Some(it)) => projects::choose(nova, it, format!("says-folder-{it}")),
         (Fact::Branch, Some(it)) => changes::ask(nova, it, AskChanges::Branches { thing: it }),
         _ if of.is_none() => sheet::show(nova, fact, agent, key),
         _ => more::show(nova, fact, of),
     }
+}
+
+/// The other computer on which it works, when what stands here is a copy.
+fn elsewhere(nova: &Nova, thing: ThingId) -> Option<String> {
+    nova.desk.thing(thing)?.on.as_ref()?;
+    Some(nova.desk.computer_for(thing)?.name.to_owned())
 }
 
 /// `of`: the session under whose box it stands.
@@ -551,7 +561,11 @@ fn number(doc: &mut Document, at: NodeId, nova: &Nova, it: &Number, of: Option<T
         Fact::Memory => Some(Icon::Memory),
         Fact::Disk => Some(Icon::Disk),
         Fact::Network => Some(Icon::Network),
-        Fact::Computers => Some(marks::computer(nova.desk.computer_at(road).map(|it| it.made).unwrap_or_default())),
+        Fact::Computers => {
+            let far = of.filter(|it| elsewhere(nova, *it).is_some()).and_then(|it| nova.desk.computer_for(it));
+            let at = far.or_else(|| nova.desk.computer_at(road));
+            Some(marks::computer(at.map(|it| it.made).unwrap_or_default()))
+        }
         Fact::Folder => Some(Icon::Folder),
         Fact::Branch => Some(Icon::GitBranch),
         Fact::Talk => None,

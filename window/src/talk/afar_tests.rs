@@ -240,9 +240,10 @@ fn one_that_is_gone_is_said_and_one_that_cannot_be_small_is_a_line_that_opens_it
     a.gives_all();
     assert_eq!((a.s.all(".read-tiny").len(), a.tiny()), (1, 1));
     assert_eq!(a.s.says(".read-gone"), "1 picture is gone", "and the other one is not");
-    a.s.press(".row-kind .work-line");
+    a.s.press(".told-quiet");
     a.s.run(400.0);
-    let line = a.s.all(".row-work .work-line")[4];
+    // Two that are no pictures were read before these.
+    let line = a.s.all(".told-line")[4];
     a.s.press_with(line, PointerButton::Primary);
     a.s.until("the third one", |s| s.says(".file-size").starts_with("3 of 3"));
 }
@@ -254,7 +255,7 @@ fn a_nova_that_does_not_know_the_question_leaves_the_line_alone_until_it_is_a_ne
     a.no(id, NoCode::Invalid);
     a.s.run(100.0);
     assert!(a.s.all(".read-tiny, .read-gone").is_empty());
-    assert_eq!(a.s.says(".row-kind .thing"), "7 files");
+    assert_eq!(a.s.says(".told-quiet"), "Read 7 files");
     let (id, _) = far::asked(&a.s.window.nova)[0].clone();
     a.no(id, NoCode::Invalid);
     a.s.run(100.0);
@@ -463,25 +464,17 @@ fn as_a_tab_it_goes_on_through_the_turn() {
     assert_eq!(a.s.window.nova.desk.tabs().len(), tabs);
 }
 
-/// While it works the newest one stands there, and the one before it stays until the next is here. What was large enough for
-/// that is large enough for the row, so nobody asks for it a second time.
+/// While it works what it reads is only words, so nobody asks for a picture. They are asked for once it is said.
 #[test]
-fn the_newest_one_changes_in_its_place_and_makes_the_tiny_one_itself() {
+fn nothing_is_asked_for_until_the_pictures_have_a_place() {
     let mut a = of(1, false, false);
-    let place = a.s.one(".read-newest");
-    let (stage, at) = (a.s.one(".read-newest .seen-stage"), a.s.rect(place));
-    assert_eq!((at[2], at[3], a.gives_all().0), (240.0, 150.0, 1));
-    let first = sees::drawn(&a.s.window.ui, stage);
-    assert!(first.is_some());
     a.reads(2);
-    a.s.run(100.0);
-    let shown = |s: &Screen| sees::drawn(&s.window.ui, s.one(".read-newest .seen-stage"));
-    assert_eq!((far::asked(&a.s.window.nova).len(), shown(&a.s)), (1, first.clone()), "the old one stays until then");
-    assert_eq!(a.gives_all().0, 1);
-    assert!(shown(&a.s) != first && a.s.one(".read-newest") == place && a.s.rect(place) == at);
+    a.s.run(300.0);
+    assert_eq!(a.s.each(".told-now:not(.bye)").len(), 3, "{}", a.s.text());
+    assert!(far::asked(&a.s.window.nova).is_empty() && a.s.all(".seen-stage").is_empty());
     a.ends();
-    a.s.until("the last one is tiny", |s| s.all(".read-tiny").len() == 2 && drawn(s, ".read-tiny .seen-stage") == 2);
-    assert_eq!(a.gives_all().0, 0, "both were here");
+    assert_eq!(a.gives_all().0, 2);
+    a.s.until("both are tiny", |s| drawn(s, ".read-tiny .seen-stage") == 2);
 }
 
 /// Its engine leaves the pictures out of what a guest gets. If one came all the same, nobody asks for it.
@@ -490,7 +483,7 @@ fn a_guest_asks_for_none() {
     let mut a = of(3, true, true);
     a.s.run(300.0);
     assert!(a.s.window.nova.desk.computer_for(a.talk).unwrap().room);
-    assert!(a.s.all(".read-tiny, .read-newest, .read-gone").is_empty());
+    assert!(a.s.all(".read-tiny, .read-gone").is_empty());
     assert!(far::asked(&a.s.window.nova).is_empty() && sees::copies(&a.s.window.nova).is_empty());
 }
 
