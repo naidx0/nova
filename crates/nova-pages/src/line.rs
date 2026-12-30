@@ -194,15 +194,17 @@ impl Board {
         }
     }
 
-    /// Another document stands there.
+    /// Another document stands there. What somebody wrote into the one before can be in its address and its words for as long
+    /// as the page lives, and what they write into this one takes its place in `writes`.
     pub fn next_document(&mut self) {
         self.document += 1;
+        std::mem::take(&mut self.writes).into_iter().for_each(|it| self.hides(it));
     }
 
     /// Whether this address may hold something that was written on the page and that its scripts are still saying: the engine
-    /// tells both on ways of their own. `form` is what they said of a form to sign in.
+    /// tells both on ways of their own. `form` is what they said of a form to sign in, and nothing yet is no reason to trust it.
     pub fn may_hold_more(&self, address: &str, form: Option<u8>) -> bool {
-        address.contains(['?', '#']) && form.is_some_and(|it| it > 0)
+        address.contains(['?', '#']) && (form != Some(0) || !self.writes.is_empty())
     }
 
     /// Takes every known secret out of a text.

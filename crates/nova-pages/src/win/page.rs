@@ -278,7 +278,8 @@ impl Page {
     /// Sets up one DevTools conversation: Nova's corner in every new document, and the frames of other sites.
     fn attach(&self, session: &str) {
         self.fire(session, "Page.enable", &json!({}));
-        let inside = json!({ "source": include_str!("../inside.js"), "worldName": "nova", "runImmediately": true });
+        let inside = concat!("globalThis.novaComes = true;", include_str!("../inside.js"));
+        let inside = json!({ "source": inside, "worldName": "nova", "runImmediately": true });
         self.fire(session, "Page.addScriptToEvaluateOnNewDocument", &inside);
         self.hears_loads(session);
         let frames = json!({
