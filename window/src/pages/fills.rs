@@ -182,7 +182,7 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                     if many {
                         <div>{|doc: &mut Document, at| {
                             let types = |n: &mut Nova, text: &str| web(n).fills.finds = text.into();
-                            Entry { id: FINDS, name: "Find", begins: "", secret: false, types: Some(types), enter: Rc::new(|_, _| {}), leave: None }.draw(doc, at)
+                            Entry { id: FINDS, name: "Find", begins: "", secret: false, types: Some(Rc::new(types)), enter: Rc::new(|_, _| {}), leave: None }.draw(doc, at)
                         }}</div>
                     }
                     for (name, not) in some.iter(), key = name.clone() {
