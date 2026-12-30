@@ -116,6 +116,7 @@ impl Agent for Omp {
                 ends_helper: true,
                 tells_helper: true,
                 slashes: true,
+                patient: true,
                 ..Can::default()
             };
             let mut info = crate::unasked("omp", LABEL, can);
@@ -393,7 +394,8 @@ impl Files {
             let changed = fs::metadata(&tools.program).and_then(|about| about.modified()).ok();
             let changed = changed.and_then(|at| at.duration_since(UNIX_EPOCH).ok()).unwrap_or_default();
             let built = json!({"NOVA_BUILT": changed.as_millis().to_string()});
-            let nova = json!({"command": tools.program, "args": tools.args, "env": built});
+            // As long as the others let a call take. An older one gives up after half a minute, a new one after these ten.
+            let nova = json!({"command": tools.program, "args": tools.args, "env": built, "timeout": 600_000});
             fs::write(files.0.join(".mcp.json"), json!({"mcpServers": {"nova": nova}}).to_string())?;
             fs::write(files.0.join("package.json"), json!({"name": "nova", "version": "1.0.0"}).to_string())?;
         }
