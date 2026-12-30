@@ -994,6 +994,27 @@ fn say_parts(line: &Line, put: fn(&Line, Out), since: Rev, rev: Rev, mut rows: V
     say_parts(line, put, since, rev, rest, false);
 }
 
+/// For a window that has nothing yet and waits for a long list: the newest sessions and their projects, which stand at its
+/// end. They come again in their place. Until then their `rev` is 0, so that no window, an older one either, counts them
+/// as a part of the list that it has, and each later word about them replaces them.
+fn newest(rows: &[Row]) -> Vec<Row> {
+    let mut all: Vec<&Thing> = rows
+        .iter()
+        .filter_map(|row| if let Row::Thing(it) = row { Some(it) } else { None })
+        .filter(|it| it.is_thread() && !it.settled && !it.inside)
+        .collect();
+    all.sort_unstable_by_key(|it| (std::cmp::Reverse(it.touched), it.id));
+    all.truncate(40);
+    let projects: HashSet<_> = all.iter().map(|it| it.workspace).collect();
+    let projects = rows.iter().filter_map(|row| match row {
+        Row::Workspace(it) if projects.contains(&it.id) => {
+            Some(Row::Workspace(nova_model::Workspace { rev: 0, ..it.clone() }))
+        }
+        _ => None,
+    });
+    projects.chain(all.into_iter().map(|it| Row::Thing(Thing { rev: 0, ..it.clone() }))).collect()
+}
+
 #[tokio::test]
 async fn a_long_list_keeps_its_frame_boundaries_order_and_revision() {
     let (host, window) = tokio::io::duplex(4096);
@@ -1176,14 +1197,21 @@ impl Host {
                 let core = &mut *self.core();
                 let Some(window) = core.windows.get_mut(&id) else { return Ok(()) };
                 // A guest's numbers are only good for one connection, and there is little to say again.
-                let half = if guest { None } else { core.store.half(since) };
+                // Who has only the newest begins again: from 0 nobody hears what was deleted since.
+                let half = if guest { None } else { core.store.half(since).filter(|it| it.rev > 0) };
                 let since = if guest { 0 } else { core.store.from(since)? };
                 let mut rows = core.store.rows(half.map_or(since, |it| it.rev.max(since)))?;
                 let mut rev = core.store.rev();
                 if let Some(guest) = &mut window.guest {
                     (rev, rows) = guest.rows(&rows);
                 }
-                say_rows(line, since, rev, rows, since == 0 && half.is_none());
+                let mut anew = since == 0 && half.is_none();
+                // Below that the list is not longer than a few parts.
+                if anew && !guest && rows.len() > 600 {
+                    say_rows(line, since, since, newest(&rows), true);
+                    anew = false;
+                }
+                say_rows(line, since, rev, rows, anew);
                 window.watches = true;
                 if !guest {
                     say(line, &Down::Devices(core.devices.clone()));
