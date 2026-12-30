@@ -61,6 +61,8 @@ struct Typed {
     paths: Vec<PathBuf>,
     /// Nothing has the very path that is typed.
     missing: bool,
+    /// Enter was pressed for that one. Until then nobody is told while something begins so: they are still typing it.
+    refused: bool,
     /// The disk has not answered yet. Until then no line is lit by itself, and Enter waits for the very path.
     pending: bool,
     enter: bool,
@@ -134,7 +136,7 @@ fn search(nova: &mut Nova, thing: Option<ThingId>, words: String) {
     typed.words = words;
     typed.lit.take();
     // What stood there for another path stays until the disk answers.
-    (typed.touched, typed.missing, typed.pending, typed.enter) = (false, false, path, false);
+    (typed.touched, typed.missing, typed.refused, typed.pending, typed.enter) = (false, false, false, path, false);
     if !path {
         (typed.paths, typed.slow) = (vec![], false);
         return;
@@ -206,6 +208,7 @@ fn asks_the_disk(
                 typed.paths = all;
                 (typed.touched, typed.missing, typed.pending, typed.slow) = (false, missing, false, false);
                 let enters = std::mem::take(&mut typed.enter);
+                typed.refused = missing && enters;
                 // An arrow may have gone to a line that is not there any more.
                 let lit = typed.lit.take();
                 let lit = lit.filter(|it| rows(n, thing).contains(it));
@@ -336,7 +339,7 @@ fn why(nova: &Nova, thing: Option<ThingId>, nothing: bool) -> Option<String> {
     if typed.pending {
         typed.slow.then(|| "Looking.".into())
     } else if typed.missing {
-        Some("This folder is not there.".into())
+        (nothing || typed.refused).then(|| "This folder is not there.".into())
     } else if !nothing || empty && !looks(nova) {
         None
     } else if far(nova, thing).is_some() {
@@ -501,7 +504,10 @@ fn enter(nova: &mut Nova, thing: Option<ThingId>) {
     let lit = nova.see::<Typed>().lit.borrow().clone();
     match lit.filter(|it| rows(nova, thing).contains(it)) {
         Some(row) => takes(nova, thing, &row),
-        None => nova.my::<Typed>().enter = nova.see::<Typed>().pending,
+        None => {
+            let typed = nova.my::<Typed>();
+            (typed.enter, typed.refused) = (typed.pending, typed.missing);
+        }
     }
 }
 
