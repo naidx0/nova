@@ -113,9 +113,7 @@ impl Desk {
         let mut all = vec![];
         let needle = typed.to_lowercase();
         let mut add = |group: &str, name: String, writes: String, why: &str, is| {
-            if name.to_lowercase().contains(&needle) || writes.to_lowercase().contains(&needle) {
-                all.push(Offer { group: group.into(), name, about: why.into(), touched: None, writes, is });
-            }
+            all.push(Offer { group: group.into(), name, about: why.into(), touched: None, writes, is });
         };
         let thing = room.thing;
         let agents = self.agents_for(thing);
@@ -138,12 +136,15 @@ impl Desk {
             let is = if why.is_empty() { Offered::Calls(Called::Agent(id.into())) } else { Offered::Unavailable };
             add("Agent", self.maker(id), format!("@{id}"), why, is);
         };
+        let fits = |it: &Offer| [&it.name, &it.writes].iter().any(|it| it.to_lowercase().contains(&needle));
         if adding {
             if room.me.is_some() {
                 return vec![];
             }
-            for a in agents {
-                agent(&a.name);
+            agents.iter().for_each(|it| agent(&it.name));
+            // The letters that found this list are none of a name in it.
+            if all.iter().any(fits) || !ADD.to_lowercase().contains(&needle) {
+                all.retain(fits);
             }
             return all;
         }
@@ -184,6 +185,7 @@ impl Desk {
                 }
             }
         }
+        all.retain(fits);
         // What means somebody already is not looked for, so nothing opens in its place.
         let whole = needle == AGENT || all.iter().any(|it| it.writes[1..].to_lowercase() == needle);
         if room.me.is_none() && !whole && ADD.to_lowercase().contains(&needle) {

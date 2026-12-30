@@ -320,7 +320,12 @@ fn takes(doc: &mut Document, field: NodeId, thing: ThingId, i: usize) {
             state.adding = true;
             state.held = false;
             state.at = 0;
+            let sign = state.sign;
             hand(doc, move |n| n.later(move |doc, n| looks(doc, field, n, thing)));
+            // They found this row and are no letters of an agent.
+            if let Some(sign) = sign.filter(|it| it + 1 < caret) {
+                doc.replace_misspelling(field, sign + 1..caret, "");
+            }
             return;
         }
         _ => state.adding = false,
