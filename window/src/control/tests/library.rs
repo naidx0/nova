@@ -299,8 +299,14 @@ fn knows(s: &mut Screen, all: &[Piece], known: usize) {
     let road = s.window.nova.road_for(all[0].thing).unwrap().to_owned();
     let talk = all[0].thing;
     opens(s);
-    let says = |d: &mut nova_desk::Desk, part: &[Piece]| {
-        (1..5_000).for_each(|id| d.hear(&road, Down::Got { id, got: Ok(Got::Library(part.to_vec())) }))
+    // Nobody says which number the question had, so it is tried until it was heard. The next one has a later number.
+    let mut next = 1;
+    let mut says = |d: &mut nova_desk::Desk, part: &[Piece]| {
+        let state = d.library_state();
+        while next < 5_000 && d.library_state() == state {
+            d.hear(&road, Down::Got { id: next, got: Ok(Got::Library(part.to_vec())) });
+            next += 1;
+        }
     };
     s.window.nova.act(|d| {
         let mut it = d.thing(talk).unwrap().clone();
@@ -938,7 +944,7 @@ fn by_keys_one_comes_back_to_the_same_card() {
 
 /// What it takes to scroll through so many, a few cards and many cards at a time: the half and the 95th of a hundred pictures,
 /// and how many cards are made at the most.
-fn scrolls(many: usize) -> (f64, f64, usize) {
+fn scrolls(many: usize) -> (f64, f64, usize, f64) {
     let (mut s, _) = talk();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     let all = things(&mut s, many);
@@ -946,7 +952,7 @@ fn scrolls(many: usize) -> (f64, f64, usize) {
     s.run(1_000.0);
     let list = s.one(".centre-scroll");
     let (x, y) = s.middle(list);
-    let (mut took, mut made) = (vec![], 0);
+    let (mut took, mut lays, mut made) = (vec![], vec![], 0);
     for n in 0..240 {
         let (phase, mods) = (ScrollPhase::default(), Modifiers::default());
         // Down and up again, so that a hundred things are enough for it.
@@ -955,10 +961,12 @@ fn scrolls(many: usize) -> (f64, f64, usize) {
             s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise: true, phase, momentum: phase, mods })
         });
         took.push(it.works);
+        lays.push(it.lays);
         made = made.max(s.all(".piece").len());
     }
     took.sort_by(f64::total_cmp);
-    (took[120], took[227], made)
+    lays.sort_by(f64::total_cmp);
+    (took[120], took[227], made, lays[227])
 }
 
 /// Beside a hundred in the same run: what is out of sight costs nothing. The numbers are of the window without the card.
@@ -966,8 +974,8 @@ fn scrolls(many: usize) -> (f64, f64, usize) {
 fn ten_thousand_scroll_like_a_hundred() {
     let (few, many) = (scrolls(100), scrolls(10_000));
     let says = format!(
-        "a hundred: p50 {:.2} ms, p95 {:.2} ms, {} made; ten thousand: p50 {:.2} ms, p95 {:.2} ms, {} made",
-        few.0, few.1, few.2, many.0, many.1, many.2
+        "a hundred: p50 {:.2} ms, p95 {:.2} ms, of it style and layout {:.2} ms, {} made; ten thousand: p50 {:.2} ms, p95 {:.2} ms, of it {:.2} ms, {} made",
+        few.0, few.1, few.3, few.2, many.0, many.1, many.3, many.2
     );
     println!("{says}");
     crate::tests::notes("library-ten-thousand", &says);
