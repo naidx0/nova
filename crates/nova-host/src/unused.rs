@@ -32,6 +32,8 @@ const ASKED: usize = 50;
 /// It looks each time that `Limits::tick` says while there is something to do, and else each of so many times: five
 /// minutes. What is old enough and stays for another reason is asked about again then, and that the computer slept is seen.
 const SELDOM: u32 = 10;
+/// What ran for a session then runs still, for so many times. Only that asks the system about all of its programs.
+const RAN: u32 = 60;
 
 /// Whether somebody was there for long enough since the engine began or the computer slept.
 #[derive(Debug, Default)]
@@ -166,9 +168,18 @@ pub fn comes_back(w: &mut Write, nova: ThingId, id: ThingId, used: Option<Ms>) -
     Ok(())
 }
 
+/// What one look leaves for the next.
+#[derive(Default)]
+struct Round {
+    behind: Option<ThingId>,
+    /// What ran, and until when that is good enough to say that something stays. It never says that something may go.
+    ran: Programs,
+    until: Ms,
+}
+
 impl Host {
     /// One look, and how long until the next.
-    async fn puts_unused_away(self: &Arc<Self>, behind: &mut Option<ThingId>) -> Result<Option<Duration>> {
+    async fn puts_unused_away(self: &Arc<Self>, round: &mut Round) -> Result<Option<Duration>> {
         let (tick, seldom) = (self.limits.tick, self.limits.tick * SELDOM);
         // All of them at once, and nobody waits for the engine meanwhile.
         let finder = self.finds()?;
@@ -182,9 +193,11 @@ impl Host {
             let (untold, old) = unknown.fold((0, false), |(n, old), it| (n + 1, old || at - it.came > TELLS));
             let anew = std::mem::take(&mut core.untold) || old;
             let needed = core.needed(self);
-            // What runs is looked at only when nothing else holds one: that asks the system about all of its programs.
-            let nothing = Programs::default();
-            let around = core.around(self, &needed, Some(&nothing));
+            // What runs now is looked at only when nothing else holds one.
+            if at >= round.until || round.until - at > Ms::from(RAN) * tick.as_millis() as Ms {
+                round.ran = Programs::default();
+            }
+            let around = core.around(self, &needed, Some(&round.ran));
             let left = {
                 let mut there = crate::lock(&self.unused.there);
                 there.looks(at);
@@ -196,7 +209,7 @@ impl Host {
                 }
                 uses::counted(w, self.nova)?;
                 let Some(long) = after(w, self.nova)? else { return Ok((None, Found::default())) };
-                let found = if untold > 0 { Found::default() } else { look(w, &around, &open, long, *behind)? };
+                let found = if untold > 0 { Found::default() } else { look(w, &around, &open, long, round.behind)? };
                 Ok((Some(long), found))
             })?;
             self.after(&mut core, news);
@@ -209,7 +222,7 @@ impl Host {
         if left > 0 && !found.may.is_empty() {
             return Ok(Some(Duration::from_millis(left as u64).clamp(tick, seldom)));
         }
-        *behind = found.more;
+        round.behind = found.more;
         if !found.may.is_empty() {
             let shells = self.terminals.shells();
             let look = tokio::task::spawn_blocking(move || Programs::of(&runs::Look::now(), &shells)).await;
@@ -225,6 +238,9 @@ impl Host {
             self.after(&mut core, news);
             drop(core);
             self.look_at_jobs();
+            if let Some(programs) = programs {
+                (round.ran, round.until) = (programs, now() + Ms::from(RAN) * tick.as_millis() as Ms);
+            }
         }
         if found.more.is_some() {
             return Ok(Some(tick));
@@ -235,11 +251,11 @@ impl Host {
 }
 
 pub async fn keep(host: Arc<Host>) {
-    let mut behind = None;
+    let mut round = Round::default();
     loop {
         let chosen = host.unused.chosen.notified();
         loops::point(&host, "tidying");
-        match host.puts_unused_away(&mut behind).await {
+        match host.puts_unused_away(&mut round).await {
             Ok(Some(wait)) => {
                 crate::lock(&host.unused.there).next = Some(now() + wait.as_millis() as Ms);
                 let _ = timeout(wait, chosen).await;
