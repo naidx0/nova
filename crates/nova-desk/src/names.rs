@@ -712,8 +712,10 @@ impl Desk {
             return;
         }
         // Behind a new sign one looks for what the agent has just written.
-        let begins = self.slips.get(&thing.0).is_some_and(|it| it.text.ends_with('@'));
-        if begins || self.names.get(&at).is_none_or(|it| self.now - it.0 >= OLD[0]) {
+        let says = |is: fn(&str) -> bool| self.slips.get(&thing.0).is_some_and(|it| is(&it.text));
+        let begins = says(|it| it.ends_with('@'));
+        let wanted = !self.unfinished || says(|it| it.contains('@'));
+        if begins || wanted && self.names.get(&at).is_none_or(|it| self.now - it.0 >= OLD[0]) {
             self.names.entry(at.clone()).or_default().0 = self.now;
             self.ask(h, Asked::Names(thing, at.clone()), Get::Names { workspace: at.0, thing: from });
         }

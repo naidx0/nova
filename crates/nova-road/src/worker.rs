@@ -137,6 +137,7 @@ pub async fn begin(
     let mut desk = Desk::open(pieces, now(), UnwrapErr(SysRng).random());
     desk.called(&name);
     desk.focus(false);
+    desk.finishes_no_words();
     desk.link("web");
     let (input, actions) = mpsc::channel(1);
     let drawn = Rc::new(Notify::new());

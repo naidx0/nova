@@ -554,6 +554,8 @@ pub struct Desk {
     told: bool,
     /// The session that one went to from the messages of this work.
     came_by: Option<(ThingId, ThingId)>,
+    /// See `finishes_no_words`.
+    unfinished: bool,
     list: List,
     /// The lists have to be made again.
     stale: bool,
@@ -858,6 +860,11 @@ impl Desk {
     }
 
     // The computers, and what they say.
+
+    /// Nothing is offered here while one types, but behind a sign. So the names of all files can wait until there is one.
+    pub fn finishes_no_words(&mut self) {
+        self.unfinished = true;
+    }
 
     /// The app starts a new link on this road.
     pub fn link(&mut self, road: &str) {
