@@ -243,6 +243,8 @@ impl Guest {
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     t.only = None;
+                    // Which programs the owner lets in, too.
+                    t.caller = None;
                     // It can hold what came before they did, or what only the owner may answer.
                     t.line = match t.mark {
                         Mark::Working { work, .. } => match work {
