@@ -5286,7 +5286,8 @@ pub fn about(
         text += &format!("\n\n{}", copies::about(copy));
     }
     let mut told = memory::Text::of(text);
-    memory::starts(w, &me, agent, goes_on, &mut told)?;
+    let keeps = host.agents.iter().any(|it| it.name() == agent && it.keeps_start());
+    memory::starts(w, &me, agent, goes_on, keeps, &mut told)?;
     if me.nova {
         told.text += &own::begins(w, thing, agent, goes_on)?;
     }
