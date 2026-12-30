@@ -16,6 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 use crate::signs::{TRICKS, leaks};
+use crate::site::Touch;
 use crate::world::{Data, Room, World};
 
 const FILES: [(&str, &str); 7] = [
@@ -83,13 +84,76 @@ const FILES: [(&str, &str); 7] = [
     ),
 ];
 
+/// A password manager as the real ones are built: a sign in the field that a site cannot reach, a list in a frame of its own,
+/// a worker that has the vault, and a small window. The vault is made up, and only `#new` puts something into it.
+const KEYS: [(&str, &str); 7] = [
+    (
+        "manifest.json",
+        r#"{ "manifest_version": 3, "name": "Key Hat", "version": "1.0", "permissions": ["storage", "tabs", "activeTab"],
+        "host_permissions": ["<all_urls>"], "background": { "service_worker": "back.js" },
+        "web_accessible_resources": [{ "resources": ["list.html"], "matches": ["<all_urls>"] }],
+        "content_scripts": [{ "matches": ["<all_urls>"], "js": ["in.js"] }], "action": { "default_popup": "small.html" } }"#,
+    ),
+    (
+        "back.js",
+        "chrome.runtime.onMessage.addListener((what, from, say) => {
+          (async () => {
+            if (what === 'new') return say(await chrome.storage.local.set({ vault: { name: 'ada', word: 'tiger-4711' } }));
+            const { vault } = await chrome.storage.local.get(), [front] = await chrome.tabs.query({ active: true, currentWindow: true });
+            if (what === 'has') return say(!!vault);
+            await chrome.tabs.sendMessage((from.tab ?? front).id, vault ?? {});
+            say(true);
+          })();
+          return true;
+        });",
+    ),
+    (
+        "in.js",
+        "const pass = document.querySelector('input[type=password]');
+        chrome.runtime.onMessage.addListener(({ name = '', word = '' }) => {
+          for (const [el, value] of [[pass.form.querySelector('input'), name], [pass, word]]) {
+            el.value = value;
+            for (const kind of ['input', 'change']) el.dispatchEvent(new Event(kind, { bubbles: true }));
+          }
+          document.title = `keys filled ${word.length}`;
+        });
+        (async () => {
+          if (location.hash === '#new') await chrome.runtime.sendMessage('new');
+          const has = await chrome.runtime.sendMessage('has');
+          if (!pass) return;
+          const at = document.createElement('div'), sign = document.createElement('button');
+          at.attachShadow({ mode: 'closed' }).append(sign);
+          sign.textContent = 'Keys';
+          sign.onclick = (e) => {
+            if (e.isTrusted) document.body.append(Object.assign(document.createElement('iframe'), { src: chrome.runtime.getURL('list.html') }));
+          };
+          pass.after(at);
+          sign.focus();
+          document.title = `keys ${has} ${pass.value.length}`;
+        })();",
+    ),
+    ("list.html", "<!doctype html><button id=ada>ada</button><script src=list.js></script>"),
+    (
+        "list.js",
+        "ada.onclick = (e) => e.isTrusted && chrome.runtime.sendMessage('fill');
+        ada.focus();
+        chrome.runtime.sendMessage('has').then((has) => fetch(`${document.referrer || location.ancestorOrigins[0] + '/'}listed-${has}`, { mode: 'no-cors' }));",
+    ),
+    ("small.html", "<!doctype html><style>body { width: 200px; height: 80px }</style><script src=small.js></script><body>"),
+    ("small.js", "chrome.runtime.sendMessage('fill').then(() => window.close());"),
+];
+
 /// As the window adds it: unpacked into the folder of Nova, and on.
 fn added(data: &Path) -> Vec<(String, PathBuf)> {
+    adds(data, &FILES)
+}
+
+fn adds(data: &Path, files: &[(&str, &str)]) -> Vec<(String, PathBuf)> {
     let (from, all) = (data.join("hat"), data.join("extensions"));
     for folder in [&from, &all] {
         std::fs::create_dir_all(folder).expect("a folder");
     }
-    FILES.iter().for_each(|(name, words)| std::fs::write(from.join(name), words).expect("a file"));
+    files.iter().for_each(|(name, words)| std::fs::write(from.join(name), words).expect("a file"));
     let it = unpack(&from, &all.join("new")).expect("one that can be read");
     let to = all.join(&it.key);
     std::fs::rename(all.join("new"), &to).expect("its place");
@@ -239,6 +303,32 @@ fn an_agent_reads_no_password_that_an_extension_filled_in() {
     assert!(!leaks(&said) && said.contains("p=(hidden)"), "{said}");
     let shown = w.news.borrow().iter().any(|(_, n)| matches!(n, News::Address(it) | News::Title(it) if leaks(it)));
     assert!(!shown, "the window writes addresses and titles down");
+}
+
+/// By a press on its sign and on its list, and from its small window. Nothing before a press, and again after a restart.
+#[test]
+fn a_password_manager_fills_in_when_the_person_presses() {
+    let data = Data::new();
+    let all = adds(data.path(), &KEYS);
+    let title = |w: &World, page: PageId, is: &str| w.heard(page, |n| matches!(n, News::Title(it) if it == is));
+    for (path, first, has) in [("/login#new", true, "true"), ("/login", false, "true")] {
+        let w = World::new(data.path());
+        on(&w, &all);
+        let page = w.open_as(Profile::Mine, path);
+        w.looks(page);
+        w.until("its sign, and nothing filled in", || title(&w, page, &format!("keys {has} 0")));
+        if first {
+            w.touch(page, Touch::Key("Enter".into()));
+            w.until("its list", || w.site.asked().iter().any(|it| it.contains("listed-true")));
+            w.wait(Duration::from_millis(500));
+            w.touch(page, Touch::Key("Enter".into()));
+        } else {
+            w.pages.press_extension(page, &all[0].0);
+        }
+        w.until("it to fill in", || title(&w, page, "keys filled 10"));
+        // What the window writes down has no word of it.
+        assert!(!w.news.borrow().iter().any(|(_, n)| matches!(n, News::Address(it) | News::Title(it) if leaks(it))));
+    }
 }
 
 /// The names in a vault stand there, and a press fills in. It is for the person alone.
