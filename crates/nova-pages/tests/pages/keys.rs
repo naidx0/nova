@@ -57,7 +57,10 @@ pub const KEYS: [(&str, &str); 7] = [
           if (e.isTrusted) chrome.runtime.sendMessage('fill').then((it) => says(`answered-${it}`), (it) => says(`failed-${it}`));
         };
         ada.focus();
-        chrome.runtime.sendMessage('has').then((has) => says(`listed-${has}`));",
+        chrome.runtime.sendMessage('has').then((has) => {
+          says(`listed-${has}`);
+          requestAnimationFrame(() => requestAnimationFrame(() => says(`drawn-${has}`)));
+        });",
     ),
     ("small.html", "<!doctype html><style>body { width: 200px; height: 80px }</style><script src=small.js></script><body>"),
     ("small.js", "chrome.runtime.sendMessage('fill').then(() => window.close());"),

@@ -321,14 +321,12 @@ fn a_password_manager_fills_in_when_the_person_presses() {
     };
     let (page, room) = signed("/login#new");
     w.touch(page, Touch::Key("Enter".into()));
-    w.until("its list", || w.site.asked().iter().any(|it| it.contains("listed-true")));
-    w.wait(Duration::from_millis(500));
+    w.until("its list, drawn", || w.site.asked().iter().any(|it| it.contains("drawn-true")));
     // The keyboard stays with the page here until the person presses in the list.
     for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
         w.mouse(&room, kind, (100.0, 250.0));
     }
-    w.wait(Duration::from_secs(3));
-    assert!(title(page, "keys filled 10"), "{:?}", w.site.asked());
+    w.until("it to fill in from its list", || title(page, "keys filled 10"));
     let (page, _room) = signed("/login");
     w.pages.press_extension(page, "keys");
     w.until("it to fill in from its small window", || title(page, "keys filled 10"));
