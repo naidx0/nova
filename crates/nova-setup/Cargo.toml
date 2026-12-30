@@ -14,13 +14,13 @@ sha2 = "0.11"
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
 # Fetching with the system's own encryption. The same revision as the window's.
 rune-http = { git = "https://github.com/anomalyco/rune", rev = "f574de6483338dfbb29744b2a08619036a838e52" }
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "f574de6483338dfbb29744b2a08619036a838e52", default-features = false, features = ["net"] }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "f574de6483338dfbb29744b2a08619036a838e52", default-features = false, features = ["net", "delta"] }
 serde.workspace = true
 serde_json.workspace = true
 
-# To end what still runs, without a program for it: a small Linux has none. In the program already, with the engine.
+# To end what still runs, without a program for it, and to ask how much room a disk has: a small Linux has none. In the program already, with the engine.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.101"
@@ -40,6 +40,10 @@ windows = { version = "0.62", features = [
 ] }
 
 [dev-dependencies]
+# These two make the small files of an update: `examples/small`.
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "f574de6483338dfbb29744b2a08619036a838e52", default-features = false, features = ["fast-diff"] }
+zstd = { version = "0.13", default-features = false, features = ["zstdmt"] }
+flate2 = "1.1"
 tempfile = "3"
 
 [lints]

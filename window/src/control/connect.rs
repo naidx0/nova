@@ -11,6 +11,7 @@ use nova_model::servers::{AskServer, DoServer, Login, May, Reach, SLACK_APP, Wor
 use nova_model::{Server, ServerId, ThingId};
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, ui};
+use stencil_window::system::{OpenDialog, Pick};
 
 use super::{List, Mine, Page, change, connected, open, plus, skills};
 use crate::first;
@@ -318,10 +319,11 @@ fn take_yes(nova: &Nova) -> Option<(For, Yes)> {
 fn yes_ends(nova: &Nova) -> Option<Result<(), String>> {
     let page = nova.see::<Mine>().0.borrow();
     let For::Service(service) = page.plugs.yes.as_ref()?.0 else { return added(&nova.desk, &page) };
-    let Some(it) = server_of(&nova.desk, service) else {
-        let Some(Added::No(why)) = &nova.desk.added else { return None };
+    if let Some(Added::No(why)) = &nova.desk.added {
         return Some(Err(why.clone()));
-    };
+    }
+    let home = nova_desk::connected::here(&nova.desk)?;
+    let it = nova.desk.servers().into_iter().find(|it| nova.desk.host_of(it.id.0) == Some(home) && service.is(it))?;
     if page.plugs.is_just(it.id) {
         return Some(Ok(()));
     }
@@ -475,10 +477,37 @@ pub fn typed(nova: &mut Nova, text: &str) {
     });
 }
 
-/// The same service on this computer, too: the one it is on is away, or somebody has to sign in there.
+/// A chosen folder follows the same preview and explicit selection as a pasted path.
+pub fn plugin_folder(nova: &mut Nova) {
+    let dialog = OpenDialog { pick: Pick::Directories, ..OpenDialog::default() };
+    nova.choose(dialog, |n, all| {
+        let Some(folder) = all.first() else { return };
+        let Some(path) = folder.to_str() else { return n.tell("Choose a folder with a readable name.") };
+        if connected::asks_now(n) {
+            return n.tell("Another one is being added. Try again");
+        }
+        begin(n);
+        typed(n, &format!("\"{path}\""));
+        n.act(|d| d.ask_server(AskServer::Preview { folder: path.into() }));
+    });
+}
+
+/// A separate connection on this computer, including while the other computer is online.
 pub fn here(nova: &mut Nova, id: ServerId) {
     let Some(it) = nova.desk.server(id) else { return };
     match (services::known(it), &it.reach) {
+        (Some(service), Reach::Address(url)) if matches!(service.way, Way::At(default) if default != url) => {
+            // A service can have a separate address per project. The catalogue address can grant wider access.
+            let text = named(&it.name, url);
+            nova.yes_or_no(Ask {
+                sign: mark(service),
+                title: format!("Connect {}?", service.name),
+                line: "Use the same service address as the other computer. Sign in separately here.".into(),
+                yes: "Connect",
+                does: Box::new(move |n, yes| waits(n, For::Pasted, yes, |n| plug(n, &text))),
+                ..Ask::default()
+            });
+        }
         (Some(service), _) => connect(nova, service),
         (None, Reach::Address(url)) => {
             let text = named(&it.name, url);
@@ -704,6 +733,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
                         }
                         taken(ev);
                     }}/>
+                if over.is_none() && words.is_empty() && !connected::asks_now(nova) {
+                    <button id="setup-here" class="act bare" aria-haspopup="menu" aria-label="Set up this computer" on:click={press(crate::pages::setup)}>"Set up"</button>
+                }
                 if page.skills.look.is_none() && let Some(says) = &press_it {
                     <button id={format!("{id}-go")} class="act main" on:click={press(goes)}>{says}</button>
                 }

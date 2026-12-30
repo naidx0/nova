@@ -74,6 +74,17 @@ impl Now {
     }
 }
 
+/// The sum of a file, read in small pieces: all of a program at once was held in memory while the person worked.
+pub fn summed(file: &Path) -> io::Result<[u8; 32]> {
+    let (mut from, mut sum, mut some) = (File::open(file)?, Sha256::new(), vec![0; 64 << 10]);
+    loop {
+        match from.read(&mut some)? {
+            0 => return Ok(sum.finalize().into()),
+            n => sum.update(&some[..n]),
+        }
+    }
+}
+
 /// Copies a program, whole or not at all, and says its sum. It is written and counted while the rest is read: one after the
 /// other took twice as long.
 pub fn taken(mut from: impl Read, to: &Path) -> io::Result<[u8; 32]> {
