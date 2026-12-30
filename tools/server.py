@@ -4,7 +4,7 @@ One container is the server, one is the person's own computer, and one is the re
 the list of versions is of this try, so nothing reaches an account or a service of the world. The programs are built when
 `--programs <folder>` does not say where they are. It ends with 0 when all of it is as it should be.
 """
-import argparse, hashlib, json, os, queue, re, shutil, subprocess, sys, tempfile, threading, time, uuid
+import argparse, hashlib, json, os, queue, re, shutil, struct, subprocess, sys, tempfile, threading, time, uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -12,10 +12,15 @@ PROGRAMS = ["nova", "pretend-relay", "pretend-window", "pretend-sign"]
 IMAGE, WEB = "buildpack-deps:stable-curl", "python:3-alpine"
 MINE = f"nova-try-{os.getpid()}"
 HOUR = 3_600_000
+# By how much the clock that only goes forward is ahead, see `tools/ahead.c`.
+AHEAD = "/home/nova/ahead"
 ARM = os.uname().machine in ("aarch64", "arm64")
 PUBLISHED = "nova-linux-aarch64" if ARM else "nova-linux-x86_64"
 # The server lies in one folder, with a list of versions of its own. The other one lies where Nova lies with people.
 TRY = "/home/nova/try"
+# At rest: after so many seconds, and at most so many MB without a session and with 200. The programs of a try are not made
+# small, and take some times of what the published one takes.
+REST, MOST = 5, (20, 40)
 WORK = {"server": f"{TRY}/app.trysequence.nova", "own": "/home/nova/.local/share/app.trysequence.nova"}
 DOOR = {"server": f"{TRY}/Programs/Nova/nova", "own": "/home/nova/.local/bin/nova"}
 
@@ -42,6 +47,8 @@ def box(which):
 def within(which, *words, user="nova", **how):
     """A program in that container, as the ordinary user."""
     say = ["-e", f"NOVA_RELAY=http://{box('relay')}:3340", "-e", "HOME=/home/nova"]
+    if MOVES:
+        say += ["-e", "LD_PRELOAD=/try/ahead.so", "-e", f"NOVA_AHEAD={AHEAD}"]
     if which == "server":
         say += ["-e", f"NOVA_SETUP_TRY={TRY}", "-e", "NOVA_SETUP_SHOWS=20000", "-e", "SSL_CERT_FILE=/try/ca.pem"]
     return ["exec", "-i", "-u", user, *say, box(which), *words]
@@ -186,7 +193,16 @@ def told(words):
 
 
 def clock(which, ahead):
+    """The clock on the wall, which a person can set wrong too."""
     shell(which, f"echo {ahead} > {WORK[which]}/clock")
+
+
+def passes(which, hours):
+    """So much time goes by there, by both clocks. The one that only goes forward counts for what waits and gives up."""
+    clock(which, hours * HOUR)
+    if MOVES:
+        # Written over and never cut short: the programs look at this file all the time.
+        shell(which, f"cat 1<> {AHEAD}", stdin=struct.pack("=q", hours * HOUR * 1_000_000))
 
 
 def listens(which):
@@ -206,10 +222,12 @@ def engines(which):
     return shell(which, line).split()
 
 
-def takes(which):
-    """The memory that the engine has for itself, and how much of that is no part of the program file."""
+def takes(which, most):
+    """The memory that the engine has for itself, and how much of that is no part of the program file. That is what grows with
+    the work, so it has a most."""
     said = shell(which, f"cat /proc/{engines(which)[0]}/smaps_rollup")
     clean, dirty = (int(re.search(rf"Private_{it}:\s+(\d+)", said)[1]) / 1024 for it in ("Clean", "Dirty"))
+    is_so(dirty <= most, f"at rest it takes {dirty:.0f} MB without the program file, and {most} is the most")
     return f"{clean + dirty:.0f} MB of memory, {dirty:.0f} without the program file"
 
 
@@ -250,7 +268,7 @@ def all_of_it(folder):
         docker("run", "-d", "--init", "--name", box(which), "--hostname", which, "--network", MINE, "-v", f"{folder}:/try:ro", IMAGE, "sleep", "infinity")
         docker("exec", box(which), "useradd", "-m", "nova")
         # As with people: agents ask. Without this file an engine that pretends begins with all rights.
-        shell(which, f"mkdir -p {WORK[which]} && chmod 700 {WORK[which]} && touch {WORK[which]}/first-start")
+        shell(which, f"mkdir -p {WORK[which]} && chmod 700 {WORK[which]} && touch {WORK[which]}/first-start && head -c 8 /dev/zero > {AHEAD}")
     docker("run", "-d", "--name", box("web"), "--network", f"container:{box('server')}", "-v", f"{folder}:/try:ro", WEB,
            "python3", "-m", "http.server", "--bind", "127.0.0.1", "--directory", "/try",
            "--tls-cert", "/try/web.pem", "--tls-key", "/try/web.key", "8000")
@@ -276,6 +294,9 @@ def all_of_it(folder):
     is_so(nova("server", "status").startswith("Nova 0.1 runs."), "its state")
     is_so("runs already" in nova("server", "start"), "a second start changes nothing")
     is_so(len(engines("server")) == 1, f"one program: {engines('server')}")
+
+    time.sleep(REST)
+    step(f"without a session and at rest it takes {takes('server', MOST[0])}")
 
     step("a code in the terminal connects the two, once")
     pairs = subprocess.Popen(["docker", *within("server", DOOR["server"], "pair")], stdout=subprocess.PIPE, text=True)
@@ -312,11 +333,11 @@ def all_of_it(folder):
     ask = until("the question", window.questions)[0]
     window.closes()
     docker("pause", box("own"))
-    for ahead in (HOUR, 9 * HOUR):
-        clock("server", ahead)
+    for hours in (1, 9):
+        passes("server", hours)
         time.sleep(3)
     said = nova("server", "status")
-    is_so("1 session, 0 at work" in said or "1 question waits for you" in said, said)
+    is_so("1 question waits for you" in said, said)
     docker("unpause", box("own"))
     window = Window()
     window.opens(server, thread)
@@ -332,15 +353,18 @@ def all_of_it(folder):
     window.up({"get": {"id": 7, "get": {"file": {"thing": thread, "name": "report.txt", "at": 0}}}})
     is_so("ok" in until("its words", lambda: {k.lower(): v for k, v in window.got.get(7, {}).items()}), f"the file came: {window.got}")
 
-    step("the line breaks in the middle of work, for an hour by both clocks")
+    step("the line breaks in the middle of work, for an hour")
     # The work ends while the line is cut, and far enough behind the moment of the cut for a slow computer.
     window.acts(says(thread, f"say before\nsleep {int((CUT - 1) * 1000)}\nsay after"))
     until("the first half", lambda: window.sees("before"))
     welcomes = window.welcomes
     docker("network", "disconnect", MINE, box("server"))
     kept = window.acts(says(thread, "say sent while it was away"))
-    clock("server", 10 * HOUR)
     time.sleep(CUT)
+    # Only now: an agent that says nothing for an hour is ended, and this one is done.
+    is_so("none works" in nova("server", "status"), "the work ended while the line was cut")
+    passes("server", 10), passes("own", 1)
+    time.sleep(3)
     is_so(not window.sees("after"), "nothing comes over a line that is cut")
     is_so(kept not in window.done, "nobody says that it was sent")
     docker("network", "connect", MINE, box("server"))
@@ -427,7 +451,18 @@ def all_of_it(folder):
     window = Window()
     window.opens(server, thread)
     until("all of it", lambda: window.words() == whole, 90)
-    step(f"connected and at rest it takes {takes('server')}")
+    kept = []
+    for n in range(200):
+        one, act = str(uuid.uuid4()), says("", f"say this is answer {n} " + "and it goes on like this " * 40)
+        act["say"]["thing"] = one
+        kept += [window.acts({"make": {"id": one, "workspace": place, "kind": {"thread": {"pick": pick}}, "name": None}}), window.acts(act)]
+    until("a word to all of them", lambda: all(window.done.get(it) == "ok" for it in kept), 60)
+    until("the end of all work", lambda: "none works" in nova("server", "status"), 90)
+    nova("server", "stop"), nova("server", "start")
+    welcomes = window.welcomes
+    until("the own computer again", lambda: window.welcomes > welcomes, 90)
+    time.sleep(REST)
+    step(f"with 200 sessions, connected and at rest it takes {takes('server', MOST[1])}")
 
     step("a computer that was lost may not use it any more")
     lost = nova("server", "computers").split()[0]
@@ -444,7 +479,7 @@ def all_of_it(folder):
     left = shell("server", f"find {TRY} /tmp -type f -o -type l | grep -v {TRY}/source; true")
     is_so(left == "", f"nothing is left: {left}")
     nova("own", "off", "--work", "--quiet")
-    left = shell("own", "find /home/nova /tmp -newer /home/nova/.profile \\( -type f -o -type l \\); true")
+    left = shell("own", "find /home/nova /tmp -newer /home/nova/.profile \\( -type f -o -type l \\) ! -path " + AHEAD + "; true")
     is_so(left == "", f"nothing is left there either: {left}")
 
 
@@ -474,6 +509,11 @@ if __name__ == "__main__":
                 (folder / it.name).chmod(0o755)
             shutil.copy(ROOT / "install/install-server.sh", folder)
             certificates(folder)
+            # A program that is whole in itself, as the published one is, takes nothing before it.
+            MOVES = b"/ld-linux" in (folder / "nova").read_bytes()[:4096]
+            if MOVES:
+                run("cc", "-shared", "-fPIC", "-O2", "-o", folder / "ahead.so", "tools/ahead.c", "-ldl")
+            print(f"Hours pass by {'both clocks' if MOVES else 'the clock on the wall alone'}.")
             all_of_it(folder)
             step("all of it is as it should be")
             code = 0
