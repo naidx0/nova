@@ -5069,3 +5069,157 @@ fn what_the_box_learned_is_forgotten_with_one_press() {
     assert!(s.all("#forget-habits").is_empty() && !s.window.nova.desk.has_habits());
     assert!(s.window.nova.desk.learns(), "it still learns");
 }
+
+/// The page of Memory with the forty made-up sentences of `naid/memory-and-library`, as this version shows them. The names of
+/// the pictures are those of that branch, so that two of one name lie side by side.
+mod forty {
+    use nova_model::{
+        Down, Host, HostId, Kind, Memory, MemoryId, Ms, PROTOCOL, Row, StartId, Thing, Workspace, WorkspaceId,
+    };
+
+    use super::*;
+
+    const DAY: Ms = 24 * 3_600_000;
+
+    /// Another computer of the person with sessions of its own, which knows all of these.
+    pub struct Studio {
+        pub now: Ms,
+        space: WorkspaceId,
+        rows: Vec<Row>,
+    }
+
+    impl Studio {
+        pub fn new(s: &Screen) -> Self {
+            let mut space = Workspace::new(WorkspaceId::new(), "Shop".into(), Some("/work/shop".into()), 1);
+            space.rev = 1;
+            Self { now: s.window.nova.desk.now(), space: space.id, rows: vec![Row::Workspace(space)] }
+        }
+
+        pub fn session(&mut self, name: &str) -> ThingId {
+            let mut it =
+                Thing::new(ThingId::new(), self.space, Kind::Thread { pick: None }, name.into(), self.now - 40 * DAY);
+            (it.rev, it.settled) = (1, true);
+            let id = it.id;
+            self.rows.push(Row::Thing(it));
+            id
+        }
+
+        /// It came so long ago, and with this it is as the engine would have it.
+        pub fn knows(&mut self, text: &str, ago: Ms, so: impl FnOnce(&mut Memory)) -> MemoryId {
+            let mut it = Memory::new(MemoryId::new(), text.into(), None, None, self.now - ago);
+            it.rev = 1;
+            so(&mut it);
+            let id = it.id;
+            self.rows.push(Row::Memory(it));
+            id
+        }
+
+        pub fn comes(self, s: &mut Screen) {
+            let many = self.rows.iter().filter(|it| matches!(it, Row::Memory(_))).count();
+            s.window.nova.act(|d| {
+                d.link("studio");
+                let host = Host {
+                    id: HostId::new(),
+                    name: "Studio".into(),
+                    system: "macos".into(),
+                    laptop: false,
+                    made: None,
+                    version: "1".into(),
+                };
+                d.hear("studio", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+                d.hear("studio", Down::Rows { rev: 1, rows: self.rows, anew: true });
+            });
+            s.until("all of it is known", |s| s.window.nova.desk.memories().len() >= many);
+        }
+    }
+
+    /// What a person who works in three projects can have said or an agent noted, all of it made up.
+    const MADE_UP: [(&str, u8); 40] = [
+        ("Answers short, and in the order of what matters most to me", 0),
+        ("When the till and the bank do not agree, look at the slips of that day first, and only then at the code", 1),
+        ("Never deploy on a Friday after three", 0),
+        ("Prices are whole cents everywhere, and rounding happens once, at the end of the receipt", 1),
+        ("The word is \u{201c}guest\u{201d}, not \u{201c}customer\u{201d}", 0),
+        ("Tests of the harbour map need the tide table from the folder data, else they are red for no fault", 2),
+        ("Ask before you add a dependency", 0),
+        ("The printer in the shop takes 42 letters in a line", 1),
+        ("Dates in letters to guests are written out, like 3 May", 0),
+        ("The map is drawn north up, also on the phone", 2),
+        ("Commit messages in English, comments too", 0),
+        ("Tea comes in tins of 100 grams, and a tin is one piece in the stock", 1),
+        ("I read on a phone in the evening, so begin with one sentence that says it all", 0),
+        ("The ferry times change on the first Sunday of April and the last one of October", 2),
+        ("Show me two versions when it is about how something looks", 0),
+        ("Refunds go back the way the money came, cash to cash and card to card", 1),
+        ("No exclamation marks in anything a guest reads", 0),
+        ("Depths are in metres below the lowest tide", 2),
+        ("The old receipts stay as they were printed, even where they were wrong", 1),
+        ("When you are not sure, say how sure you are", 0),
+        ("The shop opens at nine, so nothing restarts between nine and six", 1),
+        ("Write the test before the fix", 0),
+        ("Boats longer than 14 metres lie at the outer pier", 2),
+        ("My calendar is in Oslo time", 0),
+        ("Cards are charged when the tea is packed, not when it is ordered", 1),
+        ("Numbers with a space for the thousands", 0),
+        ("The lamp at the harbour entrance is red on the left when you come in", 2),
+        ("The stock is counted on the last evening of the month", 1),
+        ("I would rather have less that works than more that nearly does", 0),
+        ("Names of berths begin with the letter of the pier", 2),
+        ("The first page loads without a picture above the text", 1),
+        ("Pull requests stay under 300 lines", 0),
+        ("Wind is shown in metres a second, with gusts behind it in brackets", 2),
+        ("The key for the test shop is in the safe, never in the code", 1),
+        ("Call me when something costs money", 0),
+        ("Guests from last year get their old berth first", 2),
+        ("Gift cards never run out", 1),
+        ("In a table the numbers stand right", 0),
+        ("The queue at the till may never wait for the network", 1),
+        ("Say what you left out", 0),
+    ];
+
+    /// So many of them, from the last hour back to a year ago, in every way in which one comes.
+    fn made_up(s: &mut Screen, many: usize) {
+        let mut studio = Studio::new(s);
+        let names = ["The till", "Receipt one cent off", "Tide table for April", "A page for the tea of the month"];
+        let all = names.map(|it| studio.session(it));
+        let now = studio.now;
+        for n in 0..many {
+            let (text, of) = MADE_UP[n % MADE_UP.len()];
+            let text =
+                if n < MADE_UP.len() { text.to_owned() } else { format!("{text}, as in part {}", n / MADE_UP.len() + 1) };
+            // Closer together the newer they are.
+            let ago = 1_800_000 + (n * n) as Ms * 300 * DAY / (many * many).max(1_000) as Ms;
+            studio.knows(&text, ago, |it| {
+                it.folder = [None, Some("/work/shop"), Some("/work/harbour")][of as usize].map(Into::into);
+                (it.from, it.learned) = match n % 4 {
+                    3 => (None, false),
+                    it => (Some(all[n % 3]), it != 1),
+                };
+                if n % 5 != 4 {
+                    (it.used, it.by) = (now - ago * 2 / 3, Some(all[(n + 1) % 4]));
+                }
+            });
+        }
+        studio.comes(s);
+    }
+
+    #[test]
+    #[ignore = "takes pictures into NOVA_PICTURES"]
+    fn pictures_of_forty_sentences() {
+        let mut s = Screen::new();
+        made_up(&mut s, 40);
+        memory(&mut s);
+        for look in ["night", "black"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            for wide in [1440.0, 480.0] {
+                s.window.ui.set_viewport(wide, 900.0, 1.0);
+                s.run(400.0);
+                s.shots(&format!("reads-40-{look}"), &[(wide, 900.0)], 300.0);
+                // The same place with one that is being changed.
+                s.press_with(s.all("[id^=\"knows-\"] .entry")[1], PointerButton::Primary);
+                s.shots(&format!("reads-40-{look}-changed"), &[(wide, 900.0)], 300.0);
+                super::super::change(&mut s.window.nova, |page, _| page.shuts());
+            }
+        }
+    }
+}
