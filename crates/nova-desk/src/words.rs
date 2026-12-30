@@ -430,6 +430,11 @@ pub fn verb(tool: &Tool, state: CallState) -> &'static str {
     }
 }
 
+/// Who was set aside had been asked all the same.
+pub(crate) fn verb_of(call: &Call) -> &'static str {
+    verb(&call.tool, if call.result == ASIDE { CallState::Failed } else { call.state })
+}
+
 /// Neither of them names anything that it has in hand.
 pub fn says_nothing(line: &str) -> bool {
     [WAITS, AT_WORK].contains(&line)
@@ -513,7 +518,7 @@ pub fn line(call: &Call) -> String {
         return why.into();
     }
     let thing = short(&call.tool, &call.target);
-    let verb = if call.is_in_nova() { KEPT } else { verb(&call.tool, call.state) };
+    let verb = if call.is_in_nova() { KEPT } else { verb_of(call) };
     let some = match call.tool {
         Tool::Read | Tool::Write => " a file",
         Tool::Run => " a command",
