@@ -120,6 +120,12 @@ pub fn of_nova(name: &str) -> Option<&str> {
     begins.or_else(|| name.strip_suffix(" (nova MCP Server)"))
 }
 
+/// Whether nothing of this tool can go on inside of the agent's program: one of Nova, or the agent's list of what it does.
+/// Any other could be a timer, or a browser that it holds open.
+pub fn leaves_nothing(name: &str) -> bool {
+    of_nova(name).is_some() || name.ends_with(" for nova") || name.to_lowercase().contains("todo")
+}
+
 /// Whether a tool of this name is one of a server that its own program knows. Nova's servers note it themselves.
 /// One without a name could be anything.
 fn is_strange(name: &str) -> bool {

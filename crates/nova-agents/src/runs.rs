@@ -255,6 +255,13 @@ impl Look {
     }
 }
 
+impl Look {
+    /// Whether the system answered. It names this program, too.
+    pub fn is_whole(&self) -> bool {
+        self.procs.iter().any(|it| it.id == std::process::id())
+    }
+}
+
 /// All that runs for sessions now.
 pub fn all() -> Vec<Ran> {
     all_in(&Look::now())
@@ -1316,5 +1323,19 @@ mod tests {
             .collect();
         took.sort();
         println!("{} programs: middle {:?}, 95 of 100 below {:?}", system::procs().len(), took[50], took[95]);
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    /// No list is no answer: nobody may take it for "nothing runs".
+    #[test]
+    fn a_look_without_this_very_program_is_none() {
+        let mut look = Look::now();
+        assert!(look.is_whole());
+        look.procs.clear();
+        assert!(!look.is_whole());
     }
 }

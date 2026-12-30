@@ -42,6 +42,8 @@ const RESULT: usize = 2_000;
 const OUT: usize = 6_000;
 /// So many programs stay ready without work. Each holds 40 to 150 MB, and one that starts anew costs a tenth of a second.
 const READY: usize = 5;
+/// The same where memory is short, and then none longer than `Limits::tight`.
+const READY_WHERE_SHORT: usize = 2;
 /// Before the names of what went with a program that had nothing to do.
 const WITH_IT: &str = "Ended with it: ";
 const LEFT: &str = "The agent's program has ended, and with it what it had left running. Say something to go on.";
@@ -153,6 +155,9 @@ struct Live {
     folder: PathBuf,
     /// How many commands and helpers run on after its turn. Nothing when it started some and does not say.
     left: Option<usize>,
+    /// Calls of one that does not say, of which something may go on where the system cannot see it: helpers, and tools of its
+    /// own, say a timer.
+    hides: HashSet<String>,
     /// The same, as the row of its thread says it.
     runs: Background,
     /// Others spoke here meanwhile, and it did not hear them.
@@ -1115,6 +1120,27 @@ impl Worker {
         }
     }
 
+    /// Ends a program that rests, unless something that it does not tell of runs on for it. Gives when to look again. `ran`:
+    /// something may have run until now. When that has ended the agent may wake and say what came of it, so it has a while.
+    async fn goes_if_free(&mut self, ran: &mut bool) -> Instant {
+        let (host, thing) = (self.host.clone(), self.thing);
+        if self.live.as_ref().is_some_and(|live| live.left.is_none()) {
+            // What the last look at all that runs found is there already. Only when it knows of nothing the system is asked.
+            if host.has_jobs(thing) || host.goes_on(thing).await {
+                *ran = true;
+                return Instant::now() + host.limits.again;
+            }
+            if std::mem::take(ran) {
+                return Instant::now() + host.limits.wakes;
+            }
+        }
+        // To ask takes a moment, and meanwhile somebody can have come, or it can have begun by itself.
+        if self.orders.is_empty() && self.live.as_ref().is_some_and(|live| live.session.events.is_empty()) {
+            self.let_go();
+        }
+        Instant::now()
+    }
+
     /// The same for somebody who waits until it is gone: see `Session::ends`.
     fn lets_go(&mut self) -> Option<Session> {
         let gone = self.live.take()?;
@@ -1465,7 +1491,15 @@ impl Worker {
         let (mut wanted, mut ready, thing) = (host.wanted.subscribe(), host.ready.subscribe(), self.thing);
         let helps = self.helps();
         let mut wakes = Instant::now() + host.limits.wakes;
-        let enough = |all: &Vec<ThingId>| all.iter().rev().skip(READY).any(|it| *it == thing);
+        // Nobody knows whether something that ran behind its turn has ended just now.
+        let (mut looks, mut ran) = (Instant::now(), true);
+        let enough = |all: &Vec<ThingId>| {
+            let most = if host.is_short() { READY_WHERE_SHORT } else { READY };
+            all.iter().rev().skip(most).any(|it| *it == thing)
+        };
+        // Somebody may still write to one that was started early.
+        let mut tight =
+            Instant::now() + if early { host.limits.tight.max(host.limits.soon) } else { host.limits.tight };
         loop {
             // The one that worked here last is gone, and something runs on in one from before.
             if self.live.is_none() {
@@ -1523,7 +1557,9 @@ impl Worker {
             // The deadline stops us waiting. A program that stays may still answer.
             let pending = live.steering.values_mut().map(|s| *s.until.get_or_insert(answers));
             let last = pending.chain(live.accepted).filter(|at| *at > now).max();
-            let idle = last.is_none() && live.left == Some(0);
+            // One that does not say what it left may go, too, once the system says that nothing runs on, if that can see it.
+            let sees = live.hides.is_empty() && !live.inside.any();
+            let idle = last.is_none() && live.left.map_or(sees && looks <= now, |left| left == 0);
             tokio::select! {
                 (at, event) = hears(&mut self.aside), if !self.aside.is_empty() => {
                     if self.aside_says(at, event) {
@@ -1534,6 +1570,7 @@ impl Worker {
                     }
                 }
                 () = sleep_until(last.unwrap_or(now)), if last.is_some() => continue,
+                () = sleep_until(looks), if live.left.is_none() && looks > now => continue,
                 () = sleep_until(wakes), if owes => {
                     host.nothing_comes(thing);
                 }
@@ -1628,6 +1665,7 @@ impl Worker {
                         let _ = self.left(count, names);
                         // It may wake now and say what came of it.
                         until = Instant::now() + host.limits.idle;
+                        tight = Instant::now() + host.limits.tight;
                         if !owes {
                             wakes = Instant::now() + host.limits.wakes;
                         }
@@ -1652,18 +1690,30 @@ impl Worker {
                     }
                 },
                 // The engine makes room for another version, and nothing would be cut off here.
-                () = async { drop(wanted.wait_for(|wanted| *wanted).await) }, if idle => self.let_go(),
-                // Enough others came to rest after it, and nobody looks at it.
+                () = async { drop(wanted.wait_for(|wanted| *wanted).await) }, if idle => {
+                    looks = self.goes_if_free(&mut ran).await;
+                }
+                // Enough others came to rest after it, or it rested long enough where memory is short, and nobody looks at it.
                 () = async {
-                    while ready.wait_for(enough).await.is_ok() && host.shows(thing) {
-                        let _ = ready.changed().await;
+                    loop {
+                        let (all, over) = (enough(&ready.borrow_and_update()), tight <= Instant::now());
+                        let short = host.is_short();
+                        if (all || short && over) && !host.shows(thing) {
+                            break;
+                        }
+                        tokio::select! {
+                            // The engine goes, and ends this with it.
+                            changed = ready.changed() => if changed.is_err() { std::future::pending().await },
+                            () = sleep_until(tight), if short && !over => {}
+                        }
                     }
-                }, if idle => self.let_go(),
+                }, if idle => looks = self.goes_if_free(&mut ran).await,
                 // Nobody looks at it, so nobody waits for it, and its folder is free again.
                 () = sleep_until(unseen), if idle && thing != host.nova => {
                     unseen = Instant::now() + host.limits.unseen;
                     if !host.shows(thing) {
-                        self.let_go();
+                        looks = self.goes_if_free(&mut ran).await;
+                        unseen = looks;
                     }
                 }
                 // What it left running is work, however long that takes.
@@ -2051,6 +2101,7 @@ impl Worker {
                         pick: pick.clone(),
                         folder,
                         left: Some(0),
+                        hides: HashSet::new(),
                         runs: Background { count: 0, names: vec![], serves: false },
                         missed: false,
                         until: None,
@@ -2880,8 +2931,20 @@ impl Worker {
             Event::Call { part, call } => {
                 let call = clipped(call);
                 let starts = matches!(call.tool, Tool::Run | Tool::Agent | Tool::Other(_));
-                if let Some(live) = self.live.as_mut().filter(|live| starts && !live.says_left) {
-                    live.left = None;
+                if let Some(live) = self.live.as_mut().filter(|live| !live.says_left) {
+                    let hides = match &call.tool {
+                        Tool::Other(name) => !crate::foreign::leaves_nothing(name),
+                        tool => *tool == Tool::Agent || call.titled,
+                    };
+                    // Many say what a call is only a moment after it began.
+                    if hides {
+                        live.hides.insert(part.clone())
+                    } else {
+                        live.hides.remove(&part)
+                    };
+                    if starts {
+                        live.left = None;
+                    }
                 }
                 let (work, line) = words::doing_for(&call);
                 let at = t.calls.iter().position(|(of, ..)| *of == part);
@@ -3598,8 +3661,25 @@ impl Host {
         self.core().windows.values().any(|it| it.open.contains(&thing))
     }
 
+    fn is_short(&self) -> bool {
+        self.short.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Looks whether memory is short now. Who rests hears it when that is no more as it was.
+    pub(crate) fn feels(&self) {
+        let was = self.is_short();
+        let is = (self.limits.short)(was);
+        if is != was {
+            self.short.store(is, std::sync::atomic::Ordering::Relaxed);
+            self.ready.send_modify(|_| {});
+        }
+    }
+
     /// Its program is ready and has nothing to do from now on, or is not.
     pub(crate) fn rests(&self, thing: ThingId, on: bool) {
+        if on {
+            self.feels();
+        }
         self.ready.send_modify(|all| {
             all.retain(|it| *it != thing);
             all.extend(on.then_some(thing));

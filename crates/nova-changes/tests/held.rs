@@ -117,3 +117,16 @@ fn two_who_read_the_same_look_both_get_all_of_it_while_it_is_let_go_again_and_ag
         }
     });
 }
+
+/// 5,000 new files with line ends as on Windows, and 50 turns: that was 83 MB for as long as the engine ran.
+#[test]
+fn what_is_remembered_of_many_turns_holds_the_name_of_a_file_once() {
+    let w = World::with(&[("core.autocrlf", "true"), ("core.safecrlf", "false")]);
+    (0..2_000).for_each(|n| w.write(&format!("src/parts/of/it/part{n}.ts"), format!("let a = {n}\n")));
+    let turn = |n: usize| w.job(w.thing, &[("a.txt", &format!("{n}\n"), "So")]);
+    turn(0);
+    let before = HELD.current_usage();
+    (1..25).for_each(|n| _ = turn(n));
+    let more = HELD.current_usage().saturating_sub(before);
+    assert!(more < MEGA, "{} KB for 24 turns", more >> 10);
+}
