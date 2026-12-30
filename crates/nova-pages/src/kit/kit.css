@@ -51,7 +51,7 @@
 :where(th, td) { padding: var(--cell); text-align: left; vertical-align: top; font-weight: 400; }
 :where(td) { color: var(--words2); }
 :where(th) { color: var(--quiet); font: var(--second); vertical-align: bottom; }
-:where(td:first-child, tr:hover > td, th:has(+ td)) { color: var(--words); }
+:where(td:first-child, td b, td strong, tr:hover > td, th:has(+ td)) { color: var(--words); }
 :where(th:has(+ td)) { font: inherit; }
 :where(tr > :last-child) { padding-right: 0; }
 :where(.num) { text-align: right; }
@@ -59,7 +59,7 @@
 :where(.goes-on > table) { margin: 0; }
 :where(button, input, select, textarea) { max-width: 100%; margin: 0; border: 0; font: var(--name); color: var(--words); background: var(--tile); }
 :where(input, select, textarea) { padding: 8px 12px; border-radius: var(--line-corner); font: var(--interface); }
-:where(textarea) { display: block; width: 100%; min-height: 76px; resize: vertical; }
+:where(textarea) { display: block; width: 100%; margin: 0 0 12px; min-height: 76px; resize: vertical; }
 :where(input)::placeholder, :where(textarea)::placeholder { color: var(--quiet); opacity: 1; }
 :where(input[type=range]) { width: 100%; height: 22px; padding: 0; appearance: none; background: none; }
 input[type=range]:where(*)::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--bar-rest); }
@@ -108,6 +108,10 @@ meter:where(*)::-webkit-meter-optimum-value { background: var(--bar); }
 :where(.card) { display: block; min-width: 0; margin: 0 0 var(--gap); padding: var(--part-pad); border-radius: var(--corner); background: var(--tile); }
 :where(.card > :is(h2, h3, h4)) { margin: 0 0 6px; font: var(--name); }
 :where(.card > :is(b, strong)) { display: block; font: var(--name); }
+:where(.card > :is(b, strong) + p) { margin-top: 2px; }
+:where(.card > :is(b, strong, progress) + .chip, .card > .chip + :is(b, strong, h3, h4)) { margin-top: 10px; }
+:where(.card > :is(img, svg, video)) { display: block; }
+:where(.card > :is(img, svg, video) + *) { margin-top: 12px; }
 :where(.card) :where(button:not(.strong, [type=submit]), input:not([type=range]), select, textarea) { background: var(--chosen); }
 :where(.card) :where(button:not(.strong, [type=submit]):hover) { background: var(--bar-rest); }
 :where(.two, .three) > :where(.card:has(> button:only-of-type:last-child)) { display: flex; flex-direction: column; }
@@ -122,12 +126,15 @@ meter:where(*)::-webkit-meter-optimum-value { background: var(--bar); }
 :where(.numbers) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); }
 :where(.two, .three, .numbers) > :where(*) { min-width: 0; margin: 0; }
 :where(.chip) { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: var(--pill); background: var(--chosen); color: var(--words2); font: var(--second); line-height: 18px; white-space: nowrap; }
+:where(h1, h2, h3, h4, b, td) > :where(.chip) { margin-block: -4px; vertical-align: middle; }
 .chip:where(.good, .bad, .ask)::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
 .chip:where(.bad)::before { background: var(--red); }
 .chip:where(.ask)::before { background: var(--blue); }
 :where(.number) { display: flex; flex-direction: column; padding: var(--part-pad); border-radius: var(--corner); background: var(--tile); color: var(--quiet); font: var(--second); }
 :where(.number > :is(b, strong)) { margin: 4px 0 2px; color: var(--words); font: var(--number); font-variant-numeric: tabular-nums; }
 :where(.number > span) { color: var(--words2); }
+:where(.number > span:has(+ button)) { margin-bottom: 14px; }
+:where(.number > button) { align-self: flex-start; margin-top: auto; }
 .number > .curve { width: 100%; height: var(--curve-high); margin-top: 10px; overflow: visible; }
 .curve path, .field path { fill: none; stroke: var(--grey, var(--bar)); stroke-width: var(--curve); stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 :where(.time) { margin: 0 0 var(--space); padding: 0; list-style: none; }
@@ -176,8 +183,8 @@ meter:where(*)::-webkit-meter-optimum-value { background: var(--bar); }
 .graph .alone { --grey: var(--bar); }
 .show-all:where(*) { margin: 2px 0 12px; }
 .lost:where(*) { color: var(--quiet); font: var(--second); }
-:where(body > :last-child, section > :last-child, article > :last-child, body > .group:last-child, .two > :last-child, .three > :last-child, .card > :last-child, .group > :last-child, td > :last-child, li > :last-child, blockquote > :last-child, details > :last-child) { margin-bottom: 0; }
-@media (max-width: 480px) { :root { --cell: 6px 14px 6px 0; } }
+:where(body > :nth-last-child(1 of :not(script, style)), section > :last-child, article > :last-child, body > .group:last-child, .two > :last-child, .three > :last-child, .card > :last-child, .group > :last-child, td > :last-child, li > :last-child, blockquote > :last-child, details > :last-child) { margin-bottom: 0; }
+@media (max-width: 480px) { :root { --cell: 6px 10px 6px 0; } :where(td) { font: var(--interface); } }
 @media (prefers-reduced-motion: no-preference) {
   html[data-writes] .comes { animation: kit-comes 180ms cubic-bezier(0.23, 1, 0.32, 1) backwards; }
   @keyframes kit-comes { from { opacity: 0; } }
