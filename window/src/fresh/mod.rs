@@ -309,7 +309,9 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
             if ways.is_empty() && side.is_none() && !web {
                 if pages::has_sessions(nova) { {|doc: &mut Document, at| going::draw(doc, at, nova, thing)} }
                 if !lately.is_empty() {
-                    <div class="lasts" role="group" aria-label="Go on with">
+                    <div class="lasts" role="group" aria-label="Go on with"
+                        on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| going::holds(n, thing, true, true))}
+                        on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| going::holds(n, thing, true, false))}>
                         <h3 class="head">"Go on with"</h3>
                         for id in lately.iter().copied(), key = id.0 { <div>{|doc: &mut Document, at| last(doc, at, nova, id, false, "")}</div> }
                     </div>

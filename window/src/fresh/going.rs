@@ -1,11 +1,13 @@
 //! What goes on now stands under the row of a new tab: who needs the person, the agents at work, the servers of this computer
 //! and the commands in terminals. One press goes there. Nothing goes on: nothing stands there.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use nova_desk::{HERE, Need, View, words};
 use nova_model::{Get, Got, Job, JobId, JobState, No, Port, Running, ThingId, Up};
 use stencil_ui::{Document, Event, NodeId, ui};
+
+use super::runs::{drawn, goes};
 
 use crate::nova::Nova;
 use crate::pages::{self, End, Hit, Is};
@@ -19,6 +21,8 @@ pub const MINE: u64 = 1 << 39;
 const COLUMN: usize = 5;
 /// Seconds from one look at the computer to the next, while a new tab is in sight.
 const EVERY: f64 = 5.0;
+/// An answer that did not come by then is lost: its engine went away in between.
+const LOST: f64 = 20.0;
 
 #[derive(Clone, Debug, PartialEq)]
 enum One {
@@ -27,12 +31,14 @@ enum One {
     Other(Running),
 }
 
+/// What a row is known by.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Id {
     Session(ThingId),
     Job(JobId),
     Port(u16),
-    Terminal(Option<ThingId>),
+    Terminal(ThingId),
+    Name(String),
 }
 
 impl One {
@@ -40,8 +46,11 @@ impl One {
         match self {
             Self::Session(id) => Id::Session(*id),
             Self::Job(it) => Id::Job(it.id),
-            Self::Other(Running { port: Some(it), .. }) => Id::Port(it.port),
-            Self::Other(it) => Id::Terminal(it.terminal),
+            Self::Other(it) => match (&it.port, it.terminal) {
+                (_, Some(id)) => Id::Terminal(id),
+                (Some(it), _) => Id::Port(it.port),
+                _ => Id::Name(it.name.clone()),
+            },
         }
     }
 
@@ -52,48 +61,83 @@ impl One {
             Self::Other(it) => it.port.as_slice(),
         }
     }
+
+    fn terminal(&self) -> Option<ThingId> {
+        match self {
+            Self::Session(_) => None,
+            Self::Job(it) => it.terminal,
+            Self::Other(it) => it.terminal,
+        }
+    }
+
+    /// The same program, of which more is known by now: whose it is, or where it listens.
+    fn became(&self, now: &Self) -> bool {
+        let port = |it: &Port| now.ports().iter().any(|now| now.port == it.port);
+        matches!((self, now), (Self::Job(_), Self::Other(_)) | (Self::Other(_), Self::Job(_)))
+            && (self.terminal().is_some() && self.terminal() == now.terminal() || self.ports().iter().any(port))
+    }
+}
+
+/// The rows as they stood when the pointer came, for that new tab: nothing moves under a hand.
+struct Held {
+    new: ThingId,
+    rows: Vec<(Id, One)>,
+    /// It is over what stands under them: then not even a new one comes at their end.
+    under: bool,
+}
+
+/// What stands there now.
+struct Row {
+    key: Id,
+    is: One,
+    /// Whether it still goes on.
+    there: bool,
 }
 
 #[derive(Default)]
 pub struct Going {
     /// What this computer said last beside the jobs of its sessions.
     others: Vec<Running>,
-    /// Which question is out, and when the next one is due.
+    /// Which question was the last, whether its answer is still to come, and when the next one is due.
     asked: u64,
     out: bool,
     next: f64,
-    /// Nothing moves under a hand: the rows as they stood when the pointer came over them, for that new tab.
-    held: Option<(ThingId, Vec<One>)>,
+    held: Option<Held>,
     /// The new tabs where one sees all of them, and those with room for one column only.
     open: HashSet<ThingId>,
     slim: HashSet<ThingId>,
 }
 
-fn is_seen(nova: &Nova) -> bool {
-    let shows = |view: View| {
-        let View::New(new) = view else { return false };
-        pages::has_sessions(nova) && nova.desk.side_for(new).is_none() && super::ways(nova, new).is_empty()
-    };
-    !nova.unseen && nova.desk.tab().is_some_and(|tab| tab.views().into_iter().any(shows))
+/// The new tabs in front that show them. Not one behind a pane that fills the room.
+fn in_sight(nova: &Nova) -> Vec<ThingId> {
+    if !pages::has_sessions(nova) {
+        return vec![];
+    }
+    let new = |view: View| if let View::New(new) = view { Some(new) } else { None };
+    let all = nova.desk.tab().into_iter().flat_map(|tab| tab.panes()).filter_map(|it| new(it.view));
+    all.filter(|new| nova.desk.side_for(*new).is_none() && super::ways(nova, *new).is_empty()).collect()
 }
 
 /// Looks at the computer only while somebody sees it. Gives when the next look is due.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
-    if !is_seen(nova) {
+    let seen = in_sight(nova);
+    // A press took that new tab away from under the pointer, which then never left it.
+    if nova.see::<Going>().held.as_ref().is_some_and(|it| !seen.contains(&it.new)) {
+        nova.my::<Going>().held = None;
+    }
+    if nova.unseen || seen.is_empty() {
         return None;
     }
     let (clock, it) = (nova.clock, nova.see::<Going>());
-    if it.out {
-        return None;
-    }
-    if clock < it.next {
-        return Some(it.next);
+    let due = if it.out { it.next - EVERY + LOST } else { it.next };
+    if clock < due {
+        return Some(due);
     }
     let it = nova.my::<Going>();
     (it.asked, it.out, it.next) = (it.asked + 1, true, clock + EVERY);
     let id = MINE + it.asked;
     nova.ask_road(HERE, Up::Get { id, get: Get::Running });
-    None
+    Some(clock + LOST)
 }
 
 pub fn hear(nova: &mut Nova, id: u64, got: Result<Got, No>) {
@@ -128,7 +172,7 @@ pub fn looks(nova: &Nova) -> u64 {
 }
 
 /// In their order: who needs the person, who works, what listens, what runs in a terminal.
-fn live(nova: &Nova) -> Vec<One> {
+fn live(nova: &Nova) -> Vec<(Id, One)> {
     let d = &nova.desk;
     let asks = d.needs().iter().filter_map(|it| if let Need::Asks(id) = it { Some(*id) } else { None });
     let mut talks: Vec<_> = asks.collect();
@@ -145,30 +189,58 @@ fn live(nova: &Nova) -> Vec<One> {
     let others = nova.see::<Going>().others.iter().filter(own).cloned().map(One::Other);
     let mut rest: Vec<_> = jobs.into_iter().chain(others).collect();
     rest.sort_by_key(|it| it.ports().is_empty());
-    talks.into_iter().map(One::Session).chain(rest).collect()
+    // A terminal keeps its row whatever turns out to run in it. Two can run in one, and the second has its own.
+    let mut seen = HashSet::new();
+    let known = |it: One| {
+        let key = it.terminal().filter(|id| seen.insert(*id)).map_or_else(|| it.id(), Id::Terminal);
+        (key, it)
+    };
+    talks.into_iter().map(One::Session).chain(rest).map(known).collect()
 }
 
-/// Each with whether it still goes on.
-fn rows(nova: &Nova, new: ThingId) -> Vec<(One, bool)> {
-    let live = live(nova);
-    let Some((_, held)) = nova.see::<Going>().held.as_ref().filter(|it| it.0 == new) else {
-        return live.into_iter().map(|it| (it, true)).collect();
+fn stands(all: Vec<(Id, One)>) -> Vec<Row> {
+    all.into_iter().map(|(key, is)| Row { key, is, there: true }).collect()
+}
+
+fn held(nova: &Nova, held: &Held) -> Vec<Row> {
+    let mut live = live(nova);
+    let mut takes = |old: &(Id, One), so: &dyn Fn(&(Id, One)) -> bool| {
+        live.iter().position(so).map(|at| Row { key: old.0.clone(), is: live.remove(at).1, there: true })
     };
-    let mut now: HashMap<_, _> = live.iter().map(|it| (it.id(), it)).collect();
-    let stays: Vec<_> = held.iter().map(|old| now.remove(&old.id()).map_or((old, false), |it| (it, true))).collect();
-    let comes = live.iter().filter(|it| now.contains_key(&it.id())).map(|it| (it, true));
-    stays.into_iter().chain(comes).map(|(it, there)| (it.clone(), there)).collect()
+    let mut rows: Vec<_> = held.rows.iter().map(|old| takes(old, &|it| it.0 == old.0)).collect();
+    // Only what is nobody else's by now can be what one of them became.
+    for (row, old) in rows.iter_mut().zip(&held.rows).filter(|it| it.0.is_none()) {
+        *row = takes(old, &|it| old.1.became(&it.1));
+    }
+    let ended = |(row, old): (Option<Row>, &(Id, One))| {
+        row.unwrap_or_else(|| Row { key: old.0.clone(), is: old.1.clone(), there: false })
+    };
+    let mut all: Vec<_> = rows.into_iter().zip(&held.rows).map(ended).collect();
+    if !held.under {
+        all.extend(stands(live));
+    }
+    all
+}
+
+fn rows(nova: &Nova, new: ThingId) -> Vec<Row> {
+    match nova.see::<Going>().held.as_ref().filter(|it| it.new == new) {
+        Some(it) => held(nova, it),
+        None => stands(live(nova)),
+    }
 }
 
 /// The sessions among them, which stand nowhere else under this box.
 pub fn sessions(nova: &Nova) -> Vec<ThingId> {
-    live(nova).into_iter().filter_map(|it| if let One::Session(id) = it { Some(id) } else { None }).collect()
+    let state = nova.see::<Going>();
+    let all = state.held.as_ref().map_or_else(|| stands(live(nova)), |it| held(nova, it));
+    all.into_iter().filter_map(|it| if let One::Session(id) = it.is { Some(id) } else { None }).collect()
 }
 
-fn holds(nova: &mut Nova, new: ThingId, over: bool) {
-    let was = nova.see::<Going>().held.as_ref().is_some_and(|it| it.0 == new);
+/// The pointer came over them, or over what stands `under` them, or it left.
+pub fn holds(nova: &mut Nova, new: ThingId, under: bool, over: bool) {
+    let was = nova.see::<Going>().held.as_ref().is_some_and(|it| (it.new, it.under) == (new, under));
     if over != was {
-        let now = over.then(|| (new, live(nova)));
+        let now = over.then(|| Held { new, rows: live(nova), under });
         nova.my::<Going>().held = now;
     }
 }
@@ -191,38 +263,29 @@ pub fn fit(doc: &mut Document, nova: &Nova, new: ThingId, wide: f32) {
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId) -> NodeId {
     let all = rows(nova, new);
     let state = nova.see::<Going>();
-    let most = if state.slim.contains(&new) { COLUMN } else { 2 * COLUMN };
+    let slim = state.slim.contains(&new);
+    let most = if slim { COLUMN } else { 2 * COLUMN };
+    // So many there were when the pointer came: a new one makes no column of its own under it.
+    let were = state.held.as_ref().filter(|it| it.new == new).map_or(all.len(), |it| it.rows.len());
     let (first, more) = all.split_at(all.len().min(most));
+    // One goes down the first column and then down the second. The first ones fill theirs, the others share.
+    let one = if slim || were <= COLUMN { most } else { COLUMN };
+    let other = if slim { usize::MAX } else { were.saturating_sub(most).div_ceil(2).max(COLUMN) };
     let open = state.open.contains(&new);
     let says = if open { "Fewer".to_owned() } else { format!("{} more", more.len()) };
-    if all.is_empty() {
-        return at;
-    }
     ui!(retain doc, at =>
-        <div class="going" role="group" aria-label="Goes on now"
-            on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| holds(n, new, true))}
-            on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| holds(n, new, false))}>
-            {|doc: &mut Document, at| columns(doc, at, nova, new, first, most)}
-            if !more.is_empty() {
-                {|doc: &mut Document, at| unroll::rolls(doc, at, open, |doc, at| columns(doc, at, nova, new, more, most))}
-                <button class="act bare going-more digits" aria-expanded={open.to_string()} on:click={press(move |n| {
-                    let all = &mut n.my::<Going>().open;
-                    if !all.remove(&new) { all.insert(new); }
-                })}><span>{says}</span></button>
-            }
-        </div>
-    )
-}
-
-fn columns(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, all: &[(One, bool)], most: usize) -> NodeId {
-    // One goes down the first column and then down the second. The first ones fill theirs, the others share.
-    let each = if most == COLUMN || all.len() <= COLUMN { all.len() } else { all.len().div_ceil(2).max(COLUMN) };
-    ui!(retain doc, at =>
-        <div class="going-columns">
-            for (n, part) in all.chunks(each.max(1)).enumerate(), key = n {
-                <div class="going-column">
-                    for (it, there) in part.iter(), key = it.id() {
-                        <div class="run">{|doc: &mut Document, at| one(doc, at, nova, new, it, *there)}</div>
+        <div>
+            if !all.is_empty() {
+                <div class="going" role="group" aria-label="Goes on now"
+                    on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| holds(n, new, false, true))}
+                    on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| holds(n, new, false, false))}>
+                    {|doc: &mut Document, at| columns(doc, at, nova, new, first, one)}
+                    if !more.is_empty() {
+                        {|doc: &mut Document, at| unroll::rolls(doc, at, open, |doc, at| columns(doc, at, nova, new, more, other))}
+                        <button class="act bare going-more digits" aria-expanded={open.to_string()} on:click={press(move |n| {
+                            let all = &mut n.my::<Going>().open;
+                            if !all.remove(&new) { all.insert(new); }
+                        })}><span>{says}</span></button>
                     }
                 </div>
             }
@@ -230,8 +293,20 @@ fn columns(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, all: &[(On
     )
 }
 
-fn sign(doc: &mut Document, at: NodeId, icon: Icon) -> NodeId {
-    ui!(retain doc, at => <span class="goes-picture"><i:{icon}/></span>)
+/// `each`: so many stand in the first column, and the rest in the second.
+fn columns(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, all: &[Row], each: usize) -> NodeId {
+    let (one, two) = all.split_at(all.len().min(each));
+    ui!(retain doc, at =>
+        <div class="going-columns">
+            for (n, part) in [one, two].into_iter().enumerate().filter(|it| !it.1.is_empty()), key = n {
+                <div class="going-column">
+                    for it in part.iter(), key = it.key.clone() {
+                        <div class="run">{|doc: &mut Document, at| row(doc, at, nova, new, it)}</div>
+                    }
+                </div>
+            }
+        </div>
+    )
 }
 
 /// "Shop on Studio" when that is another computer.
@@ -239,11 +314,11 @@ fn from(what: &str, computer: Option<&str>) -> String {
     computer.map_or_else(|| what.to_owned(), |it| format!("{what} on {it}"))
 }
 
-fn one(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, it: &One, there: bool) -> NodeId {
-    match it {
+fn row(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, it: &Row) -> NodeId {
+    match &it.is {
         One::Session(id) => session(doc, at, nova, *id),
-        One::Job(it) => job(doc, at, nova, new, it, there),
-        One::Other(it) => other(doc, at, new, it, there),
+        One::Job(is) => job(doc, at, nova, new, is, it.there),
+        One::Other(is) => other(doc, at, nova, new, is, it.there),
     }
 }
 
@@ -268,84 +343,59 @@ fn page(new: ThingId, port: &Port, name: &str) -> Press {
     opens(move |n| pages::takes(n, new, hit.clone()))
 }
 
-fn goes(new: ThingId, to: View) -> Press {
-    opens(move |n| {
-        n.act_then_type(|d| {
-            d.leaves(new);
-            d.go(to);
-        })
-    })
+/// The terminal it runs in, as long as nobody put that away.
+fn shell(nova: &Nova, new: ThingId, terminal: Option<ThingId>) -> Option<Press> {
+    let id = terminal.filter(|id| nova.desk.thing(*id).is_some_and(|it| !it.settled))?;
+    Some(goes(new, View::Thing(id)))
 }
 
-/// The title of its page, or the folder it runs in: "node" would say nothing.
-fn called(port: Option<&Port>, folder: &str) -> String {
-    let title = port.and_then(|it| it.page.clone()).filter(|it| !it.is_empty());
-    title.unwrap_or_else(|| nova_model::files::names(folder).next().unwrap_or(folder).to_owned())
+/// The title of its page, or the folder it runs in: "node" would say nothing. And with neither where it listens.
+fn called(port: &Port, folder: &str) -> String {
+    let folder = nova_model::files::names(folder).next();
+    let title = port.page.as_deref().filter(|it| !it.is_empty());
+    title.or(folder).map_or_else(|| format!("localhost:{}", port.port), str::to_owned)
 }
 
 fn job(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, it: &Job, there: bool) -> NodeId {
     let shown = it.ports.iter().find(|it| it.page.is_some());
     let port = shown.or(it.ports.first());
-    let name = if port.is_some() { called(port, &it.folder) } else { it.words.clone() };
+    let name = port.map_or_else(|| it.words.clone(), |port| called(port, &it.folder));
     let talk = nova.desk.entry(it.thing);
     let second = talk
         .as_ref()
         .map_or(String::new(), |talk| from(talk.name, talk.computer.filter(|_| !nova.desk.is_here(it.thing))));
     // The page of another computer is on that one: from here the address leads to something else.
-    let to = match (shown.filter(|_| nova.desk.is_here(it.thing)), it.terminal) {
-        (Some(port), _) => page(new, port, &name),
-        (_, Some(id)) => goes(new, View::Thing(id)),
-        _ => {
-            let (talk, call) = (it.thing, it.call);
-            opens(move |n: &mut Nova| n.act(|d| d.go_to(talk, call)))
-        }
-    };
-    let (talk, id) = (it.thing, it.id);
-    let stops = (there && it.state == JobState::Runs).then(|| press(move |n| n.act(|d| d.turn_job(talk, id, false))));
-    let end = if it.state == JobState::Stopping { Some("Stopping") } else { None };
-    line(doc, at, [&name, &second], port, it.since, end.filter(|_| there), there, to, stops)
+    let opens_it = shown.filter(|_| there && it.state == JobState::Runs && nova.desk.is_here(it.thing));
+    let (talk, id, call) = (it.thing, it.id, it.call);
+    let to = opens_it.map(|port| page(new, port, &name)).or_else(|| shell(nova, new, it.terminal));
+    let to = to.unwrap_or_else(|| opens(move |n: &mut Nova| n.act(|d| d.go_to(talk, call))));
+    let stops =
+        (there && it.state == JobState::Runs).then(|| (false, press(move |n| n.act(|d| d.turn_job(talk, id, false)))));
+    let end = end(there, it.state == JobState::Stopping, port, it.since);
+    drawn(doc, at, (&it.words, !there), icon(port), [&name, &second], end, Some(to), stops)
 }
 
-fn other(doc: &mut Document, at: NodeId, new: ThingId, it: &Running, there: bool) -> NodeId {
+fn other(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, it: &Running, there: bool) -> NodeId {
     let port = it.port.as_ref();
-    let name = called(port, &it.name);
-    let (second, to) = match (it.terminal, port) {
-        (Some(id), None) => ("Terminal", goes(new, View::Thing(id))),
-        (Some(_), Some(port)) => ("Terminal", page(new, port, &name)),
-        (None, Some(port)) => ("Outside of Nova", page(new, port, &name)),
-        (None, None) => ("Outside of Nova", press(|_| ())),
-    };
+    let name = port.map_or_else(|| it.name.clone(), |port| called(port, &it.name));
+    let second = if it.terminal.is_some() { "Terminal" } else { "Outside of Nova" };
+    let to = port.filter(|_| there).map(|port| page(new, port, &name)).or_else(|| shell(nova, new, it.terminal));
+    // Nova ends only what was started in it.
     let stops = it.terminal.filter(|_| there);
-    let stops = stops.map(|id| press(move |n| n.act(|d| d.turn_job(id, JobId(id.0), false))));
-    line(doc, at, [&name, second], port, it.since, None, there, to, stops)
+    let stops = stops.map(|id| (false, press(move |n| n.act(|d| d.turn_job(id, JobId(id.0), false)))));
+    drawn(doc, at, (&name, !there), icon(port), [&name, second], end(there, false, port, it.since), to, stops)
 }
 
-/// `end`: what stands there instead of its port or its time.
-#[allow(clippy::too_many_arguments, reason = "each is one part of the row")]
-fn line(
-    doc: &mut Document,
-    at: NodeId,
-    [name, second]: [&str; 2],
-    port: Option<&Port>,
-    since: nova_model::Ms,
-    end: Option<&'static str>,
-    there: bool,
-    to: Press,
-    stops: Option<Press>,
-) -> NodeId {
-    let end = match (end, port) {
+fn icon(port: Option<&Port>) -> Icon {
+    if port.is_some() { Icon::Globe } else { Icon::Terminal }
+}
+
+/// How it stands with it, else its port, else since when.
+fn end(there: bool, stops: bool, port: Option<&Port>, since: nova_model::Ms) -> End<'static> {
+    match port {
         _ if !there => End::says("Ended"),
-        (Some(it), _) => End::says(it),
-        (None, Some(it)) => End::says(it.port.to_string()),
-        (None, None) => End::Ago(since),
-    };
-    let icon = if port.is_some() { Icon::Globe } else { Icon::Terminal };
-    ui!(retain doc, at =>
-        <div class="run-line" class:run-over={!there}>
-            <div class="run-goes">{|doc: &mut Document, at| pages::leads(doc, at, false, |doc, at| sign(doc, at, icon), [name, second], end.clone(), to.clone())}</div>
-            if let Some(stops) = stops {
-                <button class="icon small run-does" title="Stop" aria-label={format!("Stop {name}")} on:click={stops}><i:{Icon::Stop}/></button>
-            }
-        </div>
-    )
+        _ if stops => End::says("Stopping"),
+        Some(it) => End::says(it.port.to_string()),
+        None => End::Ago(since),
+    }
 }

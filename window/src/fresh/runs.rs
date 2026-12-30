@@ -210,7 +210,7 @@ fn sign(doc: &mut Document, at: NodeId, icon: Icon) -> NodeId {
 }
 
 /// The new tab was only the way there.
-fn goes(new: ThingId, to: View) -> Press {
+pub(super) fn goes(new: ThingId, to: View) -> Press {
     opens(move |n| {
         n.act_then_type(|d| {
             d.leaves(new);
@@ -260,14 +260,15 @@ fn row(doc: &mut Document, at: NodeId, nova: &Nova, (new, talk): (ThingId, Thing
         _ => None,
     };
     let (id, on) = (it.id, it.state == JobState::Stopped);
-    let does = (there && it.state != JobState::Stopping).then(|| (on, press(move |n| n.act(|d| d.turn_job(talk, id, on)))));
+    let does =
+        (there && it.state != JobState::Stopping).then(|| (on, press(move |n| n.act(|d| d.turn_job(talk, id, on)))));
     let icon = if page.is_some() { Icon::Globe } else { Icon::Terminal };
     drawn(doc, at, (&it.words, !there || on), icon, [&name, &port], when, to, does)
 }
 
 /// `does`: whether that starts it again, else it stops it.
 #[allow(clippy::too_many_arguments)]
-fn drawn(
+pub(super) fn drawn(
     doc: &mut Document,
     at: NodeId,
     (title, over): (&str, bool),

@@ -160,6 +160,11 @@ impl Host {
 fn outside(look: &Look, known: &HashSet<u32>, projects: &[PathBuf]) -> Vec<Found> {
     let mut all = vec![];
     for by in look.others(known) {
+        // Windows says at once who listens, and which project a program is of only by its whole line. The others say where one
+        // works at once, and where it listens only by all that it has open.
+        if cfg!(windows) && look.ports(by.id).is_empty() {
+            continue;
+        }
         let place = place(by.id, projects);
         let Some(file) = runs::file(by.id) else { continue };
         let name = named(&file);
