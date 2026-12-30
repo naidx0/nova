@@ -53,7 +53,7 @@ fragment issue on Issue { id updatedAt url number title body state closedAt crea
 fragment said on IssueComment { id body createdAt viewerDidAuthor author { login } }";
 /// So often all of them come once more, should GitHub ever change one and leave its time as it was.
 const ANEW: Ms = 6 * 3_600_000;
-/// That time has whole seconds: what changed just now can change again and keep it.
+/// That time has whole seconds: what changed just before Nova asked can change again and keep it.
 const JUST_NOW: Ms = 10_000;
 
 /// How one of them stands, and whether the person approved it and which commit.
@@ -194,8 +194,8 @@ impl<G: Gh> Source for GitHub<G> {
             let said = self.gh.say(&self.folder, &["api", "graphql", "-f", &format!("query={query}")], "").ok()?;
             serde_json::from_str::<Value>(&said.out).ok()
         };
-        let there = ask(CHANGED)?;
-        let (me, turn) = (text(&there["data"]["viewer"], "login"), now() / ANEW);
+        let (began, there) = (now(), ask(CHANGED)?);
+        let (me, turn) = (text(&there["data"]["viewer"], "login"), began / ANEW);
         let mark = |it: &Value| format!("{me} {turn} {} {}", text(it, "id"), text(it, "updatedAt"));
         let there = there["data"]["search"]["nodes"].as_array()?;
         let mut had = lock(&self.had);
@@ -208,9 +208,12 @@ impl<G: Gh> Source for GitHub<G> {
             return Some(all);
         }
         let came = ask(&BRINGS.replace("IDS", &json!(new).to_string()))?;
-        for it in came["data"]["nodes"].as_array()? {
+        // GitHub leaves out what is too much for one answer, and says where. That is asked for again with the next look.
+        let errors = came["errors"].as_array().into_iter().flatten();
+        let whole = |n| errors.clone().all(|no| no["path"][1].as_u64().is_some_and(|at| at != n));
+        for (it, n) in came["data"]["nodes"].as_array()?.iter().zip(0..) {
             let talk = brought(it, me);
-            if now() - when(&it["updatedAt"]) > JUST_NOW {
+            if whole(n) && began - when(&it["updatedAt"]) > JUST_NOW {
                 had.insert(mark(it), talk.last().cloned());
             }
             all.extend(talk);
