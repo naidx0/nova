@@ -81,6 +81,19 @@ pub enum Up {
     /// Somebody writes to an agent in a tab that has no thread yet: its program starts now, so that the first message finds
     /// it ready. Said again while they write. Nothing: nobody does any more.
     Soon(Option<Soon>),
+    /// What the person had in hand here since this was said last.
+    Uses(Uses),
+}
+
+/// So that nothing goes away by itself that somebody used a moment ago.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Uses {
+    /// What this window calls itself, for life.
+    pub window: Uuid,
+    /// How many milliseconds ago. Never at what time: its clock may be wrong.
+    pub things: Vec<(ThingId, Ms)>,
+    /// Where words or files of the person lie that are only in this window. Each time all of them.
+    pub only_here: Vec<ThingId>,
 }
 
 /// What the tab becomes when its message goes.

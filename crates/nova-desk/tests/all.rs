@@ -27,6 +27,7 @@ mod skills;
 mod storm;
 mod swap;
 mod turns;
+mod uses;
 mod waits;
 
 #[test]

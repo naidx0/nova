@@ -4,7 +4,7 @@
 //! A session, all that work for it, and the pages and terminals beside them are one piece: one part stays, all stay.
 
 use crate::{
-    Core, Host, copies::is_due, foreign, goals, jobs, opened::Needed, plans, rooms, routines, terminal::Shell,
+    Core, Host, copies::is_due, foreign, goals, jobs, opened::Needed, plans, rooms, routines, terminal::Shell, uses,
 };
 use nova_agents::runs;
 use nova_model::{Kind, Mark, PlanId, Thing, ThingId};
@@ -25,7 +25,7 @@ pub enum Stays {
     /// A goal or a plan goes on with it.
     Goal,
     Unread,
-    /// It did not get to its end, and nobody has decided what now.
+    /// It did not get to its end, and nobody has seen that, or has decided what now.
     Failed,
     /// Words of the person that nobody has read.
     Words,
@@ -206,12 +206,18 @@ fn unread(w: &Write, _: &Around, piece: &Piece) -> Result<bool> {
     any(&piece.talks, |it| Ok(it.mark == Mark::Fresh && (Some(it.id) == own || wrote(it)?)))
 }
 
-fn failed(_: &Write, _: &Around, piece: &Piece) -> Result<bool> {
+fn failed(w: &Write, _: &Around, piece: &Piece) -> Result<bool> {
     let Some((own, helpers)) = piece.talks.split_first() else { return Ok(true) };
-    Ok(own.mark == Mark::Stopped || helpers.iter().any(Thing::undecided))
+    // The person saw that it ended so, and left it. Of a helper they have to say what becomes of its task.
+    let unseen = own.mark == Mark::Stopped && !uses::looked_at(w, own)?;
+    Ok(unseen || helpers.iter().any(Thing::undecided))
 }
 
 fn words(w: &Write, _: &Around, piece: &Piece) -> Result<bool> {
+    let only_there = uses::only_there(w)?;
+    if piece.has(&only_there) {
+        return Ok(true);
+    }
     any(&piece.talks, |it| Ok(!it.waiting.is_empty() || w.drafts(it.id)?.iter().any(|it| !it.text.trim().is_empty())))
 }
 
@@ -276,7 +282,7 @@ mod tests {
     use nova_model::{
         AtLimit, Background, Body, Copied, Copying, Decided, Decision, DecisionId, Draft, DraftId, Errand, ErrandId,
         Goal, ItemId, Mark, Ms, PersonId, Pick, Profile, Routine, RoutineId, RunId, STOPPED, Said, Sent, Stage, Stands,
-        StepId, Who, Work, WorkspaceId,
+        StepId, Uses, Who, Work, WorkspaceId,
         plans::{Plan, State, Step, What, Wish},
         rooms::{Guest, May, Person, Room, See, Shared, SharedIs},
         routines::{Came, Run, When},
@@ -538,6 +544,32 @@ mod tests {
         assert_eq!(w.stays(), None);
     }
 
+    /// Else one that failed would stay for good.
+    #[test]
+    fn who_failed_or_was_stopped_may_go_once_the_person_has_looked_at_it() {
+        type Change = fn(&mut Thing);
+        let ends: [Change; 2] = [|it| it.fails("It broke".into()), |it| it.mark = Mark::Stopped];
+        for end in ends {
+            let mut w = World::new();
+            let at = w.at;
+            let looks = |w: &mut World, ago| {
+                let it = Uses { window: Uuid::now_v7(), things: vec![(at.own, ago)], only_here: vec![] };
+                w.write(|s| uses::note(s, &it));
+            };
+            let then = w.write(|s| Ok(s.now - 3_600_000));
+            w.is(at.own, end);
+            w.is(at.own, |it| it.touched = then);
+            assert_eq!(w.stays(), Some(Stays::Failed));
+            looks(&mut w, 2 * 3_600_000);
+            assert_eq!(w.stays(), Some(Stays::Failed), "that was before it ended");
+            looks(&mut w, 0);
+            assert_eq!(w.stays(), None);
+            // It fails once more, and nobody was there.
+            w.is(at.own, |it| it.touched = then + 2 * 3_600_000);
+            assert_eq!(w.stays(), Some(Stays::Failed));
+        }
+    }
+
     #[test]
     fn words_that_were_not_sent_hold_it() {
         let draft = |thing, text: &str| Draft {
@@ -550,6 +582,11 @@ mod tests {
         };
         holds(Stays::Words, |w, at| w.write(|s| s.put_draft(draft(at.own, "And one more"))));
         holds(Stays::Words, |w, at| w.write(|s| s.put_draft(draft(at.helper, "And one more"))));
+        // A long text or a picture that is only on the phone, which is off.
+        holds(Stays::Words, |w, at| {
+            let it = Uses { window: Uuid::now_v7(), things: vec![], only_here: vec![at.own] };
+            w.write(|s| uses::note(s, &it));
+        });
         holds(Stays::Words, |w, at| {
             w.is(at.own, |it| it.waiting = Waiting { order: vec![ItemId::new()], ..Waiting::default() })
         });

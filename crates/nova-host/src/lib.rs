@@ -58,6 +58,8 @@ mod tidy;
 mod tools;
 mod turn;
 mod updates;
+#[allow(dead_code)]
+mod uses;
 mod visits;
 mod waiting;
 mod whereabouts;
@@ -1255,6 +1257,7 @@ impl Host {
             }
             Up::Offers(offers) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.offers = offers),
             Up::Soon(soon) => self.soon(id, soon),
+            Up::Uses(_) => {}
             Up::Prints(prints) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.quiet = !prints),
             Up::Hello { .. } => {}
         }

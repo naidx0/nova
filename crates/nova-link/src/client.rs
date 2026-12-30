@@ -533,8 +533,8 @@ impl Kept {
             Up::Prints(prints) => self.quiet = !prints,
             // `nova_terminal::Copy` says again what counts after a break, and who asked for a page is gone with the connection.
             Up::Hello { .. } | Up::Terminal { .. } | Up::Paged { .. } => {}
-            // Whoever still writes says it again.
-            Up::Soon(_) => {}
+            // Whoever still writes says it again, and a window tells all that it used when the list is there again.
+            Up::Soon(_) | Up::Uses(_) => {}
         }
     }
 
