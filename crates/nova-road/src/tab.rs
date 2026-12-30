@@ -1152,13 +1152,28 @@ mod tests {
             let host = Host { id: HostId::new(), name, system, laptop: false, made: None, version: "1".into() };
             desk.hear("web", Down::Welcome { protocol: nova_model::PROTOCOL, host, start: StartId::new(), nova });
             let it = Thing::new(nova, WorkspaceId::new(), Kind::Thread { pick: None }, "Nova".into(), now);
-            let rows = if owner { vec![Row::Thing(it)] } else { vec![] };
+            let space = it.workspace;
+            let runs = |name: &str, from| Thing {
+                mark: nova_model::Mark::Working { work: nova_model::Work::Run },
+                inside: from != None,
+                from,
+                ..Thing::new(ThingId::new(), space, Kind::Thread { pick: None }, name.into(), now)
+            };
+            let main = runs("Opening hours", None);
+            let (thread, helps) = (main.id, runs("Check the addresses", Some(main.id)));
+            let mut rows = vec![Row::Thing(main), Row::Thing(helps)];
+            rows.extend(owner.then_some(Row::Thing(it)));
             desk.hear("web", Down::Rows { rev: 1, rows, anew: true });
+            desk.go(View::Thing(thread));
+            let _ = desk.take();
+            desk.hear("web", Down::Items { thing: thread, rev: 1, items: vec![], older: Some(false), anew: true });
             desk.hear("web", Down::Bye { words: words::AWAY.into() });
             let shown = view(&desk);
             let which = json!({"nick":"Studio", "made":"studio", "seen":now});
             assert_eq!((&shown["reach"], &shown["owner"]), (&json!("Away"), &json!(owner)));
             assert_eq!(shown["which"], if owner { which } else { Value::Null });
+            let helps = &shown["helping"]["all"][0];
+            assert_eq!((&helps["gone"], &helps["says"]), (&json!(true), &json!("Studio is away")), "{shown}");
         }
     }
 }

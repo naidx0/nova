@@ -155,6 +155,8 @@ fn in_the_list_the_computer_of_a_session_is_that_sign() {
         }
         let ends = s.each(".session .end");
         lacks.so("its end says a time", ends.iter().all(|it| it != "Away"), ends);
+        let line = heard(&s, s.one(&format!("#side-{works}")));
+        lacks.so("it is heard once", !line.contains("Away"), line);
     }
     s.window.nova.act(|d| d.show_lines(Lines::One));
     s.run(400.0);

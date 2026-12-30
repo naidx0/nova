@@ -113,8 +113,8 @@ if (q.has("check")) {
     is("who helps there has the same sign and no sentence", document.querySelector(".helper .gone")?.textContent === "Studio" && !document.querySelector(".helper").textContent.includes("is away"))
     lower()
     view.helping = null
-    const row = entry({id:"b", name:"Labels", state:"idle", stands:"Away", seen, then:seen, far:"Studio", made:"studio"}, () => {}, view.which)
-    is("so has a session in the list, whose end says a time again", row.querySelector(".far .gone")?.textContent === "Studio" && !row.querySelector(".edge").textContent.includes("Away"))
+    const row = entry({id:"b", name:"Labels", state:"idle", line:"Away", stands:"Away", seen, then:seen, far:"Studio", made:"studio"}, () => {}, view.which)
+    is("so has a session in the list, whose end says a time again", row.querySelector(".far .gone")?.textContent === "Studio" && !row.textContent.includes("Away"))
     is("and one hears since when", gone?.ariaLabel === "Studio is away, last seen 5 min ago")
     is("beside it stands what that means", el("notice").textContent === "StudioWhat you send waits here until it is back.")
     view.owner = false
