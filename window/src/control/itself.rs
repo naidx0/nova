@@ -175,7 +175,8 @@ pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
     let on = d
         .own_computers()
         .into_iter()
-        .filter_map(|(at, it)| Some((at, it.name.to_owned(), d.rights_at(at).filter(|_| it.reach == Reach::Here)?)));
+        .filter(|(_, it)| it.reach == Reach::Here)
+        .filter_map(|(at, it)| Some((at, it.name, d.rights_at(at)?)));
     ui!(retain doc, at =>
         <div class="nova-about">
             <div>{|doc: &mut Document, at| super::came::knows(doc, at, nova)}</div>

@@ -434,6 +434,8 @@ impl Desk {
             }
         }
         let (now, pause, home) = (self.now, self.pause(about), self.home());
+        let on =
+            self.called.clone().or_else(|| (home < self.hosts.len()).then(|| self.one_word(home))).unwrap_or_default();
         let it = self.boxes.entry(thing).or_default();
         if it.rejected.as_ref() == Some(&text) {
             return false;
@@ -446,7 +448,6 @@ impl Desk {
             return true;
         }
         let id = ActId(self.luck.id(now));
-        let on = self.called.clone().or_else(|| Some(self.hosts.get(home)?.name.clone())).unwrap_or_default();
         let act = DoDraft { thing, draft: own, on, text, again, over, last: it.last.take() };
         (it.wrote, it.out) = (now, Some(id));
         let known = &mut self.slip(thing).known;

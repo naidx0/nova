@@ -77,7 +77,7 @@ impl Drop for Lies {
 }
 
 /// The name of the computer this lies on, when that is another one.
-pub fn on(nova: &Nova, thing: ThingId) -> Option<&str> {
+pub fn on(nova: &Nova, thing: ThingId) -> Option<String> {
     nova.desk.computer_for(thing).filter(|_| !nova.desk.is_here(thing)).map(|it| it.name)
 }
 
@@ -127,7 +127,7 @@ pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
             nova.my::<Files>().far.opens = Some((id, Opening { from, front, apart }));
         }
         None => {
-            let name = on(nova, from).unwrap_or("The other computer").to_owned();
+            let name = on(nova, from).unwrap_or_else(|| "The other computer".into());
             nova.tell(format!("{name} is away"));
         }
     }
@@ -270,7 +270,7 @@ fn goes_on(nova: &mut Nova, thing: ThingId, at: u64) {
     let Some(name) = path(nova, thing).map(|it| it.to_string_lossy().into_owned()) else { return };
     let id = ask(nova, thing, name, at);
     if id.is_none() && nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.shown.is_none()) {
-        let name = on(nova, thing).unwrap_or("The other computer").to_owned();
+        let name = on(nova, thing).unwrap_or_else(|| "The other computer".into());
         not(nova, thing, format!("{name} is away"), "Its computer is away");
     }
     if let Some(it) = nova.my::<Files>().far.all.get_mut(&thing) {
@@ -282,7 +282,7 @@ fn goes_on(nova: &mut Nova, thing: ThingId, at: u64) {
 fn why(nova: &Nova, thing: ThingId, got: Result<Answer, No>) -> String {
     match got {
         Err(no) if no.code != NoCode::Invalid => no.words,
-        _ => format!("Update Nova on {} first", on(nova, thing).unwrap_or("the other computer")),
+        _ => format!("Update Nova on {} first", on(nova, thing).unwrap_or_else(|| "the other computer".into())),
     }
 }
 

@@ -316,7 +316,7 @@ impl Desk {
     fn place_of(&self, id: ThingId) -> String {
         let Some(it) = self.entry(id) else { return String::new() };
         let project = Some(it.project).filter(|it| *it != words::NO_PROJECT);
-        project.into_iter().chain(it.computer).collect::<Vec<_>>().join(", ")
+        project.map(str::to_owned).into_iter().chain(it.computer).collect::<Vec<_>>().join(", ")
     }
 
     fn notice_need(&self, need: Need) -> Option<Notice> {

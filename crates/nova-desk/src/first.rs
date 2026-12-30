@@ -324,8 +324,8 @@ impl Desk {
         let pick = self.pick_of(thing)?;
         let agent = self.agents(thing)?.iter().find(|it| it.name == pick.agent).filter(|it| !answers(it))?;
         let here = self.at_hand(thing);
-        let place =
-            if here { "this computer" } else { self.computer_of(self.host_for(thing)).unwrap_or("that computer") };
+        let place = if here { Some("this computer".into()) } else { self.computer_of(self.host_for(thing)) };
+        let place = place.unwrap_or_else(|| "that computer".into());
         let out = agent.is() == Is::SignedOut;
         let next = could(agent).filter(|_| here);
         let says = match (out, here) {

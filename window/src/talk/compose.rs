@@ -280,7 +280,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                             on:click={press(move |n| super::projects::choose(n, thing, format!("project-{thing}")))}><i:{Icon::Folder}/></button>
                     }
                     if nova.desk.own_computers().len() > 1 && let Some(it) = nova.desk.computer_for(thing) {
-                        <button id={format!("computer-{thing}")} class="act bare word-computer" aria-haspopup="menu" title={it.name} aria-label={format!("Computer {}", it.name)}
+                        <button id={format!("computer-{thing}")} class="act bare word-computer" aria-haspopup="menu" title={it.whole} aria-label={format!("Computer {}", it.name)}
                             on:click={press(move |n| super::projects::computers(n, thing))}><i:{marks::computer(it.laptop)} class="small"/><span class="fades">{it.name}</span></button>
                     }
                 }

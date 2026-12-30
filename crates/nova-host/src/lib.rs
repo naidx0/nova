@@ -98,7 +98,7 @@ pub use awake::{Here as ThisComputer, Power};
 pub use decisions::Source;
 pub use guest::CLOSED;
 #[cfg(feature = "pretend")]
-pub use pretend::{Pretend, PretendKeys, Within};
+pub use pretend::{Pretend, PretendKeys, Within, agents as pretend_agents};
 pub use program::{CHECK, program, program_with_door};
 pub use servers::{Keys, Looked, SystemKeys, forget, look_at};
 pub use terminal::keep_places;
@@ -473,7 +473,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             id: store.host(),
             name,
             system: std::env::consts::OS.into(),
-            laptop: private || program::laptop(),
+            // A test says with this file that it is one that stands on a desk.
+            laptop: if private { !folder.join("stands").exists() } else { program::laptop() },
             version: env!("CARGO_PKG_VERSION").into(),
         },
         start: store.start(),

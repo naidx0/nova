@@ -341,7 +341,7 @@ pub fn both(nova: &mut Nova, road: &str) {
     let it = nova.see::<Devices>();
     let known =
         it.peers.iter().any(|p| p.incoming && p.id.to_string() == road) || it.lets.iter().any(|l| l.road == road);
-    let name = nova.desk.computer_at(road).map(|it| it.name.to_owned());
+    let name = nova.desk.computer_at(road).map(|it| it.name);
     if let Some(name) = name.filter(|_| !known && control::connected::in_front(nova)) {
         let at = road.to_owned();
         let asks = nova.yes_or_no(Ask {

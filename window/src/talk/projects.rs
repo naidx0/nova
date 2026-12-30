@@ -130,11 +130,11 @@ fn rows(nova: &Nova, thing: ThingId) -> Vec<Row> {
 }
 
 fn is_here(nova: &Nova, it: &nova_desk::Project) -> bool {
-    nova.desk.computer_at(HERE).is_none_or(|here| it.computer.is_none_or(|name| name == here.name))
+    nova.desk.computer_at(HERE).is_none_or(|here| it.computer.as_ref().is_none_or(|name| *name == here.name))
 }
 
 /// The name of the computer it is for, when that is another one: what lies on this disk is nothing to it.
-fn far(nova: &Nova, thing: ThingId) -> Option<&str> {
+fn far(nova: &Nova, thing: ThingId) -> Option<String> {
     nova.desk.computer_for(thing).filter(|it| it.road.is_some_and(|road| road != HERE)).map(|it| it.name)
 }
 
@@ -203,7 +203,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, (thing, place): (ThingId, &s
     let (icon, name, wher) = match row {
         Row::Project(id) => {
             let Some(it) = nova.desk.project(*id) else { return at };
-            let on = it.computer.filter(|_| !is_here(nova, &it)).map(|name| format!("on {name}"));
+            let on = it.computer.as_ref().filter(|_| !is_here(nova, &it)).map(|name| format!("on {name}"));
             (Icon::Folder, it.name.to_owned(), on.unwrap_or_else(|| it.folder.map(folders::lies).unwrap_or_default()))
         }
         Row::Folder(path) => {
@@ -288,11 +288,17 @@ pub fn computers(nova: &mut Nova, thing: ThingId) {
     // By its road: two may have one name.
     let now = nova.desk.computer_for(thing).map(|it| it.road);
     let one = |i, it: Computer| {
-        choice(it.name, now == Some(it.road), move |n| n.act_then_type(|d| d.choose_computer(thing, i)))
+        let one = choice(it.name, now == Some(it.road), move |n| n.act_then_type(|d| d.choose_computer(thing, i)))
+            .title(it.whole)
+            .lead(marks::computer(it.laptop));
+        match nova.desk.rests(i) {
+            Some(rests) => one.detail(rests),
+            None => one,
+        }
     };
     let mut all: Vec<_> = nova.desk.own_computers().into_iter().map(|(i, c)| one(i, c)).collect();
     all.push(MenuItem::separator());
-    all.push(item(Icon::Laptop, "Add a computer", |n| control::open(n, control::List::Connected)));
+    all.push(item(Icon::Plus, "Add a computer", |n| control::open(n, control::List::Connected)));
     nova.menu(Under::Node(format!("computer-{thing}")), "Computer", all);
 }
 

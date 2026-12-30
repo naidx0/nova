@@ -239,8 +239,11 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
     };
     // Beside the switch it is always said, and before that where one would believe something else.
     let note = it.note.filter(|_| page.open == Some(At::Skill(it.key)) || !switchable || !off.is_empty());
-    let place =
-        it.host.filter(|h| Some(*h) != nova_desk::connected::here(d)).and_then(|h| d.computer_of(h)).unwrap_or("");
+    let place = it
+        .host
+        .filter(|h| Some(*h) != nova_desk::connected::here(d))
+        .and_then(|h| d.computer_of(h))
+        .unwrap_or_default();
     connected::plug_row(
         doc,
         at,
@@ -251,7 +254,7 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
         Some((Icon::FileText, "")),
         (name, description, note, note.unwrap_or_default()),
         None,
-        (&[if switchable { &state } else { "" }, place], !on.is_empty() && note.is_none(), false),
+        (&[if switchable { &state } else { "" }, &place], !on.is_empty() && note.is_none(), false),
         None,
         |doc, at| {
             ui!(retain doc, at =>

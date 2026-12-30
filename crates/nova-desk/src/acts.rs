@@ -8,7 +8,7 @@ use crate::{
     chat::{Chat, State, Typed},
     control,
     drafts::Known,
-    list::Project,
+    list::{Project, called},
     places::{Strip, View},
     plans, routines,
     row::Is,
@@ -671,22 +671,17 @@ impl Desk {
     /// The project a new thread is made in, when it is not to be that of the tab it came from.
     pub fn choose_project(&mut self, thing: ThingId, project: WorkspaceId) {
         let h = self.host_of(project.0).filter(|h| *h != self.host_for(thing));
-        let carry = h.is_some_and(|h| {
-            self.last_pick(h).is_none()
-                && self
-                    .slips
-                    .get(&thing.0)
-                    .and_then(|s| s.pick.as_ref())
-                    .is_some_and(|p| crate::models::offered(&self.hosts[h].agents, p))
+        // The model stays when that computer has it too. Else it is the one used there last, or its first.
+        let own = self.slips.get(&thing.0).and_then(|it| it.pick.clone());
+        let stays = h.zip(own).and_then(|(h, pick)| {
+            crate::models::same_there(&self.hosts[h].agents, &pick, &self.pick_name(thing, &pick).0)
         });
         let slip = self.slip(thing);
         slip.project = Some(project);
         if let Some(h) = h {
             slip.h = h;
-            if !carry {
-                slip.pick = None;
-                slip.picked = false;
-            }
+            slip.picked &= stays.is_some();
+            slip.pick = stays;
             if self.choosing.as_ref().is_some_and(|c| c.thing == thing) {
                 self.choose_model(thing)
             }
@@ -729,6 +724,18 @@ impl Desk {
     pub(crate) fn usual_space(&self, h: usize) -> Option<WorkspaceId> {
         let its = self.all::<Workspace>().filter(|(space, at)| *at == h && !space.closed);
         its.map(|(space, _)| (space.made, space.id)).min().map(|(_, id)| id)
+    }
+
+    /// The project of this page on another computer: the one with the same name, else the one that was used there last.
+    fn same_project(&self, thing: ThingId, h: usize) -> Option<WorkspaceId> {
+        let its = || self.all::<Workspace>().filter(|(space, at)| *at == h && !space.closed).map(|(space, _)| space);
+        let name = self.project_of(thing).and_then(|id| self.space(id)).map(|(space, _)| called(space));
+        let same = its().filter(|space| name.is_some_and(|name| called(space).eq_ignore_ascii_case(name)));
+        same.min_by_key(|space| (space.made, space.id)).map(|space| space.id).or_else(|| {
+            let used = self.all::<Thing>().filter(|(it, at)| *at == h && matches!(it.kind, Kind::Thread { .. }));
+            let used = used.filter(|(it, _)| its().any(|space| space.id == it.workspace));
+            used.max_by_key(|(it, _)| (it.touched, it.id)).map(|(it, _)| it.workspace)
+        })
     }
 
     /// What is missing now is nowhere, as far as anyone can tell today.
@@ -1263,13 +1270,19 @@ impl Desk {
         id
     }
 
-    /// The new thread on this empty page is to be on that computer, in its usual project.
+    /// The new thread on this empty page is to be on that computer, in the same project when it is there.
     pub fn choose_computer(&mut self, thing: ThingId, computer: usize) {
-        let space = match self.usual_space(computer) {
+        if computer == self.host_for(thing) {
+            return;
+        }
+        let space = match self.same_project(thing, computer).or_else(|| self.usual_space(computer)) {
             Some(space) => space,
             None if self.hosts[computer].listed() => self.make_project(computer, words::FIRST_SPACE, None),
-            None => return self.say_note(&words::not_known(&self.hosts[computer].name)),
+            None => return self.say_note(&words::not_known(&self.one_word(computer))),
         };
+        // The one that stands in the box counts, whether or not anybody chose it there.
+        let pick = self.pick_of(thing);
+        self.slip(thing).pick = pick;
         self.choose_project(thing, space);
     }
 
@@ -1841,6 +1854,7 @@ impl Desk {
 
     /// Gives the open thread the messages that still wait here.
     pub(crate) fn retype(&mut self, thing: ThingId) {
+        let who = self.slips.get(&thing.0).map(|it| self.waited_for(it.h)).unwrap_or_default();
         let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) else { return };
         let Some(slip) = self.slips.get_mut(&thing.0) else { return chat.typed(vec![]) };
         // It is in the thread, so the host has it, whatever it said about the act.
@@ -1855,10 +1869,10 @@ impl Desk {
             let state = match &s.no {
                 Some(why) => State::Refused(why.clone()),
                 None if s.said && host.reach == Reach::Away && host.road.as_deref() != Some(HERE) => {
-                    State::Lost(host.called().into())
+                    State::Lost(who.clone())
                 }
                 None if s.said || host.reach == Reach::Here => State::Going,
-                None => State::Away(host.called().into()),
+                None => State::Away(who.clone()),
             };
             let said = Said {
                 by: Who::Me,
@@ -1902,7 +1916,11 @@ impl Desk {
         };
         q.yours = slip.waits().find_map(mine);
         let host = &self.hosts[slip.h];
-        q.note = q.yours.as_ref().filter(|_| host.reach != Reach::Here).map(|_| crate::words::waits_for(host.called()));
+        q.note = q
+            .yours
+            .as_ref()
+            .filter(|_| host.reach != Reach::Here)
+            .map(|_| crate::words::waits_for(&self.waited_for(slip.h)));
     }
 
     /// Whether the person asked for something about this item that has no answer yet.

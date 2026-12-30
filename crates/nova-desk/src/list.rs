@@ -97,7 +97,7 @@ pub struct Project<'a> {
     pub name: &'a str,
     pub folder: Option<&'a str>,
     /// Which computer it is on, when there are several.
-    pub computer: Option<&'a str>,
+    pub computer: Option<String>,
     pub away: bool,
 }
 
@@ -114,7 +114,7 @@ const STILL: Ms = 15 * 60_000;
 pub struct Sentence<'a> {
     it: &'a Memory,
     pub at: usize,
-    pub computer: Option<&'a str>,
+    pub computer: Option<String>,
 }
 
 impl std::ops::Deref for Sentence<'_> {
@@ -141,10 +141,8 @@ pub struct Entry<'a> {
     /// The project or the folder that its agent works in, by its name.
     pub project: &'a str,
     /// Which computer it is on, when there are several.
-    pub computer: Option<&'a str>,
+    pub computer: Option<String>,
     /// The same, always, and whether that is a laptop.
-    pub on: &'a str,
-    /// In at most ten letters.
     pub nick: String,
     pub laptop: bool,
     /// Since when it works on what it is at.
@@ -198,8 +196,10 @@ pub struct Look<'a> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Computer<'a> {
-    /// Its own name, also of the one that the person sits at: it is called the same on all of them.
-    pub name: &'a str,
+    /// The word for it (`Desk::nick`), also of the one that the person sits at: it is called the same on all of them.
+    pub name: String,
+    /// Its whole name, for a tooltip and nothing else.
+    pub whole: &'a str,
     pub laptop: bool,
     pub road: Option<&'a str>,
     pub reach: Reach,
@@ -412,9 +412,9 @@ impl Desk {
     }
 
     /// What it is called, when there are several.
-    pub fn computer_of(&self, h: usize) -> Option<&str> {
+    pub fn computer_of(&self, h: usize) -> Option<String> {
         let several = h > 0 || self.hosts.iter().filter(|h| h.id.is_some()).count() > 1;
-        several.then(|| &*self.hosts[h].name)
+        several.then(|| self.one_word(h))
     }
 
     /// When the last independent page leaves a split, a session left there has no place in the list of pages.
@@ -506,7 +506,7 @@ impl Desk {
         let (thing, h) = (self.thing(id)?, self.rows.get(&id.0)?.h);
         let away = self.away(h);
         let line = if away && self.slips.get(&id.0).is_some_and(|s| s.waits_to_go()) {
-            words::waits_for(self.hosts[h].called())
+            words::waits_for(&self.waited_for(h))
         } else if away && matches!(thing.mark, Mark::Working { .. }) {
             words::AWAY.into()
         } else if self.shows_draft(thing) {
@@ -521,7 +521,7 @@ impl Desk {
             _ => self.elsewhere(id).map_or_else(|| self.folder_of(thing), |it| it.1),
         };
         // Nobody has to be told of the one they sit at.
-        let computer = self.computer_of(h).filter(|_| self.hosts[h].road.as_deref() != Some(HERE));
+        let computer = if self.hosts[h].road.as_deref() == Some(HERE) { None } else { self.computer_of(h) };
         let (kind, name, sign) = (&thing.kind, &*thing.name, self.sign(thing, away));
         let since = thing.times.last.last().filter(|it| it.until.is_none() && !it.waits && !away).map(|it| it.from);
         let since = since.filter(|_| matches!(sign, Sign::Works(_)));
@@ -536,7 +536,6 @@ impl Desk {
             }
             None => words::sign(sign).into(),
         });
-        let Computer { name: on, laptop, .. } = self.computer(h);
         Some(Entry {
             id,
             kind,
@@ -548,13 +547,12 @@ impl Desk {
             seen: (away && matches!(thing.mark, Mark::Working { .. })).then(|| self.hosts[h].seen),
             project,
             computer,
-            on,
-            laptop,
+            nick: self.nick(h),
+            laptop: self.hosts[h].laptop,
             since,
             halted,
             limit,
             until,
-            nick: self.nick(h),
         })
     }
 
@@ -643,10 +641,8 @@ impl Desk {
         };
         // Not before its list is whole: until then what shows is from last time.
         let reach = if h.reach == Reach::Here && !h.listed() { Reach::Coming } else { h.reach };
-        // Until it answered for the first time it has only the name of its road.
-        let unknown = h.id.is_none() && h.road.as_deref() == Some(HERE);
-        let name = if unknown { words::THIS_COMPUTER } else { &h.name };
-        Computer { name, laptop: h.laptop, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
+        let (name, whole) = (self.one_word(at), self.whole_name(at));
+        Computer { name, whole, laptop: h.laptop, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
     }
 
     /// What waits for the person: what holds up most work first, then what has waited longest.

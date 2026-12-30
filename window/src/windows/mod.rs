@@ -243,7 +243,7 @@ fn wants(nova: &Nova, one: &One, works: bool) -> Option<LentNeeds> {
     if let Some(it) = before.filter(|it| it.what == what) {
         return Some(it.clone());
     }
-    let here = nova.desk.computers().into_iter().find(|it| it.road == Some(HERE)).map_or("", |it| it.name);
+    let here = nova.desk.computers().into_iter().find(|it| it.road == Some(HERE)).map_or(String::new(), |it| it.name);
     let place = if here.is_empty() { String::new() } else { format!(", on the computer {here}") };
     Some(LentNeeds { id: AskId::new(), what, text, why: format!("In \"{}\"{place}.", one.name) })
 }

@@ -209,7 +209,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Sentence) 
 
 /// Where it is known: what is about the person on all their computers.
 fn kept(d: &Desk, it: &Sentence) -> String {
-    let Some(on) = it.computer else { return String::new() };
+    let Some(on) = &it.computer else { return String::new() };
     if it.folder.is_some() || !it.counts() {
         return format!(" It is kept on {on}.");
     }

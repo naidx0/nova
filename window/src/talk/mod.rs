@@ -42,7 +42,7 @@ mod line;
 pub mod links;
 pub mod models;
 #[cfg(test)]
-mod models_tests;
+pub mod models_tests;
 mod names;
 #[cfg(test)]
 mod names_tests;

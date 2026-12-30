@@ -630,7 +630,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, only:
         ""
     };
     let elsewhere = server.and_then(|it| d.host_of(it.id.0)).filter(|h| Some(*h) != here(d));
-    let place = elsewhere.and_then(|h| d.computer_of(h)).filter(|it| !about.contains(*it)).unwrap_or("");
+    let place = elsewhere.and_then(|h| d.computer_of(h)).filter(|it| !about.contains(it)).unwrap_or_default();
     let extra = if asking(d, row) {
         "being checked"
     } else if it.bad {
@@ -642,14 +642,11 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, only:
         let does = does.clone();
         (&**words, it.bad && only, press(move |n| act(n, row, &does)))
     });
-    // When it is the same as the name, that stands there already.
-    let short = |nick: &str| if nick == title { "Short name".into() } else { format!("Short name: {nick}") };
-    let called = computer(d, row).map(|at| (at, short(&d.nick(at))));
+    let its = computer(d, row);
     let action = action.or_else(|| {
-        called.as_ref().map(|(at, words)| {
-            let at = *at;
+        its.map(|at| {
             (
-                &**words,
+                "Short name",
                 false,
                 press(move |n| {
                     change(n, |page, _| page.open = Some(At::Connected(row)));
@@ -677,7 +674,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, only:
             }),
         ))
     });
-    plug_row(
+    let node = plug_row(
         doc,
         at,
         page,
@@ -687,10 +684,14 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, only:
         (!waits).then(|| picture(d, row, known)),
         (&title, &about, None, extra),
         it.silent,
-        (&[writes, differs, &state, place], good && !waits, just),
+        (&[writes, differs, &state, &place], good && !waits, just),
         action,
         |doc, at| more(doc, at, nova, page, row, &it),
-    )
+    );
+    if let Some((_, it)) = its.and_then(|at| d.own_computers().into_iter().find(|it| it.0 == at)) {
+        doc.set_attr(node, "title", it.whole.to_owned());
+    }
+    node
 }
 
 /// The end of a row: what is unusual about it, and the tick of what works. New: it says so in green.

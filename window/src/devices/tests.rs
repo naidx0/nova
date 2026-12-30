@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use iroh::address_lookup::memory::MemoryLookup;
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr};
-use nova_host::{Limits, Options, Pretend, PretendKeys};
+use nova_host::{Limits, Options, PretendKeys};
 use nova_road::{Device, Identity, KeyStore, RelayMode};
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers};
 use tempfile::TempDir;
@@ -61,7 +61,7 @@ fn engine(data: &TempDir, name: &str, book: &MemoryLookup) {
     std::thread::spawn(move || {
         Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
             let device = device(&book).await;
-            let agents: Vec<Arc<dyn nova_agents::Agent>> = vec![Arc::new(Pretend { log: path.join("pretend.log") })];
+            let agents: Vec<Arc<dyn nova_agents::Agent>> = nova_host::pretend_agents(&path);
             let mut words = ["--exact", "--ignored", "tests::the_tools_of_an_agent", "mcp"].map(String::from).to_vec();
             words.push(path.display().to_string());
             let options = Options {
@@ -273,6 +273,322 @@ fn of_two_computers_with_one_name_only_the_chosen_one_has_the_mark() {
     assert_eq!(b.all("[role=menuitemradio][aria-checked=true]").len(), 1);
 }
 
+/// The computer is chosen by itself, in the line of the box, with a press or with the keys. The list of models is then that
+/// of this one, and says no computer's name. Once a session has begun it is a word.
+#[test]
+fn a_press_on_the_computer_chooses_another_one_and_the_models_are_those() {
+    let book = MemoryLookup::new();
+    let mut a = screen("Desk", &book);
+    let (mut b, road) = joined(&mut a, &book);
+    b.until("the question", |s| !s.all("#yes-no").is_empty());
+    b.press("#yes-no");
+    b.run(400.0);
+    b.press("#settings-close");
+    b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
+    b.run(200.0);
+    let thing = b.window.nova.here().unwrap();
+    assert_eq!(b.says(".pane.on .word-computer .fades"), "Laptop");
+    b.press(".pane.on .word-computer");
+    b.run(300.0);
+    let lines = b.each("[role=menuitemradio]");
+    assert_eq!(lines, ["Laptop", "Desk"], "{}", b.text());
+    // The list stands under the box and covers none of its buttons.
+    let (menu, of) = (b.rect(b.one(".pop:not(.closing)")), b.rect(b.one(".pane.on .box")));
+    assert!((menu[1] - of[1] - of[3] - 8.0).abs() < 1.0, "{menu:?} under {of:?}");
+    // Each has its sign before its name, and the one that is chosen the tick at the other end.
+    assert_eq!(b.all(".pop:not(.closing) .mi-lead .ico").len(), 3, "two computers, and what adds one");
+    for (n, line) in b.all("[role=menuitemradio]").into_iter().enumerate() {
+        let [x, _, w, _] = b.rect(line);
+        let sign = b.rect(b.part(line, ".mi-lead .ico"));
+        assert!(sign[0] - x < 14.0 && sign[2] > 10.0, "{sign:?} in {x}");
+        let tick = b.window.ui.query_all_in(line, ".mi-ck .ico").unwrap();
+        let tick: Vec<_> = tick.into_iter().map(|it| b.rect(it)).filter(|it| it[2] > 0.0).collect();
+        assert_eq!(tick.len(), usize::from(n == 0), "{tick:?}");
+        assert!(tick.iter().all(|it| x + w - it[0] - it[2] < 14.0), "{tick:?} in {x} {w}");
+    }
+    // With the keys, as in every menu.
+    b.key(Key::Down, Modifiers::default());
+    if b.each("[role=menuitemradio].on, [role=menuitemradio].hi, [role=menuitemradio]:focus") == ["Laptop"] {
+        b.key(Key::Down, Modifiers::default());
+    }
+    enter(&mut b);
+    b.until("the other one", |s| s.window.nova.desk.computer_for(thing).unwrap().road == Some(&*road));
+    b.run(200.0);
+    assert_eq!(b.says(".pane.on .word-computer .fades"), "Desk");
+    b.until("who answers there", |s| !s.all(".pane.on .box .model").is_empty());
+    b.press(".pane.on .box .model");
+    b.run(500.0);
+    let list = b.says(".models");
+    assert!(!list.contains("Desk") && !list.contains("Laptop"), "{list}");
+    b.key(Key::Escape, Modifiers::default());
+    b.run(300.0);
+    b.press(".pane.on textarea");
+    b.say("say Hello");
+    b.until("an answer", |s| s.says(".pane.on .answer").contains("Hello"));
+    assert!(b.all(".pane.on .word-computer").is_empty(), "it stays where it began");
+}
+
+/// What each model did, so that the chart stands beside the list.
+fn measured(data: &std::path::Path) {
+    std::fs::create_dir_all(data.join("window")).unwrap();
+    let table = include_bytes!("../../../crates/nova-desk/tests/synthetic-comparison.csv");
+    std::fs::write(data.join("window/intelligence.csv"), table).unwrap();
+}
+
+/// "Chart always stays." The list went from wide to narrow when one chose a computer whose models nobody measured.
+#[test]
+fn decided_the_chart_stays_beside_the_models_of_every_computer() {
+    let book = MemoryLookup::new();
+    let agents = |model: &str| {
+        let one = serde_json::json!([{"name": "claude", "label": "Claude Code", "version": "1.0.0", "signed_in": true,
+            "models": [{"name": model, "efforts": ["low", "high"]}]}]);
+        move |data: &std::path::Path| {
+            measured(data);
+            std::fs::write(data.join("agents.json"), one.to_string()).unwrap();
+        }
+    };
+    let mut a = screen_with("Desk", &book, agents("Unknown 1"));
+    let mut b = screen_with("Laptop", &book, agents("Opus 5.6"));
+    let (link, digits) = shown(&mut a);
+    joins_with(&mut b, &link, &digits);
+    b.until("the other computer", |s| s.window.nova.desk.own_computers().len() == 2);
+    b.until("the question", |s| !s.all("#yes-no").is_empty());
+    b.press("#yes-no");
+    b.run(400.0);
+    b.press("#settings-close");
+    b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
+    let there = b.window.nova.desk.own_computers().into_iter().find(|it| it.1.name == "Desk").unwrap().0;
+    b.until("its agents", |s| s.window.nova.desk.agents_at(there).is_some_and(|all| !all.is_empty()));
+    b.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    b.run(400.0);
+    let thing = b.window.nova.here().unwrap();
+    let mut stood = vec![];
+    for (computer, dots) in [(0, 1), (there, 0)] {
+        b.window.nova.act(|d| d.choose_computer(thing, computer));
+        b.run(300.0);
+        b.press(".pane.on .box .model");
+        b.run(500.0);
+        assert_eq!((b.all(".chart").len(), b.all(".chart-dot").len()), (1, dots), "{}", b.says(".models"));
+        assert_eq!(b.says(".chart-none"), if dots == 0 { "No numbers for these models" } else { "" });
+        let sheet = b.rect(b.one(".models"));
+        stood.push((sheet[0], sheet[2]));
+        b.key(Key::Escape, Modifiers::default());
+        b.run(300.0);
+    }
+    assert_eq!(stood[0], stood[1], "the sheet is another one");
+}
+
+/// "Give them one word, one name. So it's easy to say." One stands on a desk and the other one is a laptop: at the box and in
+/// the list each has its own sign and its word, and the whole name is under the pointer.
+#[test]
+fn decided_a_computer_has_its_own_sign_and_one_word() {
+    let book = MemoryLookup::new();
+    let mut a = screen_with("Mac Studio", &book, |data| std::fs::write(data.join("stands"), "").unwrap());
+    let (mut b, _) = joined(&mut a, &book);
+    b.until("the question", |s| !s.all("#yes-no").is_empty());
+    b.press("#yes-no");
+    b.run(400.0);
+    b.press("#settings-close");
+    b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
+    b.run(200.0);
+    let signs = |s: &Screen, what: &str| {
+        let is = |root| stencil_icons::IconHandle { root }.current(&s.window.ui);
+        s.all(what).into_iter().map(is).collect::<Vec<_>>()
+    };
+    let (laptop, stands) = (Some(Icon::Laptop.any()), Some(Icon::Monitor.any()));
+    assert_eq!(signs(&b, ".pane.on .word-computer > svg"), [laptop]);
+    b.press(".pane.on .word-computer");
+    b.run(300.0);
+    assert_eq!(signs(&b, "[role=menuitemradio] .mi-lead svg"), [laptop, stands]);
+    assert_eq!(b.each("[role=menuitemradio]"), ["Laptop", "Studio"]);
+    b.press_with(b.all("[role=menuitemradio]")[1], stencil_ui::PointerButton::Primary);
+    b.run(300.0);
+    assert_eq!(signs(&b, ".pane.on .word-computer > svg"), [stands]);
+    let button = b.one(".pane.on .word-computer");
+    let whole = b.window.ui.attr(button, "title").and_then(|it| Some(it.text()?.into_owned()));
+    assert_eq!((b.says(".pane.on .word-computer .fades").as_str(), whole.as_deref()), ("Studio", Some("Mac Studio")));
+}
+
+/// "Give them one word, one name. So it's easy to say." That holds wherever one is named: nobody reads or hears its whole name,
+/// which is for a tooltip.
+#[test]
+fn decided_a_computer_is_one_word_wherever_it_is_named() {
+    use crate::control::List;
+    let spots = |s: &Screen, wher: &str| {
+        let said = |name: &str| {
+            let all = s.all(&format!("[{name}]")).into_iter();
+            all.filter_map(|it| Some(s.window.ui.attr(it, name)?.text()?.into_owned())).collect::<Vec<_>>()
+        };
+        let all = [vec![s.text()], said("aria-label"), said("placeholder")].concat();
+        let whole: Vec<_> = all.iter().filter(|it| it.contains("Mac Studio") || it.contains("MacBook Pro")).collect();
+        assert!(whole.is_empty(), "{wher}: {whole:?}");
+        all.iter().filter(|it| it.contains("Studio")).count()
+    };
+    let named = |s: &Screen, wher: &str| assert!(spots(s, wher) > 0, "{wher} does not name it: {}", s.text());
+    let book = MemoryLookup::new();
+    let mut a = screen_with("Mac Studio", &book, |data| std::fs::write(data.join("stands"), "").unwrap());
+    let shop = tempfile::tempdir().unwrap();
+    let shop = nova_model::files::real(shop.path()).unwrap().join("shop");
+    std::fs::create_dir_all(&shop).unwrap();
+    a.window.nova.act(|d| d.make_project(0, "shop", Some(shop.to_string_lossy().into_owned())));
+    a.say("say Written there");
+    a.until("the answer", |s| s.says(".answer").contains("Written there"));
+    let there = a.window.nova.here().unwrap();
+
+    let mut b = screen_with("MacBook Pro", &book, |_| ());
+    let (link, digits) = shown(&mut a);
+    joins_with(&mut b, &link, &digits);
+    b.until("the question", |s| !s.all("#yes-no").is_empty());
+    named(&b, "the question whether it may");
+    b.press("#yes-no");
+    b.until("its session", |s| s.window.nova.desk.thing(there).is_some());
+    b.run(400.0);
+    named(&b, "the connections");
+    for list in [List::General, List::Connected, List::Keys, List::Nova, List::Inbox] {
+        crate::control::open(&mut b.window.nova, list);
+        b.run(400.0);
+        if !b.all("#may-each").is_empty() {
+            b.press("#may-each");
+            b.run(300.0);
+            named(&b, "what agents may do on each");
+        }
+        spots(&b, &format!("{list:?}"));
+    }
+    b.window.nova.act(|d| d.go(nova_desk::View::Control));
+    b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
+    b.run(300.0);
+    named(&b, "the list at the left");
+
+    // A new session, first here and then there.
+    b.press("#new-project");
+    b.run(300.0);
+    assert!(b.each(".folder-one").iter().any(|it| it.contains("on Studio")), "{:?}", b.each(".folder-one"));
+    named(&b, "the projects");
+    b.key(Key::Escape, Modifiers::default());
+    b.run(300.0);
+    let thing = b.window.nova.here().unwrap();
+    let far = b.window.nova.desk.own_computers().into_iter().find(|it| it.1.name == "Studio").unwrap().0;
+    b.press(".pane.on .word-computer");
+    b.run(300.0);
+    named(&b, "the computers");
+    b.key(Key::Escape, Modifiers::default());
+    b.window.nova.act(|d| d.choose_computer(thing, far));
+    b.run(300.0);
+    b.press("#new-project");
+    b.run(300.0);
+    assert_eq!(b.says(".folders-system .folder-name"), "Folders on Studio");
+    b.press(".folders-system .folder-one");
+    b.until("its folders", |s| !s.all("#elsewhere-take").is_empty());
+    assert!(b.text().contains("A folder on Studio"), "{}", b.text());
+    named(&b, "its folders");
+    b.key(Key::Escape, Modifiers::default());
+    b.run(300.0);
+
+    b.window.nova.act(|d| d.run(nova_desk::Command::Find));
+    b.run(300.0);
+    b.types("shop");
+    b.until("the project", |s| s.text().contains("New session in shop"));
+    named(&b, "what one finds");
+    b.key(Key::Escape, Modifiers::default());
+    b.run(300.0);
+
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(there)));
+    b.until("its talk", |s| s.says(".pane.on .answer").contains("Written there"));
+    named(&b, "its session");
+    // It goes away, and what is said waits for it.
+    let road = b.window.nova.desk.computer_for(there).unwrap().road.unwrap().to_owned();
+    b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
+    b.window.nova.focus_box();
+    b.run(100.0);
+    b.types("And then?");
+    b.key(Key::Enter, Modifiers::default());
+    b.until("that it waits", |s| s.text().contains("Goes out when Studio is back"));
+    assert_eq!(b.says(".foot-away"), "Studio is away. Your words wait here");
+    named(&b, "one that is away");
+    crate::control::open(&mut b.window.nova, List::Connected);
+    b.run(400.0);
+    named(&b, "the connections while it is away");
+    // Its whole name is there for whoever wants it.
+    let row = b.one(".plug-row[id^=\"computer-\"]");
+    assert_eq!(b.window.ui.attr(row, "title").unwrap().text().unwrap(), "Mac Studio");
+}
+
+/// To be looked at: `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "leaves pictures for somebody to look at"]
+fn pictures_of_two_computers_and_their_models() {
+    let book = MemoryLookup::new();
+    let agents = |change: fn(&mut serde_json::Value)| {
+        let all = crate::talk::models_tests::agents(change).to_string();
+        move |data: &std::path::Path| {
+            std::fs::write(data.join("absent"), "").unwrap();
+            std::fs::write(data.join("agents.json"), all).unwrap();
+            measured(data);
+        }
+    };
+    let mut a = screen_with("Mac Studio", &book, |data| {
+        agents(|_| ())(data);
+        std::fs::write(data.join("stands"), "").unwrap();
+    });
+    let mut b = screen_with("MacBook Pro", &book, agents(|_| ()));
+    let (link, digits) = shown(&mut a);
+    joins_with(&mut b, &link, &digits);
+    b.until("the other computer", |s| s.window.nova.desk.own_computers().len() == 2);
+    b.until("the question", |s| !s.all("#yes-no").is_empty());
+    b.press("#yes-no");
+    b.run(400.0);
+    b.press("#settings-close");
+    b.window.nova.act(|d| _ = d.set("frame", "gray"));
+    b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
+    let there = b.window.nova.desk.own_computers().into_iter().find(|it| it.1.name == "Studio").unwrap().0;
+    b.until("its agents", |s| s.window.nova.desk.agents_at(there).is_some_and(|all| all.len() > 5));
+    let looks = |b: &mut Screen, name: &str| {
+        for (wide, high) in [(1440.0, 900.0), (480.0, 900.0)] {
+            b.window.ui.set_viewport(wide, high, 2.0);
+            b.run(400.0);
+            b.shot(&format!("computers-{name}-{wide}"));
+            b.press(".pane.on .word-computer");
+            b.run(400.0);
+            b.shot(&format!("computers-{name}-{wide}-list"));
+            b.key(Key::Escape, Modifiers::default());
+            b.run(300.0);
+            b.press(".pane.on .box .model");
+            b.run(500.0);
+            b.shot(&format!("computers-{name}-{wide}-models"));
+            let omp = b.window.nova.desk.choosing().unwrap().providers.iter().position(|it| it.agent == "omp").unwrap();
+            b.window.nova.act(|d| d.open_provider(omp));
+            b.run(500.0);
+            b.shot(&format!("computers-{name}-{wide}-open"));
+            b.press(".models-more");
+            b.run(500.0);
+            b.shot(&format!("computers-{name}-{wide}-more"));
+            b.key(Key::Escape, Modifiers::default());
+            b.run(300.0);
+        }
+    };
+    looks(&mut b, "here");
+    let thing = b.window.nova.here().unwrap();
+    b.window.nova.act(|d| d.choose_computer(thing, there));
+    b.run(400.0);
+    looks(&mut b, "there");
+    drop(a);
+    // The line itself finds that out only after a while.
+    let road = b
+        .window
+        .nova
+        .desk
+        .own_computers()
+        .into_iter()
+        .find_map(|it| it.1.road.map(str::to_owned).filter(|_| it.0 == there))
+        .unwrap();
+    b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
+    b.until("it is away", |s| s.window.nova.desk.rests(there).is_some());
+    b.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    b.press(".pane.on .word-computer");
+    b.run(400.0);
+    b.shot("computers-away-list");
+}
+
 #[test]
 fn a_session_begins_in_any_folder_of_the_other_computer() {
     let book = MemoryLookup::new();
@@ -290,15 +606,17 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
     let at = b.window.nova.desk.own_computers().iter().find(|(_, it)| it.road == Some(&*road)).unwrap().0;
     b.window.nova.act(|d| d.choose_computer(thing, at));
     b.run(64.0);
-    // With two the box says which one it is, and in a narrow pane its sign does.
+    // With two the box says which one it is.
     let computer = |b: &mut Screen, wide: f32| {
         b.window.ui.set_viewport(wide, 900.0, 1.0);
         b.run(300.0);
         let (button, name) = (b.one(".box .word-computer"), b.one(".box .word-computer .fades"));
         assert_eq!(b.window.ui.attr(button, "title").unwrap().text().unwrap(), "Desk");
+        assert_eq!(b.window.ui.text_content(name), "Desk");
         (b.rect(button)[2] > 0.0, b.rect(name)[2] > 0.0)
     };
-    assert_eq!([600.0, 1440.0].map(|wide| computer(&mut b, wide)), [(true, false), (true, true)]);
+    // The models are those of this computer, so its name is there in every room.
+    assert_eq!([600.0, 1440.0].map(|wide| computer(&mut b, wide)), [(true, true); 2]);
     b.press("#new-project");
     // A folder of the computer one sits at is nothing to the other one.
     let own = tempfile::tempdir().unwrap();
@@ -323,7 +641,7 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
     b.press("#elsewhere-take");
     b.run(64.0);
     let paper = b.window.nova.desk.paper(thing);
-    assert_eq!((paper.project, paper.computer), (Some("shop"), Some("Desk")));
+    assert_eq!((paper.project, paper.computer.as_deref()), (Some("shop"), Some("Desk")));
     let shell = Some(if cfg!(windows) { "cmd" } else { "/bin/sh" }.into());
     b.window.nova.act(|d| d.start(thing, nova_model::Kind::Terminal { shell }, "Shop"));
     b.until("the terminal says where it is", |s| s.says(".pane-head h2").ends_with("/Work/shop on Desk"));

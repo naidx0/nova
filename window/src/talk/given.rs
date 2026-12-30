@@ -87,11 +87,8 @@ fn coming(nova: &Nova, thing: ThingId) -> usize {
 
 /// An agent on another computer would look for them there, so there they go first.
 fn lands(nova: &mut Nova, thing: ThingId, all: Vec<PathBuf>) {
-    let far = nova
-        .desk
-        .computer_for(thing)
-        .filter(|_| nova.desk.is_far(thing))
-        .map(|it| (it.name.to_owned(), it.reach != Reach::Away));
+    let far =
+        nova.desk.computer_for(thing).filter(|_| nova.desk.is_far(thing)).map(|it| (it.name, it.reach != Reach::Away));
     match far {
         None => {
             let mut files = nova.desk.paper(thing).files.to_vec();

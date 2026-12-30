@@ -73,8 +73,8 @@ impl Desk {
 
     /// The computers that could not be asked, in words. Of these only names and last lines are found.
     pub fn not_searched(&self) -> Option<String> {
-        let away = self.hosts.iter().filter(|h| h.reach == Reach::Away && h.id.is_some());
-        words::not_searched(&away.map(|h| &*h.name).collect::<Vec<_>>())
+        let away = |h: &usize| self.hosts[*h].reach == Reach::Away && self.hosts[*h].id.is_some();
+        words::not_searched((0..self.hosts.len()).filter(away).map(|h| self.one_word(h)).collect())
     }
 
     /// Asks a computer when it is here and has nothing else to look for.

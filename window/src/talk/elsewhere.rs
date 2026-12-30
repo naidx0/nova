@@ -34,7 +34,7 @@ pub fn open(nova: &mut Nova, thing: ThingId) -> bool {
     let all = nova.desk.own_computers();
     let Some((computer, road, name)) = all.into_iter().find_map(|(at, it)| {
         let road = it.road.filter(|road| Some(*road) == far.as_deref())?;
-        Some((at, road.to_owned(), it.name.to_owned()))
+        Some((at, road.to_owned(), it.name))
     }) else {
         return false;
     };

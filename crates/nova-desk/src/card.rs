@@ -585,7 +585,7 @@ impl Desk {
             all.push(Goes { before: "Next by itself, in ".into(), time: Some(at), behind: format!(": {what}.") });
         }
         let away = self.own_computers().into_iter().filter(|(_, it)| it.reach != crate::Reach::Here);
-        all.extend(words::are_away(away.map(|(_, it)| it.name.to_owned()).collect()).map(Goes::plain));
+        all.extend(words::are_away(away.map(|(_, it)| it.name).collect()).map(Goes::plain));
         all
     }
 }

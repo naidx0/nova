@@ -1366,8 +1366,8 @@ pub fn effort(id: &str) -> String {
 }
 
 /// Of these computers only names and last lines are found.
-pub fn not_searched(away: &[&str]) -> Option<String> {
-    let away = are_away(away.iter().map(|it| (*it).into()).collect())?;
+pub fn not_searched(away: Vec<String>) -> Option<String> {
+    let away = are_away(away)?;
     Some(format!("{away} Only names and last lines from there are searched."))
 }
 

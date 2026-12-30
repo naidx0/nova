@@ -280,7 +280,7 @@ pub struct Paper<'a> {
     pub project: Option<&'a str>,
     /// The computer it is on, or a new one would be, when there are several; and whether that is away, so that what is
     /// sent waits.
-    pub computer: Option<&'a str>,
+    pub computer: Option<String>,
     pub away: bool,
     pub model: String,
     pub effort: String,
@@ -391,11 +391,6 @@ impl Host {
     /// It lets this window into one thread only, so it has no main agent for it.
     pub fn room(&self) -> bool {
         self.nova.is_some_and(|nova| nova.0.is_nil())
-    }
-
-    /// Who has to come back before anything goes on there.
-    pub fn called(&self) -> &str {
-        if self.road.as_deref() == Some(HERE) { words::ENGINE } else { &self.name }
     }
 
     /// All that is there is known. A list from last time, or from before a break, is not enough.
@@ -3028,8 +3023,11 @@ impl Desk {
     pub fn gone_from(&self, thing: ThingId) -> Option<(String, Ms)> {
         let h = self.host_of(thing.0).filter(|h| self.away(*h))?;
         let it = &self.hosts[h];
-        let says =
-            if it.road.as_deref() == Some(HERE) { words::ENGINE_AWAY.into() } else { format!("{} is away", it.name) };
+        let says = if it.road.as_deref() == Some(HERE) {
+            words::ENGINE_AWAY.into()
+        } else {
+            format!("{} is away", self.one_word(h))
+        };
         Some((says, it.seen))
     }
 

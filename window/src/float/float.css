@@ -42,6 +42,8 @@ body > .pop.closing .mi.chosen { animation: none; }
 .pop .mi-sec { font: var(--interface); }
 /* A line has a picture or a tick in the one place before its words. */
 .pop .mi > .mi-ck:has(+ .mi-lead:not(:empty)), .pop .mi > .mi-ck + .mi-lead:empty { display: none; }
+/* One of several that has a sign of its own: that stands before its name, and the tick at the right end. */
+.pop .mi[role="menuitemradio"] > .mi-ck:has(+ .mi-lead:not(:empty)) { display: flex; order: 1; margin: 0 -4px 0 auto; }
 /* A line with a picture of what it brings. */
 .pop-shot { display: block; width: 56px; height: 40px; }
 .pop .mi:has(.pop-shot) { height: 48px; gap: 12px; }

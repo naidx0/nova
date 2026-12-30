@@ -147,7 +147,7 @@ impl Desk {
     pub fn numbers_of(&self, thing: ThingId) -> Vec<Number> {
         let mut all: Vec<Number> = vec![];
         if let Some(it) = self.computer_at(self.road_of(thing).unwrap_or(HERE)).filter(|it| !it.name.is_empty()) {
-            all.push(plain(Fact::Computers, "computers", it.name.into(), format!("Runs on {}", it.name)));
+            all.push(plain(Fact::Computers, "computers", it.name.clone(), format!("Runs on {}", it.name)));
         }
         let Some(row) = self.thing(thing) else { return all };
         if let Some(folder) = self.entry(thing).map(|it| it.project).filter(|it| *it != words::NO_PROJECT) {

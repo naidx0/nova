@@ -103,7 +103,7 @@ fn stays(path: &str) -> bool {
 fn file(nova: &Nova, thing: ThingId, typed: &str) -> Option<Hit> {
     let project = nova.desk.project(nova.desk.project_of(thing)?)?;
     let here = nova.desk.computer_at(HERE)?;
-    if !typed.contains(['.', '/']) || !stays(typed) || project.computer.is_some_and(|it| it != here.name) {
+    if !typed.contains(['.', '/']) || !stays(typed) || project.computer.as_ref().is_some_and(|it| *it != here.name) {
         return None;
     }
     let there = Path::new(project.folder?).join(typed);

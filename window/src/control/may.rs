@@ -59,7 +59,7 @@ fn three(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let d = &nova.desk;
     let all: Vec<_> =
-        d.own_computers().into_iter().filter_map(|(at, it)| Some((at, it.name.to_owned(), d.rights_at(at)?))).collect();
+        d.own_computers().into_iter().filter_map(|(at, it)| Some((at, it.name, d.rights_at(at)?))).collect();
     let each = all.len() > 1 && (nova.see::<Each>().0 || d.rights_everywhere().is_none());
     let lasting: Vec<_> = d.lasting().into_iter().map(|(at, it)| (at, it.clone())).collect();
     let late = d.as_begun();

@@ -58,7 +58,7 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
     assert!(!facts.is_empty() && !s.says(".about").contains("MacBook"), "{facts:?}");
     s.window.nova.act(|d| d.show_lines(Lines::One));
     s.run(100.0);
-    assert_eq!(s.each(".about-says")[..2], ["No project", "MacBook Pro"]);
+    assert_eq!(s.each(".about-says")[..2], ["No project", "MacBook"]);
     s.window.nova.act(|d| d.show_lines(Lines::Two));
     s.run(100.0);
     assert_eq!((s.says(".about-facts"), s.all(".about-sign .ico").len()), (facts.concat(), facts.len()));
@@ -1306,7 +1306,7 @@ fn a_tile_says_who_it_is_soon_and_settings_make_it_slim_and_whole() {
     assert!(s.all("#about").is_empty(), "not while it only passes");
     s.run(200.0);
     assert!(!s.says(".about-name").is_empty() && named.starts_with(&s.says(".about-name")), "{named}");
-    assert_eq!(s.each(".about-says")[..2], ["No project", "MacBook Pro"], "what a tile leaves out");
+    assert_eq!(s.each(".about-says")[..2], ["No project", "MacBook"], "what a tile leaves out");
     let card = s.rect(s.one("#about"));
     assert!(card[0] >= crate::panes::SLIM, "beside the tiles: {card:?}");
     s.press_with(tile, PointerButton::Secondary);
@@ -1916,16 +1916,16 @@ fn every_session_says_where_it_runs_in_one_column_and_all_words_begin_at_one_pla
         assert_eq!(s.window.ui.query_all_in(far, ".ico").unwrap().len(), 1);
         *seen.entry(s.window.ui.text_content(far)).or_insert(0) += 1;
     }
-    assert_eq!(seen, [("MacBook".into(), 15), ("PC".into(), 15)].into());
-    // Whoever hears it gets the whole name.
+    assert_eq!(seen, [("MacBook".into(), 15), ("Desktop".into(), 15)].into());
+    // Whoever hears it gets the same word: a computer has one name everywhere.
     let heard: Vec<_> = s
         .all(".session .what")
         .into_iter()
         .filter_map(|it| s.window.ui.attr(it, "aria-label").and_then(|it| it.text()).map(|it| it.into_owned()))
         .collect();
     assert!(
-        heard.iter().filter(|it| it.contains("DESKTOP-4Q7RT21")).count() == 15
-            && heard.iter().filter(|it| it.contains("MacBook Pro")).count() == 15
+        heard.iter().filter(|it| it.contains("Desktop")).count() == 15
+            && heard.iter().filter(|it| it.contains("MacBook")).count() == 15
     );
 }
 
@@ -1938,9 +1938,9 @@ fn pictures_of_a_calm_list() {
     for link in [nova_desk::HERE, "office"] {
         s.window.nova.act(|d| {
             let host =
-                d.things().find(|it| it.is_thread() && (d.entry(it.id).unwrap().on == "PC") == (link == "office"));
-            let Some(host) = host.map(|it| d.entry(it.id).unwrap().on.to_owned()) else { return };
-            let its = d.things().filter(|it| it.is_thread() && d.entry(it.id).unwrap().on == host);
+                d.things().find(|it| it.is_thread() && (d.entry(it.id).unwrap().nick == "PC") == (link == "office"));
+            let Some(host) = host.map(|it| d.entry(it.id).unwrap().nick) else { return };
+            let its = d.things().filter(|it| it.is_thread() && d.entry(it.id).unwrap().nick == host);
             let rows: Vec<_> = its
                 .cloned()
                 .map(|mut it| {

@@ -8,7 +8,7 @@ use nova_model::health::{Span, Used};
 use nova_model::servers::{Login, Reach, Works};
 use nova_model::{DoAccount, Down, Kind, Pick, Row, Server, ServerId, Thing, ThingId, Workspace, WorkspaceId};
 use serde_json::json;
-use stencil_ui::{Key, Modifiers, NodeId};
+use stencil_ui::{Key, Modifiers, NodeId, PointerButton};
 
 use crate::crowd::elsewhere;
 use crate::tests::Screen;
@@ -246,6 +246,14 @@ fn thirty_models_begin_with_the_ones_i_use_and_each_stands_once() {
     s.until("a model", |s| !s.all(".model").is_empty());
     s.press(".model");
     s.run(400.0);
+    // Those used last are on top, so none is open before one asks for it.
+    assert!(s.all(".models-its").is_empty());
+    s.press_with(s.all(".models-provider .models-opens")[0], PointerButton::Primary);
+    s.run(400.0);
+    for _ in 0..4 {
+        s.key(Key::Up, Modifiers::default());
+    }
+    s.run(100.0);
     let c = s.window.nova.desk.choosing().unwrap().clone();
     let rows = c.rows();
     // On top the one in use and those used last, each with its program where another one has the same.
@@ -264,7 +272,7 @@ fn thirty_models_begin_with_the_ones_i_use_and_each_stands_once() {
     assert!(!all.is_empty() && all.iter().all(|i| c.all[*i].agent == "claude"), "only one is open");
 
     // With the keys from the first to the last, and none moves when another is chosen.
-    let steps = rows.iter().filter(|it| matches!(it, InList::Last(_) | InList::Model(_) | InList::Provider(_)));
+    let steps = rows.iter().filter(|it| !matches!(it, InList::Head(_)));
     let mut lit = vec![];
     for _ in steps.clone() {
         lit.push(s.window.nova.desk.choosing().unwrap().at().unwrap());

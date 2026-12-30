@@ -802,16 +802,19 @@ fn at_work(desk: &Desk, id: ThingId) -> Option<(nova_model::Ms, String, &'static
 /// The models, as far as the list of them is open.
 fn choosing(desk: &Desk) -> Option<Value> {
     let it = desk.choosing().filter(|it| desk.front().thing() == Some(it.thing))?;
+    let alike = it.alike();
     let row = |row| match row {
         InList::Head(group) => json!({"head":it.head(group)}),
-        InList::Computer(at) => json!({"head":it.computer(at)}),
         // The page opens it as it does a line of older ones.
         InList::Provider(n) if it.providers[n].usable => {
             json!({"group":it.group_of_provider(n), "more":it.providers[n].named(), "open":it.is_open(n)})
         }
         InList::Provider(n) => json!({"head":format!("{}, {}", it.providers[n].label, it.providers[n].says)}),
         InList::Last(n) => json!({"n":n, "name":it.all[n].name, "title":it.title_alone(n), "on":it.chosen == Some(n)}),
-        InList::Model(n) => json!({"n":n, "name":it.all[n].name, "title":it.title(n), "on":it.chosen == Some(n)}),
+        InList::Model(n) => {
+            let title = if alike.contains(&n) { &*it.all[n].name } else { it.title(n) };
+            json!({"n":n, "name":it.all[n].name, "title":title, "on":it.chosen == Some(n)})
+        }
         InList::More(group) => json!({"group":group, "more":it.more(group), "open":it.is_unfolded(group)}),
     };
     let efforts: Vec<_> = it.efforts().iter().map(|it| words::effort(it)).collect();
@@ -827,9 +830,9 @@ fn places(desk: &Desk) -> Option<Value> {
     let (paper, all) = (desk.paper(thread), desk.own_computers());
     let one = |it: &nova_desk::Project| json!({"id":it.id, "name":it.name, "computer":it.computer, "folder":it.folder.map(words::short_path)});
     Some(
-        json!({"project":paper.project.unwrap_or(words::NO_PROJECT), "computer":paper.computer.or(all.first().map(|it| it.1.name)),
+        json!({"project":paper.project.unwrap_or(words::NO_PROJECT), "computer":paper.computer.or(all.first().map(|it| it.1.name.clone())),
         "projects":desk.projects().iter().map(one).collect::<Vec<_>>(),
-        "computers":all.iter().map(|(n, it)| (n, it.name, &it.words, (it.reach == Reach::Away && it.words == words::AWAY).then_some(it.seen))).collect::<Vec<_>>()}),
+        "computers":all.iter().map(|(n, it)| (n, &it.name, &it.words, (it.reach == Reach::Away && it.words == words::AWAY).then_some(it.seen))).collect::<Vec<_>>()}),
     )
 }
 
@@ -901,7 +904,7 @@ pub fn view(desk: &Desk) -> Value {
         })
         .collect();
     json!({
-        "computer":computers.first().map(|c|c.name), "status":computers.first().map(|c|&c.words),
+        "computer":computers.first().map(|c|&c.name), "status":computers.first().map(|c|&c.words),
         "owner":owner, "room":room, "people":people, "guest":guest,
         "unsent":guest && current.is_some_and(|id|unsent(desk,id)),
         "model":current.filter(|id|owner && !inside(desk, *id)).map(|id| desk.pick_words(id)),

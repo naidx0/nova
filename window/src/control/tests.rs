@@ -1411,7 +1411,7 @@ fn what_nova_works_with_says_how_it_stands_and_no_row_moves_while_it_shows() {
         "Codex, not signed in, needs you",
         "Pretend, signed in",
         "Claude Code, 2.1.290, 2.1.358 is there",
-        "MacBook Pro",
+        "MacBook",
     ];
     assert_eq!(rows(&s), all, "what needs the person stands on top of its kind");
     assert_eq!(s.each(".plug-head"), ["Services", "Agents", "Computers", "Add a service"]);

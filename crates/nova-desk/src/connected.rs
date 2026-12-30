@@ -290,7 +290,7 @@ impl Connected {
                 let (about, does) = if gone { ("its engine is not answering", Some(LOOK)) } else { (about, does) };
                 let bad =
                     gone || it.is_some() || breaks.is_some() || self.starts == Some(false) && !self.phones.is_empty();
-                stands(d.computer_at(HERE).map_or(words::THIS_COMPUTER, |it| it.name), (bad, false), about, does)
+                stands(d.computer_at(HERE).map_or(words::THIS_COMPUTER.into(), |it| it.name), (bad, false), about, does)
             }
             Row::Computer(at) => of_computer(d, at, row),
             Row::Way => stands("The way to your phone", BAD, "the relay cannot be reached", Some(LOOK)),

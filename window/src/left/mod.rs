@@ -652,7 +652,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let project = Some(entry.project).filter(|it| !said && *it != words::NO_PROJECT);
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
     let before = marks::listed(&[entry.name, state, waits.map_or("", |it| it.short), does]);
-    let behind = marks::listed(&[&helpers, entry.project, entry.on, stays, &with]);
+    let behind = marks::listed(&[&helpers, entry.project, &entry.nick, stays, &with]);
     // The same as the row: how long it works, when its computer was seen last, or when something came.
     let (then, since) = (entry.since.or(entry.seen).unwrap_or(entry.touched), entry.since.is_some());
     let away = entry.seen.is_some();
