@@ -1921,6 +1921,8 @@ impl Worker {
                     }
                     let says_left = agent.says_what_it_left();
                     let agent = pick.agent.clone();
+                    // Taken back while it started counts as before it: nobody has asked it anything yet.
+                    let taken_back = host.write(Keep::Soon, |w| self::taken_back(w, self.thing)).unwrap_or(taken_back);
                     self.live = Some(Live {
                         session,
                         agent,
