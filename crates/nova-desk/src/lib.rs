@@ -791,7 +791,7 @@ impl Desk {
         let mut lines = text.lines().filter(|l| !l.is_empty());
         let Some(last) = lines.next().and_then(|l| serde_json::from_str::<Last>(l).ok()) else { return false };
         let h = self.hosts.len();
-        self.rows.reserve(bytes.len() / 400);
+        self.rows.reserve(text.lines().count());
         // With a row this version cannot read, the list has to come whole again.
         let mut since = last.since;
         for line in lines {
