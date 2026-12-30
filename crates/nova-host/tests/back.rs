@@ -189,6 +189,25 @@ async fn after_a_sleep_one_with_something_running_stays() {
     }
 }
 
+/// One that says nothing, and nobody slept. For two minutes it said that it waits for the model.
+#[tokio::test]
+async fn one_that_does_not_answer_is_said_with_how_long_nova_waits() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(folder.path(), &[&a], Limits { start: ms(6_000), ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+    w.say(thing, "I am back").await;
+    let Tell::Say { key, .. } = p.hear().await else { panic!("no message") };
+    w.until("why it takes so long", |w| w.thing(thing).line == "a does not answer yet. Nova waits 6 seconds").await;
+    // It does after all.
+    p.tell(Event::Began(Some(key.clone()))).await;
+    w.until("the line is gone", |w| !w.thing(thing).line.contains("answer yet")).await;
+    p.words(&key, "Here.").await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+}
+
 /// How the row of one stands that waits for its plan.
 fn stands_until(w: &Window, thing: ThingId, until: Ms) -> bool {
     let it = w.thing(thing);
