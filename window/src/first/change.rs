@@ -1,11 +1,11 @@
 //! The program of an agent keeps one sign-in, and another one is to take its place: it signs out and in by itself, behind one
-//! question that says how that ended. Its terminal is seen only by who wants to see it, or where its program asks in there.
-//! Which programs are so, their drivers say: they have no further account, and a command to sign out.
+//! question that says how that ended. Its terminal is seen only by who wants to see it. Which programs are so, their drivers
+//! say: they have no further account, and a command to sign out.
 
 use std::rc::Rc;
 
 use nova_desk::connected::here;
-use nova_desk::first::{did_not_sign_in, did_not_sign_out, went_wrong};
+use nova_desk::first::{did_not_sign_in, did_not_sign_out};
 use nova_desk::{View, known};
 use nova_model::health::Part;
 use nova_model::{ActId, AgentInfo, ThingId};
@@ -81,32 +81,8 @@ fn is_asked(nova: &Nova) -> bool {
     nova.see::<Changes>().asked.is_some_and(|id| nova.asks_or_does(id))
 }
 
-/// One change at a time: its terminal is shown, or the person hears whose it is.
-fn is_on(nova: &mut Nova, at: usize, agent: &str) -> bool {
-    let Some(it) = &nova.see::<Changes>().on else { return false };
-    let (terminal, label) = (it.terminal, it.label.clone());
-    if (it.at, &*it.agent) == (at, agent) {
-        shows(nova, terminal);
-    } else {
-        nova.no_way(marks::agent(agent), format!("{label} changes its account. Finish that first"));
-    }
-    true
-}
-
-/// This sign-in is a part of the change that runs. `then`: the session for whose sake it was pressed.
-pub(super) fn goes_already(nova: &mut Nova, command: &str, then: Option<ThingId>) -> bool {
-    let Some(terminal) = nova.see::<Changes>().on.as_ref().filter(|it| it.into == command).map(|it| it.terminal) else {
-        return false;
-    };
-    if let Some(it) = &mut nova.my::<Changes>().on {
-        it.then = then.or(it.then);
-    }
-    shows(nova, terminal);
-    true
-}
-
 pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, command: &str) {
-    if is_on(nova, at, agent) || is_asked(nova) || !may(nova, at, agent) {
+    if is_asked(nova) || !may(nova, at, agent) {
         return;
     }
     let (agent, command) = (agent.to_owned(), command.to_owned());
@@ -122,10 +98,7 @@ pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, command: &str) {
     let Some(label) = info(nova, at, &agent).map(|it| it.label.clone()) else { return };
     let sign = marks::agent(&agent);
     let does = move |nova: &mut Nova, yes: Yes| {
-        let name = agent.clone();
         let then = move |nova: &mut Nova, how: Result<(), String>| match how {
-            // They pressed Cancel before anything was signed out.
-            Ok(()) if !nova.asks_or_does(yes.id()) => nova.act(|d| d.check(at, Part::Agent(name))),
             Ok(()) => {
                 yes.leaves(nova);
                 go(nova, &command);
@@ -148,8 +121,10 @@ pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, command: &str) {
 
 /// `then`: the session for whose sake it is.
 pub fn asks(nova: &mut Nova, at: usize, agent: &str, then: Option<ThingId>) {
-    if is_on(nova, at, agent) {
-        return;
+    // One is on its way already.
+    if let Some(it) = &nova.see::<Changes>().on {
+        let terminal = it.terminal;
+        return shows(nova, terminal);
     }
     let Some(label) = info(nova, at, agent).map(|it| it.label.clone()) else { return };
     if is_asked(nova) || !may(nova, at, agent) {
@@ -161,7 +136,7 @@ pub fn asks(nova: &mut Nova, at: usize, agent: &str, then: Option<ThingId>) {
         sign: marks::agent(&agent),
         title: format!("Change the account of {label}?"),
         line: format!("The new one takes the place of this one{also}"),
-        yes: control::accounts::CHANGE,
+        yes: "Change",
         does: Box::new(move |nova, yes| begins(nova, (at, agent, label), then, yes)),
         ..Ask::default()
     });
@@ -187,15 +162,7 @@ fn begins(nova: &mut Nova, (at, agent, label): (usize, String, String), then: Op
         // Its terminal is a tab that nobody has to see.
         let front = nova.desk.front();
         let terminal = terminal::under(nova, out, &label);
-        nova.act(|d| {
-            d.under_all(|d| {
-                d.go(front);
-                // It took the place of an empty page.
-                if d.front() == View::Thing(terminal) {
-                    d.new_tab(nova_desk::Strip::Agent);
-                }
-            })
-        });
+        nova.act(|d| d.under_all(|d| d.go(front)));
         let it = Change { at, agent, label, into, yes, terminal, signs_in: false, over: None, seen: false, then };
         nova.my::<Changes>().on = Some(it);
         looks(nova);
@@ -249,19 +216,11 @@ pub(super) fn turn(nova: &mut Nova) {
     let is = info(nova, it.at, &it.agent).and_then(|it| it.signed_in);
     let gone = nova.desk.thing(terminal).is_some_and(|it| it.settled) || !terminal::runs(nova, terminal);
     let over = (gone || terminal::rests(nova, terminal)).then(|| it.over.unwrap_or(clock));
-    // A slow program has not failed while its answer is still to come.
-    let waits = nova.desk.checking(it.at, &Part::Agent(it.agent.clone())) || nova.desk.asks_agents(it.at);
-    let late = over.is_some_and(|at| clock >= at + 2.0 * AGAIN) && !waits;
+    let late = over.is_some_and(|at| clock >= at + 2.0 * AGAIN);
     let left = !it.seen && !nova.asks_or_does(it.yes.id());
     let is_out = over.is_some() && (is == Some(false) || !known::says_nobody(&it.agent));
     if signs_in && over.is_some() && is == Some(true) {
         return ends(nova, None);
-    }
-    // Only a talk says who is in, and none is opened between the two: what it said itself decides.
-    let unsaid = !signs_in && over.is_some() && !known::says_nobody(&it.agent);
-    if unsaid && (gone || went_wrong(&terminal::said(nova, terminal))) {
-        let why = did_not_sign_out(&it.label, &terminal::said(nova, terminal));
-        return ends(nova, Some(why));
     }
     // They pressed Cancel. What signs out is not stopped in the middle, and nobody signs in.
     if left && (signs_in || is_out) {
@@ -295,16 +254,11 @@ pub(super) fn turn(nova: &mut Nova) {
 fn new_one(nova: &mut Nova) {
     let Some(mut it) = nova.my::<Changes>().on.take() else { return };
     (it.signs_in, it.over) = (true, None);
-    let (terminal, into, asks) = (it.terminal, it.into.clone(), known::asks(&it.agent, true));
-    let line = format!("Sign in to {} in your browser", it.label);
-    it.yes.says(nova, &line, (SHOW, Rc::new(move |nova: &mut Nova| shows(nova, terminal))));
+    let (terminal, into) = (it.terminal, it.into.clone());
+    it.yes.says(nova, "Sign in in your browser", (SHOW, Rc::new(move |nova: &mut Nova| shows(nova, terminal))));
     nova.my::<Changes>().on = Some(it);
     looks(nova);
     terminal::then(nova, terminal, into);
-    // It asks there.
-    if asks {
-        shows(nova, terminal);
-    }
 }
 
 /// Its command ends with its terminal, so nobody signs in later in a browser that is still open.
@@ -338,10 +292,6 @@ fn ends(nova: &mut Nova, wrong: Option<String>) {
     // Its models, and what is used of its plan, are those of the new one.
     nova.act(|d| {
         d.look_again();
-        // It stayed in. Of some only a talk says so.
-        if !it.signs_in {
-            d.check(it.at, Part::Agent(it.agent.clone()));
-        }
         if good {
             d.ask_plans();
         }
