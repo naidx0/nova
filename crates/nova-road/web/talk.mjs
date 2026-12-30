@@ -244,6 +244,11 @@ function passed(row, press, thread, open) {
             if (it.cancels) how.append(button("Cancel", () => press("take_back", {thread, item:it.cancels})))
             item.append(how)
         }
+        for (const late of it.late ?? []) {
+            const how = node("small", "under", late.says)
+            how.append(button("Cancel", () => press("take_back", {thread, item:late.cancels})))
+            item.append(how)
+        }
     }
     if (row.out) item.append(node("pre", "out", row.out))
     if (row.note || row.again) item.append(under(row, press, thread))

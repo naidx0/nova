@@ -14,8 +14,8 @@ use crate::{
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
     Answer, Ask, AskId, AskKind, AskState, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER, Item,
-    ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Rev, Rights, Row, RunId, Said, Sent, Soon, Spent, Thing,
-    ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account, says_nothing,
+    ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Rev, Rights, Row, RunId, SHORTENED, Said, Sent, Soon,
+    Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account, says_nothing,
     times::BEAT,
     tools::{NAMED, is_for},
 };
@@ -49,7 +49,6 @@ const LEFT: &str = "The agent's program has ended, and with it what it had left 
 const SHORTENS: &str = "shortens";
 /// Below so many tokens a talk with Nova is not worth shortening: that costs a reading of all of it.
 const WORTH: u64 = 60_000;
-const SHORTENED: &str = "The agent has shortened its memory. Of what stands above it knows only a summary now.";
 
 /// What a person's act asks of a worker, once it is kept.
 pub enum Order {

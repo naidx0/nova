@@ -1,0 +1,208 @@
+//! What sessions write to each other does not break up a talk: one row for each other one, and the work goes on as one.
+
+use nova_model::tools::{Did, What};
+use nova_model::{Body, Call, CallState, Ended, ItemId, Said, Sending, Sent, ThingId, Tool, Who, Why};
+use stencil_ui::PointerButton;
+
+use super::tests::{hears_in, thing};
+use crate::tests::Screen;
+
+const SHORTENED: &str = "The agent has shortened its memory. Of what stands above it knows only a summary now.";
+const PATTERNS: [&str; 3] = [r"apiKey\.resolve|getApiKey|resolveAuth", "getApiKey", r"modelOf\(|\.own\b"];
+
+fn words(text: &str) -> Body {
+    Body::Words { text: text.into(), done: true }
+}
+
+fn thought(text: &str) -> Body {
+    Body::Thought { text: text.into(), took: Some(4_000) }
+}
+
+fn call(tool: Tool, target: &str, result: &str) -> Body {
+    let (target, result, took) = (target.into(), result.into(), Some(400));
+    Body::Call(Call { tool, target, result, state: CallState::Done, took, ..Call::default() })
+}
+
+fn from(by: ThingId, text: &str) -> Body {
+    let (by, sent) = (Who::Agent(by), Sent::Taken);
+    Body::Said(Said { by, text: text.into(), files: vec![], pick: None, sent, answers: vec![], left_out: false })
+}
+
+fn step(what: What, thing: ThingId, name: &str, line: &str) -> Body {
+    Body::Did(Did {
+        what,
+        thing: Some(thing),
+        name: name.into(),
+        no: None,
+        picture: None,
+        sign_in: None,
+        set: None,
+        drew: None,
+        said: Some(Sending { id: ItemId::new(), line: line.into(), waits: false }),
+        sorted: None,
+        leads: None,
+        shown: false,
+    })
+}
+
+const SAYS: [&str; 7] = [
+    "Two things stop the voice: server/src/chat.rs publishes the words before they are checked, and nobody waits for it.\n\nBoth are in the way of the first test.",
+    "The small model is enough for now, and it answers in half the time.",
+    "Hands: prune once, on the raw talk, and not again for each page.",
+    "The quick path is right. It leaves out what the page has already.",
+    "I tried the voice rules, and they hold for all seven sentences.",
+    "The talk can open twice, in chat/index.ts, when two of them ask at once.",
+    "All of it is written down now, and the tests are green.",
+];
+
+/// 60 steps, 14 messages of two others, one of which was put on it here, and twice a shorter memory.
+fn busy_turn(helper: ThingId, other: ThingId) -> Vec<Body> {
+    let mut all = vec![
+        words("Do the voice."),
+        step(What::Helper, helper, "Soundings voice", "Look at the voice and say what stops it."),
+        words("I read how the voice is made while it looks."),
+    ];
+    for n in 0..60 {
+        all.push(match n % 6 {
+            0 => call(Tool::Search, PATTERNS[n / 6 % 3], "4 files"),
+            1 | 3 => call(Tool::Read, &format!("src/voice/part{n}.rs"), "30 lines"),
+            2 if n % 12 == 2 => thought("Compiling the server tests before I change anything."),
+            4 => call(Tool::Run, &format!("cargo test voice_{n}"), "3 lines"),
+            _ => call(Tool::Read, &format!("web/talk{n}.svelte"), "80 lines"),
+        });
+        if n % 8 == 5 {
+            all.push(from(helper, SAYS[n / 8 % 7]));
+        }
+        if n % 8 == 1 && n > 8 {
+            all.push(from(other, SAYS[(n / 8 + 2) % 7]));
+        }
+        if n == 20 || n == 44 {
+            all.push(Body::Note(SHORTENED.into()));
+        }
+    }
+    all
+}
+
+/// A talk, and two other sessions of this computer.
+fn three() -> (Screen, ThingId, ThingId) {
+    let mut s = Screen::new();
+    let mut all = vec![];
+    for name in ["Soundings voice", "Old receipts", "Voice and harness"] {
+        s.press("#new-tab");
+        s.say("say Good");
+        s.until("an answer", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+        let it = thing(&s);
+        s.window.nova.act(|d| d.rename(it, name));
+        all.push(it);
+    }
+    (s, all[0], all[1])
+}
+
+fn rows(s: &Screen) -> usize {
+    s.window.nova.desk.rows(thing(s))
+}
+
+#[test]
+fn many_messages_of_others_are_one_row_each_and_the_work_goes_on_as_one() {
+    let (mut s, helper, other) = three();
+    let here = thing(&s);
+    let all = busy_turn(helper, other);
+    let (quiet, _): (Vec<_>, Vec<_>) =
+        all.clone().into_iter().partition(|it| !matches!(it, Body::Said(_) | Body::Note(_)));
+    hears_in(&mut s, here, quiet);
+    let had = rows(&s);
+    hears_in(&mut s, here, all.clone());
+    assert_eq!(rows(&s), had + 1, "one row for the one that has none yet: {}", s.text());
+    s.window.nova.act(|d| d.stand(here, u64::MAX));
+    let says = s.text();
+    assert!(!says.contains("shortened its memory"), "{says}");
+    assert!(!says.contains("resolveAuth") && !says.contains(r"\b"), "a raw pattern: {says}");
+    let row = s.says(".row-hops");
+    assert!(row.contains("Old receipts") && row.contains("7 messages"), "{row}");
+    assert!(!says.contains("From "), "{says}");
+    // The next one takes the place of the last, and nothing else moves.
+    let place = s.one(".row-hops .hop");
+    let was = s.rect(place);
+    let more = all.into_iter().chain([from(other, "And one more word about the receipts")]).collect::<Vec<_>>();
+    hears_in(&mut s, here, more);
+    let place = s.one(".row-hops .hop");
+    assert_eq!((s.rect(place)[3], rows(&s)), (was[3], had + 1));
+    assert!(s.says(".row-hops").contains("And one more word") && s.says(".row-hops").contains("8 messages"));
+}
+
+/// All of them with all their words, on one press, and another press goes to the one that said it.
+#[test]
+fn a_press_shows_all_messages_and_another_goes_to_that_talk() {
+    let (mut s, helper, other) = three();
+    let here = thing(&s);
+    hears_in(&mut s, here, busy_turn(helper, other));
+    let many = s.one(".row-hops .hop-many");
+    s.press_with(many, PointerButton::Primary);
+    s.run(400.0);
+    assert_eq!(s.all(".row-hops .hop-one").len(), 7);
+    assert!(s.says(".row-hops .gave").contains("Both are in the way of the first test."), "{}", s.says(".row-hops"));
+    let line = s.one(".row-hops .work-line");
+    s.press_with(line, PointerButton::Primary);
+    s.run(300.0);
+    assert_eq!(thing(&s), other);
+}
+
+/// Two that nobody put on anything for each other have a way to all that they wrote, and of two messages that wait each can be
+/// cancelled by itself.
+#[test]
+fn all_of_theirs_are_one_press_away_and_each_that_waits_can_be_cancelled() {
+    let (mut s, helper, other) = three();
+    let here = thing(&s);
+    let mut all = busy_turn(helper, other);
+    for text in ["Wait with the receipts.", "No, go on with them."] {
+        let mut one = from(other, text);
+        if let Body::Said(it) = &mut one {
+            it.sent = Sent::Waiting;
+        }
+        all.push(one);
+    }
+    hears_in(&mut s, here, all);
+    assert!(s.all(".row-hops .hop-all").is_empty(), "which of them it would cancel nobody could tell");
+    s.press(".row-hops .hop-many");
+    s.run(400.0);
+    let whose: Vec<_> = s
+        .all(".row-hops .hop-one .hop-all")
+        .into_iter()
+        .map(|it| s.window.ui.attr(it, "aria-label").and_then(|it| it.text()).unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(whose, ["Cancel: Wait with the receipts.", "Cancel: No, go on with them."]);
+    s.press(".row-hops .hop-every");
+    s.run(400.0);
+    assert_eq!(s.all(".trace-rows").len(), 1, "{}", s.text());
+}
+
+/// `NOVA_PICTURES=<folder> cargo test -- --ignored --exact talk::passed_tests::pictures_of_messages_between_sessions`
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_messages_between_sessions() {
+    let (mut s, helper, other) = three();
+    let here = thing(&s);
+    let live = busy_turn(helper, other);
+    let mut over = live.clone();
+    over.push(words("The voice works now. Two things stopped it, and both are mended."));
+    over.push(Body::Ended(Ended { why: Why::Done, took: 248_000, ..Ended::default() }));
+    for (name, all) in [("live", live), ("over", over)] {
+        hears_in(&mut s, here, all);
+        if name == "over" {
+            s.window.nova.act(|d| d.stand(here, u64::MAX));
+        }
+        for look in ["black", "night"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            for wide in [1440.0, 860.0, 480.0] {
+                s.window.ui.set_viewport(wide, 900.0, 2.0);
+                s.run(500.0);
+                s.wheel(".talk-scroll", 100_000.0);
+                s.run(300.0);
+                s.still(&format!("messages-{name}-{look}-{wide}"));
+                s.wheel(".talk-scroll", -700.0);
+                s.run(500.0);
+                s.still(&format!("messages-{name}-{look}-{wide}-up"));
+            }
+        }
+    }
+}

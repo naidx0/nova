@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use nova_desk::{File, Is, Line, Message, Need, Passed, Question, Row, RowId, Told, View, words};
+use nova_desk::{File, Is, Line, Message, Need, Passed, Question, Row, RowId, Talk, Told, View, words};
 use nova_model::{
     Along, Changes, ItemId, Ms, NOT_LET, Plan, StepState, ThingId, Tool, What, Who,
     plans::DoPlan,
@@ -32,8 +32,6 @@ pub struct Around {
     messenger: bool,
     /// The line above the box has this list while it is worked by.
     above: Option<ItemId>,
-    /// The last that one agent said to another. It leads to all of them.
-    last: Option<ItemId>,
 }
 
 impl Around {
@@ -42,7 +40,6 @@ impl Around {
             thing,
             messenger: nova.desk.nova() == Some(thing),
             above: nova.desk.plan_now(thing).map(|(item, _)| item),
-            last: nova.desk.follows_at(thing),
         }
     }
 }
@@ -57,6 +54,8 @@ struct Shown {
     kind: &'static str,
     /// Before a step. What it is about can come after the step, or go.
     picture: Option<Icon>,
+    /// It is what the agent thought, and not what it did.
+    thought: bool,
     /// The site that it opened has a sign of its own.
     site: bool,
     /// What it looks at, large or not, and what is new there.
@@ -94,8 +93,8 @@ struct Shown {
     heard: Option<u64>,
     /// What is known of the things that came out of a turn.
     made: u64,
-    /// What those are called who say something to each other here, and whether it leads to all of that.
-    passed: (u64, bool),
+    /// What those are called who say something to each other here.
+    passed: u64,
 }
 
 /// Words that grow keep the view that draws them. While they come each thought has one of its own, with where it begins:
@@ -506,7 +505,8 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         }),
         version: row.version,
         kind: kind(&row.is),
-        picture: if let Is::Work(it) = &row.is { Some(picture(nova, it)) } else { None },
+        picture: if let Is::Work(it) = &row.is { picture(nova, it) } else { None },
+        thought: matches!(&row.is, Is::Work(it) if it.thought),
         site: matches!(&row.is, Is::Work(it) if site(nova, it).is_some()),
         sees: if let Is::Work(it) = &row.is { sees::state(nova, thing, it) } else { None },
         there: sees::there(nova, thing, &row.is),
@@ -551,11 +551,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         told: told.as_ref().map(|it| it.newest),
         changed: if let Is::Work(it) = &row.is { changed(nova, thing, row.id, it) } else { None },
         worked,
-        passed: if let Is::Passed { all, .. } = &row.is {
-            (names(nova, thing, all), around.last == Some(row.id.item))
-        } else {
-            (0, false)
-        },
+        passed: if let Is::Passed { all, .. } = &row.is { names(nova, all) } else { 0 },
         leads: if let Is::Said(it) = &row.is { super::names::lead(nova, thing, it.files) } else { 0 },
         made: if let Is::Made(it) = &row.is { crate::files::looks(nova, thing, row.id.item, it) } else { 0 },
     };
@@ -628,7 +624,7 @@ pub fn line_of(doc: &Document, node: NodeId) -> Option<(RowId, bool)> {
 
 /// This row is a thought that is over.
 pub fn is_thought(doc: &Document, node: NodeId) -> bool {
-    doc.state::<Shown>(node).is_some_and(|it| it.picture == Some(Icon::Brain))
+    doc.state::<Shown>(node).is_some_and(|it| it.thought)
 }
 
 /// The words of a row, as they stand there.
@@ -646,9 +642,19 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
                 [&[&*line], &*it.last].concat().join("\n")
             }
         }
-        Is::Passed { all, whole, open } => {
-            let line = |it: &Passed| format!("{} {}", if it.answer { "\u{2190}" } else { "\u{2192}" }, it.line);
-            if *open { whole.trim_end().into() } else { all.iter().map(line).collect::<Vec<_>>().join("\n") }
+        Is::Passed { all, open } => {
+            let whole =
+                |it: &(Passed, &str)| if it.1.is_empty() { it.0.line.to_string() } else { it.1.trim_end().into() };
+            let one = |it: &Talk| {
+                let name = nova.desk.name_then(it.other, it.newest.name);
+                let says = if *open {
+                    it.all.iter().map(whole).collect::<Vec<_>>().join("\n\n")
+                } else {
+                    it.newest.line.to_string()
+                };
+                format!("{name}: {says}")
+            };
+            all.iter().map(one).collect::<Vec<_>>().join("\n")
         }
         Is::Job { open, .. } => {
             let job = nova.desk.job(thing, row.id, *open);
@@ -829,9 +835,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             _ = sees::draw(doc, node, nova, (thing, id), &it, shown.picture, state)
         }
         Is::Work(it) => _ = work(doc, node, nova, (thing, id), &it, shown.picture, shown.inside > 0),
-        Is::Passed { all, whole, open } => {
-            _ = passed::draw(doc, node, nova, (thing, id), &all, (whole, open), shown.passed.1)
-        }
+        Is::Passed { all, open } => _ = passed::draw(doc, node, nova, (thing, id), &all, open),
         Is::Job { open, .. } => _ = passed::job(doc, node, nova, (thing, id), open),
         Is::Chapter { name, wrong, services, figure, changes, open } => {
             _ = opened::chapter(doc, node, (thing, id), ([name, figure], services), changes, wrong, open)
@@ -1362,9 +1366,9 @@ fn brings(nova: &Nova, it: &Line) -> Option<(ThingId, uuid::Uuid, &'static str)>
 }
 
 /// Another number whenever a line between agents looks different.
-fn names(nova: &Nova, thing: ThingId, all: &[Passed]) -> u64 {
+fn names(nova: &Nova, all: &[Talk]) -> u64 {
     let mut hash = DefaultHasher::new();
-    all.iter().for_each(|it| nova.desk.between(it, Some(thing)).hash(&mut hash));
+    all.iter().for_each(|it| nova.desk.name_then(it.other, it.newest.name).hash(&mut hash));
     hash.finish()
 }
 
@@ -1407,7 +1411,7 @@ fn rest(
             .map_or((about, None), |(says, took)| (says, Some(took)));
         return ui!(retain doc, node =>
             <button class="work-line helpers-done" class:helpers-sent={live} aria-expanded={open.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
-                <span class="helper-sign">if live { <i:{picture(nova, &kinds[0])}/> } else { {|doc: &mut Document, at| super::crew::over(doc, at, about.contains(words::FAILED), about.contains(words::HALTED))} }</span><span class="sent-says">{says}</span>if let Some(took) = took { <span class="digits sent-took">{took}</span> }<span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
+                <span class="helper-sign">if live { if let Some(sign) = picture(nova, &kinds[0]) { <i:{sign}/> } } else { {|doc: &mut Document, at| super::crew::over(doc, at, about.contains(words::FAILED), about.contains(words::HALTED))} }</span><span class="sent-says">{says}</span>if let Some(took) = took { <span class="digits sent-took">{took}</span> }<span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
             </button>
         );
     }
@@ -1425,7 +1429,7 @@ fn rest(
 /// Each picture once.
 fn signs(nova: &Nova, kinds: &[Line]) -> Vec<Icon> {
     let mut signs: Vec<Icon> = vec![];
-    for sign in kinds.iter().map(|it| picture(nova, it)) {
+    for sign in kinds.iter().filter_map(|it| picture(nova, it)) {
         if !signs.contains(&sign) {
             signs.push(sign);
         }
@@ -1433,9 +1437,10 @@ fn signs(nova: &Nova, kinds: &[Line]) -> Vec<Icon> {
     signs
 }
 
-/// The picture before a step. One on a page, a terminal or another talk has that of the thing itself.
-fn picture(nova: &Nova, it: &Line) -> Icon {
-    match it.tool {
+/// The picture before a step. One on a page, a terminal or another talk has that of the thing itself, and what it thought
+/// has none: that is words.
+fn picture(nova: &Nova, it: &Line) -> Option<Icon> {
+    Some(match it.tool {
         Some(Tool::Read) if it.reads.is_empty() => Icon::FileText,
         Some(Tool::Read) => Icon::Image,
         Some(Tool::Write) => Icon::Pencil,
@@ -1446,7 +1451,7 @@ fn picture(nova: &Nova, it: &Line) -> Icon {
         Some(Tool::Other(name)) => {
             nova_model::used::used(name).service.map_or(Icon::Plug, crate::control::connect::mark_of)
         }
-        None if it.thought => Icon::Brain,
+        None if it.thought => return None,
         None if matches!(it.to, Some(View::Plan(_))) => Icon::Goal,
         None if it.sorted.is_some() => Icon::Inbox,
         None if let Some(lead) = it.leads.and_then(Lead::read) => match lead.place() {
@@ -1464,7 +1469,7 @@ fn picture(nova: &Nova, it: &Line) -> Icon {
             _ if matches!(it.did, Some(What::Opened | What::Read | What::Looked)) => of_address(it.whole),
             to => marks::of(nova, to),
         },
-    }
+    })
 }
 
 /// What is not there has the sign of what its words lead to: a command, a file, and nearly always a page.

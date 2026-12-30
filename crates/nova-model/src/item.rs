@@ -100,6 +100,9 @@ impl Said {
     }
 }
 
+/// A note in the talk of an agent whose program made its memory shorter by itself.
+pub const SHORTENED: &str = "The agent has shortened its memory. Of what stands above it knows only a summary now.";
+
 /// The note in a talk when the program of its agent could not give a message back. The message stays as it was, and comes
 /// again right with this, so that whoever wanted it back knows which one it is.
 pub const NOT_BACK: &str = "Could not take it back.";

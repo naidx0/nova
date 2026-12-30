@@ -61,19 +61,32 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
             json!({"made":line.pictures.iter().rev().take(3).rev().map(|(path, _, name)| json!({"name":name, "kind":"Picture", "file":path})).collect::<Vec<_>>()})
         }
         Is::Work(line) => work(desk, &line),
-        // Each in its own line, with who said it. A press goes to the other one.
-        Is::Passed { all, whole, open } => {
-            let one = |it: &nova_desk::Passed| {
-                let mut line = json!({"answer":it.answer, "between":desk.between(it, Some(thread)), "says":it.line});
-                if !it.stands().is_empty() {
-                    line["stands"] = it.stands().into();
+        // Each other one in its own line, with what was said last. A press goes there, another shows all of it.
+        Is::Passed { all, open } => {
+            let one = |it: &nova_desk::Talk| {
+                let (newest, name) = (&it.newest, desk.name_then(it.other, it.newest.name));
+                let mut line = json!({"answer":newest.to == thread, "between":name, "says":newest.line});
+                if !newest.stands().is_empty() {
+                    line["stands"] = newest.stands().into();
+                } else if it.many > 1 {
+                    line["stands"] = words::messages(it.many).into();
                 }
-                if it.to == thread && it.cancels() {
-                    line["cancels"] = json!(it.id);
+                match &it.late[..] {
+                    [late] if late.to == thread => line["cancels"] = json!(late.id),
+                    // Each of several has its own.
+                    [_, _, ..] => {
+                        let late = it.late.iter().filter(|it| it.to == thread);
+                        line["late"] = late.map(|it| json!({"says":it.line, "cancels":it.id})).collect();
+                    }
+                    _ => {}
                 }
                 line
             };
-            json!({"passed":all.iter().map(one).collect::<Vec<_>>(), "out":open.then_some(whole), "opens":!whole.is_empty(), "open":open, "follows":follows})
+            let whole = |(it, whole): &(nova_desk::Passed, &str)| {
+                if whole.is_empty() { it.line.to_string() } else { whole.trim().to_owned() }
+            };
+            let out = open.then(|| all.iter().flat_map(|it| &it.all).map(whole).collect::<Vec<_>>().join("\n\n"));
+            json!({"passed":all.iter().map(one).collect::<Vec<_>>(), "out":out, "opens":true, "open":open, "follows":follows})
         }
         Is::Made(ended) => json!({"made":desk.made(thread, row.id.item, ended).iter().map(|it| {
             let fact = it.port.map(|port| format!("localhost:{port}")).or(it.changes());
