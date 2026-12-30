@@ -686,7 +686,7 @@ mod tests {
             ),
             ("1a \"Builder\" is done:\n\nBoth\nThese files lie on Attic, in /home/me".into(), "1a \"Builder\" is done:\n\nBoth"),
             ("1a \"Builder\" did not begin on Attic: pretend is not on Attic".into(), "1a \"Builder\" did not begin."),
-            ("1a2b3c \"Builder\" did not begin on Attic: pretend is not there".into(), "Another session did not begin."),
+            ("1a2b3c \"Builder\" did not begin on Attic: pretend is not there".into(), "Another agent did not begin."),
             ("1a \"Builder\" never got your message: Attic is away".into(), "1a \"Builder\" never got this message."),
             (format!("1a \"Builder\": {unpaired}"), "1a \"Builder\": nobody knows what came of it."),
             (

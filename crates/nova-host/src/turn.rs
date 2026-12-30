@@ -171,7 +171,7 @@ struct Live {
     rights: Rights,
     /// As it was when it began, see `TAKEN_BACK`.
     taken_back: u64,
-    /// Another account took the place of the one it began with. It begins no turn any more.
+    /// The account that it began with has gone, see `Order::SignedOut`.
     signed_out: bool,
     /// Lets it use Nova's own tools, as long as it is there.
     pass: Option<tools::Pass>,
@@ -1965,6 +1965,8 @@ impl Worker {
                 timeout_at(until, begins).await.ok()
             };
             tokio::pin!(first);
+            // Perhaps it has read the old sign-in already.
+            let mut signed_out = false;
             let came = loop {
                 tokio::select! {
                     came = &mut first => break came,
@@ -1988,7 +1990,10 @@ impl Worker {
                         }
                         Some(Order::NotSoon | Order::Goes(_)) if soon.is_some() => return Started::Leave,
                         Some(Order::Goes(done)) => _ = done.send(false),
-                        Some(Order::SignedOut(agent)) => self.signed_out(&agent),
+                        Some(Order::SignedOut(agent)) => {
+                            signed_out |= agent == pick.agent;
+                            self.signed_out(&agent);
+                        }
                         Some(Order::Steer(it)) => self.comes_early(it),
                         // It goes first, also when this start is let go.
                         Some(Order::Now(it)) => {
@@ -2045,7 +2050,7 @@ impl Worker {
                         skills,
                         rights,
                         taken_back,
-                        signed_out: false,
+                        signed_out,
                         pass,
                         named: None,
                         at: None,
