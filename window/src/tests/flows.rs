@@ -150,9 +150,10 @@ fn who_comes_back_to_an_answer_that_grows_sees_all_that_is_there() {
     let mut s = Screen::new();
     s.say("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    let thing = s.window.nova.here().unwrap();
+    assert_eq!(s.window.nova.flow.agent(thing), Some("pretend"), "it knows whose words these are");
     s.window.nova.by_itself();
     hears(&mut s, [Body::Words { text: "It begins. ".into(), done: false }]);
-    let thing = s.window.nova.here().unwrap();
     let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
     let line = "The reader takes a piece as soon as it is there and never waits for a second one of them. ";
     let mut long = "It begins. ".len();

@@ -79,6 +79,8 @@ struct Line {
 struct Beat {
     road: String,
     thing: ThingId,
+    /// Who answers there. Empty where nobody said.
+    agent: String,
     /// The place of the lowest thing in it that was heard of. 0 when there was none.
     lowest: u64,
     /// What has only its first piece until now.
@@ -327,6 +329,7 @@ impl Flow {
         let beat = known.map(|at| self.beats.remove(at)).unwrap_or_else(|| Beat {
             road: road.into(),
             thing,
+            agent: String::new(),
             lowest: 0,
             only: None,
             head: None,
@@ -340,8 +343,22 @@ impl Flow {
         &mut self.beats[0]
     }
 
-    /// This agent answers in this thread.
-    pub fn answers(&mut self, _road: &str, _thing: ThingId, _agent: &str) {}
+    /// This agent answers in this thread. How it sent last in another one is the first guess here.
+    pub fn answers(&mut self, road: &str, thing: ThingId, agent: &str) {
+        if self.beat(road, thing).agent == agent {
+            return;
+        }
+        let same = |it: &&Beat| it.road == road && it.agent == agent && it.said > 0.0;
+        let (said, pauses, often) =
+            self.beats.iter().find(same).map(|it| (it.said, it.pauses.clone(), it.often)).unwrap_or_default();
+        let beat = self.beat(road, thing);
+        (beat.agent, beat.said, beat.pauses, beat.often) = (agent.into(), said, pauses, often);
+    }
+
+    #[cfg(test)]
+    pub fn agent(&self, thing: ThingId) -> Option<&str> {
+        self.beats.iter().find(|it| it.thing == thing).map(|it| &*it.agent)
+    }
 
     /// Nobody waits any more for what was asked of a page.
     pub fn cut(&mut self, id: uuid::Uuid) {
@@ -980,7 +997,9 @@ mod tests {
             flow.answers(HERE, one.0, "one");
             let mut at = 0;
             for n in 0..6 {
-                at += burst(&mut flow, one, at, 1.0 + 0.55 * f64::from(n));
+                let clock = 1.0 + 0.55 * f64::from(n);
+                at += burst(&mut flow, one, at, clock);
+                (4..33).for_each(|n| _ = flow.step(clock + f64::from(n) / 60.0));
             }
             flow.out();
             flow.answers(HERE, two.0, agent);
