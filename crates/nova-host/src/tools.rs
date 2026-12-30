@@ -4510,14 +4510,14 @@ fn goes_again(w: &mut Write, thing: ThingId, waits: &[Wait]) -> Result<bool> {
     let note = |w: &mut Write, words: &str| w.add(thing, ItemId::new(), None, Body::Note(words.into()));
     let retry = if said.sent == Sent::NotSent {
         (said.sent, order.run) = (Sent::Waiting, None);
-        note(w, "Its program did not start, so Nova tried it once more.")?;
+        note(w, words::TRIED_AGAIN)?;
         w.put_item(order)?;
         acts::goes_on(w, thing)?;
         id
     } else {
         let text = format!("{} See what is done already, do nothing a second time, and go on.", routines::CUT_OFF);
         let item = ItemId::new();
-        note(w, "Its program ended in the middle, so Nova started it once more.")?;
+        note(w, words::BEGAN_AGAIN)?;
         acts::next(w, thing, item, &text, Who::Agent(parent))?;
         item
     };
@@ -4924,7 +4924,7 @@ pub fn told(
         } else {
             memory::fits(w, &host.me(w, thing)?, agent, &said.text, &mut told)?;
             if thing == host.nova {
-                told.text += &own::changed(w, thing)?;
+                told.text += &own::changed(w, thing, agent)?;
             }
             told.text += &whereabouts::changed(host, w, thing, agent, around)?;
             told.text += &host.lends.told(thing);
@@ -5286,9 +5286,10 @@ pub fn about(
         text += &format!("\n\n{}", copies::about(copy));
     }
     let mut told = memory::Text::of(text);
-    memory::starts(w, &me, agent, goes_on, &mut told)?;
+    let keeps = host.agents.iter().any(|it| it.name() == agent && it.keeps_start());
+    memory::starts(w, &me, agent, goes_on, keeps, &mut told)?;
     if me.nova {
-        told.text += &own::begins(w, thing)?;
+        told.text += &own::begins(w, thing, agent, goes_on)?;
     }
     Ok(told)
 }

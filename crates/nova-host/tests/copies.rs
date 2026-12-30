@@ -4,7 +4,10 @@
 use crate::desk;
 
 use desk::*;
-use nova_model::*;
+use nova_model::{
+    changes::{AskChanges, Became, GotChanges, Span},
+    *,
+};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command};
 
@@ -665,6 +668,36 @@ async fn an_existing_worktree_must_be_registered_to_this_project() {
     assert!(answers[3].starts_with("tool start Started"), "{answers:?}");
     assert!(answers[..3].iter().all(|line| line.starts_with("tool start refused")), "{answers:?}");
     assert!(!shop.w.things.values().any(|it| matches!(it.name.as_str(), "Unrelated" | "Subfolder" | "Both")));
+}
+
+/// Undo makes the copy of a helper anew, and a window that has its changes in front asks for them in just that moment. What was
+/// opened then kept its files elsewhere: the copy never came to its end, and Undo failed with words of git.
+#[tokio::test]
+async fn who_looks_at_a_copy_that_comes_back_sees_all_of_it_and_harms_nothing() {
+    let mut shop = Shop::open().await;
+    let id = shop.helps("One", &one("once")).await;
+    shop.presses(id, true).await;
+    shop.until(id, "it is taken", |it| it.is == Copying::Taken).await;
+    assert_eq!(shop.pay(), charges("once(cart)"));
+    shop.only(0).await;
+
+    let holds = shop.room.path().join("nova/holds");
+    fs::write(&holds, "half a copy").unwrap();
+    shop.presses(id, false).await;
+    while !shop.copy(id).join(".git").exists() {
+        shop.w.wait(5).await;
+    }
+    let ask = AskChanges::Look { thing: id, span: Span::Folder };
+    shop.w.send(Up::Get { id: 1 << 40, get: Get::Changes(ask) });
+    shop.w.wait(400).await;
+    fs::remove_file(&holds).unwrap();
+    shop.until(id, "it is there again", |it| it.is != Copying::Returns).await;
+    let copy = shop.copied(id);
+    assert_eq!((&copy.is, &copy.stuck, &*shop.pay()), (&Copying::There, &None, PAY));
+    shop.w.until("what the window asked for", |w| !w.got.is_empty() || !w.no.is_empty()).await;
+    let Some(Got::Changes(GotChanges::Look(look))) = shop.w.got.last() else { panic!("{:?}", shop.w.no) };
+    let paths: Vec<_> = look.files.iter().map(|it| (&*it.path, it.became)).collect();
+    assert_eq!(paths, [("pay.ts", Became::Changed)], "what this one changed, as it is once all of it is there again");
 }
 
 /// Each that writes has a copy, one that only reads needs none, and its session brings all of it in with one call.

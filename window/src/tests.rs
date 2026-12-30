@@ -949,6 +949,38 @@ fn the_first_picture_has_the_agents_of_the_last_time() {
     assert!(title(&mut s) == first, "it still comes in the first picture");
 }
 
+/// Who could answer the last time stands there at once. One that is gone since goes from the line, and nothing else moves.
+#[test]
+fn an_agent_that_is_gone_goes_from_the_first_picture_without_a_jump() {
+    let tells = |data: &std::path::Path, names: &[(&str, &str)]| {
+        let one = |(name, label): &(&str, &str)| serde_json::json!({"name": name, "label": label, "version": "2.1.300", "signed_in": true});
+        let all = serde_json::Value::Array(names.iter().map(one).collect());
+        std::fs::write(data.join("agents.json"), all.to_string()).unwrap();
+    };
+    // And the one that pretends.
+    let two = [("claude", "Claude Code"), ("antigravity", "Antigravity")];
+    for wide in [1440.0, 480.0] {
+        let mut s = Screen::with(|data| tells(data, &two));
+        s.until("who answers", |s| s.says(".now-ready") == "Pretend, Claude Code and Antigravity are ready");
+        let Screen { window, data, .. } = s;
+        drop(window);
+        let mut s =
+            Screen { window: open(&data, false, 1), now: 0.0, data, pictures: FrameState::default(), draws: None };
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.frame();
+        assert_eq!(s.says(".now-ready"), "Pretend, Claude Code and Antigravity are ready");
+        s.shot(&format!("names-{wide}"));
+        let stands = |s: &mut Screen| [".now-ready", ".box"].map(|it| s.rect(s.one(it)));
+        let first = stands(&mut s);
+        tells(s.folder(), &[]);
+        s.window.nova.act(|d| d.look_again());
+        s.until("the others are gone", |s| s.says(".now-ready") == "Pretend is ready");
+        assert_eq!(stands(&mut s), first, "in a window of {wide}");
+        s.run(1500.0);
+        assert_eq!(stands(&mut s), first, "and later, in a window of {wide}");
+    }
+}
+
 /// The window opens and what one left stands there with its words. Its engine is asked while the window is still being made: whoever
 /// asks with the first picture has the answer in the second.
 #[test]
@@ -2297,15 +2329,20 @@ fn the_light_over_the_words_stays_the_same_from_the_press_to_the_answer() {
             };
             Some((at[0].x.resolve(&Default::default()), s.says(".talk-says"), it))
         };
-        let mut all = vec![];
-        for at in 0..900 {
+        let (mut all, mut words) = (vec![], std::collections::BTreeSet::new());
+        // Its engine works in real time, and on a busy computer the answer takes more pictures than these.
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut at = 0;
+        while at < 900 || words.len() < 2 && Instant::now() < end {
             if at == 400 {
                 std::fs::write(s.folder().join("go"), "").unwrap();
             }
+            at += 1;
             s.now += 0.5;
             let now = s.now;
             s.frame_at(now);
             let now = looks(&s);
+            words.extend(now.as_ref().map(|it| it.1.clone()));
             let new = all.last() != Some(&now);
             if new && (now.is_some() || !all.is_empty()) {
                 all.push(now);

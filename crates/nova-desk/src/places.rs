@@ -78,6 +78,10 @@ pub enum View {
     /// before.
     #[serde(skip)]
     Helpers(ThingId),
+    /// The Inbox at the side of this session. It is the one Inbox, so it stands beside one of them at a time. Never kept: only
+    /// that the person wants it there is, see `Table`.
+    #[serde(skip)]
+    Inbox(ThingId),
     /// The page on which a service asks the person for their Allow. No thing stands behind it: no engine and no agent knows
     /// it, its address is only with the window, and it is neither kept nor opened again.
     #[serde(skip)]
@@ -94,7 +98,8 @@ impl View {
             | Self::Changes(t)
             | Self::Windows(t)
             | Self::Trace(t)
-            | Self::Helpers(t) => Some(t),
+            | Self::Helpers(t)
+            | Self::Inbox(t) => Some(t),
         }
     }
 }
@@ -1312,7 +1317,7 @@ impl Places {
 
     /// As it is written down.
     pub fn kept(&self) -> Cow<'_, Self> {
-        let goes = |view| matches!(view, View::Trace(_) | View::Helpers(_)) || is_allow(view);
+        let goes = |view| matches!(view, View::Trace(_) | View::Helpers(_) | View::Inbox(_)) || is_allow(view);
         let any = self.tabs.iter().chain(self.closed.iter().map(|it| &it.1)).any(|tab| tab.tree.any(&goes));
         if !any {
             return Cow::Borrowed(self);

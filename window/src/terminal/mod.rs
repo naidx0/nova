@@ -710,6 +710,7 @@ fn whose(event: &KeyEvent, right: bool, modes: &Modes) -> Whose {
             Some('k') => Whose::Named("k"),
             Some('j') => Whose::Named("j"),
             Some('e') => Whose::Named("e"),
+            Some('i') => Whose::Named("i"),
             Some('b') => Whose::Named("b"),
             _ => Whose::Window,
         };

@@ -1,6 +1,6 @@
 # For an agent that builds one part of Nova in the cloud
 
-Nova is a native Rust desktop app for Mac and Windows in which a person and their agents work. Read `README.md`, `DESIGN.md` where it speaks of your part, then the issue you were given. You own that part from the first look to green tests. Nobody watches: decide, write down why, go on.
+Nova is a native Rust desktop app for Mac and Windows in which a person and their agents work. Read `README.md`, `DESIGN.md` where it speaks of your part, then the issue you were given. You own that part from the first look to green tests. Nobody watches: decide, write down why, go on. **The owner is asked nothing**: no question tool, no question or offer at the end of a turn. What only another can decide goes to the lead as `STUCK:`, and meanwhile you go on with what you think is best.
 
 ## Where things are
 - `crates/`: the engine and what the window shows, without drawing. `nova-host` (engine), `nova-agents` (drivers of the agents), `nova-desk` (what the window knows), `nova-model` (what goes over the wire), `nova-store`, `nova-brain`.

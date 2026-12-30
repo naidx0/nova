@@ -185,6 +185,27 @@ async fn one_that_hangs_one_that_lies_and_one_that_is_gone_hold_up_nobody() {
     assert!(over.load(SeqCst), "it came to its own end");
 }
 
+/// "You are signed in" is all that a look at one said that works with the models of others, whatever came to it.
+#[tokio::test]
+async fn a_look_at_one_with_the_models_of_others_says_whose_it_has() {
+    let folder = tempfile::tempdir().unwrap();
+    let has = |models: &[&str]| {
+        let omp = json!([{"name": "omp", "version": "19.9.0", "signed_in": true, "no_model": true, "models": models}]);
+        fs::write(folder.path().join("agents.json"), omp.to_string()).unwrap();
+    };
+    has(&[]);
+    let _host = Engine::start(folder.path());
+    let mut raw = Raw::open(folder.path()).await;
+    for (models, says) in [
+        (&["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-luna"][..], "ChatGPT"),
+        (&["openai-codex/gpt-6.2-sol", "anthropic/claude-opus-5-6"], "ChatGPT, Claude"),
+    ] {
+        has(models);
+        let it = one(&mut raw, agent("omp")).await;
+        assert_eq!((it.is, &*it.words), (Is::Good, &*format!("Its program answers, and works with {says}.")));
+    }
+}
+
 /// How each agent is, by name, and after how long that was said.
 async fn list(raw: &mut Raw, id: u64) -> (Vec<(String, Is)>, Duration) {
     let began = Instant::now();
