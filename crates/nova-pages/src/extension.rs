@@ -494,6 +494,23 @@ mod tests {
         assert_eq!(manifest.as_object().unwrap().keys().collect::<Vec<_>>(), ["default_locale", "key", "name"]);
     }
 
+    /// Without its program it has no password at all, so that is no part of it that will not work.
+    #[test]
+    fn one_that_is_nothing_without_its_program_says_so_and_names_another_way() {
+        let folder = tempfile::tempdir().unwrap();
+        let says = |name: &str| {
+            let words = format!(r#"{{"name": "{name}", "permissions": ["nativeMessaging", "notifications"]}}"#);
+            fs::write(folder.path().join("manifest.json"), words).unwrap();
+            unpack(folder.path(), &folder.path().with_extension("to")).unwrap().not
+        };
+        let it = says("KeePassXC-Browser");
+        assert!(it.starts_with("It needs its program") && it.contains("Saved passwords"), "{it}");
+        // This one has its passwords from its maker too.
+        assert!(
+            says("1Password – Password Manager").starts_with("Parts of it will not work: its notices, its program")
+        );
+    }
+
     #[test]
     fn what_is_none_or_reaches_out_of_itself_is_not_added() {
         let folder = tempfile::tempdir().unwrap();
