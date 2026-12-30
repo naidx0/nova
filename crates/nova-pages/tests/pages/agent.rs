@@ -1201,6 +1201,34 @@ fn pages_that_an_agent_has_and_does_not_use_sleep_and_are_as_it_left_them() {
     sleeps(&w, last);
 }
 
+/// The engine refuses much that a page is told while it sleeps, and nobody may miss that something was forgotten.
+#[cfg_attr(windows, test)]
+fn a_page_that_sleeps_does_what_it_is_told() {
+    let (_data, w) = world();
+    w.pages.has_memory(crate::world::roomy);
+    let pages: Vec<_> = (0..5).map(|_| w.open("/count")).collect();
+    let [goes, reloads, afresh, later, stops] = pages[..] else { unreachable!() };
+    pages.iter().for_each(|page| _ = w.does(*page, r#"press("Add")"#));
+    w.pages.covered(true);
+    pages.iter().for_each(|page| sleeps(&w, *page));
+    w.clear();
+    w.pages.stop(stops);
+    w.pages.zoom(later, 1.5);
+    w.pages.silence(later, true);
+    w.pages.go(goes, &w.site.at("/count"));
+    w.pages.reload(reloads);
+    w.pages.afresh(afresh);
+    for (page, what) in [(goes, "going"), (reloads, "loading again"), (afresh, "loading afresh")] {
+        w.until(what, || w.heard(page, |n| matches!(n, News::Loaded { ok: true })));
+        assert_eq!(w.does(page, r#"return read("css=#n")"#), "0", "{what}");
+    }
+    w.until("its silence", || w.heard(later, |n| *n == News::Sound { plays: false, silent: true }));
+    for page in [later, stops] {
+        assert!(!w.heard(page, |n| matches!(n, News::Loading)), "it stays as it was");
+        assert_eq!(w.does(page, r#"return read("css=#n")"#), "1");
+    }
+}
+
 #[cfg_attr(windows, test)]
 fn a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it() {
     let (_data, w) = world();

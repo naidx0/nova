@@ -13003,9 +13003,11 @@ fn two_computers_of_one_name_are_told_apart_wherever_one_is_named() {
     w.app.close_and_open(&mut w.all);
     assert_eq!(named(&w), all);
     w.rest();
-    // One of them goes, and the other has its name for itself again.
-    w.app.desk.forget_computer(&road(1));
-    assert_eq!(named(&w), ["Mac mini", "PC 2"]);
+    // The number stays with its computer while the other one is away, also in a window that opens then.
+    w.away(first);
+    assert_eq!(named(&w), all);
+    w.app.close_and_open(&mut w.all);
+    assert_eq!(named(&w), all);
 }
 
 /// The agent's own program may still ask, so only Nova can say this of itself.

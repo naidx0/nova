@@ -4881,7 +4881,7 @@ fn of_many_memories_only_those_in_sight_are_made() {
     assert!(y > 0.0 && y + h < 900.0, "it is in sight: {y}");
 }
 
-/// Does it phone home? It says it where one looks for that, with everybody whom it does ask in sight.
+/// Does it phone home? One line says it where one looks for that, and whom exactly stands under the pointer.
 #[test]
 fn general_says_that_there_is_no_telemetry_and_whom_nova_asks() {
     let mut s = Screen::new();
@@ -4889,8 +4889,9 @@ fn general_says_that_there_is_no_telemetry_and_whom_nova_asks() {
     s.press("#settings");
     s.run(400.0);
     let line = s.one("#tells-nobody");
-    let whom = s.window.ui.text_content(line);
-    assert!(whom.starts_with("No telemetry") && !whom.contains("only"), "{whom}");
+    let says = "No telemetry. Nova goes online for updates, prices and your own computers.";
+    assert_eq!(s.window.ui.text_content(line), says);
+    let whom = s.window.ui.attr(line, "title").and_then(|it| Some(it.text()?.into_owned())).unwrap();
     for one in ["GitHub", "npm", "PyPI", "relay"] {
         assert!(whom.contains(one), "{whom}");
     }

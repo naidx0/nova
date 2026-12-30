@@ -967,6 +967,19 @@ mod tests {
     fn a_computer_that_only_uses_this_one_has_the_sign_of_a_computer() {
         let mut desk = Desk::open([], 0, [0; 16]);
         desk.link(HERE);
+        let host = nova_model::Host {
+            id: nova_model::HostId::new(),
+            name: "Studio".into(),
+            system: "macos".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        };
+        let start = nova_model::StartId::new();
+        desk.hear(
+            HERE,
+            nova_model::Down::Welcome { protocol: nova_model::PROTOCOL, host, start, nova: nova_model::ThingId::new() },
+        );
         let device = |at: u8, name: &str| nova_model::health::Device {
             id: format!("{at:02x}").repeat(32),
             name: name.into(),
