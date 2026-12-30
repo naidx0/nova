@@ -683,6 +683,11 @@ fn two_cards(two: &mut Two) -> [nova_model::ItemId; 2] {
     })
 }
 
+/// The agent, the owner and both cards. A card is in the talk a moment before it is among the names.
+fn four_names(s: &mut Screen) {
+    s.until("all four names", |s| s.all(".name-row").len() == 4);
+}
+
 /// The row whose middle is nearest to this height.
 fn under(s: &mut Screen, y: f32) -> String {
     let rows = s.all(".name-row");
@@ -723,6 +728,7 @@ fn read_the_row_under_the_pointer_stays_when_one_goes() {
     let cards = two_cards(&mut two);
     two.b.press(&format!("#box-{thing}"));
     two.b.types("@");
+    four_names(&mut two.b);
     assert_eq!(two.b.sees(".name-row .is"), ["Pretend", "Owner", "second.md", "first.md"]);
     let row = two.b.all(".name-row")[2];
     let y = two.b.middle(row).1;
@@ -804,6 +810,7 @@ fn room_names_nobody_stands_in_for_the_one_that_went() {
     let s = &mut two.b;
     s.press(&format!("#box-{thing}"));
     s.types("look at @");
+    four_names(s);
     s.key(Key::Down, Modifiers::default());
     s.key(Key::Down, Modifiers::default());
     assert_eq!(s.says(".name-row.on .is"), "second.md");
@@ -858,6 +865,7 @@ fn room_names_who_is_renamed_keeps_their_row() {
     let s = &mut two.b;
     s.press(&format!("#box-{thing}"));
     s.types("@");
+    four_names(s);
     s.key(Key::Down, Modifiers::default());
     assert_eq!(s.says(".name-row.on .is"), "Owner");
     two.a.window.nova.act(|d| d.call_me(thing, "Zoe"));

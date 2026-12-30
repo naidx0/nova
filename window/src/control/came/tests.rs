@@ -2867,7 +2867,8 @@ fn what_i_filter_by_stands_over_the_list_and_is_there_again_after_a_restart() {
     s.until("both", |s| s.all(".mail-one").len() == 3 && s.each(".sift") == ["From Cleo", "From Bo"]);
     let mut s = s.again();
     opens(&mut s);
-    s.until("they are there again", |s| s.each(".sift") == ["From Cleo", "From Bo"]);
+    // The line stands there at once, and what it lets through comes.
+    s.until("they are there again", |s| s.all(".mail-one").len() == 3 && s.each(".sift") == ["From Cleo", "From Bo"]);
     s.press("#reset-filters");
     s.until("none is left", |s| s.all(".mail-one").len() == 3 && s.all(".sift:not(.bye)").is_empty());
     s.sifts(&["From", "Cleo2"]);

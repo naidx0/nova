@@ -27,6 +27,8 @@ const USUAL: f64 = 150.0;
 const GUESS: f64 = 0.6;
 /// Whoever begins with more letters than this has given somebody enough to read until the next piece.
 const BLOCK: usize = 240;
+/// Lines of a table until it is one: its head, the line under it and the first row (`words::on_its_way`).
+const HEAD: usize = 3;
 /// Of so many threads at the most it is known how they send.
 const KNOWN: usize = 32;
 /// What follows words, like the end of an answer, waits for them, but no longer than this.
@@ -79,11 +81,13 @@ struct Line {
 struct Beat {
     road: String,
     thing: ThingId,
+    /// Who answers there. Empty where nobody said.
+    agent: String,
     /// The place of the lowest thing in it that was heard of. 0 when there was none.
     lowest: u64,
     /// What has only its first piece until now.
     only: Option<ItemId>,
-    /// What begins with a table, and how many lines of its head are still to come.
+    /// What begins with a table, and how many of its first lines are still to come.
     head: Option<(ItemId, usize)>,
     /// When its last piece came.
     came: f64,
@@ -251,15 +255,19 @@ impl Flow {
         };
         // What it did before this is no pause between two pieces.
         beat.came = clock;
-        // Nothing of a table is seen before its head is whole.
-        if text.starts_with('|') {
-            let lines = text.matches('\n').count();
-            beat.head = (lines < 2).then_some((last.id, 2 - lines.min(2)));
-            return None;
-        }
-        // A sign of Markdown alone is no word.
-        let letter = text.find(char::is_alphanumeric)?;
-        let rest = text.split_off(letter + first(&text[letter..])?);
+        let begins = if text.starts_with('|') {
+            // Nothing of a table is seen before that.
+            let Some((end, _)) = text.match_indices('\n').nth(HEAD - 1) else {
+                beat.head = Some((last.id, HEAD - text.matches('\n').count()));
+                return None;
+            };
+            end + 1
+        } else {
+            // A sign of Markdown alone is no word.
+            let letter = text.find(char::is_alphanumeric)?;
+            letter + first(&text[letter..])?
+        };
+        let rest = text.split_off(begins);
         beat.only = Some(last.id);
         (!rest.is_empty()).then_some((last.id, text.len() as u64, rest))
     }
@@ -327,6 +335,7 @@ impl Flow {
         let beat = known.map(|at| self.beats.remove(at)).unwrap_or_else(|| Beat {
             road: road.into(),
             thing,
+            agent: String::new(),
             lowest: 0,
             only: None,
             head: None,
@@ -338,6 +347,23 @@ impl Flow {
         self.beats.truncate(KNOWN - 1);
         self.beats.insert(0, beat);
         &mut self.beats[0]
+    }
+
+    /// This agent answers in this thread. How it sent last in another one is the first guess here.
+    pub fn answers(&mut self, road: &str, thing: ThingId, agent: &str) {
+        if self.beat(road, thing).agent == agent {
+            return;
+        }
+        let same = |it: &&Beat| it.road == road && it.agent == agent && it.said > 0.0;
+        let (said, pauses, often) =
+            self.beats.iter().find(same).map(|it| (it.said, it.pauses.clone(), it.often)).unwrap_or_default();
+        let beat = self.beat(road, thing);
+        (beat.agent, beat.said, beat.pauses, beat.often) = (agent.into(), said, pauses, often);
+    }
+
+    #[cfg(test)]
+    pub fn agent(&self, thing: ThingId) -> Option<&str> {
+        self.beats.iter().find(|it| it.thing == thing).map(|it| &*it.agent)
     }
 
     /// Nobody waits any more for what was asked of a page.
@@ -934,7 +960,7 @@ mod tests {
         assert_eq!(flow.ways.unwrap().gone.len(), 1);
     }
 
-    /// Nothing of a table can be seen before its first two lines are there.
+    /// Nothing of a table can be seen before the first row under its head is whole (`words::on_its_way`).
     #[test]
     fn the_head_of_a_table_waits_for_nothing() {
         let items = |thing, n, id, text: &str| {
@@ -948,14 +974,58 @@ mod tests {
         assert!(flow.next().is_none(), "what is here of it");
         let now = say(&mut flow, (thing, id), begins.len() as u64, "---|--", 5.4);
         assert_eq!(now.iter().map(text).collect::<String>(), "---|--");
-        let now = say(&mut flow, (thing, id), begins.len() as u64 + 6, "-:|\n| reader | takes a piece |\n", 5.8);
-        assert_eq!(now.iter().map(text).collect::<String>(), "-:|\n");
-        assert_eq!(flow.waits(id), "| reader | takes a piece |\n");
+        let now =
+            say(&mut flow, (thing, id), begins.len() as u64 + 6, "-:|\n| reader | soon |\n| row | sooner |\n", 5.8);
+        assert_eq!(now.iter().map(text).collect::<String>(), "-:|\n| reader | soon |\n");
+        assert_eq!(flow.waits(id), "| row | sooner |\n");
         flow.out();
+        // Of one that comes with its rows only the first one is there at once.
+        let (head, rows) =
+            ("| Part | After |\n|---|---|\n| reader | soon |\n", "| row | sooner |\n| window | last |\n");
+        let whole = |n, id| items(thing, n, id, &format!("{head}{rows}"));
+        let id = ItemId::new();
+        let now = flow.take(HERE, vec![whole(3, id)], 5.9);
+        let [Down::Items { items: there, .. }] = &now[..] else { panic!("{now:?}") };
+        assert!(matches!(&there[0].body, Body::Words { text, .. } if text == head), "{there:?}");
+        assert_eq!(flow.waits(id), rows);
+        assert_eq!(kinds(&flow.take(HERE, vec![whole(3, id)], 5.9)), [rows.trim(), "items"], "it was all of it");
         // It never overtakes what stands before it.
         let (more, next) = (say(&mut flow, (thing, id), 99, "And more. ", 6.0), ItemId::new());
-        assert!(more.is_empty() && flow.take(HERE, vec![items(thing, 3, next, begins)], 6.0).is_empty());
+        assert!(more.is_empty() && flow.take(HERE, vec![items(thing, 4, next, begins)], 6.0).is_empty());
         assert!(say(&mut flow, (thing, next), begins.len() as u64, "---|---:|\n", 6.0).is_empty());
+    }
+
+    /// How it sent in its last answer is the first guess in a new thread. Of another agent it says nothing.
+    #[test]
+    fn a_new_thread_knows_how_its_agent_sends() {
+        let burst = |flow: &mut Flow, id, from: usize, clock: f64| {
+            let mut at = 0;
+            for n in 0..4 {
+                let (letters, words) = (FOURS(n).0, "nine more ".repeat(5));
+                say(flow, id, (from + at) as u64, &words[..letters], clock + 0.016 * n as f64);
+                at += letters;
+            }
+            at
+        };
+        // What is left of its first burst after a quarter of a second.
+        let left = |agent: &str| {
+            let (mut flow, one, two) =
+                (Flow::default(), (ThingId::new(), ItemId::new()), (ThingId::new(), ItemId::new()));
+            flow.answers(HERE, one.0, "one");
+            let mut at = 0;
+            for n in 0..6 {
+                let clock = 1.0 + 0.55 * f64::from(n);
+                at += burst(&mut flow, one, at, clock);
+                (4..33).for_each(|n| _ = flow.step(clock + f64::from(n) / 60.0));
+            }
+            flow.out();
+            flow.answers(HERE, two.0, agent);
+            burst(&mut flow, two, 0, 9.0);
+            (3..16).for_each(|n| _ = flow.step(9.0 + f64::from(n) / 60.0));
+            flow.waits(two.1).len()
+        };
+        let (same, other) = (left("one"), left("another"));
+        assert!(same > 40 && other < 20, "{same} and {other} letters");
     }
 
     /// Its next answer begins with a short piece, and what is known of its pauses is no reason to wait for that.
