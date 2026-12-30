@@ -61,6 +61,10 @@ const USES: [(SignIns, &str, &str); 3] = [
 const BROWSER: &str = "agents-use";
 const BROWSERS: [(&str, &str, Browser); 3] =
     [("nova", "Nova's browser", Browser::Nova), ("ask", "Ask me", Browser::Ask), ("any", "Any browser", Browser::Any)];
+/// After how many hours what nobody used goes.
+const TIDY: &str = "tidy";
+const AFTER: [(u32, &str); 6] =
+    [(0, "Never"), (6, "6 hours"), (12, "12 hours"), (24, "1 day"), (72, "3 days"), (168, "1 week")];
 const MARKS: &str = "bookmarks-bar";
 pub const LEARNS: &str = "help-learns";
 const ON: &str = "on";
@@ -226,6 +230,15 @@ impl Desk {
                     self.names_sessions(),
                 ),
             );
+            let old = self.cannot_tidy();
+            let about = match old.len() {
+                0 => String::new(),
+                1 => format!("{} needs a newer Nova for it", old[0]),
+                _ => format!("{} need a newer Nova for it", old.join(" and ")),
+            };
+            let after = AFTER.map(|(hours, says)| (hours.to_string(), says.to_owned())).into();
+            let now = self.tidies_after().to_string();
+            all.insert(5, one(TIDY, "Look", "Tidy up what I have not used for", &about, Way::Menu, after, now));
         }
         if let Some(at) = here(self) {
             let can = self
@@ -315,6 +328,7 @@ impl Desk {
             "slim" => self.make_slim(!self.slim()),
             "number" => self.number_or_not(),
             "names" => self.name_or_not(),
+            TIDY => to.parse().into_iter().for_each(|hours| self.tidy_after(hours)),
             "renews" => self.renew_or_not(),
             BROWSER => BROWSERS.iter().filter(|it| it.0 == to).for_each(|it| self.browse_with(it.2)),
             CALLS => self.call_or_not(),

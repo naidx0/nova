@@ -9,7 +9,7 @@ use crate::{
 };
 use nova_model::{
     Act, Answer, AskKind, AskState, Body, CallState, Came, Does, Goal, How, Item, ItemId, Kind, Mark, Memory, NoCode,
-    Pick, ROLE, Row, RunId, STOPPED, Said, Sent, Stage, Thing, ThingId, Tool, WANTS, Who, Work, Workspace,
+    Pick, ROLE, Row, RunId, STOPPED, Said, Sent, Stage, Thing, ThingId, Tidy, Tool, WANTS, Who, Work, Workspace,
     tools::NAMED,
 };
 use nova_store::{Result, Write};
@@ -200,7 +200,19 @@ pub fn perform(
                 w.put_thing(Thing { face: face.clone(), ..thing })?;
             }
         }
-        Act::Tidy { .. } => return refuse(NoCode::Invalid, OLD),
+        Act::Tidy { id, tidy } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+            }
+            if !Tidy::HOURS.contains(&tidy.hours) {
+                return refuse(NoCode::Invalid, "There is no such choice.");
+            }
+            let thing = thing_of(w, *id)?;
+            // One that was chosen earlier can come later, from a window that was away.
+            if thing.tidy.is_none_or(|old| old.at <= tidy.at) {
+                w.put_thing(Thing { tidy: Some(*tidy), ..thing })?;
+            }
+        }
         Act::Pin { id, pinned } => w.put_thing(Thing { pinned: *pinned, ..thing_of(w, *id)? })?,
         Act::Pick { id, pick } => {
             here(&agent_is_here, pick)?;

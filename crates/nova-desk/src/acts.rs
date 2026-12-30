@@ -136,6 +136,7 @@ impl Sending {
                     | Act::Goal { .. }
                     | Act::Nick { .. }
                     | Act::Face { .. }
+                    | Act::Tidy { .. }
                     | Act::Names { .. }
                     | Act::Renews { .. }
                     | Act::Browses { .. }
@@ -283,6 +284,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Move { workspace, .. }, Row::Thing(thing)) => thing.workspace = *workspace,
         (Act::Group { group, .. }, Row::Thing(thing)) => thing.group.clone_from(group),
         (Act::Face { face, .. }, Row::Thing(thing)) => thing.face.clone_from(face),
+        (Act::Tidy { tidy, .. }, Row::Thing(thing)) => thing.tidy = Some(*tidy),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
         (Act::Renews { on, .. }, Row::Thing(thing)) => thing.renews = *on,
         (Act::Browses { by, .. }, Row::Thing(thing)) => thing.browser = *by,
@@ -1758,6 +1760,13 @@ impl Desk {
             (Some(_), Act::Know(_)) => {
                 slip.acts.remove(at);
                 self.acts.remove(&id);
+            }
+            // It is asked again each time that it is reached. The setting says which one it is.
+            (Some(_), Act::Tidy { .. }) => {
+                slip.acts.remove(at);
+                self.acts.remove(&id);
+                self.hosts[h].no_tidy = true;
+                self.show(Show::Control);
             }
             (Some(why), act) => {
                 if let Act::Stop { thing } = act {

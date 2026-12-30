@@ -372,6 +372,8 @@ pub(crate) struct Host {
     library_of: Option<(usize, Ms)>,
     /// What the engine found there for these words.
     found: (String, Vec<nova_model::Piece>),
+    /// It is too old to put away what nobody uses.
+    no_tidy: bool,
     /// Something can have been made there that the other computers have to hear of.
     makes: bool,
     pub health: HashMap<Of, health::Checked>,
@@ -1122,6 +1124,7 @@ impl Desk {
         (it.reach, it.trouble, it.seen) = (Reach::Here, String::new(), self.now);
         (it.start, it.there) = (Some(start), false);
         it.told.clear();
+        it.no_tidy = false;
         // Half an answer can hold what an old copy of the file, put back since, never had.
         let void = |since: Option<Since>| since.is_some_and(|s| s.start != start);
         if it.half && void(it.since) {
