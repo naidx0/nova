@@ -367,8 +367,17 @@ impl Line {
         self.wait(time, |_| None::<()>).map(|_| ())
     }
 
+    /// Writes on the board what belongs into its answer. When that has gone out, what stands there is the next one's.
+    pub fn note(&self, write: impl FnOnce(&mut Board)) {
+        self.shared.note(|board| {
+            if board.run == self.run {
+                write(board);
+            }
+        });
+    }
+
     pub fn say(&self, words: String) {
-        self.shared.note(|b| b.lines.push(words));
+        self.note(|board| board.lines.push(words));
     }
 }
 
