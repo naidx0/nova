@@ -280,6 +280,21 @@ fn a_title_is_looked_at_only_while_its_session_works() {
     assert!(s.window.ui.native_slot(title).is_none(), "it rests");
 }
 
+/// Who saves power had 29 pictures a second of an agent at one long step, and who does not one or two.
+#[test]
+fn while_the_system_saves_power_it_plays_the_signs_as_well() {
+    let mut s = Screen::new();
+    let mut lends = Some(played(&mut s));
+    s.window.rate.saves = true;
+    agents(&mut s, 1, "wait\n");
+    // As in the test above it: Nova's face and the light over the title have just been.
+    seen(&mut s, &mut lends, 0.1, false);
+    s.jump((48_200.0 - s.now % 23_000.0) / 1000.0);
+    seen(&mut s, &mut lends, 2.0, false);
+    let it = seen(&mut s, &mut lends, 4.0, true);
+    assert!(it.drawn <= 1.6, "{:.1} pictures a second, for {:.1?}", it.drawn, it.why);
+}
+
 /// Over Remote Desktop every step that the system plays goes over the line, and there Nova knows how to send fewer.
 #[test]
 fn somebody_who_sees_nova_from_another_computer_gets_the_signs_that_nova_draws() {

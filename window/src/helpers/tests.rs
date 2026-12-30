@@ -208,7 +208,16 @@ fn ran(name: &str, model: &str) -> nova_model::Ran {
     let (made, version) = (None, String::new());
     let host = nova_model::Host { id, name: name.into(), system: "windows".into(), laptop: false, made, version };
     let pick = Pick { agent: "claude".into(), model: Some(model.into()), effort: None };
-    nova_model::Ran { at: 1, host, pick, model: None, folder: "/work/shop".into() }
+    nova_model::Ran {
+        at: 1,
+        host,
+        pick,
+        model: None,
+        folder: "/work/shop".into(),
+        lies: None,
+        rights: None,
+        account: None,
+    }
 }
 
 /// Where they ran is said once over the list while it is one place for all, and by each as soon as it is not.
@@ -281,6 +290,36 @@ fn a_list_of_before_says_once_that_nobody_knows_where_they_ran() {
     assert_eq!((s.all(".helpers-where").len(), s.each(".helpers-on .wide-name").len()), (0, 3));
 }
 
+/// One that only watches and one at the maker of its agent say that where the others say their computer, and on their pages.
+#[test]
+fn one_that_follows_and_one_in_the_cloud_say_so() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    turns(&mut s, &who[..1], 700, |it| it.follows = Some("DESKTOP".into()));
+    turns(&mut s, &who[1..2], 701, |it| (it.ran, it.cloud) = (vec![], true));
+    away(&mut s);
+    let says = |s: &Screen, what| s.each(&format!(".helpers-on .{what}-name"));
+    let long = says(&s, "wide");
+    assert!(long.contains(&"Follows DESKTOP".into()) && long.contains(&"Cloud".into()), "{long:?}");
+    assert!(says(&s, "short").contains(&"Follows".into()));
+    for wide in [1440.0, 860.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        for look in ["night", "dusk", "ultra", "black"] {
+            s.window.nova.act(|d| d.set("frame", look));
+            s.run(100.0);
+            s.still(&format!("follows-cloud-{wide}-{look}"));
+        }
+    }
+    let title = s.window.ui.attr(s.all(".helpers-line")[0], "title").and_then(|it| it.text().map(|it| it.into_owned()));
+    let title = title.unwrap();
+    assert!(title.contains("\nFollows DESKTOP\n") && title.contains("Works without asking"), "{title}");
+    chooses(&mut s, "Part 1");
+    assert_eq!(s.each(".helpers-how p")[0], "Follows DESKTOP");
+    s.still("follows-page");
+}
+
 /// Both stand on its page and in the hover over its line, in the order in which they ran.
 #[test]
 fn after_a_switch_both_models_stand_there_in_order() {
@@ -296,6 +335,41 @@ fn after_a_switch_both_models_stand_there_in_order() {
     chooses(&mut s, "Part 1");
     assert_eq!(s.says(".helpers-talk:not(.bye) .helpers-head .helpers-model"), both);
     s.still("ran-as-both");
+
+    // Under its name stands how it ran each time, and nothing of it is cut, however narrow.
+    turns(&mut s, &who[..1], 702, |it| {
+        for ran in &mut it.ran {
+            (ran.lies, ran.rights) = (Some(nova_model::Lies::Project), Some(nova_model::Rights::Asks));
+        }
+        it.ran[1].folder = format!("/nova/copies/{}", it.id);
+        it.ran[1].lies = Some(nova_model::Lies::Copy);
+    });
+    for wide in [1440.0, 860.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        let how = s.each(".helpers-how p");
+        assert_eq!(how.len(), 2, "{how:?}");
+        for (line, is) in
+            how.iter().zip([["Claude Code, Opus 5.6", "Folder shop"], ["Claude Code, Sonnet 5.6", "Its own copy"]])
+        {
+            assert!(
+                is.iter().chain(&["DESKTOP, Windows", "Asks before commands"]).all(|it| line.contains(it)),
+                "{line}"
+            );
+        }
+        let all = s.rect(s.one(".helpers-how"));
+        let head = s.rect(s.one(".helpers-head"));
+        assert!(all[1] >= head[1] + head[3] - 0.6 && all[3] < 120.0, "{all:?} under {head:?}");
+        for it in s.all(".helpers-how span") {
+            let it = s.rect(it);
+            assert!(it[0] >= all[0] && it[0] + it[2] <= all[0] + all[2] + 0.6, "{wide}: {it:?} in {all:?}");
+        }
+        for look in ["night", "dusk", "ultra", "black"] {
+            s.window.nova.act(|d| d.set("frame", look));
+            s.run(100.0);
+            s.still(&format!("how-it-ran-{wide}-{look}"));
+        }
+    }
 }
 
 /// With forty at work nobody presses forty times. The way stands behind the last line, and only while more than one is at work.
@@ -883,4 +957,55 @@ fn who_one_goes_on_without_is_quiet_in_the_list_and_starts_again_from_its_page()
     s.until("its page has the way", |s| s.all(".helpers-talk [data-does=again]").len() == 1);
     s.press(".helpers-talk [data-does=again]");
     s.until("it was told", |s| s.window.nova.desk.thing(id).is_some_and(|it| !it.settled));
+}
+
+/// `NOVA_PICTURES=<folder>`: three helpers and the pages of each, with the same rows in every version. A Nova of before does not
+/// know what stands more in them, and leaves it out.
+#[test]
+#[ignore = "pictures to look at"]
+fn photos_of_who_helps() {
+    use serde_json::{Value, json};
+    for look in ["night", "ultra"] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        let (_, who) = parts(&mut s, 3);
+        let now = s.window.nova.desk.now();
+        let host = |name: &str, system: &str| json!({"id": uuid::Uuid::from_u128(name.len() as u128), "name": name, "system": system, "version": "0.0.10"});
+        let ran = |ago: i64, model: &str, folder: &str, lies: &str| {
+            json!({"at": now - ago * 60_000, "host": host("DESKTOP", "windows"), "folder": folder, "lies": lies, "rights": "asks",
+                "pick": {"agent": "claude", "model": model, "effort": "high"}})
+        };
+        let own = format!("C:\\nova\\copies\\{}", who[0].0);
+        let more = [
+            json!({"name": "Prices", "branch": "naid/prices", "ran": [ran(42, "claude-opus-5-6", "C:\\work\\shop", "project"), ran(17, "claude-sonnet-5-6", &own, "copy")]}),
+            json!({"name": "Release", "follows": "DESKTOP", "ran": [ran(9, "claude-sonnet-5-6", "C:\\work\\shop", "project")]}),
+            json!({"name": "Letter", "cloud": true, "ran": []}),
+        ];
+        for (n, more) in more.into_iter().enumerate() {
+            turns(&mut s, &who[n..=n], 700 + n as u64, |it| {
+                let mut row = serde_json::to_value(&*it).unwrap();
+                let Value::Object(more) = more.clone() else { unreachable!() };
+                row.as_object_mut().unwrap().extend(more);
+                *it = serde_json::from_value(row).unwrap();
+                it.answers =
+                    Some(Pick { agent: "claude".into(), model: Some("claude-sonnet-5-6".into()), effort: None });
+                done(it);
+            });
+        }
+        for wide in [1440.0, 480.0] {
+            s.window.ui.set_viewport(wide, 900.0, 2.0);
+            s.run(500.0);
+            away(&mut s);
+            s.still(&format!("helpers-{look}-{wide}-list"));
+            for name in ["Prices", "Release", "Letter"] {
+                chooses(&mut s, name);
+                away(&mut s);
+                s.run(400.0);
+                s.still(&format!("helpers-{look}-{wide}-{name}"));
+                s.press(".helpers-back");
+                s.run(500.0);
+            }
+        }
+    }
 }

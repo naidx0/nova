@@ -2436,6 +2436,7 @@ impl Worker {
         let own = matches!(what, What::Own);
         let message = if let What::Message(item, said, pick) = what { Some((item, *said, pick)) } else { None };
         let folder = self.live.as_ref().map(|it| it.folder.display().to_string()).unwrap_or_default();
+        let rights = self.live.as_ref().map(|it| it.rights);
         let claimed = host.write(Keep::Disk, |w| {
             if shortens.is_some() {
                 return Ok(true);
@@ -2457,16 +2458,7 @@ impl Worker {
             windows::over(w, self.thing, false)?;
             if let Some(mut it) = w.thing(self.thing)? {
                 it.at_it = who.as_ref().map(accounts::plain);
-                if let Some(pick) = it.at_it.clone() {
-                    // What its program said since the last turn counts for this one. What was known before may be of another.
-                    let said =
-                        it.answers.as_ref().filter(|said| said.agent == pick.agent).and_then(|it| it.model.clone());
-                    let known = it.ran.iter().rev().find_map(|it| it.model.clone());
-                    it.runs(Ran { at: w.now, host: host.me.clone(), pick, model: None, folder: folder.clone() });
-                    if let Some(model) = said.filter(|said| !said.is_empty() && known.as_ref() != Some(said)) {
-                        it.runs_with(&model, w.now);
-                    }
-                }
+                let answered = it.answers.clone();
                 if who.as_ref().is_some_and(switched) {
                     it.answers = None;
                 }
@@ -2474,6 +2466,25 @@ impl Worker {
                     it.fill = None;
                 }
                 accounts::begins(w, &mut it, &turn.agent)?;
+                let lies = tools::lies(w, &it)?;
+                if let Some(pick) = it.at_it.clone() {
+                    // What its program said since the last turn counts for this one. What was known before may be of another.
+                    let said = answered.filter(|said| said.agent == pick.agent).and_then(|it| it.model.clone());
+                    let known = it.ran.iter().rev().find_map(|it| it.model.clone());
+                    it.runs(Ran {
+                        at: w.now,
+                        host: host.me.clone(),
+                        pick,
+                        model: None,
+                        folder: folder.clone(),
+                        lies: Some(lies),
+                        rights,
+                        account: it.account.clone(),
+                    });
+                    if let Some(model) = said.filter(|said| !said.is_empty() && known.as_ref() != Some(said)) {
+                        it.runs_with(&model, w.now);
+                    }
+                }
                 if !tools::asks(w, self.thing)? {
                     showing(&mut it, w.now, Mark::Working { work: Work::Think }, Some(words::WAITS.into()));
                 }
@@ -3324,7 +3335,7 @@ impl Worker {
                 })?;
             }
             // Of a helper alone, and that is told before.
-            Event::Heard(_) => {}
+            Event::Heard(_) | Event::Cloud => {}
             Event::Told { helper, name, text, no } => {
                 let to = helper.and_then(|part| self.live.as_ref()?.inside.who(&part));
                 host.write(Keep::Soon, |w| {

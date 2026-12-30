@@ -148,7 +148,7 @@ pub struct Rate {
     /// Until then the computer has more to do than it can.
     slow: f64,
     asked: Option<f64>,
-    saves: bool,
+    pub saves: bool,
     /// A person sees it from another computer. Then the system would send each step that it plays, so we go on drawing.
     pub far: bool,
     before: f64,
@@ -185,7 +185,7 @@ impl Rate {
         if self.asked.is_none_or(|at| ui.now - at >= ASKS) {
             self.asked = Some(ui.now);
             // A test does not go by how this computer is set.
-            self.saves = !cfg!(test) && nova_first::saves_power();
+            self.saves = if cfg!(test) { self.saves } else { nova_first::saves_power() };
             self.far = if cfg!(test) { self.far } else { nova_first::remote() };
         }
         let root = ui.root();
@@ -198,8 +198,8 @@ impl Rate {
             ui.take_state::<Rests>(root);
         }
         if self.plays {
-            // Also where too few pictures come: there it helps most.
-            ui.set_state(root, May(!self.saves && !self.far && !self.hidden && !flows(ui)));
+            // Also where too few pictures come, and while the system saves power: there it helps most.
+            ui.set_state(root, May(!self.far && !self.hidden && !flows(ui)));
         }
         if self.screen > 0.0 {
             ui.set_state(root, Apart(nth(self.screen) * 1000.0 / self.screen));
