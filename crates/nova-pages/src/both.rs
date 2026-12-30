@@ -1149,7 +1149,9 @@ impl Page {
             board.whose = whose;
             board.clean(&address)
         });
-        let known = self.address.replace(Some(address.clone())).as_ref() == Some(&address);
+        // Windows has no word for an address as long as that of a small page. It goes nowhere else, so it stays one.
+        let known = address.is_empty() && self.is_small()
+            || self.address.replace(Some(address.clone())).as_ref() == Some(&address);
         self.shuts_the_maker();
         // The engine of a Mac says it also when it is the same one.
         if cfg!(windows) || !known || self.shared.board().loading {
