@@ -1000,6 +1000,51 @@ async fn sent_now_its_program_has_the_time_to_move_a_command_behind_the_turn() {
     }
 }
 
+/// It reads just before its time is over, or just after, while it is asked for the words or stopped for them already. They were
+/// read, so they are said to nobody a second time.
+#[tokio::test]
+async fn sent_now_words_that_were_read_at_the_last_moment_are_not_said_twice() {
+    for (name, late) in [("a", false), ("a", true), ("keeps", false), ("keeps", true)] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new(name, NONE);
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let thing = w.thread_with(pick_of(name)).await;
+        w.say(thing, "first").await;
+        let mut p = programs.next().await;
+        let first = p.begin().await;
+        let (second, act) = say_now(thing, "second");
+        w.ok(act).await;
+        let told = p.hear().await;
+        let Tell::Steer { key, .. } = told else { panic!("{name}, {late}: {told:?}") };
+        w.ok(Act::SendNow { item: second }).await;
+        let mut stopped = false;
+        if late {
+            // 1.5 s, and a tenth more.
+            match p.hear().await {
+                Tell::TakeBack { .. } => assert_eq!(name, "a"),
+                Tell::Stop => stopped = true,
+                other => panic!("{name}: {other:?}"),
+            }
+            w.wait(100).await;
+        } else {
+            w.wait(1_400).await;
+        }
+        p.tell(Event::Steered { key, taken: true }).await;
+        w.until("it was read", |w| w.sent(second) == Some(Sent::Taken)).await;
+        assert_eq!(stopped, late && name == "keeps", "{name}, {late}");
+        w.wait(400).await;
+        assert!(p.told.try_recv().is_err(), "{name}, {late}: nothing more is done for what was read");
+        let why = if stopped { Why::Stopped } else { Why::Done };
+        p.end(first, why.clone()).await;
+        w.ended(thing, 1).await;
+        w.wait(300).await;
+        assert!(p.told.try_recv().is_err(), "{name}, {late}: it was said twice");
+        assert_eq!((w.ends(thing), w.sent(second)), (vec![why], Some(Sent::Taken)), "{name}, {late}");
+        assert!(!w.busy(thing), "{name}, {late}");
+    }
+}
+
 /// One that never says that it read them, and cannot give them back, makes way when its time is over.
 #[tokio::test]
 async fn sent_now_a_turn_that_does_not_read_is_stopped_when_its_time_is_over() {
