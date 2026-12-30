@@ -34,6 +34,8 @@
 .other-place:first-child { margin-left: -12px; }
 .other { max-width: 140px; }
 .other .fades { display: block; }
+/* The first tab begins behind the end of that name and not on it, or its fading is cut there. */
+.other-place + .tools { margin-left: 4px; }
 .tools { flex: 1; min-width: 0; display: flex; gap: 2px; margin-left: -10px; overflow-x: auto; scrollbar-width: none; }
 .tools > .icon { margin-left: 2px; }
 .tools > .more-tools { margin: 0; height: 28px; border-radius: var(--r-strip); }
