@@ -3119,6 +3119,19 @@ mod tests {
     }
 
     #[test]
+    fn a_thought_behind_a_message_that_was_read_in_the_work_belongs_to_the_work_that_goes_on() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let words = |n, rev, text: &str| item(n, rev, Some(1), Body::Words { text: text.into(), done: true });
+        let thought = Body::Thought { text: "It could be the till".into(), took: Some(900) };
+        // It was read behind the command, so its row parts that from the thought.
+        let read = Item { stands: Some(3), ..item(2, 1, None, said(Sent::Taken)) };
+        let step = |n, tool| item(n, 1, Some(1), call(tool, CallState::Failed));
+        chat.take(vec![words(1, 1, "I look."), read, step(3, Tool::Run), item(4, 1, Some(1), thought)]);
+        chat.take(vec![words(5, 1, "Now you."), step(6, Tool::Agent), step(7, Tool::Read)]);
+        stands_once(&mut chat, vec![words(1, 2, "I look at it.")]);
+    }
+
+    #[test]
     fn a_command_that_ends_late_stays_in_the_line_of_its_steps() {
         let mut chat = Chat::new(ThingId(id(0)), false);
         let runs = |rev, state| item(4, rev, Some(1), call(Tool::Run, state));
