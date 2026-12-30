@@ -34,7 +34,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
     time::Duration,
 };
 
@@ -76,9 +76,29 @@ pub struct Shelf {
     books: Mutex<HashMap<PathBuf, Arc<Book>>>,
     /// Git looks at these for the first time. Whoever wants another folder does not wait for it.
     opening: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+    copies: Mutex<Copies>,
+    /// One of them is whole now, or gone.
+    settled: Condvar,
     looks: Arc<see::Looks>,
     /// Whether git here can bring back what changed in a copy.
     merges: OnceLock<bool>,
+}
+
+/// Those that are just made or cleared away, by where they lie, and how often that was begun.
+#[derive(Default)]
+struct Copies {
+    going: HashSet<PathBuf>,
+    begun: u64,
+}
+
+/// As long as this lives a copy is not whole, and only who has it opens that.
+struct Alone<'a>(&'a Shelf, PathBuf);
+
+impl Drop for Alone<'_> {
+    fn drop(&mut self) {
+        self.0.copies.lock().unwrap_or_else(PoisonError::into_inner).going.remove(&self.1);
+        self.0.settled.notify_all();
+    }
 }
 
 impl Shelf {
@@ -89,6 +109,8 @@ impl Shelf {
             tools: Box::new(tools),
             books: Mutex::default(),
             opening: Mutex::default(),
+            copies: Mutex::default(),
+            settled: Condvar::new(),
             looks: Arc::default(),
             merges: OnceLock::new(),
         }
@@ -96,29 +118,56 @@ impl Shelf {
 
     /// The book of the repository that this folder is in. Two folders of one repository have the same.
     pub fn book(&self, folder: &Path) -> Result<Arc<Book>> {
+        self.opens(folder, false)
+    }
+
+    /// `makes`: for who makes this copy or clears it away. All others wait until it is whole: half of one looks like a folder of
+    /// its own, whose files Nova would keep and look for elsewhere.
+    fn opens(&self, folder: &Path, makes: bool) -> Result<Arc<Book>> {
+        let half = |it: &mut Copies| !makes && folder.ancestors().any(|at| it.going.contains(at));
         let known = || {
             let book = self.books.lock().unwrap_or_else(PoisonError::into_inner).get(folder).cloned();
             book.filter(|b| b.still_there(folder))
         };
-        if let Some(book) = known() {
+        loop {
+            let copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
+            let begun = self.settled.wait_while(copies, half).unwrap_or_else(PoisonError::into_inner).begun;
+            if let Some(book) = known() {
+                return Ok(book);
+            }
+            let opening =
+                self.opening.lock().unwrap_or_else(PoisonError::into_inner).entry(folder.into()).or_default().clone();
+            let _alone = opening.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(book) = known() {
+                return Ok(book);
+            }
+            let Some(tools) = (self.tools)() else { return no(NoCode::Failed, NO_GIT) };
+            let repo = if folder.is_dir() {
+                Repo::open(folder, &tools.git, &self.home)
+            } else {
+                no(NoCode::Missing, format!("The folder {} is not there.", folder.display()))
+            };
+            let mut books = self.books.lock().unwrap_or_else(PoisonError::into_inner);
+            // One was begun meanwhile, so this may be what lay there before.
+            if self.copies.lock().unwrap_or_else(PoisonError::into_inner).begun != begun {
+                continue;
+            }
+            let repo = repo?;
+            let same = books.values().find(|b| b.root == repo.root && b.is_repo == repo.git_dir.is_some()).cloned();
+            let book = same.unwrap_or_else(|| Arc::new(Book::new(repo, tools.gh, self.looks.clone())));
+            books.insert(folder.into(), book.clone());
             return Ok(book);
         }
-        let opening =
-            self.opening.lock().unwrap_or_else(PoisonError::into_inner).entry(folder.into()).or_default().clone();
-        let _alone = opening.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(book) = known() {
-            return Ok(book);
-        }
-        let Some(tools) = (self.tools)() else { return no(NoCode::Failed, NO_GIT) };
-        if !folder.is_dir() {
-            return no(NoCode::Missing, format!("The folder {} is not there.", folder.display()));
-        }
-        let repo = Repo::open(folder, &tools.git, &self.home)?;
-        let mut books = self.books.lock().unwrap_or_else(PoisonError::into_inner);
-        let same = books.values().find(|b| b.root == repo.root && b.is_repo == repo.git_dir.is_some()).cloned();
-        let book = same.unwrap_or_else(|| Arc::new(Book::new(repo, tools.gh, self.looks.clone())));
-        books.insert(folder.into(), book.clone());
-        Ok(book)
+    }
+
+    /// Nobody else opens the copy that lies here until this goes.
+    fn alone(&self, at: &Path) -> Alone<'_> {
+        let copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut copies =
+            self.settled.wait_while(copies, |it| it.going.contains(at)).unwrap_or_else(PoisonError::into_inner);
+        copies.going.insert(at.into());
+        copies.begun += 1;
+        Alone(self, at.into())
     }
 
     /// The book that this look was made from.
