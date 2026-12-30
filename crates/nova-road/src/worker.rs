@@ -140,6 +140,7 @@ pub async fn begin(
     desk.called(&name);
     desk.focus(false);
     desk.finishes_no_words();
+    desk.asks_for_less();
     desk.link("web");
     let (input, actions) = mpsc::channel(1);
     let drawn = Rc::new(Notify::new());

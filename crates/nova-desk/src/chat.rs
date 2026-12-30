@@ -147,6 +147,10 @@ pub struct Command<'a> {
 
 /// So many colours the signs of helpers have.
 const INKS: usize = 10;
+/// A page with fewer letters than this is light.
+const FEW: usize = 40_000;
+/// So many steps lie together.
+const TOGETHER: u64 = 20;
 /// So many items of the newest turn are asked for by themselves. A line says that there are more.
 const AHEAD: usize = 1_500;
 
@@ -370,6 +374,10 @@ pub(crate) struct Chat {
     pub paging: bool,
     /// Before which item a page was last asked for because the newest turn began there.
     pub(crate) sought: u64,
+    /// The last older page said little.
+    pub(crate) light: bool,
+    /// All of these steps was asked for, and until when no other is.
+    fetched: (HashSet<ItemId>, bool),
     /// A turn begins with this item, since it let go of all before it.
     begins: u64,
     pub trouble: Option<String>,
@@ -581,6 +589,11 @@ fn words_of(body: &mut Body) -> Option<&mut String> {
     }
 }
 
+/// The letters in it that can be many.
+fn says_much(item: &Item) -> usize {
+    if let Body::Call(it) = &item.body { it.out.len() + it.target.len() } else { length(item) }
+}
+
 fn length(item: &Item) -> usize {
     match &item.body {
         Body::Words { text, .. } | Body::Thought { text, .. } => text.len(),
@@ -625,6 +638,7 @@ impl Chat {
         if self.coming() {
             self.since = None;
         }
+        self.fetched = Default::default();
         (self.open, self.asked, self.paging, self.gap, self.sought) = (false, 0, false, false, 0);
     }
 
@@ -822,7 +836,10 @@ impl Chat {
     pub fn take_older(&mut self, items: Vec<Item>) {
         self.paging = false;
         let first = self.from();
+        self.light = items.iter().map(says_much).sum::<usize>() < FEW;
         for item in items {
+            // It was here before, and then too much stood above.
+            self.fetched.0.remove(&item.id);
             if item.n + 1 == self.from() {
                 let newer = |mine: &Item| (mine.rev, length(mine)) >= (item.rev, length(&item));
                 let item = self.below.remove(&item.n).filter(newer).unwrap_or(item);
@@ -833,6 +850,49 @@ impl Chat {
             self.items.push_front(item);
         }
         self.changed(&(self.from()..first).collect::<Vec<_>>(), false);
+    }
+
+    /// The steps that somebody has open and of which only the end is here: those before this place, and how many. Each is asked
+    /// for once, and a few that lie together in one question.
+    pub(crate) fn wants_whole(&mut self) -> Option<(u64, u32)> {
+        if self.fetched.1 || !self.loaded() || self.unfolded.is_empty() {
+            return None;
+        }
+        let mut all: Vec<_> = self.unfolded.iter().filter(|id| matches!(id.part, Part::Item | Part::Kind)).collect();
+        all.sort_unstable_by_key(|id| id.item);
+        let cut = |i: &&Item| matches!(&i.body, Body::Call(it) if it.cut) && !self.fetched.0.contains(&i.id);
+        let last = all.into_iter().find_map(|id| {
+            let one = self.item(id.item)?;
+            let Body::Call(call) = &one.body else { return None };
+            // Its row can stand for all that was done with the same thing in this turn.
+            let same = |i: &&Item| matches!(&i.body, Body::Call(it) if it.target == call.target);
+            let (first, last, _) = self
+                .turn_of(one.n)
+                .unwrap_or_else(|| (self.before(one.n).last().map_or(one.n, |i| i.n), self.end(), true));
+            (first..=last).rev().filter_map(|n| self.at(n)).filter(same).find(cut).map(|it| it.n)
+        })?;
+        let first = (last.saturating_sub(TOGETHER - 1).max(self.from())..=last)
+            .find(|n| self.at(*n).as_ref().is_some_and(cut))?;
+        let ids: Vec<_> = (first..=last).filter_map(|n| self.at(n)).map(|i| i.id).collect();
+        self.fetched.0.extend(ids);
+        self.fetched.1 = true;
+        Some((last + 1, (last + 1 - first) as u32))
+    }
+
+    pub(crate) fn take_whole(&mut self, items: Vec<Item>) {
+        self.fetched.1 = false;
+        let mut new = vec![];
+        for item in items {
+            if let Some(place) = self.place(item.id)
+                && matches!(&self.items[place].body, Body::Call(it) if it.cut)
+                && item.rev >= self.items[place].rev
+            {
+                new.push(item.n);
+                self.items[place] = item;
+            }
+        }
+        new.sort_unstable();
+        self.changed(&new, false);
     }
 
     /// More words for an item. False when they do not fit, so that the thread has to be asked for again.

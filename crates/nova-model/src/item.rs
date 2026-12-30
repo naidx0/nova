@@ -248,9 +248,29 @@ pub struct Call {
     pub saw: String,
 }
 
+/// So many of the last lines of what failed stay, for its row says why with three of them.
+const SAYS: usize = 4;
+/// What is shorter goes as it is.
+const SHORT: usize = 120;
+/// And so does what would still be longer than this.
+const MOST: usize = 600;
+
 impl Item {
     /// Of a step that is over only the last line of what it said, and a few of one that failed.
-    pub fn cut(&mut self) {}
+    pub fn cut(&mut self) {
+        let Body::Call(it) = &mut self.body else { return };
+        // What a helper said begins its line.
+        if it.state == CallState::Running || it.tool == Tool::Agent || it.out.len() <= SHORT {
+            return;
+        }
+        let lines = if it.state == CallState::Done && !it.result.contains("failed") { 1 } else { SAYS };
+        let out = it.out.trim_end();
+        let says = |at: &usize| !out[at + 1..].lines().next().unwrap_or_default().trim().is_empty();
+        let from = out.match_indices('\n').map(|(at, _)| at).rev().filter(says).nth(lines - 1).map_or(0, |at| at + 1);
+        if from > 0 && out.len() - from <= MOST {
+            (it.out, it.cut) = (out[from..].into(), true);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
