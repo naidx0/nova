@@ -73,7 +73,7 @@ impl Numbers {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Room {
+pub struct Room {
     left: f64,
     top: f64,
     right: f64,
@@ -88,6 +88,10 @@ impl Room {
             right: self.right.min(other.right),
             bottom: self.bottom.min(other.bottom),
         }
+    }
+
+    pub fn holds(self, x: f64, y: f64) -> bool {
+        self.left <= x && x <= self.right && self.top <= y && y <= self.bottom
     }
 
     fn any(self) -> bool {
@@ -116,16 +120,8 @@ pub fn frames(line: &Line) -> Step<Vec<Frame>> {
     Ok(all_frames(line)?.0)
 }
 
-/// What is not among the documents that an agent gets.
-pub struct Without {
-    /// One did not let us in.
-    pub any: bool,
-    /// An extension shows something of its own, as a password manager the names in a vault. That is for the person alone.
-    pub extension: bool,
-}
-
-/// The same, and what is missing.
-pub fn all_frames(line: &Line) -> Step<(Vec<Frame>, Without)> {
+/// The same, and whether none is missing: one that did not let us in is not among them.
+pub fn all_frames(line: &Line) -> Step<(Vec<Frame>, bool)> {
     let mut sessions = vec![Session::new()];
     sessions.extend(line.shared.board().sessions.iter().cloned());
     let mut found: Vec<(Session, Value, Option<String>)> = Vec::new();
@@ -137,9 +133,6 @@ pub fn all_frames(line: &Line) -> Step<(Vec<Frame>, Without)> {
             Err(no) => return Err(no),
         }
     }
-    let before = found.len();
-    found.retain(|(_, frame, _)| !is_extension(frame["url"].as_str().unwrap_or_default()));
-    let extension = found.len() < before;
     let (mut frames, many): (Vec<Frame>, _) = (Vec::new(), found.len());
     // Parents first, whatever order the programs behind the frames came in.
     while let Some(next) =
@@ -169,12 +162,8 @@ pub fn all_frames(line: &Line) -> Step<(Vec<Frame>, Without)> {
     }
     // Nobody gets a document in the hand without this.
     learn_secrets(line, &frames)?;
-    let any = frames.len() < many;
-    Ok((frames, Without { any, extension }))
-}
-
-fn is_extension(address: &str) -> bool {
-    address.split_once("://").is_some_and(|(scheme, _)| scheme.ends_with("-extension"))
+    let all = frames.len() == many;
+    Ok((frames, all))
 }
 
 fn collect(session: &str, tree: &Value, parent: Option<&str>, into: &mut Vec<(Session, Value, Option<String>)>) {
@@ -392,6 +381,50 @@ fn layout(line: &Line, session: &str) -> Step<HashMap<String, Value>> {
         documents.insert(id, document);
     }
     Ok(documents)
+}
+
+/// Where an extension shows something of its own in what one program draws, as a password manager the names in a vault: by frame,
+/// as the window of that document has it. That is for the person alone. The engine tells nothing of these frames, so this goes
+/// by what they show, also where the extension hides the frame from the page.
+pub fn shown_by_extensions(line: &Line, session: &str) -> Step<Vec<(String, Room)>> {
+    let shot = match line.call(session, "DOMSnapshot.captureSnapshot", json!({ "computedStyles": [] })) {
+        Ok(shot) => shot,
+        Err(No::Why(_)) if !session.is_empty() => return Ok(vec![]),
+        Err(no) => return Err(no),
+    };
+    Ok(frames_of_extensions(&shot))
+}
+
+fn frames_of_extensions(shot: &Value) -> Vec<(String, Room)> {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let strings = list(&shot["strings"]);
+    let word = |at: &Value| strings.get(at.as_u64()? as usize)?.as_str();
+    let theirs = |at: &Value| {
+        word(at).and_then(|it| it.split_once("://")).is_some_and(|(scheme, _)| scheme.ends_with("-extension"))
+    };
+    let mut all = Vec::new();
+    for document in list(&shot["documents"]) {
+        let (nodes, layout) = (&document["nodes"], &document["layout"]);
+        let (names, asks) = (list(&nodes["nodeName"]), list(&nodes["attributes"]));
+        let is = |node: usize| {
+            let kind = names.get(node).and_then(word).unwrap_or_default();
+            ["IFRAME", "FRAME", "OBJECT", "EMBED"].iter().any(|it| kind.eq_ignore_ascii_case(it))
+                && asks
+                    .get(node)
+                    .and_then(Value::as_array)
+                    .is_some_and(|it| it.chunks(2).any(|it| it.get(1).is_some_and(theirs)))
+        };
+        let (x, y) = (number(&document["scrollOffsetX"]), number(&document["scrollOffsetY"]));
+        for (node, bounds) in list(&layout["nodeIndex"]).iter().zip(list(&layout["bounds"])) {
+            let [left, top, wide, high] = [0, 1, 2, 3].map(|n| number(&bounds[n]));
+            // Many keep one that is as large as a dot, and nobody sees that.
+            if wide > 1.0 && high > 1.0 && node.as_u64().is_some_and(|it| is(it as usize)) {
+                let room = Room { left, top, right: left + wide, bottom: top + high }.moved(-x, -y);
+                all.push((word(&document["frameId"]).unwrap_or_default().to_owned(), room));
+            }
+        }
+    }
+    all
 }
 
 fn sight(document: &Value, window: Option<Room>) -> Sight {

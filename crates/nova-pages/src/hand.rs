@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 
 use crate::line::{Job, Line, No, Session, Step, asks};
 use crate::log::Log;
-use crate::look::{Frame, Thing, Without, all_frames, evaluate, frames, is_captcha, look, number, one_line, short};
+use crate::look::{
+    Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short, shown_by_extensions,
+};
 use crate::signs::is_door;
 use crate::{Holder, News, Turn};
 
@@ -153,9 +155,9 @@ impl Hand {
     }
 
     pub(crate) fn small(&self) -> Step<(String, [f64; 2])> {
-        let (frames, without) = all_frames(&self.line)?;
+        let (frames, all) = all_frames(&self.line)?;
         let (clip, size) = self.in_sight(&frames, |w, _| WIDE / w)?;
-        Ok((self.taken(&frames, &without, json!({ "format": "jpeg", "quality": 75, "clip": clip }))?, size))
+        Ok((self.taken(&frames, all, json!({ "format": "jpeg", "quality": 75, "clip": clip }))?, size))
     }
 
     /// What of the page is in sight, and how large that is. `scale`: of so many dots, and never more than all of them.
@@ -750,6 +752,14 @@ impl Hand {
             Ok(now) if (now.x - spot.x).abs() < 1.0 && (now.y - spot.y).abs() < 1.0 => {}
             _ => return Err(moved()),
         }
+        // The names in a vault are the person's to press.
+        for (at, x, y) in &spot.chain {
+            let frame = &held.frames[*at];
+            let theirs = shown_by_extensions(&self.line, &frame.session)?;
+            if theirs.iter().any(|(id, room)| *id == frame.id && room.holds(*x, *y)) {
+                return Err(No::Why(format!("{NOTHING}: an extension of the person shows something there.")));
+            }
+        }
         self.before(held, self.arms(held, &spot))?;
         let begun = self.line.shared.board().begun;
         // Another page is on its way since it was found, and could stand there when the press comes. That one is waited for.
@@ -1320,23 +1330,18 @@ impl Hand {
             });
         }
         // Another document can lie in the part that is cut out.
-        let (frames, without) = all_frames(&self.line)?;
+        let (frames, all) = all_frames(&self.line)?;
         if what.is_null() {
             let (clip, _) = self.in_sight(&frames, |w, h| MOST / w.max(h))?;
             if number(&clip["scale"]) < 1.0 {
                 params["clip"] = clip;
             }
         }
-        self.taken(&frames, &without, params)
+        self.taken(&frames, all, params)
     }
 
-    /// With every password covered, or none.
-    fn taken(&self, frames: &[Frame], without: &Without, params: Value) -> Step<String> {
-        if without.extension {
-            return Err(
-                "There is no picture: an extension of the person shows something on this page. read() works.".into()
-            );
-        }
+    /// With every password covered, or none. `all`: every document of the page is among them.
+    fn taken(&self, frames: &[Frame], all: bool, params: Value) -> Step<String> {
         let cover = |on: bool| {
             for frame in frames {
                 let _ = evaluate(&self.line, &frame.session, frame.context, &format!("nova.cover({on})"));
@@ -1350,12 +1355,21 @@ impl Hand {
         // Where nobody can say it, it counts as one.
         let signs_in = || {
             let says = |f: &Frame| evaluate(&self.line, &f.session, f.context, "nova.asksIn()");
-            without.any || frames.iter().any(|f| !says(f).is_ok_and(|it| it.as_str().is_some_and(|at| !is_door(at))))
+            !all || frames.iter().any(|f| !says(f).is_ok_and(|it| it.as_str().is_some_and(|at| !is_door(at))))
+        };
+        let extension = || {
+            let mut sessions: Vec<_> = frames.iter().map(|it| &it.session).collect();
+            sessions.sort_unstable();
+            sessions.dedup();
+            sessions
+                .into_iter()
+                .try_fold(false, |any, it| Ok::<_, No>(any || !shown_by_extensions(&self.line, it)?.is_empty()))
         };
         cover(true);
-        let (before, signed) = (stands(), signs_in());
+        let (before, signed, theirs) = (stands(), signs_in(), extension());
         let shot = self.line.call("", "Page.captureScreenshot", params);
         let after = stands();
+        let theirs = theirs.and_then(|it| Ok(it || extension()?));
         let sign_in = signs_in() || signed;
         self.line.record(|board| board.sign_in = Some(sign_in || board.sign_in == Some(true)));
         cover(false);
@@ -1363,6 +1377,11 @@ impl Hand {
             return Err(
                 "There is no picture: a password, a card or a code stands in the words of this page. read() gives them without it."
                     .into(),
+            );
+        }
+        if theirs? {
+            return Err(
+                "There is no picture: an extension of the person shows something on this page. read() works.".into()
             );
         }
         Ok(shot?["data"].as_str().unwrap_or_default().to_owned())
