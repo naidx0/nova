@@ -284,6 +284,8 @@ pub struct Talk {
     /// Where the talk stood in it.
     stood: f32,
     first: Option<RowId>,
+    /// It began with this row again, and still stands there.
+    began: Option<usize>,
     writing: Option<RowId>,
     /// From when on the end is there at once, by the clock. It is still to come: without end.
     at_once: f64,
@@ -690,6 +692,7 @@ impl Area for Talk {
         let mine = |show: &Show| match show {
             Show::Rows { thing: it, .. }
             | Show::At { thing: it, .. }
+            | Show::On { thing: it, .. }
             | Show::Chat(it)
             | Show::Box(it)
             | Show::Plan(it) => *it == thing,
@@ -821,14 +824,17 @@ impl Area for Talk {
         self.bind(doc, nova);
         rows::end(doc, self.end, nova, thing);
         for show in news.all() {
-            if let Show::At { thing: it, row } = show
+            if let Show::At { thing: it, row } | Show::On { thing: it, row } = show
                 && *it == thing
             {
+                let looked_for = matches!(show, Show::At { .. });
+                self.began = Some(*row).filter(|_| !looked_for);
                 self.eye.follows.set(false);
                 // The desk knows it, for it led there. So it hears when this is at the end again.
                 self.eye.told.set(Some(false));
-                doc.reveal_item(self.list, *row, ScrollBlock::Center);
-                if let Some((id, _)) = nova.desk.row_ids(thing).nth(*row) {
+                let place = if looked_for { ScrollBlock::Center } else { ScrollBlock::Start };
+                doc.reveal_item(self.list, *row, place);
+                if let Some((id, _)) = nova.desk.row_ids(thing).nth(*row).filter(|_| looked_for) {
                     meant(doc, self.list, id);
                 }
             }
@@ -1024,8 +1030,13 @@ impl Area for Talk {
         doc.toggle_class(self.at, "looks-up", up && end - y > FAR * part);
         doc.toggle_class(self.at, "before-the-end", up && end - y > part);
         // What it did is put away where nobody sees it: over the first row in sight.
-        let thing = self.thing;
-        if let Some(from) = nova.desk.stands_from(thing, doc.visible_items(self.list).start) {
+        let (thing, first) = (self.thing, doc.visible_items(self.list).start);
+        if !self.eye.follows.get() {
+            // The row over the one that it began with shows its edge there, and nobody went up to it.
+            self.began = self.began.filter(|row| (first..=first + 1).contains(row));
+            nova.desk.on_top(thing, self.began.unwrap_or(first));
+        }
+        if let Some(from) = nova.desk.stands_from(thing, first) {
             soon(doc, move |n| n.act(|d| d.stand(thing, from)));
         }
         if self.at_once == f64::INFINITY {
