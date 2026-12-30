@@ -34,7 +34,9 @@ impl Asks {
     }
 
     fn say(&self, program: &Path, now: bool) {
-        self.line.send(Out::words(&MakeRoom { program: program.display().to_string(), now, idle: false }).unwrap());
+        self.line.send(
+            Out::words(&MakeRoom { program: program.display().to_string(), now, idle: false, stops: false }).unwrap(),
+        );
     }
 
     #[cfg(unix)]
