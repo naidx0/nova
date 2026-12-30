@@ -9168,6 +9168,56 @@ fn what_is_settled_leaves_the_tabs_and_the_threads_and_a_word_brings_it_back() {
     assert_eq!(lists(&w).1, "b");
 }
 
+#[test]
+fn a_session_nova_started_for_me_has_its_own_place_in_settled() {
+    let mut w = World::new(1);
+    let nova = w.all[0].make_nova();
+    let own = w.thread(0, "Own");
+    w.all[0].change(own, |it| it.from = Some(nova));
+    w.rest();
+    w.app.desk.settle(own, true);
+    w.rest();
+    assert_eq!(w.app.desk.put_by(), [own]);
+    assert_eq!(w.app.desk.many_put_by(), 1);
+    w.app.desk.settle(own, false);
+    w.rest();
+    assert!(w.app.desk.put_by().is_empty());
+    assert!(!w.app.desk.thing(own).unwrap().settled);
+}
+
+#[test]
+fn settled_lists_personal_sessions_and_keeps_helpers_under_their_parent() {
+    let mut w = World::new(1);
+    let space = w.all[0].spaces()[0];
+    let page = w.page(space, "shop.example", None);
+    let [parent, helper, deep, own] = ["parent", "helper", "deep", "own"].map(|name| w.thread(0, name));
+    for (id, from) in [(helper, parent), (deep, helper), (own, page)] {
+        w.all[0].change(id, |it| {
+            it.from = Some(from);
+            it.settled = true;
+        });
+    }
+    w.rest();
+    let check = |w: &World| {
+        assert_eq!(w.app.desk.put_by(), [own]);
+        assert_eq!(w.app.desk.many_put_by(), 1);
+        assert_eq!(w.app.desk.helpers_of(parent)[0].thing, Some(helper));
+        assert_eq!(w.app.desk.helpers_of(helper)[0].thing, Some(deep));
+    };
+    check(&w);
+    let tabs: Vec<_> = w.app.desk.tabs().iter().map(|it| it.id).collect();
+    for tab in tabs {
+        w.app.desk.close_tab(tab);
+    }
+    w.rest();
+    check(&w);
+    assert_eq!(w.app.desk.settled(), [own]);
+    w.app.desk.go(View::Thing(helper));
+    w.act();
+    assert_eq!(w.app.desk.front(), View::Thing(helper));
+    check(&w);
+}
+
 /// Its helpers came back unsettled in the same moment.
 #[test]
 fn who_helps_a_session_is_settled_with_it_and_comes_back_with_it() {

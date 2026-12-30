@@ -498,11 +498,21 @@ impl Desk {
         self.all_put_by().count()
     }
 
+    /// Helpers stay in their parent's history. Nova starts sessions for the person,
+    /// and neither Nova nor a page has a helper list to bring them back from.
+    pub fn settled_on_its_own(&self, it: &Thing) -> bool {
+        if !it.settled || it.inside {
+            return false;
+        }
+        let Some(parent) = it.from.filter(|_| it.is_thread()) else { return true };
+        self.is_nova(parent) || !self.thing(parent).is_some_and(Thing::is_thread)
+    }
+
     fn all_put_by(&self) -> impl Iterator<Item = ThingId> {
         let runs = |id: &&ThingId| self.thing(**id).is_some_and(|t| matches!(t.kind, Kind::Terminal { .. }));
         let closed = self.list.threads.iter().filter(runs).copied();
         let open = self.places.tabs.iter().flat_map(Tab::views).filter_map(|v| self.talk_in(v));
-        let read = open.filter(|id| self.thing(*id).is_some_and(|t| t.settled));
+        let read = open.filter(|id| self.thing(*id).is_some_and(|t| self.settled_on_its_own(t)));
         self.list.settled.iter().copied().chain(closed).chain(read)
     }
 
@@ -938,7 +948,7 @@ impl Desk {
                     && !self.unlisted(it.id)
                     && !self.by_itself(it)
                     && self.carrier(it.id).is_none()
-                    && self.helped_one_settled(it).is_none()
+                    && self.settled_on_its_own(it)
             };
             Arc::new(self.rows.settled().filter(there).map(|it| it.id).collect())
         };
@@ -970,8 +980,7 @@ impl Desk {
         let open: HashSet<_> = self.places.tabs.iter().filter(|t| !self.is_novas(t)).flat_map(Tab::views).collect();
         let mut settled: Vec<_> = self.things().filter(|it| it.settled && it.mark != Mark::Asks).collect();
         settled.retain(|it| !open.contains(&View::Thing(it.id)) && !self.unlisted(it.id));
-        settled
-            .retain(|it| !self.by_itself(it) && self.carrier(it.id).is_none() && self.helped_one_settled(it).is_none());
+        settled.retain(|it| !self.by_itself(it) && self.carrier(it.id).is_none() && self.settled_on_its_own(it));
         settled.sort_unstable_by_key(|it| put_away(it));
         let mut helps: Vec<_> =
             self.things().filter(|t| t.is_thread()).filter_map(|t| Some((t.from?, t.made, t.id))).collect();
