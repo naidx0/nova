@@ -307,7 +307,8 @@ def slower(rows, kinds):
             now, was = ([it[key] for it in rows[kind, name]] for name in ("this", "before"))
             ratio = middle(a / b for a, b in zip(now, was))
             print(f"{kind:10} {key:6} {middle(was):7.0f} before, {middle(now):7.0f} now: {ratio:.3f}")
-            if key == "frame" and ratio > TOO_SLOW: bad.append(f"{kind}: {ratio:.2f} times as long to the first picture")
+            what = "the first picture" if key == "frame" else "the true one"
+            if ratio > TOO_SLOW: bad.append(f"{kind}: {ratio:.2f} times as long to {what}")
     return bad
 
 
