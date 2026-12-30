@@ -2905,29 +2905,24 @@ async fn gate_after_a_restart_in_the_wait() {
     rests(&mut w, &boss).await;
     leaves(&p, key, "npm test").await;
     w.until("helper spoke", |w| w.ends(one).len() == 1).await;
-    println!("BOSS 1: {}", hears(&mut boss).await);
+    let first = hears(&mut boss).await;
+    assert!(first.contains("still waits for: npm test"), "{first}");
     rests(&mut w, &boss).await;
-    let (top, mark) = (boss.thing, w.thing(boss.thing).mark);
-    println!("boss {mark:?} {:?}", w.thing(top).line);
+    let top = boss.thing;
     drop(w);
     drop(host);
     let _host = here(folder.path(), &[&a], |_, _| Some(9));
     let mut w = Window::open(folder.path());
     w.look_at(one).await;
     w.look_at(top).await;
-    w.wait(3000).await;
     let mut n = programs.next().await;
-    println!("FIRST AFTER: {:?}", n.hear().await);
-    println!(
-        "helper {:?} {:?} {:?}; notes {:?}; boss {:?} {:?}",
-        w.thing(one).fares(0),
-        w.thing(one).line,
-        w.thing(one).commands,
-        w.notes(one),
-        w.thing(top).mark,
-        w.thing(top).line
-    );
-    println!("another program: {}", !programs.none());
+    let Tell::Say { text, .. } = n.hear().await else { panic!("not a message") };
+    assert!(text.contains("\"Builder\" is done. Exit status unknown."), "{text}");
+    w.until("it waits for nothing", |w| w.thing(one).fares(0) == Fares::Done).await;
+    assert!(w.thing(one).commands.is_empty(), "{:?}", w.thing(one).commands);
+    assert!(w.notes(one).iter().any(|it| it.contains("Exit status unknown")), "{:?}", w.notes(one));
+    w.wait(3000).await;
+    assert!(programs.none(), "only the one who asked is woken");
 }
 
 /// Two commands ran, one of them for ever. What came of the other is told all the same, up to the first who asked.
@@ -3039,10 +3034,12 @@ async fn stop_at_rest_ends_the_command_and_a_second_press_says_how_it_is() {
             w.until("it says that it runs on", stays).await;
         }
     }
-    let last = hears(&mut boss).await;
-    assert!(last.contains("stopped") && !last.contains("First answer"), "{last}");
+    let early = heard_within(&mut boss, 1_000).await;
+    assert!(early.is_none(), "it still runs, and whoever waits heard: {early:?}");
     p.tell(Event::Call { part: "job".into(), call: Call { state: CallState::CutOff, ..job("tsc --watch") } }).await;
     p.tell(Event::Left(0, vec![])).await;
+    let last = hears(&mut boss).await;
+    assert!(last.contains("stopped") && !last.contains("First answer"), "{last}");
     w.until("nothing runs", |w| w.thing(one).fares(0) == Fares::Done).await;
     assert_eq!(w.no(Act::Stop { thing: one }).await, NoCode::Late);
 }
@@ -3139,4 +3136,263 @@ async fn what_is_put_away_in_the_wait_is_not_woken() {
     assert_eq!((w.ends(boss.thing).len(), w.busy(boss.thing)), (2, false));
     let said = w.all(boss.thing).filter(|it| matches!(it.body, Body::Said(_))).count();
     assert_eq!(said, 2, "the person's message and the first answer");
+}
+
+/// The helper left its tests running, and then asks its session something. Both are done: nobody wakes nobody any more.
+#[tokio::test]
+async fn two_that_asked_each_other_come_to_rest() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let mut boss = Boss::new(&mut w, &mut programs).await;
+    let one = boss.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    rests(&mut w, &boss).await;
+    leaves(&p, key, "npm test").await;
+    hears(&mut boss).await;
+    rests(&mut w, &boss).await;
+    // The tests end, and the helper wakes and asks its session.
+    p.tell(Event::Call {
+        part: "job".into(),
+        call: Call { state: CallState::Done, report_exit: Some(0), ..job("npm test") },
+    })
+    .await;
+    p.tell(Event::Left(0, vec![])).await;
+    let Tell::Say { key, .. } = p.hear().await else { panic!("no exit") };
+    p.tell(Event::Began(Some(key.clone()))).await;
+    let mut helper = Boss { thing: one, p, key };
+    let say = Want::Say {
+        to: tools::short(boss.thing.0),
+        words: "Which port do you want?".into(),
+        when: Default::default(),
+        wait: true,
+        wake: false,
+        take: false,
+    };
+    let id = uuid::Uuid::now_v7();
+    w.send(Up::Get { id: 0, get: Get::Use(Use { proof: helper.p.proof.clone(), id, want: say }) });
+    hears(&mut boss).await;
+    boss.p.words("b", "Port 80").await;
+    rests(&mut w, &boss).await;
+    w.wait(1000).await;
+    helper.p.words("h", "All is done").await;
+    rests(&mut w, &helper).await;
+    // From here on nobody asks anything and nothing runs.
+    let mut wakes = 0;
+    for _ in 0..4 {
+        if heard_within(&mut boss, 6000).await.is_none() {
+            break;
+        }
+        wakes += 1;
+        boss.p.words("x", "Fine").await;
+        rests(&mut w, &boss).await;
+        if helper.p.is_gone() {
+            let Ok(next) = tokio::time::timeout(Duration::from_secs(6), programs.next()).await else { break };
+            helper.p = next;
+        }
+        if heard_within(&mut helper, 6000).await.is_none() {
+            break;
+        }
+        wakes += 1;
+        helper.p.words("y", "Fine, too").await;
+        rests(&mut w, &helper).await;
+    }
+    assert!(wakes <= 2, "they wake each other without end: {wakes} times so far");
+}
+
+/// The one in the middle told that it waits for its helper. The person puts it away.
+#[tokio::test]
+async fn who_waited_for_one_that_is_put_away_hears_that_it_is_over() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let mut top = Boss::new(&mut w, &mut programs).await;
+    let mid = top.starts(&mut w, "Middle", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let mut middle = Boss { thing: mid, p, key };
+    middle.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    rests(&mut w, &middle).await;
+    rests(&mut w, &top).await;
+    leaves(&p, key, "npm test").await;
+    middle.p = programs.next().await;
+    hears(&mut middle).await;
+    middle.p.words("m", "The tests still run").await;
+    rests(&mut w, &middle).await;
+    let first = hears(&mut top).await;
+    assert!(first.contains("still waits for: "), "{first}");
+    rests(&mut w, &top).await;
+    w.ok(Act::Settle { id: mid, settled: true }).await;
+    let last = heard_within(&mut top, 8000).await;
+    assert!(last.is_some(), "the one above was told that Middle waits, and never hears that this is over");
+}
+
+/// A server and a test. The person ends the test alone: whoever was told that it waits hears that this is over.
+#[tokio::test]
+async fn a_server_beside_the_test_keeps_nobody_waiting() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let limits = Limits { wakes: Duration::from_millis(1_000), ..limits(|_, _| Some(9)) };
+    let _host = Here::by(folder.path(), &[&a], limits, Some(("nova".into(), vec!["mcp".into()])));
+    let mut w = Window::open(folder.path());
+    let mut boss = Boss::new(&mut w, &mut programs).await;
+    let one = boss.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    rests(&mut w, &boss).await;
+    p.tell(Event::Call { part: "server".into(), call: job("npm run dev") }).await;
+    p.tell(Event::Left(1, vec!["npm run dev".into()])).await;
+    p.tell(Event::Serves(true)).await;
+    p.tell(Event::Call { part: "job".into(), call: job("npm test") }).await;
+    p.tell(Event::Left(2, vec!["npm run dev".into(), "npm test".into()])).await;
+    p.tell(Event::Serves(false)).await;
+    p.words("one", "First answer").await;
+    p.end(key, Why::Done).await;
+    let first = hears(&mut boss).await;
+    assert!(first.contains("still waits for: npm test"), "{first}");
+    rests(&mut w, &boss).await;
+    let call = w.all(one).find(|i| matches!(&i.body, Body::Call(c) if c.target == "npm test")).unwrap().id;
+    w.ok(Act::StopCall { thing: one, call }).await;
+    assert_eq!(p.hear().await, Tell::StopCall("job".into()));
+    p.tell(Event::Call { part: "job".into(), call: Call { state: CallState::CutOff, ..job("npm test") } }).await;
+    p.tell(Event::Left(1, vec!["npm run dev".into()])).await;
+    p.tell(Event::Serves(true)).await;
+    w.until("it waits for nothing", |w| w.thing(one).fares(0) == Fares::Done).await;
+    let last = heard_within(&mut boss, 8000).await;
+    assert!(last.is_some(), "its row says Done, and whoever was told that it waits never hears that");
+}
+
+/// The person stopped the turn that began the server, before anybody knew that it is one. It goes on, and a later Stop at
+/// rest is for the test beside it.
+#[tokio::test]
+async fn stop_at_rest_leaves_a_server_of_a_stopped_turn_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let one = w.thread_with(pick_of("a")).await;
+    w.say(one, "Work").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    p.tell(Event::Call { part: "server".into(), call: job("npm run dev") }).await;
+    p.tell(Event::Left(1, vec!["npm run dev".into()])).await;
+    w.until("it runs", |w| w.all(one).any(|i| matches!(i.body, Body::Call(_)))).await;
+    w.ok(Act::Stop { thing: one }).await;
+    assert_eq!(p.hear().await, Tell::Stop);
+    p.end(key, Why::Stopped).await;
+    w.ended(one, 1).await;
+    p.tell(Event::Serves(true)).await;
+    w.until("a server", |w| w.thing(one).background.as_ref().is_some_and(|it| it.serves)).await;
+    w.say(one, "And the tests").await;
+    let key = p.begin().await;
+    p.tell(Event::Call { part: "job".into(), call: job("npm test") }).await;
+    p.tell(Event::Left(2, vec!["npm run dev".into(), "npm test".into()])).await;
+    p.tell(Event::Serves(false)).await;
+    p.end(key, Why::Done).await;
+    w.until("it waits", |w| w.thing(one).commands == ["npm test"]).await;
+    w.ok(Act::Stop { thing: one }).await;
+    let mut told = vec![];
+    while let Ok(it) = tokio::time::timeout(Duration::from_millis(1500), p.hear()).await {
+        told.push(it);
+    }
+    assert_eq!(told, [Tell::StopCall("job".into())], "a server is ended with it");
+}
+
+/// Middle left a command of its own, and a helper that left one, too. Its own ends first: its program has time to say what came
+/// of that, though the helper's answer is still to come.
+#[tokio::test]
+async fn one_that_waits_for_its_helper_too_says_what_came_of_its_own_command() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let mut top = Boss::new(&mut w, &mut programs).await;
+    let mid = top.starts(&mut w, "Middle", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let mut middle = Boss { thing: mid, p, key };
+    middle.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    rests(&mut w, &top).await;
+    middle.p.tell(Event::Call { part: "own".into(), call: job("cargo test") }).await;
+    middle.p.tell(Event::Left(1, vec!["cargo test".into()])).await;
+    rests(&mut w, &middle).await;
+    leaves(&p, key, "npm test").await;
+    hears(&mut middle).await;
+    rests(&mut w, &middle).await;
+    let first = hears(&mut top).await;
+    assert!(first.contains("cargo test") && first.contains("Builder"), "{first}");
+    rests(&mut w, &top).await;
+    middle.p.tell(Event::Call { part: "own".into(), call: Call { state: CallState::Done, ..job("cargo test") } }).await;
+    middle.p.tell(Event::Left(0, vec![])).await;
+    w.until("its own is over", |w| w.thing(mid).commands.is_empty()).await;
+    w.wait(500).await;
+    assert!(!middle.p.is_gone(), "it is let go before it could say what came of its own command");
+}
+
+/// Stop comes while the program of its next turn still starts. Whoever was told that it waits hears that this is over.
+#[tokio::test]
+async fn who_waited_for_one_that_is_stopped_before_its_turn_hears_that_it_is_over() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let limits = Limits { wakes: Duration::from_millis(500), ..limits(|_, _| Some(9)) };
+    let _host = Here::by(folder.path(), &[&a], limits, Some(("nova".into(), vec!["mcp".into()])));
+    let mut w = Window::open(folder.path());
+    let mut top = Boss::new(&mut w, &mut programs).await;
+    let mid = top.starts(&mut w, "Middle", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let mut middle = Boss { thing: mid, p, key };
+    middle.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    rests(&mut w, &middle).await;
+    rests(&mut w, &top).await;
+    leaves(&p, key, "npm test").await;
+    middle.p = programs.next().await;
+    hears(&mut middle).await;
+    rests(&mut w, &middle).await;
+    let first = hears(&mut top).await;
+    assert!(first.contains("still waits for: "), "{first}");
+    rests(&mut w, &top).await;
+    w.until("its program is gone", |_| middle.p.is_gone()).await;
+    a.slow.store(3_000, std::sync::atomic::Ordering::SeqCst);
+    w.say(mid, "And now?").await;
+    w.until("it starts", |w| w.busy(mid)).await;
+    w.ok(Act::Stop { thing: mid }).await;
+    let last = heard_within(&mut top, 8_000).await;
+    assert!(last.is_some(), "the one above was told that Middle waits, and never hears that this is over");
+}
+
+/// It left a command and waits for its helper. After Stop it waits for nothing, and whoever asked it hears that.
+#[tokio::test]
+async fn stop_lays_one_to_rest_that_left_a_command_and_waits_for_its_helper() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let mut top = Boss::new(&mut w, &mut programs).await;
+    let mid = top.starts(&mut w, "Middle", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let middle = Boss { thing: mid, p, key };
+    middle.starts(&mut w, "Builder", "a").await;
+    let mut builder = programs.next().await;
+    builder.begin().await;
+    rests(&mut w, &top).await;
+    middle.p.tell(Event::Call { part: "job".into(), call: job("npm test") }).await;
+    middle.p.tell(Event::Left(1, vec!["npm test".into()])).await;
+    rests(&mut w, &middle).await;
+    w.until("it waits for its helper", |w| w.things[&mid].line == "Waits for Builder").await;
+    w.ok(Act::Stop { thing: mid }).await;
+    w.wait(1000).await;
+    assert!(!w.busy(mid), "after Stop it still says: {}", w.things[&mid].line);
+    let text = heard_within(&mut top, 5000).await;
+    assert!(text.is_some_and(|it| it.contains("\"Middle\"")), "whoever asked it never hears");
 }

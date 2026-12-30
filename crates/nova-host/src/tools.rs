@@ -4035,6 +4035,28 @@ fn gives(w: &mut Write, id: ItemId, it: &Owed, run: Option<nova_model::RunId>, t
     w.put_wait(&Wait { id, thing: it.to, upon: Some(it.from), held, answer: Some(answer) })
 }
 
+/// Whoever waited for one that rests hears now what came of it, as after each write.
+#[cfg(test)]
+pub(super) fn rested(w: &mut Write, thing: ThingId) -> Result<()> {
+    settle(w, thing)?.into_iter().try_for_each(|to| come(w, to).map(drop))
+}
+
+/// This message is a question, and the answer comes as a message. False: that one waits for it already, as `says` has it.
+#[cfg(test)]
+pub(super) fn asks_with(w: &mut Write, id: ItemId, thing: ThingId, upon: ThingId) -> Result<bool> {
+    let goes = !waits_for(w, upon, thing)?;
+    if goes {
+        w.put_wait(&Wait { id, thing, upon: Some(upon), held: false, answer: None })?;
+    }
+    Ok(goes)
+}
+
+/// How many last answers are still to come.
+#[cfg(test)]
+pub(super) fn owing(w: &Write) -> Result<usize> {
+    Ok(owed(w, |_| true)?.len())
+}
+
 pub(super) fn unknown_exit(w: &mut Write, thing: ThingId) -> Result<()> {
     for (id, it) in owed(w, |it| it.from == thing)? {
         w.keep(OWED, id.0, Some(&Owed { unknown: true, ..it }))?;

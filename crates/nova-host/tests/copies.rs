@@ -735,17 +735,13 @@ async fn gate_a_worktree_that_goes_later_says_so_to_whoever_writes_there() {
     shop.git(&["worktree", "remove", "--force", folder.to_str().unwrap()]);
     shop.w.look_at(writer).await;
     shop.w.say(writer, "say again").await;
-    shop.w.wait(6000).await;
-    let it = shop.w.thing(writer);
-    println!(
-        "ROW mark {:?} line {:?}; notes {:?}; ends {:?}",
-        it.mark,
-        it.line,
-        shop.w.notes(writer),
-        shop.w.ends(writer)
-    );
-    for it in shop.w.all(writer) {
-        println!("  {:?}", it.body);
-    }
-    assert!(!shop.w.busy(writer), "it hangs");
+    shop.w.until("it says so", |w| !w.busy(writer) && w.thing(writer).mark == Mark::Stopped).await;
+    assert_eq!(shop.w.thing(writer).line, "The worktree folder is gone.");
+    let again = |w: &Window| {
+        w.all(writer).find_map(|it| match &it.body {
+            Body::Said(said) if said.text == "say again" => Some(said.sent),
+            _ => None,
+        })
+    };
+    assert_eq!(again(&shop.w), Some(Sent::Waiting), "the words are lost");
 }

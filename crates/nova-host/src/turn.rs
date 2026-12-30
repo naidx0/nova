@@ -3645,4 +3645,265 @@ mod tests {
         let item = store.write(Keep::Soon, think).unwrap().0.unwrap();
         assert!(matches!(item.body, Body::Thought { took: Some(0), .. }), "{item:?}");
     }
+
+    /// Sessions as the engine moves them, without programs. Each message to one that rests is a turn of it.
+    struct Sessions {
+        all: Vec<ThingId>,
+        /// Who asked whom.
+        asked: Vec<(ThingId, ThingId)>,
+        commands: Vec<(ThingId, ItemId)>,
+        /// Who was put away, or stopped: they hear no more of what they asked before.
+        away: Vec<ThingId>,
+        turns: usize,
+    }
+
+    impl Sessions {
+        fn new(w: &mut Write, many: usize) -> Result<Self> {
+            let space = WorkspaceId::new();
+            w.put_workspace(nova_model::Workspace::new(space, "Work".into(), None, w.now))?;
+            let all: Vec<_> = (0..many).map(|_| ThingId::new()).collect();
+            for (n, id) in all.iter().enumerate() {
+                let kind = Kind::Thread { pick: Some(Pick { agent: "a".into(), model: None, effort: None }) };
+                let mut it = Thing::new(*id, space, kind, format!("One{n}"), w.now);
+                it.from = (n > 0).then_some(all[0]);
+                w.put_thing(it)?;
+            }
+            Ok(Self { all, asked: vec![], commands: vec![], away: vec![], turns: 0 })
+        }
+
+        fn says(&self, w: &mut Write, to: ThingId, by: Who, text: &str) -> Result<ItemId> {
+            let id = ItemId::new();
+            acts::say(w, to, id, text, &[], None, by, nova_model::How::Next, |_| true)?;
+            Ok(id)
+        }
+
+        fn asks(&mut self, w: &mut Write, it: ThingId, to: ThingId) -> Result<()> {
+            let id = self.says(w, to, Who::Agent(it), "How is it?")?;
+            if tools::asks_with(w, id, it, to)? {
+                self.asked.push((it, to));
+            }
+            Ok(())
+        }
+
+        fn leaves(&mut self, w: &mut Write, it: ThingId, what: &str) -> Result<()> {
+            let run = w.turn(it)?.map(|it| it.run);
+            let (tool, target) = (Tool::Run, what.to_owned());
+            let call = Call { tool, target, state: CallState::Running, behind: true, ..Call::default() };
+            let id = w.add(it, ItemId::new(), run, Body::Call(call))?.id;
+            crate::commands::begin(w, it, id.0, run, false)?;
+            self.commands.push((it, id));
+            Ok(())
+        }
+
+        /// The next message is taken, and its turn begins.
+        fn begins(&mut self, w: &mut Write, it: ThingId) -> Result<bool> {
+            if w.turn(it)?.is_some() {
+                return Ok(false);
+            }
+            let waits = |i: &Item| matches!(&i.body, Body::Said(said) if said.sent == Sent::Waiting);
+            let Some(item) = w.unfinished(it)?.into_iter().find(waits) else { return Ok(false) };
+            let (id, run) = (item.id, RunId::new());
+            claim(w, item, run, false)?;
+            w.set_turn(it, Some(&Turn { run, agent: "a".into(), at: w.now }))?;
+            take(w, Some(id), Sent::Taken)?;
+            self.turns += 1;
+            Ok(true)
+        }
+
+        fn ends(&self, w: &mut Write, it: ThingId, why: Why) -> Result<bool> {
+            let Some(turn) = w.turn(it)? else { return Ok(false) };
+            w.add(it, ItemId::new(), Some(turn.run), Body::Words { text: "So it is".into(), done: false })?;
+            end_turn(w, it, Ended { why, ..Ended::default() }, None, None, None)?;
+            self.rested(w)?;
+            Ok(true)
+        }
+
+        /// What the engine does after each write for those that rest.
+        fn rested(&self, w: &mut Write) -> Result<()> {
+            for it in &self.all {
+                if !w.thing(*it)?.is_some_and(|it| it.busy()) {
+                    tools::rested(w, *it)?;
+                }
+            }
+            Ok(())
+        }
+
+        /// A command ends: with a message of it, with a turn that the program begins by itself, or without a word.
+        fn over(&mut self, w: &mut Write, at: usize, how: usize) -> Result<()> {
+            let (it, id) = self.commands.swap_remove(at);
+            if let Some(mut item) = w.item(id)?
+                && let Body::Call(call) = &mut item.body
+            {
+                call.state = CallState::Done;
+                w.put_item(item)?;
+            }
+            if how == 0 {
+                crate::commands::finish(w, id.0, "Your command ended with exit code 0.")?;
+                return Ok(());
+            }
+            crate::commands::ended(w, id.0)?;
+            if how == 1 && !w.thing(it)?.is_some_and(|it| it.busy() || it.settled) {
+                w.set_turn(it, Some(&Turn { run: RunId::new(), agent: "a".into(), at: w.now }))?;
+                show(w, it, Mark::Working { work: Work::Think }, None)?;
+                self.turns += 1;
+            }
+            self.rested(w)
+        }
+
+        /// Its program says nothing more.
+        fn silent(&self, w: &mut Write, it: ThingId) -> Result<()> {
+            tools::waits_no_more(w, it, "is done")?;
+            self.rested(w)
+        }
+    }
+
+    /// Each of two left a command that goes on, and each asked the other. While both run nobody wakes anybody.
+    #[test]
+    fn two_that_asked_each_other_and_wait_for_commands_are_still() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let mut store = Store::open(&folder.path().join("nova.db"))?;
+        store.write(Keep::Soon, |w| {
+            let mut all = Sessions::new(w, 2)?;
+            let (one, two) = (all.all[0], all.all[1]);
+            for (it, of) in [(one, None), (two, None), (one, Some(two)), (two, None), (one, None), (two, Some(one))] {
+                // Two hears the question of One in its second turn, and One the first answer to that.
+                if all.turns != 3 && all.turns != 4 {
+                    all.says(w, it, Who::Me, "Begin")?;
+                }
+                assert!(all.begins(w, it)?);
+                if all.commands.len() < 2 {
+                    all.leaves(w, it, "npm test")?;
+                }
+                if let Some(of) = of {
+                    all.asks(w, it, of)?;
+                }
+                all.ends(w, it, Why::Done)?;
+            }
+            while all.turns < 30 {
+                let (begins, ends) = (all.begins(w, one)?, all.ends(w, one, Why::Done)?);
+                if !all.begins(w, two)? & !all.ends(w, two, Why::Done)? & !begins & !ends {
+                    break;
+                }
+            }
+            assert_eq!(tools::owing(w)?, 2, "both wait");
+            assert!(all.turns <= 9, "{} turns, and nothing has ended", all.turns);
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Three or four sessions ask each other, leave commands and end their turns, in any order. When nobody begins anything
+    /// more they come to rest after a few turns, and whoever asked has heard a last answer.
+    #[test]
+    fn who_asks_whom_in_any_order_they_come_to_rest() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let mut store = Store::open(&folder.path().join("nova.db"))?;
+        let mut seed = 3_111_335_133u32;
+        for round in 0..60 {
+            let mut any = |most: usize| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 8) as usize % most
+            };
+            let mut done = vec![];
+            store.write(Keep::Soon, |w| {
+                let act = |w: &mut Write, it| acts::perform(w, &it, Who::Me, ThingId::new(), true, |_| true).map(drop);
+                let mut all = Sessions::new(w, 3 + round % 2)?;
+                for it in all.all.clone() {
+                    all.says(w, it, Who::Me, "Begin")?;
+                }
+                let mut began = all.all.len();
+                for _ in 0..80 {
+                    let it = all.all[any(all.all.len())];
+                    let works = w.turn(it)?.is_some();
+                    let what = any(20);
+                    done.push((what, all.all.iter().position(|one| *one == it)));
+                    match what {
+                        0..5 => drop(all.begins(w, it)?),
+                        5..9 => drop(all.ends(w, it, Why::Done)?),
+                        9 => drop(all.ends(w, it, Why::Failed("It cannot go on.".into()))?),
+                        10..14 if works && all.asked.len() < 14 => {
+                            let to = all.all[any(all.all.len())];
+                            if to != it && !all.away.contains(&to) {
+                                all.asks(w, it, to)?;
+                                began += 1;
+                            }
+                        }
+                        14 | 15 if works && all.commands.len() < 5 => {
+                            all.leaves(w, it, &format!("test {began}"))?;
+                            began += 1;
+                        }
+                        16 | 17 if !all.commands.is_empty() => {
+                            let at = any(all.commands.len());
+                            all.over(w, at, any(3))?;
+                        }
+                        18 if !works && !w.thing(it)?.is_some_and(|it| it.busy() || it.waits()) => all.silent(w, it)?,
+                        19 => match any(4) {
+                            0 if !works => {
+                                act(w, nova_model::Act::Settle { id: it, settled: true })?;
+                                all.away.extend(crate::jobs::with_helpers(w, it)?);
+                            }
+                            1 => {
+                                let row = w.thing(it)?.unwrap();
+                                if row.busy() || !row.commands.is_empty() {
+                                    act(w, nova_model::Act::Stop { thing: it })?;
+                                }
+                                // At rest only its commands end, and it hears on.
+                                if row.busy() {
+                                    all.away.push(it);
+                                    all.ends(w, it, Why::Stopped)?;
+                                }
+                            }
+                            _ => {}
+                        },
+                        _ => {}
+                    }
+                    all.rested(w)?;
+                }
+                // Nobody asks anything more, and what runs ends.
+                let before = all.turns;
+                loop {
+                    let mut moved = false;
+                    for it in all.all.clone() {
+                        moved |= all.begins(w, it)?;
+                        moved |= all.ends(w, it, Why::Done)?;
+                    }
+                    if !moved && !all.commands.is_empty() {
+                        all.over(w, 0, any(3))?;
+                        moved = true;
+                    }
+                    if !moved {
+                        for it in all.all.clone() {
+                            all.silent(w, it)?;
+                        }
+                        moved = !w.busy()?.is_empty();
+                    }
+                    if !moved {
+                        break;
+                    }
+                    assert!(
+                        all.turns - before <= 3 * began,
+                        "round {round}: they wake each other without end, {done:?}"
+                    );
+                }
+                assert_eq!(tools::owing(w)?, 0, "round {round}: somebody still waits for a last answer, {done:?}");
+                assert!(w.all_waits()?.is_empty(), "round {round}: {:?}, {done:?}", w.all_waits()?);
+                for (from, to) in all.asked.iter().filter(|it| !all.away.contains(&it.0)) {
+                    let name = w.thing(*to)?.unwrap().name;
+                    let heard = w.newest(*from, 0, 500)?.into_iter().rev().filter_map(|i| match i.body {
+                        Body::Said(said) if said.by == Who::Agent(*from) => Some(said.text),
+                        _ => None,
+                    });
+                    let about = |text: String| {
+                        text.lines().filter(|it| it.contains(&format!("\"{name}\" "))).map(str::to_owned).next_back()
+                    };
+                    let last = heard.filter_map(about).next_back();
+                    let is_last =
+                        last.as_ref().is_some_and(|it| !it.contains(&format!("\"{name}\"{}", crate::commands::WAITS)));
+                    assert!(is_last, "round {round}: {name} was asked, and last it was {last:?}, {done:?}");
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
 }
