@@ -475,7 +475,7 @@
 /* The box floats over the end of its talk. Its 16 and the 12 before its words are the 28 of a row of the talk. */
 .dock { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--fades) 16px 16px; pointer-events: none; }
 /* Stop behind the box. Allow 36px for the footer and 4px where pictures meet the round corners. */
-.talk:has(.has-foot) .talk-scroll { clip-path: inset(0 0 40px); }
+.talk:has(.talk-footer) .talk-scroll { clip-path: inset(0 0 40px); }
 /* A page sign needs contrast only where it stands. The words beside it still belong to the talk. */
 .dock-in:has(.only-signs):not(:has(.over-view.open)) .box-above { pointer-events: none; }
 .over-view:not(.open) + .only-signs .over-signs { pointer-events: auto; position: relative; }
@@ -487,7 +487,7 @@
 .fresh .dock::before { content: ""; position: static; display: block; height: var(--over); background: none; }
 /* It goes as far as the box needs to come to the upper edge, where it stays. */
 .fresh .dock-in { min-height: calc(100% - var(--over) + var(--further, 0px)); }
-.fresh .box.glass { position: sticky; z-index: 2; top: 12px; }
+.fresh .box { position: sticky; z-index: 2; top: 12px; }
 /* What passes under the box is gone over it, and goes out softly below it and at the end of the page. */
 .fresh .dock-in::before, .fresh .dock::after { content: ""; position: sticky; z-index: 1; display: block; pointer-events: none; }
 .fresh .dock-in::before { --high: calc(var(--covers, 100px) + 28px); top: 0; height: var(--high); margin-bottom: calc(-1 * var(--high)); background: linear-gradient(to bottom, var(--page) var(--covers, 100px), transparent); opacity: var(--gone, 0); }
@@ -775,11 +775,12 @@
 .looks-tell { flex: 0 1 auto; min-width: 0; }
 /* The faintest ink in the box must hold over a white picture. */
 /* No outline or shadow. Systems without clear glass keep the solid tone. */
-.box.glass { position: relative; border-radius: var(--r-box); box-shadow: none; --words2: var(--on-glass); }
-:root:not(.clear) .box.glass { background: var(--box-ground); backdrop-filter: none; --words3: var(--gauge); }
-.talk-now.glass { --calm: var(--on-glass); --words2: var(--on-glass); border-radius: var(--r-row); box-shadow: none; }
-:root:not(.clear) .talk-now.glass { background: var(--box-ground); backdrop-filter: none; }
-:root .talk-now.glass.only-signs, :root .over-view.open + .talk-now.glass { background: none; backdrop-filter: none; }
+.box { position: relative; border-radius: var(--r-box); box-shadow: none; --words2: var(--on-glass); }
+:where(:root:not(.clear)) .box { background: var(--box-ground); backdrop-filter: none; --words3: var(--gauge); }
+@media (prefers-reduced-transparency: reduce) { .box { background: var(--box-ground); backdrop-filter: none; } }
+.looks-now, .looks-waits, .question-place:not(.glass) { background: var(--page); }
+.talk-now { background: var(--page); --calm: var(--on-glass); --words2: var(--on-glass); border-radius: var(--r-row); box-shadow: none; }
+.talk-now.only-signs, .over-view.open + .talk-now { background: none; }
 .field { --least: var(--lines, 52px); display: block; width: 100%; min-height: var(--least); max-height: 232px; padding: 12px 12px 4px; field-sizing: content; font: var(--typed); color: var(--words); caret-color: var(--words); overflow-y: auto; }
 .field::placeholder { color: var(--words3); }
 /* What Tab would write. It lies over the field, so that nothing makes room for it, and stands still: one types too often. */
@@ -884,16 +885,18 @@ a.named:hover { background: var(--pressed); }
 .edge-little .edge-used { width: 0; }
 /* Somebody else works here now and has not said its number yet. */
 .edge-quiet i:not(.edge-light) { opacity: 0.5; }
-.edge-little { opacity: 0; }
+/* The running light still belongs to the system while the context marks are hidden. */
+.edge-hidden, .edge-little i:not(.edge-light) { opacity: 0; }
 .edge-little .edge-free { left: 0; }
 .edge-shortens { top: -2px; left: calc(var(--at) * 100%); width: 1px; height: 6px; background: var(--gauge-line); }
 /* A white light runs over all of it and then rests, and while it rests nothing is drawn. It begins and ends beside the line,
    and nobody sees where it stops (a cosine). `RUNS` in clock.rs is its way: one second of 4.8. */
 .edge-light {
   --a: color-mix(in srgb, var(--send) 15%, transparent); --b: color-mix(in srgb, var(--send) 50%, transparent); --c: color-mix(in srgb, var(--send) 85%, transparent);
-  left: 0; right: 0; top: 0; height: 2px; animation: shoots var(--shoots);
+  position: absolute; pointer-events: none; left: 0; right: 0; top: -1px; height: 2px; animation: shoots var(--shoots);
   background: linear-gradient(90deg, transparent, var(--a) 20px, var(--b) 40px, var(--c) 60px, var(--send) 80px, var(--c) 100px, var(--b) 120px, var(--a) 140px, transparent) -160px 0 / 160px 100% no-repeat;
 }
+.edge .edge-light { top: 0; }
 /* The system of a Mac plays it. Its place stays. */
 .edge-light.edge-played { animation: none; background: none; }
 .edge-light.under-glass { animation: none; }
@@ -1208,6 +1211,8 @@ a.named:hover { background: var(--pressed); }
 .talk-on-glass .messenger .row-answer .bubble { background: rgb(255 255 255 / 6%); }
 .talk-on-glass .messenger .row-mine .bubble { background: rgb(255 255 255 / 14%); }
 .talk-on-glass .talk { --fades: 0px; }
+/* The talk ends before these here, so no words come behind them: they need no ground and would be a dark slab in the glass. */
+.talk-on-glass :is(.question-place, .talk-now, .looks-now) { background: none; }
 .talk-on-glass .dock { padding: 0 8px 8px; }
 .talk-on-glass .dock::before { display: none; }
 .talk-on-glass .box { border-radius: 14px; }
@@ -1233,7 +1238,7 @@ a.named:hover { background: var(--pressed); }
 .messenger .talk-row:has(> .made-routine) + .talk-row:is(.row-answer, .row-work) { padding-top: 8px; }
 .over .talk-on-glass .question-in > * { margin: 0; }
 .over .talk-on-glass :is(.question-words, .question-answers) { padding-left: 0; padding-right: 0; }
-:root:not(.clear) .over .talk-on-glass .box { background: var(--box-small); }
+:where(:root:not(.clear) .over .talk-on-glass) .box { background: var(--box-small); }
 .folded .talk-scroll, .folded .question-place, .folded .to-end { display: none; }
 .talk-on-glass .asked { background: rgb(255 255 255 / 6%); }
 .messenger .asked .needs { display: none; }

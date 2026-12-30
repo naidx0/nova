@@ -104,6 +104,42 @@ fn clear_glass_keeps_dark_colours_and_quiet_words_over_white() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+const RECEIPT: &str = "The second press now returns the first receipt.\\n\\n```rust\\nfn pay(order: &Order) -> Result<Paid> {\\n    if !seen.insert(order.id) { return Ok(Paid::Before); }\\n    charge(order)\\n}\\n```\\n\\n";
+
+#[test]
+fn solid_box_pictures() {
+    if std::env::var_os("NOVA_PICTURES").is_none() {
+        return;
+    }
+    for look in nova_desk::Ground::ALL {
+        for width in [1440, 860] {
+            let mut s = Screen::new();
+            s.window.ui.set_reduced_transparency(true);
+            s.window.ui.set_viewport(width as f32, 900.0, 1.0);
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            for scene in ["empty", "code"] {
+                if scene == "code" {
+                    s.say(&format!("say {}", RECEIPT.repeat(10)));
+                    s.until("code", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
+                    s.run(600.0);
+                    s.wheel(".talk-scroll", -480.0);
+                }
+                s.over_nothing();
+                s.run(500.0);
+                let root = s.window.ui.root();
+                let clear = cfg!(target_os = "macos");
+                for (mode, enabled) in [("solid", clear), ("fallback", false)] {
+                    s.window.ui.toggle_class(root, "clear", enabled);
+                    s.run(400.0);
+                    assert_eq!(glass(&s, s.all(".box")[0]), (1.0, false), "{look:?}");
+                    s.still(&format!("{mode}-{look:?}-{width}-{scene}"));
+                }
+                s.window.ui.toggle_class(root, "clear", clear);
+            }
+        }
+    }
+}
+
 #[test]
 fn clear_glass_pictures() {
     if std::env::var_os("NOVA_PICTURES").is_none() {
@@ -119,8 +155,7 @@ fn clear_glass_pictures() {
             s.window.ui.set_viewport(1440.0, 900.0, 1.0);
             s.window.nova.act(|d| _ = d.set("frame", key));
             s.run(400.0);
-            let code = "The second press now returns the first receipt.\\n\\n```rust\\nfn pay(order: &Order) -> Result<Paid> {\\n    if !seen.insert(order.id) { return Ok(Paid::Before); }\\n    charge(order)\\n}\\n```\\n\\n";
-            s.say(&format!("say {}", code.repeat(10)));
+            s.say(&format!("say {}", RECEIPT.repeat(10)));
             s.until("code", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
             s.run(600.0);
             s.wheel(".talk-scroll", -480.0);
