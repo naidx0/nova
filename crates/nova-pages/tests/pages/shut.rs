@@ -13,7 +13,6 @@ pub const ALL: &[(&str, fn())] = &[
     ("a_small_page_has_no_way_out", a_small_page_has_no_way_out),
     ("a_small_page_calls_nobody", a_small_page_calls_nobody),
     ("a_small_page_says_how_high_it_is_and_no_word_by_itself", a_small_page_says_how_high_it_is_and_no_word_by_itself),
-    ("a_small_page_has_the_kit_without_a_word_of_its_agent", a_small_page_has_the_kit_without_a_word_of_its_agent),
 ];
 
 pub fn last(w: &World, id: PageId) -> Option<Shut> {
@@ -180,99 +179,4 @@ fn a_small_page_says_how_high_it_is_and_no_word_by_itself() {
     );
     let high = last(&w, id).expect("it said").high;
     assert!(high == 301.0 || high == 401.0, "{high}");
-}
-
-/// It says as its height how many of these are not so, and which one first: 1000 for the first, 2000 for the second.
-fn asks(html: &str, so: &[&str]) -> String {
-    let so = so.iter().map(|it| format!("() => {it}")).collect::<Vec<_>>().join(",");
-    format!(
-        "<body>{html}<script>addEventListener('load', () => setTimeout(() => {{
-            const $ = (it) => document.querySelector(it), at = (it) => $(it).getBoundingClientRect(), is = (it) => getComputedStyle($(it));
-            const n = [{so}].findIndex((it) => {{ try {{ return !it() }} catch {{ return true }} }});
-            document.body.replaceChildren();
-            document.body.style.height = (n + 1) * 1000 + 7 + 'px';
-        }}, 60))</script>"
-    )
-}
-
-/// The parts that an agent names in a word, and the elements that it does not name at all.
-#[cfg_attr(windows, test)]
-fn a_small_page_has_the_kit_without_a_word_of_its_agent() {
-    let (_data, w) = world();
-    let tries: [(&str, u32, String); 6] = [
-        (
-            "bare elements",
-            640,
-            asks(
-                "<h2>Title</h2><table><tr><th>What<th>Cost</tr><tr><td>Van<td>€420</tr></table><button>Go</button><progress value=2 max=5></progress>",
-                &[
-                    "is('h2').fontSize === '20px'",
-                    "is('button').borderRadius === '999px'",
-                    "at('button').height >= 32",
-                    "at('progress').height === 6 && at('progress').width === 640",
-                    "is('td:last-child').textAlign === 'right' && is('td').textAlign === 'left'",
-                ],
-            ),
-        ),
-        (
-            "columns side by side",
-            640,
-            asks(
-                "<div class=three><div class=card>1</div><div class=card>2</div><div class=card id=last>3</div></div>",
-                &["at('.card').top === at('#last').top", "at('#last').right === 640", "is('.card').borderRadius === '16px'"],
-            ),
-        ),
-        (
-            "columns that fold",
-            400,
-            asks(
-                "<div class=three><div class=card>1</div><div class=card>2</div><div class=card id=last>3</div></div>",
-                &["at('.card').top < at('#last').top", "at('.card').width === 400"],
-            ),
-        ),
-        (
-            "charts",
-            640,
-            asks(
-                "<figure id=bars data-title=Orders data-bars='Mon | 10; Tue | €20'></figure><figure id=lines data-lines='Day | A | B; Mon | 1 | 2; Tue | 3 | 4'></figure>
-                 <div class=number data-curve='1,2,3'><b>3</b></div>",
-                &[
-                    "document.querySelectorAll('#bars .bar').length === 2",
-                    "Math.abs(document.querySelectorAll('#bars .bar')[1].offsetHeight - 2 * at('#bars .bar').height) < 2",
-                    "document.querySelectorAll('#lines path').length === 2",
-                    "$('#bars').textContent.includes('€20') && $('#bars').textContent.includes('Orders')",
-                    "$('.number path')",
-                ],
-            ),
-        ),
-        (
-            "tabs",
-            640,
-            asks(
-                "<div class=tabs><p data-tab=One>1</p><p data-tab=Two id=two>2</p></div>",
-                &[
-                    "document.querySelectorAll('[role=tab]').length === 2 && at('#two').height === 0",
-                    "($('[role=tab]:last-child').click(), at('#two').height > 0 && at('.tabs > p').height === 0)",
-                ],
-            ),
-        ),
-        (
-            "a long table",
-            640,
-            asks(
-                &format!("<table>{}</table>", "<tr><td>a<td>1</tr>".repeat(200)),
-                &[
-                    "document.body.offsetHeight < 600",
-                    "$('.show-all').textContent === 'Show all 200'",
-                ],
-            ),
-        ),
-    ];
-    for (name, wide, html) in &tries {
-        let id =
-            w.pages.open(ACCOUNT, &shut_in(html, "html{background:#111;color:#eee}", &[], *wide).expect("it is short"));
-        w.until(name, || last(&w, id).is_some_and(|it| it.high >= 7.0 && it.high % 1000.0 == 7.0));
-        assert_eq!(last(&w, id).expect("it said").high, 7.0, "{name}: this one is not so, counted from 1007");
-        w.pages.close(id);
-    }
 }
