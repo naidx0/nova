@@ -1,4 +1,6 @@
 import {draw} from "./draw.mjs"
+import {lower} from "./kit.mjs"
+import {entry} from "./list.mjs"
 import {fit} from "./talk.mjs"
 const q = new URLSearchParams(location.search)
 const act = kind => ({[kind]:{thing:"a"}})
@@ -37,10 +39,18 @@ document.querySelector("main").hidden = false
 el("rows").append(el("writer"))
 el("draft").disabled = false
 const sent = [], went = []
-const show = () => draw(view, "rows", it => went.push(it), (action, extra) => sent.push([action, extra.act || extra]))
+if (q.has("gone")) {
+    const helper = (name, n, says) => ({thread:"h" + n, name, who:[n, "#9aa8ff"], role:"", part:"", gone:true, state:"waits", says, since:Date.now() - 9 * 60_000, took:null, call:null, turn:null, next:[], stopping:false})
+    const row = (id, name, line, ago, state = "idle") => ({id, name, line, state, group:"Open", new:false, stands:state === "idle" ? "Away" : "Needs you", then:Date.now() - ago * 60_000, seen:Date.now() - 320_000, far:"Studio", made:"studio"})
+    Object.assign(view, {left:[{default:true, open:true}, {thread:"c"}, {thread:"a"}, {thread:"b"}], others:[], settled:[], reach:"Away", which:{nick:"Studio", made:"studio", seen:Date.now() - 320_000}, computer:"Mac Studio",
+        helping:{says:"2 at work", broke:null, halted:null, failed:false, done:false, asks:false, since:null, all:[helper("Check the addresses", 1, "Studio is away"), helper("Write the letter", 2, "Studio is away")]},
+        threads:[{...view.threads[0], ...row("a", "Open the shop on Sundays too", "Shop", 40)}, row("b", "Labels for the honey jars", "Shop", 190), row("c", "Which of the two suppliers sends on Fridays", "Office", 25, "asks")]})
+}
+const show = () => draw(view, q.has("list") ? "list" : "rows", it => went.push(it), (action, extra) => sent.push([action, extra.act || extra]))
 show()
 fit()
 if (q.has("open")) el("doing").click()
+if (q.has("crew")) [...document.querySelectorAll("button")].find(it => it.textContent.includes("2 at work")).click()
 if (q.has("end")) el("plan").scrollTop = 1e6
 
 // What a finger, a keyboard and a new word from the computer do to it.
@@ -97,6 +107,14 @@ if (q.has("check")) {
     show()
     const gone = document.querySelector("#notice .gone")
     is("a computer that is away is its sign, dimmed, with its short name", gone?.textContent === "Studio" && gone.querySelector(".computer-is.studio") && getComputedStyle(gone.querySelector(".computer-is")).opacity === "0.5" && getComputedStyle(gone.querySelector(".gone-is"), "::after").maskImage.includes("away.svg"))
+    view.helping = {says:"1 at work", all:[{thread:"c", name:"Write the letter", who:[1, "#9aa8ff"], state:"waits", gone:true, says:"Studio is away", next:[]}]}
+    show()
+    ;[...document.querySelectorAll("button")].find(it => it.textContent.includes("1 at work")).click()
+    is("who helps there has the same sign and no sentence", document.querySelector(".helper .gone")?.textContent === "Studio" && !document.querySelector(".helper").textContent.includes("is away"))
+    lower()
+    view.helping = null
+    const row = entry({id:"b", name:"Labels", state:"idle", stands:"Away", seen, then:seen, far:"Studio", made:"studio"}, () => {}, view.which)
+    is("so has a session in the list, whose end says a time again", row.querySelector(".far .gone")?.textContent === "Studio" && !row.querySelector(".edge").textContent.includes("Away"))
     is("and one hears since when", gone?.ariaLabel === "Studio is away, last seen 5 min ago")
     is("beside it stands what that means", el("notice").textContent === "StudioWhat you send waits here until it is back.")
     view.owner = false

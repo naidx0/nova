@@ -160,7 +160,7 @@ export function draw(view, screen, open, press, choose, reply) {
         models(view, press)
         looks(view, press)
     } else if (screen === "list") {
-        const key = JSON.stringify([view.computer, view.reach, view.threads, view.current, view.others, view.left, view.settled, view.owner, view.saved, view.note])
+        const key = JSON.stringify([view.computer, view.reach, view.which, view.threads, view.current, view.others, view.left, view.settled, view.owner, view.saved, view.note])
         if (page !== screen || last !== key) sessions(view, open, choose, press)
         last = key
     } else inbox(view, open, press)
