@@ -70,6 +70,14 @@ pub struct Room {
     /// What the owner put in and did not end. Only the owner's windows get it: the others have the cards in the talk.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared: Vec<Shared>,
+    /// Every agent that was asked here and that this window may know of, without its account, the last one first. Nothing:
+    /// an engine from before, whose windows can only look into the talk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<String>>,
+    /// Only for a guest: what is open and came after they did, wherever it stands in the talk. Not in `shared`, because an
+    /// older window offers to end what stands there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<Shared>,
     /// Who of them the window that reads this belongs to. Nothing: the owner.
     pub me: Option<PersonId>,
 }
@@ -186,15 +194,118 @@ pub enum DoRoom {
     },
 }
 
+/// What somebody took from the list behind `@`. It is that, whatever else is called so.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chosen {
+    /// Where its `@` stands in the words, in bytes.
+    pub at: usize,
+    /// What stands behind it there.
+    pub name: String,
+    pub is: Called,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Called {
+    /// Without its account.
+    Agent(String),
+    Person(PersonId),
+    Shared(ItemId),
+}
+
+impl Chosen {
+    /// The place behind it, when it still stands in these words. Else somebody changed them, and they count as typed.
+    pub fn ends(&self, text: &str) -> Option<usize> {
+        let rest = text.get(self.at..)?.strip_prefix('@')?.strip_prefix(&*self.name)?;
+        (!self.name.is_empty() && over(rest)).then(|| self.at + 1 + self.name.len())
+    }
+}
+
+/// The words became others. Whoever stands beside the change goes with them, and what was written into is only words now.
+/// `behind`: where the change ended in the new words, for who knows it. Else the same letters can tell of several places:
+/// those count that leave the most names whole, and one that is not the same in all of these is let go.
+pub fn moves(chosen: &mut Vec<Chosen>, was: &str, now: &str, behind: Option<usize>) {
+    if chosen.is_empty() || was == now {
+        return;
+    }
+    let same = |a: &mut dyn Iterator<Item = char>, b: &mut dyn Iterator<Item = char>| -> usize {
+        a.zip(b).take_while(|(a, b)| a == b).map(|it| it.0.len_utf8()).sum()
+    };
+    let front = same(&mut was.chars(), &mut now.chars());
+    let back = same(&mut was.chars().rev(), &mut now.chars().rev());
+    let least = was.len().min(now.len());
+    let known = behind.and_then(|at| now.get(at..)).map(str::len).filter(|rest| *rest <= back);
+    let ends: Vec<_> = chosen.iter().map(|it| it.ends(was)).collect();
+    // Where each stands when the change began here and this much behind it is as it was.
+    let read = |from: usize, rest: usize| -> Vec<Option<usize>> {
+        let places = chosen.iter().zip(&ends).map(|(it, end)| {
+            let at = match end {
+                Some(end) if *end > from && it.at < was.len() - rest => return None,
+                Some(end) if *end > from => it.at + now.len() - was.len(),
+                // It stands before it, or was taken from the list just now and comes with this change.
+                _ => it.at,
+            };
+            Chosen { at, ..it.clone() }.ends(now).map(|_| at)
+        });
+        places.collect()
+    };
+    let places = if let Some(rest) = known {
+        read(front.min(least - rest), rest)
+    } else if front + back <= least {
+        read(front, back)
+    } else {
+        // Words were put in or taken out between two of the same. Only at the edges of a name it matters where.
+        let (first, gone) = (least - back, was.len() - least);
+        let edges = chosen.iter().zip(&ends).filter_map(|(it, end)| Some([it.at, it.at.checked_sub(gone)?, (*end)?]));
+        let mut all: Vec<_> = edges.flatten().filter(|at| (first..=front).contains(at)).chain([first, front]).collect();
+        all.sort_unstable();
+        all.dedup();
+        let all: Vec<_> = all.into_iter().map(|from| read(from, least - from)).collect();
+        let whole = |it: &Vec<Option<usize>>| it.iter().flatten().count();
+        let most = all.iter().map(whole).max().unwrap_or_default();
+        let mut best = all.into_iter().filter(|it| whole(it) == most);
+        let mut places = best.next().unwrap_or_default();
+        for other in best {
+            places.iter_mut().zip(other).filter(|(a, b)| **a != *b).for_each(|(a, _)| *a = None);
+        }
+        places
+    };
+    let mut places = places.into_iter();
+    chosen.retain_mut(|it| places.next().flatten().map(|at| it.at = at).is_some());
+}
+
+/// Whether a name can end before this.
+fn over(rest: &str) -> bool {
+    !rest.starts_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_')
+}
+
+/// How much of these words is this name, in whatever letters it is written.
+pub fn is_named(words: &str, name: &str) -> Option<usize> {
+    let mut rest = words.chars();
+    let mut wanted = name.chars().flat_map(char::to_lowercase).peekable();
+    wanted.peek()?;
+    while wanted.peek().is_some() {
+        if !rest.next()?.to_lowercase().all(|c| wanted.next() == Some(c)) {
+            return None;
+        }
+    }
+    over(rest.as_str()).then(|| words.len() - rest.as_str().len())
+}
+
 /// The names after an `@` in a message.
 pub fn calls(text: &str) -> impl Iterator<Item = &str> {
+    calls_at(text).map(|it| it.1)
+}
+
+/// The same, and where the `@` of each stands.
+pub fn calls_at(text: &str) -> impl Iterator<Item = (usize, &str)> {
     let begins = |at: usize| !text[..at].ends_with(|c: char| c.is_alphanumeric() || "._-/@".contains(c));
     text.match_indices('@').filter(move |(at, _)| begins(*at)).filter_map(|(at, _)| {
         let rest = &text[at + 1..];
         let end = rest.find(|c: char| !c.is_alphanumeric() && c != '-' && c != '_').unwrap_or(rest.len());
         // `@types/node` is a package and `@one.example` an address.
         let more = rest[end..].strip_prefix(['/', '.']).is_some_and(|r| r.starts_with(char::is_alphanumeric));
-        (end > 0 && !more).then(|| &rest[..end])
+        (end > 0 && !more).then(|| (at, &rest[..end]))
     })
 }
 

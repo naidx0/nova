@@ -1073,7 +1073,7 @@ async fn how_fast_a_model_was_counts_only_the_time_in_which_it_was_at_work() {
     // The next message is for another model, and the program does not say its name again.
     let small = Pick { model: Some("small".into()), ..pick_of("a") };
     let (item, text, how) = (ItemId::new(), "third".into(), How::Next);
-    w.ok(Act::Say { thing, item, text, files: vec![], pick: Some(small), how }).await;
+    w.ok(Act::Say { thing, item, text, files: vec![], pick: Some(small), how, chosen: vec![] }).await;
     let key = p.begin().await;
     sleep(Duration::from_millis(50)).await;
     p.tell(spent()).await;

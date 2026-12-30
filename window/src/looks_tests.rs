@@ -451,6 +451,7 @@ fn talk() -> Screen {
             sent: nova_model::Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     let call = Call {

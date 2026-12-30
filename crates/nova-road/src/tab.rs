@@ -404,7 +404,7 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
             desk.stop_call(thread, call);
         }
         Action::Name { thread, was, name } if Some(thread) == current => {
-            let Some(room) = desk.room(thread).filter(|r| !r.alone()) else { return false };
+            let Some(room) = desk.company(thread) else { return false };
             let me = match room.me {
                 None if desk.nova().is_some() => Some(&room.owner),
                 id => room.guests.iter().find(|g| Some(g.who.id) == id).map(|g| &g.who),
@@ -908,7 +908,7 @@ pub fn view(desk: &Desk) -> Value {
     let current = desk.front().thing();
     let owner = desk.nova().is_some();
     let allowed = current.map_or(May::Read, |id| may(desk, id));
-    let shared = current.and_then(|id| desk.room(id)).filter(|r| !r.alone());
+    let shared = current.and_then(|id| desk.company(id));
     let guest = shared.is_some_and(|r| r.me.is_some()) && computers.first().is_some_and(|c| c.room);
     let room = (!owner || shared.is_some()).then_some(allowed);
     let people = shared.map(|r| {

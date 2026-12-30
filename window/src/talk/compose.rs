@@ -165,12 +165,13 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                     helps::typed(doc, ev.current);
                     let text = doc.input_value(ev.current).to_owned();
                     let ours = helps::ours(doc, ev.current, &text);
+                    let caret = doc.node(ev.current).input().caret();
                     // The desk has these words from now on. Else the kit takes the next empty box for the one before them.
                     doc.sync_input_value(ev.current, FieldIdentity::Stable, &text);
                     hand(doc, move |n| {
                         if text.is_empty() { fresh::forget(n); }
                         let was = n.desk.paper(thing).text.to_owned();
-                        helps::says(n, thing, &text, ours);
+                        helps::says(n, thing, &text, ours, caret);
                         fresh::nears(n, thing);
                         fresh::completes(n, thing, &was);
                     });
@@ -563,8 +564,9 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                 <textarea ref={&mut places.field} id={box_id(thing)} class="field" rows="1" placeholder={format!(" {}", words::ADD_TO_IT)} aria-label={called} disabled={from.is_none()}
                     on:input={move |doc: &mut Document, ev: &mut Event| {
                         let text = doc.input_value(ev.current).to_owned();
+                        let caret = doc.node(ev.current).input().caret();
                         doc.sync_input_value(ev.current, FieldIdentity::Stable, &text);
-                        hand(doc, move |n| helps::says(n, thing, &text, false));
+                        hand(doc, move |n| helps::says(n, thing, &text, false, caret));
                     }}
                     on:keydown={move |doc: &mut Document, ev: &mut Event| if ev.key == Some(Key::Enter) && !ev.mods.shift && !ev.mods.alt {
                         ev.prevent();

@@ -820,7 +820,16 @@ pub fn hands_over(w: &mut Write, thing: ThingId, who: &Pick) -> Result<acts::The
         Some(item) => item,
         None => {
             let (by, text, pick) = (Who::Agent(thing), nova_model::TAKES_OVER.into(), Some(who.clone()));
-            let said = Said { by, text, files: vec![], pick, sent: Sent::Waiting, answers: vec![], left_out: false };
+            let said = Said {
+                by,
+                text,
+                files: vec![],
+                pick,
+                sent: Sent::Waiting,
+                answers: vec![],
+                left_out: false,
+                chosen: vec![],
+            };
             w.add(thing, ItemId::new(), None, Body::Said(said))?
         }
     };
@@ -1306,7 +1315,7 @@ impl Worker {
                     nova_model::passes_on(&said.text).filter(|(names, _)| any(names, false) && !any(names, true));
                 let about = told.map(|(names, text)| nova_model::for_helpers(&names, false, text));
                 if let Some(text) = about {
-                    said.text = text;
+                    said.becomes(text);
                     item.body = Body::Said(said.clone());
                     w.put_item(item.clone())?;
                     // put_item assigns the revision to the stored copy.

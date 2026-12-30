@@ -800,9 +800,11 @@ div.quiet svg { display: inline-block; margin: 0 5px 0 4px; }
 .named { margin: 0 -2px; padding: 1px 2px; border-radius: 6px; background: var(--soft-on); color: inherit; text-decoration: none; }
 a.named:hover { background: var(--pressed); }
 /* What `@` and `/` bring, as wide as the box it stands over. */
-.names { position: fixed; width: var(--wide); max-height: 316px; overflow-y: auto; padding: 6px; border-radius: var(--r-sheet); }
+.names { position: fixed; width: var(--wide); height: var(--tall); max-height: 316px; overflow-y: auto; padding: 6px; border-radius: var(--r-sheet); }
 .name-row { color: var(--on-glass); text-align: left; }
-.name-row.apart { margin-top: 8px; }
+/* Where one stood that went while a hand is on the list: see `stay` in names.rs. */
+.name-gone { visibility: hidden; }
+.name-row.apart, .name-gone.apart { margin-top: 8px; }
 .name-row .is { flex: none; max-width: 60%; color: var(--words); }
 .name-row .tells { flex: 1; min-width: 0; }
 .name-row .whose { flex: none; font: var(--second); }

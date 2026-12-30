@@ -319,7 +319,7 @@ impl Write<'_> {
         self.items(sql, [key * PLACES, (key + 1) * PLACES, i64::from(count)])
     }
 
-    fn items(&self, sql: &str, by: impl Params) -> Result<Vec<Item>> {
+    pub(crate) fn items(&self, sql: &str, by: impl Params) -> Result<Vec<Item>> {
         let mut all = self.db.prepare_cached(sql)?;
         all.query_map(by, column)?.map(|item| Ok(self.whole(item?))).collect()
     }

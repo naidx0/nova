@@ -695,12 +695,23 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
             }));
     let (larger, fills) = if full { (Icon::Smaller, "Back to its place") } else { (Icon::Larger, "Fill the room") };
     let shared = thing.is_some_and(|it| rooms::of(nova, it).is_some());
-    let people = thing.filter(|it| shared || rooms::invites(nova, *it) && talks(nova, *it));
+    let people = thing.filter(|it| shared || rooms::local_session(nova, *it) && talks(nova, *it));
     // What it is, where it stands, and what ends it: three kinds of things, each by itself.
     let its = [
         thing.map(|it| item(Icon::Pencil, "Rename", move |n| change::name(n, Named::Session(it)))),
         people.map(|it| {
-            item(Icon::Users, if shared { "People in it" } else { "Invite somebody" }, move |n| rooms::open(n, it))
+            let line =
+                item(Icon::Users, if shared { "People in it" } else { "Invite somebody" }, move |n| rooms::open(n, it));
+            if shared || rooms::invites(nova, it) {
+                line
+            } else {
+                let why = if nova.desk.tells_own(it).is_some() {
+                    "Shares personal instructions"
+                } else {
+                    "Can leave the folder"
+                };
+                line.sub(why).disabled(true)
+            }
         }),
         view.and_then(|view| rooms::could_share(nova, view)).map(|(room, what)| {
             let names = rooms::of(nova, room).map_or(String::new(), rooms::names);

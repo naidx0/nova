@@ -147,6 +147,7 @@ fn starting_an_older_message_does_not_count_as_sending_a_new_draft() {
             sent,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     let before = store.rev();
@@ -263,6 +264,7 @@ fn check_rewritten_draft(legacy: bool, witness: bool) {
             sent,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     let (mut old, _) = store.write(Keep::Soon, |w| w.add(thing, ItemId::new(), None, message(Sent::Waiting))).unwrap();
@@ -351,6 +353,7 @@ fn a_plain_message_to_people_in_a_shared_thread_counts_on_first_upgrade() {
         sent: Sent::Taken,
         answers: vec![],
         left_out: false,
+        chosen: vec![],
     });
     let (item, _) = store.write(Keep::Soon, |w| w.add(thing, ItemId::new(), None, body)).unwrap();
     drop(store);
@@ -380,6 +383,7 @@ fn rewriting_the_next_message_cannot_turn_a_legacy_pick_change_into_a_send() {
             sent,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     let (mut first, _) = store
@@ -418,6 +422,7 @@ fn legacy_message(text: &str, agent: Option<&str>, sent: Sent) -> Body {
         sent,
         answers: vec![],
         left_out: false,
+        chosen: vec![],
     })
 }
 
@@ -1225,6 +1230,7 @@ fn what_is_found_is_shown_without_markdowns_marks() {
         sent: nova_model::Sent::Taken,
         answers: vec![],
         left_out: false,
+        chosen: vec![],
     });
     store.write(Keep::Soon, |w| w.add(pays, ItemId::new(), None, by_me)).unwrap();
     let find = store.finder().unwrap();
@@ -1616,6 +1622,7 @@ fn generated_message_markers_go_with_each_batch_of_deleted_items() {
                     sent: Sent::Taken,
                     answers: vec![],
                     left_out: false,
+                    chosen: vec![],
                 };
                 w.add(thing, id, None, Body::Said(said))?;
                 w.keep_draft_for(id)?;

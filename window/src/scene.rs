@@ -240,6 +240,7 @@ fn before() -> Vec<(Ms, Body)> {
                 sent: Sent::Taken,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             }),
             call(Tool::Read, format!("src/part_{n}.rs"), None),
             call(Tool::Write, format!("src/part_{n}.rs"), Some([7, 1])),
@@ -263,6 +264,7 @@ fn talk() -> Vec<Item> {
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     let call = |tool, target: &str, result: &str, lines: Option<[u32; 2]>| {

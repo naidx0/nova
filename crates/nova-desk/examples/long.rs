@@ -52,6 +52,7 @@ fn item(n: u64, rev: Rev, last: u64) -> Item {
                 sent: Sent::Taken,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             })
         }
         9 if n < last => Body::Words { text: words.repeat(6), done: true },

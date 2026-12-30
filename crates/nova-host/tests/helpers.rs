@@ -766,7 +766,16 @@ async fn words_for_a_helper_do_not_wait_for_another_of_its_name() {
     let text = nova_model::for_helpers(&["Count the tea"], true, "leave out the salt");
     for busy in [false, true] {
         let files = vec![format!("{}{}", nova_model::tools::HELPER, its(&w, busy)[0])];
-        w.ok(Act::Say { thing, item: ItemId::new(), text: text.clone(), files, pick: None, how: How::Next }).await;
+        w.ok(Act::Say {
+            thing,
+            item: ItemId::new(),
+            text: text.clone(),
+            files,
+            pick: None,
+            how: How::Next,
+            chosen: vec![],
+        })
+        .await;
     }
     p.end(key, Why::Done).await;
     for is in ["About your helper \"Count the tea\", which is done: leave out the salt", &text] {

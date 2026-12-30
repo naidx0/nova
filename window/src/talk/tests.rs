@@ -901,7 +901,16 @@ fn how_long_nova_worked_stands_once_and_opens_what_it_did() {
 }
 
 fn mine(text: String, files: Vec<String>) -> Body {
-    Body::Said(Said { by: Who::Me, text, files, pick: None, sent: Sent::Taken, answers: vec![], left_out: false })
+    Body::Said(Said {
+        by: Who::Me,
+        text,
+        files,
+        pick: None,
+        sent: Sent::Taken,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    })
 }
 
 /// A whole page that one pasted filled the talk, and the answer stood far below it.
@@ -1033,6 +1042,7 @@ fn session(answer: &str, done: bool) -> [Body; 10] {
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     let words = |text: &str, done| Body::Words { text: text.into(), done };
@@ -1569,6 +1579,7 @@ fn a_row_that_comes_into_sight_leaves_the_others_as_they_are() {
                     sent: Sent::Taken,
                     answers: vec![],
                     left_out: false,
+                    chosen: vec![],
                 })
             } else {
                 Body::Words { text, done: true }
@@ -1842,6 +1853,7 @@ fn in_novas_talk_an_answer_is_nearer_to_its_question_than_to_the_next_one() {
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     hears(&mut s, [said("One?"), words("First."), ended(), said("Two?"), words("Second."), ended()]);
@@ -1961,6 +1973,7 @@ fn a_long_talk_opens_at_its_end_with_no_more_work_than_a_short_one() {
                         sent: Sent::Taken,
                         answers: vec![],
                         left_out: false,
+                        chosen: vec![],
                     })
                 } else {
                     Body::Words { text, done: true }
@@ -3041,6 +3054,7 @@ fn a_message_of_another_agent_is_one_line_and_opens() {
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     hears_every(&mut s, crate::nova::now() / 10, [said("Your order"), said(&text)]);
@@ -4192,6 +4206,7 @@ fn pictures_of_what_agents_say_to_each_other() {
             sent: Sent::Taken,
             answers,
             left_out: false,
+            chosen: vec![],
         }),
         Body::Words { text: "The first is found, the prices are still looked at.".into(), done: true },
     ];
@@ -4339,6 +4354,7 @@ fn an_answer_is_a_bubble_of_its_own_with_the_question_once_above_it() {
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     let words = |text: &str| Body::Words { text: text.into(), done: true };
@@ -7719,6 +7735,7 @@ fn waits_for(s: &mut Screen, command: &str, text: &str) {
         sent: Sent::Waiting,
         answers: vec![],
         left_out: false,
+        chosen: vec![],
     };
     let thing = thing(s);
     // What the agent does belongs to its turn. What waits belongs to none yet.
@@ -10363,6 +10380,7 @@ fn hour(s: &mut Screen, ago: i64, until: Option<usize>) {
                 line: "One tap, one charge. It uses the same button.".into(),
             }],
             left_out: false,
+            chosen: vec![],
         })
     };
     let helper = |n: usize| {
@@ -10441,6 +10459,7 @@ fn hour(s: &mut Screen, ago: i64, until: Option<usize>) {
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         }),
         think("**Looking for the charge**\n\nThe charge must be made somewhere in the page of the till.", 8_000),
         words("I'll look for the place where it charges."),
@@ -11048,6 +11067,7 @@ fn how_long_a_day_of_30_turns_takes() {
                 sent: Sent::Taken,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             }),
         ));
         for n in 0..17 {
@@ -11098,6 +11118,7 @@ fn how_long_a_day_of_30_turns_takes() {
                         line: "One tap, one charge.".into(),
                     }],
                     left_out: false,
+                    chosen: vec![],
                 }),
             )
         }));

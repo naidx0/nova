@@ -41,7 +41,16 @@ fn did(what: What, thing: ThingId, name: &str) -> Body {
 
 fn mine(text: &str) -> Body {
     let (text, files) = (text.into(), vec![]);
-    Body::Said(Said { by: Who::Me, text, files, pick: None, sent: Sent::Taken, answers: vec![], left_out: false })
+    Body::Said(Said {
+        by: Who::Me,
+        text,
+        files,
+        pick: None,
+        sent: Sent::Taken,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    })
 }
 
 fn words(text: impl Into<String>) -> Body {

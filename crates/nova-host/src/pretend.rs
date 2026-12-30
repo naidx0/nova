@@ -225,7 +225,7 @@ fn made_up(file: &Path) -> Vec<Value> {
 }
 
 /// The pretend agent, and those that a test lists beside it.
-fn agents(folder: &Path) -> Vec<Arc<dyn Agent>> {
+pub fn agents(folder: &Path) -> Vec<Arc<dyn Agent>> {
     let (file, log) = (folder.join("agents.json"), folder.join("pretend.log"));
     let mut all: Vec<Arc<dyn Agent>> = vec![Arc::new(Pretend { log: log.clone() })];
     for name in made_up(&file).iter().filter_map(|it| it["name"].as_str()) {

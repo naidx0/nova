@@ -114,7 +114,8 @@ fn works() -> (Screen, Told) {
     // What the person said stays, and its engine may say it once more.
     let first = s.window.nova.desk.row_ids(thing(&s)).next().unwrap().0.item;
     let (text, sent) = ("hold".to_owned(), Sent::Taken);
-    let said = Said { by: Who::Me, text, files: vec![], pick: None, sent, answers: vec![], left_out: false };
+    let said =
+        Said { by: Who::Me, text, files: vec![], pick: None, sent, answers: vec![], left_out: false, chosen: vec![] };
     told.put(&s, first, Body::Said(said));
     told.says(&s, "I'll look at the drawings first.");
     for name in ["im_3.1_ground.png", "notes.md", "im_3.2_outline.png", "im_3.3_section.png"] {

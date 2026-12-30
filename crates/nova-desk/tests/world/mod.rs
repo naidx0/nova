@@ -65,6 +65,7 @@ pub struct Engine {
     pub agents: Vec<AgentInfo>,
     /// How each message was to go.
     pub hows: Vec<How>,
+    pub chosen: Vec<Vec<nova_model::rooms::Chosen>>,
     /// Its agent has the message, so it only says later whether that comes back.
     pub slow_back: bool,
     pub paces: Vec<nova_model::health::Pace>,
@@ -175,6 +176,7 @@ impl Engine {
             taken: vec![],
             agents: vec![],
             hows: vec![],
+            chosen: vec![],
             slow_back: false,
             names: vec![],
             slashes: vec![],
@@ -371,9 +373,19 @@ impl Engine {
     }
 
     pub fn add(&mut self, thing: ThingId, body: Body) -> ItemId {
+        // As `rooms::there` for a guest: the engine says what is open, wherever it stands in the talk.
+        let room = self.file.rows.get(&RoomId::of(thing).0).map(|it| it.1.clone());
+        let row = match (room, &body) {
+            (Some(Fact::Room(mut room)), Body::Shared(it)) if room.me.is_some() => {
+                room.agents.get_or_insert_default();
+                room.open.push(it.clone());
+                vec![Fact::Room(room)]
+            }
+            _ => vec![],
+        };
         let item = self.item(thing, None, body);
         let id = item.id;
-        self.write(vec![], vec![item]);
+        self.write(row, vec![item]);
         id
     }
 
@@ -822,7 +834,7 @@ impl Engine {
                     Outcome::Ok
                 }
             }
-            Act::Say { thing: to, item, text, files, pick, how } => match thing(&self.file, to) {
+            Act::Say { thing: to, item, text, files, pick, how, chosen } => match thing(&self.file, to) {
                 None => no(NoCode::Missing),
                 Some(_) if text.contains("refuse") => no(NoCode::Invalid),
                 Some(mut t) => {
@@ -830,8 +842,16 @@ impl Engine {
                     if t.name == "New session" {
                         t.name = text.lines().next().unwrap_or("").chars().take(48).collect();
                     }
-                    let said =
-                        Said { by: Who::Me, text, files, pick, sent: Sent::Waiting, answers: vec![], left_out: false };
+                    let said = Said {
+                        by: Who::Me,
+                        text,
+                        files,
+                        pick,
+                        sent: Sent::Waiting,
+                        answers: vec![],
+                        left_out: false,
+                        chosen: chosen.clone(),
+                    };
                     let item = Item {
                         id: item,
                         thing: to,
@@ -844,6 +864,7 @@ impl Engine {
                     };
                     self.taken.push(item.id);
                     self.hows.push(how);
+                    self.chosen.push(chosen);
                     if !how.uses_draft() {
                         self.file.keep_draft.insert(item.id);
                     }
@@ -1169,6 +1190,7 @@ impl Engine {
                         sent: Sent::Waiting,
                         answers: vec![],
                         left_out: false,
+                        chosen: vec![],
                     };
                     items.push(self.item(thing.id, None, Body::Said(new)));
                 }
@@ -1234,6 +1256,7 @@ fn starting_a_queued_message_does_not_settle_a_later_draft() {
                 sent: Sent::Waiting,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             })
         };
         let item = c.add(thing, message());
