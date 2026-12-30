@@ -646,7 +646,7 @@ impl Device {
 		if let Some(drawable) = present {
 			// Nova: see `beside`. The system takes a picture only once it is drawn, and the rest at once.
 			let mut beside = super::beside::take(drawable.window());
-			if !beside.is_empty() {
+			if beside.iter().any(|it| it[0].is_some()) {
 				self.wait_idle();
 			}
 			beside
