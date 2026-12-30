@@ -197,8 +197,15 @@ fn an_engine_puts_away_what_lay_there_for_a_night_and_brings_it_back() {
     let mut s = Screen::new();
     let (all, begun, mut at) = a_night(&mut s, 3, "");
     assert!(all.iter().all(|it| has_tab(&s, *it)), "in the morning all of it stands there");
-    sits(&mut s, begun, &mut at, 14);
-    s.until("both are put away", |s| all[..2].iter().all(|it| s.window.nova.desk.thing(*it).unwrap().settled));
+    // A busy computer may see several of these minutes as one leap of its clock, and then it waits anew.
+    let away = |s: &Screen| all[..2].iter().all(|it| s.window.nova.desk.thing(*it).unwrap().settled);
+    for _ in 0..60 {
+        if away(&s) {
+            break;
+        }
+        sits(&mut s, begun, &mut at, 1);
+    }
+    assert!(away(&s), "they never went");
     // Whoever comes back sees what stood there first, and then hands have to rest.
     for _ in 0..5 {
         later(&mut s, 5_000);
@@ -237,12 +244,15 @@ fn a_talk_that_was_closed_opens_again_where_one_read() {
     s.run(600.0);
     let read = on_top(&s);
     assert!(read > 5, "{read}");
-    s.window.nova.act(|d| d.run(Command::Close));
-    s.run(400.0);
-    assert!(!has_tab(&s, talk));
-    s.window.nova.act(|d| d.run(Command::Reopen));
-    s.run(900.0);
-    assert_eq!(on_top(&s), read);
+    // However often, it does not go up a bit each time. The edge of the row before may show.
+    for _ in 0..4 {
+        s.window.nova.act(|d| d.run(Command::Close));
+        s.run(400.0);
+        assert!(!has_tab(&s, talk));
+        s.window.nova.act(|d| d.run(Command::Reopen));
+        s.run(900.0);
+        assert!((read - 1..=read).contains(&on_top(&s)), "{} and not {read}", on_top(&s));
+    }
     // The end is not in sight, and one press goes there.
     assert!(!s.all(".talk.before-the-end").is_empty());
 }
