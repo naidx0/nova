@@ -32,14 +32,13 @@ const GOES: f64 = 0.06;
 impl Page {
     pub fn says_whose(self: &Rc<Self>) {
         let Some((view, inner)) = self.view().zip(self.up.upgrade()) else { return };
-        // SAFETY: a live view on its own thread.
-        let fills = unsafe { view.fullscreenState() } == WKFullscreenState::InFullscreen;
+        let fills = view.fills() == WKFullscreenState::InFullscreen;
         if !fills {
             inner.stop_timer(self.id, Timer::Whose);
             self.whose.take().iter().for_each(|it| it.removeFromSuperview());
             return;
         }
-        let Some(root) = view.window().and_then(|it| it.contentView()) else { return };
+        let Some(root) = view.seat().window().and_then(|it| it.contentView()) else { return };
         let words = |text: &str, light: f64| {
             let it = NSTextField::labelWithString(&NSString::from_str(text), inner.main);
             it.setFont(Some(&NSFont::systemFontOfSize(14.0)));
