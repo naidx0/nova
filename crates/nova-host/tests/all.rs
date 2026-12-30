@@ -49,6 +49,7 @@ mod models;
 mod opened;
 mod outside;
 mod own;
+mod pieces;
 mod plans;
 mod plans_storm;
 mod reads;

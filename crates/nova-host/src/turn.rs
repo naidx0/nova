@@ -9,7 +9,9 @@ use crate::{
     changes::{self, Diary},
     decisions, errands, foreign, goals, health, inside,
     inside::Inside,
-    jobs, library, made, memory, own, place, rooms, routines, skills, tools, waiting, whereabouts, windows, words,
+    jobs, library, made, memory, own,
+    pieces::Pieces,
+    place, rooms, routines, skills, tools, waiting, whereabouts, windows, words,
 };
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
@@ -360,6 +362,8 @@ struct Running {
     spent: Option<Spent>,
     /// How long only the model was at work, up to that moment.
     writes: (Duration, Instant),
+    /// How it sends, where somebody wants to know.
+    pieces: Option<Pieces>,
 }
 
 /// Keep the queue boundary until the worker or a restarted host ends this run.
@@ -2386,6 +2390,7 @@ impl Worker {
         // Only a turn that answers takes them. One that shortens the memory leaves them for the next.
         let steers = if handed.is_some() { std::mem::take(&mut self.early) } else { vec![] };
         let first = self.first.filter(|it| steers.contains(it)).map(|it| (it, false));
+        let pieces = Pieces::of(&host.folder, of_account(&agent).0);
         let mut t = Running {
             run: turn.run,
             agent,
@@ -2419,6 +2424,7 @@ impl Worker {
             plan: None,
             spent: None,
             writes: (Duration::ZERO, Instant::now()),
+            pieces,
         };
         crate::loops::held(&host, "hands", || self.thing.to_string());
         let why = loop {
@@ -2699,6 +2705,9 @@ impl Worker {
             return true;
         }
         let mut ended = t.ended(why);
+        if let Some(pieces) = t.pieces.take() {
+            pieces.ends();
+        }
         if let Some(diary) = t.diary.take() {
             ended.wrote = diary.ends().await;
         }
@@ -2946,8 +2955,14 @@ impl Worker {
                     w.change_thing(thing, |it| it.again = at.filter(|_| it.line == line))
                 })?;
             }
-            Event::Words { part, more } => self.grow(t, ('w', part), &more)?,
-            Event::Thought { part, more } => self.grow(t, ('t', part), &more)?,
+            Event::Words { part, more } => {
+                t.pieces.iter_mut().for_each(|it| it.comes("words", more.chars().count()));
+                self.grow(t, ('w', part), &more)?
+            }
+            Event::Thought { part, more } => {
+                t.pieces.iter_mut().for_each(|it| it.comes("thought", more.chars().count()));
+                self.grow(t, ('t', part), &more)?
+            }
             Event::Says(part) => {
                 if let Some(id) = t.parts.remove(&('t', part)) {
                     host.write(Keep::Soon, |w| {

@@ -4,16 +4,42 @@
 
 use std::collections::VecDeque;
 
-use nova_model::{Down, ItemId, Mark, Row, ThingId};
+use nova_model::{Body, Down, Item, ItemId, Mark, Row, ThingId};
 
 /// So many seconds of words wait while they come evenly. More, and they leave faster; less, and slower.
 const HOLDS: f64 = 0.17;
+/// Of an agent that sends more at once and less often, enough waits to last until its next piece: so many times its usual
+/// pause, because the next one can be later than that.
+const LASTS: f64 = 1.25;
+/// But no more than so many seconds of words, however rarely it sends.
+const MOST: f64 = 1.2;
+/// A longer pause than this is no pause between two pieces: it does something else, and that says nothing about the next one.
+const STOPS: f64 = 1.5;
+/// Pieces that come closer than this came together.
+const TOGETHER: f64 = 0.01;
+/// Of the pauses only those longer than this count, for what always waits outlasts the others. Pieces can come in bursts:
+/// four at once and then nothing for half a second.
+const COUNTS: f64 = 0.22;
+/// The usual pause is the middle one of these in so many seconds of words. One alone is no habit.
+const HEARS: f64 = 5.0;
+/// Letters a second that an agent usually writes, and the longest pause that is guessed from it.
+const USUAL: f64 = 150.0;
+const GUESS: f64 = 0.6;
+/// Whoever begins with more letters than this has given somebody enough to read until the next piece.
+const BLOCK: usize = 240;
+/// Of so many threads at the most it is known how they send.
+const KNOWN: usize = 32;
 /// What follows words, like the end of an answer, waits for them, but no longer than this.
 const ENDS: f64 = 0.15;
+/// Where more words wait than leave in that time at so many letters a second, a little longer: up to this.
+const HURRIES: f64 = 400.0;
+const LATEST: f64 = 0.4;
 /// In this time the speed comes near what it should be.
 const TURNS: f64 = 0.12;
 /// Letters a second at the least, so that the last few do not drip.
 const LEAST: f64 = 120.0;
+/// Fewer than so many wait for one step more.
+const FEW: f64 = 8.0;
 /// A word is no more than so many letters of the way, or a long address would hold up what follows.
 const LONG: f64 = 16.0;
 /// Words leave this often at the most: each time their thought is laid out again. They fade in for 180 ms, in as many
@@ -43,15 +69,95 @@ struct Line {
     speed: f64,
     /// Letters that could have left and were less than a word.
     over: f64,
+    /// Until then what waits is to last.
+    lasts: f64,
+    /// In the last step too few were due, and they go with the next.
+    passed: bool,
+}
+
+/// How one thread sends.
+struct Beat {
+    road: String,
+    thing: ThingId,
+    /// The place of the lowest thing in it that was heard of. 0 when there was none.
+    lowest: u64,
+    /// What has only its first piece until now.
+    only: Option<ItemId>,
+    /// When its last piece came.
+    came: f64,
+    /// So many seconds of words came until then, without what was no pause between two pieces.
+    said: f64,
+    /// The long pauses of the last of these seconds, and when each ended.
+    pauses: VecDeque<(f64, f64)>,
+    /// It had a short one.
+    often: bool,
+}
+
+impl Beat {
+    /// One more piece of it came. Until when what waits is to last.
+    fn comes(&mut self, letters: usize, clock: f64) -> f64 {
+        if as_before() {
+            return clock + HOLDS;
+        }
+        let since = clock - std::mem::replace(&mut self.came, clock);
+        if (TOGETHER..=STOPS).contains(&since) {
+            self.said += since;
+            if since > COUNTS {
+                self.pauses.push_back((self.said, since));
+            } else {
+                self.often = true;
+            }
+            self.pauses.retain(|it| it.0 > self.said - HEARS);
+        }
+        let mut all: Vec<_> = self.pauses.iter().map(|it| it.1).collect();
+        all.sort_by(f64::total_cmp);
+        let usual = match all.len() {
+            // Who begins with much sends seldom. That is only a guess, and the second piece says how it is.
+            0 if !self.often => (letters as f64 / USUAL).min(GUESS),
+            0 => 0.0,
+            1 if self.often => 0.0,
+            many => all[(many - 1) / 2],
+        };
+        // What always waits outlasts a shorter one by itself.
+        clock + if usual > HOLDS { (usual * LASTS).min(MOST) } else { HOLDS }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For `tests/flows.rs`: every agent is taken for one that sends small and often, as it was until 0.0.10.
+    /// `NOVA_AS_BEFORE=1`: in any test, to see whether a red one is because of that.
+    pub static AS_BEFORE: std::cell::Cell<bool> = std::cell::Cell::new(std::env::var_os("NOVA_AS_BEFORE").is_some());
+}
+
+fn as_before() -> bool {
+    #[cfg(test)]
+    return AS_BEFORE.get();
+    #[cfg(not(test))]
+    false
+}
+
+/// How long each piece is on its way, for `counted.rs`.
+#[derive(Default)]
+pub struct Ways {
+    /// Whose words, where they end, how many letters they are, when they came, and how long after the piece before them.
+    waits: Vec<(ItemId, u64, usize, f64, f64)>,
+    came: Option<f64>,
+    /// Letters, seconds since the piece before it, and seconds until its last word left for a picture.
+    pub gone: Vec<(usize, f64, f64)>,
 }
 
 #[derive(Default)]
 pub struct Flow {
     lines: Vec<Line>,
+    /// The one that was heard last comes first.
+    beats: Vec<Beat>,
     /// When words left last.
     left: f64,
     /// So long the computer stood still. Whatever waits here waits by a clock without it.
     stood: f64,
+    /// Only where somebody wants to know.
+    pub ways: Option<Ways>,
 }
 
 impl Flow {
@@ -62,14 +168,28 @@ impl Flow {
         let mut now = vec![];
         for down in all {
             match down {
-                Down::Grow { thing, item, at, text } => self.wait(road, thing, (item, at, text), clock, &mut now),
+                Down::Grow { thing, item, at, text } => {
+                    self.beat(road, thing).only = None;
+                    self.wait(road, thing, (item, at, text), clock, &mut now);
+                }
                 Down::Welcome { .. } | Down::Bye { .. } | Down::Rows { anew: true, .. } => {
                     self.lines.extract_if(.., |it| it.road == road).for_each(|mut it| it.out(&mut now));
                     now.push(down);
                 }
-                Down::Items { thing, .. } | Down::NotOpen { thing, .. } => {
+                Down::Items { thing, rev, mut items, older, anew } => {
+                    // All of it was in its first piece, so it does not come word by word.
+                    let whole = self.beat(road, thing).only.is_some_and(|id| items.iter().any(|it| it.id == id));
+                    if whole {
+                        self.lines
+                            .extract_if(.., |it| it.road == road && it.thing == thing)
+                            .for_each(|mut it| it.out(&mut now));
+                    }
+                    let more = self.begins(road, &mut items, older.is_none() && !anew, clock);
+                    let down = Down::Items { thing, rev, items, older, anew };
                     self.after(road, down, clock, &mut now, |it| it.thing == thing);
+                    more.into_iter().for_each(|more| self.wait(road, thing, more, clock, &mut now));
                 }
+                Down::NotOpen { thing, .. } => self.after(road, down, clock, &mut now, |it| it.thing == thing),
                 // What it did came right before it. If that waits, what the person sent would be gone until it is there.
                 Down::Done { .. } => self.after(road, down, clock, &mut now, |it| it.holds(|_| true)),
                 // How a thread is doing comes after what it said: else it asks, or is done, before one can read what.
@@ -93,24 +213,69 @@ impl Flow {
             }
         }
         match last {
-            Some(line) => line.all.push_back(Next::Other(Box::new(down), clock + ENDS)),
+            Some(line) => {
+                let until =
+                    clock + (line.waits() as f64 / HURRIES).clamp(ENDS, if as_before() { ENDS } else { LATEST });
+                line.all.push_back(Next::Other(Box::new(down), until));
+            }
             None => now.push(down),
         }
         self.lines.retain(|it| !it.all.is_empty());
     }
 
+    /// The first piece of new words comes with their place. Its first word stays there, and this is the rest, which flows like
+    /// what follows. `live`: it came by itself, and not because somebody opened the thread. Known words can come once more, and
+    /// all of them have to be there. Only what is new stands below all that was heard of.
+    fn begins(&mut self, road: &str, items: &mut [Item], live: bool, clock: f64) -> Option<(ItemId, u64, String)> {
+        let last = items.last_mut()?;
+        let beat = self.beat(road, last.thing);
+        let before = beat.lowest;
+        beat.lowest = before.max(last.n);
+        if !live || before == 0 || last.n <= before || as_before() {
+            return None;
+        }
+        let text = match &mut last.body {
+            Body::Words { text, done: false } | Body::Thought { text, took: None } if text.len() <= BLOCK => text,
+            _ => return None,
+        };
+        // What it did before this is no pause between two pieces.
+        beat.came = clock;
+        // A sign of Markdown alone is no word.
+        let letter = text.find(char::is_alphanumeric)?;
+        let rest = text.split_off(letter + first(&text[letter..])?);
+        beat.only = Some(last.id);
+        (!rest.is_empty()).then_some((last.id, text.len() as u64, rest))
+    }
+
     fn wait(&mut self, road: &str, thing: ThingId, more: (ItemId, u64, String), clock: f64, now: &mut Vec<Down>) {
         let (item, at, text) = more;
+        if let Some(ways) = &mut self.ways {
+            let heard = clock + self.stood;
+            let since = heard - ways.came.replace(heard).unwrap_or(heard);
+            ways.waits.push((item, at + text.len() as u64, text.chars().count(), heard, since));
+        }
         if self.lines.is_empty() {
             // The first word after a silence need not wait for a step that began in it.
             self.left = self.left.max(clock - STEP);
         }
+        // What the computer stands still before a picture is no pause of the agent.
+        let heard = clock.min(self.left + CATCHES);
+        let lasts = self.beat(road, thing).comes(text.len(), heard);
         let place = self.lines.iter().position(|it| it.road == road && it.thing == thing);
         let place = place.unwrap_or_else(|| {
-            self.lines.push(Line { road: road.into(), thing, all: VecDeque::new(), speed: 0.0, over: 0.0 });
+            self.lines.push(Line {
+                road: road.into(),
+                thing,
+                all: VecDeque::new(),
+                speed: 0.0,
+                over: 0.0,
+                lasts,
+                passed: false,
+            });
             self.lines.len() - 1
         });
         let line = &mut self.lines[place];
+        line.lasts = lasts;
         let same = line.all.iter_mut().rev().find_map(|it| match it {
             Next::Words { item: id, at, text, came } if *id == item => Some((*at, text, came)),
             _ => None,
@@ -127,6 +292,24 @@ impl Flow {
             }
             None => line.all.push_back(Next::Words { item, at, text, came: clock }),
         }
+    }
+
+    /// How this thread sends, as far as that is known.
+    fn beat(&mut self, road: &str, thing: ThingId) -> &mut Beat {
+        let known = self.beats.iter().position(|it| it.road == road && it.thing == thing);
+        let beat = known.map(|at| self.beats.remove(at)).unwrap_or_else(|| Beat {
+            road: road.into(),
+            thing,
+            lowest: 0,
+            only: None,
+            came: f64::MIN,
+            said: 0.0,
+            pauses: VecDeque::new(),
+            often: false,
+        });
+        self.beats.truncate(KNOWN - 1);
+        self.beats.insert(0, beat);
+        &mut self.beats[0]
     }
 
     /// Nobody waits any more for what was asked of a page.
@@ -159,8 +342,13 @@ impl Flow {
 
     /// All that waits, at once: nobody sees it come.
     pub fn out(&mut self) -> Vec<(String, Down)> {
+        self.out_of(|_| true)
+    }
+
+    /// The same of some threads: somebody just came to read there.
+    pub fn out_of(&mut self, which: impl Fn(ThingId) -> bool) -> Vec<(String, Down)> {
         let mut all = vec![];
-        for mut line in self.lines.drain(..) {
+        for mut line in self.lines.extract_if(.., |it| which(it.thing)) {
             let mut now = vec![];
             line.out(&mut now);
             all.extend(now.into_iter().map(|down| (line.road.clone(), down)));
@@ -185,7 +373,22 @@ impl Flow {
             all.extend(now.into_iter().map(|down| (line.road.clone(), down)));
             !line.all.is_empty()
         });
+        self.leave(&all, clock + self.stood);
         all
+    }
+
+    fn leave(&mut self, all: &[(String, Down)], clock: f64) {
+        let Some(mut ways) = self.ways.take() else { return };
+        for (_, down) in all {
+            let Down::Grow { item, at, text, .. } = down else { continue };
+            let to = at + text.len() as u64;
+            for (.., letters, came, since) in ways.waits.extract_if(.., |it| it.0 == *item && it.1 <= to) {
+                ways.gone.push((letters, since, clock - came));
+            }
+        }
+        // What left all at once is on no way.
+        ways.waits.retain(|it| !self.waits(it.0).is_empty());
+        self.ways = Some(ways);
     }
 }
 
@@ -204,11 +407,26 @@ impl Line {
         self.all.iter().any(|it| matches!(it, Next::Other(down, _) if like(down)))
     }
 
+    /// So many letters.
+    fn waits(&self) -> usize {
+        self.all.iter().map(|it| if let Next::Words { text, .. } = it { text.len() } else { 0 }).sum()
+    }
+
     fn step(&mut self, clock: f64, since: f64, now: &mut Vec<Down>) {
-        let waits: usize =
-            self.all.iter().map(|it| if let Next::Words { text, .. } = it { text.len() } else { 0 }).sum();
-        let want = (waits as f64 / HOLDS).max(LEAST);
-        self.speed = if self.speed == 0.0 { want } else { self.speed + (want - self.speed) * (since / TURNS).min(1.0) };
+        let waits = self.waits();
+        // Close to that time, or after it, as if none of it were known.
+        let left = self.lasts - clock;
+        let want = if left > HOLDS { waits as f64 / left } else { (waits as f64 / HOLDS).max(LEAST) };
+        if self.speed == 0.0 {
+            self.speed = want;
+            self.passed = true;
+            // The first word is there at once, however slowly the others are to follow.
+            if let Some(Next::Words { text, .. }) = self.all.front() {
+                self.over = first(text).map_or(0.0, costs);
+            }
+        } else {
+            self.speed += (want - self.speed) * (since / TURNS).min(1.0);
+        }
         // Each thing that waits behind words has its own time, and one speed has to do for all.
         let (mut before, mut end) = (0, None);
         for it in &self.all {
@@ -222,6 +440,11 @@ impl Line {
         }
         let mut late = end.is_some_and(|until| until <= clock);
         self.over += self.speed * since;
+        // Of who sends seldom few leave at a time, all of the time, and each time costs the same.
+        self.passed = left > HOLDS + STEP && end.is_none() && self.over < FEW && !self.passed;
+        if self.passed {
+            return;
+        }
         loop {
             match self.all.pop_front() {
                 None => break,
@@ -257,17 +480,24 @@ impl Line {
     }
 }
 
+/// Where the first word ends, with the space behind it. Nothing while more of it can come. Chinese has no spaces.
+fn first(text: &str) -> Option<usize> {
+    let (at, last) = text.char_indices().find(|(_, c)| c.is_whitespace() || !c.is_ascii())?;
+    Some(at + last.len_utf8())
+}
+
+/// Letters of the way that a word of so many takes.
+fn costs(letters: usize) -> f64 {
+    (letters as f64).min(LONG)
+}
+
 /// How much of these words can leave for so many letters of the way. Whole words, or one that grows at the end of a line
 /// could jump to the next. The last one may be only a part of one that is still coming: it leaves when its time is up.
 fn due(text: &str, over: &mut f64, whole: bool) -> usize {
-    // Chinese has no spaces.
-    let ends = |c: char| c.is_whitespace() || !c.is_ascii();
     let mut long = 0;
     while long < text.len() {
-        let end =
-            text[long..].find(ends).map(|at| long + at + text[long + at..].chars().next().map_or(0, char::len_utf8));
-        let Some(end) = end.or(whole.then_some(text.len())) else { break };
-        let costs = ((end - long) as f64).min(LONG);
+        let Some(end) = first(&text[long..]).map(|it| long + it).or(whole.then_some(text.len())) else { break };
+        let costs = costs(end - long);
         if *over < costs {
             return long;
         }
@@ -377,10 +607,306 @@ mod tests {
         }
     }
 
+    /// How many letters the nth piece of an agent has, and how many seconds later the next one comes.
+    type Sends = fn(usize) -> (usize, f64);
+
+    const TODAY: Sends = |n| ([4, 31, 12, 47, 8, 20][n % 6], [0.02, 0.19, 0.045, 0.12, 0.06, 0.09][n % 6]);
+    const LARGE: Sends =
+        |n| ([60, 118, 40, 95, 120, 71, 103][n % 7], [0.41, 0.25, 0.6, 0.33, 0.52, 0.28, 0.57, 0.39][n % 8]);
+    const HALVES: Sends = |_| (120, 0.5);
+    const LINES: Sends = |n| ([88, 71, 119, 96][n % 4], [1.0, 0.95, 1.05][n % 3]);
+    const LETTERS: Sends = |_| (4, 0.015);
+    /// Several close together, and then nothing: so it often looks behind a line.
+    const FOURS: Sends = |n| ([31, 18, 40, 23][n % 4], if n % 4 == 3 { 0.5 } else { 0.016 });
+    const SIXES: Sends = |n| ([12, 31, 20, 26, 17, 24][n % 6], if n % 6 == 5 { 0.7 } else { 0.03 });
+
+    /// What such an agent said in so many seconds, seen by a screen of 60, with a stop of two seconds after the first half if
+    /// it `stops`. As `play`, with the end 40 ms after the last piece.
+    fn hears(sends: Sends, seconds: f64, stops: bool) -> (Letters, Letters, f64) {
+        sees(sends, seconds, stops, |_| 1.0 / 60.0)
+    }
+
+    /// The same where the nth picture comes so many seconds after the one before it.
+    fn sees(sends: Sends, seconds: f64, stops: bool, apart: fn(usize) -> f64) -> (Letters, Letters, f64) {
+        let (mut flow, id) = (Flow::default(), (ThingId::new(), ItemId::new()));
+        let words = "The reader takes a piece as soon as it is there and never waits for one. ".repeat(200);
+        let (mut came, mut left, mut next, mut n, mut out) = (vec![], vec![], 1.0, 0, String::new());
+        let (mut from, mut ends) = (0, None);
+        let mut clock = 1.0;
+        for i in 0.. {
+            clock += if i == 0 { 0.0 } else { apart(i) };
+            while next <= clock && ends.is_none() {
+                let (letters, pause) = sends(n);
+                say(&mut flow, id, from as u64, &words[from..from + letters], clock);
+                from += letters;
+                came.push((clock, from));
+                let half = 1.0 + seconds / 2.0;
+                let stop = if stops && (next..next + pause).contains(&half) { 2.0 } else { 0.0 };
+                (n, next) = (n + 1, next + pause + stop);
+                if next > 1.0 + seconds {
+                    ends = Some(clock + 0.04);
+                }
+            }
+            let mut now = vec![];
+            if ends.is_some_and(|it| it <= clock) {
+                ends = Some(f64::MAX);
+                now = flow.take(HERE, vec![end(id.0)], clock);
+            }
+            for down in now.into_iter().chain(flow.step(clock).into_iter().map(|it| it.1)) {
+                let Down::Grow { at, text, .. } = down else {
+                    assert_eq!(out, words[..from], "the end came before the words");
+                    return (left, came, clock);
+                };
+                assert_eq!(at as usize, out.len(), "nothing twice and nothing missing");
+                out.push_str(&text);
+                left.push((clock, out.len()));
+            }
+            assert!(clock < 100.0, "it never ends");
+        }
+        unreachable!()
+    }
+
+    /// The share of the time in which nothing came for longer than 0.15 s, and the longest of these times.
+    fn stands(left: &[(f64, usize)], from: f64, to: f64) -> (f64, f64) {
+        let gaps = left.windows(2).filter(|w| w[0].0 >= from && w[1].0 <= to).map(|w| w[1].0 - w[0].0);
+        let long: Vec<_> = gaps.filter(|gap| *gap > 0.15).collect();
+        (long.iter().sum::<f64>() / (to - from), long.into_iter().fold(0.0, f64::max))
+    }
+
+    /// 120 letters every half second were out in 0.3 s, and then nothing moved until the next.
+    #[test]
+    fn whoever_sends_much_and_seldom_is_read_as_evenly() {
+        for (name, sends) in [
+            ("today", TODAY),
+            ("large", LARGE),
+            ("halves", HALVES),
+            ("lines", LINES),
+            ("letters", LETTERS),
+            ("fours", FOURS),
+            ("sixes", SIXES),
+        ] {
+            let (left, came, ended) = hears(sends, 16.0, false);
+            let last = came.last().unwrap().0;
+            assert!(left[0].0 - came[0].0 < 0.001, "{name}: the first word came after {:.3} s", left[0].0 - came[0].0);
+            // Who sends small and often has little left at the end.
+            let ends = if ["today", "letters"].contains(&name) { ENDS } else { LATEST };
+            assert!(
+                ended - last <= 0.04 + ends + STEP + 1.5 / 60.0,
+                "{name}: the end came {:.3} s later",
+                ended - last
+            );
+            let rush = left.windows(2).filter(|w| w[1].0 > last).map(|w| w[1].1 - w[0].1).max().unwrap_or(0);
+            assert!(rush <= 24, "{name}: {rush} letters at once at the end");
+            // How often it sends is known from its second pause on.
+            let known = came.iter().find(|it| it.0 >= 2.5).unwrap().0;
+            let (share, longest) = stands(&left, known, last);
+            assert!(share < 0.05 && longest < 0.2, "{name}: stands {share:.2} of the time, {longest:.3} s at once");
+            let most = left.windows(2).filter(|w| w[1].0 <= last).map(|w| w[1].1 - w[0].1).max().unwrap();
+            assert!(most <= 24, "{name}: {most} letters at once");
+            for (when, to) in &came {
+                let out = left.iter().find(|(_, out)| out >= to).unwrap().0;
+                assert!(out - when <= 1.5, "{name}: {to} came at {when:.3} and left at {out:.3}");
+            }
+        }
+    }
+
+    /// How long the pieces after the nth wait until all of each is there.
+    fn waits((left, came, _): &(Letters, Letters, f64), after: usize) -> Vec<f64> {
+        let waits = |(when, to): &(f64, usize)| left.iter().find(|(_, out)| out >= to).unwrap().0 - when;
+        came.iter().skip(after).map(waits).collect()
+    }
+
+    fn usual(all: &[f64]) -> f64 {
+        all.iter().sum::<f64>() / all.len() as f64
+    }
+
+    /// Small and often, and once nothing for a second. That is no habit: what comes then waits as long as before. Nor is it one
+    /// to do something else for a while, or what it did long ago.
+    #[test]
+    fn one_stop_is_no_habit() {
+        const ONCE: Sends = |n| (TODAY(n).0, if n == 60 { 1.0 } else { TODAY(n).1 });
+        const WORKS: Sends = |n| (TODAY(n).0, if [50, 60].contains(&n) { 2.0 } else { TODAY(n).1 });
+        const BEGINS: Sends = |n| if n < 12 { FOURS(n) } else { TODAY(n) };
+        let never = usual(&waits(&hears(TODAY, 20.0, false), 90));
+        for (name, sends, after) in [("once", ONCE, 61), ("works", WORKS, 61), ("begins", BEGINS, 90)] {
+            let waits = usual(&waits(&hears(sends, 20.0, false), after));
+            assert!(waits < never + 0.01, "{name}: {waits:.3} s and else {never:.3} s");
+        }
+    }
+
+    /// However rarely it sends, its words do not wait longer for that.
+    #[test]
+    fn no_word_waits_longer_than_it_says() {
+        let all = waits(&hears(|_| (130, 1.4), 16.0, false), 0);
+        let worst = all.into_iter().fold(0.0, f64::max);
+        assert!(worst < 1.3, "{worst:.3} s");
+    }
+
+    /// Each time words leave, their thought is laid out again.
+    #[test]
+    fn who_sends_seldom_costs_fewer_steps() {
+        for (name, sends, most) in [("lines", LINES, 17.0), ("sixes", SIXES, 22.0)] {
+            let (left, ..) = hears(sends, 16.0, false);
+            let steps = left.len() as f64 / 16.0;
+            assert!(steps < most, "{name}: {steps:.1} a second");
+        }
+    }
+
+    /// Every fifth picture comes 0.3 s late. That is no pause of the agent, and nothing waits longer because of it.
+    #[test]
+    fn a_full_computer_is_no_slow_agent() {
+        let full = sees(TODAY, 16.0, false, |n| if n % 5 == 4 { 0.3 } else { 1.0 / 60.0 });
+        let usual = usual(&waits(&full, 0));
+        assert!(usual < 0.6, "a word waits {usual:.3} s");
+    }
+
+    /// What it had sent is read to its end as evenly as before, and then nothing. The pause itself teaches nothing.
+    #[test]
+    fn an_agent_that_stops_is_seen_to_stop() {
+        for (name, sends) in [("today", TODAY), ("large", LARGE), ("halves", HALVES), ("lines", LINES)] {
+            let (left, came, _) = hears(sends, 16.0, true);
+            let at = came.windows(2).position(|w| w[1].0 - w[0].0 > 1.8).unwrap();
+            let (stopped, again) = (came[at], came[at + 1].0);
+            let out = left.iter().find(|it| it.1 >= stopped.1).unwrap().0;
+            let way: Vec<_> = left.iter().copied().filter(|it| (stopped.0..=out).contains(&it.0)).collect();
+            assert!(out - stopped.0 < 1.4, "{name}: it drips for {:.3} s", out - stopped.0);
+            assert!(stands(&way, stopped.0, out).1 < 0.2, "{name}: {way:?}");
+            assert!(
+                left.iter().any(|it| it.0 >= again && it.0 - again < 0.001),
+                "{name}: the next word is there at once"
+            );
+            let after = came[at + 2].0;
+            let (share, longest) = stands(&left, after, came.last().unwrap().0);
+            assert!(share < 0.05 && longest < 0.2, "{name}: then {share:.2} of the time, {longest:.3} s at once");
+        }
+    }
+
+    fn item(thing: ThingId, n: u64, id: ItemId, body: Body) -> Item {
+        Item { id, thing, n, rev: n, at: 0, run: None, stands: None, body }
+    }
+
+    /// The engine sends the first piece of new words with the place where they stand. A whole line of it was there at once, and
+    /// then nothing for a second.
+    #[test]
+    fn the_first_piece_of_an_answer_flows_like_the_others() {
+        let items = |thing, all: Vec<Item>, older| Down::Items { thing, rev: 9, items: all, older, anew: false };
+        let line = "The reader takes a piece as soon as it is there and never waits for a second one of them.";
+        let here = |down: &Down| match down {
+            Down::Items { items, .. } => match &items.last().unwrap().body {
+                Body::Words { text, .. } | Body::Thought { text, .. } => text.clone(),
+                _ => String::new(),
+            },
+            down => text(down).into(),
+        };
+        for thinks in [false, true] {
+            let body = |text: &str| {
+                if thinks {
+                    Body::Thought { text: text.into(), took: None }
+                } else {
+                    Body::Words { text: text.into(), done: false }
+                }
+            };
+            let (mut flow, thing, id) = (Flow::default(), ThingId::new(), ItemId::new());
+            let before = item(thing, 1, ItemId::new(), Body::Words { text: "Before.".into(), done: true });
+            flow.take(HERE, vec![items(thing, vec![before], Some(false))], 1.0);
+            // New, and it came by itself.
+            let now = flow.take(HERE, vec![items(thing, vec![item(thing, 2, id, body(line))], None)], 5.0);
+            let mut there: String = now.iter().map(here).collect();
+            assert_eq!((now.len(), &*there), (1, "The "), "its place is there at once, with a word in it");
+            let (mut most, mut half) = (0, String::new());
+            for n in 0..60 {
+                let more: String = flow.step(5.0 + f64::from(n) / 60.0).iter().map(|it| here(&it.1)).collect();
+                most = most.max(more.len());
+                there += &more;
+                if n == 12 {
+                    half.clone_from(&there);
+                }
+            }
+            assert_eq!(there, line, "nothing twice and nothing missing");
+            assert!(most <= 16 && half.len() < 60, "{most} letters at once, {half:?} after 0.2 s");
+            // It is known: whatever says it once more says all of it.
+            for (n, older) in [(2, None), (3, Some(false)), (9, Some(true))] {
+                let known = items(thing, vec![item(thing, n, id, body(line))], older);
+                assert_eq!(
+                    flow.take(HERE, vec![known], 9.0).iter().map(here).collect::<String>(),
+                    line,
+                    "{n} {older:?}"
+                );
+                assert!(flow.next().is_none());
+            }
+            // Of a thread that nobody heard of before nobody knows what is new.
+            let other = ThingId::new();
+            let first = items(other, vec![item(other, 7, id, body(line))], None);
+            assert_eq!(flow.take(HERE, vec![first], 9.0).iter().map(here).collect::<String>(), line);
+        }
+    }
+
+    /// Not every agent sends in pieces. What is whole with its first one was there at once, and it stays so.
+    #[test]
+    fn an_answer_of_one_piece_is_there_with_its_end() {
+        let (mut flow, thing, id) = (Flow::default(), ThingId::new(), ItemId::new());
+        let line = "The reader takes a piece as soon as it is there and never waits for a second one.";
+        let items = |n, id, text: &str, done| {
+            let items = vec![item(thing, n, id, Body::Words { text: text.into(), done })];
+            Down::Items { thing, rev: n, items, older: None, anew: false }
+        };
+        flow.take(HERE, vec![items(1, ItemId::new(), "Before.", true)], 1.0);
+        assert_eq!(flow.take(HERE, vec![items(2, id, line, false)], 5.0).len(), 1);
+        assert_eq!(kinds(&flow.take(HERE, vec![items(2, id, line, true)], 5.0)), [&line[4..], "items"]);
+        assert!(flow.next().is_none(), "and nothing is waited for");
+        // One that goes on ends as all do.
+        let id = ItemId::new();
+        flow.take(HERE, vec![items(3, id, line, false)], 9.0);
+        assert!(say(&mut flow, (thing, id), line.len() as u64, " And more of it.", 9.1).is_empty());
+        assert!(flow.take(HERE, vec![items(3, id, "All.", true)], 9.1).is_empty(), "the end waits");
+        // And a whole block at once is enough to read.
+        let block = "It is long. ".repeat(40);
+        let mut other = Flow::default();
+        other.take(HERE, vec![items(1, ItemId::new(), "Before.", true)], 1.0);
+        other.take(HERE, vec![items(2, ItemId::new(), &block, false)], 1.0);
+        assert!(other.next().is_none());
+    }
+
+    #[test]
+    fn how_long_a_piece_is_on_its_way_is_known_where_somebody_asks() {
+        let (mut flow, id) = (Flow::default(), (ThingId::new(), ItemId::new()));
+        flow.ways = Some(Ways::default());
+        say(&mut flow, id, 0, "One and two and ", 1.0);
+        say(&mut flow, id, 16, "three and four ", 1.1);
+        let mut clock = 1.1;
+        while flow.next().is_some() {
+            flow.step(clock);
+            clock += 1.0 / 60.0;
+        }
+        let gone = std::mem::take(&mut flow.ways.as_mut().unwrap().gone);
+        let [(16, 0.0, first), (15, since, second)] = gone[..] else { panic!("{gone:?}") };
+        assert!((since - 0.1).abs() < 0.001 && first >= 0.1 && second > 0.0 && second < clock - 1.1, "{gone:?}");
+        // What somebody who comes back sees at once is on no way.
+        say(&mut flow, id, 31, "five ", 9.0);
+        flow.out();
+        say(&mut flow, (id.0, ItemId::new()), 0, "six ", 9.0);
+        flow.step(9.1);
+        assert_eq!(flow.ways.unwrap().gone.len(), 1);
+    }
+
+    /// Its next answer begins with a short piece, and what is known of its pauses is no reason to wait for that.
+    #[test]
+    fn the_first_word_of_the_next_answer_waits_for_nothing() {
+        let (mut flow, thing, item) = (Flow::default(), ThingId::new(), ItemId::new());
+        for n in 0..5 {
+            say(&mut flow, (thing, item), n * 90, &"nine more ".repeat(9), 1.0 + n as f64);
+        }
+        flow.take(HERE, vec![end(thing)], 5.0);
+        flow.out();
+        say(&mut flow, (thing, ItemId::new()), 0, "The till is ", 30.0);
+        let now: String = flow.step(30.0).iter().map(|(_, down)| text(down)).collect();
+        assert!(now.starts_with("The "), "{now:?}");
+    }
+
     /// Half a minute of three parts in turn, as a step or the end of an answer parts them. `luck` says which pictures come
     /// late and which pieces stand still in the engine and then come together. Gives the most letters at once in a picture
     /// on its time and in a late one, and how many never came.
-    fn storm(mut luck: u64, late: u64, stall: u64) -> (usize, usize, usize) {
+    fn storm(sends: Sends, mut luck: u64, late: u64, stall: u64) -> (usize, usize, usize) {
         let mut of = |many: u64| {
             luck ^= luck << 13;
             luck ^= luck >> 7;
@@ -391,12 +917,13 @@ mod tests {
         let (mut flow, thing, mut item) = (Flow::default(), ThingId::new(), ItemId::new());
         let (mut came, mut next, mut until, mut from) = (vec![], 1.0, 0.0f64, 0);
         for n in 0.. {
-            let to = (from + [4, 31, 12, 47, 8, 20][n % 6]).min(words.len());
+            let (letters, pause) = sends(n);
+            let to = (from + letters).min(words.len());
             if of(100) < stall {
                 until = next + 0.1 + of(400) as f64 / 1000.0;
             }
             came.push((until.max(next), from, to));
-            (from, next) = (to, next + [0.02, 0.19, 0.045, 0.12, 0.06, 0.09][n % 6]);
+            (from, next) = (to, next + pause);
             if to == words.len() {
                 break;
             }
@@ -426,7 +953,7 @@ mod tests {
     #[test]
     fn the_end_of_one_part_does_not_throw_the_next() {
         for luck in 1..200 {
-            let (usual, _, lost) = storm(luck, 0, 0);
+            let (usual, _, lost) = storm(TODAY, luck, 0, 0);
             // 16 with 60 steps a second. With 30 each carries the letters of two.
             assert!(usual <= 32 && lost == 0, "{usual} letters at once, {lost} lost, luck {luck}");
         }
@@ -436,12 +963,34 @@ mod tests {
     #[test]
     fn words_come_evenly_when_the_computer_is_full() {
         for luck in 1..200 {
-            let (usual, worst, lost) = storm(luck, 8, 15);
+            let (usual, worst, lost) = storm(TODAY, luck, 8, 15);
             // 40 with 60 steps a second, as above. A late picture has no more than before.
             assert!(
                 usual < 80 && worst < 120 && lost == 0,
                 "{usual} letters at once, {worst} in a late picture, {lost} lost, luck {luck}"
             );
+        }
+    }
+
+    /// The same with agents that send otherwise. After a stop of the engine several of their pieces come together, and at the
+    /// end of a part all of them have to be there in time.
+    #[test]
+    fn no_word_is_lost_or_thrown_however_an_agent_sends() {
+        for (name, sends) in [
+            ("large", LARGE),
+            ("halves", HALVES),
+            ("lines", LINES),
+            ("letters", LETTERS),
+            ("fours", FOURS),
+            ("sixes", SIXES),
+        ] {
+            for luck in 1..100 {
+                let (usual, worst, lost) = storm(sends, luck, 8, 15);
+                assert!(
+                    usual <= 80 && worst <= 80 && lost == 0,
+                    "{name}: {usual} letters at once, {worst} in a late picture, {lost} lost, luck {luck}"
+                );
+            }
         }
     }
 

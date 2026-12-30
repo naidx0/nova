@@ -770,7 +770,8 @@ fn what_came_out_of_a_step_is_never_cut() {
 fn a_link_to_a_file_that_is_gone_says_so_in_one_line() {
     let long = format!("/tmp/{}/notes.md", "a-long-name-of-a-folder/".repeat(6));
     let mut s = talk(&format!("say See [the notes]({long})"));
-    s.until("a link", |s| !s.all(".answer a").is_empty());
+    // Its name is there before its address.
+    s.until("a link", |s| !s.all(".answer a:not(.link-comes)").is_empty());
     s.press(".answer a");
     s.until("a note", |s| s.text().contains("is not there"));
     let note = s.says(".note");
