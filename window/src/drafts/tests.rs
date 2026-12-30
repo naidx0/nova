@@ -175,7 +175,28 @@ fn a_picture_that_went_to_another_computer_is_seen_in_the_next_window_too() {
     two.laptop.types("What is wrong here?");
     let copied = stencil_ui::ClipboardData { files: vec![file], ..Default::default() };
     assert!(stencil_window::Doc::paste(&mut two.laptop.window, &copied));
-    two.go("it is on its way", |two| two.laptop.window.nova.desk.gives(two.thing).next().is_some());
+    let looked = std::cell::Cell::new(0);
+    let how = |two: &Two| {
+        let desk = &two.laptop.window.nova.desk;
+        (
+            desk.gives(two.thing).count(),
+            desk.paper(two.thing).files.to_vec(),
+            format!("{:?}", two.laptop.window.nova.note()),
+        )
+    };
+    two.go("it set out", |two| {
+        looked.set(looked.get() + 1);
+        let (gives, files, _) = how(two);
+        if gives + files.len() > 0 {
+            println!("PROBE look {} gives {gives} files {files:?} on its way seen: {}", looked.get(), gives > 0);
+        }
+        gives + files.len() > 0
+            || looked.get() == 1500 && {
+                println!("PROBE never {:?}", how(two));
+                false
+            }
+    });
+    panic!("PROBE shown");
     two.laptop.key(stencil_ui::Key::Enter, stencil_ui::Modifiers::default());
     // The laptop shows it before the desk has it, and from here on nobody drives its window.
     two.go("the message with its picture", |two| {
