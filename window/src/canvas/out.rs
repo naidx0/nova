@@ -218,7 +218,7 @@ pub fn picture(doc: &mut Document, view: &CanvasView) -> Result<Picture, ExportE
 pub fn copies_as(doc: &mut Document, view: &CanvasView, format: ImageFormat) {
     let put = |doc: &mut Document, data: ClipboardData| {
         hand(doc, move |n| {
-            n.system(move |host| host.set_clipboard(&data));
+            n.copy_data(data);
             n.tell(COPIED);
         });
     };

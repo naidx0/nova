@@ -262,9 +262,10 @@ impl Pages {
         self.0.memory.set(says);
     }
 
-    /// How this page stands in the window, which decides for how long it stays loaded.
-    pub fn stands(&self, id: PageId, how: Stands) {
+    /// How this page stands in the window and in which tab, which decides for how long it stays loaded.
+    pub fn stands(&self, id: PageId, how: Stands, tab: Option<u64>) {
         if let Some(page) = self.0.page(id) {
+            page.tab.set(tab);
             page.pinned.set(how == Stands::Pinned);
             let since = page.aside.get().unwrap_or_else(Instant::now);
             page.aside.set((how == Stands::Aside).then_some(since));
@@ -288,6 +289,14 @@ impl Pages {
         safely(|| {
             pages.iter().filter(|page| page.placed()).for_each(|page| if on { page.rest() } else { page.wake() })
         });
+    }
+
+    /// Whether the person works in this window: it came in front, or lost the keyboard. What stands in it was used until then.
+    /// Windows can be covered all at once, and that says nothing of which one was the last.
+    pub fn in_front(&self, on: bool) {
+        if self.0.front.replace(on) != on {
+            self.0.pages.borrow().iter().filter(|page| page.placed()).for_each(|page| page.is_used());
+        }
     }
 
     /// Whether it could go into another window now, see `hands`.
@@ -994,6 +1003,8 @@ pub struct Page {
     /// When the person had it in front of them last, or it was opened, and whether they ever had.
     used_by_hand: Cell<(Instant, bool)>,
     pinned: Cell<bool>,
+    /// The tab of its window in which it stands.
+    tab: Cell<Option<u64>>,
     /// Since when the talk beside which it stands is out of sight.
     aside: Cell<Option<Instant>>,
     /// Something was typed into this document, or into the one that sent it. Loading it again would lose that, or
@@ -1052,6 +1063,7 @@ impl Page {
             asleep: Default::default(),
             used_by_hand: Cell::new((Instant::now(), false)),
             pinned: Default::default(),
+            tab: Default::default(),
             aside: Default::default(),
             typed: Default::default(),
             given: Default::default(),
@@ -1442,7 +1454,13 @@ impl Page {
         let asleep = self.asleep.get().map(|at| now.saturating_duration_since(at)).unwrap_or_default();
         let share = programs.iter().filter(|it| Some(**it) == self.program()).count() as u64;
         Slept {
-            used: if self.placed() { now } else { self.used_by_hand.get().0 },
+            used: if self.placed() && (self.in_sight() || self.up.upgrade().is_some_and(|inner| inner.front.get())) {
+                now
+            } else {
+                self.used_by_hand.get().0
+            },
+            // Each window counts its tabs for itself.
+            tab: self.tab.get().map(|tab| (self.up.0.borrow().as_ptr() as usize, tab)),
             weighs: rests::weight(self.weighs(), asleep).map(|it| it / share.max(1)),
             stays: self.pinned.get() || self.placed(),
             aside: self.aside.get(),
