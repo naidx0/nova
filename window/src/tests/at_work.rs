@@ -30,6 +30,8 @@ const PLAYED: usize = 3;
 #[derive(Debug, Default)]
 pub struct Seen {
     pub drawn: f64,
+    /// How often the window asks to be woken for one, drawn or not.
+    pub woke: f64,
     /// Of these, the ones in which nothing but what `PLAYED` says is another than before.
     pub played: f64,
     /// Nothing in them is another.
@@ -57,6 +59,7 @@ pub fn seen(s: &mut Screen, lends: &mut Option<Lends>, seconds: f64, looks: bool
         let ahead = s.now + APART - begins - from.elapsed().as_secs_f64() * 1000.0;
         std::thread::sleep(std::time::Duration::from_secs_f64(ahead.max(0.0) / 1000.0));
         let used = thread_cpu_ms();
+        it.woke += f64::from(s.window.ui.next_timer_due().is_some_and(|at| at <= s.now + APART));
         s.pictures.invalidate();
         s.goes_to_picture(s.now + APART);
         lends.iter_mut().for_each(|it| _ = it.looks(&mut s.window.ui));
@@ -84,7 +87,7 @@ pub fn seen(s: &mut Screen, lends: &mut Option<Lends>, seconds: f64, looks: bool
         }
     }
     (it.works, it.draws) = (it.works / it.drawn.max(1.0), it.draws / it.drawn.max(1.0));
-    let all = [&mut it.drawn, &mut it.played, &mut it.same].into_iter().chain(it.why.values_mut());
+    let all = [&mut it.drawn, &mut it.woke, &mut it.played, &mut it.same].into_iter().chain(it.why.values_mut());
     all.for_each(|it| *it /= seconds);
     it
 }
@@ -145,8 +148,9 @@ fn where_the_system_plays_the_signs_only_the_clock_is_drawn_for_an_agent_at_work
         s.jump((48_200.0 - s.now % 23_000.0) / 1000.0);
         seen(&mut s, &mut lends, 2.0, false);
         let it = seen(&mut s, &mut lends, 6.0, true);
-        println!("{what}: {:.1} pictures a second, for {:.1?}", it.drawn, it.why);
+        println!("{what}: {:.1} pictures a second and woken {:.1} times, for {:.1?}", it.drawn, it.woke, it.why);
         assert!(it.drawn <= 1.6, "{what}: {:.1} pictures a second, for {:.1?}", it.drawn, it.why);
+        assert!(it.woke <= 4.0, "{what}: woken {:.1} times a second", it.woke);
         s.press("#new-tab");
         s.window.ui.blur();
     }
@@ -165,8 +169,11 @@ fn where_the_system_plays_the_signs_the_light_over_titles_is_not_drawn_either() 
     seen(&mut s, &mut lends, 2.0, false);
     s.jump((68_500.0 - s.now % 23_000.0) / 1000.0);
     let it = seen(&mut s, &mut lends, 3.0, true);
-    println!("{:.1} pictures a second, for {:.1?}", it.drawn, it.why);
-    assert!(!it.why.contains_key("the light over titles") && it.drawn <= 4.0, "{:.1}, for {:.1?}", it.drawn, it.why);
+    println!("{:.1} pictures a second and woken {:.1} times, for {:.1?}", it.drawn, it.woke, it.why);
+    // One picture in these three seconds may be the one with which a title goes to the system.
+    let lights = it.why.get("the light over titles").copied().unwrap_or_default();
+    assert!(lights < 0.7 && it.drawn <= 4.0, "{:.1}, for {:.1?}", it.drawn, it.why);
+    assert!(it.woke <= 6.0, "woken {:.1} times a second for a light that the system has", it.woke);
 }
 
 /// While words come Nova draws 60 pictures a second for those, and the system would save it nothing. To know in each of them
@@ -226,7 +233,7 @@ fn somebody_who_sees_nova_from_another_computer_gets_the_signs_that_nova_draws()
 fn what_the_window_draws_while_agents_work() {
     let number = |name: &str, or: &str| std::env::var(name).unwrap_or(or.into());
     let seconds: f64 = number("NOVA_SECONDS", "12").parse().unwrap();
-    let mut table = "| Agents | Seen | Pictures a second | only a sign or a light | the same as before | ms for one: worked out, drawn | drawn for |\n|---|---|---|---|---|---|---|\n".to_owned();
+    let mut table = "| Agents | Seen | Pictures a second | woken | only a sign or a light | the same as before | ms for one: worked out, drawn | drawn for |\n|---|---|---|---|---|---|---|---|\n".to_owned();
     for many in number("NOVA_AGENTS", "1,5,10").split(',').map(|it| it.parse::<usize>().unwrap()) {
         for (what, last) in [
             ("their talk in front, they go from step to step", ""),
@@ -248,8 +255,9 @@ fn what_the_window_draws_while_agents_work() {
                 all.sort_by(|a, b| b.1.total_cmp(a.1));
                 let all: Vec<_> = all.iter().map(|(what, many)| format!("{what} {many:.1}")).collect();
                 table += &format!(
-                    "| {many} | {what} | {:.1} | {:.1} | {:.1} | {:.2}, {:.2} | {} |\n",
+                    "| {many} | {what} | {:.1} | {:.1} | {:.1} | {:.1} | {:.2}, {:.2} | {} |\n",
                     it.drawn,
+                    it.woke,
                     why.played,
                     why.same,
                     it.works,
