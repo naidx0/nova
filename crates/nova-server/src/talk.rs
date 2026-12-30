@@ -9,7 +9,7 @@ use tokio::time::{sleep, timeout};
 /// It answers at once, also when it is busy.
 const ANSWERS: Duration = Duration::from_secs(5);
 /// How long it may take to write everything down that streams just now.
-const LEAVES: Duration = Duration::from_secs(20);
+pub const LEAVES: Duration = Duration::from_secs(20);
 /// How often it is asked again whether the shells in it have nothing to do.
 const AGAIN: Duration = Duration::from_secs(1);
 

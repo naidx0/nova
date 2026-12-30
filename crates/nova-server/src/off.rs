@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Taking it off this computer, with everything that it put there.
 
-use crate::{Nova, Said, keys, pair, service, talk};
+use crate::{Nova, Said, keys, pair, service, start::ends, talk};
 use std::{
     fs,
     io::{self, IsTerminal, Write},
@@ -39,13 +39,13 @@ pub fn off(nova: &Nova, work: bool, quiet: bool) -> Said<ExitCode> {
         println!("Nothing was changed.");
         return Ok(ExitCode::SUCCESS);
     }
-    if talk::run(talk::is_there(nova.data()))? {
-        if work {
-            talk::run(pair::forget_all(nova))?;
-        }
+    if work && talk::run(talk::is_there(nova.data()))? {
+        talk::run(pair::forget_all(nova))?;
+    }
+    if has_work {
         // Nobody starts it again while it goes.
         fs::write(nova.stopped(), "").map_err(|e| e.to_string())?;
-        talk::run(talk::stop(nova.data()))?;
+        ends(nova)?;
     }
     service::goes(nova);
     if work && let Err(why) = keys::gone(nova) {

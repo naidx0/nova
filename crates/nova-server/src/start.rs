@@ -1,13 +1,19 @@
 #![cfg(target_os = "linux")]
 //! Starting and stopping it, as the person does.
 
-use crate::{Nova, Said, keys, log, service, talk, update};
+use crate::{
+    Nova, Said, keys, log, service,
+    talk::{self, LEAVES},
+    update,
+};
 use nova_setup::Brought;
+use rustix::process::{Pid, Signal, kill_process};
 use std::{
     fs::{self, DirBuilder},
     os::unix::fs::DirBuilderExt,
+    path::Path,
     process::ExitCode,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How it is called here: by its name when the shell finds that, else by the whole way to it.
@@ -87,17 +93,50 @@ pub fn start(nova: &Nova, in_file: bool) -> Said<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The programs that serve from this place, also one that is just beginning and does not answer yet.
+fn serve(nova: &Nova) -> Vec<Pid> {
+    let Ok(root) = nova.home.places.root.canonicalize() else { return vec![] };
+    let its = |at: &Path| {
+        let words = fs::read(at.join("cmdline")).unwrap_or_default();
+        words.split(|it| *it == 0).nth(1) == Some(b"serve")
+            && fs::read_link(at.join("exe")).is_ok_and(|it| it.starts_with(&root))
+    };
+    let all = fs::read_dir("/proc").into_iter().flatten().flatten().map(|it| it.path()).filter(|it| its(it));
+    all.filter_map(|it| Pid::from_raw(it.file_name()?.to_str()?.parse().ok()?)).collect()
+}
+
+/// Nothing serves from here any more. `stopped` is written before, so whoever begins just now sees that and leaves. True when
+/// it is so.
+pub fn ends(nova: &Nova) -> Said<bool> {
+    let begun = Instant::now();
+    let mut told = false;
+    loop {
+        let engine = !talk::run(talk::stop(nova.data()))?;
+        let left = serve(nova);
+        if left.is_empty() || begun.elapsed() > LEAVES * 2 {
+            return Ok(left.is_empty() && !engine);
+        }
+        // It hangs before it could look.
+        if begun.elapsed() > LEAVES && !std::mem::replace(&mut told, true) {
+            for it in left {
+                let _ = kill_process(it, Signal::TERM);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 pub fn stop(nova: &Nova) -> Said<ExitCode> {
-    let runs = talk::run(talk::is_there(nova.data()))?;
+    let runs = !serve(nova).is_empty() || talk::run(talk::is_there(nova.data()))?;
     if nova.data().is_dir() {
         fs::write(nova.stopped(), "").map_err(|e| e.to_string())?;
+    }
+    if !ends(nova)? {
+        return Err("Nova did not stop. Its log may say why: nova log".into());
     }
     if !runs {
         println!("Nova does not run.");
         return Ok(ExitCode::SUCCESS);
-    }
-    if !talk::run(talk::stop(nova.data()))? {
-        return Err("Nova did not stop. Its log may say why: nova log".into());
     }
     println!("Nova is stopped, also after a new start of this computer. To start it: {} start", name(nova));
     Ok(ExitCode::SUCCESS)

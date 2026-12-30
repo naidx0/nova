@@ -58,6 +58,10 @@ pub fn watches(nova: &Nova) {
         // The engine, and the way to it from other computers: without that nobody could mend it.
         let there = talk::run(async {
             while !(talk::answers(&data).await && talk::is_there(&data.join("road")).await) {
+                // The person said stop while this one was beginning, and nobody heard it then.
+                if nova.stopped().exists() {
+                    talk::stop(&data).await;
+                }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         });
@@ -67,6 +71,9 @@ pub fn watches(nova: &Nova) {
         if Trial::of(&nova.me).is_some_and(|it| it.fault == Some(Fault::Dies)) {
             sleep(Duration::from_secs(1));
             std::process::abort();
+        }
+        if nova.stopped().exists() {
+            let _ = talk::run(talk::stop(&data));
         }
         let (mut looked, mut said) = (Instant::now(), String::new());
         let mut first = !Places::is_try();
@@ -129,6 +136,9 @@ pub fn changes(nova: &Nova, version: Version, now: bool) -> Said<ExitCode> {
     }))?;
     let until = Instant::now() + CHANGES;
     while Instant::now() < until {
+        if nova.stopped().exists() {
+            return Err("Nova was stopped meanwhile. The next start goes on with it.".into());
+        }
         let is = nova.home.now().map_err(|e| e.to_string())?;
         if nova.home.is_bad() == Some(version) {
             let back = is.now.map_or(nova.version, |it| it.version);
