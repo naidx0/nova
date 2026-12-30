@@ -40,6 +40,7 @@ mod own;
 mod plans;
 mod plans_storm;
 mod reads;
+mod rest_cost;
 mod remote;
 mod rooms;
 mod rooms_shared;
