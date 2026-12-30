@@ -1,6 +1,6 @@
 //! A window that is never shown, with pages in it, and a hand for an agent.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -25,6 +25,8 @@ use crate::site::{Site, Touch};
 pub struct World {
     pub pages: Pages,
     pub news: Rc<RefCell<Vec<(PageId, News)>>>,
+    /// When the engine was there.
+    began: Rc<Cell<Option<Instant>>>,
     pub site: Site,
     pub window: HWND,
     pub agent: Uuid,
@@ -145,12 +147,19 @@ impl World {
         };
         let news: Rc<RefCell<Vec<(PageId, News)>>> = Rc::default();
         let hear = news.clone();
-        let hear = Rc::new(move |id, what| hear.borrow_mut().push((id, what)));
+        let began: Rc<Cell<Option<Instant>>> = Rc::default();
+        let begins = began.clone();
+        let hear = Rc::new(move |id, what| {
+            if what == News::Ready && begins.get().is_none() {
+                begins.set(Some(Instant::now()));
+            }
+            hear.borrow_mut().push((id, what));
+        });
         let ours = |c: Chord| c.ctrl && c.key == u32::from(b'T');
         let pages = Pages::new(window.0 as isize, data, hear, ours).expect("pages");
         // Never into the folder of the person whose computer it is.
         pages.downloads_into(&data.join("down"));
-        Self { pages, news, site: Site::new(), window, agent: Uuid::from_u128(7) }
+        Self { pages, news, began, site: Site::new(), window, agent: Uuid::from_u128(7) }
     }
 
     /// One in which a person can write.
@@ -179,9 +188,14 @@ impl World {
 
     /// Lets the window live until something is so.
     pub fn until(&self, what: &str, mut so: impl FnMut() -> bool) {
-        let end = Instant::now() + Duration::from_secs(20);
+        // The first engine of a computer takes up to half a minute to begin, and that is not what is tested.
+        let from = Instant::now();
         while !so() {
-            if Instant::now() >= end {
+            let over = match self.began.get() {
+                Some(began) => from.max(began).elapsed() >= Duration::from_secs(20),
+                None => from.elapsed() >= Duration::from_secs(90),
+            };
+            if over {
                 self.news.borrow_mut().retain(|(_, news)| !matches!(news, News::Seen { .. }));
                 panic!("waited for {what}; heard {:?}", self.news.borrow());
             }
