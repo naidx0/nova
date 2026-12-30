@@ -6397,6 +6397,8 @@ fn what_several_were_told_comes_back_to_their_session() {
         let all = s.window.nova.desk.helpers_of(home).into_iter().filter(|it| it.took.is_none());
         all.filter_map(|it| it.thing).collect::<Vec<_>>()
     };
+    // Their lines come first, and then their own talks.
+    s.until("the four that work", |s| works(s).len() == 4);
     let to = works(&s);
     s.window.nova.act(|d| d.say_to_all(&to, "Leave out the tea"));
     s.until("its session has them", |s| {
