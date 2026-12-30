@@ -286,41 +286,78 @@ fn a_light_that_is_drawn_just_before_a_beat_runs_with_the_others() {
     assert!(names.iter().all(|&it| at(it) == at(names[0])), "{:?}", names.iter().map(|&it| at(it)).collect::<Vec<_>>());
 }
 
-/// The light is on one cell for an eighth of a second, on the same one in every row, and nobody asks for a picture in between.
+/// So many of what one of them draws, each in its own row as in the list.
+fn sessions_at_work(many: usize, draws: impl Fn(&mut Document, NodeId)) -> Document {
+    let mut doc = Document::new();
+    doc.set_viewport(400.0, 1100.0, 2.0);
+    let body = doc.body();
+    for _ in 0..many {
+        let row = doc.create(stencil_ui::Tag::Div);
+        doc.append(body, row);
+        doc.set_style(row, "display: flex; height: 26px");
+        draws(&mut doc, row);
+    }
+    doc
+}
+
+/// So many seconds, where nothing wakes the window but what the signs ask for: when it woke, when it drew, and milliseconds
+/// for all of that. The three seconds before them are the beginning.
+fn asked_for(doc: &mut Document, seconds: f64) -> (Vec<f64>, Vec<f64>, f64) {
+    let gpu = crate::tests::gpu();
+    let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
+    let (mut woke, mut drawn, mut took, mut now) = (vec![], vec![], 0.0, 0.0);
+    let (begins, ends) = (3000.0, 3000.0 + seconds * 1000.0);
+    doc.update(now);
+    doc.scene(&gpu, &mut renderer);
+    while let Some(at) = doc.next_timer_due().filter(|at| *at < ends) {
+        now = at.max(now + 1000.0 / 120.0);
+        let from = std::time::Instant::now();
+        doc.update(now);
+        let draws = doc.needs_paint();
+        if draws {
+            doc.scene(&gpu, &mut renderer);
+        }
+        if now >= begins {
+            took += from.elapsed().as_secs_f64() * 1000.0;
+            woke.push(now);
+            drawn.extend(draws.then_some(now));
+        }
+    }
+    (woke, drawn, took)
+}
+
+/// The Comb turns a step of 0.63 seconds and rests until a second and a half are over. While it rests nothing is drawn and
+/// nothing wakes, and forty of them cost as many pictures as one. The numbers stand in the words of this test.
 #[test]
-fn the_ring_of_a_session_goes_round_in_eight_pictures_a_second() {
-    use super::cells::{STAYS, ring};
-    let brightest = |step| ring(step).iter().position(|it| it.2 == 1.0).unwrap();
-    assert_eq!((0..8).map(brightest).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5, 0, 1]);
-    // With less motion the light stays on one cell, and all of them get brighter and darker in as many pictures. This one
-    // stood quite still, and looked broken. Still is only one that waits.
-    for (calm, waits) in [(false, false), (true, false), (false, true), (true, true)] {
-        let still = waits;
-        let mut doc = Document::new();
-        doc.set_viewport(100.0, 100.0, 2.0);
+fn a_session_at_work_turns_a_step_and_nothing_wakes_while_it_rests() {
+    let all = [1, 40].map(|many| {
+        let mut doc = sessions_at_work(many, |doc, at| _ = ring(doc, at, false));
+        let (woke, drawn, took) = asked_for(&mut doc, 10.0);
+        println!("COMB {many} at work, ten seconds: woke {}, drew {}, {took:.1} ms", woke.len(), drawn.len());
+        (woke, drawn)
+    });
+    for (woke, drawn) in &all {
+        let rests = |at: &&f64| at.rem_euclid(1500.0) > 640.0;
+        let [wakes, draws] = [woke, drawn].map(|it| it.iter().filter(rests).count());
+        assert_eq!([wakes, draws], [0, 0], "woken and drawn while it rests: {drawn:?}");
+        let steps = drawn.windows(2).filter(|it| it[1] - it[0] > 850.0).count();
+        assert!((5..=7).contains(&steps), "{steps} rests in ten seconds: {drawn:?}");
+        assert!((110..=135).contains(&drawn.len()), "{} pictures", drawn.len());
+    }
+    assert_eq!(all[0].1, all[1].1, "all of them turn together");
+}
+
+/// With less motion it stays in its place, and gets brighter and darker eight times a second. It stood quite still, and looked
+/// broken. Still is only one that waits.
+#[test]
+fn with_less_motion_a_session_at_work_only_gets_brighter_and_darker() {
+    for (calm, waits) in [(true, false), (false, true), (true, true)] {
+        let mut doc = sessions_at_work(30, |doc, at| _ = ring(doc, at, waits));
         doc.reduced_motion = calm;
-        let body = doc.body();
-        for _ in 0..30 {
-            // Each in its own row, as in the list.
-            let row = doc.create(stencil_ui::Tag::Div);
-            doc.append(body, row);
-            let sign = super::ring(&mut doc, row, waits);
-            doc.set_style(sign, "display: block; width: 13px; height: 2px");
-        }
-        let gpu = crate::tests::gpu();
-        let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
-        let mut drawn = 0;
-        for at in 0..240 {
-            doc.update(f64::from(at) * 1000.0 / 120.0);
-            if doc.needs_paint() {
-                doc.scene(&gpu, &mut renderer);
-                drawn += 1;
-            }
-        }
-        assert!(
-            if still { drawn <= 2 } else { (15..=18).contains(&drawn) },
-            "{drawn} pictures in two seconds of {STAYS}, still: {still}"
-        );
+        let (woke, drawn, _) = asked_for(&mut doc, 2.0);
+        let few = if waits { 0..=0 } else { 15..=17 };
+        assert!(few.contains(&drawn.len()), "{} pictures in two seconds, waits: {waits}", drawn.len());
+        assert!(woke.len() <= drawn.len(), "{} wakes for {} pictures", woke.len(), drawn.len());
     }
 }
 

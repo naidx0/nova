@@ -12,3 +12,7 @@ threads-required = 2
 [[profile.default.overrides]]
 filter = 'test(twenty_signs_with_less_motion)'
 success-output = "final"
+
+[[profile.default.overrides]]
+filter = 'test(a_session_at_work_turns_a_step)'
+success-output = "final"
