@@ -1,0 +1,804 @@
+/* The Inbox and the settings. */
+.centre { height: 100%; display: flex; flex-direction: column; align-items: center; padding: 0 14px; }
+/* The settings float over whatever is open, always as large, so that nothing jumps from list to list. */
+.from-foot-ways {
+  container: set / size;
+  left: calc(50% - min(488px, 50vw - 20px)); width: min(976px, 100vw - 40px);
+  top: calc(50% - min(364px, 50vh - 40px)); height: min(728px, 100vh - 80px);
+  border-radius: var(--r-box); overflow: hidden;
+}
+@media (prefers-reduced-transparency: reduce) { .from-foot-ways { --pop-fill: var(--raised); } }
+/* On glass, what lies there lets it through as well, and grey words are a step lighter. */
+.centre.set { --side: 10px; --surface: var(--soft); --raised: var(--under); --kind: var(--under); --chosen: var(--soft); --picked: var(--soft-on); --pressed: var(--soft-on); --words3: var(--row-read); flex-direction: row; align-items: stretch; padding: 0; }
+.centre:focus-visible { outline: 0; }
+.set-lists { flex: none; width: 176px; display: flex; flex-direction: column; gap: 2px; padding: 12px 0 12px 12px; }
+/* Every word on a page begins `--side` after the edge of its column: title, heads, rows, and what opens under one. A sign hangs
+   before that, 28 with the air behind it, and what lights up a row begins `--hang` before the sign. */
+.set-page { --hang: 10px; flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0 12px 0 40px; }
+.set-head { flex: none; display: flex; align-items: center; padding: 14px 0 0 10px; }
+.set-head h2 { flex: 1; font: var(--title); letter-spacing: -0.01em; }
+.set-list.on { font: var(--name); }
+@container set (min-width: 800px) {
+  .set-lists { width: 196px; gap: 4px; padding: 16px 0 16px 16px; }
+  .set-page { padding-right: 20px; }
+  .set-head { padding-top: 18px; }
+}
+/* What goes on fades, above as in a talk. The first row begins below that and the last one has as much air, so nothing fades that is all there. */
+.set .centre-scroll { width: auto; margin: 4px -12px 0 -40px; padding: 0 12px 0 40px; scroll-padding: 24px 0; mask-image: linear-gradient(to bottom, transparent, #000 6px, #000 calc(100% - 24px), transparent); scroll-timeline-name: --set; animation: goes-up both; animation-timeline: --set; }
+/* The thumb has the air at the right for itself. Further down it fades above, too. */
+@keyframes goes-up {
+  0% { mask-image: linear-gradient(to bottom, transparent, #000 6px, #000 calc(100% - 24px), transparent); }
+  2%, 100% { mask-image: linear-gradient(to bottom, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
+}
+.set .centre-in { max-width: none; padding-bottom: 24px; }
+@container set (min-height: 620px) { .set .plugs { padding-bottom: 36px; } }
+.centre-head:first-child { margin-top: 2px; }
+.set .centre-new { padding: 4px 10px 2px; }
+.centre-scroll { flex: 1; width: 100%; min-height: 0; margin-top: 10px; }
+.centre-in { max-width: 860px; margin: 0 auto; padding-bottom: 16px; }
+
+.centre-head { margin-top: 10px; }
+/* In a long list each line is measured alone, with the air over it. */
+.centre-list-head { display: flow-root; }
+.centre-list-head.first > .centre-head { margin-top: 0; }
+.centre-none { padding: 12px var(--side, 12px); color: var(--words3); }
+.centre-lead { padding: 4px var(--side, 12px); font: var(--interface); color: var(--words3); }
+.centre-ends { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; }
+.centre-new { padding: 4px 0 2px; }
+/* Their signs and words stand under those of the services. */
+.plugs .centre-ends { margin-left: -10px; }
+.plugs .centre-ends:has(> .act > .ico:first-child) { margin-left: -36px; }
+.plugs .centre-ends > .act { gap: 10px; }
+
+/* One row of a list. */
+.row-of { padding: 0 var(--side, 12px); border-radius: var(--r-row); }
+.row-of:hover { background: var(--raised); }
+.row-of.here, .row-of.open { background: var(--kind); }
+.row-of.picked { background: var(--chosen); }
+.entry-writes { padding: 4px 0; }
+.entry-head { display: flex; align-items: flex-start; gap: 14px; }
+.entry { flex: 1; min-width: 0; min-height: 40px; display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-radius: var(--r-strip); }
+.entry-sign { flex: none; width: 16px; height: 20px; display: grid; place-items: center; }
+.entry-done { display: block; height: 14px; }
+.entry-done .ico { width: 14px; height: 14px; color: var(--words3); }
+.entry-words { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
+.entry-title { min-width: 0; font: var(--interface); }
+.entry-title.dim { color: var(--words2); }
+.row-of.open .entry-title { font: var(--name); overflow-wrap: anywhere; }
+.row-of.open .entry-about { overflow-wrap: anywhere; }
+.entry-about { flex: 0 100 auto; min-width: 0; font: var(--interface); color: var(--words3); }
+.entry-about.asks { color: var(--words2); }
+.entry-place { flex: none; max-width: 200px; font: var(--interface); line-height: 40px; color: var(--words3); }
+.entry-acts { flex: none; height: 40px; display: flex; align-items: center; }
+.entry-turns { display: flex; align-items: center; gap: 12px; }
+.entry-more { padding: 2px 0 14px 26px; }
+.entry-more.bare { padding-left: 0; }
+
+.centre-says { display: flex; flex-direction: column; gap: 10px; font: var(--interface); color: var(--words2); overflow-wrap: anywhere; }
+.centre-ways { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* What one can do with a thing stands apart from its switches. */
+.connected-line + .centre-ways, .centre-says + .centre-ways, .connected-when + .centre-ways { margin-top: 8px; }
+/* What is chosen lies over the foot of the page, so that no line moves for it. */
+.inbox-bar { position: absolute; left: 0; right: 0; bottom: 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 8px; pointer-events: none; }
+.centre-picked { flex: none; white-space: nowrap; animation: appears var(--comes) var(--lands); }
+.centre-picked > * { flex: none; }
+.centre-picked > div { margin-left: 6px; }
+.centre-picked .centre-ways { flex-wrap: nowrap; }
+.centre-picked .need-note { color: inherit; opacity: 0.6; }
+.centre-picked .centre-entry { width: 300px; height: 28px; }
+.says-to { display: flex; align-items: center; }
+.says-to > :first-child { flex: 1; min-width: 0; }
+.centre-runs { display: flex; flex-direction: column; }
+.centre-run { display: flex; align-items: center; gap: 12px; height: 28px; border-radius: 7px; }
+.centre-run .fades { flex: 1; }
+.centre-run .digits { flex: none; color: var(--words3); }
+
+.centre-switch { flex: none; position: relative; width: 38px; height: 22px; border-radius: 11px; background: var(--soft-on); box-shadow: inset 0 0 0 1px var(--gauge-line); transition: background-color var(--comes) var(--lands); }
+.centre-switch i { position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 8px; background: var(--words3); transition: transform var(--comes) var(--lands), background-color var(--comes) var(--lands); }
+.centre-switch.on { background: var(--words); box-shadow: none; }
+.centre-switch.on i { background: var(--on-white); transform: translateX(16px); }
+
+/* The Inbox. */
+.centre.inbox { position: relative; padding: 0; }
+:is(.inbox-one, .need-lines, .row-of) { --count-room: 0; }
+.inbox-one .digits { color: var(--words3); }
+.inbox .centre-scroll { margin: 0; }
+.inbox .centre-in { width: calc(100% - 16px); max-width: none; padding: 8px 0 72px; }
+/* What asks. */
+.need-mark { position: relative; flex: none; display: block; width: 16px; height: 16px; }
+.need-mark::after { content: ""; position: absolute; inset: -10px -8px -10px -12px; }
+.need-mark .ico { width: 15px; height: 15px; color: var(--words3); }
+.need-mark .mark { width: 100%; height: 100%; }
+.need-mark .mark .ico { color: inherit; }
+.need-about { flex: 1 0 144px; min-width: 0; font: var(--interface); color: var(--words3); }
+.need-in { padding: 20px 12px 40px; }
+.need-from { display: flex; align-items: center; gap: 8px; min-height: 18px; font: var(--interface); color: var(--words3); }
+.need-from b { font: var(--name); color: var(--words2); }
+.need-in h2 { margin-top: 12px; font: var(--title); letter-spacing: -0.01em; overflow-wrap: anywhere; white-space: pre-wrap; }
+.need-more { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; }
+.need-shows:empty { display: none; }
+.need-why, .need-read { font: var(--talk); color: var(--words2); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
+.need-read { color: var(--answer); }
+.need-draft { margin-top: 12px; max-height: 9lh; overflow-y: auto; }
+.need-bright { color: var(--words); }
+.need-small, .need-came { font: var(--second); color: var(--words3); }
+.need-command { margin-top: 4px; padding: 11px 16px; border-radius: var(--r-pane); background: var(--kind); font: var(--code); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.need-by { margin: 14px 0 6px; font: var(--end); color: var(--words3); }
+.need-paper, .need-editor textarea { width: 100%; padding: 12px 16px; border-radius: var(--r-pane); background: var(--surface); font: var(--talk); color: var(--words); overflow-wrap: anywhere; white-space: pre-wrap; }
+.need-editor textarea { display: block; margin-bottom: 20px; field-sizing: content; min-height: 98px; max-height: 420px; }
+/* What an agent said that read it: first whether it would take it, then what is not good and what is. */
+.need-checked { display: grid; gap: 6px; font: var(--interface); color: var(--words2); user-select: text; }
+.need-would { display: flex; align-items: center; gap: 8px; font: var(--name); color: var(--words); }
+.need-said { display: flex; gap: 8px; overflow-wrap: anywhere; }
+.need-said .ico { flex: none; width: 12px; height: 12px; margin-top: 4px; color: var(--stopped); }
+.need-said.need-good .ico { color: var(--good); }
+.need-many { max-width: 100%; }
+.need-part { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 30px; border-radius: 7px; font: var(--interface); color: inherit; }
+.need-part:not([disabled]):hover { background: var(--chosen); }
+.need-lines { display: flex; gap: 8px; font: var(--interface); }
+.need-added { color: var(--good); }
+.need-removed { color: var(--stopped); }
+
+.need-acts { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.need-answers { flex: 0 1 auto; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.need-acts.tall { flex-direction: column; align-items: flex-end; }
+/* Under each other they leave no place at their end. The dots stand in the field, at its end. */
+.need-acts.tall + .need-own { margin-top: -48px; }
+.need-acts.tall + .need-own .types { padding-right: 44px; }
+.need-acts.tall .need-dots { position: relative; z-index: 1; }
+.need-answers.tall { width: 100%; flex-direction: column; gap: 2px; }
+/* As they are at the box: a row each with its key before it, and what it means behind it, or under it without the room. */
+.need-answers.tall .need-answer { position: relative; width: 100%; height: auto; min-height: 32px; padding: 5px 10px 5px 32px; border-radius: 10px; text-align: left; white-space: normal; }
+.need-answers.tall.need-bare .need-answer { padding-left: 10px; }
+.need-answers.tall .need-answer:not([data-does="answer"]) { background: none; }
+.need-answers.tall .need-answer:is(:hover, [aria-checked="true"]):not([data-does="answer"]) { background: var(--soft); }
+.need-answers.tall .need-answer-words { flex-flow: row wrap; align-items: baseline; column-gap: 10px; }
+.need-answers.tall .need-note { font: var(--second); line-height: 20px; }
+.need-answers.tall .need-answer kbd { position: absolute; left: 5px; top: 7px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--key, var(--soft)); opacity: 1; }
+.need-answer-words { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.need-note { font: var(--interface); color: var(--words3); }
+/* What else one can do. */
+.need-dots { width: 36px; height: 36px; border-radius: 18px; }
+.need-opens { font: inherit; letter-spacing: inherit; text-align: left; white-space: inherit; overflow-wrap: anywhere; }
+.need-opens .ico { display: inline-block; width: 12px; height: 12px; margin-left: 8px; color: var(--words3); }
+.need-opens:hover .ico { color: var(--words); }
+.need-opens:focus-visible { outline-offset: 4px; border-radius: var(--r-chip); }
+#connect-mail:focus-visible { outline-offset: -2px; }
+
+/* It was just answered: its place says so, and then closes. */
+.need-place { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--comes) var(--lands), opacity var(--goes) var(--lands); }
+.need-place > * { min-height: 0; min-width: 0; overflow: hidden; }
+.need-place.need-goes { grid-template-rows: 0fr; opacity: 0; }
+.need-just { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 12px; }
+.need-was { flex: 0 1 auto; color: var(--words3); }
+.need-just .need-undo { margin-left: auto; }
+.plugs .need-just { margin-right: -10px; padding: 0; }
+/* What was done is a word that stays whole. The name before it gives way. */
+.need-chose { flex: none; max-width: min(280px, 60%); display: flex; align-items: center; gap: 7px; font: var(--second); color: var(--words); }
+
+
+/* Two that are chosen stay two. */
+.right-now .need-place + .need-place { margin-top: 2px; }
+
+/* Right now: who works, and at the end how long, or under the pointer and the keys what one can do. */
+.right-now { padding-top: 20px; }
+.right-now .entry { min-height: 36px; padding: 8px 0; }
+.right-now .entry-title, .right-now .row-of.open .entry-title { font: var(--name); color: var(--words); }
+.right-now .entry-about { font: var(--interface); }
+/* What it does is why one looks here: a long name leaves it room. */
+.right-now .row-of:not(.open) .entry-title { flex: 0 1 auto; max-width: 60%; }
+.right-now .entry-acts { height: 36px; }
+.right-now .entry-place { line-height: 36px; }
+.now-end { position: relative; display: flex; align-items: center; height: 36px; }
+.now-since { font: var(--second); color: var(--words3); }
+.now-acts { position: absolute; right: -8px; top: 4px; display: flex; gap: 2px; background: var(--raised); opacity: 0; }
+/* The words of the row have faded away before them. */
+.now-acts::before { content: ""; position: absolute; right: 100%; top: 0; bottom: 0; width: 24px; background: linear-gradient(to right, transparent, var(--raised)); pointer-events: none; }
+.now-end:focus-within .now-acts, .row-of:hover .now-acts, .row-of.here .now-acts, .row-of.open .now-acts { opacity: 1; }
+.marking .now-acts { display: none; }
+.right-now .row-of.here, .right-now .row-of.open { background: var(--raised); }
+/* The key is for the row the keys are at, not for the one under the pointer. */
+.row-of:not(.here) .now-acts kbd { display: none; }
+#settle-all { width: max-content; margin-top: 4px; padding: 0 12px; }
+
+/* Connections, as #connect in docs/ideas/match/nova.html. The field and every row go 12 further at the left, so that their
+   pictures and words stand on the edge of the column. At the right all ends on its other edge, under the cross of the sheet;
+   only the ground of an open row goes on. */
+.plugs { --side: 12px; padding: 8px 10px 0; }
+.plug-field { display: flex; align-items: center; gap: 10px; height: 48px; margin: 0 -10px 0 calc(-28px - var(--hang)); padding: 0 10px 0 var(--hang); border-radius: var(--r-sheet); background: var(--surface); color: var(--words3); }
+.plug-field > .ico { width: 18px; height: 18px; }
+.plug-field input { flex: 1; min-width: 0; height: 100%; padding-top: 1px; font: var(--typed); color: var(--words); caret-color: var(--words); }
+.plug-field input::placeholder { color: var(--words3); }
+.plug-says { padding: 10px 0 0; font: var(--interface); color: var(--words3); overflow-wrap: anywhere; }
+.plug-says.wrong { color: var(--stopped); }
+.plug-most { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); margin: 12px -10px 0 calc(-28px - var(--hang)); }
+.plug-one { display: flex; align-items: center; gap: 10px; min-width: 0; height: 40px; padding: 0 var(--hang); border-radius: var(--r-row); color: var(--words2); }
+.plug-one:hover, .plug-one.on { background: var(--raised); color: var(--words); }
+.plug-one .ico, .plug-mark .ico { width: 18px; height: 18px; }
+/* A computer and a phone are drawn for 16. */
+.plug-computer .ico { width: 16px; height: 16px; margin: 1px; }
+.plug-looked { display: flex; flex-direction: column; gap: 12px; margin: 12px -10px 0 calc(-28px - var(--hang)); padding: 14px 10px 14px calc(28px + var(--hang)); border-radius: var(--r-sheet); background: var(--surface); font: var(--second); color: var(--words3); animation: appears var(--comes) var(--lands); }
+.plug-looked b { display: block; font: var(--name); color: var(--words); }
+.plug-looked code, .plug-more code { display: block; font: var(--code); color: var(--words2); overflow-wrap: anywhere; user-select: text; }
+.plug-acts { display: flex; gap: 4px; }
+.plug-head { width: calc(100% + 24px); margin: 18px -12px 0; }
+/* The name of a group is a heading: larger than a row, and nearer to what is under it than to what is above. */
+.set :is(.centre-head, .plug-head) { height: 28px; margin-top: 30px; font: var(--nova); color: var(--words); }
+.set :is(.settings-page > :first-child > .centre-head:first-child, .settings-page > .centre-head:first-child) { margin-top: 2px; }
+.plug-kind .plug-head { flex: 1; width: auto; margin-right: 0; }
+.plug-kind { display: flex; align-items: flex-end; gap: 6px; }
+/* The plate of an opened first row does not touch what stands above it. The list stays as long as it was. */
+.set h2.plug-head { margin-top: 22px; }
+.set :is(.plug-kind, h2.plug-head) { margin-bottom: 8px; }
+.set .plug-kind > .plug-head { margin-bottom: 0; }
+/* What is still to do is a tile and what is done is not. */
+.plug-kind .act.bare, .plug-line > .act.bare { background: var(--under); }
+.plug-kind .act.bare:hover, .plug-kind .act.bare[aria-expanded="true"], .plug-line > .act.bare:hover { background: var(--soft-on); }
+.plug-line > .act.bare { color: var(--words); }
+.plug-row { margin: 0 -10px 0 calc(-28px - var(--hang)); padding: 0 10px 0 var(--hang); }
+.plug-line { display: flex; align-items: center; gap: 14px; min-height: 52px; }
+/* What one can add says more than two lines, so it stands from its name down, with air to the next. */
+.plug-offer { align-items: flex-start; padding: 10px 0; }
+.plug-offer .plug-mark { margin-top: 1px; }
+.plug-offer .act.bare { margin-top: -4px; }
+.plug-entry { min-height: 52px; align-items: center; gap: 10px; padding: 8px 0; }
+.plug-entry > :first-child { flex: none; width: 18px; }
+.plug-mark { flex: none; color: var(--words); }
+.plug-what { flex: 1; min-width: 0; }
+.plug-what b { display: block; font: var(--row-name); }
+.plug-what span { display: block; font: var(--second); color: var(--words3); overflow-wrap: anywhere; }
+/* Its end: what is unusual, then the tick of what works. */
+.plug-end { flex: none; display: flex; align-items: center; gap: 8px; max-width: 260px; font: var(--second); color: var(--words3); }
+.plug-end:empty { display: none; }
+.plug-end.good { color: var(--good); }
+.plug-end .ico { width: 14px; height: 14px; }
+.plug-state { flex: 0 1 auto; max-width: 160px; }
+/* The same from the plus of a box, as #plus. */
+.plug-glass { --hang: 12px; width: 584px; max-width: 90vw; padding: 8px; }
+.plug-glass .plug-field { height: 40px; margin: 0; border-radius: 14px; background: var(--under); }
+.plug-glass .plug-most { margin: 6px 0 0; }
+.plug-glass .plug-one { height: 36px; }
+.plug-glass .plug-one:hover, .plug-glass .plug-one.on { background: var(--soft); }
+.plug-glass .plug-says { padding: 10px 12px 6px 40px; }
+.plug-more { padding-left: 28px; }
+.plug-asks { padding-bottom: 12px; }
+.plug-row.comes { animation: plug-comes var(--comes) var(--lands); }
+@keyframes plug-comes { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.plug-what .skill-note { color: var(--words2); white-space: normal; }
+.skills-into, .skill-found { display: flex; align-items: center; gap: 14px; }
+.skills-into b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.skills-found .act.bare { margin: 0 -10px; }
+.skill-found > .act, .skill-added { min-width: 92px; justify-content: center; }
+.skill-added { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; font: var(--interface); color: var(--good); }
+.skills-trouble { padding: 6px 0; font: var(--second); color: var(--words3); }
+#skills-all { margin-left: 24px; }
+.connected-when { color: var(--words3); }
+.connected-line { display: flex; align-items: center; gap: 12px; min-height: 32px; }
+.connected-line > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.connect { display: flex; flex-direction: column; gap: 10px; margin: 4px 0; padding: 10px; border-radius: var(--r-row); background: var(--kind); font: var(--interface); animation: appears var(--comes) var(--lands); }
+/* Words that stand alone begin where the others do. */
+.connect .centre-ways > .act.bare:first-child { margin-left: -10px; }
+/* Under the field, as wide as that, with its words where all the others begin. */
+.plugs .connect { margin: 12px -10px 4px calc(-28px - var(--hang)); padding: 12px 10px 12px calc(28px + var(--hang)); }
+/* The ground of a field lies around the words, which stay on their line. */
+.set .connect .types, .plug-more .types { width: calc(100% + 20px); margin: 0 -10px; padding: 0 10px; }
+.connect-whose { font: var(--interface); overflow-wrap: anywhere; }
+.connect-came { color: var(--words3); }
+.connect-came.wrong { color: var(--stopped); }
+.connect-words { max-width: 560px; color: var(--words2); }
+
+.device { display: flex; flex-direction: column; gap: 10px; }
+/* A field that is pressed and not typed in: it copies what stands there. */
+.copies { display: flex; align-items: center; gap: 12px; max-width: 560px; color: var(--words3); }
+.copies .fades { flex: 1; }
+.copies b { flex: none; font: var(--name); color: var(--words); }
+/* Dark on light, whatever the window looks like: that is what a camera reads. */
+.device-squares { flex: none; border-radius: var(--r-row); background: #fff; }
+.device-squares svg { display: block; width: 100%; height: 100%; fill: #000; }
+/* They are read out to somebody, across a room. */
+.device-digits { display: flex; gap: 16px; padding: 6px 0; font: var(--aloud); font-variant-numeric: tabular-nums; letter-spacing: 0.04em; color: var(--words); user-select: text; }
+.device .centre-ways > .act.bare:first-child { margin-left: -10px; }
+/* The dots begin where the words do, and not the room around them. */
+.plug-more .icon.mid:first-child { margin-left: -6px; }
+.act.device-sure { color: var(--stopped); }
+.device-trouble { padding: 4px 10px; }
+.device .device-trouble { padding: 0; }
+
+/* What has no room beside its words stands under them. */
+.settings-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 40px; padding: 4px var(--side, 12px); }
+.settings-line > span:first-child { flex: 1 1 150px; min-width: 0; }
+.settings-line > .act.bare { margin-right: -10px; }
+.settings-told { padding-top: 8px; padding-bottom: 8px; }
+.settings-about { display: block; overflow-wrap: anywhere; margin-top: 2px; font: var(--interface); color: var(--words3); }
+.settings-goes { margin: 0; white-space: pre-wrap; }
+.settings-is { font: var(--interface); color: var(--words3); }
+.settings-own { width: 300px; }
+.settings-caps { display: flex; gap: 4px; }
+.act.settings-caps { padding: 0 3px; }
+.act.asks .settings-cap { background: var(--ask); color: var(--on-white); }
+.settings-caps .settings-cap { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 7px; border: 0; border-radius: 6px; box-shadow: none; background: var(--surface); font: var(--second); color: var(--words2); opacity: 1; }
+
+.right-line { gap: 4px 12px; }
+.update-words { color: var(--words2); }
+.update-ago { margin-left: 8px; }
+.update-under { display: block; }
+.update-rests { visibility: hidden; }
+.update-turns { display: inline-flex; margin: -3px 6px -3px 0; vertical-align: -4px; }
+.right-line.settings-told { margin-left: -28px; }
+.settings-line > .right-name { flex: 1 1 150px; min-width: 0; }
+.right-sign { color: var(--words2); }
+.right-tick { display: grid; align-items: center; justify-items: end; min-width: 52px; animation: right-comes var(--changes) var(--lands); }
+@keyframes right-comes { from { opacity: 0; transform: scale(0.6); } }
+.right-says { color: var(--words2); }
+.right-line.has, .right-line.has .right-sign, .right-line.has .right-name { color: var(--words3); }
+
+/* The lists stand on top: in a small window, or when everything is large in one that is not. */
+@container set (max-width: 560px) {
+  .centre.set { flex-direction: column; }
+  /* One row that goes on sideways, as `several` looks. */
+  .set-lists { align-self: flex-start; width: auto; max-width: calc(100% - 12px); margin: 10px 6px 0 14px; flex-direction: row; padding: 2px; border-radius: 16px; background: var(--soft); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .set-lists > .set-list { flex: none; width: auto; height: 28px; padding: 0 12px; border-radius: var(--r-pill); color: var(--words3); white-space: nowrap; }
+  .set-lists > .set-list.on { background: var(--picked); color: var(--words); }
+  .set-page { --hang: 4px; min-height: 0; padding: 0 8px 0 26px; }
+  .set .centre-scroll { margin: 4px -8px 0 -26px; padding: 0 8px 0 26px; }
+  /* Under its words, from one edge to the other. */
+  .settings-size { flex: 1 1 100%; justify-content: space-between; }
+}
+/* The answers stand under the words, and there is no keyboard. Those under each other keep their numbers, as in the session. */
+@container pane (max-width: 640px) {
+  .centre { padding: 0 8px; }
+  .centre kbd:not(.settings-cap) { display: none; }
+  .entry-words { flex-direction: column; gap: 0; }
+  .entry-title, .right-now .row-of:not(.open) .entry-title, .entry-about { max-width: 100%; }
+  .entry-place { display: none; }
+  .need-answers.long { width: 100%; flex-direction: column; gap: 6px; }
+  .act.need-answer { padding: 0 13px; }
+  .centre-picked { flex-wrap: wrap; justify-content: space-between; padding: 6px 6px 8px 16px; }
+  .centre-picked > div { order: 1; width: calc(100% + 8px); margin: 0 0 0 -8px; }
+  .centre-picked .says-to { width: 100%; }
+  .centre-picked .says-to .centre-entry { width: 100%; }
+  .need-in { padding-top: 14px; }
+  .need-acts { flex-wrap: wrap; }
+  .need-dots { margin-left: auto; }
+  .need-just { flex-wrap: wrap; padding: 6px 10px; }
+}
+
+/* What it does by itself, beside its talk: on the ground of the list, and as wide as `panel` in mod.rs says. It lies under
+   the panes, so that they uncover it when they make room. */
+.beside-nova { position: relative; grid-row: 2; grid-column: 2 / 4; justify-self: end; width: calc(var(--panel) + 8px); min-height: 0; }
+.nova-edge { position: absolute; left: 0; top: 0; width: 8px; height: 100%; }
+.nova-does { height: 100%; padding: 8px 8px 24px; --side: 12px; --ground: var(--window); }
+.nova-does.over { width: 336px; height: auto; max-height: calc(100vh - 152px); --raised: var(--under); --kind: var(--under); --hair: var(--soft-on); }
+.nova-does section, .nova-does .centre-lead, .nova-more { margin-top: 20px; }
+.nova-who { display: flex; flex-direction: column; align-items: center; padding: 16px 10px 0; }
+.nova-does.over .nova-who { padding-top: 8px; }
+.nova-who h2 { margin-top: 12px; font: var(--nova); }
+.nova-is { position: relative; width: 100%; min-width: 0; }
+.head.nova-role { justify-content: center; width: 100%; height: 24px; padding: 0 48px; font: var(--row-second); color: var(--words3); }
+.undo-place { position: absolute; right: -4px; top: -4px; }
+.side-tabs { display: flex; justify-content: center; margin-top: 16px; }
+/* Each part is a word and one plate, and what lies on it is lit by a step of its own. */
+.side-plate { overflow: hidden; padding: 4px; border-radius: var(--r-sheet); background: var(--raised); }
+/* With the 4 of the plate its words stand where those of the head over it do. */
+.side-plate > * { --side: 8px; --raised: var(--under); --kind: var(--under); }
+/* One that is open is the plate itself: another plate in it would only leave a rim. */
+.side-plate .row-of.open { background: none; }
+.nova-does .head > .act.bare { margin-right: -10px; }
+/* What it uses this moment, with what that shows at the right. */
+.row.now-one { display: flex; align-items: center; gap: 12px; width: 100%; height: 76px; padding: 0 var(--side); border-radius: 12px; text-align: left; }
+.now-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.now-name { font: var(--row-name); color: var(--words); }
+.now-does { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font: var(--row-second); color: var(--words3); overflow-wrap: anywhere; }
+.now-does.asks { color: var(--ask-words); }
+.now-picture { position: relative; flex: none; display: grid; place-items: center; width: 102px; height: 64px; overflow: hidden; border-radius: var(--r-row); background: var(--soft); color: var(--words3); }
+.now-live { position: absolute; inset: 0; }
+.now-rests { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 var(--side); font: var(--interface); color: var(--words); }
+.now-rests > .fades { flex: 1; }
+.now-rests > .ico { order: 1; }
+.now-rests .ico, .now-state { flex: none; color: var(--words3); }
+.nova-role:hover { color: var(--words); }
+/* Three lines of what one always wants, and a press gives all of it a place to write in. */
+.row.nova-wants { display: block; width: 100%; height: auto; padding: 6px var(--side); text-align: left; color: var(--words2); }
+.nova-wants > span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font: var(--interface); white-space: pre-wrap; overflow-wrap: anywhere; }
+.nova-wants.none { color: var(--words3); }
+.types.own-field { display: block; width: 100%; height: auto; min-height: 220px; max-height: 50vh; field-sizing: content; padding: 8px 10px; overflow-y: auto; border-radius: var(--r-row); background: var(--soft); font: var(--interface); color: var(--words); white-space: pre-wrap; overflow-wrap: anywhere; }
+.side-plate .own-field { padding: 8px; background: none; }
+.types.own-field.line { min-height: 0; max-height: 62px; padding: 3px 10px; text-align: center; }
+/* What it made: a small picture, the name, where from and when. */
+.piece { position: relative; }
+.row.piece-one { display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0 10px; text-align: left; }
+.piece-picture { position: relative; flex: none; display: grid; place-items: center; width: 40px; height: 40px; overflow: hidden; border-radius: 9px; background: var(--soft); color: var(--words3); }
+.piece-small { position: absolute; inset: 0; overflow: hidden; border-radius: 9px; background: var(--chosen); }
+.piece-small:empty { display: none; }
+/* Its picture stands at the right, as that of what it uses now does. */
+.side-plate .row.piece-one { padding: 0 var(--side); }
+.side-plate .piece-picture { order: 1; }
+.piece-acts { position: absolute; right: 6px; top: 0; height: 52px; display: flex; align-items: center; gap: 2px; }
+.side-plate .piece-acts { right: 60px; }
+.piece-acts > * { opacity: 0; }
+.piece:hover .piece-acts > *, .piece-acts > :focus-visible, .piece-older[aria-expanded="true"] { opacity: 1; }
+.piece:not(.wide):hover .entry-words { padding-right: 32px; }
+/* In the Inbox: what is in it under its name, and at the right where from and when, until one can do something there. */
+.library-head { display: flex; align-items: center; gap: 4px; padding-bottom: 8px; }
+.library-head > div { flex: 1; min-width: 0; }
+.library-head .act { flex: none; max-width: 180px; }
+.piece.wide { content-visibility: auto; }
+@container pane (max-width: 640px) { .library-head { padding: 0 6px 8px; } }
+@container pane (max-width: 600px) { .piece.wide .piece-one .piece-from { display: none; } }
+.piece-from, .piece-when { flex: none; font: var(--row-second); color: var(--words3); }
+.piece-from { max-width: 200px; }
+.piece-when { min-width: 44px; text-align: right; }
+.piece.wide:hover .piece-one > :is(.piece-from, .piece-when), .piece.wide:has([aria-expanded="true"]) .piece-one > :is(.piece-from, .piece-when) { visibility: hidden; }
+.piece.wide:has([aria-expanded="true"]) .piece-acts > * { opacity: 1; }
+.library .entry-words { flex-direction: column; align-items: stretch; gap: 1px; }
+.library .entry-words > .fades { margin-right: 0; }
+.library .entry-title { font: var(--row-name); }
+.library .entry-about { font: var(--row-second); }
+.piece-before { padding: 0 0 6px 52px; }
+.row.piece-was { display: flex; align-items: center; gap: 12px; width: 100%; height: 28px; padding: 0 10px; font: var(--row-second); color: var(--words2); text-align: left; }
+.piece-was .fades { flex: 1; }
+.nova-more { width: 100%; }
+/* A press on the face opens its colours and shapes. Nothing says so but the pointer. */
+.look-face { display: grid; place-items: center; width: 80px; height: 80px; margin: -8px 0; border-radius: 50%; }
+.look-face:hover, .look-face[aria-expanded="true"] { background: var(--raised); --ground: var(--raised); }
+.looks { display: grid; gap: 6px; padding: 8px; --ground: #262626; }
+.looks-row { display: flex; justify-content: center; gap: 4px; }
+.icon.look-one { width: 32px; height: 32px; border-radius: 50%; }
+.icon.look-one.on { background: var(--pressed); --ground: var(--pressed); }
+.look-colour { width: 18px; height: 18px; border-radius: 50%; }
+.nova-more:hover { color: var(--words); }
+/* The name, and under it when it comes. */
+.nova-does .entry { align-items: center; padding: 6px 0; text-align: left; }
+.nova-does .entry-words { flex-direction: column; align-items: stretch; gap: 1px; }
+.nova-does .entry-about { flex: none; font: var(--row-second); }
+.nova-does .entry-acts { height: 48px; }
+.nova-does .entry-words > .fades { margin-right: 0; }
+/* One that is ready to begin with. */
+.to-start { display: flex; align-items: center; gap: 10px; padding: 6px var(--side); }
+.may-three { display: flex; flex-direction: column; gap: 4px; }
+.may-one { display: flex; align-items: flex-start; gap: 14px; width: 100%; padding: 10px var(--side, 12px); border-radius: var(--r-row); text-align: left; color: var(--words2); }
+.may-one:hover { background: var(--soft); }
+.may-one.on { background: var(--raised); }
+.may-one > .ticks { margin-top: 2px; }
+.may-says { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.may-says b { font: var(--row-name); color: var(--words); }
+.may-about { font: var(--interface); }
+.may-who { font: var(--second); color: var(--words3); }
+.may-head { margin-top: 12px; }
+#may-each { margin: 4px 0 0 2px; }
+.may { display: block; width: 100%; padding: 7px 10px; font: var(--interface); color: var(--words2); text-align: left; }
+.may-not { padding-top: 0; color: var(--words3); }
+.may b { padding: 1px 6px; border-radius: 6px; background: var(--soft); font: inherit; color: var(--words); }
+/* What Nova decides, knows and may, in the Inbox. */
+.nova-about section + section { margin-top: 28px; }
+.nova-about .centre-new + div { margin-top: 12px; }
+.nova-about button.row-of { width: 100%; min-height: 36px; padding: 0 var(--side, 12px); text-align: left; }
+.nova-about .may { padding: 8px var(--side, 12px); }
+/* A routine in the talk where it was made: the row beside it, once more. */
+.nova-piece { width: 100%; margin: 6px 0; padding: 4px 14px; border-radius: 16px; background: var(--raised); }
+/* In a talk it has the edge of a bubble there, and is as wide as it needs. */
+.messenger .nova-piece { width: max-content; min-width: min(320px, var(--most, 78%)); max-width: var(--most, 78%); margin: 0; border-radius: 18px; }
+@container pane (max-width: 640px) { .messenger .nova-piece { width: var(--most, 78%); } }
+.set-piece { --side: 0px; padding: 8px 14px 12px; }
+.set-piece .entry { flex: 1; min-width: 0; padding: 4px 0; text-align: left; }
+.set-piece .entry-words { flex-direction: column; align-items: stretch; gap: 1px; }
+.set-piece .entry-title { font: var(--row-name); }
+.set-piece .entry-about { font: var(--row-second); }
+/* What a routine is called, when it comes, and its switch: 44 high in one line. The name is whole, so without room for both
+   beside each other the time stands under it, and a longer one goes on in a second line, with the same room around them. */
+.does-one .entry-head { align-items: center; gap: 12px; }
+.does-one .entry { align-items: center; min-height: 44px; padding: 13px 0; text-align: left; }
+.does-one .entry-words { flex-flow: row wrap; align-items: baseline; gap: 0 12px; }
+.does-one .entry-words > .entry-title { flex: 1 0 auto; max-width: 100%; margin-right: 0; padding-right: 0; font: var(--row-name); white-space: normal; overflow-wrap: anywhere; mask-image: none; }
+.does-one .entry-words > .entry-about { flex: none; max-width: 100%; font: var(--row-second); }
+/* What fades lies over the room beside it, so the time stands at the same place when its row is open. */
+.does-one .entry-words > .entry-about.fades { margin-right: -14px; }
+.messenger .does-one .entry-words { flex-wrap: nowrap; gap: 24px; }
+.messenger .does-one .entry-words > .entry-title { flex: 0 1 auto; min-width: 32px; margin-right: -14px; padding-right: 14px; white-space: nowrap; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
+.messenger .does-one .entry-words > .entry-about { margin-left: auto; white-space: nowrap; }
+.does-one .entry-acts { height: 44px; }
+.does-one .entry-more { padding-top: 0; }
+.does-one .centre-says { padding-bottom: 12px; }
+.does-what { color: var(--words); white-space: pre-wrap; }
+.does-when, .does-who { color: var(--words3); }
+.does-who { align-self: flex-start; max-width: calc(100% + 10px); margin: -6px -10px; gap: 6px; font: inherit; }
+.does-who .ico { transform: rotate(90deg); }
+.centre-run.wrong .fades { color: var(--stopped); }
+.does-head { display: flex; align-items: center; gap: 12px; min-height: 36px; font: var(--row-second); color: var(--words3); }
+.does-head > [data-does="undo"] { margin-right: -10px; }
+.does-was { flex: 1; min-width: 0; justify-content: flex-start; gap: 6px; margin-left: -10px; font: inherit; color: inherit; }
+.does-was .arrow { display: grid; place-items: center; transition: transform var(--unrolls) var(--lands); }
+.does-was .arrow.down { transform: rotate(90deg); }
+.does-gone { padding-bottom: 6px; }
+.does-gone p { display: flex; justify-content: space-between; gap: 12px; height: 28px; align-items: center; font: var(--row-second); color: var(--words3); }
+.does-form { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 12px; }
+.does-form .own-field { min-height: 88px; }
+/* The ground of a field lies around the words, which stay on the line of the row. */
+.side-plate .types:not(.line) { width: calc(100% + 16px); margin: 0 -8px; padding-left: 8px; padding-right: 8px; }
+.side-plate > .types, .side-plate > div > .own-field { width: 100%; margin: 0; }
+
+
+/* Which account an agent uses: a small clear glass, as wide as a menu that says something. */
+.accounts { width: min(340px, calc(100vw - 16px)); padding: 8px; }
+.accounts-of { padding: 4px 10px 6px; }
+.accounts .account { height: 36px; padding: 0; }
+.account-line { flex: 1; min-width: 0; display: flex; align-items: center; height: 36px; }
+.account-one { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 36px; padding-left: 10px; text-align: left; }
+.account-tick { flex: none; width: 16px; height: 16px; display: grid; place-items: center; }
+.account-one b { flex: 1; min-width: 0; font: var(--interface); color: var(--words); }
+.account-about { flex: none; max-width: 190px; font: var(--second); color: var(--on-glass); white-space: nowrap; }
+.account-more { flex: none; margin: 0 4px; }
+.account-names { padding: 0 10px 0 34px; }
+.account-names .centre-entry { flex: 1; min-width: 0; height: 28px; }
+.account-new { width: 100%; height: 36px; margin-top: 4px; padding: 0 10px; gap: 8px; font: var(--interface); color: var(--words); }
+
+/* The Inbox: its places at the left of its page, each thing one line over the rest of it, and what is open alone. */
+.centre.inbox { flex-direction: row; align-items: stretch; }
+/* 264 wide with the names in the letters of a session: one looks here first. */
+.rail-in { flex: none; width: 264px; height: 100%; overflow-y: auto; padding: 12px 8px 72px; box-shadow: inset -1px 0 var(--under); }
+.rail-part { display: flex; flex-direction: column; }
+.inbox-four + .rail-part { margin-top: 10px; }
+.rail-head { padding: 16px 12px 6px; font: var(--second); color: var(--idle); }
+.rail-one { width: 100%; height: 36px; display: flex; align-items: center; justify-content: flex-start; gap: 12px; padding: 0 12px; border-radius: var(--r-row); font: var(--row-still); color: var(--words2); text-align: left; }
+.rail-one.on { background: var(--chosen); color: var(--words); font: var(--row-name); }
+.rail-reads { display: flex; align-items: center; }
+.rail-reads > .rail-one { flex: 1; min-width: 0; }
+.rail-reads > .icon { flex: none; color: var(--words3); }
+.rail-sign { flex: none; width: 16px; height: 16px; }
+.rail-name { flex: 1; }
+.rail-site { color: var(--idle); }
+.rail-many { margin-left: auto; font: var(--second); color: var(--words3); }
+.rail-one.wrong .rail-name, .rail-one.wrong .rail-site { color: var(--stopped); }
+/* Where the page is small only the signs stand there, and the lines have the room. */
+@container pane (max-width: 860px) {
+  .rail-in { width: 52px; padding: 10px 8px 72px; }
+  .rail :is(.rail-head, .rail-name, .rail-many), .rail-reads > .icon { display: none; }
+  .rail-one { justify-content: center; padding: 0; }
+  .rail-part + .rail-head + .rail-part { margin-top: 10px; }
+}
+.logo, .logo-of { display: grid; place-items: center; width: 16px; height: 16px; color: var(--words3); }
+.logo svg, .logo .ico { width: 16px; height: 16px; }
+.on > .rail-sign .logo { color: var(--words); }
+.logo-github, .logo-notion, .logo-vercel { color: var(--words); }
+.logo-linear { color: var(--linear); }
+.logo-sentry { color: var(--sentry); }
+.gmail-a { fill: var(--gmail-a); } .gmail-b { fill: var(--gmail-b); } .gmail-c { fill: var(--gmail-c); } .gmail-d { fill: var(--gmail-d); } .gmail-e { fill: var(--gmail-e); }
+.slack-a { fill: var(--slack-a); } .slack-b { fill: var(--slack-b); } .slack-c { fill: var(--slack-c); } .slack-d { fill: var(--slack-d); }
+.messages-a { fill: var(--messages); } .messages-b { fill: var(--row-light); }
+
+.inbox-page { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; }
+.inbox-all { flex: 1; min-height: 0; }
+.mail-top { padding: 12px 12px 8px; }
+/* All of it begins at one edge: as wide as a talk while only agents are in it, and over the whole page with the rest. */
+.mail-find { display: flex; align-items: center; gap: 6px; }
+.mail-find > :first-child { flex: 1; min-width: 0; }
+.mail-bys { flex: none; display: flex; }
+.act.bare.mail-by { height: 36px; gap: 8px; color: var(--words2); }
+.act.bare.mail-by.on { background: none; color: var(--words); }
+/* What one lets through. It goes on to the right where there is no room, so the table never moves for a second line. */
+.sifts { display: flex; align-items: center; gap: 6px; margin-top: 8px; overflow-x: auto; scrollbar-width: none; }
+.act.sift { flex: none; max-width: 220px; height: 28px; gap: 6px; padding: 0 8px 0 12px; animation: appears var(--comes) var(--lands); transition: opacity var(--goes) var(--lands); }
+.sift.bye { opacity: 0; pointer-events: none; }
+.sift .ico { width: 12px; height: 12px; color: var(--words3); }
+.sift:hover .ico { color: var(--words); }
+.act.bare.sift-clear { flex: none; height: 28px; color: var(--words2); }
+.inbox-one.asks .digits { color: var(--ask-words); }
+/* The table. One grid for its head and all lines, so nothing in it can stand beside its column. */
+.mail { position: relative; overflow: hidden; height: 100%; display: flex; --when: 56px; --cols: 20px calc(var(--from) * 1px) minmax(0, 1fr) calc(var(--source) * 1px) calc(var(--state) * 1px) var(--when); }
+.mail-later { --when: 104px; }
+.mail-table { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; }
+.table-head { flex: none; display: grid; grid-template-columns: var(--cols); align-items: center; gap: 0 14px; height: 30px; margin: 0 20px 4px; font: var(--second); color: var(--idle); box-shadow: inset 0 -1px var(--under); }
+.table-of { position: relative; min-width: 0; height: 100%; display: flex; align-items: center; }
+.act.bare.table-sort { display: flex; align-items: center; gap: 4px; height: 24px; max-width: 100%; margin: 0 -6px; padding: 0 6px; border-radius: var(--r-chip); font: inherit; color: inherit; }
+.act.bare.table-narrow { display: none; }
+.table-sort:hover { color: var(--words); background: var(--under); }
+.table-sort .ico { width: 12px; height: 12px; }
+.act.bare.table-sort.on { background: none; }
+.table-sort.on:has(.ico) { color: var(--words2); }
+.table-sort.turned .ico { transform: rotate(180deg); }
+.of-when { justify-content: flex-end; }
+.table-edge { position: absolute; z-index: 1; top: 0; bottom: 0; right: -11px; width: 8px; display: grid; place-items: center; cursor: col-resize; outline: 0; }
+:is(.of-source, .of-state) .table-edge { right: auto; left: -11px; }
+.table-edge::after { content: ''; width: 2px; height: 14px; border-radius: 1px; background: var(--grip); opacity: 0; transition: opacity var(--goes) var(--lands); }
+:is(.table-edge:hover, .table-edge.held, .table-edge:focus-visible)::after { opacity: 1; }
+.mail-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 72px; }
+.table-part { position: relative; display: flex; align-items: center; gap: 8px; height: 36px; padding: 4px 14px 0; font: var(--second); color: var(--idle); }
+.table-part h3 { font: var(--second); font-weight: 500; color: var(--words3); }
+.table-none { padding: 14px; font: var(--interface); color: var(--words3); }
+.table-none > .act { width: max-content; margin-top: 10px; }
+.table-goes { margin-top: 4px; color: var(--idle); }
+/* A place that is not connected yet: the word at its end is what a press does. */
+/* It stands in the last column, however many there are, and reaches out of it to the left. */
+.mail-connect { grid-column: -2 / -1; justify-self: end; width: max-content; padding: 0 12px; line-height: 26px; border-radius: var(--r-pill); background: var(--under); font: var(--second); color: var(--words2); }
+.mail-offer .mail-words { margin-right: 10px; }
+.mail-offer:hover .mail-connect { background: var(--chosen); color: var(--words); }
+/* Agents in it begin where the lines do. */
+.mail-list .right-now { padding: 4px 2px 0; }
+/* On the line of the head beside it, in the same letters. */
+.act.bare.mail-clear { margin-left: auto; margin-right: -10px; height: 24px; font: var(--second); }
+.mail-row { position: relative; }
+:is(.mail-one, .mail-to) { width: 100%; height: 36px; display: grid; grid-template-columns: var(--cols); align-items: center; gap: 0 14px; padding: 0 14px; border-radius: var(--r-row); font: var(--interface); color: var(--words3); text-align: left; white-space: nowrap; }
+.mail-row:hover > :is(.mail-one, .mail-to) { background: var(--raised); }
+.mail-row > .mail-one.on, .mail-row.mail-taken > .mail-one { background: var(--chosen); }
+.joins-up > .mail-one { border-top-left-radius: 0; border-top-right-radius: 0; }
+.joins-down > .mail-one { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.mail-sign { width: 16px; height: 16px; }
+.mail-by-whom { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.mail-who { color: var(--words2); }
+.mail-one .fades { margin-right: 0; }
+.mail-title { margin-right: 8px; color: var(--words2); }
+.mail-since { text-align: right; font: var(--second); color: var(--idle); }
+.unseen .mail-who, .unseen .mail-title { font: var(--name); color: var(--words); }
+.mail-state { display: flex; align-items: center; gap: 7px; font: var(--second); }
+.mail-new::before, .mail-works::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 4px; background: var(--good); }
+.mail-works::before { background: var(--words2); }
+.mail-many { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px; height: 20px; border-radius: var(--r-pill); background: var(--under); font: var(--second); color: var(--words3); }
+.mail-many .ico { width: 12px; height: 12px; transition: transform var(--comes) var(--lands); }
+.mail-same[aria-expanded="true"] .mail-many .ico { transform: rotate(180deg); }
+.mail-deep .mail-by-whom { padding-left: 16px; }
+/* In place of its sign, under the pointer and as long as something is chosen there. */
+.icon.mail-box { position: absolute; left: 9px; top: 5px; width: 26px; height: 26px; display: grid; place-items: center; opacity: 0; color: transparent; }
+.mail-box::before { content: ''; position: absolute; inset: 5px; border-radius: 5px; box-shadow: inset 0 0 0 1.5px var(--words3); }
+.mail-box .ico { position: relative; width: 12px; height: 12px; }
+.mail-taken .mail-box, .mail-box.whole { color: var(--on-white); }
+.table-tick { position: relative; height: 26px; }
+.table-tick .icon.mail-box { left: -5px; top: 0; opacity: 1; }
+.mail-box:disabled { pointer-events: none; }
+.mail-box:disabled::before { opacity: 0.4; }
+.mail-box.whole::before, .mail-box.some::before { background: var(--words); box-shadow: none; }
+.mail-box .half { position: relative; width: 8px; height: 2px; border-radius: 1px; background: var(--on-white); }
+.mail-taken .mail-box::before { background: var(--words); box-shadow: none; }
+:is(.mail-row:hover, .mail-taken) > .mail-box, .mail-box:focus-visible { opacity: 1; }
+:is(.mail-row:hover, .mail-taken) > .mail-one .mail-sign, .mail-row:has(.mail-box:focus-visible) .mail-sign { opacity: 0; }
+/* They lie over the end of the line, so that nothing in it moves when they come. */
+.mail-acts { position: absolute; right: 8px; top: 4px; display: flex; gap: 4px; padding-left: 40px; opacity: 0; --ground: var(--raised); background: linear-gradient(90deg, transparent, var(--ground) 32px); }
+.here > .mail-acts, .mail-taken > .mail-acts { --ground: var(--chosen); }
+:is(.mail-row:hover, .mail-row.here) > .mail-acts, .mail-acts:focus-within { opacity: 1; }
+.marking .mail-row > .mail-acts { display: none; }
+.mail-acts :is(.act, .icon) { height: 28px; }
+.mail-acts .act { padding: 0 12px; }
+.mail-reads .here > .mail-acts { display: none; }
+.mail-ways { display: flex; align-items: center; gap: 4px; }
+.mail-way { display: flex; align-items: center; }
+.mail-way .ico { display: none; width: 16px; height: 16px; }
+/* Beside what is read there is only room for their signs. An answer is given where the thing is read. */
+.mail-reads .mail-acts > .act { display: none; }
+.mail-reads .mail-acts .mail-ways .act { width: 28px; padding: 0; justify-content: center; }
+.mail-reads .mail-acts .mail-way > span { display: none; }
+.mail-reads .mail-acts .mail-way .ico { display: block; }
+/* What is read is a sheet with its own ground: it slides in from the edge that it stands at and out over it, and uncovers
+   the table, which is there already. Nothing in it fades, so no words lie through others. */
+.mail-side { position: relative; flex: none; width: clamp(320px, var(--reads) * 1px, 100% - 380px); height: 100%; background: var(--page); box-shadow: inset 1px 0 var(--under); transition: transform var(--slides) var(--lands); }
+.mail-side .table-edge { top: 0; bottom: 0; left: -4px; right: auto; }
+.mail-side .table-edge::after { width: 4px; height: 36px; border-radius: 2px; }
+@starting-style { .mail-side { transform: translateX(100%); } }
+.mail-side.bye { position: absolute; top: 0; right: 0; transform: translateX(100%); pointer-events: none; }
+.mail-reads { --cols: 20px min(var(--from) * 1px, 132px) minmax(0, 1fr) var(--when); }
+.mail-reads :is(.of-source, .of-state, .mail-source, .mail-state), .mail-reads .of-from .table-edge { display: none; }
+.mail-line { padding: 12px 0; }
+.mail-rest { padding: 4px 0 12px; color: var(--words3); }
+.mail-why { padding-bottom: 8px; font: var(--second); color: var(--words3); }
+.mail-open { height: 100%; overflow-y: auto; }
+.mail-in { max-width: 820px; margin: 0 auto; padding: 14px 20px 72px; }
+.mail-bar { display: flex; align-items: center; gap: 6px; min-height: 32px; color: var(--words3); }
+.mail-from { flex: 1; margin-left: 4px; font: var(--interface); }
+.mail-from .mail-on { margin-left: 6px; }
+.mail-on { flex: none; font: var(--second); color: var(--words3); }
+.mail-head { padding: 14px 0 8px; font: var(--title); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.mail-titled { display: flex; align-items: center; gap: 12px; }
+.mail-titled > .mail-head { flex: 1; min-width: 0; }
+.mail-titled > .act { flex: none; }
+.mail-dots { margin: 4px 0 0 -6px; }
+.mail-repeats { padding-top: 6px; color: var(--words3); }
+.mail-before { padding-top: 14px; }
+/* Its light goes over the edge, so that when it came stands under that of the newest. */
+.row.mail-old { width: calc(100% + 10px); height: 40px; display: grid; grid-template-columns: 28px minmax(0, 132px) minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 0 10px 0 0; text-align: left; }
+.mail-old b { font: var(--name); color: var(--words); }
+.mail-old .digits { font: var(--second); color: var(--idle); }
+.mail-first { color: var(--words3); transition: opacity var(--unrolls) var(--lands); }
+.mail-earlier.opens .mail-first { opacity: 0; }
+.mail-was { padding: 2px 0 14px 40px; }
+.mail-known { display: flex; align-items: center; gap: 10px; padding: 7px 12px; margin-bottom: 4px; border-radius: var(--r-row); background: var(--learned); color: var(--words2); }
+.mail-known .ico { flex: none; color: var(--learned-sign); }
+.mail-word { display: flex; gap: 12px; padding: 12px 0; }
+.mail-face { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: var(--r-pill); background: var(--chosen); font: var(--count); color: var(--words2); }
+.mail-says { flex: 1; min-width: 0; }
+.mail-by { display: flex; gap: 10px; padding-bottom: 3px; font: var(--interface); color: var(--idle); }
+.mail-by b { font: var(--name); color: var(--words); }
+.mail-by .digits { margin-left: auto; font: var(--second); }
+.mail-ask { padding: 10px 0; }
+.mail-bubbles { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 8px 0 14px; }
+.mail-place { display: contents; }
+.mail-bubble { max-width: 78%; padding: 8px 14px; border-radius: 18px; background: var(--raised); }
+.mail-bubble.mine { align-self: flex-end; background: var(--pressed); }
+.mail-bubble-by { font: var(--second); color: var(--idle); }
+
+.pull-number { margin-left: 8px; font: var(--title); font-weight: 400; color: var(--idle); }
+.pull-how { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-bottom: 6px; font: var(--interface); color: var(--words3); }
+.pull-how code { padding: 0 7px; border-radius: var(--r-chip); background: var(--raised); font: var(--code); color: var(--words2); }
+.pull-state { padding: 3px 11px; border-radius: var(--r-pill); background: var(--chosen); font: var(--name); color: var(--words); }
+.pull-state.open { background: var(--good); color: var(--on-white); }
+.pull-state.closed { color: var(--stopped); }
+.pull-box { margin-top: 8px; padding: 6px 14px; border-radius: var(--r-row); background: var(--kind); }
+.pull-line { display: flex; align-items: center; gap: 10px; min-height: 28px; font: var(--interface); color: var(--words2); }
+.pull-line .ico { flex: none; width: 14px; height: 14px; color: var(--words3); }
+.pull-line.good .ico { color: var(--good); }
+.pull-line.bad .ico { color: var(--stopped); }
+.pull-path, .pull-sum > :first-child { flex: 1; }
+.pull-sum { color: var(--words3); }
+
+/* What Nova learned is no message: a card with its sentence, and under it who said that, and where. */
+.learned { position: relative; }
+.learned > .learned-one { width: 100%; height: 100%; min-height: 96px; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: var(--r-sheet); background: var(--learned); color: var(--words); text-align: left; }
+.learned-one:hover { background: var(--learned-over); }
+.learned-says { display: flex; gap: 10px; font: var(--name); padding-right: 20px; }
+.learned-says .ico { flex: none; margin-top: 1px; color: var(--learned-sign); }
+.learned-from { display: flex; align-items: center; gap: 8px; padding-left: 26px; min-width: 0; max-width: 100%; font: var(--second); color: var(--words3); }
+.learned-all { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; padding-bottom: 14px; }
+.learned-off { position: absolute; top: 8px; right: 8px; opacity: 0; }
+.learned:hover .learned-off, .learned-off:focus-visible { opacity: 1; }
+
+/* What an agent did with what is here: quiet, one line, with the way back at its end. */
+.came-sorted { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 12px; font: var(--second); color: var(--words3); }
+.came-sorted > .ico { flex: none; width: 14px; height: 14px; }
+.came-sorted > .mail-since { margin-left: auto; }
+
+.came-about { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 4px 0 2px; padding: 4px 12px 4px 4px; border-radius: var(--r-row); background: var(--kind); }
+/* One under the other, so that all switches stand at the same edge. */
+.came-about > :not(.centre-ways) { flex: 1 1 100%; min-width: 0; }
+.came-about .centre-ways { margin: 0; padding: 0 0 4px 12px; }
+/* With less room first where it is from goes, then how it stands. The names at the left take some, too. */
+@container pane (max-width: 760px) {
+  .mail:not(.mail-reads) { --cols: 20px min(var(--from) * 1px, 28%) minmax(0, 1fr) calc(var(--state) * 1px) var(--when); }
+  .of-source, .mail-source { display: none; }
+}
+/* What a line says is read before one does something with it. So first the words of its buttons go, then the answer, which
+   is given where the thing is read. */
+@container pane (max-width: 860px) {
+  .mail-acts .mail-ways .act { width: 28px; padding: 0; justify-content: center; }
+  .mail-acts .mail-way > span { display: none; }
+  .mail-acts .mail-way .ico { display: block; }
+}
+@container pane (max-width: 700px) {
+  .mail-acts > .act:not([data-does="back"]) { display: none; }
+}
+@container pane (min-width: 861px) and (max-width: 1000px) {
+  .mail:not(.mail-reads) { --cols: 20px min(var(--from) * 1px, 28%) minmax(0, 1fr) calc(var(--state) * 1px) var(--when); }
+  .of-source, .mail-source { display: none; }
+}
+@container pane (max-width: 560px) {
+  .mail:not(.mail-reads) { --cols: 20px min(var(--from) * 1px, 30%) minmax(0, 1fr) var(--when); }
+  .of-state, .mail-state { display: none; }
+  .mail-by .fades { display: none; }
+}
+/* What is read has the whole page where both would be too narrow. */
+@container pane (max-width: 1060px) {
+  .mail-reads > .mail-table { display: none; }
+  .mail-side { flex: 1; min-width: 0; width: auto; box-shadow: none; }
+  .mail-side.bye { width: 100%; }
+  .mail-side .table-edge { display: none; }
+}
+/* Who and when stand over the words. */
+@container pane (max-width: 480px) {
+  .mail-top { padding: 10px 8px 6px; }
+  .table-head { margin: 0 12px 4px; }
+  .table-of { display: none; }
+  .act.bare.table-narrow { display: flex; grid-column: 3; }
+  .mail-list { padding: 0 2px 72px; }
+  .table-part { padding: 4px 10px 0; }
+  /* The filters go on to the right: one pulls them. */
+  .sifts { padding-right: 20px; mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
+  .mail:not(.mail-reads) { --cols: 20px minmax(0, 1fr) auto; }
+  :is(.mail-one, .mail-to) { height: 56px; grid-template-rows: 18px 18px; align-content: center; gap: 2px 10px; padding: 0 10px; }
+  .mail-sign { grid-row: 1 / 3; }
+  .mail-words { grid-column: 2 / 4; grid-row: 2; }
+  .mail-since { grid-column: 3; grid-row: 1; }
+  .mail-connect { grid-row: 1 / 3; }
+  .mail-offer .mail-words { grid-column: 2 / 3; }
+  .icon.mail-box { left: 5px; top: 15px; }
+  /* They would lie over the middle of the line, where one presses to read it. Its answers stand there. */
+  .mail-acts { display: none; }
+  .mail-in { padding: 10px 14px 72px; }
+  #grouped-by { width: 36px; padding: 0; justify-content: center; }
+  #grouped-by .fades { display: none; }
+}
