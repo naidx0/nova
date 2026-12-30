@@ -871,16 +871,17 @@ fn choosing(desk: &Desk) -> Option<Value> {
         Some(match row {
             InList::Head(group) => json!({"head":it.head(group)}),
             // The page opens it as it does a line of older ones.
-            InList::Provider(n) if it.providers[n].usable => {
+            InList::Provider(n) => {
                 json!({"group":it.group_of_provider(n), "more":it.providers[n].named(), "open":it.is_open(n)})
             }
-            InList::Provider(n) => json!({"head":format!("{}, {}", it.providers[n].label, it.providers[n].says)}),
             InList::Unlisted => {
                 let own = it.unlisted.as_ref()?;
                 let says: Vec<_> = [own.name.as_str(), &own.says].into_iter().filter(|it| !it.is_empty()).collect();
                 json!({"head":says.join(", ")})
             }
+            // Nobody signs in from the phone. What is in the way stands there when there is nothing else.
             InList::Add => return None,
+            InList::Other(n) => json!({"head":format!("{}, {}", it.others[n].label, it.others[n].says)}),
             InList::Last(n) => {
                 let effort = it
                     .effort_of_last(n)

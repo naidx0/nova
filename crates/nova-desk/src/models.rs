@@ -12,7 +12,7 @@ use crate::{
     words,
 };
 use nova_model::health::{self, First, Is};
-use nova_model::{Act, AgentInfo, Does, Kind, ModelInfo, Ms, Pick, Retires, Thing, ThingId, of_account};
+use nova_model::{Act, AgentInfo, Does, Kind, ModelInfo, Ms, Pick, Retires, Thing, ThingId};
 
 /// The favourites are kept under this name.
 pub(crate) const STARS: &str = "stars.json";
@@ -55,7 +55,7 @@ pub struct Model {
     pub full: String,
 }
 
-/// A program that is there, with all that it offers.
+/// A program that one is signed in to, with all that it offers. Or one that waits under "Add".
 #[derive(Clone, Debug, PartialEq)]
 pub struct Provider {
     /// Its place among the agents of its computer, as `Row::Agent` has it.
@@ -64,9 +64,7 @@ pub struct Provider {
     pub label: String,
     /// The account in use, when it has several.
     pub whose: String,
-    /// One can choose what it offers.
-    pub usable: bool,
-    /// What is in the way: it is signed out, or does not say. And the one thing to do about that, where it can be done from
+    /// What is in the way: it is signed out, not here, or does not say. And the one thing to do about that, where it can be done from
     /// here. Of OMP it is always one more plan.
     pub says: String,
     pub does: Option<(&'static str, Way)>,
@@ -107,8 +105,6 @@ pub struct Choosing {
     pub lacks: Option<String>,
     /// Which agents there are is still to come.
     pub waits_for_list: bool,
-    /// An agent that is not here yet can be had: the last line leads to all of them.
-    pub more_agents: bool,
     pub all: Vec<Model>,
     pub find: String,
     /// The one under the pointer or the keys: its row lights up.
@@ -129,6 +125,10 @@ pub struct Choosing {
     last: Vec<(usize, usize)>,
     /// The account in use, of each program that has several.
     pub providers: Vec<Provider>,
+    /// Those that nobody is signed in to, and those that are not here yet. They stand under the last line, "Add".
+    pub others: Vec<Provider>,
+    /// That line is open.
+    pub adds: bool,
     /// The one that is open, where each is a line.
     open: Option<usize>,
     /// The chosen one that stands among the few of its provider though it was not used last. Another choice moves nothing there
@@ -146,8 +146,10 @@ pub struct Choosing {
 pub enum InList {
     /// The model that the chat has, which has no line of its own.
     Unlisted,
-    /// The way to the agents that are not here.
+    /// The line that all agents wait under which one cannot use yet.
     Add,
+    /// One of those.
+    Other(usize),
     /// The name of a group.
     Head(usize),
     /// The line of a provider, which opens it.
@@ -166,7 +168,7 @@ pub fn models(agents: &[AgentInfo]) -> Vec<Model> {
         let model = |id: Option<String>, name: &str, efforts: &[String], usual: Option<&String>| Model {
             agent: agent.name.clone(),
             program: agent.label.clone(),
-            signed_in: agent.version.is_some() && agent.signed_in != Some(false),
+            signed_in: usable(agent),
             id,
             name: if name.is_empty() { agent.label.clone() } else { name.into() },
             efforts: efforts.to_vec(),
@@ -178,6 +180,11 @@ pub fn models(agents: &[AgentInfo]) -> Vec<Model> {
         all.extend(agent.models.iter().map(|m| model(Some(m.id.clone()), &m.label, &m.efforts, m.usual.as_ref())));
     }
     all
+}
+
+/// It is there, and does not say that nobody is signed in.
+fn usable(agent: &AgentInfo) -> bool {
+    agent.version.is_some() && agent.signed_in != Some(false)
 }
 
 /// The model that an agent puts first, with the effort in the middle.
@@ -355,7 +362,7 @@ impl Choosing {
             rows.extend(self.last.iter().map(|it| InList::Last(it.0)));
         }
         groups.iter().filter(|all| g.of[all[0]] == g.stars).for_each(|all| put(&mut rows, all, true));
-        for (n, it) in self.providers.iter().enumerate() {
+        for n in 0..self.providers.len() {
             let own = groups.iter().filter(|all| g.of[all[0]] < g.stars && self.provider_of(all[0]) == Some(n));
             let mut inside = vec![];
             if let Some(few) = self.few(n).filter(|_| !finds) {
@@ -368,16 +375,23 @@ impl Choosing {
             } else {
                 own.for_each(|all| put(&mut inside, all, !folds || self.gateway(g.of[all[0]]).is_some()));
             }
-            if finds && inside.is_empty() && (it.usable || !fits(it.label.clone())) {
+            if finds && inside.is_empty() {
                 continue;
             }
-            let line = !it.usable || folds && self.providers.len() > 1;
+            let line = folds && self.providers.len() > 1;
             rows.extend(line.then_some(InList::Provider(n)));
-            if !line || self.is_open(n) || !it.usable {
+            if !line || self.is_open(n) {
                 rows.extend(inside);
             }
         }
-        rows.extend((self.more_agents && !finds).then_some(InList::Add));
+        rows.extend((!finds && !self.others.is_empty()).then_some(InList::Add));
+        // Who looks for one of them, or for a model of it, finds it.
+        let of = |it: &Provider| {
+            let mut its = self.all.iter().filter(|m| m.agent == it.agent);
+            fits(it.label.clone()) || its.any(|m| fits(format!("{} {}", m.name, m.program)))
+        };
+        let others = self.others.iter().enumerate().filter(|(_, it)| if finds { of(it) } else { self.adds });
+        rows.extend(others.map(|(n, _)| InList::Other(n)));
         rows
     }
 
@@ -733,7 +747,6 @@ impl Desk {
         let one = |(at, it): (usize, &AgentInfo)| {
             // Whether it could be newer is nothing for here, as long as it works.
             let says = match it.is() {
-                Is::SignedOut => "not signed in".into(),
                 Is::Wrong => "has not answered yet".into(),
                 _ => String::new(),
             };
@@ -743,10 +756,24 @@ impl Desk {
                 false => connected::of_agent(self, at, Row::Agent(at)).does,
             };
             let whose = self.account_in_use(h, &it.name).unwrap_or_default().to_owned();
-            let usable = it.signed_in != Some(false);
-            Provider { at, agent: it.name.clone(), label: it.label.clone(), whose, usable, says, does }
+            Provider { at, agent: it.name.clone(), label: it.label.clone(), whose, says, does }
         };
-        self.agents_for(thing).iter().enumerate().filter(|(_, it)| it.version.is_some()).map(one).collect()
+        self.agents_for(thing).iter().enumerate().filter(|(_, it)| usable(it)).map(one).collect()
+    }
+
+    /// Those that one cannot use yet, each with the one press that changes that. On another computer nobody can press it from
+    /// here, so there it is only said, and nothing of one that is not there.
+    fn others_in(&self, thing: ThingId) -> Vec<Provider> {
+        let here = self.models_on(thing).is_some_and(|h| connected::here(self) == Some(h));
+        let one = |(at, it): (usize, &AgentInfo)| {
+            let stands = connected::of_agent(self, at, Row::Agent(at));
+            let (says, does) = if here { (stands.about, stands.does) } else { ("sign in there".into(), None) };
+            Provider { at, agent: it.name.clone(), label: it.label.clone(), whose: String::new(), says, does }
+        };
+        // One that Nova does not know how to get is none that one can add.
+        let comes = |it: &AgentInfo| it.waits || known::known(&it.name).is_some() || known::page(&it.name).is_some();
+        let is = |it: &AgentInfo| !usable(it) && (it.version.is_some() || here && comes(it));
+        self.agents_for(thing).iter().enumerate().filter(|(_, it)| is(it)).map(one).collect()
     }
 
     /// Why nothing stands in the list of one that works elsewhere: a copy here never shows the models of this computer.
@@ -830,25 +857,23 @@ impl Desk {
             .collect::<Vec<usize>>();
         let unlisted = has.as_ref().filter(|_| chosen.is_none()).map(|it| self.without_line(thing, it));
         // Where all of them stand in sight anyway they need no lines of their own.
-        let many = all.iter().filter(|m| m.signed_in).count() > FEW + 1;
+        // One that nobody can use now has no line but this, which says why. Whoever has nothing at all yet did not choose it.
+        let some = all.iter().any(|m| m.signed_in);
+        let out = chosen.is_some_and(|i| !all[i].signed_in && (some || used[i].is_some()));
+        let many = out || all.iter().filter(|m| m.signed_in).count() > FEW + 1;
         let stands = |i: &usize| chosen == Some(*i) || all[*i].signed_in && used[*i].is_some();
         let mut last: Vec<usize> = (0..all.len()).filter(|i| many && stands(i)).collect();
         // First the one of this chat, which stays there whatever is chosen meanwhile.
         last.sort_by_key(|i| (chosen != Some(*i), used[*i]));
         last.truncate(LAST - usize::from(unlisted.is_some()));
         // Alone, over a list that shows it anyway, the one of now says nothing.
-        if all.iter().filter(|m| m.signed_in).count() <= LONG && last.iter().all(|i| chosen == Some(*i)) {
+        if !out && all.iter().filter(|m| m.signed_in).count() <= LONG && last.iter().all(|i| chosen == Some(*i)) {
             last.clear();
         }
         let last = last.into_iter().map(|i| (i, if chosen == Some(i) { effort } else { compared[i] })).collect();
         let (providers, asks) = (self.providers_in(thing), self.who_should(thing));
         let lacks = self.lacks_list(thing);
         let known = self.agents_at(h);
-        let more_agents = h == self.home()
-            && known.is_some_and(|all| {
-                known::first_six()
-                    .any(|it| all.iter().find(|one| one.name == it.agent).is_none_or(|one| one.version.is_none()))
-            });
         let waits_for_list = lacks.is_none() && known.is_none();
         let mut new = Choosing {
             thing,
@@ -857,7 +882,9 @@ impl Desk {
             unlisted,
             lacks,
             waits_for_list,
-            more_agents,
+            // Who has nothing yet sees them at once.
+            adds: providers.is_empty(),
+            others: self.others_in(thing),
             all,
             chosen,
             own,
@@ -869,8 +896,7 @@ impl Desk {
             ..Choosing::default()
         };
         new.group(&self.stars);
-        let first = || new.providers.iter().position(|it| it.usable);
-        new.open = chosen.and_then(|i| new.provider_of(i)).or_else(first);
+        new.open = chosen.and_then(|i| new.provider_of(i)).or_else(|| (!new.providers.is_empty()).then_some(0));
         new.keeps();
         self.choosing = Some(new);
         self.show(Show::Models);
@@ -878,9 +904,11 @@ impl Desk {
 
     /// One that is slow may be there now, or the one that was waited for. The list is otherwise as the person left it.
     pub(crate) fn models_came(&mut self) {
-        let of = |c: &Choosing| (self.offered_in(c.thing), self.providers_in(c.thing));
+        let of = |c: &Choosing| (self.offered_in(c.thing), self.providers_in(c.thing), self.others_in(c.thing));
         let all = self.choosing.as_ref().map(of);
-        let new = |c: &mut Choosing| all.is_some_and(|(all, providers)| c.all != all || c.providers != providers);
+        let new = |c: &mut Choosing| {
+            all.is_some_and(|(all, providers, others)| (&c.all, &c.providers, &c.others) != (&all, &providers, &others))
+        };
         let Some(was) = self.choosing.take_if(|c| c.asks.is_some() || new(c)) else { return };
         self.choose_model_of(was.thing, was.waits);
         self.find_model(&was.find);
@@ -897,6 +925,7 @@ impl Desk {
         let (unfolded, open) = (was.unfolded.iter().filter_map(group).collect(), was.open.and_then(provider));
         let (kept, lit) = (model(was.kept), model(was.lit).or(c.lit));
         (c.unfolded, c.open, c.kept, c.lit) = (unfolded, open, kept, lit);
+        c.adds = was.adds || c.adds;
         c.keeps();
     }
 
@@ -939,7 +968,7 @@ impl Desk {
     /// A press on the line of a provider: it opens, and the one that was open is a line again.
     pub fn open_provider(&mut self, n: usize) {
         let Some(c) = &mut self.choosing else { return };
-        if c.providers.get(n).is_some_and(|it| it.usable) {
+        if n < c.providers.len() {
             c.open = Some(n).filter(|_| c.open != Some(n));
             c.unfolded.remove(&c.line_of_provider(n));
             c.keeps();
@@ -969,6 +998,15 @@ impl Desk {
             }
         }
         self.show(Show::Models);
+    }
+
+    /// A press on "Add": all that one cannot use yet stands under it, or goes.
+    pub fn open_others(&mut self) {
+        if let Some(c) = &mut self.choosing {
+            c.adds = !c.adds;
+            (c.on, c.lit) = (Some(InList::Add), None);
+            self.show(Show::Models);
+        }
     }
 
     /// The pointer is over a row.
@@ -1052,6 +1090,9 @@ impl Desk {
             Move::Enter if let Some(InList::Provider(n)) = now => {
                 self.open_provider(n);
             }
+            Move::Enter if now == Some(InList::Add) => self.open_others(),
+            // The window presses what stands on its line.
+            Move::Enter if matches!(now, Some(InList::Other(_))) => {}
             Move::Enter if let Some(InList::More(group)) = now => self.unfold_models(group),
             Move::Enter if let Some(InList::Last(i)) = now => {
                 self.take_last(i);

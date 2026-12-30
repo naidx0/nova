@@ -1230,6 +1230,10 @@ a.named:hover { background: var(--pressed); }
 .model-one:has(> .models-mark) { padding-left: 0; }
 .models-mark { flex: none; width: 16px; height: 16px; margin-right: 10px; color: var(--words); }
 .models-all .row.models-provider { height: 32px; padding: 0; gap: 0; }
+/* What one cannot use yet, under "Add". */
+.models-all .row.models-other { height: 32px; padding: 0 0 0 10px; gap: 0; }
+.models-other b { flex: none; font: var(--name); color: var(--words2); }
+.models-press { flex: none; display: flex; }
 .models-opens { flex: 1; min-width: 0; display: flex; align-items: center; height: 32px; padding: 0 10px; text-align: left; }
 .models-opens b { flex: none; font: var(--name); color: var(--words); }
 .models-whose { flex: 1; min-width: 0; margin-left: 10px; font: var(--second); color: var(--words3); }
