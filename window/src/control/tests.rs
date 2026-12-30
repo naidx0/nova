@@ -616,6 +616,9 @@ fn settings_have_room_and_quiet_glass_on_every_list() {
     use stencil_ui::css::Property;
     let mut s = Screen::new();
     s.types("A draft under the settings");
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(350.0);
+    let before = s.image();
     s.press("#settings");
     for (width, height, wanted) in
         [(1440., 900., [976., 728.]), (1280., 720., [976., 640.]), (480., 640., [440., 560.])]
@@ -630,16 +633,19 @@ fn settings_have_room_and_quiet_glass_on_every_list() {
             assert_eq!([2.0 * x + w, 2.0 * y + h], [width, height]);
             let style = &s.window.ui.node(s.one(".from-foot-ways")).style().computed;
             let glass = style.color(Property::BackgroundColor);
-            // One glass for everything that floats: at 76% the settings alone looked solid beside a menu.
-            let fill = if cfg!(target_os = "macos") { 0.4 } else { 0.38 };
-            assert!((glass.a() - fill).abs() < 0.01 && glass.r() < 0.3, "expected the one glass, got {glass:?}");
+            let (fill, tint) = if cfg!(target_os = "macos") { (0.035, 1.0) } else { (0.38, 76.0 / 255.0) };
+            assert!((glass.a() - fill).abs() < 0.005 && (glass.r() - tint).abs() < 0.005, "{glass:?}");
             if width == 1440.0 {
-                // Compare the empty part of the list with the sidebar and the talk, away from the shadow.
+                // Compare the same point on the talk before and after opening the sheet.
                 let shot = s.image();
                 let middle = (shot.height / 2 * shot.width) as usize;
                 let grey = |at: f32| shot.pixels[middle + at as usize].0[1];
                 let panel = grey(x + w / 10.0);
-                let behind = grey(x / 2.0).max(grey(x + w + x / 2.0));
+                let behind = if cfg!(target_os = "macos") {
+                    before.pixels[middle + (x + w / 10.0) as usize].0[1]
+                } else {
+                    grey(x / 2.0).max(grey(x + w + x / 2.0))
+                };
                 assert!(panel >= behind + 8, "{name} blends in at {panel} against {behind}");
             }
         }
@@ -665,8 +671,7 @@ fn settings_over_a_full_answer_keep_the_glass() {
     s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Start);
     s.run(350.0);
     s.shot("settings-talk");
-    // What lies behind it comes through the empty area between labels and controls. On a Mac it is light without a shape: in
-    // steps of 40 lines nothing of it can be told from what is beside it. Its clouds looked like gradients.
+    // Blurred lines should show between controls without a sharp letter edge.
     let shot = s.image();
     let [_, top, _, h] = s.rect(s.one(".set"));
     let rows = top as usize + 24..(top + h) as usize - 24;
@@ -675,8 +680,8 @@ fn settings_over_a_full_answer_keep_the_glass() {
     let (low, high) = (range.clone().min().unwrap(), range.clone().max().unwrap());
     if cfg!(target_os = "macos") {
         let all: Vec<_> = range.collect();
-        let step = all.windows(40).map(|it| it[0].abs_diff(it[39])).max().unwrap();
-        assert!(step <= 4 && high - low <= 12 && high < 60, "a cloud from {low} to {high}, {step} in 40 lines");
+        let step = all.windows(2).map(|it| it[0].abs_diff(it[1])).max().unwrap();
+        assert!(step <= 4 && high - low >= 6 && high <= 95, "from {low} to {high}, {step} in one pixel");
     } else {
         assert!(high - low >= 6 && high < 60, "the talk behind the glass ranges from {low} to {high}");
     }

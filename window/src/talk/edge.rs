@@ -17,7 +17,7 @@ const LITTLE: f32 = 0.03;
 /// How far the line went in this place, and in whose talk.
 struct Stood(ThingId, f32);
 
-pub fn draw(doc: &mut Document, place: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
+pub fn draw(doc: &mut Document, place: NodeId, nova: &Nova, thing: ThingId) {
     let it = nova.desk.memory(thing);
     // Somebody else works here now and has not said its number: the line stays where it was, quiet, and goes on from there.
     let before = doc.state::<Stood>(place).filter(|was| was.0 == thing).map(|was| was.1);
@@ -25,16 +25,22 @@ pub fn draw(doc: &mut Document, place: NodeId, nova: &Nova, thing: ThingId) -> N
     let part = it.map(|it| it.part()).or(before).unwrap_or(0.0);
     let says = it.map(|it| format!("Context {:.0}%, {}", part * 100.0, words::context(&it)));
     let works = nova.desk.paper(thing).works;
+    // Before the first reading there are no marks, only the running light.
+    let hidden = part > 0.0 && part < LITTLE;
     let mut light = None;
-    let edge = ui!(retain doc, place =>
-        <div class="edge" class:edge-quiet={quiet} class:edge-full={part >= FULL && !quiet} class:edge-little={part < LITTLE} style:--part={part} role="img" title={says.clone()}
-            aria-label={says.unwrap_or_else(|| "Context: not known yet".into())}
-            // A press on it leaves the keyboard in the box.
-            on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}>
-            <i class="edge-free" retain="fragment"></i>
-            <i class="edge-used"></i>
-            if let Some(at) = it.and_then(|it| it.mark()) { <i class="edge-shortens" style:--at={at}></i> }
-            if works { <i ref={&mut light} class="edge-light"></i> }
+    ui!(retain doc, place =>
+        <div>
+            // When the marks are hidden, their opacity must not hide the system light.
+            <div class="edge" class:edge-quiet={quiet} class:edge-full={part >= FULL && !quiet} class:edge-little={part < LITTLE} class:edge-hidden={hidden} style:--part={part} role="img" title={says.clone()}
+                aria-label={says.unwrap_or_else(|| "Context: not known yet".into())}
+                // A press on it leaves the keyboard in the box.
+                on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}>
+                <i class="edge-free" retain="fragment"></i>
+                <i class="edge-used"></i>
+                if let Some(at) = it.and_then(|it| it.mark()) { <i class="edge-shortens" style:--at={at}></i> }
+                if works && !hidden { <i ref={&mut light} class="edge-light"></i> }
+            </div>
+            if works && hidden { <i ref={&mut light} class="edge-light"></i> }
         </div>
     );
     clock::shine(doc, light, Light::Line);
@@ -42,5 +48,4 @@ pub fn draw(doc: &mut Document, place: NodeId, nova: &Nova, thing: ThingId) -> N
         crate::signs::lent::offers(doc, light);
     }
     doc.set_state(place, Stood(thing, part));
-    edge
 }
