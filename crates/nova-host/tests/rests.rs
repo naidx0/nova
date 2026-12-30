@@ -4,9 +4,10 @@
 
 use crate::desk;
 
+use crate::terminal::pane::Pane;
 use desk::*;
 use nova_host::{LOOKED, Limits, Options};
-use nova_model::{Act, JobState, Kind, ThingId, Up, WorkspaceId, terminal};
+use nova_model::{Act, JobState, Kind, ThingId, Up, WorkspaceId, terminal as term};
 use std::{path::Path, sync::atomic::Ordering::SeqCst, time::Duration};
 use tokio::time::{pause, resume, sleep};
 
@@ -44,8 +45,8 @@ impl Rest {
         let shell = (!cfg!(windows)).then(|| "/bin/sh".to_owned());
         self.w.ok(Act::Make { id, workspace: self.space, kind: Kind::Terminal { shell }, name: None }).await;
         self.w.ok(Act::With { id, to: Some(self.session) }).await;
-        let size = terminal::Size { cols: 80, rows: 24 };
-        self.w.send(Up::Terminal { thing: id, up: terminal::TerminalUp::Open { size, front: true, pen: None } });
+        let size = term::Size { cols: 80, rows: 24 };
+        self.w.send(Up::Terminal { thing: id, up: term::TerminalUp::Open { size, front: true, pen: None } });
         self.w.until("its shell", |w| w.screens > 0).await;
         id
     }
@@ -103,4 +104,58 @@ async fn an_hour_beside_a_server_that_runs_has_few_looks_at_the_programs() {
     it.server().await;
     let looks = it.hour().await;
     assert!(looks <= 150, "{looks} looks in an hour in which nothing happened");
+}
+
+/// After an hour of rest the next look by itself may be a minute away. Whoever waits for a server hears of its end as before.
+#[tokio::test]
+async fn the_end_of_what_an_agent_left_is_told_at_once_also_after_a_long_rest() {
+    let mut it = Rest::new().await;
+    let port = it.server().await;
+    it.hour().await;
+    let runs = std::fs::read_to_string(it.folder.path().join("site/runs")).unwrap();
+    ends(runs.trim());
+    let began = std::time::Instant::now();
+    it.w.until("that it ended", |w| w.jobs.iter().all(|it| it.state != JobState::Runs)).await;
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?} until it was told that {port} ended", began.elapsed());
+}
+
+/// And one that is started in a terminal that rested for so long is there as soon as before.
+#[tokio::test]
+async fn a_server_started_in_a_terminal_that_rested_is_seen_at_once() {
+    let mut it = Rest::new().await;
+    let terminal = it.terminal().await;
+    it.hour().await;
+    let site = it.folder.path().join("site");
+    std::fs::create_dir(&site).unwrap();
+    std::fs::write(site.join("page.html"), "<title>Shop</title>").unwrap();
+    let mut pane = Pane::open(it.folder.path(), terminal);
+    pane.until("its screen", |it| it.copy.now.is_some()).await;
+    let began = std::time::Instant::now();
+    pane.write(&format!("{} pretend-server {} http\r", env!("CARGO_BIN_EXE_nova-host"), site.display()));
+    it.w.until("the server", |w| w.jobs.iter().any(|it| it.terminal == Some(terminal) && !it.ports.is_empty())).await;
+    assert!(began.elapsed() < Duration::from_secs(8), "{:?} until it was seen", began.elapsed());
+}
+
+/// With nobody there it looks seldom, so what a window gets first may be old.
+#[tokio::test]
+async fn a_window_that_comes_after_a_long_rest_sees_what_runs_now() {
+    let mut it = Rest::new().await;
+    it.server().await;
+    let there = std::mem::replace(&mut it.w, Window::open(it.folder.path()));
+    drop(there);
+    it.hour().await;
+    let was = LOOKED.load(SeqCst);
+    let mut w = Window::open(it.folder.path());
+    w.wait(1_500).await;
+    assert!(LOOKED.load(SeqCst) > was, "it has the list of up to a minute ago");
+}
+
+/// By its number, as anybody on this computer can.
+fn ends(program: &str) {
+    let done = if cfg!(windows) {
+        std::process::Command::new("taskkill").args(["/F", "/PID", program]).output()
+    } else {
+        std::process::Command::new("/bin/kill").args(["-9", program]).output()
+    };
+    assert!(done.unwrap().status.success(), "{program} was there");
 }
