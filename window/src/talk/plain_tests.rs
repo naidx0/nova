@@ -617,6 +617,24 @@ fn own_activity_comes_whole() {
     assert_eq!(seen[0].1, format!("Reading {SHORT}"));
 }
 
+/// Who comes back to its talk finds what it does there, and not half a second later.
+#[test]
+fn own_activity_is_there_when_one_opens_the_talk() {
+    let mut s = messenger();
+    s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
+    let nova = thing(&s);
+    s.say("read orders.csv\nhold\nsay Done.");
+    s.until("it reads", |s| s.says(".typing").contains(SHORT));
+    s.window.nova.act(|d| d.go(View::Control));
+    s.run(400.0);
+    assert!(s.all(".typing").is_empty());
+    s.window.nova.act(|d| d.go(View::Thing(nova)));
+    s.until("its talk", |s| s.says(".messenger .row-mine").contains("orders.csv"));
+    let came = s.now;
+    s.until("what it does", |s| s.says(".typing").contains(SHORT));
+    assert!(s.now - came < 50.0, "after {} ms", s.now - came);
+}
+
 /// Many short steps after each other: it does not stay behind for as long as they come.
 #[test]
 fn own_activity_keeps_up_with_many_short_steps() {
