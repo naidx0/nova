@@ -593,10 +593,10 @@ fn light(rgb: [u8; 3]) -> f32 {
 
 const COLOURS: &str = "background: linear-gradient(120deg, #f0a35a, #e2587a 35%, #6b67e8 70%, #3cc0c9)";
 
-/// The colours of a picture ran through it, and then it was solid.
+/// A card shows the colours of a picture while its quiet words remain legible.
 #[test]
 #[cfg(target_os = "macos")]
-fn a_card_is_clear_glass_of_one_tone_and_can_be_read_over_anything() {
+fn a_card_is_clear_glass_and_can_be_read_over_anything() {
     use super::Property;
     let mut s = Screen::new();
     s.window.nova.act(nova_desk::Desk::call_for_all_or_not);
@@ -610,12 +610,13 @@ fn a_card_is_clear_glass_of_one_tone_and_can_be_read_over_anything() {
     for it in &cards {
         assert!(s.window.ui.has_class(*it, "glass"), "of the family");
         assert!(
-            s.window.ui.node(*it).style().computed.color(Property::BackgroundColor).a() < 0.6,
+            s.window.ui.node(*it).style().computed.color(Property::BackgroundColor).a() < 0.05,
             "one sees through it"
         );
     }
     // The quietest words on glass.
-    let words = light([0xc9; 3]);
+    let quiet = s.window.ui.node(cards[0]).style().computed.var_color("--idle-on-glass").unwrap().to_rgba8().rgb();
+    let words = light(quiet.0);
     let mut middle = vec![];
     for (over, behind) in [("white", "background: #fff"), ("a picture", COLOURS), ("black", "background: #000")] {
         let talk = s.one(".talk");
@@ -638,7 +639,9 @@ fn a_card_is_clear_glass_of_one_tone_and_can_be_read_over_anything() {
             let (dark, bright) = (all().min().unwrap(), all().max().unwrap());
             println!("over {over}: {least:.2} to 1, from {dark} to {bright}");
             assert!(least >= 4.5, "over {over} its quietest words have {least}: {ground:?}");
-            assert!(bright - dark <= 24, "over {over} it is not one tone: {dark} to {bright}, {ground:?}");
+            // Text on the talk still shows even when its background is white. Measure colour within each pixel.
+            let colour = ground.iter().map(|it| it.iter().max().unwrap() - it.iter().min().unwrap()).max().unwrap();
+            assert_eq!(colour > 24, over == "a picture", "{over}: {colour}, {ground:?}");
             middle.push(bright);
         }
     }
