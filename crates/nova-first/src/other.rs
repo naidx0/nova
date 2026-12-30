@@ -22,6 +22,9 @@ pub fn less_motion(system: bool) -> bool {
 pub fn saves_power() -> bool {
     false
 }
+pub fn remote() -> bool {
+    false
+}
 pub struct Work;
 pub fn work() -> Work {
     Work

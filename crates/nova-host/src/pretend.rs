@@ -5,7 +5,7 @@
 //! form of a thought, as Claude Code does it), `type <count>` (that many words, 5 ms apart),
 //! `stream <seconds>` (an answer with a list, code and a table, in bursts as the real ones send it; `\n` in `say` is a new
 //! line too; `stream <seconds> <large, lines, letters, fours, sixes, once> <words, list, code, table>` sends in another way, and only that), `run <command>` (starts and goes on), `ran <command> => <what it
-//! said>` (the same one ends; `<command> ## <why>` says what it is for), `prints <command> => <all it said until now>` (one that runs), `behind <command> => <what it said>` (runs on after the turn, until it is stopped), `serve <command>` (really
+//! said>` (the same one ends; `<command> ## <why>` says what it is for), `prints <command> => <all it said until now>` (one that runs), `behind <command> => <what it said>` (runs on after the turn, until it is stopped), `overtime <minutes> <command>` (the clock of its program ends that one after so long), `serve <command>` (really
 //! starts it in the background, as an agent leaves a server behind), `holds <command>` (the same, but it ends with the agent's program), `read <a, b, c>` (those files, one after the other), `search <a, b>`, `plan <a, b, c>`, `ask <command>`,
 //! `edit <path> <words>` (writes that file, `\n` is a new line; `edit <path> <old> => <new>` changes words in it, and
 //! `edit <path> <= <file>` makes it what that one is),
@@ -1188,6 +1188,7 @@ impl Talk {
                 "run" | "ran" => self.call(rest, step == "run", times).await?,
                 "prints" => self.prints(rest).await?,
                 "behind" => self.behind(rest).await?,
+                "overtime" => self.overtime(rest).await?,
                 "serve" | "holds" => {
                     let env = self.tools.as_ref().map_or(vec![], |it| it.env.clone());
                     #[cfg(unix)]
@@ -1555,6 +1556,17 @@ impl Talk {
         let call =
             Call { tool: Tool::Run, target: command.into(), state: CallState::Running, out: more, ..Call::default() };
         self.tell(Event::Call { part: format!("ran-{at}"), call }).await
+    }
+
+    /// Its program ends one behind the turn by the clock, and says so to the session itself.
+    async fn overtime(&mut self, rest: &str) -> Result<(), End> {
+        let (minutes, command) = rest.split_once(' ').unwrap_or((rest, ""));
+        let Some(at) = self.goes_on.iter().position(|it| it.1.target == command) else { return Ok(()) };
+        let (part, call) = self.goes_on.remove(at);
+        let after = minutes.parse::<i64>().ok().map(|it| it * 60_000);
+        let result = nova_model::by_the_clock(after, "Claude Code");
+        self.tell(Event::Call { part, call: Call { state: CallState::CutOff, result, took: after, ..call } }).await?;
+        self.left().await
     }
 
     /// This command runs on behind the turn until somebody ends it.
