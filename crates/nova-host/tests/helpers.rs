@@ -607,7 +607,10 @@ async fn a_session_hears_that_the_clock_ended_its_command() {
     call(&p, "job", &Call { state: CallState::CutOff, result: result.into(), unheard: true, ..job }).await;
     p.tell(Event::Left(0, vec![])).await;
     let Tell::Say { key, text, .. } = p.hear().await else { panic!("nobody told it") };
-    assert!(text.starts_with("Your command was stopped after 10 hours by Grok Build's time limit."), "{text}");
+    assert!(
+        text.contains("\nYour command was stopped after 10 hours by Grok Build's time limit. It did not fail.\n"),
+        "{text}"
+    );
     p.tell(Event::Began(Some(key.clone()))).await;
     p.end(key, Why::Done).await;
     w.ended(thing, 2).await;

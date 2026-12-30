@@ -1351,14 +1351,24 @@ impl Speaks {
             desk.behind(id);
         } else {
             let (said, exit) = (text(&over["output"]), over["exit_code"].as_i64());
+            // It ends one behind the turn after ten hours, and one for which its model set a time after that.
+            let clock = exit.is_none() && ["max_runtime", "timeout"].contains(&text(&over["signal"]));
             let state = match exit {
-                _ if over["explicitly_killed"] == true => CallState::CutOff,
+                _ if over["explicitly_killed"] == true || clock => CallState::CutOff,
                 Some(0) => CallState::Done,
                 _ => CallState::Failed,
             };
             self.background.remove(id);
             let report_exit = exit.filter(|_| update["will_wake"] == false);
-            desk.call(id, Call { state, report_exit, result: words::ran(said, exit), out: words::said(said), ..call });
+            let result = if clock {
+                let at = |name: &str| over[name]["secs_since_epoch"].as_i64();
+                let took = at("end_time").zip(at("start_time")).map(|(end, start)| (end - start).max(0) * 1_000);
+                nova_model::by_the_clock(took.or_else(|| desk.since(id)), &self.label)
+            } else {
+                words::ran(said, exit)
+            };
+            let unheard = clock && update["will_wake"] != true;
+            desk.call(id, Call { state, report_exit, unheard, result, out: words::said(said), ..call });
         }
         desk.runs_on(&self.background);
     }
@@ -1915,7 +1925,7 @@ mod tests {
                 "end_time": {"secs_since_epoch": 1_798_480_774, "nanos_since_epoch": 0}, "explicitly_killed": false});
             hear("_x.ai/task_completed", json!({"task_snapshot": snapshot, "will_wake": wakes}));
             let call = |it: &Event| if let Event::Call { call, .. } = it { Some(call.clone()) } else { None };
-            let last = desk.told().iter().filter_map(call).last().expect("its call");
+            let last = desk.told().iter().filter_map(call).next_back().expect("its call");
             let state = if is.is_some() { CallState::CutOff } else { CallState::Failed };
             assert_eq!(last.state, state, "{signal}");
             assert_eq!(last.result.contains("time limit"), is.is_some(), "{}", last.result);

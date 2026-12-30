@@ -1327,14 +1327,22 @@ fn came(name: &str, input: &Value, result: &Value, failed: bool, desk: &Desk) ->
         _ => words::found(&said),
     };
     let saw = if !failed { words::saw(list(&result["content"]).iter()) } else { String::new() };
+    let clock = tool == Tool::Run && details["timedOut"] == true;
     let result = match tool {
+        Tool::Run if clock => {
+            nova_model::by_the_clock(details["timeoutSeconds"].as_f64().map(|it| (it * 1_000.0) as i64), LABEL)
+        }
         Tool::Run if !failed || exit.is_some() => words::ran(printed, exit),
         _ if failed => words::one_line(&words::plain(&said), 80),
         Tool::Read => words::lines(details["displayContent"]["text"].as_str().unwrap_or(&said)),
         Tool::Search => words::search(&details["matchCount"], &details["fileCount"]).unwrap_or_default(),
         _ => String::new(),
     };
-    let state = if failed { CallState::Failed } else { CallState::Done };
+    let state = match (clock, failed) {
+        (true, _) => CallState::CutOff,
+        (_, true) => CallState::Failed,
+        _ => CallState::Done,
+    };
     let changes = (tool == Tool::Write && !failed).then(|| changes(name, input, details)).flatten();
     Call { out, tool, target, why: why(input), result, state, changes, saw, ..Call::default() }
 }

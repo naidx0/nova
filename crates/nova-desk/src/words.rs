@@ -431,9 +431,10 @@ pub fn verb(tool: &Tool, state: CallState) -> &'static str {
     }
 }
 
-/// Who was set aside had been asked all the same.
+/// Who was set aside had been asked all the same, and what the clock ended had run.
 pub(crate) fn verb_of(call: &Call) -> &'static str {
-    verb(&call.tool, if call.result == ASIDE { CallState::Failed } else { call.state })
+    let began = call.result == ASIDE || call.is_by_the_clock();
+    verb(&call.tool, if began { CallState::Failed } else { call.state })
 }
 
 /// Neither of them names anything that it has in hand.

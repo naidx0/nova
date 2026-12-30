@@ -3774,6 +3774,10 @@ fn background_call(host: &Arc<Host>, live: &mut Live, thing: ThingId, part: &str
     let report = call.report_exit.filter(|_| matches!(call.state, CallState::Done | CallState::Failed));
     let text = report
         .map(|code| format!("Your command ended with exit code {code}."))
+        .or_else(|| {
+            let how = call.result.strip_prefix("Stopped").filter(|_| call.unheard && call.is_by_the_clock());
+            how.map(|how| format!("Your command was stopped{how}. It did not fail."))
+        })
         .or_else(|| unknown.then(|| "Your command ended. Exit status unknown.".to_owned()))
         .or_else(|| unseen.then(|| nova_model::COMMAND_UNSEEN.to_owned()))
         .map(|line| format!("{line}\n{}", crate::commands::named(&call.target)));
