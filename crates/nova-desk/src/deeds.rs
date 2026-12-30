@@ -160,6 +160,10 @@ enum Counts<'a> {
     Looked,
     Tool(&'a Tool),
     Command(For),
+    /// A command that did not come to its end, or not yet: it still runs.
+    Ended {
+        no: bool,
+    },
     /// It looked for something that is not there.
     Missed,
     Did(What),
@@ -173,7 +177,12 @@ impl<'a> Counts<'a> {
             Body::Call(call) if call.is_refused() => Self::Refused,
             Body::Call(_) if known.looks.is_some() => Self::Looked,
             Body::Call(call) => match call.tool {
-                Tool::Run => Self::Command(known.what),
+                Tool::Run => match call.state {
+                    _ if matches!(known.what, For::Script | For::Other) => Self::Command(known.what),
+                    CallState::Running => Self::Ended { no: false },
+                    CallState::CutOff => Self::Ended { no: true },
+                    _ => Self::Command(known.what),
+                },
                 Tool::Search => Self::Command(For::Search),
                 _ => Self::Tool(&call.tool),
             },
@@ -189,6 +198,7 @@ impl<'a> Counts<'a> {
             (Self::Tool(a), Self::Tool(b)) => words::is_same(a, b),
             (Self::Command(a), Self::Command(b)) => a == b,
             (Self::Did(a), Self::Did(b)) => a == b,
+            (Self::Ended { no: a }, Self::Ended { no: b }) => a == b,
             _ => false,
         }
     }
@@ -202,12 +212,13 @@ impl<'a> Counts<'a> {
             Self::Tool(Tool::Other(_)) => 2,
             Self::Command(For::Tests) => 3,
             Self::Command(For::Build) => 4,
-            Self::Tool(Tool::Write) => 5,
-            Self::Did(_) | Self::Missed => 6,
-            Self::Command(For::Search) => 7,
-            Self::Tool(_) => 8,
-            Self::Command(For::Packages) => 9,
-            Self::Command(For::Git) => 10,
+            Self::Ended { .. } => 5,
+            Self::Tool(Tool::Write) => 6,
+            Self::Did(_) | Self::Missed => 7,
+            Self::Command(For::Search) => 8,
+            Self::Tool(_) => 9,
+            Self::Command(For::Packages) => 10,
+            Self::Command(For::Git) => 11,
         })
     }
 
@@ -215,6 +226,8 @@ impl<'a> Counts<'a> {
         let n = all.len();
         match self {
             Self::Refused => format!("{} not allowed", words::many(n, "step", "steps")),
+            Self::Ended { no: true } => format!("{} {}", words::many(n, "step", "steps"), words::HALTED),
+            Self::Ended { no: false } => format!("{} still running", words::many(n, "step", "steps")),
             Self::Looked => {
                 let mut places: Vec<String> = vec![];
                 for it in all.iter().filter_map(|i| kept.get(i).into_owned().looks) {
@@ -373,6 +386,28 @@ mod tests {
         assert_eq!(says(&["46 passed, 2 failed"]), "2 failed");
         assert_eq!(says(&["46 passed, 2 failed", "48 passed, 0 failed"]), "48 passed", "the newest counts");
         assert_eq!(says(&["12 passed"]), "12 passed");
+    }
+
+    /// "Ran the tests" says that they came to an end.
+    #[test]
+    fn what_still_runs_or_was_stopped_is_not_said_as_done() {
+        let is = |target: &str, state| {
+            let mut it = ran(target);
+            if let Body::Call(call) = &mut it.body {
+                call.state = state;
+            }
+            it
+        };
+        for (all, says) in [
+            (&[("npm test", CallState::Running)][..], "1 step still running"),
+            (&[("npm test", CallState::CutOff)], "1 step stopped"),
+            (&[("npm test", CallState::Done), ("npm run build", CallState::CutOff)], "Ran the tests, 1 step stopped"),
+            (&[("ls", CallState::Done), ("npm test", CallState::Running)], "1 step still running and 1 more step"),
+            (&[("npm test", CallState::Failed)], "Ran the tests"),
+        ] {
+            let all: Vec<_> = all.iter().map(|it| is(it.0, it.1)).collect();
+            assert_eq!(quiet(&all.iter().collect::<Vec<_>>(), false).0, says);
+        }
     }
 
     #[test]

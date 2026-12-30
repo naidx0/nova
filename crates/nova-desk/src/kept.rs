@@ -3,12 +3,12 @@
 
 use crate::{
     chat,
-    command::{self, For},
+    command::{self, For, is_whole},
     deeds::{self, Now},
     story::{counted, failed},
     words,
 };
-use nova_model::{Body, Call, CallState, Item, ItemId, Tool};
+use nova_model::{Body, Call, CallState, Item, ItemId, Ms, Tool};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
@@ -22,6 +22,23 @@ enum Went {
     Nobody,
 }
 
+/// Where a command began. The shell of some agents stays where one before it went, and that of others does not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Stands {
+    /// It says so itself, or it is nothing to it.
+    There,
+    /// It went there first, from wherever it was: `cd shop && npm test`. Nothing: it stands where the one before it left it.
+    From(Option<u64>),
+}
+
+/// Whether the next command can begin somewhere else after this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Goes {
+    Nowhere,
+    To(u64),
+    Anywhere,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Known {
     /// What a command is for.
@@ -33,10 +50,21 @@ pub(crate) struct Known {
     /// What it is about: only a step with the same one can put it right. Nothing: nobody knows.
     aim: Option<u64>,
     went: Went,
+    stands: Stands,
+    goes: Goes,
+    began: Ms,
+    /// Only what began after that can put it right. Nothing: its program did not say how long it took.
+    ended: Option<Ms>,
     /// Its line while it is new.
     pub now: Option<Now>,
     /// "2 failed" or "14 passed", of one that is over.
     pub figure: Option<String>,
+}
+
+/// "2 files": of a patch of several Codex says only how many they were.
+pub(crate) fn is_a_number_of_files(call: &Call) -> bool {
+    let many = |it: &str| !it.is_empty() && it.bytes().all(|b| b.is_ascii_digit());
+    matches!(call.tool, Tool::Write | Tool::Read) && call.target.strip_suffix(" files").is_some_and(many)
 }
 
 fn hash(it: impl Hash) -> u64 {
@@ -55,8 +83,8 @@ impl Known {
         };
         let aim = match &item.body {
             // Without a word about what, two of them can be about two things.
-            Body::Call(call) if call.target.trim().is_empty() => None,
-            Body::Call(call) if call.tool == Tool::Run => Some(hash(("run", &read.does))),
+            Body::Call(call) if call.target.trim().is_empty() || is_a_number_of_files(call) => None,
+            Body::Call(call) if call.tool == Tool::Run => Some(hash(("run", &read.does, &call.at))),
             Body::Call(call) => Some(hash((format!("{:?}", call.tool), &call.target))),
             Body::Did(did) if did.name.trim().is_empty() && did.thing.is_none() => None,
             Body::Did(did) => {
@@ -67,8 +95,10 @@ impl Known {
         let went = match &item.body {
             _ if failed(item) => Went::Wrong,
             Body::Call(call) => match call.state {
-                CallState::Done if read.hides => Went::Nobody,
-                // A search that found nothing went well.
+                // What the words say counts all the same.
+                CallState::Done if read.hides && !passed(&call.result) => Went::Nobody,
+                // A search that found nothing went well. Of what it searched in, that says nothing.
+                CallState::Failed if read.hides && read.what != For::Search => Went::Nobody,
                 CallState::Done | CallState::Failed => Went::Well,
                 CallState::Running | CallState::CutOff | CallState::Refused => Went::Nobody,
             },
@@ -79,7 +109,28 @@ impl Known {
         let figure = |result: &str| {
             counted(result, words::FAILED).filter(|it| !it.starts_with("0 ")).or_else(|| counted(result, "passed"))
         };
+        let to = read.stands.as_deref();
+        let (mut stands, mut goes, mut ended) = (Stands::There, Goes::Nowhere, None);
+        if let Body::Call(call) = &item.body {
+            ended = call.took.map(|it| item.at + it);
+            // Whoever says beside each command where it ran begins each in the folder that it says.
+            if call.tool == Tool::Run && call.at.is_empty() {
+                if !to.is_some_and(is_whole) {
+                    stands = Stands::From(to.map(hash));
+                }
+                goes = match to {
+                    _ if call.is_refused() => Goes::Nowhere,
+                    _ if read.goes => Goes::Anywhere,
+                    Some(to) => Goes::To(hash(to)),
+                    None => Goes::Nowhere,
+                };
+            }
+        }
         Self {
+            stands,
+            goes,
+            began: item.at,
+            ended,
             figure: match &item.body {
                 Body::Call(call) if call.state == CallState::Done => figure(&call.result),
                 _ => None,
@@ -150,7 +201,7 @@ impl Kept {
     /// go through all of it.
     fn leaves(&self, new: &Known, was: Option<&Known>, wrong: &HashSet<ItemId>) -> bool {
         let same = |id: &ItemId| self.0.get(id).is_none_or(|it| it.aim == new.aim);
-        let says_nothing = was.is_none_or(|it| it.went == Went::Nobody);
+        let says_nothing = was.is_none_or(|it| it.went == Went::Nobody && it.goes == new.goes);
         match new.went {
             _ if !says_nothing => false,
             Went::Nobody => true,
@@ -161,18 +212,39 @@ impl Kept {
 
     /// What failed and was not put right by anything after it.
     pub(crate) fn still_wrong<'a>(&self, items: impl DoubleEndedIterator<Item = &'a Item>) -> HashSet<ItemId> {
-        let (mut well, mut wrong) = (HashSet::new(), HashSet::new());
+        // What went well further down, by where it began, and when the last of them did.
+        let mut well: HashMap<Stands, HashMap<u64, Ms>> = HashMap::new();
+        let mut wrong = HashSet::new();
         for item in items.rev().filter(|i| matches!(i.body, Body::Call(_) | Body::Did(_))) {
             let known = self.get(item);
-            match known.went {
-                Went::Well => well.extend(known.aim),
-                Went::Wrong if known.aim.is_some_and(|it| well.contains(&it)) => {}
-                Went::Wrong => _ = wrong.insert(item.id),
-                Went::Nobody => {}
+            match (known.went, known.aim) {
+                (Went::Well, Some(aim)) => {
+                    let last = well.entry(known.stands).or_default().entry(aim).or_insert(known.began);
+                    *last = known.began.max(*last);
+                }
+                (Went::Wrong, aim) => {
+                    let last = aim.and_then(|it| well.get(&known.stands)?.get(&it));
+                    if last.is_none_or(|last| known.ended.is_some_and(|it| *last < it)) {
+                        wrong.insert(item.id);
+                    }
+                }
+                _ => {}
+            }
+            // For what stands over this one, those under it began somewhere else.
+            match known.goes {
+                Goes::Nowhere => {}
+                Goes::To(to) => well.retain(|it, _| [Stands::There, Stands::From(Some(to))].contains(it)),
+                Goes::Anywhere => well.retain(|it, _| *it == Stands::There),
             }
         }
         wrong
     }
+}
+
+/// Some passed, and it speaks of none that failed.
+fn passed(result: &str) -> bool {
+    counted(result, "passed").is_some_and(|it| !it.starts_with("0 "))
+        && counted(result, words::FAILED).is_none_or(|it| it.starts_with("0 "))
 }
 
 /// How it went wrong, in its own words where they are short: "2 failed", "exit 2".

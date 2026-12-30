@@ -38,8 +38,9 @@ fn is_value(rest: &str) -> bool {
 }
 
 /// The parts of a command as a shell reads them. Nothing: something else runs within it, a file is written, a part of it runs on
-/// behind, a value comes from elsewhere, or a quote never ends.
-fn parts(command: &str) -> Option<Vec<(After, Pipe)>> {
+/// behind, a value comes from elsewhere, or a quote never ends. `plain`: as PowerShell and cmd do, for which "\\" is a letter like
+/// any other and ends no quote.
+fn parts_of(command: &str, plain: bool) -> Option<Vec<(After, Pipe)>> {
     let mut all: Vec<(After, Pipe)> = vec![(After::Well, vec![vec![]])];
     let (mut word, mut rest) = (None::<String>, command);
     while let Some(c) = rest.chars().next() {
@@ -51,7 +52,7 @@ fn parts(command: &str) -> Option<Vec<(After, Pipe)>> {
             }
             let into = |word: &mut Option<String>, it: &str| word.get_or_insert_default().push_str(it);
             match c {
-                '\\' => {
+                '\\' if !plain || rest.starts_with(['\n', '\r']) => {
                     let next = rest.chars().next()?;
                     rest = &rest[next.len_utf8()..];
                     if next != '\n' {
@@ -71,7 +72,7 @@ fn parts(command: &str) -> Option<Vec<(After, Pipe)>> {
                         match c {
                             '"' => break,
                             '`' => return None,
-                            '\\' if rest.starts_with(['$', '`', '"', '\\']) => {
+                            '\\' if !plain && rest.starts_with(['$', '`', '"', '\\']) => {
                                 into(&mut word, &rest[..1]);
                                 rest = &rest[1..];
                             }
@@ -633,6 +634,8 @@ fn of_program(name: &str, rest: &[String]) -> Option<Knows> {
         ("vite", "build") => knows(For::Build, any(&VITE, 1)?),
         ("docker", "build") => knows(For::Build, some(&DOCKER, 1)?),
         ("pytest", _) => knows(For::Tests, any(&PYTEST, 0)?),
+        // "mocha init" makes a page.
+        ("mocha", _) if words(&JS_TESTS, 0)?.first() == Some(&"init") => return None,
         ("jest" | "mocha", _) => knows(For::Tests, any(&JS_TESTS, 0)?),
         ("vitest", _) => {
             // "vitest list" only lists.
@@ -803,18 +806,36 @@ fn is_nothing(words: &[String]) -> bool {
 
 /// What it is for. All parts of it are for the same, or nobody can say it in a word.
 fn of(parts: &[(After, Pipe)]) -> For {
-    let one = |(_, pipe): &(After, Pipe)| {
+    let one = |(after, pipe): &(After, Pipe)| {
         let (first, more) = (&pipe[0], &pipe[1..]);
         // What takes what came out can do anything with it.
         match () {
             () if !more.iter().all(|it| shows(it)) => Some(For::Other),
             () if is_nothing(first) => None,
+            // Nobody knows whether it ran.
+            () if *after == After::Wrong => Some(For::Other),
             () => Some(program(first).and_then(|it| of_program(it.0, it.1)).map_or(For::Other, |it| it.what)),
         }
     };
     let mut all = parts.iter().filter_map(one);
     let first = all.next().unwrap_or(For::Other);
     if all.all(|it| it == first) { first } else { For::Other }
+}
+
+fn parts(command: &str) -> Option<Vec<(After, Pipe)>> {
+    parts_of(command, false)
+}
+
+/// The same, where every shell reads it so. Which one it was nobody says.
+fn named(command: &str, parts: &[(After, Pipe)]) -> For {
+    let what = of(parts);
+    let other = || parts_of(command, true).map_or(For::Other, |it| of(&it));
+    if !command.contains('\\') || other() == what { what } else { For::Other }
+}
+
+/// It goes to another folder, in which its shell may stay.
+fn goes(words: &[String]) -> bool {
+    ["cd", "chdir", "pushd", "popd", "sl", "Set-Location", "Push-Location", "Pop-Location"].contains(&&*words[0])
 }
 
 /// Its words without those that only change what is printed.
@@ -854,11 +875,31 @@ pub(crate) struct Read {
     pub does: String,
     /// How it ended does not say whether all of it went well: `npm test | tail`.
     pub hides: bool,
+    /// Where it stands before it does anything, when it says so: `cd shop && npm test`.
+    pub stands: Option<String>,
+    /// It goes to other places than that, or nobody knows where it goes.
+    pub goes: bool,
+}
+
+/// One that starts at the top: every shell gets there from anywhere.
+pub(crate) fn is_whole(folder: &str) -> bool {
+    folder.starts_with(['/', '~', '\\']) || folder.as_bytes().get(1) == Some(&b':')
 }
 
 pub(crate) fn read(command: &str) -> Read {
     let Some(parts) = parts(command) else {
-        return Read { what: For::Other, does: command.trim().into(), hides: command.contains(['|', ';', '\n', '&']) };
+        let command = command.trim();
+        // What is between "(" and ")" goes there alone.
+        let alone =
+            command.strip_prefix('(').and_then(|it| it.strip_suffix(')')).is_some_and(|it| !it.contains(['(', ')']));
+        let word = |it: &str| goes(&[it.to_owned()]);
+        return Read {
+            what: For::Other,
+            does: command.into(),
+            hides: command.contains(['|', ';', '\n', '&']),
+            stands: None,
+            goes: !alone && command.split(|c: char| c.is_whitespace() || ";&|(){}".contains(c)).any(word),
+        };
     };
     let mut does = String::new();
     for (after, pipe) in &parts {
@@ -876,16 +917,34 @@ pub(crate) fn read(command: &str) -> Read {
         }
     }
     let hides = parts.iter().any(|it| it.1.len() > 1) || parts.iter().skip(1).any(|it| it.0 != After::Well);
-    Read { what: of(&parts), does, hides }
+    // In a pipe each part has a shell of its own.
+    let moves = |it: &(After, Pipe)| it.1.len() == 1 && goes(&it.1[0]);
+    let first = parts.iter().position(|it| !is_nothing(&it.1[0]) || moves(it)).filter(|at| moves(&parts[*at]));
+    let stands = first.and_then(|at| match &parts[at].1[0][..] {
+        [cd, to] if cd == "cd" && to != "-" => Some(to.clone()),
+        _ => None,
+    });
+    let many = parts.iter().filter(|it| moves(it)).count();
+    Read { what: named(command, &parts), does, hides, goes: many > usize::from(stands.is_some()), stands }
 }
 
-/// Where it ends with 1 that says only that there was nothing to find: all that could end so searches.
+/// Where it ends with 1 that says only that there was nothing to find: whatever could end so searches. How a pipe ends is how
+/// its last part does.
 pub(crate) fn only_searches(command: &str) -> bool {
     let Some(parts) = parts(command) else { return false };
+    let Some((last, before)) = parts.split_last() else { return false };
     // What goes somewhere can fail with 1 as well, and says so. Unless its words go nowhere.
     let goes = parts.iter().any(|it| it.1[0][0] == "cd") && command.contains("/dev/null");
     let sets = parts.iter().any(|it| is_nothing(&it.1[0]) && it.1[0][0] != "cd" && it.1[0][0] != "echo");
-    of(&parts) == For::Search && !goes && !sets
+    let searches = |pipe: &Pipe| {
+        let last = pipe.last().and_then(|it| program(it)).and_then(|it| of_program(it.0, it.1));
+        last.is_some_and(|it| it.what == For::Search)
+    };
+    // Those without which it did not begin: one of them can be what ended so.
+    let from = parts.iter().rposition(|it| it.0 != After::Well).unwrap_or(0);
+    let sure = before.iter().skip(from).all(|it| searches(&it.1) || it.1.len() == 1 && is_nothing(&it.1[0]));
+    let all = of(&parts) == For::Search || searches(&last.1) && sure;
+    all && !goes && !sets && named(command, &parts) == of(&parts)
 }
 
 #[cfg(test)]
@@ -935,6 +994,9 @@ mod tests {
                     "npm test &> /dev/null",
                     "npm test |\n  tail -5",
                     "npm \\\n  test",
+                    "npx mocha src/init.js",
+                    "npm test || true",
+                    "npm test || echo 'some failed'",
                 ][..],
             ),
             (
@@ -987,6 +1049,8 @@ mod tests {
                     "cd shop && rg -l old | wc -l",
                     "rg old | sed 's/a/b/g'",
                     "grep -A3 old a.ts",
+                    "rg \"say \\\"hi\\\"\" src",
+                    "rg old src\\till",
                 ],
             ),
             (For::Script, &["node a.mjs --list", "npm run deploy", "npm run test:reset-db", "bash a.sh"]),
@@ -1062,6 +1126,15 @@ mod tests {
                     "./npm test",
                     "tools/git status",
                     "bash -n a.sh",
+                    // Only one shell of the two takes `\"` for a quote within a text.
+                    "rg \"a\\\"; rm -rf dist; echo \\\"b\" src",
+                    "rg a\\;rm b",
+                    "npx mocha init shop",
+                    "mocha --config a.json init shop",
+                    // It ran only if the first failed.
+                    "npm run lint || npm test",
+                    "true || npm test",
+                    "npm test || npm test",
                     "npm test |",
                     "npm test '",
                     "env -i npm test",

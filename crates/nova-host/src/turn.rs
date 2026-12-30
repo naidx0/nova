@@ -3403,7 +3403,7 @@ fn take(w: &mut Write, item: Option<ItemId>, sent: Sent) -> Result<()> {
 
 /// As much of a call as is kept.
 pub fn clipped(mut call: Call) -> Call {
-    call.at.clear();
+    call.at = if call.tool == Tool::Run { words::clip(&call.at, nova_model::TARGET) } else { String::new() };
     call.target = words::clip(&call.target, nova_model::TARGET);
     call.result = words::clip(&call.result, RESULT);
     call.out = words::clip(&call.out, OUT);
@@ -3528,6 +3528,18 @@ mod tests {
     use super::*;
     use nova_model::WorkspaceId;
     use nova_store::Store;
+
+    /// Whether two commands are the same is read from it. Which file was changed first says nothing more.
+    #[test]
+    fn the_folder_that_a_program_says_beside_a_command_is_written_down() {
+        let kept = |tool| {
+            let call = clipped(Call { tool, target: "npm test".into(), at: "/work/shop".into(), ..Call::default() });
+            let words = serde_json::to_string(&Body::Call(call)).unwrap();
+            let Body::Call(call) = serde_json::from_str(&words).unwrap() else { panic!("{words}") };
+            call.at
+        };
+        assert_eq!((kept(Tool::Run).as_str(), kept(Tool::Write).as_str()), ("/work/shop", ""));
+    }
 
     /// Someone sets the clock back while an agent thinks.
     #[test]

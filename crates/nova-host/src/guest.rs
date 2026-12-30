@@ -284,6 +284,7 @@ impl Guest {
                 // What a command printed can hold anything. That it ran is enough.
                 Body::Call(call) => {
                     call.out.clear();
+                    call.at.clear();
                     call.picture = None;
                     if matches!(call.state, nova_model::CallState::Running | nova_model::CallState::CutOff) {
                         call.result.clear();
@@ -397,6 +398,7 @@ mod tests {
                 target: "build".into(),
                 result: "private output".into(),
                 out: "private detail".into(),
+                at: "/home/me/secret".into(),
                 state,
                 took: None,
                 ..Call::default()
@@ -405,7 +407,7 @@ mod tests {
                 Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body: Body::Call(call) };
             let (_, items) = guest.items(vec![item]);
             assert!(
-                matches!(&items[0].body, Body::Call(call) if call.target == "build" && call.result.is_empty() && call.out.is_empty())
+                matches!(&items[0].body, Body::Call(call) if call.target == "build" && (&*call.result, &*call.out, &*call.at) == ("", "", ""))
             );
         }
     }

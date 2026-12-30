@@ -1948,7 +1948,8 @@ impl Desk {
     /// The first session that is settled of those that it helps.
     pub(crate) fn helped_one_settled(&self, it: &Thing) -> Option<ThingId> {
         let away = |id: &ThingId| self.thing(*id).is_some_and(|it| it.settled && it.mark != Mark::Asks);
-        self.above(it).find(away)
+        // A page is no session.
+        self.above(it).take_while(|id| self.thing(*id).is_some_and(Thing::is_thread)).find(away)
     }
 
     /// Whom it helps, and whom that one helps.
@@ -3653,6 +3654,16 @@ impl Desk {
             self.show(Show::Tabs);
         }
         self.hears_now();
+        // What failed further up in the newest turn is looked for, one page after the other.
+        let sight: Vec<_> = self.in_sight().into_iter().filter_map(View::thing).collect();
+        let mut cut = vec![];
+        for chat in &mut self.chats {
+            if chat.loaded() && !chat.coming() && !chat.paging && sight.contains(&chat.thing) && chat.misses() {
+                chat.sought = chat.from();
+                cut.push(chat.thing);
+            }
+        }
+        cut.into_iter().for_each(|it| self.scrolled_up(it));
         for chat in &mut self.chats {
             let thing = chat.thing;
             let splices = chat.splices();

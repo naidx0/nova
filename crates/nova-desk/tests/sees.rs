@@ -2416,7 +2416,7 @@ fn an_opened_turn_is_told_by_its_chapters() {
         "2 pay.ts +42 -9",
         "1x Try it on a phone: 1 failed",
         "1 Run all tests: 14 passed",
-        "2 Ran the tests, built it",
+        "2 Ran the tests, 1 step stopped",
         "0 Done.",
     ];
     assert_eq!(told(&w), chapters);
@@ -4374,9 +4374,13 @@ fn what_streams_far_above_is_right_when_i_scroll_there() {
     let t = w.all[0].thread(space, "Long");
     w.all[0].add(t, Body::Words { text: "One".into(), done: false });
     for n in 0..9 {
+        // Of the newest turn all is asked for, however far up it begins.
+        if n == 6 {
+            w.all[0].add(t, Body::Ended(Ended::default()));
+        }
         w.all[0].add(t, Body::Words { text: format!("Line {n}"), done: true });
     }
-    w.all[0].page = 3;
+    w.all[0].page = 4;
     w.rest();
     w.app.desk.go(View::Thing(t));
     w.rest();
@@ -14292,4 +14296,349 @@ fn renaming_a_folder_alone_does_not_make_a_group() {
     w.app.desk.close_project(shop, true);
     w.rest();
     assert!(w.app.desk.own_groups().is_empty(), "{:?}", left(&w));
+}
+
+/// A step that is over, as `of` was called and with what its program said.
+fn went(w: &mut Works, tool: Tool, of: &str, state: CallState, result: &str) {
+    let mut it = w.add(runs(tool, of));
+    if let Body::Call(call) = &mut it.body {
+        (call.state, call.result) = (state, result.into());
+    }
+    w.0.all[0].write(vec![], vec![it]);
+    w.0.rest();
+}
+
+/// The turn is over, and one sees it shut.
+fn shut(w: &mut Works, why: Why) {
+    w.add(Body::Ended(Ended { why, took: 9_000, ..Ended::default() }));
+    w.0.app.desk.stand(w.1, u64::MAX);
+    w.0.act();
+}
+
+/// The same talk in a window that opens later.
+fn later(w: &mut Works) {
+    w.0.app = App::new(1, 1);
+    w.0.rest();
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.rest();
+}
+
+/// A helper, and a service that did not say about what, failed as much as anything else.
+#[test]
+fn a_part_of_a_turn_says_that_a_helper_or_a_service_failed_in_it() {
+    for (tool, of) in [(Tool::Agent, "Check the till"), (Tool::Other("mcp__linear__create_issue".into()), "")] {
+        let mut w = Works::new();
+        w.says("I send somebody to the till.");
+        went(&mut w, tool.clone(), of, CallState::Failed, "");
+        went(&mut w, Tool::Read, "a.ts", CallState::Done, "");
+        for n in 0..6 {
+            w.says(&format!("Now I change part {n}."));
+            w.add(call(Tool::Write, &format!("{n}.ts"), changed(4, 1)));
+        }
+        w.says("All is well.");
+        shut(&mut w, Why::Done);
+        assert!(!reds(&w.0, w.1).is_empty(), "shut: {:?}", w.sees());
+        w.press(0);
+        assert_eq!(reds(&w.0, w.1), ["Send somebody to the till: 1 failed"], "{tool:?}: {:#?}", w.sees());
+    }
+}
+
+/// Codex says of a patch only how many files it was.
+#[test]
+fn a_change_of_so_many_files_puts_no_other_one_right() {
+    let mut w = Works::new();
+    went(&mut w, Tool::Write, "2 files", CallState::Failed, "");
+    went(&mut w, Tool::Write, "2 files", CallState::Done, "");
+    assert!(!reds(&w.0, w.1).is_empty(), "{:?}", w.sees());
+    let mut w = Works::new();
+    went(&mut w, Tool::Write, "a/index.ts", CallState::Failed, "");
+    went(&mut w, Tool::Write, "b/index.ts", CallState::Done, "");
+    assert!(!reds(&w.0, w.1).is_empty(), "{:?}", w.sees());
+    went(&mut w, Tool::Write, "a/index.ts", CallState::Done, "");
+    assert!(reds(&w.0, w.1).is_empty(), "{:?}", w.sees());
+}
+
+/// The shell of some agents stays where it went, and that of others does not. So a command is the same only where nothing went
+/// anywhere between the two, or where it says itself in which folder it runs.
+#[test]
+fn a_command_in_another_folder_puts_nothing_right() {
+    for (all, wrong) in [
+        (&["cd shop", "!npm test", "cd ../till", "npm test"][..], true),
+        (&["!npm test", "cd shop && ls", "npm test"], true),
+        (&["!npm test", "pushd shop", "npm test"], true),
+        (&["!npm test", "ls; cd $OTHER", "npm test"], true),
+        (&["!npm test", "(cd shop && ls)", "npm test"], false),
+        (&["!npm test", "git -C shop status", "npm test"], false),
+        (&["!cd shop && npm test", "cd shop && npm test"], false),
+        // Each of its commands begins in the folder of the session.
+        (&["!cd shop && npm test", "cd shop && ls", "cd shop && npm test"], false),
+        (&["!cd shop && npm test", "cd till && ls", "cd shop && npm test"], true),
+        (&["!cd /w/shop && npm test", "cd /w/till && ls", "cd /w/shop && npm test"], false),
+        (&["!cd /w/shop && npm test", "cd /w/till && npm test"], true),
+    ] {
+        let mut w = Works::new();
+        for it in all {
+            let (state, result) =
+                if it.starts_with('!') { (CallState::Failed, "2 failed") } else { (CallState::Done, "5 passed") };
+            went(&mut w, Tool::Run, it.trim_start_matches('!'), state, result);
+        }
+        assert_eq!(!reds(&w.0, w.1).is_empty(), wrong, "{all:?}: {:?}", w.sees());
+    }
+}
+
+/// Codex says beside each command in which folder it ran.
+#[test]
+fn the_folder_that_a_program_says_beside_its_command_counts() {
+    for (one, two, wrong) in [("/w/shop", "/w/till", true), ("/w/shop", "/w/shop", false)] {
+        let mut w = Works::new();
+        for (at, state) in [(one, CallState::Failed), (two, CallState::Done)] {
+            let mut it = runs(Tool::Run, "npm test");
+            if let Body::Call(call) = &mut it {
+                (call.at, call.state) = (at.into(), state);
+            }
+            w.add(it);
+            // It says itself where it is, so what went elsewhere meanwhile is nothing to it.
+            went(&mut w, Tool::Run, "cd /w/till", CallState::Done, "");
+        }
+        assert_eq!(!reds(&w.0, w.1).is_empty(), wrong, "{one} {two}: {:?}", w.sees());
+    }
+}
+
+/// Two of one name were sent at the same time. The second one did not begin because the first one had failed.
+#[test]
+fn of_two_at_once_the_one_that_failed_stays_wrong() {
+    let mut w = Works::new();
+    let ends = |w: &mut Works, of: &Item, state: CallState| {
+        let mut it = of.clone();
+        if let Body::Call(call) = &mut it.body {
+            (call.state, call.took) = (state, Some(w.0.all[0].now - of.at));
+        }
+        w.0.all[0].write(vec![], vec![it]);
+        w.0.rest();
+    };
+    let (one, two) = (w.add(runs(Tool::Agent, "Review the change")), w.add(runs(Tool::Agent, "Review the change")));
+    w.0.all[0].now += 1_000;
+    ends(&mut w, &one, CallState::Failed);
+    w.0.all[0].now += 1_000;
+    ends(&mut w, &two, CallState::Done);
+    w.says("That is all.");
+    shut(&mut w, Why::Done);
+    assert!(!reds(&w.0, w.1).is_empty(), "{:?}", w.sees());
+    // One that was sent again for it does.
+    let mut w = Works::new();
+    let one = w.add(runs(Tool::Agent, "Review the change"));
+    ends(&mut w, &one, CallState::Failed);
+    let two = w.add(runs(Tool::Agent, "Review the change"));
+    ends(&mut w, &two, CallState::Done);
+    w.says("That is all.");
+    shut(&mut w, Why::Done);
+    assert!(reds(&w.0, w.1).is_empty(), "{:?}", w.sees());
+}
+
+/// A pipe hides how the tests ended, and not what they said.
+#[test]
+fn what_the_tests_say_counts_through_a_pipe() {
+    let log = "cargo test -p till > /tmp/a.log 2>&1; tail -5 /tmp/a.log";
+    for (bad, well) in [
+        ("npm test 2>&1 | tail -20", "npm test 2>&1 | tail -20"),
+        ("npm test 2>&1 | tail -20", "npm test"),
+        ("npm test", "npm test 2>&1 | tail -20"),
+        ("cd /w/shop && npm test", "cd /w/shop && npm test 2>&1 | tail -5"),
+        (log, log),
+    ] {
+        let after = |says: &str| {
+            let mut w = Works::new();
+            went(&mut w, Tool::Run, bad, CallState::Done, "2 failed, 46 passed");
+            assert!(!reds(&w.0, w.1).is_empty(), "{bad}");
+            went(&mut w, Tool::Run, well, CallState::Done, says);
+            w.says("All 48 pass.");
+            shut(&mut w, Why::Done);
+            reds(&w.0, w.1)
+        };
+        assert_eq!(after("48 passed"), [""; 0], "{bad} / {well}");
+        assert_eq!(after("48 passed, 0 failed"), [""; 0], "{bad} / {well}");
+        assert_ne!(after("1 failed, 47 passed"), [""; 0], "{bad} / {well}");
+        // That it ended well says nothing there, and neither do no tests at all.
+        assert_eq!(after("").is_empty(), !well.contains(['|', ';']), "{bad} / {well}");
+        assert_eq!(after("0 passed").is_empty(), !well.contains(['|', ';']), "{bad} / {well}");
+    }
+}
+
+/// How a pipe ends is how its last part does, and one that searches ends with 1 when there is nothing to find.
+#[test]
+fn a_look_for_errors_in_a_build_that_finds_none_is_no_failure() {
+    for (of, wrong) in [
+        ("npm run build 2>&1 | grep -i error", false),
+        ("cd shop && npm run build 2>&1 | grep -i error", false),
+        ("npm run lint; npm run build 2>&1 | grep -i error", false),
+        // Here it can be the first one that failed.
+        ("npm run lint > /dev/null && npm run build 2>&1 | grep -i error", true),
+        ("set -o pipefail; npm run build 2>&1 | grep -i error", true),
+        ("npm run build 2>&1 | grep -i error | xargs rm", true),
+        ("npm run build 2>&1", true),
+    ] {
+        let mut w = Works::new();
+        went(&mut w, Tool::Run, of, CallState::Failed, "exit 1");
+        w.says("It builds without an error.");
+        shut(&mut w, Why::Done);
+        assert_eq!(!reds(&w.0, w.1).is_empty(), wrong, "{of}: {:?}", w.sees());
+    }
+    // It says nothing of how the build went.
+    let mut w = Works::new();
+    went(&mut w, Tool::Run, "npm run build 2>&1 | grep -i error", CallState::Failed, "exit 2");
+    went(&mut w, Tool::Run, "npm run build 2>&1 | grep -i error", CallState::Failed, "exit 1");
+    assert!(!reds(&w.0, w.1).is_empty(), "{:?}", w.sees());
+}
+
+/// A window gets the end of a talk. What failed further up in its newest turn is asked for, one page after the other.
+#[test]
+fn a_failure_far_up_in_the_newest_turn_is_seen_by_a_window_that_opens_later() {
+    for over in [true, false] {
+        let mut w = Works::new();
+        went(&mut w, Tool::Run, "npm run deploy", CallState::Failed, "exit 2");
+        let Works(world, t, run) = &mut w;
+        for n in 0..900 {
+            let item = world.all[0].item(*t, *run, call(Tool::Read, &format!("{n}.ts"), None));
+            world.all[0].write(vec![], vec![item]);
+        }
+        w.0.rest();
+        if over {
+            w.says("All is well.");
+            shut(&mut w, Why::Done);
+        }
+        let (sees, red) = (w.sees(), reds(&w.0, w.1));
+        assert!(!red.is_empty(), "{sees:?}");
+        later(&mut w);
+        if over {
+            w.0.app.desk.stand(w.1, u64::MAX);
+            w.0.act();
+        }
+        assert_eq!((w.sees(), reds(&w.0, w.1)), (sees, red), "over: {over}");
+    }
+}
+
+/// Past so many steps nobody asks for more, and then the line says that there is more. The turn before is not asked for.
+#[test]
+fn a_line_says_when_there_is_more_than_it_knows_of() {
+    let mut w = Works::new();
+    let more = |w: &mut Works, many: usize| {
+        let Works(world, t, run) = w;
+        for n in 0..many {
+            let item = world.all[0].item(*t, *run, call(Tool::Read, &format!("{n}.ts"), None));
+            world.all[0].write(vec![], vec![item]);
+        }
+        world.rest();
+    };
+    more(&mut w, 300);
+    w.says("That was the first.");
+    shut(&mut w, Why::Done);
+    more(&mut w, 150);
+    w.says("That was the second.");
+    shut(&mut w, Why::Done);
+    later(&mut w);
+    w.0.app.desk.stand(w.1, u64::MAX);
+    w.0.act();
+    let last = |w: &Works| w.sees().into_iter().rfind(|it| it.contains("Read ")).unwrap();
+    assert!(last(&w).contains("Read 150 files\"") && w.0.app.desk.around(w.1).older, "{:?}", w.sees());
+    // Nobody looks at it meanwhile.
+    w.0.app = App::new(1, 1);
+    more(&mut w, 2_200);
+    w.says("All is well.");
+    shut(&mut w, Why::Done);
+    later(&mut w);
+    for shut in [false, true] {
+        if shut {
+            w.0.app.desk.stand(w.1, u64::MAX);
+            w.0.act();
+        }
+        let line = last(&w);
+        let many = line.split("Read ").nth(1).and_then(|it| it.split(' ').next()?.parse::<usize>().ok()).unwrap();
+        assert!((1_000..=2_000).contains(&many) && line.contains(" files, and more before"), "{line}");
+    }
+}
+
+/// "Ran the tests" would say that they came to an end.
+#[test]
+fn what_was_stopped_or_still_runs_is_not_said_as_done() {
+    let mut w = Works::new();
+    w.says("I test it.");
+    let mut it = w.add(runs(Tool::Run, "npm test"));
+    w.says("They run on.");
+    assert!(!w.sees().concat().contains("Ran the tests"), "{:?}", w.sees());
+    if let Body::Call(call) = &mut it.body {
+        (call.state, call.result) = (CallState::CutOff, nova_model::STOPPED.into());
+    }
+    w.0.all[0].write(vec![], vec![it]);
+    w.0.rest();
+    w.add(Body::Ended(Ended { why: Why::Stopped, took: 9_000, ..Ended::default() }));
+    assert!(w.sees().concat().contains("1 step stopped"), "{:?}", w.sees());
+    // Beside others that came to an end.
+    let mut w = Works::new();
+    went(&mut w, Tool::Run, "npm test", CallState::Done, "");
+    went(&mut w, Tool::Run, "npm test", CallState::CutOff, nova_model::STOPPED);
+    went(&mut w, Tool::Run, "npm run build", CallState::CutOff, "");
+    w.says("That is all.");
+    let all = w.sees().concat();
+    assert!(all.contains("Ran the tests") && all.contains("2 steps stopped"), "{all}");
+    assert!(!all.contains("2 times") && !all.contains("uilt it"), "{all}");
+}
+
+/// One need not wait for the other to hear that the first one failed.
+#[test]
+fn while_one_helper_works_the_line_says_that_another_failed() {
+    let mut w = Works::new();
+    let one = w.add(runs(Tool::Agent, "Check the till"));
+    let two = w.add(runs(Tool::Agent, "Check the shop"));
+    assert_eq!(w.sees(), ["> Sent helpers"]);
+    w.ends(&one, CallState::Failed);
+    assert_eq!(w.sees(), ["> Sent helpers, 1 failed"]);
+    // The same one was sent again, and that went well.
+    let again = w.add(runs(Tool::Agent, "Check the till"));
+    w.ends(&again, CallState::Done);
+    assert_eq!(w.sees(), ["> Sent helpers"]);
+    w.ends(&two, CallState::Done);
+}
+
+/// What runs on behind can fail when its turn is long over.
+#[test]
+fn what_ran_on_behind_and_fails_after_its_turn_is_red() {
+    let mut w = Works::new();
+    w.says("I build it.");
+    let build = Call {
+        tool: Tool::Run,
+        target: "npm run build".into(),
+        state: CallState::Running,
+        behind: true,
+        ..Call::default()
+    };
+    let mut it = w.add(Body::Call(build));
+    went(&mut w, Tool::Read, "a.ts", CallState::Done, "");
+    w.says("It goes on behind.");
+    shut(&mut w, Why::Done);
+    assert!(reds(&w.0, w.1).is_empty(), "{:?}", w.sees());
+    if let Body::Call(call) = &mut it.body {
+        (call.state, call.result) = (CallState::Failed, "exit 2".into());
+    }
+    w.0.all[0].write(vec![], vec![it]);
+    w.0.rest();
+    let (sees, red) = (w.sees(), reds(&w.0, w.1));
+    assert!(!red.is_empty(), "{sees:?}");
+    later(&mut w);
+    w.0.app.desk.stand(w.1, u64::MAX);
+    w.0.act();
+    assert_eq!((w.sees(), reds(&w.0, w.1)), (sees, red), "a window that opens later");
+}
+
+/// It helps no page, so it is not put away with one that was closed. It stood in no list at all.
+#[test]
+fn a_session_that_a_closed_page_began_is_in_the_list() {
+    let mut w = World::new(1);
+    let space = w.all[0].spaces()[0];
+    let (page, session) = (w.all[0].thread(space, "Fruit"), w.all[0].thread(space, "Pick some"));
+    w.all[0].change(page, |t| {
+        (t.kind, t.settled) = (Kind::Page { url: "https://fruit.invalid".into(), profile: Profile::Mine }, true);
+    });
+    w.all[0].change(session, |t| t.from = Some(page));
+    w.rest();
+    assert!(w.app.desk.threads().contains(&session), "{:?} {:?}", w.app.desk.threads(), w.app.desk.settled());
 }
