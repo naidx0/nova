@@ -330,3 +330,21 @@ fn the_talk_has_the_name_and_nothing_of_how_it_was_handed_over() {
         "how full the one before was is not the number of this one"
     );
 }
+
+/// What runs comes to its end first, and the box says what it waits for.
+#[test]
+fn a_switch_that_waits_for_a_tool_says_so_until_that_is_through() {
+    let mut w = World::new();
+    let call = |state| Body::Call(Call { tool: Tool::Run, target: "npm test".into(), state, ..Call::default() });
+    let waits = |w: &World| w.app.desk.swap(w.talk).map(|it| (it.goes, it.waits));
+    let item = w.all[0].add(w.talk, call(CallState::Running));
+    w.rest();
+    w.app.desk.pick(w.talk, of("codex", "sol", "high"));
+    assert_eq!(waits(&w), Some((false, false)), "nobody pressed yet");
+    w.app.desk.switch_now(w.talk);
+    assert_eq!(waits(&w), Some((true, true)));
+    let done = Item { id: item, ..w.all[0].item(w.talk, None, call(CallState::Done)) };
+    w.all[0].write(vec![], vec![done]);
+    w.rest();
+    assert_eq!(waits(&w), Some((true, false)));
+}

@@ -30,6 +30,8 @@ pub struct Swap {
     pub accounts: Option<(String, String)>,
     /// The person pressed, and the one at work comes to its end.
     pub goes: bool,
+    /// A tool still runs, and that comes to its end first.
+    pub waits: bool,
 }
 
 impl Desk {
@@ -72,6 +74,7 @@ impl Desk {
             same,
             accounts,
             goes: self.hands_over(thing),
+            waits: false,
         })
     }
 
