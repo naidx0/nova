@@ -86,3 +86,23 @@ test('invalid storage does not block a new draft', () => {
     assert.equal(tab(disk).state().rows['B-41'].saved, true)
   }
 })
+
+test('a tab that recovers first keeps its drafts when a stale tab writes', () => {
+  const disk = store()
+  disk.value = '{'
+  const a = tab(disk)
+  const b = tab(disk)
+  a.click('job1','rateCoast','findingConflict','deskSlate','save','send')
+  b.click('job0','rateRelay','findingSupported','deskBirch','save')
+  const reopened = tab(disk).state()
+  assert.equal(reopened.sends, 1)
+  assert.equal(reopened.rows['L-72'].saved, true)
+  assert.equal(reopened.rows['B-41'].saved, true)
+})
+
+test('reopening returns to the last edited job', () => {
+  const disk = store()
+  const a = tab(disk)
+  a.click('job2','rateSummit','findingUnknown','deskPine','save')
+  assert.equal(tab(disk).state().selected, 2)
+})
