@@ -17,7 +17,7 @@ fn weak(seed: u64) -> Net {
 }
 
 /// So many sessions as they are after weeks, each with a `rev` of its own. The last one holds a talk.
-fn fill(folder: &Path, sessions: usize) -> Vec<ThingId> {
+pub fn fill(folder: &Path, sessions: usize) -> Vec<ThingId> {
     let mut store = Store::open(&folder.join("nova.db")).expect("store");
     let space = WorkspaceId::new();
     store.write(Keep::Soon, |w| w.put_workspace(Workspace::new(space, "Work".into(), None, 1))).expect("a project");
