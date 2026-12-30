@@ -79,4 +79,15 @@ impl Pages {
     pub fn extensions_off(&self, _: HashMap<String, Vec<String>>) { unimplemented!() }
     pub fn forget_extension(&self, key: &str) { unimplemented!() }
     pub fn press_extension(&self, id: PageId, key: &str) { unimplemented!() }
+    pub fn person(&self, id: PageId, by: Uuid, yes: bool) { unimplemented!() }
+    pub fn takes_made(&self, id: PageId, done: impl FnOnce(Option<Secret>) + 'static) { unimplemented!() }
+    pub fn logins_in(&self, logins: Logins) { unimplemented!() }
+    pub fn sites(&self, sites: Vec<(String, impl Into<Agents>)>) { unimplemented!() }
+    pub fn freely(&self, all: Vec<(Uuid, String)>) { unimplemented!() }
+    pub fn keep(&self, id: PageId, yes: bool) -> Result<(), String> { unimplemented!() }
+    pub fn still_signed(&self, address: &str, marks: Vec<String>, done: impl FnOnce(Option<bool>) + 'static) { unimplemented!() }
+    pub fn may_use(&self, by: Uuid, site: &str, yes: bool) { unimplemented!() }
+    pub fn as_person(&self, id: PageId, by: Uuid, yes: bool) { unimplemented!() }
+    pub fn fill(&self, id: PageId, name: &str, done: impl FnOnce(Result<(), String>) + 'static) { unimplemented!() }
+    pub fn sign_out(&self, address: &str) { unimplemented!() }
 }

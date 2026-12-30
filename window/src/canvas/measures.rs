@@ -131,7 +131,8 @@ fn how_long_a_picture_takes() {
     let (mut s, work) = begun();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     let mut said = String::new();
-    for many in [100, 1_000, 5_000] {
+    let sizes = std::env::var("HUNT_SIZES").unwrap_or("100,1000,5000".into());
+    for many in sizes.split(',').map(|it| it.parse().unwrap()) {
         let all = field(&mut s, many);
         let bytes = export::file(&Doc::new(all));
         let mut opening = Took::default();
@@ -159,7 +160,9 @@ fn how_long_a_picture_takes() {
             opening.through.push(most(&its.through));
         }
         let mut says = |s: &Screen, took: Took, what: &str, limit: f64| {
-            writeln!(said, "{}", took.says(many, what, sight(&view(s)).len(), limit)).unwrap();
+            let it = took.says(many, what, sight(&view(s)).len(), limit);
+            println!("{it}");
+            writeln!(said, "{it}").unwrap();
         };
         says(&s, opening, "opening, its dearest picture", MOVES);
         ready(&mut s);

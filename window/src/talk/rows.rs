@@ -172,8 +172,56 @@ fn open_code(text: &str) -> Option<(usize, &str)> {
         !["mermaid", "canvas", "excalidraw"].iter().any(|lang| head[3..].trim().eq_ignore_ascii_case(lang))
     })?;
     let mut ends = text[from..].trim_end().match_indices('\n');
-    let whole = ends.clone().count() / PART * PART;
+    #[cfg(test)]
+    let part = std::env::var("HUNT_PART").map_or(PART, |it| it.parse().unwrap_or(PART));
+    #[cfg(not(test))]
+    let part = PART;
+    let whole = ends.clone().count() / part * part;
     Some((from + ends.nth(whole.checked_sub(1)?)?.0 + 1, head))
+}
+
+/// A HACK, to measure the ceiling only: a list and a table that still come stand in parts of a few items, as code does.
+/// Columns of the parts do not agree, and nobody looked at the gaps between them.
+#[cfg(test)]
+fn open_items(text: &str) -> Option<(usize, &str)> {
+    let items_of: usize = std::env::var("HUNT_ITEMS").map_or(8, |it| it.parse().unwrap_or(8));
+    if std::env::var_os("HUNT_FIX").is_none() {
+        return None;
+    }
+    let (mut at, mut code) = (0, false);
+    let (mut items, mut table) = (vec![], None::<(usize, usize, usize)>);
+    for line in text.split_inclusive('\n') {
+        let begins = at;
+        at += line.len();
+        if line.trim_start().starts_with("```") {
+            code = !code;
+        }
+        if code {
+            continue;
+        }
+        if line.starts_with('|') {
+            let (from, rows, head) = table.unwrap_or((begins, 0, 0));
+            table = Some((from, rows + 1, if rows == 1 { at } else { head }));
+            if rows >= 2 {
+                items.push(begins);
+            } else {
+                items.clear();
+            }
+            continue;
+        }
+        if table.take().is_some() {
+            items.clear();
+        }
+        let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        if line.starts_with("- ") || line.starts_with("* ") || number.len() < line.len() && number.starts_with(". ") {
+            items.push(begins);
+        } else if !line.trim().is_empty() && !line.starts_with(' ') {
+            items.clear();
+        }
+    }
+    let cut = items.len().saturating_sub(1) / items_of * items_of;
+    let to = *items.get(cut.checked_sub(1)? + 1)?;
+    Some((to, table.map_or("", |(from, _, head)| &text[from..head])))
 }
 
 /// The line at the end of this, when what comes next can only be words in it.
@@ -230,10 +278,16 @@ fn show(doc: &mut Document, view: &mut MarkdownHandle, text: &str, coming: Optio
             return sets(doc, view, 0, coming);
         }
     }
+    #[cfg(test)]
+    crate::hunt::reads(view.sections().last().map_or(0, |it| shown.len().saturating_sub(it.0.start)), view.sections().len());
     match shown.strip_prefix(view.source()) {
         Some("") => return,
         Some(more) => view.append(doc, more),
-        None => view.set_source(doc, &shown),
+        None => {
+            #[cfg(test)]
+            crate::hunt::whole(shown.len());
+            view.set_source(doc, &shown)
+        }
     }
     if coming.is_some()
         && let Some((_, node)) = view.sections().last()
@@ -1004,6 +1058,8 @@ pub fn write(doc: &mut Document, node: NodeId, text: &str, waits: Option<&str>, 
     let last = drawing.as_ref().map_or(&*last, |(end, _)| &last[..(*end).min(last.len())]);
     // Code that is whole stands in one piece again.
     let part = live.then(|| open_code(last)).flatten();
+    #[cfg(test)]
+    let part = part.or_else(|| live.then(|| open_items(last)).flatten());
     let (to, head) = part.map_or((from, ""), |(at, head)| (from + at, head));
     words.0.retain(|(start, head, view, _)| {
         let stays = *start <= to && (part.is_some() || head.is_empty());

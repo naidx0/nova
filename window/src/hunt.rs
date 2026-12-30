@@ -96,6 +96,7 @@ const NAMES: [&str; 12] =
     ["top", "left", "control", "panes", "foot", "float", "calls", "moving", "devices", "area9", "turn", "fit"];
 
 fn says(what: &str, mut all: Vec<Took>) {
+    let turned = laps(all.len());
     let mid = |f: &dyn Fn(&Took) -> f64| {
         let mut it: Vec<_> = all.iter().map(f).collect();
         it.sort_by(f64::total_cmp);
@@ -109,7 +110,7 @@ fn says(what: &str, mut all: Vec<Took>) {
         .map(|it| format!("{} {:.2}", it.0, it.1))
         .collect();
     println!(
-        "{what:46} all {a:8.2} ms ({lo:.2}..{hi:.2}) in {:.2} style {:.2} layout {:.2} scene {:.2} | restyled {} laid {} | allocs {} {:.0} KB | {}",
+        "{what:46} turn [{turned}] all {a:8.2} ms ({lo:.2}..{hi:.2}) in {:.2} style {:.2} layout {:.2} scene {:.2} | restyled {} laid {} | allocs {} {:.0} KB | {}",
         one(&|t| t.input),
         one(&|t| t.style),
         one(&|t| t.layout),
@@ -248,7 +249,7 @@ fn hunt_talk() {
         for _ in 0..10 {
             all.push(step(&mut s, |s| s.press_quick(".tab:not(.on)")));
             s.run(400.0);
-            s.press(".tab:not(.on)");
+            s.press("#new-tab");
             s.run(400.0);
         }
         says(&format!("talk {many}: its tab is pressed"), all);
@@ -329,7 +330,7 @@ fn hunt_answer() {
                 all.push(step(&mut s, |s| s.press_quick(".tab:not(.on)")));
                 (0..6).for_each(|_| next.push(step(&mut s, |_| ())));
                 s.run(300.0);
-                s.press(".tab:not(.on)");
+                s.press("#new-tab");
                 s.run(300.0);
             }
             says(&format!("{name} {kb} KB: over, its tab is pressed"), all);
@@ -495,6 +496,7 @@ fn hunt_file() {
             s.run(48.0);
             s.window.ui.set_viewport(1440.0, 900.0, 2.0);
             s.say(&format!("say I made [{name}]({name})."));
+            s.hunt_scene();
             s.until("its answer", |s| !s.all(".answer a").is_empty() && s.window.nova.desk.running().is_empty());
             s.run(1500.0);
             s.press_quick(".row-answer a");
@@ -531,6 +533,213 @@ fn hunt_file() {
             says(&format!("{name} {kb} KB: the wheel"), all);
             let all = (0..20).map(|_| step(&mut s, |s| s.key(stencil_ui::Key::Char('a'), Modifiers::default()))).collect();
             says(&format!("{name} {kb} KB: a key"), all);
+        }
+    }
+}
+
+/// Answers as agents write them, so many bytes of each: marks, names of files and short lines, not only plain words.
+fn written(kind: &str, most: usize) -> String {
+    let mut out = String::new();
+    let mut n = 0;
+    while out.len() < most {
+        n += 1;
+        out += &match kind {
+            "an answer" => match n % 6 {
+                1 => format!("## Part {n}: the till\n\n"),
+                2 => format!("The till reads `price{n}` once (see `src/till.rs:{n}`), and **20 of 24** were paid back. It isn't slow: the rest waits.\n\n"),
+                3 => format!("- `total()` adds up {n} parts, not one\n- **Paid back**: 20 of 24, as before\n- The rest is in `src/shop.rs`\n\n"),
+                4 => format!("```rust\nfn price{n}(all: &[Part]) -> u32 {{\n    all.iter().map(|it| it.price).sum()\n}}\n```\n\n"),
+                5 => format!("| File | Was | Is |\n|---|---|---|\n| `till.rs` | {n} | 20 |\n| `shop.rs` | 24 | 20 |\n| `part.rs` | 1 | 2 |\n\n"),
+                _ => "Two things had to change for that, and both are done (the tests pass).\n\n".to_owned(),
+            },
+            "one list" => format!("- **Part {n}** (`src/till.rs:{n}`): was read once, and 20 of 24 were paid back\n"),
+            "steps apart" => format!("{n}. **Part {n}** (`src/till.rs:{n}`): was read once, and 20 of 24 were paid back.\n\n   It isn't slow: the rest waits.\n\n"),
+            "steps with code" => format!("{n}. **Run it** (`src/till.rs:{n}`):\n   ```sh\n   cargo run --bin till -- --part {n}\n   ```\n"),
+            "one table" if n == 1 => "| No | What | How | Much |\n|---|---|---|---|\n".to_owned(),
+            "one table" => format!("| {n} | `till.rs` | was read **once** | 20 of 24 |\n"),
+            "one code" if n == 1 => "```rust\n".to_owned(),
+            "one code" => format!("    let price{n} = total({n}, \"till\"); // read once and paid back\n"),
+            _ => format!("The till was read once (see `src/till.rs:{n}`), and **20 of 24** were paid back, as it was said. "),
+        };
+    }
+    out
+}
+
+/// A whole answer from its first letter to its last, in steps as `flow.rs` lets them go: every 33 ms so many bytes.
+#[test]
+#[ignore = "a measurement"]
+fn hunt_stream() {
+    let only = std::env::var("HUNT_KIND").ok();
+    let step_of: usize = std::env::var("HUNT_STEP").map_or(13, |it| it.parse().unwrap());
+    for kind in ["an answer", "one list", "steps apart", "steps with code", "one table", "one code", "one paragraph"] {
+        if only.as_ref().is_some_and(|it| it != kind) {
+            continue;
+        }
+        for kb in sizes("2,8,20") {
+            let mut s = begun();
+            let thing = s.window.nova.here().unwrap();
+            let text = written(kind, kb * 1024);
+            hears(&mut s, thing, [Body::Words { text: "Go\n\n".into(), done: false }]);
+            s.run(300.0);
+            let item = s.window.nova.desk.row(thing, s.window.nova.desk.rows(thing) - 1).unwrap().id.item;
+            let (mut at, mut from, mut all) = (4, 0, vec![]);
+            READS.set([0; 3]);
+            WHOLE.set([0; 2]);
+            while from < text.len() {
+                let to = text.ceil_char_boundary((from + step_of).min(text.len()));
+                let piece = &text[from..to];
+                from = to;
+                all.push(step(&mut s, |s| grows(s, thing, item, &mut at, piece)));
+                // The pictures of a screen of 60 between two steps.
+                s.run(24.9);
+            }
+            let [times, open, asked] = READS.get();
+            let (sum, count) = (all.iter().map(|t| t.all).sum::<f64>(), all.len());
+            let over = |ms: f64| all.iter().filter(|t| t.all > ms).count() * 100 / count;
+            let laid = all.iter().map(|t| t.laid).sum::<u64>();
+            println!(
+                "{kind:16} {kb:3} KB: whole view {} of {times}, {} KB; {count} steps, {sum:8.0} ms in all, {:3.0}% of the thread, over 8 ms {}%, over 16 ms {}%, over 33 ms {}% | {} KB of last block, {} parts asked, {laid} boxes",
+                WHOLE.get()[0], WHOLE.get()[1] / 1024, sum / (count as f64 * 33.3) * 100.0, over(8.3), over(16.7), over(33.3), open / 1024, asked,
+            );
+            let end = all.split_off(count * 9 / 10);
+            says("  its last tenth", end);
+        }
+    }
+}
+
+thread_local! {
+    /// How often the open block was built anew, how many bytes of it were read for that, and how many parts were asked.
+    static READS: Cell<[usize; 3]> = const { Cell::new([0; 3]) };
+    /// How often all of a view was built anew, and how many bytes that were.
+    static WHOLE: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+}
+pub fn whole(bytes: usize) {
+    let [a, b] = WHOLE.get();
+    WHOLE.set([a + 1, b + bytes]);
+}
+pub fn reads(open: usize, parts: usize) {
+    let [a, b, c] = READS.get();
+    READS.set([a + 1, b + open, c + parts]);
+}
+
+thread_local! {
+    static LAPS: RefCell<(Option<Instant>, Vec<(&'static str, f64)>)> = const { RefCell::new((None, vec![])) };
+}
+/// What `Nova::turn` did since the last of these.
+pub fn lap(name: &'static str) {
+    LAPS.with_borrow_mut(|(at, all)| {
+        let now = Instant::now();
+        if let Some(at) = at.replace(now).filter(|_| name != "begins") {
+            let ms = (now - at).as_secs_f64() * 1e3;
+            match all.iter_mut().find(|it| it.0 == name) {
+                Some(it) => it.1 += ms,
+                None => all.push((name, ms)),
+            }
+        }
+    });
+}
+/// The dearest of them since the last time, for each of so many pictures.
+fn laps(of: usize) -> String {
+    let mut all = LAPS.take().1;
+    all.sort_by(|a, b| b.1.total_cmp(&a.1));
+    all.iter().take(4).map(|it| format!("{} {:.2}", it.0, it.1 / of as f64)).collect::<Vec<_>>().join(", ")
+}
+
+/// What a caret alone, a hidden window, and a window that others cover make the window do.
+#[test]
+#[ignore = "a measurement"]
+fn hunt_still() {
+    let mut s = begun();
+    let goes = |s: &mut Screen, what: &str, mut each: Box<dyn FnMut(&mut Screen, usize)>| {
+        s.window.ui.take_flush_times();
+        let (mut drawn, mut worked, mut all) = (0, 0, vec![]);
+        for n in 0..1200 {
+            MADE.set((0, 0));
+            let from = Instant::now();
+            each(s, n);
+            // The kit's own way: a picture only where one is due.
+            s.frame();
+            let paints = s.window.ui.needs_paint();
+            if paints {
+                s.hunt_scene();
+                drawn += 1;
+            }
+            let took = ms(from);
+            worked += usize::from(took > 0.05);
+            all.push(took);
+        }
+        let f = s.window.ui.take_flush_times();
+        let sum: f64 = all.iter().sum();
+        all.sort_by(f64::total_cmp);
+        println!("{what:44} in 10 s: {drawn} drawn, {worked} over 0.05 ms, {sum:.1} ms of work ({:.2}% of a core), middle {:.3}, longest {:.2} ms, {} restyled, {} laid out",
+            sum / 100.0, all[600], all[1199], f.restyled, f.laid_out);
+    };
+    for round in 0..2 {
+        _ = round;
+        goes(&mut s, "at rest, the caret in the box", Box::new(|_, _| ()));
+    }
+    let thing = s.window.nova.here().unwrap();
+    let text = written("steps with code", 8 * 1024);
+    let bodies = (0..400).map(|n| if n % 2 == 0 { mine(format!("And {n}?")) } else { Body::Words { text: written("an answer", 1500), done: true } });
+    hears(&mut s, thing, bodies.collect::<Vec<_>>());
+    s.run(1500.0);
+    goes(&mut s, "the caret beside a talk of 400 rows", Box::new(|_, _| ()));
+    for (what, covered) in [("in sight", false), ("covered by others", true)] {
+        hears(&mut s, thing, [Body::Words { text: "Go\n\n".into(), done: false }]);
+        s.window.rate.covered = Some(if covered { |_| true } else { |_| false });
+        s.run(600.0);
+        let item = s.window.nova.desk.row(thing, s.window.nova.desk.rows(thing) - 1).unwrap().id.item;
+        let (text, mut at, mut from) = (text.clone(), 4, 0);
+        goes(&mut s, &format!("steps with code come, 8 KB, {what}"), Box::new(move |s, n| {
+            if n % 2 == 0 && from < text.len() {
+                let to = text.ceil_char_boundary((from + 14).min(text.len()));
+                grows(s, thing, item, &mut at, &text[from..to]);
+                from = to;
+            }
+        }));
+        s.window.rate.covered = Some(|_| false);
+        let first = step(&mut s, |_| ());
+        says("  the first picture after", vec![first]);
+        s.run(500.0);
+    }
+}
+
+/// `HUNT_PNG`: a picture, opened beside the talk.
+#[test]
+#[ignore = "a measurement"]
+fn hunt_picture() {
+    let png = std::env::var("HUNT_PNG").unwrap();
+    for round in 0..5 {
+        let mut s = Screen::new();
+        s.hunt_scene();
+        let work = s.folder().join("shop");
+        std::fs::create_dir_all(&work).unwrap();
+        let work = nova_model::files::real(work).unwrap();
+        std::fs::copy(&png, work.join("till.png")).unwrap();
+        let folder = work.to_string_lossy().into_owned();
+        let thing = s.window.nova.here().unwrap();
+        s.window.nova.act(|d| {
+            let project = d.make_project(0, "Shop", Some(folder));
+            d.choose_project(thing, project);
+        });
+        s.run(48.0);
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.say("say I made [till.png](till.png).");
+        s.until("its answer", |s| !s.all(".answer a").is_empty() && s.window.nova.desk.running().is_empty());
+        s.run(1500.0);
+        step(&mut s, |_| ());
+        s.press_quick(".row-answer a");
+        let (from, mut all) = (Instant::now(), vec![]);
+        while ms(from) < 4000.0 {
+            all.push(step(&mut s, |_| ()));
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        all.sort_by(|a, b| b.all.total_cmp(&a.all));
+        println!("round {round}: {} pictures, {:.0} ms of work, the four longest {:?}", all.len(), all.iter().map(|t| t.all).sum::<f64>(),
+            all.iter().take(4).map(|t| format!("{:.1} (scene {:.1})", t.all, t.scene)).collect::<Vec<_>>());
+        if round == 4 {
+            let all = (0..30).map(|_| step(&mut s, |s| s.window.ui.wake_at(s.window.ui.now))).collect();
+            says("a picture for nothing", all);
         }
     }
 }

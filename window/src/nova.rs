@@ -834,34 +834,78 @@ impl Nova {
 
     /// Before each picture. Gives when the next one is due though nothing happens.
     pub fn turn(&mut self) -> Option<f64> {
+        #[cfg(test)]
+        crate::hunt::lap("begins");
         self.desk.time(now());
+        #[cfg(test)]
+        crate::hunt::lap("self.desk.time");
         for (road, down) in if self.unseen { self.flow.out() } else { self.flow.step(self.clock) } {
             self.tells(&road, down);
         }
         self.act(|_| ());
+        #[cfg(test)]
+        crate::hunt::lap("self.act");
         reach::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("reach::turn");
         files::comes(self);
+        #[cfg(test)]
+        crate::hunt::lap("files::comes");
         talk::who_answers(self);
+        #[cfg(test)]
+        crate::hunt::lap("talk::who_answers");
         let looks = first::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("first::turn");
         let shell = terminal::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("terminal::turn");
         changes::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("changes::turn");
         let writes = plans::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("plans::turn");
         let comes = control::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("control::turn");
         let page = pages::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("pages::turn");
         let held = crate::moving::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("crate::moving::turn");
         if self.desk.letters_due().is_some() {
             self.act(|d| d.letters_turn());
         }
         let letters = self.desk.letters_due().map(|at| self.clock + (at - now()).max(0) as f64 / 1000.0);
         foot::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("foot::turn");
         alerts::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("alerts::turn");
         let calls = calls::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("calls::turn");
         talk::sends(self);
+        #[cfg(test)]
+        crate::hunt::lap("talk::sends");
         talk::sees::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("talk::sees::turn");
         shown::pictures::rest(self);
+        #[cfg(test)]
+        crate::hunt::lap("shown::pictures::rest");
         let lent = windows::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("windows::turn");
         let voice = talk::voice::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("talk::voice::turn");
         let digits = rooms::turn(self);
+        #[cfg(test)]
+        crate::hunt::lap("rooms::turn");
         let mut outs = std::collections::VecDeque::from(self.desk.take());
         while let Some(out) = outs.pop_front() {
             match out {

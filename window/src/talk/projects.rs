@@ -25,6 +25,8 @@ use crate::{control, marks, pages};
 const NAME: &str = "Folders";
 /// So many that are found stand there.
 const MOST: usize = 8;
+#[cfg(not(any(windows, target_os = "macos")))]
+const SYSTEM: &str = "Choose in Files";
 #[cfg(target_os = "macos")]
 const SYSTEM: &str = "Choose in Finder";
 #[cfg(windows)]

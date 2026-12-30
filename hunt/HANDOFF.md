@@ -1,5 +1,7 @@
 # Hunt: rendering in `window/`. Handover
 
+**Out of date: since then all of it was built, run and measured. Read `REPORT.md`.** What follows is how it stood before.
+
 **There is no measured number of any cost yet.** The window's tests have never finished compiling on Linux, and nothing in
 `window/src/hunt.rs` has been compiled or run. All causes below are only read in the code. Do not report one before it is measured.
 
