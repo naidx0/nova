@@ -1069,7 +1069,16 @@ impl Chat {
     }
 
     pub fn splices(&mut self) -> Vec<Splice> {
+        #[cfg(debug_assertions)]
+        assert_eq!(self.twice(), None, "a row stands in the talk twice");
         std::mem::take(&mut self.splices)
+    }
+
+    /// A list knows its rows by these, and two of one name end it.
+    #[cfg(debug_assertions)]
+    fn twice(&self) -> Option<RowId> {
+        let mut seen = HashSet::new();
+        self.slots.iter().map(|it| it.id).find(|id| !seen.insert(*id))
     }
 
     pub fn drop_rows(&mut self) {
@@ -1342,7 +1351,9 @@ impl Chat {
         let mut near = true;
         while last < self.end() {
             let behind = (last + 1..self.end()).map_while(|n| self.at(n)).take_while(|i| !self.parts(i));
-            let Some(line) = { behind }.find(|i| self.has_line(i)).map(|i| i.n) else { break };
+            // The work that goes on stands together also when it is all done by helpers, who have no such line.
+            let runs = |i: &Item| self.is_running(i.n) && self.is_step(i) && !crate::story::is_thought(i);
+            let Some(line) = { behind }.find(|i| self.has_line(i) || runs(i)).map(|i| i.n) else { break };
             if !near && self.carried(line).iter().all(|n| *n > last) {
                 break;
             }
@@ -2803,6 +2814,121 @@ mod tests {
                 assert_eq!(shows(&chat), shows(&fresh), "seed {seed}, {rev}: {:#?}", says());
             }
         }
+    }
+
+    /// What can come of an item, by its kind: a step ends, words grow and a message is taken.
+    #[derive(Clone, Debug)]
+    enum Comes {
+        New(Item),
+        Goes(u64),
+        Press(u64),
+    }
+
+    fn goes_on(it: &Item) -> Item {
+        let mut it = it.clone();
+        it.rev += 1;
+        match &mut it.body {
+            Body::Call(call) if call.state == CallState::Running => call.state = CallState::Done,
+            Body::Thought { took: took @ None, .. } => *took = Some(900),
+            Body::Words { text, done } if !*done => (*text, *done) = ("So it is".into(), true),
+            Body::Said(said) => said.sent = Sent::Taken,
+            _ => {}
+        }
+        it
+    }
+
+    /// The row that stands twice after this, and what was opened by then.
+    fn plays(all: &[Comes], nova: bool, opened: &mut HashSet<Part>) -> Option<(usize, RowId)> {
+        let mut chat = Chat::new(ThingId(id(0)), nova);
+        for (at, it) in all.iter().enumerate() {
+            match it {
+                Comes::New(it) => {
+                    // What was left out before it leaves no hole.
+                    let n = if chat.items.is_empty() { 1 } else { chat.end() };
+                    chat.take(vec![Item { n, ..it.clone() }]);
+                }
+                Comes::Goes(n) if !chat.items.is_empty() => {
+                    let it = goes_on(&chat.items[*n as usize % chat.items.len()]);
+                    chat.take(vec![it]);
+                }
+                Comes::Press(n) if !chat.slots.is_empty() => {
+                    let it = chat.slots[*n as usize % chat.slots.len()].id;
+                    opened.insert(it.part);
+                    chat.unfold(it);
+                }
+                _ => {}
+            }
+            if let Some(id) = chat.twice() {
+                return Some((at, id));
+            }
+        }
+        None
+    }
+
+    /// Turns come, grow and end, and any line is opened and closed, all by chance.
+    #[test]
+    fn no_row_stands_in_a_talk_twice() {
+        let mut opened = HashSet::new();
+        let mut bad: Vec<(usize, String)> = vec![];
+        let rounds = std::env::var("NOVA_ROUNDS").ok().and_then(|it| it.parse().ok()).unwrap_or(4_000_u64);
+        for seed in 1..=rounds {
+            let mut now = seed;
+            let mut to = |n: u64| {
+                now = now.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                (now >> 33) % n
+            };
+            let mut run = 1;
+            let mut all = vec![];
+            for n in 1..60 {
+                let call = |tool, how: u64, target: u64| {
+                    let state = [CallState::Done, CallState::Running, CallState::Failed][how as usize % 3].clone();
+                    let changes = (tool == Tool::Write).then_some(Changes { files: 1, added: 2, removed: 1 });
+                    let picture = (tool == Tool::Read && target == 0).then(|| "a.png".into());
+                    let (target, took) = (format!("{target}.ts"), Some(900));
+                    Body::Call(Call { tool, target, state, changes, picture, took, ..Call::default() })
+                };
+                let body = match to(40) {
+                    0..12 => {
+                        all.push(Comes::Press(to(1 << 20)));
+                        continue;
+                    }
+                    12..18 => {
+                        all.push(Comes::Goes(to(1 << 20)));
+                        continue;
+                    }
+                    18..22 => Body::Thought { text: format!("Thought {n}"), took: Some(900).filter(|_| to(3) > 0) },
+                    22..25 => Body::Words { text: format!("Words {n}"), done: true },
+                    25 => Body::Words { text: String::new(), done: false },
+                    26..29 => call(Tool::Read, to(4), to(3)),
+                    29..32 => call(Tool::Write, to(4), to(3)),
+                    32..34 => call(Tool::Run, to(4), to(3)),
+                    34..36 => call(Tool::Agent, to(3), to(3)),
+                    36 | 37 => said([Sent::Taken, Sent::Waiting, Sent::Starting][to(3) as usize].clone()),
+                    _ => Body::Ended(Ended {
+                        why: [Why::Done, Why::Stopped][to(2) as usize].clone(),
+                        ..Ended::default()
+                    }),
+                };
+                let ends = matches!(body, Body::Ended(_));
+                all.push(Comes::New(item(n, 1, Some(run), body)));
+                run += u64::from(ends);
+            }
+            let nova = seed % 5 == 0;
+            let Some((last, _)) = plays(&all, nova, &mut opened) else { continue };
+            // The shortest that still does it.
+            all.truncate(last + 1);
+            let mut at = 0;
+            while at < all.len() {
+                let mut less = all.clone();
+                less.remove(at);
+                if plays(&less, nova, &mut HashSet::new()).is_some() { all = less } else { at += 1 }
+            }
+            let is = plays(&all, nova, &mut HashSet::new());
+            bad.push((all.len(), format!("seed {seed}, Nova's own {nova}: {is:?} after {all:#?}")));
+        }
+        bad.sort();
+        assert!(bad.is_empty(), "{} talks, the shortest: {}", bad.len(), bad[0].1);
+        assert!(opened.len() > 6, "only {opened:?} were opened");
     }
 
     /// Talks by chance, whole or with only their last pages. One that let go of its beginning says the same of itself as before,

@@ -785,13 +785,16 @@ fn the_line_lies_on_the_edge_of_the_box() {
     assert!((line.y + line.h / 2.0 - edge).abs() < 0.6, "{line:?} on {edge}");
 }
 
-/// A dash as short as a point says nothing: then only what is free lies there, from the beginning on.
+/// A mark without a visible dash would look like a speck.
 #[test]
 fn a_context_that_is_hardly_used_draws_no_dash() {
     let line = |part: u32| {
         let mut s = talk(&format!("full {part}\nsay Done"));
         s.until("its context", |s| s.says(".says-context").contains(&part.to_string()));
         s.run(500.0);
+        let opacity =
+            s.window.ui.node(s.one(".edge")).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
+        assert_eq!(opacity, if part == 1 { 0.0 } else { 1.0 });
         let [edge, free] = [".edge", ".edge-free"].map(|it| {
             let node = s.one(it);
             s.rect(node)[0]
@@ -6785,7 +6788,7 @@ fn a_hover_over_helpers_expands_both_buttons_without_pinning() {
 }
 
 #[test]
-fn the_fade_behind_helpers_does_not_jump_when_the_glass_closes() {
+fn the_box_stays_still_without_a_fade_when_the_helpers_glass_closes() {
     let mut s = talk(&format!("say {}\n{}wait", "It goes on, and on.\\n\\n".repeat(30), many(3).1));
     s.until("three at work", |s| s.says(".talk-says") == "Waiting for 3 helpers");
     s.press(".talk-scroll");
@@ -6793,9 +6796,16 @@ fn the_fade_behind_helpers_does_not_jump_when_the_glass_closes() {
     s.run(500.0);
     assert!(s.all(":root.by-key").is_empty() && !s.window.ui.reduced_motion);
     let dock = s.one(".dock");
-    let fade = s.window.ui.children(dock)[0];
-    assert_eq!(s.window.ui.node(fade).pseudo, Some(stencil_ui::css::PseudoElement::Before));
-    let height = |s: &mut Screen| s.rect(fade)[3];
+    let height = |s: &mut Screen| {
+        assert!(
+            s.window
+                .ui
+                .children(dock)
+                .iter()
+                .all(|it| s.window.ui.node(*it).pseudo != Some(stencil_ui::css::PseudoElement::Before))
+        );
+        s.rect(s.one(".box"))[1]
+    };
     let closed = height(&mut s);
     s.over(s.one(".crew-switch"));
     s.run(900.0);
@@ -6823,11 +6833,11 @@ fn the_fade_behind_helpers_does_not_jump_when_the_glass_closes() {
     s.run(400.0);
     assert_eq!(height(&mut s), closed);
     assert!(
-        samples.iter().any(|&(h, _, visible, a)| h > 1.0 && visible && a > 0.0 && a < 1.0) && open < closed,
+        samples.iter().any(|&(h, _, visible, a)| h > 1.0 && visible && a > 0.0 && a < 1.0) && open == closed,
         "open {open}, closed {closed}, frames {samples:?}"
     );
     assert!(
-        samples[0].1 == open && samples.iter().all(|&(_, fade, _, _)| fade <= closed + 1.0),
+        samples[0].1 == open && samples.iter().all(|&(_, y, _, _)| y == closed),
         "open {open}, closed {closed}, frames {samples:?}"
     );
 }

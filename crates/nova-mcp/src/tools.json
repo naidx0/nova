@@ -7,7 +7,7 @@
   },
   {
     "name": "inbox",
-    "description": "Mail, messages, tickets, requests, meetings, what agents ask: what came in for the person.",
+    "description": "Incoming mail, messages, tickets, requests, meetings and agent questions.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -44,7 +44,7 @@
   },
   {
     "name": "read",
-    "description": "Read a web address in the browser you share with the person (curl lacks their sign-ins), a session (its end first), page, lent window, terminal or file by id, name or path.",
+    "description": "Read a web address in the shared browser (curl lacks their sign-ins), session (end first), page, lent window, terminal or file by id, name or path.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -57,7 +57,7 @@
   },
   {
     "name": "run",
-    "description": "Work on a page or lent window with a JavaScript program of many steps. Read it first.",
+    "description": "Run many steps in JavaScript on a page or lent window. Read it first.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -70,7 +70,7 @@
   },
   {
     "name": "draw",
-    "description": "Draw for the person on a canvas that they can change: how parts hang together, a flow, a layout, what you found.",
+    "description": "Draw connections, flows, layouts or findings on a canvas they can edit.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -109,7 +109,8 @@
         "effort": { "type": "string" },
         "project": { "type": "string", "description": "Only for Nova. Folder or name" },
         "alone": { "type": "boolean", "description": "For the person, nothing comes back" },
-        "copy": { "type": "boolean", "description": "It changes files" },
+        "copy": { "type": "boolean", "description": "To edit use copy or folder (full worktree path)" },
+        "folder": { "type": "string" },
         "part": { "type": "string" }
       },
       "required": ["words"]
@@ -143,12 +144,13 @@
   },
   {
     "name": "open",
-    "description": "Show the person a page, file, session, mail:12, inbox, settings or server that runs on (\"$ npm run dev\"): they do not see your shell.",
+    "description": "Show a page, file, session, mail:12, inbox, settings, $ command or server that runs on. They do not see your shell.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "what": { "type": "string" },
-        "read": { "type": "boolean", "description": "To work on it: what is there" },
+        "read": { "type": "boolean", "description": "Read before working on it" },
+        "wake": { "type": "boolean", "description": "Wake this session with $ exit code" },
         "asked": { "type": "boolean", "description": "They asked to see it" }
       },
       "required": ["what"]
@@ -174,7 +176,7 @@
   },
   {
     "name": "borrow",
-    "description": "Ask the person to lend you an open window, for what nothing else can do.",
+    "description": "Ask to borrow an open window only as a last resort.",
     "inputSchema": {
       "type": "object",
       "properties": {

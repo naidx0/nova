@@ -417,9 +417,66 @@ impl Fake for Codex {
                 }
                 return text().map(In::Say);
             }
+            "thread/backgroundTerminals/list" if matches!(self.serves, Some(79 | 80 | 81)) => {
+                if self.holds == 0 {
+                    self.holds += 1;
+                    reply(&self.id, json!({"data": [], "nextCursor": null}));
+                    return None;
+                }
+                if self.serves != Some(79) && self.holds == 1 {
+                    if params["cursor"] != "next" {
+                        reply(&self.id, json!({"data": [{"processId":"other"}], "nextCursor":"next"}));
+                        return None;
+                    }
+                    self.holds += 1;
+                    if self.serves == Some(81) {
+                        fail(&self.id, "second page unavailable");
+                    } else {
+                        reply(&self.id, json!({"data":[{"processId":"term"}], "nextCursor":null}));
+                    }
+                    return None;
+                }
+                reply(&self.id, json!({"data": [], "nextCursor": null}));
+                let mut item = Self::item(&Did::Test, "job");
+                item["status"] = "failed".into();
+                item["processId"] = "term".into();
+                item["exitCode"] = 3.into();
+                for _ in 0..2 {
+                    send(self.tell("item/completed", json!({"item":item})));
+                }
+            }
+            "thread/backgroundTerminals/list" if matches!(self.serves, Some(73 | 74 | 75)) => {
+                if self.serves == Some(75) && self.holds == 0 {
+                    self.holds += 1;
+                    fail(&self.id, "list unavailable");
+                    return None;
+                }
+                if self.serves == Some(73) && self.holds < 1 {
+                    self.holds += 1;
+                    reply(&self.id, json!({"data": [], "nextCursor": null}));
+                    return None;
+                }
+                if self.serves.take() == Some(73) {
+                    reply(&self.id, json!({"data": [], "nextCursor": null}));
+                } else {
+                    fail(&self.id, "list unavailable");
+                }
+                let mut item = Self::item(&Did::Test, "job");
+                item["status"] = "failed".into();
+                item["processId"] = "term".into();
+                item["exitCode"] = 3.into();
+                send(self.tell("item/completed", json!({"item": item})));
+            }
             "thread/backgroundTerminals/list" => {
                 let data = if self.serves.is_some() { json!([{"processId": "term"}]) } else { json!([]) };
                 reply(&self.id, json!({"data": data, "nextCursor":null}));
+                if self.serves == Some(78) {
+                    let mut item = Self::item(&Did::Test, "job");
+                    item["status"] = "completed".into();
+                    item["processId"] = "term".into();
+                    item["exitCode"] = 0.into();
+                    send(self.tell("item/completed", json!({"item":item})));
+                }
             }
             "thread/backgroundTerminals/terminate" if params["threadId"] == "t3" => {
                 let ends = params["processId"] == "h7" && self.holds == 0;
