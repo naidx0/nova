@@ -18,12 +18,13 @@ fn hunt_acp() {
         let (mut parse, mut hear) = (vec![], vec![]);
         for _ in 0..5 {
             let mut desk = Desk::new(words::Folder::new(Path::new("/work")));
+            desk.runs();
             let mut speaks = Speaks { session: "s1".into(), opened: true, ..Speaks::default() };
             let began = Instant::now();
             let all: Vec<Value> = lines.iter().map(|it| serde_json::from_str(it).unwrap()).collect();
             parse.push(began.elapsed().as_secs_f64() * 1e3);
             let began = Instant::now();
-            all.into_iter().for_each(|it| speaks.hear(it, &mut desk));
+            all.iter().for_each(|it| speaks.told(&it["params"]["update"], &mut desk));
             hear.push(began.elapsed().as_secs_f64() * 1e3);
             assert!(!desk.told().is_empty());
         }

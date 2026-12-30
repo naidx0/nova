@@ -312,3 +312,32 @@ async fn pieces() {
         show(&format!("{count} pieces, ms"), all);
     }
 }
+
+/// The processor of an engine at rest, each five seconds: which of its threads, with a window and without.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn rest() {
+    let folder = tempfile::tempdir().unwrap();
+    // The pretend one looks at files of its tests all the time. This is the real one, which finds no agent at all.
+    let mut program = std::process::Command::new(env!("CARGO_BIN_EXE_nova-host"));
+    for (name, value) in [("PATH", "/nowhere"), ("SHELL", "/bin/false")] {
+        program.env(name, value);
+    }
+    program.env("HOME", folder.path());
+    let host = Engine::launch(program, folder.path(), &[]);
+    let mut w = Some(Window::open(folder.path()));
+    println!("pid {} (perf or strace may look now)", host.pid());
+    let mut was = uses(host.pid()).0;
+    for at in 1..=12 {
+        if at == 9 {
+            w = None;
+        }
+        match &mut w {
+            Some(w) => w.wait(5_000).await,
+            None => tokio::time::sleep(Duration::from_secs(5)).await,
+        }
+        let now = uses(host.pid()).0;
+        println!("| {} s, {} | {:.0} ms |", at * 5, if w.is_some() { "a window" } else { "none" }, (now - was) * 1e3);
+        was = now;
+    }
+}

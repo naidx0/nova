@@ -11,7 +11,7 @@ fn show(what: &str, mut all: Vec<f64>) {
 #[ignore]
 async fn hunt_lines() {
     let words = |size: usize| "a line with \"words\" and more\n".repeat(size / 29 + 1)[..size].to_owned();
-    for (size, count) in [(1 << 10, 200), (100 << 10, 100), (10 << 20, 7), (30 << 20, 3)] {
+    for (size, count) in [(1 << 10, 200), (100 << 10, 100), (10 << 20, 7)] {
         let line = format!("{}\n", serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": words(size)}]}}));
         let file = std::env::temp_dir().join(format!("hunt-{size}-{}", std::process::id()));
         std::fs::write(&file, &line).unwrap();

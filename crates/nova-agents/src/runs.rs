@@ -1241,3 +1241,7 @@ mod tests {
         println!("{} programs: middle {:?}, 95 of 100 below {:?}", system::procs().len(), took[50], took[95]);
     }
 }
+
+#[cfg(test)]
+#[path = "hunt_runs.rs"]
+mod hunt;
