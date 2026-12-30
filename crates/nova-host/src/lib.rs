@@ -1259,6 +1259,8 @@ impl Host {
                 say_rows(line, since, rev, rows, anew);
                 window.watches = true;
                 if !guest {
+                    // While nobody was there it looked seldom.
+                    self.look_at_jobs();
                     say(line, &Down::Devices(core.devices.clone()));
                     say(line, &Down::Plans(core.plans.clone()));
                     say(line, &Down::Jobs(jobs));
@@ -1467,7 +1469,7 @@ impl Host {
                     }
                     match it.act {
                         Act::Job { job, on, .. } => self.job(job, on),
-                        Act::Settle { .. } => self.look_at_jobs(),
+                        Act::Settle { .. } | Act::With { .. } => self.look_at_jobs(),
                         _ => {}
                     }
                     if let Act::Say { thing, .. } = it.act
