@@ -500,6 +500,11 @@ pub fn github(d: &Desk) -> bool {
     asked(d, Row::GitHub).is_none_or(|(_, it)| !matches!(it.is, Is::Missing | Is::Unused))
 }
 
+/// It is known whether it is here.
+pub fn looked_for_github(d: &Desk) -> bool {
+    asked(d, Row::GitHub).is_some()
+}
+
 /// For which projects it is there. Nothing when it is there for all of them, as everything is at first.
 fn reach(d: &Desk, it: &Server) -> String {
     let here = d.host_of(it.id.0);
