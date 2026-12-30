@@ -89,9 +89,9 @@ fn of(agent: &str, model: &str, effort: Option<&str>) -> Pick {
 fn the_line_of_a_helper_names_the_model_it_works_with_and_a_switch_leaves_the_choice_for_new_chats() {
     let mut host = Engine::new("PC", 7);
     host.calm = true;
-    let model = |id: &str| ModelInfo {
+    let model = |id: &str, label: &str| ModelInfo {
         id: id.into(),
-        label: id.into(),
+        label: label.into(),
         efforts: vec!["low".into(), "high".into()],
         usual: None,
         is: None,
@@ -101,7 +101,7 @@ fn the_line_of_a_helper_names_the_model_it_works_with_and_a_switch_leaves_the_ch
         label: "Claude Code".into(),
         version: Some("1".into()),
         signed_in: Some(true),
-        models: vec![model("fable"), model("opus")],
+        models: vec![model("fable", "Fable"), model("opus", "Opus")],
         listed: Listed::Program,
         ..AgentInfo::default()
     }];
@@ -117,6 +117,8 @@ fn the_line_of_a_helper_names_the_model_it_works_with_and_a_switch_leaves_the_ch
     let mut app = App::new(1, 1);
     let mut hosts = [host];
     let mut rng = Rng(1);
+    app.settle(&mut hosts, &mut rng);
+    app.desk.look_again();
     app.settle(&mut hosts, &mut rng);
     app.desk.choose_model(mine);
     app.desk.take_model(0);
