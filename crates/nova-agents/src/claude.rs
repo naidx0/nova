@@ -87,6 +87,10 @@ impl Agent for Claude {
         true
     }
 
+    fn own_first(&self) -> bool {
+        true
+    }
+
     fn keeps_to_the_folder(&self) -> bool {
         true
     }

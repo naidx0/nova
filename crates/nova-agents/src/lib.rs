@@ -62,6 +62,7 @@ pub fn can(agent: &dyn Agent, told: Can) -> Can {
         // No folder of this name is there, so nothing is written.
         accounts: agent.at(Path::new("")).is_some(),
         signs_out: agent.help().sign_out.is_some(),
+        own_first: agent.own_first(),
         ..told
     }
 }
@@ -97,6 +98,11 @@ pub trait Agent: Send + Sync {
     }
     /// Whether its program says what it left running after a turn (`Event::Left`).
     fn says_what_it_left(&self) -> bool {
+        false
+    }
+
+    /// Whether the first model of its list is the one that its program takes by itself.
+    fn own_first(&self) -> bool {
         false
     }
 
