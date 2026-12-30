@@ -621,6 +621,7 @@ impl Desk {
         if self.places.holds(View::New(thing)) && self.begin(thing, kind, Some(name.into())) {
             let slip = self.slip(thing);
             slip.text.clear();
+            slip.chosen.clear();
             let h = slip.h;
             self.send_off(h, thing.0);
         }
