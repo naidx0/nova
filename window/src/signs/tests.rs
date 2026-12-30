@@ -324,11 +324,13 @@ fn the_comb_is_that_of_the_drawing() {
 fn the_system_gets_one_picture_for_each_rest() {
     let times = super::still::Plays::Ring.times();
     let (from, held) = (std::time::Instant::now(), 32 * 32 * 4 * (times.len() - 1));
+    let mut known = super::still::Covers::new();
     for t in &times[..times.len() - 1] {
-        std::hint::black_box(super::still::Plays::Ring.still(*t, 28.0, [2.0; 2], [32; 2], Rgba::WHITE));
+        std::hint::black_box(super::still::Plays::Ring.still(*t, 28.0, [2.0; 2], [32; 2], Rgba::WHITE, &mut known));
     }
     println!("COMB {} pictures, {held} bytes, made in {:?}", times.len() - 1, from.elapsed());
     assert_eq!(times.len() - 1, 115);
+    assert_eq!(known.len(), 19 * 7, "the cells of one step are those of all six");
     assert_eq!(times.windows(2).filter(|it| it[1] - it[0] > 0.8).count(), 6);
     assert!(times.is_sorted() && times[0] == 0.0 && times[times.len() - 1] == 9.0);
 }
@@ -460,7 +462,14 @@ fn what_the_system_plays_looks_as_what_we_paint() {
                 let corner = at.map(|it| it.floor() - 1.0);
                 let size = f64::from(rect.w) * dots;
                 let wide = size as usize + 4;
-                let still = plays.still(t, size, [at[0] - corner[0], at[1] - corner[1]], [wide; 2], ink);
+                let still = plays.still(
+                    t,
+                    size,
+                    [at[0] - corner[0], at[1] - corner[1]],
+                    [wide; 2],
+                    ink,
+                    &mut Default::default(),
+                );
                 let under = if ground == "#000" { 0.0 } else { 38.0 };
                 let (mut most, mut sum) = (0.0_f64, 0.0);
                 for (i, dot) in still.chunks(4).enumerate() {
