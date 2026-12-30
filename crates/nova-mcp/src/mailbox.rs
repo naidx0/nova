@@ -1302,7 +1302,7 @@ mod tests {
                     calls += 1;
                     Err::<std::iter::Empty<SocketAddr>, _>(io::Error::from_raw_os_error(code))
                 },
-                |_, _| panic!("cannot connect until lookup succeeds"),
+                |_, _| -> io::Result<()> { panic!("cannot connect until lookup succeeds") },
             );
             assert!(result.is_err());
             assert_eq!(calls, expected, "Winsock {code}");
