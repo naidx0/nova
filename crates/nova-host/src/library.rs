@@ -89,8 +89,9 @@ fn seen_of(page: &str) -> String {
         let whole = ["script", "style"]
             .into_iter()
             .find(|it| tag.get(..it.len()).is_some_and(|its| its.eq_ignore_ascii_case(it)));
-        let end = whole.and_then(|it| tag.find(&format!("</{it}")));
-        rest = tag[end.unwrap_or(0)..].split_once('>').map_or("", |it| it.1);
+        // One without an end goes on to the end of the page. Letters of ASCII are as long when they are small.
+        let end = whole.map_or(Some(0), |it| tag.to_ascii_lowercase().find(&format!("</{it}")));
+        rest = end.and_then(|end| tag[end..].split_once('>')).map_or("", |it| it.1);
     }
     out + rest
 }
