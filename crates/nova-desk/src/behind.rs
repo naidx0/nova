@@ -53,6 +53,13 @@ impl Desk {
         })
     }
 
+    /// The tab in which it stands. Two that stand side by side have the same. One that lies behind another in its side is in
+    /// none: many can lie there, and nobody left them with this tab.
+    pub fn tab_with(&self, page: ThingId) -> Option<crate::TabId> {
+        let view = View::Thing(page);
+        self.places.tab_of(view).filter(|tab| tab.all_panes().iter().any(|pane| pane.view == view)).map(|tab| tab.id)
+    }
+
     /// Whether a page stands in one of the tabs, in front or not.
     pub fn has_page_in_a_tab(&self) -> bool {
         let is_page =

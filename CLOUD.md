@@ -35,6 +35,7 @@ Nova is a native Rust desktop app for Mac and Windows in which a person and thei
 - After `DONE:` two readers who did not build it read the change. What they find comes as `LEAD:`.
 
 ## What never happens
+- This session may offer tools of the owner's other services (mail, files, calendar, tickets, messages). Use none of them, not even to read. Your tools are this repository, its issue, the shell and public web pages.
 - No real agent, account, sign-in, token or mailbox in a test. The pretend agents are for that: `crates/nova-play`, and the tests of `nova-host`.
 - No key, no name of a person, no address of one, in a file, a log, a commit or an issue.
 - Nova reads, copies or sends no sign-in file, keychain entry or token of another program.
