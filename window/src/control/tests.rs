@@ -1411,7 +1411,7 @@ fn rows(s: &Screen) -> Vec<String> {
     of_rows(s, "aria-label")
 }
 
-fn hears(s: &Screen, words: &str) -> bool {
+pub fn hears(s: &Screen, words: &str) -> bool {
     rows(s).iter().any(|it| it == words)
 }
 
@@ -1575,8 +1575,10 @@ fn update_is_offered_only_for_a_newer_one_that_is_known_and_with_both_numbers() 
     }
     tells(s.folder(), "agents.json", &six("1.1.0"));
     s.window.nova.act(nova_desk::Desk::look_again);
-    s.until("all six again", |s| hears(s, "Devin, 1.0.0, 1.1.0 is there"));
-    for (at, label) in (1..).zip(["Claude Code", "Codex", "Antigravity", "Grok Build", "Devin", "OMP"]) {
+    let all = ["Claude Code", "Codex", "Antigravity", "Grok Build", "Devin", "OMP"];
+    // Each comes when it has answered.
+    s.until("all six again", |s| all.iter().all(|it| hears(s, &format!("{it}, 1.0.0, 1.1.0 is there"))));
+    for (at, label) in (1..).zip(all) {
         assert!(hears(&s, &format!("{label}, 1.0.0, 1.1.0 is there")), "{:?}", rows(&s));
         assert_eq!(offers(&s, at), "Update");
     }
@@ -1882,7 +1884,7 @@ fn the_lists_of_the_settings_are_one_row_in_a_narrow_window_and_the_chosen_one_i
     }
 }
 
-/// All of the six at once: here and signed in, signed out, without a key, old and not here.
+/// All of the six at once: here and signed in, signed out, with the plans of others, old and not here.
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_the_six_in_the_connections() {
@@ -1893,7 +1895,7 @@ fn pictures_of_the_six_in_the_connections() {
             {"name": "antigravity", "label": "Antigravity", "version": "1.2.0", "signed_in": true, "sign_in": "agy login"},
             {"name": "grok", "label": "Grok Build"},
             {"name": "devin", "label": "Devin"},
-            {"name": "omp", "label": "OMP", "version": "9.9.9", "signed_in": false, "sign_in": "omp login"}
+            {"name": "omp", "label": "OMP", "version": "19.9.0", "signed_in": true, "sign_in": "omp login", "models": ["openai-codex/gpt-6.2-sol", "anthropic/claude-opus-5-6"]}
         ]);
         tells(data, "agents.json", &all);
         tells(data, "gh.json", &json!({"does": "out", "data": {}}));
@@ -1915,8 +1917,17 @@ fn pictures_of_the_six_in_the_connections() {
             s.press("#add-agent");
         }
     }
-    s.press("#program-1 .entry");
-    s.press("#program-1 [data-does=\"more\"]");
+    // A window that changes its size shuts what hangs in it.
+    for (wide, high) in [(480.0, 800.0), (1440.0, 1100.0)] {
+        s.window.ui.set_viewport(wide, high, 2.0);
+        s.run(400.0);
+        s.press("#program-6 [data-does=\"does\"]");
+        s.shots("six-connections-plans", &[(wide, high)], 400.0);
+        key(&mut s, Key::Escape);
+        s.run(300.0);
+    }
+    s.press("#program-6 .entry");
+    s.press("#program-6 [data-does=\"more\"]");
     s.shots("six-connections-dots", &[(1440.0, 1100.0)], 400.0);
 }
 
@@ -1968,10 +1979,101 @@ fn each_agent_has_its_makers_update_and_sign_out_behind_the_three_dots() {
                 continue;
             }
             s.choose(press);
+            // Its maker has one sign-in for its app as well.
+            if press == "Sign out" && name == "antigravity" {
+                s.run(300.0);
+                assert!(crate::terminal::tests::first(&s).is_empty());
+                s.press("#yes");
+            }
+            s.until("its command", |s| !crate::terminal::tests::first(s).is_empty());
             let program = if types == "update" { program.trim_end_matches(" auth") } else { program };
             assert_eq!(crate::terminal::tests::first(&s), [format!("{program} {types}")]);
         }
     }
+}
+
+/// Its row asked for a key, said "signed in" and not to what, and one more plan was one of 108 rows in a terminal.
+#[test]
+fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let omp = |models: &[&str]| json!([{"name": "omp", "label": "OMP", "version": "19.9.0", "signed_in": !models.is_empty(), "sign_in": "echo login", "can": {"signs_out": false}, "no_model": true, "models": models}]);
+    const CLAUDE: &str = "ClaudeNot permitted by Anthropic";
+    let (gpt, opus) = ("openai-codex/gpt-6.2-sol", "anthropic/claude-opus-5-6");
+    let mut s = Screen::with(|data| tells(data, "agents.json", &omp(&[])));
+    let folder = s.folder().to_owned();
+    connected(&mut s);
+    let comes_about = |s: &mut Screen, models: &[&str], says: &str| {
+        s.jump(5.0);
+        s.run(500.0);
+        assert_eq!(s.all(".term").len(), 1, "{says} is not so yet");
+        tells(&folder, "agents.json", &omp(models));
+        s.jump(5.0);
+        s.until("its terminal goes", |s| s.all(".term").is_empty());
+        connected(s);
+        s.until(says, |s| hears(s, says));
+    };
+    s.until("what it needs", |s| hears(s, "OMP, has nothing to use yet, needs you"));
+    for (press, plan, begins, models, says) in [
+        ("Choose", 0, ["ChatGPTYour plan", CLAUDE], &[gpt][..], "OMP, uses ChatGPT"),
+        ("Add a plan", 1, ["ChatGPTSigned in", CLAUDE], &[gpt, opus], "OMP, uses ChatGPT and Claude"),
+    ] {
+        assert_eq!(s.says("#program-1 [data-does=\"does\"]"), press);
+        s.press("#program-1 [data-does=\"does\"]");
+        s.run(300.0);
+        let menu = s.each(".pop:not(.closing) .mi");
+        assert_eq!((&menu[..2], menu.len()), (&begins.map(str::to_owned)[..], 8));
+        assert_eq!(menu[6..], ["Something else", "The maker's own program"]);
+        let plan = s.all(".pop:not(.closing) .mi")[plan];
+        s.press_with(plan, PointerButton::Primary);
+        let types = format!("echo login {}", models.last().unwrap().split('/').next().unwrap());
+        s.until("the sign-in", |s| crate::terminal::tests::first(s) == [types.clone()]);
+        let about = nova_desk::known::USES.iter().find(|it| types.ends_with(it.id)).unwrap().says;
+        assert_eq!(s.window.nova.note().unwrap_or_default(), about, "what its maker says about that");
+        comes_about(&mut s, models, says);
+    }
+    s.press("#program-1 .entry");
+    s.press("#program-1 [data-does=\"more\"]");
+    s.choose("Sign out of ChatGPT");
+    assert_eq!(crate::terminal::tests::first(&s), ["echo auth-broker logout openai-codex"]);
+    comes_about(&mut s, &[opus], "OMP, uses Claude");
+}
+
+/// OMP takes a key wherever it finds one, and counted as signed in there. One could not sign in, and never got out.
+#[test]
+fn omp_says_who_goes_by_a_key_and_one_can_sign_in_there() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let omp = |router: &str| {
+        let models =
+            json!(["openai-codex/gpt-6.2-sol", {"name": "openrouter/twin", "label": format!("{router} / Twin")}]);
+        json!([{"name": "omp", "label": "OMP", "version": "19.9.0", "signed_in": true, "sign_in": "echo login", "can": {"signs_out": false}, "no_model": true, "models": models}])
+    };
+    let mut s = Screen::with(|data| tells(data, "agents.json", &omp("OpenRouter by key")));
+    let folder = s.folder().to_owned();
+    connected(&mut s);
+    s.until("what it uses", |s| hears(s, "OMP, uses ChatGPT and OpenRouter by key"));
+    s.press("#program-1 .entry");
+    s.press("#program-1 [data-does=\"more\"]");
+    s.run(300.0);
+    let menu = s.each(".pop:not(.closing) .mi");
+    let out: Vec<_> = menu.iter().filter(|it| it.starts_with("Sign out")).collect();
+    assert_eq!(out, ["Sign out of ChatGPT"], "{menu:?}");
+    s.key(stencil_ui::Key::Escape, Default::default());
+    s.run(300.0);
+    s.press("#program-1 [data-does=\"does\"]");
+    s.run(300.0);
+    let menu = s.each(".pop:not(.closing) .mi");
+    assert_eq!((&*menu[0], &*menu[4]), ("ChatGPTSigned in", "OpenRouterPay by use"));
+    let router = s.all(".pop:not(.closing) .mi")[4];
+    s.press_with(router, PointerButton::Primary);
+    s.until("the sign-in", |s| crate::terminal::tests::first(s) == ["echo login openrouter"]);
+    s.jump(5.0);
+    s.run(500.0);
+    assert_eq!(s.all(".term").len(), 1, "the key alone is no sign-in");
+    tells(&folder, "agents.json", &omp("OpenRouter"));
+    s.jump(5.0);
+    s.until("its terminal goes", |s| s.all(".term").is_empty());
+    connected(&mut s);
+    s.until("it is signed in", |s| hears(s, "OMP, uses ChatGPT and OpenRouter"));
 }
 
 /// Its own page has each of these in two presses. What is not here is asked for first, so that nothing calls for the person.
@@ -2029,7 +2131,8 @@ fn an_agent_is_added_chosen_signed_out_and_removed_with_two_presses_each() {
     );
     s.press(more);
     s.choose("Sign out");
-    assert_eq!(crate::terminal::tests::first(&s), ["echo logout"]);
+    // Its engine says first whether anything works with that account.
+    s.until("its command", |s| crate::terminal::tests::first(s) == ["echo logout"]);
 }
 
 /// What one has stands first, all of it, and what one could have behind that. Whoever comes to connect something has the
@@ -3968,6 +4071,28 @@ fn the_row_of_a_service_counts_what_is_in_the_inbox() {
     assert_eq!(says(&s, &first), "3 issues in the Inbox");
     comes(&mut s, &second);
     assert_eq!([says(&s, &first), says(&s, &second)], ["New issues come to the Inbox"; 2]);
+}
+
+/// Its tool wants to be told what this Nova does not know. Another try cannot help, and nothing offers one.
+#[test]
+fn a_service_that_changed_its_tools_offers_no_other_try() {
+    let mut s = Screen::new();
+    connected(&mut s);
+    let id = nova_model::ServerId::new();
+    let tries = |s: &mut Screen, rev: u64, went: Value| {
+        let it = json!({"id": id, "rev": rev, "name": "linear", "reach": {"address": "https://mcp.linear.app/mcp"},
+            "on": true, "works": "yes", "mail": true, "brings": [{"what": "issues", "went": went}], "made": 9});
+        let rows = vec![nova_model::Row::Server(serde_json::from_value(it).unwrap())];
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Rows { rev, rows, anew: false }));
+        s.run(400.0);
+        if rev == 9 {
+            s.press(&format!("#server-{id} .entry"));
+            s.run(400.0);
+        }
+        s.all(&format!("#server-{id} [data-does=\"try\"]")).len()
+    };
+    assert_eq!(tries(&mut s, 9, json!("well")), 1);
+    assert_eq!(tries(&mut s, 10, json!({"wants": ["view"]})), 0, "{}", s.says(&format!("#server-{id}")));
 }
 
 #[test]

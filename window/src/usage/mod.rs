@@ -19,6 +19,7 @@ use crate::areas::Area;
 use crate::chart::{self, Line, Part, Plot, Read};
 use crate::clock;
 use crate::control;
+use crate::float::Under;
 use crate::marks;
 use crate::news::News;
 use crate::nova::Nova;
@@ -838,6 +839,9 @@ fn join(doc: &mut Document, at: NodeId, it: &Join) -> NodeId {
             let it = it.clone();
             press(move |n| match &it.does {
                 Joins::SignsIn(Some(account), _) => control::accounts::signs_in(n, it.at, &it.agent, account),
+                Joins::SignsIn(None, _) if nova_desk::known::takes_others(&it.agent) => {
+                    crate::first::offers(n, &it.agent, Under::Node(format!("joins-{}", it.key)));
+                }
                 Joins::SignsIn(None, command) | Joins::Installs(command) => crate::first::go(n, command),
                 Joins::Back => n.act(|d| d.take_in(&it.agent)),
             })

@@ -45,9 +45,9 @@ pub fn deck(seed: u64, shift: usize) -> Vec<Step> {
                 | PhoneChoose | PhonePicks | PhoneStop | PhonePlan | PhoneOlder | PhoneRoutine | PhonePause
                 | PhoneName | PhoneFold | PhoneMore | PhonePin | PhoneRename | PhoneGroup | PhoneSettle
                 | PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneNow | PhoneModels | PhoneOlderModels | PhoneModel
-                | PhoneEffort | PhoneProject | PhoneComputer | PhoneStopCall | PhonePrints | PhoneGoesOn
-                | PhoneLook | PhoneLetter | PhoneOlderLetters | InboxTurn | InboxPress | InboxReply | InboxTicked
-                | InboxUndo | InboxHalt | InboxSent | InboxOlder | InboxSettled => (PHONE, 0),
+                | PhoneEffort | PhoneForNew | PhoneProject | PhoneComputer | PhoneStopCall | PhonePrints
+                | PhoneGoesOn | PhoneLook | PhoneLetter | PhoneOlderLetters | InboxTurn | InboxPress | InboxReply
+                | InboxTicked | InboxUndo | InboxHalt | InboxSent | InboxOlder | InboxSettled => (PHONE, 0),
                 RoomName | PhoneRead | PhoneLeave => (GUEST, 0),
                 // The new account on the first host must not be needed for a switch on the second.
                 AccountUse => (2, 1),
@@ -190,6 +190,11 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let one = DoAccount::Remove { agent: "pretend".into(), account: "9".into() };
             return send(act(Act::Account(one)), missing);
         }
+        // Of an agent that nobody here has: there is no account to sign out of.
+        AccountSignsOut => {
+            let one = DoAccount::SignsOut { agent: "nobody".into() };
+            return send(act(Act::Account(one)), missing);
+        }
         // Only at that computer itself can one open it or give more. This link is of another device.
         DoorOpen => return send(act(Act::Door(DoDoor::Open(true))), ended),
         DoorLet => {
@@ -280,7 +285,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(act(Act::Know(Box::new(it))), None);
         }
         Unknown => return send(act(Act::Unknown(json!({"future_change":{}}))), invalid),
-        GetOlder => return send(get(Get::Older { thing, before: 20, count: 5 }), None),
+        GetOlder => return send(get(Get::Older { thing, before: 20, count: 5, light: false }), None),
         GetFind => return send(get(Get::Find { text: "Stock".into(), count: 10 }), None),
         GetAgents => return send(get(Get::Agents), None),
         GetPlans => return send(get(Get::Plans), None),
@@ -413,6 +418,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 to: "Receipt".into(),
                 words: name,
                 take: false,
+                model: None,
                 when: When::Next,
                 wait: false,
                 wake: false,
@@ -432,6 +438,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     alone: false,
                     copy: false,
                     part: None,
+                    computer: None,
+                    bring: false,
                 }),
                 ended,
             );
@@ -823,8 +831,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return Ok(Receipt::Window);
         }
         PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneNow | PhoneStopCall | PhonePrints | PhoneGoesOn
-        | PhoneModels | PhoneOlderModels | PhoneModel | PhoneEffort | PhoneProject | PhoneComputer | PhoneLook
-        | PhoneLetter | PhoneOlderLetters => {
+        | PhoneModels | PhoneOlderModels | PhoneModel | PhoneEffort | PhoneForNew | PhoneProject | PhoneComputer
+        | PhoneLook | PhoneLetter | PhoneOlderLetters => {
             let mut tap = |message: serde_json::Value| {
                 let done = tab::act(desk, &message.to_string());
                 done.then(|| tab::view(desk))
@@ -851,7 +859,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 let all = screen["rows"].as_array().into_iter().flatten();
                 all.into_iter().rev().find(|it| !it[key].is_null()).map(|it| it["id"].clone())
             };
-            if matches!(verb, PhoneModel | PhoneEffort | PhoneOlderModels) {
+            if matches!(verb, PhoneModel | PhoneEffort | PhoneForNew | PhoneOlderModels) {
                 screen = tap(json!({"action":"models", "thread":on}))?;
             }
             let gone = || issue("setup", format!("nothing for {verb:?} on the phone"));
@@ -912,6 +920,23 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 }
                 PhoneEffort => {
                     tap(json!({"action":"effort", "step":0}))?;
+                    None
+                }
+                PhoneForNew => {
+                    // Whichever new chats begin with now, one of the others is there to press.
+                    let rows = screen["choosing"]["rows"].as_array().into_iter().flatten();
+                    let others: Vec<_> = rows.filter(|it| it["n"].is_u64()).cloned().collect();
+                    let is = |screen: &serde_json::Value| !screen["choosing"]["for_new"].is_null();
+                    for it in others {
+                        if !is(&screen) {
+                            screen = tap(json!({"action":"model", "n":it["n"], "name":it["name"]}))?;
+                        }
+                    }
+                    let after = tap(json!({"action":"for_new"}))?;
+                    let next = tap(json!({"action":"new"}))?;
+                    if is(&after) || next["model"] != after["model"] {
+                        return Err(issue("press", format!("{} is mine, {} begins", after["model"], next["model"])));
+                    }
                     None
                 }
                 PhoneProject => {
@@ -1045,9 +1070,9 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         TerminalFind => return send(terminal(TerminalUp::Find { text: "till".into(), count: 3 }), None),
         TerminalWords => return send(terminal(TerminalUp::Words { era: 0, from: (0, 0), to: (0, 4) }), None),
-        KeyNew | KeyClose | KeyReopen | KeyControl | KeySettings | KeyWaiting | KeyUsage | KeySize | KeyNova
-        | KeyList | KeyAlone | KeySettle | KeySplit | KeyLastTab | KeyLastTabBack | KeyTab | KeyPane | KeyFind
-        | KeyEscape => {
+        KeyNew | KeyClose | KeyReopen | KeyControl | KeyInbox | KeySettings | KeyWaiting | KeyUsage | KeySize
+        | KeyNova | KeyList | KeyAlone | KeySettle | KeySplit | KeyLastTab | KeyLastTabBack | KeyTab | KeyPane
+        | KeyFind | KeyEscape => {
             let choices: Vec<_> = KEYS.iter().filter(|key| Verb::command(&key.1) == verb).collect();
             if choices.is_empty() {
                 return Err(issue("setup", "no key for command"));

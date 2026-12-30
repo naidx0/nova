@@ -139,6 +139,11 @@ impl Price {
         Some(Self { usual: speeds(usual, ""), long: long.collect() })
     }
 
+    /// In dollars, for a million tokens that a model reads and for as many that it writes.
+    pub fn million(&self) -> (f64, f64) {
+        self.usual[0].map_or((0.0, 0.0), |it| (it.input * 1e6, it.wrote * 1e6))
+    }
+
     /// In dollars, of one answer: how much was sent at once decides what each token costs. `Tokens::thought` is in what it
     /// wrote, and does not cost twice.
     pub fn dollars(&self, it: &Tokens, speed: u8) -> f64 {

@@ -154,9 +154,11 @@ fn walk_of_a_stranger_with_each_of_the_six() {
                 }
                 last = now;
             }
-            if !s.all(".minute-press").is_empty() {
-                s.press(".minute-press");
-                presses += 1;
+            for press in [".minute-press", "#uses-openai-codex"] {
+                if !s.all(press).is_empty() {
+                    s.press(press);
+                    presses += 1;
+                }
             }
             s.run(100.0);
             std::thread::sleep(std::time::Duration::from_millis(20));

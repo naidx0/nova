@@ -148,6 +148,70 @@ fn a_file_goes_to_the_computer_where_the_agent_works_and_then_the_message() {
     assert_eq!(two.laptop.window.nova.desk.paper(thing).text, "");
 }
 
+/// Words on the laptop, and a file of so many bytes that only the laptop has.
+fn with_a_file(two: &mut Two, name: &str, size: u64) -> String {
+    let file = two.laptop.folder().join(name);
+    std::fs::File::create(&file).unwrap().set_len(size).unwrap();
+    two.laptop.types("say Looked");
+    file.to_string_lossy().into_owned()
+}
+
+/// The message is on both computers with its file, each once, and nothing of it stands at a box any more.
+fn both_came_once(two: &mut Two, name: &str) {
+    two.go("the answer", |two| [&two.desk, &two.laptop].iter().all(|s| s.says(".answer").contains("Looked")));
+    for s in [&two.desk, &two.laptop] {
+        let paper = s.window.nova.desk.paper(two.thing);
+        assert_eq!((paper.text, paper.files.len()), ("", 0));
+        assert_eq!((s.says(".said .file").as_str(), s.says(".said p").matches("say Looked").count()), (name, 1));
+    }
+    assert_eq!(std::fs::read_dir(two.desk.folder().join("pasted")).unwrap().count(), 1);
+}
+
+#[test]
+fn a_second_press_while_a_file_is_read_does_not_send_the_words_alone() {
+    let mut two = Two::new();
+    let (thing, file) = (two.thing, with_a_file(&mut two, "a.txt", 9));
+    let nova = &mut two.laptop.window.nova;
+    nova.act(|d| d.attach(thing, vec![file]));
+    (0..2).for_each(|_| crate::talk::send_as(nova, thing, None, None));
+    assert_eq!(nova.desk.paper(thing).text, "say Looked");
+    both_came_once(&mut two, "a.txt");
+}
+
+/// As the small window does it with the picture of what lies below it.
+#[test]
+fn what_is_put_and_sent_at_once_goes_together() {
+    let mut two = Two::new();
+    let (thing, file) = (two.thing, with_a_file(&mut two, "a.txt", 9));
+    let nova = &mut two.laptop.window.nova;
+    crate::talk::put(nova, thing, vec![file.into()]);
+    crate::talk::send_as(nova, thing, None, None);
+    assert_eq!(nova.desk.paper(thing).text, "say Looked");
+    both_came_once(&mut two, "a.txt");
+}
+
+/// It was gone from the box, and the next Enter sent the words alone.
+#[test]
+fn a_file_that_cannot_go_stays_at_the_box_and_so_do_the_words() {
+    let mut two = Two::new();
+    let (thing, film) = (two.thing, with_a_file(&mut two, "film.mov", 33 << 20));
+    let shop = two.laptop.folder().join("Shop");
+    std::fs::create_dir(&shop).unwrap();
+    let shop = shop.to_string_lossy().into_owned();
+    for (it, why) in [(film, "film.mov is too large. Up to 32 MB can go"), (shop, "Shop cannot be read as a file")] {
+        two.laptop.window.nova.act(|d| d.attach(thing, vec![it.clone()]));
+        for _ in 0..2 {
+            two.laptop.window.nova.tell("");
+            crate::talk::send_as(&mut two.laptop.window.nova, thing, None, None);
+            two.go(why, |two| two.laptop.window.nova.note() == Some(why));
+            // Nor is it tried again and again.
+            crate::talk::sends(&mut two.laptop.window.nova);
+            let paper = two.laptop.window.nova.desk.paper(thing);
+            assert_eq!((paper.text, paper.files), ("say Looked", &[it.clone()][..]));
+        }
+    }
+}
+
 /// The line to the computer of the talk is being made, and the picture waits for it.
 #[test]
 fn a_picture_that_is_pasted_in_the_first_second_is_not_refused() {
@@ -175,7 +239,11 @@ fn a_picture_that_went_to_another_computer_is_seen_in_the_next_window_too() {
     two.laptop.types("What is wrong here?");
     let copied = stencil_ui::ClipboardData { files: vec![file], ..Default::default() };
     assert!(stencil_window::Doc::paste(&mut two.laptop.window, &copied));
-    two.go("it is on its way", |two| two.laptop.window.nova.desk.gives(two.thing).next().is_some());
+    // So small a picture can be there before anybody looks.
+    two.go("it is on its way, or there", |two| {
+        let desk = &two.laptop.window.nova.desk;
+        desk.gives(two.thing).next().is_some() || !desk.paper(two.thing).files.is_empty()
+    });
     two.laptop.key(stencil_ui::Key::Enter, stencil_ui::Modifiers::default());
     // The laptop shows it before the desk has it, and from here on nobody drives its window.
     two.go("the message with its picture", |two| {

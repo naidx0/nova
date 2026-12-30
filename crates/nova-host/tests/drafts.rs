@@ -335,16 +335,19 @@ async fn no_agent_hears_of_it() {
     let folder = tempfile::tempdir().unwrap();
     let _host = Engine::start(folder.path());
     let mut w = Window::open(folder.path());
-    let thing = w.thread().await;
+    let (thing, looks) = (w.thread().await, ThingId::new());
+    let kind = Kind::Thread { pick: Some(pick("fine")) };
+    w.ok(Act::Make { id: looks, workspace: w.things[&thing].workspace, kind, name: None }).await;
+    w.look_at(looks).await;
     w.ok(Act::Draft(typed(thing, LAPTOP, "The heron nests"))).await;
     w.say(thing, "say The stork nests").await;
     w.ended(thing, 1).await;
-    // It looks for both, itself, and reads its own thread.
+    // Another one of the same project looks for both.
     for words in ["stork", "heron"] {
-        let ends = w.ends(thing).len();
-        w.say(thing, &format!("tool find {{\"words\": \"{words}\"}}")).await;
-        w.ended(thing, ends + 1).await;
-        let answer = w.words(thing).last().unwrap().to_string();
+        let ends = w.ends(looks).len();
+        w.say(looks, &format!("tool find {{\"words\": \"{words}\"}}")).await;
+        w.ended(looks, ends + 1).await;
+        let answer = w.words(looks).last().unwrap().to_string();
         assert_eq!(answer.contains(&format!("{words} nests")), words == "stork", "{answer}");
     }
     assert!(told(folder.path()).iter().all(|line| !line.contains("heron nests")), "an agent was told");

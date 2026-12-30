@@ -74,7 +74,9 @@ impl Desk {
             (Deed::Stop, _) => return Err("Nothing runs there.".into()),
             (Deed::Rename, Some(name)) => self.rename(thing, name),
             (Deed::Model, Some(words)) => {
-                let pick = meant(self.pick_of(thing), &models(self.agents(thing).unwrap_or_default()), words)?;
+                let now = self.pick_of(thing);
+                let listed = now.as_ref().map(|it| self.as_listed(self.host_for(thing), it));
+                let pick = meant(now, listed, &models(self.agents(thing).unwrap_or_default()), words)?;
                 if self.thing(thing).is_none() {
                     self.pick(thing, pick);
                     self.show(Show::Box(thing));
@@ -164,7 +166,13 @@ impl Desk {
 
 /// "opus high": a model of the program that answers there now, else any, and the one with the least in its name that was
 /// not said. Only "high" is about the model that answers now, and without such a word the effort stays as it was.
-pub(crate) fn meant(now: Option<Pick>, all: &[crate::Model], words: &str) -> Result<Pick, String> {
+/// `listed`: the same as `now`, by its line in the list.
+pub(crate) fn meant(
+    now: Option<Pick>,
+    listed: Option<Pick>,
+    all: &[crate::Model],
+    words: &str,
+) -> Result<Pick, String> {
     let words: Vec<_> = words.split([' ', ',']).filter(|it| !it.is_empty()).map(str::to_lowercase).collect();
     let fits = |it: &&crate::Model| {
         let called =
@@ -172,7 +180,7 @@ pub(crate) fn meant(now: Option<Pick>, all: &[crate::Model], words: &str) -> Res
         words.iter().all(|word| it.efforts.contains(word) || called.contains(word))
     };
     let far = |it: &&crate::Model| {
-        let same = now.as_ref().filter(|now| now.agent == it.agent);
+        let same = listed.as_ref().filter(|now| now.agent == it.agent);
         let other = words.iter().all(|word| it.efforts.contains(word)) && same.is_none_or(|now| now.model != it.id);
         (same.is_none(), other, it.name.split(' ').count())
     };
@@ -180,7 +188,12 @@ pub(crate) fn meant(now: Option<Pick>, all: &[crate::Model], words: &str) -> Res
         let all: Vec<_> = all.iter().map(|it| &*it.name).collect();
         return Err(format!("There is no such model. There are: {}.", all.join(", ")));
     };
-    let was = now.and_then(|now| now.effort).filter(|was| it.efforts.contains(was));
-    let effort = it.efforts.iter().find(|it| words.contains(it)).cloned().or(was);
-    Ok(Pick { agent: it.agent.clone(), model: it.id.clone(), effort })
+    let effort = it.efforts.iter().find(|it| words.contains(it)).cloned();
+    let only_effort = words.iter().all(|word| it.efforts.contains(word));
+    let same =
+        listed.is_some_and(|now| now.agent == it.agent && (now.model == it.id || only_effort && now.model.is_none()));
+    let was = now.as_ref().and_then(|now| now.effort.clone()).filter(|was| it.efforts.contains(was));
+    // Whoever has the default keeps it: only its effort is another.
+    let model = now.filter(|_| same).map_or(it.id.clone(), |now| now.model);
+    Ok(Pick { agent: it.agent.clone(), model, effort: effort.or(was) })
 }

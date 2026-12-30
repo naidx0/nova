@@ -19,7 +19,7 @@ use crate::start::Icon;
 
 #[cfg(target_os = "macos")]
 const SHOW: &str = "Show in Finder";
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 const SHOW: &str = "Show in Explorer";
 
 /// How the window is.

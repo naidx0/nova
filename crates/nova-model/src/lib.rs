@@ -2,6 +2,7 @@
 
 mod accounts;
 mod act;
+pub mod afar;
 mod along;
 pub mod brain;
 pub mod changes;
@@ -28,6 +29,8 @@ pub mod prices;
 pub mod rooms;
 pub mod routines;
 pub mod servers;
+mod service;
+pub mod signals;
 mod site;
 mod skills;
 pub mod terminal;
@@ -56,6 +59,7 @@ pub use page::*;
 pub use rooms::Person;
 pub use routines::Routine;
 pub use servers::Server;
+pub use service::{BY_KEY, WORKS_WITH, has_sign_in, plan_of, service, services, works_with};
 pub use site::*;
 pub use skills::{Skill, SkillId, SkillLink, SkillNotice, SkillSource};
 pub use thing::*;

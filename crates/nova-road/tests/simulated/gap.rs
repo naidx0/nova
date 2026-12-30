@@ -82,6 +82,7 @@ async fn bridge(blocked: u8) {
     // Drive QUIC timers while the relay uses actual sockets. Let the OS finish each read before moving again.
     pause();
     let start = Instant::now();
+    let real = std::time::Instant::now();
     let mut moved = None;
     let mut first = None;
     let mut away = None;
@@ -91,6 +92,9 @@ async fn bridge(blocked: u8) {
     reader.say(thread, script).expect("act while blocked");
     for _ in 0..6000 {
         advance(Duration::from_millis(100)).await;
+        // The relay is reached by real sockets, and they need real time. Without it a quick computer is through with the ten
+        // minutes in two seconds, before the relay has said a word.
+        std::thread::sleep(Duration::from_millis(1));
         for _ in 0..5 {
             tokio::task::yield_now().await;
         }
@@ -116,8 +120,11 @@ async fn bridge(blocked: u8) {
     resume();
     let count = net.count();
     eprintln!(
-        "direction {blocked}, direct large lost {}, small passed {}, relay {moved:?}, first reply {first:?}, away {absent:?}, disconnects {}, updates {seen}",
-        count.large, count.small, reader.byes
+        "direction {blocked}, direct large lost {}, small passed {}, relay {moved:?}, first reply {first:?}, away {absent:?}, disconnects {}, updates {seen}, really {:?}",
+        count.large,
+        count.small,
+        reader.byes,
+        real.elapsed()
     );
     assert!(count.bytes > before.bytes && count.small > 0 && count.large > 0);
     assert!(count.peak <= SLOTS && !count.readable);

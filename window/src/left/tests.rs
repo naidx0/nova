@@ -1,4 +1,4 @@
-use nova_desk::{Lines, Opens, Strip, View};
+use nova_desk::{Lines, Opens, Sign, Strip, View};
 use nova_model::{Kind, Profile};
 use stencil_ui::css::{Image, Property, Value};
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, PointerButton};
@@ -860,7 +860,10 @@ fn the_ring_becomes_the_sign_in_one_short_move() {
         let mut s = Screen::new();
         s.asks_first();
         s.window.ui.reduced_motion = calm;
-        s.say("ask rm -r old");
+        // Only a ring that was seen turns into the sign: on a full computer both can come in one picture.
+        s.say("hold on\nask rm -r old");
+        s.until("its ring", |s| !s.all(".session.busy .stands .glyph").is_empty());
+        s.goes_on("on");
         s.until("it asks", |s| !s.all(".session.asks.turned .stands .ico").is_empty());
         let seen = |s: &Screen| {
             s.window.ui.node(s.one(".session .stands .ico")).style().computed.number(Property::Opacity).unwrap_or(1.0)
@@ -1354,6 +1357,24 @@ fn the_menu_of_a_session_has_three_kinds_of_things_each_by_itself() {
     assert!(s.all(".session").into_iter().all(|it| s.window.ui.rect(it).raw().h == 76.0));
 }
 
+/// One waits for a command of its own, the other only for its helper. Stop is there where it ends something.
+#[test]
+fn the_menu_has_stop_only_where_something_can_be_stopped() {
+    let builder = "tool start {\"words\": \"behind npm test\\nsay Ready\", \"name\": \"Builder\"}\nsay On it";
+    for (words, stops) in [("behind npm test\nsay Ready", true), (builder, false)] {
+        let mut s = Screen::new();
+        s.say(words);
+        let it = s.window.nova.here().unwrap();
+        let waits = |s: &Screen| s.window.nova.desk.entry(it).is_some_and(|it| it.sign == Sign::Waits);
+        s.until("it waits", |s| waits(s) && s.window.nova.desk.running().is_empty());
+        s.press_with(s.all(".session")[0], PointerButton::Secondary);
+        s.run(300.0);
+        let lines: Vec<_> =
+            s.all(".pop:not(.closing) .mi").into_iter().map(|it| s.window.ui.text_content(it)).collect();
+        assert_eq!(lines.iter().any(|it| it.trim() == nova_desk::words::STOP), stops, "{lines:?}");
+    }
+}
+
 /// A page that has no address yet has the same picture here as on its tab.
 #[test]
 fn a_new_page_has_one_picture_in_the_list_and_on_its_tab() {
@@ -1675,30 +1696,48 @@ fn what_is_lit_by_itself_stays_lit_while_the_list_settles_until_a_hand_is_on_it(
     assert_eq!(s.window.nova.desk.paper(here).project, Some("early"));
 }
 
+/// Enter opens what a picture lit. Where somebody went to the line that goes, that is nothing more. Where the sheet had lit it
+/// by itself, that is the next one, and only once one sees it.
 #[test]
 fn when_the_first_line_goes_enter_opens_no_other_in_its_place() {
-    let mut s = Screen::with(|data| {
-        ["one", "two"].iter().for_each(|it| std::fs::create_dir_all(data.join("disk").join(it)).unwrap());
-    });
-    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
-    let disk = s.folder().join("disk");
-    let [one, _] = ["one", "two"].map(|it| crate::talk::projects::of(&mut s.window.nova, &disk.join(it)));
-    super::begin_in(&mut s.window.nova, one);
-    s.run(200.0);
-    s.say("say Hello");
-    s.until("an answer", |s| s.says(".answer").contains("Hello"));
-    opens_a_folder(&mut s);
-    s.until("both", |s| folders(s).len() == 3);
-    assert_eq!(s.says(".folder-row.on .folder-name"), "one");
-    let tabs = s.window.nova.desk.tabs().len();
-    s.window.nova.act(|d| d.close_project(one, true));
-    s.until("it is gone", |s| folders(s)[0] == "two");
-    assert!(s.all(".folder-row.on").is_empty());
-    s.key(Key::Enter, Modifiers::default());
-    s.run(200.0);
-    assert_eq!((s.window.nova.desk.tabs().len(), s.all(".sheet:not(.bye) .folders").len()), (tabs, 1));
-    s.key(Key::Down, Modifiers::default());
-    assert_eq!(s.says(".folder-row.on .folder-name"), "two");
+    for by_key in [true, false] {
+        let mut s = Screen::with(|data| {
+            ["one", "two"].iter().for_each(|it| std::fs::create_dir_all(data.join("disk").join(it)).unwrap());
+        });
+        s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+        let disk = s.folder().join("disk");
+        let [one, _] = ["one", "two"].map(|it| crate::talk::projects::of(&mut s.window.nova, &disk.join(it)));
+        super::begin_in(&mut s.window.nova, one);
+        s.run(200.0);
+        s.say("say Hello");
+        s.until("an answer", |s| s.says(".answer").contains("Hello"));
+        opens_a_folder(&mut s);
+        s.until("both", |s| folders(s).len() == 3);
+        if by_key {
+            s.key(Key::Down, Modifiers::default());
+            s.key(Key::Up, Modifiers::default());
+        }
+        assert_eq!(s.says(".folder-row.on .folder-name"), "one");
+        let tabs = s.window.nova.desk.tabs().len();
+        s.window.nova.act(|d| d.close_project(one, true));
+        // The hand was on its way to the line that was still lit.
+        s.key(Key::Enter, Modifiers::default());
+        s.until("it is gone", |s| folders(s)[0] == "two");
+        let still = |s: &Screen| (s.window.nova.desk.tabs().len(), s.all(".sheet:not(.bye) .folders").len());
+        assert_eq!(still(&s), (tabs, 1));
+        if by_key {
+            assert!(s.all(".folder-row.on").is_empty());
+            s.key(Key::Enter, Modifiers::default());
+            s.run(200.0);
+            assert_eq!(still(&s), (tabs, 1));
+            s.key(Key::Down, Modifiers::default());
+        }
+        assert_eq!(s.says(".folder-row.on .folder-name"), "two");
+        s.key(Key::Enter, Modifiers::default());
+        s.until("a session there", |s| {
+            s.window.nova.here().is_some_and(|it| s.window.nova.desk.paper(it).project == Some("two"))
+        });
+    }
 }
 
 #[test]

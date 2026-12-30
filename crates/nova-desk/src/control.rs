@@ -3,13 +3,16 @@
 //! **Away** begins when the window leaves the front, or closes. Who comes back within ten minutes was not away: what
 //! was done since they really left goes on showing.
 
-use crate::{Desk, Sentence, Show, card::says_chosen, list::Need, words};
+use crate::{Desk, Sentence, Show, card::says_chosen, list::Need, usage, words};
 use nova_model::{
     Act, AskId, Decided, Decision, DecisionId, DoControl, Does, Mark, Ms, Row, Rule, RuleId, Thing, ThingId, Way,
     routines::Came, times::HOUR,
 };
 use serde::{Deserialize, Serialize};
-use std::{cmp::Reverse, collections::HashSet};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
 const SHORT: Ms = 10 * 60_000;
 const DAY: Ms = 24 * HOUR;
@@ -119,12 +122,21 @@ impl Desk {
         let mut all = self.all_agents();
         all.retain(|id| self.thing(*id).is_some_and(|it| matches!(it.mark, Mark::Working { .. })));
         all.sort_by_key(|id| (self.since(*id), *id));
-        let from = |id: ThingId| self.thing(id)?.from.filter(|from| all.contains(from) && *from != id);
-        let mut rows = vec![];
-        let mut next: Vec<_> = all.iter().rev().filter(|id| from(**id).is_none()).map(|id| (*id, 0)).collect();
+        // Whom each of them began, the last one first.
+        let mut began: HashMap<_, Vec<_>> = all.iter().map(|id| (*id, vec![])).collect();
+        let (mut rows, mut next) = (vec![], vec![]);
+        for id in all.into_iter().rev() {
+            #[cfg(test)]
+            tests::ASKED.set(tests::ASKED.get() + 1);
+            let from = self.thing(id).and_then(|it| it.from).filter(|from| *from != id);
+            match from.and_then(|from| began.get_mut(&from)) {
+                Some(those) => those.push(id),
+                None => next.push((id, 0)),
+            }
+        }
         while let Some((id, deep)) = next.pop() {
             rows.push((id, deep));
-            next.extend(all.iter().rev().filter(|it| from(**it) == Some(id)).map(|it| (*it, deep + 1)));
+            next.extend(began.remove(&id).into_iter().flatten().map(|it| (it, deep + 1)));
         }
         rows
     }
@@ -251,11 +263,13 @@ impl Desk {
     /// The time of the day, and the day when it was another one.
     pub fn at_the_wall(&self, at: Ms) -> String {
         let (wall, now) = (at + self.ahead, self.now + self.ahead);
-        let time = words::hour(wall);
-        match now.div_euclid(DAY) - wall.div_euclid(DAY) {
+        let (time, day) = (words::hour(wall), wall.div_euclid(DAY));
+        match now.div_euclid(DAY) - day {
             0 => time,
             1 => format!("yesterday, {time}"),
-            ..0 => format!("tomorrow, {time}"),
+            -1 => format!("tomorrow, {time}"),
+            -6..0 => format!("{}, {time}", usage::weekday(day)),
+            ..0 => format!("{}, {time}", usage::date(day)),
             days => format!("{days} days ago, {time}"),
         }
     }
@@ -359,5 +373,92 @@ pub(crate) fn apply(it: &DoControl, row: Option<Row>, at: Ms) -> Option<Row> {
         }
         (DoControl::Reply { .. }, Some(Row::Decision(it))) => Some(Row::Decision(Decision { busy: true, ..it })),
         (_, row) => row,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nova_model::{Down, Host, HostId, Kind, PROTOCOL, StartId, Work, WorkspaceId};
+    use uuid::Uuid;
+
+    // How often it was asked who began one of them.
+    thread_local! { pub(super) static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+    fn id(n: usize) -> ThingId {
+        ThingId(Uuid::from_u128(100 + n as u128))
+    }
+
+    /// Each with who began it, or that it rests.
+    fn at_work(all: &[(Option<usize>, bool)]) -> Desk {
+        let uuid = |n| Uuid::from_u128(n);
+        let mut desk = Desk::open([], 1_000, [7; 16]);
+        let host = Host {
+            id: HostId(uuid(1)),
+            name: "PC".into(),
+            system: "linux".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        };
+        desk.link("here");
+        desk.hear("here", Down::Welcome { protocol: PROTOCOL, host, start: StartId(uuid(2)), nova: ThingId(uuid(3)) });
+        let rows = all.iter().enumerate().map(|(n, (from, works))| {
+            let kind = Kind::Thread { pick: None };
+            // Some began in the same moment.
+            let mut it = Thing::new(id(n), WorkspaceId(uuid(9)), kind, format!("Wall {n}"), (n * 7 % 50) as Ms);
+            it.mark = if *works { Mark::Working { work: Work::Run } } else { Mark::Seen };
+            it.from = from.map(id);
+            Row::Thing(it)
+        });
+        desk.hear("here", Down::Rows { rev: 1, rows: rows.collect(), anew: true });
+        desk.take();
+        desk
+    }
+
+    /// One after the other under the one that began it, as one would write it down.
+    fn under(desk: &Desk, all: &[ThingId], from: Option<ThingId>, deep: usize, rows: &mut Vec<(ThingId, usize)>) {
+        for it in all {
+            let by = desk.thing(*it).unwrap().from.filter(|by| by != it && all.contains(by));
+            if by == from {
+                rows.push((*it, deep));
+                under(desk, all, Some(*it), deep + 1, rows);
+            }
+        }
+    }
+
+    #[test]
+    fn who_works_stands_under_the_one_that_began_it() {
+        // Two that began each other stand under nobody, and one that began itself is one of the first.
+        let circle = [(Some(1), true), (Some(0), true), (Some(2), true), (Some(2), true), (Some(9), true)];
+        assert_eq!(at_work(&circle).all_at_work(), [(id(2), 0), (id(3), 1), (id(4), 0)]);
+        let mut dice = 7_u64;
+        let mut next = |below: usize| {
+            dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (dice >> 33) as usize % below
+        };
+        let mut deepest = 0;
+        for _ in 0..300 {
+            let many = 1 + next(40);
+            let all: Vec<_> = (0..many).map(|_| ((next(5) > 0).then(|| next(many + 5)), next(6) > 0)).collect();
+            let desk = at_work(&all);
+            let mut works: Vec<_> = (0..many).filter(|n| all[*n].1).map(id).collect();
+            works.sort_by_key(|it| (desk.since(*it), *it));
+            let mut rows = vec![];
+            under(&desk, &works, None, 0, &mut rows);
+            assert_eq!(desk.all_at_work(), rows, "{all:?}");
+            deepest = rows.iter().map(|it| it.1).max().unwrap_or(0).max(deepest);
+        }
+        assert!(deepest > 3, "{deepest} deep says little");
+    }
+
+    /// The Inbox asks for them with each step of an agent while it is open.
+    #[test]
+    fn who_began_whom_is_asked_once_for_each_that_works() {
+        let all: Vec<_> = (0..200).map(|n| ((n % 10 > 0).then_some(n / 10 * 10), true)).collect();
+        let desk = at_work(&all);
+        ASKED.set(0);
+        assert_eq!(desk.all_at_work().len(), 200);
+        assert!(ASKED.get() <= 200, "asked {} times", ASKED.get());
     }
 }

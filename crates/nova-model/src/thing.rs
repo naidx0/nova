@@ -57,7 +57,7 @@ pub enum Fares {
     /// Nothing came of it for a while, and no step of it runs.
     Quiet,
     Works,
-    /// There is no room for it yet, or its plan is used up: with `Thing::limit`.
+    /// It is waiting for a command, room on its computer or the return of its plan.
     Waits,
     /// It did not get to its end, and the person has decided: they go on without it, or another one does its work.
     Aside,
@@ -91,6 +91,9 @@ pub struct Thing {
     pub touched: Ms,
     /// The thread whose agent started it.
     pub from: Option<ThingId>,
+    /// It works on this other computer. Nothing: on the one that says this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<Box<crate::afar::On>>,
     /// A helper within the program of `from`. It is a session to look into: nobody can write to it, it stands in no list,
     /// and it ends with that program. The call that started it has its id.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -192,6 +195,9 @@ pub struct Thing {
     /// Last report from the running program, including between turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Background>,
+    /// Commands whose results this session still expects after giving an answer. Includes Nova terminals.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
     /// The person allowed its agent something for always.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allowed: bool,
@@ -360,6 +366,7 @@ impl Thing {
             made,
             touched: made,
             from: None,
+            on: None,
             inside: false,
             call: None,
             without: false,
@@ -390,6 +397,7 @@ impl Thing {
             ran: vec![],
             spoke: None,
             background: None,
+            commands: vec![],
             allowed: false,
             works: None,
             branch: None,
@@ -421,7 +429,7 @@ impl Thing {
 
     /// A command that it began still runs and will end.
     pub fn waits(&self) -> bool {
-        self.background.as_ref().is_some_and(|it| !it.serves)
+        !self.commands.is_empty() || self.background.as_ref().is_some_and(|it| !it.serves)
     }
 
     /// Out of the list, or of a helper within a program: one goes on without it.
@@ -496,6 +504,9 @@ impl Thing {
             Mark::Working { .. } if self.waits => Fares::Waits,
             Mark::Working { .. } if self.quiet_from().is_some_and(|from| now >= from) => Fares::Quiet,
             Mark::Working { .. } => Fares::Works,
+            Mark::Idle | Mark::Fresh | Mark::Seen if self.waits() && self.line != STOPPED && !self.settled => {
+                Fares::Waits
+            }
             _ if self.copy.as_ref().is_some_and(|it| it.waits()) => Fares::Needs,
             Mark::Stopped => Fares::Stopped { failed: self.limit.is_none() },
             Mark::Idle | Mark::Seen if self.line == STOPPED => Fares::Stopped { failed: false },

@@ -146,15 +146,15 @@
 .need-acts.tall + .need-own { margin-top: -48px; }
 .need-acts.tall + .need-own .types { padding-right: 44px; }
 .need-acts.tall .need-dots { position: relative; z-index: 1; }
-.need-answers.tall { width: 100%; flex-direction: column; gap: 2px; }
+.need-answers.tall { width: 100%; flex-direction: column; gap: 4px; }
 /* As they are at the box: a row each with its key before it, and what it means behind it, or under it without the room. */
-.need-answers.tall .need-answer { position: relative; width: 100%; height: auto; min-height: 32px; padding: 5px 10px 5px 32px; border-radius: 10px; text-align: left; white-space: normal; }
-.need-answers.tall.need-bare .need-answer { padding-left: 10px; }
-.need-answers.tall .need-answer:not([data-does="answer"]) { background: none; }
-.need-answers.tall .need-answer:is(:hover, [aria-checked="true"]):not([data-does="answer"]) { background: var(--soft); }
+.need-answers.tall .need-answer { position: relative; width: 100%; height: auto; min-height: 36px; padding: 7px 14px 7px 38px; border-radius: 12px; text-align: left; white-space: normal; }
+.need-answers.tall.need-bare .need-answer { padding-left: 14px; }
+.need-answers.tall .need-answer:not([data-does="answer"]) { background: var(--soft); }
+.need-answers.tall .need-answer:is(:hover, [aria-checked="true"]):not([data-does="answer"]) { background: var(--soft-on); }
 .need-answers.tall .need-answer-words { flex-flow: row wrap; align-items: baseline; column-gap: 10px; }
 .need-answers.tall .need-note { font: var(--second); line-height: 20px; }
-.need-answers.tall .need-answer kbd { position: absolute; left: 5px; top: 7px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--key, var(--soft)); opacity: 1; }
+.need-answers.tall .need-answer kbd { position: absolute; left: 10px; top: 9px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--key, var(--soft)); opacity: 1; }
 .need-answer-words { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
 .need-note { font: var(--interface); color: var(--words3); }
 /* What else one can do. */
@@ -619,7 +619,7 @@
 .mail-since { text-align: right; font: var(--second); color: var(--idle); }
 :is(.unseen, .mail-waits) :is(.mail-who, .mail-title) { font: var(--row-strong); color: var(--words); }
 .mail-waits .mail-title { color: var(--ask-words); }
-.mail-at { flex: none; max-width: 45%; margin-left: -14px; font: var(--second); color: var(--idle); }
+.mail-at { flex: none; max-width: 45%; font: var(--second); color: var(--idle); }
 .mail-what { min-width: 0; display: flex; align-items: center; gap: 14px; }
 .mail-what > .mail-words { flex: 1; }
 .mail-state { flex: none; font: var(--second); }
@@ -686,7 +686,10 @@
 .mail-repeats { padding-top: 6px; color: var(--words3); }
 .mail-before { padding-top: 14px; }
 /* Its light goes over the edge, so that when it came stands under that of the newest. */
-.row.mail-old { width: calc(100% + 10px); height: 40px; display: grid; grid-template-columns: 28px minmax(0, 132px) minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 0 10px 0 0; text-align: left; }
+.row.mail-old { width: calc(100% + 10px); height: 40px; gap: 12px; padding: 0 10px 0 0; text-align: left; }
+.mail-old > :is(span:first-child, .digits) { flex: none; }
+/* A name takes the room it needs, and the rest is for what was said. */
+.mail-old > b.fades { flex: 0 1 auto; max-width: 132px; }
 .mail-old b { font: var(--name); color: var(--words); }
 .mail-old .digits { font: var(--second); color: var(--idle); }
 .mail-first { color: var(--words3); transition: opacity var(--unrolls) var(--lands); }
@@ -703,7 +706,8 @@
 /* The person's own letters stand at the right, as what they say to an agent does. */
 .mail-word.mine { flex-direction: row-reverse; }
 .mail-word.mine .mail-says { flex: 0 1 auto; max-width: 78%; padding: 8px 14px 10px; border-radius: 18px; background: var(--pressed); }
-.mail-earlier.mine .row.mail-old { width: 78%; margin-left: 22%; padding-left: 14px; }
+/* Folded, all begin at one edge. Open, it stands over its words, and the press that folds it again is where the first was. */
+.mail-earlier.mine.opens .row.mail-old { padding-left: calc(22% + 14px); }
 .mail-earlier.mine .mail-was { max-width: 78%; margin: 0 0 14px auto; padding: 8px 14px 10px; border-radius: 18px; background: var(--pressed); }
 .mail-ask { padding: 10px 0; }
 .mail-bubbles { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 8px 0 14px; }
@@ -811,4 +815,37 @@
 /* There they would lie over the middle of the line, where one presses to read it. */
 @container pane (max-width: 480px) {
   .mail-row:not(.here) > .mail-acts { display: none; }
+}
+
+/* The same beside a session: over its box, and in its side. It has one head, and its lines have all the rest. */
+.centre.inbox.small { flex-direction: column; align-items: stretch; }
+.small-head { flex: none; display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 6px 0 14px; }
+.small-name { font: var(--name); color: var(--words); }
+.small-many { margin-left: 4px; font: var(--second); color: var(--words3); }
+.act.bare#came-new { flex: none; height: 24px; margin-left: 8px; font: var(--second); color: var(--ask-words); }
+/* The sign of the list, for the other side. */
+.small-place .ico { transform: scaleX(-1); }
+.small .mail-in { padding: 0 14px 14px; }
+.small .mail-goes-back { order: -1; }
+.small .mail-bar { gap: 6px; }
+.small .mail-list { padding-bottom: 6px; }
+/* Over the box it is as high as what is in it, and at most half of the talk. What is more scrolls, in the lines and in what is read. */
+.over-inbox :is(.centre.inbox, .inbox-page, .inbox-all, .mail, .mail-table, .mail-side) { height: auto; min-height: 0; flex: 0 0 auto; }
+.over-inbox .mail { display: block; }
+.over-inbox :is(.mail-list, .mail-open) { height: auto; max-height: calc(var(--half, 400px) - 48px); overflow-y: auto; }
+.over-inbox .mail-side { width: auto; background: none; box-shadow: none; transition: none; }
+.over-inbox .mail-side.bye { display: none; }
+.over-inbox .inbox-bar { bottom: 8px; }
+.over-inbox :is(.need-paper, .need-editor textarea) { background: var(--chosen); }
+.small .need-editor textarea { margin-bottom: 12px; }
+.small .need-editor { padding-bottom: 12px; }
+/* Its lines go by the room of the session. What is read has all of the glass, however wide that is. */
+.over-inbox .mail-reads > .mail-table { display: none; }
+.over-inbox .mail-side .table-edge { display: none; }
+@container pane (min-width: 1100px) {
+  .over-inbox .mail:not(.mail-reads) { --cols: 20px 120px minmax(0, 1fr) var(--when); }
+  /* A line that asks keeps the most of its words. */
+  .over-inbox .mail-acts:has(> .act) .mail-ways .act:not([data-does="give"]) { width: 34px; padding: 0; justify-content: center; }
+  .over-inbox .mail-acts:has(> .act) :is(.mail-ways .act:not([data-does="give"]) .mail-way > span, .mail-ways kbd) { display: none; }
+  .over-inbox .mail-acts:has(> .act) .mail-ways .act:not([data-does="give"]) .mail-way .ico { display: block; }
 }

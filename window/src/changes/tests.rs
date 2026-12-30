@@ -296,7 +296,7 @@ fn the_middle_button_opens_a_changed_file_once_and_leaves_the_talk_in_front() {
     s.run(300.0);
     s.press(".took");
     s.run(300.0);
-    s.press_with(s.one(".work-line"), PointerButton::Auxiliary);
+    s.press_with(s.one(".told-file"), PointerButton::Auxiliary);
     assert_eq!(files(&s), one);
     assert!(s.all(".gave").is_empty());
     close(&mut s);
@@ -1175,6 +1175,28 @@ fn beside_commit_and_push_a_quiet_button_commits_and_sends_nothing() {
     presses(&mut s, "only", thing);
     s.until("the commit", |s| quiet(s, thing) && !s.all(&format!("#changes-push-{thing}")).is_empty());
     assert_eq!(git(&work, &["rev-list", "--count", "main..HEAD"]).trim(), "1");
+    assert!(!git(&work, &["branch", "-r"]).contains("fix/pay-once"), "nothing went out");
+}
+
+/// Enter in the message while a pick was still on its way committed nothing, but what one only committed after it went out.
+#[test]
+fn enter_while_a_pick_is_on_its_way_sends_nothing_later() {
+    let (mut s, thing, work) = begin(|work| {
+        far(work);
+        git(work, &["switch", "-q", "-c", "fix/pay-once"]);
+    });
+    s.press(".changed");
+    did(&mut s, thing, ALL);
+    s.press(&format!("#changes-message-{thing}"));
+    let file = pane(&s, thing).files()[0].id.clone();
+    super::keep(&mut s.window.nova, thing, &file);
+    assert!(pane(&s, thing).doing.is_some());
+    s.key(Key::Enter, NONE);
+    s.until("the pick", |s| quiet(s, thing));
+    let commits = || git(&work, &["rev-list", "--count", "main..HEAD"]).trim().to_owned();
+    assert_eq!(commits(), "0");
+    presses(&mut s, "only", thing);
+    s.until("the commit", |s| quiet(s, thing) && pane(s, thing).sent.is_none() && commits() == "1");
     assert!(!git(&work, &["branch", "-r"]).contains("fix/pay-once"), "nothing went out");
 }
 

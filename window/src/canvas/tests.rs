@@ -758,10 +758,7 @@ fn the_talk_says_what_was_drawn_and_a_press_shows_it() {
     let there = |s: &Screen| view_of(s, drawing).editor().doc().snapshot().shapes.len();
     assert!(there(&s) > 0);
     s.until("it is done", |s| s.window.nova.desk.running().is_empty());
-    s.until("it says so", |s| s.says("button").contains("drew 4 shapes on Launch"));
     s.shot("canvas-drawn-by-an-agent-1440");
-    let said = s.says("button");
-    assert!(!said.contains(".stx") && !said.contains("\u{2212}"), "{said}");
     // Its surface is made anew when it gets another place.
     let lit = |s: &Screen| by_name(&s.window.ui, drawing).map_or(0, |it: CanvasView| it.editor().selection().len());
     assert_eq!(lit(&s), 0);
@@ -789,6 +786,10 @@ fn the_talk_says_what_was_drawn_and_a_press_shows_it() {
         }
     }
     s.until("they are lit", |s| lit(s) == 4);
+    // Only now: before one goes there it can be put away already.
+    let said = s.says("button");
+    assert!(said.contains("drew 4 shapes on Launch"), "{said}");
+    assert!(!said.contains(".stx") && !said.contains("\u{2212}"), "{said}");
 }
 
 /// Nobody has to name one. Its tab, its head and what says it in a talk have the same name, and its file stays.
@@ -1454,6 +1455,10 @@ fn every_key_of_the_drawing_is_in_one_list() {
     let ask = |s: &mut Screen| s.key(Key::Char('?'), Modifiers { shift: true, ..NONE });
     ask(&mut s);
     assert!(s.says(".canvas-keys").contains("Eraser"));
+    // Each row is as wide as the sheet. They had the look of the sample of a line: 14 px, and filled.
+    let (sheet, row) = (s.one(".canvas-list"), s.all(".canvas-list .settings-line")[0]);
+    let (sheet, row) = (s.rect(sheet), s.rect(row));
+    assert!(row[2] > sheet[2] - 40.0, "{row:?} in {sheet:?}");
     s.key(Key::Escape, NONE);
     assert!(s.all(".canvas-keys").is_empty());
     draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
@@ -2033,7 +2038,9 @@ fn an_agent_points_at_what_it_talks_about() {
     s.say(&steps("Drawing", serde_json::json!([{"show": "Checkout"}])));
     s.until("its hand", |s| !s.all(".canvas-agent").is_empty());
     s.until("it is done", |s| s.window.nova.desk.running().is_empty());
-    s.until("it says so", |s| s.text().contains("ShowedCheckout on Checkout"));
+    s.until("its line", |s| !s.all(".took").is_empty());
+    crate::talk::tests::opens_work(&mut s);
+    s.until("it says so", |s| s.text().contains("Showed Checkout on Checkout"));
     assert_eq!(view_of(&s, thing).editor().doc().snapshot(), was);
     s.say(&steps("Drawing", serde_json::json!([{"show": "Nowhere"}])));
     s.until("it hears why", |s| s.text().contains("There is no shape Nowhere"));
@@ -3333,12 +3340,15 @@ fn a_drawing_stays_when_its_file_cannot_be_read_any_more() {
         s.until("it is there for good", |_| way.fast().1 == 0);
         let gone = if folder { Gone::folder(&mut s, thing, &work) } else { Gone::file(&file) };
         let stands = |s: &Screen| by_name(&s.window.ui, thing).is_some();
-        let says = |s: &Screen| s.window.nova.note().unwrap_or_default().to_owned();
-        s.until("it was looked at", |s| !stands(s) || says(s).contains("The drawing stays here"));
+        // Nova tries at once to keep it, and why that fails can take the place of the first word before the next picture.
+        let said = |s: &Screen, words: &str| s.window.nova.notes.iter().position(|it| it.ends_with(words));
+        let stays = |s: &Screen| said(s, "The drawing stays here, and Nova goes on trying.");
+        s.until("it was looked at", |s| !stands(s) || stays(s).is_some());
         assert!(stands(&s), "the sheet is gone: {}", s.text());
-        assert!(says(&s).ends_with("The drawing stays here, and Nova goes on trying."), "{}", says(&s));
         let why = if folder { "a file stands where its folder should be" } else { "a folder stands in its place" };
-        s.until("it is said why", |s| says(s).contains(&format!("cannot be saved: {why}.")));
+        let why = format!("cannot be saved: {why}. Nova goes on trying.");
+        s.until("it is said why", |s| s.window.nova.note().is_some_and(|it| it.ends_with(&why)));
+        assert!(stays(&s) < said(&s, &why), "{:?}", s.window.nova.notes);
 
         draws(&mut s, "Box", (600.0, 200.0), (800.0, 320.0));
         // It is looked at again and again meanwhile.

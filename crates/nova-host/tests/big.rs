@@ -7,7 +7,7 @@ use crate::desk;
 use desk::*;
 use nova_model::*;
 use nova_store::{Keep, Store};
-use std::{path::Path, time::Instant};
+use std::{io::Write, path::Path, time::Instant};
 
 // An unoptimised SQLite takes more than a minute to fill all that, so a plain test run gets a fifth of it.
 /// And Nova, the main agent.
@@ -137,15 +137,30 @@ async fn big_work_stays_quick() {
     find("river wind", 2);
     w.until("found", |w| w.got.len() == 2).await;
     time.lap("find two words that are everywhere", 5_000);
-    w.send(Up::Get { id: 3, get: Get::Older { thing, before: ITEMS as u64 / 2, count: 100 } });
+    w.send(Up::Get { id: 3, get: Get::Older { thing, before: ITEMS as u64 / 2, count: 100, light: false } });
     w.until("older", |w| w.got.len() == 3).await;
     time.lap("100 items out of the middle", 500);
 
+    // Each is on the disk before its answer, and that alone can take a tenth of a second on a busy computer. So a plain write
+    // beside each says what of it is the disk. The middle ones count, as any can meet a moment of something else.
     let other = *w.things.keys().find(|t| **t != thing).unwrap();
+    let mut plain = std::fs::File::create(folder.path().join("plain")).unwrap();
+    let [mut acts, mut disk] = [const { Vec::new() }; 2];
     for _ in 0..50 {
+        let began = Instant::now();
         w.ok(Act::Rename { id: other, name: "Another name".into() }).await;
+        acts.push(began.elapsed().as_secs_f64() * 1000.0);
+        let began = Instant::now();
+        plain.write_all(&[7; 4096]).unwrap();
+        plain.sync_data().unwrap();
+        disk.push(began.elapsed().as_secs_f64() * 1000.0);
     }
-    time.lap("50 acts, each on the disk before its answer", 5_000);
+    for all in [&mut acts, &mut disk] {
+        all.sort_by(f64::total_cmp);
+    }
+    let (act, disk) = (acts[25], disk[25]);
+    println!("an act, on the disk before its answer: {act:.1} ms, of a plain write {disk:.1} ms");
+    assert!(act < disk * 4.0 + 50.0, "an act takes {act} ms and a plain write {disk} ms");
     // Most of a turn are programs that it starts, git above all, and a busy computer takes seconds for those. So a short
     // session says how long one takes at this moment, and the least of eight counts.
     let short = w.thread().await;

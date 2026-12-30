@@ -1,7 +1,7 @@
 //! What changed in the folder of a thread. Remembers how it lay before each turn, notes what the agent says it changed,
 //! and answers a window. Git does the work, on threads where nobody waits for it.
 
-use crate::{Host, acts, failed, place, say, tools, words};
+use crate::{Host, acts, failed, place, say_ahead, say_done, tools, words};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use nova_changes::{Book, Shelf, Tools};
 use nova_link::Line;
@@ -15,13 +15,16 @@ use nova_store::{Error, Keep, no};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
     time::{Duration, Instant},
 };
 use tokio::{
     sync::{Notify, mpsc, watch},
     task::spawn_blocking,
-    time::timeout,
+    time::{sleep, timeout},
 };
 
 /// An agent does not wait longer than this for Nova to note how a folder is. Then the turn begins, and the note is finished
@@ -43,6 +46,8 @@ const SUBJECT: usize = 72;
 
 pub struct Changes {
     pub shelf: Arc<Shelf>,
+    /// Somebody looked, and it is on its way that this is let go when nobody reads on.
+    read: AtomicBool,
     /// Acts that are being done. A repeat waits here for the first.
     pub(crate) doing: Mutex<HashMap<ActId, Arc<tokio::sync::Mutex<()>>>>,
     /// Folders whose branch is switching now, so turns in them wait until git finishes.
@@ -96,6 +101,7 @@ impl Changes {
         };
         Self {
             shelf: Arc::new(Shelf::new(folder.join("changes"), tools)),
+            read: AtomicBool::new(false),
             doing: Mutex::default(),
             switching: Mutex::default(),
         }
@@ -202,6 +208,7 @@ impl Host {
     pub fn folder_of(self: &Arc<Self>, thing: ThingId) -> Result<PathBuf, No> {
         let found = self.write(Keep::Soon, |w| {
             let Some(thing) = w.thing(thing)? else { return Ok(None) };
+            tools::afar::lies_here(&thing)?;
             // What was taken over is in the project.
             let copy = thing.copy.as_ref().filter(|it| it.there());
             copy.map_or_else(|| tools::project_in(self, w, &thing), |copy| Ok(copy.folder.clone().into())).map(Some)
@@ -221,6 +228,7 @@ impl Host {
         thing: ThingId,
     ) -> nova_store::Result<Option<(PathBuf, Option<String>)>> {
         let Some(it) = w.thing(thing)?.filter(Thing::is_thread) else { return Ok(None) };
+        tools::afar::lies_here(&it)?;
         let folder =
             it.works.as_ref().map_or_else(|| tools::project_in(self, w, &it), |works| Ok(PathBuf::from(works)))?;
         Ok(Some((folder, it.branch)))
@@ -335,12 +343,35 @@ impl Host {
         self.changes.shelf.book(&self.folder_of(thing)?)
     }
 
+    /// Does what may need a look, and sees to it afterwards that this is let go when nobody reads on. What a large change
+    /// shows takes megabytes, and git may need longer for it than Nova waits. Nothing wakes for it while nobody looks.
+    async fn looks<T: Send + 'static>(
+        self: &Arc<Self>,
+        work: impl FnOnce() -> Result<T, No> + Send + 'static,
+    ) -> Result<T, No> {
+        let done = blocking(work).await;
+        if !self.changes.read.swap(true, SeqCst) {
+            let (host, rest) = (self.clone(), self.limits.idle);
+            self.spawn(async move {
+                loop {
+                    sleep(rest).await;
+                    // Before the look, so that whoever is through with one from now on sees to it themselves.
+                    host.changes.read.swap(false, SeqCst);
+                    if !host.changes.shelf.rests(rest) || host.changes.read.swap(true, SeqCst) {
+                        return;
+                    }
+                }
+            });
+        }
+        done
+    }
+
     pub fn see(self: &Arc<Self>, id: u64, ask: AskChanges, line: Line) {
         let host = self.clone();
         self.spawn(async move {
             let seen = host.clone();
-            let got = blocking(move || seen.seen(ask)).await.map(Got::Changes);
-            say(&line, &Down::Got { id, got });
+            let got = host.looks(move || seen.seen(ask)).await.map(Got::Changes);
+            say_ahead(&line, &Down::Got { id, got });
         });
     }
 
@@ -396,7 +427,7 @@ impl Host {
         most: usize,
     ) -> Result<(String, String), No> {
         let host = self.clone();
-        blocking(move || host.book(thing)?.words(thing, span, most)).await
+        self.looks(move || host.book(thing)?.words(thing, span, most)).await
     }
 
     /// Does it once, however often it is asked for: what came of it is kept with its id.
@@ -426,8 +457,8 @@ impl Host {
                     let done = match (&it.act, &reserved) {
                         (Act::Changes(DoChanges::Switch { .. }), Some(Err(no))) => Err(no.clone()),
                         (Act::Changes(it), _) => {
-                            let (host, it) = (host.clone(), it.clone());
-                            blocking(move || host.carry_out(it)).await
+                            let (mine, it) = (host.clone(), it.clone());
+                            host.looks(move || mine.carry_out(it)).await
                         }
                         (Act::AddSkill { workspace, source }, _) => host.add_skill(it.id, *workspace, source).await,
                         _ => Err(no(NoCode::Invalid, acts::OLD)),
@@ -457,7 +488,7 @@ impl Host {
             };
             drop(held);
             doing().remove(&it.id);
-            say(&line, &Down::Done { id: it.id, outcome });
+            say_done(&line, it.id, outcome);
         });
     }
 

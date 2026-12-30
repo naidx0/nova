@@ -44,6 +44,11 @@ impl Inside {
         self.0.get(part).map(|goes| goes.call)
     }
 
+    /// Something is known to go on.
+    pub fn any(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     /// What its program calls the call of this helper, as long as it goes on.
     pub fn part_of(&self, helper: ThingId) -> Option<String> {
         self.0
@@ -300,7 +305,7 @@ fn cut_call(w: &mut Write, mut item: Item, which: impl FnOnce(&Call) -> bool) ->
     if call.state != CallState::Running || !which(call) {
         return Ok(false);
     }
-    if call.behind && call.tool == Tool::Run {
+    if call.behind && matches!(call.tool, Tool::Run | Tool::Agent) {
         crate::commands::interrupted(w, item.id.0)?;
     }
     call.state = CallState::CutOff;

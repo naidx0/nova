@@ -109,6 +109,7 @@ pub fn row(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, side: bo
     // Who has one beside another is not setting up Nova.
     let alone = nova.desk.tab().is_none_or(|it| it.panes().len() == 1);
     let begins = !side && alone && brings::first(nova) && crate::first::minute(nova, thing).is_none();
+    let adds = (!side && alone && !super::begins(nova, thing)).then(|| nova.desk.takes_more(thing)).flatten();
     // Without any there is nothing to choose from, unless that is what was chosen.
     let row = !all.is_empty() || seen(nova).without != Without::default();
     let more = format!("sites-more-{thing}");
@@ -121,6 +122,7 @@ pub fn row(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, side: bo
                         on:click={press(move |n| chooses(n, thing, Under::Node(more.clone())))}><i:more-horizontal/></button></span>
                 </div>
             }
+            if let Some(agent) = adds { {move |doc: &mut Document, at| crate::first::adds(doc, at, agent)} }
             if begins { {|doc: &mut Document, at| brings::line(doc, at, nova)} }
         </div>
     )

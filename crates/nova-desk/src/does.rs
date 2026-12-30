@@ -83,6 +83,7 @@ fn others(command: Command) -> &'static str {
         Command::Close => "pane page",
         Command::Settle => "archive done finish delete",
         Command::Control => "notifications waiting needs you home tasks",
+        Command::Inbox => "mail letters over the box side",
         Command::Settings => "preferences options configuration setup",
         Command::Waiting => "needs you question asks answer attention jump",
         Command::Usage => "limits plan plans quota cost spend tokens billing",

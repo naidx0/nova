@@ -225,7 +225,11 @@ fn at_the_foot_a_long_plan_stands_under_its_name_and_a_short_one_beside_it() {
 fn a_card_repeats_no_other_and_never_cuts_the_stretch_that_tells_two_lines_apart() {
     let mut s = opened();
     agents(&mut s, &["omp", "grok"], "", false);
-    assert!(!s.all("#joins-omp").is_empty());
+    s.press("#joins-omp");
+    s.run(300.0);
+    let menu = s.each(".pop:not(.closing) .mi");
+    assert!(menu.len() == 8 && s.all(".term").is_empty(), "which plan, and no list of 108 rows: {menu:?}");
+    s.key(Key::Escape, Modifiers::default());
     s.window.ui.set_viewport(1440.0, 1300.0, 1.0);
     paced(&mut s, "two");
     assert!(s.all("#joins-omp").is_empty() && !s.all(".usage-joins").is_empty());
@@ -1854,8 +1858,10 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
     let offers = |s: &Screen| s.each(".pop:not(.closing) [role=\"menuitem\"]");
     let order = [
         "Look again",
+        "Add a plan",
         "Sign in",
         "Sign in again",
+        "Change account",
         "Sign out",
         "Name this account",
         "Switch account",
@@ -1873,14 +1879,32 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
         s.run(300.0);
         let mut is: Vec<_> = order.to_vec();
         let lacks: &[&str] = match who {
-            "claude" | "claude-2" => &["Sign in"],
-            "codex" => &["Sign in", "Switch account"],
-            "antigravity" | "devin" => &["Sign in", "Name this account", "Switch account", "Add another account"],
-            "grok" => &["Sign in again", "Sign out", "Name this account", "Switch account", "Add another account"],
-            // It signs out only within itself.
-            _ => &["Sign in again", "Sign out", "Name this account", "Switch account", "Add another account"],
+            "claude" | "claude-2" => &["Sign in", "Change account"],
+            "codex" => &["Sign in", "Change account", "Switch account"],
+            // Their programs keep one sign-in: another one takes its place.
+            "antigravity" | "devin" => {
+                &["Sign in", "Sign in again", "Name this account", "Switch account", "Add another account"]
+            }
+            "grok" => &[
+                "Sign in again",
+                "Change account",
+                "Sign out",
+                "Name this account",
+                "Switch account",
+                "Add another account",
+            ],
+            // It takes the plans of others, and is signed out of each by itself.
+            _ => &[
+                "Sign in",
+                "Sign in again",
+                "Change account",
+                "Sign out",
+                "Name this account",
+                "Switch account",
+                "Add another account",
+            ],
         };
-        is.retain(|it| !lacks.contains(it));
+        is.retain(|it| !lacks.contains(it) && (*it != "Add a plan" || who == "omp"));
         assert_eq!(offers(&s), is, "{who}");
         s.key(Key::Escape, Modifiers::default());
         s.run(300.0);

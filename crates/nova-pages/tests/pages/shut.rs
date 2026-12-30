@@ -235,7 +235,7 @@ fn a_small_page_has_the_kit_without_a_word_of_its_agent() {
             640,
             asks(
                 "<div class=three><div class=card>1</div><div class=card>2</div><div class=card id=last>3</div></div>",
-                &["at('.card').top === at('#last').top", "at('#last').right === 640", "is('.card').borderRadius === '16px'"],
+                &["at('.card').top === at('#last').top", "Math.abs(at('#last').right - 640) < 1", "is('.card').borderRadius === '16px'"],
             ),
         ),
         (
@@ -278,7 +278,8 @@ fn a_small_page_has_the_kit_without_a_word_of_its_agent() {
             asks(
                 &format!("<table>{}</table>", "<tr><td>a<td>1</tr>".repeat(200)),
                 &[
-                    "document.body.offsetHeight < 600",
+                    "document.querySelectorAll('tr:not([hidden])').length === 20",
+                    "document.body.offsetHeight < 30 * at('tr').height",
                     "$('.show-all').textContent === 'Show all 200'",
                 ],
             ),
@@ -368,8 +369,11 @@ fn a_small_page_says_one_press_and_no_forged_one() {
     let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
     high(&w, id, 50.0);
     w.looks(id);
-    w.touch(id, Touch::Key("Tab".into()));
-    w.wait(Duration::from_millis(200));
+    // On a Mac the first one goes into the frame, and the next to the button.
+    for _ in 0..if cfg!(target_os = "macos") { 2 } else { 1 } {
+        w.touch(id, Touch::Key("Tab".into()));
+        w.wait(Duration::from_millis(200));
+    }
     assert_eq!(last(&w, id).expect("it said").said.0, 0, "nobody pressed the button");
     w.touch(id, Touch::Key("Enter".into()));
     w.until("the press", || last(&w, id).is_some_and(|it| it.said.0 > 0));

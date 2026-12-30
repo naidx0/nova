@@ -90,3 +90,27 @@ fn a_deployment_that_failed_is_over_when_a_later_one_went_well() {
     let all = failed(&[&json!({"uid": "e", "state": "ERROR", "created": day})], "shop");
     assert_eq!(all[0].line, "A preview");
 }
+
+/// A tool that takes a word as before and something else behind it is asked nothing wrong.
+#[test]
+fn a_value_goes_only_as_the_tool_takes_it() {
+    let (name, id) = (json!("In Progress"), json!({"id": "s-1"}));
+    let object = json!({"type": "object"});
+    let either = json!({"anyOf": [object, {"type": ["string", "null"]}]});
+    for (about, value, goes) in [
+        (json!({"type": "string"}), &name, Some(name.clone())),
+        (json!({"type": "string"}), &id, None),
+        (json!({"type": "string"}), &json!(100), Some(json!("100"))),
+        (json!({"type": "integer"}), &json!(100), Some(json!(100))),
+        (json!({"type": "array"}), &name, Some(json!([name]))),
+        (json!({"oneOf": [object]}), &name, None),
+        (json!({"oneOf": [object]}), &id, Some(id.clone())),
+        (either.clone(), &name, Some(name.clone())),
+        (either, &json!(true), None),
+        // It does not say which, or not in a way that Nova reads.
+        (json!({}), &id, Some(id.clone())),
+        (json!({"anyOf": [{"$ref": "#/$defs/State"}, {"type": "string"}]}), &id, Some(id.clone())),
+    ] {
+        assert_eq!(shaped(&about, value), goes, "{about} {value}");
+    }
+}

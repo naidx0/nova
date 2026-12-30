@@ -1,7 +1,7 @@
 //! Somebody else is chosen while one is at work: who that is, who comes next, and the press that does not wait.
 
 use crate::{Desk, Show, words};
-use nova_model::{Act, Body, DoAccount, Pick, Sent, Thing, ThingId, of_account};
+use nova_model::{Act, Body, CallState, DoAccount, Pick, Sent, Thing, ThingId, of_account};
 
 /// One of the two, as a person calls it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +30,8 @@ pub struct Swap {
     pub accounts: Option<(String, String)>,
     /// The person pressed, and the one at work comes to its end.
     pub goes: bool,
+    /// A tool still runs, and that comes to its end first.
+    pub waits: bool,
 }
 
 impl Desk {
@@ -72,6 +74,7 @@ impl Desk {
             same,
             accounts,
             goes: self.hands_over(thing),
+            waits: self.hands_over(thing) && self.a_tool_runs(thing),
         })
     }
 
@@ -85,6 +88,11 @@ impl Desk {
         let waits = |body: &Body| matches!(body, Body::Said(it) if it.sent == Sent::Waiting && it.takes_over(thing));
         self.chat(thing).is_some_and(|chat| chat.newest().any(|it| waits(&it.body)))
             || self.slips.get(&thing.0).is_some_and(|slip| slip.waits().any(|it| matches!(it.act, Act::Switch { .. })))
+    }
+
+    fn a_tool_runs(&self, thing: ThingId) -> bool {
+        let runs = |body: &Body| matches!(body, Body::Call(it) if it.state == CallState::Running && !it.behind);
+        self.chat(thing).is_some_and(|chat| chat.newest().any(|it| runs(&it.body)))
     }
 
     /// "Switch now": the one that is chosen goes on with the same task, without a word of the person.
