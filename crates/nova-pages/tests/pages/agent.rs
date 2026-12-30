@@ -901,6 +901,53 @@ fn a_cookie_stays_in_its_profile_also_after_a_restart() {
     }
 }
 
+/// The files of the sign-ins, each held as the last part of an engine holds it that ends just now.
+#[cfg(windows)]
+fn holds_the_sign_ins(data: &std::path::Path) -> Vec<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let profiles = std::fs::read_dir(data.join("EBWebView")).expect("the engine's folder").flatten();
+    let all: Vec<_> = profiles.map(|it| it.path().join("Network").join("Cookies")).filter(|it| it.exists()).collect();
+    assert!(!all.is_empty(), "nobody signed in");
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    let hold = |path| loop {
+        match std::fs::OpenOptions::new().read(true).share_mode(0).open(path) {
+            Ok(file) => return file,
+            Err(why) => assert!(std::time::Instant::now() < end, "the engine did not end: {why}"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    all.iter().map(hold).collect()
+}
+
+/// Nova is closed and opened again at once, as after an update.
+#[cfg(windows)]
+#[test]
+fn one_stays_signed_in_when_the_last_engine_still_holds_the_sign_ins() {
+    let data = tempfile::tempdir().expect("a folder");
+    {
+        let w = World::new(data.path());
+        let page = w.open_as(Profile::Mine, "/login");
+        let signs_in = r#"type("User", "ada"); type("Password", "x"); press("Sign in"); return read("css=#who")"#;
+        assert_eq!(w.does(page, signs_in), "who=ada");
+    }
+    let held = holds_the_sign_ins(data.path());
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        drop(held);
+    });
+    {
+        let w = World::new(data.path());
+        let page = w.open_as(Profile::Mine, "/me");
+        assert_eq!(w.does(page, r#"return read("css=#who")"#), "who=ada");
+    }
+    ends.join().expect("let go");
+    // Whoever never lets go of them holds no page up for good.
+    let _held = holds_the_sign_ins(data.path());
+    let w = World::new(data.path());
+    let page = w.open_as(Profile::Mine, "/me");
+    assert_eq!(w.does(page, r#"return read("css=#who")"#), "nobody");
+}
+
 #[cfg_attr(windows, test)]
 fn a_new_window_can_talk_to_the_page_that_opened_it() {
     let (_data, w) = world();
@@ -1212,124 +1259,4 @@ fn a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it() {
     assert_eq!(w.does(pages[0], r#"return read("css=#n")"#), "0", "it loaded again, and the agent waited for that");
     assert!(w.heard(pages[0], |n| *n == News::Loading));
     assert_eq!(w.does(pages[6], r#"return read("css=#n")"#), "1", "one that only slept");
-}
-
-/// Files below this folder that somebody else holds.
-#[cfg(windows)]
-fn held(folder: &std::path::Path) -> Vec<String> {
-    use std::os::windows::fs::OpenOptionsExt;
-    let (mut all, mut found) = (vec![folder.to_owned()], vec![]);
-    while let Some(at) = all.pop() {
-        for it in std::fs::read_dir(&at).into_iter().flatten().flatten() {
-            let path = it.path();
-            if path.is_dir() {
-                all.push(path);
-            } else if let Err(why) = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path)
-                && why.raw_os_error() == Some(32)
-            {
-                found.push(path.strip_prefix(folder).unwrap_or(&path).display().to_string());
-            }
-        }
-    }
-    found.sort();
-    found
-}
-
-#[cfg(windows)]
-fn cookies(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let (mut all, mut found) = (vec![folder.to_owned()], vec![]);
-    while let Some(at) = all.pop() {
-        for it in std::fs::read_dir(&at).into_iter().flatten().flatten() {
-            let path = it.path();
-            if path.is_dir() {
-                all.push(path);
-            } else if path.file_name().is_some_and(|it| it == "Cookies") {
-                found.push(path);
-            }
-        }
-    }
-    found
-}
-
-#[cfg(windows)]
-#[test]
-fn probe_a_restart() {
-    use std::os::windows::fs::OpenOptionsExt;
-    use std::time::{Duration, Instant};
-    let signs_in = |data: &std::path::Path| {
-        let w = World::new(data);
-        let page = w.open_as(Profile::Mine, "/login");
-        let said =
-            w.does(page, r#"type("User", "ada"); type("Password", "x"); press("Sign in"); return read("css=#who")"#);
-        assert_eq!(said, "who=ada");
-    };
-    let who = |data: &std::path::Path| {
-        let w = World::new(data);
-        let from = Instant::now();
-        let page = w.open_as(Profile::Mine, "/me");
-        let said = w.does(page, r#"return read("css=#who")"#);
-        format!("{said} after {} ms", from.elapsed().as_millis())
-    };
-    let free = |data: &std::path::Path| {
-        let from = Instant::now();
-        let (mut last, mut all) = (vec!["?".to_owned()], vec![]);
-        while from.elapsed() < Duration::from_secs(12) {
-            let now = held(data);
-            if now != last {
-                all.push(format!(
-                    "{} ms: {} held {:?}",
-                    from.elapsed().as_millis(),
-                    now.len(),
-                    &now[..now.len().min(9)]
-                ));
-                last = now;
-            }
-            if last.is_empty() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        all
-    };
-    for round in 0..4 {
-        let data = tempfile::tempdir().unwrap();
-        signs_in(data.path());
-        eprintln!("PROBE A{round} freed: {:#?}", free(data.path()));
-        eprintln!("PROBE A{round} then: {}", who(data.path()));
-    }
-    for round in 0..14 {
-        let data = tempfile::tempdir().unwrap();
-        signs_in(data.path());
-        // How long somebody needs to begin again.
-        std::thread::sleep(Duration::from_millis([0, 0, 20, 50, 100, 200, 400][round % 7]));
-        let now = held(data.path());
-        let first = who(data.path());
-        free(data.path());
-        eprintln!(
-            "PROBE B{round} held {} {:?}: at once {first}, then {}",
-            now.len(),
-            &now[..now.len().min(5)],
-            who(data.path())
-        );
-    }
-    for round in 0..4 {
-        let data = tempfile::tempdir().unwrap();
-        signs_in(data.path());
-        free(data.path());
-        let all: Vec<_> = cookies(data.path())
-            .into_iter()
-            .map(|it| (it.clone(), std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&it).unwrap()))
-            .collect();
-        let names: Vec<_> =
-            all.iter().map(|it| it.0.strip_prefix(data.path()).unwrap().display().to_string()).collect();
-        let ends = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis([500, 1500, 3000, 6000][round]));
-            drop(all);
-        });
-        let first = who(data.path());
-        ends.join().unwrap();
-        free(data.path());
-        eprintln!("PROBE C{round} {names:?} held: {first}, then {}", who(data.path()));
-    }
-    panic!("PROBE shown");
 }
