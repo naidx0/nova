@@ -103,4 +103,37 @@ mod tests {
         assert_eq!(asks(WAITS), (answers, if on { 5 } else { 0 }));
         assert_eq!(asks("another"), (answers, 0), "who wants to know that all is on the screen gets what it asked for");
     }
+
+    /// Somebody types into a window that stands still. The picture before is long shown, and yet the key waited for the next
+    /// strike, and for the one after it when that came at once: one refresh of the screen and more, before any work.
+    #[test]
+    fn the_first_picture_after_a_rest_waits_for_no_strike() {
+        keep().unwrap();
+        if BEAT.get().is_none() || !crate::tests::has_screen() {
+            println!("NOT CHECKED: there is no screen here whose beat one could keep");
+            return;
+        }
+        let one = apart();
+        let asks = move || {
+            let mut waits: Vec<_> = (0..41)
+                .map(|n| {
+                    // Each time at another moment between two strikes.
+                    std::thread::sleep(std::time::Duration::from_secs_f64(one * (3.0 + f64::from(n) / 41.0)));
+                    let began = Instant::now();
+                    unsafe { DwmFlush() }.unwrap();
+                    began.elapsed().as_secs_f64() / one
+                })
+                .collect();
+            waits.sort_by(f64::total_cmp);
+            // And the one right after it keeps the beat: never two in one refresh.
+            let again = Instant::now();
+            let then: Vec<_> = (0..20).map(|_| unsafe { DwmFlush() }).collect();
+            assert!(then.iter().all(Result::is_ok));
+            (waits[20], again.elapsed().as_secs_f64() / one)
+        };
+        let (middle, twenty) = std::thread::Builder::new().name(WAITS.into()).spawn(asks).unwrap().join().unwrap();
+        assert!(twenty > 18.0, "20 pictures in the time of {twenty:.1}");
+        // The kit takes less than a quarter for no answer.
+        assert!((0.25..0.45).contains(&middle), "{middle:.2} of a refresh");
+    }
 }

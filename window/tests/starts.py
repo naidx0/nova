@@ -139,7 +139,8 @@ class Program:
                 if not (said := line(it)).get("ok"): raise SystemExit(f"{it}: {said}")
                 time.sleep(1)
             inside, shown, out = self.frames.with_suffix(".input"), self.frames.with_suffix(".shown"), []
-            inside.unlink(missing_ok=True)
+            # The program only adds to one that is there.
+            inside.write_text("")
             for n in range(many):
                 time.sleep(0.15 + random.random() / 30)
                 at = time.time()
