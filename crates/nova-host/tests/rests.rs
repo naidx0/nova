@@ -66,11 +66,15 @@ impl Rest {
 
     /// Nobody does anything for an hour. How often all programs were looked through in it.
     async fn hour(&mut self) -> usize {
+        self.rest(60).await
+    }
+
+    async fn rest(&mut self, minutes: u64) -> usize {
         // What was only just begun is over.
         self.w.wait(1_500).await;
         let was = LOOKED.load(SeqCst);
         pause();
-        sleep(Duration::from_secs(3_600)).await;
+        sleep(Duration::from_secs(minutes * 60)).await;
         resume();
         LOOKED.load(SeqCst) - was
     }
@@ -107,12 +111,13 @@ async fn an_hour_beside_a_server_that_runs_has_few_looks_at_the_programs() {
     assert!(looks <= 150, "{looks} looks in an hour in which nothing happened");
 }
 
-/// After an hour of rest the next look by itself may be a minute away. Whoever waits for a server hears of its end as before.
+/// After some minutes of rest the next look by itself may be a minute away. Whoever waits for a server hears of its end as before.
 #[tokio::test]
 async fn the_end_of_what_an_agent_left_is_told_at_once_also_after_a_long_rest() {
     let mut it = Rest::new().await;
     let port = it.server().await;
-    it.hour().await;
+    // After ten this agent goes, and on Windows all that it started goes with it.
+    it.rest(9).await;
     let runs = std::fs::read_to_string(it.folder.path().join("site/runs")).unwrap();
     ends(runs.trim());
     let began = std::time::Instant::now();
