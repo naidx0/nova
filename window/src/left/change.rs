@@ -222,9 +222,15 @@ pub fn name(nova: &mut Nova, what: Named) {
             if let Some(at) = nova.desk.put_by().iter().position(|it| *it == id) {
                 let mine = nova.my::<Mine>();
                 mine.settled = mine.settled.max(at + 1).max(super::FEW);
+            } else if is_listed(nova, id) {
+                // A settled session that asks for input still has its own row.
+                nova.act(|d| d.unfold_to(id));
             } else {
-                // Rename a helper over its pane without opening the list.
+                // Only the visible pane can show a field for a helper without a row.
                 listed = false;
+                if nova.here() != Some(id) {
+                    nova.act(|d| d.go(View::Thing(id)));
+                }
             }
         } else if listed {
             nova.act(|d| d.unfold_to(id));
