@@ -1481,9 +1481,14 @@ impl Worker {
             let last = pending.chain(live.accepted).filter(|at| *at > now).max();
             let idle = last.is_none() && live.left == Some(0);
             tokio::select! {
-                (at, event) = hears(&mut self.aside), if !self.aside.is_empty() => if self.aside_says(at, event) {
-                    return true;
-                },
+                (at, event) = hears(&mut self.aside), if !self.aside.is_empty() => {
+                    if self.aside_says(at, event) {
+                        return true;
+                    }
+                    if !owes {
+                        wakes = Instant::now() + host.limits.wakes;
+                    }
+                }
                 () = sleep_until(last.unwrap_or(now)), if last.is_some() => continue,
                 () = sleep_until(wakes), if owes => {
                     host.nothing_comes(thing);
@@ -1566,7 +1571,9 @@ impl Worker {
                         let _ = self.left(count, names);
                         // It may wake now and say what came of it.
                         until = Instant::now() + host.limits.idle;
-                        wakes = Instant::now() + host.limits.wakes;
+                        if !owes {
+                            wakes = Instant::now() + host.limits.wakes;
+                        }
                         host.rests(thing, true);
                     }
                     Some(Event::Serves(serves)) => drop(self.serves(serves)),
@@ -1580,7 +1587,10 @@ impl Worker {
                     Some(Event::Gone(_)) | None => self.let_go(),
                     // A helper, the end of a command, or late words of a turn that has ended.
                     Some(event) => {
-                        wakes = Instant::now() + host.limits.wakes;
+                        // Once it is over nothing else, say a server that prints, puts that off.
+                        if !owes {
+                            wakes = Instant::now() + host.limits.wakes;
+                        }
                         drop(self.behind(event));
                     }
                 },

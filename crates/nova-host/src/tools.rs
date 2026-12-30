@@ -3922,6 +3922,9 @@ struct Owed {
     from: ThingId,
     /// A command ended, and nobody knows how.
     unknown: bool,
+    /// What it waited for when that one heard of it last.
+    #[serde(default)]
+    still: Vec<String>,
 }
 
 fn owed(w: &Write, is: impl Fn(&Owed) -> bool) -> Result<Vec<(ItemId, Owed)>> {
@@ -4011,7 +4014,8 @@ pub(super) fn answers_on(w: &mut Write, thing: &Thing, run: nova_model::RunId, e
                 Body::Said(said) if i.run == Some(run) => Some(said.by.clone()),
                 _ => None,
             })?;
-            if by.is_some_and(|by| by != Who::Agent(thing.id)) {
+            // And one that woke by itself, say at a line of a watcher, wakes nobody else before something has ended.
+            if by.map_or(it.still.iter().all(|it| still.contains(it)), |by| by != Who::Agent(thing.id)) {
                 continue;
             }
         }
@@ -4020,13 +4024,13 @@ pub(super) fn answers_on(w: &mut Write, thing: &Thing, run: nova_model::RunId, e
         let files = files_of(history.after(w, first)?, Some(run), Some(end), &base_of(w, thing)?);
         let how = how(&end.why, &still, it.unknown);
         gives(w, *id, it, Some(run), format!("{} {how}.{}", title(thing), parts(&last, &files)))?;
-        if still.is_empty() {
-            w.keep::<Owed>(OWED, id.0, None)?;
-        }
+        let more = Owed { still, ..*it };
+        w.keep(OWED, id.0, Some(more).filter(|it| !it.still.is_empty()).as_ref())?;
     }
     for wait in now {
-        if !still(w, thing, wait.thing)?.is_empty() {
-            w.keep(OWED, wait.id.0, Some(&Owed { to: wait.thing, from: thing.id, unknown: false }))?;
+        let still = still(w, thing, wait.thing)?;
+        if !still.is_empty() {
+            w.keep(OWED, wait.id.0, Some(&Owed { to: wait.thing, from: thing.id, unknown: false, still }))?;
         }
     }
     Ok(())
