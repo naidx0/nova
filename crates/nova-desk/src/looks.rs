@@ -1,7 +1,7 @@
 //! Whose talk stands in the place of the list of all who help a session. The person chooses, and nobody else.
 
 use crate::{Desk, HERE, Helper, Show, View, words};
-use nova_model::{Fares, Host, Kind, Mark, Ran, Thing, ThingId, Work, of_account};
+use nova_model::{Fares, Host, Kind, Lies, Mark, Ran, Thing, ThingId, Work, of_account};
 
 impl Desk {
     /// The one whose talk stands there. None: the list does.
@@ -128,8 +128,55 @@ impl Desk {
 
     /// How it ran, a line for each time that something of it was another one. Only what its engine wrote down.
     pub fn how_it_ran(&self, id: ThingId) -> Vec<Vec<String>> {
-        _ = id;
-        vec![]
+        let Some(it) = self.thing(id) else { return vec![] };
+        if it.ran.is_empty() && !it.busy() && it.on.is_none() {
+            return vec![vec![format!("How it ran: {}", words::NOT_KNOWN)]];
+        }
+        let ended = it.times.last.last().and_then(|it| it.until).filter(|_| !it.busy());
+        let last = it.ran.len().saturating_sub(1);
+        let line = |(n, ran): (usize, &Ran)| {
+            // The branch is that of now, so it belongs to the last one.
+            let branch =
+                it.branch.as_ref().filter(|_| n == last).map(|it| format!(", branch {it}")).unwrap_or_default();
+            let ends = ended.filter(|_| n == last).map(|at| format!("Ended {}", self.at_the_wall(at)));
+            let system = match ran.host.system.as_str() {
+                "macos" => "macOS",
+                "windows" => "Windows",
+                "linux" => "Linux",
+                other => other,
+            };
+            let name = last_name(&ran.folder);
+            let folder = match ran.lies {
+                Some(Lies::Copy) => Some("Its own copy".into()),
+                Some(Lies::Worktree) => Some(format!("Worktree {name}")),
+                _ if name.is_empty() => None,
+                _ => Some(format!("Folder {name}")),
+            };
+            let mut says = vec![self.ran_with(id, ran), format!("{}, {system}", self.names_of(&ran.host).0)];
+            says.extend(folder.map(|it| it + &branch));
+            says.extend(ran.rights.map(|it| words::capital(it.says())));
+            says.extend(self.account_named(ran).map(|it| format!("Account {it}")));
+            says.push(format!("Began {}", self.at_the_wall(ran.at)));
+            says.extend(ends);
+            says
+        };
+        it.ran.iter().enumerate().map(line).collect()
+    }
+
+    /// Its program, the model and the effort.
+    fn ran_with(&self, id: ThingId, ran: &Ran) -> String {
+        let agents = self.agents(id).into_iter().flatten();
+        let label = agents.clone().find(|it| it.name == ran.pick.agent).map_or(&*ran.pick.agent, |it| &*it.label);
+        let model = ran.model.as_ref().or(ran.pick.model.as_ref()).map(|it| self.model_called(id, it));
+        let effort = ran.pick.effort.as_deref().map(words::capital);
+        [Some(label.to_owned()), model, effort].into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+
+    /// Where there are several, and on a computer that this window knows.
+    fn account_named(&self, ran: &Ran) -> Option<&str> {
+        let (agent, id) = of_account(ran.account.as_deref()?);
+        let h = self.hosts.iter().position(|it| it.id == Some(ran.host.id))?;
+        Some(&self.accounts(h, agent).filter(|it| it.several())?.get(id)?.name)
     }
 
     fn ran_like(&self, id: ThingId, ran: &Ran, moved: bool, other: bool) -> String {
@@ -140,9 +187,9 @@ impl Desk {
         if moved {
             says = format!("{says} on {}", self.names_of(&ran.host).0);
         }
-        match ran.folder.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next() {
-            Some(own) if other && own == id.to_string() => says + " in its own copy",
-            Some(name) if other && !name.is_empty() => format!("{says} in {name}"),
+        match last_name(&ran.folder) {
+            own if other && own == id.to_string() => says + " in its own copy",
+            name if other && !name.is_empty() => format!("{says} in {name}"),
             _ => says,
         }
     }
@@ -152,6 +199,11 @@ impl Desk {
         let of = |view| if let View::Helpers(of) = view { self.looked_at(of) } else { None };
         self.places.in_front().into_iter().filter_map(of)
     }
+}
+
+/// Of a folder, as it is written on any computer.
+fn last_name(folder: &str) -> &str {
+    folder.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default()
 }
 
 /// Whether the command that it runs is one of those with which one tests.
