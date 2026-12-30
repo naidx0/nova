@@ -279,3 +279,34 @@ fn the_first_line_explains_itself_and_has_the_choice_beside_it() {
         WentAway { says: "Settled 1 session and closed 1 tab".into(), never: false }
     );
 }
+
+/// What its agent opened goes with a session. What the person opened there is theirs, and stands where they see it.
+#[test]
+fn a_session_that_is_settled_by_hand_leaves_the_pages_that_the_person_opened() {
+    let (mut w, [_, _, stock]) = three();
+    let site = |at: &str| Kind::Page { url: at.into(), profile: Profile::Mine };
+    w.app.desk.page_beside(stock, site("https://shop.example"), "Mine");
+    w.app.desk.page_beside(stock, site("https://news.example"), "Its");
+    w.app.desk.page_beside(stock, site(""), "Empty");
+    w.app.desk.start_beside(stock, Kind::Terminal { shell: None }, "Terminal");
+    w.rest();
+    let called = |w: &World, name: &str| {
+        w.app
+            .desk
+            .tab()
+            .unwrap()
+            .views()
+            .into_iter()
+            .filter_map(View::thing)
+            .find(|it| w.app.desk.thing(*it).unwrap().name == name)
+    };
+    let [mine, its, empty, shell] = ["Mine", "Its", "Empty", "Terminal"].map(|name| called(&w, name).unwrap());
+    w.all[0].change(its, |it| it.from = Some(stock));
+    w.rest();
+    w.app.desk.settle(stock, true);
+    w.rest();
+    let settled = |id| w.app.desk.thing(id).unwrap().settled;
+    assert_eq!([stock, mine, its, empty, shell].map(settled), [true, false, true, true, true]);
+    assert_eq!(w.app.desk.tab().unwrap().views(), [View::Thing(mine)]);
+    assert_eq!(w.app.desk.carrier(mine), None, "it belongs to nobody who is away");
+}
