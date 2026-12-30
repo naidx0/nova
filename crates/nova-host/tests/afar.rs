@@ -29,6 +29,7 @@ use tokio::{
 
 /// What of these computers meets the other pieces of Nova.
 mod folders;
+mod goes_on;
 mod models;
 mod people;
 mod programs;

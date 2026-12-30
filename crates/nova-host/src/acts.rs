@@ -660,7 +660,7 @@ pub fn perform(
             }
         }
         // See `Host::act`, `Host::do_door` and `Host::do_changes`.
-        Act::Unknown(_) | Act::Door(_) | Act::Changes(_) | Act::AddSkill { .. } => return refuse(NoCode::Invalid, OLD),
+        Act::Unknown(_) | Act::Door(_) | Act::Changes(_) | Act::AddSkill { .. } | Act::GoOn { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)
 }
