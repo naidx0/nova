@@ -81,8 +81,8 @@ fn start(name: &str, words: &str) -> String {
     format!("tool start {{\"words\": \"{words}\", \"name\": \"{name}\"}}\n")
 }
 
-/// A line has a sign, a name, the agent with its model, one word and the time. There is nothing else to press, and what the list is
-/// called stands in its tab alone.
+/// A line has a sign, a name, the agent with its model, one word and the time. In a line there is nothing else to press, and what
+/// the list is called stands in its tab alone.
 #[test]
 fn a_line_says_who_it_is_and_what_it_does_in_one_word() {
     let mut s = Screen::new();
@@ -100,10 +100,60 @@ fn a_line_says_who_it_is_and_what_it_does_in_one_word() {
     assert_eq!(s.each(".helpers-line .helpers-model")[2], "GPT-6.3 Astra");
     assert!(s.each(".helpers-line .helpers-model").iter().all(|it| !it.is_empty()));
     assert!(s.all(".helpers-line .helper-time").iter().all(|it| !s.window.ui.text_content(*it).is_empty()));
-    let buttons = s.all(".helpers button");
-    assert!(buttons.len() == 5 && buttons == s.all(".helpers-line"));
-    assert!(buttons.iter().all(|it| s.rect(*it)[3] == 38.0));
+    let lines = s.all(".helpers-line");
+    assert!(
+        lines.len() == 5 && s.all(".helpers button").len() == 6,
+        "a button for each, and the one that stops them all"
+    );
+    assert!(lines.iter().all(|it| s.rect(*it)[3] == 38.0));
     assert!(s.all(".helpers textarea").is_empty(), "who wants to say something to all says it to the session");
+}
+
+/// With forty at work nobody presses forty times. The way stands behind the last line, and only while more than one is at work.
+#[test]
+fn all_who_are_at_work_are_stopped_with_one_press() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    s.say(&format!("{}{}say They are at it.", start("Till", "wait"), start("Bank", "wait")));
+    let of = thing(&s);
+    let at_work = |s: &Screen| s.window.nova.desk.helpers_of(of).iter().filter(|it| it.took.is_none()).count();
+    s.until("two at work", |s| at_work(s) == 2 && s.says(".answer").contains("They are at it."));
+    super::sees(&mut s.window.nova, of);
+    s.run(400.0);
+    let last = s.rect(s.all(".helpers-line")[1]);
+    let stop = s.rect(s.one("#helpers-stop"));
+    assert_eq!(s.says("#helpers-stop"), "Stop all");
+    assert!(stop[1] >= last[1] + last[3], "{stop:?} under {last:?}");
+    s.still("stop-all");
+    s.press("#helpers-stop");
+    s.until("both have ended", |s| at_work(s) == 0);
+    s.frame();
+    assert!(s.all("#helpers-stop").is_empty(), "nobody is at work any more");
+}
+
+#[test]
+fn one_that_works_alone_has_no_button_for_all() {
+    let mut s = Screen::new();
+    let (_, who) = parts(&mut s, 2);
+    turns(&mut s, &who[..1], 700, done);
+    assert_eq!((s.all(".helpers-line").len(), s.all("#helpers-stop").len()), (2, 0));
+}
+
+/// Nothing comes from its computer then, so the list looks again by itself.
+#[test]
+fn a_line_says_by_itself_that_one_has_gone_quiet() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 2);
+    let soon = s.window.nova.desk.now() - nova_model::SILENT + 1_500;
+    turns(&mut s, &who[..1], 700, |it| (it.mark, it.did) = (Mark::Working { work: Work::Think }, Some(soon)));
+    away(&mut s);
+    assert_eq!(s.each(".helpers-word")[0], "Thinking");
+    let rests = |s: &Screen| !s.window.ui.query_all_in(s.all(".helpers-line")[0], ".who.rests").unwrap().is_empty();
+    assert!(!rests(&s));
+    s.until("it has gone quiet", |s| s.each(".helpers-word")[0] == "Quiet");
+    s.still("gone-quiet");
+    assert!(rests(&s), "its sign stands still");
 }
 
 /// The block in the talk counts what the lines beside it say, however they are. Who was set aside is no failure in either.

@@ -106,6 +106,13 @@ if (q.has("check")) {
     is("one that was set aside starts again, and nothing brings it back", el("away").textContent === "Set asideStart it again")
     press("Start it again").click()
     is("and a press says so once, from its own page", JSON.stringify(sent.at(-1)) === JSON.stringify(["goes_on", {thread:"b", helper:"b", without:false}]))
+    is("it is not done, so it has no check mark", !el("away").querySelector("i"))
+    view.away = {back:null, is:"Failed", says:"", again:"Start it again", without:"Carry on without it"}
+    show()
+    const ways = [press("Start it again"), press("Carry on without it")]
+    is("one that failed has both ways, side by side in the line", ways.every(it => it && it.offsetWidth >= 44 && it.getBoundingClientRect().left >= 0 && it.getBoundingClientRect().right <= innerWidth && it.offsetHeight <= 44) && el("away").scrollWidth <= el("away").clientWidth)
+    ways[1].click()
+    is("and one goes on without it", JSON.stringify(sent.at(-1)) === JSON.stringify(["goes_on", {thread:"b", helper:"b", without:true}]))
     document.body.replaceChildren(document.createElement("pre"))
     document.body.firstChild.id = "said"
     document.body.firstChild.textContent = said.join("\n") + "\n" + (said.some(it => it.startsWith("NO")) ? "FAILED" : "ALL GOOD")

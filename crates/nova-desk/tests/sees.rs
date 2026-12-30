@@ -6210,7 +6210,7 @@ fn a_helper_that_one_goes_on_without_is_no_failure_anywhere() {
         w.app.desk.settle(till, true);
         // The press alone: its engine has not heard of it yet.
         let now = |w: &World, when: &str| {
-            assert_eq!(list(w), [("Till".into(), "Set aside"), ("Bank".into(), "Failed")], "{inside} {when}");
+            assert_eq!(list(w), [("Bank".into(), "Failed"), ("Till".into(), "Set aside")], "{inside} {when}");
             assert!(!over(w).contains(&Some(till)), "{inside} {when}");
             let sign = |id| w.app.desk.entry(id).unwrap().sign;
             assert_eq!((sign(till), sign(bank)), (Sign::None, Sign::Stopped), "{inside} {when}: its tab");
@@ -6230,7 +6230,7 @@ fn a_helper_that_one_goes_on_without_is_no_failure_anywhere() {
         w.all[0]
             .change(till, |it| (it.mark, it.settled, it.without) = (Mark::Working { work: Work::Think }, false, false));
         w.rest();
-        assert_eq!(list(&w)[0], ("Till".into(), "Thinking"));
+        assert_eq!(list(&w), [("Bank".into(), "Failed"), ("Till".into(), "Thinking")]);
     }
 }
 
