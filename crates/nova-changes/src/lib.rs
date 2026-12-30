@@ -317,7 +317,8 @@ impl Book {
             }
         };
         it.going.insert(run);
-        it.note(vec![Note::Begins(Job { run, thing, before, after: None, steps: vec![], late: false })], true)
+        let begins = it.state.begins(thing, run, before);
+        it.note(vec![begins], true)
     }
 
     /// The agent said that it changed something. Without a path it did not say what: then git is asked.

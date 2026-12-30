@@ -71,6 +71,25 @@ fn a_step_of_an_agent_writes_itself_and_not_all_that_is_remembered() {
     }
 }
 
+/// 1,000 new files with line ends as on Windows took 170 KB at each begin and at each end, for ever.
+#[test]
+fn names_of_files_that_nobody_touched_are_not_written_down_for_each_turn_again() {
+    let w = windows(300);
+    let turn = |n: usize| {
+        let before = files(&own(&w));
+        let run = RunId::new();
+        w.book.begins(w.thing, run).unwrap();
+        step(&w, run, n);
+        w.book.ends(run).unwrap();
+        written(&before, &files(&own(&w)))
+    };
+    w.job(w.thing, &[("a.txt", "1\n", "First")]);
+    for n in 0..6 {
+        let bytes = turn(n);
+        assert!((1..4_000).contains(&bytes), "turn {n} wrote {bytes} bytes");
+    }
+}
+
 /// The engine ends in the middle of a turn, also in the middle of a line. More of it: `src/noted.rs`.
 #[test]
 fn steps_are_there_after_a_start_and_none_of_them_twice() {

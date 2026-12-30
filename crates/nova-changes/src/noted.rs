@@ -2,7 +2,7 @@
 //! one line each. So a step of an agent writes itself and not everything.
 
 use crate::{BACK, JOBS, Job, State, Step, git::no, repo::Moment};
-use nova_model::{No, NoCode, RunId};
+use nova_model::{No, NoCode, RunId, ThingId};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -64,6 +64,11 @@ impl State {
             }
         }
         state
+    }
+
+    /// All as it lies there before a turn.
+    pub fn begins(&self, thing: ThingId, run: RunId, before: Moment) -> Note {
+        Note::Begins(Job { run, thing, before, after: None, steps: vec![], late: false })
     }
 
     pub fn adds(&mut self, note: Note) {
@@ -158,11 +163,8 @@ impl State {
 mod tests {
     use super::*;
     use crate::{Book, Shelf, Tools, find};
-    use nova_model::{
-        ThingId,
-        changes::{Span, What},
-    };
-    use std::{path::PathBuf, process::Command, sync::Arc};
+    use nova_model::changes::{Span, What};
+    use std::{collections::BTreeMap, path::PathBuf, process::Command, sync::Arc};
 
     /// All of it but the names that it gets anew each time.
     fn all(state: &State) -> String {
@@ -267,6 +269,79 @@ mod tests {
         let newer = State::read(own.path());
         assert_eq!((newer.turn, newer.jobs.len()), (77, state.jobs.len()));
         assert_eq!(newer.jobs.iter().map(|it| it.steps.len()).sum::<usize>(), 6);
+    }
+
+    /// How Nova 0.0.10 reads `state.json`. What it needs has to stand there, in this form.
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Old {
+        turn: u64,
+        jobs: Vec<OldJob>,
+        missed: Vec<ThingId>,
+        kept: BTreeMap<String, Option<Vec<u32>>>,
+        done: BTreeMap<String, Option<Vec<u32>>>,
+    }
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct OldJob {
+        run: RunId,
+        thing: ThingId,
+        before: OldMoment,
+        after: Option<OldMoment>,
+        steps: Vec<OldStep>,
+    }
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct OldMoment {
+        tree: String,
+        head: Option<String>,
+        at: i64,
+        raw: BTreeMap<String, String>,
+        large: BTreeMap<String, (u64, i64)>,
+        locked: Vec<String>,
+    }
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct OldStep {
+        at: i64,
+        path: String,
+        was: Option<String>,
+        is: Option<String>,
+        why: String,
+    }
+
+    /// `state-0.0.10.json` was written by that Nova: 12 new files with line ends of both kinds, 4 turns, one part kept.
+    #[test]
+    fn a_nova_of_0_0_10_and_this_one_read_what_the_other_wrote() {
+        let was = include_bytes!("../tests/pretend/state-0.0.10.json");
+        let old: Old = serde_json::from_slice(was).unwrap();
+        assert!(old.jobs.len() == 4 && old.jobs.iter().all(|it| it.before.raw.len() >= 12) && old.kept.len() == 1);
+        let own = tempfile::tempdir().unwrap();
+        fs::write(own.path().join(WHOLE), was).unwrap();
+        let (mut state, mut pen) = (State::read(own.path()), Pen::default());
+        let of = |own: &Path| serde_json::from_slice::<Old>(&fs::read(own.join(WHOLE)).unwrap()).unwrap();
+        // How files lay after a turn no Nova ever asked.
+        let mut known = old;
+        known.jobs.iter_mut().filter_map(|it| it.after.as_mut()).for_each(|it| it.raw.clear());
+        for _ in 0..2 {
+            state.write(own.path(), &mut pen).unwrap();
+            let mut new = of(own.path());
+            new.jobs.iter_mut().filter_map(|it| it.after.as_mut()).for_each(|it| it.raw.clear());
+            assert_eq!(new, known);
+            state = State::read(own.path());
+        }
+        // And how they lay before one that was a line at first: one is another now, one is gone, one is new.
+        let mut raw = known.jobs[3].before.raw.clone();
+        let names: Vec<_> = raw.keys().take(2).cloned().collect();
+        raw.insert(names[0].clone(), "another".into());
+        raw.remove(&names[1]);
+        raw.insert("new.ts".into(), "new".into());
+        state.write(own.path(), &mut pen).unwrap();
+        let begins = state.begins(ThingId::new(), RunId::new(), Moment { raw: raw.clone(), ..moment(1) });
+        state.note(own.path(), &mut pen, vec![begins], true).unwrap();
+        let mut again = State::read(own.path());
+        again.write(own.path(), &mut Pen::default()).unwrap();
+        assert_eq!(of(own.path()).jobs[4].before.raw, raw);
+        assert_eq!(of(own.path()).jobs[..4], known.jobs[..]);
     }
 
     /// However long a day is, all that is written is about as much as what was told.
