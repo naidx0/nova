@@ -1008,7 +1008,7 @@ a.named:hover { background: var(--pressed); }
   background: linear-gradient(90deg, transparent, var(--a) 20px, var(--b) 40px, var(--c) 60px, var(--send) 80px, var(--c) 100px, var(--b) 120px, var(--a) 140px, transparent) -160px 0 / 160px 100% no-repeat;
 }
 .edge .edge-light { top: 0; }
-/* The system of a Mac plays it. Its place stays. */
+/* The system plays it. Its place stays. */
 .edge-light.edge-played { animation: none; background: none; }
 .edge-light.under-glass { animation: none; }
 @keyframes shoots { from { background-position: -160px 0; animation-timing-function: var(--runs); } 20.8333%, to { background-position: calc(100% + 160px) 0; } }

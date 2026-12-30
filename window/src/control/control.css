@@ -637,6 +637,8 @@
 .mail-taken .mail-box, .mail-box.whole { color: var(--on-white); }
 .table-tick { position: relative; height: 26px; }
 .table-tick .icon.mail-box { left: -5px; top: 0; opacity: 1; }
+.mail-row > .mail-box { pointer-events: none; }
+:is(.mail-row:hover, .mail-taken) > .mail-box:not(:disabled), .mail-row > .mail-box:focus-visible:not(:disabled) { pointer-events: auto; }
 .mail-box:disabled { pointer-events: none; }
 .mail-box:disabled::before { opacity: 0.4; }
 .mail-box.whole::before, .mail-box.some::before { background: var(--words); box-shadow: none; }
@@ -646,7 +648,7 @@
 :is(.mail-row:hover, .mail-taken) > .mail-one .mail-sign, .mail-row:has(.mail-box:focus-visible) .mail-sign { opacity: 0; }
 /* They lie over the end of the line, so that nothing in it moves when they come. Where it fades before them it is still the
    line that one presses. */
-.mail-acts > * { pointer-events: auto; }
+.mail-row:is(:hover, .here) > .mail-acts > *, .mail-acts:focus-within > * { pointer-events: auto; }
 .mail-acts { pointer-events: none; position: absolute; right: 7px; top: 7px; display: flex; gap: 4px; padding-left: 40px; opacity: 0; --ground: var(--raised); background: linear-gradient(90deg, transparent, var(--ground) 32px); }
 .here > .mail-acts, .mail-taken > .mail-acts { --ground: var(--chosen); }
 :is(.mail-row:hover, .mail-row.here) > .mail-acts, .mail-acts:focus-within { opacity: 1; }

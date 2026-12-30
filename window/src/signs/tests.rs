@@ -319,7 +319,6 @@ fn the_comb_is_that_of_the_drawing() {
 
 /// What the card of a Mac holds while it plays the Comb by itself. With a picture for each thirtieth of a second there were 270
 /// of them, and most were the same one.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_system_gets_one_picture_for_each_rest() {
     let times = super::still::Plays::Ring.times();
@@ -411,7 +410,6 @@ fn with_less_motion_a_session_at_work_only_gets_brighter_and_darker() {
 }
 
 /// The system of a Mac shows these pictures in the place of ours, and nobody can tell the two apart.
-#[cfg(target_os = "macos")]
 #[test]
 fn what_the_system_plays_looks_as_what_we_paint() {
     use super::still::Plays;
@@ -490,7 +488,6 @@ fn what_the_system_plays_looks_as_what_we_paint() {
 
 /// While nothing else goes on the system has the signs and we draw nothing for them. Whatever changes brings them back with the
 /// same picture: a menu over them, a list that is scrolled, less motion.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_system_has_the_signs_only_while_nothing_about_them_changes() {
     use super::lent::{Lends, Lent, May};
@@ -566,7 +563,6 @@ fn the_system_has_the_signs_only_while_nothing_about_them_changes() {
 }
 
 /// With nine at work Nova drew them all again, 30 and 60 times a second.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_system_has_the_signs_of_a_long_list_too() {
     use super::lent::{Lends, Lent, May};
@@ -719,7 +715,6 @@ fn every_sign_holds_still_where_nobody_sees_it_and_goes_on_after_it() {
 
 /// While the settings stood in front of an agent at work Nova drew every sign of the window itself, for the line of the box
 /// that lies partly under them.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_system_keeps_the_signs_beside_the_settings() {
     use super::lent::{Lends, Lent, May};
@@ -760,7 +755,6 @@ fn the_system_keeps_the_signs_beside_the_settings() {
 
 /// The sign and the lit words of what an agent does stood on top of the menu that lay over them. What the system plays is over
 /// all that we draw, so it has none of them while anything floats there, in whichever layer.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_system_has_no_sign_that_something_floats_over() {
     use super::lent::{Lends, Lent, May};
@@ -806,7 +800,6 @@ fn the_system_has_no_sign_that_something_floats_over() {
 }
 
 /// The same in the window: the menus and lists that open over what moves, each over its own.
-#[cfg(target_os = "macos")]
 #[test]
 fn what_moves_is_under_the_menus_of_the_window() {
     use super::lent::{Lends, Lent, May};
@@ -880,7 +873,6 @@ fn what_moves_is_under_the_menus_of_the_window() {
 }
 
 /// The light along the line is the system's too, in the same step, and comes back where it is.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_light_of_the_line_goes_to_the_system_and_comes_back_where_it_is() {
     use super::lent::{Lends, Lent, May};
@@ -917,16 +909,20 @@ fn the_light_of_the_line_goes_to_the_system_and_comes_back_where_it_is() {
         })
         .collect();
     assert!(lent > 600, "the system had it in {lent} pictures of 1200: {all:#?}");
-    assert!(crate::clock::next_line(&s.window.ui).is_some_and(|it| it > s.now - crate::clock::RUNS));
+    let goes = crate::clock::line(&s.window.ui).unwrap();
+    if cfg!(target_os = "macos") {
+        assert!(goes > s.now - crate::clock::RUNS, "a Mac is told of each time");
+    } else {
+        assert_eq!(Some(goes), crate::clock::began(&s.window.ui), "it goes again and again");
+    }
     s.window.ui.set_state(root, May(false));
     lends.looks(&mut s.window.ui);
     assert!(s.window.ui.state::<Lent>(line).is_none() && !s.window.ui.has_class(line, "edge-played"));
 }
 
 /// Goes on until the system has the words, and says how the window looks without them.
-#[cfg(target_os = "macos")]
 fn lends_words(s: &mut Screen, lends: &mut super::lent::Lends, words: NodeId) -> stencil_ui::gfx::Image {
-    for _ in 0..120 {
+    for _ in 0..180 {
         s.frame();
         lends.looks(&mut s.window.ui);
         let image = s.image();
@@ -939,7 +935,6 @@ fn lends_words(s: &mut Screen, lends: &mut super::lent::Lends, words: NodeId) ->
 
 /// The system shows these words in the place of ours, with the light where it is, and nobody can tell the two apart. Those that
 /// have no room for their end fade there too.
-#[cfg(target_os = "macos")]
 #[test]
 fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
     use super::lent::{Lends, May};
@@ -1022,9 +1017,75 @@ fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
     assert!(seen[0] > 5000 && seen[1] > 200, "dots of letters, and lit ones: {seen:?}");
 }
 
+/// The same for the title of a session that works. A long one fades at its end, and the light goes over all in the same moment.
+#[test]
+fn what_the_system_shows_of_a_lit_title_looks_as_what_we_paint() {
+    use super::lent::{Lends, May};
+    use super::{letters, still::over_title};
+    use crate::clock::{TITLE_LIGHT, TITLE_WAY, TITLES};
+    let mut lit = 0;
+    for (scale, long) in [(1.0, false), (1.5, true), (2.0, false)] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1100.0, 800.0, scale);
+        let root = s.window.ui.root();
+        s.window.ui.set_state(root, May(true));
+        s.say(if long { "say Good\nCheck the till and what was paid back this week\nwait" } else { "say Good\nwait" });
+        s.until("it works", |s| s.says(".answer").contains("Good") && !s.all(".session.busy .name").is_empty());
+        s.press("#new-tab");
+        s.window.ui.blur();
+        let (title, mut lends) = (s.one(".session.busy .name"), Lends::default());
+        // The rows come to their places in pictures that somebody sees.
+        for _ in 0..150 {
+            s.frame();
+            s.image();
+        }
+        // Right before the light comes.
+        s.jump((TITLES - 2600.0 - s.now % TITLES) / 1000.0);
+        let bare = lends_words(&mut s, &mut lends, title);
+        let looks = lends.out[&title];
+        let letters = letters::of(&mut s.window.ui, title, looks).unwrap();
+        s.window.ui.set_state(root, May(false));
+        assert!(lends.looks(&mut s.window.ui));
+        let stood = s.rect(title);
+        let (dots, still) = (f64::from(scale), &letters.still);
+        let colours = ["--row-works", "--row-shade", "--row-light"]
+            .map(|it| s.window.ui.node(title).style().computed.var_color(it).unwrap());
+        let (calm, light) =
+            ([colours[0].r(), colours[0].g(), colours[0].b()].map(f64::from), over_title(dots, colours));
+        let (mut most, mut where_) = (0.0_f64, [0.0; 3]);
+        for _ in 0..30 {
+            s.run(130.0);
+            assert_eq!(s.rect(title), stood, "it stands elsewhere, and the system would not have it");
+            let ours = s.image();
+            let gone = s.window.ui.now.rem_euclid(TITLES) / TITLES;
+            let from = (f64::from(stood[0]) - TITLE_LIGHT + TITLE_WAY * gone) * dots;
+            for (i, dot) in still.dots.chunks(4).enumerate() {
+                let covers = f64::from(dot[3]) / 255.0;
+                let [x, y] = [letters.at[0] as usize + i % still.wide, letters.at[1] as usize + i / still.wide];
+                let (at, near) = ((x as f64 - from).floor(), (x as f64 - from).rem_euclid(1.0));
+                let there = y * ours.width as usize + x;
+                for part in 0..3 {
+                    let of = |at: f64| {
+                        let is = (at >= 0.0).then(|| light.get(4 * at as usize + part)).flatten();
+                        is.map_or(calm[part], |it| f64::from(*it) / 255.0)
+                    };
+                    let shows = of(at) * (1.0 - near) + of(at + 1.0) * near;
+                    let theirs = f64::from(bare.pixels[there].0[part]) * (1.0 - covers) + 255.0 * shows * covers;
+                    let off = (theirs - f64::from(ours.pixels[there].0[part])).abs();
+                    if off > most {
+                        (most, where_) = (off, [x as f64, y as f64, gone]);
+                    }
+                }
+                lit += usize::from(covers > 0.9 && (0.0..light.len() as f64 / 4.0).contains(&at));
+            }
+        }
+        assert!(most <= 6.0, "{most} of 255 at {where_:?}, at {scale}, long: {long}, {stood:?}");
+    }
+    assert!(lit > 2000, "the light went over {lit} dots of letters");
+}
+
 /// Nova draws nothing for the light over what an agent does now while the system has it. It comes back in the same picture in
 /// which the words are others.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_light_over_words_goes_to_the_system_until_they_are_others() {
     use super::lent::{Lends, Lent, May};
@@ -1063,7 +1124,6 @@ fn the_light_over_words_goes_to_the_system_until_they_are_others() {
 
 /// The light over the signs of helpers was the last thing for which Nova drew while they are at work. The system moves it,
 /// under their drawings as we do, and nobody can tell the two apart. Where something lies over one, that one is ours.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_system_has_the_light_over_helpers_and_it_looks_as_what_we_paint() {
     use super::lent::{Lends, Lent, May};

@@ -43,6 +43,16 @@ struct Claude {
     no: u32,
 }
 
+/// What it was told about time, for a test that asks.
+fn limits() {
+    if std::path::Path::new("limits").exists() {
+        let names =
+            ["BASH_MAX_TIMEOUT_MS", "BASH_DEFAULT_BACKGROUND_TIMEOUT_MS", "CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS"];
+        let all = names.map(|name| env::var(name).unwrap_or_else(|_| "none".into())).join(" ");
+        std::fs::write("limits", all).expect("record the limits");
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     // A talk begins with that word, too.
@@ -54,6 +64,7 @@ fn main() {
         return send(json!({"type": "result", "is_error": false, "result": says,
             "usage": {"input_tokens": 9, "output_tokens": 1}}));
     }
+    limits();
     let args: Vec<String> = env::args().collect();
     if let Some(is) = home("CLAUDE_CONFIG_DIR")
         && args[1..].first().is_some_and(|it| it == "auth")

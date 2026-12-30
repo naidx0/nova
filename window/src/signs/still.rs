@@ -9,7 +9,7 @@ use super::cells::{self, STEP, blunt, next_of_comb};
 use super::gleam::HALF;
 use super::letters::Letters;
 use super::small::{Bit, dots};
-use crate::clock;
+use crate::clock::{self, TITLE_LIGHT};
 use nova_desk::Shape;
 
 /// What plays, and so all that its pictures follow from.
@@ -119,6 +119,20 @@ pub fn lights(dots: f64, ink: Rgba) -> Vec<u8> {
     all.resize(4 * whole(clock::WAY), 0);
     all.extend(one);
     all
+}
+
+/// The light over a title, one dot high: as in left.css, with its stops. At both ends it is as the title is at rest.
+pub fn over_title(dots: f64, [works, shade, light]: [Rgba; 3]) -> Vec<u8> {
+    let stops = [(0.0, works), (72.0, shade), (116.0, light), (172.0, light), (216.0, shade), (TITLE_LIGHT, works)];
+    let row = (0..(TITLE_LIGHT * dots).round() as usize).flat_map(|x| {
+        let at = (x as f64 + 0.5) / dots;
+        let n = stops.windows(2).position(|it| at < it[1].0).unwrap_or(stops.len() - 2);
+        let [(from, a), (to, b)] = [stops[n], stops[n + 1]];
+        let near = (at - from) / (to - from);
+        let mix = |a: f32, b: f32| ((f64::from(a) * (1.0 - near) + f64::from(b) * near) * 255.0).round() as u8;
+        [mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()), 255]
+    });
+    row.collect()
 }
 
 /// The dot in which something begins that lies at `at`, also where its numbers are a hair off.

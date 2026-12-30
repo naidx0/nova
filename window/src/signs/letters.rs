@@ -1,4 +1,4 @@
-//! The letters that a light goes over, as a picture for the system of a Mac: how much of each dot they cover. The kit draws
+//! The letters that a light goes over, as a picture for the system that plays it: how much of each dot they cover. The kit draws
 //! these words once more, alone and as they stand in the window, and the graphics hand that back. The same for the drawing in
 //! the sign of a helper, which lies over its light.
 
