@@ -244,6 +244,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(act(Act::Waiting { thing: thread(), does }), no);
         }
         Stop => desk.stop(thread()),
+        // No session sent it, so nobody goes on with its work.
+        GoOn => return send(act(Act::GoOn { thing: work.thread, new: ThingId::new(), on: None }), invalid),
         StopCall => desk.stop_call(thread(), item()),
         // Nothing runs there that did not stop.
         End => return send(act(Act::End { thing: work.thread }), late),
@@ -349,6 +351,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let does = DoFeed::Meetings(String::new());
             return send(get(Get::Inbox(AskBrain::Feed { key: "meetings".into(), does })), invalid);
         }
+        GetPlaces => return send(get(Get::Places(work.thread)), None),
         GetFolders => {
             let at = world.hosts[0].dir.path().display().to_string();
             return send(get(Get::Folders(at)), None);

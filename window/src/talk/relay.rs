@@ -14,8 +14,6 @@ use crate::{helpers, marks};
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let line = nova.desk.stands_at(thing);
-    // The same one goes on where it is.
-    let again = nova.desk.next_of(thing).first().copied();
     let of = nova.desk.thing(thing).and_then(|it| it.from);
     ui!(retain doc, at =>
         <div class="lacks-place">
@@ -25,10 +23,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                     <b>{it.head}</b>
                     <span class="fades lacks-says">{it.says}</span>
                     if it.next == Next::Elsewhere {
-                        <div class="lacks-acts">
-                            if let Some(again) = again { <button class="act bare" data-does="again" title={nova_desk::then(again)} on:click={press(move |n| n.act_then_type(|d| d.again(thing)))}>{again}</button> }
-                            {|doc: &mut Document, at| button(doc, at, thing, "line", "")}
-                        </div>
+                        <div class="lacks-acts">{|doc: &mut Document, at| button(doc, at, thing, "line", "")}</div>
                     }
                     if let (Next::Leads(Some(to)), Some(of)) = (it.next, of) {
                         <div class="lacks-acts"><button class="act lacks-yes" data-does="there" on:click={opens(move |n| helpers::shows(n, of, to))}>"Open"</button></div>

@@ -606,22 +606,30 @@ fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
 
     b.window.nova.act(|d| d.stop(first));
     b.until("it is stopped", |s| s.says(".talk-relay").contains("Stopped4 of 6 done, next: Five"));
-    assert_eq!(b.each(".talk-relay button"), ["Let it go on", nova_desk::relay::ELSEWHERE]);
+    assert_eq!(b.each(".talk-relay button"), [nova_desk::relay::ELSEWHERE], "it goes on here with a word in its box");
     b.shots("relay-stopped", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
     off.send(()).unwrap();
     b.until("it is away", |s| s.says(".talk-relay").contains("Desk is away4 of 6 done, next: Five"));
-    assert_eq!(b.each(".talk-relay button"), [nova_desk::relay::ELSEWHERE], "nobody there could let it go on");
-    b.press(".talk-relay [data-does=\"elsewhere\"]");
-    b.run(300.0);
-    b.shots("relay-computers", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
-    assert_eq!(b.each("[role=menuitem]"), ["Laptop"], "where it was it goes on by itself");
-    b.press("[role=menuitem]");
+    assert_eq!(b.each(".talk-relay button"), [nova_desk::relay::ELSEWHERE]);
+    for wide in [860.0, 1440.0] {
+        b.window.ui.set_viewport(wide, 900.0, 2.0);
+        b.run(400.0);
+        b.press(".talk-relay [data-does=\"elsewhere\"]");
+        b.run(400.0);
+        assert_eq!(b.each(".pop:not(.closing) .mi"), ["Laptop"], "where it was it goes on by itself");
+        b.shots("relay-computers", &[(wide, 900.0)], 100.0);
+        if wide < 1440.0 {
+            b.key(Key::Escape, Modifiers::default());
+            b.run(400.0);
+        }
+    }
+    b.choose("Laptop");
     b.until("the next one is in front", |s| s.window.nova.here().is_some_and(|it| it != first && it != boss));
     let next = b.window.nova.here().unwrap();
     b.until("all six are there", |s| s.window.nova.desk.thing(next).is_some_and(|it| it.relay.done == 6 && !it.busy()));
     b.window.nova.act(|d| d.go(nova_desk::View::Thing(first)));
     b.until("the first one leads there", |s| {
-        s.says(".talk-relay").starts_with("Goes on on LaptopPrices 2, 6 of 6 done")
+        s.says(".talk-relay").starts_with("Finished on LaptopPrices 2, 6 of 6 done")
     });
     assert!(b.all(".talk-settled").is_empty(), "one line says all");
     b.shots("relay-leads", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
@@ -634,7 +642,8 @@ fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
     b.until("what came of it", |s| s.text().contains("Now there is all: Five, Six"));
     b.run(1_000.0);
     b.shots("relay-session", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
-    let said = b.text();
+    // Before that it heard of the stop, with what was said last.
+    let said = b.each(".row-answer").pop().unwrap();
     assert_eq!(said.matches("costs 4 euros").count(), 1, "{said}");
     assert!(!said.contains("Five costs"), "{said}");
 }

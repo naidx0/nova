@@ -106,6 +106,7 @@ impl Desk {
             let now = self.at_last(it);
             let head = now.map_or("Goes on elsewhere".into(), |now| match self.works_at(now.id) {
                 at if at.is_empty() => "Goes on elsewhere".into(),
+                at if now.stands(Ms::MIN) == Fares::Done => format!("Finished on {at}"),
                 at => format!("Goes on on {at}"),
             });
             let far = now.and_then(|now| Some(progress(self.sent(now)?.1))).filter(|it| !it.is_empty());
