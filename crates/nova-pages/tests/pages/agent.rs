@@ -834,6 +834,8 @@ fn apart(w: &World, (one, size): &(String, [f64; 2]), (two, _): &(String, [f64; 
         size[0]
     );
     let page = w.opens(ACCOUNT, "about:blank");
+    // One that nobody sees sleeps.
+    w.looks(page);
     let html = base64::engine::general_purpose::STANDARD.encode(html);
     w.pages.go(page, &format!("data:text/html;base64,{html}"));
     let said = || {
