@@ -16280,6 +16280,47 @@ fn where_the_helpers_ran_is_said_once_or_by_each() {
     assert_eq!(far.app.desk.all_ran_on(t), Some(format!("On {}", far.all[0].me.name)));
 }
 
+/// After the update nobody has a record of what ran before. That is the same for all, so it is said once.
+#[test]
+fn where_none_of_them_has_a_record_one_line_says_it_for_all() {
+    let mut w = World::new(2);
+    w.app = App::here(2, 1);
+    w.rest();
+    let t = w.thread(0, "The till");
+    let all = ["One", "Two", "Three"].map(|name| w.thread_behind(name));
+    let mut ran = |w: &mut World, id, all: Vec<nova_model::Ran>, mark: Mark| {
+        w.all[0].change(id, |it| (it.from, it.ran, it.mark) = (Some(t), all, mark));
+        w.rest();
+    };
+    let here = ran_on(&w, 0, "opus", "/shop");
+    let works = || Mark::Working { work: Work::Think };
+    let says = |w: &World| (w.app.desk.all_ran_on(t), all.map(|id| w.app.desk.where_it_ran(id).map(|it| it.0)));
+    let name = Some(w.all[0].me.name.clone());
+
+    ran(&mut w, all[0], vec![], works());
+    assert_eq!(says(&w).0, None, "it has not begun");
+    ran(&mut w, all[0], vec![], Mark::Idle);
+    assert_eq!(says(&w).0, Some("Where it ran is not known".into()));
+    ran(&mut w, all[1], vec![], Mark::Stopped);
+    ran(&mut w, all[2], vec![], works());
+    assert_eq!(says(&w).0, Some("Where they ran is not known".into()), "the third has not begun");
+    // As soon as one is known each says its own.
+    ran(&mut w, all[2], vec![here], works());
+    let not = || Some("Not known".to_owned());
+    assert_eq!(says(&w), (None, [not(), not(), name]));
+}
+
+/// A guest hears nothing of it, also not that it is not known.
+#[test]
+fn a_guest_sees_no_word_of_where_one_ran() {
+    let (mut w, t) = guest();
+    let one = w.thread(1, "One");
+    w.all[1].change(one, |it| (it.from, it.mark) = (Some(t), Mark::Idle));
+    w.rest();
+    assert!(w.app.desk.is_guest(one) && !w.app.desk.thing(one).unwrap().busy());
+    assert_eq!((w.app.desk.all_ran_on(t), w.app.desk.where_it_ran(one)), (None, None));
+}
+
 #[test]
 fn what_one_ran_as_stands_in_order_with_what_changed() {
     let mut w = World::new(2);

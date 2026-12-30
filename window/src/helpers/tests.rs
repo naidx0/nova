@@ -240,6 +240,27 @@ fn the_list_says_where_they_ran_once_or_in_each_line() {
     }
 }
 
+/// Right after the update: what is the same for all is said once, and the lines look as they did.
+#[test]
+fn a_list_of_before_says_once_that_nobody_knows_where_they_ran() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    turns(&mut s, &who, 700, done);
+    turns(&mut s, &who, 701, |it| it.ran = vec![]);
+    away(&mut s);
+    let says = |s: &Screen| (s.each(".helpers-where"), s.all(".says-where").len());
+    assert_eq!(says(&s), (vec!["Where they ran is not known".into()], 0));
+    for wide in [1600.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        s.still(&format!("where-nobody-{wide}"));
+    }
+    turns(&mut s, &who[..1], 702, |it| it.ran = vec![ran("DESKTOP", "claude-opus-5-6")]);
+    away(&mut s);
+    assert_eq!((s.all(".helpers-where").len(), s.each(".helpers-on .wide-name").len()), (0, 3));
+}
+
 /// Both stand on its page and in the hover over its line, in the order in which they ran.
 #[test]
 fn after_a_switch_both_models_stand_there_in_order() {
