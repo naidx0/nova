@@ -103,7 +103,9 @@ fn shape(thing: &Thing) -> serde_json::Result<Value> {
 }
 
 fn thing_of(mut value: Value) -> serde_json::Result<Thing> {
-    let last: Vec<Short> = serde_json::from_value(value["last"].take())?;
+    // What came over the line can be anything, and `value["last"]` panics at what is no object.
+    let last = value.get_mut("last").map(Value::take).unwrap_or_default();
+    let last: Vec<Short> = serde_json::from_value(last)?;
     let mut thing: Thing = serde_json::from_value(value)?;
     let long = |(from, long, waits): Short| Stretch { from, until: long.map(|it| from.wrapping_add(it)), waits };
     thing.times.last = last.into_iter().map(long).collect();
