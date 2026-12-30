@@ -219,6 +219,45 @@ fn when_one_is_read_the_next_stays_in_place() {
     assert!(seen.windows(2).all(|it| (it[0] - it[1]).abs() < 14.0), "without a jump: {seen:?}");
 }
 
+#[test]
+fn a_long_talk_follows_delivery_without_a_second_slide() {
+    for hidden in [false, true] {
+        let mut s = at_work(&["hold second\nsay a\nsay b\nsay c\nsay d\nsay e\nsay f\nsay g", "say Two"]);
+        s.window.ui.set_viewport(580.0, 370.0, 1.0);
+        s.run(1000.0);
+        let scroll = s.one(".talk-scroll");
+        assert!(s.window.ui.node(scroll).scroll.y > 0.0);
+        let last = *s.all(".waits-one").last().unwrap();
+        if hidden {
+            s.window.rate.covered = Some(|_| true);
+            s.run(400.0);
+            assert!(s.window.nova.unseen);
+        }
+        s.goes_on("go");
+        if hidden {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            s.jump(240.0);
+            s.window.rate.covered = Some(|_| false);
+        }
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while lines(&s).len() == 2 {
+            assert!(std::time::Instant::now() < end, "never read");
+            s.stands();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(lines(&s), ["say Two"]);
+        assert_eq!(s.one(".waits-one"), last);
+        for _ in 0..40 {
+            let by = crate::glide::off(&s.window.ui, last).y;
+            assert!(by.abs() < 0.5, "hidden {hidden}, extra slide of {by}");
+            next(&mut s);
+        }
+        let line = s.rect(s.one(".waits-says"));
+        assert!(line[1] + line[3] <= s.rect(s.one(".dock"))[1]);
+        s.goes_on("second");
+    }
+}
+
 /// However many wait, the conversation keeps its full viewport and its only scrollbar.
 #[test]
 fn many_of_them_scroll_with_the_talk() {
