@@ -1436,6 +1436,7 @@ fn mail_ways_direction_survives_reopening_and_a_late_model_answer() {
     db.execute_batch("DROP TRIGGER count_added; DROP TRIGGER count_gone; DROP TRIGGER count_changed; DROP TABLE counts;\n         DROP INDEX IF EXISTS talks_direction; DROP INDEX IF EXISTS talks_sent; ALTER TABLE talks DROP COLUMN mine; UPDATE talks SET stand = 0, waits = 1;").unwrap();
     drop(db);
     let mut it = Brain::open(&file).unwrap();
+    sorts(&mut it);
     assert_eq!(it.cursor("mail").unwrap(), "cursor");
     let page = mail_page(&it, "Sent", NOW, "");
     assert_eq!((page.waits, page.talks[0].stand), (0, Stand::Seen));
@@ -1461,7 +1462,8 @@ fn mail_ways_first_pages_among_a_hundred_thousand_letters() {
     )
     .unwrap();
     drop(db);
-    let it = Brain::open(&file).unwrap();
+    let mut it = Brain::open(&file).unwrap();
+    sorts(&mut it);
     for way in ["Received", "Sent", "NoAnswer"] {
         let start = std::time::Instant::now();
         let page = mail_page(&it, way, NOW, "");
@@ -1527,7 +1529,7 @@ fn mail_review_counts_follow_wake_undo_and_joins() {
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap()
         };
-        let dims = "feed,stand,waits,bulk,machine,worth,brief";
+        let dims = "feed,stand,waits,bulk,machine,worth,brief,mine";
         assert_eq!(
             rows(&format!("SELECT json_array({dims}),n FROM counts WHERE n<>0 ORDER BY 1")),
             rows(&format!("SELECT json_array({dims}),count(*) FROM talks GROUP BY {dims} ORDER BY 1"))
@@ -1688,4 +1690,150 @@ fn how_many_of_the_open_ones_were_sent_is_known() {
     let id = mail_page(&it, "Sent", NOW, "").talks[0].id;
     it.does(&[id], &DoTalk::Done, "you", NOW).unwrap();
     assert_eq!(sent(&it), (1, None));
+}
+
+/// All that is there from before.
+fn sorts(it: &mut Brain) {
+    while it.sorts_old(500).unwrap() {}
+}
+
+/// A file as the Nova before Received and Sent left it. Every third conversation the person answered last, and every
+/// sixth of these with a question.
+fn from_before(file: &Path, talks: i64) {
+    let db = rusqlite::Connection::open(file).unwrap();
+    db.execute_batch(include_str!("../src/schema.sql")).unwrap();
+    db.execute_batch(&format!(
+        "BEGIN;
+         INSERT INTO feeds(key,kind,name) VALUES('mail','mail','Mail');
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<{talks})
+         INSERT INTO talks(id, feed, ext, title, at, many, stand, line) SELECT i,'mail','t'||i,'Proof '||i,{NOW}-i*60000,2,1,'It is here.' FROM n;
+         INSERT INTO entries(talk,feed,ext,mine,at,text) SELECT id,'mail','a'||id,0,at-1000,'It is here.' FROM talks;
+         INSERT INTO entries(talk,feed,ext,mine,at,text) SELECT id,'mail','b'||id,id%3=0,at,iif(id%18=0,'Is it ready?','It is here.') FROM talks;
+         COMMIT;"
+    ))
+    .unwrap();
+}
+
+/// What the page says is what is there, whoever counted it.
+fn counted(file: &Path) {
+    let db = rusqlite::Connection::open(file).unwrap();
+    let dims = "feed,stand,waits,bulk,machine,worth,brief,mine";
+    let rows = |sql: String| {
+        let mut sql = db.prepare(&sql).unwrap();
+        let all = sql.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).unwrap();
+        all.collect::<Result<Vec<_>, _>>().unwrap()
+    };
+    assert_eq!(
+        rows(format!("SELECT json_array({dims}),n FROM counts WHERE n<>0 ORDER BY 1")),
+        rows(format!("SELECT json_array({dims}),count(*) FROM talks GROUP BY {dims} ORDER BY 1"))
+    );
+}
+
+/// The person has 200,000 letters. What is new is right at once, what is old in small pieces, and one that is cut off in
+/// the middle goes on there.
+#[test]
+fn mail_from_before_is_sorted_in_pieces_and_goes_on_where_it_was_cut_off() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("brain.db");
+    from_before(&file, 900);
+    let mut it = Brain::open(&file).unwrap();
+    let sorting = |it: &Brain| json!(mail_page(it, "Sent", NOW, ""))["sorting"] == true;
+    let look = |it: &Brain, way: &str| {
+        let look = serde_json::from_value(json!({"ways":true, "way":way, "count":2000})).unwrap();
+        it.stream(&look, NOW).unwrap().talks.iter().map(|it| it.id).collect::<Vec<_>>()
+    };
+    // Nothing is lost meanwhile: it is among what came, as it was.
+    assert!(sorting(&it), "Sent says so");
+    let before = it.stream(&Look { count: 2000, ..Look::default() }, NOW).unwrap();
+    assert_eq!((before.talks.len(), before.open), (900, 900));
+    // What comes now is right at once, in a conversation from before too.
+    it.put(
+        "mail",
+        &[mine("new", "t1", 0, "Shall we print?"), came("back", "t3", "ada@example.com", 0, "Yes.")],
+        None,
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(look(&it, "Sent"), [1]);
+    assert_eq!(look(&it, "NoAnswer"), [1]);
+    // The newest come first.
+    assert!(it.sorts_old(100).unwrap());
+    let some = look(&it, "Sent");
+    assert!(some.len() > 20 && some.len() < 40 && some.iter().all(|id| *id < 110), "{some:?}");
+    counted(&file);
+    // Its Nova ends in the middle of a piece: nothing of that piece is there.
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER breaks BEFORE UPDATE ON talks WHEN new.id = 151 BEGIN SELECT raise(FAIL, 'the end'); END;",
+    )
+    .unwrap();
+    assert!(it.sorts_old(100).is_err());
+    assert_eq!(look(&it, "Sent"), some);
+    drop(it);
+    db.execute_batch("DROP TRIGGER breaks").unwrap();
+    let mut it = Brain::open(&file).unwrap();
+    assert!(sorting(&it) && look(&it, "Sent") == some);
+    sorts(&mut it);
+    assert!(!sorting(&it) && !it.sorts_old(100).unwrap());
+    // Every third, without the one that was answered, and the one that is new.
+    let sent: Vec<i64> = (1..=900).filter(|id| *id == 1 || id % 3 == 0 && *id != 3).collect();
+    assert_eq!(look(&it, "Sent"), sent);
+    let mut asked: Vec<i64> = sent.into_iter().filter(|id| *id == 1 || id % 18 == 0).collect();
+    asked.reverse();
+    // To how many the others went nobody knows any more, so only a question counts.
+    assert_eq!(look(&it, "NoAnswer"), asked);
+    counted(&file);
+}
+
+/// Somebody goes back a version and comes again. What that one wrote into the file knows nothing of Sent, and stands right
+/// all the same.
+#[test]
+fn what_an_older_nova_wrote_into_the_same_file_stands_right() {
+    let (folder, mut it) = brain();
+    let file = folder.path().join("brain.db");
+    let all = [
+        mine("1", "sent", 3 * HOUR, "Is it ready?"),
+        came("2", "came", "ada@example.com", 2 * HOUR, "Is it ready?"),
+        came("3", "cut", "ada@example.com", 5 * HOUR, "It is here."),
+        mine("4", "cut", 4 * HOUR, "Is it ready?"),
+    ];
+    it.put("mail", &all, None, NOW).unwrap();
+    drop(it);
+    // These are its own words to the file.
+    let db = rusqlite::Connection::open(&file).unwrap();
+    let id = |talk: &str| db.query_row("SELECT id FROM talks WHERE ext = ?", [talk], |r| r.get::<_, i64>(0)).unwrap();
+    let writes = |talk: &str, ext: &str, mine: bool, text: &str| {
+        let id = id(talk);
+        db.execute(
+            "INSERT INTO entries (talk, feed, ext, person, mine, at, text) VALUES (?1, 'mail', ?2, NULL, ?3, ?4, ?5)
+             ON CONFLICT (feed, ext) DO NOTHING",
+            rusqlite::params![id, ext, mine, NOW - HOUR, text],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE talks SET many = many + 1, at = ?2, line = ?3 WHERE id = ?1",
+            rusqlite::params![id, NOW - HOUR, text],
+        )
+        .unwrap();
+    };
+    writes("sent", "5", false, "Yes.");
+    writes("came", "6", true, "Not yet. Can you wait?");
+    db.execute("INSERT INTO talks (feed, ext, title, at, stand) VALUES ('mail', 'fresh', 'About fresh', 0, 1)", [])
+        .unwrap();
+    writes("fresh", "7", true, "Shall we print?");
+    db.execute("DELETE FROM entries WHERE ext = '4'", []).unwrap();
+    db.execute("UPDATE talks SET many = 1, at = ?1, line = 'It is here.' WHERE ext = 'cut'", [NOW - 5 * HOUR]).unwrap();
+    let titles = |it: &Brain, way: &str| {
+        let mut all: Vec<_> = mail_page(it, way, NOW, "").talks.into_iter().map(|it| it.title).collect();
+        all.sort();
+        all
+    };
+    let mut it = Brain::open(&file).unwrap();
+    // Before anything is sorted no letter that came is hidden in Sent.
+    assert!(titles(&it, "Received").contains(&"About sent".to_owned()));
+    sorts(&mut it);
+    assert_eq!(titles(&it, "Received"), ["About cut", "About sent"]);
+    assert_eq!(titles(&it, "Sent"), ["About came", "About fresh"]);
+    assert_eq!(titles(&it, "NoAnswer"), ["About came", "About fresh"]);
+    counted(&file);
 }

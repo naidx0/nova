@@ -1181,3 +1181,37 @@ async fn the_copy_for_another_computer_has_what_was_sent() {
     assert_eq!(names, [("cleared", true), ("waits", true)]);
     assert_eq!(said.len(), 2, "with its words");
 }
+
+/// The engine answers at once, and what is from before is sorted beside it.
+#[tokio::test]
+async fn letters_from_before_are_sorted_beside_the_running_engine() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    drop(nova_brain::Brain::open(&at.join("brain.db")).unwrap());
+    let db = rusqlite::Connection::open(at.join("brain.db")).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    db.execute_batch(&format!(
+        "BEGIN;
+         INSERT INTO feeds(key,kind,name) VALUES('post','mail','Post');
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<3000)
+         INSERT INTO talks(id, feed, ext, title, at, many, stand, line) SELECT i,'post',i,'Proof '||i,{now}-i*60000,1,1,'Ready?' FROM n;
+         INSERT INTO entries(talk,feed,ext,mine,at,text) SELECT id,feed,ext,1,at,'Ready?' FROM talks;
+         COMMIT;"
+    ))
+    .unwrap();
+    drop(db);
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let look = || AskBrain::Look(brain::Look { way: Some(brain::MailWay::Sent), count: 5000, ..Default::default() });
+    let mut all = 0;
+    for _ in 0..400 {
+        let GotBrain::Stream(it) = s.asked(look()).await else { panic!("no list") };
+        assert!(it.talks.len() >= all, "none goes again");
+        all = it.talks.len();
+        if serde_json::json!(it)["sorting"] != true && all == 3000 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("{all} of them after a long time");
+}

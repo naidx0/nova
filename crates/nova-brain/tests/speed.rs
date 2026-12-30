@@ -108,3 +108,37 @@ fn half_a_million_messages() {
     let done = times("mark one as done", 16.0, || _ = it.does(&[id], &DoTalk::Done, "you", NOW).unwrap());
     assert!(done && fine.iter().all(|it| *it), "something takes too long");
 }
+
+/// A mailbox of 200,000 letters from before there were Received and Sent, in 80,000 conversations.
+/// `cargo test --release -p nova-brain --test speed two_hundred -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn two_hundred_thousand_letters_from_before() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("brain.db");
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch(include_str!("../src/schema.sql")).unwrap();
+    db.execute_batch(&format!(
+        "BEGIN;
+         INSERT INTO feeds(key,kind,name) VALUES('mail','mail','Mail');
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<80000)
+         INSERT INTO talks(id, feed, ext, title, at, many, stand, line) SELECT i,'mail',i,'Proof '||i,{NOW}-i*60000,2,i%2+(i%10=0)*2,'Ready?' FROM n;
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<200000)
+         INSERT INTO entries(id,talk,feed,ext,mine,at,text) SELECT i, 1+i%80000,'mail',i,i%3=0,{NOW}-(1+i%80000)*60000-(200000-i)/80000,
+            'Is the proof ready? '||replace(hex(zeroblob(750)),'0','a ')||i FROM n;
+         COMMIT;"
+    ))
+    .unwrap();
+    drop(db);
+    println!("{} MB", std::fs::metadata(&file).unwrap().len() / 1_000_000);
+    let began = Instant::now();
+    let it = Brain::open(&file).unwrap();
+    println!("open: {:?}", began.elapsed());
+    let began = Instant::now();
+    let page = it.stream(&Look { count: 60, days: vec![NOW - DAY], ..Look::default() }, NOW).unwrap();
+    println!("the first list: {:?}, {} lines", began.elapsed(), page.talks.len());
+    drop(it);
+    let began = Instant::now();
+    drop(Brain::open(&file).unwrap());
+    println!("open once more: {:?}", began.elapsed());
+}

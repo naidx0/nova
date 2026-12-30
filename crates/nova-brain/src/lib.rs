@@ -520,6 +520,11 @@ impl Brain {
         })
     }
 
+    /// Works out for so many conversations from before who wrote last in them, the newest first. True: there are more.
+    pub fn sorts_old(&mut self, _many: usize) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Another number when something in it is another one than at the last call.
     pub fn turned(&self) -> u64 {
         self.turned.load(Relaxed)
