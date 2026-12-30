@@ -492,7 +492,7 @@ fn the_line_of_the_context_is_there_from_the_first_turn_on() {
     assert!(s.rect(edge)[2] > 300.0, "no line while it works for the first time");
     let used = s.one(".edge-used");
     assert_eq!(s.rect(used)[2], 0.0);
-    s.until("its context", |s| s.says(".says-context").contains("40"));
+    s.until("its context", |s| s.context(".says-context") == "40%");
 }
 
 /// The sign of a note stands before its first line, as before any line of a list.
@@ -781,7 +781,7 @@ fn a_link_to_a_file_that_is_gone_says_so_in_one_line() {
 #[test]
 fn the_line_lies_on_the_edge_of_the_box() {
     let mut s = talk("full 40\nsay Done");
-    s.until("its context", |s| s.says(".says-context").contains("40"));
+    s.until("its context", |s| s.context(".says-context") == "40%");
     s.run(500.0);
     let line = s.one(".edge-used");
     let line = s.window.ui.rect(line).raw();
@@ -795,7 +795,7 @@ fn the_line_lies_on_the_edge_of_the_box() {
 fn a_context_that_is_hardly_used_draws_no_dash() {
     let line = |part: u32| {
         let mut s = talk(&format!("full {part}\nsay Done"));
-        s.until("its context", |s| s.says(".says-context").contains(&part.to_string()));
+        s.until("its context", |s| s.context(".says-context") == format!("{part}%"));
         s.run(500.0);
         let opacity =
             s.window.ui.node(s.one(".edge")).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
@@ -9494,16 +9494,16 @@ fn the_first_tab_from_an_empty_box_goes_to_the_first_answer() {
     s.until("it was allowed", |s| s.all(".question").is_empty());
 }
 
-/// "The meter updates on its own and the % mixes with what the model does": the number has one place, under the box, and the
-/// line on the box shows it, and says it to the pointer. The words of what the agent does now have a light, and since
+/// "The meter updates on its own and the % mixes with what the model does": the number has one place, under the box, where it
+/// stands from 70 % on, and the line on the box shows it, and says it to the pointer. The words of what the agent does now have a light, and since
 /// "no shimmer shots there" the line has one, too, while it works.
 #[test]
 fn how_full_the_context_is_stands_in_one_place_and_the_line_says_only_that() {
     let mut s = talk("full 16\nsay Done");
-    s.until("its context", |s| s.says(".says-context") == "Context16%");
+    s.until("its context", |s| s.context(".says-context") == "16%");
     s.say("full 40\nwait");
-    s.until("more of it", |s| s.says(".says-context") == "Context40%" && !s.all(".talk-does").is_empty());
-    assert_eq!(s.says(".dock").matches('%').count(), 1, "{}", s.says(".dock"));
+    s.until("more of it", |s| s.context(".says-context") == "40%" && !s.all(".talk-does").is_empty());
+    assert!(!s.says(".dock").contains('%'), "below 70 % its ring says it: {}", s.says(".dock"));
     let moves =
         |s: &Screen, it| s.window.ui.node(it).style().computed.get(stencil_ui::css::Property::AnimationName).clone();
     let lit =
@@ -9523,14 +9523,15 @@ fn how_full_the_context_is_stands_in_one_place_and_the_line_says_only_that() {
     s.press(".send");
     s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works && s.all(".edge-light").is_empty());
     s.say("full 90\nsay More");
-    s.until("nearly full", |s| s.says(".says-context") == "Context90%" && !s.window.nova.desk.paper(thing(s)).works);
+    s.until("nearly full", |s| s.context(".says-context") == "90%" && !s.window.nova.desk.paper(thing(s)).works);
     assert!(!s.all(".says-context.nearly").is_empty());
+    assert_eq!(s.says(".dock").matches('%').count(), 1, "{}", s.says(".dock"));
     s.press(".says-context");
     s.run(300.0);
     let all = s.says(".foot-more");
     assert!(all.contains("180k of 200k") && !all.contains('.'), "{all}");
     s.press(".memory-now");
-    s.until("it has room again", |s| s.says(".says-context") == "Context9%");
+    s.until("it has room again", |s| s.context(".says-context") == "9%");
 }
 
 /// Else the words beside a number twitch with each of its digits.
@@ -9628,7 +9629,7 @@ fn the_light_goes_on_when_the_words_change() {
 #[test]
 fn in_a_wide_room_the_box_is_higher_and_grows_with_the_third_line() {
     let mut s = talk("full 16\nsay Done");
-    s.until("its context", |s| s.says(".says-context") == "Context16%");
+    s.until("its context", |s| s.context(".says-context") == "16%");
     let high = |s: &mut Screen, wide: f32| {
         s.window.ui.set_viewport(wide, 1000.0, 1.0);
         s.run(200.0);
@@ -10353,7 +10354,7 @@ fn a_message_that_was_not_sent_has_one_button_for_that() {
 #[test]
 fn the_line_of_the_context_answers_the_pointer_and_shows_where_it_compacts() {
     let mut s = talk("full 40\nwait");
-    s.until("its context", |s| s.says(".says-context") == "Context40%" && !s.all(".edge-light").is_empty());
+    s.until("its context", |s| s.context(".says-context") == "40%" && !s.all(".edge-light").is_empty());
     let [line, mark] = [".edge", ".edge-shortens"].map(|it| s.rect(s.one(it)));
     assert!((mark[0] - line[0] - 0.8 * line[2]).abs() < 1.0, "{mark:?} on {line:?}");
     if std::env::var_os("NOVA_PICTURES").is_some() {

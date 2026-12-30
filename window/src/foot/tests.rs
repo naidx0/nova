@@ -61,7 +61,8 @@ fn another_computer_says_how_busy_it_is_at_most_every_two_seconds_and_nothing_to
         [b.says("#says-processor"), b.says("#says-memory")].each_ref().map(|it| it.trim()),
         [&*says[0], &*says[1]]
     );
-    assert_eq!(b.says(".says-computers").trim(), "Desk");
+    let label = b.window.ui.attr(b.one(".says-computers"), "aria-label").and_then(|it| it.text());
+    assert_eq!(label.as_deref(), Some("Runs on Desk"));
     b.window.rate.covered = Some(|_| true);
     stops(&mut b, 10, "others lie over the window");
     b.window.rate.covered = Some(|_| false);
@@ -1483,12 +1484,13 @@ fn session(s: &mut Screen, name: &str, branch: &str) -> nova_model::ThingId {
     s.say("full 16\nused 300 34 108\nsay There");
     let line = format!("#under-{thing}");
     s.until("all of its line", |s| {
-        s.all(&line).len() == 1 && s.says(&line).contains(branch) && s.says(&line).contains("16%")
+        s.all(&line).len() == 1 && s.says(&line).contains(branch) && s.context(&format!("#says-context-{thing}")) == "16%"
     });
     thing
 }
 
-/// "The computer first, at the left, then folder, branch, context. Side by side each pane has its own."
+/// "The folder first, at the left, then branch, context. Side by side each pane has its own." With one computer nothing says
+/// which one it is.
 #[test]
 fn each_session_says_under_its_own_box_where_it_is() {
     let mut s = Screen::new();
@@ -1503,12 +1505,11 @@ fn each_session_says_under_its_own_box_where_it_is() {
     for (thing, all) in [(one, ["shop", "fix/pay"]), (two, ["site", "main"])] {
         let line = s.one(&format!("#under-{thing}"));
         let mut parts = vec![];
-        for what in [".says-computers", ".says-folder", ".says-branch", ".says-context"] {
+        for what in [".says-folder", ".says-branch", ".says-context"] {
             let node = s.part(line, what);
             parts.push((s.rect(node), s.window.ui.text_content(node)));
         }
-        assert_eq!([&*parts[1].1, &*parts[2].1], all);
-        assert_eq!(parts[3].1, "Context16%");
+        assert_eq!([&*parts[0].1, &*parts[1].1, &*parts[2].1], [all[0], all[1], ""]);
         assert!(parts.windows(2).all(|it| it[0].0[0] + it[0].0[2] <= it[1].0[0]), "from left to right: {parts:?}");
         let paper = s.one(&format!("#paper-{thing}"));
         let (paper, line) = (s.rect(paper), s.rect(line));
@@ -1519,6 +1520,7 @@ fn each_session_says_under_its_own_box_where_it_is() {
         let pane = s.window.ui.viewport.h - 32.0;
         assert!(line[1] + line[3] <= pane, "{line:?} over the foot");
     }
+    assert!(s.all(".says-computers").is_empty(), "there is one computer");
     assert!(!s.says("#foot").contains("Context"), "{}", s.says("#foot"));
     // More of it opens over its own line, and with it the other one stays as it is.
     s.press(&format!("#says-context-{one}"));
@@ -1538,6 +1540,59 @@ fn each_session_says_under_its_own_box_where_it_is() {
     s.choose("Show branch");
     s.run(100.0);
     assert!(s.all(".says-branch").is_empty() && s.all(".says-folder").len() == 2);
+}
+
+/// "A small ring that fills, with its number under the pointer, and says it by itself from 70 % on."
+#[test]
+fn the_context_is_a_ring_that_says_its_number_from_seventy_percent_on() {
+    let mut s = Screen::new();
+    let thing = session(&mut s, "shop", "main");
+    let ring = format!("#says-context-{thing}");
+    let title = |s: &Screen| s.window.ui.attr(s.one(&ring), "title").and_then(|it| it.text().map(|it| it.to_string()));
+    assert_eq!((&*s.says(&ring), s.all(&format!("{ring} .fills")).len()), ("", 1), "one ring, and no words");
+    assert_eq!(s.all(&format!("{ring} .ico")).len(), 1, "what it counts has its sign before it");
+    assert!(title(&s).unwrap().starts_with("Context 16%, 32k of 200k"), "{:?}", title(&s));
+    // Nobody rests a pointer there who has none: with the keys its words come beside it.
+    let wide = |s: &mut Screen| s.rect(s.one(&ring))[2];
+    let rests = wide(&mut s);
+    let it = s.one(&ring);
+    s.window.ui.focus(it);
+    s.key(Key::Tab, Modifiers::default());
+    s.key(Key::Tab, Modifiers { shift: true, ..Modifiers::default() });
+    s.run(100.0);
+    let now = wide(&mut s);
+    assert!(now > rests + 50.0, "with the keys it says its words: {now} and {rests}");
+    s.say("full 74\nsay More");
+    s.until("fuller", |s| s.context(&ring) == "74%");
+    assert_eq!(s.says(&ring), "74%");
+    assert!(s.all(&format!("{ring}.nearly")).is_empty(), "it is said, and is no warning yet");
+}
+
+/// From the first session on a second computer on both have their sign, so that nobody has to know what nothing means.
+#[test]
+fn under_the_box_a_computer_is_its_sign_and_has_a_name_where_two_look_the_same() {
+    use nova_model::computer::Kind;
+    let mut s = Screen::new();
+    let thing = session(&mut s, "shop", "main");
+    assert!(s.all(".says-computers").is_empty(), "there is one computer");
+    let look = |s: &Screen, thing| {
+        let it = s.one(&format!("#says-computers-{thing}"));
+        let label = s.window.ui.attr(it, "aria-label").and_then(|it| it.text().map(|it| it.to_string())).unwrap();
+        let drawn = s.window.ui.query_all_in(it, ".ico").unwrap().len();
+        (s.window.ui.text_content(it).trim().to_owned(), label, drawn)
+    };
+    let own = s.window.nova.desk.computer_at(nova_desk::HERE).map(|it| (it.name.to_owned(), it.made)).unwrap();
+    let [other, third] = if own.1 == Kind::Mini { [Kind::Studio, Kind::Tower] } else { [Kind::Mini, Kind::Studio] };
+    let cellar = s.other_computer("Cellar", other);
+    assert_eq!(look(&s, thing), (String::new(), format!("Runs on {}", own.0), 1));
+    s.window.nova.act(|d| d.go(View::Thing(cellar)));
+    s.run(300.0);
+    assert_eq!(look(&s, cellar), (String::new(), "Runs on Cellar".into(), 1));
+    // One of another kind changes nothing, and one of the same kind does.
+    s.other_computer("Attic", third);
+    assert_eq!(look(&s, cellar).0, "");
+    s.other_computer("Garage", other);
+    assert_eq!(look(&s, cellar), ("Cellar".into(), "Runs on Cellar".into(), 1));
 }
 
 /// "It should be folder/branch." A press on either opens what one can choose there.

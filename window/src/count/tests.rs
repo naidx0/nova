@@ -189,11 +189,11 @@ fn the_context_count_rolls_in_the_box() {
         let mut s = crate::tests::Screen::new();
         s.window.ui.set_viewport(width as f32, height as f32, 2.0);
         s.run(300.0);
-        s.say("full 16\nsay Done");
-        s.until("first count", |s| s.says(".says-context") == "Context16%" && s.all(".talk-does").is_empty());
+        s.say("full 76\nsay Done");
+        s.until("first count", |s| s.says(".says-context") == "76%" && s.all(".talk-does").is_empty());
         s.run(300.0);
-        s.say("full 18\nwait");
-        s.until("second count", |s| s.says(".says-context") == "Context18%");
+        s.say("full 78\nwait");
+        s.until("second count", |s| s.says(".says-context") == "78%");
         let place = s.one(".says-context .rolling-value");
         assert!(s.window.ui.glyph_effects_active(place));
         let rect = s.rect(place);

@@ -2095,6 +2095,9 @@ fn pictures_of_the_worst() {
     fs::write(work.join("\u{4ed8}\u{6b3e}.md"), "\u{4ed8}\u{6b3e}\u{4e00}\u{6b21} \u{1f469}\u{200d}\u{1f4bb}\n\ttab\n")
         .unwrap();
     fs::write(work.join("empty.txt"), "").unwrap();
+    // Two that look the same, so the name of this one stands there, too.
+    let made = s.window.nova.desk.computer_at(nova_desk::HERE).unwrap().made;
+    s.other_computer("Attic", made);
     s.press(".changed");
     s.until("the last turn", |s| quiet(s, thing));
     s.window.ui.set_viewport(1000.0, 800.0, 2.0);
@@ -2372,6 +2375,7 @@ fn a_long_branch_leaves_every_other_word_whole() {
         let folder = s.one(".foot-under-box .says-folder .fades");
         assert!(s.window.ui.max_scroll(folder).x < 1.0, "the folder is cut at {wide}");
         let (sign, name) = (s.one(".foot-under-box .says-computers"), s.one(".foot-under-box .says-computers .fades"));
+        assert_ne!(s.says(".foot-under-box .says-computers").trim(), "", "two of a kind have their names");
         let ([x, y, w, h], [left, top, long, _]) = (s.rect(sign), s.rect(name));
         assert!(top >= y + h - 0.5 || left + long <= x + w + 8.5, "half of the computer's name is seen at {wide}");
         let [one, two] = [".says-computers", ".says-folder"].map(|it| {
