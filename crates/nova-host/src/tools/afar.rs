@@ -326,7 +326,18 @@ fn works_on(is: &ToDo) -> bool {
 /// It is stopped there before anything that waits is done.
 fn wants_stop(w: &mut Write, host: HostId, thing: ThingId) -> Result<()> {
     let waits = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
-    wants(w, host, thing, ToDo::Stop { thing, instead: waits })
+    wants(w, host, thing, ToDo::Stop { thing, instead: waits, all: false })
+}
+
+/// It stops there with all that it started there, also when it rests itself. False: it works here.
+pub fn stops_all(w: &mut Write, thing: ThingId) -> Result<bool> {
+    let Some(it) = far(w, thing)? else { return Ok(false) };
+    if shut(&it).is_none() {
+        let waits = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
+        wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: true })?;
+        keeps(w, thing, &it)?;
+    }
+    Ok(true)
 }
 
 /// In which order they go out: narrower rights, a stop, then the rest as it was asked for. Rights of one that has not begun
@@ -1533,7 +1544,7 @@ impl Host {
             _ => None,
         };
         let done = match it.is {
-            ToDo::Stop { thing, instead } => {
+            ToDo::Stop { thing, instead, all } => {
                 let runs = self.write(Keep::Disk, |w| {
                     // What came on another line can still stand behind this one. It is not done any more.
                     for id in instead {
@@ -1543,13 +1554,20 @@ impl Host {
                     }
                     let mine = owner(w, thing)?.is_some_and(|it| it.host == from.id);
                     let runs = mine && w.thing(thing)?.is_some_and(|it| it.busy());
-                    if !runs {
+                    if !runs && !all {
                         // It rests already, which is what was wanted. When this comes again it is not about what came after.
                         w.keep(&kind, id, Some(&Outcome::Ok))?;
                     }
                     Ok(runs)
                 })?;
-                if runs {
+                if all {
+                    self.change(|w| {
+                        let mine = owner(w, thing)?.is_some_and(|it| it.host == from.id);
+                        let orders = if mine { crate::door::stops(w, self, thing, 8)? } else { vec![] };
+                        w.keep(&kind, id, Some(&Outcome::Ok))?;
+                        Ok((Outcome::Ok, orders))
+                    })
+                } else if runs {
                     let outcome = self.act(&Do { id: ActId(id), act: Act::Stop { thing } }, true, None);
                     self.write(Keep::Disk, |w| w.keep(&kind, id, Some(&outcome)))?;
                     Ok(outcome)

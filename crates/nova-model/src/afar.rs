@@ -111,6 +111,10 @@ pub struct Order {
     pub is: ToDo,
 }
 
+fn is_false(it: &bool) -> bool {
+    !it
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToDo {
@@ -123,6 +127,9 @@ pub enum ToDo {
         thing: ThingId,
         #[serde(default)]
         instead: Vec<Uuid>,
+        /// Also all that it started there. An older Nova stops it alone.
+        #[serde(default, skip_serializing_if = "is_false")]
+        all: bool,
     },
     /// What whoever started it may do now.
     Rights {

@@ -266,13 +266,17 @@ fn is_its_work(w: &Write, thing: ThingId, who: CallerId) -> Result<bool> {
 }
 
 /// Stops what works there, and what that started.
-fn stops(w: &mut Write, host: &Host, thing: ThingId, deep: u32) -> Result<Vec<(ThingId, Order)>> {
+pub fn stops(w: &mut Write, host: &Host, thing: ThingId, deep: u32) -> Result<Vec<(ThingId, Order)>> {
+    // What it started there is known only there.
+    if crate::tools::afar::stops_all(w, thing)? {
+        return Ok(vec![]);
+    }
     let mut all = vec![];
     if w.thing(thing)?.is_some_and(|it| it.busy() && !it.inside) {
         all.extend(acts::perform(w, &Act::Stop { thing }, Who::Me, host.nova, true, |name| host.has(name))?);
     }
     if deep > 0 {
-        for helper in w.started_by(thing)?.into_iter().filter(|it| it.is_thread() && it.busy()) {
+        for helper in w.started_by(thing)?.into_iter().filter(|it| it.is_thread()) {
             all.extend(stops(w, host, helper.id, deep - 1)?);
         }
     }
