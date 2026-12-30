@@ -3804,13 +3804,14 @@ async fn what_the_real_omp_sent_is_a_turn() {
     let mut talk = Talk::new(name, program).await;
     talk.say("seen omp").await;
     let lines = talk.turn().await;
-    assert_eq!(lines.len(), 5, "{lines:#?}");
-    assert_eq!((&*lines[0], &*lines[1]), ("began", "ready s1"));
+    // The second time with the model of these answers, which is another one than its state had named.
+    assert_eq!(lines.len(), 6, "{lines:#?}");
+    assert_eq!((&*lines[0], &*lines[1], &*lines[3]), ("began", "ready s1", "ready s1"));
     assert!(lines[2].starts_with("words I don't see a dedicated edit tool") && lines[2].ends_with("\n\nDone"));
     let (kept, thought) = (Some(0), Some(0));
     let (dollars, memory) = (None, Some((2496, 1000)));
     let spent = Spent { input: Some(2050), output: Some(446), cached: Some(0), kept, thought, dollars, memory };
-    assert_eq!((&*lines[3], &*lines[4]), (&*format!("spent {spent:?}"), "ended Done"));
+    assert_eq!((&*lines[4], &*lines[5]), (&*format!("spent {spent:?}"), "ended Done"));
 }
 
 /// What a real Claude Code told of a command behind its turn, of a helper in front and of one behind.
@@ -4398,6 +4399,10 @@ async fn omp_has_novas_tools_at_hand() {
             assert_eq!(config["mcp"]["namespaceThreshold"], 0, "{rights:?} {guarded}");
             // Nobody here sees the small pictures that a cheaper model would make of each long command.
             assert_eq!(config["async"]["widgets"], false, "{rights:?} {guarded}");
+            // A talk could read every other one on this computer and wake it, and nobody saw who spoke.
+            assert_eq!(config["task"]["crossInstance"], false, "{rights:?} {guarded}");
+            // It reports nothing before its own window asked, and nobody sees that one.
+            assert_eq!(config["dev"]["autoqa"], false, "{rights:?} {guarded}");
         }
     }
 }
@@ -4456,6 +4461,52 @@ async fn what_a_word_of_omp_answers_is_shown() {
     let mut talk = Talk::new(name, program).await;
     talk.say("/context").await;
     assert_eq!(told(talk.turn().await), ["began", "words The memory is small.", "ended Done"]);
+}
+
+/// The words of these came after the turn was over, and opened one of its own that nothing ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_word_of_omp_that_takes_its_time_ends_with_what_it_says_or_with_a_stop() {
+    let (name, program) = FAKES[3];
+    let mut talk = Talk::new(name, program).await;
+    talk.say("/compact soft keep the names").await;
+    let words = "words Soft-compacted. Tokens: 900 -> 300 (saved 600).";
+    assert_eq!(told(talk.turn().await), ["began", words, "ended Done"]);
+    talk.say("/handoff").await;
+    assert_eq!(told(talk.until(|line| line == "began").await), ["began"]);
+    talk.tell(Tell::Stop).await;
+    assert_eq!(told(talk.turn().await), ["ended Stopped"]);
+    talk.say("/context").await;
+    assert_eq!(told(talk.turn().await), ["began", "words The memory is small.", "ended Done"]);
+}
+
+/// Its next start knows nothing of what was said since.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn omp_says_when_it_cannot_save_a_talk() {
+    let (name, program) = FAKES[3];
+    let mut talk = Talk::new(name, program).await;
+    talk.say("unsaved").await;
+    let note = "note Session persistence failed: no space left";
+    assert_eq!(told(talk.turn().await), ["began", note, "ended Done"]);
+}
+
+/// By a word of its own, or because its agent wants to, it goes over to another one. That one answered the next message
+/// too, and what it cost stood under the name of the model that was chosen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_model_that_was_chosen_for_omp_answers_and_another_one_is_named() {
+    let (name, program) = FAKES[3];
+    let mut talk = Talk::new(name, program).await;
+    let mut names = vec![];
+    for words in ["hello", "/prewalk", "hello"] {
+        talk.say_to(words, Pick { model: Some("ollama/big".into()), ..pick(name) }).await;
+        loop {
+            match talk.next().await.expect("it is gone") {
+                Event::Ready { model, .. } => names.extend(model),
+                Event::Ended(..) => break,
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(names, ["ollama/big", "ollama/small", "ollama/big"]);
 }
 
 /// Its talk is asked for as it grows, and the helper has not ended before all of it is there.
