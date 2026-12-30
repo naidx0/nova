@@ -482,9 +482,11 @@ impl Inner {
             _ => return,
         }
         *self.engine.borrow_mut() = Engine::Starting;
+        crate::probe("engine asked");
         let folder = HSTRING::from(self.data.as_os_str());
         let weak = Rc::downgrade(self);
         let done = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, env| {
+            crate::probe("engine there");
             if let Some(inner) = weak.upgrade() {
                 inner.engine_is(result.and_then(|()| ready(env)));
             }

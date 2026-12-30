@@ -26,11 +26,22 @@ fn took(w: &World, id: PageId) -> Option<Load> {
 /// 0.6 s between.
 #[cfg_attr(windows, test)]
 fn a_load_says_how_long_one_waited_and_for_what() {
+    let kept = tempfile::tempdir().expect("a folder");
+    let net = kept.path().join("net.json");
+    // SAFETY: PROBE
+    unsafe { std::env::set_var("NOVA_PAGES_NET", &net) };
     let (_data, w) = world();
+    nova_pages::probe("world");
     let page = w.open_as(Profile::Mine, "/late-mail?token=8c1");
+    nova_pages::probe("opened");
     w.until("it is whole", || took(&w, page).is_some());
     let it = took(&w, page).expect("it is whole");
     let ms = |n| Duration::from_millis(n);
+    if it.answer.is_none_or(|answer| answer >= ms(3_000)) {
+        drop(w);
+        crate::net_tells(&net);
+        panic!("PROBE {it:?}");
+    }
     assert!(it.whole >= ms(3_000) && it.whole < ms(15_000), "{it:?}");
     assert!(it.answer.is_some_and(|answer| it.engine <= answer && answer < ms(3_000)), "{it:?}");
     assert!(it.spent.net >= ms(1_800) && it.spent.page >= ms(200), "{it:?}");

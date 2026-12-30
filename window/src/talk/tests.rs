@@ -1726,6 +1726,33 @@ fn the_page_sets_out_softly_for_what_is_there_at_once() {
     assert!(jolt < 5.0, "its speed changes by {jolt} from one picture to the next: {steps:?}");
 }
 
+/// PROBE The first rows of a table are there at once. The page went after them at its full speed from one picture to the next.
+#[test]
+fn probe_softly() {
+    let mut s = talk("say Good");
+    s.window.ui.set_viewport(1000.0, 480.0, 1.0);
+    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    s.window.nova.by_itself();
+    let text = "It goes on, and on.\n\n".repeat(30);
+    hears(&mut s, [Body::Words { text: text.clone(), done: false }]);
+    let (thing, scroll) = (thing(&s), s.one(".talk-scroll"));
+    let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
+    s.run(1500.0);
+    let more = "| Basket | Till |\n|---|---|\n| Bread | 41.97 |\n| Tea | 8.40 |\n";
+    s.window.nova.hear(nova_desk::HERE, vec![Down::Grow { thing, item, at: text.len() as u64, text: more.into() }]);
+    let row = nova_model::Row::Thing(s.window.nova.desk.thing(thing).unwrap().clone());
+    s.window.nova.hear(nova_desk::HERE, vec![Down::Rows { rev: 51, rows: vec![row], anew: false }]);
+    let mut at = vec![s.window.ui.node(scroll).scroll.y];
+    for _ in 0..60 {
+        s.frame();
+        at.push(s.window.ui.node(scroll).scroll.y);
+    }
+    let steps: Vec<_> = at.windows(2).map(|it| it[1] - it[0]).collect();
+    let jolt = steps.windows(2).map(|it| (it[1] - it[0]).abs()).fold(0.0, f32::max);
+    assert!(steps.iter().sum::<f32>() > 60.0 && steps.iter().all(|it| *it > -0.6), "{steps:?}");
+    assert!(jolt < 5.0, "its speed changes by {jolt} from one picture to the next: {steps:?}");
+}
+
 /// The line of work over the box goes when a turn is over, and under the answer comes what is told of it. What one reads stays
 /// where it is: the new line stands in the air that the other left.
 #[test]

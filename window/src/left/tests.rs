@@ -1006,6 +1006,21 @@ fn check_surround(mode: &str, frame: u8) {
             // The fade behind the composer must not paint over the lower half of the rim.
             for (a, b) in [(x + 40.0, y), (x + 40.0, y + h - 1.0), (x, y + h - 28.0), (x + w - 1.0, y + h - 28.0)] {
                 let rim = image.pixels[b as usize * image.width as usize + a as usize].rgb().0;
+                if !rim.iter().all(|v| (23..=30).contains(v)) {
+                    let grey = |x: usize, y: usize| image.pixels[y * image.width as usize + x].rgb().0[0];
+                    for x in [a as usize, a as usize + 100, (x + w / 2.0) as usize, (x + w) as usize - 40] {
+                        let all: Vec<_> = (y as usize + h as usize - 40..840).map(|y| grey(x, y)).collect();
+                        println!("PROBE column {x} from {}: {all:?}", y as usize + h as usize - 40);
+                    }
+                    for what in [".pane", ".pane .body", ".composer", ".foot", ".foot-ground", "#foot", ".pane *", ".pane .prompt", ".pane .talk-fade", ".pane .talk-scroll"] {
+                        for it in s.window.ui.query_all(what).unwrap() {
+                            let r = s.window.ui.rect(it).raw();
+                            if r.y + r.h > y + h - 30.0 {
+                                println!("PROBE {what} {it:?} {r:?}");
+                            }
+                        }
+                    }
+                }
                 assert!(rim.iter().all(|v| (23..=30).contains(v)), "{name} rim at {a}, {b}: {rim:?}");
             }
         }

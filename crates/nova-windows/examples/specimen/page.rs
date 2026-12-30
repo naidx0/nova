@@ -40,8 +40,11 @@ pub fn run(how: How) {
         let _ = ShowWindow(it, SW_SHOWNOACTIVATE);
         let keep: Rc<RefCell<Option<ICoreWebView2Controller>>> = Rc::default();
         let kept = keep.clone();
-        let made = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |_, engine| {
-            let made = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |_, controller| {
+        eprintln!("PROBE begins");
+        let made = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |why, engine| {
+            eprintln!("PROBE engine {why:?} {}", engine.is_some());
+            let made = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |why, controller| {
+                eprintln!("PROBE controller {why:?} {}", controller.is_some());
                 let Some(controller) = controller else { return Ok(()) };
                 let mut room = RECT::default();
                 GetClientRect(it, &mut room)?;
