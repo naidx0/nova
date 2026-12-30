@@ -1,12 +1,13 @@
 //! The Library as cards: only those in sight are made, the keys walk in two directions, and thousands of them scroll.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use nova_desk::View;
 use nova_model::{
     Down, Got, HostId, ItemId, LIBRARY, Made, Ms, No, NoCode, PROTOCOL, Piece, PieceId, Row, StartId, ThingId, files,
 };
-use stencil_ui::{InputEvent, Key, Modifiers, PointerButton, ScrollPhase};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton, ScrollPhase};
 
 use crate::tests::Screen;
 
@@ -942,12 +943,115 @@ fn by_keys_one_comes_back_to_the_same_card() {
     assert!(y > 0.0 && y + h <= 900.0, "{y} {h}");
 }
 
+/// A card that goes out of sight at one end is the next one at the other: to make it anew is what scrolling waits for. And
+/// nothing of the one that it was stays on it.
+#[test]
+fn cards_that_leave_become_those_that_come() {
+    let (mut s, _) = talk();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    let all = things(&mut s, 300);
+    library(&mut s, &all, all.len());
+    s.run(1_000.0);
+    let mut had = HashSet::new();
+    let mut goes = |s: &mut Screen, times: usize| {
+        let before = had.len();
+        for _ in 0..times {
+            s.wheel(".centre-scroll", 700.0);
+            had.extend(s.all(".piece"));
+            s.run(100.0);
+            had.extend(s.all(".piece"));
+        }
+        had.len() - before
+    };
+    // At first those are made that are needed, and then no more.
+    goes(&mut s, 4);
+    let new = goes(&mut s, 5);
+    assert_eq!(new, 0, "so many were made anew");
+    s.run(400.0);
+
+    let mut seen = HashSet::new();
+    for card in s.all(".piece") {
+        let d = &s.window.ui;
+        let of = |what: &str| d.query_all_in(card, what).unwrap()[0];
+        let says = |node, what: &str| d.attr(node, what).unwrap().text().unwrap().into_owned();
+        let id = says(of(".piece-one"), "data-piece");
+        assert!(seen.insert(id.clone()), "one stands there twice");
+        let it = all.iter().find(|it| it.id.0.to_string() == id).unwrap();
+        assert_eq!(d.text_content(of(".piece-name")).trim(), super::super::library::name(it).0);
+        for (node, what) in [(".piece-one", "aria-label"), (".piece-one", "title"), (".piece-more", "aria-label")] {
+            let says = says(of(node), what);
+            assert!(says.contains(&it.name), "{what} of {} says {says}", it.name);
+        }
+        assert!(says(of(".made-small"), "id").contains(&id));
+        assert!(says(of(".piece-more"), "id").contains(&id));
+    }
+    // A press leads to the one that it is now.
+    let card = s.all(".piece-one").into_iter().find(|it| s.window.ui.rect(*it).raw().y > 200.0).unwrap();
+    let id = super::super::library::piece_of(&s.window.ui, card).unwrap();
+    let name = super::super::library::name(all.iter().find(|it| it.id == id).unwrap()).0;
+    s.press_with(card, PointerButton::Primary);
+    s.until("the one that was pressed", |s| crate::files::tests::named(s) == name);
+}
+
+/// The card is there at once and has its sign. What is in it, a table or a page of words, takes longer than the card, so
+/// only a few of them come with one picture, those in sight first, and what one rushes past is not made at all.
+#[test]
+fn what_is_in_the_cards_comes_a_few_at_a_time() {
+    let (mut s, _) = talk();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    let all = things(&mut s, 300);
+    library(&mut s, &all, all.len());
+    // What was made for the rooms. A card that comes back at once still has its own, and that is not made again.
+    let made = |s: &Screen| -> HashSet<NodeId> {
+        s.all(".piece .made-small").into_iter().flat_map(|it| s.window.ui.children(it).to_vec()).collect()
+    };
+    let in_sight = |s: &Screen| {
+        let seen = |it: &NodeId| {
+            let [_, y, _, h] = s.seen(*it);
+            y + h > 0.0 && y < 850.0
+        };
+        s.all(".piece .made-small").into_iter().filter(seen).collect::<Vec<_>>()
+    };
+    let all_full = |s: &Screen| in_sight(s).iter().all(|it| !s.window.ui.children(*it).is_empty());
+    s.until("all in sight have their picture", |s| in_sight(s).len() > 10 && all_full(s));
+    // Down until it is known what is in them, and back.
+    let mut had = made(&s);
+    for by in [400.0, -400.0] {
+        for _ in 0..10 {
+            s.wheel(".centre-scroll", by);
+            s.until("those in sight", all_full);
+            had.extend(made(&s));
+        }
+    }
+    let mut most = 0;
+    for _ in 0..10 {
+        let (phase, mods) = (ScrollPhase::default(), Modifiers::default());
+        let wheel =
+            InputEvent::Wheel { x: 900.0, y: 500.0, dx: 0.0, dy: 400.0, precise: true, phase, momentum: phase, mods };
+        s.moment_of(|s| s.does(wheel));
+        let now = made(&s);
+        most = most.max(now.difference(&had).count());
+        had.extend(now);
+    }
+    assert!(most <= 5, "{most} came with one picture");
+    // And with nobody at it, none of those in sight stays without.
+    s.until("those in sight, a moment later", all_full);
+}
+
 /// What it takes to scroll through so many, a few cards and many cards at a time: the half and the 95th of a hundred pictures,
 /// and how many cards are made at the most.
 fn scrolls(many: usize) -> (f64, f64, usize, f64) {
     let (mut s, _) = talk();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    let all = things(&mut s, many);
+    let few = things(&mut s, 99);
+    let same = |n: usize| Piece {
+        id: PieceId::new(),
+        item: ItemId::new(),
+        at: few[0].at - n as Ms * 60_000,
+        name: format!("{n} {}", few[n % 99].name),
+        ..few[n % 99].clone()
+    };
+    let all: Vec<_> = (0..many).map(same).collect();
     library(&mut s, &all, many);
     s.run(1_000.0);
     let list = s.one(".centre-scroll");
