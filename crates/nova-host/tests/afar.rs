@@ -28,6 +28,7 @@ use tokio::{
 };
 
 /// What of these computers meets the other pieces of Nova.
+mod folders;
 mod models;
 
 /// The way from the first computer to the second. It can be cut, and mended.
