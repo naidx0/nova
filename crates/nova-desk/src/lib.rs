@@ -3066,7 +3066,7 @@ impl Desk {
     }
 
     /// It helped, did not get to its end, and that is decided. It can start again all the same.
-    pub fn is_aside(&self, id: ThingId) -> bool {
+    pub fn is_set_aside(&self, id: ThingId) -> bool {
         self.thing(id).is_some_and(|t| t.is_thread() && t.stands(Ms::MIN) == Fares::Aside)
     }
 

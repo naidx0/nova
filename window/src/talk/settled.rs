@@ -11,7 +11,7 @@ use crate::start::Icon;
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let line = nova.desk.settled_by(thing).map(|(whose, name)| (whose, words::put_away(name)));
-    let again = nova.desk.is_aside(thing);
+    let again = nova.desk.is_set_aside(thing);
     ui!(retain doc, at =>
         <div class="lacks-place">
             if let Some((whose, says)) = line {
