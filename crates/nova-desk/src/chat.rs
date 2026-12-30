@@ -1265,8 +1265,14 @@ impl Chat {
 
     /// It does not part the steps around it.
     fn goes_along(&self, i: &Item) -> bool {
-        let hides = is_blank(i) || self.is_told(i) || self.is_late(i.n) || self.is_at_the_box(i);
-        !is_end(i) && (self.is_step(i) || has_picture(i) || hides)
+        !is_end(i) && (self.is_step(i) || has_picture(i) || self.hides(i))
+    }
+
+    /// It has no row where it stands.
+    fn hides(&self, i: &Item) -> bool {
+        // One of several that were put to work is in the row of the first.
+        let joins = || starts(i) && self.job(i.n).first().is_some_and(|it| it.n != i.n);
+        is_blank(i) || self.is_told(i) || self.is_late(i.n) || self.is_at_the_box(i) || joins()
     }
 
     /// `n` is in the work that goes on.
@@ -1310,13 +1316,7 @@ impl Chat {
 
     /// No thought before it belongs to the work behind it.
     fn parts(&self, i: &Item) -> bool {
-        let passes = matches!(i.body, Body::Words { .. })
-            || self.is_step(i)
-            || has_picture(i)
-            || is_blank(i)
-            || self.is_told(i)
-            || self.is_late(i.n);
-        is_end(i) || !passes
+        !matches!(i.body, Body::Words { .. }) && !self.goes_along(i)
     }
 
     /// The thoughts before `first` which belong to the steps there: words or a helper stand between, and no work of their own.
@@ -1325,7 +1325,7 @@ impl Chat {
         let (mut all, mut run) = (vec![], vec![]);
         for item in self.before(first).take_while(|i| !self.parts(i)) {
             match &item.body {
-                _ if is_blank(item) || self.is_told(item) || self.is_late(item.n) => {}
+                _ if self.hides(item) => {}
                 Body::Thought { .. } => run.push(item.n),
                 // Those have a line that they are in.
                 _ if self.has_line(item) => return all,
@@ -1339,12 +1339,13 @@ impl Chat {
     }
 
     /// The stretch around `n`, and all of the work that goes on when it cuts that: this is one piece, also with those that were
-    /// put to work in it and with a look right before it that waits for its picture.
+    /// put to work in it and with what stands before it since a look that waits for its picture.
     fn whole(&self, n: u64) -> (u64, u64) {
         let (first, last) = self.stretch(n);
         let Some(run) = self.run.filter(|it| it.0 <= last && first <= it.1) else { return (first, last) };
-        let look = run.0.checked_sub(1).filter(|n| self.at(*n).is_some_and(is_looking));
-        (look.map_or(run.0, |n| self.stretch(n).0).min(first), last.max(run.1))
+        let before = run.0.checked_sub(1).map_or(run.0, |n| self.stretch(n).0);
+        let looks = (before..run.0).any(|n| self.at(n).is_some_and(is_looking));
+        (if looks { before } else { run.0 }.min(first), last.max(run.1))
     }
 
     /// The stretch around `n`, with those before and after it whose lines can change with it.
