@@ -129,6 +129,9 @@ fn connect_to<T, I: Iterator<Item = SocketAddr>>(
     let lookup = Instant::now();
     let found = resolve().or_else(|why| {
         let transient = matches!(why.kind(), Kind::Interrupted | Kind::TimedOut | Kind::WouldBlock);
+        // Winsock reports WSATRY_AGAIN without an io::ErrorKind for it.
+        #[cfg(windows)]
+        let transient = transient || why.raw_os_error() == Some(11002);
         if !transient || lookup.elapsed() >= PATIENCE / 2 {
             return Err(why);
         }
