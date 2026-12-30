@@ -119,6 +119,11 @@ impl Item {
     }
 
     #[zbus(property)]
+    fn attributes(&self) -> HashMap<String, String> {
+        self.0.lock().unwrap().items.get(&self.1).map(|it| it.0.clone()).unwrap_or_default()
+    }
+
+    #[zbus(property)]
     fn locked(&self) -> bool {
         self.0.lock().unwrap().shut
     }

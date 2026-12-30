@@ -44,9 +44,13 @@ pub fn serve(nova: &Nova, under: bool) -> Said<ExitCode> {
     nova.home.rest_goes(|_| Ok(())).map_err(wrong)?;
     hears_the_system(nova);
     // After a start of the computer nobody may have opened it yet. No other computer could reach this one without the keys.
-    if !under && keys::shut(nova)? {
-        log::says("The key store of this computer is shut. Nova waits until somebody opens it.");
-        while keys::shut(nova)? {
+    if !under && let Some(why) = keys::closed(nova) {
+        log::says(&if why == nova_keys::SHUT {
+            format!("{why} Nova waits until somebody opens it.")
+        } else {
+            format!("{why}\nNova waits until then.")
+        });
+        while keys::closed(nova).is_some() {
             for _ in 0..20 {
                 if ENDS.load(Ordering::Relaxed) || nova.stopped().exists() {
                     return Ok(ExitCode::SUCCESS);

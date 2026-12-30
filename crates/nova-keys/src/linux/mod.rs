@@ -36,6 +36,17 @@ pub enum Lies {
     Shut { ours: bool },
 }
 
+/// What became of the keys from before when they go into the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Went {
+    /// There were none, or they lay in it already.
+    Nothing,
+    /// They came along, and the key store has them no more.
+    Along,
+    /// They stay in the key store, which is shut. Only [`SystemKeys::clear`] looks for them there.
+    Behind,
+}
+
 impl SystemKeys {
     /// `name`: of ours is what stands between its points, as in `nova.sites.v1`.
     pub fn new(name: &str, folder: &Path) -> Self {
@@ -62,9 +73,11 @@ impl SystemKeys {
         }
     }
 
+    /// An error when they lie in the file and that is not used: others can read it, or it is damaged.
     pub fn lies(&self) -> Result<Lies, String> {
         let file = |new| Lies::File { at: self.file.0.clone(), new };
         if self.file.0.exists() {
+            self.file.is_good()?;
             return Ok(file(false));
         }
         let ours = self.id()?.is_some();
@@ -75,33 +88,61 @@ impl SystemKeys {
         })
     }
 
-    /// The person wants them in the file, or there is no other place: from now on they lie there. What is in a key store that is
-    /// shut stays in it, and is not used any more.
-    pub fn in_a_file(&self) -> Result<(), String> {
+    /// From now on they lie in the key store, also before the first one does: one that is gone at the next start is no reason
+    /// for a file then.
+    pub fn in_the_store(&self) -> Result<(), String> {
         let _alone = self.file.alone().ok_or(NO_ROOM)?;
-        self.file.begins()?;
-        match std::fs::remove_file(&self.mark) {
-            Err(why) if why.kind() != ErrorKind::NotFound => Err(NO_ROOM.into()),
-            _ => Ok(()),
+        self.begins().map(drop)
+    }
+
+    /// The person wants them in the file, or there is no other place: from now on they lie there. From a key store that is open
+    /// they go along.
+    pub fn in_a_file(&self) -> Result<Went, String> {
+        let _alone = self.file.alone().ok_or(NO_ROOM)?;
+        if self.file.0.exists() {
+            return self.file.is_good().map(|()| Went::Nothing);
         }
+        let Some(id) = self.id()? else { return self.file.begins().map(|()| Went::Nothing) };
+        let of = id.clone();
+        let all = move |all: &secret_service::blocking::Collection<'_>| {
+            let its = |it: &secret_service::blocking::Item<'_>| {
+                let name = it.get_attributes()?.remove("of").unwrap_or_default();
+                Ok((name, Zeroizing::new(it.get_secret()?)))
+            };
+            all.search_items(marks(&of, None))?.iter().map(its).collect::<Result<Vec<_>, _>>()
+        };
+        let all = match within(self.bus.as_deref(), all) {
+            Ok(all) => all,
+            // It is open and only did not give them. New keys would be a high price for that.
+            Err(_) if within(self.bus.as_deref(), |_| Ok(())).is_ok() => return Err(NO_ANSWER.into()),
+            Err(_) => return self.file.begins().map(|()| Went::Behind),
+        };
+        self.file.write_all(&all)?;
+        // They are whole in the file now. What does not go from the store just now is found by its mark later.
+        if self.leaves(id).is_ok() {
+            let _ = std::fs::remove_file(&self.mark);
+        }
+        Ok(if all.is_empty() { Went::Nothing } else { Went::Along })
+    }
+
+    fn leaves(&self, id: String) -> Result<(), Not> {
+        let gone = move |all: &secret_service::blocking::Collection<'_>| {
+            all.search_items(marks(&id, None))?.iter().try_for_each(|it| it.delete())
+        };
+        within(self.bus.as_deref(), gone)
     }
 
     /// All of it goes, for a person who wants it gone.
     pub fn clear(&self) -> Result<(), String> {
+        let gone = |it: &PathBuf| match std::fs::remove_file(it) {
+            Err(why) if why.kind() != ErrorKind::NotFound => Err(NO_ANSWER.to_owned()),
+            _ => Ok(()),
+        };
+        gone(&self.file.0)?;
         if let Some(id) = self.id()? {
-            let all = move |all: &secret_service::blocking::Collection<'_>| {
-                all.search_items(marks(&id, None))?.iter().try_for_each(|it| it.delete())
-            };
-            within(self.bus.as_deref(), all).map_err(|_| SHUT)?;
+            self.leaves(id).map_err(|_| SHUT)?;
         }
-        for it in [&self.mark, &self.file.0] {
-            if let Err(why) = std::fs::remove_file(it)
-                && why.kind() != ErrorKind::NotFound
-            {
-                return Err(NO_ANSWER.into());
-            }
-        }
-        Ok(())
+        gone(&self.mark)
     }
 
     pub fn words(&self, of: &str) -> Result<Option<String>, String> {

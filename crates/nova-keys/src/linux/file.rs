@@ -47,7 +47,18 @@ impl Kept {
         }
         let mut bytes = Zeroizing::new(vec![]);
         file.read_to_end(&mut bytes).map_err(|_| NO_ANSWER)?;
-        serde_json::from_slice(&bytes).map_err(|_| NO_ANSWER.into())
+        serde_json::from_slice(&bytes).map_err(|_| {
+            format!(
+                "The file with the keys of Nova is damaged: {}\nPut it back from a copy. Or take it away: then Nova has new \
+                 keys, and your computers have to be connected again.",
+                self.0.display()
+            )
+        })
+    }
+
+    /// Whether it is used. If not, why, and what a person can do.
+    pub fn is_good(&self) -> Result<(), String> {
+        self.all().map(drop)
     }
 
     fn put(&self, all: &All) -> Option<()> {

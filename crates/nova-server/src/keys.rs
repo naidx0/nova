@@ -2,7 +2,7 @@
 //! Where the keys lie: how other computers know this one, and those of servers. Always said, and never changed in silence.
 
 use crate::{Nova, Said, start::name};
-use nova_keys::{Lies, SystemKeys};
+use nova_keys::{Lies, SystemKeys, Went};
 
 /// The word with which the person chooses the file.
 pub const IN_FILE: &str = "--keys-in-file";
@@ -17,14 +17,18 @@ fn lies(nova: &Nova) -> Said<Vec<Lies>> {
     all(nova).iter().map(SystemKeys::lies).collect()
 }
 
-pub fn shut(nova: &Nova) -> Said<bool> {
-    Ok(lies(nova)?.iter().any(|it| matches!(it, Lies::Shut { .. })))
+/// Why Nova cannot use them now, for the person.
+pub fn closed(nova: &Nova) -> Option<String> {
+    match lies(nova) {
+        Err(why) => Some(why),
+        Ok(all) if all.iter().any(|it| matches!(it, Lies::Shut { .. })) => Some(nova_keys::SHUT.into()),
+        Ok(_) => None,
+    }
 }
 
 /// Before the engine starts: a line for the person when they are in a file from now on.
 pub fn ready(nova: &Nova, in_file: bool) -> Said<Option<String>> {
     let lies = lies(nova)?;
-    let none = lies.iter().any(|it| matches!(it, Lies::File { new: true, .. }));
     if !in_file && let Some(Lies::Shut { ours }) = lies.iter().max_by_key(|it| matches!(it, Lies::Shut { ours: true }))
     {
         let me = name(nova);
@@ -35,18 +39,33 @@ pub fn ready(nova: &Nova, in_file: bool) -> Said<Option<String>> {
              {IN_FILE}{more}"
         ));
     }
-    if !in_file && !none {
-        return Ok(None);
+    let mut went = vec![];
+    for (keys, lies) in all(nova).iter().zip(&lies) {
+        match lies {
+            Lies::Store if !in_file => keys.in_the_store()?,
+            Lies::File { new: false, .. } if !in_file => {}
+            _ => went.push(keys.in_a_file()?),
+        }
     }
-    all(nova).iter().try_for_each(SystemKeys::in_a_file)?;
     let at = files(&self::lies(nova)?);
-    Ok(Some(if in_file {
-        format!("The keys lie in a file that only this user can read: {at}")
-    } else {
-        format!(
+    Ok(if went.is_empty() {
+        None
+    } else if !in_file {
+        Some(format!(
             "There is no key store for this user here, so the keys lie in a file that only this user can read: {at}"
-        )
-    }))
+        ))
+    } else if went.contains(&Went::Behind) {
+        Some(format!(
+            "The keys lie in a file that only this user can read: {at}\nThose from before stay in the key store, which is \
+             shut. Computers that were connected have to be connected again."
+        ))
+    } else if went.contains(&Went::Along) {
+        Some(format!(
+            "The keys went from the key store into a file that only this user can read: {at}\nYour computers stay connected."
+        ))
+    } else {
+        Some(format!("The keys lie in a file that only this user can read: {at}"))
+    })
 }
 
 fn files(all: &[Lies]) -> String {

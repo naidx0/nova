@@ -19,7 +19,7 @@ pub use chip::Chip;
 #[cfg(target_os = "macos")]
 pub use file::SystemKeys;
 #[cfg(target_os = "linux")]
-pub use linux::{Lies, SystemKeys};
+pub use linux::{Lies, SystemKeys, Went};
 pub use seal::{Key, Lock};
 #[cfg(windows)]
 pub use store::SystemKeys;

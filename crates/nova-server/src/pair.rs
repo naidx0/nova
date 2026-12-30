@@ -2,7 +2,7 @@
 //! Which computers may use this one. The code is made here, by whoever sits at this terminal, and goes into Nova on the
 //! person's own computer. It is good once, for ten minutes and three tries.
 
-use crate::{Nova, Said, start::name, talk};
+use crate::{Nova, Said, keys, start::name, talk};
 use nova_road::{Control, EndpointId, Peer};
 use std::{process::ExitCode, time::Duration};
 use tokio::time::{Instant, sleep};
@@ -26,6 +26,9 @@ fn runs(nova: &Nova) -> Said<Control> {
 
 pub fn pair(nova: &Nova) -> Said<ExitCode> {
     let control = runs(nova)?;
+    if let Some(why) = keys::closed(nova) {
+        return Err(why);
+    }
     talk::run(async {
         let wrong = |e: std::io::Error| e.to_string();
         let before = incoming(control.devices().await.map_err(wrong)?);
