@@ -115,22 +115,21 @@ fn same(item: &Item) -> Option<String> {
     }
 }
 
-/// A failure is put right by a later step with the same one that went well: "npm test" for "npm test -- pay".
-fn aim(item: &Item) -> Option<String> {
+/// What a step is about, and whether it says how that went. Only one with the same can put a failure right: the same command,
+/// but for what only prints more, the same file, the same one that helps. Nothing: nobody knows, and it stays wrong.
+fn aim(item: &Item) -> Option<(String, bool)> {
     match &item.body {
+        Body::Call(call) if call.target.trim().is_empty() => None,
         Body::Call(call) if call.tool == Tool::Run => {
-            let command = call.target.rsplit_once("&& ").map_or(&*call.target, |it| it.1);
-            let mut words = command.split_whitespace();
-            let first = words.next().unwrap_or_default();
-            let what = words.next().filter(|it| {
-                it.starts_with(char::is_alphabetic) && it.chars().all(|c| c.is_alphanumeric() || ":_-".contains(c))
-            });
-            Some(format!("run {first} {}", what.unwrap_or_default()))
+            let read = crate::command::read(&call.target);
+            Some((format!("run {}", read.does), !read.hides))
         }
-        // Another one that helps was asked something else.
-        Body::Call(call) if call.tool == Tool::Agent => Some(format!("ask {}", call.target)),
-        Body::Call(call) => Some(format!("{:?}", call.tool)),
-        Body::Did(did) => Some(format!("{:?}", did.what)),
+        Body::Call(call) => Some((format!("{:?} {}", call.tool, call.target), true)),
+        Body::Did(did) if did.name.trim().is_empty() && did.thing.is_none() => None,
+        Body::Did(did) => {
+            let thing = did.thing.filter(|_| did.name.is_empty());
+            Some((format!("{:?} {} {thing:?}", did.what, did.name), !is_looking(item)))
+        }
         _ => None,
     }
 }
@@ -139,12 +138,14 @@ fn aim(item: &Item) -> Option<String> {
 pub(crate) fn still_wrong<'a>(items: impl DoubleEndedIterator<Item = &'a Item>) -> HashSet<ItemId> {
     let (mut well, mut wrong) = (HashSet::new(), HashSet::new());
     for item in items.rev() {
-        let Some(aim) = aim(item) else { continue };
+        let aim = aim(item);
         if failed(item) {
-            if !well.contains(&aim) {
+            if !aim.is_some_and(|it| well.contains(&it.0)) {
                 wrong.insert(item.id);
             }
-        } else if !call(item).is_some_and(|it| was_stopped(it) || it.state == CallState::Running) {
+        } else if let Some((aim, true)) = aim
+            && !call(item).is_some_and(|it| was_stopped(it) || it.state == CallState::Running)
+        {
             well.insert(aim);
         }
     }
