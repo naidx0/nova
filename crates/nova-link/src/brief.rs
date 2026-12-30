@@ -1,7 +1,7 @@
 //! A single thread can carry sixty recent stretches with every change of state.
 //! Keep them independent of previous frames, even across a reconnect.
 use crate::Out;
-use nova_model::{Down, Gone, Mark, Ms, Rev, Row, Thing, ThingId, times::Stretch};
+use nova_model::{Down, Gone, Ms, Rev, Row, Thing, ThingId, times::Stretch};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{collections::HashMap, io};
@@ -21,7 +21,7 @@ pub enum Greeting {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Short {
+struct Times {
     short_times: (Rev, Thing, Vec<(Ms, Option<Ms>)>, u64),
 }
 
@@ -47,17 +47,24 @@ impl Out {
                 (from, s.until.map(|end| end.wrapping_sub(s.from)))
             })
             .collect();
-        Some(Self::words(&Short { short_times: (*rev, thread, times, waits) }))
+        Some(Self::words(&Times { short_times: (*rev, thread, times, waits) }))
     }
 }
 
-/// The rows of the sessions that work, as the other side of a line has them. While one works its row changes with every step,
+/// The rows that were told last, as the other side of a line has them. While a session works its row changes with every step,
 /// and most of it is the same each time. So from the second time on only what changed goes over the line.
 ///
 /// Both sides keep the same by the same rule. The engine has one of these for all lines, so it forgets everything when another
 /// one begins to watch: the next row of each session goes whole, to all of them.
 #[derive(Default)]
-pub struct Told(HashMap<ThingId, Value>);
+pub struct Told {
+    /// As words, which take a tenth of the room, and when each was told.
+    rows: HashMap<ThingId, (u64, Vec<u8>)>,
+    count: u64,
+}
+
+/// So many of them stay, those that were told last.
+const KEEPS: usize = 64;
 
 #[derive(Serialize, Deserialize)]
 struct Changed {
@@ -67,12 +74,42 @@ struct Changed {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Piece {
-    Row(Value),
+    /// Something else than a session.
+    Row(Row),
+    /// All of a session, as `shape` has it.
+    All(Value),
     /// What is another one than in the row of this session with this `rev`. `null`: it is not there any more.
     Of(ThingId, Rev, Value),
 }
 
-/// Without what says that there is nothing.
+/// Of a list: so many are gone from its beginning, so many of the next stay, and these come behind them.
+#[derive(Serialize, Deserialize)]
+struct Moved {
+    gone: usize,
+    stay: usize,
+    then: Vec<Value>,
+}
+
+type Short = (Ms, Option<Ms>, bool);
+
+/// The row without what says that there is nothing, and its stretches short.
+fn shape(thing: &Thing) -> serde_json::Result<Value> {
+    let mut thing = thing.clone();
+    let short = |it: Stretch| (it.from, it.until.map(|end| end.wrapping_sub(it.from)), it.waits);
+    let last: Vec<Short> = std::mem::take(&mut thing.times.last).into_iter().map(short).collect();
+    let mut value = bare(serde_json::to_value(thing)?);
+    value["last"] = serde_json::to_value(last)?;
+    Ok(value)
+}
+
+fn thing_of(mut value: Value) -> serde_json::Result<Thing> {
+    let last: Vec<Short> = serde_json::from_value(value["last"].take())?;
+    let mut thing: Thing = serde_json::from_value(value)?;
+    let long = |(from, long, waits): Short| Stretch { from, until: long.map(|it| from.wrapping_add(it)), waits };
+    thing.times.last = last.into_iter().map(long).collect();
+    Ok(thing)
+}
+
 fn bare(mut value: Value) -> Value {
     if let Value::Object(all) = &mut value {
         all.retain(|_, it| !it.is_null());
@@ -85,35 +122,53 @@ fn difference(was: &Map<String, Value>, is: &Map<String, Value>) -> Map<String, 
     let mut all: Map<_, _> =
         was.keys().filter(|key| !is.contains_key(*key)).map(|key| (key.clone(), Value::Null)).collect();
     for (key, now) in is {
-        match (was.get(key), now) {
-            (Some(old), _) if old == now => {}
-            (Some(Value::Object(old)), Value::Object(now)) => {
-                all.insert(key.clone(), difference(old, now).into());
-            }
-            _ => _ = all.insert(key.clone(), now.clone()),
-        }
+        let change = match (was.get(key), now) {
+            (Some(old), _) if old == now => continue,
+            (Some(Value::Object(old)), Value::Object(now)) => difference(old, now).into(),
+            (Some(Value::Array(old)), Value::Array(now)) => moved(old, now),
+            _ => now.clone(),
+        };
+        all.insert(key.clone(), change);
     }
     all
 }
 
-fn put(on: &mut Map<String, Value>, change: Map<String, Value>) {
-    for (key, value) in change {
-        match (on.get_mut(&key), value) {
-            (_, Value::Null) => _ = on.remove(&key),
-            (Some(Value::Object(old)), Value::Object(new)) => put(old, new),
-            (_, value) => _ = on.insert(key, value),
-        }
+/// Old ones go at the beginning of such a list, and new ones come at its end.
+fn moved(was: &[Value], is: &[Value]) -> Value {
+    let gone = was.iter().position(|it| Some(it) == is.first()).unwrap_or(was.len());
+    let stay = was[gone..].iter().zip(is).take_while(|(a, b)| a == b).count();
+    if stay == 0 {
+        return is.into();
     }
+    serde_json::json!(Moved { gone, stay, then: is[stay..].into() })
 }
 
-fn rev_of(row: &Value) -> Option<Rev> {
-    row.get("rev")?.as_u64()
+/// False when it does not fit.
+fn put(on: &mut Map<String, Value>, change: Map<String, Value>) -> bool {
+    change.into_iter().all(|(key, value)| match (on.get_mut(&key), value) {
+        (_, Value::Null) => on.remove(&key).is_some(),
+        (Some(Value::Object(old)), Value::Object(new)) => put(old, new),
+        (Some(Value::Array(old)), value @ Value::Object(_)) => {
+            let Ok(Moved { gone, stay, then }) = serde_json::from_value(value) else { return false };
+            if gone.checked_add(stay).is_none_or(|end| end > old.len()) {
+                return false;
+            }
+            old.drain(..gone);
+            old.truncate(stay);
+            old.extend(then);
+            true
+        }
+        (_, value) => {
+            on.insert(key, value);
+            true
+        }
+    })
 }
 
 impl Told {
     /// Another line begins to watch, and it has none of these.
     pub fn forget(&mut self) {
-        self.0.clear();
+        self.rows.clear();
     }
 
     /// These rows for who has all that was told since `forget`. Nothing: they go as ever.
@@ -126,39 +181,41 @@ impl Told {
     fn piece(&mut self, row: &Row) -> serde_json::Result<Piece> {
         let Row::Thing(thing) = row else {
             self.leaves(row);
-            return Ok(Piece::Row(serde_json::to_value(row)?));
+            return Ok(Piece::Row(row.clone()));
         };
-        let is = bare(serde_json::to_value(thing)?);
-        let was = self.0.remove(&thing.id);
-        let part = was.and_then(|was| {
+        let is = shape(thing)?;
+        let was = self.rows.remove(&thing.id);
+        // What it does not say has to be the same as nothing.
+        if thing_of(is.clone()).ok().as_ref() != Some(thing) {
+            return Ok(Piece::Row(row.clone()));
+        }
+        let part = was.and_then(|(_, was)| {
+            let was: Value = serde_json::from_slice(&was).ok()?;
             let (old, new) = (was.as_object()?, is.as_object()?);
             let change = difference(old, new);
             // Whoever puts it together gets this very row, or it goes whole.
             let mut there = old.clone();
-            put(&mut there, change.clone());
-            (there == *new).then_some(Piece::Of(thing.id, rev_of(&was)?, change.into()))
+            let rev = old.get("rev")?.as_u64()?;
+            (put(&mut there, change.clone()) && there == *new).then_some(Piece::Of(thing.id, rev, change.into()))
         });
-        // What it does not say has to be the same as nothing.
-        let same = serde_json::from_value::<Thing>(is.clone()).is_ok_and(|it| it == *thing);
-        if same {
-            self.keeps(thing, is);
-        }
-        match part.filter(|_| same) {
-            Some(part) => Ok(part),
-            None => Ok(Piece::Row(serde_json::to_value(row)?)),
-        }
+        self.keeps(thing.id, &is)?;
+        Ok(part.unwrap_or(Piece::All(is)))
     }
 
-    /// Only of those that are at it: the others change once in a while.
-    fn keeps(&mut self, thing: &Thing, value: Value) {
-        if matches!(thing.mark, Mark::Working { .. } | Mark::Asks) {
-            self.0.insert(thing.id, value);
+    fn keeps(&mut self, thing: ThingId, value: &Value) -> serde_json::Result<()> {
+        self.count += 1;
+        self.rows.insert(thing, (self.count, serde_json::to_vec(value)?));
+        if self.rows.len() > KEEPS
+            && let Some(oldest) = self.rows.iter().min_by_key(|it| it.1.0).map(|it| *it.0)
+        {
+            self.rows.remove(&oldest);
         }
+        Ok(())
     }
 
     fn leaves(&mut self, row: &Row) {
-        if let Row::Gone(Gone::Thing(thing)) = row {
-            self.0.remove(thing);
+        if let Row::Gone(Gone::Thing(thing)) | Row::Thing(Thing { id: thing, .. }) = row {
+            self.rows.remove(thing);
         }
     }
 
@@ -175,27 +232,25 @@ impl Told {
 
     fn row(&mut self, piece: Piece) -> io::Result<Row> {
         let value = match piece {
-            Piece::Row(mut value) => {
-                let row: Row = serde_json::from_value(value.clone())?;
+            Piece::Row(row) => {
                 self.leaves(&row);
-                let Row::Thing(thing) = &row else { return Ok(row) };
-                self.0.remove(&thing.id);
-                if let Some(value) = value.get_mut("thing") {
-                    self.keeps(thing, bare(value.take()));
-                }
                 return Ok(row);
             }
+            Piece::All(value) => value,
             Piece::Of(id, rev, change) => {
-                let was = self.0.remove(&id).filter(|it| rev_of(it) == Some(rev));
-                let (Some(Value::Object(mut row)), Value::Object(change)) = (was, change) else {
-                    return Err(io::ErrorKind::Interrupted.into());
+                let other = || io::Error::from(io::ErrorKind::Interrupted);
+                let (_, was) = self.rows.remove(&id).ok_or_else(other)?;
+                let (Value::Object(mut row), Value::Object(change)) = (serde_json::from_slice(&was)?, change) else {
+                    return Err(other());
                 };
-                put(&mut row, change);
+                if row.get("rev").and_then(Value::as_u64) != Some(rev) || !put(&mut row, change) {
+                    return Err(other());
+                }
                 Value::Object(row)
             }
         };
-        let thing: Thing = serde_json::from_value(value.clone())?;
-        self.keeps(&thing, value);
+        let thing = thing_of(value.clone())?;
+        self.keeps(thing.id, &value)?;
         Ok(Row::Thing(thing))
     }
 }
@@ -204,7 +259,7 @@ pub fn down(bytes: &[u8]) -> Option<Down> {
     if !bytes.starts_with(br#"{"short_times":"#) {
         return serde_json::from_slice(bytes).ok();
     }
-    let Short { short_times: (rev, mut thread, times, waits) } = serde_json::from_slice(bytes).ok()?;
+    let Times { short_times: (rev, mut thread, times, waits) } = serde_json::from_slice(bytes).ok()?;
     if times.len() > 64 {
         return None;
     }
@@ -225,7 +280,7 @@ pub fn down(bytes: &[u8]) -> Option<Down> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nova_model::{Kind, PROTOCOL, ThingId, Up, WorkspaceId};
+    use nova_model::{Kind, Mark, PROTOCOL, Up, WorkspaceId};
 
     #[test]
     fn an_old_window_gets_the_original_shape_and_an_old_host_reads_the_greeting() {
@@ -275,13 +330,16 @@ mod tests {
             (luck >> 33) % most
         };
         let (mut told, mut here) = (Told::default(), vec![Told::default()]);
-        let mut all: Vec<_> = (0..4).map(at_work).collect();
+        // More than are kept.
+        let mut all: Vec<_> = (0..90).map(at_work).collect();
         let (mut sent, mut whole, mut rev) = (0, 0, 1);
         for _ in 0..4_000 {
             let mut rows = vec![];
             for _ in 0..=to(3) {
                 rev += 1;
-                let it = &mut all[to(4) as usize];
+                // Mostly the same few.
+                let few = if to(4) == 0 { 90 } else { 6 };
+                let it = &mut all[to(few) as usize];
                 it.rev = rev;
                 match to(14) {
                     0..5 => (it.line, it.touched) = (format!("Runs part {rev}"), rev as Ms),
