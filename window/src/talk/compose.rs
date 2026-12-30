@@ -111,7 +111,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         if !asked.open() { <div>{|doc: &mut Document, at| crate::over::rights::line(doc, at, nova, thing)}</div> }
         if !asked.open() { <div>{|doc: &mut Document, at| crate::first::wrong(doc, at, nova, thing)}</div> }
         {|doc: &mut Document, at| above(doc, at, nova, thing, asked)}
-        if says { <p class="now-ready" role="status">if let Some(ready) = &ready { <span>{ready}</span> }</p> }
+        if says { <p class="now-ready" role="status"><span class:comes={ready.is_none()}>{ready.unwrap_or_default()}</span></p> }
         <div ref={&mut place} class:over-box={!said}>
             {|doc: &mut Document, at| waits::draw(doc, at, nova, thing)}
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}

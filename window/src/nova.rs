@@ -125,6 +125,8 @@ pub struct Nova {
     warning: Option<(&'static str, bool)>,
     /// For the disk and the engines, in the order the desk said it.
     todo: VecDeque<Out>,
+    /// What the desk said before the first turn, besides what went to the engine at once.
+    early: Vec<Out>,
     /// The first of them is on its way to the disk, and nothing goes on before it is there. Hears when that is so.
     writing: Option<Receiver<bool>>,
     /// Folders of what a window that is gone left to this one. Each goes when all of it is on the disk here.
@@ -149,6 +151,9 @@ pub struct Nova {
     /// In place of the line from the system when something cannot be kept.
     #[cfg(test)]
     pub told: Option<Box<dyn FnMut(&str)>>,
+    /// All that was said in a note, in its order: the next can take its place before anybody looks.
+    #[cfg(test)]
+    pub notes: Vec<String>,
 }
 
 /// What time it is in a test that goes by the clock of its pictures.
@@ -181,6 +186,18 @@ fn trouble(data: &Path, why: &std::io::Error) -> String {
     format!("Nova cannot use the folder {}: {why}", data.display())
 }
 
+/// For `window/tests/starts.py`: when the first greeting of the engine here came, and the first words of a session.
+#[cfg(feature = "measure")]
+fn marks(road: &str, all: &[Down], [greeting, words]: [&'static str; 2]) {
+    let says = |name, like: fn(&Down) -> bool| {
+        if road == HERE && all.iter().any(like) {
+            stencil_window::perf::launch_mark(name);
+        }
+    };
+    says(greeting, |it| matches!(it, Down::Welcome { .. }));
+    says(words, |it| matches!(it, Down::Items { .. }));
+}
+
 impl Nova {
     pub fn open(start: Start) -> Result<Self, String> {
         let mut nova = Self::numbered(start.data, start.small, start.no)?;
@@ -190,9 +207,21 @@ impl Nova {
         }
         let engine = Engine::of(&nova.data, start.program, start.pretend).map_err(|why| trouble(&nova.data, &why))?;
         let name = if start.small { nova_model::SMALL } else { "window" };
+        #[cfg(feature = "measure")]
+        stencil_window::perf::launch_mark("called");
         nova.link(HERE, |hear| Talk::start_as(name, engine, hear));
+        nova.asks_early();
         nova.focus_box();
         Ok(nova)
+    }
+
+    /// Asks for what is in sight while the window is still being made, so that the first picture has it. Everything else the desk
+    /// says waits for the first turn, as ever.
+    fn asks_early(&mut self) {
+        let (asks, rest) = self.desk.take().into_iter().partition(|out| matches!(out, Out::Say { .. }));
+        self.early = rest;
+        self.todo.extend::<Vec<_>>(asks);
+        self.work();
     }
 
     /// With what it kept, and no computer yet.
@@ -257,6 +286,7 @@ impl Nova {
             way: None,
             warning: None,
             todo: VecDeque::new(),
+            early: vec![],
             writing: None,
             left_here: vec![],
             at_once: false,
@@ -272,6 +302,8 @@ impl Nova {
             asked: vec![],
             #[cfg(test)]
             told: None,
+            #[cfg(test)]
+            notes: vec![],
         };
         plugs::starts(&nova);
         pages::cuts_passwords(&mut nova);
@@ -477,7 +509,10 @@ impl Nova {
 
     /// Words for the person that go away by themselves.
     pub fn tell(&mut self, words: impl Into<String>) {
-        self.note = Some((words.into(), self.clock + READ));
+        let words = words.into();
+        #[cfg(test)]
+        self.notes.push(words.clone());
+        self.note = Some((words, self.clock + READ));
         (self.way, self.note_at) = (None, None);
         self.news.add(Show::Note(String::new()));
     }
@@ -670,6 +705,8 @@ impl Nova {
             let road = of.clone();
             #[cfg(feature = "harness")]
             crate::replay::keeps(&road, &all);
+            #[cfg(feature = "measure")]
+            marks(&road, &all, ["greeted", "answered"]);
             post.send(move |nova| {
                 // An old listener can still have a greeting or a receipt waiting in the window.
                 if nova.talks.get(&road).is_some_and(|it| Arc::ptr_eq(&it.wake, &link)) {
@@ -733,6 +770,8 @@ impl Nova {
     }
 
     pub(crate) fn hear(&mut self, road: &str, all: Vec<Down>) {
+        #[cfg(feature = "measure")]
+        marks(road, &all, ["met", "read"]);
         let mut rest = vec![];
         for down in all {
             match down {
@@ -870,7 +909,7 @@ impl Nova {
         let lent = windows::turn(self);
         let voice = talk::voice::turn(self);
         let digits = rooms::turn(self);
-        let mut outs = std::collections::VecDeque::from(self.desk.take());
+        let mut outs: VecDeque<_> = std::mem::take(&mut self.early).into_iter().chain(self.desk.take()).collect();
         while let Some(out) = outs.pop_front() {
             match out {
                 Out::Show(Show::Note(words)) => self.tell(words),
@@ -1001,6 +1040,10 @@ impl Nova {
                     #[cfg(test)]
                     self.asked.push(up.clone());
                     if let Some(talk) = self.talks.get(&road) {
+                        #[cfg(feature = "measure")]
+                        if road == HERE && matches!(up, Up::Open { .. }) {
+                            stencil_window::perf::launch_mark("asked");
+                        }
                         talk.say(self.desk.host_on(&road), up);
                     }
                 }
@@ -1035,6 +1078,7 @@ impl Nova {
         pages::leave(self);
         crate::files::leave(self);
         self.act(Desk::leave);
+        self.todo.extend(std::mem::take(&mut self.early));
         self.todo.extend(self.desk.take());
         let Some(disk) = self.disk.take() else { return };
         if self.still > 0 {

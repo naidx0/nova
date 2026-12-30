@@ -118,7 +118,7 @@ async fn naming_another_thread_its_question_or_its_files_never_gives_access() {
     c.up.send(Up::Open { thing: private, since: None, last: 50 }).expect("another session");
     assert!(matches!(c.hear().await, Down::NotOpen { no, .. } if no.code == NoCode::Forbidden));
     for get in [
-        Get::Older { thing: private, before: 300, count: 100 },
+        Get::Older { thing: private, before: 300, count: 100, light: false },
         Get::Find { text: "private".into(), count: 100 },
         Get::Unknown(serde_json::json!({"other":true})),
     ] {
@@ -173,7 +173,8 @@ async fn a_permission_and_new_memory_stay_with_the_owner() {
     own.until(|w| question(w, shared).is_some()).await.expect("with owner");
     let ask = question(&own, shared).expect("owner's permission");
     c.denied(Act::Answer { ask, answer: Answer::Allow }).await;
-    c.up.send(Up::Get { id: 1, get: Get::Older { thing: shared, before: 500, count: 100 } }).expect("history");
+    c.up.send(Up::Get { id: 1, get: Get::Older { thing: shared, before: 500, count: 100, light: false } })
+        .expect("history");
     loop {
         if let Down::Got { got: Ok(Got::Older { items, .. }), .. } = c.hear().await {
             let row = items.iter().find(|i| i.id == ItemId(ask.0)).expect("same place in history");

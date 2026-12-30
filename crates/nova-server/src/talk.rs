@@ -113,7 +113,7 @@ pub async fn look(folder: &Path) -> io::Result<Look> {
         say(&line, &Up::Hello { protocol: PROTOCOL, window: "nova status".into() })?;
         say(&line, &Up::Watch { since: None })?;
         // It is answered after all rows.
-        say(&line, &Up::Get { id: 1, get: Get::Older { thing: ThingId::new(), before: 0, count: 0 } })?;
+        say(&line, &Up::Get { id: 1, get: Get::Older { thing: ThingId::new(), before: 0, count: 0, light: false } })?;
         let (mut look, mut marks, mut open) = (Look::default(), HashMap::new(), 0);
         // The main agent is always there and is no session of the person.
         let mut main = None;

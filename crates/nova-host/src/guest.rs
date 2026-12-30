@@ -135,7 +135,7 @@ pub fn pass(host: &Arc<Host>, window: u64, guest: PersonId, line: &Line, up: &Up
             }
             return false;
         }
-        Up::Get { id, get: Get::Older { thing, before: 0, count: 0 } } if thing.0.is_nil() => {
+        Up::Get { id, get: Get::Older { thing, before: 0, count: 0, .. } } if thing.0.is_nil() => {
             Down::Got { id: *id, got: Ok(Got::Older { items: vec![], older: false }) }
         }
         Up::Get { get: Get::Older { .. } | Get::Shared { .. }, .. } => return true,

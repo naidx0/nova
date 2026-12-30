@@ -161,9 +161,9 @@ impl Shelf {
         let Some(job) = it.state.jobs.iter().rfind(|job| job.thing == thing && job.after.is_some()).cloned() else {
             return no(NoCode::Missing, "Nova does not remember what this changed.");
         };
-        let (now, after) = (it.repo.moment()?, job.after.unwrap_or_default());
+        let (now, before, after) = (it.repo.moment()?, it.state.jobs.before(&job), job.after.unwrap_or_default());
         if let Some((_, clash)) =
-            it.lays_over([&after.tree, &job.before.tree], &now, &job.before.raw, format!("Undo {name}"), None)?
+            it.lays_over([&after.tree, &before.tree], &now, &before.raw, format!("Undo {name}"), None)?
         {
             return no(
                 NoCode::Clash,
@@ -189,6 +189,8 @@ impl Shelf {
         }
         let root = whole(at);
         self.books.lock().unwrap_or_else(PoisonError::into_inner).retain(|_, book| book.root != root);
+        self.opening.lock().unwrap_or_else(PoisonError::into_inner).retain(|folder, _| !folder.starts_with(at));
+        self.looks.forget(&root);
         // A program that worked there may still be on its way out.
         let mut tries = 0..10;
         while let Err(e) = fs::remove_dir_all(at)
@@ -294,7 +296,8 @@ impl Inner {
             let first = self.state.undo.pop().map_or(vec![], |it| it.files);
             files.extend(first.into_iter().filter(|it| all.iter().all(|now| now.0 != it.path)));
         } else if let (Some(run), Some(thing)) = (run, thing) {
-            self.state.jobs.push(Job { run, thing, before: ours.clone(), after: None, steps: vec![], late: false });
+            let begins = self.state.begins(thing, run, ours.clone());
+            self.state.adds(begins);
         }
         self.lays(Undo { words, base: ours.tree.clone(), dropped: 0, files, kept: BTreeMap::new(), run }, blobs)?;
         // It is found in the project like what every agent changed there.
@@ -304,6 +307,7 @@ impl Inner {
         } else {
             self.repo.moment()?
         };
+        let after = Moment { raw: BTreeMap::new(), ..after };
         self.state.jobs.iter_mut().filter(|it| Some(it.run) == run).for_each(|it| it.after = Some(after.clone()));
         self.save().map(|()| None)
     }

@@ -672,7 +672,9 @@ impl Chat {
             Some(Made::Service { key, name, says, figure, reads, open }) => {
                 Is::Service { key, name, says, figure, reads: self.shots(reads), open: *open }
             }
-            Some(Made::Change { path, out, changes, open }) => Is::Change { path, out, changes: *changes, open: *open },
+            Some(Made::Change { path, out, changes, open, .. }) => {
+                Is::Change { path, out, changes: *changes, open: *open }
+            }
             Some(Made::Quiet { says, figure, wrong, reads, open }) => {
                 Is::Quiet { says, figure, wrong: *wrong, reads: self.shots(reads), open: *open }
             }

@@ -6988,6 +6988,91 @@ fn the_button_is_a_ring_from_send_until_the_agent_gives_a_sign() {
     assert_eq!(w.app.desk.button(thing), Round::Stopping);
 }
 
+/// A computer says first that it has the message, and a moment later that the session works. Between the two the arrow to send
+/// stood there for one picture, and the line over the box was gone.
+#[test]
+fn the_button_and_the_line_stay_when_the_message_is_there_before_its_session_works() {
+    for begins in [true, false] {
+        let mut w = World::new(1);
+        let (other, thing) = (w.thread(0, "Till"), w.thread(0, "Uploads"));
+        w.rest();
+        let stands = |w: &World| (w.app.desk.button(thing), w.app.desk.at_work(thing).map(|it| it.1));
+        w.app.desk.typed(thing, "try it");
+        w.app.desk.send(thing, None);
+        w.act();
+        let sent = stands(&w);
+        assert_eq!(sent, (Round::Waits, Some(words::WAITS.into())));
+        let [mut old, mut row] = [other, thing].map(|id| w.app.desk.thing(id).unwrap().clone());
+        let rev = row.rev.max(old.rev) + 10;
+        let said = Said {
+            by: Who::Me,
+            text: "try it".into(),
+            files: vec![],
+            pick: None,
+            sent: Sent::Waiting,
+            answers: vec![],
+            left_out: false,
+            chosen: Default::default(),
+        };
+        let (id, at, body) = (w.app.said["try it"], w.all[0].now, Body::Said(said));
+        let item = Item { id, thing, n: 1, rev, at, run: None, stands: None, body };
+        let desk = |w: &mut World, down| w.app.desk.hear(&road(0), down);
+        desk(&mut w, Down::Items { thing, rev, items: vec![item], older: None, anew: false });
+        assert_eq!(stands(&w), sent, "it has the message");
+        (old.rev, old.line) = (rev - 1, "Counts the till".into());
+        desk(&mut w, Down::Rows { rev: rev - 1, rows: vec![Fact::Thing(old)], anew: false });
+        assert_eq!(stands(&w), sent, "what was written before it says nothing of it");
+        row.rev = rev;
+        if begins {
+            (row.mark, row.line) = (Mark::Working { work: Work::Think }, words::WAITS.into());
+        }
+        desk(&mut w, Down::Rows { rev, rows: vec![Fact::Thing(row)], anew: false });
+        assert_eq!(stands(&w), if begins { sent } else { (Round::Rests, None) }, "its session is what counts then");
+    }
+}
+
+/// The list can say that a new session works before its talk has the first message, and the other way round.
+#[test]
+fn the_line_at_the_box_stays_while_the_first_message_becomes_a_session() {
+    for row_first in [true, false] {
+        let mut w = World::new(1);
+        let other = w.thread(0, "Uploads");
+        let mut row = w.app.desk.thing(other).unwrap().clone();
+        let thing = w.app.desk.new_tab(Strip::Agent);
+        w.rest();
+        let stands = |w: &World| (w.app.desk.button(thing), w.app.desk.at_work(thing).map(|it| it.1));
+        w.app.desk.typed(thing, "try it");
+        w.app.desk.send(thing, None);
+        w.act();
+        let sent = stands(&w);
+        assert_eq!(sent, (Round::Waits, Some(words::WAITS.into())));
+        let rev = row.rev + 10;
+        (row.id, row.rev, row.mark, row.line) = (thing, rev, Mark::Working { work: Work::Think }, words::WAITS.into());
+        let said = Said {
+            by: Who::Me,
+            text: "try it".into(),
+            files: vec![],
+            pick: None,
+            sent: Sent::Taken,
+            answers: vec![],
+            left_out: false,
+            chosen: Default::default(),
+        };
+        let (id, at, body) = (w.app.said["try it"], w.all[0].now, Body::Said(said));
+        let item = Item { id, thing, n: 0, rev, at, run: None, stands: None, body };
+        let row = Down::Rows { rev, rows: vec![Fact::Thing(row)], anew: false };
+        let item = Down::Items { thing, rev, items: vec![item], older: None, anew: true };
+        let mut all = vec![("its row", row), ("its message", item)];
+        if !row_first {
+            all.reverse();
+        }
+        for (what, down) in all {
+            w.app.desk.hear(&road(0), down);
+            assert_eq!(stands(&w), sent, "{what} came, and the row was first: {row_first}");
+        }
+    }
+}
+
 #[test]
 fn a_path_is_shown_short_and_without_the_home_folder() {
     let short = words::short_path;
@@ -9439,6 +9524,75 @@ fn the_plan_and_the_changes_stand_beside_their_thread() {
     w.app.desk.go(View::Changes(a));
     // Its keys work at once.
     assert_eq!((w.panes(), w.app.desk.front()), (half(View::Changes(a)), View::Changes(a)));
+}
+
+/// Its tab was closed with them at its side. It came back with them, and they were opened beside that once more.
+#[test]
+fn the_changes_of_a_session_whose_tab_was_closed_with_them_are_there_once() {
+    for view in [View::Changes, View::Plan, View::Windows] {
+        let mut w = World::new(1);
+        let (a, _) = (w.thread(0, "a"), w.thread(0, "b"));
+        w.app.desk.go(view(a));
+        w.app.desk.go(View::Thing(a));
+        let tab = w.app.desk.tab().unwrap().id;
+        w.app.desk.close_tab(tab);
+        w.app.desk.go(view(a));
+        assert_eq!(w.tools(), vec![vec![view(a)]]);
+    }
+}
+
+/// The person put a page away while its computer was not there, and opened it again. Wherever Nova is closed while the
+/// connection comes back, the late word that it is put away does not close it in front of them.
+#[test]
+fn a_page_that_was_put_away_and_opened_again_stays_open() {
+    let road = |steps: usize| {
+        let mut w = World::new(1);
+        let a = w.thread(0, "a");
+        let space = w.all[0].spaces()[0];
+        let page = w.page(space, "one.example", Some(a));
+        w.away(0);
+        w.app.desk.settle(page, true);
+        w.app.desk.go(View::Thing(page));
+        for _ in 0..steps {
+            w.act();
+            w.app.step(&mut w.all, 0, &mut w.rng);
+        }
+        w.app.close_and_open(&mut w.all);
+        w.rest();
+        assert!(w.app.desk.thing(page).unwrap().settled);
+        w.app.desk.front() == View::Thing(page)
+    };
+    let gone: Vec<_> = (0..40).filter(|steps| !road(*steps)).collect();
+    assert!(gone.is_empty(), "closed in front of the person after {gone:?} steps");
+}
+
+/// What the person did with it was refused, so it is put away as before. Put away anew elsewhere, it goes.
+#[test]
+fn what_is_put_away_stays_open_when_a_change_of_it_is_refused() {
+    let mut w = World::new(1);
+    w.thread(0, "a");
+    let space = w.all[0].spaces()[0];
+    let id = ThingId(w.all[0].id());
+    let now = w.all[0].now;
+    w.all[0].put(Thing::new(id, space, Kind::Terminal { shell: None }, "Terminal".into(), now));
+    w.rest();
+    w.app.desk.settle(id, true);
+    w.rest();
+    w.app.desk.go(View::Thing(id));
+    w.act();
+    w.app.desk.typed(id, "refuse");
+    w.app.desk.send(id, None);
+    w.act();
+    assert!(!w.app.desk.thing(id).unwrap().settled);
+    w.rest();
+    assert_eq!((w.app.desk.front(), w.app.desk.thing(id).unwrap().settled), (View::Thing(id), true));
+    w.all[0].change(id, |it| it.pressed(false, 0));
+    w.rest();
+    w.all[0].now += 60_000;
+    let now = w.all[0].now;
+    w.all[0].change(id, |it| it.pressed(true, now));
+    w.rest();
+    assert_ne!(w.app.desk.front(), View::Thing(id));
 }
 
 #[test]
@@ -16406,4 +16560,195 @@ fn a_session_that_a_closed_page_began_is_in_the_list() {
     w.all[0].change(session, |t| t.from = Some(page));
     w.rest();
     assert!(w.app.desk.threads().contains(&session), "{:?} {:?}", w.app.desk.threads(), w.app.desk.settled());
+}
+
+/// Each of these lines is a turn that is over. Of the newest turn a window asks for all by itself.
+fn turns(w: &mut World, t: ThingId, all: std::ops::Range<usize>) -> Vec<ItemId> {
+    let mut one = |n| {
+        let id = w.all[0].add(t, Body::Words { text: format!("Line {n}"), done: true });
+        w.all[0].add(t, Body::Ended(Ended::default()));
+        id
+    };
+    all.map(&mut one).collect()
+}
+
+/// An agent went on for hours without this window. At the end one sees the newest at once, and who reads further up does not
+/// lose the place: what came meanwhile stands below it, without a hole. Either way a question is seen, wherever it stands.
+#[test]
+fn after_a_long_break_the_end_shows_the_newest_and_who_reads_further_up_stays_there() {
+    for above in [false, true] {
+        let mut w = World::new(1);
+        w.all[0].page = 20;
+        let t = w.thread(0, "Long");
+        let ids = turns(&mut w, t, 0..30);
+        w.rest();
+        let had: Vec<_> = w.app.desk.row_ids(t).map(|it| it.0).collect();
+        w.app.desk.reads_above(t, above);
+
+        w.away(0);
+        let mut old = w.all[0].file.items[&t].iter().find(|it| it.id == ids[3]).unwrap().clone();
+        old.body = Body::Words { text: "Line 300".into(), done: true };
+        w.all[0].write(vec![], vec![old]);
+        let ask = w.asks(0, t, "Which one?");
+        turns(&mut w, t, 31..100);
+        let mut seen = vec![];
+        while w.app.step(&mut w.all, 0, &mut w.rng) {
+            w.act();
+            let asked = w.app.desk.questions(t).iter().any(|it| it.id == ask);
+            let here: Vec<_> = w.app.desk.row_ids(t).map(|it| it.0).collect();
+            assert!(!above || here.starts_with(&had[..3]), "the place is lost");
+            seen.push((asked, here.len()));
+        }
+        w.rest();
+        assert_eq!(w.all[0].holes, 1);
+        // With the first answer, and not when all of it is there.
+        let first = seen.iter().find(|it| it.0).expect("a question that nobody sees");
+        assert!(first.1 < 40, "{seen:?}");
+        let texts = |w: &World| -> Vec<String> {
+            let text = |it: Is| if let Is::Words { text, .. } = it { Some(text.to_owned()) } else { None };
+            w.rows(t).into_iter().filter_map(text).collect()
+        };
+        assert_eq!(texts(&w).last().unwrap(), "Line 99");
+        assert_eq!(texts(&w).len(), if above { 99 } else { 10 });
+        assert_eq!(w.app.desk.around(t).older, !above);
+        while w.app.desk.around(t).older {
+            w.app.desk.scrolled_up(t);
+            w.rest();
+        }
+        let whole: Vec<_> = (0..30).chain(31..100).map(|n| format!("Line {}", if n == 3 { 300 } else { n })).collect();
+        assert_eq!(texts(&w), whole, "above: {above}");
+    }
+}
+
+/// What was missed is still on its way when the person goes to the end: there the newest counts.
+#[test]
+fn who_goes_to_the_end_does_not_wait_for_what_lies_between() {
+    let mut w = World::new(1);
+    w.all[0].page = 20;
+    let t = w.thread(0, "Long");
+    turns(&mut w, t, 0..30);
+    w.rest();
+    w.app.desk.reads_above(t, true);
+    w.away(0);
+    turns(&mut w, t, 30..200);
+    let last = |w: &World| w.rows(t).last() == Some(&Is::Words { text: "Line 199", live: false });
+    // Up to the first page of what lies between.
+    while w.app.desk.rows(t) < 40 && w.app.step(&mut w.all, 0, &mut w.rng) {
+        w.act();
+        if w.all[0].holes > 0
+            && w.app.ups.iter().any(|up| matches!(up, Up::Get { get: Get::Older { count: 500, .. }, .. }))
+        {
+            break;
+        }
+    }
+    assert!(!last(&w));
+    w.app.desk.reads_above(t, false);
+    w.act();
+    assert!(last(&w) && w.app.desk.around(t).older);
+    w.rest();
+    assert!(last(&w) && w.app.desk.rows(t) == 10);
+    while w.app.desk.around(t).older {
+        w.app.desk.scrolled_up(t);
+        w.rest();
+    }
+    assert_eq!(w.app.desk.rows(t), 200);
+}
+
+/// They ask for what lies between, go to the end, and come back up after one more break: what comes then for the hole that was
+/// left says nothing about the new one.
+#[test]
+fn a_page_of_a_hole_that_was_left_does_not_take_who_reads_away_from_the_next_one() {
+    let mut w = World::new(1);
+    w.all[0].page = 20;
+    let t = w.thread(0, "Long");
+    turns(&mut w, t, 0..30);
+    w.rest();
+    w.app.desk.reads_above(t, true);
+    w.away(0);
+    turns(&mut w, t, 30..100);
+    let asks = |up: &Up| matches!(up, Up::Get { get: Get::Older { count: 500, .. }, .. });
+    while !w.app.ups.iter().any(asks) {
+        assert!(w.app.step(&mut w.all, 0, &mut w.rng), "nobody asks for the hole");
+        w.act();
+    }
+    w.app.desk.reads_above(t, false);
+    w.away(0);
+    w.app.desk.reads_above(t, true);
+    let had: Vec<_> = w.app.desk.row_ids(t).map(|it| it.0).collect();
+    turns(&mut w, t, 100..200);
+    while w.app.step(&mut w.all, 0, &mut w.rng) {
+        w.act();
+        let here: Vec<_> = w.app.desk.row_ids(t).map(|it| it.0).collect();
+        assert!(here.starts_with(&had), "the place is lost");
+    }
+    w.rest();
+    assert_eq!((w.all[0].holes, w.app.desk.rows(t)), (2, 110));
+}
+
+/// They do not wait for what lies between, go to its end and on to another session. The answer finds nobody there, and the
+/// next hole is filled all the same.
+#[test]
+fn a_hole_is_filled_also_when_the_answer_for_the_one_before_it_found_the_talk_closed() {
+    let mut w = World::new(1);
+    w.all[0].page = 20;
+    let other = w.thread(0, "Other");
+    let t = w.thread(0, "Long");
+    turns(&mut w, t, 0..30);
+    w.rest();
+    w.app.desk.reads_above(t, true);
+    w.away(0);
+    turns(&mut w, t, 30..100);
+    let asks = |up: &Up| matches!(up, Up::Get { get: Get::Older { count: 500, .. }, .. });
+    while !w.app.ups.iter().any(asks) {
+        assert!(w.app.step(&mut w.all, 0, &mut w.rng), "nobody asks for the hole");
+        w.act();
+    }
+    w.app.desk.reads_above(t, false);
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    assert!(w.app.ups.iter().any(|up| matches!(up, Up::Close { thing } if *thing == t)));
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    w.app.desk.reads_above(t, true);
+    w.away(0);
+    turns(&mut w, t, 100..200);
+    w.rest();
+    assert_eq!(w.all[0].holes, 2);
+    assert_eq!(w.app.desk.rows(t), 110, "the end of the talk is not there, and nobody asks for it");
+}
+
+/// Another window answered the last question that stands here, and that message lies in the hole. Once it is there the question
+/// does not say the answer as well.
+#[test]
+fn a_question_whose_answer_lay_in_a_hole_does_not_say_it_twice() {
+    let mut w = World::new(1);
+    w.all[0].page = 10;
+    let t = w.thread(0, "Long");
+    let line = |n: usize| Body::Words { text: format!("Line {n}"), done: true };
+    (0..5).for_each(|n| _ = w.all[0].add(t, line(n)));
+    let id = w.asks(0, t, "Which one?");
+    w.rest();
+    w.app.desk.reads_above(t, true);
+    w.away(0);
+    let mut ask = w.all[0].file.items[&t].iter().find(|it| it.id.0 == id.0).unwrap().clone();
+    if let Body::Ask(ask) = &mut ask.body {
+        ask.state = AskState::Answered(Answer::Words("Both".into()));
+    }
+    w.all[0].write(vec![], vec![ask]);
+    w.all[0].add(t, line(5));
+    w.all[0].add(t, i_say("You asked: Which one?\nMy answer: Both"));
+    (6..100).for_each(|n| _ = w.all[0].add(t, line(n)));
+    // Each step looks whether a row changed and nobody was told.
+    w.rest();
+    assert_eq!(w.all[0].holes, 1);
+    let mut fresh = App::new(1, 2);
+    fresh.settle(&mut w.all, &mut w.rng);
+    fresh.desk.go(View::Thing(t));
+    fresh.settle(&mut w.all, &mut w.rng);
+    while fresh.desk.around(t).older {
+        fresh.desk.scrolled_up(t);
+        fresh.settle(&mut w.all, &mut w.rng);
+    }
+    let says = |app: &App| -> Vec<String> { app.desk.talk(t).map(|it| format!("{:?}", it.is)).collect() };
+    assert_eq!(says(&w.app), says(&fresh));
 }

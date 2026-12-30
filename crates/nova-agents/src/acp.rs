@@ -1685,6 +1685,8 @@ fn describe(call: &Value, desk: &Desk) -> Call {
             .filter(|_| !title.contains(' ') || title.contains("MCP Server"))
             .unwrap_or((Tool::Other(words::one_line(title, 60)), String::new())),
     });
+    // Seen of Grok, which always says its command. Nobody has seen how the others say theirs.
+    let titled = tool == Tool::Run && !input["command"].is_string();
     let exit = exit(&call["rawOutput"]);
     let state = match text(&call["status"]) {
         "completed" if exit.is_none_or(|exit| exit == 0) => CallState::Done,
@@ -1726,7 +1728,7 @@ fn describe(call: &Value, desk: &Desk) -> Call {
     };
     let why = purpose(call, &tool, &target);
     let saw = if state == CallState::Done { words::saw(content().map(|part| &part["content"])) } else { String::new() };
-    Call { out, tool, target, why, result, state, changes, saw, ..Call::default() }
+    Call { out, tool, target, why, result, state, changes, saw, titled, ..Call::default() }
 }
 
 /// What a step is for, when the program says that: Grok beside its command, others as the title of the call. A title that
@@ -1780,6 +1782,18 @@ mod tests {
         assert_eq!((told.tool, &*told.target), (Tool::Write, "a.txt"));
         assert_eq!(told.changes, Some(Changes { files: 1, added: 2, removed: 1 }));
 
+        // Only the first says its command. A title finds no program again.
+        for (input, titled) in [
+            (json!({"command": "npm run dev"}), false),
+            (json!({}), true),
+            (json!({"CommandLine": "npm run dev"}), true),
+        ] {
+            let call = describe(
+                &json!({"title": "Serve it", "kind": "execute", "status": "completed", "rawInput": input}),
+                &desk,
+            );
+            assert_eq!((call.tool, call.titled), (Tool::Run, titled), "{input}");
+        }
         let run = json!({"title": "Say hi", "kind": "execute", "status": "completed", "rawInput": {"command": "echo hi; exit 3"},
             "content": [{"type": "content", "content": {"type": "text", "text": "hi\n<shellId: 0 completed with exit code 3>"}}],
             "rawOutput": {"contents": [{"type": "shell_exit", "exitCode": 3}]}});

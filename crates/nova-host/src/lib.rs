@@ -190,6 +190,13 @@ pub struct Limits {
     pub calm: fn(f32) -> bool,
     /// Whether there is room for such a program.
     pub spare: fn() -> bool,
+    /// Whether this computer runs short of memory, when it did or did not at the last look. Then fewer programs stay ready.
+    pub short: fn(bool) -> bool,
+    /// And none of them stays without work for longer than this, unless somebody looks at it.
+    pub tight: Duration,
+    /// Something runs on for a program that does not say so itself: when the system is asked again. Each time all programs of
+    /// this computer are read.
+    pub again: Duration,
     /// How many more helpers there is room for beside so many. Two always work.
     pub helpers: fn(&mut load::Room, usize) -> Option<usize>,
     /// How the programs of the agents are kept up to date. Nothing: Nova never touches them.
@@ -236,6 +243,10 @@ impl Default for Limits {
             logs: Duration::from_secs(10 * 60),
             calm: logs::calm,
             spare: load::spare,
+            // Only the real engine asks: see `program`.
+            short: |_| false,
+            tight: Duration::from_secs(60),
+            again: Duration::from_secs(60),
             helpers: load::Room::fits,
             renews: None,
             awake: None,
@@ -340,6 +351,8 @@ struct Host {
     wanted: watch::Sender<bool>,
     /// Whose programs are there without work, the longest first. Told also when a window looks at something else.
     ready: watch::Sender<Vec<ThingId>>,
+    /// Memory was short at the last look, see `feels`.
+    short: AtomicBool,
     left: Notify,
     control: decisions::Control,
     pub(crate) inbox: brain::Inbox,
@@ -580,6 +593,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         copying: Mutex::default(),
         wanted: watch::Sender::new(false),
         ready: watch::Sender::default(),
+        short: AtomicBool::new(false),
         left: Notify::new(),
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
@@ -947,7 +961,7 @@ async fn listen(
         }
         // Asked right behind a talk it is only about that: whether the list is there has a question behind the list.
         if std::mem::replace(&mut opened, matches!(up, Up::Open { .. }))
-            && let Up::Get { id, get: Get::Older { thing, before: 0, count: 0 } } = up
+            && let Up::Get { id, get: Get::Older { thing, before: 0, count: 0, .. } } = up
             && thing.0.is_nil()
         {
             say_ahead(line, &Down::Got { id, got: Ok(Got::Older { items: vec![], older: false }) });
@@ -1275,13 +1289,14 @@ impl Host {
                 }
                 let Some(window) = core.windows.get_mut(&id) else { return Ok(()) };
                 let half = if guest { None } else { core.store.half(since) };
+                let tail = since.and_then(|it| it.tail);
                 let since = if guest { 0 } else { core.store.from(since)? };
                 if window.guest.as_ref().is_some_and(|g| g.grant.cutoff(thing).is_none()) {
                     say_ahead(line, &Down::NotOpen { thing, no: guest::forbidden() });
                     return Ok(());
                 }
                 let mut anew = since == 0 && half.is_none();
-                let mut items = match core.store.open_thread(thing, since, half, last) {
+                let mut items = match core.store.open_from(thing, since, half, tail, last) {
                     Ok(items) => items,
                     Err(e) => {
                         say_ahead(line, &Down::NotOpen { thing, no: failed(e) });
@@ -1547,7 +1562,7 @@ impl Host {
             return give(Err(guest::forbidden()));
         }
         match get {
-            Get::Older { thing, before, count } => {
+            Get::Older { thing, before, count, light } => {
                 // Under the lock until it is on its way, or newer words could overtake it.
                 let core = &mut *self.core();
                 let quiet = core.windows.get(&window).is_some_and(|w| w.quiet);
@@ -1557,6 +1572,10 @@ impl Host {
                 };
                 let items = core.store.older(thing, before.saturating_add(hidden), count.min(500));
                 let got = items.map(|mut items| {
+                    // A guest gets nothing of that at all.
+                    if light && guest.is_none() {
+                        items.iter_mut().for_each(Item::cut);
+                    }
                     // The window asks on from the last one it gets.
                     items.truncate(that_fit(&items, 4 * PART));
                     if let Some(guest) = &mut guest {

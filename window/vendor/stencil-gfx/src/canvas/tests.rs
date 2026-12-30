@@ -2659,17 +2659,78 @@ fn a_big_batch_grows_a_short_atlas_page_in_one_step() {
 	// The color atlas stays its 1x1 binding.
 	let (row, empty) = (1024, 4);
 	let (before, bytes, textures) = draw(0..4);
-	// Direct3D 11 starts with the whole page.
-	let first = if gpu.api() == crate::gpu::Api::Direct3D11 {
-		row
-	} else {
-		256
-	};
-	assert_eq!(bytes, first * row + empty, "a quarter page");
+	// Nova: on Direct3D 11 too, where the whole page was there from the first
+	// letter on, 21 MB in every window.
+	assert_eq!(bytes, 256 * row + empty, "a quarter page");
 	let (_, bytes, grown) = draw(4..12_004);
 	assert_eq!(bytes, 1024 * row + empty, "the whole page");
-	assert_eq!(grown - textures, u64::from(first < row), "replaced, and so copied, once");
+	assert_eq!(grown - textures, 1, "replaced, and so copied, once");
 	assert!(draw(0..4).0 == before, "the glyphs placed before moved");
+}
+
+/// Nova: a page that grows shows nobody that it did. The same letters, of one
+/// color and of many, look as they do on a page that had the room before: in the
+/// picture before, in the very one in which it grows, and in the next.
+#[test]
+fn letters_look_the_same_before_their_page_grew_while_it_does_and_after() {
+	use crate::{AtlasGeometry, GlyphFormat, GlyphInstance};
+
+	/// 15 px squares, every other one in colors.
+	struct Letters(bool);
+	impl GlyphSource for Letters {
+		fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage> {
+			let many = key.0 % 2 == 1;
+			let texel = |i: u64| {
+				let on = (i * 7 + key.0 * 3) % 11 < 5;
+				let tint = [key.0 * 37 % 256, i % 256, key.0 * 91 % 256, 255];
+				tint.map(|it| if on { it as u8 } else { 0 })
+			};
+			Some(GlyphImage {
+				width: 15,
+				height: 15,
+				top: 15,
+				data: (0..225)
+					.flat_map(|i| texel(i).into_iter().skip(if many { 0 } else { 3 }))
+					.collect(),
+				format: if many { GlyphFormat::Color } else { GlyphFormat::Mask },
+				..Default::default()
+			})
+		}
+
+		fn supports_parallel_rasterization(&self) -> bool {
+			self.0
+		}
+	}
+
+	let gpu = Gpu::new().unwrap();
+	let geometry = AtlasGeometry { page: 1024, mono_pages: 1, color_pages: 1 };
+	for together in [true, false] {
+		let draw = |renderer: &mut Renderer, many: u64| {
+			let at = |i: u64| [i % 60 * 16, i / 60 * 16].map(|it| it as f32);
+			let glyphs: Vec<_> = (0..many)
+				.map(|i| GlyphInstance { key: GlyphKey(i), x: at(i)[0], y: at(i)[1] + 15.0 })
+				.collect();
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+			scene.glyphs(&glyphs, &Paint::Solid(Rgba::BLACK));
+			let letters = &mut Letters(together);
+			let image = renderer.render_to_image(&gpu, &scene, letters, 960, 960, 1.0, Rgba::WHITE);
+			(image.pixels, renderer.memory(0).glyphs)
+		};
+		let mut whole = Renderer::with_atlas_geometry(&gpu, geometry);
+		let (all, most) = draw(&mut whole, 3_600);
+		let (few, _) = draw(&mut whole, 90);
+		let mut grows = Renderer::with_atlas_geometry(&gpu, geometry);
+		let mut held = 0;
+		for (many, looks) in [(90, &few), (3_600, &all), (90, &few), (3_600, &all)] {
+			let (pixels, bytes) = draw(&mut grows, many);
+			assert!(pixels == *looks, "{many} letters, together: {together}, with {held} and then {bytes}");
+			if held == 0 {
+				assert!(bytes < most, "it begins with {bytes} of {most}");
+			}
+			held = bytes;
+		}
+		assert!(held <= most, "and ends no larger than the other: {held} of {most}");
+	}
 }
 
 /// What a fragment's references see of it, `shown` within it.
