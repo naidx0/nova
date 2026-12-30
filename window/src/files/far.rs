@@ -203,7 +203,7 @@ pub fn rests(nova: &mut Nova) {
     gone.iter().for_each(|it| _ = nova.my::<Files>().far.old.remove(it));
 }
 
-/// A new connection cannot answer a file link pressed on the previous one.
+/// A temporary break retries the same file request. An unlinked or replaced computer cannot answer it.
 pub fn cancel_opens(nova: &mut Nova, road: &str) {
     nova.quiet::<Files>().far.opens.retain(|_, pending| pending.road != road);
 }

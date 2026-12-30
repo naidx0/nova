@@ -260,7 +260,7 @@ impl Desk {
             if self.talk_in(View::Thing(from)).is_none() || self.talk_of(tab.at).is_none_or(|talk| talk == from) {
                 return false;
             }
-            refocus = Some(tab.at);
+            refocus = Some((tab.id, tab.at, tab.full));
         }
         let stay = (!here || apart == Some(false)).then(|| (self.places.stands(), self.over));
         let name = files::names(path).next().unwrap_or(path);
@@ -272,8 +272,12 @@ impl Desk {
         }
         if let Some((was, over)) = stay {
             self.stay_in_tab(was, over);
-            if let Some(pane) = refocus {
-                self.focus_pane(pane);
+            if let Some((id, pane, full)) = refocus
+                && let Some(tab) = self.places.tab_mut(id)
+            {
+                // Finding a new page can temporarily fill the tab with that page.
+                tab.full = full;
+                tab.at = pane;
             }
             return false;
         }
