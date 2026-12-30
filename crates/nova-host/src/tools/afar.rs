@@ -761,7 +761,10 @@ fn done(w: &mut Write, id: Uuid, outcome: Outcome) -> Result<Took> {
             let text = format!("{title} never got your message: {why}");
             answers(w, thing, says.item, text, &mut took.orders, &mut took.soon)?;
         }
-        (ToDo::Act(act), Some(_)) => {
+        (ToDo::Act(act), Some(why)) => {
+            if let (Act::Pick { .. } | Act::Switch { .. }, Some(row)) = (&**act, &mut it.row) {
+                row.line = words::line(&format!("It keeps its model: {why}"));
+            }
             // The words of the person are not lost: they stand in the box of the talk again.
             if let Act::Say { item, text, .. } = &**act {
                 let back = DoDraft {
@@ -1708,14 +1711,18 @@ impl Host {
         let Some(workspace) = workspace.filter(|_| !is_closed) else {
             return refuse(NoCode::Missing, "That computer does not have this repository any more.");
         };
-        if !self.has(&it.pick.agent) {
-            let all: Vec<_> = self.agents.iter().map(|a| a.name()).collect();
+        let all: Vec<_> = self.agents.iter().map(|a| a.name()).collect();
+        // The names count that agents and models have here.
+        let said = (Some(it.pick.agent.clone()), it.pick.model.clone(), it.pick.effort.clone());
+        let Ok((agent, model, effort)) = self.names(said) else {
             return refuse(
                 NoCode::Invalid,
                 format!("There is no agent {} there. There are: {}.", plain(&it.pick.agent), all.join(", ")),
             );
-        }
-        let pick = self.meant(it.pick.clone(), it.named)?;
+        };
+        let named = it.named && agent.is_some();
+        let agent = agent.or_else(|| all.first().map(|it| (*it).to_owned())).unwrap_or_default();
+        let pick = self.meant(Pick { agent, model, effort }, named)?;
         if let Some(brought) = w.kept::<Brought>(BROUGHT, workspace.0)? {
             w.keep(BROUGHT, workspace.0, Some(&Brought { used: true, ..brought }))?;
         }
@@ -2366,7 +2373,10 @@ impl Host {
                 more += &format!(" There it is on {lies}, here on {}.", plain(&ours));
             }
         }
-        let agent = given(agent.clone());
+        let said = (given(agent.clone()), given(model.clone()), given(effort.clone()));
+        // That computer can have an agent that this one does not know.
+        let (agent, model, effort) = self.names(said.clone()).unwrap_or(said);
+        let effort = effort.map(|it| it.to_lowercase());
         self.change(|w| {
             let me = self.sender(w, who)?;
             self.may_start(w, &me, text)?;
@@ -2376,7 +2386,7 @@ impl Host {
             // An account is one of this computer.
             let usual = usual.as_ref().map(crate::accounts::plain);
             let named = agent.is_some();
-            let pick = match (agent, usual) {
+            let pick = match (agent.clone(), usual) {
                 (Some(agent), usual) if usual.as_ref().is_none_or(|u| u.agent != agent) => {
                     Pick { agent, model: model.clone(), effort: effort.clone() }
                 }

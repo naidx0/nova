@@ -1,13 +1,13 @@
 [
   {
     "name": "find",
-    "description": "Who does what, pages, terminals. words: also files, memory, visits, \"agents and models\"",
+    "description": "Who does what, pages, terminals. words: also files, memory, visits, agents and models, computers",
     "inputSchema": { "type": "object", "properties": { "words": { "type": "string" }, "sql": { "type": "string" } } },
     "annotations": { "readOnlyHint": true }
   },
   {
     "name": "inbox",
-    "description": "Mail, messages, tickets, requests, meetings, what agents ask: what came in.",
+    "description": "Mail, messages, tickets, requests, meetings, what agents ask.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -57,7 +57,7 @@
   },
   {
     "name": "run",
-    "description": "Work on a page or lent window with a JavaScript program of many steps. Read it first.",
+    "description": "Work on a page or lent window with JavaScript of many steps. Read it first.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -70,7 +70,7 @@
   },
   {
     "name": "draw",
-    "description": "Draw on a canvas that the person can change: how parts hang together, a flow, a layout.",
+    "description": "Draw on a canvas that the person can change: how parts connect, a flow, a layout.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -91,7 +91,7 @@
         "when": { "type": "string", "enum": ["now", "instead"] },
         "wait": { "type": "boolean" },
         "wake": { "type": "boolean" },
-        "take": { "type": "boolean", "description": "Bring in what a helper's copy changed" },
+        "take": { "type": "boolean", "description": "Take what its copy changed" },
         "model": { "type": "string", "description": "\"opus high\": your helper's next turn, instead: now" }
       },
       "required": ["to"]
@@ -99,7 +99,7 @@
   },
   {
     "name": "start",
-    "description": "Start a helper. It knows only your words: what to do, what to give back.",
+    "description": "Start a helper, also on another computer. It knows only your words: what to do, what to give back.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -109,9 +109,11 @@
         "model": { "type": "string" },
         "effort": { "type": "string" },
         "project": { "type": "string", "description": "Only for Nova. Folder or name" },
-        "alone": { "type": "boolean", "description": "For the person, nothing comes back" },
+        "alone": { "type": "boolean", "description": "For the person, not you" },
         "copy": { "type": "boolean", "description": "It changes files" },
-        "part": { "type": "string" }
+        "part": { "type": "string" },
+        "computer": { "type": "string" },
+        "bring": { "type": "boolean" }
       },
       "required": ["words"]
     }
@@ -144,13 +146,13 @@
   },
   {
     "name": "open",
-    "description": "Show the person a page, file, session, mail:12, inbox, settings or server that runs on (\"$ npm run dev\"): they do not see your shell.",
+    "description": "Show a page, file, session, mail:12, inbox, settings or server that runs on (\"$ npm run dev\"): they do not see your shell.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "what": { "type": "string" },
         "read": { "type": "boolean", "description": "To work on it: what is there" },
-        "asked": { "type": "boolean", "description": "They asked to see it" }
+        "asked": { "type": "boolean", "description": "They asked" }
       },
       "required": ["what"]
     }
@@ -175,7 +177,7 @@
   },
   {
     "name": "borrow",
-    "description": "Ask the person to lend you an open window, for what nothing else can do.",
+    "description": "Ask to be lent a window, for what nothing else can do.",
     "inputSchema": {
       "type": "object",
       "properties": {

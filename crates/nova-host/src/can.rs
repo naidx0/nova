@@ -10,7 +10,7 @@ struct Can {
     says: &'static str,
 }
 
-const ALL: [Can; 14] = [
+const ALL: [Can; 15] = [
     CANVAS,
     Can {
         words: "model effort quota",
@@ -66,6 +66,11 @@ const ALL: [Can; 14] = [
         words: "helper subagent",
         tool: "start",
         says: "Helper: `start` with all that it has to know. What it found comes back to you.",
+    },
+    Can {
+        words: "computer",
+        tool: "start",
+        says: "Another computer of the person: `find` with \"computers\" names them, and `start` with computer works there. With bring: true a branch that is not there goes along.",
     },
     Can {
         words: "connector connection connected integration",
