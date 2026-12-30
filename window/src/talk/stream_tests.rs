@@ -86,7 +86,7 @@ impl Told {
     }
 
     fn steps(&self) -> Vec<NodeId> {
-        self.s.all(".told-now:not(.bye)")
+        self.s.all(".told-now")
     }
 
     fn step(&self, says: &str) -> NodeId {
@@ -127,20 +127,30 @@ fn what_came_of_a_step_stands_at_its_end_as_soon_as_it_is_there() {
     assert!((right(&mut t, "Ran the tests") - right(&mut t, "receipt.ts")).abs() < 0.6, "they end at one edge");
 }
 
-/// What failed is red until the same goes well.
+/// "What failed is red in its line for good" (#730). What it said is there until the same goes well.
 #[test]
-fn a_step_that_failed_is_red_at_its_end_until_the_same_goes_well() {
+fn a_step_that_failed_is_red_at_its_end_for_good() {
     let mut t = Told::new();
     t.does(read("src/till.ts"));
     // The next one begins once this one is over.
-    t.puts(Body::Call(call(Tool::Run, "npm test", CallState::Failed, "2 failed")), 3_000);
+    let failed = Call { out: "two fail".into(), ..call(Tool::Run, "npm test", CallState::Failed, "2 failed") };
+    t.puts(Body::Call(failed), 3_000);
     let step = t.step("Ran the tests");
     assert_eq!(t.part(step, ".told-figure"), "2 failed");
     let red = |t: &Told, it: &str| t.s.window.ui.node(t.s.one(it)).style().computed.color(Property::Color);
-    assert_ne!(red(&t, ".told-wrong"), red(&t, ".told-now.newest .told-what"));
+    assert_ne!(
+        red(&t, ".told-wrong"),
+        t.s.window.ui.node(t.s.all(".told-what")[0]).style().computed.color(Property::Color)
+    );
+    assert_eq!(red(&t, ".told-cross .ico"), red(&t, ".told-cross"), "and so is the sign before it");
+    t.does(read("src/till.ts"));
+    t.puts(words("I look why."), 0);
+    assert_eq!(t.s.each(".told-says pre"), ["two fail"], "nothing put it right yet");
     t.does(ran("npm test", "48 passed"));
-    assert!(t.s.all(".told-wrong").is_empty(), "{}", t.s.text());
-    assert_eq!(t.part(t.step("Ran the tests"), ".told-figure > .told-result"), "48 passed");
+    assert_eq!(t.s.each(".told-now .told-wrong"), ["2 failed"], "{}", t.s.text());
+    assert!(t.s.all(".told-says").is_empty(), "the same went well");
+    let last = t.steps().pop().unwrap();
+    assert_eq!(t.part(last, ".told-figure > .told-result"), "48 passed");
 }
 
 /// How long one runs is said from its first half second on, and what is quick says no time.
@@ -164,8 +174,8 @@ fn a_step_that_runs_says_how_long_it_does() {
     assert!(quick.iter().all(|it| seen(&t.s, *it) < 0.05), "it only just began");
 }
 
-/// "What a step puts out while it runs is much of what one sees": the last three lines stand under one that runs longer than
-/// 0.3 s, and go shortly after it went well. What failed keeps them until the same goes well.
+/// "What runs shows live under its line": the last five lines of a command stand under it from 0.3 s on (#730). What failed keeps
+/// them until the same goes well.
 #[test]
 fn what_a_step_prints_stands_under_it_while_it_runs_and_stays_when_it_failed() {
     let mut t = Told::new();
@@ -173,12 +183,12 @@ fn what_a_step_prints_stands_under_it_while_it_runs_and_stays_when_it_failed() {
     let prints = |lines: usize| (1..=lines).map(|n| format!("ok {n}\n\n")).collect::<String>();
     let says = |t: &Told| t.s.each(".told-says pre");
     let (id, n) = t.puts(Body::Call(Call { out: prints(5), ..runs("npm test") }), 0);
-    assert_eq!(says(&t), ["ok 3", "ok 4", "ok 5"]);
+    assert_eq!(says(&t), ["ok 1", "ok 2", "ok 3", "ok 4", "ok 5"]);
     let step = t.step("Running the tests");
     assert_eq!(t.s.window.ui.query_all_in(step, ".told-says").unwrap().len(), 1, "under its own line");
     t.says(id, n, Body::Call(Call { out: prints(7), ..runs("npm test") }), 600);
     t.s.run(1_000.0);
-    assert_eq!(says(&t), ["ok 5", "ok 6", "ok 7"], "it goes on with the clock");
+    assert_eq!(says(&t), ["ok 3", "ok 4", "ok 5", "ok 6", "ok 7"], "it goes on with the clock");
     t.says(
         id,
         n,
@@ -186,29 +196,66 @@ fn what_a_step_prints_stands_under_it_while_it_runs_and_stays_when_it_failed() {
         3_000,
     );
     t.s.run(2_000.0);
-    assert_eq!(says(&t), ["ok 6", "ok 7", "ok 8"], "what failed keeps them");
+    assert_eq!(says(&t), ["ok 4", "ok 5", "ok 6", "ok 7", "ok 8"], "what failed keeps them");
     t.does(Call { out: prints(3), ..ran("npm test", "8 passed") });
     t.s.run(1_000.0);
-    assert!(says(&t).is_empty(), "the same went well: {:?}", says(&t));
+    assert_eq!(says(&t), ["ok 1", "ok 2", "ok 3"], "the same went well, and only what that said is there");
 }
 
-/// One that is over at once would only flicker.
+/// Steps that come faster than one can look would only flicker: only the last of them opens, and one place at the most is open.
 #[test]
-fn a_quick_step_shows_nothing_of_what_it_printed() {
+fn of_quick_steps_only_the_last_one_shows_what_it_said() {
     let mut t = Told::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for step in 0..8 {
+        t.n += 1;
+        let out = format!("out of {step}\n");
+        t.hears(ItemId::new(), t.n, Body::Call(Call { out, ..ran(&format!("make {step}"), "") }), 0);
+        // As much time goes by here as in there, for a step says when it began.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        for _ in 0..10 {
+            t.s.run(10.0);
+            assert!(t.s.all(".told-says").len() < 2, "{}", t.s.text());
+            seen.extend(t.s.each(".told-says pre"));
+        }
+    }
+    t.s.run(600.0);
+    seen.extend(t.s.each(".told-says pre"));
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), ["out of 7"]);
+}
+
+/// "The open place goes on to the next step: it closes under the one before in the same 250 ms in which it opens under the next.
+/// The height stays, and the lines above do not move" (#730).
+#[test]
+fn the_open_place_goes_on_to_the_next_step_and_nothing_above_moves() {
+    let mut t = Told::new();
+    let out = |of: &str| (1..=5).map(|n| format!("{of} {n}\n")).collect::<String>();
+    t.puts(Body::Call(Call { out: out("first"), ..ran("npm run build", "") }), 3_000);
+    assert_eq!(t.s.each(".told-says pre").len(), 5);
+    let first = t.step("Built it");
+    let y = t.s.rect(first)[1];
     let (id, n) = (ItemId::new(), t.n + 1);
     t.n += 1;
-    let out = "one\ntwo\n".to_owned();
-    t.hears(id, n, Body::Call(Call { out: out.clone(), ..runs("npm test") }), 0);
-    let mut most = 0;
-    for tenth in 0..12 {
-        if tenth == 2 {
-            t.hears(id, n, Body::Call(Call { out: out.clone(), ..ran("npm test", "2 passed") }), 200);
-        }
-        t.s.run(100.0);
-        most = most.max(t.s.all(".told-says").len());
+    t.hears(id, n, Body::Call(Call { out: out("second"), ..runs("npm test") }), 0);
+    t.s.run(290.0);
+    assert!(t.s.says(".told-says").contains("first 5"), "until then it stays: {}", t.s.text());
+    let ends = |t: &mut Told| {
+        let last = t.step("Running the tests");
+        let it = t.s.rect(last);
+        it[1] + it[3]
+    };
+    let was = ends(&mut t);
+    for _ in 0..40 {
+        t.s.run(8.0);
+        let (now, end) = (t.s.rect(first)[1], ends(&mut t));
+        assert!((now - y).abs() < 0.6, "the step above went from {y} to {now}");
+        assert!((end - was).abs() < 3.0, "the end went from {was} to {end}");
     }
-    assert_eq!(most, 0);
+    assert_eq!(t.s.each(".told-says pre")[..], ["second 1", "second 2", "second 3", "second 4", "second 5"]);
+    // The first words of the answer close the last one.
+    t.puts(words("It is built."), 0);
+    assert!(t.s.all(".told-says").is_empty(), "{}", t.s.text());
+    assert_eq!(t.steps().len(), 2, "the work stays as it stood");
 }
 
 /// One that somebody opened goes on under them, at its end as in a terminal. Who went up in it stays where they read.
@@ -239,23 +286,29 @@ fn what_an_opened_step_prints_goes_on_at_its_end_until_somebody_goes_up_in_it() 
     assert_eq!(stands(&t).0, 200.0, "who reads further up stays there");
 }
 
-/// "A change shows the lines it changes, three at most and then how many more", long enough to read them and no longer.
+/// "A change shows its lines as they are written" (#730): five at the most and then how many more.
 #[test]
-fn a_change_shows_the_lines_that_it_changes_for_a_moment() {
+fn a_change_shows_the_lines_that_it_changes() {
     let mut t = Told::new();
-    let changes = Some(Changes { files: 1, added: 3, removed: 2 });
-    let out = "@@ Line 24\n for\n-old one\n-old two\n+new one\n+new two\n+new three\n".to_owned();
-    let (id, n) = (ItemId::new(), t.n + 1);
-    t.n += 1;
-    t.hears(id, n, Body::Call(Call { changes, out, ..call(Tool::Write, "src/till.ts", CallState::Done, "") }), 0);
-    t.s.run(200.0);
+    let changes = Some(Changes { files: 1, added: 5, removed: 2 });
+    let new = ["one", "two", "three", "four", "five"].map(|it| format!("+new {it}\n")).concat();
+    let out = format!("@@ Line 24\n for\n-old one\n-old two\n{new}");
+    t.puts(Body::Call(Call { changes, out, ..call(Tool::Write, "src/till.ts", CallState::Done, "") }), 0);
     assert_eq!(
         (t.s.each(".told-says pre"), t.s.says(".told-says p")),
-        (["old one", "old two", "new one"].map(String::from).to_vec(), "2 more lines".into(),)
+        (["old one", "old two", "new one", "new two", "new three"].map(String::from).to_vec(), "2 more lines".into(),)
     );
-    assert_eq!((t.s.all(".told-says .told-less").len(), t.s.all(".told-says .told-more").len()), (2, 1));
-    t.s.run(1_000.0);
-    assert!(t.s.all(".told-says").is_empty());
+    assert_eq!((t.s.all(".told-says .told-less").len(), t.s.all(".told-says .told-more").len()), (2, 3));
+}
+
+/// "A search shows its first hits" (#730).
+#[test]
+fn a_search_shows_its_first_hits() {
+    let mut t = Told::new();
+    let out = (1..=9).map(|n| format!("src/part-{n}.ts:12: round\n")).collect();
+    t.does(Call { out, ..call(Tool::Search, "round", CallState::Done, "9 matches") });
+    let hits = t.s.each(".told-says pre");
+    assert_eq!((hits.len(), &*hits[0]), (5, "src/part-1.ts:12: round"));
 }
 
 /// "No step opens while it runs."
@@ -264,7 +317,7 @@ fn a_step_opens_while_it_runs_and_stays_open_whatever_comes() {
     let mut t = Told::new();
     t.does(read("src/till.ts"));
     let (id, n) = t.does(Call { out: "one 1 passed\n".into(), ..runs("npm test") });
-    let open = |t: &Told| t.s.each(".told-live .told-came");
+    let open = |t: &Told| t.s.each(".told-now .told-came");
     assert!(open(&t).is_empty());
     let line = t.s.window.ui.query_all_in(t.step("Running the tests"), "button").unwrap()[0];
     t.s.press_with(line, stencil_ui::PointerButton::Primary);
@@ -297,20 +350,83 @@ fn no_place_waits_for_steps_that_have_not_come() {
     for n in 1..=3 {
         t.does(read(&format!("src/part-{n}.ts")));
         t.s.run(600.0);
-        let high = t.s.rect(t.s.one(".told-live"))[3];
-        assert!((high - 28.0 * n as f32).abs() < 0.6, "{n} steps are {high} high");
+        let (first, last) = (t.steps()[0], t.steps()[n - 1]);
+        let (from, to) = (t.s.rect(first), t.s.rect(last));
+        let high = to[1] + to[3] - from[1];
+        assert!((high - 30.0 * n as f32).abs() < 0.6, "{n} steps are {high} high");
     }
 }
 
-/// Of a turn with many steps the newest stand there, and one line has all before them.
+/// "Nothing folds while the turn runs. Forty steps are forty lines" (#730), and what is not in sight costs nothing: of four hundred
+/// only those near what one sees are built.
 #[test]
-fn the_newest_five_steps_stand_there_and_one_line_has_the_rest() {
+fn every_step_stands_there_and_only_those_in_sight_are_built() {
     let mut t = Told::new();
     for n in 1..=9 {
         t.does(read(&format!("src/part-{n}.ts")));
     }
-    t.s.run(600.0);
-    assert_eq!((t.steps().len(), t.s.says(".told-quiet")), (5, "Read 4 files".into()), "{}", t.s.text());
+    assert_eq!((t.steps().len(), t.s.all(".told-quiet").len()), (9, 0), "{}", t.s.text());
+    let had = t.s.window.nova.desk.rows(thing(&t.s));
+    for n in 10..=400 {
+        t.n += 1;
+        t.hears(ItemId::new(), t.n, Body::Call(read(&format!("src/part-{n}.ts"))), 5_000);
+    }
+    t.s.run(1_200.0);
+    assert_eq!(t.s.window.nova.desk.rows(thing(&t.s)), had + 391);
+    assert!(t.steps().len() < 90, "{} are built", t.steps().len());
+    assert!(t.s.text().contains("part-400.ts"), "one sees the newest");
+}
+
+/// "Thoughts stream whole, quiet and grey, in their place between the steps" (#730). One that is over stays to the dot, and a long
+/// one goes to six lines and "more", with nothing that stands above it coming down.
+#[test]
+fn a_thought_streams_in_its_place_and_stays_there() {
+    for long in [false, true] {
+        let mut t = Told::new();
+        for n in 0..30 {
+            t.puts(words(&format!("Part {n} is right.")), 9_000);
+        }
+        t.does(read("src/till.ts"));
+        let text =
+            if long { "The rows come twice, so somebody asks twice. ".repeat(30) } else { "Who asks twice?".into() };
+        t.n += 1;
+        let (id, n) = (ItemId::new(), t.n);
+        for part in 1..=5 {
+            let some = text[..text.len() * part / 5].to_owned();
+            t.says(id, n, Body::Thought { text: some, took: None }, 0);
+        }
+        // Its words come at the pace of one who reads along.
+        t.s.run(4_000.0);
+        let node = t.s.one(".told-thought");
+        let was = t.s.rect(node);
+        assert!(!long || was[3] > 7.0 * 22.0, "all of it while it comes: {was:?}");
+        let step = t.step("till.ts");
+        let mut above = t.s.rect(step)[1];
+        t.hears(id, n, Body::Thought { text: text.clone(), took: Some(4_000) }, 0);
+        for _ in 0..80 {
+            t.s.run(8.0);
+            let now = t.s.rect(step)[1];
+            assert!(now <= above + 0.6, "long {long}: what stands above came down from {above} to {now}");
+            above = now;
+            if !long {
+                let now = t.s.rect(t.s.one(".told-thought"));
+                assert!(was.iter().zip(now).all(|(a, b)| (a - b).abs() < 0.6), "{was:?} {now:?}");
+            }
+        }
+        let high = t.s.rect(t.s.one(".told-thinks"))[3];
+        assert_eq!(t.s.all(".told-thought.long").len(), usize::from(long));
+        if !long {
+            continue;
+        }
+        assert!((high - 132.0).abs() < 1.0, "six lines: {high}");
+        t.s.press(".told-thought");
+        t.s.run(600.0);
+        let open = t.s.rect(t.s.one(".told-thinks"))[3];
+        assert!(open > 7.0 * 22.0, "a press shows all of it: {open}");
+        t.s.press(".told-thought");
+        t.s.run(600.0);
+        assert!((t.s.rect(t.s.one(".told-thinks"))[3] - 132.0).abs() < 1.0);
+    }
 }
 
 /// "At work" stood over the box, and not what it did.

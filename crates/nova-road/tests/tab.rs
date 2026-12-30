@@ -1928,7 +1928,7 @@ async fn on_the_phone_a_message_in_the_middle_of_steps_is_one_row_beside_them() 
     let rows = sees(&mut phone);
     let lines = rows.iter().filter(|it| it["line"].is_string()).count();
     // All five steps stand there one by one, so no line has some of them (#730).
-    assert_eq!((lines, rows.iter().filter(|it| it["now"].is_array()).count()), (0, 1), "{rows:?}");
+    assert_eq!((lines, rows.iter().filter(|it| it["verb"].is_string()).count()), (0, 5), "{rows:?}");
     hears(&mut phone, 901, over);
     phone.desk.stand(thing, u64::MAX);
     let rows = sees(&mut phone);

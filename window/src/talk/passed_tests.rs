@@ -125,7 +125,6 @@ fn many_messages_of_others_are_one_row_each_and_the_work_goes_on_as_one() {
     let had = rows(&s);
     hears_in(&mut s, here, all.clone());
     assert_eq!(rows(&s), had + 1, "one row for the one that has none yet: {}", s.text());
-    s.window.nova.act(|d| d.stand(here, u64::MAX));
     let says = s.text();
     assert!(!says.contains("shortened its memory"), "{says}");
     assert!(!says.contains("resolveAuth") && !says.contains(r"\b"), "a raw pattern: {says}");
@@ -147,6 +146,7 @@ fn many_messages_of_others_are_one_row_each_and_the_work_goes_on_as_one() {
 fn a_press_shows_all_messages_and_another_goes_to_that_talk() {
     let (mut s, helper, other) = three();
     let here = thing(&s);
+    s.window.ui.set_viewport(1440.0, 4_000.0, 1.0);
     hears_in(&mut s, here, busy_turn(helper, other));
     let many = s.one(".row-hops .hop-many");
     s.press_with(many, PointerButton::Primary);
@@ -173,6 +173,7 @@ fn all_of_theirs_are_one_press_away_and_each_that_waits_can_be_cancelled() {
         }
         all.push(one);
     }
+    s.window.ui.set_viewport(1440.0, 4_000.0, 1.0);
     hears_in(&mut s, here, all);
     assert!(s.all(".row-hops .hop-all").is_empty(), "which of them it would cancel nobody could tell");
     s.press(".row-hops .hop-many");
@@ -274,16 +275,19 @@ fn a_message_in_the_middle_of_steps_moves_what_is_under_it_once() {
     puts(&mut s, all.clone(), 60);
     s.run(900.0);
     assert_eq!(s.all(".sets-out").len(), 1);
-    let had = s.rect(s.one(".row-live"))[1];
+    let steps = s.all(".row-live").len();
+    let last = |s: &mut Screen| s.rect(*s.all(".row-live").last().unwrap())[1];
+    let had = last(&mut s);
     let mut more = all;
     more.push(from(other, SAYS[1]));
     more.push(from(helper, SAYS[2]));
     puts(&mut s, more, 61);
     s.until("both rows", |s| s.all(".row-hops").len() == 2);
     assert_eq!(s.all(".sets-out").len(), 1, "its sentence looks another way");
-    let first = s.rect(s.one(".row-live"))[1];
+    assert_eq!(s.all(".row-live").len(), steps);
+    let first = last(&mut s);
     s.run(900.0);
-    let then = s.rect(s.one(".row-live"))[1];
+    let then = last(&mut s);
     assert!(then > had && (then - first).abs() < 0.6, "from {had} to {first} and then to {then}");
 }
 
@@ -306,7 +310,8 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
             let of = |s: &mut Screen, what: &str| {
                 s.all(what).into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.5).collect::<Vec<_>>()
             };
-            let (hops, work) = (of(&mut s, ".row-hops .work-head"), of(&mut s, ".told-quiet"));
+            let (hops, work) =
+                (of(&mut s, ".row-hops .work-head"), of(&mut s, if over { ".told-quiet" } else { ".told-does" }));
             assert!(hops.len() == 2 && !work.is_empty(), "{wide}: {}", s.text());
             let (left, right) = (hops[0][0], hops[0][0] + hops[0][2]);
             let same = |it: &[f32; 4]| (it[0] - left).abs() < 0.6 && (it[0] + it[2] - right).abs() < 0.6;
@@ -317,8 +322,8 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
                 many.len() == 2 && many.iter().all(|it| (it[0] + it[2] - right).abs() < 0.6),
                 "{wide}: {many:?} and {right}"
             );
-            let failed = of(&mut s, ".told-live .told-wrong");
-            assert_eq!(failed.is_empty(), over, "the step that failed is one of the newest");
+            let failed = of(&mut s, ".told-now .told-wrong");
+            assert_eq!(failed.is_empty(), over, "the step that failed says so in its line");
             assert!(failed.iter().all(|it| (it[0] + it[2] - right).abs() < 0.6), "{wide}: {failed:?} and {right}");
             let says = of(&mut s, ".row-hops .hop-line");
             assert!(says.iter().all(|it| it[2] > 60.0), "{wide}: nothing of its words is left: {says:?}");

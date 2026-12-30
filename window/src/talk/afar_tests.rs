@@ -464,17 +464,19 @@ fn as_a_tab_it_goes_on_through_the_turn() {
     assert_eq!(a.s.window.nova.desk.tabs().len(), tabs);
 }
 
-/// While it works what it reads is only words, so nobody asks for a picture. They are asked for once it is said.
+/// "What runs shows live under its line: a page or a picture a small picture" (LEAD, 30 December, #730). So each that it reads is
+/// asked for while it works, once, and not again when the turn is over.
 #[test]
-fn nothing_is_asked_for_until_the_pictures_have_a_place() {
+fn each_picture_it_reads_is_asked_for_once_and_stands_under_its_step() {
     let mut a = of(1, false, false);
     a.reads(2);
     a.s.run(300.0);
     assert_eq!(a.s.each(".told-now:not(.bye)").len(), 4, "{}", a.s.text());
-    assert!(far::asked(&a.s.window.nova).is_empty() && a.s.all(".seen-stage").is_empty());
-    a.ends();
     assert_eq!(a.gives_all().0, 2);
     a.s.until("both are tiny", |s| drawn(s, ".read-tiny .seen-stage") == 2);
+    a.ends();
+    a.s.until("both are tiny", |s| drawn(s, ".read-tiny .seen-stage") == 2);
+    assert_eq!(a.gives_all().0, 0, "they are here");
 }
 
 /// Its engine leaves the pictures out of what a guest gets. If one came all the same, nobody asks for it.

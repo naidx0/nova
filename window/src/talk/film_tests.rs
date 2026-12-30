@@ -3,7 +3,7 @@
 //!
 //! `NOVA_PICTURES=<folder>` and `film_of_a_turn --ignored`, which needs `ffmpeg`, or `numbers_of_a_turn` without the film.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -71,6 +71,8 @@ struct Reel {
     rev: u64,
     n: u64,
     all: VecDeque<(f64, String, Down)>,
+    /// When each item began.
+    began: HashMap<ItemId, Ms>,
     /// What the person presses, and when.
     presses: VecDeque<(f64, &'static str)>,
 }
@@ -93,7 +95,8 @@ impl Reel {
 
     fn item(&mut self, what: &str, id: ItemId, n: u64, body: Body) {
         self.rev += 1;
-        let at = self.wall + self.at as Ms;
+        // An engine sends the time at which it began, however much more it says.
+        let at = *self.began.entry(id).or_insert(self.wall + self.at as Ms);
         let items = vec![Item { id, thing: self.thing.id, n, rev: self.rev, at, run: None, stands: None, body }];
         self.says(what, Down::Items { thing: self.thing.id, rev: self.rev, items, older: None, anew: false });
     }
@@ -246,8 +249,16 @@ fn begins(s: &mut Screen) -> Reel {
     s.run(400.0);
     let mut it = s.window.nova.desk.thing(thing).unwrap().clone();
     it.name = "Receipt one cent off".into();
-    let mut reel =
-        Reel { at: 300.0, wall, rev: it.rev + 1000, thing: it, n: 4, all: VecDeque::new(), presses: VecDeque::new() };
+    let mut reel = Reel {
+        at: 300.0,
+        wall,
+        rev: it.rev + 1000,
+        thing: it,
+        n: 4,
+        all: VecDeque::new(),
+        began: HashMap::new(),
+        presses: VecDeque::new(),
+    };
     reel.works(Work::Think);
     reel.at += 900.0;
     reel
@@ -817,6 +828,80 @@ fn mends(s: &mut Screen, red: bool) -> Reel {
     reel
 }
 
+/// "The turn as a test that holds the order and the place of every row from its first picture to the end of the turn, and that no
+/// row ever goes over another one" (LEAD, 30 December, #730). A thought, a search, a file, tests that fail, the change, tests that
+/// pass, an answer. Each row stands from its first picture on, in the order in which they came, under the one before it, and what
+/// stands above the open place only goes up with the page.
+#[test]
+fn every_row_of_a_turn_keeps_its_place_from_its_first_picture_to_the_end() {
+    for wide in [620.0, 1440.0] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.window.rate.screen = 60.0;
+        let mut reel = mends(&mut s, false);
+        s.until("the talk stands", |s| s.says(".answer").contains("day 8"));
+        s.run(1500.0);
+        let thing = reel.thing.id;
+        let (from, ends) = (s.now, reel.at + 1000.0);
+        let list = s.one(".talk-rows");
+        let mut stood: Vec<(nova_desk::RowId, f32, f32)> = vec![];
+        let mut ids: Vec<nova_desk::RowId> = vec![];
+        for n in 0..(ends * 0.06) as usize {
+            let at = n as f64 * 1000.0 / 60.0;
+            WALL.set(Some(reel.wall + at as Ms));
+            let mut now = vec![];
+            while reel.all.front().is_some_and(|it| it.0 <= at) {
+                now.push(reel.all.pop_front().unwrap().2);
+            }
+            if !now.is_empty() {
+                s.window.nova.hear(nova_desk::HERE, now);
+                s.pictures.invalidate();
+            }
+            s.frame_at(from + at + 1.0);
+            let all: Vec<_> = s.window.nova.desk.row_ids(thing).map(|it| it.0).collect();
+            assert!(all.starts_with(&ids), "{wide}, {at:.0} ms: a row went or came between others: {ids:?} {all:?}");
+            ids = all;
+            let nodes = s.window.ui.children(list).to_vec();
+            let row = |node| Some((super::rows::line_of(&s.window.ui, node)?.0, node));
+            let nodes: Vec<_> = nodes.into_iter().filter_map(row).collect();
+            let mut rows: Vec<_> = nodes
+                .into_iter()
+                .filter_map(|(id, node)| {
+                    let it = s.window.ui.rect_now(node).raw();
+                    Some((ids.iter().position(|one| *one == id)?, id, it.y, it.h))
+                })
+                .collect();
+            rows.sort_by_key(|it| it.0);
+            for two in rows.windows(2) {
+                assert!(
+                    two[0].2 + two[0].3 <= two[1].2 + 1.0,
+                    "{wide}, {at:.0} ms: a row lies over the next one: {two:?}\n{}",
+                    s.text()
+                );
+            }
+            // What stands there goes up by as much as all over it, and never comes down.
+            let ways: Vec<_> = rows
+                .iter()
+                .filter_map(|it| stood.iter().find(|old| old.0 == it.1).map(|old| (it.0, it.2 - old.1)))
+                .collect();
+            for (row, by) in &ways {
+                assert!(*by <= 0.6, "{wide}, {at:.0} ms: row {row} came down by {by}: {ways:?}");
+            }
+            stood = rows.into_iter().map(|it| (it.1, it.2, it.3)).collect();
+        }
+        WALL.set(None);
+        assert!(reel.all.is_empty());
+        let says = s.each(".told-what").join(", ");
+        let twice = says.matches("tests of the receipt").count();
+        assert_eq!((twice, s.each(".told-wrong")), (2, vec!["1 failed".to_owned()]), "each run is a row: {says}");
+        assert!(s.says(".told-end").starts_with("Done in"), "{}", s.text());
+        // The person goes on: all of it goes into its line, and nothing over that line moves down for it.
+        super::looks(&mut s.window.nova, thing, None);
+        s.run(1000.0);
+        assert_eq!((s.all(".told-now").len(), s.all(".row-fold").len()), (0, 1), "{}", s.text());
+    }
+}
+
 /// The moments of a step, as `photos_of_a_turn` has those of a turn: it prints, it failed, what it changes, it is right, and
 /// the end of a turn whose tests pass and of one whose tests fail. `NOVA_PICTURES=<folder>`.
 #[test]
@@ -841,7 +926,7 @@ fn photos_of_a_step() {
             ("turn ends", 1, 1500.0, "5-over"),
         ];
         let (from, ends) = (s.now, reel.at + 1000.0);
-        let (mut seen, mut due) = (std::collections::HashMap::<&str, usize>::new(), vec![]);
+        let (mut seen, mut due) = (HashMap::<&str, usize>::new(), vec![]);
         for n in 0..(ends * 0.06) as usize {
             let at = n as f64 * 1000.0 / 60.0;
             WALL.set(Some(reel.wall + at as Ms));

@@ -137,7 +137,7 @@ fn walk(agent: &str) {
         let works = s.window.nova.desk.at_work(it).map_or_else(String::new, |it| it.1);
         let lines: Vec<_> = s
             .all(
-                ".talk-scroll .row-answer p, .talk-scroll :is(.work-line, .told-quiet, .told-now:not(.bye)), .talk-scroll .thinks-row:not(.bye) .thinks-now, .talk-scroll .row-said",
+                ".talk-scroll .row-answer p, .talk-scroll :is(.work-line, .told-quiet, .told-now:not(.bye)), .talk-scroll .told-thinks, .talk-scroll .row-said",
             )
             .into_iter()
             .map(|it| (s.window.ui.text_content(it), s.rect(it)[1]))
@@ -197,19 +197,19 @@ fn keeps_the_rules(agent: &str, thinks: bool) {
         let now = s.window.nova.desk.thinks(it).map(|it| it.id);
         newest = now.map(|id| newest.filter(|was: &(_, Instant)| was.0 == id).unwrap_or((id, Instant::now())));
         longest = longest.max(newest.map_or(Duration::ZERO, |it| it.1.elapsed()));
-        let open = s.all(".thinks-row:not(.bye) .thinks-now");
+        let open = s.all(".told-thought.live");
         let works = s.says(".talk-says");
         if let [open] = open[..] {
             opened += 1;
             let y = s.rect(open)[1];
             let below: Vec<_> = s.all(".talk-rows .talk-row").into_iter().filter(|it| s.rect(*it)[1] > y).collect();
-            assert!(below.is_empty(), "{agent}: a thought stands over something newer: {}", s.text());
+            assert!(below.is_empty(), "{agent}: a thought that comes stands over something newer: {}", s.text());
             assert!(
                 !works.starts_with("Running") && !works.starts_with("Waits for Who"),
                 "{agent}: open beside {works}"
             );
             let grey = colour(&s, open);
-            for head in s.all(".thinks-row:not(.bye) .thinks-now strong") {
+            for head in s.all(".told-thought strong") {
                 assert_eq!(colour(&s, head), grey, "{agent}: only what is said to the person is bright");
             }
         }
@@ -219,17 +219,18 @@ fn keeps_the_rules(agent: &str, thinks: bool) {
             .into_iter()
             .map(|it| (s.window.ui.text_content(it), s.rect(it)[1]))
             .collect();
-        assert!(fell(&stood, &lines).is_empty(), "{agent}: {:?}", fell(&stood, &lines));
+        assert!(fell(&stood, &lines).is_empty(), "{agent}: {:?}: {stood:?} {lines:?}", fell(&stood, &lines));
         stood = lines;
         assert!(!s.says(".over-signs").contains("done"), "{agent}: {}", s.says(".over-signs"));
         std::thread::sleep(Duration::from_millis(4));
     }
     s.run(400.0);
-    let long = longest > Duration::from_millis(650);
-    assert!(if opened > 0 { long } else { !thinks }, "{agent}: {opened} times open, {longest:?} at the most");
-    // Steps came after each of its thoughts, so none has a line of its own.
-    let own = s.all(".row-work").into_iter().filter(|it| super::rows::is_thought(&s.window.ui, *it)).count();
-    assert_eq!(own, 0, "{agent}: {:?}", s.each(".work-line"));
+    // "Thoughts stream in their place" (#730), also one that is over in a moment. Until then only a long one opened.
+    assert!(opened > 0 || !thinks, "{agent}: {opened} times open, {longest:?} at the most");
+    // "Every step stays. Thoughts stand in their place between the steps" (#730), and nothing of it folds at the end.
+    let own = s.all(".told-thought:not(.no-words)").len();
+    assert!((own > 0) == (opened > 0) && s.all(".took").is_empty(), "{agent}: {own} thoughts, {opened} times open");
+    super::tests::later(&mut s);
     super::tests::opens_work(&mut s);
     for line in s.all(".talk-rows :is(.work-line, .told-quiet)") {
         let opens = s.window.ui.attr(line, "aria-expanded").is_some();

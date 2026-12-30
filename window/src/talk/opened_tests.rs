@@ -232,22 +232,19 @@ fn no_command_stands_there_as_it_was_typed_until_one_opens_its_line() {
         }
         s.run(900.0);
         assert_eq!(raw(&s, &all), [""; 0], "after {n} steps");
-        let mut now: Vec<_> =
-            s.all(".told-now:not(.bye) .told-what").iter().map(|it| s.window.ui.text_content(*it)).collect();
-        let many = now.len();
-        now.sort();
-        now.dedup();
-        assert_eq!((now.len(), many <= 5), (many, true), "after {n} steps two lines say the same: {now:?}");
+        // "Each call is a row of its own" (LEAD, 30 December, #730). Until then the five newest stood there, and none twice.
+        let calls = all.iter().filter(|it| matches!(it, Body::Call(_))).count();
+        assert_eq!(s.all(".told-now:not(.bye)").len(), calls, "after {n} steps: {:?}", s.each(".told-what"));
     }
     // What it says and what it does begin at one edge.
     let left = |s: &mut Screen, what: &str| s.all(what).into_iter().map(|it| s.rect(it)[0]).collect::<Vec<_>>();
-    let edge = left(&mut s, ".told-quiet")[0];
+    let edge = left(&mut s, ".told-now")[0];
     let says = left(&mut s, ".sets-out .answer");
     assert!(!says.is_empty() && says.iter().all(|it| (it - edge).abs() < 0.5), "{says:?} beside {edge}");
     // The scan finds one where it is.
-    let one = s.all(".told-quiet").pop().expect("a line for all else");
-    s.press_with(one, PointerButton::Primary);
-    s.run(400.0);
+    let mut s = Screen::new();
+    over(&mut s);
+    super::tests::opens_work(&mut s);
     assert!(!s.all(".told-step").is_empty());
 }
 
@@ -317,7 +314,7 @@ fn a_turn_that_failed_is_red_when_it_is_shut_and_has_one_cross() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(860.0, 900.0, 1.0);
     hears(&mut s, a_turn_that_failed());
-    s.until("it is shut", |s| !s.all(".took").is_empty());
+    super::tests::later(&mut s);
     s.run(600.0);
     assert_eq!(s.each(".told-quiet"), ["Ran the tests2 failed"], "{}", s.text());
     let red = |s: &Screen, it| s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
@@ -354,7 +351,7 @@ fn the_figures_of_an_opened_turn_end_at_one_edge() {
 fn pictures_of_work_that_failed() {
     let mut s = Screen::new();
     hears(&mut s, a_turn_that_failed());
-    s.until("it is shut", |s| !s.all(".took").is_empty());
+    super::tests::later(&mut s);
     for name in ["failed-shut", "failed-over", "failed-steps"] {
         match name {
             "failed-over" => s.press(".took"),

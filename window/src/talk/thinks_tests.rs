@@ -3,7 +3,7 @@
 use nova_desk::Round;
 use stencil_ui::PointerButton;
 
-use super::tests::{opens_work, thing};
+use super::tests::{later, opens_work, thing};
 use crate::tests::Screen;
 
 /// Two thoughts with work between them, as Claude and Codex send theirs: word by word, and with a bold first line.
@@ -27,17 +27,16 @@ fn in_time(s: &mut Screen, what: &str, so: impl Fn(&Screen) -> bool) {
 fn a_thought_reads_like_an_answer() {
     let mut s = Screen::new();
     s.say(&format!("{}\nhold\nread b.ts", TURN.lines().next().unwrap()));
-    s.until("all of it", |s| s.says(".thinks-now").contains("page that shows them"));
-    let says = s.says(".thinks-now");
+    s.until("all of it", |s| s.says(".told-thought.live").contains("page that shows them"));
+    let says = s.says(".told-thinks");
     assert!(!says.contains(['`', '*']), "raw marks: {says}");
-    assert!(s.says(".thinks-now .link-to").contains("orders.ts"), "a file is a link: {says}");
+    assert!(s.says(".told-thinks .link-to").contains("orders.ts"), "a file is a link: {says}");
     std::fs::write(s.folder().join("go"), "").unwrap();
-    s.until("it is over", |s| ends(s) && !s.all(".took").is_empty());
+    s.until("it is over", ends);
+    later(&mut s);
     opens_work(&mut s);
     assert!(s.says(".told-thought").starts_with("The rows come twice"), "its line says what it was about");
-    s.press(".told-thought");
-    s.run(300.0);
-    let whole = s.says(".told-thought");
+    let whole = s.says(".told-thinks");
     assert!(whole.contains("page that shows them") && !whole.contains(['`', '*']), "raw marks: {whole}");
     assert!(s.says(".told-thought .link-to").contains("orders.ts"));
 }
@@ -49,9 +48,8 @@ fn a_thought_that_stands_alone_has_no_sign() {
     s.say("think The rows come twice.\nsay I look at the reader.\nwait");
     s.until("what it says", |s| s.says(".row-answer").contains("the reader"));
     s.run(500.0);
-    let own = s.all(".row-work").into_iter().filter(|it| super::rows::is_thought(&s.window.ui, *it)).count();
-    assert_eq!(own, 1, "{}", s.text());
-    assert!(s.all(".row-work .work-line > .ico").is_empty(), "{}", s.text());
+    assert_eq!(s.each(".told-thinks"), ["The rows come twice."], "{}", s.text());
+    assert!(s.all(".told-thought .ico, .row-work .work-line > .ico").is_empty(), "{}", s.text());
 }
 
 /// Told by a person, 27 December: they asked something while it worked, and the answer stood grey among its thoughts.
@@ -60,20 +58,25 @@ fn a_thought_that_stands_alone_has_no_sign() {
 fn what_it_says_between_two_steps_reads_like_an_answer() {
     let mut s = Screen::new();
     s.say("think They ask what we do, so I say it first.\nnotes We work on the **till**, and `src/till/orders.ts` is next.\nread src/till/orders.ts\nthink Where are the prices?\nhold\nsay All of it is done.");
-    s.until("the next thought", |s| s.says(".thinks-now").contains("Where are the prices"));
+    s.until("the next thought", |s| s.says(".told-thought.live").contains("Where are the prices"));
     s.run(300.0);
     let said = s.says(".row-answer");
     assert_eq!(said, "We work on the till, and src/till/orders.ts is next.");
-    let grey = s.says(".thinks-now");
-    assert!(!grey.contains("We work on") && !grey.contains("They ask"), "{grey}");
+    let grey = s.each(".told-thinks");
+    assert_eq!(
+        grey,
+        ["They ask what we do, so I say it first.", "Where are the prices?"],
+        "each stands where it was thought"
+    );
     let colour =
         |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
-    let (bright, dim) = (colour(&s, ".row-answer p"), colour(&s, ".thinks-now"));
+    let (bright, dim) = (colour(&s, ".row-answer p"), colour(&s, ".told-thought.live"));
     assert_ne!(bright, dim);
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it is over", ends);
-    // Its work goes into one line when the turn is over. In there it is the name of what came under it.
-    s.until("its last words", |s| s.each(".answer") == ["All of it is done."] && !s.all(".took").is_empty());
+    // Its work goes into one line when one comes back later. In there it is the name of what came under it.
+    later(&mut s);
+    assert_eq!(s.each(".answer"), ["All of it is done."]);
     assert_ne!(colour(&s, ".row-answer p"), dim, "nothing that is said to a person is grey");
     opens_work(&mut s);
     assert_eq!(
@@ -96,7 +99,7 @@ fn pictures_of_what_it_says_between_two_steps() {
         assert!(s.window.nova.act(|d| d.set("frame", dark)) || dark == "night");
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
         s.say(&format!("{steps}{answer}hold\nsay An order is counted once now, and all 16 tests pass."));
-        s.until("the thought behind it", |s| s.says(".thinks-now").contains("nobody has set"));
+        s.until("the thought behind it", |s| s.says(".told-thought.live").contains("nobody has set"));
         let sizes = [(1440.0, 900.0), (860.0, 900.0), (480.0, 800.0)];
         s.shots(&format!("notes-{dark}-now"), &sizes, 500.0);
         std::fs::write(s.folder().join("go"), "").unwrap();
@@ -111,17 +114,18 @@ fn pictures_of_what_it_says_between_two_steps() {
     }
 }
 
-/// It stands where the answer will, three lines high at the most, and goes when something newer comes. Nothing over it comes
-/// down when a thought ends, a step begins, the next thought comes or the answer starts.
+/// "Thoughts stream whole, quiet and grey, in their place between the steps" (LEAD, #730): each where it came, and there it stays
+/// when something newer comes. Nothing over it comes down when a thought ends, a step begins, the next thought comes or the answer
+/// starts.
 #[test]
-fn thoughts_stream_in_one_place_and_move_nothing() {
+fn thoughts_stream_where_they_came_and_move_nothing() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1000.0, 520.0, 1.0);
     let before = "say One.\nread a.ts\nsay Two.\nread b.ts\nsay Three.\nread c.ts\nsay Four.\nread d.ts\nsay Five.\n";
     s.say(&format!("{before}{TURN}"));
-    in_time(&mut s, "a thought", |s| !s.all(".thinks-now").is_empty());
+    in_time(&mut s, "a thought", |s| !s.all(".told-thought").is_empty());
     let four = s.all(".row-answer").into_iter().find(|it| s.window.ui.text_content(*it).contains("Four.")).unwrap();
-    let (mut stood, mut high) = (f32::INFINITY, 0.0_f32);
+    let mut stood = f32::INFINITY;
     let (mut saw, mut came) = (vec![], vec![]);
     let (from, start) = (std::time::Instant::now(), s.now);
     while !ends(&s) || s.says(".row-answer:last-child").is_empty() {
@@ -137,80 +141,65 @@ fn thoughts_stream_in_one_place_and_move_nothing() {
             .collect();
         came.push((y - stood, s.says(".talk-now"), rows));
         stood = y;
-        let place = s.all(".thinks-row:not(.bye) .thinks-now");
-        assert!(place.len() < 2, "two places");
-        if place.is_empty() {
-            high = 0.0;
-        }
-        if let [place] = place[..] {
-            let now = s.rect(place)[3];
-            assert!(now >= high - 0.6, "it got lower while one reads: {high} to {now}");
-            assert!(now <= 2.0 * 22.0 + 20.0, "more than two lines: {now}");
-            high = now;
-            let says = s.says(".thinks-words:not(.bye)");
-            for it in ["The rows come", "Asking once is enough"] {
-                if says.contains(it) && saw.last() != Some(&it) {
-                    saw.push(it);
-                }
+        assert!(s.all(".told-thought.live").len() < 2, "two at once");
+        let says = s.says(".told-thought.live");
+        for it in ["The rows come", "Asking once is enough"] {
+            if says.contains(it) && saw.last() != Some(&it) {
+                saw.push(it);
             }
         }
     }
     assert_eq!(saw, ["The rows come", "Asking once is enough"], "each thought was seen in its time");
     let down = came.iter().position(|it| it.0.is_finite() && it.0 > 0.6);
     assert!(down.is_none(), "what one reads came down: {:#?}", down.map(|at| &came[at.saturating_sub(1)..=at]));
-    s.run(300.0);
-    assert!(s.all(".thinks-now").is_empty(), "the answer has taken its place");
+    s.run(600.0);
+    let all = s.says(".talk-rows");
+    let mut at = 0;
+    for next in ["Five.", "The rows come", "orders.ts", "Asking once", "the tests", "The page asked twice"] {
+        let from = all[at..].find(next);
+        assert!(from.is_some(), "{next} stands where it came: {all}");
+        at += from.unwrap();
+    }
 }
 
-/// It goes up from its lower edge where it stood, and what comes under it goes up with that edge.
+/// "One that is over with more than six lines shows its first six and more" (#730). It goes there from its lower edge, and what
+/// comes under it goes along with that edge.
 #[test]
-fn what_is_over_rolls_up_and_the_words_under_it_follow() {
+fn what_is_over_goes_to_six_lines_and_the_words_under_it_follow() {
     for wide in [860.0, 1440.0] {
-        rolls_up_in(wide);
-    }
-}
-
-fn rolls_up_in(wide: f32) {
-    let mut s = Screen::new();
-    s.window.ui.set_viewport(wide, 760.0, 1.0);
-    let long = "It asks once more, and then again. ".repeat(12);
-    s.say(&format!("think {long}\nsleep 3000\nsay The list asks twice.\nhold\nread a.ts\nsay So it is."));
-    in_time(&mut s, "it is open", |s| s.all(".thinks-row").len() == 1);
-    s.run(300.0);
-    let place = s.one(".thinks-row");
-    let [x, y, _, h] = s.rect(place);
-    s.until("something newer", |s| !s.all(".thinks-row.bye").is_empty());
-    assert_eq!(s.all(".thinks-row:not(.bye)").len(), 0);
-    let goes = s.rect(place);
-    let line = s.rect(s.all(".row-work")[0]);
-    // The talk may have gone up by a bit already, with all that is in it.
-    assert!((goes[0] - x).abs() < 1.0 && (goes[1] - y).abs() < 4.0, "it goes from where it stood: {y} to {goes:?}");
-    assert!((goes[1] - line[1]).abs() < 1.0 && line[3] < 50.0, "its one line has its place: {goes:?}, {line:?}");
-    let words = s.one(".row-answer");
-    let mut stood = vec![s.rect(words)[1]];
-    for _ in 0..30 {
-        s.run(8.0);
-        stood.push(s.rect(words)[1]);
-        if s.window.ui.is_attached(place) {
-            let (goes, line) = (s.rect(place), s.rect(s.all(".row-work")[0]));
-            assert!((goes[0] - x).abs() < 1.0 && (goes[1] - line[1]).abs() < 1.0, "it stays there: {goes:?}, {line:?}");
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(wide, 1100.0, 1.0);
+        let long = "It asks once more, and then again. ".repeat(40);
+        s.say(&format!("think {long}\nsleep 6000\nsay The list asks twice.\nhold\nread a.ts\nsay So it is."));
+        in_time(&mut s, "all of it", |s| s.says(".told-thinks").matches("then again").count() == 40);
+        s.run(300.0);
+        let place = s.one(".told-thinks");
+        let [x, y, _, high] = s.rect(place);
+        assert!(high > 7.0 * 22.0, "whole while it comes: {high}");
+        s.until("something newer", |s| s.all(".told-thought.live").is_empty());
+        let mut ways = vec![];
+        for _ in 0..60 {
+            s.run(8.0);
+            let now = s.rect(place);
+            assert!((now[0] - x).abs() < 0.6 && (now[1] - y).abs() < 0.6, "it stays where it stood: {y} to {now:?}");
+            let words = s.all(".row-answer").last().map(|it| s.rect(*it)[1]);
+            ways.push((now[1] + now[3], words));
         }
+        assert!((s.rect(place)[3] - 132.0).abs() < 1.0, "six lines: {:?}", s.rect(place));
+        assert!(ways.windows(2).filter(|it| it[0].0 - it[1].0 > 0.1).count() > 5, "on its way: {ways:?}");
+        assert!(ways.windows(2).all(|it| it[1].0 <= it[0].0 + 0.1), "never down: {ways:?}");
+        let off: Vec<_> = ways.iter().filter_map(|it| Some(it.1? - it.0)).collect();
+        assert!(off.len() > 20 && off.iter().all(|it| (it - off[off.len() - 1]).abs() < 1.5), "they follow: {off:?}");
+        // With the rest it goes into the line of its turn.
+        std::fs::write(s.folder().join("go"), "").unwrap();
+        s.until("it is over", ends);
+        s.run(300.0);
+        assert_eq!(s.all(".told-thought").len(), 1, "nothing folds at the end: {}", s.text());
+        later(&mut s);
+        assert!(s.all(".told-thought").is_empty(), "{}", s.text());
+        opens_work(&mut s);
+        assert!(s.says(".told-thought").contains("It asks once more"), "{}", s.text());
     }
-    let last = *stood.last().unwrap();
-    // Two lines give their place to one.
-    assert!(stood[0] > last + 10.0 && stood[0] < y + h + 6.0, "they follow its edge at {}: {stood:?}", y + h);
-    assert!(stood.windows(2).all(|it| it[1] <= it[0] + 0.1), "never down: {stood:?}");
-    // Its work comes under both, and what it thought goes in there.
-    std::fs::write(s.folder().join("go"), "").unwrap();
-    s.until("it is over", |s| ends(s) && !s.all(".took").is_empty());
-    s.run(300.0);
-    assert!(
-        s.all(".row-work").is_empty() && !s.says(".talk-row:not(.row-mine)").contains("It asks once more"),
-        "{}",
-        s.text()
-    );
-    opens_work(&mut s);
-    assert!(s.says(".told-thought").contains("It asks once more"), "{}", s.text());
 }
 
 /// The film of Codex, 28 December: "Ran  rg -n roundCents src  1 line" lost its colours, its gap and its figure when the
@@ -222,7 +211,7 @@ fn a_step_stays_to_the_dot_when_a_thought_goes_in() {
         s.window.ui.set_viewport(wide, 760.0, 1.0);
         let long = "It asks once more, and then again. ".repeat(6);
         s.say(&format!("ran rg -n roundCents src => 1 line\nsleep 400\nthink {long}\nsleep 1200\nhold\nrun npm test\nsleep 4000\nsay So it is."));
-        s.until("it is open", |s| s.all(".thinks-row").len() == 1);
+        s.until("it is open", |s| s.all(".told-thought").len() == 1);
         s.run(400.0);
         let looks = |s: &mut Screen| -> Vec<(String, [f32; 4], String)> {
             let line = s.all(".told-now:not(.bye)")[0];
@@ -242,7 +231,7 @@ fn a_step_stays_to_the_dot_when_a_thought_goes_in() {
             s.run(8.0);
         }
         std::fs::write(s.folder().join("go"), "").unwrap();
-        s.until("something newer", |s| s.says(".told-now:not(.bye)").contains("Running the tests"));
+        s.until("something newer", |s| s.all(".told-now:not(.bye)").len() == 2);
         // Only the newest is bright.
         let stands = |all: Vec<(String, [f32; 4], String)>| all.into_iter().map(|it| (it.0, it.1)).collect::<Vec<_>>();
         for _ in 0..40 {
@@ -250,52 +239,49 @@ fn a_step_stays_to_the_dot_when_a_thought_goes_in() {
             s.run(8.0);
         }
         // The line of its work opens into both.
-        s.until("it is over", |s| ends(s) && !s.all(".took").is_empty());
+        s.until("it is over", ends);
+        later(&mut s);
         opens_work(&mut s);
         assert!(s.says(".told-line").contains("rg -n roundCents src"), "{}", s.text());
         assert!(s.says(".told-thought").contains("It asks once more"), "{}", s.text());
     }
 }
 
-/// One that is over in less than that would only flicker. It is over with its words: steps leave it where it is.
+/// "Every step stays, and everything that happens streams" (#730): also one that is over in a moment stands where it came.
 #[test]
-fn a_short_thought_does_not_open() {
+fn a_short_thought_has_its_place_as_well() {
     let mut s = Screen::new();
     s.say(
         "think Where is it? In the list.\nsleep 250\nsay I look there.\nread a.ts, b.ts\nsleep 1200\nthink It is there. I take it.\nhold",
     );
-    // As much time passes in there as here: a clock that runs ahead makes the first one long.
-    let (mut opened, from, start) = (vec![], std::time::Instant::now(), s.now);
-    while opened.is_empty() {
-        assert!(s.keeps_time(from, start) < 20_000.0, "none: {}", s.text());
-        std::thread::sleep(std::time::Duration::from_millis(4));
-        opened = s.each(".thinks-now");
-    }
-    assert!(opened[0].contains("It is there"), "{opened:?}");
+    s.until("the second one", |s| s.says(".told-thought.live").contains("I take it."));
+    assert_eq!(s.each(".told-thinks"), ["Where is it? In the list.", "It is there. I take it."]);
 }
 
-/// What the person opened stays open when a step comes. Once it speaks it is in the line of its work.
+/// What the person opened stays open when a step comes, and when it speaks. It is in the line of its work once one comes back.
 #[test]
 fn a_thought_that_was_opened_stays_open() {
     let mut s = Screen::new();
-    let long = "It asks once more, and then again. ".repeat(20);
-    s.say(&format!("read 0.ts\nthink {long}The end.\nhold\nread a.ts, b.ts\nsleep 1500\nsay Good."));
-    s.until("it is open", |s| s.says(".thinks-now").contains("The end."));
-    s.run(300.0);
-    s.press(".thinks-now");
-    s.run(300.0);
-    std::fs::write(s.folder().join("go"), "").unwrap();
-    let high = s.rect(s.one(".thinks-now"))[3];
-    assert!(high > 100.0, "all of it: {high}");
-    s.until("something newer", |s| s.says(".told-now:not(.bye)").contains("b.ts"));
-    s.run(400.0);
-    assert!((s.rect(s.one(".thinks-now"))[3] - high).abs() < 0.6 && s.says(".thinks-now").contains("The end."));
-    s.until("its words", |s| s.says(".answer").contains("Good.") && !s.all(".took").is_empty());
-    s.run(400.0);
-    let whole = |s: &Screen| s.says(".talk-row:not(.row-mine)");
-    assert!(s.all(".thinks-now").is_empty() && !whole(&s).contains("The end."), "{}", whole(&s));
-    opens_work(&mut s);
+    let long = "It asks once more, and then again. ".repeat(40);
+    s.say(&format!("read 0.ts\nthink {long}The end.\nread a.ts\nhold\nread b.ts\nsleep 1500\nsay Good."));
+    s.until("it is over", |s| !s.all(".told-thought.long:not(.live)").is_empty() && s.all(".told-now").len() == 2);
+    s.run(500.0);
+    let high = |s: &mut Screen| s.rect(s.one(".told-thinks"))[3];
+    assert!((high(&mut s) - 132.0).abs() < 1.0, "six lines: {}", high(&mut s));
     s.press(".told-thought");
+    s.run(500.0);
+    let open = high(&mut s);
+    assert!(open > 7.0 * 22.0, "all of it: {open}");
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("something newer", |s| s.all(".told-now").len() == 3);
+    s.run(400.0);
+    assert!((high(&mut s) - open).abs() < 0.6);
+    s.until("its words", |s| s.says(".answer").contains("Good.") && ends(s));
+    s.run(400.0);
+    assert!((high(&mut s) - open).abs() < 0.6, "nothing folds at the end: {}", s.text());
+    later(&mut s);
+    assert!(s.all(".told-thought").is_empty(), "{}", s.text());
+    opens_work(&mut s);
     assert!(s.says(".told-thought").contains("The end."), "{}", s.text());
 }
 
@@ -307,7 +293,7 @@ fn a_thought_that_goes_moves_nothing_for_who_reads_further_up() {
     let before: String = (0..14).map(|n| format!("say Part {n} is right.\nread {n}.ts\n")).collect();
     let long = "It asks once more, and then again. ".repeat(12);
     s.say(&format!("{before}think {long}\nhold\nsay So.\nread a.ts, b.ts\nsleep 400\nsay All of it is done."));
-    s.until("it is open", |s| s.all(".thinks-row").len() == 1);
+    s.until("it is open", |s| s.all(".told-thought").len() == 1);
     s.run(600.0);
     s.wheel(".talk-scroll", -300.0);
     s.run(600.0);
@@ -330,15 +316,15 @@ fn a_thought_that_goes_moves_nothing_for_who_reads_further_up() {
 fn a_heading_comes_word_by_word_with_its_sign() {
     let mut s = Screen::new();
     s.say("think **Asking\nsleep 2000\nthink  once is enough**\nhold");
-    in_time(&mut s, "its first word", |s| s.says(".thinks-words") == "Asking");
-    assert!(!s.all(".thinks-now.has-words").is_empty() && !s.all(".thinks-words strong").is_empty());
-    assert!(s.all(".thinks-now .ico").is_empty(), "a thought has no sign");
-    s.until("all of it", |s| s.says(".thinks-words") == "Asking once is enough");
+    in_time(&mut s, "its first word", |s| s.says(".told-thinks") == "Asking");
+    assert!(s.all(".told-thought.no-words").is_empty() && !s.all(".told-thinks strong").is_empty());
+    assert!(s.all(".told-thought .ico").is_empty(), "a thought has no sign");
+    s.until("all of it", |s| s.says(".told-thinks") == "Asking once is enough");
     let mut s = Screen::new();
     s.say("think **\nhold");
     s.until("it thinks", |s| s.says(".talk-now").contains("Thinking"));
     s.run(300.0);
-    assert!(s.all(".thinks-now.has-words").is_empty(), "nothing to read yet: {}", s.text());
+    assert!(s.all(".told-thought:not(.no-words)").is_empty(), "nothing to read yet: {}", s.text());
 }
 
 /// A program that only says that it thinks has a word in the line over the box, and no empty place.
@@ -348,7 +334,7 @@ fn only_a_sign_has_no_place() {
     s.say("thinks\nhold");
     s.until("it says so", |s| s.says(".talk-now").contains("Thinking"));
     s.run(300.0);
-    assert!(s.all(".thinks-now").is_empty() && s.all(".work-line").is_empty(), "{}", s.text());
+    assert!(s.all(".told-thought").is_empty() && s.all(".work-line").is_empty(), "{}", s.text());
 }
 
 /// In whatever pieces a program sends a thought, and whatever stands before its first word: no picture has a place for it without
@@ -386,9 +372,9 @@ fn the_place_of_a_thought_opens_with_its_first_word() {
         let mut looks = |s: &mut Screen, so_far: &str| {
             for _ in 0..12 {
                 s.run(16.0);
-                for place in s.all(".thinks-now") {
-                    let (says, high) = (s.window.ui.text_content(place), s.rect(place)[3]);
-                    let sign = s.window.ui.has_class(place, "has-words");
+                for place in s.all(".told-thought") {
+                    let (says, high) = (s.says(".told-thinks"), s.rect(place)[3]);
+                    let sign = !s.window.ui.has_class(place, "no-words");
                     if (sign || high > 1.0) && !says.contains(char::is_alphanumeric) {
                         alone.push(format!("{so_far:?}: {high} high, its sign {sign}"));
                     }
@@ -415,22 +401,23 @@ fn the_place_of_a_thought_opens_with_its_first_word() {
     assert!(alone.is_empty(), "{}", alone.join("\n"));
 }
 
-/// A long one opens in its place on a press, and closes on the next.
+/// A long one that is over opens in its place on a press, and closes on the next.
 #[test]
 fn a_press_shows_all_of_a_thought() {
     let mut s = Screen::new();
-    let more = "It asks for them once more there, too. ".repeat(6);
-    s.say(&format!("{} {more}The end.\nhold", TURN.lines().next().unwrap()));
-    s.until("all of it", |s| s.says(".thinks-now").contains("The end."));
-    s.run(400.0);
-    let low = s.rect(s.one(".thinks-now"))[3];
-    s.press(".thinks-now");
-    s.run(400.0);
-    let open = s.rect(s.one(".thinks-now"))[3];
-    assert!(open > low + 20.0, "{low} to {open}");
-    s.press(".thinks-now");
-    s.run(400.0);
-    assert_eq!(s.rect(s.one(".thinks-now"))[3], low);
+    let more = "It asks for them once more there, too. ".repeat(20);
+    s.say(&format!("{} {more}The end.\nsay I look.\nhold", TURN.lines().next().unwrap()));
+    s.until("it is over", |s| !s.all(".told-thought.long:not(.live)").is_empty());
+    s.run(500.0);
+    let high = |s: &mut Screen| s.rect(s.one(".told-thinks"))[3];
+    let low = high(&mut s);
+    assert!(s.says(".told-rest") == "more" && (low - 132.0).abs() < 1.0, "{low}");
+    s.press(".told-thought");
+    s.run(500.0);
+    assert!(high(&mut s) > low + 20.0, "{low} to {}", high(&mut s));
+    s.press(".told-thought");
+    s.run(500.0);
+    assert_eq!(high(&mut s), low);
 }
 
 /// Over the box a long one goes along with its newest words, as what a command prints does.
@@ -441,7 +428,7 @@ fn the_glass_goes_along_with_a_long_thought() {
         "ponder One.\nsleep 1500\nthink {} The end.\nhold",
         "\\n\\nIt asks once more, and then again.".repeat(30)
     ));
-    s.until("a thought", |s| !s.all(".thinks-now").is_empty());
+    s.until("a thought", |s| !s.all(".told-thought").is_empty());
     s.press(".talk-runs");
     s.until("all of it", |s| s.says(".prints-out").contains("The end."));
     s.run(400.0);
@@ -458,16 +445,19 @@ fn long() -> String {
 /// The newest line of a long thought stands in sight, in this picture and in all that follow.
 fn stands_at_its_end(s: &mut Screen) {
     for n in 0..20 {
-        assert!(s.says(".thinks-words").ends_with("The end."), "picture {n}: {}", s.says(".thinks-words"));
+        assert!(s.says(".told-thinks").ends_with("The end."), "picture {n}: {}", s.says(".told-thinks"));
         let ends = |s: &mut Screen, what: &str| {
             let it = s.one(what);
             let it = s.window.ui.rect(it).raw();
             it.y + it.h
         };
-        let (words, place) = (ends(s, ".thinks-words"), ends(s, ".thinks-clip"));
-        // The lines that just came in sight are measured in the first picture.
-        let most = if n == 0 { 22.0 } else { 1.0 };
-        assert!((words - place).abs() < most, "picture {n}: its end is at {words}, and one sees as far as {place}");
+        // It stands whole in the talk, and the talk goes along with its newest line.
+        let (words, place) = (ends(s, ".told-thinks"), ends(s, ".talk-scroll"));
+        let box_ = s.rect(s.one(".dock"))[1];
+        assert!(
+            words <= box_ + 1.0 && words > box_ - 160.0,
+            "picture {n}: its end is at {words}, the box at {box_}, {place}"
+        );
         s.frame();
     }
 }
@@ -476,12 +466,12 @@ fn stands_at_its_end(s: &mut Screen) {
 fn on_another_device_a_long_thought_stands_at_its_end_at_once() {
     let mut s = Screen::new();
     s.say(&long());
-    s.until("all of it", |s| s.says(".thinks-now").contains("The end."));
+    s.until("all of it", |s| s.says(".told-thinks").contains("The end."));
     let mut other = s.beside();
     let it = thing(&s);
     other.until("its list", |s| s.window.nova.desk.thing(it).is_some());
     other.window.nova.act(|d| d.go(nova_desk::View::Thing(it)));
-    other.until("the thought", |s| !s.all(".thinks-now").is_empty());
+    other.until("the thought", |s| !s.all(".told-thought").is_empty());
     stands_at_its_end(&mut other);
 }
 
@@ -490,13 +480,13 @@ fn on_another_device_a_long_thought_stands_at_its_end_at_once() {
 fn a_session_one_comes_back_to_shows_the_end_of_its_thought_at_once() {
     let mut s = Screen::new();
     s.say(&format!("think One.\\n\\n\nsleep 1500\n{}", long()));
-    s.until("its first words", |s| s.says(".thinks-now").contains("One."));
+    s.until("its first words", |s| s.says(".told-thinks").contains("One."));
     let it = thing(&s);
     s.window.nova.act(|d| d.go(nova_desk::View::Usage));
     // Meanwhile it thinks on.
     s.live(3_000.0, |_, _| ());
     s.window.nova.act(|d| d.go(nova_desk::View::Thing(it)));
-    s.until("the thought", |s| s.says(".thinks-words").ends_with("The end."));
+    s.until("the thought", |s| s.says(".told-thinks").ends_with("The end."));
     stands_at_its_end(&mut s);
 }
 
@@ -505,7 +495,7 @@ fn a_session_one_comes_back_to_shows_the_end_of_its_thought_at_once() {
 fn what_was_thought_while_nobody_looked_does_not_run_through() {
     let mut s = Screen::new();
     s.say(&format!("think One.\\n\\n\nsleep 600\n{}", long()));
-    s.until("its first words", |s| s.says(".thinks-now").contains("One."));
+    s.until("its first words", |s| s.says(".told-thinks").contains("One."));
     s.window.ui.set_occluded(true);
     let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while std::time::Instant::now() < end {
@@ -565,16 +555,10 @@ fn pictures_of_many_thoughts() {
         "say I look at each part.\n{}hold\nsay Three parts ask twice.",
         (0..40).map(step).collect::<String>()
     ));
-    s.until("all steps", |s| {
-        s.says(".told-quiet").contains("Ran the tests") && s.says(".told-now").contains("part-38")
-    });
+    s.until("all steps", |s| s.says(".talk-rows").contains("part-39"));
     let sizes = [(1440.0, 900.0), (860.0, 900.0), (400.0, 900.0)];
     s.shots("many-now", &sizes, 500.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    s.press(".told-quiet");
-    s.shots("many-now-open", &sizes, 500.0);
-    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    s.press(".told-quiet");
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it is over", ends);
     let it = thing(&s);

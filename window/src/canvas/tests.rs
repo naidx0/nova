@@ -2038,7 +2038,7 @@ fn an_agent_points_at_what_it_talks_about() {
     s.say(&steps("Drawing", serde_json::json!([{"show": "Checkout"}])));
     s.until("its hand", |s| !s.all(".canvas-agent").is_empty());
     s.until("it is done", |s| s.window.nova.desk.running().is_empty());
-    s.until("its line", |s| !s.all(".took").is_empty());
+    crate::talk::tests::later(&mut s);
     crate::talk::tests::opens_work(&mut s);
     s.until("it says so", |s| s.text().contains("Showed Checkout on Checkout"));
     assert_eq!(view_of(&s, thing).editor().doc().snapshot(), was);
