@@ -521,6 +521,8 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
     Ok(Some(None))
 }
 
+pub const NO_GUESTS: &str = "Guests write only to sessions of this computer.";
+
 /// Words of an agent, or of Nova in the name of the person, to one that works elsewhere. False: it works here.
 pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String], by: &Who, how: How) -> Result<bool> {
     let Some(it) = far(w, to.id)? else { return Ok(false) };
@@ -534,7 +536,7 @@ pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String]
     let (by, mine) = match by {
         Who::Agent(by) => (*by, false),
         Who::Me => (to.from.unwrap_or(to.id), true),
-        _ => return refuse(NoCode::Forbidden, "Guests write only to sessions of this computer."),
+        _ => return refuse(NoCode::Forbidden, NO_GUESTS),
     };
     let told = if mine {
         let said = Said {

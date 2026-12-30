@@ -8,7 +8,7 @@ use crate::{
     Host,
     acts::{self, Then},
     foreign,
-    tools::{marked, plain, refuse},
+    tools::{afar, marked, plain, refuse},
     words,
 };
 use nova_link::Line;
@@ -732,6 +732,10 @@ pub fn does(w: &mut Write, me: PersonId, act: &Act, nova: ThingId, here: impl Fn
         Act::Say { thing, item, text, how, chosen, .. } => {
             if text.len() > LONG || chosen.len() > CHOSEN {
                 return refuse(NoCode::Invalid, "This is too long for one message.");
+            }
+            // An agent of this computer would answer in its place.
+            if afar::is_far(w, *thing)? {
+                return refuse(NoCode::Forbidden, afar::NO_GUESTS);
             }
             begins(w, *thing)?;
             if self::grant(w, me)?.and_then(|g| g.cutoff(*thing)).is_some_and(|after| after >= PENDING) {
