@@ -712,7 +712,8 @@ fn a_page_whose_tab_went_by_itself_ends_its_program_and_keeps_its_way_back() {
     assert!(!w.pages.loses_nothing(page), "it is awake");
     w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true)));
     w.pages.put_away(page);
-    w.until("the end of its program", || w.pages.weighs(page).is_none());
+    // It was the only page, so with it goes all of the engine.
+    w.until("the end of its program", || w.engine_processes().is_empty());
     w.clear();
     let room = Room::new(w.window);
     w.pages.place(page, room.place([0, 0, 700, 500], 1.0, false));
