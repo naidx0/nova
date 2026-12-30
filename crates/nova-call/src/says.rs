@@ -30,8 +30,10 @@ fn line(text: &str) -> String {
 
 /// How a step ended, behind its words.
 fn how(state: &str, by_the_clock: Option<String>) -> String {
-    let _ = by_the_clock;
-    if state == "done" { String::new() } else { format!(" ({})", state.replace('_', " ")) }
+    if state == "done" {
+        return String::new();
+    }
+    format!(" ({})", by_the_clock.map_or_else(|| state.replace('_', " "), |it| line(&it)))
 }
 
 fn state(state: State) -> &'static str {
