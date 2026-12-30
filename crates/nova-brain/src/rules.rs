@@ -46,8 +46,18 @@ const EVERYBODY: &[&str] = &[
     "did you know",
 ];
 
+/// The head of a letter that somebody passed on, as many programs write it: "From: Bo", and more such lines under it.
+fn is_head(lines: &[&str]) -> bool {
+    let name = |line: &&str| line.split_once(':').map(|it| it.0.trim_matches(['*', ' ']).to_lowercase());
+    let from = lines.first().and_then(name).is_some_and(|it| ["from", "von", "de", "da", "van"].contains(&&*it));
+    let more = |line: &&&str| name(line).is_some_and(|it| !it.is_empty() && it.split_whitespace().count() < 3);
+    from && lines.iter().skip(1).take(4).filter(more).count() > 1
+}
+
 /// The words of whoever wrote it: without what is quoted, and without what stands under their name.
 fn own(text: &str) -> String {
+    let lines: Vec<_> = text.lines().collect();
+    let head = (0..lines.len()).find(|n| is_head(&lines[*n..])).unwrap_or(lines.len());
     let ends = |line: &&str| {
         let it = line.trim();
         let low = it.to_lowercase();
@@ -56,7 +66,7 @@ fn own(text: &str) -> String {
         let passed_on = low.contains("original message") && it.starts_with('-') || low.contains("forwarded message");
         !(quotes || passed_on || *line == "--" || *line == "-- " || it.starts_with("_____"))
     };
-    let own = text.lines().take_while(ends).filter(|line| !line.trim_start().starts_with('>'));
+    let own = lines[..head].iter().copied().take_while(ends).filter(|line| !line.trim_start().starts_with('>'));
     own.collect::<Vec<_>>().join("\n")
 }
 
@@ -115,63 +125,188 @@ fn asks(text: &str) -> Asks {
     it
 }
 
-/// No answer yet is only for mail and messages the person wrote last. A direct question is due at once,
-/// otherwise after 48 hours. Ignore quoted history, signatures, links, lists and automatic messages. A short
-/// acknowledgement, thanks or closing answer needs no reply. A fresh question takes precedence over a sign-off.
-/// `whom`: to how many it went. Where nobody knows that, or it was several, only a question waits for anybody.
-pub(crate) fn answer_at(text: &str, at: i64, whom: Option<i64>) -> Option<i64> {
+/// What a letter of the person means for whether somebody owes them an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wants {
+    /// It asks.
+    Now,
+    /// It asks for something without a question, so it has time.
+    Soon,
+    /// It opens the conversation, and an answer would be usual.
+    First,
+    /// Neither.
+    Nothing,
+    /// It ends what was before, or nobody can tell whether it does.
+    Ends,
+}
+
+/// Whoever writes one of these waits for nothing.
+const CLOSES: &[&str] = &[
+    "no reply needed",
+    "no need to reply",
+    "no response needed",
+    "no action needed",
+    "that settles it",
+    "nothing else needed",
+    "never mind",
+    "nevermind",
+    "found it",
+    "any questions",
+    "if you have",
+    "for your information",
+    "for your records",
+    "see you",
+    "talk soon",
+    "take care",
+    "good luck",
+    "congratulations",
+    "happy birthday",
+    "happy new year",
+    "merry christmas",
+    "have a good",
+    "have a great",
+    "have a nice",
+];
+
+/// Only these, and it is over. So is one that begins with thanks.
+const OVER: &[&str] = &[
+    "done",
+    "all done",
+    "resolved",
+    "fixed",
+    "all set",
+    "sounds good",
+    "got it",
+    "yes",
+    "no",
+    "ok",
+    "okay",
+    "perfect",
+    "that works",
+    "works for me",
+    "approved",
+    "confirmed",
+    "no problem",
+    "will do",
+    "agreed",
+    "fyi",
+];
+const THANKS: &[&str] = &["thanks", "thank you", "many thanks"];
+
+const BILL: &[&str] = &["invoice", "receipt", "bill", "payment"];
+
+/// What a calendar calls its letters.
+const CALENDAR: &[&str] =
+    &["invitation:", "updated invitation:", "accepted:", "declined:", "tentative:", "canceled:", "cancelled:"];
+
+/// These say that somebody is asked for something, without what is only polite.
+const REQUESTS: &[&str] =
+    &["please", "could you", "can you", "would you", "let me know", "send me", "tell me", "get back to me"];
+const POLITE: &[&str] =
+    &["please find", "please see", "please note", "please ignore", "please disregard", "please enjoy"];
+
+/// Words that are English and are in no language that looks like it: "is", "we" or "of" would be Dutch as well.
+const ENGLISH: &[&str] = &[
+    "the", "and", "you", "your", "this", "that", "with", "please", "attached", "from", "would", "could", "should",
+    "when", "what", "which", "here", "there", "been", "our", "they", "them", "thanks", "thank", "yes", "done", "found",
+    "it's", "i'm", "i've", "never", "all", "any",
+];
+
+/// `whom`: to how many it went, if that is known. `answers`: somebody else wrote before in this conversation.
+fn wants(title: &str, text: &str, whom: Option<i64>, answers: bool) -> Wants {
+    let title = title.trim().to_lowercase();
+    if CALENDAR.iter().any(|it| title.starts_with(it)) {
+        return Wants::Ends;
+    }
+    // A question has its sign in every language.
     if asks(text).any {
-        return Some(at);
+        return Wants::Now;
     }
-    if whom.is_none_or(|many| many > 1) {
-        return None;
+    let own = own(text).to_lowercase().replace('\u{2019}', "'");
+    let words: Vec<_> = own
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|it| it.chars().any(char::is_alphabetic))
+        .collect();
+    let has = |all: &[&str]| words.iter().filter(|it| all.contains(it)).count();
+    let plain = format!(" {} ", words.join(" "));
+    let says = |it: &&str| plain.contains(&format!(" {it} "));
+    let mut parts = own.split([',', '!', '.', '\n']).map(str::trim).filter(|it| !it.is_empty());
+    let thanks = THANKS.iter().any(|it| plain[1..].starts_with(&format!("{it} ")));
+    // Only what is surely English can be read. In every other language, only a question is one.
+    let english = has(ENGLISH) > 0 && has(ENGLISH) * 8 >= words.len();
+    if thanks || CLOSES.iter().any(says) || parts.all(|it| OVER.contains(&it) || THANKS.contains(&it)) || !english {
+        return Wants::Ends;
     }
-    let own = own(text).to_lowercase();
-    let words = own.trim_matches(|c: char| !c.is_alphanumeric());
-    let closes = [
-        "thanks",
-        "thank you",
-        "many thanks",
-        "thanks a lot",
-        "thank you very much",
-        "done",
-        "all done",
-        "resolved",
-        "fixed",
-        "all set",
-        "sounds good",
-        "got it",
-        "yes",
-        "no",
-        "ok",
-        "okay",
-        "perfect",
-        "that works",
-        "works for me",
-        "approved",
-        "confirmed",
-        "no problem",
-        "will do",
-        "agreed",
-    ];
-    let ends = ["no reply needed", "no need to reply", "no response needed", "that settles it", "nothing else needed"];
-    if words.is_empty() || ends.iter().any(|end| words.contains(end)) {
-        return None;
+    if whom != Some(1) || has(BILL) > 0 || BILL.iter().any(|it| title.split_whitespace().any(|word| word == *it)) {
+        return Wants::Nothing;
     }
-    let mut parts = words.split([',', '!', '.', '\n']).map(str::trim).filter(|part| !part.is_empty());
-    // A thank-you followed by a signature of up to three words also closes the conversation.
-    let mut signed = parts.clone();
-    if matches!(signed.next(), Some("thanks" | "thank you" | "many thanks" | "thanks a lot" | "thank you very much"))
-        && signed.next().is_some_and(|name| name.split_whitespace().count() <= 3)
-        && signed.next().is_none()
-    {
-        return None;
+    let asked = POLITE.iter().fold(plain.clone(), |all, it| all.replace(it, ""));
+    if REQUESTS.iter().any(|it| asked.contains(&format!(" {it} "))) {
+        Wants::Soon
+    } else if answers {
+        Wants::Nothing
+    } else {
+        Wants::First
     }
-    if parts.all(|part| closes.contains(&part) || part.starts_with("thanks for ") || part.starts_with("thank you for "))
-    {
-        return None;
+}
+
+/// So many letters of the person one after the other are looked at.
+const OWN: usize = 20;
+
+/// Since when somebody owes the person an answer in this talk. Nothing: nobody does, or nobody can tell. A wrong one is
+/// worse than a missing one. A question is due at once, all else after two days.
+///
+/// What they wrote after a question of their own leaves the question open, unless it says that it is over.
+pub(crate) fn answer_due(w: &Connection, talk: i64) -> Result<Option<i64>> {
+    let mut letters = w.prepare_cached(
+        "SELECT e.mine, e.at, e.text, e.whom, coalesce(e.bulk, t.bulk) OR coalesce(e.machine, t.machine), t.title, t.feed, f.kind
+         FROM talks t JOIN feeds f ON f.key = t.feed AND f.kind IN ('mail', 'message') JOIN entries e ON e.talk = t.id
+         WHERE t.id = ? ORDER BY e.at DESC, e.id DESC LIMIT ?",
+    )?;
+    let mut letters = letters.query(params![talk, OWN as i64 + 1])?;
+    let (mut own, mut answers, mut of) = (vec![], false, None);
+    while let Some(row) = letters.next()? {
+        if !row.get::<_, bool>(0)? || own.len() == OWN {
+            answers = true;
+            break;
+        }
+        own.push((
+            row.get::<_, i64>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, Option<i64>>(3)?,
+            row.get::<_, bool>(4)?,
+        ));
+        of = Some((row.get::<_, String>(5)?, row.get::<_, String>(6)?, row.get::<_, String>(7)?));
     }
-    Some(at.saturating_add(2 * crate::DAY))
+    let Some((title, feed, kind)) = of else { return Ok(None) };
+    if own.first().is_some_and(|it| it.3) {
+        return Ok(None);
+    }
+    let (mut due, mut last) = (None::<i64>, None);
+    for (at, text, whom, _) in own.iter().filter(|it| !it.3) {
+        let this = match wants(&title, text, *whom, answers) {
+            Wants::Now => *at,
+            Wants::Soon | Wants::First => at.saturating_add(2 * crate::DAY),
+            Wants::Nothing => continue,
+            Wants::Ends => break,
+        };
+        last = last.or(Some(*at));
+        due = Some(due.map_or(this, |it| it.min(this)));
+    }
+    // Somebody answers from another address, and their program begins a new conversation. Of what is from before
+    // nobody knows whether it was an answer.
+    if let Some(last) = last.filter(|_| kind == "mail" && !title.is_empty()) {
+        let elsewhere: bool = w
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM talks o JOIN entries e ON e.talk = o.id AND e.at > ?4 AND e.mine = 0 AND e.re IS NOT 0
+                 WHERE o.feed = ?1 AND o.title = ?2 AND o.id <> ?3)",
+            )?
+            .query_row(params![feed, title, talk, last], |r| r.get(0))?;
+        if elsewhere {
+            return Ok(None);
+        }
+    }
+    Ok(due)
 }
 
 fn to_everybody(sentence: &[&str]) -> bool {

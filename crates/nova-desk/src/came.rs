@@ -291,6 +291,11 @@ fn stand_of(does: &DoTalk) -> Option<Stand> {
     }
 }
 
+/// What the person sent opens again, and is never new to them.
+fn own_stand(to: Stand, mine: bool) -> Stand {
+    if mine && to == Stand::New { Stand::Seen } else { to }
+}
+
 /// What one computer has of it.
 #[derive(Default)]
 struct Part {
@@ -334,7 +339,7 @@ impl Held {
             let known = these.get(&it.id.n).copied().or_else(|| same.get(&it.same).map(|at| Some(*at)));
             // What came since is news to the person.
             if known.is_some_and(|knew| knew.is_none_or(|knew| it.at <= *knew)) {
-                it.talk.stand = stand;
+                it.talk.stand = own_stand(stand, it.talk.mine);
             }
         }
     }
@@ -374,6 +379,7 @@ impl Part {
         // What came since stays.
         let knew = |key: u64, at: Ms| same.get(&key).is_some_and(|knew| at <= **knew);
         for one in self.talks.iter_mut().filter(|one| talks.contains(&one.id.n) || knew(one.same, one.at)) {
+            let to = own_stand(to, one.talk.mine);
             if let Some(stream) = &mut self.stream {
                 moves(stream, &one.talk, to);
             }
@@ -383,6 +389,7 @@ impl Part {
             let mut all = std::mem::take(&mut copy.stream.talks);
             let is = |one: &Talk| talks.contains(&one.id) || !same.is_empty() && knew(alike_of(names, one), one.at);
             for one in all.iter_mut().filter(|one| is(one)) {
+                let to = own_stand(to, one.mine);
                 moves(&mut copy.stream, one, to);
                 one.stand = to;
                 self.dirty = true;
@@ -1179,15 +1186,25 @@ impl Desk {
             || self.came.counts && sifts.is_none_or(|it| !it.days.is_empty())
     }
 
-    /// The computers that cannot say what was sent, in one line. Nothing: all of them do, or nobody looks for that.
+    /// Why something is not in the list of what was sent, in one line: older mail is still being sorted, or the Nova of a
+    /// computer is too old. Nothing: all of it is there, or nobody looks for it.
     pub fn says_of_sent(&self) -> Option<String> {
-        self.came.look.way?;
-        let old = |h: usize, on: HostId| {
-            let part = self.came.parts.iter().find(|it| it.on == on);
-            let kept = || part.and_then(|it| it.copy.as_ref()).is_some_and(|it| !it.stream.ways);
-            if self.away(h) { kept() } else { part.is_some_and(|it| it.no_ways) }
-        };
-        words::no_ways(self.own_came().into_iter().filter(|(h, on)| old(*h, *on)).map(|(h, _)| self.nick(h)).collect())
+        self.came.look.way.filter(|it| *it != MailWay::Received)?;
+        let (mut sorting, mut old) = (false, vec![]);
+        for (h, on) in self.own_came() {
+            let Some(part) = self.came.parts.iter().find(|it| it.on == on) else { continue };
+            if self.away(h) {
+                if part.copy.as_ref().is_some_and(|it| !it.stream.ways) {
+                    old.push(self.nick(h));
+                }
+            } else {
+                sorting |= part.stream.as_ref().is_some_and(|it| it.sorting);
+                if part.no_ways {
+                    old.push(self.nick(h));
+                }
+            }
+        }
+        words::of_sent(sorting, old)
     }
 
     /// The person wrote last, it is time for an answer, and they did not say that none is needed.
@@ -1552,7 +1569,8 @@ impl Desk {
         let mut of: Vec<(HostId, Vec<i64>, Vec<Same>)> = own.iter().map(|it| (it.1, vec![], vec![])).collect();
         let mut has: HashMap<(HostId, String), bool> = HashMap::new();
         for id in talks {
-            if does == DoTalk::New && self.came.of(id).is_some_and(|one| one.mine) {
+            let open = |one: &One| one.mine && matches!(one.stand, Stand::New | Stand::Seen);
+            if does == DoTalk::New && self.came.of(id).is_some_and(open) {
                 continue;
             }
             for (on, numbers, same) in &mut of {

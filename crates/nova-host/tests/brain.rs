@@ -1157,6 +1157,7 @@ async fn the_copy_for_another_computer_has_what_was_sent() {
             talk: n.into(),
             title: n.into(),
             mine: true,
+            to: vec!["ada@example.com".into()],
             at: now - ago,
             text: text.into(),
             ..Default::default()

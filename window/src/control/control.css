@@ -738,6 +738,7 @@
 
 /* What an agent did with what is here: quiet, one line, with the way back at its end. */
 .came-sorted { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 12px; font: var(--second); color: var(--words3); }
+.came-says { padding: 10px 12px; font: var(--second); color: var(--words3); }
 .came-sorted > .ico { flex: none; width: 14px; height: 14px; }
 .came-sorted > .mail-since { margin-left: auto; }
 

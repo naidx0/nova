@@ -587,6 +587,8 @@ impl Engine {
                     Get::Shelve { .. } => Got::Shelved(0),
                     Get::Inbox(brain::AskBrain::Look(look)) => {
                         let is = |it: &&brain::Talk| match look.which {
+                            // What was sent stays there when it is cleared.
+                            brain::Which::Open if look.way == Some(brain::MailWay::Sent) => it.mine,
                             brain::Which::Open => matches!(it.stand, brain::Stand::New | brain::Stand::Seen),
                             brain::Which::Later => it.stand == brain::Stand::Later,
                             brain::Which::Done => it.stand == brain::Stand::Done,

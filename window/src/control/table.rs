@@ -927,7 +927,7 @@ fn draws(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, slot: &Slot
                 <p class="table-goes">{|doc: &mut Document, at| { let it = it.clone(); clock::tells(doc, at, it.time.unwrap_or(0), move |ms| it.says(ms)) }}</p>
             } }
         </div>),
-        Slot::Note(says) => ui!(retain doc, host => <p class="came-sorted" role="status">{says}</p>),
+        Slot::Note(says) => ui!(retain doc, host => <p class="came-says" role="status">{says}</p>),
         Slot::Done => agents::draw_done(doc, host, nova, page),
         Slot::Works => agents::draw(doc, host, nova, page),
         Slot::Offer(it) => offer(doc, host, it),

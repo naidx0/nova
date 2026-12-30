@@ -10,6 +10,8 @@ END;
 CREATE TRIGGER IF NOT EXISTS entry_moved AFTER UPDATE OF talk ON entries BEGIN
     UPDATE talks SET known = 0 WHERE id IN (old.talk, new.talk);
 END;
+-- An answer that came as a conversation of its own.
+CREATE INDEX IF NOT EXISTS talks_title ON talks(feed, title);
 -- A page carries the totals of all sources. Count each combination once, in the transaction that changed it.
 CREATE INDEX IF NOT EXISTS talks_direction ON talks(mine, at) WHERE stand < 2;
 CREATE INDEX IF NOT EXISTS talks_sent ON talks(at) WHERE mine = 1;

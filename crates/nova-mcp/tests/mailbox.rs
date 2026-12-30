@@ -366,13 +366,13 @@ fn mail_ways_a_copy_to_self_makes_no_unread_card() {
 /// Nobody owes an answer to an invitation of a calendar, or to a letter that somebody wrote to themself.
 #[test]
 fn what_nobody_answers_says_so() {
-    const TO: &str = "From: ada@example.com\nTo: ";
+    const TO: &str = "From: me@example.com\nTo: ";
     let day = "MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=b\n\n--b\nContent-Type: text/plain\n\nGoing?\n--b\nContent-Type: text/calendar; method=REQUEST\n\nBEGIN:VCALENDAR\nEND:VCALENDAR\n--b--\n";
     let all = [
         format!("{TO}print@example.com\nSubject: Print day\n{day}"),
-        format!("{TO}ADA@example.com\nSubject: Note\n\nWhere is the key?\n"),
-        format!("{TO}ada@example.com, print@example.com\nSubject: Key\n\nWhere is the key?\n"),
-        format!("From: bo@example.com\nTo: ada@example.com\nSubject: Print day\n{day}"),
+        format!("{TO}ME@example.com\nSubject: Note\n\nWhere is the key?\n"),
+        format!("{TO}me@example.com, print@example.com\nSubject: Key\n\nWhere is the key?\n"),
+        format!("From: bo@example.com\nTo: me@example.com\nSubject: Print day\n{day}"),
     ];
     let post = PostOffice::open("abcd", &all.each_ref().map(|it| it.as_str())).unwrap();
     let mut it = Program::start(&post, "abcd");

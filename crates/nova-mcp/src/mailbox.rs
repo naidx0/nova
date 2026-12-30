@@ -494,11 +494,15 @@ fn told(letter: &[u8], id: &str, own: &str) -> Option<Value> {
     let many = heads.list_unsubscribe().is_some()
         || heads.list_id().is_some()
         || ["bulk", "list", "junk"].contains(&&*says("Precedence"));
-    let auto = !["", "no"].contains(&&*says("Auto-Submitted"));
+    let mine = at.to_lowercase() == own;
+    // Nobody answers an invitation that a calendar sent for the person, or what they wrote to themself.
+    let calendar = || letter.parts().any(|it| it.is_content_type("text", "calendar"));
+    let alone = !tos.is_empty() && tos.iter().all(|it| it.to_lowercase() == own);
+    let auto = !["", "no"].contains(&&*says("Auto-Submitted")) || mine && (alone || calendar());
     Some(json!({
         "id": id, "talk": root.unwrap_or_else(|| id.clone()), "name": name, "from": at, "to": to, "tos": tos,
         "subject": letter.subject().unwrap_or_default(), "text": letter.body_text(0).unwrap_or_default(),
-        "at": letter.date().map(|it| it.to_timestamp() * 1000), "mine": at.to_lowercase() == own, "bulk": many, "auto": auto,
+        "at": letter.date().map(|it| it.to_timestamp() * 1000), "mine": mine, "bulk": many, "auto": auto,
     }))
 }
 

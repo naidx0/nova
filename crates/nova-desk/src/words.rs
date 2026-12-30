@@ -1371,10 +1371,13 @@ pub fn not_searched(away: &[&str]) -> Option<String> {
     Some(format!("{away} Only names and last lines from there are searched."))
 }
 
-/// These cannot say what was sent.
-pub fn no_ways(old: Vec<String>) -> Option<String> {
+/// Why something that was sent is not in the list. `old`: these computers cannot say what was sent.
+pub fn of_sent(sorting: bool, old: Vec<String>) -> Option<String> {
     let has = if old.len() == 1 { "has" } else { "have" };
-    (!old.is_empty()).then(|| format!("{} {has} an older Nova. What you sent there is not here.", and(old)))
+    let old = (!old.is_empty()).then(|| format!("{} {has} an older Nova. What you sent there is not here.", and(old)));
+    let sorting = sorting.then(|| "Older mail is still being sorted.".to_owned());
+    let all: Vec<_> = sorting.into_iter().chain(old).collect();
+    (!all.is_empty()).then(|| all.join(" "))
 }
 
 pub fn are_away(all: Vec<String>) -> Option<String> {

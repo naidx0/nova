@@ -138,6 +138,8 @@ fn letters_in(came: &Value) -> Vec<Came> {
             ext: text(one, "id"),
             talk: text(one, "talk"),
             title: about(one["subject"].as_str().unwrap_or_default()).to_owned(),
+            re: about(one["subject"].as_str().unwrap_or_default())
+                != one["subject"].as_str().unwrap_or_default().trim(),
             handle: if mine { String::new() } else { text(one, "from") },
             name: text(one, "name"),
             mine,

@@ -106,6 +106,8 @@ pub struct Came {
     pub asks: Option<bool>,
     /// It is finished where it comes from: closed, merged, solved.
     pub over: bool,
+    /// Its subject says that it answers something: "Re: The proof".
+    pub re: bool,
     pub url: Option<String>,
     pub thing: Option<String>,
     /// The project it is in, when it is a talk with an agent.
@@ -368,7 +370,7 @@ fn entry_goes(w: &Transaction<'_>, id: i64) -> Result<()> {
 fn latest(w: &Transaction<'_>, talk: i64) -> Result<()> {
     let last = w
         .prepare_cached(
-            "SELECT at, text, mine, bulk, machine, whom FROM entries WHERE talk = ? ORDER BY at DESC, id DESC LIMIT 1",
+            "SELECT at, text, mine, bulk, machine FROM entries WHERE talk = ? ORDER BY at DESC, id DESC LIMIT 1",
         )?
         .query_row([talk], |r| {
             Ok((
@@ -377,11 +379,10 @@ fn latest(w: &Transaction<'_>, talk: i64) -> Result<()> {
                 r.get::<_, bool>(2)?,
                 r.get::<_, Option<bool>>(3)?,
                 r.get::<_, Option<bool>>(4)?,
-                r.get::<_, Option<i64>>(5)?,
             ))
         })
         .optional()?;
-    let Some((at, text, mine, bulk, machine, whom)) = last else {
+    let Some((at, text, mine, bulk, machine)) = last else {
         return talk_goes(w, talk);
     };
     let title: String = w.query_row("SELECT title FROM talks WHERE id = ?", [talk], |r| r.get(0))?;
@@ -389,13 +390,20 @@ fn latest(w: &Transaction<'_>, talk: i64) -> Result<()> {
     w.prepare_cached(
         "UPDATE talks SET many = (SELECT count(*) FROM entries WHERE talk = ?1), stand = max(stand, ?4),
          waits = waits AND NOT ?4 AND line = ?3,
-         at = ?2, line = ?3, mine = ?4, known = 1, bulk = coalesce(?6, bulk), machine = coalesce(?7, machine),
-         answer_at = CASE WHEN ?4 AND NOT ?6 AND NOT ?7 AND feed IN (SELECT key FROM feeds WHERE kind IN ('mail','message')) THEN ?5 END,
+         at = ?2, line = ?3, mine = ?4, known = 1, bulk = coalesce(?5, bulk), machine = coalesce(?6, machine),
          person = (SELECT person FROM entries WHERE talk = ?1 AND mine = 0 ORDER BY at DESC, id DESC LIMIT 1)
          WHERE id = ?1",
     )?
-    .execute(params![talk, at, words, mine, mine.then(|| rules::answer_at(&text, at, whom)).flatten(), bulk, machine])
-    .map(drop)
+    .execute(params![talk, at, words, mine, bulk, machine])?;
+    waits_for(w, talk)
+}
+
+/// Says anew since when somebody owes the person an answer there.
+fn waits_for(w: &Connection, talk: i64) -> Result<()> {
+    let due = rules::answer_due(w, talk)?;
+    w.prepare_cached("UPDATE talks SET answer_at = ?2 WHERE id = ?1 AND answer_at IS NOT ?2")?
+        .execute(params![talk, due])
+        .map(drop)
 }
 
 /// Of one talk so many letters are marked as read, the newest.
@@ -464,6 +472,7 @@ impl Brain {
             ("entries", "bulk INTEGER"),
             ("entries", "machine INTEGER"),
             ("entries", "whom INTEGER"),
+            ("entries", "re INTEGER"),
         ] {
             let name = column.split(' ').next();
             let there = db.query_row(
@@ -512,28 +521,17 @@ impl Brain {
         let w = self.db.transaction()?;
         let all = w
             .prepare_cached(
-                "SELECT t.id, f.kind IN ('mail','message') AND NOT t.bulk AND NOT t.machine, e.mine, e.at, e.text, e.whom
-                 FROM (SELECT * FROM talks WHERE known = 0 ORDER BY at DESC LIMIT ?) t LEFT JOIN feeds f ON f.key = t.feed
-                 LEFT JOIN entries e ON e.id = (SELECT id FROM entries WHERE talk = t.id ORDER BY at DESC, id DESC LIMIT 1)",
+                "SELECT id, coalesce((SELECT mine FROM entries WHERE talk = t.id ORDER BY at DESC, id DESC LIMIT 1), 0)
+                 FROM talks t WHERE known = 0 ORDER BY at DESC LIMIT ?",
             )?
-            .query_map([many as i64], |r| {
-                let mine = r.get::<_, Option<bool>>(2)? == Some(true);
-                let due = if mine && r.get::<_, Option<bool>>(1)? == Some(true) {
-                    let text = r.get_ref(4)?.as_str()?;
-                    rules::answer_at(text, r.get(3)?, r.get(5)?)
-                } else {
-                    None
-                };
-                Ok((r.get::<_, i64>(0)?, mine, due))
-            })?
+            .query_map([many as i64], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)))?
             .collect::<Result<Vec<_>>>()?;
-        {
-            let mut sets = w.prepare_cached(
+        for (id, mine) in &all {
+            let due = if *mine { rules::answer_due(&w, *id)? } else { None };
+            w.prepare_cached(
                 "UPDATE talks SET mine = ?2, answer_at = ?3, known = 1, waits = waits AND NOT ?2, stand = max(stand, ?2) WHERE id = ?1",
-            )?;
-            for (id, mine, due) in &all {
-                sets.execute(params![id, mine, due])?;
-            }
+            )?
+            .execute(params![id, mine, due])?;
         }
         w.commit()?;
         let more = all.len() == many;
@@ -701,10 +699,10 @@ impl Brain {
             let whom_all = it.mine.then_some(it.to.len() as i64);
             let new = w
                 .prepare_cached(
-                    "INSERT INTO entries (talk, feed, ext, person, mine, at, text, bulk, machine, whom) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                    "INSERT INTO entries (talk, feed, ext, person, mine, at, text, bulk, machine, whom, re) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                      ON CONFLICT (feed, ext) DO NOTHING",
                 )?
-                .execute(params![id, feed, it.ext, who, it.mine, it.at, text, it.bulk, robot, whom_all])?
+                .execute(params![id, feed, it.ext, who, it.mine, it.at, text, it.bulk, robot, whom_all, it.re])?
                 > 0;
             // A copy from the inbox may have an alias. The Sent folder is stronger evidence in either order.
             let mut corrected = false;
@@ -760,7 +758,20 @@ impl Brain {
                 // Once: whoever opens it again has it open.
                 () if it.over => (new || other).then_some(Stand::Done),
                 () if agent || old || !latest => None,
-                () if new && it.mine => (was == Stand::New).then_some(Stand::Seen),
+                // The person goes on with it, so it is neither over nor for later any more.
+                () if new && it.mine => match was {
+                    Stand::Seen => None,
+                    Stand::New => Some(Stand::Seen),
+                    Stand::Done | Stand::Later => {
+                        let since: Option<Ms> = w
+                            .prepare_cached(
+                                "SELECT at FROM was WHERE talk = ?1 AND set_stand = ?2 ORDER BY batch DESC LIMIT 1",
+                            )?
+                            .query_row(params![id, number(was)], |r| r.get(0))
+                            .optional()?;
+                        since.is_none_or(|since| it.at > since).then_some(Stand::Seen)
+                    }
+                },
                 () if new && !it.seen => Some(Stand::New),
                 () if new && was != Stand::New => Some(Stand::Seen),
                 () if it.seen && was == Stand::New => Some(Stand::Seen),
@@ -768,12 +779,6 @@ impl Brain {
             };
             let mut ruled = None;
             if new || latest || now_stands.is_some() {
-                let answer_at = if latest && it.mine && matches!(kind, Kind::Mail | Kind::Message) && !it.bulk && !robot
-                {
-                    rules::answer_at(text, it.at, whom_all)
-                } else {
-                    None
-                };
                 let waits = latest && !it.mine && !agent && !it.over && !it.bulk && !robot;
                 let last = rules::Last { talk: id, person: who, handle: &it.handle, text };
                 let waits = waits && it.asks.map_or_else(|| rules::waits(&w, kind, &last), Ok)?;
@@ -786,9 +791,9 @@ impl Brain {
                      bulk = CASE WHEN ?10 THEN ?6 ELSE bulk END, machine = CASE WHEN ?10 THEN ?7 ELSE machine END,
                      title = CASE WHEN ?8 = '' OR NOT ?10 THEN title ELSE ?8 END,
                      stand = max(coalesce(?9, stand), CASE WHEN ?10 THEN ?20 ELSE mine END), until = CASE WHEN ?9 IS NULL THEN until END,
-                     at = CASE WHEN ?10 AND ?15 THEN ?11 ELSE at END, person = CASE WHEN ?10 THEN coalesce(?12, person, ?22) ELSE coalesce(person, ?22) END,
+                     at = CASE WHEN ?10 AND ?15 THEN ?11 ELSE at END, person = CASE WHEN ?10 THEN coalesce(?12, person, ?21) ELSE coalesce(person, ?21) END,
                      line = CASE WHEN ?10 THEN ?13 ELSE line END, mine = CASE WHEN ?10 THEN ?20 ELSE mine END,
-                     answer_at = CASE WHEN ?10 THEN ?21 ELSE answer_at END, known = CASE WHEN ?10 THEN 1 ELSE known END,
+                     known = CASE WHEN ?10 THEN 1 ELSE known END,
                      waits = CASE WHEN ?10 THEN ?14 AND (?18 = 3 OR said < 3 OR worth) ELSE waits END,
                      brief = CASE WHEN ?10 THEN ?16 ELSE brief END,
                      worth = CASE WHEN ?10 AND (?18 = 3 OR said < 2 OR ?15 AND said = 2) THEN ?17 ELSE worth END,
@@ -817,9 +822,18 @@ impl Brain {
                     worth.said,
                     worth.why,
                     it.mine,
-                    answer_at,
                     whom
                 ])?;
+            }
+            if (new || other || corrected) && matches!(kind, Kind::Mail | Kind::Message) {
+                waits_for(&w, id)?;
+            }
+            // It can be the answer to what they were asked in another conversation.
+            if new && !it.mine && it.re && kind == Kind::Mail && !it.title.is_empty() {
+                w.prepare_cached(
+                    "UPDATE talks SET answer_at = NULL WHERE feed = ?1 AND title = ?2 AND id <> ?3 AND at < ?4 AND answer_at IS NOT NULL",
+                )?
+                .execute(params![feed, it.title, id, it.at])?;
             }
             if let Some(it) = ruled {
                 w.prepare_cached("INSERT OR REPLACE INTO ruled (talk, worth, said, why) VALUES (?, ?, ?, ?)")?
@@ -1401,16 +1415,17 @@ impl Brain {
         // To have looked at it says nothing about one that is put away.
         let only = match does {
             DoTalk::Seen => " AND stand = 0",
-            DoTalk::New => " AND mine = 0",
+            // What the person sent opens again, and is never new.
+            DoTalk::New => " AND (mine = 0 OR stand >= 2)",
             _ => "",
         };
         let (mut keeps, mut sets) = (
             w.prepare_cached(&format!(
                 "INSERT OR IGNORE INTO was (batch, talk, stand, until, topic, by, at, set_stand, set_topic, says)
-                 SELECT ?1, id, stand, until, topic, ?3, ?4, ?5, ?6, ?7 FROM talks WHERE id = ?2{only}"
+                 SELECT ?1, id, stand, until, topic, ?3, ?4, iif(?5 = 0, mine, ?5), ?6, ?7 FROM talks WHERE id = ?2{only}"
             ))?,
             w.prepare_cached(&format!(
-                "UPDATE talks SET stand = coalesce(?2, stand), until = iif(?2 IS NULL, until, ?3), topic = coalesce(?4, topic)
+                "UPDATE talks SET stand = coalesce(iif(?2 = 0, mine, ?2), stand), until = iif(?2 IS NULL, until, ?3), topic = coalesce(?4, topic)
                  WHERE id = ?1{only}"
             ))?,
         );

@@ -1457,7 +1457,7 @@ fn mail_ways_first_pages_among_a_hundred_thousand_letters() {
          INSERT INTO feeds(key,kind,name) VALUES('mail','mail','Mail');
          WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100000)
          INSERT INTO talks(id, feed, ext, title, at, many, stand, line)
-         SELECT i,'mail',i,'Proof',1800000000000-i*10000,1,i%2,'Ready?' FROM n;
+         SELECT i,'mail',i,'Proof '||i,1800000000000-i*10000,1,i%2,'Ready?' FROM n;
          INSERT INTO entries(id,talk,feed,ext,mine,at,text) SELECT id,id,feed,ext,id%2,at,line FROM talks;
          COMMIT;",
     )
@@ -2011,10 +2011,16 @@ fn an_answer_from_another_address_is_an_answer() {
         let (_folder, mut it) = brain();
         let mut all = [
             mine("1", "asked", 5 * HOUR, "Is the proof ready?"),
-            Came { title: "About asked".into(), ..came("2", "new", "home@example.com", HOUR, "Yes, it is.") },
+            Came { title: "About asked".into(), re: true, ..came("2", "new", "home@example.com", HOUR, "Yes, it is.") },
             Came { title: "About other".into(), ..mine("3", "other", 4 * HOUR, "And the cover?") },
             // This one was there before the question.
-            Came { title: "About other".into(), ..came("4", "older", "home@example.com", 9 * HOUR, "The cover.") },
+            Came {
+                title: "About other".into(),
+                re: true,
+                ..came("4", "older", "home@example.com", 9 * HOUR, "The cover.")
+            },
+            // And this one only has the same subject.
+            Came { title: "About other".into(), ..came("5", "else", "cleo@example.com", HOUR, "I have a cover, too.") },
         ];
         if turned {
             all.reverse();
