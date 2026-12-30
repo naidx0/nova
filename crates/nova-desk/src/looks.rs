@@ -1,7 +1,7 @@
 //! Whose talk stands in the place of the list of all who help a session. The person chooses, and nobody else.
 
-use crate::{Desk, Helper, Show, View, words};
-use nova_model::{Fares, Kind, Mark, ThingId, Work, of_account};
+use crate::{Desk, HERE, Helper, Show, View, words};
+use nova_model::{Fares, Host, Kind, Mark, Ran, Thing, ThingId, Work, of_account};
 
 impl Desk {
     /// The one whose talk stands there. None: the list does.
@@ -63,6 +63,82 @@ impl Desk {
         let name = model.map(|model| self.model_called(id, model)).or_else(label);
         let agent = of_account(&agent).0.to_owned();
         Some((agent.clone(), name.unwrap_or(agent)))
+    }
+
+    /// On which computer one ran last, as this window calls that one, and its short name. The one place that says so. Nothing:
+    /// it has not begun, and what is planned is no fact.
+    pub fn where_it_ran(&self, id: ThingId) -> Option<(String, String)> {
+        let it = self.thing(id)?;
+        // Known before it begins, and when an older engine there wrote nothing down.
+        if let Some(on) = self.works_on(it) {
+            return Some((on.name.into(), on.nick));
+        }
+        match it.ran.last() {
+            Some(ran) => Some(self.names_of(&ran.host)),
+            // The owner's engine tells a guest nothing of it.
+            None => (!it.busy() && !self.is_guest(id)).then(|| (words::NOT_KNOWN.into(), words::NOT_KNOWN.into())),
+        }
+    }
+
+    fn names_of(&self, host: &Host) -> (String, String) {
+        match self.hosts.iter().position(|it| it.id == Some(host.id)) {
+            Some(h) => (self.computer(h).name.to_owned(), self.nick(h)),
+            None => (host.name.clone(), nova_model::computer::word(&host.name, &host.system, host.laptop)),
+        }
+    }
+
+    /// Over the list of helpers: all of them ran on the computer of their session, and nowhere else before. Or nobody has a
+    /// record, as right after the update, and that too is the same for all.
+    pub fn all_ran_on(&self, of: ThingId) -> Option<String> {
+        let h = self.host_of(of.0)?;
+        let home = self.thing(of)?.ran.last().map(|it| it.host.id).or(self.hosts[h].id)?;
+        let mut all = self.rows.kin(of).filter(|it| it.from == Some(of) && it.is_thread());
+        let begun: Vec<_> = all.by_ref().filter(|it| !it.busy() || !it.ran.is_empty() || it.on.is_some()).collect();
+        let there = |it: &&Thing| {
+            let on = it.on.iter().map(|it| it.host.id);
+            !it.ran.is_empty() && it.ran.iter().map(|it| it.host.id).chain(on).all(|it| it == home)
+        };
+        if begun.iter().all(|it| it.ran.is_empty() && self.works_on(it).is_none()) {
+            let they = if begun.len() == 1 { "it" } else { "they" };
+            return (!begun.is_empty() && !self.is_guest(of)).then(|| format!("Where {they} ran is not known"));
+        }
+        let host = &begun.first()?.ran.first()?.host;
+        if !begun.iter().all(there) {
+            return None;
+        }
+        let name = if self.hosts[self.home()].id == Some(home) && self.hosts[self.home()].road.as_deref() == Some(HERE)
+        {
+            words::this_one(&host.system).into()
+        } else {
+            self.names_of(host).0
+        };
+        Some(if begun.len() == 1 { format!("On {name}") } else { format!("All on {name}") })
+    }
+
+    /// As what it ran, each after the other, when there was more than one. Where and in which folder too, if that changed.
+    pub fn ran_as(&self, id: ThingId) -> Option<String> {
+        let it = self.thing(id)?;
+        let (first, rest) = it.ran.split_first()?;
+        let moved = rest.iter().any(|it| it.host.id != first.host.id);
+        let other = rest.iter().any(|it| it.folder != first.folder);
+        let mut all: Vec<_> = it.ran.iter().map(|ran| self.ran_like(it.id, ran, moved, other)).collect();
+        all.dedup();
+        (all.len() > 1).then(|| all.join(", then "))
+    }
+
+    fn ran_like(&self, id: ThingId, ran: &Ran, moved: bool, other: bool) -> String {
+        let label =
+            || self.agents(id).into_iter().flatten().find(|it| it.name == ran.pick.agent).map(|it| it.label.clone());
+        let model = ran.model.as_ref().or(ran.pick.model.as_ref()).map(|it| self.model_called(id, it));
+        let mut says = model.or_else(label).unwrap_or_else(|| ran.pick.agent.clone());
+        if moved {
+            says = format!("{says} on {}", self.names_of(&ran.host).0);
+        }
+        match ran.folder.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next() {
+            Some(own) if other && own == id.to_string() => says + " in its own copy",
+            Some(name) if other && !name.is_empty() => format!("{says} in {name}"),
+            _ => says,
+        }
     }
 
     /// Those whose talks stand in the place of a list in sight. They are read as if they stood in a pane.

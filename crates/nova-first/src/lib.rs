@@ -60,6 +60,11 @@ pub fn saves_power() -> bool {
     system::saves_power()
 }
 
+/// Whoever sits here sees this computer from another one, by Remote Desktop. A Mac does not tell.
+pub fn remote() -> bool {
+    system::remote()
+}
+
 /// The computer runs on the wall and not on a battery.
 pub fn on_power() -> bool {
     system::on_power()

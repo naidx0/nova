@@ -291,6 +291,54 @@ fn a_command_that_was_cut_off_did_not_go_wrong() {
     assert_eq!(of(1), ("Run".into(), None, "cut off".into()));
 }
 
+/// It ran, nobody pressed stop, and nothing went wrong with it: a clock was over. That stands there in a story, too.
+#[test]
+fn a_command_that_the_clock_ended_says_whose_clock_it_was() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Uploads");
+    let run = Some(RunId(w.all[0].id()));
+    let result = "Stopped after 2 hours by Claude Code's time limit";
+    let mut body = call(Tool::Run, "make all", None);
+    if let Body::Call(call) = &mut body {
+        (call.state, call.result, call.took) = (CallState::CutOff, result.into(), Some(7_200_000));
+    }
+    let failed = Body::Call(Call {
+        tool: Tool::Run,
+        target: "make".into(),
+        state: CallState::Failed,
+        result: "exit 2".into(),
+        ..Call::default()
+    });
+    let ended = Body::Ended(Ended { took: 9_000, ..Ended::default() });
+    let all = [
+        body,
+        Body::Words { text: "So.".into(), done: true },
+        failed,
+        Body::Words { text: "No.".into(), done: true },
+        ended,
+    ];
+    let all = all.map(|body| w.all[0].item(t, run, body));
+    let id = all[0].id;
+    w.all[0].write(vec![], all.into());
+    w.rest();
+    // The work of a turn that is over stands behind one line, then in chapters, then in steps.
+    for _ in 0..3 {
+        let shut = |is: &Is| {
+            matches!(is, Is::Fold { open: false, .. } | Is::Chapter { open: false, .. } | Is::Quiet { open: false, .. })
+        };
+        let rows = (0..w.app.desk.rows(t)).filter_map(|at| w.app.desk.row(t, at));
+        let ids: Vec<_> = rows.filter(|row| shut(&row.is)).map(|row| row.id).collect();
+        ids.into_iter().for_each(|id| w.app.desk.unfold(t, id));
+        w.act();
+    }
+    let rows = w.rows(t);
+    let work =
+        |it: &Is| if let Is::Work(it) = it { Some((it.verb.to_owned(), it.wrong, it.result.to_owned())) } else { None };
+    let all: Vec<_> = rows.iter().filter_map(work).collect();
+    assert_eq!(all, [("Ran".into(), None, result.into()), ("Ran".into(), Some("failed"), "exit 2".into())]);
+    assert_eq!(w.app.desk.ended_command(t, id).unwrap(), result);
+}
+
 /// What one reads above the box is what it does and since when: of several things that run the last, the words that come,
 /// or that it thinks. The talk says the newest of it in words, and no command.
 #[test]
@@ -16195,6 +16243,161 @@ fn who_has_gone_quiet_is_called_that_in_the_list() {
     w.app.now = now + nova_model::SILENT;
     w.app.settle(&mut w.all, &mut w.rng);
     assert_eq!(word(&w), "Quiet");
+}
+
+fn ran_on(w: &World, h: usize, model: &str, folder: &str) -> nova_model::Ran {
+    let pick = nova_model::Pick { agent: "claude".into(), model: Some(model.into()), effort: None };
+    nova_model::Ran { at: 1, host: w.all[h].me.clone(), pick, model: None, folder: folder.into() }
+}
+
+/// While all of them run where their session does, one line says it for all. As soon as one ran elsewhere, or nobody knows it
+/// of one, each says it for itself.
+#[test]
+fn where_the_helpers_ran_is_said_once_or_by_each() {
+    let mut w = World::new(2);
+    w.app = App::here(2, 1);
+    w.rest();
+    let t = w.thread(0, "The till");
+    let [one, two] = ["One", "Two"].map(|name| {
+        let it = w.thread_behind(name);
+        w.all[0].change(it, |it| it.from = Some(t));
+        it
+    });
+    let mut ran = |w: &mut World, id, all: Vec<nova_model::Ran>, mark: Mark| {
+        w.all[0].change(id, |it| (it.ran, it.mark) = (all, mark));
+        w.rest();
+    };
+    let here = ran_on(&w, 0, "opus", "/shop");
+    let there = ran_on(&w, 1, "opus", "/shop");
+    let works = Mark::Working { work: Work::Think };
+    let says = |w: &World, id| w.app.desk.where_it_ran(id).map(|it| it.0);
+    w.rest();
+
+    ran(&mut w, t, vec![here.clone()], works.clone());
+    ran(&mut w, one, vec![here.clone()], Mark::Idle);
+    ran(&mut w, two, vec![], works.clone());
+    let name = w.all[0].me.name.clone();
+    let word = match w.all[0].me.system.as_str() {
+        "macos" => "this Mac",
+        "windows" => "this PC",
+        _ => "this computer",
+    };
+    assert_eq!(says(&w, two), None, "it has not begun, and what is planned is no fact");
+    assert_eq!(w.app.desk.all_ran_on(t), Some(format!("On {word}")));
+    ran(&mut w, two, vec![here.clone()], Mark::Idle);
+    assert_eq!(w.app.desk.all_ran_on(t), Some(format!("All on {word}")));
+    assert_eq!(says(&w, one), Some(name.clone()));
+
+    // One that is over and whose engine did not say it, as before this version.
+    ran(&mut w, two, vec![], Mark::Idle);
+    assert_eq!((w.app.desk.all_ran_on(t), says(&w, two)), (None, Some("Not known".into())));
+    ran(&mut w, two, vec![there.clone()], Mark::Idle);
+    assert_eq!((w.app.desk.all_ran_on(t), says(&w, two)), (None, Some(w.all[1].me.name.clone())));
+    // It came back from there, and that it was there stays true.
+    ran(&mut w, two, vec![there.clone(), here.clone()], Mark::Idle);
+    assert_eq!((w.app.desk.all_ran_on(t), says(&w, two)), (None, Some(name)));
+
+    // Its engine there is an older one and wrote nothing down. Where it works is known all the same, also before it begins.
+    let far = nova_model::afar::On { host: w.all[1].me.clone(), nick: None, away: None, lost: false };
+    w.all[0].change(two, |it| it.on = Some(Box::new(far)));
+    for mark in [works, Mark::Idle] {
+        ran(&mut w, two, vec![], mark);
+        assert_eq!((w.app.desk.all_ran_on(t), says(&w, two)), (None, Some(w.all[1].me.name.clone())));
+    }
+    w.all[0].change(two, |it| it.on = None);
+    ran(&mut w, two, vec![there.clone(), here.clone()], Mark::Idle);
+
+    // Nothing else in the row changed, and whoever shows it draws it again.
+    w.app.shows.clear();
+    ran(&mut w, two, vec![here.clone()], Mark::Idle);
+    assert!(w.app.shows.contains(&Show::Thing(t)) && w.app.shows.contains(&Show::Thing(two)), "{:?}", w.app.shows);
+
+    // A computer that this window does not know has the name that it had then.
+    let mut old = here.clone();
+    (old.host.id, old.host.name) = (nova_model::HostId::new(), "DESKTOP".into());
+    ran(&mut w, two, vec![old], Mark::Idle);
+    assert_eq!(says(&w, two), Some("DESKTOP".into()));
+
+    // Seen from another computer it has its name.
+    let mut far = World::new(1);
+    let t = far.thread(0, "The till");
+    let one = far.thread_behind("One");
+    let here = ran_on(&far, 0, "opus", "/shop");
+    far.all[0].change(one, |it| (it.from, it.ran) = (Some(t), vec![here]));
+    far.rest();
+    assert_eq!(far.app.desk.all_ran_on(t), Some(format!("On {}", far.all[0].me.name)));
+}
+
+/// After the update nobody has a record of what ran before. That is the same for all, so it is said once.
+#[test]
+fn where_none_of_them_has_a_record_one_line_says_it_for_all() {
+    let mut w = World::new(2);
+    w.app = App::here(2, 1);
+    w.rest();
+    let t = w.thread(0, "The till");
+    let all = ["One", "Two", "Three"].map(|name| w.thread_behind(name));
+    let mut ran = |w: &mut World, id, all: Vec<nova_model::Ran>, mark: Mark| {
+        w.all[0].change(id, |it| (it.from, it.ran, it.mark) = (Some(t), all, mark));
+        w.rest();
+    };
+    let here = ran_on(&w, 0, "opus", "/shop");
+    let works = || Mark::Working { work: Work::Think };
+    let says = |w: &World| (w.app.desk.all_ran_on(t), all.map(|id| w.app.desk.where_it_ran(id).map(|it| it.0)));
+    let name = Some(w.all[0].me.name.clone());
+
+    ran(&mut w, all[0], vec![], works());
+    assert_eq!(says(&w).0, None, "it has not begun");
+    ran(&mut w, all[0], vec![], Mark::Idle);
+    assert_eq!(says(&w).0, Some("Where it ran is not known".into()));
+    ran(&mut w, all[1], vec![], Mark::Stopped);
+    ran(&mut w, all[2], vec![], works());
+    assert_eq!(says(&w).0, Some("Where they ran is not known".into()), "the third has not begun");
+    // As soon as one is known each says its own.
+    ran(&mut w, all[2], vec![here], works());
+    let not = || Some("Not known".to_owned());
+    assert_eq!(says(&w), (None, [not(), not(), name]));
+}
+
+/// A guest hears nothing of it, also not that it is not known.
+#[test]
+fn a_guest_sees_no_word_of_where_one_ran() {
+    let (mut w, t) = guest();
+    let one = w.thread(1, "One");
+    w.all[1].change(one, |it| (it.from, it.mark) = (Some(t), Mark::Idle));
+    w.rest();
+    assert!(w.app.desk.is_guest(one) && !w.app.desk.thing(one).unwrap().busy());
+    assert_eq!((w.app.desk.all_ran_on(t), w.app.desk.where_it_ran(one)), (None, None));
+}
+
+#[test]
+fn what_one_ran_as_stands_in_order_with_what_changed() {
+    let mut w = World::new(2);
+    let t = w.thread(0, "The till");
+    let mut says = |all: Vec<nova_model::Ran>| {
+        w.all[0].change(t, |it| it.ran = all);
+        w.rest();
+        w.app.desk.ran_as(t)
+    };
+    let w2 = World::new(2);
+    let [opus, sonnet] = ["claude-opus-5-6", "claude-sonnet-5-6"].map(|it| ran_on(&w2, 0, it, "/work/shop"));
+    assert_eq!(says(vec![]), None);
+    assert_eq!(says(vec![opus.clone()]), None, "one alone stands there already");
+    let both = Some("Opus 5.6, then Sonnet 5.6".to_owned());
+    assert_eq!(says(vec![opus.clone(), sonnet.clone()]), both);
+    // Its program said another name for the same one.
+    let mut more = sonnet.clone();
+    more.pick.effort = Some("high".into());
+    assert_eq!(says(vec![opus.clone(), sonnet.clone(), more]), both);
+    // Of a folder only its own name, as it is written on any computer.
+    let mut blog = opus.clone();
+    blog.folder = r"C:\work\blog".into();
+    assert_eq!(says(vec![opus.clone(), blog]).as_deref(), Some("Opus 5.6 in shop, then Opus 5.6 in blog"));
+    let mut copy = opus.clone();
+    copy.folder = format!("/nova/copies/{t}");
+    assert_eq!(says(vec![opus.clone(), copy]).as_deref(), Some("Opus 5.6 in shop, then Opus 5.6 in its own copy"));
+    let (a, b) = (w2.all[0].me.name.clone(), w2.all[1].me.name.clone());
+    let there = ran_on(&w2, 1, "claude-opus-5-6", "/work/shop");
+    assert_eq!(says(vec![opus, there]), Some(format!("Opus 5.6 on {a}, then Opus 5.6 on {b}")));
 }
 
 /// A step that is over, as `of` was called and with what its program said.

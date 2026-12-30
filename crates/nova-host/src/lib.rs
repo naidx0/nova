@@ -37,6 +37,7 @@ mod memory;
 mod opened;
 mod own;
 mod picks;
+mod pieces;
 mod place;
 mod plans;
 #[cfg(feature = "pretend")]
@@ -105,7 +106,7 @@ pub use guest::CLOSED;
 #[cfg(feature = "pretend")]
 pub use jobs::LOOKED;
 #[cfg(feature = "pretend")]
-pub use pretend::{Pretend, PretendKeys, Within, agents as pretend_agents, fill as pretends};
+pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents, fill as pretends};
 pub use program::{CHECK, program, program_with_door};
 pub use servers::{Keys, Looked, SystemKeys, forget, look_at};
 pub use terminal::keep_places;

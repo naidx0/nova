@@ -734,6 +734,7 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
             .map(|it| of(file.filter(|at| it.1 != files::PROGRAM || nova.desk.is_here(*at)), it))
             .into_iter()
             .chain(pages::MENU.map(|it| of(page, it)))
+            .chain([page.and_then(|it| pages::fills_here(nova, it))])
             .chain(page.map(|it| {
                 pages::was_slow(nova, it).map(|says| item(Icon::Clock, says, move |n| pages::says_why(n, it)))
             }));
