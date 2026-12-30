@@ -1167,7 +1167,7 @@ fn omp_says_which_plans_it_uses_and_each_list_of_it_offers_one_more() {
         let t = w.app.desk.new_tab(Strip::Agent);
         w.app.desk.choose_model(t);
         let c = w.app.desk.choosing().unwrap();
-        let does = c.providers.iter().find(|it| it.agent == "omp").and_then(|it| it.does.clone());
+        let does = c.providers.iter().chain(&c.others).find(|it| it.agent == "omp").and_then(|it| it.does.clone());
         let wrong = w.app.desk.wrong(t).map(|it| (it.says, it.press));
         (it.about, it.bad, does, wrong)
     };

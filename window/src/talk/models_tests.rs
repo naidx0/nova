@@ -217,14 +217,14 @@ fn all_six_providers_are_a_little_scrolling_away_in_every_window() {
         let [x, y, w, h] = s.rect(s.one(".models"));
         assert!(x >= 0.0 && y >= 0.0 && x + w <= wide && y + h <= high, "{wide}: the sheet is at {x} {y} {w} {h}");
         let lines = s.each(".models-provider");
-        assert_eq!(lines.len(), 6, "{wide}: {lines:?}");
-        for (_, label, _, _) in SIX {
+        assert_eq!(lines.len(), 5, "{wide}: {lines:?}");
+        for (_, label, _, _) in SIX.iter().filter(|it| it.0 != "grok") {
             // The one of this chat stands open, so there is not room for all six at once: a little scrolling shows them.
             assert!(scrolled_to(&mut s, ".models-provider", label).is_some(), "{wide}: {label} has to be looked for");
         }
         // It works, so that there is a newer one is nothing for here. That Nova needs one nobody can say.
         assert_eq!(lines[2], format!("{}{}", SIX[2].1, SIX[2].3.len()), "{wide}: its name and how many it offers");
-        assert!(lines[3].contains("not signed in") && lines[3].contains("Sign in"), "{wide}: {}", lines[3]);
+        assert!(!lines.iter().any(|it| it.contains("Grok")), "{wide}: nobody is signed in there");
         assert!(!s.says(".models").to_lowercase().contains("older"), "{wide}");
         // What was used last stands on top.
         let last = s.each(".models-all .model-one");
@@ -232,7 +232,10 @@ fn all_six_providers_are_a_little_scrolling_away_in_every_window() {
         // The last one opens and goes up, so that what it offers is there. The others go as it unrolls, and not at once.
         let first = s.all(".models-provider")[0];
         let mut stood = vec![s.rect(first)[1]];
-        s.tap(".models-part:last-child .models-opens");
+        let devin = scrolled_to(&mut s, ".models-provider", "Devin").unwrap();
+        let devin = s.part(devin, ".models-opens");
+        stood[0] = s.rect(first)[1];
+        s.press_with(devin, PointerButton::Primary);
         for _ in 0..30 {
             s.frame();
             stood.push(s.rect(first)[1]);
@@ -601,8 +604,9 @@ fn a_session_begins_with_its_model_and_nothing_else_to_choose() {
     assert!((arrow[0] - (word[0] + word[2] - 14.0) - 6.0).abs() < 0.6, "{word:?} {arrow:?}");
     s.press(".pane.on .box .model");
     s.run(500.0);
-    assert_eq!(s.each(".models-provider b"), SIX.map(|it| it.1));
-    assert_eq!(s.all(".models-provider .models-mark").len(), 6);
+    let usable: Vec<_> = SIX.iter().map(|it| it.1).filter(|it| *it != "Grok Build").collect();
+    assert_eq!(s.each(".models-provider b"), usable, "nobody is signed in to Grok Build");
+    assert_eq!(s.all(".models-provider .models-mark").len(), 5);
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     s.press(".pane.on textarea");
@@ -978,9 +982,82 @@ fn no_computer_is_named_in_the_list_of_models() {
     }
 }
 
-/// Before anybody said what there is, the top stands, and the list comes under it.
+/// One is signed out, one is not on this computer. Neither is a line between the others.
+fn lacking(it: &mut Value) {
+    match it["name"].as_str() {
+        Some("grok") => it["signed_in"] = json!(false),
+        Some("devin") => (it["version"], it["models"]) = (Value::Null, json!([])),
+        _ => {}
+    }
+}
+
 #[test]
-fn the_last_line_opens_all_agents_and_the_top_stays_when_the_list_comes() {
+fn add_has_the_agents_that_one_cannot_use_yet_each_with_one_press() {
+    let mut s = screen(lacking);
+    for (n, (wide, high)) in SIZES.into_iter().enumerate() {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        s.press(".model");
+        s.run(500.0);
+        assert_eq!(s.each(".models-provider").len(), 4, "{wide}: only what one can use");
+        assert!(s.all(".models-other").is_empty() && !s.says(".models").contains("Grok"), "{wide}");
+        let field = s.rect(s.one(".models-field"));
+        let add = scrolled_to(&mut s, ".models-add", "Add").unwrap();
+        s.press_with(add, PointerButton::Primary);
+        s.run(500.0);
+        let all = s.each(".models-other");
+        assert!(all.len() == 2, "{wide}: {all:?}");
+        assert!(all[0].starts_with("Grok Build") && all[0].ends_with("Sign in"), "{wide}: {all:?}");
+        assert!(all[1].starts_with("Devin") && all[1].ends_with("Install"), "{wide}: {all:?}");
+        for name in ["Grok Build", "Devin"] {
+            let it = in_sight(&mut s, ".models-other", name);
+            let it = it.unwrap_or_else(|| panic!("{wide}: {name} came out of sight"));
+            let ([x, _, w, _], [px, _, pw, _]) = (s.rect(it), s.rect(s.part(it, ".models-does")));
+            assert!(px + pw <= x + w + 0.5, "{wide}: its press is cut");
+        }
+        assert_eq!(s.rect(s.one(".models-field")), field, "{wide}: the field moves");
+        // The keys go to it, and Enter is its press. The other way is a press itself.
+        if n % 2 == 0 {
+            s.key(Key::Down, Modifiers::default());
+            s.run(100.0);
+            assert!(s.window.ui.has_class(s.all(".models-other")[0], "on"), "{wide}");
+            s.key(Key::Enter, Modifiers::default());
+        } else {
+            let press = s.part(s.all(".models-other")[0], ".models-does");
+            s.press_with(press, PointerButton::Primary);
+        }
+        s.run(500.0);
+        assert!(s.all(".models").is_empty(), "{wide}: the list goes, and what signs in comes");
+        let terminal =
+            |s: &Screen| s.window.nova.desk.things().any(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
+        s.until("the terminal in which one signs in", terminal);
+        s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
+        s.run(400.0);
+    }
+}
+
+#[test]
+fn whoever_has_nothing_yet_sees_all_of_them_at_once() {
+    let mut out = agents(|it| it["signed_in"] = json!(false));
+    out[5]["version"] = Value::Null;
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        std::fs::write(data.join("agents.json"), out.to_string()).unwrap();
+    });
+    s.until("who is here", |s| s.window.nova.desk.agents_at(0).is_some_and(|all| all.len() > 5));
+    let thing = s.window.nova.here();
+    if thing.is_none() {
+        new_chat(&mut s);
+    }
+    let thing = s.window.nova.here().unwrap();
+    super::models::open(&mut s.window.nova, thing);
+    s.run(500.0);
+    assert_eq!((s.each(".models-other").len(), s.all(".models-provider").len()), (6, 0));
+    assert!(s.all(".models-none").is_empty(), "{}", s.says(".models"));
+}
+
+#[test]
+fn the_top_stays_when_the_list_comes() {
     let mut s = with_ways();
     s.press(".model");
     s.run(400.0);
@@ -997,15 +1074,30 @@ fn the_last_line_opens_all_agents_and_the_top_stays_when_the_list_comes() {
     s.window.nova.act(|d| d.look_again());
     s.until("the new model", |s| s.each(".model-one").contains(&"Grok 6".into()));
     assert_eq!(stands(&mut s), top);
-    s.window.nova.act(|d| {
-        while d.choosing().unwrap().at() != Some(nova_desk::InList::Add) {
-            d.move_model(nova_desk::Move::Down);
+}
+
+/// "Add" closed and open. `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "leaves pictures for somebody to look at"]
+fn pictures_of_add() {
+    let mut s = screen(lacking);
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        for (wide, high) in SIZES {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(400.0);
+            s.press(".model");
+            s.run(500.0);
+            scrolled_to(&mut s, ".models-add", "Add").unwrap();
+            s.shot(&format!("02-models-{}-{wide}-closed", look.key()));
+            s.press(".models-add");
+            s.over_nothing();
+            s.run(500.0);
+            s.shot(&format!("02-models-{}-{wide}-add", look.key()));
+            s.key(Key::Escape, Modifiers::default());
+            s.run(400.0);
         }
-    });
-    s.run(200.0);
-    assert!(s.window.ui.has_class(s.one(".models-add"), "on"), "the keys come to it");
-    s.key(Key::Enter, Modifiers::default());
-    s.until("all agents", |s| s.all(".models").is_empty() && s.text().contains("Not on this computer"));
+    }
 }
 
 /// The four looks, each size, and what there can be to say. `NOVA_PICTURES=<folder>`, run with `--ignored`.

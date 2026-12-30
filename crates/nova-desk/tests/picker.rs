@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use crate::sees::World;
+use crate::world::App;
 use nova_desk::{Choosing, Desk, InList, Move, Show, Strip};
 use nova_model::health::{Span, Used};
 use nova_model::*;
@@ -152,7 +153,11 @@ fn one_at_its_limit_or_signed_out_says_so_on_its_line() {
     w.app.desk.choose_model(t);
     let c = w.app.desk.choosing().unwrap();
     let sol = at(c, "codex", "gpt-6.2-sol");
-    assert_eq!(c.note(sol), "not signed in");
+    assert_eq!((c.rows()[1], c.note(sol)), (InList::Last(sol), "not signed in"));
+    // That is its only line, also when it is a favourite.
+    w.app.desk.star_model(sol);
+    let shown = w.app.desk.choosing().unwrap().shown();
+    assert_eq!(shown.iter().filter(|i| **i == sol).count(), 1);
 }
 
 /// One chat went through four of them. Its session knows only the one of now.
@@ -353,23 +358,117 @@ fn ten_makers_are_ten_lines_and_the_keys_go_through_all_of_them() {
     assert!(steps.iter().all(|it| seen.contains(it)), "{seen:?} of {steps:?}");
 }
 
-/// Whoever does not have OMP finds it at the end of the list.
-#[test]
-fn the_last_line_leads_to_the_agents_that_are_not_here() {
-    let mut w = world(seven());
-    let t = w.app.desk.new_tab(Strip::Agent);
-    let ends = |w: &mut World| {
-        w.app.desk.choose_model(t);
-        *w.app.desk.choosing().unwrap().rows().last().unwrap()
+/// Those under "Add", with what is in the way and what the press on it says.
+fn others(d: &Desk) -> Vec<(String, String, &'static str)> {
+    let c = d.choosing().unwrap();
+    let one = |it| match it {
+        InList::Other(n) => Some(&c.others[n]),
+        _ => None,
     };
-    let is = ends(&mut w);
-    assert_ne!(is, InList::Add, "all of them are here: {:?}", w.app.desk.agents(t));
-    w.all[0].agents[4].version = None;
+    let says = |it: &nova_desk::Provider| {
+        (it.label.clone(), it.says.clone(), it.does.as_ref().map(|it| it.0).unwrap_or_default())
+    };
+    c.rows().into_iter().filter_map(one).map(says).collect()
+}
+
+/// The same on the computer that the person sits at.
+fn here(agents: Vec<AgentInfo>) -> World {
+    let mut w = World::new(1);
+    w.app = App::here(1, 1);
+    w.all[0].agents = agents;
+    w.app.die();
+    w.rest();
+    w
+}
+
+fn out(mut all: Vec<AgentInfo>) -> Vec<AgentInfo> {
+    all[3].signed_in = Some(false);
+    (all[4].version, all[4].models) = (None, vec![]);
+    // One that nobody can get by a press is not offered.
+    all.push(AgentInfo { version: None, ..agent("own-1", "One of my own", vec![]) });
+    all
+}
+
+/// The owner wants only what they can use there: what they are signed in to.
+#[test]
+fn only_what_one_is_signed_in_to_stands_in_the_list_and_add_has_the_others() {
+    let mut w = here(out(seven()));
+    let t = w.app.desk.new_tab(Strip::Agent);
+    w.app.desk.choose_model(t);
+    // Also a favourite of somebody who is signed out now is none.
+    let grok = at(w.app.desk.choosing().unwrap(), "grok", "grok-5");
+    w.app.desk.star_model(grok);
+    let c = w.app.desk.choosing().unwrap();
+    assert!(c.providers.iter().all(|it| it.agent != "grok" && it.agent != "omp"));
+    assert!(c.shown().iter().all(|i| c.all[*i].signed_in), "{:?}", c.rows());
+    let closed = c.rows();
+    assert_eq!((closed.last(), others(&w.app.desk)), (Some(&InList::Add), vec![]), "one quiet line at the end");
+
+    // By the keys: up from the first to the last, which opens.
+    while w.app.desk.choosing().unwrap().at() != Some(InList::Add) {
+        w.app.desk.move_model(Move::Up);
+    }
+    w.app.desk.move_model(Move::Enter);
+    let (grok, omp) = ("Grok Build".to_owned(), "OMP".to_owned());
+    let all = [
+        (grok, "not signed in".into(), "Sign in"),
+        (omp, "not on this computer, takes all your plans".into(), "Install"),
+    ];
+    assert_eq!(others(&w.app.desk), all);
+    let rows = w.app.desk.choosing().unwrap().rows();
+    assert_eq!(rows[..closed.len()], closed, "nothing over it moves");
+    // Enter on one of them chooses nothing.
+    let pick = w.app.desk.pick_of(t);
+    w.app.desk.move_model(Move::Down);
+    assert_eq!(w.app.desk.choosing().unwrap().at(), Some(InList::Other(0)));
+    w.app.desk.move_model(Move::Enter);
+    assert!(w.app.desk.choosing().is_some() && w.app.desk.pick_of(t) == pick);
+    w.app.desk.open_others();
+    assert_eq!(w.app.desk.choosing().unwrap().rows(), closed);
+
+    // It is found by its name and by a model of it, and is one of the list as soon as somebody signed in.
+    for find in ["grok", "grok 5"] {
+        w.app.desk.find_model(find);
+        assert_eq!(others(&w.app.desk), all[..1], "{find}");
+    }
+    w.app.desk.find_model("luna");
+    assert!(others(&w.app.desk).is_empty());
+    w.app.desk.find_model("");
+    w.all[0].agents[3].signed_in = Some(true);
     w.app.desk.look_again();
     w.rest();
-    assert_eq!(ends(&mut w), InList::Add);
-    w.app.desk.find_model("sol");
-    assert_ne!(w.app.desk.choosing().unwrap().rows().last(), Some(&InList::Add), "one looks for a model");
+    let c = w.app.desk.choosing().unwrap();
+    assert!(c.others.len() == 1 && c.providers.iter().any(|it| it.agent == "grok"));
+    assert!(c.shown().iter().any(|i| c.all[*i].agent == "grok"), "and the favourite is there again");
+    w.all[0].agents = seven();
+    w.app.desk.look_again();
+    w.rest();
+    assert_ne!(w.app.desk.choosing().unwrap().rows().last(), Some(&InList::Add), "nothing is left to add");
+}
+
+#[test]
+fn whoever_has_nothing_yet_sees_add_open() {
+    let mut all = seven();
+    all.iter_mut().for_each(|it| it.signed_in = Some(false));
+    let mut w = here(all);
+    let t = w.app.desk.new_tab(Strip::Agent);
+    w.app.desk.choose_model(t);
+    assert_eq!((w.app.desk.choosing().unwrap().rows()[0], others(&w.app.desk).len()), (InList::Add, 7));
+}
+
+/// From here nobody signs in on another computer, so there is no press that does nothing.
+#[test]
+fn of_another_computer_add_says_that_one_signs_in_there() {
+    let mut w = World::new(2);
+    w.all[0].agents = seven();
+    w.all[1].agents = out(seven());
+    w.app.desk.look_again();
+    w.rest();
+    let t = w.app.desk.new_tab(Strip::Agent);
+    w.app.desk.choose_computer(t, 1);
+    w.app.desk.choose_model(t);
+    w.app.desk.open_others();
+    assert_eq!(others(&w.app.desk), [("Grok Build".into(), "sign in there".into(), "")]);
 }
 
 /// "We don't need a now, you're only going to see the models and providers on that device so no reason to specify that in the
