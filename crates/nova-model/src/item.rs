@@ -174,6 +174,8 @@ pub enum Sent {
 pub const NEW_FILE: &str = "new file";
 /// The `result` of a command that was to end and runs on, because nobody can say for sure which process it is.
 pub const NOT_ENDED: &str = "Could not stop it";
+/// The driver lost sight of a background command. This says nothing about its exit.
+pub const COMMAND_UNSEEN: &str = "Nova cannot see whether your command still runs.";
 /// The `result` of a call of Codex for another program: what macOS wants, and for whom.
 pub const NOT_LET: &str = "macOS has not allowed it yet. In System Settings, Privacy & Security, turn on ChatGPT Computer Use \
 under Accessibility and under Screen Recording.";
@@ -202,6 +204,12 @@ pub struct Call {
     /// also after that turn, until it has ended.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
+    /// A command exit that the driver needs Nova to tell the session about.
+    #[serde(skip)]
+    pub report_exit: Option<i64>,
+    /// No longer listed as running, but a final exit code may still arrive.
+    #[serde(skip)]
+    pub exit_unknown: bool,
     /// The session of the helper that this call started, once it has said or done something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper: Option<ThingId>,

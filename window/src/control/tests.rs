@@ -616,6 +616,9 @@ fn settings_have_room_and_quiet_glass_on_every_list() {
     use stencil_ui::css::Property;
     let mut s = Screen::new();
     s.types("A draft under the settings");
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(350.0);
+    let before = s.image();
     s.press("#settings");
     for (width, height, wanted) in
         [(1440., 900., [976., 728.]), (1280., 720., [976., 640.]), (480., 640., [440., 560.])]
@@ -630,16 +633,19 @@ fn settings_have_room_and_quiet_glass_on_every_list() {
             assert_eq!([2.0 * x + w, 2.0 * y + h], [width, height]);
             let style = &s.window.ui.node(s.one(".from-foot-ways")).style().computed;
             let glass = style.color(Property::BackgroundColor);
-            // One glass for everything that floats: at 76% the settings alone looked solid beside a menu.
-            let fill = if cfg!(target_os = "macos") { 0.4 } else { 0.38 };
-            assert!((glass.a() - fill).abs() < 0.01 && glass.r() < 0.3, "expected the one glass, got {glass:?}");
+            let (fill, tint) = if cfg!(target_os = "macos") { (0.035, 1.0) } else { (0.38, 76.0 / 255.0) };
+            assert!((glass.a() - fill).abs() < 0.005 && (glass.r() - tint).abs() < 0.005, "{glass:?}");
             if width == 1440.0 {
-                // Compare the empty part of the list with the sidebar and the talk, away from the shadow.
+                // Compare the same point on the talk before and after opening the sheet.
                 let shot = s.image();
                 let middle = (shot.height / 2 * shot.width) as usize;
                 let grey = |at: f32| shot.pixels[middle + at as usize].0[1];
                 let panel = grey(x + w / 10.0);
-                let behind = grey(x / 2.0).max(grey(x + w + x / 2.0));
+                let behind = if cfg!(target_os = "macos") {
+                    before.pixels[middle + (x + w / 10.0) as usize].0[1]
+                } else {
+                    grey(x / 2.0).max(grey(x + w + x / 2.0))
+                };
                 assert!(panel >= behind + 8, "{name} blends in at {panel} against {behind}");
             }
         }
@@ -665,8 +671,7 @@ fn settings_over_a_full_answer_keep_the_glass() {
     s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Start);
     s.run(350.0);
     s.shot("settings-talk");
-    // What lies behind it comes through the empty area between labels and controls. On a Mac it is light without a shape: in
-    // steps of 40 lines nothing of it can be told from what is beside it. Its clouds looked like gradients.
+    // Blurred lines should show between controls without a sharp letter edge.
     let shot = s.image();
     let [_, top, _, h] = s.rect(s.one(".set"));
     let rows = top as usize + 24..(top + h) as usize - 24;
@@ -675,8 +680,8 @@ fn settings_over_a_full_answer_keep_the_glass() {
     let (low, high) = (range.clone().min().unwrap(), range.clone().max().unwrap());
     if cfg!(target_os = "macos") {
         let all: Vec<_> = range.collect();
-        let step = all.windows(40).map(|it| it[0].abs_diff(it[39])).max().unwrap();
-        assert!(step <= 4 && high - low <= 12 && high < 60, "a cloud from {low} to {high}, {step} in 40 lines");
+        let step = all.windows(2).map(|it| it[0].abs_diff(it[1])).max().unwrap();
+        assert!(step <= 4 && high - low >= 6 && high <= 95, "from {low} to {high}, {step} in one pixel");
     } else {
         assert!(high - low >= 6 && high < 60, "the talk behind the glass ranges from {low} to {high}");
     }
@@ -3754,6 +3759,70 @@ fn pictures_of_connections() {
     shot(&mut s, "6-foot-closed");
 }
 
+/// Every page of the settings from its head to its foot, wide and narrow, in the lightest and the darkest look:
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "needs a graphics card, and somebody who looks"]
+fn pictures_of_the_settings() {
+    settings_into(&std::path::PathBuf::from(std::env::var("NOVA_PICTURES").unwrap()));
+}
+
+fn settings_into(folder: &std::path::Path) {
+    let one = |name: &str, label: &str, version: Option<&str>, signed_in: Option<bool>| json!({"name": name, "label": label, "version": version, "signed_in": signed_in, "sign_in": "echo login"});
+    let agents = json!([
+        one("claude", "Claude Code", Some("2.1.300"), Some(true)),
+        one("codex", "Codex", Some("0.179.0"), Some(false)),
+        json!({"name": "opencode", "label": "OpenCode", "version": "1.2.0", "says_who": false}),
+        one("grok", "Grok Build", None, None),
+    ]);
+    let mut s = Screen::with(|data| {
+        tells(data, "agents.json", &agents);
+        tells(data, "gh.json", &json!({"does": "well", "data": {}}));
+    });
+    connected(&mut s);
+    // Two phones of one name, and a computer that only uses this one.
+    let device = |at: u8, name: &str| nova_model::health::Device {
+        id: format!("{at:02x}").repeat(32),
+        name: name.into(),
+        here: false,
+        heard: 0,
+    };
+    s.window.nova.desk.hear(
+        nova_desk::HERE,
+        nova_model::Down::Devices(vec![device(1, "iPhone"), device(2, "window"), device(3, "iPhone")]),
+    );
+    super::change(&mut s.window.nova, |page, _| {
+        (page.connected.phones, page.connected.every) = ([1, 2, 3].map(|at| [at; 32]).into(), true);
+    });
+    s.run(800.0);
+    for (_, name, _) in super::SETTINGS {
+        list(&mut s, name);
+        for look in ["dusk", "black"] {
+            s.window.nova.act(|d| d.set("frame", look));
+            for wide in [1440.0, 560.0] {
+                s.window.ui.set_viewport(wide, 900.0, 1.0);
+                s.run(700.0);
+                let mut last = vec![];
+                for down in 0..8_u8 {
+                    let page = s.one(".centre-scroll");
+                    s.window.ui.scroll_to(page, 0.0, f32::from(down) * 560.0, stencil_ui::ScrollBehavior::Auto);
+                    s.run(200.0);
+                    let at = folder.join(format!("settings-{name}-{look}-{wide}-{down}.png"));
+                    s.picture(&at);
+                    let now = std::fs::read(&at).unwrap();
+                    if now == last {
+                        std::fs::remove_file(&at).unwrap();
+                        break;
+                    }
+                    last = now;
+                }
+            }
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.run(300.0);
+    }
+}
+
 /// One small question says what it is and what Nova gets. No changes nothing. After yes nothing covers the service's own page,
 /// and what cannot be reached says so where one said yes.
 #[test]
@@ -4825,11 +4894,27 @@ fn general_says_that_there_is_no_telemetry_and_whom_nova_asks() {
     s.press("#settings");
     s.run(400.0);
     let line = s.one("#tells-nobody");
-    assert_eq!(s.window.ui.text_content(line), "No telemetry. Asks only for updates and prices.");
+    let says = "No telemetry. Nova goes online for updates, prices and your own computers.";
+    assert_eq!(s.window.ui.text_content(line), says);
     let whom = s.window.ui.attr(line, "title").and_then(|it| Some(it.text()?.into_owned())).unwrap();
     for one in ["GitHub", "npm", "PyPI", "relay"] {
         assert!(whom.contains(one), "{whom}");
     }
+}
+
+/// "In every program" stood right over "Nova over every program".
+#[test]
+fn no_heading_of_the_keys_says_what_its_line_says() {
+    let mut s = Screen::new();
+    settings(&mut s, "keys");
+    s.run(400.0);
+    let words =
+        |s: &Screen, what: &str| -> Vec<_> { s.all(what).iter().map(|it| s.window.ui.text_content(*it)).collect() };
+    let (heads, lines) = (words(&s, ".settings-keys h3"), words(&s, ".settings-keys .settings-line"));
+    assert_eq!(heads.len(), 3);
+    // The first one stands right over that line.
+    let end = heads[0].split(' ').skip(1).collect::<Vec<_>>().join(" ");
+    assert!(end.is_empty() || !lines[0].contains(&end), "{} and {}", heads[0], lines[0]);
 }
 
 #[test]

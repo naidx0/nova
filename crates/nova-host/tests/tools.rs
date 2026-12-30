@@ -3661,6 +3661,34 @@ async fn an_answer_to_a_call_that_was_given_up_is_the_next_message() {
     mcp.wait().unwrap();
 }
 
+#[tokio::test]
+async fn a_command_wakes_its_session_once_with_its_exit_code() {
+    for code in [7, 0] {
+        let mut p = Place::new();
+        let space = p.project("shop").await;
+        let one = p.thread(space, "Runner").await;
+        let command = if cfg!(windows) {
+            format!("$ echo ready & set /p line= & exit /b {code}")
+        } else {
+            format!("$ echo ready; read line; exit {code}")
+        };
+        p.does(one, &tool("open", json!({"what": command, "wake": true}))).await;
+        let terminal = p.w.things.values().find(|t| matches!(t.kind, Kind::Terminal { .. })).unwrap().id;
+        let mut pane = crate::terminal::pane::Pane::open(p.folder.path(), terminal);
+        pane.until("the command is waiting", |p| p.screen().contains("ready")).await;
+        // The turn's last item can reach the window before the session row.
+        p.w.ended(one, 1).await;
+        assert!(!p.w.busy(one));
+        pane.write("go\r");
+        pane.until("the command ended", |p| p.copy.now.as_ref().is_some_and(|now| now.ended.is_some())).await;
+        p.w.ended(one, 2).await;
+        let said = p.said(one);
+        assert_eq!(said.len(), 2);
+        assert_eq!((&said[1].0, said[1].2), (&Who::Agent(one), Sent::Taken));
+        assert!(said[1].1.contains(&short(terminal.0)) && said[1].1.contains(&format!("exit code {code}")), "{said:?}");
+    }
+}
+
 /// No window shows it: the command runs all the same, through a shell, and what it says can be read.
 #[tokio::test]
 async fn a_command_it_opens_runs_and_can_be_read() {

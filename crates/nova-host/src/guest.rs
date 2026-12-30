@@ -177,6 +177,27 @@ pub fn look_again(core: &mut Core) {
     }
 }
 
+/// Leaves out of a row what came before then. That it works or waits is so now, whenever that began.
+fn only_since(t: &mut Thing, then: Ms) {
+    // Who answers was chosen before they came. Who answers them stands in the talk.
+    (t.kind, t.asked, t.answers) = (Kind::Thread { pick: None }, None, None);
+    (t.role, t.steps, t.part) = (String::new(), 0, None);
+    // The sums of the hours do not tell what was when.
+    t.times.hours.clear();
+    t.times.last.retain(|it| it.until.is_none_or(|until| until > then));
+    t.times.last.iter_mut().for_each(|it| it.from = it.from.max(then));
+    if t.times.heard > 0 {
+        t.times.heard = t.times.heard.max(then);
+    }
+    (t.did, t.again) = (t.did.filter(|at| *at > then), t.again.filter(|at| *at > then));
+    // How it ended before. Words of a person move the time of one that had stopped, and it did not stop again.
+    let ended = t.times.last.is_empty() && (t.touched <= then || t.mark == Mark::Stopped);
+    if ended && !t.busy() {
+        (t.mark, t.limit) = (Mark::Idle, None);
+    }
+    (t.made, t.touched) = (t.made.max(then), t.touched.max(then));
+}
+
 impl Guest {
     pub fn welcome(&self, host: &Host) -> Down {
         // Never reuse the full computer's cached views or point at its main agent.
@@ -209,8 +230,12 @@ impl Guest {
                     (t.goal, t.call) = (None, None);
                     (t.allowed, t.forbidden) = (false, None);
                     t.waiting = nova_model::Waiting::default();
-                    if self.grant.cutoff(t.id) != Some(0) && !self.named.contains(&t.id) {
-                        t.name = "Room".into();
+                    if self.grant.cutoff(t.id) != Some(0) {
+                        if !self.named.contains(&t.id) {
+                            t.name = "Room".into();
+                        }
+                        let then = self.grant.since(t.id);
+                        only_since(&mut t, then);
                     }
                     t.times.later = None;
                     // It counts what was said before they came, too.
@@ -341,21 +366,12 @@ impl Guest {
 mod tests {
     use super::*;
 
-    #[test]
-    fn guest_sees_the_command_but_not_live_output_or_background_names() {
-        use nova_model::{Background, Call, CallState, Tool, rooms::May};
-        let thing = ThingId::new();
-        let grant = Grant {
-            thing,
-            space: None,
-            name: String::new(),
-            may: May::Read,
-            see: See::FromNow,
-            after: 1,
-            made: 0,
-            came: Some(0),
-        };
-        let mut guest = Guest {
+    fn guest(thing: ThingId, after: u64) -> Guest {
+        let see = if after == 0 { See::All } else { See::FromNow };
+        let may = nova_model::rooms::May::Read;
+        let (name, made, begun) = (String::new(), CAME, Default::default());
+        let grant = Grant { thing, space: None, name, may, see, after, made, begun, came: Some(CAME) };
+        Guest {
             id: PersonId::new(),
             grant,
             owner: Person { id: PersonId::new(), name: String::new() },
@@ -366,7 +382,90 @@ mod tests {
             closed: vec![],
             rev: 0,
             shut: Shut::default(),
+        }
+    }
+
+    const CAME: Ms = 10 * nova_model::times::HOUR;
+
+    /// Every field stands here by its name, so that a new one asks what a guest may know of it.
+    #[test]
+    fn no_field_of_the_row_tells_a_guest_what_was_before_they_came() {
+        use nova_model::{AtLimit, Pick, times::Stretch};
+        let id = ThingId::new();
+        let pick = Pick { agent: "claude@2".into(), model: Some("opus".into()), effort: Some("high".into()) };
+        let stretch = |from, until| Stretch { from, until, waits: false };
+        let mut was = Thing {
+            asked: Some("the early secret".into()),
+            line: "The early secret".into(),
+            mark: Mark::Stopped,
+            limit: Some(AtLimit { until: Some(CAME + 1) }),
+            role: "secret".into(),
+            steps: 7,
+            part: Some("the early secret".into()),
+            did: Some(CAME - 1),
+            again: Some(CAME - 1),
+            answers: Some(pick.clone()),
+            account: Some("claude@2".into()),
+            at_it: Some(pick.clone()),
+            spoke: Some(CAME - 1),
+            ..Thing::new(id, WorkspaceId::new(), Kind::Thread { pick: Some(pick) }, "The early secret".into(), 1)
         };
+        was.touched = CAME - 1;
+        was.times.last = vec![stretch(CAME - 9, Some(CAME - 1))];
+        was.times.hours = vec![(9, 8)];
+        let row = |after: u64, was: &Thing| {
+            let (_, rows) = guest(id, after).rows(&[Row::Thing(was.clone())]);
+            let made = rows.iter().find_map(|it| if let Row::Workspace(it) = it { Some(it.made) } else { None });
+            (rows.into_iter().find_map(|it| if let Row::Thing(it) = it { Some(it) } else { None }).unwrap(), made)
+        };
+        let (got, space) = row(1, &was);
+        #[rustfmt::skip]
+        let Thing {
+            id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
+            call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
+            pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
+            works, branch, copy, goal, lasting, nick, face, unnamed, renews, browser, differs, before, only, waiting,
+        } = got;
+        assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
+        assert_eq!(space, Some(CAME));
+        assert_eq!((mark, limit, made, touched, did, again), (Mark::Idle, None, CAME, CAME, None, None));
+        assert_eq!((times, answers, account, at_it, spoke, fill), (Default::default(), None, None, None, None, None));
+        assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
+        assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
+        assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));
+        assert_eq!((lasting, nick, face, differs, before), (vec![], None, None, vec![], Vec::<String>::new()));
+        assert!(browser == Default::default() && waiting.is_empty());
+        assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));
+        assert!(![pinned, waits, allowed, unnamed, renews].contains(&true));
+
+        // It goes on since before they came: that it does is so now, since when is not theirs.
+        let mut runs = Thing { mark: Mark::Working { work: Work::Think }, ..was.clone() };
+        runs.times.last.push(stretch(CAME - 1, None));
+        runs.times.heard = CAME - 1;
+        let (got, _) = row(1, &runs);
+        assert_eq!((got.mark, &*got.line), (runs.mark, "Thinking"));
+        assert_eq!((got.times.last, got.times.heard, got.did), (vec![stretch(CAME, None)], CAME, None));
+
+        // What was after they came is theirs.
+        let mut then = Thing { touched: CAME + 9, ..was.clone() };
+        then.times.last.push(stretch(CAME + 2, Some(CAME + 9)));
+        let (got, _) = row(1, &then);
+        assert_eq!((got.mark, got.limit, got.touched), (then.mark, then.limit, CAME + 9));
+        assert_eq!(got.times.last, [stretch(CAME + 2, Some(CAME + 9))]);
+
+        // Whoever sees all gets all of this.
+        let (got, space) = row(0, &was);
+        assert_eq!((&got.kind, &got.name, &got.asked), (&was.kind, &was.name, &was.asked));
+        assert_eq!((got.mark, got.limit, got.made, got.touched), (was.mark, was.limit, 1, CAME - 1));
+        assert_eq!((got.times, got.answers, space), (was.times, was.answers, Some(1)));
+        assert_eq!((got.role, got.steps, got.part, got.did, got.again), (was.role, 7, was.part, was.did, was.again));
+    }
+
+    #[test]
+    fn guest_sees_the_command_but_not_live_output_or_background_names() {
+        use nova_model::{Background, Call, CallState, Tool};
+        let thing = ThingId::new();
+        let mut guest = guest(thing, 1);
         let row = Thing {
             rev: 1,
             mark: Mark::Fresh,

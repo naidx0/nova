@@ -35,9 +35,9 @@
 /* The signs hang before the line on which every word of the page begins. */
 .usage-providers { margin: 24px -10px 0 -35px; }
 .usage-provider { display: grid; grid-template-columns: 15px 250px minmax(0, 1fr) auto 12px; text-align: left; }
-.usage-who, .usage-made { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.usage-who > .fades, .usage-made > .fades { flex: 0 1 auto; }
-.usage-who > .fades { color: var(--words); }
+.usage-made { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.usage-made > .fades { flex: 0 1 auto; }
+.usage-who { color: var(--words); min-width: 0; }
 .usage-more-of { flex: none; font: var(--second); color: var(--words3); }
 /* An only one does not open, so its numbers end where the page does. */
 .usage-provider:disabled { grid-template-columns: 15px 250px minmax(0, 1fr) auto; }

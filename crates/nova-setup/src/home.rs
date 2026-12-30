@@ -152,8 +152,19 @@ impl Home {
 
     /// One program at a time changes something here. Free again when it ends, however it ends.
     pub(crate) fn lock(&self, name: &str) -> io::Result<File> {
-        fs::create_dir_all(&self.places.root)?;
-        let lock = File::create(self.file(name))?;
+        let until = Instant::now() + Duration::from_secs(2);
+        let lock = loop {
+            match patient(|| fs::create_dir_all(&self.places.root).and_then(|()| File::create(self.file(name)))) {
+                // What clears away after an earlier Nova takes the empty folder along, and that can be at any moment here.
+                Err(e)
+                    if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists)
+                        && Instant::now() < until =>
+                {
+                    sleep(Duration::from_millis(1));
+                }
+                made => break made?,
+            }
+        };
         lock.lock()?;
         Ok(lock)
     }

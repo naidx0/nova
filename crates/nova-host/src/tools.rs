@@ -62,6 +62,8 @@ const BACK: usize = 120;
 const LETTERS: usize = 660;
 /// Of a helper that may change nothing in its project.
 const READS: &str = "only reads";
+/// Unlike a copy this belongs to the person. Nova never takes or removes it.
+const WORKTREE: &str = "existing worktree";
 /// Of one that was cut off and goes on: with this message.
 const AGAIN: &str = "again";
 /// Kept of a message that begins with `/`: the person typed it in a window. Without this it is no command, whoever it is
@@ -353,7 +355,82 @@ pub fn folder_of(host: &Host, w: &Write, space: WorkspaceId) -> Result<PathBuf> 
 
 /// Where a thread works: in its project, or in its own copy of that.
 pub fn works_in(host: &Host, w: &Write, thing: &Thing) -> Result<PathBuf> {
-    thing.copy.as_ref().map_or_else(|| folder_of(host, w, thing.workspace), |copy| Ok(copy.folder.clone().into()))
+    if let Some(copy) = &thing.copy {
+        return Ok(copy.folder.clone().into());
+    }
+    project_in(host, w, thing)
+}
+
+pub(crate) fn project_in(host: &Host, w: &Write, thing: &Thing) -> Result<PathBuf> {
+    let project = folder_of(host, w, thing.workspace)?;
+    match w.kept::<String>(WORKTREE, thing.id.0)? {
+        Some(folder) => {
+            let at = worktree(host, &project, &folder)?;
+            if at != Path::new(&folder) {
+                return refuse(NoCode::Invalid, "The worktree folder now points somewhere else.");
+            }
+            Ok(at)
+        }
+        None => Ok(project),
+    }
+}
+
+/// Git records a linked checkout in both directions. A copied .git file is not a registration.
+fn repository(top: &Path) -> Option<PathBuf> {
+    let git = files::within(top, ".git")?;
+    if git.is_symlink() {
+        return None;
+    }
+    let dir = files::real(files::git_dir(top).ok()??).ok()?;
+    if !files::within(&dir, "HEAD")?.is_file() {
+        return None;
+    }
+    if git.is_dir() {
+        return Some(dir);
+    }
+    let points = |name| {
+        let text = std::fs::read_to_string(files::within(&dir, name)?).ok()?;
+        files::real(files::within(&dir, text.trim())?).ok()
+    };
+    let common = points("commondir")?;
+    (dir.parent()? == common.join("worktrees") && points("gitdir")? == git).then_some(common)
+}
+
+fn worktree(host: &Host, project: &Path, name: &str) -> Result<PathBuf> {
+    if Path::new(name).is_absolute()
+        && let Some(at) = files::within(project, name).and_then(|path| files::real(path).ok())
+        && !files::real(host.folder.join("copies")).is_ok_and(|copies| at.starts_with(copies))
+        && let Ok(root) = files::real(project)
+        && let Some(common) = repository(&root)
+        && repository(&at).as_ref() == Some(&common)
+    {
+        return Ok(at);
+    }
+    refuse(NoCode::Invalid, "Give the full path of an existing Git worktree of this project.")
+}
+
+/// Decide before marking the newcomer busy, so two starts cannot each see the other as first.
+pub(crate) fn sharing(w: &mut Write, to: &Thing) -> Result<()> {
+    let Some(folder) = w.kept::<String>(WORKTREE, to.id.0)? else { return Ok(()) };
+    if to.busy() && w.kept::<bool>(READS, to.id.0)?.is_none() {
+        return Ok(());
+    }
+    let mut reads = false;
+    for id in w.busy()? {
+        if id == to.id {
+            continue;
+        }
+        let Some(it) = w.thing(id)?.filter(|it| it.is_thread() && !it.inside && it.copy.is_none()) else { continue };
+        let other = match w.kept::<String>(WORKTREE, id.0)? {
+            Some(path) => Some(PathBuf::from(path)),
+            None => w.workspace(it.workspace)?.and_then(|s| s.folder).and_then(|path| files::real(path).ok()),
+        };
+        if other.as_deref() == Some(Path::new(&folder)) {
+            reads = true;
+            break;
+        }
+    }
+    w.keep(READS, to.id.0, reads.then_some(&true))
 }
 
 /// The same project, however its folder is written.
@@ -809,6 +886,12 @@ impl Host {
             Want::Start { .. } => self.start_other(active_call()?, it.want).map(only),
             Want::Plan { .. } => self.plan(thing, it.id, it.want).map(only),
             Want::Goal { .. } => self.goal(thing, ItemId(it.id), it.want).await.map(only),
+            Want::Open { what, asked, wake: true, .. } => {
+                if !what.trim().starts_with('$') {
+                    return Err(no(NoCode::Invalid, "Use wake with a command after a dollar sign."));
+                }
+                self.open(thing, &proof, it.id, what, (false, asked, true)).await.map(|it| only(it.1))
+            }
             Want::Open { what, read, asked, .. } => {
                 self.leads((thing, &proof, it.id), what, [read, asked, reads]).await.map(only)
             }
@@ -1627,21 +1710,21 @@ impl Host {
             Ok(None) => self.canvas(thing, what, "")?,
             // Whatever is there can be shown, also from elsewhere.
             Err(Error::No(why)) => {
-                let shown = self.open(thing, proof, id, what.into(), (false, asked)).await;
+                let shown = self.open(thing, proof, id, what.into(), (false, asked, false)).await;
                 let Ok((_, words)) = shown else { return Err(Error::No(why)) };
                 return Ok(format!("{words} It lies outside of your project, so you can only show it."));
             }
             it => it?,
         };
         let Some((_, path)) = drawing else {
-            return self.open(thing, proof, id, what.into(), (false, asked)).await.map(|it| it.1);
+            return self.open(thing, proof, id, what.into(), (false, asked, false)).await.map(|it| it.1);
         };
         if let Some(words) = self.stays(thing, proof, &path)? {
             return Ok(words);
         }
         let path = path.to_string_lossy().into_owned();
         let new = lays(&path)?;
-        let (page, opened) = self.open(thing, proof, id, path.clone(), (false, asked)).await?;
+        let (page, opened) = self.open(thing, proof, id, path.clone(), (false, asked, false)).await?;
         if new {
             self.write(Keep::Disk, |w| begun(w, thing, page, false))?;
         }
@@ -1681,7 +1764,7 @@ impl Host {
             return Ok(page);
         }
         let new = lays(path)?;
-        let (page, _) = self.open(thing, proof, id, path.into(), (false, false)).await?;
+        let (page, _) = self.open(thing, proof, id, path.into(), (false, false, false)).await?;
         let page = self.write(Keep::Disk, |w| {
             if new {
                 begun(w, thing, page, true)?;
@@ -2302,7 +2385,7 @@ impl Host {
     }
 
     fn start_other(self: &Arc<Self>, who: WindowCall<'_>, want: Want) -> Result<String> {
-        let Want::Start { words: text, name, agent, model, effort, project, alone, copy, part } = want else {
+        let Want::Start { words: text, name, agent, model, effort, project, folder, alone, copy, part } = want else {
             return refuse(NoCode::Invalid, "This is not a start.");
         };
         let new = ThingId(who.call);
@@ -2351,6 +2434,13 @@ impl Host {
             }
             let pick = self.meant(pick, named)?;
             let name = words::helper(w, me.thing.id, name.as_deref(), &text)?;
+            if let Some(path) = &folder {
+                if copy {
+                    return refuse(NoCode::Invalid, "Use either copy or folder.");
+                }
+                let at = worktree(self, &folder_of(self, w, workspace)?, path)?;
+                w.keep(WORKTREE, new.0, Some(&at))?;
+            }
             if copy && let Some(why) = self.no_copy(w, workspace)? {
                 return refuse(NoCode::Invalid, format!("{why} Or start it without copy."));
             }
@@ -2362,9 +2452,17 @@ impl Host {
             };
             // Two never write into one folder. Where nobody can have a copy it stays with whoever starts them.
             let beside = |it: &Thing| it.busy() && it.is_thread() && !it.inside && it.workspace == workspace && it.copy.is_none();
-            let reads = !alone && !copy && w.started_by(me.thing.id)?.iter().any(beside) && self.no_copy(w, workspace)?.is_none();
-            if reads {
-                w.keep(READS, new.0, Some(&true))?;
+            if !alone && !copy && folder.is_none() {
+                for it in w.started_by(me.thing.id)?.iter().filter(|it| beside(it)) {
+                    let here = match w.kept::<String>(WORKTREE, it.id.0)? {
+                        None => true,
+                        Some(path) => files::real(folder_of(self, w, workspace)?).is_ok_and(|at| at == Path::new(&path)),
+                    };
+                    if here && self.no_copy(w, workspace)?.is_none() {
+                        w.keep(READS, new.0, Some(&true))?;
+                        break;
+                    }
+                }
             }
             if alone && let Some(program) = me.program {
                 door::inherits(w, program, &mut there)?;
@@ -2388,7 +2486,8 @@ impl Host {
                     return Ok((said, order.into_iter().collect()));
                 }
             }
-            let reads = if reads { " It only reads: others work there. One that changes files needs copy: true." } else { "" };
+            let reads = w.kept::<bool>(READS, new.0)?.is_some();
+            let reads = if reads { " It only reads: others work there. To edit, use copy: true or a free worktree." } else { "" };
             Ok((done(&there) + reads, order.into_iter().collect()))
         })
     }
@@ -2432,7 +2531,7 @@ impl Host {
     /// Its agent showed this with a command, in another program. It comes here too, as if it had used the tool.
     pub fn opened_outside(self: &Arc<Self>, thing: ThingId, id: Uuid, what: &str) {
         let Some(proof) = self.proof_of(thing) else { return };
-        let want = Want::Open { what: what.into(), side: None, read: false, asked: false };
+        let want = Want::Open { what: what.into(), side: None, read: false, asked: false, wake: false };
         let host = self.clone();
         tokio::spawn(async move { host.used(Use { proof, id, want }).await });
     }
@@ -2444,7 +2543,7 @@ impl Host {
         proof: &str,
         id: Uuid,
         what: String,
-        (reads, asked): (bool, bool),
+        (reads, asked, wake): (bool, bool, bool),
     ) -> Result<(ThingId, String)> {
         let me = self.write(Keep::Soon, |w| self.me(w, thing))?;
         let what = what.trim().to_owned();
@@ -2529,6 +2628,9 @@ impl Host {
                 ItemId::new(),
                 Did { shown: !behind, ..step(What::Opened, Some(it.id), words::line(&it.name)) },
             )?;
+            if wake {
+                crate::commands::begin(w, thing, id, turn, true)?;
+            }
             pass.opened.1 += 1;
             pass.opened.2 |= takes(&it);
             let gone = self.makes_room(w, needed, thing, it.id)?;
@@ -3232,7 +3334,7 @@ fn by_address(w: &Write, thing: ThingId, what: &str) -> Result<Option<Want>> {
     let kind = Kind::Page { url: what.into(), profile: Profile::Agents };
     Ok(Some(match opened::same_address(w, thing, &kind)? {
         Some(page) => Want::Read { what: short(page.id.0), from: None },
-        None => Want::Open { what: what.into(), side: None, read: true, asked: false },
+        None => Want::Open { what: what.into(), side: None, read: true, asked: false, wake: false },
     }))
 }
 
@@ -4354,6 +4456,9 @@ pub fn told(
             let says = chosen.into_iter().map(|it| begins(host, w, thing, &who, front, it));
             told.text += &format!("\n\n{TOOL_ABOVE}\n{}", says.collect::<Result<Vec<_>>>()?.join("\n"));
         }
+    }
+    if !of_person.is_empty() && !is_command(of_person) {
+        crate::commands::append(w, thing, item, &mut told.text)?;
     }
     Ok(told)
 }

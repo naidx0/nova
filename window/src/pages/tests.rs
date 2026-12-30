@@ -4560,15 +4560,23 @@ fn a_terminal_in_the_background_counts_with_the_commands() {
     assert_eq!((s.window.nova.desk.front(), s.all("[id^=runs-on-]").len()), (View::Thing(shell), 0));
 }
 
-/// A press, and not a picture more. The engine never had the pages of these tests. It says so a moment later, which on a busy
-/// computer is the next picture, and then they are as they were.
-fn press_and_look(s: &mut Screen, node: stencil_ui::NodeId) {
+/// A press that closes these pages. The engine never had the pages of these tests, and says no to it as soon as it can. So what
+/// the press asked for is looked at before anybody can answer, and then what an engine that has them would say is told here.
+fn press_closes(s: &mut Screen, node: stencil_ui::NodeId, its: &[ThingId]) {
+    use nova_model::{Down, Row, Thing};
+    let its: Vec<_> = its.iter().map(|it| s.window.nova.desk.thing(*it).unwrap().clone()).collect();
     let (x, y) = s.middle(node);
     let (button, pointer, mods) = (PointerButton::Primary, Pointer::default(), Modifiers::default());
     s.does(InputEvent::PointerMove { x, y, pointer, mods });
     s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
     s.frame();
     s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    let open = |it: &&Thing| s.window.nova.desk.thing(it.id).is_some_and(|it| !it.settled);
+    let open: Vec<_> = its.iter().filter(open).map(|it| &it.name).collect();
+    assert!(open.is_empty(), "the engine is asked to close them, too: {open:?}");
+    let rows =
+        its.into_iter().map(|it| Row::Thing(Thing { settled: true, shut: true, rev: it.rev + 1, ..it })).collect();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 0, rows, anew: false }));
     s.frame();
 }
 
@@ -4634,9 +4642,8 @@ fn pages_of_an_earlier_turn_are_no_activity_and_can_be_closed_there() {
     );
     assert!((s.rect(fold)[1] - stood[1]).abs() < 1.0, "it stays under the pointer");
     let end = s.all(".going-end")[1];
-    press_and_look(&mut s, end);
-    let closed = |it: &ThingId| s.window.nova.desk.thing(*it).is_none_or(|it| it.settled);
-    assert!(old[..2].iter().all(closed), "both of that address are closed for the engine too");
+    // Both of that address.
+    press_closes(&mut s, end, &old[..2]);
     s.until("they are out of the menu", |s| s.says(".going").contains("3 earlier pages"));
     assert!(!s.window.nova.desk.thing(old[2]).unwrap().settled);
 }
@@ -4764,8 +4771,7 @@ fn the_memory_of_web_pages_opens_to_each_page_where_one_goes_and_closes() {
     assert_eq!(rows(&s), ["Plums and pears300 MB".to_owned(), format!("Shop{named}")]);
     s.shot("monitor-pages");
     let end = s.one("#activity [aria-label='Close Shop']");
-    press_and_look(&mut s, end);
-    assert!(s.window.nova.desk.thing(its).is_none_or(|it| it.settled), "it is closed for the engine too");
+    press_closes(&mut s, end, &[its]);
     assert!(s.window.nova.desk.paper(talk).stops, "its agent works on");
     s.until("it is closed", |s| rows(s) == ["Plums and pears300 MB"]);
     s.press("#activity button.foot-inner");
@@ -4936,13 +4942,17 @@ fn what_lies_on_the_glass_is_read_over_a_white_picture_too() {
         "over-white",
         &format!("over white, which is {white} there: names {names:.2}, quiet words {quiet:.2}"),
     );
-    // One sees through it: two fifths of 76, and a part of the light of what lies under it, so it stands out from the night,
-    // too, and white is no brighter behind it than before. On a Mac it is blurred so far that it has one tone (28 December:
-    // "whats the big reason we are using gradients so much", "little more glass").
-    let (fill, light) = if cfg!(target_os = "macos") { (0.4, 0.34) } else { (0.38, 0.51) };
+    if cfg!(target_os = "macos") {
+        assert!(quiet >= 4.5, "quiet words over white: {quiet}");
+    }
     for (ground, behind) in [("black", 0.0), ("rgb(90 90 90)", 90.0)] {
         let (is, _) = over(&mut s, ground);
-        let clear = fill * 76.0 + (1.0 - fill) * light * behind;
+        let clear = if cfg!(target_os = "macos") {
+            let y = behind / 255.0;
+            255.0 * (0.035 + 0.965 * (0.045 + 0.295 * y * (1.3 - 0.3 * y)))
+        } else {
+            0.38 * 76.0 + 0.62 * 0.51 * behind
+        };
         assert!((f32::from(is) - clear).abs() < 3.0, "{ground} comes through as {is}, not as {clear}");
     }
 }

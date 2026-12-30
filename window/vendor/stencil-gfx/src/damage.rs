@@ -302,6 +302,10 @@ impl Feed for Filter {
 				h.write_u8(2);
 				s.feed(h);
 			},
+			Self::ClearGlass(s) => {
+				h.write_u8(18);
+				s.feed(h);
+			},
 			Self::Opacity(s) => {
 				h.write_u8(3);
 				s.feed(h);

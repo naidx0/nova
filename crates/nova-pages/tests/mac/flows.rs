@@ -81,6 +81,7 @@ all! {
     many_sleeping_pages_are_put_away_and_come_back_as_they_were,
     a_file_on_the_way_back_of_a_page_that_was_put_away_keeps_to_its_folder,
     a_sleeping_page_does_what_it_is_told_and_may_be_closed,
+    a_sleeping_page_wakes_for_what_cannot_wait_and_keeps_the_rest_for_later,
     a_film_that_nobody_hears_sleeps_and_is_gone_when_it_is_closed,
     a_silent_film_goes_on_when_somebody_comes_back_to_it,
     a_page_in_a_window_that_nobody_sees_sleeps_and_is_there_at_once,
@@ -1849,6 +1850,38 @@ fn a_sleeping_page_does_what_it_is_told_and_may_be_closed() {
     w.pages.close(shut);
     // Out of sight still, so they sleep again.
     w.until("their sleep", || [goes, again, looks].iter().all(|id| w.heard(*id, |n| *n == News::Asleep(true))));
+}
+
+/// The engine throws at each of these for a page that sleeps, and then nothing came of them.
+fn a_sleeping_page_wakes_for_what_cannot_wait_and_keeps_the_rest_for_later() {
+    let (data, w) = world();
+    w.pages.has_memory(crate::world::roomy);
+    w.pages.downloads_into(&data.path().join("down"));
+    let pages: Vec<_> = (0..5).map(|_| w.open_as(Profile::Mine, "/words")).collect();
+    let [afresh, saves, gives, later, stops] = pages[..] else { unreachable!() };
+    pages.iter().for_each(|id| w.hears(*id, &News::Asleep(true)));
+    w.wait(Duration::from_millis(500));
+    w.clear();
+    // Neither its size nor its sound is worth a program that runs, and nothing loads that could be stopped.
+    w.pages.zoom(later, 1.5);
+    w.pages.silence(later, true);
+    w.pages.stop(stops);
+    w.hears(later, &News::Sound { plays: false, silent: true });
+    w.wait(Duration::from_millis(500));
+    assert!(![later, stops].iter().any(|id| w.heard(*id, |n| *n == News::Asleep(false))), "they sleep on");
+    w.pages.afresh(afresh);
+    w.hears(afresh, &News::Loaded { ok: true });
+    w.pages.save(saves);
+    w.until("the file", || w.heard(saves, |n| matches!(n, News::Download { state: Download::Done, .. })));
+    w.pages.gives(gives);
+    w.hears(gives, &News::Gives(Given::Page));
+    for id in [afresh, saves, gives] {
+        assert!(w.heard(id, |n| *n == News::Asleep(false)), "it woke for that");
+    }
+    // Whoever comes back to it finds it as they said.
+    let room = Room::new(&w, [0.0, 0.0, 600.0, 450.0]);
+    w.pages.place(later, room.place());
+    w.until("its size", || w.js(&room, "innerWidth + ' ' + innerHeight") == "400 300");
 }
 
 /// The program that draws the page in this room.

@@ -309,6 +309,20 @@ fn allow_is_asked_for_only_once_there_is_a_page_for_it() {
     s.until("what it needs", |s| rows(s)[0].contains("so it needs a key"));
 }
 
+/// A Mac that has a lot to do: the engine asks for GitHub, and has no answer yet.
+#[test]
+fn of_github_nothing_is_said_before_it_is_known() {
+    let mut s = Screen::with(|data| tells(data, "gh.json", &json!({"does": "hangs", "data": {}})));
+    connected(&mut s);
+    s.press("#connect");
+    s.types("github");
+    s.run(200.0);
+    let row = nova_desk::connected::Row::GitHub;
+    assert!(nova_desk::connected::asked(&s.window.nova.desk, row).is_none(), "nobody knows");
+    assert!(!s.text().contains("GitHub is connected already"), "{}", s.text());
+    assert!(s.text().contains("Looking for GitHub"), "{}", s.text());
+}
+
 /// One stood before an empty tab called "mv gh.new" and did not see that anything happened.
 #[test]
 fn github_comes_behind_the_list_and_its_terminal_only_when_one_has_to_sign_in() {
@@ -330,7 +344,7 @@ fn github_comes_behind_the_list_and_its_terminal_only_when_one_has_to_sign_in() 
     connected(&mut s);
     s.press("#connect");
     s.types("github");
-    s.run(200.0);
+    s.until("it is known not to be here", |s| !s.all("#connect-go").is_empty());
     s.press("#connect-go");
     s.run(600.0);
     s.still("github-installing");
@@ -358,8 +372,9 @@ fn github_comes_behind_the_list_and_its_terminal_only_when_one_has_to_sign_in() 
     );
     connected(&mut s);
     s.run(300.0);
+    // Whoever opens the list has it looked at once more, and until that is over it says so.
+    s.until("it was looked at", |s| hears(s, "GitHub, Sign in in the terminal"));
     s.still("github-signs-in");
-    assert!(hears(&s, "GitHub, Sign in in the terminal"), "{:?}", rows(&s));
     tells(&folder, "gh.json", &json!({"does": "well", "data": {}}));
     std::fs::write(folder.join("signed"), "").unwrap();
     looks(&mut s, "its tick", &|s| hears(s, "GitHub, Code and reviews") && s.all(".term").is_empty());
