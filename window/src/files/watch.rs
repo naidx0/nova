@@ -43,11 +43,6 @@ impl Watch {
         }
     }
 
-    #[cfg(test)]
-    pub fn probe(&self) -> String {
-        self.0.borrow().as_ref().map_or("none".into(), |it| format!("{:?}", it.0.lock().unwrap()))
-    }
-
     pub fn looks(&self, nova: &Nova, url: &str) {
         self.keeps(nova, url, false);
     }

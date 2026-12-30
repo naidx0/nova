@@ -423,22 +423,11 @@ mod tests {
         let is = |s: &mut Screen, is| {
             let mut it = s.window.nova.desk.thing(of).unwrap().clone();
             // No later word of the engine about it counts.
-            let was = it.rev;
             it.rev += 1_000_000;
             it.copy = Some(Box::new(Copied { folder: copy.to_string_lossy().into(), is, ..Copied::default() }));
             let rows = vec![nova_model::Row::Thing(it)];
             s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Rows { rev: 0, rows, anew: false }));
-            let said = s.window.nova.desk.thing(of).unwrap().rev;
             s.frame();
-            let row = s.window.nova.desk.thing(of).unwrap();
-            if row.rev != was + 1_000_000 {
-                eprintln!(
-                    "PROBE copy: was {was} said {said} is {} mark {:?} copy {}",
-                    row.rev,
-                    row.mark,
-                    row.copy.is_some()
-                );
-            }
         };
         is(&mut s, Copying::There);
         assert_eq!(works(&s), copy);
@@ -544,53 +533,11 @@ mod tests {
         });
         // It is not there any more: the page forgets it, and one reads why.
         std::fs::remove_file(works(&s).join("rooms.json")).unwrap();
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(8);
-        while s.says(".file-lies") != "rooms.json is not in the folder of this session." {
-            if std::time::Instant::now() > end {
-                let (page, own) = (&web_of(&s).open[&it], file(&s.window.nova, of_, "rooms.json"));
-                let own = own.map(|it| (it.json.clone(), it.why.clone(), it.path.clone(), it.half));
-                let whole = page.whole.as_ref().unwrap();
-                eprintln!(
-                    "PROBE why: id {:?} says {:?} why {:?} data {:?} file {own:?} trouble {:?} there {} {}",
-                    page.id,
-                    s.says(".file-lies"),
-                    whole.why,
-                    whole.data,
-                    web_of(&s).trouble,
-                    works(&s).join("rooms.json").exists(),
-                    s.window.nova.see::<Watch>().probe()
-                );
-                panic!("why");
-            }
-            s.frame();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        s.until("that it is gone", |s| !web_of(s).open[&it].whole.as_ref().unwrap().why.is_empty());
+        // In the same picture. The line waited until something else changed there.
+        assert_eq!(s.says(".file-lies"), "rooms.json is not in the folder of this session.");
         assert_eq!(s.says(".file-line b"), "Rooms May", "and not where Nova keeps it");
         assert_eq!(web_of(&s).open[&it].whole.as_ref().unwrap().data.as_deref(), Some("null"));
-    }
-
-    #[test]
-    fn probe_many() {
-        let all: Vec<_> = (0..8)
-            .map(|n| {
-                std::thread::spawn(move || {
-                    (0..12)
-                        .filter(|_| {
-                            std::panic::catch_unwind(|| {
-                                if n % 2 == 0 {
-                                    a_page_follows_its_session_into_its_copy_and_back();
-                                } else {
-                                    an_answer_stands_beside_its_session_and_is_shut_in_there_too();
-                                }
-                            })
-                            .is_err()
-                        })
-                        .count()
-                })
-            })
-            .collect();
-        let red: Vec<_> = all.into_iter().map(|it| it.join().unwrap()).collect();
-        panic!("PROBE red of 12: {red:?}");
     }
 
     #[test]
