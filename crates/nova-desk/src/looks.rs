@@ -41,7 +41,7 @@ impl Desk {
             Fares::Stopped { failed: true } => "Failed",
             Fares::Stopped { failed: false } => "Stopped",
             Fares::Aside => words::ASIDE,
-            _ if it.away.is_some() => "Away",
+            _ if it.away.is_some() => words::AWAY,
             Fares::Waits => "Waiting",
             Fares::Quiet => "Quiet",
             Fares::Works => match mark {

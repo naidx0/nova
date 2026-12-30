@@ -14,7 +14,7 @@ use crate::nova::Nova;
 use crate::press::{hand, opens, press, soon, taken};
 use crate::start::Icon;
 use crate::talk::{Talk, crew};
-use crate::{glide, marks, rove};
+use crate::{glide, marks, rove, signs};
 
 pub mod how;
 #[cfg(test)]
@@ -295,23 +295,30 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
         _ => "",
     };
     let ran = one.ran.as_ref().unwrap_or(&one.model);
-    let (on, short) = one.on.as_ref().map_or(("", ""), |it| (&*it.0, &*it.1));
+    // One that is away is its sign in the place of its computer's name, and no word beside it. While one line over the list
+    // names the computer of all of them, the sign stands where the word is.
+    let gone = it.away.as_ref().filter(|it| !it.engine && one.word == words::AWAY);
+    let named = one.on.is_some();
+    let word = if gone.is_some() { "" } else { one.word };
+    let far = it.on.as_ref().filter(|_| gone.is_none());
+    let (on, short) = one.on.as_ref().filter(|_| gone.is_none()).map_or(("", ""), |it| (&*it.0, &*it.1));
     let mut title = if it.whole.is_empty() { it.does.clone() } else { it.whole.clone() };
     if let Some(ran) = &one.ran {
         title = format!("{title}\n{ran}");
     }
     title += &one.how;
-    ui!(retain doc, at =>
-        <button id={line_id(to)} class={format!("helpers-line {class}")} title={title}
-            aria-label={marks::listed(&[&it.does, ran, on, one.word])} on:click={opens(move |n| shows(n, of, to))}>
+    let node = ui!(retain doc, at =>
+        <button id={line_id(to)} class={format!("helpers-line {class}")} title={title} on:click={opens(move |n| shows(n, of, to))}>
             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
             <span class="helpers-name fades">{&it.does}</span>
-            <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="fades">{&one.model}</span>if let Some((made, name)) = &it.on { <span class="helper-on helpers-far" title={name.clone()}><i:{marks::computer(*made)}/></span> }</span>
-            <span class="helpers-on"><span class="wide-name fades">{on}</span><span class="short-name fades">{short}</span></span>
-            <span class="helpers-word">{one.word}</span>
+            <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="fades">{&one.model}</span>if let Some((made, name)) = far { <span class="helper-on helpers-far" title={name.clone()}><i:{marks::computer(*made)}/></span> }</span>
+            <span class="helpers-on">if let Some(it) = gone.filter(|_| named) { {|doc: &mut Document, at| signs::gone(doc, at, it, true)} } else { <span class="wide-name fades">{on}</span><span class="short-name fades">{short}</span> }</span>
+            <span class="helpers-word">if let Some(it) = gone.filter(|_| !named) { {|doc: &mut Document, at| signs::gone(doc, at, it, true)} } else { {word} }</span>
             <span class="helper-time">{|doc: &mut Document, at| crew::time(doc, at, it)}</span>
         </button>
-    )
+    );
+    signs::hears_gone(doc, node, marks::listed(&[&it.does, ran, on, word]), gone);
+    node
 }
 
 impl Area for Page {

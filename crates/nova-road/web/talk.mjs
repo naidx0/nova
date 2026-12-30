@@ -1,4 +1,4 @@
-import {button, clock, el, icon, keep, logo, lower, lowered, node, replace, sheet, sign, watcher, who} from "./kit.mjs"
+import {absent, ago, asleep, button, clock, el, icon, keep, logo, lower, lowered, node, replace, sheet, sign, watcher, who} from "./kit.mjs"
 
 const history = el("history")
 const follow = () => history.scrollHeight - history.clientHeight - history.scrollTop < 48
@@ -472,10 +472,12 @@ let watched
 function helper(it, thread, press, open) {
     const item = node("div", "helper"), what = button("", () => { lower(); open(it.thread) }), first = node("span", "clip", it.name), end = node("span", "edge")
     what.disabled = !it.thread
+    const gone = it.gone && absent(shownNow), says = node("small", it.state === "asks" ? "clip calls" : "clip", gone ? "" : it.says)
+    if (gone) says.append(asleep(gone))
     if (it.role) first.append(node("small", "", it.role))
-    end.append(it.stopping ? "Stopping" : it.took || time(it.since, true))
-    what.append(["working", "waits", "halted"].includes(it.state) ? who(it.who, it.state !== "working") : sign(it.state), first, end, node("small", it.state === "asks" ? "clip calls" : "clip", it.says))
-    if (it.ran) what.append(node("small", "ran clip", it.ran))
+    end.append(it.stopping ? "Stopping" : it.took || (gone ? ago(gone.seen) : time(it.since, true)))
+    what.append(["working", "waits", "halted"].includes(it.state) ? who(it.who, it.state !== "working") : sign(it.state), first, end, says)
+    if (it.ran && !gone) what.append(node("small", "ran clip", it.ran))
     item.append(what)
     if ((it.call || it.turn) && !it.stopping) {
         const stop = button("", () => it.call ? press("stop_call", {thread, call:it.call}) : press("halt", {thread:it.turn}), "halt")

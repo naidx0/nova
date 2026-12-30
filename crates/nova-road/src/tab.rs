@@ -815,7 +815,7 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
         let next = there.and_then(|id| owned(desk, id)).filter(|t| t.undecided()).map_or(&[][..], |_| it.next(thread));
         // One with a turn of its own is stopped as in the Inbox.
         let own = there.filter(|id| it.took.is_none() && it.away.is_none() && !inside(desk, *id));
-        json!({"thread":there, "name":it.does, "who":[it.who, nova_desk::ink(it.who)], "role":it.role, "part":it.part, "state":stands, "says":does(it), "ran":ran, "since":it.since,
+        json!({"thread":there, "name":it.does, "who":[it.who, nova_desk::ink(it.who)], "role":it.role, "part":it.part, "gone":it.away.is_some(), "state":stands, "says":does(it), "ran":ran, "since":it.since,
             "took":it.took.map(words::clock), "call":ends(desk, it).filter(|_| it.away.is_none()), "turn":own, "next":next, "stopping":it.runs.is_some_and(|it| it.1)})
     };
     all.iter().map(of).collect()
@@ -824,7 +824,7 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
 /// What it does now or what came of it, in words.
 fn does(it: &Helper) -> String {
     match it.took {
-        _ if let Some((says, _)) = &it.away => says.clone(),
+        _ if let Some(who) = &it.away => who.says(),
         _ if it.fares(0) == Fares::Aside => words::ASIDE.into(),
         None if it.asks => words::sign(Sign::NeedsYou).into(),
         None if it.line.is_empty() && it.fares(0) == Fares::Waits => "Waiting".into(),
@@ -964,6 +964,8 @@ pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
     let rows = current.map(|id| last.rows(desk, id, allowed)).unwrap_or_default();
     let rest = json!({
         "computer":computers.first().map(|c|c.name), "made":computers.first().map(|c|c.made.key()), "status":computers.first().map(|c|&c.words),
+        // For the sign of one that is away: the short name, what it is, and when it was here last. A guest hears nothing of that.
+        "which":desk.own_computers().first().filter(|_| owner).map(|(at, c)| json!({"nick":desk.nick(*at), "made":c.made.key(), "seen":c.seen})),
         "owner":owner, "room":room, "people":people, "guest":guest,
         "unsent":guest && current.is_some_and(|id|unsent(desk,id)),
         "model":current.filter(|id|owner && !inside(desk, *id)).map(|id| desk.pick_words(id)),
@@ -1178,5 +1180,43 @@ mod tests {
         let command = json!({"action":"leave","thread":thread,"discard":true}).to_string();
         assert!(leave(&mut desk, &command).is_none());
         assert_eq!(desk.front().thing(), Some(thread));
+    }
+
+    /// The sign of a computer that is away needs its short name and since when. That is for its owner: a guest of a session
+    /// there is told neither.
+    #[test]
+    fn only_the_owner_is_told_which_computer_is_away_and_since_when() {
+        use nova_model::{Down, Host, HostId, Row, StartId, Thing, WorkspaceId};
+        for owner in [true, false] {
+            let mut desk = Desk::open(Vec::new(), 1_750_000_000_000, [1; 16]);
+            desk.link("web");
+            let (nova, now) = (ThingId::new(), desk.now());
+            let (name, system) = ("Mac Studio".to_owned(), "macos".to_owned());
+            let host = Host { id: HostId::new(), name, system, laptop: false, made: None, version: "1".into() };
+            desk.hear("web", Down::Welcome { protocol: nova_model::PROTOCOL, host, start: StartId::new(), nova });
+            let it = Thing::new(nova, WorkspaceId::new(), Kind::Thread { pick: None }, "Nova".into(), now);
+            let space = it.workspace;
+            let runs = |name: &str, from| Thing {
+                mark: nova_model::Mark::Working { work: nova_model::Work::Run },
+                inside: from != None,
+                from,
+                ..Thing::new(ThingId::new(), space, Kind::Thread { pick: None }, name.into(), now)
+            };
+            let main = runs("Opening hours", None);
+            let (thread, helps) = (main.id, runs("Check the addresses", Some(main.id)));
+            let mut rows = vec![Row::Thing(main), Row::Thing(helps)];
+            rows.extend(owner.then_some(Row::Thing(it)));
+            desk.hear("web", Down::Rows { rev: 1, rows, anew: true });
+            desk.go(View::Thing(thread));
+            let _ = desk.take();
+            desk.hear("web", Down::Items { thing: thread, rev: 1, items: vec![], older: Some(false), anew: true });
+            desk.hear("web", Down::Bye { words: words::AWAY.into() });
+            let shown = view(&desk);
+            let which = json!({"nick":"Studio", "made":"studio", "seen":now});
+            assert_eq!((&shown["reach"], &shown["owner"]), (&json!("Away"), &json!(owner)));
+            assert_eq!(shown["which"], if owner { which } else { Value::Null });
+            let helps = &shown["helping"]["all"][0];
+            assert_eq!((&helps["gone"], &helps["says"]), (&json!(true), &json!("Studio is away")), "{shown}");
+        }
     }
 }

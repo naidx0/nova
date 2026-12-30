@@ -34,6 +34,7 @@ use crate::float::Under;
 use crate::moving;
 use crate::nova::Nova;
 use crate::press::{self, choice, hand, item, press, wants_tab};
+use crate::signs;
 use crate::start::Icon;
 use crate::unroll::rolls;
 
@@ -511,7 +512,7 @@ fn bar(doc: &mut Document, at: NodeId, nova: &Nova, it: &One) -> NodeId {
     let (short, address) = table::mailbox(nova, name);
     let there = nova.desk.place_outside(About::Talk(id)).map(|it| format!("Open in {}", it.site));
     ui!(retain doc, at => <div class="mail-bar">
-        <span>{|doc: &mut Document, at| logo(doc, at, &it.feed, it.kind, name)}</span><span class="mail-from fades" title={address}>{short}if let Some(on) = nova.desk.is_of(id) { <span class="mail-on" title={format!("{on} is away")}>{on}</span> }</span>
+        <span>{|doc: &mut Document, at| logo(doc, at, &it.feed, it.kind, name)}</span><span class="mail-from fades" title={address}>{short}if let Some(it) = nova.desk.absent_of(id) { <span class="mail-on">{|doc: &mut Document, at| signs::gone(doc, at, &it, true)}</span> }</span>
         if let Some(there) = there { <button class="icon" data-does="there" title={there.clone()} aria-label={there.clone()} on:click={press(move |n| _ = table::goes(n, Is::Talk(id)))}><i:{Icon::ExternalLink}/></button> }
         if let Some(thing) = it.thing.filter(|id| nova.desk.thing(*id).is_some()) { <button class="icon" data-does="session" title="Go to its session" aria-label="Go to its session" on:click={press::opens(move |n| visit(n, thing, None))}><i:{Icon::ArrowRight}/></button> }
         if it.stand == Stand::Done {
@@ -655,7 +656,7 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
         } else { <div>{|doc: &mut Document, at| said(doc, at, entries)}</div> }
         if let Some(on) = nova.desk.is_rest_of(id) {
             if entries.is_empty() && !it.line.is_empty() { <p class="need-read mail-line">{&it.line}</p> }
-            <p class="mail-rest" role="status">{format!("{on} is away. This is not all of {}", what(it.kind))}</p>
+            <p class="mail-rest" role="status">{|doc: &mut Document, at| signs::gone(doc, at, &on, true)}<span>{format!("This is not all of {}", what(it.kind))}</span></p>
         }
         if let Some((asks, card)) = card.as_ref() { <div>{|doc: &mut Document, at| inbox::more(doc, at, nova, page, *asks, card)}</div> }
         if may && !away && nova.desk.nova_with(id).is_some() {

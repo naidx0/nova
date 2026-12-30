@@ -182,7 +182,11 @@ fn a_helper_elsewhere_has_the_sign_of_that_computer() {
     assert!(it.away && it.seen == Some(5) && !matches!(it.sign, nova_desk::Sign::Works(_)), "{it:?}");
     assert_eq!(app.desk.computer_for(far).unwrap().reach, nova_desk::Reach::Away);
     let it = app.desk.helper(far).unwrap();
-    assert_eq!(it.away, Some(("Mac mini is away".into(), 5)));
+    let gone = it.away.unwrap();
+    assert_eq!((gone.says(), gone.made, gone.seen), ("Mini is away".into(), computer::Kind::Mini, 5));
+    // What one says there is refused until it is back, so nobody hears that it waits.
+    assert_eq!((gone.waits, gone.tells(5 * 60_000)), (false, "Mini is away, last seen 5 min ago".into()));
+    assert_eq!(Some(gone), app.desk.absent_from(far));
 }
 
 /// What it writes about lies on that computer, also when the one that has the copy is the one a person sits at.
