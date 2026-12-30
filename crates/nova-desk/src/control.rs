@@ -3,7 +3,7 @@
 //! **Away** begins when the window leaves the front, or closes. Who comes back within ten minutes was not away: what
 //! was done since they really left goes on showing.
 
-use crate::{Desk, Sentence, Show, card::says_chosen, list::Need, words};
+use crate::{Desk, Sentence, Show, card::says_chosen, list::Need, usage, words};
 use nova_model::{
     Act, AskId, Decided, Decision, DecisionId, DoControl, Does, Mark, Ms, Row, Rule, RuleId, Thing, ThingId, Way,
     routines::Came, times::HOUR,
@@ -251,11 +251,13 @@ impl Desk {
     /// The time of the day, and the day when it was another one.
     pub fn at_the_wall(&self, at: Ms) -> String {
         let (wall, now) = (at + self.ahead, self.now + self.ahead);
-        let time = words::hour(wall);
-        match now.div_euclid(DAY) - wall.div_euclid(DAY) {
+        let (time, day) = (words::hour(wall), wall.div_euclid(DAY));
+        match now.div_euclid(DAY) - day {
             0 => time,
             1 => format!("yesterday, {time}"),
-            ..0 => format!("tomorrow, {time}"),
+            -1 => format!("tomorrow, {time}"),
+            -6..0 => format!("{}, {time}", usage::weekday(day)),
+            ..0 => format!("{}, {time}", usage::date(day)),
             days => format!("{days} days ago, {time}"),
         }
     }

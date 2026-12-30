@@ -109,7 +109,7 @@ pub fn draw(doc: &mut Document, at: NodeId, thing: ThingId) -> NodeId {
                 <section>
                     <h3 class="head centre-head">{title}</h3>
                     for (name, keys, _) in lines.iter().copied(), key = name {
-                        <div class="settings-line"><span>{name}</span>
+                        <div class="settings-line canvas-key"><span>{name}</span>
                             <span class="settings-caps">for (i, key) in caps(keys).into_iter().enumerate(), key = i { <kbd class="settings-cap">{key}</kbd> }</span>
                         </div>
                     }

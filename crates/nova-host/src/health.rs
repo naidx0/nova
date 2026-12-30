@@ -20,6 +20,7 @@ use nova_model::{
 };
 use nova_store::{Keep, Result, Write, now};
 use std::{
+    collections::HashMap,
     io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -522,7 +523,7 @@ impl Host {
     pub(crate) async fn ask_plans(self: Arc<Self>) -> Vec<Used> {
         let mut asks = JoinSet::new();
         for key in self.sign_ins() {
-            if !self.wants_a_sign_in(&key) && self.next_ask(&key).is_some_and(|wait| wait.is_zero()) {
+            if !self.wants_a_sign_in(&key) && self.next_ask(&key, false).is_some() {
                 asks.spawn(self.clone().ask_plan(key));
             }
         }
@@ -530,13 +531,8 @@ impl Host {
         self.core().plans.clone()
     }
 
-    /// How long this one has to wait until it may be asked again, and it counts as asked then. Nothing: somebody waits already.
-    fn next_ask(&self, key: &str) -> Option<Duration> {
-        let mut core = self.core();
-        let now = Instant::now();
-        let wait = waits(core.plans_asked.get(key).copied(), now)?;
-        core.plans_asked.insert(key.into(), now + wait);
-        Some(wait)
+    fn next_ask(&self, key: &str, later: bool) -> Option<Duration> {
+        next_ask(&mut self.core().plans_asked, key, Instant::now(), later)
     }
 
     async fn ask_plan(self: Arc<Self>, key: String) {
@@ -567,7 +563,7 @@ impl Host {
     /// A turn of this one ended, so it has used some of its plan. One that tells it in its talk is not asked.
     pub(crate) fn plan_after(self: &Arc<Self>, key: &str) {
         if self.agent_of(key).is_some_and(|it| it.plan_after())
-            && let Some(wait) = self.next_ask(key)
+            && let Some(wait) = self.next_ask(key, true)
         {
             let (host, key) = (self.clone(), key.to_owned());
             self.spawn(async move {
@@ -576,6 +572,14 @@ impl Host {
             });
         }
     }
+}
+
+/// How long this one has to wait until it may be asked again, and it counts as asked then. Nothing: somebody waits already,
+/// or the one who wants to know does not wait that long (`later`), and then it counts as nothing.
+fn next_ask(asked: &mut HashMap<String, Instant>, key: &str, now: Instant, later: bool) -> Option<Duration> {
+    let wait = waits(asked.get(key).copied(), now).filter(|wait| later || wait.is_zero())?;
+    asked.insert(key.into(), now + wait);
+    Some(wait)
 }
 
 fn waits(last: Option<Instant>, now: Instant) -> Option<Duration> {
@@ -800,6 +804,19 @@ mod tests {
         assert_eq!(waits(Some(now), now + 20 * second), Some(40 * second));
         assert_eq!(waits(Some(now + 40 * second), now), None, "somebody waits already");
         assert_eq!(waits(Some(now), now + 90 * second), Some(Duration::ZERO));
+    }
+
+    /// Ten seconds after a turn the person looks at the page. What the next turn uses was then never asked.
+    #[test]
+    fn a_look_in_between_takes_the_place_of_nobody() {
+        let (mut asked, now, second) = (HashMap::new(), Instant::now(), Duration::from_secs(1));
+        let mut asks = |at: u32, later| next_ask(&mut asked, "claude", now + at * second, later);
+        assert_eq!(asks(0, true), Some(Duration::ZERO), "a turn ended");
+        assert_ne!(asks(10, false), Some(Duration::ZERO), "it was just asked");
+        assert_eq!(asks(20, true), Some(40 * second), "and another one ended");
+        assert_eq!(asks(30, true), None, "that one asks for both");
+        assert_ne!(asks(110, false), Some(Duration::ZERO), "it was asked fifty seconds ago");
+        assert_eq!(asks(121, false), Some(Duration::ZERO));
     }
 
     /// A model can become faster, and a day of old turns must not hide it.
