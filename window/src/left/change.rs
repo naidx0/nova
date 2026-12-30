@@ -65,7 +65,7 @@ pub fn is_listed(nova: &Nova, id: ThingId) -> bool {
 
 /// Whether its name is written over its pane now. What stands beside another session is in no list and has no tab.
 pub fn in_head(nova: &Nova, id: ThingId) -> bool {
-    let settled = || nova.desk.thing(id).is_some_and(|t| t.settled);
+    let settled = || nova.desk.thing(id).is_some_and(|t| nova.desk.settled_on_its_own(t));
     is_named(nova, id) && !is_tool(nova, id) && !settled() && !is_listed(nova, id)
 }
 
@@ -219,10 +219,13 @@ pub fn name(nova: &mut Nova, what: Named) {
         }
         listed = !is_tool(nova, id);
         if nova.desk.thing(id).is_some_and(|t| t.settled) {
-            // As many as it takes to have it among them.
-            let at = nova.desk.put_by().iter().position(|it| *it == id).map_or(0, |at| at + 1);
-            let mine = nova.my::<Mine>();
-            mine.settled = mine.settled.max(at).max(super::FEW);
+            if let Some(at) = nova.desk.put_by().iter().position(|it| *it == id) {
+                let mine = nova.my::<Mine>();
+                mine.settled = mine.settled.max(at + 1).max(super::FEW);
+            } else {
+                // Rename a helper over its pane without opening the list.
+                listed = false;
+            }
         } else if listed {
             nova.act(|d| d.unfold_to(id));
         }
