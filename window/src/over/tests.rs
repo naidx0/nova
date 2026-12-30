@@ -13,7 +13,7 @@ fn stands_large(post: Post) {
     both(|b| b.larges = vec![Large { no: 1, post, holds: vec![], gone: false, window: None, stands: None }]);
 }
 
-fn small(s: &Screen) -> Screen {
+pub fn small(s: &Screen) -> Screen {
     let mut small = s.small();
     small.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
     small.window.nova.focus_box();
@@ -21,7 +21,7 @@ fn small(s: &Screen) -> Screen {
     small
 }
 
-fn grown(s: &mut Screen) -> f32 {
+pub fn grown(s: &mut Screen) -> f32 {
     for _ in 0..3 {
         s.run(100.0);
         let high = s.window.nova.see::<Mine>().high;

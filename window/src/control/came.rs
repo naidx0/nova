@@ -262,7 +262,7 @@ pub fn head(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     ui!(retain doc, at => <div class="mail-top">
         <div class="mail-find">
             <div class="mail-finds">
-                {|doc: &mut Document, at| Entry { id: FIND, name: if page.only == Some(Only::Sent) { "Search what you sent" } else { "Search everything" }, begins: &came.look.words, secret: false, types: Some(finds), enter: Rc::new(|n, _| to_lines(n)), leave: Some(leaves) }.draw(doc, at)}
+                {|doc: &mut Document, at| Entry { id: FIND, name: if page.only == Some(Only::Sent) { "Search what you sent" } else { "Search everything" }, begins: &came.look.words, secret: false, types: Some(Rc::new(finds)), enter: Rc::new(|n, _| to_lines(n)), leave: Some(leaves) }.draw(doc, at)}
                 <button id="came-now" class="icon small" class:shows={busy || wrong} title="Look everywhere now" aria-label="Look everywhere now" aria-busy={busy.to_string()} disabled={busy} on:click={press(|n| n.act(Desk::bring_all))}><i:{Icon::RefreshCw}/></button>
             </div>
             <div>{|doc: &mut Document, at| sifts::button(doc, at)}</div>

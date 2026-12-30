@@ -1073,7 +1073,6 @@ a.named:hover { background: var(--pressed); }
 /* An answer in words of its own, that can take two lines. */
 .act.pill { flex-wrap: wrap; align-items: baseline; justify-content: flex-start; column-gap: 8px; height: auto; min-height: 32px; padding: 6px 14px; border-radius: 16px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .two .act.pill, .act.pill.main { text-align: center; }
-.act.pill.on { background: rgb(255 255 255 / 20%); }
 /* A row each, on a ground of its own: its number as a key before it, what it means under it. */
 .answers:not(.line) { gap: 4px; margin-bottom: 8px; }
 .answers.line { margin-bottom: 10px; }
@@ -1081,24 +1080,14 @@ a.named:hover { background: var(--pressed); }
 .narrow .answers.line { flex-wrap: wrap; }
 .narrow .answers.line .act.pill { flex: none; max-width: 100%; }
 .answers:not(.line) .pill { position: relative; min-height: 36px; column-gap: 10px; align-content: center; padding: 7px 14px 7px 38px; border-radius: 12px; }
-.answers:not(.line) .pill kbd { position: absolute; left: 10px; top: 9px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--soft); color: var(--on-glass); font: var(--second); }
+.answers:not(.line) .pill kbd { position: absolute; left: 10px; top: 9px; }
 /* One of several has a box to tick there. */
 .answers .pill[role="checkbox"]::before { content: ""; position: absolute; left: 10px; top: 9px; width: 18px; height: 18px; border-radius: 6px; background: var(--soft-on); }
 .answers .pill[aria-checked="true"]::before { background: var(--send); }
-/* The likely one is a little lighter. That light is a piece of its own, so that it can go softly. */
-.answers { --rests: var(--soft); --over: var(--soft-on); --lit: rgb(255 255 255 / 22%); }
-.messenger .answers { --rests: var(--raised); --over: var(--chosen); --lit: var(--pressed); }
-.talk-on-glass .answers { --rests: var(--soft); --over: var(--soft-on); --lit: rgb(255 255 255 / 22%); }
-.answers .pill { position: relative; background: var(--rests); transition: opacity var(--changes) var(--lands); }
-.answers > .act.pill.main { color: var(--words); }
-.answers > .act.pill.main:not(:hover, :focus-visible, :active, .lit-one) { background: var(--rests); }
-.answers .pill > kbd { background: var(--soft); color: var(--on-glass); opacity: 1; }
-.answers .pill.likely::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--under); opacity: 0.6; pointer-events: none; transition: opacity var(--changes) var(--lands); }
-.answers .pill:hover, .answers .pill:focus-visible { background: var(--over); }
-.answers .pill.lit-one, .answers .pill.on, .answers .pill:active { background: var(--lit); }
-/* Words in the box are the answer: no other one is lit, and all of them step back. They can still be read and pressed. */
-.answers.writes-own .pill.likely::after { opacity: 0; }
-.answers.writes-own .pill:not(.lit-one, :hover, :focus-visible) { opacity: 0.72; }
+/* On glass a number stands on a dark key: what is below can be white. */
+.answers { --rests: var(--soft); --over: var(--soft-on); --lit: rgb(255 255 255 / 22%); --key: rgb(0 0 0 / 24%); }
+.messenger .answers { --rests: var(--raised); --over: var(--chosen); --lit: var(--pressed); --key: var(--soft); }
+.talk-on-glass .answers { --rests: var(--soft); --over: var(--soft-on); --lit: rgb(255 255 255 / 22%); --key: rgb(0 0 0 / 24%); }
 .pill .why { font: var(--second); line-height: 20px; color: var(--on-glass); }
 
 /* Nova's own talk is a messenger, below also as it lies on the glass of `reach`. */
@@ -1339,8 +1328,14 @@ a.named:hover { background: var(--pressed); }
 .messenger .line .act.pill { flex-grow: 0; min-width: 0; padding: 0 10px; }
 .messenger .question-answers > .pill { background: var(--soft-on); }
 .messenger .question-answers > .pill.main { background: var(--words); }
-/* As wide as the longest of them, as a bubble is. */
-.messenger .answers:not(.line) { width: max-content; min-width: min(280px, 100%); max-width: var(--most, 78%); }
+/* What it asks and the rows under it are one block, as wide as the longest of them and never wider than a bubble. */
+.messenger .question:has(.answers:not(.line)) { padding: 0 12px; }
+.talk-on-glass .messenger .question:has(.answers:not(.line)) { padding: 0 16px; }
+.over .talk-on-glass .messenger .question:has(.answers:not(.line)) { padding: 0; }
+.messenger .question:has(.answers:not(.line)) .question-in { justify-self: start; width: max-content; min-width: min(280px, 100%); max-width: var(--most, 78%); }
+.messenger .question:has(.answers:not(.line)) .question-in > * { margin: 0; padding-left: 0; padding-right: 0; }
+.messenger .question:has(.answers:not(.line)) .question-words { justify-items: stretch; }
+.messenger .question:has(.answers:not(.line)) :is(.asked, .output) { max-width: none; }
 .told-copy:focus-visible { outline-offset: -2px; }
 
 /* A diagram over the window. Its words are as large as in the talk times two at the most, however small it is. */

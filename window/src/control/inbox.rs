@@ -221,6 +221,8 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, through: &Through, at
         _ => None,
     };
     let reads = matches!(at, At::Need(Need::Decision(id)) if nova.desk.decision(id).is_some_and(|it| it.checked == Some(Checked::Reads)));
+    let own = card.own.as_ref().map_or("", |it| through.own(&it.does));
+    let (writes, lit) = (!own.trim().is_empty(), meant(card, own));
     // More words than a narrow pane has room for beside each other.
     let long = card.answers.iter().map(|it| it.words.chars().count()).sum::<usize>() > 36;
     let more = format!("more-{}", id_of(at));
@@ -253,9 +255,9 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, through: &Through, at
             }
             if reply.is_none() && !card.busy {
                 <div class="need-acts" class:tall={card.tall}>
-                    <div class="need-answers" class:tall={card.tall} class:long={long} class:need-bare={card.allows}>
+                    <div class="need-answers" class:tall={card.tall} class:long={long} class:need-bare={card.allows} class:writes-own={writes}>
                         for (n, it) in card.answers.iter().enumerate(), key = key_of(&it.does, n) {
-                            <div>{|doc: &mut Document, at| answer(doc, at, card, n, it, ticked.map(|it| it.1.contains(&(n as u32))))}</div>
+                            <div>{|doc: &mut Document, at| answer(doc, at, card, n, it, ticked.map(|it| it.1.contains(&(n as u32))), lit == Some(n))}</div>
                         }
                         if let (Some((ask, ticks)), At::Need(Need::Asks(thing))) = (ticked, at) && !ticks.is_empty() {
                             <button class="act large need-answer main" data-does="answer" on:click={press(move |n| answers(n, |through, d| through.answer_ticked(d, thing, ask)))}>"Answer"</button>
@@ -270,15 +272,28 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, through: &Through, at
                 </div>
                 if let Some(own) = card.own.clone() {
                     <div class="need-own">{|doc: &mut Document, at| {
-                        let does = own.does.clone();
-                        let enter = std::rc::Rc::new(move |n: &mut Nova, text: &str| answers(n, |through, d| { through.press(d, &does); through.written(d, text) }));
+                        let (does, typed) = (own.does.clone(), own.does.clone());
+                        let of = card.clone();
+                        let enter = std::rc::Rc::new(move |n: &mut Nova, text: &str| match meant(&of, text) {
+                            Some(one) => presses(n, &of.answers[one]),
+                            None => answers(n, |through, d| { through.press(d, &does); through.written(d, text) }),
+                        });
+                        let types = std::rc::Rc::new(move |n: &mut Nova, text: &str| change(n, |page, _| page.through.owns(&typed, text)));
                         let leave = |n: &mut Nova| n.later(|doc, _| super::inbox(doc));
-                        Entry { id: "own-words", name: &own.words, begins: "", secret: false, types: None, enter, leave: Some(leave) }.draw(doc, at)
-                    }}</div>
+                        Entry { id: "own-words", name: &own.words, begins: through.own(&own.does), secret: false, types: Some(types), enter, leave: Some(leave) }.draw(doc, at)
+                    }}if writes && lit.is_none() { <span class="need-is" role="status">{if own.words == nova_desk::words::OWN_WORDS { nova_desk::words::YOUR_ANSWER } else { nova_desk::words::DO_THIS }}</span> }</div>
                 }
             }
         </div>
     )
+}
+
+/// The answer that is typed as it is called, or by its number, as at the box.
+fn meant(card: &Card, own: &str) -> Option<usize> {
+    if card.many || card.allows || own.trim().is_empty() {
+        return None;
+    }
+    crate::talk::is_answer(own, &card.answers.iter().map(|it| &*it.words).collect::<Vec<_>>(), true)
 }
 
 fn picture_of(does: &Press) -> Icon {
@@ -311,13 +326,21 @@ fn leave(nova: &mut Nova) {
     change(nova, |page, _| page.through.shut());
 }
 
-/// An answer, as large as what it answers. The likely one is lighter, and its number is white.
-fn answer(doc: &mut Document, at: NodeId, card: &Card, n: usize, it: &Button, ticked: Option<bool>) -> NodeId {
-    let (button, likely) = (it.clone(), ticked.unwrap_or(it.main));
+/// An answer, as it is at the box.
+fn answer(
+    doc: &mut Document,
+    at: NodeId,
+    card: &Card,
+    n: usize,
+    it: &Button,
+    ticked: Option<bool>,
+    lit: bool,
+) -> NodeId {
+    let (button, likely) = (it.clone(), ticked.is_none() && it.main);
     let key = key_of(&it.does, n);
     let heard = if key == "back" { format!("{}: {}", it.words, card.title) } else { it.words.clone() };
     ui!(retain doc, at =>
-        <button class="act large need-answer" class:main={likely} class:likely={likely} data-does={key} aria-label={heard}
+        <button class="act large need-answer one-answer" class:likely={likely} class:on={ticked == Some(true)} class:lit-one={lit} data-does={key} aria-label={heard}
             role={if ticked.is_some() { "checkbox" } else { "button" }} aria-checked={ticked.map(|it| it.to_string())}
             on:click={press(move |n| presses(n, &button))}>
             <span class="need-answer-words"><span>{&it.words}</span>if !it.note.is_empty() { <span class="need-note">{&it.note}</span> }</span>

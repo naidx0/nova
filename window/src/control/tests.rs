@@ -52,7 +52,7 @@ fn asks(s: &mut Screen, words: &str) -> ThingId {
 }
 
 /// The Inbox, with what waits longest read beside the table.
-fn inbox(s: &mut Screen) {
+pub fn inbox(s: &mut Screen) {
     s.press("#control");
     read(s);
     if !s.all(ASKS).is_empty() {
@@ -157,7 +157,8 @@ fn three_agents_that_ask_are_answered_with_the_keys_alone() {
     inbox(&mut s);
     s.until("all three", |s| lane(s, "Needs you") == "3");
     assert_eq!(s.each(".need-large .need-answer-words > span:first-child"), ["Red", "Green"]);
-    // As at the box: the likely one is no white slab, and only its number is white.
+    // As at the box: the likely one is no white slab, and only a little lighter than the others. Until 29 December its number
+    // was white.
     let looks = |s: &Screen, it| {
         let style = &s.window.ui.node(it).style().computed;
         [stencil_ui::css::Property::BackgroundColor, stencil_ui::css::Property::Color]
@@ -166,9 +167,9 @@ fn three_agents_that_ask_are_answered_with_the_keys_alone() {
     };
     let seen = |s: &Screen, what: &str| s.all(what).into_iter().map(|it| looks(s, it)).collect::<Vec<_>>();
     let [answers, keys] = [".need-large .need-answer", ".need-large .need-answer kbd"].map(|it| seen(&s, it));
-    assert!(answers[0][0][3] < 0.4 && answers[0][1][0] > 0.8, "see-through, with bright words: {answers:?}");
-    assert!(keys[0][0][0] > 0.9 && keys[0][0][3] > 0.9 && keys[0][1][0] < 0.2, "a white key: {keys:?}");
-    assert_ne!(keys[0][0], keys[1][0], "and only one");
+    assert!(answers.iter().all(|it| it[0][0] < 0.4 && it[1][0] > 0.8), "bright words on a quiet ground: {answers:?}");
+    assert!(keys[0] == keys[1] && keys[0][1][0] > 0.8, "no key is white: {keys:?}");
+    assert_eq!(s.all(".need-large .need-answer.likely").len(), 1, "and one is the likely one");
     assert_eq!(reads(&s), [format!("need-{}", all[0])], "who waits longest is read");
     let lines: Vec<_> = s.all(ASKS).into_iter().map(|it| s.rect(it)[3]).collect();
     assert_eq!(lines, [48.0; 3], "and each of them is a line of the table");

@@ -150,6 +150,8 @@ pub struct Through {
     /// What stood on the button that it asks about.
     about: String,
     ticks: HashMap<AskId, Vec<u32>>,
+    /// What stands in the field for an answer of one's own, and to which question.
+    own: Option<(Press, String)>,
 }
 
 /// The name of a row. One of several goes by the first of them, whoever comes to them.
@@ -201,6 +203,15 @@ impl Through {
 
     pub fn ticks(&self, ask: AskId) -> &[u32] {
         self.ticks.get(&ask).map_or(&[], |all| all)
+    }
+
+    /// What is typed there as an answer of one's own.
+    pub fn own(&self, to: &Press) -> &str {
+        self.own.as_ref().filter(|it| it.0 == *to).map_or("", |it| &it.1)
+    }
+
+    pub fn owns(&mut self, to: &Press, words: &str) {
+        self.own = (!words.is_empty()).then(|| (to.clone(), words.into()));
     }
 
     pub fn just(&self, id: u64) -> Option<&Just> {

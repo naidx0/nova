@@ -393,7 +393,7 @@ pub struct Entry<'a> {
     pub begins: &'a str,
     /// Nobody reads it from the screen.
     pub secret: bool,
-    pub types: Option<fn(&mut Nova, &str)>,
+    pub types: Option<Rc<dyn Fn(&mut Nova, &str)>>,
     pub enter: Rc<dyn Fn(&mut Nova, &str)>,
     pub leave: Option<fn(&mut Nova)>,
 }
@@ -404,7 +404,10 @@ impl Entry<'_> {
         let fresh = doc.get_element_by_id(id).is_none();
         let node = ui!(retain doc, at =>
             <input id={id} class="types centre-entry" type={if secret { "password" } else { "text" }} autocomplete="off" placeholder={name} aria-label={name}
-                on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| if let Some(types) = types { types(n, &text) })}
+                on:input={move |doc: &mut Document, ev: &mut Event| {
+                    let types = types.clone();
+                    typing(doc, ev, move |n, text| if let Some(types) = types { types(n, &text) })
+                }}
                 // With nothing to leave, Escape is for what is around it.
                 on:keydown={move |doc: &mut Document, ev: &mut Event| if leave.is_some() || ev.key != Some(Key::Escape) {
                     let enter = Rc::clone(&enter);
@@ -434,7 +437,7 @@ pub fn says_to(doc: &mut Document, at: NodeId, page: &Page, what: Field, name: &
     let fresh = doc.get_element_by_id(WORDS).is_none();
     let node = ui!(retain doc, at =>
         <div class="says-to">
-            <div>{|doc: &mut Document, at| Entry { id: WORDS, name, begins: "", secret: false, types: Some(types), enter: enter.clone(), leave: Some(leave) }.draw(doc, at)}</div>
+            <div>{|doc: &mut Document, at| Entry { id: WORDS, name, begins: "", secret: false, types: Some(Rc::new(types)), enter: enter.clone(), leave: Some(leave) }.draw(doc, at)}</div>
             <button class="send" title={words::SEND} aria-label={words::SEND} disabled={!page.typed} on:click={move |doc: &mut Document, _: &mut Event| {
                 let text = doc.get_element_by_id(WORDS).map(|it| doc.input_value(it).to_owned()).unwrap_or_default();
                 hand(doc, move |n| written(n, what, &text));
