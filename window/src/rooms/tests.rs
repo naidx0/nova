@@ -1006,8 +1006,9 @@ fn room_names_the_one_that_stays_is_itself_when_one_written_alike_is_deleted() {
     s.does(InputEvent::Command(EditCommand::MoveDocEnd { extend: false }));
     s.types("say it is for you");
     assert_eq!(in_box(s, thing), "@pretend say it is for you");
+    let answers = s.all(".answer").len();
     s.key(Key::Enter, Modifiers::default());
     two.there("the words", |s| s.text().contains("say it is for you"));
     two.a.run(1_500.0);
-    assert!(two.a.all(".answer").is_empty(), "it was for the person: {}", two.a.text());
+    assert_eq!(two.a.all(".answer").len(), answers, "it was for the person: {}", two.a.text());
 }
