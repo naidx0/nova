@@ -397,8 +397,9 @@ impl Desk {
     /// "All 25 messages", as far as one knows how many there are.
     pub fn follows(&self, thing: ThingId) -> String {
         let many = self.trace(self.work_of(thing)).filter(|it| it.many() > 0);
-        many.map_or("All messages".into(), |it| {
-            format!("All {}{} messages", it.many(), if it.older { "+" } else { "" })
+        many.map_or("All messages".into(), |it| match it.many() {
+            1 if !it.older => crate::words::messages(1),
+            many => format!("All {many}{} messages", if it.older { "+" } else { "" }),
         })
     }
 
