@@ -970,13 +970,8 @@ async fn who_signs_out_of_the_only_account_is_not_said_to_be_in_and_nothing_of_t
         fs::rename(at.join("agents.new"), at.join("agents.json")).unwrap();
     };
     async fn other(w: &mut Window) -> AgentInfo {
-        for get in [Get::Check(health::Part::Agent("other".into())), Get::Agents] {
-            let before = w.got.len();
-            w.send(Up::Get { id: 1, get });
-            w.until("an answer", |w| w.got.len() > before).await;
-        }
-        let Some(Got::Agents(all)) = w.got.last() else { panic!("no agents") };
-        all.iter().find(|it| it.name == "other").unwrap().clone()
+        checked(w).await;
+        heard(w).await
     }
     async fn plans(w: &mut Window) -> Vec<String> {
         let before = w.got.len();
@@ -1042,13 +1037,6 @@ async fn who_signed_out_is_out_after_a_new_start_until_the_program_says_that_som
             "signed_in": signed_in, "models": ["big"]}]);
         fs::write(at.join("agents.json"), all.to_string()).unwrap();
     };
-    async fn other(at: &Path) -> Option<bool> {
-        let mut w = Window::open(at);
-        w.send(Up::Get { id: 1, get: Get::Agents });
-        w.until("the agents", |w| w.got.iter().any(|it| matches!(it, Got::Agents(_)))).await;
-        let all = w.got.iter().find_map(|it| if let Got::Agents(all) = it { Some(all) } else { None }).unwrap();
-        all.iter().find(|it| it.name == "other").unwrap().signed_in
-    }
     is(Some(true));
     let host = Engine::start(at);
     let mut w = Window::open(at);
@@ -1056,9 +1044,163 @@ async fn who_signed_out_is_out_after_a_new_start_until_the_program_says_that_som
     drop((w, host));
     is(None);
     let host = Engine::start(at);
-    assert_eq!(other(at).await, Some(false), "it says so, and not that nobody has looked");
+    assert_eq!(passing(at).await, Some(false), "it says so, and not that nobody has looked");
     drop(host);
     is(Some(true));
+    let host = Engine::start(at);
+    // By itself Nova opens no talk where nobody is in: that could bring up a sign-in. The person looks again.
+    assert_eq!(passing(at).await, Some(false));
+    checked(&mut Window::open(at)).await;
+    assert_eq!(passing(at).await, Some(true));
+    drop(host);
     let _host = Engine::start(at);
-    assert_eq!(other(at).await, Some(true));
+    assert_eq!(passing(at).await, Some(true));
+}
+
+fn other() -> Pick {
+    Pick { agent: "other".into(), model: None, effort: None }
+}
+
+fn out() -> Act {
+    Act::Account(DoAccount::SignsOut { agent: "other".into() })
+}
+
+/// One agent more, with one sign-in: whether it says that somebody is in, and whether it says that in a talk alone.
+fn one(at: &Path, signed_in: Option<bool>, talks: bool) {
+    let all = serde_json::json!([{"name": "other", "label": "Other", "version": "1", "talks": talks, "accounts": false,
+        "says_who": false, "signed_in": signed_in, "models": ["big"]}]);
+    fs::write(at.join("agents.new"), all.to_string()).unwrap();
+    fs::rename(at.join("agents.new"), at.join("agents.json")).unwrap();
+}
+
+/// How `other` is. The first answer waits for no other agent than the one that would answer, so it is asked until this one
+/// has spoken, as the window does.
+async fn heard(w: &mut Window) -> AgentInfo {
+    loop {
+        let before = w.got.len();
+        w.send(Up::Get { id: 1, get: Get::Agents });
+        let said = |w: &Window| {
+            w.got[before..].iter().find_map(|it| if let Got::Agents(all) = it { Some(all.clone()) } else { None })
+        };
+        w.until("the agents", |w| said(w).is_some()).await;
+        let it = said(w).unwrap().into_iter().find(|it| it.name == "other").unwrap();
+        if !it.silent() {
+            return it;
+        }
+        w.wait(20).await;
+    }
+}
+
+/// The person looks again, and a talk may be opened for that.
+async fn checked(w: &mut Window) {
+    let before = w.got.len();
+    w.send(Up::Get { id: 2, get: Get::Check(health::Part::Agent("other".into())) });
+    w.until("the check", |w| w.got[before..].iter().any(|it| matches!(it, Got::Checked(_)))).await;
+}
+
+/// The same as Nova looks by itself after a new start.
+async fn passing(at: &Path) -> Option<bool> {
+    heard(&mut Window::open(at)).await.signed_in
+}
+
+/// "Signed out" counted until the program said that somebody is in, and came back as soon as it said nothing once.
+#[tokio::test]
+async fn who_is_in_again_is_not_out_because_the_program_says_nothing_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one(at, Some(true), false);
+    let host = Engine::start(at);
+    let mut w = Window::open(at);
+    w.ok(out()).await;
+    assert_eq!(passing(at).await, Some(true), "the program says it");
+    drop((w, host));
+    one(at, None, false);
+    let _host = Engine::start(at);
+    assert_ne!(passing(at).await, Some(false), "somebody was in since");
+}
+
+/// Who started it is another agent, or nobody.
+#[tokio::test]
+async fn a_helper_and_a_routine_at_work_keep_their_only_account_until_they_are_done() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one(at, Some(true), false);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(pick()).await;
+    let start = r#"tool start {"name":"Hotel","words":"say Child\nhold\nsay End","agent":"other"}"#;
+    w.say(thing, start).await;
+    let at_it = |w: &Window, id: ThingId| {
+        w.busy(id)
+            && w.things[&id].at_it.as_ref().or(w.things[&id].answers.as_ref()).is_some_and(|it| it.agent == "other")
+    };
+    let child = |w: &Window| w.things.values().find(|it| it.from == Some(thing)).map(|it| it.id);
+    w.until("the helper works", |w| child(w).is_some_and(|it| at_it(w, it))).await;
+    let id = child(&w).unwrap();
+    w.look_at(id).await;
+    w.until("the helper speaks", |w| spoke(w, id, "Child")).await;
+    assert_eq!(w.no(out()).await, NoCode::Late, "a helper");
+    fs::write(at.join("go"), "").unwrap();
+    w.ended(id, 1).await;
+    w.until("all is done", |w| !w.busy(thing) && !w.busy(id)).await;
+    fs::remove_file(at.join("go")).unwrap();
+    w.ok(out()).await;
+
+    let it = RoutineId::new();
+    let text = "Every day at 8: say Morning\nhold\nsay End".to_owned();
+    w.ok(Act::Routine(routines::DoRoutine::Put { id: it, text, project: None, name: None })).await;
+    w.ok(Act::Routine(routines::DoRoutine::Now { id: it })).await;
+    let run = |w: &Window| w.things.values().find(|t| t.routine == Some(it)).map(|t| t.id);
+    w.until("its run", |w| run(w).is_some_and(|id| w.busy(id))).await;
+    // Whoever does it.
+    let agent = |w: &Window, id: ThingId| {
+        w.things[&id].at_it.as_ref().or(w.things[&id].answers.as_ref()).map(|it| it.agent.clone())
+    };
+    w.until("who does it", |w| agent(w, run(w).unwrap()).is_some()).await;
+    let agent = agent(&w, run(&w).unwrap()).unwrap();
+    assert_eq!(w.no(Act::Account(DoAccount::SignsOut { agent })).await, NoCode::Late, "a routine");
+    fs::write(at.join("go"), "").unwrap();
+}
+
+/// Both of them see that it was done, and the second one takes nothing back.
+#[tokio::test]
+async fn who_signs_out_twice_is_out_once_and_the_same_act_again_counts_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one(at, Some(true), true);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let id = ActId::new();
+    assert_eq!(w.act_as(id, out()).await, Outcome::Ok);
+    w.ok(out()).await;
+    // Somebody is in again, and the window of before sends what it never got an answer to.
+    checked(&mut w).await;
+    assert_eq!(w.act_as(id, out()).await, Outcome::Ok);
+    drop(w);
+    assert_eq!(passing(at).await, Some(true));
+}
+
+/// Of some only a talk says who is in. One that was asked before the sign-out ended after it, and the old account was back.
+#[tokio::test]
+async fn a_look_from_before_the_sign_out_does_not_bring_the_old_account_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let is = |hangs: bool| {
+        let all = serde_json::json!([{"name": "other", "label": "Other", "version": "1", "talks": true, "accounts": false,
+            "says_who": false, "signed_in": true, "models": ["big"], "hangs": hangs}]);
+        fs::write(at.join("agents.new"), all.to_string()).unwrap();
+        fs::rename(at.join("agents.new"), at.join("agents.json")).unwrap();
+    };
+    is(true);
+    let host = Engine::start(at);
+    let mut w = Window::open(at);
+    let before = w.got.len();
+    w.send(Up::Get { id: 3, get: Get::Check(health::Part::Agent("other".into())) });
+    w.wait(300).await;
+    w.ok(out()).await;
+    is(false);
+    w.until("the check", |w| w.got[before..].iter().any(|it| matches!(it, Got::Checked(_)))).await;
+    drop((w, host));
+    let _host = Engine::start(at);
+    assert_eq!(passing(at).await, Some(false));
 }
