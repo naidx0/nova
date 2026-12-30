@@ -13,6 +13,8 @@ pub const STOPPED: &str = "is done: what it waited for was stopped";
 /// Before the names of what is waited for.
 pub const WAITS: &str = " still waits for: ";
 const COMMAND: &str = "command";
+/// So often a session is woken because nobody can see its command. Each time is a turn that the person pays for.
+const WARNINGS: u8 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Wait {
@@ -25,6 +27,9 @@ struct Wait {
     unknown: bool,
     #[serde(default)]
     warned: bool,
+    /// How often its session was woken because nobody could see it.
+    #[serde(default)]
+    warnings: u8,
     /// Its turn was stopped. It runs on, and nobody waits for it.
     #[serde(default)]
     quiet: bool,
@@ -41,8 +46,9 @@ pub fn begin(w: &mut Write, owner: ThingId, id: Uuid, run: Option<RunId>, explic
     if w.thing(owner)?.is_none_or(|it| it.settled) || w.kept::<Wait>(OPEN, id)?.is_some() {
         return Ok(());
     }
-    let (server, deferred, unknown, warned, stopped) = Default::default();
-    w.keep(OPEN, id, Some(&Wait { owner, run, explicit, server, deferred, unknown, warned, quiet, stopped }))
+    let (server, deferred, unknown, warned, warnings, stopped) = Default::default();
+    let wait = Wait { owner, run, explicit, server, deferred, unknown, warned, warnings, quiet, stopped };
+    w.keep(OPEN, id, Some(&wait))
 }
 
 /// So many commands are named in a row and to whoever waits, each with so many letters: the row goes to every window.
@@ -152,7 +158,9 @@ fn drops(w: &mut Write, id: Uuid, how: &str) -> Result<()> {
 }
 
 pub fn visible(w: &mut Write, id: Uuid) -> Result<()> {
-    if let Some(mut wait) = w.kept::<Wait>(OPEN, id)?.filter(|wait| wait.warned && !wait.unknown) {
+    if let Some(mut wait) =
+        w.kept::<Wait>(OPEN, id)?.filter(|wait| wait.warned && !wait.unknown && wait.warnings < WARNINGS)
+    {
         wait.warned = false;
         w.keep(OPEN, id, Some(&wait))?;
     }
@@ -286,6 +294,7 @@ pub fn notice(w: &mut Write, id: Uuid, text: &str, unknown: bool) -> Result<crat
         return Ok(None);
     }
     wait.warned = true;
+    wait.warnings += u8::from(!unknown);
     wait.unknown = unknown;
     w.keep(OPEN, id, Some(&wait))?;
     if unknown {
