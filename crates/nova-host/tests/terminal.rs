@@ -467,7 +467,7 @@ async fn what_a_command_says_is_told_however_wide_the_window_is() {
     let _host = Engine::start(folder.path());
     let mut w = Window::open(folder.path());
     let mut wrong = vec![];
-    for cols in 28..=34 {
+    for cols in 28..=38 {
         let mut nova = Asks::open(folder.path(), &mut w, sh()).await;
         let mut pane = Pane::by(Local::of(folder.path()).unwrap(), nova.1, Size { cols, rows: 24 });
         pane.until("the prompt", |p| !p.screen().trim().is_empty()).await;
