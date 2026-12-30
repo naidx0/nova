@@ -1,0 +1,211 @@
+/* Nova's letters, colours and measures as they are in window/src/tokens.css and looks.css, and the parts as they could be. */
+@font-face { font-family: Geist; src: url(../../../../assets/fonts/Geist.woff2); font-weight: 100 900; }
+:root {
+  --window: #1a1a1a; --page: #111111; --raised: #242424; --kind: #1e1e1e; --chosen: #2e2e2e; --pressed: #3a3a3a; --box-ground: #2d2d2d; --picked: #363636;
+  --words: #f5f5f5; --words2: #cdcdcd; --words3: #a6a6a6; --answer: #ededed; --menu: #dedede; --to-come: #484848; --gauge: #a8a8a8; --grip: #5a5a5a;
+  --good: #1fb85c; --ask: #6ea4ff; --stopped: #ff6b57; --link: #9cbcf2; --on-white: #0b0b0b; --send: #fafafa; --rim: none; --frame: #1a1a1a;
+  --under: rgb(255 255 255 / 7%); --soft: rgb(255 255 255 / 9%); --soft-on: rgb(255 255 255 / 16%);
+  /* New: what an answer is about has a colour, what it is compared with is grey. In this order, checked for who sees no red and green. */
+  --first: #cf8f22; --next: #8f7cf0; --third: #22a79a; --fourth: #dd6b3d; --beside: #747474;
+  --title: 500 20px/28px Geist; --talk: 400 14.5px/22px Geist; --asked: 500 14.5px/22px Geist; --interface: 400 13.5px/18px Geist; --name: 500 13.5px/18px Geist;
+  --second: 400 12.5px/16px Geist; --hello: 500 25px/32px Geist; --finds: 500 17.5px/24px Geist; --count: 500 11.5px/14px Geist;
+  --lands: cubic-bezier(0.23, 1, 0.32, 1);
+}
+.black { --window: #0b0b0b; --frame: #0b0b0b; --page: #040404; --raised: #1f1f1f; --kind: #161616; --chosen: #292929; --pressed: #353535; --box-ground: #202020; --picked: #2f2f2f; --to-come: #3f3f3f; --beside: #6c6c6c; --rim: inset 0 0 0 1px rgb(255 255 255 / 7%); }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--frame); color: var(--words); font: var(--interface); -webkit-font-smoothing: antialiased; }
+b, strong { font-weight: 500; }
+button { font: inherit; color: inherit; background: none; border: 0; text-align: left; }
+.digits { font-variant-numeric: tabular-nums; }
+svg { display: block; }
+.ico { flex: none; width: 16px; height: 16px; }
+.ico.small { width: 12px; height: 12px; }
+
+/* The pane of a talk: the words are 680 wide, the box 704, as in the window. */
+.pane { position: relative; overflow: hidden; border-radius: 16px; background: var(--page); box-shadow: var(--rim); }
+.col { width: 680px; margin: 0 auto; padding-top: 15px; }
+.me { display: flex; justify-content: flex-end; padding-right: 56px; }
+.bubble { max-width: 78%; padding: 9px 14px; border-radius: 18px; background: var(--raised); font: var(--talk); }
+.me + .answer { margin-top: 14px; }
+.foot + .me { margin-top: 17px; }
+/* The two buttons that every talk has at the top. */
+.at-top { position: absolute; z-index: 1; right: 7px; top: 7px; display: flex; width: 64px; height: 32px; border-radius: 16px; background: var(--raised); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 9%); color: var(--words2); }
+.at-top .ico { width: 32px; height: 32px; padding: 8px; }
+.answer { font: 400 14.5px/24px Geist; color: var(--answer); }
+.answer > p { margin-bottom: 15px; }
+.answer > p:last-child { margin-bottom: 0; }
+.answer > p b { color: var(--words); font-weight: 600; }
+.foot { display: flex; align-items: center; gap: 10px; margin-top: 9px; height: 18px; font: var(--second); color: var(--words3); font-variant-numeric: tabular-nums; }
+.foot .ico { color: var(--words2); width: 14px; height: 14px; margin-right: 0; }
+.box { position: absolute; left: 50%; bottom: 35px; width: 704px; height: 88px; margin-left: -352px; padding: 12px 16px; border-radius: 22px; background: var(--box-ground); font: var(--talk); color: var(--words3); }
+.box .typed { margin-left: -4px; display: flex; align-items: center; gap: 7px; color: var(--words); }
+.box .plus { position: absolute; left: 14px; bottom: 14px; color: var(--words2); }
+.box .go { position: absolute; right: 8px; bottom: 8px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--send); color: var(--on-white); }
+.box .go.off { background: var(--soft-on); color: var(--words); }
+.under { position: absolute; left: 50%; bottom: 10px; width: 680px; margin-left: -340px; display: flex; align-items: center; gap: 8px; font: var(--second); color: var(--words2); }
+.under .ico { color: var(--words3); }
+.under span:last-child { margin-left: auto; color: var(--words3); font-variant-numeric: tabular-nums; }
+.under b { margin-left: 5px; color: var(--words2); font-weight: 400; }
+.caret-line { width: 1px; height: 21px; margin-left: -5px; background: var(--words); }
+/* What one points at stands in the box, before the words about it. */
+.points { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 8px; background: var(--soft); font: var(--name); color: var(--words); white-space: nowrap; }
+.points i { width: 8px; height: 8px; border-radius: 2px; background: var(--first); }
+
+/* One family: title, field, one strong thing in each. */
+.part { margin-bottom: 20px; font: var(--second); color: var(--words3); }
+.part:last-child { margin-bottom: 0; }
+.part-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+.part-head b { flex: 1; min-width: 0; font: var(--name); color: var(--words); }
+.field { border-radius: 16px; background: var(--kind); }
+.act { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 13px; border-radius: 999px; background: var(--soft); font: var(--name); color: var(--words); white-space: nowrap; }
+.act.main { background: var(--words); color: var(--on-white); }
+.act.bare { background: none; color: var(--words2); font: var(--interface); padding: 0 10px; }
+.sends { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-top: 10px; min-height: 30px; }
+.sends > span { margin-right: auto; }
+.from { display: inline-flex; align-items: center; gap: 6px; color: var(--words3); font: var(--second); }
+.from .ico { width: 13px; height: 13px; }
+
+/* Questions, one a line: what is asked and why at the left, the answer at the right with the guess in it. */
+.ask { padding: 6px; }
+.ask-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 20px; min-height: 52px; padding: 8px 10px 8px 12px; border-radius: 11px; }
+.ask-row.here { background: var(--under); }
+.ask-row b { display: block; font: var(--name); color: var(--words); }
+.ask-row small { display: block; margin-top: 2px; font: var(--second); color: var(--words3); }
+.ask-row .opens { grid-column: 1 / -1; }
+.picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.pick { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 13px; border-radius: 999px; background: var(--under); font: var(--interface); color: var(--words2); white-space: nowrap; }
+.pick small { all: unset; color: var(--words3); }
+.pick.on { background: var(--soft-on); color: var(--words); font-weight: 500; }
+.pick.on small { color: var(--words2); font-weight: 400; }
+.pick .ico { width: 12px; height: 12px; margin-left: -2px; }
+.one-of { position: relative; display: flex; gap: 2px; height: 32px; padding: 2px; border-radius: 16px; background: var(--under); }
+.one-of span { display: grid; place-items: center; height: 28px; padding: 0 13px; border-radius: 999px; color: var(--words3); font: var(--interface); white-space: nowrap; }
+.one-of .on { background: var(--picked); color: var(--words); font-weight: 500; }
+.black .one-of .on { background: #353535; }
+.counts { display: flex; align-items: center; height: 32px; border-radius: 16px; background: var(--under); color: var(--words); font: var(--name); }
+.counts i { display: grid; place-items: center; width: 34px; height: 32px; color: var(--words2); }
+.counts span { min-width: 34px; text-align: center; }
+.shows { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 13px; border-radius: 16px; background: var(--under); color: var(--words); font: var(--name); white-space: nowrap; }
+.shows .ico { width: 10px; height: 10px; color: var(--words3); }
+.shows.empty { color: var(--words2); font: var(--interface); }
+.week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; padding: 10px 0 4px; }
+.week span { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 0; border-radius: 10px; background: var(--under); font: var(--second); color: var(--words3); }
+.week span b { font: 500 15px/20px Geist; color: var(--words2); }
+.week .on { background: var(--soft-on); }
+.week .on b { color: var(--words); }
+.week .no { background: none; opacity: 0.45; }
+
+/* A decision: what each costs on the same lines, the advice first, one press. */
+.offers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.offer { display: flex; flex-direction: column; padding: 14px 16px 14px; border-radius: 16px; background: var(--kind); }
+.offer.best { background: var(--chosen); }
+.offer-head { display: flex; align-items: center; gap: 8px; min-height: 20px; }
+.offer-head b { font: var(--asked); color: var(--words); }
+.tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--soft-on); font: 500 11.5px/14px Geist; color: var(--words); }
+.offer .big { margin: 4px 0 8px; font: var(--hello); color: var(--words); }
+.offer .big small { font: var(--second); color: var(--words3); margin-left: 6px; }
+.line { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; font: var(--interface); color: var(--words3); }
+.line span:last-child { color: var(--words); }
+.offer .act { margin-top: 12px; align-self: flex-start; }
+.dab { flex: none; width: 8px; height: 8px; border-radius: 2px; }
+.act.aligned { margin-left: 6px; }
+
+/* Charts. */
+.graph { position: relative; }
+.graph text { font: var(--second); fill: var(--words3); }
+.graph .strong { fill: var(--words); font-weight: 500; }
+.graph .soft { fill: var(--words2); }
+.key { display: inline-flex; align-items: center; gap: 6px; }
+.key i { width: 8px; height: 8px; border-radius: 2px; }
+.key .digits { color: var(--words); }
+
+.graph-foot { display: flex; justify-content: space-between; margin-top: 10px; }
+
+/* Numbers, and where they come from. */
+.numbers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.number { padding: 14px 16px 12px; border-radius: 16px; background: var(--kind); }
+.number b { display: block; margin: 4px 0 2px; font: var(--hello); color: var(--words); }
+.number p { color: var(--words2); font: var(--second); }
+.number { position: relative; }
+.number :is(b, p) { font-variant-numeric: tabular-nums; }
+.number .small-line { position: absolute; right: 16px; top: 40px; }
+.number .from { margin-top: 10px; }
+
+/* Drafts beside each other. */
+.drafts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.draft { padding: 13px 15px 14px; border-radius: 16px; background: var(--kind); }
+.draft b { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font: var(--name); color: var(--words); }
+.draft p { font: 400 13.5px/20px Geist; color: var(--words2); }
+.draft.on { background: var(--chosen); }
+.draft.on p { color: var(--words); }
+.draft mark { background: none; color: var(--words); box-shadow: inset 0 -6px 0 rgb(207 143 34 / 32%); }
+.but { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; font: var(--interface); color: var(--words3); }
+.but > b { font: var(--name); color: var(--words); }
+.but > .act.main { margin-left: auto; }
+.but.rests > :not(b, .on) { opacity: 0.55; }
+.act.on { background: var(--soft-on); }
+.draft.new p { color: var(--words); }
+.draft .was { margin-left: auto; font: var(--interface); color: var(--words2); }
+.tick { flex: none; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--words); color: var(--on-white); }
+.tick .ico { width: 10px; height: 10px; }
+
+/* A board that stays true. */
+.board { padding: 6px 6px 8px; }
+.step { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 12px; align-items: start; padding: 8px 10px; border-radius: 10px; font: var(--interface); color: var(--words2); }
+.step .sign { display: grid; place-items: center; width: 16px; height: 18px; color: var(--words3); }
+.step .sign .ico { width: 14px; height: 14px; }
+.step .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--to-come); }
+.step .came { color: var(--words3); font: var(--second); line-height: 18px; text-align: right; }
+.step.was { color: var(--words3); }
+.step.now { color: var(--words); font: var(--name); }
+.step.now .came { color: var(--words2); }
+.step .more { grid-column: 2 / -1; padding: 4px 0 4px; }
+.step-asks { margin-bottom: 9px; color: var(--words); font: var(--name); }
+.bar { height: 6px; border-radius: 3px; background: var(--to-come); overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 3px; background: var(--first); }
+.blue { color: var(--ask); }
+
+/* Questions that answer by themselves. */
+.quiz { padding: 6px; }
+.quiz-row { padding: 10px 12px; border-radius: 11px; }
+.quiz-ask { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 12px; font: var(--name); color: var(--words); }
+.quiz-ask > span:first-child { display: grid; place-items: center; height: 18px; color: var(--words3); font: var(--second); }
+.quiz-said { margin: 3px 0 0 28px; font: var(--second); color: var(--words3); }
+.quiz-said b { font: var(--second); font-weight: 500; color: var(--words2); }
+.quiz-row.comes .quiz-ask { color: var(--words3); font: var(--interface); }
+.quiz-all { display: flex; flex-direction: column; gap: 4px; margin: 9px 0 0 28px; }
+.quiz-one { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 7px 12px; border-radius: 10px; background: var(--under); font: var(--interface); color: var(--words3); }
+.quiz-one .ico { width: 15px; height: 15px; }
+.quiz-one small { margin-left: auto; font: var(--second); color: var(--words2); }
+.quiz-one.right { background: rgb(31 184 92 / 14%); color: var(--words); }
+.quiz-one.right .ico { color: var(--good); }
+.quiz-one.wrong { background: var(--soft-on); color: var(--words); }
+.quiz-one.wrong .ico { color: var(--stopped); }
+.quiz-why { margin: 10px 0 2px 28px; font: 400 13.5px/20px Geist; color: var(--words2); }
+
+/* What was sent. The card rests as a short record, and the bubble says only what is not as it was guessed. */
+.record { padding: 9px 0; }
+.record div { display: flex; justify-content: space-between; gap: 16px; padding: 5px 16px; font: var(--interface); color: var(--words3); }
+.record b { font: var(--interface); color: var(--words2); text-align: right; }
+.facts span:nth-of-type(odd) { color: var(--words2); margin-right: 10px; }
+.facts em { display: block; font-style: normal; color: var(--words2); }
+
+.narrow .col { width: 328px; }
+.narrow .box { width: 352px; margin-left: -176px; }
+.narrow .under { width: 328px; margin-left: -164px; }
+.narrow .offers, .narrow .drafts { grid-template-columns: 1fr; }
+.narrow .numbers { grid-template-columns: 1fr; gap: 0; padding: 6px 0; border-radius: 16px; background: var(--kind); }
+.narrow .number { display: grid; grid-template-columns: 1fr 60px 84px; align-items: baseline; padding: 7px 16px; background: none; }
+.narrow .number b { grid-column: 3; grid-row: 1; margin: 0; font: var(--finds); text-align: right; }
+.narrow .number p { grid-column: 3; grid-row: 2; text-align: right; }
+.narrow .number .small-line { position: static; grid-column: 2; grid-row: 1 / 3; align-self: center; width: 60px; }
+.narrow .number .from { grid-column: 1; grid-row: 2; margin: 0; }
+.narrow .ask-row.wide-field { grid-template-columns: 1fr; row-gap: 8px; }
+.narrow .ask-row { column-gap: 12px; }
+.narrow .ask { padding: 5px 4px; }
+.narrow .ask-row { padding: 8px 9px 8px 12px; }
+.narrow .picks { gap: 4px; }
+.narrow .pick { padding: 0 9px; gap: 5px; }
+.narrow .one-of span { flex: 1; }
+.narrow .week { gap: 3px; }
+.narrow .me { padding-right: 68px; }

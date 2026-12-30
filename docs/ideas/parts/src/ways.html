@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><title>Three ways to ask five things</title>
+<!-- ways.html?way=a|b|c plays over and over. With &film nothing moves until film.js says so. -->
+<link rel="stylesheet" href="nova.css"><script src="signs.js"></script><script src="draw.js"></script>
+<style>
+body { width: 480px; height: 860px; overflow: hidden; background: #070707; }
+.name { position: absolute; left: 22px; right: 24px; top: 0; height: 64px; display: flex; align-items: center; gap: 12px; font: 600 19px/24px Geist; }
+.name b { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--words); color: var(--on-white); font: 600 17px/30px Geist; }
+.name span { margin-left: auto; font: 400 14px/20px Geist; color: var(--words3); font-variant-numeric: tabular-nums; }
+.pane { position: absolute; left: 8px; top: 64px; width: 464px; height: 788px; }
+.talk { position: absolute; left: 0; right: 0; top: 0; height: 655px; overflow: hidden; }
+.narrow .col { width: 424px; padding-bottom: 12px; }
+.narrow .box { width: 440px; margin-left: -220px; }
+.narrow .under { width: 416px; margin-left: -208px; }
+.box, .under { z-index: 2; }
+/* Way A: over the box, where a question stands today. */
+.over { position: absolute; z-index: 1; left: 20px; right: 20px; bottom: 107px; padding: 14px 16px 30px; border-radius: 18px; background: var(--raised); }
+.over .top { display: flex; align-items: flex-start; gap: 10px; }
+.over .top b { display: block; font: var(--asked); color: var(--words); } .over .top small { display: block; margin-top: 1px; font: var(--second); color: var(--words3); }
+.over .top .blue { margin-top: 3px; } .over .top .of { margin-left: auto; font: var(--second); line-height: 22px; color: var(--words3); font-variant-numeric: tabular-nums; }
+.over .mid { min-height: 32px; margin: 12px 0 0 26px; display: flex; } .over .week { flex: 1; padding: 0; } .over .end { display: flex; justify-content: flex-end; gap: 6px; margin-top: 12px; }
+/* Way C: the guesses are words of the answer. */
+.guess { padding: 2px 7px; margin: 0 -1px; border-radius: 7px; background: var(--soft); color: var(--words); font-weight: 500; white-space: nowrap; }
+.guess.here { background: var(--soft-on); }
+.pops { position: absolute; z-index: 2; width: 340px; padding: 12px 14px 12px; border-radius: 14px; background: #2b2b2b; box-shadow: 0 0 0 1px rgb(255 255 255 / 8%), 0 12px 32px rgb(0 0 0 / 55%); }
+.pops b { display: block; font: var(--name); color: var(--words); } .pops small { display: block; font: var(--second); color: var(--words3); }
+.work { display: flex; align-items: center; gap: 10px; height: 30px; font: var(--interface); color: var(--words2); }
+#hand { position: absolute; z-index: 9; left: 0; top: 0; width: 22px; height: 24px; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 60%)); }
+#ring { position: absolute; z-index: 8; left: -20px; top: -20px; width: 40px; height: 40px; border-radius: 50%; background: rgb(255 255 255 / 34%); }
+</style>
+<body><div class="name"><b id="letter"></b><div id="way"></div><span id="count"></span></div>
+<div class="pane" id="pane"></div><div id="ring"></div>
+<svg id="hand" viewBox="0 0 22 24"><path d="M3 2v17.2l4.3-3.7 2.8 6.3 3.2-1.4-2.8-6.2h5.7z" fill="#fff" stroke="#111" stroke-width="1.300" stroke-linejoin="round"/></svg>
+<script src="ways.js"></script>
