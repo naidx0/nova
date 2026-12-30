@@ -91,6 +91,14 @@ pub fn sign(program: &Path, side: u32) -> Option<Sign> {
         let lines = GetDIBits(memory, picture, 0, side, Some(dots.as_mut_ptr().cast()), &mut about, DIB_RGB_COLORS);
         let _ = DeleteDC(memory);
         let _ = DeleteObject(picture.into());
+        // Of some pictures it gives the colours whole, and then one of them is more than what covers.
+        let whole = dots.as_chunks::<4>().0.iter().any(|dot| dot[..3].iter().any(|it| *it > dot[3]));
+        if whole {
+            for dot in dots.as_chunks_mut::<4>().0 {
+                let covers = u16::from(dot[3]);
+                dot[..3].iter_mut().for_each(|it| *it = (u16::from(*it) * covers / 255) as u8);
+            }
+        }
         // It says blue, green, red.
         dots.as_chunks_mut::<4>().0.iter_mut().for_each(|dot| dot.swap(0, 2));
         (lines == wide).then_some(Sign { side, dots })
