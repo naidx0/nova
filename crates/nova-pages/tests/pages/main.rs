@@ -977,44 +977,11 @@ fn left_shortly_after_each_other(w: &World, room: &Room) -> [PageId; 4] {
         w.pages.place(tab, None);
         w.wait(Duration::from_millis(300));
     }
-    let from = std::time::Instant::now();
-    let mut slept = [None; 4];
-    while from.elapsed() < Duration::from_secs(50) && slept.iter().any(Option::is_none) {
-        w.breathe();
-        for (at, tab) in tabs.iter().enumerate() {
-            if slept[at].is_none() && w.heard(*tab, |n| *n == News::Asleep(true)) {
-                slept[at] = Some(from.elapsed().as_secs_f64());
-            }
-        }
+    for tab in tabs {
+        w.until("its sleep", || w.heard(tab, |n| *n == News::Asleep(true)));
     }
-    println!("SLEPT {slept:?}");
-    assert!(slept.iter().all(|it| it.is_some_and(|it| it < 18.0)), "SLEPT {slept:?}");
     tabs
 }
-
-/// Only to find out: many at once, on a machine that has much to do. What was printed is told of a red one.
-fn crowd() {
-    let (_data, w) = world();
-    let ends = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let does = ends.clone();
-    // Now and then all of a processor, as programs that start beside it want it.
-    std::thread::spawn(move || {
-        while !does.load(std::sync::atomic::Ordering::Relaxed) {
-            let from = std::time::Instant::now();
-            while from.elapsed() < Duration::from_millis(700) {
-                std::hint::black_box((0..10_000_u64).sum::<u64>());
-            }
-            std::thread::sleep(Duration::from_millis(300));
-        }
-    });
-    left_shortly_after_each_other(&w, &Room::new(w.window));
-    ends.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
-macro_rules! crowds {
-    ($($name:ident)*) => { $(#[test] fn $name() { crowd() })* };
-}
-crowds!(zz_a zz_b zz_c zz_d zz_e zz_f zz_g zz_h zz_i);
 
 /// Each that sleeps does it every half minute, and `until` waits for less.
 fn looks_at_the_memory(w: &World) {
@@ -1039,6 +1006,35 @@ fn when_the_system_runs_out_one_tab_goes_before_it_is_asked_again() {
         w.heard(tab, |n| *n == News::Loading)
     });
     assert_eq!(loads.iter().filter(|it| **it).count(), 1, "which of them had to load again: {loads:?}");
+}
+
+/// Only to find out what Windows says no to.
+#[test]
+fn zz_what_windows_says_no_to() {
+    let (_data, w) = world();
+    let pages = ["/calls?17", "/calls?90", "/holds?17", "/holds?90", "/me"].map(|it| w.open(it));
+    let from = std::time::Instant::now();
+    let mut slept = [None; 5];
+    while from.elapsed() < Duration::from_secs(50) {
+        w.breathe();
+        for (at, page) in pages.iter().enumerate() {
+            if slept[at].is_none() && w.heard(*page, |n| *n == News::Asleep(true)) {
+                slept[at] = Some(from.elapsed().as_secs_f64());
+            }
+        }
+    }
+    let said: Vec<_> = w.news.borrow().iter().filter(|it| matches!(it.1, News::Title(_))).cloned().collect();
+    panic!("SLEPT {slept:?} {said:?}");
+}
+
+/// Windows says no while something still goes on, and one that was asked in a bad moment stayed awake twice as long.
+#[test]
+fn a_page_that_windows_does_not_let_sleep_yet_is_asked_again_shortly_after() {
+    let (_data, w) = world();
+    let page = w.open("/calls?17");
+    w.until("its line", || w.heard(page, |n| *n == News::Title("talks".into())));
+    w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true)));
+    assert!(w.heard(page, |n| *n == News::Title("over".into())), "nothing was in its way: {:?}", w.news.borrow());
 }
 
 /// It was the next one to go, and is the one used last now.

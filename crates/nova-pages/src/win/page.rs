@@ -450,8 +450,7 @@ impl Page {
             self.wake();
         } else {
             // SAFETY: a live controller on its own thread.
-            let seen = unsafe { control.controller.SetIsVisible(self.awake()) };
-            self.why(&format!("left, awake {} {seen:?}", self.awake()));
+            let _ = unsafe { control.controller.SetIsVisible(self.awake()) };
             if !self.awake() {
                 self.needs_less(true);
             }
@@ -513,17 +512,10 @@ impl Page {
         super::TOLD.set(super::TOLD.get() + 1);
     }
 
-    /// Only to find out why one stays awake.
-    fn why(&self, words: &str) {
-        use std::{sync::LazyLock, time::Instant};
-        static FROM: LazyLock<Instant> = LazyLock::new(Instant::now);
-        eprintln!("SLEEP {:>7.3} {:?} {words}", FROM.elapsed().as_secs_f64(), self.id);
-    }
-
     pub fn sleep(self: &Rc<Self>) {
-        let Some(control) = self.control() else { return self.why("no control") };
+        let Some(control) = self.control() else { return };
         if self.awake() || self.asleep.get().is_some() {
-            return self.why(&format!("awake {} asleep {}", self.awake(), self.asleep.get().is_some()));
+            return;
         }
         // SAFETY: a live view on its own thread.
         unsafe {
@@ -531,21 +523,13 @@ impl Page {
                 control.view.cast::<ICoreWebView2_8>().is_ok_and(|v| ask(|p| v.IsDocumentPlayingAudio(p)).as_bool());
             // An agent is in the middle of something where it typed and did not send.
             let writes = self.lent() && self.typed.get().0;
-            self.why(&format!(
-                "rings: playing {playing} writes {writes} listens {:?} loading {}",
-                self.listens(),
-                self.shared.board().loading
-            ));
             if playing || writes || !self.listens().is_empty() || self.shared.board().loading {
                 return self.rest();
             }
         }
         let page = self.same_profile();
         self.keep(move |small| {
-            let Some(page) = page().filter(|page| !page.awake() && page.asleep.get().is_none()) else {
-                return eprintln!("SLEEP kept, but no page to put to sleep");
-            };
-            page.why(&format!("kept, small {small}"));
+            let Some(page) = page().filter(|page| !page.awake() && page.asleep.get().is_none()) else { return };
             if small { page.rest() } else { page.suspends() }
         });
     }
@@ -554,13 +538,11 @@ impl Page {
         let Some(control) = self.control() else { return };
         // SAFETY: a live view on its own thread.
         unsafe {
-            let seen = control.controller.SetIsVisible(false);
+            let _ = control.controller.SetIsVisible(false);
             self.needs_less(true);
             let page = self.same_profile();
-            let asked = control.view.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(move |code, done| {
-                eprintln!("SLEEP answer {code:?} {done} page {}", page().is_some());
+            let _ = control.view.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(move |_, done| {
                 if let Some(page) = page() {
-                    page.why(&format!("answer, awake {}", page.awake()));
                     if page.awake() {
                         page.wake();
                     } else if done {
@@ -573,7 +555,6 @@ impl Page {
                 }
                 Ok(())
             })));
-            self.why(&format!("hidden {seen:?}, asked {asked:?}"));
         }
     }
 
