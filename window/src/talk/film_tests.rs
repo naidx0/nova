@@ -1,0 +1,559 @@
+//! A turn as a film: 60 pictures a second by their own clock, so that a busy computer changes nothing, and beside it where
+//! every line of words stands in each of them. `tests/film.py` makes numbers of that.
+//!
+//! `NOVA_PICTURES=<folder>` and `film_of_a_turn --ignored`, which needs `ffmpeg`, or `numbers_of_a_turn` without the film.
+
+use std::collections::{HashSet, VecDeque};
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use nova_model::{
+    Body, Call, CallState, Changes, Down, Ended, Item, ItemId, Kind, Mark, Ms, Row, Said, Sent, Thing, ThingId, Tool,
+    Who, Work,
+};
+use serde_json::json;
+use stencil_ui::Document;
+
+use super::tests::thing;
+use crate::nova::WALL;
+use crate::tests::Screen;
+
+const THOUGHT: &str = "The till adds the parts of a basket up and rounds at the end. The receipt rounds each line first and adds \
+    then, so both can be right by themselves and still differ by a cent. I look at both places before I change one of them, \
+    and at the tests that hold them.";
+const AGAIN: &str = "So the receipt is the one that is wrong: it rounds twice. One function for both is the smallest change, \
+    and the old tests stay as they are.";
+const ANSWER: &str = "## The receipt was one cent off
+
+The till and the receipt rounded in **two different places**. The till added first and rounded once, the receipt rounded each \
+line and added then. With three lines of 13.99 that is enough for a cent.
+
+- **One place rounds now.** Both call `roundCents` in [money.ts](src/pay/money.ts), and nobody else does.
+- The receipt keeps its lines as they were. Only the total under them is another one.
+- Two old tests held the wrong total, so I put the right one in and wrote *why* beside it.
+
+```ts
+export function total(lines: Line[]): number {
+  const cents = lines.reduce((sum, it) => sum + it.price * it.count, 0);
+  return roundCents(cents);
+}
+```
+
+What the three baskets of the test say, before and after:
+
+| Basket | Till | Receipt before | Receipt now |
+| --- | --- | --- | --- |
+| Three breads | 41.97 | 41.96 | 41.97 |
+| Milk and tea | 8.40 | 8.40 | 8.40 |
+| A whole week | 1,203.55 | 1,203.52 | 1,203.55 |
+
+Both now add up the same way:
+
+$$\\text{total} = \\text{round}\\left(\\sum_{i=1}^{n} p_i \\cdot c_i\\right)$$
+
+The [notes on rounding](https://example.com/rounding) say the same for the tax. **All 48 tests pass**, and the receipts of \
+last week are right again when somebody prints them anew.";
+
+/// How many letters come at once, as `nova-agents/tests/seen/claude.jsonl` has them from a real turn.
+const LETTERS: [usize; 27] =
+    [6, 6, 23, 15, 18, 10, 4, 12, 5, 36, 5, 10, 8, 10, 2, 17, 18, 16, 16, 11, 11, 8, 3, 19, 17, 15, 47];
+/// Milliseconds before each. Nobody keeps these, so they are the pauses of the pretend agent, and one long one.
+const PAUSES: [f64; 17] =
+    [30.0, 20.0, 90.0, 45.0, 15.0, 120.0, 60.0, 30.0, 190.0, 20.0, 45.0, 15.0, 60.0, 90.0, 30.0, 45.0, 640.0];
+
+/// What the engine says and when.
+struct Reel {
+    at: f64,
+    wall: Ms,
+    thing: Thing,
+    rev: u64,
+    n: u64,
+    all: VecDeque<(f64, String, Down)>,
+}
+
+impl Reel {
+    fn says(&mut self, what: &str, down: Down) {
+        self.all.push_back((self.at, what.into(), down));
+    }
+
+    fn marks(&mut self, it: &Thing) {
+        self.rev += 1;
+        let row = Row::Thing(Thing { rev: self.rev, ..it.clone() });
+        self.says("mark", Down::Rows { rev: self.rev, rows: vec![row], anew: false });
+    }
+
+    fn works(&mut self, work: Work) {
+        self.thing.mark = Mark::Working { work };
+        self.marks(&self.thing.clone());
+    }
+
+    fn item(&mut self, what: &str, id: ItemId, n: u64, body: Body) {
+        self.rev += 1;
+        let at = self.wall + self.at as Ms;
+        let items = vec![Item { id, thing: self.thing.id, n, rev: self.rev, at, run: None, stands: None, body }];
+        self.says(what, Down::Items { thing: self.thing.id, rev: self.rev, items, older: None, anew: false });
+    }
+
+    fn next(&mut self) -> (ItemId, u64) {
+        self.n += 1;
+        (ItemId::new(), self.n)
+    }
+
+    /// Words as they come: the first with their item, and all of them once more at the end.
+    fn streams(&mut self, what: &str, text: &str, body: impl Fn(String, Option<Ms>) -> Body) {
+        let ((id, n), began, mut had) = (self.next(), self.at, 0);
+        for (letters, pause) in LETTERS.iter().cycle().zip(PAUSES.iter().cycle()) {
+            let to = text.ceil_char_boundary((had + letters).min(text.len()));
+            if had == 0 {
+                self.item(&format!("{what} begins"), id, n, body(text[..to].into(), None));
+            } else {
+                let (at, text) = (had as u64, text[had..to].to_owned());
+                self.says("words", Down::Grow { thing: self.thing.id, item: id, at, text });
+            }
+            had = to;
+            if had == text.len() {
+                break;
+            }
+            self.at += pause;
+        }
+        self.at += 40.0;
+        self.item(&format!("{what} ends"), id, n, body(text.into(), Some((self.at - began) as Ms)));
+    }
+
+    fn thinks(&mut self, text: &str) {
+        self.works(Work::Think);
+        self.streams("thought", text, |text, took| Body::Thought { text, took });
+    }
+
+    fn writes(&mut self, what: &str, text: &str) {
+        self.streams(what, text, |text, took| Body::Words { text, done: took.is_some() });
+    }
+
+    /// A command: what it prints comes in pieces, then how it ended.
+    fn runs(&mut self, command: &str, why: &str, prints: &[&str], ms: f64, result: &str) {
+        self.works(Work::Run);
+        let ((id, n), mut call) = (
+            self.next(),
+            Call {
+                tool: Tool::Run,
+                target: command.into(),
+                why: why.into(),
+                state: CallState::Running,
+                ..Call::default()
+            },
+        );
+        self.item("command begins", id, n, Body::Call(call.clone()));
+        for line in prints {
+            self.at += ms / (prints.len() + 1) as f64;
+            call.out += line;
+            call.out.push('\n');
+            call.said = Some(self.wall + self.at as Ms);
+            self.item("command prints", id, n, Body::Call(call.clone()));
+        }
+        self.at += ms / (prints.len() + 1) as f64;
+        (call.state, call.result, call.took) = (CallState::Done, result.into(), Some(ms as Ms));
+        self.item("command ends", id, n, Body::Call(call));
+    }
+
+    fn helps(&mut self, name: &str, ms: f64) {
+        self.works(Work::Help);
+        let mut helper =
+            Thing::new(ThingId::new(), self.thing.workspace, Kind::Thread { pick: None }, name.into(), self.wall);
+        (helper.inside, helper.from) = (true, Some(self.thing.id));
+        helper.mark = Mark::Working { work: Work::Read };
+        helper.line = "Reads receipt.ts".into();
+        let (id, n) = self.next();
+        let mut call = Call {
+            tool: Tool::Agent,
+            target: name.into(),
+            kind: "Explore".into(),
+            helper: Some(helper.id),
+            ..Call::default()
+        };
+        self.item("helper begins", id, n, Body::Call(call.clone()));
+        self.at += 60.0;
+        self.marks(&helper);
+        self.at += ms / 2.0;
+        helper.line = "Reads basket.test.ts".into();
+        self.marks(&helper);
+        self.at += ms / 2.0;
+        helper.mark = Mark::Seen;
+        self.marks(&helper);
+        (call.state, call.took) = (CallState::Done, Some(ms as Ms));
+        call.result = "Both places round, and nobody else does.".into();
+        self.item("helper ends", id, n, Body::Call(call));
+    }
+}
+
+fn said(text: &str) -> Body {
+    let text = text.into();
+    Body::Said(Said {
+        by: Who::Me,
+        text,
+        files: vec![],
+        pick: None,
+        sent: Sent::Taken,
+        answers: vec![],
+        left_out: false,
+    })
+}
+
+/// A talk with something in it, and a question that nobody has answered yet.
+fn begins(s: &mut Screen) -> Reel {
+    // Its engine rests from here on, so that only what is said here comes.
+    s.say("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    s.run(1000.0);
+    let (wall, thing) = (crate::nova::now(), thing(s));
+    WALL.set(Some(wall));
+    let days = (1..9).map(|n| format!("{n}. The basket of day {n} is right to the cent.\n")).collect::<String>();
+    let before = [
+        (ItemId::new(), said("Are the baskets of last week right?")),
+        (ItemId::new(), Body::Words { text: format!("I counted all of them again.\n\n{days}"), done: true }),
+        (ItemId::new(), Body::Ended(Ended { took: 21_000, ..Ended::default() })),
+        (ItemId::new(), said("The total on the receipt is one cent less than at the till. Can you find out why?")),
+    ];
+    let items = before.into_iter().zip(1..).map(|((id, body), n)| {
+        let at = if n == 4 { wall } else { wall - 540_000 };
+        Item { id, thing, n, rev: 50, at, run: None, stands: None, body }
+    });
+    let down = Down::Items { thing, rev: 50, items: items.collect(), older: Some(false), anew: true };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+    s.run(400.0);
+    let mut it = s.window.nova.desk.thing(thing).unwrap().clone();
+    it.name = "Receipt one cent off".into();
+    let mut reel = Reel { at: 300.0, wall, rev: it.rev + 1000, thing: it, n: 4, all: VecDeque::new() };
+    reel.works(Work::Think);
+    reel.at += 900.0;
+    reel
+}
+
+/// The turn. The pauses between its steps are the middle ones of 14,000 steps of real sessions.
+fn turn(s: &mut Screen) -> Reel {
+    let mut reel = begins(s);
+    reel.thinks(THOUGHT);
+    reel.writes("line", "I look at how the till and the receipt round, then I run what tests them.");
+    reel.at += 1300.0;
+    reel.runs(
+        "rg -n roundCents src",
+        "Find who rounds",
+        &["src/pay/till.ts:20", "src/pay/receipt.ts:44"],
+        300.0,
+        "2 lines",
+    );
+    reel.at += 1100.0;
+    let prints = ["pay/till 21 passed", "pay/basket 14 passed", "pay/receipt 11 passed", "2 failed"];
+    reel.runs("npm test -- pay", "Run the tests of the till", &prints, 2200.0, "46 passed");
+    reel.at += 1100.0;
+    reel.runs("git log --oneline -5 -- src/pay/receipt.ts", "See when it began", &["5 commits"], 200.0, "5 lines");
+    reel.at += 900.0;
+    reel.helps("Who else rounds", 2400.0);
+    reel.at += 700.0;
+    reel.thinks(AGAIN);
+    reel.works(Work::Write);
+    reel.writes("answer", ANSWER);
+    reel.at += 120.0;
+    let (id, n) = reel.next();
+    let took = reel.at as Ms;
+    reel.item("turn ends", id, n, Body::Ended(Ended { took, ..Ended::default() }));
+    reel.thing.mark = Mark::Seen;
+    reel.marks(&reel.thing.clone());
+    reel
+}
+
+/// Thoughts right before steps, as Codex sends them with a bold line and OMP without a word between.
+fn thoughts(s: &mut Screen, codex: bool) -> Reel {
+    let mut reel = begins(s);
+    if codex {
+        reel.writes("line", "I look at how the till and the receipt round.");
+        reel.runs("rg -n roundCents src", "Find who rounds", &["src/pay/till.ts:20"], 300.0, "1 line");
+        reel.at += 300.0;
+        reel.thinks(
+            "**Checking who rounds**\n\nThe till rounds once at the end. The receipt rounds each line and adds then.",
+        );
+        reel.at += 700.0;
+    } else {
+        reel.thinks(THOUGHT);
+        reel.at += 200.0;
+        reel.runs("rg -n roundCents src", "Find who rounds", &["src/pay/till.ts:20"], 900.0, "1 line");
+        reel.at += 200.0;
+    }
+    reel.runs("npm test -- pay", "Run the tests of the till", &["2 failed"], 1500.0, "46 passed");
+    reel.at += 200.0;
+    if !codex {
+        reel.thinks(AGAIN);
+        reel.at += 200.0;
+    }
+    reel.writes("line", "The receipt rounds twice. I put both in one place.");
+    reel.at += 200.0;
+    reel.runs("npm test", "Run all tests", &["48 passed"], 700.0, "48 passed");
+    reel.at += 300.0;
+    reel.writes(
+        "answer",
+        "Both call one function now, and the receipts of last week are right when somebody prints them anew.",
+    );
+    reel
+}
+
+/// Who works in the story, by what each sends beside a step: OMP a sentence for every one, Claude one for its commands, and
+/// Codex a headline for what it thinks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum By {
+    Omp,
+    Claude,
+    Codex,
+}
+
+impl Reel {
+    fn step(&mut self, tool: Tool, target: &str, why: &str, changed: Option<(u32, u32)>, ms: f64) {
+        self.works(if tool == Tool::Read { Work::Read } else { Work::Run });
+        let (id, n) = self.next();
+        let (target, why) = (target.into(), why.into());
+        let mut call = Call { tool, target, why, state: CallState::Running, ..Call::default() };
+        self.item("step begins", id, n, Body::Call(call.clone()));
+        self.at += ms;
+        call.changes = changed.map(|(added, removed)| Changes { files: 1, added, removed });
+        (call.state, call.took) = (CallState::Done, Some(ms as Ms));
+        self.item("step ends", id, n, Body::Call(call));
+        self.at += 350.0;
+    }
+}
+
+/// One turn with many steps in a row, two sentences and an answer. `half`: only until the middle of the work.
+fn story(s: &mut Screen, by: By, half: bool) -> Reel {
+    let mut reel = begins(s);
+    let thinks = |reel: &mut Reel, name: &str, text: &str| {
+        let text = if by == By::Codex { format!("**{name}**\n\n{text}") } else { text.to_owned() };
+        reel.thinks(&text);
+        reel.at += 250.0;
+    };
+    let says = |tool: &Tool, why: &str| match by {
+        By::Omp => why.to_owned(),
+        By::Claude if *tool == Tool::Run => why.to_owned(),
+        _ => String::new(),
+    };
+    let first: [(Tool, &str, &str, Option<(u32, u32)>, f64); 12] = [
+        (Tool::Search, "roundCents", "Finding who rounds", None, 400.0),
+        (Tool::Read, "src/pay/till.ts", "Reading how the till adds", None, 300.0),
+        (Tool::Read, "src/pay/receipt.ts", "Reading how the receipt adds", None, 300.0),
+        (Tool::Run, "git log --oneline -5 -- src/pay/receipt.ts", "Checking when it began", None, 700.0),
+        (Tool::Read, "src/pay/basket.ts", "Reading the basket", None, 300.0),
+        (Tool::Read, "tests/basket.test.ts", "Reading the tests of the basket", None, 300.0),
+        (Tool::Run, "npm test -- pay", "Running the tests of the till", None, 1600.0),
+        (Tool::Write, "src/pay/money.ts", "Writing one place that rounds", Some((14, 0)), 500.0),
+        (Tool::Write, "src/pay/till.ts", "Using it in the till", Some((3, 5)), 400.0),
+        (Tool::Write, "src/pay/receipt.ts", "Using it in the receipt", Some((4, 9)), 400.0),
+        (Tool::Run, "npm run lint", "Checking the style", None, 900.0),
+        (Tool::Run, "npm test", "Running all tests", None, 1500.0),
+    ];
+    for (n, (tool, target, why, changed, ms)) in first.into_iter().enumerate() {
+        match n {
+            0 => thinks(&mut reel, "Looking for who rounds", "The till and the receipt differ by one cent."),
+            4 => {
+                thinks(&mut reel, "Comparing both places", "The till rounds once, and the receipt rounds each line.");
+                thinks(&mut reel, "Choosing the smallest change", "One function for both is enough.");
+            }
+            6 => reel.helps("Who else rounds", 1400.0),
+            10 if half => return reel,
+            _ => {}
+        }
+        let why = says(&tool, why);
+        reel.step(tool, target, &why, changed, ms);
+    }
+    reel.writes("line", "Both places round the same way now. I look at the old receipts as well.");
+    reel.at += 500.0;
+    for (target, why) in [("docs/rounding.md", "Reading the notes"), ("tests/old.test.ts", "Reading the old receipts")]
+    {
+        reel.step(Tool::Read, target, &says(&Tool::Read, why), None, 500.0);
+    }
+    reel.works(Work::Write);
+    reel.writes(
+        "answer",
+        "Both call one function now, and the receipts of last week are right when somebody prints them anew.",
+    );
+    reel.at += 120.0;
+    let (id, n) = reel.next();
+    let took = reel.at as Ms;
+    reel.item("turn ends", id, n, Body::Ended(Ended { took, ..Ended::default() }));
+    reel.thing.mark = Mark::Seen;
+    reel.marks(&reel.thing.clone());
+    reel
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_the_story_omp() {
+    film_of("story-omp", 1100.0, 760.0, true, |s| story(s, By::Omp, false));
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_the_story_claude() {
+    film_of("story-claude", 1100.0, 760.0, true, |s| story(s, By::Claude, false));
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_the_story_codex() {
+    film_of("story-codex", 1100.0, 760.0, true, |s| story(s, By::Codex, false));
+}
+
+/// The middle of the work, and the same once a press showed all of it.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_story() {
+    for by in [By::Omp, By::Claude, By::Codex] {
+        let mut s = Screen::new();
+        let reel = story(&mut s, by, true);
+        let ends = reel.at;
+        WALL.set(Some(reel.wall + ends as Ms));
+        let all = reel.all.into_iter().map(|it| it.2).collect();
+        s.window.nova.hear(nova_desk::HERE, all);
+        s.pictures.invalidate();
+        s.run(1500.0);
+        let sizes = [(480.0, 800.0), (860.0, 800.0), (1440.0, 900.0)];
+        for look in ["night", "ultra"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.shots(&format!("story-{by:?}-{look}").to_lowercase(), &sizes, 600.0);
+        }
+    }
+}
+
+/// Where all words of the talk stand now.
+fn seen(doc: &mut Document) -> serde_json::Value {
+    let one = |doc: &Document, what| doc.query_all(what).unwrap()[0];
+    let (scroll, dock) = (one(doc, ".talk-scroll"), one(doc, ".dock"));
+    let (r, ends) = (doc.rect(scroll).raw(), doc.rect(dock).raw().y);
+    let (mut words, mut below) = (vec![], vec![]);
+    crate::eyes::lines(doc, scroll, [r.x, r.y], [r.y, r.y + r.h], &mut HashSet::new(), &mut words);
+    crate::eyes::lines(doc, dock, [r.x, r.y], [r.y, r.y + r.h], &mut HashSet::new(), &mut below);
+    let (y, most) = (doc.node(scroll).scroll.y, doc.max_scroll(scroll).y);
+    json!({"y": y, "most": most, "ends": ends - r.y, "lines": words, "dock": below})
+}
+
+/// What stands there, as it goes to `ffmpeg`.
+fn bytes(s: &mut Screen) -> Vec<u8> {
+    let pixels = s.image().pixels;
+    // SAFETY: `Rgba8` is `repr(transparent)` over four bytes, and the slice ends with the vector it is of.
+    unsafe { std::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), pixels.len() * 4) }.to_vec()
+}
+
+/// With `pictures` it is drawn, which takes minutes. Without there are the numbers.
+fn film(wide: f32, high: f32, pictures: bool) {
+    film_of(&format!("film-{wide}"), wide, high, pictures, turn);
+}
+
+fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mut Screen) -> Reel) {
+    let folder = std::env::var("NOVA_PICTURES").expect("a folder for the film");
+    let folder = Path::new(&folder);
+    // A red test runs once more, and what the first one made is what one looks at.
+    let mut names = (1..).map(|n| if n == 1 { called.to_owned() } else { format!("{called}-again-{n}") });
+    let name = names.find(|it| !folder.join(format!("{it}.jsonl")).exists()).unwrap();
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(wide, high, 2.0);
+    s.window.rate.screen = 60.0;
+    let mut reel = turn(&mut s);
+    s.until("the talk stands", |s| s.says(".answer").contains("day 8"));
+    s.run(1500.0);
+    let size = format!("{}x{}", wide * 2.0, high * 2.0);
+    let mut ffmpeg = pictures.then(|| {
+        Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-loglevel",
+                "error",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "-s",
+                &size,
+                "-r",
+                "60",
+                "-i",
+                "-",
+            ])
+            .args(["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-c:v", "h264_videotoolbox", "-b:v", "24M"])
+            .args(["-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"])
+            .args(["-movflags", "+faststart"])
+            .arg(folder.join(format!("{name}.mp4")))
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("ffmpeg")
+    });
+    let mut to = ffmpeg.as_mut().and_then(|it| it.stdin.take());
+    let mut numbers = std::fs::File::create(folder.join(format!("{name}.jsonl"))).unwrap();
+    let (from, ends) = (s.now, reel.at + 2500.0);
+    let (mut fed, mut image, mut drawn) = (0, vec![], 0);
+    let begun = std::time::Instant::now();
+    for n in 0..(ends * 0.06) as usize {
+        let at = n as f64 * 1000.0 / 60.0;
+        WALL.set(Some(reel.wall + at as Ms));
+        let (mut now, mut what) = (vec![], vec![]);
+        while reel.all.front().is_some_and(|it| it.0 <= at) {
+            let (_, name, down) = reel.all.pop_front().unwrap();
+            if let Down::Grow { text, .. } = &down {
+                fed += text.len();
+            }
+            what.push(name);
+            now.push(down);
+        }
+        if !now.is_empty() {
+            s.window.nova.hear(nova_desk::HERE, now);
+            // As its engine wakes the window.
+            s.pictures.invalidate();
+        }
+        s.frame_at(from + at + 1.0);
+        let draws = s.window.ui.needs_paint();
+        if let Some(to) = &mut to {
+            if draws || image.is_empty() {
+                image = bytes(&mut s);
+                drawn += 1;
+            }
+            to.write_all(&image).unwrap();
+        }
+        let line = json!({"ms": at, "drawn": draws, "fed": fed, "what": what, "seen": seen(&mut s.window.ui)});
+        writeln!(numbers, "{line}").unwrap();
+    }
+    drop(to);
+    assert!(ffmpeg.is_none_or(|mut it| it.wait().unwrap().success()));
+    println!("{wide}: {:.1} s, {drawn} pictures drawn in {:?}", ends / 1000.0, begun.elapsed());
+    assert!(s.says(".answer").trim_end().ends_with("prints them anew."), "{}", s.says(".answer"));
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_a_turn_wide() {
+    film(1440.0, 900.0, true);
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_a_turn_narrow() {
+    film(860.0, 900.0, true);
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_thoughts_codex() {
+    film_of("thoughts-codex", 1100.0, 760.0, true, |s| thoughts(s, true));
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_thoughts_omp() {
+    film_of("thoughts-omp", 1100.0, 760.0, true, |s| thoughts(s, false));
+}
+
+#[test]
+#[ignore = "numbers to look at"]
+fn numbers_of_a_turn_wide() {
+    film(1440.0, 900.0, false);
+}
+
+#[test]
+#[ignore = "numbers to look at"]
+fn numbers_of_a_turn_narrow() {
+    film(860.0, 900.0, false);
+}
