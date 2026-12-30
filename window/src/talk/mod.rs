@@ -63,6 +63,8 @@ pub mod settled;
 mod settled_tests;
 #[cfg(test)]
 mod steer_tests;
+#[cfg(test)]
+mod twice_tests;
 pub mod voice;
 mod waits;
 #[cfg(test)]
@@ -103,6 +105,7 @@ use crate::all;
 use crate::areas::Area;
 use crate::news::News;
 use crate::nova::Nova;
+use crate::once::once;
 use crate::press::soon;
 use crate::start::Icon;
 
@@ -785,7 +788,7 @@ impl Area for Talk {
                 }
                 doc.rect(self.scroll);
             }
-            doc.sync_items(self.list, ItemSelection::Stored, all, |i, _| guess(nova, thing, i));
+            doc.sync_items(self.list, ItemSelection::Stored, once(all), |i, _| guess(nova, thing, i));
             // Which rows are in sight it knows by their numbers from before, until it has looked again.
             if older {
                 doc.rect(self.scroll);
