@@ -25,7 +25,7 @@ use crate::press::{choice, hand, item, press, taken, typing};
 use crate::start::Icon;
 use crate::{control, marks, pages};
 
-const NAME: &str = "Folders";
+pub const NAME: &str = "Folders";
 /// So many that are found stand there.
 const MOST: usize = 8;
 /// A disk that has not answered by then may never do it.

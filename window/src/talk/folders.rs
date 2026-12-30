@@ -623,13 +623,29 @@ mod finder_tests {
         s.choose("Open a folder");
         s.run(200.0);
         assert!(s.window.nova.take_dialogs().is_empty());
-        s.until("Documents", |s| s.says(".folders").contains("z-latest"));
-        let rows = s.each(".folder-name");
+        // The first time they stand as they are found, and then in their order.
+        s.until("Documents", |s| s.says(".folders").contains("z-latest") && s.says(".folders").contains("a-old"));
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+        crate::left::change::list(&mut s.window.nova, crate::float::Under::Point(60.0, 150.0));
+        s.run(200.0);
+        s.choose("Open a folder");
+        s.run(200.0);
+        let rows = s.each(".sheet:not(.bye) .folder-name");
         #[cfg(unix)]
         assert_eq!(rows[..2], ["z-latest", "a-old"]);
         assert_eq!(rows.last().unwrap(), if cfg!(windows) { "Choose in Explorer" } else { "Choose in Finder" });
-        let r = s.window.ui.rect(s.one(".folders")).raw();
-        assert!(r.x >= 0.0 && r.x + r.w <= 860.0);
+        // The glass is as wide as what is in it, and in the middle, also in the least window.
+        for wide in [860.0, 480.0] {
+            s.window.ui.set_viewport(wide, 700.0, 2.0);
+            s.run(300.0);
+            let [glass, inside] = [".sheet:not(.bye)", ".folders"].map(|it| {
+                let node = s.one(it);
+                s.rect(node)
+            });
+            assert!((glass[0] - inside[0]).abs() < 1.0 && (glass[2] - inside[2]).abs() < 1.0, "{glass:?} {inside:?}");
+            assert!(glass[0] >= 8.0 && (glass[0] * 2.0 + glass[2] - wide).abs() < 1.0, "{wide}: {glass:?}");
+        }
         s.types("latest");
         assert_eq!(s.each(".folder-name")[0], "z-latest");
         s.takes_all();
