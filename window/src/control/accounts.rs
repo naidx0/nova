@@ -24,6 +24,8 @@ use crate::start::Icon;
 pub const NAME: &str = "Accounts";
 pub const SWITCH: &str = "Switch account";
 pub const ANOTHER: &str = "Sign in with another account";
+/// Of an agent whose program keeps one sign-in, everywhere.
+pub const CHANGE: &str = "Change account";
 /// As `.accounts` in control.css.
 pub const WIDE: f32 = 340.0;
 const WORDS: &str = "account-name";
@@ -63,6 +65,17 @@ pub fn signs_in(nova: &mut Nova, at: usize, agent: &str, it: &Account) {
     first::go(nova, &command);
 }
 
+/// Its program keeps one sign-in and somebody is in, so another one takes its place.
+fn changes(nova: &Nova, at: usize, agent: &str) -> bool {
+    let info = nova.desk.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent));
+    info.is_some_and(|it| it.accounts.is_none() && programs::signs_out(it).is_some() && it.signed_in != Some(false))
+}
+
+/// What the button for `another` says.
+pub fn says_another(nova: &Nova, at: usize, agent: &str) -> &'static str {
+    if changes(nova, at, agent) { CHANGE } else { ANOTHER }
+}
+
 /// The account at work has no plan for this session. Another one of the person, or one that they sign in to now. Of a program
 /// that has only one the sign-in is done anew.
 pub fn another(nova: &mut Nova, at: usize, agent: String, thing: ThingId, under: String) {
@@ -73,6 +86,9 @@ pub fn another(nova: &mut Nova, at: usize, agent: String, thing: ThingId, under:
     if let Some(next) = all.map(|it| it.next.clone()) {
         nova.act(|d| d.do_account(at, DoAccount::New { agent, account: next.id }));
         return first::goes_for(nova, &next.sign_in, thing);
+    }
+    if changes(nova, at, &agent) {
+        return first::change::asks(nova, at, &agent, Some(thing));
     }
     let info = nova.desk.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent));
     if let Some(command) = info.map(programs::signs_in) {
@@ -190,6 +206,22 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
         None => info.filter(|_| signed_in == Some(true)).and_then(programs::signs_out),
     };
 
+    // Its program keeps one sign-in, so another one takes its place.
+    let sign_in = match &out {
+        Some(_) if own.is_none() => {
+            let agent = agent.clone();
+            Some(item(Icon::Users, CHANGE, move |n| first::change::asks(n, at, &agent, None)))
+        }
+        _ => sign_in,
+    };
+    let out = out.map(|command| match own {
+        Some(_) => signs_out(command),
+        None => {
+            let agent = agent.clone();
+            item(Icon::X, "Sign out", move |n| first::change::signs_out(n, at, &agent, &command))
+        }
+    });
+
     let names = own.map(|_| {
         let (agent, id, under) = (agent.clone(), id.clone(), under.clone());
         item(Icon::Pencil, "Name this account", move |n| {
@@ -242,8 +274,7 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
             asks(under, format!("Remove {name} from Nova"), says, move |n| forgets(n, &agent, &name))
         }),
     };
-    let all =
-        [vec![Some(again), sign_in, out.map(signs_out)], vec![names, switch, add], vec![update, kept], vec![removes]];
+    let all = [vec![Some(again), sign_in, out], vec![names, switch, add], vec![update, kept], vec![removes]];
     nova.menu(Under::Node(button), "More", in_groups(all));
 }
 

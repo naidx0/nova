@@ -290,6 +290,13 @@ impl Service {
             does(asks, to, text).await.map_err(Fault::words)
         })
     }
+
+    /// The person took the connection away over which this went, or it leads to another service now.
+    fn is_gone(&self, out: &Out) -> bool {
+        let (Some((to, _)), Some(host)) = (goes(out), self.host.upgrade()) else { return false };
+        let it = host.write(Keep::Soon, |w| w.server(to.service));
+        it.is_ok_and(|it| it.as_ref().and_then(Which::of) != Some(self.which))
+    }
 }
 
 /// The place where it goes, and the words or the state for there.
@@ -370,6 +377,11 @@ impl Source for Service {
     fn happened(&self, out: &Out, before: usize) -> Result<There, String> {
         let refused = lock(&self.refused).contains(out);
         let nobody_knows = if refused { There::No } else { There::Unknown };
+        // Nobody can look there any more, so nobody will ever know more than now.
+        if self.is_gone(out) {
+            lock(&self.refused).retain(|it| it != out);
+            return Ok(nobody_knows);
+        }
         let there = self.there(out, false, async |asks, to, text| {
             // It was taken from them meanwhile, so nobody can look there any more.
             if asks.by_view() && asks.one(&to.on).await?.is_none() {

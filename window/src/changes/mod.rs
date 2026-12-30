@@ -963,7 +963,8 @@ fn goes_on_with(look: &Look) -> bool {
 }
 
 fn commit_and_push(nova: &mut Nova, thing: ThingId) {
-    let Some(pane) = nova.my::<Changes>().panes.get_mut(&thing) else { return };
+    // While something else is on its way nothing is committed, and then nothing is to go out later either.
+    let Some(pane) = nova.my::<Changes>().panes.get_mut(&thing).filter(|p| p.doing.is_none()) else { return };
     let look = pane.look.as_deref().filter(|it| goes_on_with(it));
     let before = look.and_then(|it| it.out.as_ref()?.push.clone());
     commit(nova, thing);

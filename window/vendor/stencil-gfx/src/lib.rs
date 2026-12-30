@@ -269,6 +269,9 @@ pub struct GpuOptions {
 	/// device opened but could not present to the app's window (OpenGL
 	/// or OpenGL ES leaves out both).
 	pub without:          Option<gpu::Api>,
+	/// Nova: no renderer here ever asks for MSAA, so phase 2 builds none of
+	/// its pipelines. One that asks after all builds them then.
+	pub never_msaa:       bool,
 }
 
 /// The device every renderer draws on. Cloning shares the device and its
@@ -281,6 +284,8 @@ pub struct Gpu {
 	pub info:                    Arc<GpuInfo>,
 	/// [`GpuOptions::split_frame_data`], for its renderers.
 	pub(crate) split_frame_data: Option<bool>,
+	/// Nova: [`GpuOptions::never_msaa`].
+	never_msaa:                  bool,
 	/// The pipelines every renderer on the device starts from, the registered
 	/// filters and paints included ([`Self::warm`], [`Self::pipelines`]).
 	pipelines:                   Arc<parking_lot::Mutex<Option<renderer::Pipelines>>>,
@@ -1581,7 +1586,7 @@ impl Gpu {
 			pipes.sync_custom_inner(&self.device, false);
 			pipes.clone()
 		};
-		pipes.warm_rest(&self.device);
+		pipes.warm_rest(&self.device, !self.never_msaa);
 	}
 
 	/// Announces a [`Self::warm`] on another thread: until it finishes,
@@ -1759,6 +1764,7 @@ impl Gpu {
 		#[cfg(target_os = "linux")] opening: Option<fn(&gpu::AdapterInfo)>,
 	) -> Result<Self, Error> {
 		let split_frame_data = options.split_frame_data;
+		let never_msaa = options.never_msaa;
 		let picked = pick(desc, options).await?;
 		let Picked { first, rest, cpu, cpu_missing, .. } = picked;
 		#[cfg(target_os = "linux")]
@@ -1838,6 +1844,7 @@ impl Gpu {
 			device,
 			info: Arc::new(info),
 			split_frame_data,
+			never_msaa,
 			pipelines: Arc::default(),
 			#[cfg(target_os = "linux")]
 			deferred: Arc::default(),
@@ -1863,6 +1870,7 @@ impl Gpu {
 			device: self.device.background(),
 			info: Arc::clone(&self.info),
 			split_frame_data: self.split_frame_data,
+			never_msaa: self.never_msaa,
 			pipelines: Arc::clone(&self.pipelines),
 			#[cfg(target_os = "linux")]
 			deferred: Arc::clone(&self.deferred),

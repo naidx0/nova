@@ -3,7 +3,9 @@
 //! What was typed here stays until a press.
 
 use crate::{Desk, Said, Show, has_items};
-use nova_model::{Act, ActId, Do, DoDraft, Draft, DraftId, Ms, Outcome, Rev, ThingId, Up, begins, drafts::LONG};
+use nova_model::{
+    Act, ActId, Do, DoDraft, Draft, DraftId, Ms, Outcome, Rev, ThingId, Up, begins, drafts::LONG, rooms::moves,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -128,11 +130,15 @@ impl Desk {
                 slip.known.left.push(offered);
             }
             With::Both if !slip.text.trim().is_empty() => {
-                slip.text = format!("{}\n\n{}", slip.text.trim_end(), it.text);
+                let text = format!("{}\n\n{}", slip.text.trim_end(), it.text);
+                moves(&mut slip.chosen, &slip.text, &text, Some(text.len()));
+                slip.text = text;
                 slip.known.over.push(offered);
             }
             With::Take | With::Both => {
                 slip.text = it.text;
+                // Whoever wrote these chose for themselves.
+                slip.chosen.clear();
                 // Those that only came along stay where they are.
                 slip.known.from = None;
                 slip.known.over.push(offered);
@@ -211,6 +217,7 @@ impl Desk {
     pub(crate) fn drafts_go(&mut self, thing: ThingId) {
         if let Some(slip) = self.slips.get_mut(&thing.0).filter(|s| !s.known.unseen && s.known.is(&s.text)) {
             (slip.text, slip.known) = (String::new(), Known::default());
+            slip.chosen.clear();
             self.typing.insert(thing.0);
         }
     }
@@ -427,6 +434,7 @@ impl Desk {
         if (&text, &known) != (&before.0, &before.1) {
             let slip = self.slip(thing);
             let other = slip.text != text;
+            moves(&mut slip.chosen, &slip.text, &text, None);
             (slip.text, slip.known) = (text.clone(), known);
             if other {
                 self.show(Show::Box(thing));

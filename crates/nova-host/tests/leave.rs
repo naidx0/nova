@@ -468,7 +468,7 @@ async fn said_now_a_turn_is_cut_off_and_one_that_waits_still_waits() {
     w.until("its words", |w| w.words(thing) == ["so far"]).await;
     let (item, act) = say(other, "say hello");
     let Act::Say { thing: to, item: id, text, files, how, .. } = act else { unreachable!() };
-    w.ok(Act::Say { thing: to, item: id, text, files, how, pick: Some(pick("slow")) }).await;
+    w.ok(Act::Say { thing: to, item: id, text, files, how, pick: Some(pick("slow")), chosen: vec![] }).await;
     let mut asks = Asks::other(folder.path()).await;
     asks.until(Stays::Until { threads: 2, terminals: 0 }).await;
     asks.say(&std::env::current_exe().unwrap(), true);
@@ -513,7 +513,11 @@ async fn it_goes_for_a_newer_program_in_its_own_place() {
     let newer = std::fs::OpenOptions::new().append(true).open(&place).unwrap();
     newer.set_modified(std::time::SystemTime::now()).unwrap();
     let mut asks = Asks::of(folder.path(), &place).await;
-    let said = asks.hears().await;
+    let mut said = asks.hears().await;
+    // What it still does goes on first.
+    while let Stays::Until { .. } = said {
+        said = asks.hears().await;
+    }
     if said == Stays::Same {
         host.kill().unwrap();
     }

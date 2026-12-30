@@ -6,7 +6,7 @@
 //! **A key lies in the credential store of the system and nowhere else.** Before it goes there its name is noted, so that
 //! an engine that dies in the middle leaves none behind.
 
-mod across;
+pub(crate) mod across;
 mod paste;
 mod plugin;
 mod search;
@@ -21,10 +21,13 @@ use crate::{
     door, foreign, health, loops, rooms, tools,
 };
 pub(crate) use nova_keys::NO_ROOM as NO_STORE;
-use nova_mcp::client::{self, Client, Fault};
+use nova_mcp::{
+    client::{self, Client, Fault},
+    mailbox::is_not_taken,
+};
 use nova_model::{
-    Got, No, NoCode, Row, Server, ServerId, ThingId, WorkspaceId,
-    servers::{AskServer, DoServer, Login, MAIL_ADDRESS, May, Patience, Reach, Ready, Tool, Went, Works},
+    Got, Ms, No, NoCode, Row, Server, ServerId, ThingId, WorkspaceId,
+    servers::{AskServer, DoServer, Login, MAIL_ADDRESS, May, Patience, Reach, Ready, Tool, WANTS_KEY, Went, Works},
 };
 use nova_store::{Error, Keep, Result, Write, no};
 use serde_json::Value;
@@ -38,6 +41,7 @@ use std::{
 use tokio::{
     sync::Notify,
     task::{JoinSet, spawn_blocking},
+    time::sleep,
 };
 use uuid::Uuid;
 
@@ -48,6 +52,9 @@ const LEFT: &str = "server-left";
 const APP: &str = "server-app";
 /// Relays that find it changed do not make the engine look all the time.
 const AGAIN: Duration = Duration::from_secs(60);
+/// What was not reached is tried again after one round of the mail, then after two more, and at last always after so many.
+const ROUNDS: u32 = 5;
+const BROKE: &str = "Nova could not try it. The log says why.";
 /// Letters of what a tool says about itself, in the list.
 const ABOUT: usize = 200;
 const GONE: &str = "This is not there any more.";
@@ -602,19 +609,38 @@ impl Host {
         _ = self.checked(&it, came.as_ref());
     }
 
+    async fn tries(self: Arc<Self>, it: Server) {
+        let id = it.id;
+        if loops::whole(self.clone().try_server(it)).await.is_none() {
+            self.not_tried(id);
+        }
+    }
+
     /// Nova itself broke at it. It is not tried anew all the time, only when somebody asks for that.
     fn not_tried(self: &Arc<Self>, id: ServerId) {
         let Ok(Some(it)) = self.write(Keep::Soon, |w| w.server(id)) else { return };
-        if it.works == Works::Trying {
-            _ = self.checked(&it, Err(&Fault::Says("Nova could not try it. The log says why.".into())));
+        if it.works != Works::Yes {
+            _ = self.checked(&it, Err(&Fault::Says(BROKE.into())));
         }
+    }
+
+    /// Tries at once what was only not reached. Whether one of them is there again.
+    pub async fn reaches_again(self: &Arc<Self>) -> bool {
+        let all = || self.write(Keep::Soon, |w| w.servers()).unwrap_or_default();
+        let cut: Vec<_> = all().into_iter().filter(is_only_cut_off).collect();
+        let mut tries = JoinSet::new();
+        for it in &cut {
+            tries.spawn(self.clone().tries(it.clone()));
+        }
+        tries.join_all().await;
+        !cut.is_empty() && all().iter().any(|it| it.works == Works::Yes && cut.iter().any(|was| was.id == it.id))
     }
 
     pub(crate) fn checked(self: &Arc<Self>, it: &Server, came: std::result::Result<&Client, &Fault>) -> Result<()> {
         let tried = self.write(Keep::Disk, |w| {
             // Changed meanwhile: it is tried once more, as it is now.
             let Some(mut now) = w.server(it.id)?.filter(|now| now.rev == it.rev) else { return Ok(None) };
-            let tried = Which::of(&now).filter(|_| now.works == Works::Trying && came.is_ok());
+            let tried = Which::of(&now).filter(|_| now.works != Works::Yes && came.is_ok());
             (now.trying, now.loading) = (None, false);
             match came {
                 Ok(server) => {
@@ -637,7 +663,14 @@ impl Host {
                     let why = if ran_out { sign_in::AGAIN.into() } else { Fault::SignIn.words() };
                     sign_in::needed(w, &mut now, &why)?;
                 }
-                Err(fault) => now.works = Works::No(clean(&fault.clone().words(), 300)),
+                Err(fault) => {
+                    let works = Works::No(clean(&fault.clone().words(), 300));
+                    // It was tried by itself, and all is as it was: nobody hears of that.
+                    if now.works == works {
+                        return Ok(None);
+                    }
+                    now.works = works;
+                }
             }
             w.put_server(now)?;
             Ok(tried)
@@ -678,15 +711,31 @@ pub fn cut(host: &Arc<Host>) {
     });
 }
 
-/// Tries what is to be tried, each beside the others, and takes away keys that nobody needs.
+/// Whether it can be well again without anybody. It brings something to the Inbox and was not reached. Where a password or
+/// a key was not taken, the person has to do something first: who says it again and again is shut out in the end. And a
+/// program of somebody else can open a page each time that it starts.
+fn is_only_cut_off(it: &Server) -> bool {
+    let Works::No(why) = &it.works else { return false };
+    let quiet = matches!(it.reach, Reach::Address(_)) || it.reach.mailbox().is_some();
+    let signed_in = it.login.is_none_or(|it| it == Login::Saved);
+    let asks = [WANTS_KEY, BROKE].contains(&&**why) || is_not_taken(why);
+    it.on && it.mail == Some(true) && quiet && signed_in && !asks
+}
+
+/// Tries what is to be tried, each beside the others, and what was only cut off now and then by itself. Takes away keys
+/// that nobody needs.
 pub async fn keep(host: Arc<Host>) {
-    let (mut tries, mut at): (JoinSet<ServerId>, HashSet<ServerId>) = (JoinSet::new(), HashSet::new());
+    // With each, whether it is tried by itself: who presses does not wait for that.
+    let (mut tries, mut at): (JoinSet<_>, HashSet<(ServerId, bool)>) = (JoinSet::new(), HashSet::new());
     let mut attempted = HashSet::new();
+    // When it is tried by itself the next time, and after how many rounds then.
+    let mut again: HashMap<ServerId, (Ms, u32)> = HashMap::new();
+    let round = host.limits.mail.as_millis() as Ms;
     loop {
         let look = |w: &mut Write| Ok((w.servers()?, w.all_kept::<Vec<String>>(LEFT)?));
         if let Ok((all, left)) = host.write(Keep::Soon, look) {
             for it in all.iter().filter(|it| it.works == Works::Trying && it.login != Some(Login::Waiting)) {
-                if at.insert(it.id) {
+                if at.insert((it.id, false)) {
                     let (host, mut it) = (host.clone(), it.clone());
                     let start = host.servers.patience.start as nova_model::Ms;
                     if it.trying.is_none_or(|(_, until)| until <= nova_store::now())
@@ -705,34 +754,49 @@ pub async fn keep(host: Arc<Host>) {
                     }
                     tries.spawn(async move {
                         let id = it.id;
-                        if loops::whole(host.clone().try_server(it)).await.is_none() {
-                            host.not_tried(id);
-                        }
-                        id
+                        host.tries(it).await;
+                        (id, false)
+                    });
+                }
+            }
+            again.retain(|id, _| all.iter().any(|it| it.id == *id && is_only_cut_off(it)));
+            for it in all.into_iter().filter(is_only_cut_off) {
+                let (next, rounds) = again.entry(it.id).or_insert((nova_store::now() + round, 1));
+                if *next <= nova_store::now() && at.insert((it.id, true)) {
+                    *rounds = ROUNDS.min(*rounds + 1);
+                    *next = nova_store::now() + round * Ms::from(*rounds);
+                    let host = host.clone();
+                    tries.spawn(async move {
+                        let id = it.id;
+                        host.tries(it).await;
+                        (id, true)
                     });
                 }
             }
             for (id, _) in left {
                 // Its sign-in can still be open. Only this service waits for it.
                 let id = ServerId(id);
-                if !attempted.contains(&id) && at.insert(id) {
+                if !attempted.contains(&id) && at.insert((id, false)) {
                     attempted.insert(id);
                     let host = host.clone();
                     tries.spawn(async move {
                         loops::whole(host.drop_keys(id)).await;
-                        id
+                        (id, false)
                     });
                 }
             }
         }
         loops::point(&host, "connections");
+        let next = again.iter().filter(|(id, _)| !at.contains(&(**id, true))).map(|(_, it)| it.0).min();
+        let rests = next.map(|at| Duration::from_millis((at - nova_store::now()).max(1) as u64).min(decisions::TIMER));
         tokio::select! {
             // Finishing a failed removal must not by itself start the same removal again.
             () = host.servers.wake.notified() => attempted.clear(),
             Some(done) = tries.join_next() => match done {
-                Ok(id) => _ = at.remove(&id),
+                Ok(it) => _ = at.remove(&it),
                 Err(_) => {}
             },
+            () = sleep(rests.unwrap_or_default()), if rests.is_some() => {}
         }
     }
 }

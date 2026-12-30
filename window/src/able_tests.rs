@@ -16,7 +16,7 @@ const CTRL: Modifiers = Modifiers { primary: true, secondary: false, shift: fals
 /// `what_nova_offers_is_what_the_driver_does` in nova-agents), and one that can next to nothing.
 const CANNOT: [(&str, &str, &[&str]); 7] = [
     ("claude", "Claude Code", &["leaves_out", "unseen", "tells_helper"]),
-    ("codex", "Codex", &["take_back", "unseen", "plan", "offers", "rooms", "tells_helper"]),
+    ("codex", "Codex", &["take_back", "unseen", "plan", "offers", "rooms", "tells_helper", "own_first"]),
     (
         "antigravity",
         "Antigravity",
@@ -35,12 +35,25 @@ const CANNOT: [(&str, &str, &[&str]); 7] = [
             "accounts",
             "tells_helper",
             "patient",
+            "own_first",
         ],
     ),
     (
         "grok",
         "Grok Build",
-        &["take_back", "unseen", "alone", "rooms", "thinks", "offers", "names", "accounts", "tells_helper", "patient"],
+        &[
+            "take_back",
+            "unseen",
+            "alone",
+            "rooms",
+            "thinks",
+            "offers",
+            "names",
+            "accounts",
+            "tells_helper",
+            "patient",
+            "own_first",
+        ],
     ),
     (
         "omp",
@@ -57,6 +70,7 @@ const CANNOT: [(&str, &str, &[&str]); 7] = [
             "accounts",
             "signs_out",
             "patient",
+            "own_first",
         ],
     ),
     (
@@ -75,6 +89,7 @@ const CANNOT: [(&str, &str, &[&str]); 7] = [
             "accounts",
             "tells_helper",
             "patient",
+            "own_first",
         ],
     ),
     (
@@ -102,6 +117,7 @@ const CANNOT: [(&str, &str, &[&str]); 7] = [
             "signs_out",
             "tells_helper",
             "patient",
+            "own_first",
         ],
     ),
 ];
@@ -148,7 +164,7 @@ fn info<'a>(d: &'a Desk, agent: &str) -> &'a nova_model::AgentInfo {
 }
 
 /// What a program can say of itself, and where a screen offers that.
-const PLACES: [(&str, When, &str, Offered); 22] = [
+const PLACES: [(&str, When, &str, Offered); 23] = [
     ("steer", When::Never, "one can always write; the row says when it is read", nowhere),
     ("take_back", When::Works, "a press on what one said while it works, at the box, changes it", |s, thing, _| {
         s.types("say And the tea");
@@ -193,6 +209,7 @@ const PLACES: [(&str, When, &str, Offered); 22] = [
         let d = &s.window.nova.desk;
         d.hears_itself(d.helpers_of(thing)[0].thing.unwrap(), "Leave out the tea")
     }),
+    ("own_first", When::Never, "whoever has the default has the name of that model in the box", nowhere),
     ("slashes", When::Never, "what it lists is what stands there", nowhere),
     ("names", When::Rests, "Find a better name", |s, _, _| in_menu(s, "Find a better name")),
     ("accounts", When::Rests, "Add another account", |s, _, agent| s.window.nova.desk.accounts(0, agent).is_some()),
@@ -201,7 +218,7 @@ const PLACES: [(&str, When, &str, Offered); 22] = [
 /// This one is told to nobody: how long the engine lets one of its calls take.
 const INSIDE: [&str; 1] = ["patient"];
 
-fn agents(but: &[&str]) -> Value {
+pub(crate) fn agents(but: &[&str]) -> Value {
     let names: Vec<_> = json!(Can::default()).as_object().unwrap().keys().cloned().collect();
     let one = |(name, label, cannot): &(&str, &str, &[&str])| {
         let can: serde_json::Map<_, _> =
@@ -291,17 +308,13 @@ fn who_has_the_words_is_who_is_named() {
         let note = s.window.nova.note().unwrap_or_default().to_owned();
         assert!(note.contains("has your words"), "{note}");
         assert_eq!(note.contains("Check the prices"), helper, "{agent}: {note}");
-        // In the list beside the talk, in the box of that one and in the one for all.
+        // In its talk beside the session its box says it, too.
         let thing = s.window.nova.desk.things().find(|it| !it.inside && it.name.starts_with("Say I ask")).unwrap().id;
         let one = s.window.nova.desk.helpers_of(thing)[0].thing.unwrap();
         crate::helpers::goes(&mut s.window.nova, thing, one);
-        s.until("its box in the list", |s| !s.all(".helpers-below .looks-on .field, .helpers-below .field").is_empty());
+        s.until("its box there", |s| !s.all(".helpers-talk .field").is_empty());
         s.run(400.0);
         assert_eq!(s.text().contains(crate::helpers::PASSED_ON), !helper, "{agent}, one: {}", s.text());
-        crate::helpers::tells_all(&mut s.window.nova, thing);
-        s.until("the box for all", |s| !s.all(".helpers-all .field").is_empty());
-        s.run(400.0);
-        assert_eq!(s.text().contains(crate::helpers::PASSED_ON), !helper, "{agent}, all: {}", s.text());
     }
 }
 
@@ -338,5 +351,35 @@ fn a_routine_is_offered_only_where_one_can_run() {
         assert_eq!(s.all(".to-start .pill").is_empty(), !can);
         assert_eq!(s.says(".reach-first").contains("every morning"), can, "nor does Nova's own talk begin with one");
         s.still(&format!("able-routines-{can}"));
+    }
+}
+
+#[test]
+fn room_names_explain_why_an_invitation_is_unavailable() {
+    unavailable_invitation();
+}
+
+fn unavailable_invitation() -> Screen {
+    let mut s = screen(&[]);
+    s.window.nova.act(|d| d.begin_with(0, "codex"));
+    s.key(Key::Char('t'), CTRL);
+    s.run(300.0);
+    s.say("say Here");
+    s.until("the answer", |s| s.says(".pane.on .answer").contains("Here"));
+    s.press(".pane.on [aria-label=More]");
+    s.run(400.0);
+    assert!(s.says(".pop .mi").contains("Invite somebody"), "{}", s.text());
+    assert!(s.says(".pop .mi").contains("Shares personal instructions"), "{}", s.text());
+    s
+}
+
+#[test]
+#[ignore = "offscreen invitation pictures"]
+fn room_names_invitation_pictures() {
+    let mut s = unavailable_invitation();
+    for ground in ["night", "black"] {
+        s.window.nova.act(|d| d.set("frame", ground));
+        s.shots(&format!("names-invite-{ground}"), &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+        assert!(s.says(".pop .mi").contains("Shares personal instructions"));
     }
 }

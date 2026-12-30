@@ -176,7 +176,7 @@ fn a_session_at_work_moves_and_nova_shows_what_it_is_at() {
     assert_eq!(mood(&s.window.nova).0, Mood::Rest);
     s.say("say Begun\nwait");
     // In the list a light goes round before its time, and on its tab the same one before its name.
-    s.until("it works at the left", |s| s.all(".session.busy .end .glyph").len() == 1);
+    s.until("it works at the left", |s| s.all(".session.busy .stands .glyph").len() == 1);
     assert_eq!(["session", "tab"].map(|of| s.all(&format!(".{of} .glyph")).len()), [1, 1], "one sign for one thing");
     s.window.nova.act(|d| d.run(Command::Nova));
     s.window.nova.focus_box();
@@ -286,40 +286,127 @@ fn a_light_that_is_drawn_just_before_a_beat_runs_with_the_others() {
     assert!(names.iter().all(|&it| at(it) == at(names[0])), "{:?}", names.iter().map(|&it| at(it)).collect::<Vec<_>>());
 }
 
-/// The light is on one cell for an eighth of a second, on the same one in every row, and nobody asks for a picture in between.
+/// The arithmetic is that of the drawing the owner chose from, and after a week it is still at the same place.
 #[test]
-fn the_ring_of_a_session_goes_round_in_eight_pictures_a_second() {
-    use super::cells::{STAYS, ring};
-    let brightest = |step| ring(step).iter().position(|it| it.2 == 1.0).unwrap();
-    assert_eq!((0..8).map(brightest).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5, 0, 1]);
-    // Less motion, or it only waits.
-    for (calm, waits) in [(false, false), (true, false), (false, true)] {
-        let still = calm || waits;
-        let mut doc = Document::new();
-        doc.set_viewport(100.0, 100.0, 2.0);
+fn the_comb_is_that_of_the_drawing() {
+    use super::cells::{comb, next_of_comb};
+    let near = |t: f64, i: usize, is: [f64; 5]| {
+        let (([x, y], half, light), turn) = comb(t)[i];
+        let far = [x, y, half, light, turn].iter().zip(is).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+        assert!(far < 1e-3, "cell {i} at {t}: {x} {y} {half} {light} {turn}, not {is:?}");
+    };
+    // At rest, in the middle of a step, and after it.
+    near(0.0, 0, [0.6675, 0.2099, 0.158, 0.5, 0.0]);
+    near(0.0, 6, [0.5, 0.5, 0.158, 1.0, 0.0]);
+    near(0.315, 0, [0.7511, 0.355, 0.158, 0.5, 0.5236]);
+    near(0.315, 6, [0.5, 0.5, 0.1027, 1.0, -0.5236]);
+    near(1.0, 0, [0.835, 0.5, 0.158, 0.5, 1.0472]);
+    near(1.0, 5, [0.6675, 0.2099, 0.158, 1.0, 1.0472]);
+    for t in [0.0, 0.2, 0.7] {
+        for ((a, _), (b, _)) in comb(t).into_iter().zip(comb(t + 9.0 * 67_200.0)) {
+            assert!((a.0[0] - b.0[0]).hypot(a.0[1] - b.0[1]) < 1e-6, "{a:?} {b:?}");
+        }
+    }
+    // On a screen of 60 and on one of 144 it has begun to move in the first picture of a step, and rests in the last.
+    for apart in [1.0 / 30.0, 1.0 / 36.0] {
+        let all: Vec<_> = std::iter::successors(Some(0.0), |at| Some(next_of_comb(*at, apart))).take(200).collect();
+        for two in all.windows(2) {
+            let same = comb(two[0]) == comb(two[1]);
+            assert!(!same, "{} and {} are the same picture", two[0], two[1]);
+        }
+    }
+}
+
+/// What the card of a Mac holds while it plays the Comb by itself. With a picture for each thirtieth of a second there were 270
+/// of them, and most were the same one.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_system_gets_one_picture_for_each_rest() {
+    let times = super::still::Plays::Ring.times();
+    let (from, held) = (std::time::Instant::now(), 32 * 32 * 4 * (times.len() - 1));
+    let mut known = super::still::Covers::new();
+    for t in &times[..times.len() - 1] {
+        std::hint::black_box(super::still::Plays::Ring.still(*t, 28.0, [2.0; 2], [32; 2], Rgba::WHITE, &mut known));
+    }
+    println!("COMB {} pictures, {held} bytes, made in {:?}", times.len() - 1, from.elapsed());
+    assert_eq!(times.len() - 1, 115);
+    assert_eq!(known.len(), 19 * 7, "the cells of one step are those of all six");
+    assert_eq!(times.windows(2).filter(|it| it[1] - it[0] > 0.8).count(), 6);
+    assert!(times.is_sorted() && times[0] == 0.0 && times[times.len() - 1] == 9.0);
+}
+
+/// So many of what one of them draws, each in its own row as in the list.
+fn sessions_at_work(many: usize, draws: impl Fn(&mut Document, NodeId)) -> Document {
+    let mut doc = Document::new();
+    doc.set_viewport(400.0, 1100.0, 2.0);
+    let body = doc.body();
+    for _ in 0..many {
+        let row = doc.create(stencil_ui::Tag::Div);
+        doc.append(body, row);
+        doc.set_style(row, "display: flex; height: 26px");
+        draws(&mut doc, row);
+    }
+    doc
+}
+
+/// So many seconds, where nothing wakes the window but what the signs ask for: when it woke, when it drew, and milliseconds
+/// for all of that. The three seconds before them are the beginning.
+fn asked_for(doc: &mut Document, seconds: f64) -> (Vec<f64>, Vec<f64>, f64) {
+    let gpu = crate::tests::gpu();
+    let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
+    let (mut woke, mut drawn, mut took, mut now) = (vec![], vec![], 0.0, 0.0);
+    let (begins, ends) = (3000.0, 3000.0 + seconds * 1000.0);
+    doc.update(now);
+    doc.scene(&gpu, &mut renderer);
+    while let Some(at) = doc.next_timer_due().filter(|at| *at < ends) {
+        now = at.max(now + 1000.0 / 120.0);
+        let from = std::time::Instant::now();
+        doc.update(now);
+        let draws = doc.needs_paint();
+        if draws {
+            doc.scene(&gpu, &mut renderer);
+        }
+        if now >= begins {
+            took += from.elapsed().as_secs_f64() * 1000.0;
+            woke.push(now);
+            drawn.extend(draws.then_some(now));
+        }
+    }
+    (woke, drawn, took)
+}
+
+/// The Comb turns a step of 0.63 seconds and rests until a second and a half are over. While it rests nothing is drawn and
+/// nothing wakes, and forty of them cost as many pictures as one. The numbers stand in the words of this test.
+#[test]
+fn a_session_at_work_turns_a_step_and_nothing_wakes_while_it_rests() {
+    let all = [1, 40].map(|many| {
+        let mut doc = sessions_at_work(many, |doc, at| _ = ring(doc, at, false));
+        let (woke, drawn, took) = asked_for(&mut doc, 10.0);
+        println!("COMB {many} at work, ten seconds: woke {}, drew {}, {took:.1} ms", woke.len(), drawn.len());
+        (woke, drawn)
+    });
+    for (woke, drawn) in &all {
+        let rests = |at: &&f64| at.rem_euclid(1500.0) > 640.0;
+        let [wakes, draws] = [woke, drawn].map(|it| it.iter().filter(rests).count());
+        assert_eq!([wakes, draws], [0, 0], "woken and drawn while it rests: {drawn:?}");
+        let steps = drawn.windows(2).filter(|it| it[1] - it[0] > 850.0).count();
+        assert!((5..=7).contains(&steps), "{steps} rests in ten seconds: {drawn:?}");
+        assert!((110..=135).contains(&drawn.len()), "{} pictures", drawn.len());
+    }
+    assert_eq!(all[0].1, all[1].1, "all of them turn together");
+}
+
+/// With less motion it stays in its place, and gets brighter and darker eight times a second. It stood quite still, and looked
+/// broken. Still is only one that waits.
+#[test]
+fn with_less_motion_a_session_at_work_only_gets_brighter_and_darker() {
+    for (calm, waits) in [(true, false), (false, true), (true, true)] {
+        let mut doc = sessions_at_work(30, |doc, at| _ = ring(doc, at, waits));
         doc.reduced_motion = calm;
-        let body = doc.body();
-        for _ in 0..30 {
-            // Each in its own row, as in the list.
-            let row = doc.create(stencil_ui::Tag::Div);
-            doc.append(body, row);
-            let sign = super::ring(&mut doc, row, waits);
-            doc.set_style(sign, "display: block; width: 13px; height: 2px");
-        }
-        let gpu = crate::tests::gpu();
-        let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
-        let mut drawn = 0;
-        for at in 0..240 {
-            doc.update(f64::from(at) * 1000.0 / 120.0);
-            if doc.needs_paint() {
-                doc.scene(&gpu, &mut renderer);
-                drawn += 1;
-            }
-        }
-        assert!(
-            if still { drawn <= 2 } else { (15..=18).contains(&drawn) },
-            "{drawn} pictures in two seconds of {STAYS}, still: {still}"
-        );
+        let (woke, drawn, _) = asked_for(&mut doc, 2.0);
+        let few = if waits { 0..=0 } else { 15..=17 };
+        assert!(few.contains(&drawn.len()), "{} pictures in two seconds, waits: {waits}", drawn.len());
+        assert!(woke.len() <= drawn.len(), "{} wakes for {} pictures", woke.len(), drawn.len());
     }
 }
 
@@ -357,10 +444,13 @@ fn what_the_system_plays_looks_as_what_we_paint() {
                 Plays::Dots => super::writes(&mut doc, place),
             };
             doc.set_style(node, format!("display: block; width: {size}px; height: {size}px; color: rgb(90% 80% 70%)"));
-            let (many, each) = plays.round();
-            for n in (0..many).step_by((many / 6).max(1)) {
+            let times = plays.times();
+            let (many, round) = (times.len() - 1, times[times.len() - 1]);
+            // The Comb is painted for a moment a little later than its picture.
+            let early = if plays == Plays::Ring { super::cells::EARLY } else { 0.0 };
+            for &t in times[..many].iter().step_by((many / 7).max(1)) {
                 // The second round, after they have come into it.
-                doc.update((n + many) as f64 * each * 1000.0 + 0.01);
+                doc.update((t + round) * 1000.0 + 0.01 - early);
                 doc.mark_paint(node);
                 let ours = crate::tests::drawn(&mut doc, &gpu, &mut renderer);
                 let dots = f64::from(scale);
@@ -372,7 +462,14 @@ fn what_the_system_plays_looks_as_what_we_paint() {
                 let corner = at.map(|it| it.floor() - 1.0);
                 let size = f64::from(rect.w) * dots;
                 let wide = size as usize + 4;
-                let still = plays.still(n, size, [at[0] - corner[0], at[1] - corner[1]], [wide; 2], ink);
+                let still = plays.still(
+                    t,
+                    size,
+                    [at[0] - corner[0], at[1] - corner[1]],
+                    [wide; 2],
+                    ink,
+                    &mut Default::default(),
+                );
                 let under = if ground == "#000" { 0.0 } else { 38.0 };
                 let (mut most, mut sum) = (0.0_f64, 0.0);
                 for (i, dot) in still.chunks(4).enumerate() {
@@ -384,7 +481,7 @@ fn what_the_system_plays_looks_as_what_we_paint() {
                 let usual = sum / (wide * wide) as f64;
                 assert!(
                     most <= 26.0 && usual <= 2.0,
-                    "{plays:?} {scale} {ground} {n}: {most} at most, {usual} usually"
+                    "{plays:?} {scale} {ground} {t}: {most} at most, {usual} usually"
                 );
             }
         }
@@ -756,7 +853,7 @@ fn what_moves_is_under_the_menus_of_the_window() {
         (".talk-now .talk-says", plus, ".pop"),
         (".talk-now .talk-does .glyph", names, ".names"),
         (".over-signs .gleam", names, ".names"),
-        (".session.busy .end .glyph", menu, ".pop"),
+        (".session.busy .stands .glyph", menu, ".pop"),
         (".tab .glyph", menu, ".pop"),
     ] {
         let before = plays(&mut s);
@@ -1236,7 +1333,126 @@ fn the_light_over_twenty_helpers_is_one_wave_and_then_they_rest() {
     assert_eq!(round_of(&mut helpers_at_work(20, false, false)), [0; 0], "who does not work asks for none");
     let mut calm = helpers_at_work(20, true, false);
     calm.reduced_motion = true;
-    assert_eq!(round_of(&mut calm), [0; 0], "nor with less motion");
+    // This asked for none: whoever wants less motion saw twenty at work that looked as if they had stopped.
+    let calm = round_of(&mut calm);
+    assert!((18..=21).contains(&calm.len()), "eight a second for all of them: {calm:?}");
+}
+
+/// A sign that says that something works and stands quite still looks broken. With less motion it stays in its place and gets
+/// brighter and darker, in few pictures, and one that is done asks for none.
+#[test]
+fn with_less_motion_what_works_gets_brighter_and_darker_in_its_place() {
+    type Sign = fn(&mut Document, stencil_ui::NodeId) -> stencil_ui::NodeId;
+    let face = |mood| move |doc: &mut Document, at| super::face(doc, at, mood, ("", Form::Soft), 24);
+    let signs: [(&str, bool, Box<dyn Fn(&mut Document, stencil_ui::NodeId) -> stencil_ui::NodeId>); 6] = [
+        ("dots", true, Box::new(super::writes as Sign)),
+        ("cells", true, Box::new(|doc, at| super::cells(doc, at, Shape::Run, 16))),
+        ("works", true, Box::new(face(Mood::Works))),
+        ("thinks", true, Box::new(face(Mood::Thinks))),
+        ("rests", false, Box::new(face(Mood::Rest))),
+        ("asleep", false, Box::new(face(Mood::Asleep))),
+    ];
+    for (name, works, draws) in signs {
+        let mut doc = Document::new();
+        doc.add_sheet("look", include_str!("../tokens.css"));
+        doc.add_sheet("signs", include_str!("../look.css"));
+        doc.set_viewport(200.0, 200.0, 2.0);
+        doc.reduced_motion = true;
+        let (body, row) = (doc.body(), doc.create(stencil_ui::Tag::Div));
+        doc.append(body, row);
+        draws(&mut doc, row);
+        let drawn = round_of(&mut doc).len();
+        assert!(if works { (18..=21).contains(&drawn) } else { drawn == 0 }, "{name}: {drawn} pictures in 2.4 s");
+    }
+    let all: Vec<_> = (0..24).map(|n| small::breath(f64::from(n) * 100.0)).collect();
+    let (least, most) = all.iter().fold((1.0f64, 0.0f64), |(a, b), it| (a.min(*it), b.max(*it)));
+    assert!(least >= 0.3 && most <= 1.0 && most - least > 0.4, "one sees it, and it is never gone: {all:?}");
+    let leap = all.windows(2).map(|it| (it[1] - it[0]).abs()).fold(0.0, f64::max);
+    assert!(leap < 0.1, "calmly: {leap}");
+}
+
+/// `NOVA_PICTURES=<folder>`: each sign that works, 30 pictures a second for two breaths, in each look with less motion and once
+/// with all of it. `ffmpeg` makes films of them.
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_what_works_with_less_motion() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
+    for (name, look, less) in [("less", "", true), ("less-dusk", "dusk", true), ("all", "", false)] {
+        let folder = folder.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut s = Screen::new();
+        s.run(300.0);
+        let doc = &mut s.window.ui;
+        doc.set_viewport(340.0, 110.0, 4.0);
+        let (root, body, all) = (doc.root(), doc.body(), doc.create(stencil_ui::Tag::Div));
+        if !look.is_empty() {
+            doc.toggle_class(root, look, true);
+        }
+        doc.reduced_motion = less;
+        doc.set_style(all, "position: fixed; inset: 0; z-index: 999; display: flex; align-items: center; justify-content: space-around; background: var(--page); color: var(--words)");
+        doc.append(body, all);
+        super::ring(doc, all, false);
+        super::now(doc, all, Shape::Run);
+        super::now(doc, all, Shape::Think);
+        super::writes(doc, all);
+        (0..3).for_each(|place| _ = super::works(doc, all, place));
+        super::face(doc, all, Mood::Works, ("", Form::Soft), 28);
+        super::ring(doc, all, true);
+        let from = s.now;
+        for n in 0..144 {
+            s.frame_at(from + f64::from(n) * 1000.0 / 30.0);
+            s.picture(&folder.join(format!("{n:04}.png")));
+        }
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`: one step of the Comb in ten pictures, in each look: as it stands in the list of the window at a
+/// scale of 1 and of 2, and large beside one that waits and the cells of the talk, which stay as they were.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_comb() {
+    let mut s = Screen::new();
+    s.say("wait");
+    s.until("it works", |s| !s.all(".session.busy .glyph").is_empty() && !s.all(".talk-does .glyph").is_empty());
+    let mut large = None;
+    for look in ["night", "dusk", "ultra", "black"] {
+        assert!(s.window.nova.act(|d| d.set("frame", look)) || look == "night");
+        s.run(600.0);
+        for (name, wide, high, scale) in
+            [("list-1", 1200.0, 600.0, 1.0), ("list-2", 1200.0, 600.0, 2.0), ("large", 300.0, 60.0, 8.0)]
+        {
+            s.window.ui.set_viewport(wide, high, scale);
+            if name == "large" {
+                let doc = &mut s.window.ui;
+                let (body, all) = (doc.body(), doc.create(stencil_ui::Tag::Div));
+                doc.set_style(all, "position: fixed; inset: 0; z-index: 999; display: flex; align-items: center; justify-content: space-around; background: var(--page); color: var(--words2)");
+                doc.append(body, all);
+                // Each in a place of its own, or the next one takes that of the one before.
+                let mut place = || {
+                    let it = doc.create(stencil_ui::Tag::Div);
+                    doc.append(all, it);
+                    it
+                };
+                let places: [_; 6] = std::array::from_fn(|_| place());
+                super::ring(doc, places[0], false);
+                super::ring(doc, places[1], true);
+                for (at, does) in [Shape::Think, Shape::Read, Shape::Write, Shape::Run].into_iter().enumerate() {
+                    super::now(doc, places[at + 2], does);
+                }
+                large = Some(all);
+            }
+            s.run(400.0);
+            // From the beginning of the next step.
+            let from = (s.now / 1500.0).ceil() * 1500.0;
+            for ms in [0.0, 100.0, 167.0, 233.0, 300.0, 367.0, 433.0, 500.0, 600.0, 1000.0] {
+                s.frame_at(from + ms);
+                s.shot(&format!("comb-{look}-{name}-{ms:04}"));
+            }
+            if let Some(all) = large.take() {
+                s.window.ui.remove(all);
+            }
+        }
+    }
 }
 
 /// The last one, when it is done, and never again.

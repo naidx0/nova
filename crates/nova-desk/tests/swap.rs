@@ -17,7 +17,16 @@ fn of(agent: &str, model: &str, effort: &str) -> Pick {
 }
 
 fn said(by: Who, text: &str, pick: Pick, sent: Sent) -> Body {
-    Body::Said(Said { by, text: text.into(), files: vec![], pick: Some(pick), sent, answers: vec![], left_out: false })
+    Body::Said(Said {
+        by,
+        text: text.into(),
+        files: vec![],
+        pick: Some(pick),
+        sent,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    })
 }
 
 impl World {
@@ -329,4 +338,63 @@ fn the_talk_has_the_name_and_nothing_of_how_it_was_handed_over() {
         None,
         "how full the one before was is not the number of this one"
     );
+}
+
+/// What runs comes to its end first, and the box says what it waits for.
+#[test]
+fn a_switch_that_waits_for_a_tool_says_so_until_that_is_through() {
+    let mut w = World::new();
+    let call = |state| Body::Call(Call { tool: Tool::Run, target: "npm test".into(), state, ..Call::default() });
+    let waits = |w: &World| w.app.desk.swap(w.talk).map(|it| (it.goes, it.waits));
+    let item = w.all[0].add(w.talk, call(CallState::Running));
+    w.rest();
+    w.app.desk.pick(w.talk, of("codex", "sol", "high"));
+    assert_eq!(waits(&w), Some((false, false)), "nobody pressed yet");
+    w.app.desk.switch_now(w.talk);
+    assert_eq!(waits(&w), Some((true, true)));
+    // Its computer kept it.
+    let next = said(Who::Agent(w.talk), TAKES_OVER, of("codex", "sol", "high"), Sent::Waiting);
+    w.all[0].add(w.talk, next);
+    w.rest();
+    assert_eq!(waits(&w), Some((true, true)));
+    let done = Item { id: item, n: 2, ..w.all[0].item(w.talk, None, call(CallState::Done)) };
+    w.all[0].write(vec![], vec![done]);
+    w.rest();
+    assert_eq!(waits(&w), Some((true, false)));
+}
+
+/// Of the third reader. Whoever has "default" and only turns the effort has the same model as before.
+#[test]
+fn reader3_default_that_thinks_less_is_the_same_model() {
+    let mut w = World::new();
+    let model = |id: &str, label: &str| ModelInfo {
+        id: id.into(),
+        label: label.into(),
+        efforts: vec!["low".into(), "high".into()],
+        usual: None,
+        is: None,
+    };
+    w.all[0].agents = vec![AgentInfo {
+        name: "claude".into(),
+        label: "Claude Code".into(),
+        version: Some("1".into()),
+        signed_in: Some(true),
+        models: vec![model("opus", "Opus 5.6"), model("sonnet", "Sonnet 5.6")],
+        can: nova_model::Can { own_first: true, ..Default::default() },
+        listed: Listed::Program,
+        ..AgentInfo::default()
+    }];
+    w.app.desk.look_again();
+    w.rest();
+    let own = of("claude", "default", "high");
+    w.all[0].change(w.talk, |it| (it.kind, it.at_it) = (Kind::Thread { pick: Some(own.clone()) }, Some(own.clone())));
+    w.rest();
+    assert_eq!(w.swap(), None);
+    w.app.desk.choose_model(w.talk);
+    let c = w.app.desk.choosing().unwrap();
+    assert_eq!((c.chosen.map(|i| &*c.all[i].name), c.effort), (Some("Opus 5.6"), 1));
+    w.app.desk.take_effort(0);
+    w.app.desk.close_models();
+    let it = w.app.desk.swap(w.talk).unwrap();
+    assert!(it.same, "{} works, then {}, as another model", it.now.whole(), it.next.whole());
 }

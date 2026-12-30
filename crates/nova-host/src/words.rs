@@ -13,6 +13,8 @@ pub const GO_ON: &str = "Go on where you stopped.";
 const LINE: usize = 160;
 /// How much of the talk so far an agent gets that has not seen it.
 const BEFORE: usize = 24 << 10;
+/// Of what a tool said, for who goes on behind it.
+const CAME: usize = 2_000;
 
 pub fn name(said: &str, files: &[String]) -> String {
     first_name(said, files).unwrap_or_else(|| NEW.into())
@@ -150,6 +152,8 @@ pub fn before(w: &Write, thing: ThingId, after: u64) -> Result<String> {
     let mut parts = vec![];
     let mut room = BEFORE;
     let mut planned = false;
+    // What came of its last tools nobody took up yet.
+    let mut last = true;
     for item in w.newest(thing, after, 300)? {
         let itself = by_itself(&item);
         let part = match item.body {
@@ -160,8 +164,25 @@ pub fn before(w: &Write, thing: ThingId, after: u64) -> Result<String> {
                 Who::Agent(_) => format!("Another agent: {text}"),
                 Who::Caller(by) => crate::door::quoted(&by.name, &text),
             },
-            Body::Words { text, .. } => format!("Agent: {text}"),
-            Body::Call(call) if call.state != CallState::Running => format!("Agent did: {}", doing(&call).1),
+            Body::Words { text, .. } => {
+                last = false;
+                format!("Agent: {text}")
+            }
+            Body::Call(call) if call.state == CallState::CutOff => {
+                format!("Agent did: {}, which was cut off. Look how far it came before you do it again", doing(&call).1)
+            }
+            Body::Call(call) if call.state != CallState::Running => {
+                let out = if call.out.is_empty() { &call.result } else { &call.out };
+                let came = &out[out.ceil_char_boundary(out.len().saturating_sub(CAME))..];
+                // It can hold any words, also such as look like the person's.
+                let came = (last && !came.is_empty()).then(|| crate::tools::data("what came of it", came));
+                let did = format!("Agent did: {}", doing(&call).1);
+                // Never without the mark at its beginning.
+                match came.map(|came| format!("{did}\n{came}")).filter(|it| it.len() <= room) {
+                    Some(it) => it,
+                    None => did,
+                }
+            }
             // The newest one says it all.
             Body::Plan(it) if !planned => {
                 planned = true;

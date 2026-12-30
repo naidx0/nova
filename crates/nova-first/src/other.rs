@@ -15,6 +15,10 @@ pub fn covered(_: isize) -> bool {
     false
 }
 
+pub fn less_motion(system: bool) -> bool {
+    system
+}
+
 pub fn saves_power() -> bool {
     false
 }

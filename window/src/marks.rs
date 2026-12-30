@@ -2,10 +2,9 @@
 //! that nothing else has, in the place of the picture. There are no dots.
 
 use nova_desk::{Sign, View, words};
-use nova_model::{Kind, Ms, ThingId, brain::LETTERS, computer};
+use nova_model::{Kind, ThingId, brain::LETTERS, computer};
 use stencil_ui::{Document, NodeId, ui};
 
-use crate::clock;
 use crate::files;
 use crate::nova::Nova;
 use crate::signs;
@@ -163,11 +162,6 @@ pub fn heard(name: &str, sign: Sign) -> String {
 }
 
 /// All that is said of something, as one sentence.
-/// What it says of a computer that is away: when it was seen last.
-pub fn away(doc: &mut Document, at: NodeId, seen: Ms) -> NodeId {
-    clock::tells(doc, at, seen, |ms| format!("{}{}", words::AWAY, words::last_seen(ms)))
-}
-
 pub fn listed(said: &[&str]) -> String {
     said.iter().filter(|it| !it.is_empty()).copied().collect::<Vec<_>>().join(", ")
 }

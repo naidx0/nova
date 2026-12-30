@@ -45,7 +45,9 @@ impl Works {
             match row {
                 // What runs in a terminal can be a server that never ends.
                 Row::Thing(it)
-                    if matches!(it.mark, Mark::Working { .. }) && !matches!(it.kind, Kind::Terminal { .. }) =>
+                    if it.on.is_none()
+                        && matches!(it.mark, Mark::Working { .. })
+                        && !matches!(it.kind, Kind::Terminal { .. }) =>
                 {
                     self.all.insert(it.id);
                 }

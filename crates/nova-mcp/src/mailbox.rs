@@ -87,6 +87,15 @@ impl Fault {
 
 type Came<T> = Result<T, Fault>;
 
+const NOT_TAKEN: &str = "The address or the password is wrong.";
+const NOT_AT_GOOGLE: &str =
+    "Google did not take this password. Make a new one while you are signed in with this same address.";
+
+/// Whether this is said of a password that was not taken. With the same one it is said again.
+pub fn is_not_taken(why: &str) -> bool {
+    [NOT_TAKEN, NOT_AT_GOOGLE].contains(&why)
+}
+
 fn no<T>(words: impl Into<String>) -> Came<T> {
     Err(Fault::No(words.into()))
 }
@@ -166,11 +175,8 @@ impl Imap {
         let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
         me.ask(&format!("LOGIN {} {}", quoted(&of.address), quoted(&of.password))).map_err(|fault| match fault {
             // What the server says about it can hold the address, and helps nobody.
-            Fault::No(_) if of.imap.contains(".gmail.") => Fault::No(
-                "Google did not take this password. Make a new one while you are signed in with this same address."
-                    .into(),
-            ),
-            Fault::No(_) => Fault::No("The address or the password is wrong.".into()),
+            Fault::No(_) if of.imap.contains(".gmail.") => Fault::No(NOT_AT_GOOGLE.into()),
+            Fault::No(_) => Fault::No(NOT_TAKEN.into()),
             lost @ Fault::Lost(_) => lost,
         })?;
         Ok(me)
@@ -494,11 +500,15 @@ fn told(letter: &[u8], id: &str, own: &str) -> Option<Value> {
     let many = heads.list_unsubscribe().is_some()
         || heads.list_id().is_some()
         || ["bulk", "list", "junk"].contains(&&*says("Precedence"));
-    let auto = !["", "no"].contains(&&*says("Auto-Submitted"));
+    let mine = at.to_lowercase() == own;
+    // Nobody answers an invitation that a calendar sent for the person, or what they wrote to themself.
+    let calendar = || letter.parts().any(|it| it.is_content_type("text", "calendar"));
+    let alone = !tos.is_empty() && tos.iter().all(|it| it.to_lowercase() == own);
+    let auto = !["", "no"].contains(&&*says("Auto-Submitted")) || mine && (alone || calendar());
     Some(json!({
         "id": id, "talk": root.unwrap_or_else(|| id.clone()), "name": name, "from": at, "to": to, "tos": tos,
         "subject": letter.subject().unwrap_or_default(), "text": letter.body_text(0).unwrap_or_default(),
-        "at": letter.date().map(|it| it.to_timestamp() * 1000), "mine": at.to_lowercase() == own, "bulk": many, "auto": auto,
+        "at": letter.date().map(|it| it.to_timestamp() * 1000), "mine": mine, "bulk": many, "auto": auto,
     }))
 }
 
@@ -624,6 +634,7 @@ impl Mailbox {
     }
 
     fn unread(&mut self) -> Came<Value> {
+        let own = self.address.to_lowercase();
         self.with(|imap| {
             let era = imap.inbox()?;
             let mut all = imap.search("UNSEEN")?;
@@ -639,6 +650,9 @@ impl Mailbox {
                 let cut = letter.len() >= PART;
                 let letter = read(letter)?;
                 let (name, at) = from(&letter);
+                if at.to_lowercase() == own {
+                    return None;
+                }
                 let who = if name.is_empty() { at } else { format!("{name} <{at}>") };
                 let first = letter.body_preview(most).unwrap_or_default();
                 let subject = letter.subject().unwrap_or_default();
@@ -666,7 +680,8 @@ impl Mailbox {
             what.push(("UNSEEN".into(), String::new()));
         }
         // Where all of it lies in one place, there is also what the person wrote.
-        if said("from").is_none() {
+        let own = self.address.to_lowercase();
+        if said("from").is_none() || asks["unread"] == true {
             what.push(("NOT FROM".into(), self.address.clone()));
         }
         let most = asks["count"].as_u64().unwrap_or(SOME).clamp(1, FOUND) as usize;
@@ -698,6 +713,7 @@ impl Mailbox {
                 for (number, letter) in imap.letters(&which, PART)? {
                     let Some(letter) = read(&letter) else { continue };
                     let (name, at) = from(&letter);
+                    let mine = at.to_lowercase() == own;
                     let day = letter.date();
                     found.push((
                         day.map_or(0, |it| it.to_timestamp()),
@@ -707,7 +723,7 @@ impl Mailbox {
                             "from": if name.is_empty() { at } else { format!("{name} <{at}>") },
                             "subject": letter.subject().unwrap_or_default(),
                             "at": day.map(|it| it.to_rfc3339()),
-                            "unread": !seen.contains(&number),
+                            "mine": mine, "unread": !mine && !seen.contains(&number),
                             "snippet": letter.body_preview(FIRST).unwrap_or_default(),
                         }),
                     ));
@@ -766,7 +782,7 @@ impl Mailbox {
                 if sent {
                     (it["mine"], it["seen"]) = (json!(true), json!(true));
                 } else {
-                    it["seen"] = json!(seen.contains(&number));
+                    it["seen"] = json!(it["mine"] == true || seen.contains(&number));
                 }
                 it["important"] = json!(important.as_ref().map(|all| all.contains(&number)));
                 it["aside"] = json!(aside.contains(&number));

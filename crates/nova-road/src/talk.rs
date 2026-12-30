@@ -1,6 +1,6 @@
 //! A talk on the phone: what was said and done, in the words of the window, and what an agent wrote as finished parts of a
 //! page. Nothing that comes from a computer is a part of the page itself: its signs are written out as signs.
-use nova_desk::{Desk, Is, Line, RowId, View, words};
+use nova_desk::{Desk, Is, Line, Row, RowId, View, words};
 use nova_model::{
     Kind, ThingId, Who,
     files::{self, FileKind},
@@ -8,6 +8,7 @@ use nova_model::{
 };
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd, html};
 use serde_json::{Value, json};
+use std::cell::Cell;
 
 /// Outputs can be long, and a phone shows their end.
 const OUT: usize = 8_000;
@@ -30,9 +31,38 @@ pub fn from<'a>(desk: &'a Desk, who: &'a Who) -> Option<&'a str> {
     }
 }
 
-pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Value> {
+/// Whether this row looks the same as long as it has its number. Of all others something is known beside the talk: how a
+/// session or a file is called, who may answer, how a helper fares, or what time it is.
+fn stays(row: &Row) -> bool {
+    match &row.is {
+        Is::Said(m) => *m.by == Who::Me && m.files.is_empty(),
+        // Six signs could be a helper, also one that only comes.
+        Is::Words { text, live: false } => {
+            let names = Cell::new(false);
+            words::helpers_by_name(&words::citations(text, false), |_| {
+                names.set(true);
+                None
+            });
+            !names.get()
+        }
+        // Of pictures the page has only their names and files.
+        Is::Work(line) => !line.live && line.to.is_none() || row.inside > 0 && !line.pictures.is_empty(),
+        // All that these say was put together when they got their number.
+        Is::Fold { .. } | Is::Rest { .. } | Is::Live { .. } | Is::Chapter { .. } | Is::Thinks { .. } => true,
+        Is::Service { .. } | Is::Change { .. } | Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) => true,
+        Is::Passed { .. } | Is::Job { .. } | Is::Made(_) | Is::Plan { .. } | Is::Ask(_) => false,
+        Is::Words { live: true, .. } | Is::Shared(_) | Is::Speaks(_) | Is::End(_) => false,
+    }
+}
+
+/// The row as the page has it, and whether it `stays`.
+pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Value, bool)> {
     let row = desk.row(thread, at)?;
+    #[cfg(test)]
+    super::MADE.set((super::MADE.get().0, super::MADE.get().1 + 1));
+    let stays = stays(&row);
     // The last of what agents said leads to all of it.
+    let quiet = matches!(row.is, Is::Work(_)) && !row.over && !row.wrong;
     let follows = (desk.follows_at(thread) == Some(row.id.item)).then(|| desk.follows(thread));
     let mut shown = match row.is {
         Is::Said(mut m) if m.to.is_some() => {
@@ -62,19 +92,39 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
             json!({"made":line.pictures.iter().rev().take(3).rev().map(|(path, _, name)| json!({"name":name, "kind":"Picture", "file":path})).collect::<Vec<_>>()})
         }
         Is::Work(line) => work(desk, &line),
-        // Each in its own line, with who said it. A press goes to the other one.
-        Is::Passed { all, whole, open } => {
-            let one = |it: &nova_desk::Passed| {
-                let mut line = json!({"answer":it.answer, "between":desk.between(it, Some(thread)), "says":it.line});
-                if !it.stands().is_empty() {
-                    line["stands"] = it.stands().into();
+        // Each other one in its own line, with what was said last. A press goes there, another shows all of it.
+        Is::Passed { all, open } => {
+            let one = |it: &nova_desk::Talk| {
+                let (newest, name) = (&it.newest, desk.name_then(it.other, it.newest.name));
+                let mut line = json!({"answer":newest.to == thread, "between":name, "says":newest.line});
+                if !newest.stands().is_empty() {
+                    line["stands"] = newest.stands().into();
+                } else if it.many > 1 {
+                    line["stands"] = words::messages(it.many).into();
                 }
-                if it.to == thread && it.cancels() {
-                    line["cancels"] = json!(it.id);
+                match &it.late[..] {
+                    [late] if late.to == thread => line["cancels"] = json!(late.id),
+                    // Each of several has its own.
+                    [_, _, ..] => {
+                        let late = it.late.iter().filter(|it| it.to == thread);
+                        line["late"] = late.map(|it| json!({"says":it.line, "cancels":it.id})).collect();
+                    }
+                    _ => {}
                 }
                 line
             };
-            json!({"passed":all.iter().map(one).collect::<Vec<_>>(), "out":open.then_some(whole), "opens":!whole.is_empty(), "open":open, "follows":follows})
+            let said: Vec<_> = all.iter().flat_map(|it| &it.all).collect();
+            let whole = |(it, whole): &&(nova_desk::Passed, &str)| {
+                let says = if whole.is_empty() { &*it.line } else { whole.trim() };
+                // Of several it says whose each is.
+                match it.from == thread {
+                    _ if said.len() == 1 => says.to_owned(),
+                    true => format!("This session\n{says}"),
+                    false => format!("{}\n{says}", desk.name_then(it.from, it.name)),
+                }
+            };
+            let out = open.then(|| said.iter().map(whole).collect::<Vec<_>>().join("\n\n"));
+            json!({"passed":all.iter().map(one).collect::<Vec<_>>(), "out":out, "opens":true, "open":open, "follows":follows})
         }
         Is::Made(ended) => json!({"made":desk.made(thread, row.id.item, ended).iter().map(|it| {
             let fact = it.port.map(|port| format!("localhost:{port}")).or(it.changes());
@@ -90,26 +140,38 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
             let sign = match job.ends {
                 it if it.failed > 0 => Some("cross"),
                 it if it.over < it.all => None,
-                it => Some(if it.stopped > 0 { "none" } else { "check" }),
+                it => Some(if it.stopped + it.aside > 0 { "none" } else { "check" }),
             };
             let older = desk.trace(desk.work_of(thread)).is_some_and(|it| it.many_among(&job.among).1);
             json!({"job":job.name, "sign":sign, "asks":job.asks > 0, "result":job.says(), "wrong":job.ends.failed > 0, "follows":job.messages, "among":json!({"who":job.among.who, "older":older}), "crew":super::crew(desk, thread, job.crew)})
         }
         Is::Fold { took, about, open } => json!({"fold":words::worked(took), "about":about, "open":open}),
-        Is::Rest { steps, about, open, .. } if row.inside > 0 => {
-            json!({"line":if open { "Show less".into() } else { format!("Show {steps} more") }, "about":about, "open":open})
-        }
-        Is::Chapter { name, wrong, figure, changes, open } => {
+        Is::Chapter { name, wrong, figure, changes, open, .. } => {
             json!({"line":name, "sign":if wrong { "cross" } else { "check" }, "result":figure, "wrong":wrong, "lines":changes.map(|it| (it.added, it.removed)), "open":open})
         }
-        Is::Kind { says, failed, changes, open, .. } => {
-            json!({"line":says, "result":failed, "wrong":failed.is_some(), "lines":changes.map(|it| (it.added, it.removed)), "open":open})
+        Is::Thinks { text, open } => {
+            json!({"line":nova_model::plain_line(text), "open":open, "whole":open.then_some(text)})
         }
-        Is::Run { changes, open, .. } => {
-            json!({"line":words::WORKING, "folds":true, "lines":changes.map(|it| (it.added, it.removed)), "open":open})
+        Is::Service { name, says, figure, open, .. } => {
+            json!({"line":format!("{name} {says}"), "result":figure, "open":open})
         }
-        Is::Older { steps, about, .. } => json!({"line":format!("+{steps}"), "about":about, "open":false}),
-        Is::Rest { about, open, .. } => json!({"line":about, "folds":true, "open":open}),
+        Is::Change { path, out, changes, open } => {
+            // One reads it from its beginning.
+            let out = out.trim_end();
+            json!({"line":words::short_path(path), "lines":(changes.added, changes.removed), "open":open, "changed":true, "bare":out.is_empty(),
+                "out":open.then(|| &out[..out.floor_char_boundary(OUT)]), "more":open && out.len() > OUT})
+        }
+        Is::Quiet { says, figure, wrong, open, .. } => {
+            json!({"line":says, "result":figure, "wrong":wrong, "folds":true, "open":open})
+        }
+        Is::Live { lines, .. } => {
+            let line = |it: &nova_desk::Now| json!({"says":format!("{} {}", it.who, it.says).trim(), "wrong":it.wrong});
+            json!({"now":lines.iter().map(line).collect::<Vec<_>>()})
+        }
+        // Of those who helped it says how many failed.
+        Is::Rest { about, open, .. } => {
+            json!({"line":about, "wrong":about.contains(words::FAILED), "folds":true, "open":open})
+        }
         Is::Shared(it) => json!({"shared":it.id, "name":it.name, "kind":it.is, "open":it.open}),
         Is::End(words) => json!({"note":words}),
         Is::Speaks(who) => json!({"note":desk.speaker(thread, who).name}),
@@ -117,11 +179,12 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
     shown["id"] = json!(name(row.id));
     if row.inside > 0 {
         shown["inside"] = json!(row.inside);
-        if !row.over && !shown["wrong"].is_null() {
+        // While it works a step that failed says so quietly, once another one put it right.
+        if quiet && !shown["wrong"].is_null() {
             shown["wrong"] = json!(false);
         }
     }
-    Some(shown)
+    Some((shown, stays))
 }
 
 /// What nobody has read stands under the talk, as a message with its way back into the box.
@@ -137,7 +200,7 @@ pub fn waits(desk: &Desk, thread: ThingId) -> Vec<Value> {
 fn work(desk: &Desk, it: &Line) -> Value {
     let out = if it.out.is_empty() { it.result } else { &it.out }.trim_end();
     let there = |id: &ThingId| desk.thing(*id).is_some_and(|it| matches!(it.kind, Kind::Thread { .. }));
-    json!({"verb":it.verb, "thing":it.thing, "times":(it.times > 1 && it.open).then(|| words::many(it.times, "run", "runs")),
+    json!({"verb":it.verb, "thing":it.thing, "times":(it.times > 1).then(|| words::many(it.times, "time", "times")),
         "lines":it.changes.map(|it| (it.added, it.removed)), "result":it.came(), "wrong":it.wrong.is_some(),
         "thread":it.to.and_then(View::thing).filter(there), "open":it.open, "live":it.live, "bare":it.is_bare() || it.leads.is_some(),
         "whole":Some(it.whole.trim()).filter(|whole| it.open && !whole.is_empty() && *whole != it.thing),
@@ -173,6 +236,10 @@ fn way(to: &str) -> (String, &'static str) {
     } else if words::is_file(to) {
         let kind = FileKind::of(&words::file_link(to).0).word();
         (format!("<span class=\"goes\" role=\"button\" data-kind=\"{kind}\" data-file=\"{}\">", sign(to)), "</span>")
+    } else if to.starts_with(words::DID) {
+        ("<small>".into(), "</small>")
+    } else if words::offered(to).is_some() {
+        (String::new(), "")
     } else {
         ("<code>".into(), "</code>")
     }
@@ -268,6 +335,16 @@ mod tests {
                 "{html}"
             );
             assert!(!html.contains("codex-file") && !html.contains("artifact_kind"));
+        }
+    }
+
+    #[test]
+    fn what_an_agent_signals_is_a_line_on_the_phone() {
+        let text = "Good.\n\n::browser-complete{title=\"Checked the shop\"}\n\n:codex-followup[Print it]{prompt=\"Print the letter.\"}";
+        for live in [false, true] {
+            let html = read(&words::citations(text, live), live).concat();
+            assert!(html.contains("<small>It says: Checked the shop</small>") && html.contains("Print it"), "{html}");
+            assert!(!html.contains("::") && !html.contains("prompt") && !html.contains("nova:"), "{html}");
         }
     }
 

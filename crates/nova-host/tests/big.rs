@@ -79,6 +79,7 @@ fn fill_with(folder: &Path, threads: usize, items: usize, among: usize) -> Thing
                     sent: Sent::Taken,
                     answers: vec![],
                     left_out: false,
+                    chosen: vec![],
                 }),
                 1..5 => Body::Words { text, done: true },
                 _ => Body::Call(Call {

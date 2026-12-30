@@ -266,6 +266,25 @@ fn later_is_some_hours_from_now_or_the_next_morning() {
     }
 }
 
+/// A plan that opens on Friday was said to open tomorrow, and whoever came back then stood before a shut door.
+#[test]
+fn a_time_that_is_days_away_is_called_by_its_day() {
+    let at = |day: Ms, hour: Ms| (day * 24 + hour) * 3_600_000;
+    let mut desk = World::new(&[]).app.desk;
+    // Tuesday, 23 December.
+    desk.time(at(20_445, 17));
+    for (when, said) in [
+        (at(20_440, 9), "5 days ago, 9:00"),
+        (at(20_444, 9), "yesterday, 9:00"),
+        (at(20_445, 21), "21:00"),
+        (at(20_446, 9), "tomorrow, 9:00"),
+        (at(20_448, 9), "Friday, 9:00"),
+        (at(20_452, 9), "30 December, 9:00"),
+    ] {
+        assert_eq!(desk.at_the_wall(when), said);
+    }
+}
+
 #[test]
 fn the_agents_own_list_can_be_taken() {
     let mut w = World::new(&[]);
@@ -432,6 +451,7 @@ fn a_plan_that_waits_for_start_comes_at_the_box_until_the_talk_goes_on() {
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     writes(&mut world, said(Who::Agent(ThingId::new())));
@@ -488,4 +508,21 @@ fn a_plan_can_be_stopped_as_long_as_a_step_is_at_work() {
         (plan.steps[0].state, plan.steps[0].due) = (state.clone(), due);
         assert_eq!(nova_desk::goes(&plan), goes, "{state:?}");
     }
+}
+
+#[test]
+fn a_step_on_another_computer_says_where() {
+    let world = World::new(&["Open the shop"]);
+    let step = |on: Option<&str>, folder: &str| {
+        let mut step = plans::Step::new(StepId::new(), "Count");
+        (step.by, step.folder) = (plans::By::Helper(None), folder.into());
+        step.on = on.map(|name| plans::Elsewhere { host: nova_model::HostId::new(), name: name.into() });
+        step
+    };
+    let it = world.app.desk.plan(world.home).unwrap().clone();
+    let says = |step| world.app.desk.step_by(&it, &step);
+    assert_eq!(says(step(None, "")), ["A helper", "A helper"]);
+    assert_eq!(says(step(Some("Mac mini"), "")), ["A helper on Mac mini", "A helper on Mac mini"]);
+    let whole = ["A helper in api on Mac mini", "A helper in /srv/shop/api on Mac mini"];
+    assert_eq!(says(step(Some("Mac mini"), "/srv/shop/api")), whole);
 }

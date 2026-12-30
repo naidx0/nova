@@ -2893,6 +2893,7 @@ name = "nova-mcp"
 version = "0.0.10"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "mail-parser",
  "nova-agents",
  "nova-link",
@@ -2992,6 +2993,7 @@ dependencies = [
 name = "nova-road"
 version = "0.0.10"
 dependencies = [
+ "base64 0.22.1",
  "image",
  "iroh",
  "iroh-base",
@@ -3000,12 +3002,14 @@ dependencies = [
  "n0-future",
  "n0-watcher",
  "noq-udp",
+ "nova-brain",
  "nova-desk",
  "nova-host",
  "nova-keys",
  "nova-link",
  "nova-mcp",
  "nova-model",
+ "nova-store",
  "opaque-ke",
  "postcard",
  "pulldown-cmark",

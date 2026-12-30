@@ -7,7 +7,7 @@ use stencil_ui::{Key, Modifiers, PointerButton};
 use super::tests::thing;
 use crate::tests::Screen;
 
-const LONG: &str = "full 45\nsay The till charges twice when somebody presses Pay again. I look for the place where it is sent.\nread src/checkout/pay.ts\nread src/checkout/pay.test.ts\nrun npm test -- src/checkout\nwait";
+const LONG: &str = "full 45\nsay The till charges twice when somebody presses Pay again. I look for the place where it is sent.\nread src/checkout/pay.ts\nread src/checkout/pay.test.ts\nrun npm test -- src/checkout\nhold\nran npm test -- src/checkout => 12 passed\nwait";
 
 fn two() -> Screen {
     let model = |name: &str| json!({"name": name, "efforts": ["low", "medium", "high"], "usual": "high"});
@@ -17,6 +17,11 @@ fn two() -> Screen {
     let mut s = Screen::with(|data| std::fs::write(data.join("agents.json"), all.to_string()).unwrap());
     s.until("a model", |s| !s.all(".model").is_empty());
     s
+}
+
+/// The command that runs comes to its end.
+fn through(s: &Screen) {
+    std::fs::write(s.folder().join("go"), "").unwrap();
 }
 
 /// In the list, as a person does it.
@@ -35,7 +40,7 @@ fn at_work(s: &mut Screen, words: &str) {
     choose(s, "Opus 5.6");
     s.say(words);
     s.until("it works", |s| s.text().contains("The till charges twice") && s.window.nova.desk.paper(thing(s)).works);
-    s.until("its command", |s| s.says(".talk-now").contains("npm test"));
+    s.until("its command", |s| s.says(".told-now").contains("Running the tests"));
 }
 
 fn chosen(s: &Screen) -> Pick {
@@ -64,6 +69,7 @@ fn pictures_of_a_change() {
     s.press(stop);
     s.run(100.0);
     both(&mut s, "3-pressed");
+    through(&s);
     s.until("it is done", |s| answers(s) && s.each(".row-mine").len() == 2);
     s.run(600.0);
     both(&mut s, "4-after");
@@ -83,6 +89,7 @@ fn pictures_of_the_light_on_the_quiet_line() {
     s.run(300.0);
     s.shot("7-light-before");
     s.press(".switch-now");
+    through(&s);
     s.until("the quiet line", |s| !s.all(".edge-quiet").is_empty());
     s.shot("7-light-switch");
     s.until("no light", |s| !lit(s));
@@ -108,7 +115,7 @@ fn while_one_works_the_box_shows_who_comes_next_and_a_press_takes_it_back() {
         (s.all(".swap-sign").len(), s.all(".swap-to").len(), s.says(".switch-now")),
         (2, 1, "Switch now".into())
     );
-    assert!(s.says(".talk-now").contains("npm test"), "the line is that of the one at work");
+    assert!(s.says(".told-now").contains("Running the tests"), "the line is that of the one at work");
     s.press(".swap-now");
     s.until("as before", |s| s.all(".swap > *").is_empty());
     assert_eq!(s.says(".model-name"), "Opus 5.6");
@@ -126,6 +133,10 @@ fn a_message_says_who_will_answer_and_switch_now_goes_on_without_a_word() {
     s.until("who answers it", |s| s.text().contains("GPT-6.2 Sol answers next"));
     s.press(".switch-now");
     s.until("no second press", |s| s.all(".switch-now").is_empty());
+    s.until("what it waits for", |s| s.says(".switch-waits") == "After this step");
+    s.run(300.0);
+    assert!(s.each(".speaks").is_empty() && s.says(".talk-now").contains("npm test"), "the command is not cut off");
+    through(&s);
     s.until("it said who it is", |s| s.each(".speaks") == ["GPT-6.2 Sol"]);
     s.until("the message after that", |s| s.text().contains("And the receipts") && answers(s));
     s.run(300.0);
@@ -139,10 +150,9 @@ fn a_message_says_who_will_answer_and_switch_now_goes_on_without_a_word() {
         "only this agent repeats what it was told: {text}"
     );
     // What it did is one line, and a press opens it.
-    s.press_with(s.all(".work-line")[0], PointerButton::Primary);
-    s.run(400.0);
+    super::tests::opens_work(&mut s);
     let text = s.text();
-    assert!(text.contains("The till charges twice") && text.contains("Not finished"), "what was made stays: {text}");
+    assert!(text.contains("The till charges twice") && !text.contains("Not finished"), "what was made stays: {text}");
     assert_eq!(s.each(".speaks"), ["GPT-6.2 Sol"], "and it is said once");
     assert!(s.all(".swap > *").is_empty());
 }
@@ -180,6 +190,7 @@ fn the_line_of_the_context_goes_on_from_where_it_was() {
     // The next one does not say how full it is before it ends.
     s.say("wait");
     s.press(".switch-now");
+    through(&s);
     s.until("the new one is at it", |s| {
         s.window.nova.desk.thing(it).and_then(|it| it.at_it.as_ref()).is_some_and(|it| it.agent == "codex")
     });
@@ -198,6 +209,7 @@ fn one_that_cannot_begin_leaves_the_one_before_in_its_place() {
     s.window.nova.act(|d| d.pick(it, broken));
     s.run(100.0);
     s.press(".switch-now");
+    through(&s);
     s.until("why", |s| s.text().contains("not signed in"));
     s.until("the old one", |s| chosen(s).agent == "claude");
     assert_eq!(s.says(".model-name"), "Opus 5.6");

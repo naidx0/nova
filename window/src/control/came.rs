@@ -1,6 +1,6 @@
 //! The Inbox: everything that came in, one line each over the whole width, and what one opens takes the whole page, drawn
 //! as what it is: a letter, messages, a pull request, a meeting. What agents ask stands on top of the same list, with the
-//! answers it has everywhere (`inbox`). The places it comes from stand at the left of the page.
+//! answers it has everywhere (`inbox`). What one sees of it stands at the left (`ways`).
 
 use std::collections::{BTreeSet, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -9,39 +9,41 @@ use std::rc::Rc;
 use nova_desk::adds::Step;
 use nova_desk::came::{Id, Known, One};
 use nova_desk::notice::About;
-use nova_desk::through::{At as Asked, Row};
+use nova_desk::through::At as Asked;
 use nova_desk::went::CLEARED;
 use nova_desk::{
-    Card, Desk, Need, Press, Shows, Sign, View, services,
+    Card, Desk, Need, Press, Shows, View, services,
     words::{self, UNDO},
 };
 use nova_model::brain::{
-    DoFeed, DoTalk, Entry as Said, Feed, Kind, Look, Pull, Sorting, Stand, Talk, Which, repeats_from,
+    DoFeed, DoTalk, Entry as Said, Feed, Habit, Kind, Look, MailWay, Pull, Sorting, Stand, Talk, Which, counted,
+    repeats_from,
 };
 use nova_model::tools::Lead;
-use nova_model::{Decided, DecisionId, HostId, MAIL, Ms, Server, ServerId, servers::DoServer};
+use nova_model::{Decided, DecisionId, HostId, Ms, Server, ServerId, servers::DoServer};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, Event, NodeId, PointerButton, ui};
 use stencil_window::system::{OpenDialog, Pick};
 
 use super::goes::{self, LEARNS, LETTERS, READS, READS_MAIL};
-use super::row::{self, Entry, can, just, switch_line};
+use super::row::{Entry, can, just, switch_line};
 use super::table::{self, Is};
 use super::{At, Mine, Only, Page, change, connect, connected, inbox, sifts, visit};
+use crate::clock;
 use crate::float::Under;
 use crate::moving;
 use crate::nova::Nova;
-use crate::pages::End;
 use crate::press::{self, choice, hand, item, press, wants_tab};
 use crate::start::Icon;
 use crate::unroll::rolls;
-use crate::{clock, count, marks};
 
 const FILES: usize = 12;
 const HOUR: Ms = 3_600_000;
 const DAY: Ms = 24 * HOUR;
 const FIND: &str = "find-came";
 const ASK: &str = "ask-came";
+const READER: &str = "came-reader";
+const SORTS: &str = "Who sorts letters";
 /// Mailboxes of others than Google. All else is one of Gmail, also with an address of one's own.
 const OTHERS: &[&str] =
     &["icloud.", "me.com", "mac.com", "outlook.", "hotmail.", "live.", "yahoo.", "gmx.", "proton", "fastmail."];
@@ -166,63 +168,8 @@ pub fn logo(doc: &mut Document, at: NodeId, key: &str, kind: Kind, name: &str) -
     </span>)
 }
 
-/// One line of the bar at the left. `site`: the end of an address, in a quieter tone: what tells two mailboxes apart
-/// stands before it.
-struct Place<'a> {
-    id: String,
-    name: &'a str,
-    site: &'a str,
-    many: u32,
-    on: bool,
-    title: String,
-    wrong: bool,
-}
-
-fn place(
-    doc: &mut Document,
-    at: NodeId,
-    it: &Place,
-    sign: impl Fn(&mut Document, NodeId) -> NodeId,
-    does: impl Fn(&mut Nova) + 'static,
-) -> NodeId {
-    let whole = format!("{}{}", it.name, it.site);
-    // A number has no name, and a sign alone says none.
-    let heard = [&*whole, &it.title].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(", ");
-    let heard = if it.many > 0 { format!("{heard}, {} open", it.many) } else { heard };
-    ui!(retain doc, at =>
-        <button id={&it.id} class="row rail-one" class:on={it.on} class:wrong={it.wrong} aria-pressed={it.on.to_string()} aria-label={heard} data-whole={whole} data-more={&it.title} on:click={press(does)}>
-            <span class="rail-sign">{|doc: &mut Document, at| sign(doc, at)}</span><span class="rail-name fades"><span>{it.name}</span><span class="rail-site">{it.site}</span></span>
-            if it.many > 0 { <span class="digits rail-many">{|doc: &mut Document, at| crate::count::bare(doc, at, &it.many.to_string())}</span> }
-        </button>
-    )
-}
-
-/// What one can read has no tip that says it again: it lay over the signs of the rows below. A name that is cut has one, a
-/// sign that stands alone, and a source with something wrong.
-pub fn tips(doc: &mut Document, at: NodeId) {
-    for row in doc.query_all_in(at, ".rail-one").unwrap_or_default() {
-        let name = doc.query_all_in(row, ".rail-name").unwrap_or_default().first().copied();
-        // What is hidden keeps the size that it had.
-        let cut = name.is_none_or(|it| !doc.rendered(it) || doc.scroll_size(it).w > doc.box_size(it).w + 0.5);
-        let says =
-            |doc: &Document, of| doc.attr(row, of).and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
-        let (whole, more) = (says(doc, "data-whole"), says(doc, "data-more"));
-        let tip: Vec<_> =
-            [if cut { whole } else { String::new() }, more].into_iter().filter(|it| !it.is_empty()).collect();
-        let tip = tip.join(", ");
-        if tip == says(doc, "title") {
-            continue;
-        }
-        if tip.is_empty() { doc.remove_attr(row, "title") } else { doc.set_attr(row, "title", tip) }
-    }
-}
-
-fn icon(it: Icon) -> impl Fn(&mut Document, NodeId) -> NodeId {
-    move |doc, at| ui!(retain doc, at => <span class="logo"><i:{it}/></span>)
-}
-
 /// All of it, or all of one place. Words that were typed stay.
-fn looks(nova: &mut Nova, look: impl FnOnce(&mut Look)) {
+pub fn looks(nova: &mut Nova, look: impl FnOnce(&mut Look)) {
     change(nova, |page, d| {
         page.only = None;
         page.shuts();
@@ -233,6 +180,17 @@ fn looks(nova: &mut Nova, look: impl FnOnce(&mut Look)) {
     });
 }
 
+/// What the person wrote, to whomever.
+pub fn sent(nova: &mut Nova) {
+    looks(nova, |it| {
+        // Those without an answer stand first, so they have to be among them.
+        (it.way, it.worth, it.count) = (Some(MailWay::Sent), false, 4 * nova_desk::came::FIRST);
+        it.words.clear();
+    });
+    empties(nova);
+    change(nova, |page, _| page.only = Some(Only::Sent));
+}
+
 /// Only this of the Inbox, and everything again with the same press.
 pub fn part(nova: &mut Nova, only: Only, which: Which) {
     change(nova, |page, d| {
@@ -240,78 +198,11 @@ pub fn part(nova: &mut Nova, only: Only, which: Which) {
         let on = page.only == Some(only) && d.came().look.which == which;
         page.only = (!on).then_some(only);
         page.shuts();
-        d.look_for(|it| (it.which, it.feed) = (if on { Which::Open } else { which }, None));
+        d.look_for(|it| (it.which, it.feed, it.way) = (if on { Which::Open } else { which }, None, None));
         if page.only == Some(Only::Memory) {
             d.look_at_facts();
         }
     });
-}
-
-/// The ways to look at what came in, each place it comes from, and what Nova keeps. It is part of the page: the list of
-/// the window at the left stays as it is everywhere else.
-pub fn rail(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
-    let (d, came) = (&nova.desk, nova.desk.came());
-    let (look, none) = (&came.look, nova_model::brain::Stream::default());
-    let it = came.stream().unwrap_or(&none);
-    let apart = |only| page.only == Some(only);
-    // One alone is all that the Inbox has, unless it is broken and says so here.
-    let several = it.feeds.len() > 1 || it.feeds.iter().any(|it| !it.wrong.is_empty());
-    let reader = reader_name(d);
-    let may_read = reader.is_some() || !it.readers.is_empty() && it.feeds.iter().any(|it| it.kind == Kind::Mail);
-    let reads = reader.as_ref().map_or("Sorted by rules".to_owned(), |name| format!("Sorted by {name}"));
-    let knows = it.learned + d.memories().len() as u32;
-    let all = matches!(page.only, None | Some(Only::All)) && look.which == Which::Open && look.feed.is_none();
-    // What is looked for is looked for in everything.
-    let worth = look.worth && look.words.trim().is_empty();
-    let done = d.done_lately().iter().filter(|it| it.0 >= d.today()).count();
-    let later = page.mail && look.which == Which::Later;
-    let later_too = put_off(d).len() as u32;
-    // What needs one stands right under what is important.
-    let ways = [
-        (IMPORTANT, Icon::Star, 6, it.worth, all && worth, Only::All, Which::Open),
-        ("Needs you", Icon::Asks, 1, d.needs_me() as u32, apart(Only::Waits), Only::Waits, Which::Open),
-        (EVERYTHING, Icon::Inbox, 0, it.open, all && !worth, Only::All, Which::Open),
-        ("In progress", Icon::Works, 2, d.all_at_work().len() as u32, apart(Only::Works), Only::Works, Which::Open),
-        ("Later", Icon::Clock, 0, it.later + later_too, later, Only::All, Which::Later),
-        ("Done", Icon::Check, 5, done as u32, apart(Only::Done), Only::Done, Which::Done),
-    ];
-    let alt = if cfg!(target_os = "macos") { "Option" } else { "Alt" };
-    ui!(retain doc, at => <nav class="rail" aria-label="Inbox">
-        <div class="rail-part inbox-four" role="group" aria-label="Show only">
-            for (name, icon, key, many, on, only, which) in ways.iter().copied(), key = name {
-                <button id={if name == IMPORTANT { "came-inbox".into() } else { format!("way-{}", name.to_lowercase().replace(' ', "-")) }} class="row rail-one inbox-one" class:asks={only == Only::Waits} class:on={on} aria-pressed={on.to_string()}
-                    data-whole={name} data-more={if key == 0 { String::new() } else { format!("{alt}+{key}") }}
-                    on:click={press(move |n| match name {
-                        IMPORTANT => sees(n, true),
-                        EVERYTHING => sees(n, false),
-                        _ => part(n, only, which),
-                    })}><span class="rail-sign"><span class="logo"><i:{icon}/></span></span><span class="rail-name fades">{name}</span>if many > 0 { <span class="digits rail-many">{|doc: &mut Document, at| count::draw(doc, at, &many.to_string())}</span> }</button>
-            }
-        </div>
-        if several { <h3 class="rail-head">"Sources"</h3> }
-        <div class="rail-part">
-            for feed in it.feeds.iter().filter(|_| several), key = feed.key.clone() {
-                <div>{|doc: &mut Document, at| {
-                    let on = !apart(Only::Memory) && !apart(Only::Library) && look.feed.as_ref() == Some(&feed.key);
-                    let key = feed.key.clone();
-                    let (name, site) = feed.name.split_at(feed.name.find('@').filter(|_| feed.kind == Kind::Mail).unwrap_or(feed.name.len()));
-                    let one = Place { id: format!("from-{key}"), name, site, many: feed.open, on, title: feed.wrong.clone(), wrong: !feed.wrong.is_empty() };
-                    place(doc, at, &one, |doc, at| logo(doc, at, &feed.key, feed.kind, &feed.name), move |n| { let key = key.clone(); looks(n, |it| (it.feed, it.worth) = (Some(key), false)) })
-                }}</div>
-            }
-            if may_read {
-                <div class="rail-reads">{|doc: &mut Document, at| place(doc, at, &Place { id: "came-reader".into(), name: &reads, site: "", many: 0, on: false, title: String::new(), wrong: false }, icon(Icon::List), |n| readers(n, "came-reader"))}
-                    if reader.is_some() { <button id="came-reader-off" class="icon small" title="Only rules" aria-label="Let no model read letters" on:click={press(|n| n.act(|d| d.read_by(None)))}><i:x/></button> }
-                </div>
-            }
-            <div>{|doc: &mut Document, at| place(doc, at, &Place { id: "came-add".into(), name: "Add source", site: "", many: 0, on: false, title: String::new(), wrong: false }, icon(Icon::Plus), adds)}</div>
-        </div>
-        <h3 class="rail-head">"Kept"</h3>
-        <div class="rail-part">
-            <div>{|doc: &mut Document, at| place(doc, at, &Place { id: "came-memory".into(), name: "Memory", site: "", many: knows, on: apart(Only::Memory), title: "What Nova knows".into(), wrong: false }, icon(Icon::Brain), |n| part(n, Only::Memory, Which::Open))}</div>
-            <div>{|doc: &mut Document, at| place(doc, at, &Place { id: "came-library".into(), name: "Library", site: "", many: 0, on: apart(Only::Library), title: String::new(), wrong: false }, icon(Icon::Folder), |n| part(n, Only::Library, Which::Open))}</div>
-        </div>
-    </nav>)
 }
 
 fn reader_name(d: &Desk) -> Option<String> {
@@ -321,12 +212,26 @@ fn reader_name(d: &Desk) -> Option<String> {
     Some(name.or_else(|| pick.model.clone()).unwrap_or_else(|| pick.agent.clone()))
 }
 
+/// Who sorts the letters, among the settings. None: nobody could.
+pub fn reader(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    let d = &nova.desk;
+    let (name, came) = (reader_name(d), d.came().stream());
+    let may = came.is_some_and(|it| !it.readers.is_empty() && it.feeds.iter().any(|it| it.kind == Kind::Mail));
+    let says = name.as_deref().unwrap_or("Rules");
+    ui!(retain doc, at => <div>if may || name.is_some() {
+        <h3 class="head centre-head">"Inbox"</h3>
+        <div class="settings-line"><span>{SORTS}</span>
+            <button id={READER} class="act" aria-haspopup="menu" aria-label={format!("{SORTS} {says}")} on:click={press(readers)}>{says}<i:{Icon::ChevronDown12} class="caret"/></button>
+        </div>
+    }</div>)
+}
+
 fn whose(who: &str, model: &str) -> String {
     if who.is_empty() { format!("Goes to who runs {model}") } else { format!("Goes to {who}") }
 }
 
 /// Which model reads what the rules leave open.
-fn readers(nova: &mut Nova, under: &'static str) {
+fn readers(nova: &mut Nova) {
     let on = nova.desk.reader().cloned();
     let mut all = vec![choice("No model, only rules", on.is_none(), |n| n.act(|d| d.read_by(None)))];
     for (program, models) in nova.desk.readers() {
@@ -343,31 +248,60 @@ fn readers(nova: &mut Nova, under: &'static str) {
                 let goes = whose(n.desk.reads_at(&pick.agent), &name);
                 let says = [goes, "Sender, subject, first words".into()].map(MenuItem::section);
                 let yes = item(Icon::Check, yes, move |n| n.act(|d| d.read_by(Some(pick.clone()))));
-                n.menu(Under::Node(under.into()), "Who reads letters", says.into_iter().chain([yes]).collect());
+                n.menu(Under::Node(READER.into()), SORTS, says.into_iter().chain([yes]).collect());
             }));
         }
     }
-    nova.menu(Under::Node(under.into()), "Who reads letters", all);
+    nova.menu(Under::Node(READER.into()), SORTS, all);
 }
 
-/// Where one looks for something, and by what the lines stand together.
+/// Where one looks for something, what comes through, and what one writes oneself.
 pub fn head(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let came = nova.desk.came();
+    let (busy, wrong) = (came.busy, came.feeds().iter().any(|it| !it.wrong.is_empty()));
     ui!(retain doc, at => <div class="mail-top">
         <div class="mail-find">
-            <div>{|doc: &mut Document, at| Entry { id: FIND, name: "Search everything", begins: &came.look.words, secret: false, types: Some(finds), enter: Rc::new(|_, _| ()), leave: None }.draw(doc, at)}</div>
-            <button id="came-now" class="icon" title="Look everywhere now" aria-label="Look everywhere now" aria-busy={came.busy.to_string()} disabled={came.busy} on:click={press(|n| n.act(Desk::bring_all))}><i:{Icon::RefreshCw}/></button>
-            if page.only != Some(Only::Works) { <div class="mail-bys"><div>{|doc: &mut Document, at| sifts::button(doc, at, nova)}</div><div>{|doc: &mut Document, at| table::together(doc, at, nova)}</div></div> }
+            <div class="mail-finds">
+                {|doc: &mut Document, at| Entry { id: FIND, name: if page.only == Some(Only::Sent) { "Search what you sent" } else { "Search everything" }, begins: &came.look.words, secret: false, types: Some(finds), enter: Rc::new(|n, _| to_lines(n)), leave: Some(leaves) }.draw(doc, at)}
+                <button id="came-now" class="icon small" class:shows={busy || wrong} title="Look everywhere now" aria-label="Look everywhere now" aria-busy={busy.to_string()} disabled={busy} on:click={press(|n| n.act(Desk::bring_all))}><i:{Icon::RefreshCw}/></button>
+            </div>
+            <div>{|doc: &mut Document, at| sifts::button(doc, at)}</div>
         </div>
-        if page.only != Some(Only::Works) { <div>{|doc: &mut Document, at| sifts::chips(doc, at, nova, page)}</div> }
+        <div>{|doc: &mut Document, at| sifts::chips(doc, at, nova, page)}</div>
     </div>)
 }
 
-const IMPORTANT: &str = "Important";
+/// The keys are for the lines again.
+fn to_lines(nova: &mut Nova) {
+    nova.later(|doc, _| super::inbox(doc));
+}
+
+/// Out of the field, and nothing is looked for.
+fn leaves(nova: &mut Nova) {
+    finds(nova, "");
+    empties(nova);
+    to_lines(nova);
+}
+
+/// The next words are what one looks for.
+pub fn searches(nova: &mut Nova) {
+    // In a narrow page what is read stands over it.
+    nova.later(|doc, _| {
+        let hidden = doc.get_element_by_id(FIND).is_some_and(|it| doc.rect(it).raw().w < 1.0);
+        hand(doc, move |n| {
+            if hidden {
+                change(n, |page, _| page.closes());
+            }
+            n.focus_on(FIND, None);
+        });
+    });
+}
+
+pub const IMPORTANT: &str = "Important";
 pub const EVERYTHING: &str = "Everything";
 
 /// What is worth the person's time, or all that is open.
-fn sees(nova: &mut Nova, worth: bool) {
+pub fn sees(nova: &mut Nova, worth: bool) {
     looks(nova, |it| {
         it.worth = worth;
         if worth {
@@ -390,7 +324,7 @@ pub fn empties(nova: &mut Nova) {
 
 fn finds(nova: &mut Nova, text: &str) {
     change(nova, |page, d| {
-        page.led = None;
+        (page.led, page.had) = (None, false);
         // It is looked for in what came in, and not among those that work.
         if !page.mail && !text.is_empty() {
             page.only = None;
@@ -409,16 +343,30 @@ pub fn may_judge(it: &Talk) -> bool {
     matches!(it.kind, Kind::Mail | Kind::Message)
 }
 
+/// Why it stands where it stands, in one sentence.
+pub fn because(worth: bool, why: &str) -> String {
+    let is = if worth { "Important" } else { "Not important" };
+    match why.strip_prefix("You ") {
+        Some(did) => format!("{is} because you {did}"),
+        None => match why.strip_prefix("It ") {
+            Some(does) => format!("{is} because it {does}"),
+            None => format!("{is}. {why}"),
+        },
+    }
+}
+
 /// The person puts right what a rule or a model said of it.
 pub fn judges(d: &Desk, id: Id) -> Vec<MenuItem> {
     let Some(it) = d.came().of(id).filter(|it| may_judge(it) && d.is_of(id).is_none()) else { return vec![] };
     let (worth, who) = (it.worth, it.who.clone());
     let says = |worth, always| move |n: &mut Nova| change(n, |_, d| d.say_worth(id, worth, always));
-    let mut all = vec![if worth {
+    let why = Some(&*it.why).filter(|it| !it.is_empty()).map(|why| MenuItem::section(because(worth, why)));
+    let mut all: Vec<_> = why.into_iter().collect();
+    all.push(if worth {
         item(Icon::X, "Only this one is not important", says(false, false))
     } else {
         item(Icon::Star, "Only this one is important", says(true, false))
-    }];
+    });
     if !who.is_empty() {
         all.push(item(Icon::Star, format!("All from {who} is important"), says(true, true)));
         if worth {
@@ -439,6 +387,23 @@ pub fn sorts(doc: &mut Document, at: NodeId, nova: &Nova, it: &Sorting) -> NodeI
         <span class="fades digits">{&says}</span>
         <span class="mail-since digits">{|doc: &mut Document, at| clock::brief(doc, at, it.at)}</span>
         <button class="act bare came-back-to" aria-label={format!("{UNDO} {says}")} on:click={press(move |n| n.act(|d| d.undo_sorted(by, batch)))}>{UNDO}</button>
+    </div>)
+}
+
+/// Nova learned something of somebody from what the person did with their letters. It says so once.
+pub fn habit(doc: &mut Document, at: NodeId, it: &Habit) -> NodeId {
+    let place = if it.worth { "Important" } else { "Everything" };
+    let did = if it.worth {
+        "You like to hear from them.".into()
+    } else {
+        format!("You cleared {} unread.", counted(it.many as usize))
+    };
+    let says = format!("{} goes to {place} from now on. {did}", it.who);
+    let whom = it.handle.clone();
+    ui!(retain doc, at => <div class="came-sorted" role="status">
+        <i:{Icon::Inbox}/>
+        <span class="fades">{&says}</span>
+        <button class="act bare came-back-to" data-does="unlearns" aria-label={format!("{UNDO} {says}")} on:click={press(move |n| n.act(|d| d.unlearns(&whom)))}>{UNDO}</button>
     </div>)
 }
 
@@ -628,7 +593,7 @@ fn earlier(doc: &mut Document, at: NodeId, page: &Page, id: Id, it: &Said) -> No
     let (one, open) = (it.id, page.letters.0 == Some(id) && page.letters.1.contains(&it.id));
     let first = &it.text[..repeats_from(&it.text)];
     let first: String = first.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
-    ui!(retain doc, at => <div class="mail-earlier" class:opens={open}>
+    ui!(retain doc, at => <div class="mail-earlier" class:opens={open} class:mine={it.mine}>
         <button class="row mail-old" aria-expanded={open.to_string()} on:click={press(move |n| unfolds(n, id, Some(one)))}>
             <span>{|doc: &mut Document, at| face(doc, at, it)}</span><b class="fades">{if it.mine { "You" } else { &it.who }}</b>
             <span class="mail-first fades">{first}</span><span class="digits">{|doc: &mut Document, at| clock::brief(doc, at, it.at)}</span>
@@ -663,7 +628,7 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
     // The letter stands here whole already, and what makes it done above it. Its answer is what is left.
     let card = card.map(|(at, card)| if it.kind == Kind::Mail { (at, answers_of(card)) } else { (at, card) });
     let why = Some(&it.why).filter(|why| may_judge(it) && !why.is_empty());
-    let why = why.map(|why| format!("{}. {why}.", if it.worth { "Important" } else { "Not important" }));
+    let why = why.map(|why| because(it.worth, why));
     ui!(retain doc, at => <div>
         <div class="mail-titled"><h2 class="mail-head" on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Primary { moving::gives(doc, ev, move |_| vec![About::Talk(id)]) }} on:click={move |doc: &mut Document, _: &mut Event| if wants_tab(doc) { hand(doc, move |n| _ = table::goes(n, Is::Talk(id))) }}>{titled(it).0}</h2>
             if before.len() > 1 { <button class="act" data-does="all" on:click={press(move |n| unfolds(n, id, None))}>{if page.letters.1.len() < before.len() || page.letters.0 != Some(id) { format!("Show all {}", entries.len()) } else { "Show the newest".into() }}</button> }
@@ -825,27 +790,36 @@ pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, it: &Feed) -> NodeId {
     </div>)
 }
 
-fn adds(nova: &mut Nova) {
-    let has = |key: &str| nova.desk.came().feed(key).is_some();
+/// Everything that would bring something in, under the line that says so.
+pub fn adds(nova: &mut Nova) {
     let mut all = vec![item(Icon::Inbox, "A mailbox", |n| connected::show(n, Step::Mailbox))];
-    if !has("messages") && cfg!(target_os = "macos") {
-        all.push(item(Icon::MessageSquare, "Messages on this Mac", |n| {
-            n.act(|d| d.do_feed("messages", DoFeed::Messages));
-        }));
+    if cfg!(target_os = "macos") && !has(nova, "messages") {
+        all.push(item(Icon::MessageSquare, "Messages on this Mac", adds_messages));
     }
-    let words = if has("meetings") { "Another folder of meetings" } else { "A folder of meetings" };
-    all.push(item(Icon::Mic, words, |n| {
-        let dialog = OpenDialog { pick: Pick::Directories, ..OpenDialog::default() };
-        n.choose(dialog, |n, all| {
-            if let Some(path) = all.first() {
-                n.act(|d| d.do_feed("meetings", DoFeed::Meetings(path.to_string_lossy().into())));
-            }
-        });
-    }));
+    let words = if has(nova, "meetings") { "Another folder of meetings" } else { "A folder of meetings" };
+    all.push(item(Icon::Mic, words, adds_meetings));
     for (it, _) in nova.desk.fills().filter(|it| !it.1 && it.0.way != services::Way::Mailbox) {
         all.push(item(connect::mark(it), it.name, move |n| connect::go(n, it)));
     }
     nova.menu(Under::Node("came-add".into()), "Add source", all);
+}
+
+/// Whether the Inbox has this source already.
+pub fn has(nova: &Nova, key: &str) -> bool {
+    nova.desk.came().feed(key).is_some()
+}
+
+pub fn adds_messages(nova: &mut Nova) {
+    nova.act(|d| d.do_feed("messages", DoFeed::Messages));
+}
+
+pub fn adds_meetings(nova: &mut Nova) {
+    let dialog = OpenDialog { pick: Pick::Directories, ..OpenDialog::default() };
+    nova.choose(dialog, |n, all| {
+        if let Some(path) = all.first() {
+            n.act(|d| d.do_feed("meetings", DoFeed::Meetings(path.to_string_lossy().into())));
+        }
+    });
 }
 
 /// Tomorrow at eight, and on Monday, here.

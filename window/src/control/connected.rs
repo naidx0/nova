@@ -16,7 +16,7 @@ use stencil_window::system::OpenDialog;
 
 use super::goes::{self, Goes, LETTERS, READS, READS_MAIL};
 use super::row::{self, Way, switch_line, undo_just, way, ways_more};
-use super::{At, Field, List, Mine, Page, What, accounts, change, connect, may_one, open, skills};
+use super::{At, Field, List, Mine, Page, What, accounts, came, change, connect, may_one, open, skills};
 use crate::clock;
 use crate::devices::{self, Devices};
 use crate::first;
@@ -338,6 +338,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
                 <div>{|doc: &mut Document, at| connect::most(doc, at, nova, page, None)}</div>
             }
             <div class="centre-ends">
+                if more {
+                    if cfg!(target_os = "macos") && !came::has(nova, "messages") { <button id="add-messages" class="act bare need-quiet" title="Messages on this Mac" on:click={press(came::adds_messages)}><i:plus/>"Messages"</button> }
+                    <button id="add-meetings" class="act bare need-quiet" title="A folder of meetings" on:click={press(came::adds_meetings)}><i:plus/>{if came::has(nova, "meetings") { "More meetings" } else { "Meetings" }}</button>
+                }
                 if extensions::more(nova) { <button id="extension" class="act bare need-quiet" aria-label="Add an extension" on:click={press(extensions::offers)}><i:plus/>"Add an extension"</button> }
                 {|doc: &mut Document, at| crate::pages::ends(doc, at, nova)}
             </div>
@@ -781,7 +785,16 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
         }));
     }
     if let Some(out) = programs::signs_out(it).filter(|_| nova_desk::connected::signed_in(d, at)) {
-        ways.push((Icon::X, way("sign-out", "Sign out", move |n| first::go(n, &out))));
+        // Its program keeps one sign-in: another one takes its place, and what works with it is asked first.
+        if let Some(home) = here(d).filter(|_| it.accounts.is_none()) {
+            let (name, own) = (it.name.clone(), it.name.clone());
+            let changes = move |n: &mut Nova| first::change::asks(n, home, &name, None);
+            ways.push((Icon::Users, way("change-account", accounts::CHANGE, changes)));
+            let leaves = move |n: &mut Nova| first::change::signs_out(n, home, &own, &out);
+            ways.push((Icon::X, way("sign-out", "Sign out", leaves)));
+        } else {
+            ways.push((Icon::X, way("sign-out", "Sign out", move |n| first::go(n, &out))));
+        }
     }
     if !matches!(stands.does, Some((_, Does::Program(_) | Does::Back(_)))) {
         ways.push((

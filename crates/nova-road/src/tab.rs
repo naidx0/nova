@@ -12,9 +12,12 @@ use nova_model::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 #[path = "inbox.rs"]
 mod inbox;
+#[path = "picture.rs"]
+mod picture;
 #[path = "prints.rs"]
 mod prints;
 #[path = "reading.rs"]
@@ -23,7 +26,19 @@ mod reading;
 mod small;
 #[path = "talk.rs"]
 mod talk;
-pub use {inbox::Inbox, prints::Prints, reading::Reading, small::Small};
+pub use {
+    inbox::Inbox,
+    picture::{Picture, Pictures, news},
+    prints::Prints,
+    reading::Reading,
+    small::Small,
+};
+
+#[cfg(test)]
+thread_local! {
+    /// How many sessions and how many rows of a talk were made for the page so far.
+    pub static MADE: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -67,6 +82,8 @@ enum Action {
     OlderModels { group: usize },
     Model { n: usize, name: String },
     Effort { step: usize },
+    // New chats begin with the one that is chosen in the open list.
+    ForNew,
     // Where a new thread works, and on which computer.
     Project { thread: ThingId, project: WorkspaceId },
     Computer { thread: ThingId, n: usize, name: String },
@@ -97,6 +114,32 @@ fn thread_view(desk: &Desk, id: ThingId) -> Option<View> {
 /// A helper within the program of its session. It hears nobody but that.
 fn inside(desk: &Desk, id: ThingId) -> bool {
     desk.thing(id).is_some_and(|it| it.inside)
+}
+
+/// What the page of a helper that did not get to its end offers: it goes on, or one goes on without it.
+fn ways(desk: &Desk, id: ThingId) -> &'static [&'static str] {
+    owned(desk, id).map_or(&[], |_| desk.next_of(id))
+}
+
+/// Over the box: it is settled, with the way back, or did not get to its end, with what one can do. One within the program of
+/// its session is not settled by itself.
+fn away(desk: &Desk, id: ThingId) -> Option<Value> {
+    let ways = ways(desk, id);
+    let again = ways.first();
+    if inside(desk, id) {
+        let mut line = json!({"back":null, "is":desk.word_of(&desk.helper(id)?), "says":"", "again":again?});
+        if let Some(without) = ways.get(1) {
+            line["without"] = (*without).into();
+        }
+        return Some(line);
+    }
+    let (back, name) = desk.settled_by(id)?;
+    let mut line = json!({"back":back, "is":words::SETTLED, "says":words::put_away(name)});
+    if let Some(again) = again {
+        // On a narrow phone two ways leave no place for the hint.
+        (line["again"], line["says"]) = ((*again).into(), "".into());
+    }
+    Some(line)
 }
 
 /// The call that ends this one alone.
@@ -343,6 +386,7 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
         Action::Effort { step } if desk.choosing().is_some_and(|it| step < it.efforts().len()) => {
             desk.take_effort(step)
         }
+        Action::ForNew if desk.for_new().is_some() => desk.use_for_new(),
         Action::Project { thread, project }
             if desk.front() == View::New(thread) && desk.projects().iter().any(|it| it.id == project) =>
         {
@@ -365,6 +409,22 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
                 desk.again(helper)
             }
         }
+        // From its own page. Where its session does it, one goes there.
+        Action::GoesOn { thread, helper, without }
+            if Some(thread) == current
+                && allowed == May::Ask
+                && thread == helper
+                && ways(desk, helper).len() > usize::from(without) =>
+        {
+            if without {
+                desk.go_without(helper);
+                return true;
+            }
+            desk.again(helper);
+            if let Some(from) = desk.thing(helper).filter(|it| it.inside).and_then(|it| it.from) {
+                desk.go(View::Thing(from));
+            }
+        }
         Action::StopCall { thread, call }
             if Some(thread) == current
                 && allowed == May::Ask
@@ -374,7 +434,7 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
             desk.stop_call(thread, call);
         }
         Action::Name { thread, was, name } if Some(thread) == current => {
-            let Some(room) = desk.room(thread).filter(|r| !r.alone()) else { return false };
+            let Some(room) = desk.company(thread) else { return false };
             let me = match room.me {
                 None if desk.nova().is_some() => Some(&room.owner),
                 id => room.guests.iter().find(|g| Some(g.who.id) == id).map(|g| &g.who),
@@ -447,7 +507,7 @@ fn said(desk: &Desk, thread: ThingId, item: ItemId) -> Option<(bool, bool, bool)
 
 /// Whether this is a message of an agent that nobody heard yet.
 fn cancels(desk: &Desk, thread: ThingId, item: ItemId) -> bool {
-    desk.talk(thread).rev().any(|row| matches!(&row.is, Is::Passed { all, .. } if all.iter().any(|it| it.id == item && it.to == thread && it.cancels())))
+    desk.talk(thread).rev().any(|row| matches!(&row.is, Is::Passed { all, .. } if all.iter().flat_map(|it| &it.late).any(|it| it.id == item && it.to == thread)))
 }
 
 /// All that agents said to each other in the work of this session, the oldest first, as far as it is here.
@@ -540,6 +600,8 @@ fn left(desk: &Desk, line: &Left) -> Option<Value> {
 
 fn thread(desk: &Desk, id: ThingId) -> Option<Value> {
     let view = thread_view(desk, id)?;
+    #[cfg(test)]
+    MADE.set((MADE.get().0 + 1, MADE.get().1));
     let look = desk.look(view);
     let (entry, thing) = (desk.entry(id), desk.thing(id));
     let sign = if desk.waits(id) { Sign::NeedsYou } else { look.sign };
@@ -572,7 +634,7 @@ fn thread(desk: &Desk, id: ThingId) -> Option<Value> {
         "pinned":thing.is_some_and(|t|t.pinned), "settled":thing.is_some_and(|t|t.settled),
         "in":thing.and_then(|t|t.group.as_ref()), "since":entry.as_ref().and_then(|r| r.since),
         "line":line, "project":entry.as_ref().map(|r| r.project).filter(|it| *it != words::NO_PROJECT),
-        "then":entry.as_ref().map(|r| r.touched), "seen":entry.as_ref().and_then(|r| r.seen), "far":entry.as_ref().map(|r| &r.nick), "made":entry.as_ref().map(|r| r.made.key())}),
+        "then":thing.filter(|t| t.settled).map(|t| t.put_away()).or(entry.as_ref().map(|r| r.touched)), "seen":entry.as_ref().and_then(|r| r.seen), "far":entry.as_ref().map(|r| &r.nick), "made":entry.as_ref().map(|r| r.made.key())}),
     )
 }
 
@@ -734,7 +796,7 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
         let stands = match it.fares(now) {
             _ if it.asks => "asks",
             Fares::Stopped { failed: true } => "stopped",
-            Fares::Stopped { .. } => "halted",
+            Fares::Stopped { .. } | Fares::Aside => "halted",
             Fares::Done | Fares::Needs => "fresh",
             Fares::Quiet | Fares::Waits => "waits",
             Fares::Works => {
@@ -760,7 +822,9 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
 fn does(it: &Helper) -> String {
     match it.took {
         _ if let Some((says, _)) = &it.away => says.clone(),
+        _ if it.fares(0) == Fares::Aside => words::ASIDE.into(),
         None if it.asks => words::sign(Sign::NeedsYou).into(),
+        None if it.line.is_empty() && it.fares(0) == Fares::Waits => "Waiting".into(),
         _ if it.runs.is_some() => if it.line == NOT_ENDED { NOT_ENDED } else { "Still runs" }.into(),
         _ if !it.line.is_empty() => it.line.clone(),
         None => words::AT_WORK.into(),
@@ -816,8 +880,14 @@ fn choosing(desk: &Desk) -> Option<Value> {
     };
     let efforts: Vec<_> = it.efforts().iter().map(|it| words::effort(it)).collect();
     Some(
-        json!({"asks":it.asks, "rows":it.rows().into_iter().map(row).collect::<Vec<_>>(), "efforts":efforts, "effort":it.effort}),
+        json!({"asks":it.asks, "rows":it.rows().into_iter().map(row).collect::<Vec<_>>(), "efforts":efforts, "effort":it.effort,
+            "for_new":desk.for_new().map(|_| format!("{} on this phone", words::FOR_NEW))}),
     )
+}
+
+/// Why the one that would answer here cannot.
+fn lacks(desk: &Desk, id: ThingId) -> Option<String> {
+    desk.retired(id).map(|it| it.0).or_else(|| desk.wrong(id).map(|it| it.says))
 }
 
 /// Where a new thread will work, and where else it could.
@@ -867,7 +937,8 @@ fn also(desk: &Desk, id: ThingId) -> Option<Value> {
     )
 }
 
-pub fn view(desk: &Desk) -> Value {
+/// All that the page shows, with what is the same as in the last one taken from there.
+pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
     let computers = desk.computers();
     let reach = match computers.first().map(|computer| computer.reach) {
         Some(Reach::Here) => "Here",
@@ -877,7 +948,7 @@ pub fn view(desk: &Desk) -> Value {
     let current = desk.front().thing();
     let owner = desk.nova().is_some();
     let allowed = current.map_or(May::Read, |id| may(desk, id));
-    let shared = current.and_then(|id| desk.room(id)).filter(|r| !r.alone());
+    let shared = current.and_then(|id| desk.company(id));
     let guest = shared.is_some_and(|r| r.me.is_some()) && computers.first().is_some_and(|c| c.room);
     let room = (!owner || shared.is_some()).then_some(allowed);
     let people = shared.map(|r| {
@@ -885,33 +956,23 @@ pub fn view(desk: &Desk) -> Value {
         names.extend(r.guests.iter().map(|g| json!({"name":g.who.name, "me":r.me==Some(g.who.id), "role":g.may})));
         names
     });
-    let tabs = desk.tabs();
-    let open = tabs.iter().filter_map(|tab| tab.main.thing());
-    let mut seen = std::collections::HashSet::new();
-    // A helper has no line in the list, but its page has its name.
-    let threads =
-        open.chain(desk.threads().iter().chain(desk.settled()).copied()).chain(current).filter(|id| seen.insert(*id));
-    let threads: Vec<_> = threads.filter_map(|id| thread(desk, id)).collect();
+    let (threads, settled) = last.threads(desk);
     let (around, helps) = (current.map(|id| desk.around(id)), current.and_then(|id| helping(desk, id)));
-    let rows: Vec<_> = current
-        .into_iter()
-        .flat_map(|id| {
-            let rows = (0..desk.rows(id)).filter_map(move |i| talk::row(desk, id, allowed, i));
-            rows.chain(talk::waits(desk, id))
-        })
-        .collect();
-    json!({
+    let rows = current.map(|id| last.rows(desk, id, allowed)).unwrap_or_default();
+    let rest = json!({
         "computer":computers.first().map(|c|c.name), "made":computers.first().map(|c|c.made.key()), "status":computers.first().map(|c|&c.words),
         "owner":owner, "room":room, "people":people, "guest":guest,
         "unsent":guest && current.is_some_and(|id|unsent(desk,id)),
         "model":current.filter(|id|owner && !inside(desk, *id)).map(|id| desk.pick_words(id)),
+        "lacks":current.filter(|id|owner && !inside(desk, *id)).and_then(|id| lacks(desk, id)),
         "routines":desk.nova().map(|_|desk.routines().into_iter().map(routine).collect::<Vec<_>>()),
-        "reach":reach, "threads":threads, "left":desk.left().iter().filter_map(|line|left(desk,line)).collect::<Vec<_>>(),
-        "settled":desk.put_by().into_iter().filter(|id| desk.thing(*id).is_some_and(|it| it.settled && matches!(it.kind, Kind::Thread { .. }))).collect::<Vec<_>>(),
-        "current":current, "rows":rows, "helper":current.and_then(|id| helper(desk, id)),
+        "reach":reach, "left":desk.left().iter().filter_map(|line|left(desk,line)).collect::<Vec<_>>(),
+        "current":current, "helper":current.and_then(|id| helper(desk, id)),
         "running":current.and_then(|id|desk.thing(id)).is_some_and(|t|if t.inside { desk.stops_helper(t.id).is_some() } else { matches!(t.mark, Mark::Working{..} | Mark::Asks) }),
+        // It rests, and what it waits for can be ended.
+        "ends":current.is_some_and(|id| desk.can_stop(id) && desk.thing(id).is_some_and(|t| !t.inside && !t.busy())),
         "draft":current.map(|id|desk.paper(id).text).unwrap_or(""),
-        "away":current.filter(|_| owner).and_then(|id| desk.settled_by(id)).map(|(back, name)| json!({"back":back, "is":words::SETTLED, "says":words::put_away(name)})),
+        "away":current.filter(|_| owner).and_then(|id| away(desk, id)),
         "also":current.and_then(|id| also(desk, id)),
         "names":current.and_then(|id| names(desk, id)).map(|(_, all)| json!(all.iter().map(|it| (sign(it), &it.name, &it.about, &it.group, it.touched)).collect::<Vec<_>>())),
         "choosing":choosing(desk), "asksWho":current.is_some() && desk.asks_who() == current, "places":places(desk),
@@ -923,7 +984,21 @@ pub fn view(desk: &Desk) -> Value {
         "letters":current.and_then(|id| letters(desk, id)),
         "older":around.as_ref().is_some_and(|a|a.older),
         "memory":around.and_then(|a|a.memory).map(|it|(it.used,it.all)).filter(|&(_,total)|owner && total>0),
-    })
+    });
+    let Value::Object(rest) = rest else { unreachable!("an object is made above") };
+    Picture { rest, threads, settled, rows }
+}
+
+/// Those that the page shows as put away, the last one first.
+fn settled(desk: &Desk) -> Value {
+    let is = |id: &ThingId| desk.thing(*id).is_some_and(|it| it.settled && matches!(it.kind, Kind::Thread { .. }));
+    json!(desk.put_by().into_iter().filter(is).collect::<Vec<_>>())
+}
+
+/// All of it made from nothing. The tests and the player of nova-play ask for it, the page itself never does.
+#[allow(dead_code)]
+pub fn view(desk: &Desk) -> Value {
+    picture(desk, &mut Pictures::default()).whole()
 }
 
 // A small reading copy, never fed to the desk. A guest has no main agent, hence no copy.
@@ -968,37 +1043,22 @@ fn capture(desk: &Desk, owner: ThingId, thread: ThingId) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// What the page has to hear: every part that is another one than it has, and of a talk only the rows between those that
-/// are the same. What an agent wrote is made into a page here, so that nothing is made twice.
-pub fn news(shown: &mut Value, view: Value) -> Value {
-    let was = std::mem::replace(shown, view);
-    let new =
-        shown.as_object().into_iter().flatten().filter(|(key, value)| was[key.as_str()] != **value || was.is_null());
-    let mut new: serde_json::Map<_, _> = new.map(|(key, value)| (key.clone(), value.clone())).collect();
-    if let Some(Value::Array(rows)) = new.get_mut("rows") {
-        let old = was["rows"].as_array().map_or(&[][..], |all| all);
-        let same = |(a, b): &(&Value, &Value)| a == b;
-        let from = rows.iter().zip(old).take_while(same).count();
-        let end = rows[from..].iter().rev().zip(old[from..].iter().rev()).take_while(same).count();
-        let mut fresh: Vec<_> = rows.drain(from..rows.len() - end).collect();
-        for row in fresh.iter_mut().filter(|row| row["md"] == true) {
-            row["html"] = json!(talk::read(row["text"].as_str().unwrap_or_default(), row["live"] == true));
-            row["text"].take();
-        }
-        new["rows"] = json!({"from":from, "gone":old.len() - from - end, "fresh":fresh});
-    }
-    Value::Object(new)
+/// The same for the player of nova-play, which reads all of it each time.
+#[allow(dead_code)]
+pub fn whole_with_saved(desk: &Desk, saved: &mut Vec<u8>) -> (Value, bool) {
+    let (screen, changed) = with_saved(desk, &mut Pictures::default(), saved);
+    (screen.whole(), changed)
 }
 
 /// The copy holds what was said and is finished, also while the agent works on. Never combine it with a received page.
-pub fn with_saved(desk: &Desk, saved: &mut Vec<u8>) -> (Value, bool) {
-    let mut screen = view(desk);
+pub fn with_saved(desk: &Desk, last: &mut Pictures, saved: &mut Vec<u8>) -> (Picture, bool) {
+    let mut screen = picture(desk, last);
     let View::Thing(thread) = desk.front() else {
         return (screen, false);
     };
     let Some(owner) = desk.nova() else { return (screen, false) };
     if desk.around(thread).loaded {
-        if screen["reach"] == "Here"
+        if screen.rest["reach"] == "Here"
             && let Some(bytes) = capture(desk, owner, thread)
             && bytes != *saved
         {
@@ -1009,26 +1069,29 @@ pub fn with_saved(desk: &Desk, saved: &mut Vec<u8>) -> (Value, bool) {
         && who == owner
         && which == thread
         && !lines.is_empty()
-        && (screen["reach"] != "Here" || desk.thing(thread).is_some())
+        && (screen.rest["reach"] != "Here" || desk.thing(thread).is_some())
     {
         // A hard close can leave the saved list one thread behind the tab.
-        if desk.thing(thread).is_none()
-            && let Some(threads) = screen["threads"].as_array_mut()
-        {
-            threads.insert(0, json!({"id":thread, "name":name, "state":"idle", "line":"Saved messages"}));
+        if desk.thing(thread).is_none() {
+            let line = json!({"id":thread, "name":name, "state":"idle", "line":"Saved messages"});
+            Rc::make_mut(&mut screen.threads).insert(0, Rc::new(line));
         }
         // An outbox can already contain words, including a send that raced the previous shutdown.
         let known: std::collections::HashSet<_> = desk.talk(thread).map(|row| row.id.item).collect();
-        let copy = lines.into_iter().filter(|(id, ..)| !known.contains(id)).map(|(id, mine, by, text)| {
-            json!({"id":id, "text":text, "by":mine.then_some("you"), "from":by, "md":!mine && by.is_none()})
-        });
-        if let Some(rows) = screen["rows"].as_array_mut() {
-            rows.splice(..0, copy);
+        let copy: Vec<_> = lines
+            .into_iter()
+            .filter(|(id, ..)| !known.contains(id))
+            .map(|(id, mine, by, text)| {
+                Rc::new(
+                    json!({"id":id, "text":text, "by":mine.then_some("you"), "from":by, "md":!mine && by.is_none()}),
+                )
+            })
+            .collect();
+        screen.rows.splice(..0, copy);
+        if screen.rest["reach"] == "Here" {
+            screen.rest["reach"] = json!("Connecting");
         }
-        if screen["reach"] == "Here" {
-            screen["reach"] = json!("Connecting");
-        }
-        screen["saved"] = json!(true);
+        screen.rest.insert("saved".into(), json!(true));
     }
     (screen, false)
 }
@@ -1036,6 +1099,25 @@ pub fn with_saved(desk: &Desk, saved: &mut Vec<u8>) -> (Value, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_wait_on_the_phone_shows_no_finished_time() {
+        let desk = Desk::open(Vec::new(), 0, [1; 16]);
+        let mut row =
+            nova_model::Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Thread { pick: None }, "Build".into(), 0);
+        row.mark = Mark::Fresh;
+        for serves in [false, true] {
+            row.background = Some(nova_model::Background { count: 1, names: vec!["build".into()], serves });
+            let helper =
+                Helper { stands: Some((row.fares(0), None)), took: serves.then_some(1000), ..Helper::default() };
+            let all = crew(&desk, ThingId::new(), vec![helper]);
+            assert_eq!(all[0]["state"], if serves { "fresh" } else { "waits" });
+            if !serves {
+                assert!(all[0]["took"].is_null());
+                assert_eq!(all[0]["says"], "Waiting");
+            }
+        }
+    }
 
     #[test]
     fn explanations_distinguish_identical_phone_choices() {
@@ -1065,14 +1147,14 @@ mod tests {
 
     #[test]
     fn only_what_changed_goes_to_the_page() {
-        let mut shown = Value::Null;
+        let mut shown = None;
         let row = |id: u8, text: &str| json!({"id":id, "md":true, "live":true, "text":text});
-        let view = |rows: Vec<Value>, draft: &str| json!({"draft":draft, "rows":rows, "plan":null});
-        let all = news(&mut shown, view(vec![row(1, "One"), row(2, "Two **is**")], ""));
-        assert_eq!(all.as_object().unwrap().len(), 3, "all of it the first time, also what is nothing: {all}");
+        let view = |rows: Vec<Value>, draft: &str| Picture::of(json!({"draft":draft, "rows":rows, "plan":null}));
+        let all = news(&mut shown, view(vec![row(1, "One"), row(2, "Two **is**")], ""), true);
+        assert_eq!(all.as_object().unwrap().len(), 5, "all of it the first time, also what is nothing: {all}");
         assert_eq!(all["rows"]["fresh"][0]["html"], json!(["<p>One</p>\n"]));
         assert_eq!(all["rows"]["fresh"][0]["text"], Value::Null, "once, and not as its signs too");
-        let mut next = |rows, draft| news(&mut shown, view(rows, draft));
+        let mut next = |rows, draft| news(&mut shown, view(rows, draft), true);
         assert_eq!(next(vec![row(1, "One"), row(2, "Two **is**")], ""), json!({}));
         let grown = next(vec![row(1, "One"), row(2, "Two **is** more")], "");
         assert_eq!((&grown["rows"]["from"], &grown["rows"]["gone"]), (&json!(1), &json!(1)));

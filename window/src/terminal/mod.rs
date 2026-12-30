@@ -549,7 +549,9 @@ pub fn began(nova: &Nova, thing: ThingId) -> Option<&str> {
 pub fn beside(nova: &mut Nova, command: String, plan: Option<&str>) -> ThingId {
     let to = nova.act(|d| {
         let side = d.tab().map(|it| it.at).and_then(|pane| d.new_beside(pane));
-        side.or_else(|| d.split(Side::Right)).unwrap_or_else(|| d.new_tab(Strip::Agent))
+        let to = side.or_else(|| d.split(Side::Right)).unwrap_or_else(|| d.new_tab(Strip::Agent));
+        d.stays_here(to);
+        to
     });
     match plan {
         Some(name) => named(nova, to, Some(command), name),
@@ -563,6 +565,7 @@ pub fn under(nova: &mut Nova, command: String, name: &str) -> ThingId {
     let to = nova.act(|d| {
         d.under_all(|d| {
             let to = d.new_tab(Strip::Agent);
+            d.stays_here(to);
             d.start(to, Kind::Terminal { shell: shell() }, name);
             to
         })

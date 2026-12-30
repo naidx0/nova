@@ -2079,7 +2079,7 @@ impl Pipelines {
 	/// variants, without delaying startup. Notifies windows as each effect
 	/// lands so any frame that skipped an effect redraws at once.
 	#[cfg(native)]
-	pub(crate) fn warm_rest(&self, device: &gpu::Device) {
+	pub(crate) fn warm_rest(&self, device: &gpu::Device, msaa: bool) {
 		let _span = tracing::debug_span!("warm_rest").entered();
 		let pipes = self;
 		#[cfg(windows)]
@@ -2133,8 +2133,13 @@ impl Pipelines {
 		tasks.push(Task::Turbulence);
 		#[cfg(all(windows, feature = "custom-gpu"))]
 		tasks.push(Task::Nodes);
+		// Nova: not where nobody will ask for it ([`crate::GpuOptions::never_msaa`]).
 		#[cfg(windows)]
-		tasks.push(Task::Msaa);
+		if msaa {
+			tasks.push(Task::Msaa);
+		}
+		#[cfg(not(windows))]
+		let _ = msaa;
 		stencil_thread::fan_out(stencil_thread::Qos::User, tasks, |task| match task {
 			Task::Glass => {
 				pipes.glass(device);
@@ -6126,6 +6131,55 @@ mod tests {
 			[255, 0, 0, 255],
 			"BGRA blue custom paint output shows once phase 2 finishes"
 		);
+	}
+
+	/// Nova: a frame of one red square, as a window draws its first.
+	#[cfg(windows)]
+	fn nova_frame(gpu: &Gpu, renderer: &mut Renderer) {
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		let red = Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0));
+		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &red);
+		let target = renderer.offscreen_target(&gpu.device, [8, 8], Format::Bgra8);
+		let placement =
+			Placement { size: [8, 8], origin: None, format: Format::Bgra8, opaque: None };
+		let clear = Rgba::TRANSPARENT;
+		renderer.draw_frame(
+			gpu,
+			placement,
+			&scene,
+			&mut NoGlyphs,
+			1.0,
+			clear,
+			Compose::Present,
+			Encoding::Here,
+		);
+		let drawn = renderer.drawn.take().unwrap();
+		renderer.submit_frame(gpu, &target, drawn, None, None);
+		renderer.end_window_frame();
+		assert_eq!(gpu.device.read_texture(&target, [4, 4, 1, 1]), [0, 0, 255, 255]);
+	}
+
+	/// Nova: they were half of phase 2, at every start, and nothing drew with
+	/// them. Who asks for MSAA after all still gets it.
+	#[cfg(windows)]
+	#[test]
+	fn nova_msaa_is_built_only_for_who_asks() {
+		let gpu = Gpu::with_options(crate::GpuOptions { never_msaa: true, ..Default::default() })
+			.unwrap();
+		if gpu.api() != gpu::Api::Direct3D11 || supported_samples(&gpu, 8) == 1 {
+			return;
+		}
+		gpu.warm();
+		gpu.warm_background();
+		let mut renderer = Renderer::new(&gpu);
+		let warm = Arc::clone(&renderer.sh.pipes.warm);
+		assert!(warm.glass.get().is_some() && !renderer.sh.pipes.warming());
+		let many = warm.rasters.lock().keys().filter(|(_, samples)| *samples > 1).count();
+		assert_eq!(many, 0, "pipelines that nobody draws with");
+		let on = RenderOptions { msaa: 8, ..RenderOptions::default() };
+		renderer.set_options(&gpu, &on);
+		assert!(renderer.samples() > 1, "whoever asks gets none");
+		nova_frame(&gpu, &mut renderer);
 	}
 
 	/// Metal's warm-up leaves liquid glass, the filter graph and noise to

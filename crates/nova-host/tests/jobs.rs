@@ -121,7 +121,7 @@ impl Place {
     }
 
     async fn settle(&mut self, id: ThingId, settled: bool) {
-        self.w.ok(Act::Settle { id, settled }).await;
+        self.w.ok(Act::Settle { id, settled, at: None }).await;
     }
 }
 
@@ -223,6 +223,46 @@ async fn nothing_stops_before_its_agent_and_its_helpers_are_done() {
     std::fs::write(p.folder.path().join("go"), "").unwrap();
     p.w.until("then it stops", |_| !till.open()).await;
     assert!(p.w.thing(one).settled, "what its helper brought did not bring it back");
+}
+
+/// The order of the settled is that of the presses. The press says when it was, and what a helper brings later moves nothing.
+#[tokio::test]
+async fn a_settled_session_keeps_the_time_of_the_press_when_its_helper_ends() {
+    let mut p = Place::new().await;
+    let one = p.session("Till").await;
+    p.w.say(one, "tool start {\"name\": \"Hand\", \"words\": \"hold\"}").await;
+    p.w.until("a helper", |w| w.things.values().any(|it| it.name == "Hand" && matches!(it.mark, Mark::Working { .. })))
+        .await;
+    p.w.until("its turn is over", |w| w.ends(one).len() == 1).await;
+    // By the clock of a window that is minutes behind. As it comes over the wire.
+    let at = p.w.thing(one).made - 300_000;
+    let press = |at| serde_json::json!({"settle": {"id": one, "settled": true, "at": at}});
+    p.w.ok(serde_json::from_value(press(at)).unwrap()).await;
+    assert_eq!(p.w.thing(one).settled_at, Some(at));
+    p.w.ok(serde_json::from_value(press(at + 1)).unwrap()).await;
+    assert_eq!(p.w.thing(one).settled_at, Some(at), "it was settled already");
+    std::fs::write(p.folder.path().join("go"), "").unwrap();
+    p.w.until("it heard what its helper brought", |w| w.ends(one).len() == 2 && !w.busy(one)).await;
+    assert!(p.w.thing(one).settled);
+    assert_eq!(p.w.thing(one).settled_at, Some(at));
+}
+
+/// Computers differ by minutes, and by hours where somebody set the clock by hand. More than a day ahead is no time.
+#[tokio::test]
+async fn a_press_from_a_clock_that_is_far_ahead_gets_the_time_of_the_engine() {
+    let mut p = Place::new().await;
+    let one = p.session("Till").await;
+    p.w.say(one, "say Fine.").await;
+    p.w.until("its turn is over", |w| w.ends(one).len() == 1 && !w.busy(one)).await;
+    let hour = 3_600_000;
+    let now = p.w.thing(one).touched;
+    let press = |settled, at: i64| serde_json::json!({"settle": {"id": one, "settled": settled, "at": at}});
+    p.w.ok(serde_json::from_value(press(true, now + 5 * hour)).unwrap()).await;
+    assert_eq!(p.w.thing(one).settled_at, Some(now + 5 * hour), "hours are taken as they are");
+    p.w.ok(serde_json::from_value(press(false, now)).unwrap()).await;
+    p.w.ok(serde_json::from_value(press(true, now + 365 * 24 * hour)).unwrap()).await;
+    let at = p.w.thing(one).settled_at.unwrap();
+    assert!((now..now + hour).contains(&at), "{} days ahead", (at - now) / (24 * hour));
 }
 
 #[tokio::test]
@@ -337,7 +377,7 @@ async fn a_server_that_stops_on_a_full_disk_comes_back_with_undo() {
             let all = std::fs::metadata(&pad).unwrap().len();
             std::fs::File::options().write(true).open(&pad).unwrap().set_len(all - (left << 10)).unwrap();
         }
-        let put = p.w.act(Act::Settle { id: one, settled: true }).await;
+        let put = p.w.act(Act::Settle { id: one, settled: true, at: None }).await;
         if left.is_none() {
             crate::disk::fill(&pad);
         }
@@ -522,6 +562,24 @@ async fn a_late_exit_of_a_stopped_or_deleted_terminal_sends_nothing() {
         let exits = p.w.all(one).filter(|it| matches!(&it.body, Body::Said(s) if s.text.contains("exit code 0")));
         assert_eq!(exits.count(), 1);
     }
+}
+
+/// The session waits for what it opened there, so Stop in that session ends it.
+#[tokio::test]
+async fn stop_at_rest_ends_what_runs_in_a_terminal_for_it() {
+    let mut p = Place::new().await;
+    let one = p.session("Test").await;
+    let command = if cfg!(windows) { "$ ping -n 60 127.0.0.1" } else { "$ sleep 60" };
+    let ask = serde_json::json!({"what": command, "wake": true});
+    p.w.say(one, &format!("tool open {ask}")).await;
+    p.w.ended(one, 1).await;
+    p.w.until("it waits", |w| w.thing(one).fares(0) == Fares::Waits).await;
+    let terminal =
+        p.w.things.values().find(|it| it.from == Some(one) && matches!(it.kind, Kind::Terminal { .. })).unwrap().id;
+    p.w.ok(Act::Stop { thing: one }).await;
+    p.w.until("stopped", |w| w.thing(terminal).line == "Nova stopped it.").await;
+    assert_ne!(p.w.thing(one).fares(0), Fares::Waits);
+    assert_eq!(p.w.all(one).filter(|it| matches!(it.body, Body::Said(_))).count(), 1, "nobody wakes it for that");
 }
 
 /// What runs is needed, however long nobody looked at it.

@@ -11,7 +11,7 @@ use crate::{
     words,
 };
 use nova_model::health::{self, First, Is};
-use nova_model::{Act, AgentInfo, Does, Kind, Ms, Pick, Retires, Thing, ThingId};
+use nova_model::{Act, AgentInfo, Does, Kind, ModelInfo, Ms, Pick, Retires, Thing, ThingId};
 
 /// The favourites are kept under this name.
 pub(crate) const STARS: &str = "stars.json";
@@ -93,6 +93,9 @@ pub struct Choosing {
     /// Where the keys are, when they moved.
     on: Option<InList>,
     pub chosen: Option<usize>,
+    /// The line that the chat had when the list opened, with the id that it is chosen by there: "default" can be a line of
+    /// another id.
+    own: Option<(usize, Option<String>)>,
     pub effort: usize,
     /// Each model's last setting, first from its latest thread, then from this comparison.
     pub(crate) compared: Vec<usize>,
@@ -157,6 +160,12 @@ pub(crate) fn first_of(agent: &AgentInfo) -> Pick {
     Pick { agent: agent.name.clone(), model: model.map(|m| m.id.clone()), effort }
 }
 
+/// With the id that its model has in the list of this agent.
+fn as_listed(agent: Option<&AgentInfo>, pick: &Pick) -> Pick {
+    let (all, own_first) = agent.map_or((&[][..], false), |it| (&it.models, it.can.own_first));
+    ModelInfo::as_listed(all, own_first, pick.clone())
+}
+
 impl Provider {
     pub fn named(&self) -> String {
         if self.whose.is_empty() { self.label.clone() } else { format!("{}, {}", self.label, self.whose) }
@@ -164,7 +173,7 @@ impl Provider {
 }
 
 impl InList {
-    fn model(self) -> Option<usize> {
+    pub fn model(self) -> Option<usize> {
         if let Self::Model(i) | Self::Last(i) = self { Some(i) } else { None }
     }
 }
@@ -369,7 +378,8 @@ impl Choosing {
     fn pick(&self) -> Option<Pick> {
         let model = &self.all[self.chosen?];
         let effort = model.efforts.get(self.effort).cloned();
-        Some(Pick { agent: model.agent.clone(), model: model.id.clone(), effort })
+        let own = self.own.as_ref().filter(|it| Some(it.0) == self.chosen).map(|it| &it.1);
+        Some(Pick { agent: model.agent.clone(), model: own.unwrap_or(&model.id).clone(), effort })
     }
 }
 
@@ -379,13 +389,17 @@ pub(crate) fn offered(all: &[AgentInfo], pick: &Pick) -> bool {
         it.name == pick.agent
             && it.version.is_some()
             && it.signed_in != Some(false)
-            && pick.model.as_ref().is_none_or(|id| {
-                it.models.iter().any(|m| &m.id == id && pick.effort.as_ref().is_none_or(|e| m.efforts.contains(e)))
+            && as_listed(Some(it), pick).model.is_none_or(|id| {
+                it.models
+                    .iter()
+                    .find(|m| m.id == id)
+                    .is_some_and(|m| pick.effort.as_ref().is_none_or(|e| m.efforts.contains(e)))
             })
     })
 }
 
 impl Desk {
+    /// What the person's new sessions begin with, once there is one.
     pub(crate) fn last_pick(&self, h: usize) -> Option<&Pick> {
         self.taste.picks.get(&self.hosts.get(h)?.id?).filter(|it| nova_model::gone(&it.agent).is_none())
     }
@@ -396,12 +410,25 @@ impl Desk {
         self.stale = true;
     }
 
+    /// The first one on a computer is the person's own, until they say another. True: it was the first.
+    pub(crate) fn first_pick(&mut self, h: usize, pick: &Pick) -> bool {
+        let first = self.last_pick(h).is_none();
+        if first {
+            self.remember_pick(h, pick);
+        }
+        first
+    }
+
     /// Who would answer the next message here.
     pub fn pick_of(&self, thing: ThingId) -> Option<Pick> {
         let own = self.slips.get(&thing.0).and_then(|s| s.pick.as_ref());
         let usual = || if let Kind::Thread { pick } = &self.thing(thing)?.kind { pick.as_ref() } else { None };
-        let h = self.host_for(thing);
-        if let Some(pick) = own.or_else(usual).or_else(|| self.last_pick(h)) {
+        own.or_else(usual).cloned().or_else(|| self.pick_for_new(self.host_for(thing)))
+    }
+
+    /// Who answers in a new session on this computer.
+    fn pick_for_new(&self, h: usize) -> Option<Pick> {
+        if let Some(pick) = self.last_pick(h) {
             return Some(pick.clone());
         }
         // The first in their order that can answer, else one that is only signed out, or any.
@@ -413,7 +440,34 @@ impl Desk {
         }))
     }
 
-    /// New sessions begin with this agent from now on, until another model is chosen in one.
+    /// With the id that its model has in the list of this computer.
+    pub(crate) fn as_listed(&self, h: usize, pick: &Pick) -> Pick {
+        let agent = self.hosts.get(h).and_then(|it| it.agents.iter().find(|it| it.name == pick.agent));
+        as_listed(agent, pick)
+    }
+
+    /// The model in the open list, when new sessions begin with another one or with another effort.
+    pub fn for_new(&self) -> Option<Pick> {
+        let c = self.choosing.as_ref().filter(|c| !c.waits)?;
+        let h = self.host_for(c.thing);
+        let mut own = self.pick_for_new(h).map(|it| self.as_listed(h, &it));
+        // Without an effort it has the one that its program takes.
+        if let (Some(own), Some(m)) = (&mut own, c.chosen.map(|i| &c.all[i]))
+            && own.effort.is_none()
+        {
+            own.effort = m.efforts.get(m.usual).cloned();
+        }
+        c.pick().filter(|it| own != Some(self.as_listed(h, it)))
+    }
+
+    /// And from now on they begin with it.
+    pub fn use_for_new(&mut self) {
+        let Some((thing, pick)) = self.choosing.as_ref().map(|c| c.thing).zip(self.for_new()) else { return };
+        self.remember_pick(self.host_for(thing), &pick);
+        [Show::Models, Show::Control, Show::Tabs].into_iter().for_each(|it| self.show(it));
+    }
+
+    /// New sessions begin with this agent from now on.
     pub fn begin_with(&mut self, at: usize, agent: &str) {
         let Some(it) = self.agents_at(at).and_then(|all| all.iter().find(|a| a.name == agent)) else { return };
         self.remember_pick(at, &first_of(it));
@@ -433,6 +487,11 @@ impl Desk {
     pub(crate) fn waits_for_agents(&self, h: usize) -> bool {
         let Some(host) = self.hosts.get(h) else { return false };
         !host.agents_known || self.last_pick(h).is_none() && matches!(health::first(&host.agents), First::Waits(_))
+    }
+
+    /// What its agents say now is still to come.
+    pub fn asks_agents(&self, h: usize) -> bool {
+        self.asked.values().any(|(at, asked)| *at == h && matches!(asked, crate::Asked::Agents))
     }
 
     /// When the first agent there is asked again that says nothing.
@@ -489,7 +548,9 @@ impl Desk {
             return (says.into(), String::new());
         };
         let (name, effort) = self.pick_name(thing, &pick);
-        let Some(real) = self.really(thing, &pick) else { return (name, effort) };
+        let Some(real) = self.really(thing, &self.as_listed(self.host_for(thing), &pick)) else {
+            return (name, effort);
+        };
         (self.model_called(thing, real), effort)
     }
 
@@ -510,6 +571,7 @@ impl Desk {
     /// The model and the effort of a pick, as the computer of this thread names them.
     pub fn pick_name(&self, thing: ThingId, pick: &Pick) -> (String, String) {
         let agent = self.agents_for(thing).iter().find(|a| a.name == pick.agent);
+        let pick = &as_listed(agent, pick);
         let model = agent.and_then(|a| a.models.iter().find(|m| Some(&m.id) == pick.model.as_ref()));
         let gone =
             || agent?.retires.iter().find(|it| Some(&it.model) == pick.model.as_ref()).map(|it| it.label.clone());
@@ -601,17 +663,21 @@ impl Desk {
     pub fn choose_model_of(&mut self, thing: ThingId, waits: bool) {
         let (all, h) = (self.offered_in(thing), self.host_for(thing));
         let own = self.edits(thing).filter(|_| waits).and_then(|(_, it)| it.pick.clone());
-        let pick = own.or_else(|| self.pick_of(thing));
+        let has = own.or_else(|| self.pick_of(thing));
+        let pick = has.as_ref().map(|it| self.as_listed(h, it));
         let is = |m: &Model| m.computer == h && pick.as_ref().is_some_and(|p| p.agent == m.agent && p.model == m.id);
         let near = all.iter().take_while(|m| m.computer == h).count();
         let real = || pick.as_ref().and_then(|p| Named::find(&all[..near], &p.agent, self.really(thing, p)?));
         let chosen = all.iter().position(is).or_else(real);
         let effort = pick.as_ref().and_then(|p| p.effort.as_ref());
         let step = |i: usize| all[i].efforts.iter().position(|e| Some(e) == effort);
-        let effort = chosen.and_then(step).unwrap_or(0);
+        // One that says no effort has that of its program.
+        let effort = chosen.and_then(|i| if effort.is_none() { Some(all[i].usual) } else { step(i) }).unwrap_or(0);
+        let own = chosen.filter(|i| is(&all[*i])).zip(has.map(|it| it.model));
         // The models of the threads that the person began, the last one first, in a tab or not.
         let of = |it: &'_ Thing| {
-            if let Kind::Thread { pick } = &it.kind { pick.clone().map(|pick| (it.touched, pick)) } else { None }
+            let Kind::Thread { pick } = &it.kind else { return None };
+            pick.as_ref().map(|pick| (it.touched, self.as_listed(h, pick)))
         };
         let mut picks: Vec<_> = self.things().filter(|it| it.from.is_none() && !it.inside).filter_map(of).collect();
         picks.sort_by_key(|it| std::cmp::Reverse(it.0));
@@ -643,6 +709,7 @@ impl Desk {
             asks,
             all,
             chosen,
+            own,
             effort,
             compared,
             used,

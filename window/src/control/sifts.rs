@@ -1,16 +1,16 @@
-//! What one lets through of the Inbox: the button with all that there is to choose, what is chosen as a line of chips, and the
+//! What one lets through of the Inbox: the sign with all that there is to choose, what is chosen beside it, and the
 //! tick that takes all of it. The engine looks for it and counts (`nova_model::brain::Sift`).
 
 use nova_desk::Desk;
-use nova_desk::table::{SPANS, Sifted, Span};
-use nova_model::brain::Which;
+use nova_desk::table::{Column, SPANS, Sifted, Span, TOGETHER};
+use nova_model::brain::{Feed, Which};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, ExitTransition, NodeId, ui};
 
-use super::{Mine, Page, change, table};
+use super::{Mine, Only, Page, bar, came, change, table, ways};
 use crate::float::Under;
 use crate::nova::Nova;
-use crate::press::press;
+use crate::press::{choice, in_groups, press};
 use crate::start::Icon;
 
 /// So many names stand in the menu. The others one finds by their letters.
@@ -89,6 +89,29 @@ pub fn turns(nova: &mut Nova, one: &One) {
     });
 }
 
+/// Several places at once, where there are more than two, or some are chosen already.
+fn sources(nova: &Nova, all: &[&Feed]) -> Vec<MenuItem> {
+    let on = &nova.desk.table().sift.feeds;
+    if all.len() < 3 && on.is_empty() {
+        return vec![];
+    }
+    let alone = nova.desk.came().look.feed.as_ref();
+    let line = |it: &&Feed| {
+        let key = it.key.clone();
+        let does = press(move |n: &mut Nova| {
+            // The one that showed alone is among them.
+            if let Some(alone) = n.desk.came().look.feed.clone() {
+                came::looks(n, |it| it.worth = false);
+                n.act(|d| d.make_table(|it| it.sift.feeds = vec![alone]));
+            }
+            turns(n, &One::Feed(key.clone()));
+        });
+        let on = on.contains(&it.key) || alone == Some(&it.key);
+        MenuItem::new(it.name.clone()).checked(on).on_click(move |doc| does.now(doc))
+    };
+    all.iter().map(line).collect()
+}
+
 /// Everything comes through again.
 pub fn clears(nova: &mut Nova) {
     change(nova, |page, d| {
@@ -97,9 +120,8 @@ pub fn clears(nova: &mut Nova) {
     });
 }
 
-pub fn button(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    let some = !nova.desk.table().sift.is_empty();
-    ui!(retain doc, at => <button id={BUTTON} class="act bare mail-by" class:on={some} title="Filter" aria-label="Filter" aria-haspopup="menu" on:click={press(menu)}><i:{Icon::Filter}/><span class="fades">"Filter"</span></button>)
+pub fn button(doc: &mut Document, at: NodeId) -> NodeId {
+    bar::drop_down(doc, at, BUTTON, "Filter", None, menu)
 }
 
 fn line(name: String, on: bool, many: u32, one: One) -> MenuItem {
@@ -123,6 +145,21 @@ fn menu(nova: &mut Nova) {
         nova.see::<Mine>().0.borrow_mut().wants_filters = true;
         return nova.act(Desk::count_came);
     }
+    let page = nova.see::<Mine>().0.borrow();
+    let (parts, lets) = (ways::items(nova, &page), page.only != Some(Only::Works));
+    drop(page);
+    let (now, lets) = (nova.desk.table().together, if lets { items(nova) } else { vec![] });
+    let group = |(it, name)| choice(name, it == now, move |n: &mut Nova| n.act(|d| d.make_table(|t| t.together = it)));
+    let stands = vec![
+        MenuItem::submenu("Group by", TOGETHER.map(group).into()),
+        MenuItem::submenu("Sort by", table::sorting(nova)),
+    ];
+    let all = in_groups([parts, lets, stands].map(|it| it.into_iter().map(Some).collect()));
+    nova.menu(Under::Node(BUTTON.into()), "Filter", all);
+}
+
+/// Everything that there is to choose from.
+fn items(nova: &Nova) -> Vec<MenuItem> {
     let (d, sift) = (&nova.desk, nova.desk.table().sift.clone());
     let sifts = d.came().stream().and_then(|it| it.sifts.clone()).unwrap_or_default();
     // What is chosen stands there also when nothing of it is left, so that it can be taken away.
@@ -132,8 +169,6 @@ fn menu(nova: &mut Nova) {
     };
     let from = with(&sifts.who, &sift.who).into_iter().take(NAMES.max(sift.who.len()));
     let from: Vec<_> = from.map(|(it, n)| line(it.clone(), sift.who.contains(&it), n, One::Who(it))).collect();
-    let feeds = with(&sifts.feeds, &sift.feeds).into_iter();
-    let feeds: Vec<_> = feeds.map(|(it, n)| line(feed(d, &it), sift.feeds.contains(&it), n, One::Feed(it))).collect();
     let when = SPANS.iter().zip(sifts.days.iter().copied());
     let when = when.filter(|(it, n)| *n > 0 || sift.since == Some(it.0));
     let when: Vec<_> = when.map(|(it, n)| line(it.1.into(), sift.since == Some(it.0), n, One::Since(it.0))).collect();
@@ -143,10 +178,12 @@ fn menu(nova: &mut Nova) {
     let many = |all: &[(String, u32)], it: &str| all.iter().find(|one| one.0 == it).map_or(0, |one| one.1);
     let people =
         sift.not_who.iter().map(|it| line(it.clone(), true, many(&sifts.not_who, it), One::NotWho(it.clone())));
-    let places =
+    let not =
         sift.not_feeds.iter().map(|it| line(feed(d, it), true, many(&sifts.not_feeds, it), One::NotFeed(it.clone())));
-    let hidden: Vec<_> = people.chain(places).collect();
-    let mut all: Vec<_> = [("From", from), ("Source", feeds), ("When", when), ("Computer", on), ("Hidden", hidden)]
+    let hidden: Vec<_> = people.chain(not).collect();
+    let places = sources(nova, &ways::sources(nova));
+    let whom = table::called(d, Column::From);
+    let mut all: Vec<_> = [(whom, from), ("Source", places), ("When", when), ("Computer", on), ("Hidden", hidden)]
         .into_iter()
         .filter(|it| !it.1.is_empty())
         .map(|(name, all)| MenuItem::submenu(name, all))
@@ -154,19 +191,21 @@ fn menu(nova: &mut Nova) {
     if sifts.unread > 0 || sift.unread {
         all.push(line("Unread".into(), sift.unread, sifts.unread, One::Unread));
     }
-    if all.is_empty() {
-        all.push(MenuItem::section("Nothing to choose from yet"));
-    }
-    nova.menu(Under::Node(BUTTON.into()), "Filter", all);
+    all
 }
 
-/// What is chosen, each with its way out. Without a filter there is no line.
+/// What shows alone and what is chosen, each with its way out.
 pub fn chips(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let all = chosen(&nova.desk.table().sift);
     // When nothing fits, the way out stands under the sentence that says so.
     let (many, some) = (all.len(), table::lines(&nova.desk, page).many() > 0);
-    ui!(retain doc, at => <div>if many > 0 {
+    let apart = ways::apart(nova, page);
+    ui!(retain doc, at => <div>if many > 0 || apart.is_some() {
         <div class="sifts" role="group" aria-label="Filters">
+            for (name, only, which) in apart, key = name {
+                <button class="act sift" data-does="whole" title="Back to the whole Inbox" aria-label={format!("{name}, back to the whole Inbox")} exit={ExitTransition::class("bye")}
+                    on:click={press(move |n| came::part(n, only, which))}><span class="fades">{name}</span><i:{Icon::X12}/></button>
+            }
             for one in all.iter(), key = one.clone() {
                 <button class="act sift" data-does="unsift" title="Take this filter away" aria-label={format!("{}, take this filter away", one.says(&nova.desk))} exit={ExitTransition::class("bye")}
                     on:click={{ let one = one.clone(); press(move |n| turns(n, &one)) }}><span class="fades">{one.says(&nova.desk)}</span><i:{Icon::X12}/></button>

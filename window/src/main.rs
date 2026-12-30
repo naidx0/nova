@@ -120,6 +120,8 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     // SAFETY: nothing else runs yet.
     unsafe { nova_first::heard() };
+    // SAFETY: as above.
+    unsafe { lost::heard() };
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // Another program at the door of the engine, or the person in a terminal. No window comes of it.
     if args.first().is_some_and(|it| nova_call::is_call(it)) {

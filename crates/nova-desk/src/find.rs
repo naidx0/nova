@@ -1,6 +1,6 @@
 //! One search over all that this window knows and every computer that is here, and what a press on a link does.
 
-use crate::{Asked, Command, Desk, Over, Reach, Show, View, words};
+use crate::{Asked, Command, Desk, FAR, Out, Over, PAGE, Reach, Show, View, words};
 use nova_model::{Found, Get, ItemId, Kind, Profile, Thing, ThingId, files, tools};
 use std::{
     cmp::Reverse,
@@ -26,12 +26,18 @@ pub(crate) enum Seek {
     Item(ItemId),
     /// The message that this line quotes.
     Wish(ItemId),
+    /// A message between sessions, by the name that it has on both sides.
+    Said(ItemId),
+    /// The same item as `Item`, and seen whole.
+    Open(ItemId),
 }
 
 pub(crate) struct Place {
     thing: ThingId,
     item: Option<ItemId>,
     around: Option<String>,
+    /// It was settled when it was found.
+    settled: bool,
 }
 
 /// A thread, page or terminal that has the words.
@@ -57,7 +63,8 @@ impl Desk {
         }
     }
 
-    /// Best first: what has the words in its name, then in that of its project, then in its last line, then anywhere in it.
+    /// Best first: what has the words in its name, then in that of its project, then in its last line, then anywhere in it. What is
+    /// settled comes behind all of these, in the same order.
     pub fn hits(&self) -> impl Iterator<Item = Hit<'_>> {
         self.hits.iter().filter_map(|place| {
             let (it, h) = (self.thing(place.thing)?, self.host_of(place.thing.0)?);
@@ -104,15 +111,14 @@ impl Desk {
         };
         let mut known: Vec<_> = self.things().filter(|_| !parts.is_empty()).collect();
         // For the same words each stays where it stands: somebody reads the list, or aims at a line of it.
-        let stood: HashMap<_, _> = self.hits.iter().enumerate().map(|(at, it)| (it.thing, at)).collect();
-        known.sort_unstable_by_key(|t| (stood.get(&t.id).map_or(MOST, |at| *at), Reverse(t.touched), t.id));
+        let stood: HashMap<_, _> = self.hits.iter().enumerate().map(|(at, it)| (it.thing, (at, it.settled))).collect();
+        known.sort_unstable_by_key(|t| (stood.get(&t.id).map_or(MOST, |it| it.0), Reverse(t.touched), t.id));
         let (named, rest): (Vec<_>, Vec<_>) = known.into_iter().partition(|t| has(&t.name));
         let (inside, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|t| has(self.folder_of(t)));
         let said = rest.into_iter().filter(|t| has(&t.line));
         // Who is found by its project says so: nothing else in the line has the words.
-        let inside =
-            inside.into_iter().map(|t| Place { thing: t.id, item: None, around: Some(self.folder_of(t).into()) });
-        let of = |t: &Thing| Place { thing: t.id, item: None, around: None };
+        let inside = inside.into_iter().map(|t| (t.id, None, Some(self.folder_of(t).to_owned())));
+        let of = |t: &Thing| (t.id, None, None);
         let known = named.into_iter().map(of).chain(inside).chain(said.map(of));
         // What was found for the beginning of a word stands until the rest is looked for, if one can see that it fits.
         let begins = |l: &&Looked| !l.text.is_empty() && self.finds.starts_with(&l.text);
@@ -122,10 +128,19 @@ impl Desk {
             found.flat_map(|l| l.found.iter().enumerate().filter(move |(_, f)| fits(l, f))).collect();
         // The best of each computer, then the second best.
         found.sort_by_key(|(at, _)| *at);
-        let place = |f: &Found| Place { thing: f.thing, item: f.item, around: Some(f.around.clone()) };
+        let place = |f: &Found| (f.thing, f.item, Some(f.around.clone()));
         let mut seen = HashSet::new();
         let all = known.chain(found.into_iter().map(|(_, f)| place(f)));
-        self.hits = all.filter(|p| self.thing(p.thing).is_some() && seen.insert(p.thing)).take(MOST).collect();
+        let mut all: Vec<_> = all
+            .filter_map(|(thing, item, around)| {
+                let it = self.thing(thing).filter(|_| seen.insert(thing))?;
+                let now = || it.settled || self.settled_with(it).is_some();
+                Some(Place { thing, item, around, settled: stood.get(&thing).map_or_else(now, |it| it.1) })
+            })
+            .collect();
+        all.sort_by_key(|it| it.settled);
+        all.truncate(MOST);
+        self.hits = all;
         self.show(Show::Found);
     }
 
@@ -143,29 +158,58 @@ impl Desk {
     /// Opens a thread at this item. When the row is there, `Show::At` says which one it is.
     pub fn go_to(&mut self, thing: ThingId, item: Option<ItemId>) {
         self.visit(View::Thing(thing));
-        self.seek = item.map(|item| (thing, Seek::Item(item)));
+        self.seek = item.map(|item| (thing, Seek::Item(item), PAGE));
+    }
+
+    /// The same for a message between sessions, by the name that it has on both sides. It is not looked for further up.
+    pub(crate) fn go_to_said(&mut self, thing: ThingId, said: Option<ItemId>) {
+        self.visit(View::Thing(thing));
+        self.seek = said.map(|said| (thing, Seek::Said(said), PAGE));
+    }
+
+    /// There it is seen whole, also when another row says it.
+    pub(crate) fn go_to_open(&mut self, thing: ThingId, item: Option<ItemId>) {
+        self.visit(View::Thing(thing));
+        self.seek = item.map(|item| (thing, Seek::Open(item), PAGE));
     }
 
     /// To the person's own message that this line of Nova's talk quotes.
     pub fn go_to_wish(&mut self, thing: ThingId, quote: ItemId) {
         self.visit(View::Thing(thing));
-        self.seek = Some((thing, Seek::Wish(quote)));
+        self.seek = Some((thing, Seek::Wish(quote), PAGE));
     }
 
     /// One step nearer to the item the person wants to see.
     pub(crate) fn step_to(&mut self) {
-        let Some((thing, seek)) = self.seek else { return };
+        let Some((thing, seek, count)) = self.seek else { return };
+        // Its row can be a new one then, and is told before anybody goes there.
+        if let Seek::Open(item) = seek
+            && let Some(chat) = self.chats.iter_mut().find(|it| it.thing == thing && it.loaded() && !it.coming())
+            && let Some(row) = chat.opens(item)
+        {
+            chat.unfold(row);
+            let splices = chat.splices();
+            self.outs.extend(splices.into_iter().map(|splice| Out::Show(Show::Rows { thing, splice })));
+        }
         let gone = self.front() != View::Thing(thing);
         let Some(chat) = self.chat(thing).filter(|c| !gone && c.loaded() && !c.coming()) else {
             self.seek = self.seek.filter(|_| !gone);
             return;
         };
         let (item, session) = match seek {
-            Seek::Item(item) => (Some(item), None),
+            Seek::Item(item) | Seek::Open(item) => (Some(item), None),
+            Seek::Said(said) => (chat.said_as(said), None),
             Seek::Wish(quote) => chat.quoted(quote).unwrap_or_default(),
         };
         match item.and_then(|item| chat.row_of(item)) {
-            None if chat.older() => return self.scrolled_up(thing),
+            None if matches!(seek, Seek::Said(_)) => {}
+            None if chat.older() => {
+                // Most are near. One that is not in the first page is far, and each page costs the way there and back.
+                if self.ask_older(thing, count) {
+                    self.seek = Some((thing, seek, FAR));
+                }
+                return;
+            }
             Some(row) => self.show(Show::At { thing, row }),
             // It quotes no message, only what the work was called.
             None => session.into_iter().for_each(|it| self.go(View::Thing(it))),

@@ -1,8 +1,11 @@
 //! The signs as pictures, for a system that plays them by itself. The same arithmetic as when we paint them.
 
+use std::collections::HashMap;
+use std::f64::consts::TAU;
+
 use stencil_ui::color::Rgba;
 
-use super::cells::{self, STAYS, blunt};
+use super::cells::{self, STEP, blunt, next_of_comb};
 use super::gleam::HALF;
 use super::letters::Letters;
 use super::small::{Bit, dots};
@@ -17,54 +20,82 @@ pub enum Plays {
     Dots,
 }
 
+/// How much of each dot a cell covers that lies there, is so large and so turned. For one place alone. Many pictures of a round
+/// differ only in their light, and what costs time is the edges: without this a Mac was at the Comb for 295 ms.
+pub type Covers = HashMap<[i64; 4], Vec<f64>>;
+
 /// In a second, as when we paint them.
 const RATE: f64 = 30.0;
 
 impl Plays {
-    /// How many pictures until it is where it began, and how long each stays.
-    pub fn round(self) -> (usize, f64) {
+    /// When each of its pictures comes, in seconds, and last when it is where it began.
+    pub fn times(self) -> Vec<f64> {
         let seconds = match self {
-            Plays::Ring => return (6, STAYS / 1000.0),
+            // One picture lasts for each rest: 115 for a round, and not 270.
+            Plays::Ring => {
+                let turns = 6.0 * STEP;
+                let next = |at: &f64| Some(next_of_comb(*at, 1.0 / RATE)).filter(|it| *it < turns);
+                return std::iter::successors(Some(0.0), next).chain([turns]).collect();
+            }
             Plays::Cells(Shape::Think) => 0.9,
             Plays::Cells(Shape::Read) | Plays::Dots => 4.0 / 3.0,
             Plays::Cells(Shape::Write) => 2.0,
             // Two rounds, for a whole number of pictures.
             Plays::Cells(Shape::Run | Shape::Helpers) => 1.5,
         };
-        ((seconds * RATE).round() as usize, 1.0 / RATE)
+        (0..=(seconds * RATE).round() as usize).map(|n| n as f64 / RATE).collect()
     }
 
-    /// Picture `n` of it in a square of so many dots, `inside` of a whole number of them.
-    pub fn still(self, n: usize, size: f64, inside: [f64; 2], [wide, high]: [usize; 2], ink: Rgba) -> Vec<u8> {
-        let t = n as f64 / RATE;
-        let bits: Vec<Bit> = match self {
-            Plays::Cells(does) => cells::cells(does, t).into(),
-            Plays::Ring => cells::ring(n as i64).into(),
-            Plays::Dots => dots(t, 1.0).collect(),
+    /// How it looks at this second, in a square of so many dots, `inside` of a whole number of them.
+    pub fn still(
+        self,
+        t: f64,
+        size: f64,
+        inside: [f64; 2],
+        room: [usize; 2],
+        ink: Rgba,
+        known: &mut Covers,
+    ) -> Vec<u8> {
+        let bits: Vec<(Bit, f64)> = match self {
+            Plays::Cells(does) => cells::cells(does, t).map(|it| (it, 0.0)).into(),
+            Plays::Ring => cells::comb(t).into(),
+            Plays::Dots => dots(t, 1.0).map(|it| (it, 0.0)).collect(),
         };
-        let mut all = vec![0.0; wide * high];
-        for ([x, y], half, light) in bits {
-            let (x, y, half) = (inside[0] + x * size, inside[1] + y * size, half * size);
-            let edge = matches!(self, Plays::Cells(_)).then(|| blunt([x, y], half));
-            let near = |at: f64, most: usize| {
-                let [from, to] = [at - half - 1.0, at + half + 1.0].map(|it| it.clamp(0.0, most as f64) as usize);
-                from..(to + 1).min(most)
-            };
-            for (row, column) in near(y, high).flat_map(|row| near(x, wide).map(move |column| (row, column))) {
-                let covers = match &edge {
-                    // As the kit draws a round one: by how far it is to its edge.
-                    None => {
-                        let from = (column as f64 + 0.5 - x).hypot(row as f64 + 0.5 - y);
-                        (half - from + 0.5).clamp(0.0, 1.0)
-                    }
-                    Some(edge) => in_cell(edge, [x, y], half, [column, row]),
-                };
-                let under = &mut all[row * wide + column];
-                *under += covers * light * (1.0 - *under);
+        let mut all = vec![0.0; room[0] * room[1]];
+        for (([x, y], half, light), turn) in bits {
+            // After a sixth a cell looks as before.
+            let is = |it: f64| (it * 1e6).round() as i64;
+            let key = [is(x), is(y), is(half), is(turn / TAU * 6.0).rem_euclid(1_000_000)];
+            let covers = known.entry(key).or_insert_with(|| {
+                let (at, half) = ([inside[0] + x * size, inside[1] + y * size], half * size);
+                bit(at, half, (self != Plays::Dots).then(|| blunt(at, half, turn)), room)
+            });
+            for (under, covers) in all.iter_mut().zip(covers) {
+                *under += *covers * light * (1.0 - *under);
             }
         }
         all.into_iter().flat_map(|part| dot(ink, part)).collect()
     }
+}
+
+/// How much of each dot of the room lies in it. Without an edge it is round.
+fn bit([x, y]: [f64; 2], half: f64, edge: Option<[[f64; 2]; 12]>, [wide, high]: [usize; 2]) -> Vec<f64> {
+    let mut all = vec![0.0; wide * high];
+    let near = |at: f64, most: usize| {
+        let [from, to] = [at - half - 1.0, at + half + 1.0].map(|it| it.clamp(0.0, most as f64) as usize);
+        from..(to + 1).min(most)
+    };
+    for (row, column) in near(y, high).flat_map(|row| near(x, wide).map(move |column| (row, column))) {
+        all[row * wide + column] = match &edge {
+            // As the kit draws a round one: by how far it is to its edge.
+            None => {
+                let from = (column as f64 + 0.5 - x).hypot(row as f64 + 0.5 - y);
+                (half - from + 0.5).clamp(0.0, 1.0)
+            }
+            Some(edge) => in_cell(edge, [x, y], half, [column, row]),
+        };
+    }
+    all
 }
 
 /// The light along the line of the box: as wide as in talk.css, with its stops.
@@ -99,7 +130,7 @@ pub fn whole(at: f64) -> f64 {
 /// light. `size`, `inside` and the rest are those of `Plays::still`.
 pub fn lit(size: f64, inside: [f64; 2], [wide, high]: [usize; 2], drawing: &Letters) -> Vec<u8> {
     let (middle, half) = (inside.map(|it| it + size / 2.0), HALF * size);
-    let edge = blunt(middle, half);
+    let edge = blunt(middle, half, 0.0);
     let of = &drawing.still;
     let covered = |column: usize, row: usize| {
         let [x, y] = [column as f64 - whole(inside[0]) - drawing.at[0], row as f64 - whole(inside[1]) - drawing.at[1]];

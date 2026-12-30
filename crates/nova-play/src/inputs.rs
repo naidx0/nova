@@ -8,7 +8,7 @@ use crate::{
     storefront::Shop,
     tab,
     wire::{Receipt, Wire},
-    world::{GUEST, PHONE, World},
+    world::{GUEST, PHONE, Player, World},
 };
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
@@ -45,9 +45,9 @@ pub fn deck(seed: u64, shift: usize) -> Vec<Step> {
                 | PhoneChoose | PhonePicks | PhoneStop | PhonePlan | PhoneOlder | PhoneRoutine | PhonePause
                 | PhoneName | PhoneFold | PhoneMore | PhonePin | PhoneRename | PhoneGroup | PhoneSettle
                 | PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneNow | PhoneModels | PhoneOlderModels | PhoneModel
-                | PhoneEffort | PhoneProject | PhoneComputer | PhoneStopCall | PhonePrints | PhoneGoesOn
-                | PhoneLook | PhoneLetter | PhoneOlderLetters | InboxTurn | InboxPress | InboxReply | InboxTicked
-                | InboxUndo | InboxHalt => (PHONE, 0),
+                | PhoneEffort | PhoneForNew | PhoneProject | PhoneComputer | PhoneStopCall | PhonePrints
+                | PhoneGoesOn | PhoneLook | PhoneLetter | PhoneOlderLetters | InboxTurn | InboxPress | InboxReply
+                | InboxTicked | InboxUndo | InboxHalt | InboxSent | InboxOlder | InboxSettled => (PHONE, 0),
                 RoomName | PhoneRead | PhoneLeave => (GUEST, 0),
                 // The new account on the first host must not be needed for a switch on the second.
                 AccountUse => (2, 1),
@@ -190,6 +190,11 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let one = DoAccount::Remove { agent: "pretend".into(), account: "9".into() };
             return send(act(Act::Account(one)), missing);
         }
+        // Of an agent that nobody here has: there is no account to sign out of.
+        AccountSignsOut => {
+            let one = DoAccount::SignsOut { agent: "nobody".into() };
+            return send(act(Act::Account(one)), missing);
+        }
         // Only at that computer itself can one open it or give more. This link is of another device.
         DoorOpen => return send(act(Act::Door(DoDoor::Open(true))), ended),
         DoorLet => {
@@ -301,8 +306,9 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(get(Get::Shelve { on, name: "Studio".into(), pieces: vec![] }), None);
         }
         MailLook | MailTalk | MailWhole | MailPlace | MailCopy | MailTells | MailMoved | MailBack | MailUndo
-        | MailFacts | MailForget | MailTold | MailWorth | MailReads | MailNow | MailToNew | MailToSeen | MailToDone
-        | MailToLater | MailToTopic | MailFromMessages | MailFromOn | MailFromAgents | MailFromAsks => {
+        | MailFacts | MailForget | MailTold | MailUnlearn | MailGiven | MailWorth | MailReads | MailNow | MailToNew
+        | MailToSeen | MailToDone | MailToLater | MailToTopic | MailFromMessages | MailFromOn | MailFromAgents
+        | MailFromAsks => {
             // Of what is not there nothing is done, and nobody is told that it went wrong.
             let to = |does| AskBrain::Do { talks: vec![1], does, how: brain::How::default() };
             let from = |key: &str, does| AskBrain::Feed { key: key.into(), does };
@@ -319,6 +325,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 MailFacts => AskBrain::Facts,
                 MailForget => AskBrain::Forget(1),
                 MailTold => AskBrain::Told(1),
+                MailUnlearn => AskBrain::Unlearn(1),
+                MailGiven => AskBrain::Given(1),
                 MailWorth => AskBrain::Worth { talk: 1, worth: false, always: true },
                 MailReads => AskBrain::Reads(None),
                 MailNow => AskBrain::Now,
@@ -410,6 +418,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 to: "Receipt".into(),
                 words: name,
                 take: false,
+                model: None,
                 when: When::Next,
                 wait: false,
                 wake: false,
@@ -429,6 +438,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     alone: false,
                     copy: false,
                     part: None,
+                    computer: None,
+                    bring: false,
                 }),
                 ended,
             );
@@ -743,6 +754,25 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             }
             return Ok(Receipt::Window);
         }
+        // No letter lies in these shops. The place shows and goes again, and nothing in it may be taken for one.
+        InboxSent | InboxOlder | InboxSettled => {
+            let shows = |actor: &mut Player| actor.inbox.view(&actor.desk).is_some_and(|it| it["sent"].is_object());
+            let press = |actor: &mut Player, it| finger::press(actor, &it).is_some();
+            if !press(actor, json!({"action":"sent", "on":true})) || !shows(actor) {
+                return Err(issue("press", "what was sent does not show on the phone"));
+            }
+            if verb == InboxOlder && !press(actor, json!({"action":"older"})) {
+                return Err(issue("press", "the phone shows no more of what was sent"));
+            }
+            if verb == InboxSettled && press(actor, json!({"action":"settled", "talk":"1"})) {
+                return Err(issue("press", "the phone settled a letter that is not there"));
+            }
+            if !press(actor, json!({"action":"sent", "on":false})) || shows(actor) {
+                return Err(issue("press", "what was sent stays on the phone"));
+            }
+            actor.flush("")?;
+            return Ok(Receipt::Window);
+        }
         InboxTurn | InboxPress | InboxReply | InboxTicked | InboxUndo => {
             let here = finger::at(Need::Asks(thread()));
             let card = finger::cards(actor)?.into_iter().find(|it| it["at"] == here);
@@ -801,8 +831,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return Ok(Receipt::Window);
         }
         PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneNow | PhoneStopCall | PhonePrints | PhoneGoesOn
-        | PhoneModels | PhoneOlderModels | PhoneModel | PhoneEffort | PhoneProject | PhoneComputer | PhoneLook
-        | PhoneLetter | PhoneOlderLetters => {
+        | PhoneModels | PhoneOlderModels | PhoneModel | PhoneEffort | PhoneForNew | PhoneProject | PhoneComputer
+        | PhoneLook | PhoneLetter | PhoneOlderLetters => {
             let mut tap = |message: serde_json::Value| {
                 let done = tab::act(desk, &message.to_string());
                 done.then(|| tab::view(desk))
@@ -829,7 +859,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 let all = screen["rows"].as_array().into_iter().flatten();
                 all.into_iter().rev().find(|it| !it[key].is_null()).map(|it| it["id"].clone())
             };
-            if matches!(verb, PhoneModel | PhoneEffort | PhoneOlderModels) {
+            if matches!(verb, PhoneModel | PhoneEffort | PhoneForNew | PhoneOlderModels) {
                 screen = tap(json!({"action":"models", "thread":on}))?;
             }
             let gone = || issue("setup", format!("nothing for {verb:?} on the phone"));
@@ -890,6 +920,23 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 }
                 PhoneEffort => {
                     tap(json!({"action":"effort", "step":0}))?;
+                    None
+                }
+                PhoneForNew => {
+                    // Whichever new chats begin with now, one of the others is there to press.
+                    let rows = screen["choosing"]["rows"].as_array().into_iter().flatten();
+                    let others: Vec<_> = rows.filter(|it| it["n"].is_u64()).cloned().collect();
+                    let is = |screen: &serde_json::Value| !screen["choosing"]["for_new"].is_null();
+                    for it in others {
+                        if !is(&screen) {
+                            screen = tap(json!({"action":"model", "n":it["n"], "name":it["name"]}))?;
+                        }
+                    }
+                    let after = tap(json!({"action":"for_new"}))?;
+                    let next = tap(json!({"action":"new"}))?;
+                    if is(&after) || next["model"] != after["model"] {
+                        return Err(issue("press", format!("{} is mine, {} begins", after["model"], next["model"])));
+                    }
                     None
                 }
                 PhoneProject => {

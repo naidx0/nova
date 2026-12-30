@@ -225,7 +225,7 @@ impl Table {
 }
 
 /// Cells in quotes may hold the sign that parts them, a new line, and a quote written twice.
-fn cells(text: &str, parts: char) -> Vec<Vec<String>> {
+pub fn cells(text: &str, parts: char) -> Vec<Vec<String>> {
     let (mut rows, mut row, mut cell, mut quoted) = (vec![], vec![], String::new(), false);
     let mut letters = text.chars().peekable();
     while let Some(c) = letters.next() {

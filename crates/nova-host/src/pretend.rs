@@ -53,10 +53,10 @@
 //!
 //! Anything else is answered with a small show. The model `broken` cannot start, `lost` cannot open an old talk, and `slow`
 //! waits for a file `go` beside the log. A file `signed-out` or `absent` beside it makes it look that way; one signs in by
-//! taking the first away. With a file `cannot-steer` it hears nothing while it works, and with a file `leaves-out` it gives no words back. With a file `keeps` it keeps for good what it was told at its start, as an ACP agent does.
+//! taking the first away. With a file `models` it has those, one in a line. With a file `cannot-steer` it hears nothing while it works, and with a file `leaves-out` it gives no words back. With a file `keeps` it keeps for good what it was told at its start, as an ACP agent does.
 //!
 //! A file `agents.json` beside it lists more agents that are not real, as they look now: `[{"name", "label", "version",
-//! "signed_in", "sign_in", "newer", "program", "others", "says_who", "hangs", "talks", "models", "can", "holds"}]`. In `can` stands what it can do otherwise than this
+//! "signed_in", "sign_in", "newer", "program", "others", "says_who", "hangs", "talks", "status", "plan", "waits_unseen", "models", "can", "holds"}]`. In `can` stands what it can do otherwise than this
 //! one, by the names in `Can`, and with `"holds": false` it cannot be told to ask or only to read. Without a version it is not there. One that hangs answers once
 //! the file no longer says so. One that talks says who is signed in and its models only in a talk, and the log says
 //! `opens <name>` for each that was opened only to hear that. With `"accounts": false` it can have no further sign-in. Work they do as this one does.
@@ -225,7 +225,7 @@ fn made_up(file: &Path) -> Vec<Value> {
 }
 
 /// The pretend agent, and those that a test lists beside it.
-fn agents(folder: &Path) -> Vec<Arc<dyn Agent>> {
+pub fn agents(folder: &Path) -> Vec<Arc<dyn Agent>> {
     let (file, log) = (folder.join("agents.json"), folder.join("pretend.log"));
     let mut all: Vec<Arc<dyn Agent>> = vec![Arc::new(Pretend { log: log.clone() })];
     for name in made_up(&file).iter().filter_map(|it| it["name"].as_str()) {
@@ -267,6 +267,10 @@ impl Agent for MadeUp {
 
     fn keeps_to_the_folder(&self) -> bool {
         !made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["can"]["alone"] == false)
+    }
+
+    fn own_first(&self) -> bool {
+        made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["can"]["own_first"] == true)
     }
 
     fn tells_own(&self) -> bool {
@@ -327,7 +331,11 @@ impl Agent for MadeUp {
                 retires: serde_json::from_value(it["retires"].clone()).unwrap_or_default(),
                 ..is
             };
-            if it["talks"] == true { AgentInfo { signed_in: None, models: vec![], ..now } } else { now }
+            if it["talks"] == true {
+                AgentInfo { signed_in: it["status"].as_bool(), models: vec![], ..now }
+            } else {
+                now
+            }
         })
     }
 
@@ -336,8 +344,31 @@ impl Agent for MadeUp {
         let stays = |it: &Value| it["name"] == *self.name && it["can"]["signs_out"] == false;
         let leaves = !made_up(&self.file).iter().any(stays);
         let no_model = made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["no_model"] == true);
-        let sign_out = leaves.then(|| "echo Goodbye".into());
+        let own = made_up(&self.file).into_iter().find(|it| it["name"] == *self.name).unwrap_or_default();
+        let own = own["sign_in"].as_str().and_then(|it| Some(format!("{}logout", it.strip_suffix("login")?)));
+        let sign_out = leaves.then(|| own.unwrap_or_else(|| "echo Goodbye".into()));
         Help { sign_in: Some("echo Welcome".into()), sign_out, no_model, ..Help::default() }
+    }
+
+    fn waits_unseen(&self) -> bool {
+        made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["waits_unseen"] == true)
+    }
+
+    fn works_without(&self) -> bool {
+        self.talks().is_some_and(|it| it["status"].is_boolean())
+    }
+
+    /// What it calls its plan. While a file `counts` is there it still counts.
+    fn plan(&self) -> Later<'_, Option<nova_model::health::Used>> {
+        Box::pin(async {
+            let it = made_up(&self.file).into_iter().find(|it| it["name"] == *self.name)?;
+            let plan = it["plan"].as_str()?.to_owned();
+            Log(self.works.log.clone()).note("plan");
+            while self.file.with_file_name("counts").exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Some(nova_model::health::Used { plan, ..Default::default() })
+        })
     }
 
     fn opens(&self, folder: PathBuf, _: bool) -> Later<'_, Option<Opened>> {
@@ -488,7 +519,11 @@ impl Pretend {
             // As a real one: who was taken out of Nova is not found.
             version: self.program().filter(|it| !nova_agents::process::is_out(it)).map(|_| "1".into()),
             signed_in: Some(!is("signed-out")),
-            models: if is("absent") { vec![] } else { ["fine", "broken", "lost", "slow"].map(model).into() },
+            models: match fs::read_to_string(self.log.with_file_name("models")) {
+                _ if is("absent") => vec![],
+                Ok(all) => all.lines().map(model).collect(),
+                Err(_) => ["fine", "broken", "lost", "slow"].map(model).into(),
+            },
             can: Can {
                 steer: !is("cannot-steer"),
                 take_back: !is("leaves-out"),
@@ -1417,7 +1452,8 @@ impl Talk {
         Ok(())
     }
 
-    /// Each time it runs something is a step of its own, and what came of it is said as the real ones say it.
+    /// Each time it runs something is a step of its own, and what came of it is said as the real ones say it. How long it took it
+    /// does not say: it took no time at all.
     async fn call(&mut self, command: &str, runs: bool, times: u32) -> Result<(), End> {
         let (command, out) = command.split_once(" => ").unwrap_or((command, ""));
         let (command, why) = command.split_once(" ## ").unwrap_or((command, ""));
@@ -1434,7 +1470,6 @@ impl Talk {
             why: why.into(),
             result: if runs { String::new() } else { tests.unwrap_or("exit 0").into() },
             state: if runs { CallState::Running } else { CallState::Done },
-            took: (!runs).then_some(400),
             out,
             ..Call::default()
         };

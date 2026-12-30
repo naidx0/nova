@@ -17,7 +17,7 @@ async fn nova(w: &mut Window) -> ThingId {
 
 async fn tell(w: &mut Window, nova: ThingId, text: &str) {
     let (item, files, pick) = (ItemId::new(), vec![], Some(pick("fine")));
-    w.ok(Act::Say { thing: nova, item, text: text.into(), files, pick, how: How::Next }).await;
+    w.ok(Act::Say { thing: nova, item, text: text.into(), files, pick, how: How::Next, chosen: vec![] }).await;
 }
 
 /// The only one there is.
@@ -433,6 +433,28 @@ async fn an_errand_that_was_told_more_is_over_while_another_goes_on() {
     assert_eq!(came, 1, "once");
 }
 
+/// The first answer of its session came while a command of that still ran. The errand is done with the last one.
+#[tokio::test]
+async fn an_errand_is_not_done_while_its_session_still_waits_for_a_command() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let nova = nova(&mut w).await;
+    let words = "behind npm test\nsay The tests still run";
+    tell(&mut w, nova, &format!("tool start {}\nsay On it", json!({"words": words, "name": "Hotel"}))).await;
+    let said = |w: &Window, what: &str| {
+        w.all(nova).any(|it| matches!(&it.body, Body::Said(it) if it.text.contains(what) && it.by == Who::Agent(nova)))
+    };
+    w.ended(nova, 2).await;
+    assert!(said(&w, "still waits for: npm test"), "{:?}", w.words(nova));
+    assert_eq!(it(&w).state, Stands::AtIt);
+    let hotel = w.things.values().find(|it| it.name == "Hotel").unwrap().id;
+    w.ok(Act::Stop { thing: hotel }).await;
+    w.until("the last answer", |w| said(w, "what it waited for was stopped")).await;
+    w.until("it is done", |w| matches!(it(w).state, Stands::Done(_))).await;
+}
+
 /// Its agent hears nothing while it is in the middle of something. Whoever says something then has a word within two seconds.
 #[tokio::test]
 async fn who_talks_to_a_busy_nova_is_heard_within_two_seconds() {
@@ -466,7 +488,7 @@ async fn who_talks_to_nova_while_its_agent_starts_is_heard_too() {
     let nova = nova(&mut w).await;
     let say = |text: &str| {
         let (item, files, pick) = (ItemId::new(), vec![], Some(pick("slow")));
-        Act::Say { thing: nova, item, text: text.into(), files, pick, how: How::Next }
+        Act::Say { thing: nova, item, text: text.into(), files, pick, how: How::Next, chosen: vec![] }
     };
     w.ok(say("say One")).await;
     w.until("it is at it", |w| w.busy(nova)).await;
@@ -541,7 +563,7 @@ async fn a_session_that_nova_started_is_put_away_once_its_result_is_told() {
     w.until("it is back", |w| !w.thing(hotel).settled).await;
     w.until("it is put away again", |w| w.thing(hotel).settled && w.thing(hotel).line.contains("blue")).await;
     // Who brings it back keeps it.
-    w.ok(Act::Settle { id: hotel, settled: false }).await;
+    w.ok(Act::Settle { id: hotel, settled: false, at: None }).await;
     // Here the person has a word themselves.
     tell(&mut w, taxes, "say And in red").await;
     std::fs::write(at.join("go"), "").unwrap();

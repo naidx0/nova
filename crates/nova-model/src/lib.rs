@@ -2,6 +2,7 @@
 
 mod accounts;
 mod act;
+pub mod afar;
 mod along;
 pub mod brain;
 pub mod changes;
@@ -28,6 +29,7 @@ pub mod prices;
 pub mod rooms;
 pub mod routines;
 pub mod servers;
+pub mod signals;
 mod site;
 mod skills;
 pub mod terminal;
