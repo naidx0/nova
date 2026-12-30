@@ -2322,6 +2322,99 @@ fn the_settings_have_one_switch_and_the_sites_that_are_left_out() {
     assert!(super::fills::here(&s.window.nova, thing).is_none(), "nothing to choose for one page then");
 }
 
+#[test]
+fn taken_out_01() {
+    super::fills::OUT.store(1, std::sync::atomic::Ordering::Relaxed);
+    nothing_is_filled_in_when_it_was_switched_off_while_hello_asked();
+}
+
+#[test]
+fn taken_out_02() {
+    super::fills::OUT.store(2, std::sync::atomic::Ordering::Relaxed);
+    a_site_where_i_want_nothing_filled_in_offers_nothing_and_undo_has_it_back();
+}
+
+#[test]
+fn taken_out_03() {
+    super::fills::OUT.store(3, std::sync::atomic::Ordering::Relaxed);
+    one_address_of_a_site_can_be_left_out_alone();
+}
+
+#[test]
+fn taken_out_04() {
+    super::fills::OUT.store(4, std::sync::atomic::Ordering::Relaxed);
+    a_site_where_i_want_nothing_filled_in_offers_nothing_and_undo_has_it_back();
+}
+
+#[test]
+fn taken_out_05() {
+    super::fills::OUT.store(5, std::sync::atomic::Ordering::Relaxed);
+    the_menu_of_the_page_switches_it_off_and_on();
+}
+
+#[test]
+fn taken_out_06() {
+    super::fills::OUT.store(6, std::sync::atomic::Ordering::Relaxed);
+    a_site_where_i_want_nothing_filled_in_offers_nothing_and_undo_has_it_back();
+}
+
+#[test]
+fn taken_out_07() {
+    super::fills::OUT.store(7, std::sync::atomic::Ordering::Relaxed);
+    the_settings_have_one_switch_and_the_sites_that_are_left_out();
+}
+
+#[test]
+fn taken_out_08() {
+    super::fills::OUT.store(8, std::sync::atomic::Ordering::Relaxed);
+    the_settings_have_one_switch_and_the_sites_that_are_left_out();
+}
+
+#[test]
+fn taken_out_09() {
+    super::fills::OUT.store(9, std::sync::atomic::Ordering::Relaxed);
+    the_settings_have_one_switch_and_the_sites_that_are_left_out();
+}
+
+#[test]
+fn taken_out_10() {
+    super::fills::OUT.store(10, std::sync::atomic::Ordering::Relaxed);
+    the_settings_have_one_switch_and_the_sites_that_are_left_out();
+}
+
+#[test]
+fn taken_out_11() {
+    super::fills::OUT.store(11, std::sync::atomic::Ordering::Relaxed);
+    the_settings_have_one_switch_and_the_sites_that_are_left_out();
+}
+
+#[test]
+fn taken_out_12() {
+    super::fills::OUT.store(12, std::sync::atomic::Ordering::Relaxed);
+    a_site_where_i_want_nothing_filled_in_offers_nothing_and_undo_has_it_back();
+}
+
+#[test]
+fn taken_out_13() {
+    super::fills::OUT.store(13, std::sync::atomic::Ordering::Relaxed);
+    the_settings_have_one_switch_and_the_sites_that_are_left_out();
+}
+
+#[test]
+fn carries_the_pictures_of_filling_in_into_the_log() {
+    use base64::Engine as _;
+    let folder = tempfile::tempdir().unwrap();
+    // SAFETY: each test runs in a program of its own.
+    unsafe { std::env::set_var("NOVA_PICTURES", folder.path()) };
+    pictures_of_where_nothing_is_filled_in();
+    for it in std::fs::read_dir(folder.path()).unwrap() {
+        let it = it.unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD.encode(std::fs::read(it.path()).unwrap());
+        eprintln!("PICTURE {} {bytes}", it.file_name().display());
+    }
+    panic!("the words of a green test are shown to nobody");
+}
+
 /// `NOVA_PICTURES=<folder>`: the pill with its menu, the menu of the page and the settings, wide and narrow, in all looks.
 #[test]
 #[ignore = "pictures to look at"]

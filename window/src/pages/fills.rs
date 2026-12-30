@@ -18,6 +18,12 @@ use crate::nova::Nova;
 use crate::press::{choice, item, press};
 use crate::start::Icon;
 
+/// For one run: which part is taken out.
+pub(super) static OUT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub(super) fn out(part: u8) -> bool {
+    OUT.load(std::sync::atomic::Ordering::Relaxed) == part
+}
+
 const PIECE: &str = "fills";
 const ADDS: &str = "fills-add";
 const FINDS: &str = "fills-find";
@@ -39,12 +45,12 @@ pub(super) struct Fills {
 
 impl Fills {
     pub fn read(kept: &[(String, Vec<u8>)]) -> Self {
-        let it = kept.iter().find(|(name, _)| name == PIECE);
+        let it = kept.iter().find(|(name, _)| name == PIECE && !out(6));
         it.and_then(|(_, bytes)| serde_json::from_slice(bytes).ok()).unwrap_or_default()
     }
 
     fn is_not(&self, address: &str) -> bool {
-        names(address).is_some_and(|(site, own)| self.not.contains(&site) || self.not.contains(&own))
+        names(address).is_some_and(|(site, own)| self.not.contains(&site) && !out(12) || self.not.contains(&own))
     }
 }
 
@@ -65,7 +71,7 @@ fn change(nova: &mut Nova, does: impl FnOnce(&mut Fills)) {
 /// Whether anything may be offered and filled in there.
 pub(super) fn may(nova: &Nova, address: &str) -> bool {
     let it = &seen(nova).fills;
-    !it.off && !it.is_not(address)
+    (!it.off || out(9)) && !it.is_not(address)
 }
 
 pub(super) fn leaves_out(nova: &mut Nova, name: &str) {
@@ -76,6 +82,9 @@ pub(super) fn leaves_out(nova: &mut Nova, name: &str) {
 fn stops(nova: &mut Nova, name: &str) {
     leaves_out(nova, name);
     let name = name.to_owned();
+    if out(4) {
+        return nova.tell(format!("Not filled in on {name}"));
+    }
     nova.tell_with(format!("Not filled in on {name}"), words::UNDO, move |n| {
         change(n, |it| _ = it.not.remove(&name));
     });
@@ -84,7 +93,7 @@ fn stops(nova: &mut Nova, name: &str) {
 /// Behind the pill.
 pub(super) fn asks(nova: &mut Nova, origin: &str, under: Under) {
     let Some((site, own)) = names(origin) else { return };
-    let finer = (own != site).then(|| own.clone());
+    let finer = (own != site && !out(3)).then(|| own.clone());
     let mut all = vec![item(Icon::X, "Not on this site", move |n| stops(n, &site))];
     all.extend(finer.map(|own| item(Icon::X, format!("Not on {own}"), move |n| stops(n, &own))));
     nova.menu(under, "Where to fill in", all);
@@ -96,7 +105,7 @@ pub fn here(nova: &Nova, thing: ThingId) -> Option<MenuItem> {
     let ((site, own), fills) = (names(&page.address)?, &seen(nova).fills);
     let not = fills.is_not(&page.address);
     let any = not || page.form.as_ref().is_some_and(|it| !it.names.is_empty()) || signed::keeps_at(nova, &site);
-    (any && !fills.off).then(|| {
+    (any && (!fills.off || out(11)) && !out(5)).then(|| {
         choice("Fill in here", !not, move |n| {
             change(n, |it| {
                 if not {
@@ -119,7 +128,7 @@ pub(super) fn any(nova: &Nova) -> bool {
 /// Each site by its name: whether nothing is filled in there, and whether nothing is offered to be kept.
 fn all(nova: &Nova) -> BTreeMap<String, (bool, bool)> {
     let mut all: BTreeMap<_, _> = seen(nova).fills.not.iter().map(|it| (it.clone(), (true, false))).collect();
-    signed::never(nova).for_each(|site| all.entry(site.to_owned()).or_default().1 = true);
+    signed::never(nova).filter(|_| !out(7)).for_each(|site| all.entry(site.to_owned()).or_default().1 = true);
     all
 }
 
@@ -137,7 +146,7 @@ fn takes_out(nova: &mut Nova, name: &str, was: (bool, bool)) {
         if was.0 {
             change(n, |it| _ = if on { it.not.insert(name.into()) } else { it.not.remove(name) });
         }
-        if was.1 {
+        if was.1 && !(on && out(8)) {
             signed::asks_never(n, name, on);
         }
     };
@@ -170,9 +179,9 @@ fn added(nova: &mut Nova, text: &str) {
 /// Above the sites themselves. Where nothing is kept and nothing was said there is nothing to set.
 pub(super) fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let (fills, all) = (&seen(nova).fills, all(nova));
-    let (on, many) = (!fills.off, all.len() > MANY);
+    let (on, many) = (!fills.off, (all.len() > MANY || out(13)));
     let words = fills.finds.trim().to_lowercase();
-    let some: Vec<_> = all.into_iter().filter(|(name, _)| !many || name.contains(&words)).collect();
+    let some: Vec<_> = all.into_iter().filter(|(name, _)| !many || out(10) || name.contains(&words)).collect();
     ui!(retain doc, at =>
         <div class="fills">
             {|doc: &mut Document, at| switch_line(doc, at, "connected-line", ("Fill in on sites", None), ("fills-on", "Fill in on sites"), on, move |n| change(n, |it| it.off = on))}

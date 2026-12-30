@@ -668,7 +668,7 @@ fn fills(nova: &mut Nova, thing: ThingId, name: &str) {
 
 pub(super) fn fills_in(nova: &mut Nova, thing: ThingId, name: &str) {
     // They can have switched it off while Hello asked.
-    if !page(nova, thing).is_some_and(|it| fills::may(nova, &it.address)) {
+    if !fills::out(1) && !page(nova, thing).is_some_and(|it| fills::may(nova, &it.address)) {
         return;
     }
     #[cfg(test)]
@@ -729,7 +729,7 @@ fn shows(nova: &Nova, thing: ThingId) -> Option<(Option<&Offer>, Option<&Form>)>
         return None;
     }
     let form = page.form.as_ref().filter(|f| !f.names.is_empty() && page.offer.is_none());
-    let form = form.filter(|f| fills::may(nova, &f.origin));
+    let form = form.filter(|f| fills::out(2) || fills::may(nova, &f.origin));
     (page.offer.is_some() || form.is_some()).then_some((page.offer.as_ref(), form))
 }
 
