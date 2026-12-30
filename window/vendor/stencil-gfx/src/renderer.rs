@@ -6164,12 +6164,19 @@ mod tests {
 		);
 	}
 
-	/// Nova: a frame of one red square, as a window draws its first.
+	/// Nova: a frame of one red square, as a window draws its first, and
+	/// `paint` in its corner.
 	#[cfg(windows)]
-	fn nova_frame(gpu: &Gpu, renderer: &mut Renderer) {
+	fn nova_frame(gpu: &Gpu, renderer: &mut Renderer, paint: Option<PaintKind>) {
 		let mut scene = Scene::new(Rgba8::TRANSPARENT);
 		let red = Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0));
 		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &red);
+		if let Some(kind) = paint {
+			let corner = Rect::new(0.0, 0.0, 2.0, 2.0);
+			let paint =
+				Paint::Custom { kind, data: [1.0; 4].into(), tile: None, offset: Vec2::ZERO };
+			scene.fill(corner, Radii::ZERO, &paint);
+		}
 		let target = renderer.offscreen_target(&gpu.device, [8, 8], Format::Bgra8);
 		let placement =
 			Placement { size: [8, 8], origin: None, format: Format::Bgra8, opaque: None };
@@ -6213,9 +6220,49 @@ mod tests {
 		};
 		assert!(!begun() && !rest.is_finished(), "it ran beside the first frame");
 		assert!(renderer.sh.pipes.warming());
-		nova_frame(&gpu, &mut renderer);
+		nova_frame(&gpu, &mut renderer, None);
 		rest.join().unwrap();
 		assert!(begun() && !renderer.sh.pipes.warming(), "it never came");
+	}
+
+	/// Nova: the first picture is only true with what it had to leave out, and
+	/// that stood in the queue with everything that no picture asked for.
+	#[cfg(windows)]
+	#[test]
+	fn nova_what_the_first_frame_left_out_comes_before_the_rest() {
+		let paints = ["nova nobody asks", "nova asked for", "nova nobody asks either"].map(|label| {
+			crate::register_paint(PaintDesc {
+				label,
+				wgsl: "fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f { return vec4f(1.0); }"
+					.into(),
+				encode: None,
+			})
+		});
+		let gpu =
+			Gpu::with_options(crate::GpuOptions { first_frame_first: true, ..Default::default() })
+				.unwrap();
+		if gpu.api() != gpu::Api::Direct3D11 {
+			return;
+		}
+		gpu.warm();
+		let mut renderer = Renderer::new(&gpu);
+		let rest = std::thread::spawn({
+			let gpu = gpu.clone();
+			move || gpu.warm_background()
+		});
+		nova_frame(&gpu, &mut renderer, Some(paints[1]));
+		assert!(renderer.pending_pipeline_epoch.is_some(), "it left nothing out");
+		let warm = Arc::clone(&renderer.sh.pipes.warm);
+		let slots = warm.paints.lock().clone();
+		let ready = |kind: PaintKind| slots[kind.slot()].ready().is_some();
+		while !ready(paints[1]) {
+			assert!(!rest.is_finished());
+			std::thread::sleep(std::time::Duration::from_millis(1));
+		}
+		let others = [ready(paints[0]), ready(paints[2]), warm.glass.get().is_some()];
+		assert_eq!(others, [false; 3], "it stood in the queue behind them");
+		rest.join().unwrap();
+		assert!(renderer.pipelines_landed() && ready(paints[0]) && ready(paints[2]));
 	}
 
 	/// Nova: a window that is never drawn has its effects all the same.
@@ -6254,7 +6301,7 @@ mod tests {
 		let on = RenderOptions { msaa: 8, ..RenderOptions::default() };
 		renderer.set_options(&gpu, &on);
 		assert!(renderer.samples() > 1, "whoever asks gets none");
-		nova_frame(&gpu, &mut renderer);
+		nova_frame(&gpu, &mut renderer, None);
 	}
 
 	/// Metal's warm-up leaves liquid glass, the filter graph and noise to

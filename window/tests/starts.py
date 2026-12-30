@@ -10,6 +10,7 @@ start of the process:
     seen                  the window stands there
     true                  the first picture that is the same as the one at rest
     cpu                   seconds of all processors, of this program alone, until it was seen
+    MB                    what it alone holds when the picture is at rest
 
 `cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
@@ -25,7 +26,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from hidden import Control, Window, user
 
 MARKS = ["main", "driver", "gpu", "gpu_warm", "boot", "window", "gpu_joined", "renderer", "attached", "hooks", "frame", "interactive"]
-SHOWN = ["main", "boot", "window", "hooks", "frame", "seen", "true", "cpu"]
+SHOWN = ["main", "boot", "window", "hooks", "frame", "seen", "true", "cpu", "MB"]
 # A tenth slower has to be red each time and not every second time, so the line is where the same program never comes.
 TOO_SLOW = 1.05
 # The caret blinks and the clock goes on.
@@ -115,6 +116,7 @@ class Program:
             row = {"main": base, **{it: base + launch[it] for it in MARKS[1:] if it in launch}, "seen": win.seen, "cpu": win.cpu}
             row["true"] = next(t for n, (t, _) in enumerate(shots) if all(apart(it, last) < SAME for _, it in shots[n:]))
             row["first"] = apart(shots[0][1], last)
+            row["MB"] = psutil.Process(win.pid).memory_info().private / 1e6
             # Painted: many colours. Content: what a person writes into is there. The same window: no other came instead.
             colours = len(last.resize((160, 100)).getcolors(20000) or [0] * 20000)
             there = {it: any(box["rect"][2] > 0 for box in line(f"tree {it}").get("nodes") or []) for it in ("#new-tab", "#settings")}
@@ -287,7 +289,7 @@ def turns(programs, kinds, rounds, held={}):
                 row = it.measures(at, kind != "cold")
                 if kind == "cold": shutil.rmtree(it.at / at, ignore_errors=True)
                 rows.setdefault((kind, it.name), []).append(row)
-                print(f"{turn:3} {kind:10}{it.name:8}" + " ".join(f"{key} {row[key]:.0f}" for key in [*MARKS, "seen", "true"] if key in row) + f" cpu {row['cpu']:.2f} s, first picture {row['first']:.1%} from the last", flush=True)
+                print(f"{turn:3} {kind:10}{it.name:8}" + " ".join(f"{key} {row[key]:.0f}" for key in [*MARKS, "seen", "true"] if key in row) + f" cpu {row['cpu']:.2f} s, {row['MB']:.0f} MB, first picture {row['first']:.1%} from the last", flush=True)
     programs[0].slowed = 0
     return rows
 
@@ -349,9 +351,9 @@ def main():
                 print(f"keys {it.name}", {side: [round(n, 1) for n in them] for side, them in got.items()}, flush=True)
         table(rows, names)
         (out / "rows.json").write_text(json.dumps([[*key, them] for key, them in rows.items()]))
+        bad = slower(rows, kinds) if len(programs) == 2 else []
         if ask.why:
             why(programs[0], ask.exes[0].resolve(), "warm")
-        bad = slower(rows, kinds) if len(programs) == 2 else []
         if ask.budget and bad: raise SystemExit("TOO SLOW: " + "; ".join(bad))
     finally:
         ends(room)

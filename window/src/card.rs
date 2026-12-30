@@ -122,6 +122,15 @@ pub fn ready() {
 /// What this program brings for the card. Most new versions bring the same.
 const BROUGHT: &[u8] = include_bytes!("shaders.bin");
 
+/// The card that the dots are drawn with, and the version of its driver. Empty when Windows does not say.
+fn card() -> String {
+    #[cfg(test)]
+    if let Ok(it) = std::env::var("NOVA_TEST_CARD") {
+        return it;
+    }
+    String::new()
+}
+
 /// It goes by the shaders and not by the version: the driver keeps them from one to the next.
 fn note() -> Option<PathBuf> {
     let folder = crate::start::shaders()?;
@@ -324,6 +333,33 @@ fn what_one_version_has_drawn_the_next_does_not_draw_again() {
     run.args(["--exact", "card::what_one_version_has_drawn_the_next_does_not_draw_again"])
         .creation_flags(CREATE_NO_WINDOW.0);
     assert!(run.env(HERE, "1").env("LOCALAPPDATA", folder.path()).status().unwrap().success());
+}
+
+/// A new driver knows none of them. The note of the old one said that all is done, and the window waited for each again.
+#[test]
+fn a_new_driver_and_another_card_have_them_drawn_anew() {
+    const HERE: &str = "NOVA_TEST_NEW_DRIVER";
+    if std::env::var_os(HERE).is_some() {
+        let with = |card: &str| {
+            // SAFETY: this program has one test, and nothing else reads what is set.
+            unsafe { std::env::set_var("NOVA_TEST_CARD", card) };
+            draws(false)
+        };
+        let drawn = ["one 1.0", "one 1.0", "one 1.1", "one 1.1", "two 1.1", "one 1.0"].map(with);
+        return assert_eq!(drawn, [true, false, true, false, true, false]);
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let mut run = Command::new(std::env::current_exe().unwrap());
+    run.args(["--exact", "card::a_new_driver_and_another_card_have_them_drawn_anew"])
+        .creation_flags(CREATE_NO_WINDOW.0);
+    assert!(run.env(HERE, "1").env("LOCALAPPDATA", folder.path()).status().unwrap().success());
+}
+
+#[test]
+fn windows_says_which_card_and_which_driver_it_is() {
+    let is = card();
+    assert!(is.split(' ').count() >= 5 && !is.ends_with(" 0"), "{is:?}");
+    assert_eq!(is, card());
 }
 
 /// One core, and somebody else at work on it: what stands lowest there gets no turn for seconds. No fixed time: one is
