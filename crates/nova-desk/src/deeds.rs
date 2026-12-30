@@ -375,6 +375,28 @@ mod tests {
         assert_eq!(says(&["12 passed"]), "12 passed");
     }
 
+    /// "Ran the tests" says that they came to an end.
+    #[test]
+    fn what_still_runs_or_was_stopped_is_not_said_as_done() {
+        let is = |target: &str, state| {
+            let mut it = ran(target);
+            if let Body::Call(call) = &mut it.body {
+                call.state = state;
+            }
+            it
+        };
+        for (all, says) in [
+            (&[("npm test", CallState::Running)][..], "1 step still running"),
+            (&[("npm test", CallState::CutOff)], "1 step stopped"),
+            (&[("npm test", CallState::Done), ("npm run build", CallState::CutOff)], "Ran the tests, 1 step stopped"),
+            (&[("ls", CallState::Done), ("npm test", CallState::Running)], "1 step still running and 1 more step"),
+            (&[("npm test", CallState::Failed)], "Ran the tests"),
+        ] {
+            let all: Vec<_> = all.iter().map(|it| is(it.0, it.1)).collect();
+            assert_eq!(quiet(&all.iter().collect::<Vec<_>>(), false).0, says);
+        }
+    }
+
     #[test]
     fn a_command_is_said_by_what_it_is_for_only_where_that_is_sure() {
         let says = |all: &[&str]| {

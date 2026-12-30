@@ -1,6 +1,6 @@
 //! The work of an agent as it goes on: the newest three things that it does, and all that came before them in one line.
 
-use nova_model::{Body, Call, CallState, Down, Item, ItemId, Tool};
+use nova_model::{Body, Call, CallState, Down, Ended, Item, ItemId, Tool, Why};
 
 use super::tests::{hears, thing};
 use crate::tests::{Screen, notes};
@@ -75,6 +75,26 @@ fn what_failed_is_red_while_it_works_until_the_same_goes_well() {
     s.run(1200.0);
     assert!(s.all(".told-quiet.wrong").is_empty(), "{}", s.text());
     assert!((self::high(&mut s, ".told-now:not(.bye)", "part-24.ts") - high).abs() < 1.0, "nothing one reads moved");
+}
+
+/// Who opened the line and reads it goes on when the turn ends, also with the hand off it. What it did is put away once that is
+/// shut.
+#[test]
+fn what_one_opened_and_reads_stays_open_when_the_turn_ends() {
+    let (mut s, n) = works(9);
+    s.press(".told-quiet");
+    s.over_nothing();
+    s.run(1200.0);
+    let read = |s: &Screen| s.all(".in-story").iter().filter(|it| s.window.ui.text_content(**it).contains("part-2.ts")).count();
+    assert_eq!(read(&s), 1, "{}", s.text());
+    comes(&mut s, n, words("Now I know."));
+    comes(&mut s, n + 1, Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+    s.run(2400.0);
+    assert_eq!((read(&s), s.all(".took").len()), (1, 0), "{}", s.text());
+    s.press(".told-quiet");
+    s.over_nothing();
+    s.run(2400.0);
+    assert_eq!((s.all(".in-story").len(), s.all(".took").len()), (0, 1), "{}", s.text());
 }
 
 /// Its three lines stay as high for the hundredth step, and the line over them does not move while they pass.
