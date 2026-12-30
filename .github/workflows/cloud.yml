@@ -66,6 +66,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           icacls "$env:LOCALAPPDATA\ms-playwright" /grant "*S-1-15-2-1:(OI)(CI)(RX)" "*S-1-15-2-2:(OI)(CI)(RX)" /T /Q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # What draws the window without a graphics card, and letters of the system for what Nova's own have not.
+      - if: matrix.at == 'window' && runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 fonts-dejavu-core fonts-noto-color-emoji
       - if: matrix.what != 'start'
         name: build and test
         working-directory: ${{ matrix.at }}

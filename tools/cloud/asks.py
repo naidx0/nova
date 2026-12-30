@@ -29,7 +29,7 @@ def jobs(text):
                 sys.exit(f"not a start that can be measured: {line}")
             out.append({"name": f"{on} {part} {len(out) + 1}", "on": ON[on], "at": "window", "what": "start", "only": only})
             continue
-        if on not in ON or part not in ("engine", "window", "kit") or on == "linux" and part != "engine" or re.search(r"['\"`$\\\\]", only):
+        if on not in ON or part not in ("engine", "window", "kit") or on == "linux" and part == "kit" or re.search(r"['\"`$\\\\]", only):
             sys.exit(f"not a test that can run: {line}")
         what = "--workspace" if part == "engine" else ""
         if (on, part) == ("linux", "engine"):
