@@ -399,6 +399,7 @@ mod tests {
                 result: "private output".into(),
                 out: "private detail".into(),
                 at: "/home/me/secret".into(),
+                helper: Some(ThingId::new()),
                 state,
                 took: None,
                 ..Call::default()
@@ -407,7 +408,7 @@ mod tests {
                 Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body: Body::Call(call) };
             let (_, items) = guest.items(vec![item]);
             assert!(
-                matches!(&items[0].body, Body::Call(call) if call.target == "build" && (&*call.result, &*call.out, &*call.at) == ("", "", ""))
+                matches!(&items[0].body, Body::Call(call) if call.target == "build" && (&*call.result, &*call.out, &*call.at, call.helper) == ("", "", "", None))
             );
         }
     }

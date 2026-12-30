@@ -139,6 +139,48 @@ async fn what_was_before_is_neither_sent_nor_counted_and_the_agent_does_not_know
     assert!(starts[1].contains("resume=None") && starts[1].ends_with(" guarded"), "{log}");
 }
 
+/// What comes back from other sessions says in its words and beside them whose it is. That is for the owner alone.
+#[tokio::test]
+async fn a_guest_hears_from_another_agent_and_never_which_session_that_is() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let start = |name: &str, says: &str| {
+        format!("tool start {}", serde_json::json!({"words": format!("say {says}"), "name": name}))
+    };
+    let both = [start("Till", "Two cents"), start("Prices", "Tea is 3")].join("\n");
+    let answers = |s: &Seat| {
+        let of = |i: Item| if let Body::Said(said) = i.body { Some(said) } else { None };
+        s.items().into_iter().filter_map(of).filter(|it| !it.answers.is_empty()).collect::<Vec<_>>()
+    };
+    let came = |s: &Seat| {
+        let has = |says: &str| s.talk().iter().any(|(_, text)| text.contains(&format!("\n\n{says}")));
+        has("Two cents") && has("Tea is 3")
+    };
+    assert_eq!(owner.says(thing, &both).await, Outcome::Ok);
+    owner.until("both answers", |s| came(s)).await;
+    owner.until_over().await;
+    let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    ada.until("what was before", |s| came(s)).await;
+    // The owner still sees whose words those are.
+    let theirs = answers(&owner);
+    let from: Vec<_> = theirs.iter().flat_map(|it| &it.answers).map(|it| it.from).collect();
+    assert_eq!(from.len(), 2, "{theirs:?}");
+    assert!(theirs.iter().any(|it| it.text.contains("\"Till\" is done")), "{theirs:?}");
+    let all = ada.all();
+    for hidden in from.iter().map(ToString::to_string).chain(["\"answers\":[{".into()]) {
+        assert!(!all.contains(&hidden), "{hidden} in {all}");
+    }
+    let nobody = |by: &Option<Who>| matches!(by, Some(Who::Person(it)) if it.name == "Another agent");
+    let said: Vec<_> = ada.talk().into_iter().filter(|(by, _)| nobody(by)).map(|(_, text)| text).collect();
+    let heads: usize = said.iter().map(|it| it.matches("Another agent is done.").count()).sum();
+    assert_eq!(heads, 2, "{said:?}");
+    // What the owner and the agent of this talk say in their own words is theirs.
+    let names = from.iter().map(|it| nova_model::tools::short(it.0)).chain(["Till", "Prices"].map(String::from));
+    for hidden in names {
+        assert!(!said.iter().any(|it| it.contains(&hidden)), "{hidden} in {said:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_guest_does_not_read_what_a_command_printed() {
     let (house, mut owner) = House::new().await;
