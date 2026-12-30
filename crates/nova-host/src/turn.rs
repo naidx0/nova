@@ -2342,7 +2342,16 @@ impl Worker {
                     let said =
                         it.answers.as_ref().filter(|said| said.agent == pick.agent).and_then(|it| it.model.clone());
                     let known = it.ran.iter().rev().find_map(|it| it.model.clone());
-                    it.runs(Ran { at: w.now, host: host.me.clone(), pick, model: None, folder: folder.clone() });
+                    it.runs(Ran {
+                        at: w.now,
+                        host: host.me.clone(),
+                        pick,
+                        model: None,
+                        folder: folder.clone(),
+                        lies: None,
+                        rights: None,
+                        account: None,
+                    });
                     if let Some(model) = said.filter(|said| !said.is_empty() && known.as_ref() != Some(said)) {
                         it.runs_with(&model, w.now);
                     }

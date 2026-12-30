@@ -264,6 +264,28 @@ pub struct Ran {
     pub model: Option<String>,
     #[serde(default)]
     pub folder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lies: Option<Lies>,
+    /// What its program may do, as it was started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<crate::Rights>,
+    /// Its sign-in, as `account_key` writes it. Nothing while its agent has only one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+/// What the folder of a turn is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lies {
+    /// That of its project, where others work too.
+    Project,
+    /// Nova made it for this session alone.
+    Copy,
+    /// The person has it beside their project.
+    Worktree,
+    #[serde(other)]
+    Unknown,
 }
 
 /// Which browser an agent uses.

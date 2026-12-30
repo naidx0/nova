@@ -207,7 +207,16 @@ fn of_many_switches_the_first_and_the_last_few_stay() {
     let mut it = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Thread { pick: None }, "Many".into(), 1);
     for n in 0..100 {
         let pick = of(&n.to_string());
-        it.runs(Ran { at: n, host: host.clone(), pick, model: None, folder: "/shop".into() });
+        it.runs(Ran {
+            at: n,
+            host: host.clone(),
+            pick,
+            model: None,
+            folder: "/shop".into(),
+            lies: None,
+            rights: None,
+            account: None,
+        });
         it.runs_with("one", n);
         it.runs_with("two", n);
     }
