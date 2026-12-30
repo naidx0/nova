@@ -456,6 +456,10 @@
 .nova-does .entry-acts { height: 48px; }
 .nova-does .entry-words > .fades { margin-right: 0; }
 /* One that is ready to begin with. */
+/* Of the routines one quiet line, for as long as there are some. */
+.still-head { display: flex; flex-wrap: wrap; align-items: center; padding: 0 2px 0 var(--side); font: var(--interface); color: var(--words3); }
+.still-head > p { flex: 1; min-width: 120px; padding: 5px 0; }
+.still .side-plate { margin-top: 6px; }
 .to-start { display: flex; align-items: center; gap: 10px; padding: 6px var(--side); }
 .may-three { display: flex; flex-direction: column; gap: 4px; }
 .may-one { display: flex; align-items: flex-start; gap: 14px; width: 100%; padding: 10px var(--side, 12px); border-radius: var(--r-row); text-align: left; color: var(--words2); }

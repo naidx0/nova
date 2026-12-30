@@ -219,6 +219,7 @@ pub struct Page {
     typed: bool,
     /// Words that one began to a question of an agent, or to Nova about a letter, by what they are about.
     begun: HashMap<String, String>,
+    still: itself::Still,
     /// Agents that something is done with together.
     picked: Vec<ThingId>,
     /// Of the conversation that is open the letters that are, and those of which one sees what they repeat.
@@ -396,8 +397,8 @@ impl Page {
         self.through.leave();
         self.connected.leave();
         let (plugs, skills, own) = (self.plugs.leave(), self.skills.leave(), self.own.leave());
-        let Self { list, through, gone, count, connected, drops, begun, .. } = std::mem::take(self);
-        let kept = Self { list, through, gone, count, connected, drops, begun, ..Self::default() };
+        let Self { list, through, gone, count, connected, drops, begun, still, .. } = std::mem::take(self);
+        let kept = Self { list, through, gone, count, connected, drops, begun, still, ..Self::default() };
         *self = Self { plugs, skills, own, left: true, ..kept };
     }
 
@@ -420,7 +421,8 @@ impl Page {
         }
         let rows = self.groups(d).into_iter().flat_map(|(_, rows)| rows);
         if self.list == List::Nova {
-            return d.routines().into_iter().map(|it| At::Routine(it.id)).collect();
+            let all = d.routines().into_iter().filter(|_| self.still.looks);
+            return all.map(|it| At::Routine(it.id)).collect();
         }
         let rules = if self.only == Some(Only::Memory) { d.rules() } else { vec![] };
         rules.into_iter().map(|it| At::Rule(it.id)).chain(rows).collect()

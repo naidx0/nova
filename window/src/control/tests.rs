@@ -2471,6 +2471,8 @@ fn removing_a_routine_or_a_server_can_be_undone_and_else_drops_it() {
     s.window.nova.act(|d| d.add_routine("Every day at 8 say Two orders came"));
     s.run(200.0);
     s.until("routine", |s| !s.window.nova.desk.routines().is_empty());
+    super::itself::looks(&mut s.window.nova);
+    s.run(200.0);
     let rid = s.window.nova.desk.routines()[0].id;
     s.press(&format!("#itself-{rid} .entry"));
     s.press(&format!("#itself-{rid} [data-does=\"more\"]"));
@@ -2513,6 +2515,8 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
     s.window.nova.act(|d| d.add_routine("Every day at 9 fail The shop did not answer"));
     s.run(200.0);
     s.until("routine", |s| !s.window.nova.desk.routines().is_empty());
+    super::itself::looks(&mut s.window.nova);
+    s.run(200.0);
     let rid = s.window.nova.desk.routines()[0].id;
     s.press(&format!("#itself-{rid} .entry"));
     assert_eq!(
@@ -2576,6 +2580,8 @@ fn editing_keeps_focus_across_resize_routine_does_not_repeat_its_time_and_waits_
     s.window.nova.act(|d| d.add_routine("Every day at 8 say Two orders came"));
     // Only the engine knows when it comes.
     s.until("routine", |s| s.window.nova.desk.routines().iter().any(|it| it.next.is_some()));
+    super::itself::looks(&mut s.window.nova);
+    s.run(200.0);
     s.run(200.0);
     let rid = s.window.nova.desk.routines()[0].id;
     let about = s.says(&format!("#itself-{rid} .entry-about"));
@@ -4376,6 +4382,8 @@ fn a_stranger_goes_through() {
     s.window.nova.act(|d| d.add_routine("Every day at 8 say Two orders came"));
     s.run(200.0);
     s.until("the routine", |s| !s.window.nova.desk.routines().is_empty());
+    super::itself::looks(&mut s.window.nova);
+    s.run(200.0);
     let id = s.window.nova.desk.routines()[0].id;
     s.press(&format!("#itself-{id} .entry"));
     shot(&mut s, "05-routine");
