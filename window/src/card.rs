@@ -126,8 +126,14 @@ pub fn ready() {
 /// What this program brings for the card. Most new versions bring the same.
 const BROUGHT: &[u8] = include_bytes!("shaders.bin");
 
+/// How often Windows was asked for it.
+#[cfg(test)]
+static ASKED: AtomicUsize = AtomicUsize::new(0);
+
 /// The card that the dots are drawn with, and the version of its driver. Empty when Windows does not say.
 fn card() -> String {
+    #[cfg(test)]
+    ASKED.fetch_add(1, Ordering::Relaxed);
     #[cfg(test)]
     if let Ok(it) = std::env::var("NOVA_TEST_CARD") {
         return it;
@@ -212,8 +218,7 @@ fn dots(all: bool) {
 /// The first picture is there. What was only done quickly is done well now, behind everything else and once.
 fn better() {
     if named()
-        && has(false)
-        && !has(true)
+        && lacks()
         && let Ok(me) = std::env::current_exe()
     {
         let mut run = Command::new(me);
@@ -221,6 +226,11 @@ fn better() {
         run.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         let _ = nova_first::alone(|| run.spawn());
     }
+}
+
+/// Whether something is left to do for the card that is there now.
+fn lacks() -> bool {
+    has(false) && !has(true)
 }
 
 /// Whether this is the program whose name the driver will go by.
@@ -490,5 +500,84 @@ mod tests {
         assert!(matches!(*HELD.lock().unwrap(), Held::Yes(_)), "the driver would be loaded again");
         assert!(has(false), "the first shaders are still missing");
         assert!(!has(true), "the other shaders still have to be drawn");
+    }
+
+    /// The driver goes by the name of the program, so this runs again under the right one. True in there.
+    fn alone(test: &str) -> bool {
+        if named() {
+            return true;
+        }
+        let room = tempfile::tempdir().unwrap();
+        let me = room.path().join(nova_setup::PROGRAM);
+        std::fs::copy(std::env::current_exe().unwrap(), &me).unwrap();
+        let mut run = Command::new(me);
+        run.args(["--exact", &format!("card::tests::{test}")]).creation_flags(CREATE_NO_WINDOW.0);
+        assert!(run.env("LOCALAPPDATA", room.path()).env("NOVA_TEST_CARD", "one 1.0").status().unwrap().success());
+        false
+    }
+
+    fn is_now(card: &str) {
+        // SAFETY: this program has one test, and nothing else reads what is set.
+        unsafe { std::env::set_var("NOVA_TEST_CARD", card) };
+    }
+
+    /// Everything is drawn for the card that is there now. A driver has nothing to do with it.
+    fn all_is_drawn() {
+        std::fs::write(note().unwrap(), ALL).unwrap();
+    }
+
+    /// A start until the kit opens its device. How often it asked which card it is.
+    fn starts() -> usize {
+        ASKED.store(0, Ordering::Relaxed);
+        ready();
+        hold();
+        drawn();
+        ASKED.load(Ordering::Relaxed)
+    }
+
+    /// Asking loads the driver: 100 ms at a cold start with a real card, and the answer was the one of last time.
+    #[test]
+    fn a_start_does_not_ask_which_card_it_is_when_the_last_one_knew_it() {
+        if alone("a_start_does_not_ask_which_card_it_is_when_the_last_one_knew_it") {
+            all_is_drawn();
+            assert_eq!(starts(), 1, "nobody knows it yet");
+            assert_eq!([starts(), starts()], [0, 0], "asked before the first picture");
+        }
+    }
+
+    /// One start goes by the old one. After its first picture somebody sees it, and the next start knows the new one.
+    #[test]
+    fn another_card_or_a_new_driver_is_seen_after_the_first_picture() {
+        if alone("another_card_or_a_new_driver_is_seen_after_the_first_picture") {
+            all_is_drawn();
+            starts();
+            assert!(!lacks(), "nothing is left to do");
+            is_now("one 1.1");
+            assert_eq!(starts(), 0, "asked before the first picture");
+            assert!(lacks(), "the new driver has none of them");
+            assert!(draws(true) && !lacks());
+            assert_eq!(starts(), 0, "it is known now");
+            // The one before is there again, and has them all.
+            is_now("one 1.0");
+            assert_eq!((starts(), lacks()), (0, false));
+            let known = std::fs::read_to_string(crate::start::shaders().unwrap().join("drawn-by"));
+            assert_eq!(known.unwrap(), "one 1.0");
+        }
+    }
+
+    /// A start as the very first one, and the next one knows it.
+    #[test]
+    fn what_cannot_be_read_is_asked_again_and_written_anew() {
+        if alone("what_cannot_be_read_is_asked_again_and_written_anew") {
+            all_is_drawn();
+            starts();
+            let file = crate::start::shaders().unwrap().join("drawn-by");
+            for broken in [&b""[..], b"one", b"one 1.0 and more", b"\xff\xfe\x00"] {
+                std::fs::write(&file, broken).unwrap();
+                assert_eq!([starts(), starts()], [1, 0], "{broken:?}");
+            }
+            std::fs::remove_file(&file).unwrap();
+            assert_eq!([starts(), starts()], [1, 0], "none");
+        }
     }
 }
