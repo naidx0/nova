@@ -552,11 +552,11 @@ pub struct Desk {
     told: bool,
     /// The session that one went to from the messages of this work.
     came_by: Option<(ThingId, ThingId)>,
+    /// See `finishes_no_words`.
+    unfinished: bool,
     list: List,
     /// The lists have to be made again.
     stale: bool,
-    /// See `finishes_no_words`.
-    unfinished: bool,
     /// So many sessions have room beside each other. None: nobody said how wide the window is.
     most_beside: Option<usize>,
     /// Sessions that go on with more than the person said last, and when their turn began.
