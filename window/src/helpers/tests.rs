@@ -753,3 +753,54 @@ fn who_one_goes_on_without_is_quiet_in_the_list_and_starts_again_from_its_page()
     s.press(".helpers-talk [data-does=again]");
     s.until("it was told", |s| s.window.nova.desk.thing(id).is_some_and(|it| !it.settled));
 }
+
+/// `NOVA_PICTURES=<folder>`: three helpers and the pages of each, with the same rows in every version. A Nova of before does not
+/// know what stands more in them, and leaves it out.
+#[test]
+#[ignore = "pictures to look at"]
+fn photos_of_who_helps() {
+    use serde_json::{Value, json};
+    for look in ["night", "ultra"] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        let (_, who) = parts(&mut s, 3);
+        let now = s.window.nova.desk.now();
+        let host = |name: &str, system: &str| json!({"id": uuid::Uuid::from_u128(name.len() as u128), "name": name, "system": system, "version": "0.0.10"});
+        let ran = |ago: i64, model: &str, folder: &str, lies: &str| {
+            json!({"at": now - ago * 60_000, "host": host("DESKTOP", "windows"), "folder": folder, "lies": lies, "rights": "asks",
+                "pick": {"agent": "claude", "model": model, "effort": "high"}})
+        };
+        let own = format!("C:\\nova\\copies\\{}", who[0].0);
+        let more = [
+            json!({"name": "Prices", "branch": "naid/prices", "ran": [ran(42, "claude-opus-5-6", "C:\\work\\shop", "project"), ran(17, "claude-sonnet-5-6", &own, "copy")]}),
+            json!({"name": "Release", "follows": "DESKTOP", "ran": [ran(9, "claude-sonnet-5-6", "C:\\work\\shop", "project")]}),
+            json!({"name": "Letter", "cloud": true, "ran": []}),
+        ];
+        for (n, more) in more.into_iter().enumerate() {
+            turns(&mut s, &who[n..=n], 700 + n as u64, |it| {
+                let mut row = serde_json::to_value(&*it).unwrap();
+                let Value::Object(more) = more.clone() else { unreachable!() };
+                row.as_object_mut().unwrap().extend(more);
+                *it = serde_json::from_value(row).unwrap();
+                it.answers =
+                    Some(Pick { agent: "claude".into(), model: Some("claude-sonnet-5-6".into()), effort: None });
+                done(it);
+            });
+        }
+        for wide in [1440.0, 480.0] {
+            s.window.ui.set_viewport(wide, 900.0, 2.0);
+            s.run(500.0);
+            away(&mut s);
+            s.still(&format!("helpers-{look}-{wide}-list"));
+            for name in ["Prices", "Release", "Letter"] {
+                chooses(&mut s, name);
+                away(&mut s);
+                s.run(400.0);
+                s.still(&format!("helpers-{look}-{wide}-{name}"));
+                s.press(".helpers-back");
+                s.run(500.0);
+            }
+        }
+    }
+}
