@@ -257,6 +257,9 @@ pub struct FarCame {
     /// It still waits for something there, so one more answer to this message comes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub more: bool,
+    /// Nothing is still to come to whoever asked for an older message of theirs. This answers those, too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alone: bool,
     /// Its own id, when it is not the first answer to this message, and the turn that gave it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later: Option<ItemId>,

@@ -945,6 +945,11 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
             continue;
         }
         let to = w.wait(came.item)?.filter(|it| it.upon == Some(came.thing) && it.answer.is_none()).map(|it| it.thing);
+        if let Some(to) = to.filter(|_| came.alone) {
+            for (id, _) in owed(w, |it| it.from == came.thing && it.to == to)? {
+                w.keep::<Owed>(OWED, id.0, None)?;
+            }
+        }
         if let Some(to) = to.filter(|_| came.more) {
             let it = Owed { to, from: came.thing, unknown: false, still: vec![], heard: None };
             w.keep(OWED, came.item.0, Some(&it))?;
@@ -1621,6 +1626,8 @@ impl Host {
                 // Which message each of them answers. One can have a second answer before the first went.
                 let to = |it: &Wait| Ok::<_, Error>(w.kept::<ItemId>(ANSWERS, it.id.0)?.unwrap_or(it.id));
                 let to: Vec<_> = all.iter().map(to).collect::<Result<_>>()?;
+                let by: Vec<_> = all.iter().map(|it| it.thing).collect();
+                let owes = owed(w, |it| it.from == id)?;
                 for (at, wait) in all.into_iter().enumerate().filter(|(_, it)| !it.held && !sent.contains(&it.id)) {
                     let item = to[at];
                     let Some(text) = wait.answer.filter(|_| w.thing(wait.thing).is_ok_and(|it| it.is_none())) else {
@@ -1629,9 +1636,12 @@ impl Host {
                     let lies = where_it_lies(w, &thing, &text)?;
                     let (now, outside) = (w.kept(CONTINUED, item.0)?, foreign::first(w, id)?);
                     let more = to[at + 1..].contains(&item) || w.kept::<Owed>(OWED, item.0)?.is_some();
+                    let others =
+                        owes.iter().map(|(id, it)| (*id, it.to)).chain(to.iter().copied().zip(by.iter().copied()));
+                    let alone = !others.into_iter().any(|(id, to)| id != item && to == wait.thing);
                     let run = w.kept::<Option<nova_model::RunId>>(GAVE, wait.id.0)?.flatten();
                     let later = Some(wait.id).filter(|it| *it != item);
-                    last.came.push(FarCame { item, thing: id, text, more, later, run, now, outside, lies });
+                    last.came.push(FarCame { item, thing: id, text, more, alone, later, run, now, outside, lies });
                 }
             }
             for id in there.iter() {
