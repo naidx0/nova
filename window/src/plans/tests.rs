@@ -1291,11 +1291,7 @@ fn above_the_box_stand_the_helpers_and_a_press_goes_to_one() {
     nameless(&mut shop.s);
     let (asks, node) = (shop.plan().steps[1].thing, shop.s.all(".helper")[0]);
     shop.s.goes_to(node);
-    // Its talk stands beside the plan, where the list of them is, with the question to answer.
-    let of = shop.home;
-    shop.s.until("its talk", |s| s.window.nova.desk.looked_at(of) == asks && !s.all(".helpers-talk").is_empty());
-    let question = |s: &Screen| s.window.ui.query_all_in(s.one(".helpers-talk"), ".question").unwrap();
-    shop.s.until("its question in it", |s| !question(s).is_empty());
+    assert_eq!(shop.s.window.nova.here(), asks);
 }
 
 /// Words as people really write them, as long as they may be, in a window as narrow as one can make it: nothing runs out

@@ -5803,7 +5803,8 @@ fn all_who_help_stand_under_each_other_beside_the_talk() {
     s.press(".helpers-talk .looks-on .stops");
     s.until("it has ended", |s| at_work(s).len() == 6);
     assert!(!at_work(&s).contains(&"Look at h0.rs".to_owned()));
-    s.until("its page says so", |s| s.says(".helpers-talk .looks-now") == "StoppedLet it go on");
+    s.until("its page says so", |s| s.says(".helpers-talk .looks-now .helper-now") == "Stopped");
+    assert_eq!(s.each(".looks-now [data-does]"), ["Let it go on"]);
     // The reason of the failure, and what one can do.
     s.press(".helpers-talk .helpers-back");
     s.run(400.0);
