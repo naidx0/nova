@@ -1274,14 +1274,18 @@ impl Desk {
         }
         match (old.map(|r| r.row), row) {
             (Some(Said::Thing(a)), Some(Said::Thing(b))) => {
-                let order = (a.touched, a.settled, a.pinned, a.from) != (b.touched, b.settled, b.pinned, b.from);
+                // A helper within a program stands in no list, so while it works its time moves nothing in one.
+                let inside = |it: &Thing| it.inside && matches!(it.mark, nova_model::Mark::Working { .. });
+                let word = a.touched != b.touched;
+                let order = word && !(inside(&a) && inside(&b))
+                    || (a.settled, a.pinned, a.from) != (b.settled, b.pinned, b.from);
                 // Even a rename alone can change the initials and the ends of similar names in the list.
                 let place = (a.workspace, &a.group, &a.name) != (b.workspace, &b.group, &b.name);
                 // Whether it waits for a place, and whether what it changed waits for the person.
                 let stands = |it: &Thing| (it.mark, it.limit, it.waits, it.waits());
                 // No list asks at what it works, only whether it does: its own row says that.
                 let lists = |it: &Thing| (std::mem::discriminant(&it.mark), it.limit, it.waits, it.waits());
-                let does = a.mark != b.mark;
+                let does = a.mark != b.mark || word;
                 // Those that help are looked at again, and so is what one looks for: it can be in what it does now.
                 self.told |= does;
                 self.stale |= order
