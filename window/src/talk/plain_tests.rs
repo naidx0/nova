@@ -395,3 +395,250 @@ fn pictures_of_an_answer_of_nova() {
         s.shot("meant");
     }
 }
+
+/// Nova's talk while it is at work, with nothing in it yet but what `does` puts there.
+fn at_work() -> Screen {
+    let mut s = messenger();
+    s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
+    s.say("say Settled.\nhold");
+    // Its bubble is back once these words have ended, and after that nothing more comes from the engine.
+    s.until("it is at work", |s| s.says(".answer").contains("Settled.") && !s.all(".typing").is_empty());
+    s.run(600.0);
+    s
+}
+
+fn holds(s: &mut Screen, bodies: impl IntoIterator<Item = Body>) {
+    let (thing, rev) = (thing(s), 7_000 + s.now as u64);
+    let items = bodies.into_iter().zip(1..).map(|(body, n)| nova_model::Item {
+        id: nova_model::ItemId(uuid::Uuid::from_u128(n)),
+        thing,
+        n: n as u64,
+        rev,
+        at: n as i64,
+        run: None,
+        stands: None,
+        body,
+    });
+    let items = items.collect();
+    s.window.nova.act(|d| {
+        d.hear(nova_desk::HERE, nova_model::Down::Items { thing, rev, items, older: Some(false), anew: true });
+    });
+    s.frame();
+}
+
+fn does(s: &mut Screen, tool: Tool, target: &str) {
+    let call = Call { tool, target: target.into(), state: CallState::Running, ..Call::default() };
+    holds(s, [mine("Check the orders"), Body::Call(call)]);
+}
+
+fn answers(s: &mut Screen, text: &str) {
+    let call = Call { tool: Tool::Read, target: "orders.csv".into(), state: CallState::Done, ..Call::default() };
+    holds(s, [mine("Check the orders"), Body::Call(call), Body::Words { text: text.into(), done: false }]);
+}
+
+/// Where it is painted now, on its way too.
+fn painted(s: &Screen, node: NodeId) -> [f32; 4] {
+    let it = s.window.ui.rect_now(node).raw();
+    [it.x, it.y, it.w, it.h]
+}
+
+const SHORT: &str = "orders.csv";
+const LONG: &str = "outstanding-international-orders.csv";
+
+#[test]
+fn own_activity_has_the_light_of_a_talk() {
+    let mut s = at_work();
+    does(&mut s, Tool::Run, "npm test -- --verbose");
+    s.run(600.0);
+    assert_eq!(s.says(".typing"), "Running a command", "no raw command");
+    let light = s.one(".typing .talk-says");
+    assert!(crate::clock::runs(&s.window.ui).is_some(), "it is on the beat of all lights");
+    assert_eq!(s.all(".talk-says"), [light], "one light in a talk");
+}
+
+#[test]
+fn own_activity_changes_its_words_and_its_width_in_one_movement() {
+    let mut s = at_work();
+    for (from, to) in [(SHORT, LONG), (LONG, SHORT)] {
+        does(&mut s, Tool::Read, from);
+        s.run(700.0);
+        let line = s.one(".typing");
+        let (before, high) = (s.rect(line), s.window.ui.max_scroll(s.one(".talk-scroll")).y);
+        does(&mut s, Tool::Read, to);
+        let mut ways = vec![];
+        for _ in 0..45 {
+            let seen = crate::glide::shown(&s.window.ui, line, s.window.ui.box_size(line).w);
+            let words = s.one(".typing :not(.bye) > .fades");
+            ways.push((seen, s.window.ui.text_content(words).contains(to), painted(&s, words)[1]));
+            assert_eq!(s.window.ui.max_scroll(s.one(".talk-scroll")).y, high, "nothing jumps in height");
+            s.frame();
+        }
+        assert_eq!(s.one(".typing"), line, "it is the same bubble");
+        let after = s.rect(line);
+        assert!((before[2] - after[2]).abs() > 40.0 && before[1] == after[1], "{before:?}, {after:?}");
+        let on_way = |it: f32| it > before[2].min(after[2]) + 1.0 && it < before[2].max(after[2]) - 1.0;
+        let wide: Vec<_> = ways.iter().filter(|it| on_way(it.0)).collect();
+        assert!((4..=11).contains(&wide.len()), "its edge is on its way for 160 ms: {ways:?}");
+        assert!(wide.iter().all(|it| it.1), "with the words that belong to it: {ways:?}");
+        let rests = painted(&s, s.one(".typing :not(.bye) > .fades"))[1];
+        let moved = ways.iter().filter(|it| it.1 && (it.2 - rests).abs() > 0.2).count();
+        assert!((2..=11).contains(&moved), "the words come with it: {ways:?}, then {rests}");
+    }
+}
+
+#[test]
+fn own_activity_leaves_out_what_is_over_at_once() {
+    let mut s = at_work();
+    does(&mut s, Tool::Read, SHORT);
+    s.run(700.0);
+    does(&mut s, Tool::Read, "fleeting.csv");
+    for _ in 0..12 {
+        s.frame();
+        assert!(!s.says(".typing").contains("fleeting"), "{}", s.says(".typing"));
+    }
+    does(&mut s, Tool::Run, "npm test");
+    s.run(700.0);
+    assert_eq!(s.says(".typing"), "Running a command");
+}
+
+/// The second of two short ones is as short as the first, however long both take together.
+#[test]
+fn own_activity_never_puts_up_words_just_before_the_answer() {
+    let mut s = at_work();
+    does(&mut s, Tool::Read, SHORT);
+    s.run(700.0);
+    let mut seen = vec![];
+    let mut goes = |s: &mut Screen, ms: f64| {
+        let end = s.now + ms;
+        while s.now < end {
+            s.frame();
+            seen.push(s.says(".typing"));
+        }
+    };
+    does(&mut s, Tool::Read, "second.csv");
+    goes(&mut s, 370.0);
+    does(&mut s, Tool::Read, "third.csv");
+    goes(&mut s, 60.0);
+    answers(&mut s, "Two people paid twice.");
+    goes(&mut s, 700.0);
+    assert!(seen.iter().all(|it| !it.contains("second") && !it.contains("third")), "{seen:?}");
+}
+
+/// A first step that is over at once: Nova types, and then it answers.
+#[test]
+fn own_activity_begins_with_its_sign_and_says_only_what_lasts() {
+    let mut s = at_work();
+    answers(&mut s, "I look.");
+    s.run(400.0);
+    assert!(s.all(".typing").is_empty());
+    does(&mut s, Tool::Read, "fleeting.csv");
+    assert_eq!(s.all(".typing .glyph").len(), 1, "its sign is there at once");
+    for _ in 0..6 {
+        assert_eq!(s.says(".typing"), "");
+        s.frame();
+    }
+    answers(&mut s, "Two people paid twice.");
+    for _ in 0..45 {
+        assert_eq!(s.says(".typing"), "");
+        s.frame();
+    }
+    does(&mut s, Tool::Read, SHORT);
+    s.run(700.0);
+    assert_eq!(s.says(".typing"), format!("Reading {SHORT}"), "what lasts is said");
+}
+
+/// Many short steps after each other: it does not stay behind for as long as they come.
+#[test]
+fn own_activity_keeps_up_with_many_short_steps() {
+    let mut s = at_work();
+    let (mut seen, mut last) = (vec![], String::new());
+    for n in 0..45 {
+        does(&mut s, Tool::Read, &format!("part-{n}.csv"));
+        for _ in 0..6 {
+            let words = s.says(".typing :not(.bye) > .fades");
+            if words != last {
+                seen.push(s.now);
+                last = words;
+            }
+            s.frame();
+        }
+    }
+    let apart: Vec<_> = seen.windows(2).map(|it| it[1] - it[0]).collect();
+    assert!(apart.len() >= 3 && apart.iter().all(|it| (380.0..=1_320.0).contains(it)), "{apart:?}");
+}
+
+#[test]
+fn own_activity_gives_its_place_to_the_answer() {
+    let mut s = at_work();
+    does(&mut s, Tool::Read, SHORT);
+    s.run(700.0);
+    let line = s.one(".typing");
+    let before = s.rect(line);
+    answers(&mut s, "Two people paid twice.");
+    s.frame();
+    assert_eq!(s.all(".typing"), [line], "it goes with a movement");
+    let bubble = s.part(s.one(".row-answer:not(.typing-row)"), ".bubble");
+    for _ in 0..4 {
+        if s.window.ui.is_attached(line) {
+            assert!((painted(&s, line)[1] - before[1]).abs() < 0.6, "it goes where it stood");
+        }
+        assert!((s.rect(bubble)[1] - before[1]).abs() < 0.6, "the answer stands there: {:?}", s.rect(bubble));
+        s.frame();
+    }
+    s.run(300.0);
+    assert!(s.all(".typing").is_empty());
+    assert!((s.rect(bubble)[1] - before[1]).abs() < 0.6);
+}
+
+#[test]
+fn own_activity_stands_still_for_whoever_wants_that() {
+    let mut s = at_work();
+    s.window.ui.reduced_motion = true;
+    does(&mut s, Tool::Read, SHORT);
+    s.run(700.0);
+    let line = s.one(".typing");
+    let stood = painted(&s, s.one(".typing .fades"))[1];
+    does(&mut s, Tool::Read, LONG);
+    for _ in 0..45 {
+        s.frame();
+        assert_eq!(painted(&s, s.one(".typing .fades"))[1], stood);
+        let wide = s.window.ui.box_size(line).w;
+        assert_eq!(crate::glide::shown(&s.window.ui, line, wide), wide);
+    }
+    assert!(s.says(".typing").contains(LONG));
+    answers(&mut s, "Two people paid twice.");
+    s.frame();
+    assert!(s.all(".typing").is_empty());
+}
+
+/// `NOVA_PICTURES` and `NOVA_ACTIVITY_TAKE`: pictures in two looks, and a film with 120 of them a second.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_own_activity() {
+    let take = std::env::var("NOVA_ACTIVITY_TAKE").unwrap_or("now".into());
+    let mut s = at_work();
+    s.window.ui.set_viewport(860.0, 600.0, 2.0);
+    s.over_nothing();
+    for (name, ground) in [("black", nova_desk::Ground::Ultra), ("night", nova_desk::Ground::Night)] {
+        assert!(s.window.nova.act(|d| d.set("frame", ground.key())));
+        does(&mut s, Tool::Read, SHORT);
+        s.run(1_100.0);
+        s.shot(&format!("{take}-{name}"));
+    }
+    let mut at = 0;
+    let mut films = |s: &mut Screen, many: usize| {
+        for _ in 0..many {
+            s.shot(&format!("{take}-film-{at:04}"));
+            at += 1;
+            s.pictures.invalidate();
+            s.frame_at(s.now + 1_000.0 / 120.0);
+        }
+    };
+    films(&mut s, 12);
+    does(&mut s, Tool::Read, LONG);
+    films(&mut s, 90);
+    does(&mut s, Tool::Run, "npm test");
+    films(&mut s, 90);
+    answers(&mut s, "Two people paid twice, both on Monday.");
+    films(&mut s, 48);
+}

@@ -3,6 +3,7 @@
 
 use nova_desk::{Command, HERE, Side, Strip, View};
 use nova_model::{Down, Kind, Profile, Row, Thing, ThingId};
+use stencil_ui::css::Property;
 use stencil_ui::{Key, Modifiers, NodeId};
 
 use crate::crowd::day;
@@ -319,6 +320,135 @@ fn tight(wide: f32, high: f32, size: u16) {
     }
     all.sort();
     all.dedup();
+    assert!(all.is_empty(), "{}\n{}", all.len(), all.join("\n"));
+}
+
+/// Every name that fades is made so long that it has to, and what stands beside it is not where it ends.
+fn lies(s: &mut Screen, at: &str) -> Vec<String> {
+    let mut long = vec![];
+    for it in s.all(".fades") {
+        let ui = &s.window.ui;
+        let mut inside = vec![it];
+        let mut last = None;
+        while let Some(node) = inside.pop() {
+            if ui.node(node).is_text() && !ui.text_content(node).trim().is_empty() {
+                last = Some(node);
+            }
+            inside.extend(ui.children(node));
+        }
+        if let Some(node) = last.filter(|_| ui.visible(it)) {
+            long.push((it, node, ui.text_content(node)));
+        }
+    }
+    for (_, node, was) in &long {
+        s.window.ui.set_text(*node, &format!("{was} {}", "and all that is said behind it ".repeat(8)));
+    }
+    (0..2).for_each(|_| s.frame());
+    let mut all = vec![];
+    for (it, ..) in &long {
+        let ([x, y, w, h], over) = (s.rect(*it), s.window.ui.inclusive_ancestors(*it).collect::<Vec<_>>());
+        if w < 1.0 || !s.window.ui.visible(*it) || s.window.ui.max_scroll(*it).x < 1.0 {
+            continue;
+        }
+        let Some(row) = over.get(over.len().min(4) - 1) else { continue };
+        for other in s.window.ui.query_all_in(*row, "*").unwrap_or_default() {
+            let ui = &s.window.ui;
+            let says =
+                ui.children(other).iter().any(|it| ui.node(*it).is_text() && !ui.text_content(*it).trim().is_empty());
+            let is_part = over.contains(&other) || ui.inclusive_ancestors(other).any(|of| of == *it);
+            let gone = |of: NodeId| ui.node(of).style().computed.number(Property::Opacity).is_some_and(|it| it < 0.05);
+            if is_part
+                || !says && !ui.has_class(other, "ico")
+                || !ui.visible(other)
+                || ui.inclusive_ancestors(other).any(gone)
+            {
+                continue;
+            }
+            let pads = if says { ui.node(other).style().computed.px(Property::PaddingLeft, 0.0) } else { 0.0 };
+            let [left, top, wide, high] = s.rect(other);
+            let (left, middle) = (left + pads, top + high / 2.0);
+            if wide > 0.0 && middle > y && middle < y + h && left > x && left + 0.5 < x + w {
+                let ui = &s.window.ui;
+                let of = |it: NodeId| {
+                    ui.node(it)
+                        .classes
+                        .iter()
+                        .map(|it| format!("{it:?}"))
+                        .collect::<Vec<_>>()
+                        .join(".")
+                        .replace('"', "")
+                };
+                all.push(format!(
+                    "{at}: .{} in .{} goes {:.0} into .{} in .{}",
+                    of(*it),
+                    of(over[1]),
+                    x + w - left,
+                    of(other),
+                    of(ui.inclusive_ancestors(other).nth(1).unwrap())
+                ));
+            }
+        }
+    }
+    for (_, node, was) in &long {
+        s.window.ui.set_text(*node, was);
+    }
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// The end of a name that fades lies over nothing: neither over the time behind it nor over a sign.
+#[test]
+fn no_name_fades_into_what_stands_beside_it() {
+    let mut s = day();
+    let works = s.window.nova.desk.running().to_vec();
+    let mut all = vec![];
+    let mut looks = |s: &mut Screen, name: &str| {
+        for wide in [1440.0, 900.0] {
+            s.window.ui.set_viewport(wide, 900.0, 1.0);
+            s.run(300.0);
+            all.extend(lies(s, &format!("{name}, {wide}")));
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.run(200.0);
+    };
+    s.window.nova.act_then_type(|d| d.go(View::Thing(works[0])));
+    looks(&mut s, "talk");
+    for n in 0..5 {
+        agent(&mut s, works[0], n);
+    }
+    looks(&mut s, "side");
+    s.window.nova.act_then_type(|d| _ = d.new_tab(Strip::Agent));
+    looks(&mut s, "new");
+    s.press(".pane.on .model");
+    looks(&mut s, "models");
+    s.key(Key::Escape, NONE);
+    s.run(300.0);
+    s.press("#new-project");
+    looks(&mut s, "projects");
+    s.key(Key::Escape, NONE);
+    s.run(300.0);
+    for (key, name) in [('0', "inbox"), ('k', "find"), ('j', "nova")] {
+        s.key(Key::Char(key), CTRL);
+        s.run(300.0);
+        looks(&mut s, name);
+        s.key(Key::Escape, NONE);
+        s.run(300.0);
+    }
+    use crate::control::List;
+    for (list, name) in
+        [(List::General, "general"), (List::Connected, "connected"), (List::Keys, "keys"), (List::Nova, "work of nova")]
+    {
+        crate::control::open(&mut s.window.nova, list);
+        looks(&mut s, name);
+    }
+    let mut s = crate::talk::tests::commands();
+    all.extend(lies(&mut s, "commands"));
+    // It finds one that does.
+    let one = s.all(".prints-of")[1];
+    s.window.ui.set_style(one, "margin-right: -8px");
+    let found = lies(&mut s, "");
+    assert!(found.iter().any(|it| it.contains(".prints-of")), "it sees none: {found:?}");
     assert!(all.is_empty(), "{}\n{}", all.len(), all.join("\n"));
 }
 

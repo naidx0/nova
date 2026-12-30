@@ -285,6 +285,8 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                     }
                 }
                 {|doc: &mut Document, at| reach::along(doc, at, nova, thing)}
+                // At the left, where it moves nothing as it comes.
+                if let Some(says) = asked.says(nova, thing) { <span class="agents-come is-answer fades" role="status">{says}</span> }
                 <span class="with-grows"></span>
                 if own && nova.desk.looks_for_agents(thing) {
                     <span class="agents-come fades" role="status">{words::LOOKS_FOR_AGENTS}</span>
@@ -389,6 +391,8 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     // Nova says it in its talk.
     let now = nova.desk.at_work(thing).filter(|_| nova.desk.nova() != Some(thing));
     let now = now.map(|(since, says)| match sees::doing(nova, thing) {
+        // The talk says what it does, and here stands how long.
+        _ if nova.desk.is_at_now(thing) && !words::is_its_own(&says) => (since, words::AT_WORK.to_owned()),
         Some(does) if !words::is_its_own(&says) => (since, does.to_owned()),
         _ => (since, says),
     });

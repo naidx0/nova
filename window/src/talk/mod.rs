@@ -1,5 +1,6 @@
 //! A talk: its rows, of which only those near the eye exist, over their end the box, and in that a question.
 
+mod activity;
 mod ask;
 mod chart;
 pub mod compose;
@@ -50,6 +51,7 @@ pub use models::{Models, TALL, open as choose_model, turn as who_answers};
 #[cfg(test)]
 mod afar_tests;
 pub mod may;
+mod opened;
 mod passed;
 mod prints;
 pub mod projects;
@@ -73,6 +75,10 @@ pub use compose::{send, send_as, turn as sends};
 pub use given::{listen, paste, put};
 pub use links::follow;
 pub use rows::say;
+#[cfg(test)]
+mod ask_tests;
+#[cfg(test)]
+mod opened_tests;
 #[cfg(test)]
 mod plain_tests;
 mod slider;
@@ -168,9 +174,8 @@ fn guess(nova: &Nova, thing: ThingId, i: usize) -> f32 {
             }
         }
         // One line. Taken for higher, what is under it would jump by the rest a picture later.
-        // The newest picture under its head is 162 high with its gaps.
-        Some(Is::Run { reads, .. }) => line + if reads.is_empty() { 0.0 } else { 162.0 },
-        Some(Is::Older { .. }) => line,
+        Some(Is::Live { alone, .. }) => opened::LIVE + if alone { opened::QUIET } else { 0.0 },
+        Some(Is::Chapter { .. } | Is::Service { .. } | Is::Quiet { .. }) => line,
         // A thought alone rolls up to its line by itself: `Talk::rolls`.
         Some(Is::Work(it)) if !it.open && it.reads.is_empty() && (inside || !it.thought) => line,
         Some(Is::Made(ended)) => crate::files::row_height(ended),
@@ -208,7 +213,7 @@ struct Eye {
     y: Cell<f32>,
 }
 
-/// Where in the talk a thought stood that goes, and how far it is held from its place in the page for that.
+/// Where in the talk a thought stood that goes, or what Nova did, and how far it is held from its place in the page for that.
 struct Stood {
     at: [f32; 2],
     by: [f32; 2],
@@ -467,7 +472,7 @@ impl Talk {
     fn rolls(&mut self, doc: &mut Document, nova: &Nova) {
         self.rolled(doc, nova);
         // It stands behind the rows, and how high the new ones are is known a picture later.
-        for goes in doc.query_all_in(self.end, ".thinks-row.bye").unwrap_or_default() {
+        for goes in doc.query_all_in(self.end, ".thinks-row.bye, .typing-row.bye").unwrap_or_default() {
             let Some(mut it) = doc.take_state::<Stood>(goes) else { continue };
             let (list, now) = (doc.rect(self.list).raw(), doc.rect(goes).raw());
             it.by = [it.by[0] + it.at[0] - (now.x - list.x), it.by[1] + it.at[1] - (now.y - list.y)];
@@ -533,6 +538,13 @@ impl Talk {
     fn reads(&self, doc: &Document, row: RowId) -> bool {
         let near = |it| doc.hovered_within(it).is_some() || doc.focused_within(it).is_some();
         self.row_at(doc, row).is_some_and(near) || !self.eye.follows.get() || self.pressed.is_some()
+    }
+
+    /// The pointer or the keyboard is at what it did.
+    fn is_at_work(&self, doc: &Document) -> bool {
+        let work = |it: &&NodeId| doc.has_class(**it, "in-story");
+        let near = |it: &NodeId| doc.hovered_within(*it).is_some() || doc.focused_within(*it).is_some();
+        self.pressed.is_some() || doc.children(self.list).iter().filter(work).any(near)
     }
 
     /// One that is done gives its line to one at work, when one saw that it is done. Several do it together.
@@ -736,6 +748,14 @@ impl Area for Talk {
         }
         if std::mem::replace(&mut self.rows, count) == 0 || sent {
             self.at_once = f64::INFINITY;
+        }
+        // Nova speaks now, or rests: what it did goes where it stood, also when new rows push its place down.
+        if nova.desk.nova() == Some(thing)
+            && rows::now(nova, thing).is_none()
+            && let Ok([goes, ..]) = doc.query_all_in(self.end, ".typing-row:not(.bye)").as_deref()
+        {
+            let (list, now) = (doc.rect(self.list).raw(), doc.rect(*goes).raw());
+            doc.set_state(*goes, Stood { at: [now.x - list.x, now.y - list.y], by: [0.0; 2] });
         }
         let fresh = count == 0 && nova.desk.thing(thing).is_none();
         // The page under the box goes with the first message, and how far down one was.
@@ -966,6 +986,13 @@ impl Area for Talk {
             }
         }
         self.unfolds(doc, [rect.y, rect.y + rect.h]);
+        // The turn is over: its work goes into its line where one reads the end, and what is said stands still.
+        if let Some(from) = nova.desk.ends_from(self.thing).filter(|_| self.eye.follows.get() && !self.is_at_work(doc))
+        {
+            let thing = self.thing;
+            self.lines = if doc.reduced_motion { vec![] } else { self.lines(doc) };
+            soon(doc, move |n| n.act(|d| d.stand(thing, from)));
+        }
         let y = doc.node(self.scroll).scroll.y;
         let gone = (y / part).clamp(0.0, 6.0);
         if self.gone != gone {

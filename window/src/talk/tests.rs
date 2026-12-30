@@ -861,7 +861,8 @@ pub(super) fn messenger() -> Screen {
 fn an_answer_of_nova_is_one_bubble_and_its_face_stands_once_over_the_list() {
     let mut s = messenger();
     s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
-    s.run(100.0);
+    // What it did goes in 160 ms, where it stood.
+    s.run(300.0);
     assert_eq!(
         [".messenger .bubbles .bubble", ".messenger .bubble p"].map(|it| s.all(it).len()),
         [1, 4],
@@ -1171,7 +1172,7 @@ fn pictures_of_novas_own_talk() {
 fn nova_says_in_one_place_what_it_does_now_and_has_no_row_for_a_step() {
     let mut s = messenger();
     s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
-    s.say("say I look.\ntool read {\"what\": \"98516e\"}\nread src/pay.ts\nsleep 400\nrun curl -s https://example.com/a\nhold\nsay Two weeks.");
+    s.say("say I look.\ntool read {\"what\": \"98516e\"}\nread src/pay.ts\nsleep 900\nrun curl -s https://example.com/a\nhold\nsay Two weeks.");
     let mut seen: Vec<(String, f32)> = vec![];
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while seen.last().is_none_or(|it| it.0 != "Running a command") {
@@ -1197,7 +1198,8 @@ fn nova_says_in_one_place_what_it_does_now_and_has_no_row_for_a_step() {
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("its answer", |s| s.says(".answer").contains("Two weeks."));
     s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
-    s.run(100.0);
+    // What it did goes in 160 ms, where it stood.
+    s.run(300.0);
     let all: Vec<_> = s.all(".row-answer .bubble").into_iter().map(|it| s.rect(it)).collect();
     let [.., first, last] = all[..] else { panic!("{all:?}") };
     assert!((first[1] + first[3] - last[1]).abs() < 0.6 && first[2] == last[2], "one answer is one bubble: {all:?}");
@@ -7521,6 +7523,52 @@ fn of_several_commands_each_has_its_own_stop() {
     s.press_with(first, PointerButton::Primary);
     s.until("one has ended", |s| s.all(".prints-head .line-stop").len() == 1);
     s.until("the other runs", |s| s.says(".talk-does").contains("Running cargo build"));
+}
+
+/// Three with long names over the box: two are over, and the last one runs.
+pub fn commands() -> Screen {
+    let names = ["build --release", "test --workspace", "doc --no-deps"];
+    let all = names.map(|it| format!("run cargo {it} {}", "--target-dir target/shared ".repeat(5)));
+    let mut s = talk(&format!("{}\nhold", all.join("\n")));
+    s.until("all three run", |s| s.says(".talk-does").contains("Running 3 commands"));
+    s.press(".talk-runs");
+    s.until("all three", |s| s.all(".prints-one").len() == 3);
+    for left in [2, 1] {
+        let first = s.all(".prints-head .line-stop")[0];
+        s.press_with(first, PointerButton::Primary);
+        s.until("it has ended", |s| s.all(".prints-head .line-stop").len() == left);
+    }
+    s.over_nothing();
+    s.run(400.0);
+    s
+}
+
+/// The end of a long command is 12 before its time, and all times end on one edge, whether it runs or is over.
+#[test]
+fn the_times_of_several_commands_end_on_one_edge_and_no_name_reaches_them() {
+    let mut s = commands();
+    let stands = |s: &mut Screen| {
+        let rects = |s: &mut Screen, what: &str| s.all(what).into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
+        let (names, times) = (rects(s, ".prints-of"), rects(s, ".prints-note"));
+        assert_eq!((names.len(), times.len()), (3, 3), "{}", s.says(".prints"));
+        for (name, time) in names.iter().zip(&times) {
+            assert!(name[0] + name[2] + 11.5 <= time[0], "{name:?} into {time:?}");
+        }
+        let ends: Vec<_> = times.iter().map(|it| it[0] + it[2]).collect();
+        assert!(ends.iter().all(|it| (it - ends[0]).abs() < 0.6), "{ends:?}");
+        ends[0]
+    };
+    stands(&mut s);
+    s.window.ui.set_viewport(900.0, 700.0, 2.0);
+    s.run(300.0);
+    s.shot("commands-after");
+    let one = stands(&mut s);
+    let last = s.one(".prints-head .line-stop");
+    s.press_with(last, PointerButton::Primary);
+    s.until("all are over", |s| s.all(".prints-head .line-stop").is_empty());
+    s.over_nothing();
+    s.run(400.0);
+    assert_eq!(stands(&mut s), one, "they moved as the last one ended");
 }
 
 /// It is said without where its log goes, and what is in that log stands under it. What prints nothing has no empty place,
