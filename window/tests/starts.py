@@ -11,6 +11,7 @@ start of the process:
     true                  the first picture that is the same as the one at rest
     cpu                   seconds of all processors, of this program alone, until it was seen
     MB                    what it alone holds when the picture is at rest
+    first picture         which part of its points differs from the picture at rest, and the box that holds them all
 
 `cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
