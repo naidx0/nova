@@ -1096,6 +1096,7 @@ a.named:hover { background: var(--pressed); }
 .models-all > :first-child > .model-row { margin-top: 12px; }
 .models-none { padding: 14px 10px; font: var(--second); color: var(--on-glass); }
 .model-one { flex: 1; min-width: 0; display: flex; align-items: center; height: 26px; padding-left: 10px; }
+.act.bare.models-new { flex: none; height: 24px; }
 .model-result { flex: none; display: flex; align-items: center; gap: 10px; font: var(--second); color: var(--words3); }
 .model-index { min-width: 18px; text-align: right; color: var(--words2); }
 .model-row.on .model-index { color: var(--words); }

@@ -441,3 +441,84 @@ fn a_session_begins_with_its_model_and_nothing_else_to_choose() {
     assert_eq!(s.says(".pane.on .box .model-name"), "Opus 5.6");
     assert!(s.all(".pane.on .box .model-sign").is_empty(), "it was chosen");
 }
+
+fn takes(s: &mut Screen, name: &str) {
+    let all = s.all(".models-all .model-one");
+    let it = all.into_iter().find(|it| s.window.ui.text_content(*it) == name).unwrap();
+    s.press_with(it, PointerButton::Primary);
+    s.run(400.0);
+}
+
+fn new_chat(s: &mut Screen) -> String {
+    s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
+    s.run(400.0);
+    s.says(".pane.on .box .model-name")
+}
+
+/// Another model in this chat is for this chat. One press on its line, and new ones begin with it.
+#[test]
+fn a_model_is_for_its_chat_until_one_press_makes_it_the_one_of_new_chats() {
+    let mut s = screen(states);
+    for (wide, high) in SIZES {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.window.nova.act(|d| d.begin_with(0, "claude"));
+        assert_eq!(new_chat(&mut s), "Opus 5.6");
+        s.press(".pane.on .box .model");
+        s.run(500.0);
+        assert!(s.all(".models-new").is_empty(), "{wide}: they begin with it already");
+        takes(&mut s, "GPT-6.2 Sol");
+        assert_eq!(s.each(".models-new"), ["Use for new chats"], "{wide}");
+        // It stands on the line of its model, whose name stays whole beside it.
+        let (press, name) = (s.one(".models-new"), s.one(".model-row:has(.models-new) .models-name"));
+        assert_eq!(s.window.ui.text_content(name), "GPT-6.2 Sol");
+        let ([x, _, w, _], [left, _, long, _]) = (s.rect(press), s.rect(name));
+        let list = s.rect(s.one(".models-all"));
+        assert!(left + long <= x && x + w <= list[0] + list[2] + 0.5, "{wide}: {left} {long}, {x} {w} in {list:?}");
+        assert!(s.window.ui.scroll_size(name).w <= s.window.ui.box_size(name).w + 0.5, "{wide}: its name is cut");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+        assert_eq!(new_chat(&mut s), "Opus 5.6", "{wide}: only that chat has the other one");
+        s.press(".pane.on .box .model");
+        s.run(500.0);
+        takes(&mut s, "GPT-6.2 Sol");
+        s.press(".models-new");
+        s.run(300.0);
+        assert!(s.all(".models-new").is_empty() && !s.all(".models").is_empty(), "{wide}: done, and the list stays");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+        assert_eq!(new_chat(&mut s), "GPT-6.2 Sol", "{wide}");
+    }
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_model_for_new_chats() {
+    let mut s = screen(states);
+    for look in ["night", "black"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        for (wide, high) in SIZES {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(400.0);
+            s.press(".pane.on .box .model");
+            s.run(500.0);
+            takes(&mut s, "GPT-6.2 Sol");
+            s.shot(&format!("for-new-{look}-{wide}"));
+            s.key(Key::Escape, Modifiers::default());
+            s.run(300.0);
+            new_chat(&mut s);
+        }
+        // The plan of my own model is used up: the box says so, and the model stays.
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        let now = s.window.nova.desk.now();
+        let used = |percent| {
+            let until = Some(now + 3_600_000);
+            let spans = vec![nova_model::health::Span { minutes: Some(300), model: String::new(), percent, until }];
+            nova_model::health::Used { agent: "claude".into(), at: now, spans, ..Default::default() }
+        };
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Plans(vec![used(100)])));
+        s.run(400.0);
+        s.shot(&format!("own-at-its-limit-{look}"));
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Plans(vec![used(10)])));
+        s.run(300.0);
+    }
+}

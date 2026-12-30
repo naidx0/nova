@@ -611,7 +611,7 @@ impl Desk {
     }
 
     /// "14:00", "Tuesday 14:00", "23 December": as exactly as it can be known of a stretch that is so long.
-    fn about(&self, at: Ms, long: Ms) -> String {
+    pub(crate) fn about(&self, at: Ms, long: Ms) -> String {
         let step = if long > DAY { HOUR } else { HOUR / 6 };
         let wall = (at + self.ahead + step / 2).div_euclid(step) * step;
         match wall.div_euclid(DAY) - (self.now + self.ahead).div_euclid(DAY) {

@@ -4543,6 +4543,7 @@ fn remote_model_the_same_program_can_offer_different_models_and_efforts() {
     d.choose_model(t);
     d.take_model(2);
     d.take_effort(4);
+    d.use_for_new();
     d.typed(t, "keep this draft");
     let local = d.pick_of(t).unwrap();
     d.choose_computer(t, 1);
@@ -4555,9 +4556,11 @@ fn remote_model_the_same_program_can_offer_different_models_and_efforts() {
     d.take_model(1);
     let remote = d.pick_of(t).unwrap();
     assert_eq!((remote.model.as_deref(), remote.effort.as_deref()), (Some("claude-haiku-5-5-20261001"), None));
+    d.use_for_new();
     d.close_models();
+    // Chosen for this chat, so it stays where the other computer has it too. A new one begins with that computer's own.
     d.choose_computer(t, 0);
-    assert_eq!(d.pick_of(t), Some(local.clone()));
+    assert_eq!(d.pick_of(t), Some(remote.clone()));
     w.app.close_and_open(&mut w.all);
     w.rest();
     let d = &mut w.app.desk;
@@ -4783,6 +4786,186 @@ fn when_the_first_agent_never_answers_the_message_goes_to_the_one_the_person_pre
     w.rest();
     let later = w.app.desk.new_tab(Strip::Agent);
     assert_eq!(w.app.desk.pick_of(later).unwrap().agent, "codex", "also tomorrow");
+}
+
+/// The six that people have, each with two models and two efforts.
+fn core_six() -> Vec<AgentInfo> {
+    let one = |(name, label): (&str, &str)| {
+        let mut it = agents().remove(0);
+        (it.name, it.label) = (name.into(), label.into());
+        it.models.truncate(2);
+        for (at, model) in it.models.iter_mut().enumerate() {
+            (model.id, model.label) = (format!("{name}-{at}"), format!("{label} {at}"));
+        }
+        it
+    };
+    [
+        ("claude", "Claude Code"),
+        ("codex", "Codex"),
+        ("antigravity", "Antigravity"),
+        ("grok", "Grok Build"),
+        ("omp", "OMP"),
+        ("devin", "Devin"),
+    ]
+    .map(one)
+    .into()
+}
+
+fn with_six() -> World {
+    let mut w = World::new(1);
+    w.all[0].agents = core_six();
+    w.app = App::here(1, 0);
+    w.rest();
+    w
+}
+
+fn chooses(w: &mut World, thing: ThingId, agent: &str, at: usize) -> Pick {
+    let d = &mut w.app.desk;
+    d.choose_model(thing);
+    let id = format!("{agent}-{at}");
+    let i = d.choosing().unwrap().all.iter().position(|it| it.id.as_deref() == Some(&*id)).unwrap();
+    d.take_model(i);
+    d.close_models();
+    d.pick_of(thing).unwrap()
+}
+
+fn begins_a_chat(w: &mut World) -> (ThingId, Pick) {
+    let new = w.app.desk.new_tab(Strip::Agent);
+    (new, w.app.desk.pick_of(new).unwrap())
+}
+
+#[test]
+fn a_model_chosen_in_a_chat_is_for_that_chat_and_a_new_one_begins_with_my_own() {
+    for agent in core_six().iter().map(|it| &*it.name) {
+        for sends in [false, true] {
+            let mut w = with_six();
+            w.app.desk.begin_with(0, "claude");
+            let (chat, own) = begins_a_chat(&mut w);
+            let other = chooses(&mut w, chat, agent, 1);
+            assert_ne!(own, other);
+            // An empty tab goes when another one is opened.
+            w.app.desk.typed(chat, "Hello");
+            assert_eq!(begins_a_chat(&mut w).1, own, "{agent}: chosen in another chat");
+            if sends {
+                w.app.desk.send(chat, None);
+                w.rest();
+                assert_eq!(went_to(&w, chat).as_deref(), Some(agent));
+            }
+            assert_eq!(w.app.desk.pick_of(chat), Some(other.clone()), "{agent}: that chat has what I chose there");
+            assert_eq!(begins_a_chat(&mut w).1, own, "{agent}: sent: {sends}");
+            w.app.close_and_open(&mut w.all);
+            w.rest();
+            assert_eq!(begins_a_chat(&mut w).1, own, "{agent}: also tomorrow");
+        }
+    }
+}
+
+/// The tab that stays when its session begins behind it is a new chat, too.
+#[test]
+fn the_new_tab_that_stays_begins_with_my_own_model_too() {
+    let mut w = with_six();
+    w.app.desk.begin_with(0, "claude");
+    let (chat, own) = begins_a_chat(&mut w);
+    chooses(&mut w, chat, "codex", 1);
+    w.app.desk.typed(chat, "Hello");
+    w.app.desk.begins_behind(chat, true);
+    w.app.desk.send(chat, None);
+    let View::New(next) = w.app.desk.front() else { panic!("{:?}", w.app.desk.front()) };
+    assert_ne!(next, chat);
+    assert_eq!(w.app.desk.pick_of(next), Some(own));
+}
+
+#[test]
+fn one_press_in_the_open_list_makes_it_my_own_for_new_chats() {
+    let mut w = with_six();
+    w.app.desk.begin_with(0, "claude");
+    for agent in core_six().iter().map(|it| &*it.name) {
+        let (chat, _) = begins_a_chat(&mut w);
+        let own = chooses(&mut w, chat, agent, 1);
+        let d = &mut w.app.desk;
+        d.choose_model(chat);
+        assert_eq!(d.for_new().as_ref(), Some(&own), "{agent}");
+        d.use_for_new();
+        assert_eq!(d.for_new(), None, "{agent}: it is");
+        assert_eq!(begins_a_chat(&mut w).1, own);
+        // The effort is part of it.
+        let d = &mut w.app.desk;
+        d.choose_model(chat);
+        d.take_effort(0);
+        assert_eq!(d.for_new().unwrap().effort.as_deref(), Some("low"));
+        d.close_models();
+        assert_eq!(d.for_new(), None);
+        let named = w.app.desk.pick_name(chat, &own);
+        let row = w.app.desk.setting("begins-with").unwrap();
+        assert_eq!(row.now, format!("{} {}", named.0, own.effort.clone().unwrap()), "the settings show the same");
+        w.app.close_and_open(&mut w.all);
+        w.rest();
+        assert_eq!(begins_a_chat(&mut w).1, own, "{agent}: also tomorrow");
+    }
+}
+
+/// Nobody said yet which one is theirs: the one that has the first message is, and not one that was only tried.
+#[test]
+fn the_first_message_on_a_computer_says_which_model_is_mine() {
+    let mut w = with_six();
+    let (chat, _) = begins_a_chat(&mut w);
+    chooses(&mut w, chat, "grok", 0);
+    let own = chooses(&mut w, chat, "codex", 1);
+    w.app.desk.typed(chat, "Hello");
+    w.app.desk.send(chat, None);
+    w.rest();
+    let (next, begins) = begins_a_chat(&mut w);
+    assert_eq!(begins, own);
+    chooses(&mut w, next, "devin", 0);
+    w.app.desk.typed(next, "Hello");
+    w.app.desk.send(next, None);
+    w.rest();
+    assert_eq!(begins_a_chat(&mut w).1, own, "only the first one");
+}
+
+#[test]
+fn my_own_model_that_cannot_answer_now_says_so_in_a_new_chat_and_stays_mine() {
+    for (agent, label) in core_six().iter().map(|it| (&*it.name, &*it.label)) {
+        let says = |w: &mut World| {
+            let (chat, pick) = begins_a_chat(w);
+            assert_eq!(pick.agent, agent);
+            w.app.desk.wrong(chat).map(|it| (it.says, it.press))
+        };
+        let mut w = with_six();
+        w.app.desk.begin_with(0, agent);
+        assert_eq!(says(&mut w), None);
+        // Its plan is used up. The hour is that of the plan.
+        let now = w.app.desk.now();
+        let used = |percent| Used {
+            agent: agent.into(),
+            at: now,
+            spans: vec![Span { minutes: Some(300), model: String::new(), percent, until: Some(now + 3_600_000) }],
+            ..Used::default()
+        };
+        w.app.desk.hear(HERE, Down::Plans(vec![used(99)]));
+        assert_eq!(says(&mut w), None, "{agent}: there is something left");
+        w.app.desk.hear(HERE, Down::Plans(vec![used(100)]));
+        let (line, press) = says(&mut w).unwrap_or_else(|| panic!("{agent}: nothing says it"));
+        assert!(line.starts_with(&format!("{label} is at its limit until ")), "{line}");
+        assert_eq!(press, "Choose another");
+        w.app.now += 3_600_000;
+        w.rest();
+        assert_eq!(says(&mut w), None, "{agent}: the hour has come");
+        for gone in [false, true] {
+            let all = &mut w.all[0].agents;
+            let at = all.iter().position(|it| it.name == agent).unwrap();
+            if gone {
+                drop(all.remove(at))
+            } else {
+                all[at].signed_in = Some(false)
+            }
+            w.app.desk.look_again();
+            w.rest();
+            let (line, _) = says(&mut w).unwrap_or_else(|| panic!("{agent}: nothing says it, gone: {gone}"));
+            let why = if gone { "is not on" } else { "is not signed in" };
+            assert!(line.starts_with(&format!("{label} {why}")) || line == format!("{label} has no key yet"), "{line}");
+        }
+    }
 }
 
 #[test]

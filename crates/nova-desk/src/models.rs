@@ -164,7 +164,7 @@ impl Provider {
 }
 
 impl InList {
-    fn model(self) -> Option<usize> {
+    pub fn model(self) -> Option<usize> {
         if let Self::Model(i) | Self::Last(i) = self { Some(i) } else { None }
     }
 }
@@ -386,6 +386,7 @@ pub(crate) fn offered(all: &[AgentInfo], pick: &Pick) -> bool {
 }
 
 impl Desk {
+    /// What the person's new sessions begin with, once there is one.
     pub(crate) fn last_pick(&self, h: usize) -> Option<&Pick> {
         self.taste.picks.get(&self.hosts.get(h)?.id?).filter(|it| nova_model::gone(&it.agent).is_none())
     }
@@ -396,12 +397,25 @@ impl Desk {
         self.stale = true;
     }
 
+    /// The first one on a computer is the person's own, until they say another. True: it was the first.
+    pub(crate) fn first_pick(&mut self, h: usize, pick: &Pick) -> bool {
+        let first = self.last_pick(h).is_none();
+        if first {
+            self.remember_pick(h, pick);
+        }
+        first
+    }
+
     /// Who would answer the next message here.
     pub fn pick_of(&self, thing: ThingId) -> Option<Pick> {
         let own = self.slips.get(&thing.0).and_then(|s| s.pick.as_ref());
         let usual = || if let Kind::Thread { pick } = &self.thing(thing)?.kind { pick.as_ref() } else { None };
-        let h = self.host_for(thing);
-        if let Some(pick) = own.or_else(usual).or_else(|| self.last_pick(h)) {
+        own.or_else(usual).cloned().or_else(|| self.pick_for_new(self.host_for(thing)))
+    }
+
+    /// Who answers in a new session on this computer.
+    fn pick_for_new(&self, h: usize) -> Option<Pick> {
+        if let Some(pick) = self.last_pick(h) {
             return Some(pick.clone());
         }
         // The first in their order that can answer, else one that is only signed out, or any.
@@ -413,7 +427,20 @@ impl Desk {
         }))
     }
 
-    /// New sessions begin with this agent from now on, until another model is chosen in one.
+    /// The model in the open list, when new sessions begin with another one or with another effort.
+    pub fn for_new(&self) -> Option<Pick> {
+        let c = self.choosing.as_ref().filter(|c| !c.waits)?;
+        c.pick().filter(|it| self.pick_for_new(self.host_for(c.thing)).as_ref() != Some(it))
+    }
+
+    /// And from now on they begin with it.
+    pub fn use_for_new(&mut self) {
+        let Some((thing, pick)) = self.choosing.as_ref().map(|c| c.thing).zip(self.for_new()) else { return };
+        self.remember_pick(self.host_for(thing), &pick);
+        [Show::Models, Show::Control, Show::Tabs].into_iter().for_each(|it| self.show(it));
+    }
+
+    /// New sessions begin with this agent from now on.
     pub fn begin_with(&mut self, at: usize, agent: &str) {
         let Some(it) = self.agents_at(at).and_then(|all| all.iter().find(|a| a.name == agent)) else { return };
         self.remember_pick(at, &first_of(it));

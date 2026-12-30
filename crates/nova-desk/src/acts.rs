@@ -410,14 +410,19 @@ impl Desk {
         self.slips.get(&thing.0).map_or(&[], |s| &s.notes)
     }
 
-    /// Who answers the next message here, and new threads on this computer.
+    /// Who answers the next message here, and nowhere else.
     pub fn pick(&mut self, thing: ThingId, pick: Pick) {
-        self.remember_pick(self.host_for(thing), &pick);
+        // A message went before anybody could answer it: this says who does on this computer.
+        if self.slips.get(&thing.0).is_some_and(|s| s.waits().any(Sending::needs_pick)) {
+            self.first_pick(self.host_for(thing), &pick);
+        }
         self.stays(thing, &pick);
         let slip = self.slip(thing);
         slip.pick = Some(pick);
         slip.picked = true;
         self.soon(thing);
+        // The box says who answers, and so do the tabs and the list.
+        [Show::Box(thing), Show::Tabs].into_iter().for_each(|it| self.show(it));
     }
 
     /// Somebody writes in a tab without a thread: the agent that would answer there starts now, so that it is ready for the
@@ -530,8 +535,9 @@ impl Desk {
         self.letters_go(thing, &mut files);
         // Also when nothing runs as far as this window knows: the engine may be at the message before this one.
         let how = how.unwrap_or(How::Now);
-        if let Some(pick) = &pick {
-            self.remember_pick(h, pick)
+        // What waits elsewhere for somebody who answers goes to this one, too.
+        if pick.as_ref().is_some_and(|it| self.first_pick(h, it)) {
+            self.agents_in(h);
         }
         self.act_on(h, thing.0, Act::Say { thing, item, text, files, pick, how });
         if let Some(was) = behind {
@@ -544,12 +550,11 @@ impl Desk {
         self.stays_new = stays.then_some(thing);
     }
 
-    /// The session goes on behind an empty new tab, which stands where its own would, with its project and its model.
+    /// The session goes on behind an empty new tab, which stands where its own would, with its project.
     fn leaves_empty(&mut self, thing: ThingId, was: Slip) {
         let new = ThingId(self.luck.id(self.now));
         let slip = self.slip(new);
-        (slip.h, slip.project, slip.group, slip.pick, slip.picked) =
-            (was.h, was.project, was.group, was.pick, was.picked);
+        (slip.h, slip.project, slip.group) = (was.h, was.project, was.group);
         self.places.becomes(View::Thing(thing), View::New(new));
         self.stale = true;
     }
@@ -672,12 +677,8 @@ impl Desk {
     pub fn choose_project(&mut self, thing: ThingId, project: WorkspaceId) {
         let h = self.host_of(project.0).filter(|h| *h != self.host_for(thing));
         let carry = h.is_some_and(|h| {
-            self.last_pick(h).is_none()
-                && self
-                    .slips
-                    .get(&thing.0)
-                    .and_then(|s| s.pick.as_ref())
-                    .is_some_and(|p| crate::models::offered(&self.hosts[h].agents, p))
+            let own = self.slips.get(&thing.0).and_then(|s| s.pick.as_ref());
+            own.is_some_and(|p| crate::models::offered(&self.hosts[h].agents, p))
         });
         let slip = self.slip(thing);
         slip.project = Some(project);
@@ -1602,8 +1603,8 @@ impl Desk {
         for about in mine.map(|(about, _)| *about).collect::<Vec<_>>() {
             let usual = self.pick_of(ThingId(about));
             // It goes now, so from here on this one answers until the person chooses another.
-            if let Some(pick) = usual.as_ref().filter(|_| self.last_pick(h).is_none()) {
-                self.remember_pick(h, pick)
+            if let Some(pick) = &usual {
+                self.first_pick(h, pick);
             }
             let acts = self.slips.get_mut(&about).into_iter().flat_map(|s| &mut s.acts);
             for sending in acts.filter(|s| early(s)) {

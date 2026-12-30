@@ -1,8 +1,8 @@
 //! What stands in the way of the first answer: no agent on this computer, or one that nobody signed in to. The vendor's own
 //! command takes it out of the way.
 
-use nova_model::health::Is;
-use nova_model::{AgentInfo, ThingId};
+use nova_model::health::{Is, Span};
+use nova_model::{AgentInfo, Ms, Pick, ThingId, of_account};
 
 use crate::known::{Known, asks, first_six, known, signs_in, under, wants_key};
 use crate::{Desk, Reach, words};
@@ -322,10 +322,22 @@ impl Desk {
     /// What is wrong with the agent that would answer here.
     pub fn wrong(&self, thing: ThingId) -> Option<Wrong> {
         let pick = self.pick_of(thing)?;
-        let agent = self.agents(thing)?.iter().find(|it| it.name == pick.agent).filter(|it| !answers(it))?;
+        let agent = self.agents(thing)?.iter().find(|it| it.name == pick.agent);
         let here = self.at_hand(thing);
         let place =
             if here { "this computer" } else { self.computer_of(self.host_for(thing)).unwrap_or("that computer") };
+        let Some(agent) = agent.filter(|it| !answers(it)) else {
+            // A session that is there says these itself.
+            if self.thing(thing).is_some() {
+                return None;
+            }
+            let name = agent.map_or_else(|| self.maker(of_account(&pick.agent).0), |it| it.label.clone());
+            let says = match agent {
+                Some(_) => format!("is at its limit until {}", self.used_up(self.host_for(thing), &pick)?),
+                None => format!("is not on {place}"),
+            };
+            return Some(Wrong { says: format!("{name} {says}"), press: "Choose another", next: None });
+        };
         let out = agent.is() == Is::SignedOut;
         let next = could(agent).filter(|_| here);
         let says = match (out, here) {
@@ -336,6 +348,16 @@ impl Desk {
         };
         let press = next.as_ref().map_or("Choose another", |it| if it.here { signs(it) } else { "Install" });
         Some(Wrong { says: format!("{} {says}", agent.label), press, next })
+    }
+
+    /// Nothing is left of the plan that this one would use: when there is again.
+    fn used_up(&self, h: usize, pick: &Pick) -> Option<String> {
+        let (key, model) = (self.in_use(h, &pick.agent), pick.model.as_deref().unwrap_or_default().to_lowercase());
+        let counts = |it: &Span| it.model.is_empty() || model.contains(&it.model.to_lowercase());
+        let plan = self.plans_at(h).into_iter().find(|it| it.agent == key)?;
+        let full = plan.spans.iter().filter(|it| it.percent >= 100 && counts(it));
+        let (until, minutes) = full.filter_map(|it| Some((it.until?, it.minutes.unwrap_or(0)))).max()?;
+        Some(self.about(until, Ms::from(minutes) * 60_000))
     }
 
     /// The same for one that somebody is bringing here, until it can answer.
