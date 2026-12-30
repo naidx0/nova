@@ -5,7 +5,7 @@
 //! the call that still holds gets it, or it is the thread's next message.
 
 use crate::{
-    Core, Host, acts, can, copies, decisions, errands, foreign, goals, health,
+    Core, Host, acts, can, copies, decisions, door, errands, foreign, goals, health,
     history::History,
     library, memory, opened, own, plans, rooms, routines,
     show::show,
@@ -17,11 +17,11 @@ use crate::{
 };
 use nova_agents::Tools;
 use nova_model::{
-    Act, Along, Answer, Answered, Ask, AskId, AskKind, AskState, Body, CallState, Choice, Copied, Copying, Decision,
-    DecisionId, Did, Does, Down, Errand, ErrandId, Fares, Got, How, Item, ItemId, Kind, Made, Mark, Memory, ModelInfo,
-    Ms, No, NoCode, PageAnswer, PageAsk, PageWant, Pick, Piece, Profile, Rights, Routine, RoutineId, Row, Said,
-    Sending, Sent, ServerId, SiteMay, Stands, Thing, ThingId, Tool, Use, WENT_ON, Want, Wants, Way, What, Who, Why,
-    Work, Workspace, WorkspaceId, does,
+    Act, Along, Answer, Answered, Ask, AskId, AskKind, AskState, Body, CallState, CallerId, Choice, Copied, Copying,
+    Decision, DecisionId, Did, Does, Down, Errand, ErrandId, Fares, Got, How, Item, ItemId, Kind, Made, Mark, Memory,
+    ModelInfo, Ms, No, NoCode, PageAnswer, PageAsk, PageWant, Pick, Piece, Profile, Rights, Routine, RoutineId, Row,
+    Said, Sending, Sent, ServerId, SiteMay, Stands, Thing, ThingId, Tool, Use, WENT_ON, Want, Wants, Way, What, Who,
+    Why, Work, Workspace, WorkspaceId, does,
     files::{self, FileKind, file_url},
     given_name, place_of,
     plugs::{self, sets},
@@ -324,6 +324,8 @@ pub struct Me {
     after: u64,
     /// Nobody sits there: a run of a routine, or a helper of one.
     alone: bool,
+    /// Another program on this computer is behind it: of sessions it reaches only those of that one.
+    pub program: Option<CallerId>,
 }
 
 impl Me {
@@ -433,11 +435,13 @@ impl Host {
     /// What it is told by: an agent does not hear of a tool that would only refuse it.
     fn who(&self, w: &Write, thing: ThingId) -> Result<Vec<&'static str>> {
         let (room, alone) = (rooms::table(w, thing)?.is_some(), routines::alone(w, thing)?);
+        let program = door::behind(w, thing)?.is_some();
         let reads = health::rights_of(w, thing)? == Rights::Reads;
         let has = [
             (self.is_nova(thing), nova_mcp::NOVA),
             (room, nova_mcp::ROOM),
             (alone, nova_mcp::ALONE),
+            (program, nova_mcp::PROGRAM),
             (reads, nova_mcp::READS),
         ];
         Ok(has.into_iter().filter(|it| it.0).map(|it| it.1).collect())
@@ -474,6 +478,7 @@ impl Host {
         let nova = self.is_nova(thing.id) || thing.routine.is_some();
         let alone = routines::alone(w, thing.id)?;
         let table = rooms::table(w, thing.id)?;
+        let program = door::behind(w, thing.id)?;
         Ok(Me {
             folder: works_in(self, w, &thing)?,
             thing,
@@ -481,7 +486,13 @@ impl Host {
             room: table.is_some(),
             after: table.unwrap_or_default(),
             alone,
+            program,
         })
+    }
+
+    /// Whether this one is in its reach, wherever it lies. One of another program, or of the person, is not there for it.
+    pub fn may_see(&self, w: &Write, me: &Me, thing: ThingId) -> Result<bool> {
+        Ok(me.program.is_none() || door::behind(w, thing)? == me.program)
     }
 
     fn is_nova(&self, thing: ThingId) -> bool {
@@ -503,7 +514,8 @@ impl Host {
         for all in [ending.collect(), w.named(what)?] {
             let mut near = vec![];
             for thing in all {
-                if if me.room { thing.id == me.thing.id } else { self.reaches(w, me, thing.workspace)? } {
+                let near_it = if me.room { thing.id == me.thing.id } else { self.reaches(w, me, thing.workspace)? };
+                if near_it && self.may_see(w, me, thing.id)? {
                     near.push(thing);
                 }
             }
@@ -527,6 +539,7 @@ impl Host {
                 && !it.inside
                 && ![me.thing.id, self.nova].contains(&it.id)
                 && self.reaches(w, me, it.workspace)?
+                && self.may_see(w, me, it.id)?
             {
                 near.push(it);
             }
@@ -578,10 +591,12 @@ impl Host {
                 return Ok(it);
             }
             if here.is_none() && !me.room && !me.alone && self.elsewhere(w, what)? {
+                let where_ =
+                    if me.program.is_some() { "not of the program that started you" } else { "in another project" };
                 return refuse(
                     NoCode::Missing,
                     format!(
-                        "The session {} is in another project. The person has to name it here with @, then it hears you.",
+                        "The session {} is {where_}. The person has to name it here with @, then it hears you.",
                         plain(what)
                     ),
                 );
@@ -910,8 +925,17 @@ impl Host {
                 None => key(&host.folder.join("work").join(thing.workspace.to_string())),
             };
             let mine = key(&me.folder);
+            let hidden: HashSet<ThingId> = if me.program.is_none() {
+                HashSet::new()
+            } else {
+                host.write(Keep::Soon, |w| {
+                    let not = |t: &Thing| Ok::<_, Error>((!host.may_see(w, &me, t.id)?).then_some(t.id));
+                    things.iter().filter_map(|t| not(t).transpose()).collect()
+                })?
+            };
             let near: Vec<&Thing> = things
                 .iter()
+                .filter(|t| !hidden.contains(&t.id))
                 .filter(|t| !host.is_nova(t.id) && !t.inside)
                 .filter(|t| (me.nova || folder(t) == mine) && (!me.room || t.id == me.thing.id))
                 .collect();
@@ -1008,7 +1032,7 @@ impl Host {
             // In a room its agent sees only what is in there.
             let mut made = if me.room { vec![] } else { finder.finds_made(&words, host.nova, 3 * FEW)? };
             drop(finder);
-            made.retain(library::lies);
+            made.retain(|it| !hidden.contains(&it.thing) && library::lies(it));
             // Those of its own project first.
             made.sort_by_key(|it| it.project != Some(me.thing.workspace));
             made.truncate(MADE);
@@ -1052,11 +1076,13 @@ impl Host {
                 };
                 part("Files", paths, ". Use more words.");
             }
-            let came = if me.room { vec![] } else { host.came_with(&words) };
+            // What is only for the person is none of a program's.
+            let own = me.room || me.program.is_some();
+            let came = if own { vec![] } else { host.came_with(&words) };
             let others = !came.is_empty();
             part("Came in for the person. `inbox` with an id gives all of it", came, "");
             // In a room others would hear it too.
-            let visits = if me.room { vec![] } else { visits::about(&host.folder, &all) };
+            let visits = if own { vec![] } else { visits::about(&host.folder, &all) };
             let web = !visits.is_empty();
             part("Where the person was on the web", visits, "");
             if out.is_empty() {
@@ -2328,7 +2354,7 @@ impl Host {
             if copy && let Some(why) = self.no_copy(w, workspace)? {
                 return refuse(NoCode::Invalid, format!("{why} Or start it without copy."));
             }
-            let there = Thing {
+            let mut there = Thing {
                 from: (!alone).then_some(me.thing.id),
                 part: given(part).map(|it| words::clip(&it, 60)),
                 copy: copy.then(|| self.copied(w, new, workspace)).transpose()?,
@@ -2339,6 +2365,9 @@ impl Host {
             let reads = !alone && !copy && w.started_by(me.thing.id)?.iter().any(beside) && self.no_copy(w, workspace)?.is_none();
             if reads {
                 w.keep(READS, new.0, Some(&true))?;
+            }
+            if alone && let Some(program) = me.program {
+                door::inherits(w, program, &mut there)?;
             }
             w.put_thing(there.clone())?;
             health::like(w, me.thing.id, new)?;

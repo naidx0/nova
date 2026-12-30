@@ -136,6 +136,38 @@ fn began(w: &Write, thing: ThingId) -> Result<Option<CallerId>> {
     w.kept(BEGAN, thing.0)
 }
 
+/// The program that is behind this one: it began it, or the session that this works for or stands beside.
+pub fn behind(w: &Write, thing: ThingId) -> Result<Option<CallerId>> {
+    let mut at = thing;
+    for _ in 0..8 {
+        if let Some(who) = began(w, at)? {
+            return Ok(Some(who));
+        }
+        match w.thing(at)?.and_then(|it| it.from.or(it.with)) {
+            Some(by) if by != at => at = by,
+            _ => break,
+        }
+    }
+    Ok(None)
+}
+
+/// An agent of this program starts one that stands by itself. It is of the program like one that this began: so it stands
+/// there, ends with the yes, and counts among what works at once.
+pub fn inherits(w: &mut Write, who: CallerId, new: &mut Thing) -> Result<()> {
+    let Some(may) = program(w, who)? else { return refuse(NoCode::Forbidden, TAKEN) };
+    has_room(w, who)?;
+    new.caller = Some(Caller { id: who, name: may.name });
+    w.keep(BEGAN, new.id.0, Some(&who))
+}
+
+/// Only so many sessions of one program work at once.
+fn has_room(w: &Write, who: CallerId) -> Result<()> {
+    if own(w, who)?.iter().filter(|it| it.busy()).count() < AT_WORK {
+        return Ok(());
+    }
+    refuse(NoCode::Late, format!("{AT_WORK} sessions of this program work already. Wait for one."))
+}
+
 /// The sessions that this program began.
 fn own(w: &Write, who: CallerId) -> Result<Vec<Thing>> {
     let all = w.all_kept::<CallerId>(BEGAN)?.into_iter().filter(|(_, by)| *by == who);
@@ -197,15 +229,21 @@ pub fn holds_back(w: &mut Write) -> Result<()> {
     Ok(())
 }
 
-/// Whether what goes on there now is the work of this program, and not of the person who went on in it.
+/// Whether what goes on there now is the work of this program, and not of the person who went on in it. That says the
+/// message with which the turn began: words into a turn that runs make it nobody else's. One that an agent began goes on
+/// with what was before it.
 fn is_its_work(w: &Write, thing: ThingId, who: CallerId) -> Result<bool> {
-    let says = |item: Item| match item.body {
+    let run = w.turn(thing)?.map(|it| it.run);
+    let begins = |item: &Item| match &item.body {
         Body::Said(Said { by: Who::Agent(_), .. }) => None,
-        Body::Said(Said { by, sent: Sent::Taken | Sent::Starting | Sent::Unsure, .. }) => Some(by),
+        Body::Said(Said { by, sent: Sent::Taken | Sent::Starting | Sent::Unsure, .. }) if item.stands.is_none() => {
+            Some(matches!(by, Who::Caller(by) if by.id == who))
+        }
         _ => None,
     };
-    let last = w.newest(thing, 0, 2_000)?.into_iter().find_map(says);
-    Ok(last.is_none_or(|by| matches!(by, Who::Caller(by) if by.id == who)))
+    let all = w.newest(thing, 0, 2_000)?;
+    let now = all.iter().filter(|it| run.is_some() && it.run == run).find_map(begins);
+    Ok(now.or_else(|| all.iter().find_map(begins)).unwrap_or(true))
 }
 
 /// Stops what works there, and what that started.
@@ -727,9 +765,7 @@ impl Host {
             if it.text.trim().is_empty() {
                 return refuse(NoCode::Invalid, "Say what it should do.");
             }
-            if own(w, who.id)?.iter().filter(|it| it.busy()).count() >= AT_WORK {
-                return refuse(NoCode::Late, format!("{AT_WORK} sessions of this program work already. Wait for one."));
-            }
+            has_room(w, who.id)?;
             let pick = Pick { agent: it.agent, model: tools::given(it.model), effort: tools::given(it.effort) };
             self.is_held(&pick.agent, Rights::All)?;
             let pick = self.meant(pick, true)?;
@@ -804,8 +840,8 @@ impl Host {
             if waiting(w, thing)?.len() >= WAITING {
                 return refuse(NoCode::Late, "Too many messages wait there already.");
             }
-            if !row.busy() && own(w, who.id)?.iter().filter(|it| it.busy()).count() >= AT_WORK {
-                return refuse(NoCode::Late, format!("{AT_WORK} sessions of this program work already. Wait for one."));
+            if !row.busy() {
+                has_room(w, who.id)?;
             }
             let how = if now { How::KeepDraftNow } else { How::KeepDraftNext };
             self.adds(w, who, may, thing, (item, &text, &files), (how, "Wrote to"))
@@ -962,7 +998,8 @@ impl Host {
                 DoDoor::May { id, may } => {
                     let Some(was) = program(w, *id)? else { return refuse(NoCode::Missing, TAKEN) };
                     for thing in own(w, *id)? {
-                        let has = health::rights_of(w, thing.id)?;
+                        // What was chosen for it, not what counts while the computer is stricter: that can change back.
+                        let has = health::here(w, thing.id)?.unwrap_or(Rights::All);
                         // To one that has more the person gave that themselves.
                         if was.may <= has && has < *may {
                             health::let_here(w, thing.id, Some(*may))?;

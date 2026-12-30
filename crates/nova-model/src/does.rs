@@ -8,14 +8,15 @@ pub const CANVAS: &str = "canvas";
 pub const CONNECTOR: &str = "connector";
 pub const WINDOW: &str = "window";
 
-/// Who gets a list of Nova's tools: the main agent, one with others in its talk, one with nobody there, and one that may
-/// only read.
+/// Who gets a list of Nova's tools: the main agent, one with others in its talk, one with nobody there, one that may
+/// only read, and one that another program on this computer started.
 pub const NOVA: &str = "nova";
 pub const ROOM: &str = "room";
 pub const ALONE: &str = "alone";
 pub const READS: &str = "reads";
+pub const PROGRAM: &str = "program";
 /// What the host refuses to each of them whatever they say, so they do not hear of it. See `Host::used`.
-pub const NOT_FOR: [(&str, &[&str]); 3] = [
+pub const NOT_FOR: [(&str, &[&str]); 4] = [
     (
         ROOM,
         &[
@@ -35,6 +36,7 @@ pub const NOT_FOR: [(&str, &[&str]); 3] = [
     ),
     (ALONE, &["run", "draw", "borrow", "app", "open", "remember", "settings"]),
     (READS, &["run", "draw", "borrow"]),
+    (PROGRAM, &["inbox"]),
 ];
 
 /// Whether one of these does not get this tool.

@@ -218,11 +218,14 @@ async fn a_program_reads_and_tells_only_its_own_sessions_also_through_its_agent(
     assert!(heard.contains("4713") && heard.contains("Told"), "it reaches not even its own: {heard}");
     other.follows(own, n - 1).await;
     let log = house.log();
-    let told =
-        |to: &str| log.lines().any(|it| it.starts_with("say ") && it.contains(&format!("FROM THE PROGRAM to {to}")));
+    let told = |to: &str| {
+        log.lines().any(|it| {
+            it.starts_with("say ") && !it.contains("tool find") && it.contains(&format!("FROM THE PROGRAM to {to}"))
+        })
+    };
     assert!(told("Of the editor"));
     for to in ["My taxes", "taxes", &id, "Of the script"] {
-        assert!(!told(to), "it told {to}");
+        assert!(!told(to), "it told {to}: {log}");
     }
 }
 
