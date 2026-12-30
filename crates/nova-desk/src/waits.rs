@@ -3,6 +3,7 @@
 
 use nova_model::{
     Act, Body, DoWaiting, Item, ItemId, Ms, Pick, Sent, ThingId,
+    rooms::{Chosen, moves},
     waiting::{Held, SILENT, Words},
 };
 
@@ -38,6 +39,9 @@ pub struct Waits<'a> {
 pub(crate) struct Edit {
     pub item: ItemId,
     pub words: Words,
+    /// Only on the disk, too: whom one chose in these words.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chosen: Vec<Chosen>,
     /// What its computer has heard of it, and when.
     #[serde(skip)]
     told: Option<(Words, Ms)>,
@@ -202,7 +206,7 @@ impl Desk {
             self.late_back(thing, &late);
             self.say_note(words::WAS_READ);
         }
-        self.edits.insert(thing, Edit { item, words, told: None });
+        self.edits.insert(thing, Edit { item, words, chosen: vec![], told: None });
         self.keep_edits(thing);
         self.tell_edits();
         self.show(Show::Box(thing));
@@ -231,12 +235,14 @@ impl Desk {
         let words = self.changed_late(thing)?.clone();
         let item = self.thing(thing)?.waiting.held.as_ref()?.item;
         self.does(thing, DoWaiting::TooLate { item, goes });
+        self.late.insert(thing, item);
         Some(words)
     }
 
     /// The Undo of that: they are in the box.
     pub fn late_back(&mut self, thing: ThingId, words: &Words) {
-        self.back_in_box(thing, &words.text, &words.files);
+        let item = self.late.get(&thing).copied().unwrap_or_default();
+        self.back_in_box(thing, item, words);
     }
 
     /// Another one that waits is held, and not by what is being changed in this window.
@@ -267,7 +273,7 @@ impl Desk {
         if as_it_was {
             self.say_note(why.unwrap_or(words::ONE_AT_A_TIME));
         } else {
-            self.back_in_box(thing, &words.text, &words.files);
+            self.back_in_box(thing, item, &words);
             self.say_note(why.unwrap_or(words::NOT_KEPT));
         }
     }
@@ -313,7 +319,7 @@ impl Desk {
             self.thing(thing).and_then(|it| it.waiting.held.as_deref()).is_some_and(|it| it.item == item && !it.done);
         let kept = self.kept_here(thing, item).is_some();
         if let Some(words) = self.new_words(thing, item).filter(|_| held && !kept) {
-            self.back_in_box(thing, &words.text, &words.files);
+            self.back_in_box(thing, item, &words);
         }
     }
 
@@ -360,7 +366,7 @@ impl Desk {
 
     /// Done: it goes with these words, and unchanged as it was. False: it was emptied, so it is gone and can be undone.
     pub fn keep_edit(&mut self, thing: ThingId) -> bool {
-        let Some(Edit { item, words, told }) = self.edit_ends(thing) else { return true };
+        let Some(Edit { item, words, told, .. }) = self.edit_ends(thing) else { return true };
         if words.text.trim().is_empty() && words.files.is_empty() {
             // Emptied on purpose, so Undo brings what it was before.
             return !self.removes(thing, item, None);
@@ -409,7 +415,8 @@ impl Desk {
         else {
             return false;
         };
-        let Act::Say { text, files, pick, .. } = &mut it.act else { return false };
+        let Act::Say { text, files, pick, chosen, .. } = &mut it.act else { return false };
+        moves(chosen, text, &words.text, None);
         (text.clone_from(&words.text), files.clone_from(&words.files));
         if words.pick.is_some() {
             pick.clone_from(&words.pick);
@@ -451,7 +458,7 @@ impl Desk {
         let Some(at) = self.removed.iter().rposition(can) else { return };
         let item = self.removed[at].1;
         if let Undo::New(words) = std::mem::replace(&mut self.removed[at].2, Undo::Never) {
-            return self.back_in_box(thing, &words.text, &words.files);
+            return self.back_in_box(thing, item, &words);
         }
         if self.wants_back.contains(&item) || self.is_sending(thing, item) {
             // Its agent has not said yet whether it read it.
@@ -487,7 +494,7 @@ impl Desk {
                 self.edit_ends(thing);
             }
             if let Some(words) = edit.or_else(|| self.new_words(thing, item)) {
-                self.back_in_box(thing, &words.text, &words.files);
+                self.back_in_box(thing, item, &words);
                 if let Some(at) = self.never_said(thing, item) {
                     // It never left, and its old words are nowhere else but here.
                     let acts = self.slips.get_mut(&thing.0).map(|it| &mut it.acts);
@@ -617,7 +624,7 @@ impl Desk {
             };
             self.edit_ends(thing);
             if let Some(words) = words {
-                self.back_in_box(thing, &words.text, &words.files);
+                self.back_in_box(thing, item, &words);
                 self.say_note(why);
             }
             if held {

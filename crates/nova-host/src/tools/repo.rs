@@ -109,8 +109,43 @@ pub fn packs(folder: &Path, repo: &Repo, into: &Bundle) -> Result<bool> {
     Ok(!git.run(&["status", "--porcelain"], b"")?.is_empty())
 }
 
-/// What came lies in a folder of its own from now on. Gives where.
-pub fn unpacks(home: &Path, repo: &Repo, from: &Bundle) -> Result<PathBuf> {
+/// Whether all that lies in this folder lay in it when that commit was brought, or was pushed since. What git leaves out
+/// counts too: nobody else has it.
+pub fn is_as_brought(folder: &Path, commit: &str) -> bool {
+    let Some(git) = git(folder) else { return false };
+    let none = |args: &[&str]| git.word(args).is_ok_and(|it| it.is_empty());
+    let own = ["rev-list", "--max-count=1", "--all", "--reflog", "HEAD", "--not", commit, "--remotes"];
+    // A copy of a helper is a second one.
+    let is_alone = git
+        .word(&["worktree", "list", "--porcelain"])
+        .is_ok_and(|it| it.lines().filter(|it| it.starts_with("worktree ")).count() == 1);
+    is_alone && none(&["status", "--porcelain", "--untracked-files=all", "--ignored"]) && none(&own)
+}
+
+/// A folder that was brought goes, all at once for whoever looks. False: a program works in it.
+pub fn takes_away(home: &Path, folder: &Path) -> bool {
+    let all = home.join("brought");
+    let is_one = folder.parent() == Some(&all) && std::fs::symlink_metadata(folder).is_ok_and(|it| it.is_dir());
+    let away = all.join(format!(".{}{AWAY}", Uuid::now_v7().simple()));
+    if !is_one || std::fs::rename(folder, &away).is_err() {
+        return false;
+    }
+    let _ = std::fs::remove_dir_all(away);
+    true
+}
+
+/// What was left of those when Nova ended in the middle.
+pub fn sweeps(home: &Path) {
+    let Ok(all) = std::fs::read_dir(home.join("brought")) else { return };
+    for it in all.flatten().filter(|it| it.file_name().to_string_lossy().ends_with(AWAY)) {
+        let _ = std::fs::remove_dir_all(it.path());
+    }
+}
+
+const AWAY: &str = ".gone";
+
+/// What came lies in a folder of its own from now on. Gives where, and its commit.
+pub fn unpacks(home: &Path, repo: &Repo, from: &Bundle) -> Result<(PathBuf, String)> {
     fn no<T>() -> Result<T> {
         refuse(NoCode::Invalid, "This branch cannot be brought there.")
     }
@@ -150,19 +185,58 @@ pub fn unpacks(home: &Path, repo: &Repo, from: &Bundle) -> Result<PathBuf> {
         if !repo.address.is_empty() {
             there.run(&["remote", "add", "origin", &repo.address], b"")?;
         }
-        Ok(())
+        Ok(commit.to_owned())
     })();
-    if let Err(e) = done {
-        let _ = std::fs::remove_dir_all(&folder);
-        return Err(e);
+    match done {
+        Ok(commit) => Ok((folder, commit)),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&folder);
+            Err(e)
+        }
     }
-    Ok(folder)
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// Only what lies nowhere else keeps a folder that was brought.
+    #[test]
+    fn what_was_brought_is_known_from_what_came_after() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("brought/shop");
+        std::fs::create_dir_all(&folder).unwrap();
+        let git = |args: &[&str]| git(&folder).unwrap().word(args).unwrap();
+        git(&["init", "-q"]);
+        let commits = |words: &str| {
+            let who = ["-c", "user.name=x", "-c", "user.email=x", "-c", "commit.gpgsign=false"];
+            git(&[&who[..], &["commit", "-q", "-am", words]].concat());
+            git(&["rev-parse", "HEAD"])
+        };
+        std::fs::write(folder.join("till.txt"), "one").unwrap();
+        std::fs::write(folder.join(".gitignore"), "*.log").unwrap();
+        git(&["add", "."]);
+        let commit = commits("one");
+        let is = || is_as_brought(&folder, &commit);
+        assert!(is());
+        // Git leaves it out, and it is only here.
+        std::fs::write(folder.join("own.log"), "x").unwrap();
+        assert!(!is());
+        std::fs::remove_file(folder.join("own.log")).unwrap();
+        std::fs::write(folder.join("till.txt"), "two").unwrap();
+        assert!(!is());
+        let own = commits("two");
+        assert!(!is());
+        // On no branch any more, and still nowhere else.
+        git(&["reset", "-q", "--hard", &commit]);
+        assert!(!is());
+        // It was pushed.
+        git(&["update-ref", "refs/remotes/origin/own", &own]);
+        assert!(is());
+        assert!(!takes_away(home.path(), home.path()), "only what lies in there");
+        assert!(takes_away(home.path(), &folder) && !folder.exists());
+    }
 
     #[test]
     fn one_repository_has_many_addresses_and_no_password_goes_along() {

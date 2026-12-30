@@ -1142,3 +1142,133 @@ async fn one_letter_in_two_mailboxes_has_its_place_in_each_of_them() {
         |who: &str, number: &str| format!("https://mail.google.com/mail/u/?authuser={who}%40example.com#all/{number}");
     assert_eq!(places, [at("me", "ff"), at("shop", "fe")]);
 }
+
+/// What the person sent is there on another computer too, while this one is away.
+#[tokio::test]
+async fn the_copy_for_another_computer_has_what_was_sent() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    {
+        let mut it = nova_brain::Brain::open(&at.join("brain.db")).unwrap();
+        it.feed("post", brain::Kind::Mail, "Post", "").unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        let sent = |n: &str, ago: i64, text: &str| nova_brain::Came {
+            ext: n.into(),
+            talk: n.into(),
+            title: n.into(),
+            mine: true,
+            to: vec!["ada@example.com".into()],
+            at: now - ago,
+            text: text.into(),
+            ..Default::default()
+        };
+        it.put(
+            "post",
+            &[sent("waits", 3_600_000, "Is 300 g right?"), sent("cleared", 60_000, "It is here.")],
+            None,
+            now,
+        )
+        .unwrap();
+        let look = brain::Look { way: Some(brain::MailWay::Sent), count: 9, ..Default::default() };
+        let all = it.stream(&look, now).unwrap().talks;
+        let id = all.iter().find(|it| it.title == "cleared").unwrap().id;
+        it.does(&[id], &DoTalk::Done, "you", now).unwrap();
+    }
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let GotBrain::Copy { stream, said, .. } = s.asked(AskBrain::Copy { had: 0 }).await else { panic!("no copy") };
+    let mut names: Vec<_> = stream.talks.iter().map(|it| (&*it.title, it.answer_at.is_some())).collect();
+    names.sort_unstable();
+    assert_eq!(names, [("cleared", true), ("waits", true)]);
+    assert_eq!(said.len(), 2, "with its words");
+}
+
+/// The engine answers at once, and what is from before is sorted beside it.
+#[tokio::test]
+async fn letters_from_before_are_sorted_beside_the_running_engine() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    drop(nova_brain::Brain::open(&at.join("brain.db")).unwrap());
+    let db = rusqlite::Connection::open(at.join("brain.db")).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    db.execute_batch(&format!(
+        "BEGIN;
+         INSERT INTO feeds(key,kind,name) VALUES('post','mail','Post');
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<3000)
+         INSERT INTO talks(id, feed, ext, title, at, many, stand, line) SELECT i,'post',i,'Proof '||i,{now}-i*60000,1,1,'Ready?' FROM n;
+         INSERT INTO entries(talk,feed,ext,mine,at,text) SELECT id,feed,ext,1,at,'Ready?' FROM talks;
+         COMMIT;"
+    ))
+    .unwrap();
+    drop(db);
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let look = || AskBrain::Look(brain::Look { way: Some(brain::MailWay::Sent), count: 5000, ..Default::default() });
+    let mut all = 0;
+    for _ in 0..400 {
+        let GotBrain::Stream(it) = s.asked(look()).await else { panic!("no list") };
+        assert!(it.talks.len() >= all, "none goes again");
+        all = it.talks.len();
+        if serde_json::json!(it)["sorting"] != true && all == 3000 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("{all} of them after a long time");
+}
+
+/// What the copy for another computer has of a mailbox of 200,000 letters, and how much of it was sent.
+/// `cargo test --release -p nova-host --test all copy_of_two_hundred -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore = "a measurement"]
+async fn copy_of_two_hundred_thousand_letters() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let mut it = nova_brain::Brain::open(&at.join("brain.db")).unwrap();
+    it.feed("post", brain::Kind::Mail, "Post", "").unwrap();
+    drop(it);
+    let db = rusqlite::Connection::open(at.join("brain.db")).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    db.execute_batch(&format!(
+        "BEGIN;
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<80000)
+         INSERT INTO talks(id, feed, ext, title, at, many, stand, line) SELECT i,'post',i,'Proof '||i,{now}-i*60000,2,1,'Ready?' FROM n;
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<200000)
+         INSERT INTO entries(id,talk,feed,ext,mine,at,text) SELECT i, 1+i%80000,'post',i,(1+i%80000)%3=0,{now}-(1+i%80000)*60000-(200000-i)/80000,
+            'Is the proof ready? '||replace(hex(zeroblob(750)),'0','a ')||i FROM n;
+         UPDATE talks SET known = 0;
+         COMMIT;"
+    ))
+    .unwrap();
+    drop(db);
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let began = std::time::Instant::now();
+    let look =
+        || AskBrain::Look(brain::Look { way: Some(brain::MailWay::Sent), ways: true, count: 60, ..Default::default() });
+    loop {
+        let one = std::time::Instant::now();
+        let GotBrain::Stream(it) = s.asked(look()).await else { panic!("no list") };
+        if !it.sorting {
+            break;
+        }
+        assert!(one.elapsed().as_secs() < 1, "the list waits: {:?}", one.elapsed());
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    println!("sorted beside the engine: {:?}", began.elapsed());
+    let began = std::time::Instant::now();
+    let GotBrain::Copy { stream, said, .. } = s.asked(AskBrain::Copy { had: 0 }).await else { panic!("no copy") };
+    println!("copy: {:?}", began.elapsed());
+    for mine in [false, true] {
+        let talks: Vec<_> = stream.talks.iter().filter(|it| it.mine == mine).collect();
+        let words: Vec<_> = said.iter().filter(|it| talks.iter().any(|talk| talk.id == it.0)).collect();
+        let size = |it: String| it.len() / 1024;
+        println!(
+            "mine {mine}: {} conversations, {} KiB, {} of them with their letters, {} KiB",
+            talks.len(),
+            size(serde_json::json!(talks).to_string()),
+            words.len(),
+            size(serde_json::json!(words).to_string())
+        );
+    }
+}

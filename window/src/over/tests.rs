@@ -459,6 +459,7 @@ fn pictures_of_the_small_window() {
         sent: Sent::Taken,
         answers: vec![],
         left_out: false,
+        chosen: vec![],
     };
     let words = "At 9, and it closes at **14:00**.\n\nThe page still says 18:00. Shall I put it right?".into();
     hears(&mut s, [Body::Said(said), Body::Words { text: words, done: true }]);

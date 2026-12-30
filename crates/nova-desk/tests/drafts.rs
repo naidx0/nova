@@ -1357,3 +1357,51 @@ mod nothing_is_lost_without_a_press {
     }
     parts!(a: 0, b: 1, c: 2, d: 3, e: 4, f: 5, g: 6, h: 7, i: 8, j: 9);
 }
+
+// ---- What the second reader of #667 tried.
+
+/// The words of another device came into the box. Nobody chose anything in them.
+#[test]
+fn r667_the_words_of_another_device_are_not_what_was_chosen_here() {
+    use nova_model::rooms::{Called, Guest, May, Person, Room, See};
+    let mut w = World::new(2);
+    let (id, home) = (RoomId::of(w.home), w.home);
+    let who = |n: u128, name: &str| Person { id: PersonId(uuid::Uuid::from_u128(n)), name: name.into() };
+    let guest = Guest { workspace: false, who: who(1, "claude"), may: May::Ask, see: See::All, came: 1 };
+    let owner = Person { id: PersonId(id.0), name: "Owner".into() };
+    let room = Room {
+        id,
+        rev: 0,
+        thing: home,
+        owner,
+        guests: vec![guest],
+        shared: vec![],
+        agents: None,
+        open: vec![],
+        me: None,
+    };
+    w.all[0].write(vec![nova_model::Row::Room(room)], vec![]);
+    w.rest();
+    // At the desk the person is chosen.
+    let desk = &mut w.apps[DESK].desk;
+    let all = desk.room_names(desk.room(home).unwrap(), "cl", false);
+    let it = all.into_iter().find(|it| matches!(it.is, Offered::Calls(Called::Person(_)))).unwrap();
+    desk.typed(home, "@cl");
+    desk.chooses(home, 0, &it);
+    w.types(DESK, "@claude ");
+    w.wait(1_500);
+    // On the phone all of it is deleted, and the agent is called by hand.
+    w.types(PHONE, "");
+    w.wait(1_500);
+    println!("{:?}", w.texts());
+    w.types(PHONE, "@claude build it");
+    w.wait(1_500);
+    if w.also(DESK).is_some() {
+        println!("pressed");
+        w.press(DESK, With::Take);
+    }
+    assert_eq!(w.texts(), ["@claude build it"; 2]);
+    w.sends(DESK);
+    w.rest();
+    assert_eq!(w.all[0].chosen.last().unwrap(), &vec![], "nobody chose a person in these words");
+}

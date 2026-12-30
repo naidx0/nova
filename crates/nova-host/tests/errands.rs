@@ -17,7 +17,7 @@ async fn nova(w: &mut Window) -> ThingId {
 
 async fn tell(w: &mut Window, nova: ThingId, text: &str) {
     let (item, files, pick) = (ItemId::new(), vec![], Some(pick("fine")));
-    w.ok(Act::Say { thing: nova, item, text: text.into(), files, pick, how: How::Next }).await;
+    w.ok(Act::Say { thing: nova, item, text: text.into(), files, pick, how: How::Next, chosen: vec![] }).await;
 }
 
 /// The only one there is.
@@ -466,7 +466,7 @@ async fn who_talks_to_nova_while_its_agent_starts_is_heard_too() {
     let nova = nova(&mut w).await;
     let say = |text: &str| {
         let (item, files, pick) = (ItemId::new(), vec![], Some(pick("slow")));
-        Act::Say { thing: nova, item, text: text.into(), files, pick, how: How::Next }
+        Act::Say { thing: nova, item, text: text.into(), files, pick, how: How::Next, chosen: vec![] }
     };
     w.ok(say("say One")).await;
     w.until("it is at it", |w| w.busy(nova)).await;
@@ -541,7 +541,7 @@ async fn a_session_that_nova_started_is_put_away_once_its_result_is_told() {
     w.until("it is back", |w| !w.thing(hotel).settled).await;
     w.until("it is put away again", |w| w.thing(hotel).settled && w.thing(hotel).line.contains("blue")).await;
     // Who brings it back keeps it.
-    w.ok(Act::Settle { id: hotel, settled: false }).await;
+    w.ok(Act::Settle { id: hotel, settled: false, at: None }).await;
     // Here the person has a word themselves.
     tell(&mut w, taxes, "say And in red").await;
     std::fs::write(at.join("go"), "").unwrap();

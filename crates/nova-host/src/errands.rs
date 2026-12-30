@@ -407,7 +407,7 @@ pub fn leave(w: &mut Write, nova: ThingId, runs: &dyn Fn(ThingId) -> bool) -> Re
             if !runs(thing) && foreign::mine(w, thing)?.is_empty() {
                 acts::perform(
                     w,
-                    &nova_model::Act::Settle { id: thing, settled: true },
+                    &nova_model::Act::Settle { id: thing, settled: true, at: None },
                     Who::Agent(nova),
                     nova,
                     true,

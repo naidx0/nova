@@ -43,7 +43,7 @@ pub const STEP: &str = "This is step ";
 pub const STANDS: &str = "How the plan of this session stands now:";
 /// What few need stands here and not in the list of tools, which is read at each step.
 const CHANGES: &str = "To change it, give change: true and only those steps: step (its id) with what is new or with drop: true, \
-                       or a new one with after (an id). A step can have a folder, and copy: true for its own copy of the project.";
+                       or a new one with after (an id). A step can have a folder, a computer, and copy: true for its own copy of the project.";
 /// What Nova says to one that stopped and does not say why.
 pub const WHY: &str = "Say in one sentence why it stopped.";
 const BY_YOU: &str = "You stopped it.";
@@ -801,6 +801,8 @@ pub fn begins_there(
     match (own.or_else(|| usual.clone()), ready) {
         (None, _) => step.state = State::Stopped("Nobody was chosen to do it.".into()),
         (_, Err(why)) => step.state = State::Stopped(words::line(&why.words)),
+        // One that was written before this was refused.
+        (_, Ok(_)) if step.apart() => step.state = State::Stopped(NO_COPY.into()),
         (Some(pick), Ok((on, repo))) => {
             let (thing, item) = (ThingId::new(), ItemId::new());
             let start = tools::afar::Begin {
@@ -809,7 +811,7 @@ pub fn begins_there(
                 pick: crate::accounts::plain(&pick),
                 named: true,
                 part: None,
-                copy: step.apart(),
+                copy: false,
             };
             tools::afar::begins_there(w, &tools::afar::Home { me: &home, space, on, repo }, start)?;
             let behind =
@@ -826,6 +828,13 @@ pub fn begins_there(
     shows(w, home.id, &before, &it)?;
     Ok(orders)
 }
+
+/// It does a step that is at work.
+pub fn is_at_step(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(does(w, thing)?.is_some_and(|(_, step, _)| step.at_work()))
+}
+
+const NO_COPY: &str = "A step on another computer can have no copy of its own: what it changed would stay in that one.";
 
 /// Its agent works on another computer, and said there how the step went.
 pub fn says_from(w: &mut Write, thing: ThingId, is_done: bool, came: String) -> Result<()> {
@@ -1172,29 +1181,34 @@ fn fields((host, places): (&Host, &Places), me: &Me, step: &mut Step, one: &Want
             step.by = By::Helper(None);
         }
     }
-    if step.copy && step.elsewhere().is_some() {
-        return refuse(
-            NoCode::Invalid,
-            "A step on another computer can have no copy of its own: what it changed would stay in that one. Give copy: false.",
-        );
-    }
     let (agent, model, effort) = (given(one.agent.clone()), given(one.model.clone()), given(one.effort.clone()));
     let usual = if let Kind::Thread { pick: Some(pick) } = &me.thing.kind { Some(pick.agent.clone()) } else { None };
     if agent.is_some() || model.is_some() || effort.is_some() {
-        // Which agents and models another computer has, and by which names, it says itself when the step begins there.
-        let (agent, model, effort) =
-            if step.on.is_none() { host.names((agent, model, effort))? } else { (agent, model, effort) };
+        let (agent, model, effort) = match host.names((agent.clone(), model.clone(), effort.clone())) {
+            Err(_) if step.on.is_some() => (agent, model, effort),
+            names => names?,
+        };
         let effort = effort.map(|it| it.to_lowercase());
         let named = agent.is_some();
         let Some(agent) = agent.or(usual) else { return refuse(NoCode::Invalid, "Say which agent.") };
-        let pick = Pick { agent, model, effort };
-        step.by = By::Helper(Some(if step.on.is_none() { host.meant(pick, named)? } else { pick }));
+        let mut pick = Pick { agent, model, effort };
+        if step.on.is_none() {
+            pick = host.meant(pick, named)?;
+        } else if !named && let Ok(it) = host.meant(pick.clone(), named) {
+            // Another computer has its own models and finds them when the step begins there. Only whose this one is, is known here.
+            pick.agent = it.agent;
+        }
+        step.by = By::Helper(Some(pick));
     } else if let Some(helper) = one.helper {
         match (&step.by, helper) {
             (By::Helper(_), true) => {}
             (_, true) => step.by = By::Helper(None),
             (_, false) => step.by = By::Here,
         }
+    }
+    // Only now it is known who does it.
+    if step.copy && step.elsewhere().is_some() {
+        return refuse(NoCode::Invalid, format!("{NO_COPY} Give copy: false."));
     }
     Ok(())
 }

@@ -65,6 +65,7 @@ pub struct Engine {
     pub agents: Vec<AgentInfo>,
     /// How each message was to go.
     pub hows: Vec<How>,
+    pub chosen: Vec<Vec<nova_model::rooms::Chosen>>,
     /// Its agent has the message, so it only says later whether that comes back.
     pub slow_back: bool,
     pub paces: Vec<nova_model::health::Pace>,
@@ -88,6 +89,8 @@ pub struct Engine {
     pub came_how: Vec<(brain::How, i64)>,
     /// It is from before one kept what another one has.
     pub came_old: bool,
+    /// It still works out who wrote last in what is from before.
+    pub came_sorting: bool,
     /// The computer that the person is at, as it says. Nothing: it does not know that question.
     pub came_tells: Option<HostId>,
     /// What its agents did, and what was taken back of it.
@@ -173,6 +176,7 @@ impl Engine {
             taken: vec![],
             agents: vec![],
             hows: vec![],
+            chosen: vec![],
             slow_back: false,
             names: vec![],
             slashes: vec![],
@@ -198,6 +202,7 @@ impl Engine {
             sites: vec![],
             came_how: vec![],
             came_old: false,
+            came_sorting: false,
             came_tells: None,
             came_moved: vec![],
             came_back: vec![],
@@ -268,7 +273,15 @@ impl Engine {
         for row in &mut rows {
             match row {
                 Fact::Workspace(it) => it.rev = rev,
-                Fact::Thing(it) => it.rev = rev,
+                Fact::Thing(it) => {
+                    // As the store of the real one.
+                    let before = match self.file.rows.get(&it.id.0) {
+                        Some((_, Fact::Thing(before))) => Some(before),
+                        _ => None,
+                    };
+                    it.was_settled(before, self.now);
+                    it.rev = rev;
+                }
                 Fact::Decision(it) => it.rev = rev,
                 Fact::Memory(it) => it.rev = rev,
                 Fact::Rule(it) => it.rev = rev,
@@ -368,9 +381,19 @@ impl Engine {
     }
 
     pub fn add(&mut self, thing: ThingId, body: Body) -> ItemId {
+        // As `rooms::there` for a guest: the engine says what is open, wherever it stands in the talk.
+        let room = self.file.rows.get(&RoomId::of(thing).0).map(|it| it.1.clone());
+        let row = match (room, &body) {
+            (Some(Fact::Room(mut room)), Body::Shared(it)) if room.me.is_some() => {
+                room.agents.get_or_insert_default();
+                room.open.push(it.clone());
+                vec![Fact::Room(room)]
+            }
+            _ => vec![],
+        };
         let item = self.item(thing, None, body);
         let id = item.id;
-        self.write(vec![], vec![item]);
+        self.write(row, vec![item]);
         id
     }
 
@@ -584,6 +607,8 @@ impl Engine {
                     Get::Shelve { .. } => Got::Shelved(0),
                     Get::Inbox(brain::AskBrain::Look(look)) => {
                         let is = |it: &&brain::Talk| match look.which {
+                            // What was sent stays there when it is cleared.
+                            brain::Which::Open if look.way == Some(brain::MailWay::Sent) => it.mine,
                             brain::Which::Open => matches!(it.stand, brain::Stand::New | brain::Stand::Seen),
                             brain::Which::Later => it.stand == brain::Stand::Later,
                             brain::Which::Done => it.stand == brain::Stand::Done,
@@ -600,6 +625,8 @@ impl Engine {
                         });
                         let feeds = feeds.collect();
                         Got::Inbox(brain::GotBrain::Stream(brain::Stream {
+                            ways: !self.came_old,
+                            sorting: self.came_sorting,
                             feeds,
                             open: talks.len() as u32,
                             talks,
@@ -649,7 +676,17 @@ impl Engine {
                             (it.id, vec![brain::Entry { id: it.id, text, ..Default::default() }])
                         };
                         let said = talks.iter().map(said).collect();
-                        let stream = Box::new(brain::Stream { open: talks.len() as u32, talks, ..Default::default() });
+                        let stream = Box::new(brain::Stream {
+                            ways: true,
+                            feeds: self
+                                .feeds
+                                .iter()
+                                .map(|key| brain::Feed { key: key.clone(), name: key.clone(), ..Default::default() })
+                                .collect(),
+                            open: talks.len() as u32,
+                            talks,
+                            ..Default::default()
+                        });
                         Got::Inbox(brain::GotBrain::Copy { turn: 1, stream, said })
                     }
                     Get::Inbox(brain::AskBrain::Do { how, .. })
@@ -687,7 +724,11 @@ impl Engine {
                                 brain::DoTalk::New => brain::Stand::New,
                                 _ => brain::Stand::Seen,
                             };
-                            self.came.iter_mut().filter(|it| talks.contains(&it.id)).for_each(|it| it.stand = stand);
+                            // What the person sent is never news to them.
+                            for it in self.came.iter_mut().filter(|it| talks.contains(&it.id)) {
+                                let new = it.mine && stand == brain::Stand::New;
+                                it.stand = if new { brain::Stand::Seen } else { stand };
+                            }
                             let all: Vec<_> = self.came.iter().filter(|it| it.waits).cloned().collect();
                             stirs = Some(Down::Waits(all));
                         }
@@ -801,7 +842,7 @@ impl Engine {
                     Outcome::Ok
                 }
             }
-            Act::Say { thing: to, item, text, files, pick, how } => match thing(&self.file, to) {
+            Act::Say { thing: to, item, text, files, pick, how, chosen } => match thing(&self.file, to) {
                 None => no(NoCode::Missing),
                 Some(_) if text.contains("refuse") => no(NoCode::Invalid),
                 Some(mut t) => {
@@ -809,8 +850,16 @@ impl Engine {
                     if t.name == "New session" {
                         t.name = text.lines().next().unwrap_or("").chars().take(48).collect();
                     }
-                    let said =
-                        Said { by: Who::Me, text, files, pick, sent: Sent::Waiting, answers: vec![], left_out: false };
+                    let said = Said {
+                        by: Who::Me,
+                        text,
+                        files,
+                        pick,
+                        sent: Sent::Waiting,
+                        answers: vec![],
+                        left_out: false,
+                        chosen: chosen.clone(),
+                    };
                     let item = Item {
                         id: item,
                         thing: to,
@@ -823,6 +872,7 @@ impl Engine {
                     };
                     self.taken.push(item.id);
                     self.hows.push(how);
+                    self.chosen.push(chosen);
                     if !how.uses_draft() {
                         self.file.keep_draft.insert(item.id);
                     }
@@ -888,7 +938,10 @@ impl Engine {
                 self.with(id, |t| t.kind = Kind::Thread { pick: Some(pick) })
             }
             Act::Disallow { thing } => self.with(thing, |t| t.allowed = false),
-            Act::Settle { id, settled } => self.with(id, |t| t.settled = settled),
+            Act::Settle { id, settled, at } => {
+                let now = self.now;
+                self.with(id, |t| t.pressed(settled, Thing::pressed_at(at, now)))
+            }
             Act::Control(DoControl::Later { decision, until }) => match row(&self.file, decision.0) {
                 Some(Fact::Decision(it)) => {
                     self.write(vec![Fact::Decision(Decision { later: until, ..it })], vec![]);
@@ -1145,6 +1198,7 @@ impl Engine {
                         sent: Sent::Waiting,
                         answers: vec![],
                         left_out: false,
+                        chosen: vec![],
                     };
                     items.push(self.item(thing.id, None, Body::Said(new)));
                 }
@@ -1210,6 +1264,7 @@ fn starting_a_queued_message_does_not_settle_a_later_draft() {
                 sent: Sent::Waiting,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             })
         };
         let item = c.add(thing, message());
@@ -1481,6 +1536,7 @@ impl Link {
             | Down::Plans(_)
             | Down::Rights(_)
             | Down::Freely(_)
+            | Down::Door(_)
             | Down::Jobs(_)
             | Down::Waits(_)
             | Down::Renewal(_)

@@ -73,6 +73,7 @@ pub fn hears(w: &mut Write, thing: ThingId, by: &Who, text: &str) -> Result<()> 
         }
         Who::Person(by) => comes(w, thing, &by.name),
         Who::Agent(by) => sees(w, thing, *by),
+        Who::Caller(by) => comes(w, thing, &by.name),
     }
 }
 

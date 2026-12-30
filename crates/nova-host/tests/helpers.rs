@@ -718,7 +718,7 @@ async fn a_late_exit_leaves_stopped_and_settled_sessions_alone() {
             assert_eq!(p.hear().await, Tell::StopCall("job".into()));
         }
         if case == "settled" {
-            w.ok(Act::Settle { id: thing, settled: true }).await;
+            w.ok(Act::Settle { id: thing, settled: true, at: None }).await;
         }
         if case == "resumed" {
             w.say(thing, "another turn").await;
@@ -891,7 +891,7 @@ async fn a_helper_in_front_is_stopped_and_the_turn_goes_on() {
     assert_eq!((w.thing(it).fares(0), w.ends(it)), (nova_model::Fares::Stopped { failed: false }, vec![Why::Stopped]));
     // "Go on without" is kept by the engine, also for a window that comes later.
     assert!(w.thing(it).undecided());
-    assert_eq!(w.act(Act::Settle { id: it, settled: true }).await, Outcome::Ok);
+    assert_eq!(w.act(Act::Settle { id: it, settled: true, at: None }).await, Outcome::Ok);
     drop(w);
     let mut w = Window::open(folder.path());
     w.look_at(thing).await;
@@ -976,7 +976,16 @@ async fn words_for_a_helper_do_not_wait_for_another_of_its_name() {
     let text = nova_model::for_helpers(&["Count the tea"], true, "leave out the salt");
     for busy in [false, true] {
         let files = vec![format!("{}{}", nova_model::tools::HELPER, its(&w, busy)[0])];
-        w.ok(Act::Say { thing, item: ItemId::new(), text: text.clone(), files, pick: None, how: How::Next }).await;
+        w.ok(Act::Say {
+            thing,
+            item: ItemId::new(),
+            text: text.clone(),
+            files,
+            pick: None,
+            how: How::Next,
+            chosen: vec![],
+        })
+        .await;
     }
     p.end(key, Why::Done).await;
     for is in ["About your helper \"Count the tea\", which is done: leave out the salt", &text] {

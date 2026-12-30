@@ -579,7 +579,16 @@ fn what_was_said_before_is_in_the_persons_own_words() {
     let (mut w, t) = at_work(&[]);
     let said = |text: &str, sent| {
         let (by, files) = (Who::Me, vec![]);
-        Body::Said(Said { by, text: text.into(), files, pick: None, sent, answers: vec![], left_out: false })
+        Body::Said(Said {
+            by,
+            text: text.into(),
+            files,
+            pick: None,
+            sent,
+            answers: vec![],
+            left_out: false,
+            chosen: vec![],
+        })
     };
     let all = [
         said("Look at the till.", Sent::Taken),

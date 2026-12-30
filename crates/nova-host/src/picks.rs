@@ -31,9 +31,10 @@ fn parts(name: &str) -> Vec<String> {
     all.map(str::to_lowercase).collect()
 }
 
-/// "claude opus high", as one gives it with `say` and `start`.
+/// "claude opus high", as one gives it with `say` and `start`. The model that an agent takes by itself has no name.
 pub fn called(pick: &Pick) -> String {
-    let all = [Some(of_account(&pick.agent).0), pick.model.as_deref(), pick.effort.as_deref()];
+    let model = pick.model.as_deref().filter(|it| *it != "default");
+    let all = [Some(of_account(&pick.agent).0), model, pick.effort.as_deref()];
     all.into_iter().flatten().map(plain).collect::<Vec<_>>().join(" ")
 }
 
@@ -107,10 +108,8 @@ impl Host {
         Some(all)
     }
 
-    /// Which agents, models and efforts there are and how much of each plan is used, when these words ask for that. Only what
-    /// Nova knows: it asks no maker for it.
-    pub async fn models_for(self: &Arc<Self>, words: &str) -> Option<String> {
-        let whose = self.asks_models(words)?;
+    /// Before the first window nobody has asked the agents which models they have.
+    pub async fn knows_models(self: &Arc<Self>) {
         if self.agents.iter().any(|it| !lock(&self.lately).contains_key(it.name())) {
             let look = self.begin_look();
             let all = async {
@@ -124,6 +123,13 @@ impl Host {
             };
             let _ = timeout(self.limits.looks, all).await;
         }
+    }
+
+    /// Which agents, models and efforts there are and how much of each plan is used, when these words ask for that. Only what
+    /// Nova knows: it asks no maker for it.
+    pub async fn models_for(self: &Arc<Self>, words: &str) -> Option<String> {
+        let whose = self.asks_models(words)?;
+        self.knows_models().await;
         let prices = self.price();
         let plans = self.core().plans.clone();
         let models: HashMap<_, _> = lock(&self.models).clone();
@@ -310,6 +316,17 @@ impl Host {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// Claude Code has this word for the one that it takes by itself, and not every list has it.
+    #[test]
+    fn nobody_is_called_by_a_word_that_is_no_name() {
+        let pick =
+            |model: &str| Pick { agent: "claude".into(), model: Some(model.into()), effort: Some("high".into()) };
+        assert_eq!(
+            (called(&pick("default")), called(&pick("opus"))),
+            ("claude high".into(), "claude opus high".into())
+        );
+    }
 
     #[test]
     fn a_model_is_found_by_the_words_that_people_have_for_it() {

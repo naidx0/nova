@@ -9,7 +9,7 @@ use stencil_ui::color::Rgba;
 use stencil_ui::gfx::{FillRule, Paint, PathBuilder, Radii, Rect, Vec2};
 use stencil_ui::{PaintCx, Painted, css::Property};
 
-use super::small::{Bit, STILL};
+use super::small::{Bit, STILL, breathes};
 use super::{lent, mix, under};
 
 /// How long they take from one kind of work into the next, in seconds.
@@ -91,7 +91,8 @@ fn fill(cx: &mut PaintCx<'_>, all: &[Bit]) {
 }
 
 /// Six cells in a ring, and a light that goes round them from one to the next, eight times a second. The clock is the same for
-/// all, so thirty of them turn as one and cost the same few pictures. Still it asks for none.
+/// all, so thirty of them turn as one and cost the same few pictures. Still it asks for none. With less motion the light stays
+/// on one cell.
 pub struct Ring {
     pub still: bool,
     pub ink: Rgba,
@@ -113,8 +114,10 @@ impl Painted for Ring {
         if lent::is(cx, &mut self.ink) {
             return;
         }
+        // One that waits is still for everybody.
+        let breath = if calm && !self.still { breathes(cx, held) } else { 1.0 };
         for ([x, y], half, light) in ring(step) {
-            let light = if self.still && light < 1.0 { 0.32 } else { light };
+            let light = if self.still && light < 1.0 { 0.32 } else { light * breath };
             let [x, y, half] = [x, y, half].map(|it| it as f32 * place.w);
             let cell = Rect::new(place.x + x - half, place.y + y - half, 2.0 * half, 2.0 * half);
             cx.scene.fill(cell, Radii::all(half), &Paint::Solid(ink.with_alpha(light as f32)));
@@ -140,12 +143,18 @@ impl Painted for Cells {
         if !cx.in_view(cx.content) {
             return;
         }
-        let calm = self.still || cx.doc.reduced_motion;
+        let less = cx.doc.reduced_motion;
+        let calm = self.still || less;
         if lent::is(cx, &mut self.ink) {
             return;
         }
         let held = under::holds(cx);
-        let all = if calm { cells(self.does, STILL) } else { self.at(held.unwrap_or(cx.now) / 1000.0) };
+        let mut all = if calm { cells(self.does, STILL) } else { self.at(held.unwrap_or(cx.now) / 1000.0) };
+        // One whose computer is away is still for everybody.
+        if less && !self.still {
+            let breath = breathes(cx, held);
+            all.iter_mut().for_each(|it| it.2 *= breath);
+        }
         fill(cx, &all);
         if !calm && !cx.doc.occluded() && held.is_none() {
             // Hold the last picture of a turn or a full row of cells until movement resumes.

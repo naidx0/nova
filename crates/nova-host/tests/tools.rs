@@ -2785,6 +2785,26 @@ async fn show_without_anything_says_what_else_an_answer_can_hold() {
     assert!(said[0].contains("at least two columns"), "{said:?}");
 }
 
+/// Its own answers need no word of it. Who draws a page asks for its parts, and hears all of them once.
+#[tokio::test]
+async fn show_says_what_a_page_is_made_of_when_it_is_asked_for() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    let said = p.does(one, &tool("show", json!({}))).await;
+    assert!(said[0].contains("title `page`"), "it is told how to ask: {}", said[0]);
+    let said = p.does(one, &tool("show", json!({"title": "page"}))).await;
+    let kit = include_str!("../../nova-pages/src/kit/kit.css");
+    for part in ["group", "row", "sign", "card", "two", "three", "numbers", "number", "chip", "time", "tabs", "strong"]
+    {
+        assert!(said[0].contains(part) && kit.contains(&format!(".{part}")), "{part}: {}", said[0]);
+    }
+    for word in ["data-bars", "data-lines", "data-curve", "data-tab", "data-say", "data-each", "nova.data"] {
+        assert!(said[0].contains(word), "{word}: {}", said[0]);
+    }
+    assert!(said[0].len() <= 1_900, "{} letters", said[0].len());
+}
+
 /// A drawing with one shape on it, as far as the engine looks.
 const DRAWN: &str = r#"{"stencil": 3, "snapshot": {"format": 1, "shapes": [{"id": "aaaa111122223333"}]}}"#;
 
@@ -2831,7 +2851,7 @@ async fn the_canvas_is_the_drawing_that_the_person_has_open() {
         p.w.until("the end of the turn", |w| !w.busy(one)).await;
         // It is closed since. Who drew on it goes on there.
         p.w.send(Up::Keeps(vec![]));
-        p.w.ok(Act::Settle { id: page, settled: true }).await;
+        p.w.ok(Act::Settle { id: page, settled: true, at: None }).await;
         let said = p.does(one, &tool("read", json!({"what": "canvas"}))).await;
         assert!(said[0].contains(&its), "{said:?}");
     }
@@ -2991,7 +3011,7 @@ async fn what_comes_onto_a_drawing_that_the_person_closed_says_that_it_is_new() 
         let last = p.w.all(one).filter_map(|it| if let Body::Did(did) = &it.body { did.drew.clone() } else { None });
         assert_eq!((last.last().unwrap().unseen, p.w.things[&ask.page].behind), (unseen, unseen), "{n}");
         if n == 0 {
-            p.w.ok(Act::Settle { id: ask.page, settled: true }).await;
+            p.w.ok(Act::Settle { id: ask.page, settled: true, at: None }).await;
         } else if n == 1 {
             p.w.send(Up::Keeps(vec![ask.page]));
             p.w.until("they have seen it", |w| !w.things[&ask.page].shut).await;
@@ -3463,7 +3483,7 @@ async fn who_is_settled_is_not_asked_without_a_reason() {
     let space = p.project("shop").await;
     let (one, old, now) = (p.thread(space, "Boss").await, p.thread(space, "Old").await, p.thread(space, "Now").await);
     p.does(old, "say The tax is 19").await;
-    p.w.ok(Act::Settle { id: old, settled: true }).await;
+    p.w.ok(Act::Settle { id: old, settled: true, at: None }).await;
     let tell = |to: &str, more: serde_json::Value| {
         let mut all = json!({"to": to, "words": "say how do you work"});
         all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -3492,7 +3512,7 @@ async fn what_i_say_to_a_helper_of_a_settled_session_brings_that_back() {
     p.does(one, &helper("Till", "say The till is counted")).await;
     let till = p.w.things.values().find(|it| it.name == "Till").unwrap().id;
     p.w.until("it is done", |w| !w.busy(till) && !w.busy(one)).await;
-    p.w.ok(Act::Settle { id: one, settled: true }).await;
+    p.w.ok(Act::Settle { id: one, settled: true, at: None }).await;
     p.w.until("it is settled", |w| w.thing(one).settled).await;
     p.w.say(till, "say Once more").await;
     p.w.until("both are back", |w| !w.thing(one).settled && !w.thing(till).settled).await;
@@ -3763,7 +3783,8 @@ async fn a_look_at_a_page_keeps_its_picture_in_the_talk() {
 /// The starts in this text that open a console on Windows: neither the flag stands behind one, nor is it for another system.
 fn with_a_console(text: &str) -> Vec<&str> {
     // Only a leading inner attribute gates the whole module.
-    if text.lines().next() == Some(r#"#![cfg(target_os = "macos")]"#) {
+    let other = [r#"#![cfg(target_os = "macos")]"#, r#"#![cfg(target_os = "linux")]"#];
+    if text.lines().next().is_some_and(|it| other.contains(&it)) {
         return vec![];
     }
     let text = text.split("mod tests {").next().unwrap();
@@ -3790,6 +3811,8 @@ fn nothing_is_started_with_a_console() {
     let mac = r#"#![cfg(target_os = "macos")]"#;
     let start = r#"Command::new("git");"#;
     assert!(with_a_console(&format!("{mac}\n{start}")).is_empty());
+    assert!(with_a_console(&format!("{}\n{start}", mac.replace("macos", "linux"))).is_empty());
+    assert_eq!(with_a_console(&format!("{}\n{start}", mac.replace("macos", "windows"))), ["\"git\");"]);
     for prefix in [
         format!("// {mac}"),
         format!("/*\n{mac}\n*/"),

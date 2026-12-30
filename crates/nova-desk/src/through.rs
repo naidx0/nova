@@ -146,6 +146,7 @@ pub struct Through {
     letters: HashMap<DecisionId, String>,
     pub whole: Option<DecisionId>,
     writes: Option<Writes>,
+    likely: Option<DecisionId>,
     /// What stood on the button that it asks about.
     about: String,
     ticks: HashMap<AskId, Vec<u32>>,
@@ -171,6 +172,11 @@ fn waits(at: At) -> bool {
 impl Through {
     pub fn at(&self) -> Option<At> {
         self.at
+    }
+
+    /// One is taken back and not here yet: so long the keys are for nothing.
+    pub fn waits_back(&self) -> bool {
+        self.back.is_some()
     }
 
     pub fn open(&self) -> Option<At> {
@@ -293,8 +299,31 @@ impl Through {
         own.unwrap_or_else(|| d.decision(id).map(|it| it.draft.clone()).unwrap_or_default())
     }
 
+    /// The answer to this letter as one knows it at a glance, when it can go as it is.
+    pub fn short(&self, d: &Desk, id: DecisionId) -> Option<String> {
+        const SHORT: usize = 24;
+        let it = d.decision(id).filter(|it| it.source == MAIL)?;
+        let own = self.letters.get(&id).map(|it| &**it);
+        // It is read whole before it goes. Here is what it says, not whom it greets.
+        let words = nova_model::brain::past_greeting(own.unwrap_or(&it.draft)).trim();
+        let fits = !words.contains('\n') && words.chars().count() <= SHORT;
+        (letter(it, own) == Letter::Ready && fits).then(|| words.to_owned())
+    }
+
+    /// The likely answer stands in the field, and nobody changed it since.
+    pub fn is_likely(&self, id: DecisionId) -> bool {
+        self.likely == Some(id)
+    }
+
+    /// The person took it from its line. Enter sends it as it is.
+    pub fn takes_likely(&mut self, d: &Desk, id: DecisionId) {
+        let own = self.letters.get(&id).map(|it| &**it);
+        self.likely = d.decision(id).filter(|it| letter(it, own) == Letter::Ready).map(|it| it.id);
+    }
+
     /// The person changed it.
     pub fn typed(&mut self, d: &Desk, id: DecisionId, words: &str) {
+        self.likely = None;
         let same = d.decision(id).is_some_and(|it| it.draft == words);
         if same || words.trim().is_empty() {
             self.letters.remove(&id);
@@ -605,6 +634,7 @@ impl Through {
     }
 
     fn write(&mut self, at: At, writes: Writes) {
+        self.likely = None;
         if self.open != Some(at) {
             self.toggle(at);
         }

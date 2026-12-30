@@ -24,6 +24,7 @@ use windows_sys::Win32::System::Memory::{
 use windows_sys::Win32::System::Power::{
     GetSystemPowerStatus, PowerCreateRequest, PowerRequestSystemRequired, PowerSetRequest, SYSTEM_POWER_STATUS,
 };
+use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
 use windows_sys::Win32::System::Threading::{
     ABOVE_NORMAL_PRIORITY_CLASS, AvSetMmThreadCharacteristicsW, BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess,
     GetCurrentProcessId, GetCurrentThread, GetThreadPriority, OpenProcess, POWER_REQUEST_CONTEXT_SIMPLE_STRING,
@@ -265,6 +266,29 @@ impl Drop for Awake {
     }
 }
 
+/// What the person chose themselves lies here. What Remote Desktop makes of it for a session lies in a place of its own.
+fn chosen() -> Option<[u8; 8]> {
+    let (mut mask, mut long) = ([0u8; 8], 8u32);
+    let names =
+        [r"Control Panel\Desktop", "UserPreferencesMask"].map(|it| it.encode_utf16().chain([0]).collect::<Vec<_>>());
+    let [folder, name] = &names;
+    // SAFETY: both names end with a zero, and the system writes no more than the size it is told.
+    let no = unsafe {
+        let (mask, kind) = ((&raw mut mask).cast(), std::ptr::null_mut());
+        RegGetValueW(HKEY_CURRENT_USER, folder.as_ptr(), name.as_ptr(), RRF_RT_REG_BINARY, kind, mask, &mut long)
+    };
+    (no == 0 && long == 8).then_some(mask)
+}
+
+pub fn less_motion(system: bool) -> bool {
+    less(system, chosen())
+}
+
+/// `SPI_GETCLIENTAREAANIMATION` is bit 33 of the mask. When nobody knows what they chose, what the system says counts.
+fn less(system: bool, chosen: Option<[u8; 8]>) -> bool {
+    system && chosen.is_none_or(|it| it[4] & 2 == 0)
+}
+
 /// Windows tells nobody that others lie over a window, so this looks at each one above it. What may let something
 /// through counts as nothing.
 pub fn covered(window: isize) -> bool {
@@ -316,4 +340,27 @@ pub struct Work;
 
 pub fn work() -> Work {
     Work
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both as they lay on a computer on 29 December 2026, while somebody sat at it over Remote Desktop.
+    const CHOSEN: [u8; 8] = [0x9e, 0x1e, 0x03, 0x80, 0x12, 0, 0, 0];
+    const OF_THE_SESSION: [u8; 8] = [0x90, 0x04, 0x03, 0x80, 0x10, 0, 0, 0];
+
+    #[test]
+    fn remote_desktop_does_not_choose_less_movement_for_the_person() {
+        assert!(!less(true, Some(CHOSEN)), "the session says it, and the person did not");
+        assert!(less(true, Some(OF_THE_SESSION)), "who chose it keeps it");
+        assert!(less(true, None), "nobody knows what they chose");
+        // At the screen itself, before and after: the same answer.
+        assert!(!less(false, Some(CHOSEN)) && !less(false, None));
+    }
+
+    #[test]
+    fn what_the_person_chose_can_be_read() {
+        assert!(chosen().is_some());
+    }
 }

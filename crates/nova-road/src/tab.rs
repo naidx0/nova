@@ -101,6 +101,32 @@ fn inside(desk: &Desk, id: ThingId) -> bool {
     desk.thing(id).is_some_and(|it| it.inside)
 }
 
+/// What the page of a helper that did not get to its end offers: it goes on, or one goes on without it.
+fn ways(desk: &Desk, id: ThingId) -> &'static [&'static str] {
+    owned(desk, id).map_or(&[], |_| desk.next_of(id))
+}
+
+/// Over the box: it is settled, with the way back, or did not get to its end, with what one can do. One within the program of
+/// its session is not settled by itself.
+fn away(desk: &Desk, id: ThingId) -> Option<Value> {
+    let ways = ways(desk, id);
+    let again = ways.first();
+    if inside(desk, id) {
+        let mut line = json!({"back":null, "is":desk.word_of(&desk.helper(id)?), "says":"", "again":again?});
+        if let Some(without) = ways.get(1) {
+            line["without"] = (*without).into();
+        }
+        return Some(line);
+    }
+    let (back, name) = desk.settled_by(id)?;
+    let mut line = json!({"back":back, "is":words::SETTLED, "says":words::put_away(name)});
+    if let Some(again) = again {
+        // On a narrow phone two ways leave no place for the hint.
+        (line["again"], line["says"]) = ((*again).into(), "".into());
+    }
+    Some(line)
+}
+
 /// The call that ends this one alone.
 fn ends(desk: &Desk, it: &Helper) -> Option<ItemId> {
     it.runs.filter(|it| !it.1).map(|it| it.0).or_else(|| desk.stops_helper(it.thing?))
@@ -368,6 +394,22 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
                 desk.again(helper)
             }
         }
+        // From its own page. Where its session does it, one goes there.
+        Action::GoesOn { thread, helper, without }
+            if Some(thread) == current
+                && allowed == May::Ask
+                && thread == helper
+                && ways(desk, helper).len() > usize::from(without) =>
+        {
+            if without {
+                desk.go_without(helper);
+                return true;
+            }
+            desk.again(helper);
+            if let Some(from) = desk.thing(helper).filter(|it| it.inside).and_then(|it| it.from) {
+                desk.go(View::Thing(from));
+            }
+        }
         Action::StopCall { thread, call }
             if Some(thread) == current
                 && allowed == May::Ask
@@ -377,7 +419,7 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
             desk.stop_call(thread, call);
         }
         Action::Name { thread, was, name } if Some(thread) == current => {
-            let Some(room) = desk.room(thread).filter(|r| !r.alone()) else { return false };
+            let Some(room) = desk.company(thread) else { return false };
             let me = match room.me {
                 None if desk.nova().is_some() => Some(&room.owner),
                 id => room.guests.iter().find(|g| Some(g.who.id) == id).map(|g| &g.who),
@@ -575,7 +617,7 @@ fn thread(desk: &Desk, id: ThingId) -> Option<Value> {
         "pinned":thing.is_some_and(|t|t.pinned), "settled":thing.is_some_and(|t|t.settled),
         "in":thing.and_then(|t|t.group.as_ref()), "since":entry.as_ref().and_then(|r| r.since),
         "line":line, "project":entry.as_ref().map(|r| r.project).filter(|it| *it != words::NO_PROJECT),
-        "then":entry.as_ref().map(|r| r.touched), "seen":entry.as_ref().and_then(|r| r.seen), "far":entry.as_ref().map(|r| &r.nick), "made":entry.as_ref().map(|r| r.made.key())}),
+        "then":thing.filter(|t| t.settled).map(|t| t.put_away()).or(entry.as_ref().map(|r| r.touched)), "seen":entry.as_ref().and_then(|r| r.seen), "far":entry.as_ref().map(|r| &r.nick), "made":entry.as_ref().map(|r| r.made.key())}),
     )
 }
 
@@ -737,7 +779,7 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
         let stands = match it.fares(now) {
             _ if it.asks => "asks",
             Fares::Stopped { failed: true } => "stopped",
-            Fares::Stopped { .. } => "halted",
+            Fares::Stopped { .. } | Fares::Aside => "halted",
             Fares::Done | Fares::Needs => "fresh",
             Fares::Quiet | Fares::Waits => "waits",
             Fares::Works => {
@@ -763,6 +805,7 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
 fn does(it: &Helper) -> String {
     match it.took {
         _ if let Some((says, _)) = &it.away => says.clone(),
+        _ if it.fares(0) == Fares::Aside => words::ASIDE.into(),
         None if it.asks => words::sign(Sign::NeedsYou).into(),
         _ if it.runs.is_some() => if it.line == NOT_ENDED { NOT_ENDED } else { "Still runs" }.into(),
         _ if !it.line.is_empty() => it.line.clone(),
@@ -886,7 +929,7 @@ pub fn view(desk: &Desk) -> Value {
     let current = desk.front().thing();
     let owner = desk.nova().is_some();
     let allowed = current.map_or(May::Read, |id| may(desk, id));
-    let shared = current.and_then(|id| desk.room(id)).filter(|r| !r.alone());
+    let shared = current.and_then(|id| desk.company(id));
     let guest = shared.is_some_and(|r| r.me.is_some()) && computers.first().is_some_and(|c| c.room);
     let room = (!owner || shared.is_some()).then_some(allowed);
     let people = shared.map(|r| {
@@ -921,7 +964,7 @@ pub fn view(desk: &Desk) -> Value {
         "current":current, "rows":rows, "helper":current.and_then(|id| helper(desk, id)),
         "running":current.and_then(|id|desk.thing(id)).is_some_and(|t|if t.inside { desk.stops_helper(t.id).is_some() } else { matches!(t.mark, Mark::Working{..} | Mark::Asks) }),
         "draft":current.map(|id|desk.paper(id).text).unwrap_or(""),
-        "away":current.filter(|_| owner).and_then(|id| desk.settled_by(id)).map(|(back, name)| json!({"back":back, "is":words::SETTLED, "says":words::put_away(name)})),
+        "away":current.filter(|_| owner).and_then(|id| away(desk, id)),
         "also":current.and_then(|id| also(desk, id)),
         "names":current.and_then(|id| names(desk, id)).map(|(_, all)| json!(all.iter().map(|it| (sign(it), &it.name, &it.about, &it.group, it.touched)).collect::<Vec<_>>())),
         "choosing":choosing(desk), "asksWho":current.is_some() && desk.asks_who() == current, "places":places(desk),

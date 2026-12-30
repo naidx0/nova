@@ -76,7 +76,7 @@ mod tests {
         ("plans/glass.rs", 1, "a sheet"),
         ("reach/mod.rs", 2, "a sheet"),
         ("setup/mod.rs", 1, "rolls"),
-        ("talk/crew.rs", 3, "rolls, and a sheet"),
+        ("talk/crew.rs", 2, "a sheet"),
         ("talk/going.rs", 1, "a sheet that gets higher: glide"),
         ("talk/head.rs", 1, "a menu"),
         ("talk/models.rs", 2, "rolls, and a sheet"),

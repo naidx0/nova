@@ -33,7 +33,7 @@ pub const TOOLS: &str = include_str!("tools.json");
 /// Those that only the main agent gets.
 pub const MORE: &str = include_str!("more.json");
 /// What the host says behind the folder about who gets the list.
-pub use nova_model::does::{ALONE, NOVA, READS, ROOM, refused};
+pub use nova_model::does::{ALONE, NOVA, PROGRAM, READS, ROOM, refused};
 /// The newest version of the protocol that this was tried with. An agent that speaks an older one gets that one.
 const PROTOCOL: &str = "2025-11-25";
 const KNOWN: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", PROTOCOL];
@@ -478,8 +478,12 @@ mod tests {
                 "app"
             ]
         );
+        let start = tools.iter().find(|it| it["name"] == "start").unwrap();
+        for word in ["computer", "bring"] {
+            assert!(start["inputSchema"]["properties"][word].is_object(), "{word}: {start}");
+        }
         // Told by the answer of the tool, so that nobody reads them at each step.
-        let told = json!({"step": "x", "after": "x", "drop": true, "folder": "x", "copy": true, "agent": "x", "model": "x", "effort": "x", "computer": "x"});
+        let told = json!({"step": "x", "after": "x", "drop": true, "folder": "x", "computer": "x", "copy": true, "agent": "x", "model": "x", "effort": "x"});
         for tool in &tools {
             let schema = &tool["inputSchema"];
             let mut given = serde_json::Map::new();

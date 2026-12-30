@@ -1,6 +1,11 @@
-//! The host by itself, and the tools for its agents. `nova host` and `nova mcp` in the app are the same.
+//! The host by itself, the tools for its agents, and what other programs say to it. `nova host`, `nova mcp` and `nova new` in
+//! the app are the same.
 
 fn main() -> std::process::ExitCode {
     let mut args = std::env::args().skip(1).peekable();
-    if args.next_if(|a| a == "mcp").is_some() { nova_mcp::program(args) } else { nova_host::program(args) }
+    match args.peek().map(String::as_str) {
+        Some("mcp") => nova_mcp::program(args.skip(1)),
+        Some(word) if nova_call::is_call(word) => nova_call::program(args, None),
+        _ => nova_host::program(args),
+    }
 }

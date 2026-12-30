@@ -168,7 +168,7 @@ fn measures_of_the_menus() {
     opens(&mut s);
     s.until("its letters", |s| s.all(".mail-one").len() == 3);
     s.run(800.0);
-    let groups = s.one("#grouped-by");
+    let groups = s.one("#filter-by");
     films(&mut s, "menu in the Inbox", groups, PointerButton::Primary);
     std::fs::write(folder.join("menus.tsv"), out).unwrap();
 }

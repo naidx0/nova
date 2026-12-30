@@ -41,6 +41,10 @@ pub const SILENT: Ms = 3 * 60_000;
 /// `did` is written anew no more often than this.
 const DID: Ms = 15_000;
 
+/// So far ahead of the clock of the engine a press may be. Computers differ by minutes, and by hours where somebody set the
+/// clock by hand. One that is further on is wrong, and its time would stand over all others until that day has come.
+pub const AHEAD: Ms = 24 * 3_600_000;
+
 /// How a helper stands, whoever started it. What matters most comes first, and in this order they stand beside each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Fares {
@@ -55,6 +59,8 @@ pub enum Fares {
     Works,
     /// There is no room for it yet, or its plan is used up: with `Thing::limit`.
     Waits,
+    /// It did not get to its end, and the person has decided: they go on without it, or another one does its work.
+    Aside,
     Done,
 }
 
@@ -77,6 +83,9 @@ pub struct Thing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<AtLimit>,
     pub settled: bool,
+    /// When the person put it away. Only of one that is settled, and an engine from before 0.0.10 does not say it: see `put_away`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_at: Option<Ms>,
     pub made: Ms,
     /// When something last happened in it. The list is sorted by this.
     pub touched: Ms,
@@ -93,7 +102,8 @@ pub struct Thing {
     /// before this does not say it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call: Option<crate::ItemId>,
-    /// Such a helper failed or was stopped, and the person goes on without it. `Act::Settle` says so: it is settled anyway.
+    /// This helper had failed or was stopped when the person put it away: they go on without it. `Act::Settle` says so. Within
+    /// a program it is settled anyway.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub without: bool,
     /// Of such a helper: what its program calls its kind, and how many steps it took.
@@ -153,6 +163,9 @@ pub struct Thing {
     /// While its line says that its program tries again (`TRIES`): when it does so. Nothing: at once, or nobody knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub again: Option<Ms>,
+    /// Another program on this computer started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<crate::Caller>,
     /// It is one run of this routine: it stands in no list, only behind the routine, unless it needs the person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routine: Option<RoutineId>,
@@ -296,6 +309,7 @@ impl Thing {
             mark: Mark::Idle,
             limit: None,
             settled: false,
+            settled_at: None,
             made,
             touched: made,
             from: None,
@@ -320,6 +334,7 @@ impl Thing {
             part: None,
             did: None,
             again: None,
+            caller: None,
             routine: None,
             times: Times::default(),
             fill: None,
@@ -367,12 +382,67 @@ impl Thing {
         *(if self.inside { &mut self.without } else { &mut self.settled }) = settled;
     }
 
-    /// It did not get to its end, and nobody has decided yet what now.
-    pub fn undecided(&self) -> bool {
-        !(if self.inside { self.without } else { self.settled }) && matches!(self.fares(Ms::MIN), Fares::Stopped { .. })
+    /// Where a settled one stands among the others: when it was put away. Of one from before that is known: when something last
+    /// happened in it.
+    pub fn put_away(&self) -> Ms {
+        self.settled_at.filter(|_| self.settled).unwrap_or(self.touched)
     }
 
-    /// The one place that says how a helper stands. Whether its computer is there only the window knows.
+    /// The press that puts it away or brings it back. The guess of a window and its engine both do exactly this, with the time
+    /// that the press has: their clocks differ, and so do the moments when they hear of it. One that is settled stays where it is.
+    pub fn pressed(&mut self, settled: bool, at: Ms) {
+        let was = self.settled;
+        if !self.inside {
+            self.settled = settled;
+        }
+        // Only what has failed can be decided. Who still works may fail later, and nobody knows of that yet.
+        self.without = settled && self.halted();
+        if !self.settled {
+            self.settled_at = None;
+        } else if !was {
+            self.settled_at = Some(at);
+        }
+    }
+
+    /// The time that such a press has, for who hears of it `now`.
+    pub fn pressed_at(at: Option<Ms>, now: Ms) -> Ms {
+        at.filter(|at| *at <= now.saturating_add(AHEAD)).unwrap_or(now)
+    }
+
+    /// The time goes with the change, whoever makes it. What still happens in one that is settled does not move it.
+    pub fn was_settled(&mut self, before: Option<&Self>, now: Ms) {
+        self.settled_at = match before {
+            _ if !self.settled => None,
+            Some(it) if it.settled => it.settled_at.or_else(|| (self.touched != it.touched).then_some(it.touched)),
+            Some(_) => self.settled_at.or(Some(now)),
+            None => self.settled_at,
+        };
+        // What it does now can fail anew, and one that is back is not left out any more.
+        self.without &= !self.busy() && (self.inside || self.settled);
+    }
+
+    /// It was over before its end, also while what it changed in its copy still waits for the person.
+    fn halted(&self) -> bool {
+        self.mark == Mark::Stopped || matches!(self.mark, Mark::Idle | Mark::Seen) && self.line == STOPPED
+    }
+
+    /// It did not get to its end, and nobody has decided yet what now.
+    pub fn undecided(&self) -> bool {
+        // Of one that was put away before 0.0.10 nobody knows how it stood then.
+        let decided =
+            if self.inside { self.without } else { self.settled && (self.without || self.settled_at.is_none()) };
+        !decided && matches!(self.fares(Ms::MIN), Fares::Stopped { .. })
+    }
+
+    /// How one that helps stands in every list, count and sign: what is decided is no failure any more.
+    pub fn stands(&self, now: Ms) -> Fares {
+        match self.fares(now) {
+            Fares::Stopped { .. } if self.from.is_some() && !self.undecided() => Fares::Aside,
+            it => it,
+        }
+    }
+
+    /// The one place that says how the work of a helper went. Whether its computer is there only the window knows.
     pub fn fares(&self, now: Ms) -> Fares {
         match self.mark {
             Mark::Asks => Fares::Needs,

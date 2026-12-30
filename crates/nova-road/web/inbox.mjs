@@ -3,7 +3,8 @@ import {ago, button, el, icon, keep, logo, lower, node, sheet, shut, sign, slide
 import {entry, title} from "./list.mjs"
 
 const NONE = ["", "Nobody works now.", "Nothing yet. When you say in a session how you want something, it stands here.", "Nothing is done yet today."]
-let only = null, moved = 0, shape, again, pressed
+const SENT = 4
+let only = null, moved = 0, shape, again, pressed, tell
 const place = key => [...el("cards").children].find(item => item.key === key)
 
 // Nobody has read what came under the finger this moment.
@@ -18,7 +19,10 @@ el("control").addEventListener("scroll", shut, {passive:true})
 
 for (const [n, item] of [...el("counts").children].entries()) {
     item.onclick = () => {
+        const was = only
         only = only === n ? null : n
+        // What was sent is asked for as long as it shows.
+        if (only === SENT || was === SENT) tell("sent", {on:only === SENT})
         el("control").scrollTop = 0
         again()
     }
@@ -26,6 +30,7 @@ for (const [n, item] of [...el("counts").children].entries()) {
 
 /** Another page is in front: next time all of it is there again. */
 export function away() {
+    if (only === SENT) tell("sent", {on:false})
     only = null
 }
 
@@ -200,13 +205,25 @@ function routine(row, press) {
     return item
 }
 
+/** What the person wrote. Where nobody answered one press says that it needs no answer. */
+function sent(row, press) {
+    const item = plain(row.title || row.line, "", ago(row.then), row.url)
+    const under = item.querySelector("small")
+    under.append(node("b", "", row.to), row.title ? " " + row.line : "")
+    if (!row.due) return item
+    const due = node("div", "due")
+    due.append(item, button("No answer needed", () => press("settled", {talk:row.talk})))
+    return due
+}
+
 export function inbox(view, open, press) {
     again = () => inbox(view, open, press)
+    tell = press
     const it = view.inbox
     if (!it) return
     for (const [n, item] of [...el("counts").children].entries()) {
         item.ariaPressed = String(only === n)
-        item.lastChild.textContent = it.count[n]
+        item.lastChild.textContent = it.count[n] ?? ""
     }
     const rows = [], put = (key, value, make) => rows.push([key, value, make])
     if (!only) {
@@ -233,7 +250,16 @@ export function inbox(view, open, press) {
     }
     if (only === 2) for (const row of it.learned) put(row.text, row, () => plain(row.text, row.from, "", row.thread && (() => open(row.thread))))
     if (only === 3) for (const row of it.done) put(row.at, row, () => plain(row.title, row.about, row.time, row.url || row.thread && (() => open(row.thread))))
-    if (only && !it.count[only]) put("none", only, () => node("p", "quiet", NONE[only]))
+    if (only === SENT) {
+        const all = it.sent ?? {rows:[], looks:true}, due = all.rows.filter(row => row.due)
+        if (due.length) put("no-answer", "", () => node("h2", "", "No answer yet"))
+        for (const row of due) put(row.at, row, () => sent(row, press))
+        if (due.length && due.length < all.rows.length) put("answered", "", () => node("h2", "", "Sent"))
+        for (const row of all.rows) if (!row.due) put(row.at, row, () => sent(row, press))
+        if (all.more) put("older", "", () => button("Show more", () => press("older"), "older"))
+        if (all.note) put("note", all.note, () => node("p", "quiet", all.note))
+        else if (!all.rows.length) put("none", all.looks, () => node("p", "quiet", all.looks ? "Looking for it." : "You sent nothing yet."))
+    } else if (only && !it.count[only]) put("none", only, () => node("p", "quiet", NONE[only]))
     if (only === 1 && view.routines) {
         put("itself", "", () => node("h2", "", "By itself"))
         for (const row of view.routines) put(row.id, row, () => routine(row, press))

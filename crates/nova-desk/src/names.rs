@@ -8,6 +8,7 @@ use nova_model::{
     does::{self, ALONE, READS, TOOL},
     files::{self, Files, fits},
     plugs,
+    rooms::{Called, is_drive},
     servers::Works,
     tools::{COMPUTER, Deed, DoHere, NAMED, Place, ROUTINE},
 };
@@ -54,6 +55,12 @@ pub enum Offered {
     Done,
     /// The new session begins on this computer.
     Sits(usize),
+    /// Somebody or something of a room: see `Desk::chooses`.
+    Calls(Called),
+    /// It opens the list of agents.
+    AddAgent,
+    /// It stands there with its reason, and cannot be taken.
+    Unavailable,
 }
 
 /// What Nova does when a message is only that. The window does it.
@@ -148,7 +155,11 @@ impl Desk {
     pub fn offers(&self, thing: ThingId, before: &str) -> Option<(usize, Vec<Offer>)> {
         let (at, sign, typed) = sign(before)?;
         // In a room the sign calls people. What is named already is not looked for again.
-        let room = self.room(thing).is_some() || self.hosts.get(self.host_for(thing)).is_none_or(crate::Host::room);
+        if let Some(room) = self.company(thing) {
+            let all = self.room_names(room, typed, false);
+            return (sign == '@' && !all.is_empty()).then_some((at, all));
+        }
+        let room = self.hosts.get(self.host_for(thing)).is_none_or(crate::Host::room);
         if room || self.named(thing, before).iter().any(|it| it.0.start == at) {
             return None;
         }
@@ -306,7 +317,7 @@ impl Desk {
     fn stands_as(&self, thing: ThingId) -> Option<Vec<&'static str>> {
         let host = self.hosts.get(self.host_for(thing)).filter(|it| !it.room())?;
         // With others at the table it only works in its folder, and a helper within a program has the tools of that alone.
-        if self.room(thing).is_some() || self.thing(thing).is_some_and(|it| it.inside) {
+        if self.company(thing).is_some() || self.thing(thing).is_some_and(|it| it.inside) {
             return None;
         }
         let from = |it: &&Thing| self.thing(it.from?);
@@ -535,7 +546,8 @@ impl Desk {
             let rest = &text[at + 1..];
             let long = |what: &String| {
                 let of = |name: &str| {
-                    (rest.starts_with(name) && ends(&rest[name.len()..])).then_some(name.len()).filter(|it| *it > 0)
+                    let behind = rest.strip_prefix(name)?;
+                    (!name.is_empty() && ends(behind) && !is_drive(name, behind)).then_some(name.len())
                 };
                 if let Some((.., name)) = does::chosen(what) {
                     return of(name);
@@ -649,7 +661,7 @@ impl Desk {
         let word = text.trim().strip_prefix('/')?.split_whitespace().next()?;
         let plain =
             word.starts_with(char::is_alphabetic) && word.chars().all(|c| c.is_alphanumeric() || "-_:.".contains(c));
-        let (agent, _) = self.slashes(thing).filter(|_| plain && self.room(thing).is_none())?;
+        let (agent, _) = self.slashes(thing).filter(|_| plain && self.company(thing).is_none())?;
         let all = self.to_do(thing, "", true);
         let known = all.iter().flatten().any(|(_, it)| it.name == word);
         (!known).then(|| format!("{agent} does not know /{word}. Enter again sends it as words."))

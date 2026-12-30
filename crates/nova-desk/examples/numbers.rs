@@ -88,6 +88,7 @@ fn item(n: u64) -> Item {
                 sent: Sent::Taken,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             })
         }
         2 => Body::Thought { text: words.into(), took: Some(2_000) },

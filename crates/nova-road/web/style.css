@@ -185,18 +185,21 @@ header::after {content:"";position:absolute;z-index:1;inset:100% 0 auto;height:1
 #sheet form {display:flex;gap:8px;padding:0 4px 4px}
 #sheet form button {flex:none;min-width:64px;padding:0 16px;border-radius:14px;background:var(--ink);color:var(--page)}
 #sheet form button:disabled {opacity:.5}
-/* The Inbox: four counts, one question large, the rest a line each. */
+/* The Inbox: five places, one question large, the rest a line each. */
 #control {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;padding-bottom:var(--foot)}
 #counts {display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:4px 12px 6px}
 #counts button {display:flex;align-items:center;justify-content:space-between;height:44px;padding:0 14px;border-radius:14px;background:var(--raised);
     font:var(--goes);color:var(--quiet)}
 #counts span {font:var(--name);color:var(--ink);font-variant-numeric:tabular-nums}
+#counts button:last-child {grid-column:1/-1}
 #counts [aria-pressed=true] {background:var(--ink);color:var(--page)}
 #counts [aria-pressed=true] span {color:inherit}
 #cards>h2 {padding:14px 20px 2px}
 #cards>h2:has(.fold) {padding:6px 0 0}
-#cards .entry {text-decoration:none}
+#cards .entry {text-decoration:none;color:inherit}
 #cards .entry small {grid-column:1/-1;max-width:none;text-align:left}
+.due>button:last-child {display:block;min-height:44px;margin:-6px 0 4px}
+:is(.due>button:last-child,#cards>.older) {padding:0 20px;font:var(--goes);color:var(--quiet)}
 b {font-weight:400;color:var(--quiet)}
 .card {display:grid;gap:12px;margin:6px 12px;scroll-margin-bottom:48px;padding:4px 16px 8px;border-radius:18px;background:var(--raised);overflow-wrap:anywhere}
 .card .head {margin:0 -8px -8px;padding:10px 8px 8px;text-align:left}
