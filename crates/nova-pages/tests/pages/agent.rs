@@ -15,6 +15,10 @@ pub const ALL: &[(&str, fn())] = &[
         "an_agent_hears_what_broke_in_a_page_and_no_word_that_was_sent",
         an_agent_hears_what_broke_in_a_page_and_no_word_that_was_sent,
     ),
+    (
+        "what_an_agent_read_is_known_with_what_the_server_answered",
+        what_an_agent_read_is_known_with_what_the_server_answered,
+    ),
     ("no_site_writes_into_the_log_as_if_it_were_a_console", no_site_writes_into_the_log_as_if_it_were_a_console),
     (
         "an_agent_looks_at_a_form_fills_it_sends_it_and_reads_the_result",
@@ -323,6 +327,35 @@ fn an_agent_hears_what_broke_in_a_page_and_no_word_that_was_sent() {
     // What was before stays theirs when the page goes on.
     let after = w.does(page, &format!("goto(\"{}\"); return log(\"all\")", w.site.at("/two")));
     assert!(after.contains("/two") && after.contains("404 style"), "{after}");
+}
+
+/// What the server answered comes before the words, and goes on with what a look read.
+#[cfg_attr(windows, test)]
+fn what_an_agent_read_is_known_with_what_the_server_answered() {
+    use nova_model::sources::{Print, Seen, Unread};
+    let (_data, w) = world();
+    let shut = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a port").port();
+    let page = w.open("/ferry?key=k7Qm2pXw9ZtR4vLs");
+    let read = |it: Answer| it.read.into_iter().map(|it| (it.status, it.no, it.print.is_empty())).collect::<Vec<_>>();
+    let look = w.ask(page, Want::Look { all: false, picture: false });
+    let is = Seen {
+        address: w.site.at("/ferry?key=k7Qm2pXw9ZtR4vLs"),
+        title: "/ferry".into(),
+        status: Some(200),
+        dated: "2026-05-14T10:00:00Z".into(),
+        first: w.site.at("/first"),
+        print: Print::of(crate::site::FERRY),
+        ..Seen::default()
+    };
+    assert_eq!(serde_json::to_value(&look.read).expect("words"), serde_json::json!([is]));
+    // A program reads three, and one of them twice.
+    let [gone, club] = ["/gone/ferry", "/club"].map(|it| w.site.at(it));
+    let program = format!("say(read()); say(read()); goto('{gone}'); say(read()); goto('{club}'); return read()");
+    let all = [(Some(200), None, false), (Some(404), None, true), (Some(200), Some(Unread::SignIn), true)];
+    assert_eq!(read(w.run(page, &program)), all);
+    // Where nobody answers there is no status.
+    let program = format!("try {{ goto('http://127.0.0.1:{shut}/x') }} catch {{ say('no') }} return 'x'");
+    assert_eq!(read(w.run(page, &program)), [(None, Some(Unread::NoAnswer), true)]);
 }
 
 /// A site can send whatever it likes from its own corner, so what it calls a console is taken from this computer alone.

@@ -142,6 +142,7 @@ pub(super) fn said(nova: &Nova, page: ThingId, it: Answer) -> PageAnswer {
         extended,
         set: None,
         drew: None,
+        read: it.read,
     }
 }
 
