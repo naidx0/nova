@@ -658,3 +658,24 @@ pub async fn keep(host: Arc<Host>) {
 }
 
 pub(crate) type Plugins = HashMap<SkillId, String>;
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// Whoever may make no link gets one that everybody can make. The paths come as Nova joins them.
+    #[test]
+    fn a_junction_is_made_also_for_a_path_with_the_other_slash() {
+        let data = tempfile::tempdir().unwrap();
+        let (to, at) = (data.path().join("a b/.agents/skills/notes"), data.path().join("a b/.claude/skills/notes"));
+        for folder in [&to, &at.parent().unwrap().to_owned()] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        fs::write(to.join("SKILL.md"), "here").unwrap();
+        junction(&to, &at).unwrap();
+        assert!(at.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(at.join("SKILL.md")).unwrap(), "here");
+        clear(&at).unwrap();
+        assert!(!there(&at) && to.join("SKILL.md").is_file(), "the link alone went");
+    }
+}
