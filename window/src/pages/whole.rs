@@ -420,21 +420,22 @@ mod tests {
         std::fs::create_dir_all(&copy).unwrap();
         std::fs::write(copy.join("rooms.json"), r#"{"title":"Copy"}"#).unwrap();
         let of = thing(&s);
-        let is = |s: &mut Screen, rev, is| {
+        let is = |s: &mut Screen, is| {
             let mut it = s.window.nova.desk.thing(of).unwrap().clone();
-            it.rev = rev;
+            // No later word of the engine about it counts.
+            it.rev += 1_000_000;
             it.copy = Some(Box::new(Copied { folder: copy.to_string_lossy().into(), is, ..Copied::default() }));
             let rows = vec![nova_model::Row::Thing(it)];
-            s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Rows { rev, rows, anew: false }));
+            s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Rows { rev: 0, rows, anew: false }));
             s.frame();
         };
-        is(&mut s, 900, Copying::There);
+        is(&mut s, Copying::There);
         assert_eq!(works(&s), copy);
         says_page(&mut s, PAGE);
         let holds =
             |s: &Screen| s.all(".inlay").first().and_then(|it| tiny::holds(&s.window.ui, *it)).unwrap_or_default();
         s.until("what lies in the copy", |s| holds(s).contains("Copy"));
-        is(&mut s, 901, Copying::Taken);
+        is(&mut s, Copying::Taken);
         assert_eq!(works(&s), own);
         s.until("what lies in the project", |s| holds(s).contains("Project"));
     }

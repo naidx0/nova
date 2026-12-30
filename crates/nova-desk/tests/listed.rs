@@ -4,7 +4,7 @@
 //! `NOVA_ROUNDS` and `NOVA_SEED` choose the rounds of the storm.
 #![allow(clippy::unwrap_used)]
 
-use crate::world::Rng;
+use crate::world::{App, Engine, Rng};
 use nova_desk::{Desk, Out, Shape, Show, Sign, TabId, View};
 use nova_model::*;
 use std::collections::BTreeMap;
@@ -89,11 +89,11 @@ impl Seat {
                     by: Who::Me,
                     text: "Look at it".into(),
                     files: vec![],
+                    chosen: vec![],
                     pick: None,
                     sent: Sent::Taken,
                     answers: vec![],
                     left_out: false,
-                    chosen: vec![],
                 };
                 let at = T + 5_000;
                 let item = ItemId(Uuid::from_u128(thing.0.as_u128() ^ 1 << 40));
@@ -506,4 +506,23 @@ fn after_each_event_of_a_storm_the_lists_are_those_made_from_nothing() {
         each += seats[1].desk.lists_made();
     }
     println!("{events} events, lists made {made} times, and {each} times by the window that always does");
+}
+
+/// It is a session of its own. Nobody closed it, and nobody would find it again.
+#[test]
+fn a_session_that_was_begun_from_a_page_stays_in_the_list_when_the_page_is_closed() {
+    let mut host = Engine::new("PC", 7);
+    host.calm = true;
+    let space = host.space("Shop");
+    host.make_nova();
+    let site = Kind::Page { url: "https://shop.example".into(), profile: Profile::Mine };
+    let (page, talk) = (ThingId(host.id()), host.thread(space, "Prices"));
+    host.put(Thing::new(page, space, site, "Shop".into(), host.now));
+    host.change(talk, |it| it.from = Some(page));
+    let (mut app, mut all) = (App::new(1, 1), [host]);
+    app.settle(&mut all, &mut Rng(1));
+    assert!(app.desk.threads().contains(&talk));
+    all[0].change(page, |it| it.settle(true));
+    app.settle(&mut all, &mut Rng(1));
+    assert!(app.desk.threads().contains(&talk));
 }

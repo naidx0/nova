@@ -3283,6 +3283,38 @@ fn reads(w: &mut World, t: ThingId, row: usize) {
     w.act();
 }
 
+/// The window asks from where on the steps stand, and says so with the next picture. A turn that ended between the two was put
+/// away already, and is not taken back out: a press on "Worked for" made that line go, and the page went to its end.
+#[test]
+fn a_turn_that_ends_while_one_begins_to_look_stays_put_away() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Till");
+    w.app.desk.go(View::Thing(t));
+    w.act();
+    let run = Some(RunId(w.all[0].id()));
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let all = [words("I will look at the till."), call(Tool::Read, "a.ts", None), words("It is mended.")];
+    let items: Vec<_> = all.into_iter().map(|body| w.all[0].item(t, run, body)).collect();
+    w.all[0].write(vec![], items);
+    w.rest();
+    let from = w.app.desk.stands_from(t, 0).expect("nobody looked before");
+    let ended = w.all[0].item(t, run, Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+    w.all[0].write(vec![], vec![ended]);
+    w.rest();
+    let folds = |w: &World| {
+        let is = |it: &Is| if let Is::Fold { open, .. } = it { Some(*open) } else { None };
+        w.rows(t).iter().filter_map(is).collect::<Vec<_>>()
+    };
+    assert_eq!(folds(&w), [false]);
+    w.app.desk.stand(t, from);
+    w.act();
+    let fold =
+        (0..w.app.desk.rows(t)).filter_map(|at| w.app.desk.row(t, at)).find(|it| matches!(it.is, Is::Fold { .. }));
+    w.app.desk.unfold(t, fold.expect("its line").id);
+    w.act();
+    assert_eq!(folds(&w), [true], "the line that was pressed is there and open");
+}
+
 /// The end of a turn changes nothing in what one sees. What it did is put away once it is out of sight, or one comes back.
 #[test]
 fn nothing_is_put_away_under_the_eyes_of_who_reads_it() {

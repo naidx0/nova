@@ -125,6 +125,54 @@ fn holds(dir: &Path, kind: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::keep;
+    use stencil_ui::{Document, ui};
+
+    /// Where Windows has no card it draws with a made up one (WARP), and that one lost the lowest line of a pane when it stood
+    /// on an odd row: the pixels over it said that they need no paint, and those on it went by that.
+    #[test]
+    fn a_thin_edge_is_whole_on_all_four_sides_wherever_it_stands() {
+        const SIZE: u32 = 200;
+        let gpu = crate::tests::gpu();
+        let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
+        let mut lost = vec![];
+        for (what, edge) in [
+            ("of a gradient", "-stencil-rim: linear-gradient(#fff, #fff); -stencil-rim-width: 1px"),
+            ("of four colours", "border: 1px solid; border-color: #ff0000 #00ff00 #0000ff #ffff00"),
+        ] {
+            for (left, top, round) in (0..8).map(|n| (40 + n % 2, 40 + n / 2 % 2, n / 4 * 16)) {
+                let mut doc = Document::new();
+                doc.set_viewport(SIZE as f32, SIZE as f32, 1.0);
+                let body = doc.body();
+                doc.set_style(body, "margin: 0; background: black");
+                let style = format!(
+                    "position: absolute; box-sizing: border-box; left: {left}px; top: {top}px; width: 120px; height: 110px; \
+                     border-radius: {round}px; {edge}"
+                );
+                let it = &mut doc;
+                ui!(retain it, body => <div style={style}></div>);
+                doc.update(0.0);
+                let ground = doc.canvas_color();
+                let (scene, fonts) = doc.frame(&gpu, &mut renderer);
+                let image = renderer.render_to_image(&gpu, scene, fonts, SIZE, SIZE, 1.0, ground);
+                let at = |x: u32, y: u32| image.pixels[(y * SIZE + x) as usize].rgb().0;
+                let (right, foot, x, y) = (left + 119, top + 109, left + 60, top + 55);
+                let four = what == "of four colours";
+                for (side, x, y, colour) in [
+                    ("top", x, top, [255, 0, 0]),
+                    ("right", right, y, [0, 255, 0]),
+                    ("foot", x, foot, [0, 0, 255]),
+                    ("left", left, y, [255, 255, 0]),
+                ] {
+                    let (is, wants) = (at(x, y), if four { colour } else { [255; 3] });
+                    // A gradient is spread by up to one grey of 255, so that no steps are seen in it.
+                    if is.iter().zip(wants).any(|(a, b): (&u8, u8)| a.abs_diff(b) > 1) {
+                        lost.push(format!("{side} {what} at {left}, {top}, round {round}: {is:?}"));
+                    }
+                }
+            }
+        }
+        assert!(lost.is_empty(), "{}", lost.join("\n"));
+    }
 
     /// The kit finds what `give` put there and compiles nothing else. When this is red after a change of the kit:
     /// `cargo run --example shaders -- src/shaders.bin`.

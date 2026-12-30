@@ -162,6 +162,18 @@ fn senders(d: &Desk, all: &[(usize, &One)]) -> HashMap<u64, Vec<usize>> {
     same
 }
 
+fn in_sent(d: &Desk) -> bool {
+    d.came().look.way == Some(MailWay::Sent)
+}
+
+/// What a column is called here. In Sent the first one has whom one wrote to.
+pub fn called(d: &Desk, by: Column) -> &'static str {
+    match COLUMNS.iter().find(|it| it.0 == by) {
+        Some((Column::From, _)) if in_sent(d) => "To",
+        found => found.map_or("", |it| it.1),
+    }
+}
+
 fn of_talk<'a, T>(d: &'a Desk, is: T, it: &'a One) -> Line<'a, T> {
     let feed = d.came().feed(&it.feed).map_or("", |it| &*it.name);
     let line = match d.is_waiting(it).then(|| d.notice(About::Talk(it.id))).flatten() {
@@ -170,12 +182,14 @@ fn of_talk<'a, T>(d: &'a Desk, is: T, it: &'a One) -> Line<'a, T> {
     };
     let line = given(d, About::Talk(it.id), line);
     // A search says it of the letter that it found.
-    let sent = it.hit_mine.unwrap_or(it.mine && d.came().look.way == Some(MailWay::Sent));
+    let sent = it.hit_mine.unwrap_or(it.mine && in_sent(d));
     if !sent || it.who.is_empty() {
         return line;
     }
     let state = if line.state == State::Done { State::Read } else { line.state };
-    Line { who: format!("To {}", it.who).into(), state, ..line }
+    // In Sent the column says it for all of them.
+    let who = if in_sent(d) { it.who.as_str().into() } else { format!("To {}", it.who).into() };
+    Line { who, state, ..line }
 }
 
 /// Whoever gave it to an agent sees there how that one stands.
@@ -814,25 +828,23 @@ fn edge(
 
 fn head(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let sorts = nova.desk.table().sorts;
+    let heads = HEADS.map(|(by, _)| (by, called(&nova.desk, by)));
+    let wide = if in_sent(&nova.desk) { "How wide To is" } else { "How wide From is" };
     ui!(retain doc, at => <div class="table-head" role="group" aria-label="Sort by">
         <span class="table-tick">{|doc: &mut Document, at| sifts::tick(doc, at, nova, page)}</span>
-        for (by, name) in HEADS, key = name {
-            <div class={format!("table-of of-{}", name.to_lowercase())}>
+        for (by, name) in heads, key = name {
+            <div class="table-of" class:of-from={by == Column::From} class:of-about={by == Column::About} class:of-when={by == Column::When}>
                 <button class="act bare table-sort" class:on={sorts.by == by} class:turned={sorts.by == by && sorts.turned} aria-pressed={(sorts.by == by).to_string()}
                     aria-label={format!("Sort by {name}")} on:click={press(move |n| n.act(|d| d.make_table(|t| t.sorts.press(by))))}><span>{name}</span>if sorts.by == by && sorts != table::Sorts::default() { <i:{Icon::ChevronDown12}/> }</button>
                 <div>{|doc: &mut Document, at| match by {
-                    Column::From => edge(doc, at, "How wide From is", (".table-of", 1.0), FROM, |t, wide| t.from = wide),
+                    Column::From => edge(doc, at, wide, (".table-of", 1.0), FROM, |t, wide| t.from = wide),
                     _ => ui!(retain doc, at => <span></span>),
                 }}</div>
             </div>
         }
         // Where there is no room for the heads.
-        <button id={SORTED_BY} class="act bare table-sort table-narrow" class:turned={sorts.turned} title="Sort by" aria-label={format!("Sorted by {}", name_of(sorts.by))} aria-haspopup="menu" on:click={press(sorted)}><span>{name_of(sorts.by)}</span><i:{Icon::ChevronDown12}/></button>
+        <button id={SORTED_BY} class="act bare table-sort table-narrow" class:turned={sorts.turned} title="Sort by" aria-label={format!("Sorted by {}", called(&nova.desk, sorts.by))} aria-haspopup="menu" on:click={press(sorted)}><span>{called(&nova.desk, sorts.by)}</span><i:{Icon::ChevronDown12}/></button>
     </div>)
-}
-
-fn name_of(by: Column) -> &'static str {
-    COLUMNS.iter().find(|it| it.0 == by).map_or("", |it| it.1)
 }
 
 fn sorted(nova: &mut Nova) {
@@ -843,9 +855,9 @@ fn sorted(nova: &mut Nova) {
 /// The same as the heads do: another one, or the same the other way round.
 pub fn sorting(nova: &Nova) -> Vec<MenuItem> {
     let now = nova.desk.table().sorts.by;
-    let one = |(by, name): (Column, &'static str)| {
+    let one = |(by, _): (Column, &'static str)| {
         let does = press(move |n: &mut Nova| n.act(|d| d.make_table(|t| t.sorts.press(by))));
-        MenuItem::new(name).checked(by == now).on_click(move |doc| does.now(doc))
+        MenuItem::new(called(&nova.desk, by)).checked(by == now).on_click(move |doc| does.now(doc))
     };
     COLUMNS.map(one).into()
 }
@@ -1123,11 +1135,13 @@ fn line(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Line<Is
     let put_off = put_away.and_then(|need| Some(nova.desk.put_away().iter().find(|it| it.1 == need)?.0));
     let until = until.or(put_off).map(|until| nova.desk.at_the_wall(until));
     let when = || until.as_deref().map_or(End::Ago(it.at), End::says);
+    // Who only hears the line does not see what its column is called.
+    let whom = if in_sent(&nova.desk) && has.talk.is_some() { format!("To {}", it.who) } else { it.who.to_string() };
     let heard = match has.same {
-        Some((many, _)) => format!("{}, {many} letters, the newest: {}", it.who, it.title),
-        None if let Some(why) = &refused => format!("needs you, {}, {}, {why}", it.who, it.title),
-        None if it.needs => format!("needs you, {}, {}, {}", it.who, it.title, it.state.says()),
-        None => format!("{}, {}, {}", it.who, it.title, it.state.says()),
+        Some((many, _)) => format!("{whom}, {many} letters, the newest: {}", it.title),
+        None if let Some(why) = &refused => format!("needs you, {whom}, {}, {why}", it.title),
+        None if it.needs => format!("needs you, {whom}, {}, {}", it.title, it.state.says()),
+        None => format!("{whom}, {}, {}", it.title, it.state.says()),
     };
     let mailbox = one_of_mailboxes(nova, &it.source);
     let word = matches!(it.state, State::Works | State::WithAgent | State::AgentAsks | State::AgentDone)

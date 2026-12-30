@@ -793,7 +793,7 @@ impl Desk {
         let mut lines = text.lines().filter(|l| !l.is_empty());
         let Some(last) = lines.next().and_then(|l| serde_json::from_str::<Last>(l).ok()) else { return false };
         let h = self.hosts.len();
-        self.rows.reserve(bytes.len() / 400);
+        self.rows.reserve(text.lines().count());
         // With a row this version cannot read, the list has to come whole again.
         let mut since = last.since;
         for line in lines {
@@ -1965,7 +1965,9 @@ impl Desk {
 
     /// The first session that is settled of those that it helps.
     pub(crate) fn helped_one_settled(&self, it: &Thing) -> Option<ThingId> {
-        let away = |id: &ThingId| self.thing(*id).is_some_and(|it| it.settled && it.mark != Mark::Asks);
+        // One that was begun from a page is no helper of it, and does not go with it.
+        let away =
+            |id: &ThingId| self.thing(*id).is_some_and(|it| it.is_thread() && it.settled && it.mark != Mark::Asks);
         self.above(it).find(away)
     }
 
