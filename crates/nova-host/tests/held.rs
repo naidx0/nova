@@ -71,3 +71,60 @@ async fn of_work_that_is_over_nothing_is_left_in_memory() {
     let more = [middle.saturating_sub(before), after.saturating_sub(middle)];
     assert!(more.iter().any(|it| *it < 40 * 100), "{before}, then {middle}, then {after} bytes");
 }
+
+/// What the system counts for this program.
+fn counted() -> usize {
+    // Nova has no page about programs there.
+    if cfg!(target_os = "linux") {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find_map(|it| it.strip_prefix("RssAnon:")).unwrap();
+        return line.split_whitespace().next().unwrap().parse::<usize>().unwrap() << 10;
+    }
+    let programs = (nova_host::Limits::default().programs)();
+    programs.iter().find(|it| it.id == std::process::id()).map(|it| it.bytes as usize).unwrap()
+}
+
+/// Memory that is let go and not given back helps nobody. How much it is stands in the log of the run.
+#[test]
+fn what_is_let_go_of_large_changes_goes_back_to_the_system() {
+    let room = tempfile::tempdir().unwrap();
+    let find = || Some(nova_changes::Tools { git: nova_changes::find("git").unwrap(), gh: None });
+    let shelf = nova_changes::Shelf::new(room.path().join("nova"), find);
+    let lines = |of: usize| (0..40_000).map(|n| format!("package {} is at version {n}\n", n * of)).collect::<String>();
+    let thing = ThingId::new();
+    let look = |n: usize| {
+        let root = room.path().join(format!("project{n}"));
+        std::fs::create_dir(&root).unwrap();
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=Kim", "-c", "user.email=kim@example.com"];
+            assert!(
+                std::process::Command::new("git").current_dir(&root).args(who).args(args).status().unwrap().success()
+            );
+        };
+        std::fs::write(root.join("yarn.lock"), lines(3)).unwrap();
+        git(&["init", "-q"]);
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "First"]);
+        std::fs::write(root.join("yarn.lock"), lines(7)).unwrap();
+        shelf.book(&root).unwrap().look(thing, changes::Span::Folder, "").unwrap();
+    };
+    let (held, system) = (HELD.current_usage(), counted());
+    let now = |what: &str| {
+        let more = (HELD.current_usage().saturating_sub(held), counted().saturating_sub(system));
+        println!("{what}: {:.1} MB more held, {:.1} MB more by the system", more.0 as f64 / 1e6, more.1 as f64 / 1e6);
+        more
+    };
+    look(0);
+    now("one project");
+    (1..20).for_each(look);
+    let all = now("twenty projects");
+    assert!(!shelf.rests(Duration::ZERO));
+    let after = now("ten minutes later");
+    println!("the system counts {:.1} MB for all of this program", counted() as f64 / 1e6);
+    assert!(all.0 < 14_000_000 && after.0 < 1_000_000, "{all:?}, then {after:?} bytes");
+    // On Linux the tests are built with glibc, which keeps what it was given back. Nova is built with musl there, which does
+    // not: `examples/held.rs` counts it.
+    if !cfg!(target_os = "linux") {
+        assert!(after.1 < 14_000_000, "{all:?}, then {after:?} bytes");
+    }
+}

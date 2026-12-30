@@ -85,6 +85,22 @@ async fn what_somebody_looked_at_is_let_go_when_nobody_reads_on_and_is_there_whe
     assert!(more() > 1_000, "while somebody reads it is in memory, or this shows nothing: {} KB", more());
     w.until("nothing of it is left in memory", |_| more() < 500).await;
     assert_eq!(lines(&mut w).await, first, "whoever reads on finds it as it was");
+    // Another window, or a phone, that has the same look open. It asks when it was let go once more.
+    let mut other = Window::open(&room.path().join("nova"));
+    other.look_at(thing).await;
+    w.until("nothing of it is left in memory again", |_| more() < 700).await;
+    assert_eq!(lines(&mut other).await, first, "and so does everybody else who has it open");
+    // The file is another one now. Nobody gets lines of that under the numbers of the old one: the window asks anew.
+    fs::write(room.path().join("shop/yarn.lock"), locks(11)).unwrap();
+    w.until("nothing of it is left in memory at last", |_| more() < 700).await;
+    let old = AskChanges::Lines { look: look.id.clone(), file: 0, from: 39_000, count: 20 };
+    for w in [&mut w, &mut other] {
+        w.send(Up::Get { id: 1 << 41, get: Get::Changes(old.clone()) });
+        w.until("a no", |w| !w.no.is_empty()).await;
+        assert_eq!(w.no.pop().unwrap().code, NoCode::Late);
+    }
+    let GotChanges::Look(new) = ask(&mut w, AskChanges::Look { thing, span: Span::Folder }).await else { panic!() };
+    assert_ne!(new.id, look.id);
 }
 
 /// An agent names files in its own way, also some that nobody changed.

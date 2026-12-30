@@ -28,3 +28,8 @@ test-group = "lent"
 platform = 'cfg(target_os = "macos")'
 filter = 'package(nova-pages) & binary(mac)'
 priority = 50
+
+# What it counts is asked for from each system, so it is told also when it is green.
+[[profile.default.overrides]]
+filter = 'test(what_is_let_go_of_large_changes_goes_back_to_the_system)'
+success-output = "immediate"
