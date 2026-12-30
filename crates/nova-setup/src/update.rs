@@ -223,7 +223,7 @@ impl Source {
         here: &dyn Fn(u64),
     ) -> Result<bool, No> {
         let url = format!("{}{}", self.from, file.name);
-        let (mut much, mut pieces) = (PIECE, 0);
+        let (mut much, mut pieces, mut slower) = (PIECE, 0, false);
         while home.looks() {
             let have = fs::metadata(part).map_or(0, |m| m.len());
             if have >= file.size {
@@ -243,11 +243,12 @@ impl Source {
             let mut body = reply.body.take(left);
             let mut some = vec![0; 64 << 10];
             let mut came = 0;
-            loop {
-                let n = body.read(&mut some).map_err(|e| No::Away(e.to_string()))?;
-                if n == 0 {
-                    break;
-                }
+            let ends = loop {
+                let n = match body.read(&mut some) {
+                    Ok(0) => break "the line broke".to_owned(),
+                    Ok(n) => n,
+                    Err(e) => break e.to_string(),
+                };
                 to.write_all(&some[..n]).map_err(disk)?;
                 let before = came / PIECE;
                 came += n as u64;
@@ -259,9 +260,16 @@ impl Source {
                         return Ok(false);
                     }
                 }
-            }
+            };
             if came < left {
-                return Err(No::Away("the line broke".into()));
+                // A line that became slow needs more than its minute for a large piece. What came is kept, and once it goes
+                // on with a small one.
+                if !reply.part || left <= PIECE || came == 0 || std::mem::replace(&mut slower, true) {
+                    return Err(No::Away(ends));
+                }
+                much = PIECE;
+                pause(PAUSE);
+                continue;
             }
             let took = began.elapsed();
             pieces += 1;
