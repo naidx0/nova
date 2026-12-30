@@ -1688,6 +1688,37 @@ async fn a_helper_that_was_set_aside_starts_again_on_the_phone() {
     assert_eq!(phone.until("the other page", |v| v["current"] == done).await["away"], Value::Null);
 }
 
+/// It failed, and one wrote something else since: over the box of its session it stands no more. Its own page has both ways.
+#[tokio::test]
+async fn a_helper_that_failed_has_both_ways_on_its_page_after_the_next_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 46);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let id = phone.screen()["current"].clone();
+    let says = |text: &str| json!({"action":"edit","thread":id,"text":text});
+    phone.press(says("help t asks Explore | The till | Look.\nhelp t fail It is shut.\nsay That is all."));
+    phone.press(json!({"action":"send","thread":id}));
+    let one = |v: &Value| v["helping"]["all"].as_array().is_some_and(|it| it.len() == 1);
+    let screen = phone.until("it failed", |v| shows(v, "That is all.") && v["running"] == false && one(v)).await;
+    let helper = screen["helping"]["all"][0]["thread"].clone();
+    phone.press(says("say Something else."));
+    phone.press(json!({"action":"send","thread":id}));
+    phone.until("gone from the box", |v| shows(v, "Something else.") && v["helping"].is_null()).await;
+    phone.press(json!({"action":"open","thread":helper}));
+    let page = phone.until("its page", |v| v["current"] == helper && v["away"].is_object()).await;
+    assert_eq!(
+        page["away"],
+        json!({"back":null, "is":"Failed", "says":"", "again":"Start it again", "without":"Carry on without it"})
+    );
+    phone.press(json!({"action":"goes_on","thread":helper,"helper":helper,"without":true}));
+    let page = phone.until("it is decided", |v| v["away"]["is"] == "Set aside").await;
+    assert_eq!((&page["current"], &page["away"]["without"]), (&helper, &Value::Null));
+    phone.press(json!({"action":"goes_on","thread":helper,"helper":helper,"without":false}));
+    phone.until("its session was told, and is in front", |v| v["current"] == id).await;
+}
+
 /// A helper with a session of its own is settled by that. Its line over the box has the way back and the way on.
 #[tokio::test]
 async fn a_helper_with_its_own_session_that_was_set_aside_starts_again_on_the_phone() {

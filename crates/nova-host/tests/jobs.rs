@@ -247,6 +247,24 @@ async fn a_settled_session_keeps_the_time_of_the_press_when_its_helper_ends() {
     assert_eq!(p.w.thing(one).settled_at, Some(at));
 }
 
+/// Computers differ by minutes, and by hours where somebody set the clock by hand. More than a day ahead is no time.
+#[tokio::test]
+async fn a_press_from_a_clock_that_is_far_ahead_gets_the_time_of_the_engine() {
+    let mut p = Place::new().await;
+    let one = p.session("Till").await;
+    p.w.say(one, "say Fine.").await;
+    p.w.until("its turn is over", |w| w.ends(one).len() == 1 && !w.busy(one)).await;
+    let hour = 3_600_000;
+    let now = p.w.thing(one).touched;
+    let press = |settled, at: i64| serde_json::json!({"settle": {"id": one, "settled": settled, "at": at}});
+    p.w.ok(serde_json::from_value(press(true, now + 5 * hour)).unwrap()).await;
+    assert_eq!(p.w.thing(one).settled_at, Some(now + 5 * hour), "hours are taken as they are");
+    p.w.ok(serde_json::from_value(press(false, now)).unwrap()).await;
+    p.w.ok(serde_json::from_value(press(true, now + 365 * 24 * hour)).unwrap()).await;
+    let at = p.w.thing(one).settled_at.unwrap();
+    assert!((now..now + hour).contains(&at), "{} days ahead", (at - now) / (24 * hour));
+}
+
 #[tokio::test]
 async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_terminal_stays() {
     let mut p = Place::new().await;
