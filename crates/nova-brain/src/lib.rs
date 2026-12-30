@@ -55,6 +55,8 @@ pub struct Brain {
     turned: Arc<AtomicU64>,
     /// What the projects are called in which agents work, by what `Came::space` says.
     spaces: HashMap<String, String>,
+    /// What the agents are called, each between two blanks as `learns::plain` has it.
+    agents: HashSet<String>,
 }
 
 /// What a person sees of the Inbox is another one. What is written again as it was, and when a source was looked at, is not.
@@ -505,7 +507,7 @@ impl Brain {
             Ok(0)
         })?;
         db.execute_batch(TURNS)?;
-        Ok(Self { db, file: file.into(), turned, spaces: HashMap::new() })
+        Ok(Self { db, file: file.into(), turned, spaces: HashMap::new(), agents: HashSet::new() })
     }
 
     /// The same file once more, for a question that may take a while.
@@ -516,6 +518,7 @@ impl Brain {
             file: self.file.clone(),
             turned: Arc::default(),
             spaces: HashMap::new(),
+            agents: HashSet::new(),
         })
     }
 

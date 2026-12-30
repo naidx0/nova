@@ -206,6 +206,33 @@ fn a_letter_of_what_one_works_on_is_important_and_says_which_session() {
     assert!(comes(&mut it, &machine("m2", "SHOP-41 was closed"), None).0.worth);
 }
 
+/// A session is often called after the agent that it is about. A letter of that agent is no letter of that work.
+#[test]
+fn the_name_of_an_agent_is_nothing_that_one_works_on() {
+    let (_folder, mut it) = brain();
+    let all = [("claude", "Claude Code"), ("codex", "Codex"), ("antigravity", "Antigravity"), ("grok", "Grok Build")];
+    it.agents(all.into_iter().map(|(name, label)| (name.to_owned(), label.to_owned())));
+    let session = |ext: &str, title: &str| Came { title: title.into(), seen: true, ..from("Agent", ext, NOW - DAY) };
+    let titles =
+        ["Compare Codex with Antigravity", "Grok Build", "Claude Code", "Ask Claude about it", "Ask Marlow about it"];
+    for (n, title) in titles.iter().enumerate() {
+        it.put("agents", &[session(&format!("s{n}"), title)], None, NOW).unwrap();
+    }
+    for (n, (title, worth)) in [
+        ("What is new in Codex", false),
+        ("Antigravity has a new version", false),
+        ("Grok Build has a new version", false),
+        ("Your week with Claude Code", false),
+        ("Lunch with Marlow", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let one = Came { title: title.into(), important: Some(false), ..from("Dan", &n.to_string(), NOW) };
+        assert_eq!(comes(&mut it, &one, None).0.worth, worth, "{title}");
+    }
+}
+
 #[test]
 fn whoever_writes_in_a_conversation_of_the_person_is_important() {
     let (_folder, mut it) = brain();

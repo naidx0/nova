@@ -386,6 +386,11 @@ impl Brain {
         self.spaces = all.collect();
     }
 
+    /// What the agents are called, by themselves and by a person.
+    pub fn agents(&mut self, all: impl Iterator<Item = (String, String)>) {
+        self.agents = all.flat_map(|(name, label)| [plain(&name), plain(&label)]).collect();
+    }
+
     /// What was learned, while it is news, the newest last.
     pub(crate) fn habits(&self, now: Ms) -> Result<Vec<Habit>> {
         self.db
