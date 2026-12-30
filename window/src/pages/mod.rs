@@ -108,7 +108,7 @@ pub use tiny::{
 };
 pub use typed::{completes, turns_down, without};
 pub use view::{MENU, Page as Body, SHEET, again, has_line, is_tool, line, runs};
-pub use whole::written_again;
+pub use whole::{lacks, written_again};
 pub use wishes::{listens, live};
 
 /// Seconds until the engine is made ready: from the first picture, when a page stands in one of the tabs, and after a page was

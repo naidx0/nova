@@ -125,6 +125,7 @@ struct Writes {
     html: Rc<str>,
     told: Rc<str>,
     /// The same for what its file says.
+    data: Option<Rc<str>>,
     knows: Option<Rc<str>>,
     n: u64,
     /// It has not given its picture of that yet.
@@ -587,7 +588,7 @@ fn has_its_file(doc: &mut Document, nova: &Nova, at: NodeId) -> bool {
         return true;
     };
     let Some(file) = whole::file(nova, thing, &name) else {
-        hand(doc, move |n| whole::looks_at(n, thing, &name));
+        hand(doc, move |n| whole::asks(n, thing, &name));
         return false;
     };
     let lacks = file.why.clone();
@@ -616,6 +617,10 @@ pub(super) fn file_says(nova: &mut Nova, thing: ThingId, name: &str) {
         for at in doc.query_all(".inlay").unwrap_or_default() {
             let its = doc.state::<Names>(at).is_some_and(|it| *it.0 == *name)
                 && doc.state::<Of>(at).is_some_and(|it| it.0 == thing);
+            if its && doc.state::<Comes>(at).is_some() {
+                writes_on(doc, at);
+                continue;
+            }
             let wide = doc.state::<Wide>(at).map_or(0.0, |it| it.0);
             if its && wide > 0.0 {
                 if in_sight(doc, at) {
@@ -670,21 +675,32 @@ fn writes_on(doc: &mut Document, at: NodeId) {
     else {
         return;
     };
+    let name = doc.state::<Names>(at).map(|it| it.0.clone());
     // Nobody sees it: then nothing is drawn, and the next word asks again.
-    if wide > 0.0 && !html.trim().is_empty() && in_sight(doc, at) {
+    if wide > 0.0 && in_sight(doc, at) {
         let style = style(doc, at);
-        soon(doc, move |n| writes(n, thing, html, style, wide));
+        soon(doc, move |n| writes(n, thing, name.as_deref(), html, style, wide));
     }
 }
 
-fn writes(nova: &mut Nova, thing: ThingId, html: Rc<str>, style: String, wide: f32) {
+fn writes(nova: &mut Nova, thing: ThingId, name: Option<&str>, html: Rc<str>, style: String, wide: f32) {
     if nova.unseen {
+        return;
+    }
+    // Its head line comes first, and with it its file is read. What that says comes back here.
+    let file = name.map(|name| whole::file(nova, thing, name).map(|it| it.json.clone()));
+    let data = match (file, name) {
+        (Some(None), Some(name)) => return whole::asks(nova, thing, name),
+        (Some(Some(json)), _) => Some(json.unwrap_or_else(|| "null".into())),
+        _ => None,
+    };
+    if html.trim().is_empty() {
         return;
     }
     let tiny = &mut web(nova).tiny;
     if let Some(it) = &mut tiny.writes {
         if it.thing == thing && it.style == style && it.wide == wide && html.starts_with(&*it.html) {
-            it.html = html;
+            (it.html, it.data) = (html, data);
             return writes_more(nova);
         }
         let id = it.id;
@@ -694,8 +710,7 @@ fn writes(nova: &mut Nova, thing: ThingId, html: Rc<str>, style: String, wide: f
     // As high as it already stood there: another look or another width takes nothing from it.
     let last = seen(nova).tiny.last.borrow().as_ref().filter(|it| it.is(thing, &html)).map(|it| it.look.high);
     let high = last.unwrap_or(0.0);
-    let is =
-        Wants { page: 0, key: key_of_written(thing), html: "".into(), style: style.clone(), data: None, wide, thing };
+    let is = Wants { page: 0, key: key_of_written(thing), html: "".into(), style: style.clone(), data, wide, thing };
     let Some(id) = opens(nova, &is) else { return };
     web(nova).tiny.writes = Some(Writes {
         id,
@@ -705,7 +720,8 @@ fn writes(nova: &mut Nova, thing: ThingId, html: Rc<str>, style: String, wide: f
         loaded: false,
         html,
         told: "".into(),
-        knows: None,
+        knows: is.data.clone(),
+        data: is.data,
         n: 0,
         busy: false,
         high,
@@ -719,11 +735,13 @@ fn writes(nova: &mut Nova, thing: ThingId, html: Rc<str>, style: String, wide: f
 
 fn writes_more(nova: &mut Nova) {
     let Some(it) = &mut web(nova).tiny.writes else { return };
-    if !it.loaded || it.busy || it.told == it.html {
+    if !it.loaded || it.busy || it.told == it.html && it.knows == it.data {
         return;
     }
-    (it.busy, it.told, it.n) = (true, it.html.clone(), it.n + 1);
-    let (id, n, told) = (it.id, it.n, Told { html: Some(it.html.to_string()), ..Told::default() });
+    let new = it.data.as_ref().filter(|new| it.knows.as_ref() != Some(new));
+    let data = new.and_then(|it| serde_json::from_str(it).ok());
+    (it.busy, it.told, it.knows, it.n) = (true, it.html.clone(), it.data.clone(), it.n + 1);
+    let (id, n, told) = (it.id, it.n, Told { html: Some(it.html.to_string()), data, style: None });
     does(nova, "writes", |pages| pages.tells(id, &told, n));
     after(nova, GOES, move |nova| {
         if web(nova).tiny.writes.as_ref().is_some_and(|it| it.id == id && it.n == n && it.busy) {

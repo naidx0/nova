@@ -98,4 +98,6 @@ A page that an agent writes into its answer looks like Nova without a word about
 
 A page has the ground of the talk, no frame, and no place of its own that scrolls. It is as high as what is in it, up to 1200. A longer one is whole where it stands large. Where there is room, three columns and wide tables go on beyond the words on both sides. At 400 everything stands in one column.
 
+A chart says only what is true. A bar is as high as the number on it, whether that is `1.2k`, `(50)` or `12,5 %`. Numbers of more than one kind have no height in common, so they stand there as a small table. A gap stays a gap. A line has its lowest and highest value at its side. Where something is cut, one quiet line below says so: `400 of 1000`. Sides are `inline-start` and `inline-end`, so a page from right to left needs no rule of its own.
+
 Look at a change with the twelve pages in `crates/nova-pages/tests/pages/kit`: `NOVA_PICTURES=<folder>` and the tests `the_twelve_pages` write each in all four looks at 400, 860 and 1440. New parts belong into one of them, and into `crates/nova-host/src/page-kit.md`, which an agent reads when it asks `show` for a page.
