@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use agent::slow_program;
+use agent::{sleeps, slow_program};
 use nova_pages::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL};
@@ -736,6 +736,34 @@ fn all_pages_come_back_when_the_engine_dies() {
     }
     assert_eq!(w.does(pages[0], r#"press("Add"); return read("css=#n")"#), "1");
     assert_eq!(w.does(pages[1], r#"return read("css=#who")"#), "nobody");
+}
+
+/// The Mac has its own of this. The engine refuses much that a page is told while it sleeps, and nobody may miss that something was forgotten.
+#[test]
+fn a_page_that_sleeps_does_what_it_is_told() {
+    let (_data, w) = world();
+    w.pages.has_memory(crate::world::roomy);
+    // The last two it has at hand, and those stay awake.
+    let pages: Vec<_> = (0..7).map(|_| w.open("/count")).collect();
+    let [goes, reloads, afresh, later, stops, ..] = pages[..] else { unreachable!() };
+    pages.iter().for_each(|page| _ = w.does(*page, r#"press("Add")"#));
+    pages[..5].iter().for_each(|page| sleeps(&w, *page));
+    w.clear();
+    w.pages.stop(stops);
+    w.pages.zoom(later, 1.5);
+    w.pages.silence(later, true);
+    w.pages.go(goes, &w.site.at("/count"));
+    w.pages.reload(reloads);
+    w.pages.afresh(afresh);
+    for (page, what) in [(goes, "going"), (reloads, "loading again"), (afresh, "loading afresh")] {
+        w.until(what, || w.heard(page, |n| matches!(n, News::Loaded { ok: true })));
+        assert_eq!(w.does(page, r#"return read("css=#n")"#), "0", "{what}");
+    }
+    w.until("its silence", || w.heard(later, |n| *n == News::Sound { plays: false, silent: true }));
+    for page in [later, stops] {
+        assert!(!w.heard(page, |n| matches!(n, News::Loading)), "it stays as it was");
+        assert_eq!(w.does(page, r#"return read("css=#n")"#), "1");
+    }
 }
 
 #[test]
