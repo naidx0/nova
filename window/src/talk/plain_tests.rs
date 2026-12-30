@@ -645,7 +645,21 @@ fn own_activity_moves_nothing_when_it_comes() {
         assert!(s.now - start < 9000.0, "it came {} times", came.len());
         s.keeps_time(from, start);
         std::thread::sleep(std::time::Duration::from_millis(5));
-        assert_eq!(s.all("[aria-label=Stop]").len(), 1, "one sees from the first moment that it works");
+        if s.all("[aria-label=Stop]").len() != 1 {
+            let desk = &s.window.nova.desk;
+            let row = desk.thing(thing(&s)).map(|it| (it.mark.clone(), it.line.clone(), it.rev));
+            let first = format!("{:?} {row:?} at {} of {:?}", desk.button(thing(&s)), s.now - start, from.elapsed());
+            let mut then = vec![];
+            for _ in 0..40 {
+                s.keeps_time(from, start);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                let desk = &s.window.nova.desk;
+                let row = desk.thing(thing(&s)).map(|it| (it.mark.clone(), it.line.clone(), it.rev));
+                then.push(format!("{:?} {row:?} at {:.1}, {} stops", desk.button(thing(&s)), s.now - start, s.all("[aria-label=Stop]").len()));
+            }
+            then.dedup_by_key(|it| it.split(" at ").next().unwrap_or_default().to_owned());
+            panic!("no stop: {first}\n{}", then.join("\n"));
+        }
         let there = !s.all(".typing-row:not(.bye) .typing").is_empty();
         if there && came.len() == usize::from(s.says(".row-answer").contains("One.")) {
             came.push(s.now);
