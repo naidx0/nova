@@ -1022,9 +1022,23 @@ async fn who_works_with_the_only_account_keeps_it_and_so_does_what_was_left_runn
     assert_eq!(w.no(out()).await, NoCode::Late);
     fs::write(at.join("go"), "").unwrap();
     w.until("the end", |w| w.ends(thing).len() > ends && !w.busy(thing)).await;
-    let runs = if cfg!(windows) { "ping -n 600 127.0.0.1" } else { "sleep 600" };
+    says(&mut w, thing, "behind npm run watch\nsay It runs").await;
+    assert_eq!(w.no(out()).await, NoCode::Late, "what its program still does works with it as well");
+}
+
+/// A server that runs on without the program of its agent has nothing to do with the account, and may never end.
+#[tokio::test]
+async fn a_server_that_runs_by_itself_does_not_keep_the_only_account() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one(at, Some(true), true);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(other()).await;
+    let runs = if cfg!(windows) { "ping -n 20 127.0.0.1" } else { "sleep 20" };
     says(&mut w, thing, &format!("serve {runs}\nsay It runs")).await;
-    assert_eq!(w.no(out()).await, NoCode::Late, "what a turn left behind works with it as well");
+    w.until("the server", |w| w.jobs.iter().any(|it| it.thing == thing && it.state == JobState::Runs)).await;
+    w.ok(out()).await;
 }
 
 /// Nova can close between the two halves of a change. Of some programs only a talk says that nobody is there.
