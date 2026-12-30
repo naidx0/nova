@@ -208,7 +208,7 @@ impl Desk {
     }
 
     /// A run of a routine, or a thread that one started. It stands under its routine and in no other list.
-    pub(crate) fn by_itself(&self, thing: &Thing) -> bool {
+    pub fn by_itself(&self, thing: &Thing) -> bool {
         let from = std::iter::successors(Some(thing), |it| self.thing(it.from?));
         // No chain is longer. Two that name each other would be one without an end.
         from.take(8).any(|it| it.routine.is_some())

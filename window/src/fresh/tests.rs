@@ -472,8 +472,8 @@ fn a_folder_is_there_at_once_or_after_a_word_of_its_name() {
     // A path goes on with what is there, and Escape changes nothing.
     s.press("[id^=project-]");
     s.types(&format!("{}/cof", s.folder().join("disk/code").display()));
-    s.run(64.0);
-    assert_eq!(rows(&s)[0], "coffee");
+    // What stood there stays until the disk answers.
+    s.until("the path was read", |s| rows(s)[0] == "coffee");
     s.key(Key::Escape, PLAIN);
     s.run(200.0);
     assert_eq!(project(&s), Some("tea shop"));
@@ -481,6 +481,8 @@ fn a_folder_is_there_at_once_or_after_a_word_of_its_name() {
     s.press("[id^=project-]");
     s.types("nothing is called so");
     assert_eq!(rows(&s).len(), 1);
+    // While the disk is walked it may still come, and nothing is lit.
+    s.until("the disk was walked", |s| !s.all(".folder-row.on").is_empty());
     s.key(Key::Enter, PLAIN);
     s.run(64.0);
     let (_, then) = s.window.nova.take_dialogs().pop().expect("the window of the system");
@@ -488,6 +490,30 @@ fn a_folder_is_there_at_once_or_after_a_word_of_its_name() {
     then(&mut s.window.nova, vec![coffee]);
     s.run(64.0);
     assert_eq!(project(&s), Some("coffee"));
+}
+
+/// Its folder is called something else, and as many folders as the list has lines begin with that very name.
+#[test]
+fn a_project_is_found_by_its_name_before_the_folders_of_the_disk() {
+    let mut s = Screen::with(|data| {
+        for n in 0..8 {
+            std::fs::create_dir_all(data.join(format!("disk/code/shop-{n}/.git"))).unwrap();
+        }
+        std::fs::create_dir_all(data.join("disk/code/backend/.git")).unwrap();
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let backend = data_folder(&s, "code/backend");
+    let shop = crate::talk::projects::of(&mut s.window.nova, &backend);
+    s.window.nova.act(|d| d.rename_project(shop, "Shop"));
+    s.until("its name", |s| s.window.nova.desk.project(shop).is_some_and(|it| it.name == "Shop"));
+    s.press("#new-project");
+    s.types("shop");
+    let rows = |s: &Screen| s.each(".sheet:not(.bye) .folder-name");
+    s.until("the disk was walked", |s| rows(s).len() >= 9);
+    assert_eq!(rows(&s)[0], "Shop", "{:?}", rows(&s));
+    s.key(Key::Enter, PLAIN);
+    s.run(200.0);
+    assert_eq!(project(&s), Some("Shop"));
 }
 
 #[test]
