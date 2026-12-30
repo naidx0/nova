@@ -36,7 +36,7 @@ pub fn serve(nova: &Nova, under: bool) -> Said<ExitCode> {
     match trial.and_then(|it| it.fault) {
         Some(Fault::Ends) => return Ok(ExitCode::FAILURE),
         Some(Fault::NoWindow) => thread::sleep(Duration::from_secs(3600)),
-        None => {}
+        Some(Fault::Dies) | None => {}
     }
     // What was cut off when somebody took it off with the work.
     nova.home.rest_goes(|_| Ok(())).map_err(wrong)?;

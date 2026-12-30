@@ -3,7 +3,7 @@
 //! `nova_setup` for how one that does not run makes room for the one before.
 
 use crate::{Nova, Said, log, start, talk, web};
-use nova_setup::{Id, Places, Source, Version};
+use nova_setup::{Fault, Id, Places, Source, Trial, Version};
 use std::{
     cell::Cell,
     fs::File,
@@ -54,6 +54,10 @@ pub fn watches(nova: &Nova) {
         });
         if let Err(why) = there.and_then(|()| nova.home.shown(&nova.me).map_err(|e| e.to_string())) {
             log::says(&why);
+        }
+        if Trial::of(&nova.me).is_some_and(|it| it.fault == Some(Fault::Dies)) {
+            sleep(Duration::from_secs(1));
+            std::process::abort();
         }
         let (mut looked, mut said) = (Instant::now(), String::new());
         let mut first = !Places::is_try();

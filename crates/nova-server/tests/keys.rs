@@ -3,61 +3,14 @@
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
+#[path = "helpers/one.rs"]
+mod one;
 #[path = "../../nova-keys/tests/pretend_store/mod.rs"]
 mod pretend_store;
 
-use pretend_store::{Bus, Store};
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
-use tempfile::TempDir;
-
-struct Try {
-    // The engine goes before its bus.
-    at: TempDir,
-    bus: Bus,
-}
-
-impl Try {
-    fn new() -> Self {
-        let at = tempfile::tempdir().unwrap();
-        Self { bus: Bus::new(at.path()), at }
-    }
-
-    fn run(&self, words: &str) -> Command {
-        let mut run = Command::new(env!("CARGO_BIN_EXE_nova"));
-        run.args(words.split(' ')).env("NOVA_SETUP_TRY", self.at.path());
-        run.env("DBUS_SESSION_BUS_ADDRESS", &self.bus.address);
-        run
-    }
-
-    /// Its key is made when somebody first wants to connect a computer. There is no relay here, so the code does not come.
-    fn makes_a_key(&self) {
-        let (code, said) = self.nova("pair");
-        assert!(code == 1 && said.contains("could not reach"), "{said}");
-    }
-
-    /// The exit code, and all that it said.
-    fn nova(&self, words: &str) -> (i32, String) {
-        let done = self.run(words).output().unwrap();
-        let said = [done.stdout, done.stderr].map(|it| String::from_utf8(it).unwrap()).concat();
-        (done.status.code().unwrap(), said)
-    }
-
-    fn well(&self, words: &str) -> String {
-        let (code, said) = self.nova(words);
-        assert_eq!(code, 0, "nova {words}: {said}");
-        said
-    }
-
-    fn file(&self) -> PathBuf {
-        self.at.path().join("app.trysequence.nova/road/road.keys")
-    }
-}
-
-impl Drop for Try {
-    fn drop(&mut self) {
-        self.nova("off --work --quiet");
-    }
-}
+use one::Try;
+use pretend_store::Store;
+use std::{fs, os::unix::fs::PermissionsExt};
 
 const NONE: &str = "There is no key store for this user here, so the keys lie in a file";
 

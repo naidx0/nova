@@ -133,7 +133,7 @@ pub fn begin<O: Only>(args: &[String], only: impl Fn(&Places) -> O) -> Result<Be
     match trial.and_then(|t| t.fault) {
         Some(Fault::Ends) => return Ok(Begun::Done(ExitCode::FAILURE)),
         Some(Fault::NoWindow) => sleep(Duration::from_secs(3600)),
-        None => {}
+        Some(Fault::Dies) | None => {}
     }
     let id = home.now().ok().and_then(|now| now.now).ok_or("Nova is not in its place any more.")?;
     // They took it off with their work, that was cut off, and now they opened it again.
