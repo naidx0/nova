@@ -6263,11 +6263,6 @@ fn who_was_stopped_is_not_counted_as_done() {
                 .iter()
                 .all(|says| s.each(".row-hops .hop-says").iter().any(|it| it == says))
         });
-        // The messages of one session are open on a press, and the way to all of them stands under those.
-        s.run(400.0);
-        s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
-        s.until("a way to all", |s| s.says(".hop-every").ends_with(" messages"));
-        s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
         // What they bring begins a turn of the session. They stay all the same, until the person begins something.
         s.until("it has heard of all", |s| {
             s.says(".job-name").starts_with("1 of 3") && s.window.nova.desk.running().is_empty()
@@ -6277,6 +6272,12 @@ fn who_was_stopped_is_not_counted_as_done() {
         s.run(300.0);
         assert_eq!((s.says(".over-sign.broke"), s.all(".crew-glass").len()), ("1 failed".into(), 0));
         s.still(&format!("stopped-block-{order}"));
+        // Those that help lay over them until now. The messages of one session are open on a press, and the way to all of them
+        // stands under those.
+        s.run(400.0);
+        s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
+        s.until("a way to all", |s| s.says(".hop-every").ends_with(" messages"));
+        s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
     }
 }
 
@@ -6323,6 +6324,7 @@ fn the_messages_of_a_block_are_its_own_and_all_of_the_session_are_one_press_away
     s.until("a way to all", |s| s.says(".hop-every") == "All 4 messages");
     let waits = serde_json::json!({"words": "wait", "name": "Letter"});
     s.window.nova.focus_box();
+    s.run(64.0);
     s.say(&format!("tool start {waits}\nsay One more."));
     s.until("the new block has its own", |s| s.each(".job .hop-all") == ["1 message"]);
     s.run(400.0);
