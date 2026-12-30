@@ -259,15 +259,15 @@ async fn the_line_of_a_helper_and_the_answer_to_start_name_its_model() {
     d.w.until("it works", |w| w.thing(till).at_it.is_some()).await;
     let row = |said: &str| said.lines().find(|it| it.contains("Till")).unwrap().to_owned();
     let said = d.uses("find", json!({})).await;
-    assert!(row(&said).contains("| claude opus low |"), "{said}");
+    assert!(row(&said).split(" | ").any(|it| it == "claude opus low"), "{said}");
     // One that waits for its end is named as well.
     d.uses("say", json!({"to": "Till", "model": "codex sonnet high"})).await;
     let said = d.uses("find", json!({})).await;
-    assert!(row(&said).contains("| claude opus low, then codex sonnet high |"), "{said}");
+    assert!(row(&said).split(" | ").any(|it| it == "claude opus low, then codex sonnet high"), "{said}");
     std::fs::write(d.folder.path().join("go"), "").unwrap();
     d.w.until("it is done", |w| !w.busy(till)).await;
     let said = d.uses("find", json!({"words": "Till"})).await;
-    assert!(row(&said).contains("| codex sonnet high |"), "{said}");
+    assert!(row(&said).split(" | ").any(|it| it == "codex sonnet high"), "{said}");
 }
 
 /// `start` takes the names that people have for an agent and a model.
@@ -279,6 +279,7 @@ async fn a_helper_starts_with_what_people_call_its_agent_and_model() {
         {"name": "claude-opus-5-6", "label": "Opus 5.6", "efforts": ["low", "high"]},
         {"name": "claude-sonnet-5-6", "label": "Sonnet 5.6", "efforts": ["low", "high"]}
     ]);
+    agents[2..].iter_mut().for_each(|it| it["models"] = json!(["sonnet", "haiku"]));
     agents[1]["models"] = json!([{"name": "gpt-6-sol", "label": "GPT 6 Sol", "efforts": ["low", "high"]}]);
     let mut d = Desk::new(&agents).await;
     let opus = |effort| of("claude", "claude-opus-5-6", effort);

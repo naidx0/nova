@@ -418,6 +418,16 @@ fn state(thing: &Thing) -> String {
     }
 }
 
+/// "claude opus low", and who goes on after this turn where that is another one.
+fn works_with(thing: &Thing) -> Option<String> {
+    let Kind::Thread { pick: Some(next) } = &thing.kind else { return None };
+    let (next, at_it) = (picks::called(next), thing.at_it.as_ref().map(picks::called));
+    Some(match at_it.filter(|it| *it != next) {
+        Some(now) => format!("{now}, then {next}"),
+        None => next,
+    })
+}
+
 const ONLY_READS: &str =
     "The person lets you only read. They change that in the settings, under What agents may do. Say what you would do.";
 
@@ -873,6 +883,15 @@ impl Host {
     async fn find(self: &Arc<Self>, thing: ThingId, words: String) -> Result<String> {
         let words = plain(cut(&words, 200));
         let step = ItemId::new();
+        // In a room others would hear it too.
+        let room = self.write(Keep::Soon, |w| Ok(rooms::table(w, thing)?.is_some()))?;
+        if !room && let Some(said) = self.models_for(&words).await {
+            self.write(Keep::Soon, |w| {
+                let me = self.me(w, thing)?;
+                did_as(w, &me, step, What::Looked, None, "which agents and models there are")
+            })?;
+            return Ok(said);
+        }
         let (me, memories, by_itself, at, how) = self.write(Keep::Soon, |w| {
             let me = self.me(w, thing)?;
             let (what, name) =
@@ -938,6 +957,7 @@ impl Host {
                     line += " | this is you";
                 } else if let Some(from) = thing.from {
                     line += &format!(" | from {}", short(from.0));
+                    line += &works_with(thing).map(|it| format!(" | {it}")).unwrap_or_default();
                 }
                 if let Some(space) = space_of(thing).filter(|_| me.nova) {
                     line += &format!(" | in {}", plain(&space.name));
@@ -2336,8 +2356,13 @@ impl Host {
             // Nobody asked a routine for a session of its own in the list: what it starts stands under it.
             let alone = alone && !routines::alone(w, me.thing.id)?;
             let done = |thing: &Thing| {
-                let more = if alone { "." } else { " as your helper. What comes of it arrives by itself, with whatever else is done by then: do not check on them." };
-                format!("Started {}{more}", title(thing))
+                let is = match &thing.kind {
+                    Kind::Thread { pick: Some(it) } => format!(" with {}", picks::called(it)),
+                    _ => String::new(),
+                };
+                let more = if alone { "." } else { ". What comes of it arrives by itself, with whatever else is done by then: do not check on them." };
+                let helper = if alone { "" } else { " as your helper" };
+                format!("Started {}{helper}{is}{more}", title(thing))
             };
             if let Some(there) = w.thing(new)? {
                 return Ok((done(&there), vec![]));
@@ -2362,7 +2387,8 @@ impl Host {
             };
             let Kind::Thread { pick: usual } = &me.thing.kind else { return refuse(NoCode::Invalid, "Only a session can start one.") };
             let usual = usual.clone();
-            let agent = agent.filter(|a| !a.trim().is_empty());
+            let (agent, model) = self.names(given(agent), given(model))?;
+            let effort = given(effort).map(|it| it.to_lowercase());
             let named = agent.is_some();
             let pick = match (agent, usual) {
                 // Another agent has other models.
@@ -2370,10 +2396,6 @@ impl Host {
                 (_, Some(usual)) => Pick { model: model.or(usual.model), effort: effort.or(usual.effort), agent: usual.agent },
                 (_, None) => return refuse(NoCode::Invalid, "Say which agent."),
             };
-            if !self.has(&pick.agent) {
-                let all: Vec<_> = self.agents.iter().map(|a| a.name()).collect();
-                return refuse(NoCode::Invalid, format!("There is no agent {} here. There are: {}.", plain(&pick.agent), all.join(", ")));
-            }
             let pick = self.meant(pick, named)?;
             let name = words::helper(w, me.thing.id, name.as_deref(), &text)?;
             if copy && let Some(why) = self.no_copy(w, workspace)? {
@@ -2894,13 +2916,7 @@ impl Host {
         if let Some(it) = others().filter(|_| !named).find_map(other) {
             return Ok(it);
         }
-        let pool = |name: &str| models.get(name).and_then(|all| picks::nearly(all, model).map(|it| it.id.clone()));
-        let near = pool(&pick.agent).map(|id| (pick.agent.clone(), id));
-        let near = near.or_else(|| others().filter(|_| !named).find_map(|name| Some((name.to_owned(), pool(name)?))));
-        if let Some((agent, id)) = near
-            && let Some(all) = models.get(&agent)
-            && let Some(it) = ModelInfo::meant(all, Pick { agent, model: Some(id), effort: pick.effort.clone() })
-        {
+        if let Some(it) = self.meant_nearly(&models, &pick, named) {
             return Ok(it);
         }
         // Claude Code calls one "haiku" and takes its whole name as well.
@@ -2908,12 +2924,7 @@ impl Host {
         if all.iter().any(|it| lower.split('-').any(|part| part == it.id)) {
             return Ok(pick);
         }
-        let all: Vec<_> =
-            all.iter()
-                .map(|it| {
-                    if it.efforts.is_empty() { it.id.clone() } else { format!("{} ({})", it.id, it.efforts.join(", ")) }
-                })
-                .collect();
+        let all: Vec<_> = all.iter().map(picks::with_efforts).collect();
         refuse(NoCode::Invalid, format!("{} has no model {}. It has: {}.", pick.agent, plain(model), all.join("; ")))
     }
 

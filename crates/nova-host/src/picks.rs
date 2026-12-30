@@ -4,11 +4,16 @@ use crate::{
     Host, lock,
     tools::{plain, refuse},
 };
-use nova_model::{ModelInfo, NoCode, Pick, of_account};
-use nova_store::Result;
+use nova_model::{EFFORTS, ModelInfo, Ms, NoCode, Pick, health::Span, of_account};
+use nova_store::{Result, now};
+use std::{collections::HashMap, sync::Arc};
+use tokio::time::timeout;
 
-/// From the least to the most.
-const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+/// So many models of one agent stand in the answer about all of them.
+const MODELS: usize = 12;
+/// What one asks for beside the names of agents.
+const ABOUT: &str =
+    "agent agents model models effort efforts price prices plan plans quota quotas limit limits usage and";
 
 fn bare(name: &str) -> String {
     name.chars().filter(|it| it.is_alphanumeric()).flat_map(char::to_lowercase).collect()
@@ -43,7 +48,169 @@ pub fn nearly<'a>(all: &'a [ModelInfo], said: &str) -> Option<&'a ModelInfo> {
     all.iter().filter_map(|it| Some((more(it)?, it))).min_by_key(|it| it.0).map(|it| it.1)
 }
 
+/// The same with an effort at its end: "opus high".
+fn nearly_with(all: &[ModelInfo], said: &str) -> Option<(String, Option<String>)> {
+    if let Some(it) = nearly(all, said) {
+        return Some((it.id.clone(), None));
+    }
+    let (name, effort) = said.trim().rsplit_once(' ')?;
+    let effort = effort.to_lowercase();
+    let it = nearly(all, name)?;
+    (EFFORTS.contains(&&*effort) || it.efforts.contains(&effort)).then(|| (it.id.clone(), Some(effort)))
+}
+
+/// "opus (low, medium, high)".
+pub fn with_efforts(it: &ModelInfo) -> String {
+    let id = plain(&it.id);
+    if it.efforts.is_empty() { id } else { format!("{id} ({})", it.efforts.join(", ")) }
+}
+
+fn long(ms: Ms) -> String {
+    match (ms / 60_000).max(1) {
+        min if min < 60 => format!("{min} min"),
+        min if min < 2_880 => format!("{} h", min / 60),
+        min => format!("{} days", min / 1_440),
+    }
+}
+
+fn dollars(it: f64) -> String {
+    let it = format!("{it:.2}");
+    format!("${}", it.strip_suffix(".00").unwrap_or(&it))
+}
+
 impl Host {
+    /// Whose models these words ask for. Nothing: they ask for something else. No name in it: all of them.
+    fn asks_models(&self, words: &str) -> Option<Vec<String>> {
+        let (about, names): (Vec<_>, Vec<_>) =
+            parts(words).into_iter().partition(|it| ABOUT.split(' ').any(|word| word == it));
+        let models = about.iter().any(|it| it == "models");
+        // Alone it is a word that stands in many files.
+        if !models || about.len() + names.len() < 2 {
+            return None;
+        }
+        if names.is_empty() {
+            return Some(vec![]);
+        }
+        let whole = self.agent_called(&names.concat()).map(|it| vec![it]);
+        whole.or_else(|| names.iter().map(|it| self.agent_called(it)).collect())
+    }
+
+    /// Which agents, models and efforts there are and how much of each plan is used, when these words ask for that. Only what
+    /// Nova knows: it asks no maker for it.
+    pub async fn models_for(self: &Arc<Self>, words: &str) -> Option<String> {
+        let whose = self.asks_models(words)?;
+        if self.agents.iter().any(|it| !lock(&self.lately).contains_key(it.name())) {
+            let look = self.begin_look();
+            let all = async {
+                loop {
+                    let more = look.more.notified();
+                    if lock(&look.said).iter().all(Option::is_some) {
+                        return;
+                    }
+                    let _ = timeout(crate::LOOK, more).await;
+                }
+            };
+            let _ = timeout(self.limits.looks, all).await;
+        }
+        let prices = self.price();
+        let plans = self.core().plans.clone();
+        let models: HashMap<_, _> = lock(&self.models).clone();
+        let mut out = vec!["$ are list prices for a million tokens. Without them nobody knows the price.".to_owned()];
+        for agent in self.agents.iter().filter(|it| whose.is_empty() || whose.iter().any(|name| name == it.name())) {
+            let (name, label) = (agent.name(), plain(&agent.label()));
+            let last = lock(&self.lately).get(name).map(|it| {
+                let there = it.info.as_ref().is_none_or(|it| it.version.is_some());
+                (there, it.signed_in)
+            });
+            let head = format!("{name} ({label})");
+            let no = match last {
+                None => Some("it has not answered yet"),
+                Some((false, _)) => Some("not on this computer"),
+                Some((_, Some(false))) => Some("signed out"),
+                Some(_) => None,
+            };
+            if let Some(no) = no {
+                out.push(format!("{head}: {no}"));
+                continue;
+            }
+            let key = self.key_in_use(name);
+            let full = |model: Option<&String>| {
+                self.swarm.full(&Pick { agent: key.clone(), model: model.cloned(), effort: None }, &plans)
+            };
+            let new = |until: Ms| format!("new in {}", long(until - now()));
+            let plan = plans.iter().find(|it| it.agent == key);
+            let called = plan.map(|it| plain(&it.plan.replace('_', " "))).filter(|it| !it.is_empty());
+            let head = head + &called.map(|it| format!(", plan {it}")).unwrap_or_default();
+            // One whose time is over began anew, and nobody said how much of it is used since then.
+            let counts = |it: &&Span| it.until.is_none_or(|until| until > now());
+            let spans = plan.into_iter().flat_map(|it| &it.spans).filter(counts).map(|it| {
+                let of = it.minutes.map(|min| format!(" of {}", long(Ms::from(min) * 60_000))).unwrap_or_default();
+                let whose = if it.model.is_empty() { String::new() } else { format!(" for {}", plain(&it.model)) };
+                let until = it.until.map(|it| format!(", {}", new(it))).unwrap_or_default();
+                format!("{} %{of} used{whose}{until}", it.percent)
+            });
+            let spans: Vec<_> = spans.collect();
+            let used = match full(None) {
+                Some(until) => format!("used up, {}", new(until)),
+                None if spans.is_empty() => "nobody knows what is used".into(),
+                None => spans.join("; "),
+            };
+            out.push(format!("{head}: {used}"));
+            let all = models.get(name).map(Vec::as_slice).unwrap_or_default();
+            if all.is_empty() {
+                out.push("Nobody knows its models.".into());
+                continue;
+            }
+            let most = if whose.is_empty() { MODELS } else { all.len() };
+            let mut line: Vec<_> = all
+                .iter()
+                .take(most)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|it| {
+                    let price = prices(name, it.is.as_ref().unwrap_or(&it.id)).map(|it| it.million());
+                    let price = price.filter(|(read, wrote)| *read > 0.0 && *wrote > 0.0);
+                    let price = price.map(|(read, wrote)| format!(" {} in, {} out", dollars(read), dollars(wrote)));
+                    let full = full(Some(&it.id)).filter(|_| full(None).is_none());
+                    let full = full.map(|it| format!(" used up, {}", new(it)));
+                    with_efforts(it) + &price.unwrap_or_default() + &full.unwrap_or_default()
+                })
+                .collect();
+            if all.len() > most {
+                line.push(format!("and {} more, `find` with \"{name} models\"", all.len() - most));
+            }
+            out.push(line.join("; "));
+        }
+        Some(out.join("\n"))
+    }
+
+    /// What `start` and a step of a plan say of who does it, by the names that they have here. An agent that is none can be a
+    /// model: "opus".
+    pub fn names(&self, agent: Option<String>, model: Option<String>) -> Result<(Option<String>, Option<String>)> {
+        let Some(said) = agent else { return Ok((None, model)) };
+        if let Some(agent) = self.agent_called(&said) {
+            return Ok((Some(agent), model));
+        }
+        if model.is_none() && lock(&self.models).values().any(|all| nearly_with(all, &said).is_some()) {
+            return Ok((None, Some(said)));
+        }
+        let all: Vec<_> = self.agents.iter().map(|it| it.name()).collect();
+        let no = format!("There is no agent {} here. There are: {}.", plain(&said), all.join(", "));
+        refuse(NoCode::Invalid, no)
+    }
+
+    /// The model that is nearly called so, of this agent or of another one.
+    pub fn meant_nearly(&self, models: &HashMap<String, Vec<ModelInfo>>, pick: &Pick, named: bool) -> Option<Pick> {
+        let said = pick.model.as_deref()?;
+        let others = self.agents.iter().map(|it| it.name()).filter(|it| !named && *it != pick.agent);
+        std::iter::once(&*pick.agent).chain(others).find_map(|agent| {
+            let all = models.get(agent)?;
+            let (model, effort) = nearly_with(all, said)?;
+            let effort = effort.or_else(|| pick.effort.clone());
+            ModelInfo::meant(all, Pick { agent: agent.into(), model: Some(model), effort })
+        })
+    }
+
     /// The inner name of the agent that is called so: by that, by its label, or by how one of them begins when no other does.
     pub fn agent_called(&self, said: &str) -> Option<String> {
         let said = bare(said);

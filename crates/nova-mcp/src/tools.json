@@ -1,7 +1,7 @@
 [
   {
     "name": "find",
-    "description": "Who does what, pages, terminals. words: also files, memory, visits",
+    "description": "Who does what, pages, terminals. words: also files, memory, visits, \"agents and models\"",
     "inputSchema": { "type": "object", "properties": { "words": { "type": "string" }, "sql": { "type": "string" } } },
     "annotations": { "readOnlyHint": true }
   },
@@ -92,7 +92,7 @@
         "wait": { "type": "boolean" },
         "wake": { "type": "boolean" },
         "take": { "type": "boolean", "description": "Bring in what a helper's copy changed" },
-        "model": { "type": "string", "description": "\"opus high\": your helper's next turn, with instead at once" }
+        "model": { "type": "string", "description": "\"opus high\": your helper's next turn, instead: now" }
       },
       "required": ["to"]
     }
