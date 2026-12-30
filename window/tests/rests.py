@@ -10,7 +10,8 @@ One Nova of each program, a pretended agent, and the clocks that people have (th
     woken      how often Windows gave a processor to one of its threads
     writes     how often it handed something to the disk or to a pipe, and `KB` how much
 
-Under each stand its threads that were woken most, by the name that they have, with the same two numbers.
+Under each stand its threads that were woken most, by the name that they have, with the same two numbers, and under a window when
+it drew.
 """
 import ctypes, json, os, pathlib, struct, sys, time
 
@@ -136,6 +137,10 @@ def rest(programs, seconds, states):
                 each = [(name, woken - had[who].get(tid, (0, 0, 0))[1], took - had[who].get(tid, (0, 0, 0))[2]) for tid, (name, woken, took) in threads(it.pid).items()]
                 for name, woken, took in sorted(each, key=lambda it: -it[1])[:6]:
                     if woken: print(f"{'':12}{name[:28]:30}ms {took / hours / ms:,.0f} woken {woken / hours:,.0f}", flush=True)
+                if who == "window":
+                    drawn = [float(line.split()[3]) - began for line in program.frames.read_text().splitlines() if line.startswith("frame ")]
+                    drawn = [at for at in drawn if 0 <= at < hours * 3600]
+                    print(f"{'':12}{len(drawn)} pictures, in the seconds " + " ".join(f"{at:.1f}" for at in drawn), flush=True)
         if win.pid: win.end()
     print(f"\nOne hour in which nobody does anything, counted for {seconds} s each. {len(psutil.pids())} programs ran there.")
     print(f"{'':26}" + "".join(f"{it:>12}" for it in SHOWN))
