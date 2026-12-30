@@ -2167,6 +2167,20 @@ impl Host {
         model: Option<String>,
     ) -> Result<String> {
         let (thing, item) = (who.thing, ItemId(who.call));
+        // On another computer that one decides, before any words go.
+        let (mut model, mut when, mut there) = (model, when, String::new());
+        if let Some(said) = &model
+            && let Some((name, how)) = self.switches_there(who, to, said, when == Hurry::Instead).await?
+        {
+            if text.trim().is_empty() {
+                return Ok(format!("{name} {how}"));
+            }
+            there = format!(" It {how}");
+            model = None;
+            if when == Hurry::Instead {
+                when = Hurry::Now;
+            }
+        }
         // What to answer, and to whom the call holds the line.
         let (said, holds) = self.change(|w| {
             let me = self.sender(w, who)?;
@@ -2180,7 +2194,7 @@ impl Host {
             let name = title(&to);
             let mut orders = vec![];
             // What it says of the new model, behind that its words went out.
-            let mut with = String::new();
+            let mut with = there;
             if let Some(model) = &model {
                 let (how, order) = self.switches(w, &me, &to, model, (item, text, when == Hurry::Instead))?;
                 orders.extend(order);
@@ -2297,7 +2311,7 @@ impl Host {
             return refuse(NoCode::Invalid, "Nobody answers there.");
         };
         let pick = self.means(now, model)?;
-        let goes_on = at_once && (w.turn(to.id)?.is_some() || to.limit.is_some() || to.on.is_some() && to.busy());
+        let goes_on = at_once && (w.turn(to.id)?.is_some() || to.limit.is_some());
         let is = picks::called(&pick);
         let after = if goes_on && runs_a_tool(w, to)? { ", after the step that runs now" } else { "" };
         let said =

@@ -93,6 +93,9 @@ struct Far {
     /// That computer knows nothing of it any more, and nobody deleted it. What stands here is all that is left.
     #[serde(default)]
     unknown: bool,
+    /// Why it did not get the model that was asked for last.
+    #[serde(default)]
+    same: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -764,6 +767,7 @@ fn done(w: &mut Write, id: Uuid, outcome: Outcome) -> Result<Took> {
         (ToDo::Act(act), Some(why)) => {
             if let (Act::Pick { .. } | Act::Switch { .. }, Some(row)) = (&**act, &mut it.row) {
                 row.line = words::line(&format!("It keeps its model: {why}"));
+                it.same = Some(why);
             }
             // The words of the person are not lost: they stand in the box of the talk again.
             if let Act::Say { item, text, .. } = &**act {
@@ -1629,7 +1633,18 @@ impl Host {
                     Ok(Outcome::Ok)
                 }
             }
-            ToDo::Act(act) => {
+            ToDo::Act(mut act) => {
+                if let Act::Pick { id: thing, pick } | Act::Switch { thing, pick } = &mut *act {
+                    self.knows_models().await;
+                    match self.picks_here(*thing, pick) {
+                        Ok(is) => *pick = is,
+                        Err(e) => {
+                            let outcome = Outcome::No(no_of(e));
+                            self.write(Keep::Disk, |w| w.keep(&kind, id, Some(&outcome)))?;
+                            return Ok(outcome);
+                        }
+                    }
+                }
                 let mine = self.write(Keep::Soon, |w| {
                     let thing = about(w, &act)?;
                     Ok(thing.map_or(Ok(None), |it| owner(w, it))?.is_some_and(|it| it.host == from.id))
@@ -1670,6 +1685,17 @@ impl Host {
                 Ok(outcome)
             }
             Err(e) => Err(e),
+        }
+    }
+
+    /// Who is meant for one that works here. With no agent it is what somebody said there, by the names of here.
+    fn picks_here(self: &Arc<Self>, thing: ThingId, pick: &Pick) -> Result<Pick> {
+        if !pick.agent.is_empty() {
+            return self.meant(pick.clone(), true);
+        }
+        match self.write(Keep::Soon, |w| w.thing(thing))?.map(|it| it.kind) {
+            Some(Kind::Thread { pick: Some(now) }) => self.means(&now, pick.model.as_deref().unwrap_or_default()),
+            _ => refuse(NoCode::Missing, "This is not there any more."),
         }
     }
 
@@ -2464,6 +2490,65 @@ impl Host {
         ))
     }
 
+    /// Another model for a helper of this session that works elsewhere: which there are is known only there. Gives its name and
+    /// what became of it, or nothing when it works here.
+    pub(super) async fn switches_there(
+        self: &Arc<Self>,
+        who: WindowCall<'_>,
+        to: &str,
+        model: &str,
+        at_once: bool,
+    ) -> Result<Option<(String, String)>> {
+        let asked = self.change(|w| {
+            let me = self.sender(w, who)?;
+            // Whoever is not there is said by the words themselves.
+            let Some(to) = self.hears(w, &me, to, at_once).ok().filter(|it| it.on.is_some()) else {
+                return Ok((None, vec![]));
+            };
+            if to.from != Some(me.thing.id) {
+                return refuse(NoCode::Forbidden, format!("{} is no helper of yours, so its model stays.", title(&to)));
+            }
+            if let Some(mut it) = far(w, to.id)?.filter(|it| it.same.is_some()) {
+                it.same = None;
+                keeps(w, to.id, &it)?;
+            }
+            did_as(w, &me, ItemId::new(), What::Changed, Some(to.id), &format!("{} to {}", to.name, plain(model)))?;
+            let pick = Pick { agent: String::new(), model: Some(model.into()), effort: None };
+            let act = if at_once { Act::Switch { thing: to.id, pick } } else { Act::Pick { id: to.id, pick } };
+            let then = acts::perform(w, &act, Who::Agent(me.thing.id), self.nova, true, |_| true)?;
+            let order = orders_for(w, to.id)?.pop().map(|it| it.0);
+            let on = to.on.as_ref().map(|it| called(it)).unwrap_or_default();
+            Ok((Some((to.id, title(&to), on, at_once && to.busy(), order)), then.into_iter().collect()))
+        })?;
+        let Some((thing, name, on, goes_on, Some(order))) = asked else { return Ok(None) };
+        let until = Instant::now() + self.limits.hold.min(DIAL);
+        loop {
+            let news = self.answers.notified();
+            let (waits, it) =
+                self.write(Keep::Soon, |w| Ok((w.kept::<Kept>(ORDERS, order)?.is_some(), far(w, thing)?)))?;
+            let shut = it.as_ref().map_or(Some(format!("{on} deleted it.")), shut);
+            let is = plain(model);
+            if let Some(why) = it.and_then(|it| it.same).or(shut) {
+                return refuse(NoCode::Invalid, format!("{name} on {on} keeps its model: {why} It was told nothing."));
+            }
+            if !waits {
+                let how = if goes_on {
+                    format!("goes on with {is}.")
+                } else {
+                    format!("works with {is} from its next turn.")
+                };
+                return Ok(Some((name, how)));
+            }
+            if Instant::now() >= until || self.gave_up(who.thing, who.call) {
+                let how = format!(
+                    "is to work with {is}, but {on} has not answered yet. If it cannot, its row in find says why."
+                );
+                return Ok(Some((name, how)));
+            }
+            let _ = timeout_at(until, news).await;
+        }
+    }
+
     /// The same for the step of a plan. What stands in the way is why the step stops.
     async fn step_begins(self: Arc<Self>, step: Uuid, Looks { plan, on, space }: Looks) {
         let host = self;
@@ -2577,7 +2662,16 @@ pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
         on: Some(Box::new(home.on.clone())),
         ..Thing::new(it.new, home.space, Kind::Thread { pick: Some(it.pick.clone()) }, it.name.clone(), w.now)
     };
-    let far = Far { on: home.on.clone(), begun: false, row: None, rights, along: false, never: false, unknown: false };
+    let far = Far {
+        on: home.on.clone(),
+        begun: false,
+        row: None,
+        rights,
+        along: false,
+        never: false,
+        unknown: false,
+        same: None,
+    };
     w.keep(FAR, it.new.0, Some(&far))?;
     w.put_thing(there)?;
     w.set_chain(it.new, Chain { by: Some(by), depth, hops: w.chain(by)?.hops + 1 })?;
