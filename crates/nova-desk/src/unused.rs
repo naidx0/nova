@@ -108,6 +108,11 @@ impl Desk {
         let tabs = self.places.tabs.iter().flat_map(Tab::views).filter(|it| self.is_of_bar(*it));
         let new: Vec<_> = tabs.filter_map(View::thing).filter(|it| self.used_at(*it).is_none()).collect();
         new.into_iter().for_each(|it| self.uses(it));
+        // One that went and is open again, whoever opened it, is none of those that went.
+        let again = self.bar_went().filter(|tab| tab.views().iter().any(|it| self.has_tab(*it)));
+        let again: Vec<_> = again.map(|it| it.id).collect();
+        self.stale |= !again.is_empty();
+        self.places.closed_mut().filter(|it| again.contains(&it.id)).for_each(|it| it.tidied = false);
     }
 
     /// Whether this page went by itself, and the person has not heard of that. Until then it is as it was, only out of sight.
