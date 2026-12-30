@@ -673,6 +673,27 @@ fn a_guest_gets_the_words_back_into_the_box() {
     }
 }
 
+/// Whoever came in from now on is not told who was chosen there before, and it is not theirs to choose.
+#[test]
+fn a_guest_who_is_not_told_who_answers_is_asked_to_choose_nobody_and_can_write() {
+    let mut w = World::new(1);
+    w.app.die();
+    let t = w.thread(0, "Uploads");
+    w.all[0].room = true;
+    w.all[0].agents.clear();
+    w.all[0].change(t, |it| it.kind = Kind::Thread { pick: None });
+    w.app.link_anew(&mut w.all, 0);
+    w.rest();
+    assert!(w.app.desk.is_guest(t));
+    w.app.desk.typed(t, "Hello.");
+    w.app.desk.send(t, None);
+    w.act();
+    w.rest();
+    let said = |it: &Item| matches!(&it.body, Body::Said(said) if said.text == "Hello." && said.pick.is_none());
+    assert!(w.all[0].file.items[&t].iter().any(said), "it waits for somebody to be chosen");
+    assert_eq!(w.app.desk.pick_words(t), (String::new(), String::new()));
+}
+
 /// It has not been brought up to date and refuses every change. No field stays open, and no words are gone.
 #[test]
 fn a_computer_that_knows_no_changes_loses_no_words() {
