@@ -113,7 +113,8 @@ class Program:
             line = Control(win.port)
             launch = marks(line)
             base = launch["main_epoch_ms"] - win.born
-            row = {"main": base, **{it: base + launch[it] for it in MARKS[1:] if it in launch}, "seen": win.seen, "cpu": win.cpu}
+            # The kit counts from the first mark, whichever that is.
+            row = {"main": base + launch.get("main", 0), **{it: base + launch[it] for it in MARKS[1:] if it in launch}, "seen": win.seen, "cpu": win.cpu}
             row["true"] = next(t for n, (t, _) in enumerate(shots) if all(apart(it, last) < SAME for _, it in shots[n:]))
             row["first"] = apart(shots[0][1], last)
             row["MB"] = psutil.Process(win.pid).memory_info().private / 1e6
