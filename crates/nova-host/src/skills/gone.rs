@@ -201,9 +201,11 @@ fn link(to: &Path, at: &Path) -> io::Result<()> {
 
 #[cfg(windows)]
 fn junction(to: &Path, at: &Path) -> io::Result<()> {
+    // It takes a `/` for the beginning of an option.
+    let [to, at] = [to, at].map(|it| it.components().collect::<PathBuf>());
     // `cmd` reads these in a name as orders of its own.
     let plain = |it: &Path| !it.to_string_lossy().contains(['"', '%', '&', '^', '|', '<', '>', '!']);
-    if !plain(to) || !plain(at) {
+    if !plain(&to) || !plain(&at) {
         return Err(ErrorKind::Unsupported.into());
     }
     let folder = std::env::temp_dir();
