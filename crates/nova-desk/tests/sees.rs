@@ -11644,6 +11644,74 @@ fn a_computer_that_was_away_gets_the_newer_face_when_it_is_back() {
     }
 }
 
+fn tidies(w: &World, novas: [ThingId; 2]) -> [Option<u32>; 2] {
+    novas.map(|id| w.app.desk.thing(id).unwrap().tidy.map(|it| it.hours))
+}
+
+fn two_novas() -> (World, [ThingId; 2]) {
+    let mut w = World::new(2);
+    let novas = [0, 1].map(|at| w.all[at].make_nova());
+    (0..2).for_each(|at| w.app.link_anew(&mut w.all, at));
+    w.rest();
+    (w, novas)
+}
+
+#[test]
+fn after_how_long_nova_tidies_up_is_one_choice_for_all_my_computers() {
+    let (mut w, novas) = two_novas();
+    let is = |w: &World| w.app.desk.setting("tidy").unwrap();
+    let all: Vec<_> = is(&w).all.iter().map(|it| it.1.clone()).collect();
+    assert_eq!(all, ["Never", "6 hours", "12 hours", "1 day", "3 days", "1 week"]);
+    assert_eq!((is(&w).name, is(&w).says("12")), ("Tidy up what I have not used for", "12 hours"));
+    assert_eq!((&*is(&w).now, tidies(&w, novas)), ("12", [None; 2]), "as it came");
+    assert!(w.app.desk.set("tidy", "3 days"));
+    assert_eq!(&*is(&w).now, "72", "at once");
+    w.rest();
+    assert_eq!(tidies(&w, novas), [Some(72); 2]);
+    w.app.close_and_open(&mut w.all);
+    assert_eq!((&*is(&w).now, tidies(&w, novas)), ("72", [Some(72); 2]), "and after a new start");
+    // One is away while it is chosen here.
+    w.app.cut(&mut w.all, 1);
+    w.app.now += 1_000;
+    w.app.desk.time(w.app.now);
+    assert!(w.app.desk.set("tidy", "never"));
+    w.rest();
+    assert_eq!(tidies(&w, novas), [Some(0); 2]);
+}
+
+/// The other window knows nothing of the computer that is away, so nobody told that one.
+#[test]
+fn a_computer_that_was_away_tidies_up_as_was_chosen_last_when_it_is_back() {
+    for newer in [0, 1] {
+        let (mut w, novas) = two_novas();
+        w.app.cut(&mut w.all, 1);
+        w.all[1 - newer].change(novas[1 - newer], |t| t.tidy = Some(Tidy { hours: 6, at: 1_000 }));
+        w.all[newer].change(novas[newer], |t| t.tidy = Some(Tidy { hours: 0, at: 2_000 }));
+        w.rest();
+        assert_eq!(tidies(&w, novas), [Some(0); 2], "newer on {newer}");
+    }
+}
+
+/// It refuses what it has no word for, and is asked again each time that it is reached.
+#[test]
+fn an_older_computer_that_cannot_tidy_up_is_named_there_and_nowhere_else() {
+    let (mut w, novas) = two_novas();
+    w.all[1].old = true;
+    assert_eq!(w.app.desk.setting("tidy").unwrap().about, "");
+    w.app.notes.clear();
+    assert!(w.app.desk.set("tidy", "6 hours"));
+    w.rest();
+    assert_eq!(tidies(&w, novas), [Some(6), None]);
+    assert_eq!(w.app.desk.setting("tidy").unwrap().about, "PC 1 needs a newer Nova for it");
+    w.away(1);
+    w.rest();
+    assert_eq!(w.app.notes, [""; 0], "one is not told so again and again");
+    w.away(1);
+    w.all[1].old = false;
+    w.rest();
+    assert_eq!((tidies(&w, novas), &*w.app.desk.setting("tidy").unwrap().about), ([Some(6); 2], ""));
+}
+
 /// One press puts it where its agent works. The project of that folder is made once, whatever it is called later.
 #[test]
 fn a_session_says_where_its_agent_works_and_goes_into_the_project_of_that_folder() {

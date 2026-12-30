@@ -210,6 +210,9 @@ pub struct Thing {
     /// On Nova itself: how its face looks. Nothing: as it came.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<Face>,
+    /// On Nova itself: after how long its computer puts away what nobody used. Nothing: as it came.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tidy: Option<Tidy>,
     /// On Nova itself: sessions on its computer are called after their first words, and no agent names them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unnamed: bool,
@@ -268,6 +271,23 @@ pub struct Face {
     /// When the person chose it: of two the later one counts, on each of their computers.
     #[serde(default)]
     pub at: Ms,
+}
+
+/// What nobody used for so long goes by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tidy {
+    /// 0: never.
+    pub hours: u32,
+    /// When the person chose it: of two the later one counts, on each of their computers.
+    #[serde(default)]
+    pub at: Ms,
+}
+
+impl Tidy {
+    /// All there is to choose from.
+    pub const HOURS: [u32; 6] = [0, 6, 12, 24, 72, 168];
+    /// As it came.
+    pub const FIRST: u32 = 12;
 }
 
 /// So many letters the short name of a computer has at most.
@@ -343,6 +363,7 @@ impl Thing {
             lasting: vec![],
             nick: None,
             face: None,
+            tidy: None,
             unnamed: false,
             renews: false,
             browser: Browser::Nova,

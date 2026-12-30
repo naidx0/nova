@@ -200,6 +200,7 @@ pub fn perform(
                 w.put_thing(Thing { face: face.clone(), ..thing })?;
             }
         }
+        Act::Tidy { .. } => return refuse(NoCode::Invalid, OLD),
         Act::Pin { id, pinned } => w.put_thing(Thing { pinned: *pinned, ..thing_of(w, *id)? })?,
         Act::Pick { id, pick } => {
             here(&agent_is_here, pick)?;

@@ -245,6 +245,11 @@ pub enum Act {
         id: ThingId,
         face: Option<crate::Face>,
     },
+    /// After how long the computer of this Nova puts away what nobody used.
+    Tidy {
+        id: ThingId,
+        tidy: crate::Tidy,
+    },
     /// This session is to be named by its agent once more, whoever named it. When that gives none, after its first words.
     NameAnew {
         id: ThingId,

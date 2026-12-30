@@ -733,6 +733,15 @@ async fn the_main_agent_is_always_there_and_stays() {
     assert_eq!(w.thing(nova).face, Some(face));
     w.ok(Act::Face { id, face: None }).await;
     assert_eq!(w.thing(nova).face, None);
+    // After how long it tidies up is chosen in the same way.
+    let tidy = |hours, at| nova_model::Tidy { hours, at };
+    assert_eq!(w.no(Act::Tidy { id: other, tidy: tidy(6, 5) }).await, NoCode::Invalid);
+    assert_eq!(w.no(Act::Tidy { id, tidy: tidy(5, 5) }).await, NoCode::Invalid);
+    w.ok(Act::Tidy { id, tidy: tidy(24, 5) }).await;
+    w.ok(Act::Tidy { id, tidy: tidy(6, 4) }).await;
+    assert_eq!(w.thing(nova).tidy, Some(tidy(24, 5)));
+    w.ok(Act::Tidy { id, tidy: tidy(0, 6) }).await;
+    assert_eq!(w.thing(nova).tidy, Some(tidy(0, 6)));
     // It talks like any other, once someone is chosen.
     w.look_at(nova).await;
     let (item, text, how) = (ItemId::new(), "say I am here".into(), How::Next);

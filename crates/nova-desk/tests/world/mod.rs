@@ -919,6 +919,15 @@ impl Engine {
                 });
                 Outcome::Ok
             }
+            Act::Tidy { .. } if self.old => no(NoCode::Invalid),
+            Act::Tidy { id, tidy } => {
+                self.change(id, |t| {
+                    if t.tidy.is_none_or(|it| it.at <= tidy.at) {
+                        t.tidy = Some(tidy)
+                    }
+                });
+                Outcome::Ok
+            }
             Act::Face { id, face } => {
                 self.change(id, |t| {
                     if t.face.as_ref().map(|it| it.at) <= face.as_ref().map(|it| it.at) {
