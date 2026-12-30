@@ -2578,7 +2578,8 @@ async fn what_agents_may_do_is_said_in_the_words_of_each_program() {
         ("devin", ["accept-edits", "accept-edits", "ask"]),
         ("claude", ["bypassPermissions no=", "default files no=", "dontAsk no=Edit,Write,NotebookEdit"]),
         ("codex", [ITSELF, "untrusted workspace-write user", "never read-only"]),
-        ("omp", ["yolo no=", "write no=", "always-ask no=ast_edit,bash,browser,computer,edit,eval,write"]),
+        // Its helpers ask nobody. With a yes to one of them it moved a file.
+        ("omp", ["yolo no=", "write no=", "always-ask no=ast_edit,bash,browser,computer,edit,eval,task,write"]),
         (
             "grok",
             [
@@ -3420,6 +3421,35 @@ async fn a_plan_of_claude_is_known_as_one() {
         let (asked, _) = wants(&mut talk, "a plan", Answer::Allow).await;
         assert!(matches!(&asked, Some(Event::Ask { wants: Wants::Plan, .. })), "{rights:?}: {asked:?}");
     }
+}
+
+/// It sends the beginning. Whoever says yes to that has not read what is done then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plan_of_omp_is_there_to_be_read_whole() {
+    for (rights, answer, heard) in
+        [(Rights::All, Answer::Allow, "value=Approve and execute"), (Rights::Asks, Answer::Deny, "cancelled=true")]
+    {
+        let mut talk = of(FAKES[3], rights, "").await;
+        let (asked, said) = wants(&mut talk, "a plan", answer).await;
+        let Some(Event::Ask { kind, text, wants, .. }) = asked else { panic!("{rights:?}: nobody was asked") };
+        assert_eq!((wants, &*text), (Wants::Plan, "Approve plan \"Cache\" and start implementation?"), "{rights:?}");
+        let AskKind::Permission { target, always: false, .. } = kind else { panic!("{kind:?}") };
+        assert!(target.starts_with("# Plan\n1. Step") && target.ends_with("20. Step"), "{target}");
+        assert_eq!(said, heard);
+    }
+}
+
+/// Of the real one a helper ran a command that its session would have asked for (`docs/approval-mode.md` says the same).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn before_omp_starts_a_helper_one_reads_that_it_asks_nobody() {
+    let mut talk = of(FAKES[3], Rights::Asks, "").await;
+    talk.say(r#"wants task {"description": "Look", "task": "Look for it"}"#).await;
+    let text = loop {
+        if let Event::Ask { text, .. } = talk.next().await.unwrap() {
+            break text;
+        }
+    };
+    assert_eq!(text, "Start another agent? It asks nobody before it runs a command.");
 }
 
 #[test]

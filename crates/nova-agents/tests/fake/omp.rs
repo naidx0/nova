@@ -449,6 +449,20 @@ impl Omp {
         ));
     }
 
+    /// The question of the real one (19.9.0). It begins the plan, in twelve lines at most, and names the file with all of it.
+    fn asks_about_its_plan(&mut self) {
+        self.plain = true;
+        let file = env::current_dir().expect("its folder").join("PLAN.md");
+        let all = format!("# Plan\n{}", (1..=20).map(|n| format!("{n}. Step\n")).collect::<String>());
+        fs::write(&file, &all).expect("its plan");
+        let begins = all.lines().take(12).collect::<Vec<_>>().join("\n");
+        send(event(
+            "extension_ui_request",
+            json!({"id": "plan", "method": "select", "approval": true, "options": ["Approve and execute", "Refine plan"],
+                "title": format!("Approve plan \"Cache\" and start implementation?\n\n{begins}\n…"), "planFilePath": file}),
+        ));
+    }
+
     fn asks_for_its_browser(&mut self) {
         // In `write` it asks before all that runs something, its browser too (its `docs/approval-mode.md`).
         let yolo = self.after("--approval-mode").as_deref() == Some("yolo");
@@ -766,6 +780,9 @@ impl Fake for Omp {
     }
 
     fn uses(&mut self, what: &str) {
+        if what == "a plan" {
+            return self.asks_about_its_plan();
+        }
         if let Some(command) = what.strip_prefix("command ") {
             return self.asks_for_a_command(command);
         }
