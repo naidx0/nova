@@ -1001,6 +1001,14 @@ impl Drop for Window {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn the_running_window_has_the_same_icon_as_the_launcher() {
+        let identity = super::desktop_identity();
+        let icon = identity.icon.expect("Windows would use its generic icon");
+        assert!(icon.ico == include_bytes!("../../assets/nova.ico"));
+    }
+
     /// Else what a window draws with would be missing, and it would wait for it.
     #[test]
     fn what_is_never_made_is_never_asked_for() {

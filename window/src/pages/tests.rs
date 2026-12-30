@@ -5113,3 +5113,42 @@ fn after_a_sign_in_one_is_where_one_wanted_to_and_not_at_the_start() {
     says(&mut s, News::Address("https://mail.example.com/mail/u/0/#inbox".into()));
     assert_eq!(went(&s, other), 0);
 }
+
+#[test]
+fn setup_here_finds_saved_passwords_and_pairs_a_computer_from_a_new_tab() {
+    for (look, width) in [("dusk", 480.), ("night", 1000.)] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(width, 830., 1.);
+        page(&mut s);
+        s.window.nova.act(|d| {
+            let _ = d.set("frame", look);
+            let _ = d.new_tab(Strip::Agent);
+        });
+        s.run(400.);
+        assert!(s.says("#bring-first").contains("Set up this computer"));
+        s.press("#bring-first");
+        s.run(400.);
+        s.shot(&format!("setup-menu-{look}"));
+        s.choose("Saved passwords");
+        s.run(400.);
+        assert!(s.says(".yes-line").contains("Google Password Manager") && s.says(".yes-line").contains("CSV"));
+        assert!(s.window.nova.take_dialogs().is_empty());
+        s.shot(&format!("setup-passwords-{look}"));
+        s.press("#yes");
+        let (_, then) = s.window.nova.take_dialogs().pop().expect("choose the export");
+        then(&mut s.window.nova, vec![]);
+        s.run(400.);
+        assert!(s.all(ASKS).is_empty() && !s.all("#bring-first").is_empty());
+        s.press("#bring-first");
+        s.run(300.);
+        s.choose("Use another computer");
+        s.until("it asks for the link", |s| !s.all("#join-link").is_empty());
+        s.run(500.);
+        assert!(s.says(".device").contains("Add a device"));
+        assert_eq!(s.window.ui.focused(), Some(s.one("#join-link")));
+        s.shot(&format!("setup-join-{look}"));
+        s.press("#device-cancel");
+        s.run(400.);
+        assert!(s.all("#join-link").is_empty());
+    }
+}

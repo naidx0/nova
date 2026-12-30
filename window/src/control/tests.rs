@@ -5069,3 +5069,53 @@ fn what_the_box_learned_is_forgotten_with_one_press() {
     assert!(s.all("#forget-habits").is_empty() && !s.window.nova.desk.has_habits());
     assert!(s.window.nova.desk.learns(), "it still learns");
 }
+
+#[test]
+fn setup_here_previews_a_plugin_folder_before_installing_anything() {
+    let bundle = tempfile::Builder::new().prefix("tea time ").tempdir().unwrap();
+    let at = bundle.path();
+    std::fs::create_dir(at.join(".claude-plugin")).unwrap();
+    std::fs::write(at.join(".claude-plugin/plugin.json"), json!({"name": "tea"}).to_string()).unwrap();
+    std::fs::create_dir(at.join("commands")).unwrap();
+    std::fs::write(at.join("commands/pour.md"), "Serve tea").unwrap();
+    let mut s = Screen::new();
+    connected(&mut s);
+    s.press("#setup-here");
+    s.run(300.);
+    s.choose("Plugin folder");
+    let (dialog, then) = s.window.nova.take_dialogs().pop().expect("a folder picker");
+    assert!(matches!(dialog.pick, stencil_window::system::Pick::Directories));
+    then(&mut s.window.nova, vec![at.into()]);
+    s.until("the preview", |s| s.says("#plugin-preview").contains("tea"));
+    assert!(s.window.nova.desk.plugins.is_empty());
+    s.press("#plugin-cancel");
+    s.until("it went away", |s| s.all("#plugin-preview").is_empty());
+    assert!(s.window.nova.desk.plugins.is_empty() && s.window.nova.desk.servers().is_empty());
+}
+
+#[test]
+fn setup_here_can_connect_a_service_while_the_other_computer_is_online() {
+    use crate::devices::tests::{joined, screen};
+    let (site, book) = (Orchard::open(), iroh::address_lookup::memory::MemoryLookup::new());
+    let mut a = screen("Desk", &book);
+    connected(&mut a);
+    connects(&mut a, &site.link());
+    allows(&mut a, 1);
+    a.until("connected", |s| s.window.nova.desk.servers()[0].works == nova_model::servers::Works::Yes);
+    let row = format!("#server-{}", a.window.nova.desk.servers()[0].id);
+    let (mut b, _) = joined(&mut a, &book);
+    b.until("remote row", |s| s.says(&row).contains("Desk"));
+    b.window.ui.scroll_into_view(b.one(&row), stencil_ui::ScrollBlock::Center);
+    b.run(400.);
+    assert!(b.says(&row).contains("Sign in here too"), "{}", b.says(&row));
+    assert_eq!(b.window.nova.desk.servers().len(), 1);
+    b.press(&format!("{row} [data-does=does]"));
+    allows(&mut b, 1);
+    b.until("both work", |s| {
+        let all = s.window.nova.desk.servers();
+        all.len() == 2 && all.iter().all(|it| it.works == nova_model::servers::Works::Yes)
+    });
+    b.run(400.);
+    assert!(!b.says(".plugs").contains("Sign in here too"));
+    assert_eq!(a.window.nova.desk.servers().len(), 1);
+}

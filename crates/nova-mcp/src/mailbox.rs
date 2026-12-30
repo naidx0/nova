@@ -1081,3 +1081,62 @@ fn check(mailbox: &mut Mailbox) -> Came<()> {
     }
     mailbox.with(|imap| imap.inbox().map(|_| ()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::ErrorKind;
+    use std::net::SocketAddr;
+
+    const MAIL: &str = "imap.example:993";
+
+    #[test]
+    fn mail_reports_which_step_failed_without_asking_for_another_sign_in() {
+        let address = SocketAddr::from(([192, 0, 2, 1], 993));
+        let why = |kind: Option<ErrorKind>| {
+            let resolve = || kind.map(|_| std::iter::once(address)).ok_or_else(|| io::Error::from(ErrorKind::NotFound));
+            let connect = |_: &SocketAddr, _| Err::<(), _>(io::Error::from(kind.unwrap()));
+            let words = connect_to(MAIL, resolve, connect).unwrap_err().words();
+            assert!(!is_not_taken(&words) && !words.contains("password") && words.contains(MAIL), "{words}");
+            words
+        };
+        assert!(why(None).contains("find"));
+        assert!(why(Some(ErrorKind::ConnectionRefused)).contains("refused"));
+        assert!(why(Some(ErrorKind::TimedOut)).contains("timed out"));
+        assert!(why(Some(ErrorKind::PermissionDenied)).contains("blocked"));
+    }
+
+    #[test]
+    fn mail_tries_the_other_address_family_before_waiting_on_two_silent_addresses() {
+        let addresses: [SocketAddr; 3] = ["[2001:db8::1]:993", "[2001:db8::2]:993", "192.0.2.1:993"]
+            .map(|s| s.parse().unwrap());
+        for order in [addresses, [addresses[2], addresses[0], addresses[1]]] {
+            let mut tried = vec![];
+            let answer = connect_to(MAIL, || Ok(order.into_iter()), |at, wait| {
+                tried.push((*at, wait));
+                if at.is_ipv4() { Ok(7) } else { Err(io::Error::from(ErrorKind::TimedOut)) }
+            });
+            assert_eq!(answer.unwrap(), 7);
+            if order[0].is_ipv6() {
+                assert_eq!(tried.len(), 2);
+                assert!(tried[0].1 <= Duration::from_secs(2));
+            } else {
+                assert_eq!(tried.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn mail_recovers_from_a_transient_lookup_failure_once() {
+        let mut calls = 0;
+        let resolve = || {
+            calls += 1;
+            if calls == 1 {
+                return Err(io::Error::from(ErrorKind::TimedOut));
+            }
+            Ok(std::iter::once(SocketAddr::from(([192, 0, 2, 2], 993))))
+        };
+        assert_eq!(connect_to(MAIL, resolve, |_, _| Ok(9)).unwrap(), 9);
+        assert_eq!(calls, 2);
+    }
+}
