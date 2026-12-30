@@ -3054,6 +3054,51 @@ mod tests {
         stands_once(&mut chat, vec![look(1, "a.png"), look(2, ""), runs]);
     }
 
+    #[test]
+    fn a_thought_goes_over_a_message_that_was_taken_back_to_its_work() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let thought =
+            |n, rev, took| item(n, rev, Some(1), Body::Thought { text: format!("Thought {n}"), took: Some(took) });
+        let words = item(2, 1, Some(1), Body::Words { text: "I look at the till.".into(), done: true });
+        let step = |n, tool| item(n, 1, Some(1), call(tool, CallState::Done));
+        chat.take(vec![thought(1, 1, 900), words, thought(3, 1, 900), item(4, 1, None, said(Sent::TakenBack))]);
+        chat.take(vec![step(5, Tool::Read), step(6, Tool::Write)]);
+        chat.unfold(chat.slots[1].id);
+        stands_once(&mut chat, vec![thought(1, 2, 901)]);
+    }
+
+    #[test]
+    fn a_look_that_never_got_its_picture_keeps_the_thoughts_behind_the_next_one() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let look = |n, picture: &str| {
+            let mut body = put_to_work(n);
+            if let Body::Did(did) = &mut body {
+                (did.what, did.said, did.picture) = (What::Looked, None, Some(picture.into()));
+            }
+            item(n, 1, Some(1), body)
+        };
+        let thought = Body::Thought { text: "It could be the till".into(), took: Some(900) };
+        let thought = item(3, 1, Some(1), thought);
+        chat.take(vec![look(1, ""), look(2, "a.png"), thought, item(4, 1, Some(1), put_to_work(4))]);
+        chat.unfold(chat.slots[0].id);
+        stands_once(&mut chat, vec![item(5, 1, Some(1), call(Tool::Read, CallState::Failed))]);
+    }
+
+    #[test]
+    fn a_command_that_ends_late_stays_in_the_line_of_its_steps() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let runs = |rev, state| item(4, rev, Some(1), call(Tool::Run, state));
+        let words = Body::Words { text: "I go on.".into(), done: true };
+        let before = [put_to_work(1), call(Tool::Read, CallState::Done), put_to_work(3)];
+        chat.take((1..).zip(before).map(|(n, body)| item(n, 1, Some(1), body)).collect());
+        chat.take(vec![runs(1, CallState::Failed)]);
+        // The one that was put to work in between has no row of its own, so the line of both steps opens.
+        let line = chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest);
+        chat.unfold(line.expect("the line of both steps"));
+        chat.take(vec![item(5, 1, Some(1), words)]);
+        stands_once(&mut chat, vec![runs(2, CallState::Done)]);
+    }
+
     /// Talks by chance, whole or with only their last pages. One that let go of its beginning says the same of itself as before,
     /// also when something comes behind it, shows the same from there on, and is as it was once the rest is there again.
     #[test]

@@ -560,6 +560,10 @@ impl World {
                 let l = &mut Luck(s);
                 let at = l.to(self.all.len() as u64) as usize;
                 let body = body(l, self.nova, self.only);
+                // But an end stays one, and nothing becomes one: that no engine says.
+                if is_end(&self.all[at]) || matches!(body, Body::Ended(_)) {
+                    return;
+                }
                 let stands = matches!(body, Body::Said(_)).then(|| at as u64 + l.to(5)).filter(|_| l.to(2) == 0);
                 let run =
                     [None, Some(nova_model::RunId(id(self.run.saturating_sub(l.to(3)))))][l.to(4).min(1) as usize];
