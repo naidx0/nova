@@ -75,6 +75,28 @@ async fn both_computers_say_what_a_helper_follows_and_a_guest_hears_nothing_of_i
     assert!(!ada.all().contains("\"follows\""));
 }
 
+/// The person takes that computer away. The helper is found all the same, by the name that the computer had, and no word leads
+/// there any more.
+#[tokio::test]
+async fn an_agent_finds_one_that_ran_where_nobody_gets_any_more() {
+    let (it, mut near, _far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    let id = helper(&mut near, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    it.wire.paired.store(false, SeqCst);
+    until_row(&mut near, id, "it is lost", |it| it.on.as_ref().unwrap().lost).await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &tool("find", json!({"words": "Count"}))).await;
+    until(&mut near, "both say it", |s| {
+        let said = answers(s);
+        let how = said.split("\n\n").find(|it| it.starts_with("How ")).unwrap_or_default();
+        said.contains("| on Desk, which is not paired any more")
+            && how.contains(" on Desk (")
+            && how.contains("), not paired any more")
+    })
+    .await;
+}
+
 /// Who is in that session as a guest hears of no computer, no folder and no model of before, on neither of them.
 #[tokio::test]
 async fn a_guest_hears_nothing_of_where_a_helper_elsewhere_ran() {

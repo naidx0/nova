@@ -1076,7 +1076,7 @@ impl Host {
             })?;
             return Ok(said);
         }
-        let (me, memories, by_itself, at, how) = self.write(Keep::Soon, |w| {
+        let (me, memories, by_itself, at, how, paired) = self.write(Keep::Soon, |w| {
             let me = self.me(w, thing)?;
             let (what, name) =
                 if words.is_empty() { (What::Looked, "what is going on") } else { (What::Found, &*words) };
@@ -1090,7 +1090,7 @@ impl Host {
                 false => vec![],
             };
             let how = can::how(&words, &self.who(w, thing)?);
-            Ok((me, memories, by_itself, at, how))
+            Ok((me, memories, by_itself, at, how, afar::paired(w)?))
         })?;
         let host = self.clone();
         let all: Vec<String> = words.split(' ').map(str::to_lowercase).collect();
@@ -1154,7 +1154,7 @@ impl Host {
                     line += &format!(" | from {}", short(from.0));
                     line += &works_with(thing).map(|it| format!(" | {it}")).unwrap_or_default();
                 }
-                line += &afar::stands_on(thing, host.me.id);
+                line += &afar::stands_on(thing, host.me.id, &paired);
                 if let Some(space) = space_of(thing).filter(|_| me.nova) {
                     line += &format!(" | in {}", plain(&space.name));
                 }

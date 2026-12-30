@@ -19,7 +19,7 @@ use nova_model::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     io::Write as _,
     pin::pin,
     sync::atomic::{AtomicBool, Ordering},
@@ -315,8 +315,13 @@ fn owner(w: &Write, thing: ThingId) -> Result<Option<Owner>> {
     w.kept(OWNER, thing.0)
 }
 
+/// The other computers that this one can still ask for.
+pub fn paired(w: &Write) -> Result<HashSet<HostId>> {
+    Ok(w.all_kept::<Known>(HOSTS)?.into_iter().filter(|it| !it.1.gone).map(|it| it.1.host.id).collect())
+}
+
 /// Where it works, for a line of `find`, when that is not this computer. And what it only watches.
-pub fn stands_on(thing: &Thing, here: nova_model::HostId) -> String {
+pub fn stands_on(thing: &Thing, here: HostId, _paired: &HashSet<HostId>) -> String {
     let follows = thing.follows.as_ref().map(|it| format!(" | follows {}", plain(it))).unwrap_or_default();
     let Some(on) = &thing.on else {
         return match thing.ran.last() {
@@ -2866,6 +2871,7 @@ fn a_row_of_find_says_which_computer_it_is_when_that_is_another_one() {
         version: String::new(),
     };
     let (here, there) = (of("Desk"), of("Studio"));
+    let paired = HashSet::from([here.id, there.id]);
     let ran = |host: &nova_model::Host| Ran {
         at: 1,
         host: host.clone(),
@@ -2877,14 +2883,15 @@ fn a_row_of_find_says_which_computer_it_is_when_that_is_another_one() {
         account: None,
     };
     let mut row = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Thread { pick: None }, "Till".into(), 1);
-    assert_eq!(stands_on(&row, here.id), "");
+    assert_eq!(stands_on(&row, here.id, &paired), "");
     row.ran = vec![ran(&there), ran(&here)];
-    assert_eq!(stands_on(&row, here.id), "", "it went on here");
+    assert_eq!(stands_on(&row, here.id, &paired), "", "it went on here");
     // It went on elsewhere and nobody here follows it any more.
     row.ran = vec![ran(&here), ran(&there)];
-    assert_eq!(stands_on(&row, here.id), " | on Studio");
+    assert_eq!(stands_on(&row, here.id, &paired), " | on Studio");
+    assert_eq!(stands_on(&row, here.id, &HashSet::new()), " | on Studio, which is not paired any more");
     row.on = Some(Box::new(On { host: there, nick: Some("Mini".into()), away: None, lost: false }));
-    assert_eq!(stands_on(&row, here.id), " | on Mini");
+    assert_eq!(stands_on(&row, here.id, &paired), " | on Mini");
     (row.on, row.ran, row.cloud) = (None, vec![], true);
-    assert_eq!(stands_on(&row, here.id), " | in the cloud");
+    assert_eq!(stands_on(&row, here.id, &paired), " | in the cloud");
 }
