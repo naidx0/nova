@@ -1181,8 +1181,8 @@ fn fields((host, places): (&Host, &Places), me: &Me, step: &mut Step, one: &Want
     let (agent, model, effort) = (given(one.agent.clone()), given(one.model.clone()), given(one.effort.clone()));
     let usual = if let Kind::Thread { pick: Some(pick) } = &me.thing.kind { Some(pick.agent.clone()) } else { None };
     if agent.is_some() || model.is_some() || effort.is_some() {
-        let (agent, model) = match host.names(agent.clone(), model.clone()) {
-            Err(_) if step.on.is_some() => (agent, model),
+        let (agent, model, effort) = match host.names((agent.clone(), model.clone(), effort.clone())) {
+            Err(_) if step.on.is_some() => (agent, model, effort),
             names => names?,
         };
         let effort = effort.map(|it| it.to_lowercase());

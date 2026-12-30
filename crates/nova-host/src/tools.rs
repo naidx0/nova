@@ -421,6 +421,14 @@ fn state(thing: &Thing) -> String {
     }
 }
 
+/// Whether a tool runs in its turn, that is not one that waits for a yes.
+fn runs_a_tool(w: &Write, thing: &Thing) -> Result<bool> {
+    let runs = |it: &Item| matches!(&it.body, Body::Call(it) if it.state == CallState::Running && !it.behind);
+    let asks = |it: &Item| matches!(&it.body, Body::Ask(it) if it.state == AskState::Open);
+    let open = w.unfinished(thing.id)?;
+    Ok(open.iter().any(runs) && !open.iter().any(asks))
+}
+
 /// "claude opus low", and who goes on after this turn where that is another one.
 fn works_with(thing: &Thing) -> Option<String> {
     let Kind::Thread { pick: Some(next) } = &thing.kind else { return None };
@@ -797,6 +805,9 @@ impl Host {
             }
             Want::Draw { page, steps } => self.draw((thing, &proof, it.id), &page, &steps).await,
             Want::Run { page, program, .. } => self.run(thing, &it.proof, it.id, &page, program).await,
+            Want::Say { take: true, model: Some(_), .. } => {
+                refuse(NoCode::Invalid, "take and model do not go together. Say one after the other.")
+            }
             Want::Say { to, take: true, .. } if to.trim().eq_ignore_ascii_case("all") => {
                 self.takes_all(thing).await.map(only)
             }
@@ -2168,12 +2179,15 @@ impl Host {
             };
             let name = title(&to);
             let mut orders = vec![];
+            // What it says of the new model, behind that its words went out.
+            let mut with = String::new();
             if let Some(model) = &model {
-                let (text, order) = self.switches(w, &me, &to, model, (item, text, when == Hurry::Instead))?;
+                let (how, order) = self.switches(w, &me, &to, model, (item, text, when == Hurry::Instead))?;
                 orders.extend(order);
-                if let Some(text) = text {
-                    return Ok(((text, None), orders));
+                if text.trim().is_empty() {
+                    return Ok(((format!("{name} {how}"), None), orders));
                 }
+                with = format!(" It {how}");
             }
             if to.id == me.thing.id {
                 return refuse(NoCode::Invalid, "This session is you.");
@@ -2194,7 +2208,7 @@ impl Host {
             }
             // One on another computer has it here only when that computer says so.
             if w.item(item)?.is_some() || to.on.is_some() && w.item(step_of(item))?.is_some() {
-                return Ok(((format!("Told {name}."), None), vec![]));
+                return Ok(((format!("Told {name}.{with}"), None), vec![]));
             }
             // The person is done with it. Its own helper, and one that the person named here, are meant all the same.
             let over = to.settled && !to.busy() && to.from != Some(me.thing.id) && !text.trim().is_empty();
@@ -2225,7 +2239,7 @@ impl Host {
             if hops > HOPS {
                 // Its words do not go, and its new model stands.
                 let orders = if model.is_some() { orders } else { vec![] };
-                return Ok(((too_often(w, &me, &to, item, text)?, None), orders));
+                return Ok(((too_often(w, &me, &to, item, text)? + &with, None), orders));
             }
             // Behind a switch at once they go into what the new one goes on with.
             let how = if when == Hurry::Now || model.is_some() { How::Now } else { How::Next };
@@ -2243,18 +2257,18 @@ impl Host {
                     w.put_wait(&wait)?;
                     afar::waits(w, &wait, true)?;
                 }
-                return Ok(((format!("Told {name}."), None), orders));
+                return Ok(((format!("Told {name}.{with}"), None), orders));
             }
             if circle {
                 let said =
-                    format!("Told {name}. It waits for you itself, so do not wait for it: finish what it asked for.");
+                    format!("Told {name}.{with} It waits for you itself, so do not wait for it: finish what it asked for.");
                 return Ok(((said, None), orders));
             }
             let held = w.turn(me.thing.id)?.is_some();
             let wait = Wait { id: item, thing: me.thing.id, upon: Some(to.id), held, answer: None };
             w.put_wait(&wait)?;
             afar::waits(w, &wait, false)?;
-            Ok(((format!("Told {name}. Its answer comes as your next message."), held.then_some(to)), orders))
+            Ok(((format!("Told {name}.{with} Its answer comes as your next message."), held.then_some(to)), orders))
         })?;
         let Some(to) = holds else { return Ok(said) };
         Ok(match self.hold(thing, item).await? {
@@ -2267,8 +2281,7 @@ impl Host {
         })
     }
 
-    /// Another model answers in a helper of this session from its next turn, or goes on there `at_once`. Without words that is
-    /// all, and it says what became of it.
+    /// Another model answers in a helper of this session from its next turn, or goes on there `at_once`. Says what became of it.
     fn switches(
         &self,
         w: &mut Write,
@@ -2276,10 +2289,9 @@ impl Host {
         to: &Thing,
         model: &str,
         (item, text, at_once): (ItemId, &str, bool),
-    ) -> Result<(Option<String>, acts::Then)> {
-        let name = title(to);
+    ) -> Result<(String, acts::Then)> {
         if to.from != Some(me.thing.id) {
-            return refuse(NoCode::Forbidden, format!("{name} is no helper of yours, so its model stays."));
+            return refuse(NoCode::Forbidden, format!("{} is no helper of yours, so its model stays.", title(to)));
         }
         let Kind::Thread { pick: Some(now) } = &to.kind else {
             return refuse(NoCode::Invalid, "Nobody answers there.");
@@ -2287,12 +2299,10 @@ impl Host {
         let pick = self.means(now, model)?;
         let goes_on = at_once && (w.turn(to.id)?.is_some() || to.limit.is_some() || to.on.is_some() && to.busy());
         let is = picks::called(&pick);
-        let said = text.trim().is_empty().then(|| {
-            let how =
-                if goes_on { format!("goes on with {is}.") } else { format!("works with {is} from its next turn.") };
-            format!("{name} {how}")
-        });
-        let id = if said.is_some() { item } else { ItemId::new() };
+        let after = if goes_on && runs_a_tool(w, to)? { ", after the step that runs now" } else { "" };
+        let said =
+            if goes_on { format!("goes on with {is}{after}.") } else { format!("works with {is} from its next turn.") };
+        let id = if text.trim().is_empty() { item } else { ItemId::new() };
         // The same call once more.
         if w.item(item)?.is_some() {
             return Ok((said, None));
@@ -2426,8 +2436,8 @@ impl Host {
             };
             let Kind::Thread { pick: usual } = &me.thing.kind else { return refuse(NoCode::Invalid, "Only a session can start one.") };
             let usual = usual.clone();
-            let (agent, model) = self.names(given(agent), given(model))?;
-            let effort = given(effort).map(|it| it.to_lowercase());
+            let (agent, model, effort) = self.names((given(agent), given(model), given(effort)))?;
+            let effort = effort.map(|it| it.to_lowercase());
             let named = agent.is_some();
             let pick = match (agent, usual) {
                 // Another agent has other models.

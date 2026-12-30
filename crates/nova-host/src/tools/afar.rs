@@ -1608,7 +1608,8 @@ impl Host {
         };
         let all: Vec<_> = self.agents.iter().map(|a| a.name()).collect();
         // The names count that agents and models have here.
-        let Ok((agent, model)) = self.names(Some(it.pick.agent.clone()), it.pick.model.clone()) else {
+        let said = (Some(it.pick.agent.clone()), it.pick.model.clone(), it.pick.effort.clone());
+        let Ok((agent, model, effort)) = self.names(said) else {
             return refuse(
                 NoCode::Invalid,
                 format!("There is no agent {} there. There are: {}.", plain(&it.pick.agent), all.join(", ")),
@@ -1616,7 +1617,7 @@ impl Host {
         };
         let named = it.named && agent.is_some();
         let agent = agent.or_else(|| all.first().map(|it| (*it).to_owned())).unwrap_or_default();
-        let pick = self.meant(Pick { agent, model, effort: it.pick.effort.clone() }, named)?;
+        let pick = self.meant(Pick { agent, model, effort }, named)?;
         let beside =
             |it: &Thing| it.busy() && it.is_thread() && !it.inside && it.workspace == workspace && it.copy.is_none();
         let no_copy = self.no_copy(w, workspace)?;
@@ -2172,10 +2173,10 @@ impl Host {
                 more += &format!(" There it is on {lies}, here on {}.", plain(&ours));
             }
         }
-        let (agent, model) = (given(agent.clone()), given(model.clone()));
+        let said = (given(agent.clone()), given(model.clone()), given(effort.clone()));
         // That computer can have an agent that this one does not know.
-        let (agent, model) = self.names(agent.clone(), model.clone()).unwrap_or((agent, model));
-        let effort = given(effort.clone()).map(|it| it.to_lowercase());
+        let (agent, model, effort) = self.names(said.clone()).unwrap_or(said);
+        let effort = effort.map(|it| it.to_lowercase());
         self.change(|w| {
             let me = self.sender(w, who)?;
             self.may_start(w, &me, text)?;

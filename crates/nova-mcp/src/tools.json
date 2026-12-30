@@ -44,7 +44,7 @@
   },
   {
     "name": "read",
-    "description": "Read a web address in the browser you share (curl lacks their sign-ins), a session (its end first), page, lent window, terminal or file by id, name or path.",
+    "description": "Read a web address in the person's browser (curl lacks their sign-ins), a session (its end first), page, lent window, terminal or file by id, name or path.",
     "inputSchema": {
       "type": "object",
       "properties": {

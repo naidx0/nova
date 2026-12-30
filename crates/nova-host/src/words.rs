@@ -173,8 +173,14 @@ pub fn before(w: &Write, thing: ThingId, after: u64) -> Result<String> {
             Body::Call(call) if call.state != CallState::Running => {
                 let out = if call.out.is_empty() { &call.result } else { &call.out };
                 let came = &out[out.ceil_char_boundary(out.len().saturating_sub(CAME))..];
-                let came = if last && !came.is_empty() { format!("\nWhat came of it:\n{came}") } else { String::new() };
-                format!("Agent did: {}{came}", doing(&call).1)
+                // It can hold any words, also such as look like the person's.
+                let came = (last && !came.is_empty()).then(|| crate::tools::data("what came of it", came));
+                let did = format!("Agent did: {}", doing(&call).1);
+                // Never without the mark at its beginning.
+                match came.map(|came| format!("{did}\n{came}")).filter(|it| it.len() <= room) {
+                    Some(it) => it,
+                    None => did,
+                }
             }
             // The newest one says it all.
             Body::Plan(it) if !planned => {

@@ -15,6 +15,13 @@ const MODELS: usize = 12;
 const ABOUT: &str =
     "agent agents model models effort efforts price prices plan plans quota quotas limit limits usage and";
 
+/// An agent, a model and an effort, as far as they are said.
+pub type Named = (Option<String>, Option<String>, Option<String>);
+
+fn words(said: &str) -> Vec<&str> {
+    said.split([' ', ',', '(', ')']).filter(|it| !it.is_empty()).collect()
+}
+
 fn bare(name: &str) -> String {
     name.chars().filter(|it| it.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
@@ -89,10 +96,15 @@ impl Host {
             return None;
         }
         if names.is_empty() {
-            return Some(vec![]);
+            return about.iter().any(|it| it.starts_with("agent")).then(Vec::new);
         }
-        let whole = self.agent_called(&names.concat()).map(|it| vec![it]);
-        whole.or_else(|| names.iter().map(|it| self.agent_called(it)).collect())
+        // Whole names only: "code models" and "open models" are looked for.
+        let (mut rest, mut all) = (&names[..], vec![]);
+        while !rest.is_empty() {
+            let (name, n) = self.begins_with(rest)?;
+            (rest, all) = (&rest[n..], [all, vec![name]].concat());
+        }
+        Some(all)
     }
 
     /// Which agents, models and efforts there are and how much of each plan is used, when these words ask for that. Only what
@@ -183,19 +195,59 @@ impl Host {
         Some(out.join("\n"))
     }
 
-    /// What `start` and a step of a plan say of who does it, by the names that they have here. An agent that is none can be a
-    /// model: "opus".
-    pub fn names(&self, agent: Option<String>, model: Option<String>) -> Result<(Option<String>, Option<String>)> {
-        let Some(said) = agent else { return Ok((None, model)) };
-        if let Some(agent) = self.agent_called(&said) {
-            return Ok((Some(agent), model));
+    /// What `start` and a step of a plan say of who does it, by the names that they have here. An agent can be named with its
+    /// model, "Claude Haiku", and one that is none can be a model: "opus".
+    pub fn names(&self, (agent, model, effort): Named) -> Result<Named> {
+        let Some(said) = agent else { return Ok((None, model, effort)) };
+        // "Codex CLI" is what its maker calls the program.
+        let words: Vec<_> = words(&said).into_iter().filter(|it| !it.eq_ignore_ascii_case("cli")).collect();
+        if let Some((agent, its, high)) = self.splits(&words) {
+            // Both say it: they have to be about the same one.
+            let model = match (its, model) {
+                (Some(its), Some(model)) if !parts(&its).iter().all(|it| parts(&model).contains(it)) => {
+                    Some(format!("{its} {model}"))
+                }
+                (its, model) => model.or(its),
+            };
+            return Ok((Some(agent), model, effort.or(high)));
         }
         if model.is_none() && lock(&self.models).values().any(|all| nearly_with(all, &said).is_some()) {
-            return Ok((None, Some(said)));
+            return Ok((None, Some(said), effort));
         }
         let all: Vec<_> = self.agents.iter().map(|it| it.name()).collect();
         let no = format!("There is no agent {} here. There are: {}.", plain(&said), all.join(", "));
         refuse(NoCode::Invalid, no)
+    }
+
+    /// An agent stands first and what is behind it says the model, with an effort at its end or that alone. Its name can be a
+    /// word of its model as well: "grok 4.5".
+    fn splits(&self, words: &[&str]) -> Option<(String, Option<String>, Option<String>)> {
+        let bare = match words {
+            [bare @ .., last] if !bare.is_empty() && self.is_effort(last) => bare,
+            _ => words,
+        };
+        let short = || Some((self.agent_called(&bare.concat())?, bare.len()));
+        let (agent, n) = self.begins_with(words).or_else(short)?;
+        let all = lock(&self.models).get(&agent).cloned().unwrap_or_default();
+        let whole = |it: &[&str]| it.len() > n && nearly(&all, &it.join(" ")).is_some();
+        let (model, effort) = match &words[n..] {
+            [] => (None, None),
+            _ if whole(words) || whole(bare) => (Some(words.join(" ")), None),
+            [effort] if self.is_effort(effort) => (None, Some(effort.to_lowercase())),
+            rest => (Some(rest.join(" ")), None),
+        };
+        Some((agent, model, effort))
+    }
+
+    /// The agent whose whole name these words begin with, and how many of them that takes.
+    fn begins_with<T: AsRef<str>>(&self, words: &[T]) -> Option<(String, usize)> {
+        let of = |n: usize| words[..n].iter().map(|it| bare(it.as_ref())).collect::<String>();
+        (1..=words.len()).rev().find_map(|n| Some((self.agent_named(&of(n))?, n)))
+    }
+
+    fn is_effort(&self, word: &str) -> bool {
+        let word = word.to_lowercase();
+        EFFORTS.contains(&&*word) || lock(&self.models).values().flatten().any(|it| it.efforts.contains(&word))
     }
 
     /// The model that is nearly called so, of this agent or of another one.
@@ -211,17 +263,13 @@ impl Host {
     }
 
     /// The inner name of the agent that is called so: by that, by its label, or by how one of them begins when no other does.
-    pub fn agent_called(&self, said: &str) -> Option<String> {
+    fn agent_called(&self, said: &str) -> Option<String> {
         let said = bare(said);
-        if let Some(name) = self.agent_named(&said) {
-            return Some(name);
-        }
-        let all = self.agents.iter().map(|it| (it.name().to_owned(), [bare(it.name()), bare(&it.label())]));
-        let near = |names: &[String; 2]| {
-            said.len() > 2 && names.iter().any(|it| it.len() > 2 && (it.starts_with(&said) || said.starts_with(&**it)))
-        };
-        let mut near = all.filter(|it| near(&it.1));
-        near.next().filter(|_| near.next().is_none()).map(|it| it.0)
+        let begins = |it: &str| said.len() > 2 && bare(it).starts_with(&said);
+        self.agent_named(&said).or_else(|| {
+            let mut near = self.agents.iter().filter(|it| begins(it.name()) || begins(&it.label()));
+            near.next().filter(|_| near.next().is_none()).map(|it| it.name().to_owned())
+        })
     }
 
     fn agent_named(&self, said: &str) -> Option<String> {
@@ -231,31 +279,23 @@ impl Host {
 
     /// "sonnet high", "high" or "codex sol", for one that works with `now`. What is not said stays, as far as the new one has it.
     pub fn means(&self, now: &Pick, said: &str) -> Result<Pick> {
-        let mut words: Vec<&str> = said.split([' ', ',', '(', ')']).filter(|it| !it.is_empty()).collect();
+        let words = words(said);
         let models = |agent: &str| lock(&self.models).get(agent).cloned().unwrap_or_default();
-        let is_effort = |word: &str| {
-            let word = word.to_lowercase();
-            EFFORTS.contains(&&*word) || models(&now.agent).iter().any(|it| it.efforts.contains(&word))
-        };
-        let effort = words.pop_if(|it| is_effort(it)).map(str::to_lowercase);
-        if words.is_empty() {
+        if let [effort] = words[..]
+            && self.is_effort(effort)
+        {
             let its = models(&now.agent).into_iter().find(|it| Some(&it.id) == now.model.as_ref());
             if its.is_some_and(|it| it.efforts.is_empty()) {
                 return refuse(NoCode::Invalid, format!("{} has no efforts to choose from.", called(now)));
             }
-            return self.meant(Pick { effort, ..now.clone() }, true);
+            return self.meant(Pick { effort: Some(effort.to_lowercase()), ..now.clone() }, true);
         }
-        // An agent stands first, and can be a word of its model as well: "grok 4.5".
-        let first = (1..=words.len()).rev().find_map(|n| Some((self.agent_named(&bare(&words[..n].concat()))?, n)));
-        let whole = words.join(" ");
-        let pick = match first.or_else(|| Some((self.agent_called(&whole)?, words.len()))) {
-            Some((agent, n)) => {
-                let is = nearly(&models(&agent), &whole).is_some();
-                let model = if is { Some(whole) } else { Some(words[n..].join(" ")).filter(|it| !it.is_empty()) };
+        let pick = match self.splits(&words) {
+            Some((agent, model, effort)) => {
                 let model = model.or_else(|| now.model.clone().filter(|_| agent == now.agent));
                 self.meant(Pick { agent, model, effort }, true)?
             }
-            None => self.meant(Pick { agent: now.agent.clone(), model: Some(whole), effort }, false)?,
+            None => self.meant(Pick { agent: now.agent.clone(), model: Some(words.join(" ")), effort: None }, false)?,
         };
         if pick.effort.is_some() {
             return Ok(pick);

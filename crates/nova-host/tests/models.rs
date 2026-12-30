@@ -417,3 +417,69 @@ async fn a_storm_of_switches_during_tools_and_stops_loses_nothing_and_ends_at_th
     println!("{} messages, {count} tools, {switches} pressed, {took} took over", all.len());
     assert!(took > 0 && took <= switches, "{took} of {switches}");
 }
+
+/// "Claude Haiku" is an agent and its model. Never the usual model without a word.
+#[tokio::test]
+async fn an_agent_and_its_model_in_one_name_start_that_model() {
+    let mut d = Desk::new(&listed()).await;
+    for (said, is) in [("Claude Haiku", "claude haiku"), ("codex sonnet high", "codex sonnet high")] {
+        let heard = d.uses("start", json!({"words": "wait", "agent": said})).await;
+        assert!(heard.contains(&format!(" with {is}.")), "{said}: {heard}");
+    }
+    let heard = d.uses("start", json!({"words": "wait", "agent": "Claude Mistral"})).await;
+    assert!(heard.contains("claude has no model Mistral"), "{heard}");
+}
+
+/// The name in its list, letter for letter.
+#[tokio::test]
+async fn a_model_whose_name_ends_like_an_effort_is_taken_by_its_whole_name() {
+    let mut agents = listed();
+    agents[1]["models"] = json!([
+        {"name": "gpt-6-codex", "label": "GPT 6 Codex", "efforts": ["low", "high"]},
+        {"name": "gpt-6-codex-max", "label": "GPT 6 Codex Max", "efforts": ["low", "high"]}
+    ]);
+    let mut d = Desk::new(&agents).await;
+    let till = d.starts("Till", json!({"words": "say ok", "agent": "codex", "model": "gpt-6-codex"})).await;
+    d.w.until("it is done", |w| !w.busy(till) && w.ends(till).len() == 1).await;
+    let heard = d.uses("say", json!({"to": "Till", "model": "GPT 6 Codex Max"})).await;
+    assert!(heard.contains("codex gpt-6-codex-max from its next turn"), "{heard}");
+}
+
+/// These words stand in files and in what was remembered, too.
+#[tokio::test]
+async fn words_that_only_begin_like_an_agent_are_looked_for() {
+    let mut d = Desk::new(&listed()).await;
+    for words in ["code models", "open models", "price models"] {
+        let heard = d.uses("find", json!({"words": words})).await;
+        assert!(!heard.contains("list prices"), "{words}: {heard}");
+    }
+}
+
+/// Whoever says "sonnet" has to know which one that became, also when words went along.
+#[tokio::test]
+async fn words_for_a_helper_and_its_new_model_are_both_answered() {
+    let mut d = Desk::new(&listed()).await;
+    let till = d.starts("Till", json!({"words": "say ok", "agent": "claude", "model": "opus"})).await;
+    d.w.until("it is done", |w| !w.busy(till) && w.ends(till).len() == 1).await;
+    let told = format!("Told {} \"Till\". It works with claude sonnet high from its next turn.", short(till.0));
+    assert_eq!(d.uses("say", json!({"to": "Till", "model": "sonnet high", "words": "say more"})).await, told);
+    d.w.until("it is done", |w| !w.busy(till) && w.ends(till).len() == 2).await;
+    // What its copy changed and who works there are two things.
+    let heard = d.uses("say", json!({"to": "Till", "model": "opus", "take": true})).await;
+    assert!(heard.contains("take and model do not go together"), "{heard}");
+    assert_eq!(d.chosen(till), of("claude", "sonnet", Some("high")));
+}
+
+/// It does not go on at once while a command runs, and its line still says so.
+#[tokio::test]
+async fn at_once_during_a_command_says_that_it_waits_for_that() {
+    let mut d = Desk::new(&listed()).await;
+    let words = "run make all\nhold\nran make all => made\nwait";
+    let till = d.starts("Till", json!({"words": words, "agent": "claude", "model": "opus"})).await;
+    let runs = |w: &Window| w.all(till).any(|i| matches!(&i.body, Body::Call(it) if it.state == CallState::Running));
+    d.w.until("the command", runs).await;
+    let heard = d.uses("say", json!({"to": "Till", "model": "sonnet", "when": "instead"})).await;
+    assert_eq!(heard, format!("{} \"Till\" goes on with claude sonnet, after the step that runs now.", short(till.0)));
+    std::fs::write(d.folder.path().join("go"), "").unwrap();
+    d.w.until("the other one ends it", |w| w.ends(till).len() == 2 && !w.busy(till)).await;
+}
