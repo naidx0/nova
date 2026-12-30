@@ -515,6 +515,16 @@ async fn nova_puts_a_worker_away_only_after_its_last_background_helper_ends() {
     w.until("its session", |w| w.errands.values().any(|it| it.what == "Count" && it.thing.is_some())).await;
     let worker = w.errands.values().find(|it| it.what == "Count").unwrap().thing.unwrap();
     let done = |w: &Window| w.errands.values().any(|it| it.what == "Count" && matches!(it.state, Stands::Done(_)));
+    // All that Nova heard of this one, but for what the person said.
+    let heard = |w: &Window| -> Vec<String> {
+        let of = |it: &Item| match &it.body {
+            Body::Said(it) if it.by == Who::Agent(nova) && it.text.contains("\"Count\"") => Some(it.text.clone()),
+            _ => None,
+        };
+        w.all(nova).filter_map(of).collect()
+    };
+    w.until("Nova hears of it", |w| !heard(w).is_empty()).await;
+    assert!(heard(&w)[0].contains("\"Count\" still waits for: Check. It says:"), "{:?}", heard(&w));
     w.look_at(worker).await;
     w.ended(worker, 1).await;
     let (call, helper) = w
@@ -529,11 +539,12 @@ async fn nova_puts_a_worker_away_only_after_its_last_background_helper_ends() {
     w.until("the other worker is put away", |w| w.things.values().any(|it| it.name == "Mail" && it.settled)).await;
     assert!(w.thing(worker).waits() && w.busy(helper));
     assert!(!w.thing(worker).settled, "the only session with a live helper disappeared");
-    assert!(!done(&w), "Nova heard that it is done while its helper worked");
+    assert!(!done(&w) && heard(&w).len() == 1, "it is over while its helper works: {:?}", heard(&w));
     w.ok(Act::StopCall { thing: worker, call }).await;
     w.look_at(helper).await;
     w.ended(helper, 1).await;
     w.until("Nova told the result", done).await;
+    assert!(heard(&w).len() == 2 && heard(&w)[1].contains("is done"), "{:?}", heard(&w));
     w.until("now it leaves", |w| w.thing(worker).settled && w.thing(worker).background.is_none()).await;
     assert_eq!(w.ends(helper), [Why::Stopped]);
     assert_eq!(w.words(worker), ["Counted."]);
