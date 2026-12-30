@@ -255,3 +255,20 @@ async fn a_yes_that_waits_there_ends_with_the_pairing() {
     until(&mut far, "nobody asks any more", |s| question(s, there).is_none()).await;
     until_row(&mut far, there, "it is stopped there", |it| !it.busy()).await;
 }
+
+/// It rested for a while before it got more to do. It is seen all the same that it works for a computer that was taken away.
+#[tokio::test]
+async fn one_that_began_again_later_is_stopped_too() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Clerk", "say Ready")).await;
+    let there = helper(&mut far, it.boss, "Clerk").await.id;
+    until_row(&mut near, there, "it rests", |it| !it.busy() && it.line == "Ready").await;
+    // Longer than from one look to the next, so nobody looks any more when it begins.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    near.does(say(there, "wait", How::Next)).await;
+    until_row(&mut near, there, "it works", |it| it.busy() && !it.line.starts_with("On its way")).await;
+    it.wire.cut();
+    until_row(&mut near, there, "Desk is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+    it.wire.paired.store(false, SeqCst);
+    until_row(&mut far, there, "it is stopped there", |it| matches!(it.stands(0), Fares::Stopped { .. })).await;
+}
