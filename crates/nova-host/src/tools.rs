@@ -5268,20 +5268,22 @@ fn place(me: &Me, what: &str) -> Result<(Kind, String)> {
     let local = ["localhost", "127.0.0.1"]
         .iter()
         .any(|l| host == *l || host.strip_prefix(l).is_some_and(|p| p.starts_with(':')));
-    let dotted = host.contains('.')
-        && !host.starts_with('.')
-        && host.rsplit('.').next().is_some_and(|end| end.len() > 1 && end.chars().all(char::is_alphabetic));
+    let end = host.rsplit_once('.').map_or("", |it| it.1);
+    // `readme.md` and `main.rs` are names of the web as well, and those are of strangers. With `https://` they are meant.
+    let file = files::FileKind::of(what) != files::FileKind::Text || ["cc", "py", "rs", "sh", "zip"].contains(&end);
+    let dotted = !host.starts_with('.') && nova_model::is_top(end) && !(file && host == low);
     let is_host = host.chars().all(|c| c.is_alphanumeric() || ".-:".contains(c));
     match (local, dotted && is_host && !what.contains(' ')) {
         (true, _) => page(format!("http://{what}"), what),
         (_, true) => page(format!("https://{what}"), what),
-        _ => refuse(
-            NoCode::Missing,
-            format!(
-                "There is no file {} in the project, and it is no address. A command begins with a dollar sign.",
-                plain(what)
-            ),
-        ),
+        _ => {
+            let mut near = if me.room || me.nova { vec![] } else { files(&me.folder, &[low]) };
+            near.truncate(3);
+            let near = if near.is_empty() { String::new() } else { format!(", but {}", plain(&near.join(", "))) };
+            let what = plain(what);
+            let how = "An address begins with https://, a command with a dollar sign.";
+            refuse(NoCode::Missing, format!("There is no file {what} in the project{near}. {how}"))
+        }
     }
 }
 
