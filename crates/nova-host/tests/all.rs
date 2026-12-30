@@ -21,6 +21,7 @@ mod delete;
 mod disk;
 mod door;
 mod door_calls;
+mod door_faults;
 mod door_storm;
 mod drafts;
 mod errands;

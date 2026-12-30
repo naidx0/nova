@@ -147,7 +147,7 @@ pub async fn stands() -> (House, Seat) {
     (house, owner)
 }
 
-fn thing(seat: &Seat, id: ThingId) -> Option<Thing> {
+pub fn thing(seat: &Seat, id: ThingId) -> Option<Thing> {
     let of = |down: &Down| match down {
         Down::Rows { rows, .. } => rows
             .iter()
@@ -158,7 +158,7 @@ fn thing(seat: &Seat, id: ThingId) -> Option<Thing> {
     seat.heard.iter().rev().find_map(of)
 }
 
-fn is_no(reply: &Reply, code: NoCode) -> bool {
+pub fn is_no(reply: &Reply, code: NoCode) -> bool {
     matches!(reply, Reply::No(no) | Reply::Bye(no) if no.code == code && !no.words.is_empty())
 }
 
