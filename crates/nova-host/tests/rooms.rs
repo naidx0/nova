@@ -729,12 +729,17 @@ async fn a_choice_that_the_room_does_not_have_counts_as_typed() {
     let (_, mut ben) = house.guest(&mut owner, May::Ask, See::FromNow, "Ben").await;
     shares(&mut owner).await;
     let [before, now] = put[..] else { panic!("{put:?}") };
-    let strange = [Called::Shared(before), Called::Shared(ItemId::new()), Called::Agent("nobody".into())];
+    let strange = [Called::Shared(before), Called::Shared(ItemId::new())];
     for (n, is) in strange.into_iter().enumerate() {
         assert_eq!(ben.act(chooses(thing, &format!("@pretend\nsay strange {n}"), "pretend", is)).await, Outcome::Ok);
         ben.until_said(&format!("strange {n}")).await;
         ben.until_over().await;
         assert_eq!(asked(&house), n + 1, "{}", house.log());
+    }
+    // One answer for every agent that is not in the room, also for one that the owner does not have.
+    for name in ["other", "nobody"] {
+        let no = ben.act(chooses(thing, "@pretend\nsay no", "pretend", Called::Agent(name.into()))).await;
+        assert!(matches!(&no, Outcome::No(no) if no.words == format!("{name} is not in this room.")), "{no:?}");
     }
     let nobody = chooses(thing, "@pretend\nsay gone", "pretend", Called::Person(PersonId::new()));
     assert_eq!(ben.act(nobody).await, Outcome::Ok);
@@ -742,7 +747,7 @@ async fn a_choice_that_the_room_does_not_have_counts_as_typed() {
     assert_eq!(ben.act(chooses(thing, "@pretend\nsay seen", "pretend", Called::Shared(now))).await, Outcome::Ok);
     // The owner sees all of it.
     assert_eq!(owner.act(chooses(thing, "@pretend\nsay seen", "pretend", Called::Shared(before))).await, Outcome::Ok);
-    assert_eq!(asked(&house), 3, "{}", house.log());
+    assert_eq!(asked(&house), 2, "{}", house.log());
 }
 
 #[tokio::test]
