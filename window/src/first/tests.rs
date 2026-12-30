@@ -1101,3 +1101,18 @@ fn setup_here_does_not_need_a_local_agent_or_sign_in() {
         assert!(s.window.nova.desk.servers().is_empty());
     }
 }
+
+#[test]
+fn setup_here_anchors_the_menu_to_its_own_pane() {
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(data, &json!([]));
+    });
+    s.until("first choice", |s| !s.all(".minute").is_empty());
+    s.window.nova.act(|d| d.split(nova_desk::Side::Right)).expect("split");
+    s.run(400.);
+    let both = s.all(".minute [id^='setup-start']");
+    assert_eq!(both.len(), 2);
+    let id = |at| s.window.ui.attr(at, "id").unwrap().text().unwrap().into_owned();
+    assert_ne!(id(both[0]), id(both[1]));
+}

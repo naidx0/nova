@@ -1224,6 +1224,46 @@ mod tests {
     }
 
     #[test]
+    fn mail_keeps_the_specific_error_and_reserves_a_real_retry() {
+        let first: SocketAddr = "[2001:db8::1]:993".parse().unwrap();
+        let second = SocketAddr::from(([192, 0, 2, 1], 993));
+        let why = connect_to(
+            MAIL,
+            || Ok([first, second].into_iter()),
+            |at, _| {
+                let kind = if *at == first { ErrorKind::PermissionDenied } else { ErrorKind::NetworkUnreachable };
+                Err::<(), _>(io::Error::from(kind))
+            },
+        )
+        .unwrap_err()
+        .words();
+        assert!(why.contains("blocked"), "{why}");
+
+        let mut tried = vec![];
+        let mut reserved = Duration::ZERO;
+        connect_to(
+            MAIL,
+            || Ok(std::iter::once(first).chain((1..=5).map(|n| SocketAddr::from(([192, 0, 2, n], 993))))),
+            |at, wait| {
+                let remaining = 7 - tried.len();
+                tried.push(*at);
+                if tried.len() == 2 {
+                    // If every alternative uses its whole share, enough remains to retry the first.
+                    reserved = PATIENCE.saturating_sub(Duration::from_secs(2) + wait * (remaining - 1) as u32);
+                }
+                if *at == first && wait >= Duration::from_secs(4) {
+                    Ok(())
+                } else {
+                    Err(io::Error::from(ErrorKind::TimedOut))
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(tried.len(), 7);
+        assert!(reserved >= Duration::from_secs(7), "{reserved:?}");
+    }
+
+    #[test]
     fn mail_does_not_repeat_an_unknown_lookup_error() {
         let mut calls = 0;
         let result = connect_to(

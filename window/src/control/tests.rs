@@ -5163,3 +5163,37 @@ fn setup_here_shows_a_local_refusal_even_when_the_paired_service_works() {
     assert_eq!(b.says(".yes-title"), "Local add refused");
     assert_eq!(b.window.nova.desk.servers().len(), 1);
 }
+
+#[test]
+fn setup_here_keeps_the_project_of_a_listed_service() {
+    use crate::devices::tests::{joined, screen};
+    let (site, book) = (Orchard::open(), iroh::address_lookup::memory::MemoryLookup::new());
+    let project = format!("{}?project_ref=orchard", site.link());
+    let mut a = screen("Desk", &book);
+    connected(&mut a);
+    connects(&mut a, &project);
+    allows(&mut a, 1);
+    a.until("the project works", |s| s.window.nova.desk.servers()[0].works == nova_model::servers::Works::Yes);
+    let id = a.window.nova.desk.servers()[0].id;
+    let reach = a.window.nova.desk.servers()[0].reach.clone();
+    assert_eq!(reach, nova_model::servers::Reach::Address(project));
+    nova_desk::services::pretend("Supabase", &site.link());
+    let (mut b, _) = joined(&mut a, &book);
+    let row = format!("#server-{id}");
+    b.until("a local connection is offered", |s| s.says(&row).contains("Sign in here too"));
+    b.window.ui.scroll_into_view(b.one(&row), stencil_ui::ScrollBlock::Center);
+    b.run(400.);
+    b.press(&format!("{row} [data-does=does]"));
+    b.run(400.);
+    assert!(b.says(".yes-title").contains("Supabase"));
+    assert!(b.window.nova.went.is_empty());
+    b.press("#yes");
+    allows(&mut b, 1);
+    b.until("connected on both", |s| {
+        let servers = s.window.nova.desk.servers();
+        servers.len() == 2 && servers.iter().all(|it| it.works == nova_model::servers::Works::Yes)
+    });
+    assert!(b.window.nova.desk.servers().iter().all(|it| it.reach == reach));
+    b.run(400.);
+    assert!(!b.says(&row).contains("Sign in here too"));
+}
