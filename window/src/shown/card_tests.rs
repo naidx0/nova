@@ -311,7 +311,7 @@ fn what_was_answered_is_there_on_every_window() {
     s.run(300.0);
     assert!(s.all(SEND).is_empty() && s.all(".ask-card button").is_empty());
     assert_eq!(lines(&s)[2], "How many at most?: 95");
-    assert_eq!(s.each(".row-mine .bubble"), ["Wait.", "How many at most? 95The rest as you guessed"]);
+    assert_eq!(s.each(".row-mine .bubble"), ["Wait.", "How many at most?95The rest as you guessed"]);
     // It asks the very same once more: that one is open, and the first one stays answered.
     hears(&mut s, [wrote(EASTER), says_it(&back), wrote(EASTER)]);
     s.run(300.0);
@@ -466,6 +466,11 @@ fn a_number_is_pulled_stepped_or_typed() {
     s.key(Key::Enter, PLAIN);
     s.run(200.0);
     assert_eq!(lines(&s)[2], "How many at most?: 130", "and what is typed past it, too");
+    // No number at all is an answer all the same.
+    hit(&mut s, ".ask-line", 2);
+    s.instead("as many as last year");
+    let says = said(&mut s, SEND);
+    assert!(says.contains("\nHow many at most? | as many as last year | changed\n"), "{says}");
 }
 
 /// Any day, a week at a time: the arrows beside it turn the week, and by key it goes on over its end.
@@ -492,6 +497,91 @@ fn any_day_can_be_taken() {
     s.key(Key::Enter, PLAIN);
     s.run(200.0);
     assert_eq!(lines(&s)[1], "Order until: Mon 29 March");
+}
+
+/// A file comes out of the system's own window: its name is the answer, and it goes along. What a browser saved with passwords
+/// in it does not.
+#[test]
+fn a_file_is_chosen_and_goes_along() {
+    let mut s = asks();
+    let (hare, secret) = (s.window.nova.data.join("hare.png"), s.window.nova.data.join("saved.csv"));
+    std::fs::write(&hare, "a picture").unwrap();
+    std::fs::write(&secret, "name,url,username,password\nshop,https://a.example/,ada,made-up,").unwrap();
+    hit(&mut s, ".ask-line", 3);
+    assert_eq!(open(&s), "A picture for the top");
+    let mut chooses = |s: &mut Screen, all: &[&std::path::Path]| {
+        hit(s, "[data-does=choose-file]", 0);
+        let (_, then) = s.window.nova.take_dialogs().pop().expect("the window of the system");
+        then(&mut s.window.nova, all.iter().map(|it| it.to_path_buf()).collect());
+        s.run(200.0);
+        s.says("[data-does=choose-file]")
+    };
+    assert_eq!(chooses(&mut s, &[]), "Choose a file", "closed without one nothing happens");
+    assert_eq!(chooses(&mut s, &[&secret]), "Choose a file");
+    assert_eq!(chooses(&mut s, &[&hare]), "hare.png");
+    assert_eq!(s.window.ui.focused(), Some(s.one(SEND)));
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(d.front().thing().unwrap())));
+    let says = said(&mut s, SEND);
+    assert!(says.ends_with("A picture for the top | hare.png | answered"), "{says}");
+    let (desk, thing) = (&s.window.nova.desk, thing(&s));
+    let all = (0..desk.rows(thing)).filter_map(|i| desk.row(thing, i));
+    let files = all.filter_map(|it| if let Is::Said(it) = it.is { Some(it.files.to_vec()) } else { None }).last();
+    assert_eq!(files.unwrap(), [hare.to_string_lossy()]);
+}
+
+/// With less motion everything stands where it ends with the press itself.
+#[test]
+fn with_less_motion_nothing_slides() {
+    let mut s = asks();
+    s.window.ui.reduced_motion = true;
+    let at = |s: &Screen| {
+        s.all(".ask-line, .ask-slot").into_iter().map(|it| s.window.ui.rect_now(it).raw().y).collect::<Vec<_>>()
+    };
+    let line = s.all(".ask-line")[2];
+    s.press_with(line, PointerButton::Primary);
+    s.pictures.invalidate();
+    s.moment();
+    let first = at(&s);
+    s.run(400.0);
+    assert_eq!(first, at(&s));
+}
+
+/// Fifty of them in one talk: the first stands in under 100 ms, the others hold up no picture, and one that stands there costs
+/// nothing.
+#[test]
+fn fifty_cards_stand_quickly_and_cost_nothing_while_they_stand() {
+    let mut s = answer("Good");
+    let begun = std::time::Instant::now();
+    says(&mut s, EASTER);
+    s.frame();
+    let first = begun.elapsed();
+    assert!(!s.all(".ask-card").is_empty() && first.as_millis() < 100, "the first took {first:?}");
+    s.run(600.0);
+    for n in 0..10 {
+        let it = s.moment();
+        assert_eq!((it.works, it.laid), (0, 0), "picture {n}");
+    }
+    // A busy computer holds up any picture, but not the same one in three new windows.
+    let many: String =
+        (0..50).map(|n| EASTER.replace("Before I begin", &format!("Card {n}")) + "\nAnd then.\n\n").collect();
+    let mut all = [std::time::Duration::MAX; 100];
+    for _ in 0..3 {
+        let mut s = answer(&many);
+        assert_eq!(s.all(".ask-card").len(), 50);
+        let scroll = s.one(".talk-scroll");
+        for (n, frame) in all.iter_mut().enumerate() {
+            let begun = std::time::Instant::now();
+            s.window.ui.set_scroll(scroll, 0.0, n as f32 * 40.0);
+            s.frame();
+            *frame = begun.elapsed().min(*frame);
+        }
+    }
+    all.sort();
+    println!(
+        "the first card {first:?}; a picture of 100 while scrolling, middle and worst: {:?} {:?}",
+        all[50], all[99]
+    );
+    assert!(all[99].as_millis() < 50, "{:?}", all[99]);
 }
 
 /// The round arrow of an empty box is not white beside the button of a card, and a card that one went past is not either.

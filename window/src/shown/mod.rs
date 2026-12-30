@@ -3,7 +3,7 @@
 //! Agents write them as Markdown, so whoever does not draw them has their words.
 
 #[cfg(test)]
-mod card_tests;
+pub mod card_tests;
 pub mod chart;
 mod day;
 mod drawing;

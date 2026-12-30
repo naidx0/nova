@@ -271,6 +271,21 @@ impl Number {
         let words = self.after.chars().any(char::is_alphabetic);
         format!("{sign}{}{digits}{}{}", self.before, if words { " " } else { "" }, self.after)
     }
+
+    /// What a person typed, within its ends. Nothing: that is none of its numbers.
+    pub fn of(&self, _words: &str) -> Option<f64> {
+        None
+    }
+
+    /// So many steps further, and never past its ends.
+    pub fn step(&self, is: f64, _by: i32) -> f64 {
+        is
+    }
+
+    /// The step that lies next to this.
+    pub fn near(&self, is: f64) -> f64 {
+        is
+    }
 }
 
 /// What the person gave to a card of questions. It goes to the agent as words, a line for each question, and whoever draws the

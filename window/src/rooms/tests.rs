@@ -160,6 +160,45 @@ fn somebody_is_invited_writes_asks_the_agent_and_is_let_go_with_one_press() {
     assert!(b.window.nova.desk.thing(thing).is_none(), "also not the next time");
 }
 
+/// What an agent asks in a room is answered by whoever may ask it, and everybody sees the answer. Who may only write reads it.
+/// A file of a guest lies on another computer than the agent, so it goes the way that files go there: with the box.
+#[test]
+fn a_card_in_a_room_is_answered_by_whoever_may_ask_its_agent() {
+    const SEND: &str = "[data-does=send-card]";
+    let mut two = Two::new();
+    two.comes(&["#may-write"], "Visitor");
+    escape(&mut two.a);
+    let (thing, guest) = (two.thing, two.guest());
+    let asks = crate::shown::card_tests::EASTER.replace('\n', "\\n");
+    two.a.say(&format!("@agent say {asks}"));
+    two.here("the card at its owner", |s| !s.all(SEND).is_empty());
+    two.there("the card at the guest", |s| !s.all(".ask-foot").is_empty());
+    assert!(two.b.all(SEND).is_empty(), "nothing there does nothing");
+    assert_eq!(two.b.says(".ask-foot"), "Only who may ask the agent here can answer");
+    two.a.window.nova.act(|d| d.let_guest(thing, guest, May::Ask));
+    two.there("they may ask now", |s| !s.all(SEND).is_empty());
+    let line = two.b.all(".ask-line")[3];
+    two.b.press_with(line, PointerButton::Primary);
+    two.b.run(200.0);
+    assert!(two.b.all("[data-does=choose-file]").is_empty());
+    assert!(two.b.says(".ask-body.is-open").contains("Add the file to the box below"), "{}", two.b.says(".ask-card"));
+    two.b.press(SEND);
+    let answered = |s: &Screen| s.all(SEND).is_empty() && s.each(".ask-line.is-done").len() == 4;
+    two.go("both see the answer", |t| answered(&t.a) && answered(&t.b));
+    for s in [&two.a, &two.b] {
+        assert_eq!(s.each(".said .bubble").last().map(String::as_str), Some("As you guessed"));
+    }
+    two.go("its agent has it", |t| t.a.log().contains("Which boxes? | Small, Family | as you guessed"));
+    // The same for a choice of one thing.
+    two.a.say("@agent say ```choice\\nThe blue one\\nThe green one\\n```");
+    two.there("a choice", |s| !s.all(".part-pick:not([disabled])").is_empty());
+    two.b.press(".part-pick");
+    two.b.press("[data-does=send-picks]");
+    two.go("its agent has that too", |t| {
+        t.a.log().lines().any(|it| it.contains("The blue one") && !it.contains("choice"))
+    });
+}
+
 #[test]
 fn what_nobody_chose_is_the_smallest_and_it_can_be_changed_while_they_are_there() {
     let mut two = Two::new();

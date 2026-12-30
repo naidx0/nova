@@ -2806,6 +2806,11 @@ impl Desk {
         self.chat(thing).map_or(&[][..], Chat::rows).iter().map(|slot| (slot.id, slot.version))
     }
 
+    /// What was said and done after this row, from the next one on.
+    pub fn below(&self, _thing: ThingId, _i: usize) -> impl Iterator<Item = &nova_model::Item> {
+        std::iter::empty()
+    }
+
     /// What this thread waits to be told, oldest first. It can be answered with the thread open nowhere. Nothing while
     /// its computer has not said it yet, or is away and never did.
     pub fn questions(&self, thing: ThingId) -> Vec<Question<'_>> {

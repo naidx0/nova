@@ -150,6 +150,36 @@ fn a_number_has_an_end_on_both_sides_and_keeps_its_unit() {
     assert_eq!(field("? | 20 to 130, *150"), words("20 to 130", "150"), "a guess that it cannot hold is not lost");
 }
 
+/// What a person types is read as one writes it, never past the ends. A step ends on the next one that there is.
+#[test]
+fn a_number_is_read_as_one_types_it_and_goes_in_steps() {
+    let number = |line: &str| if let Field::Number(it) = field(line) { it } else { panic!("no number: {line}") };
+    let boxes = number("How many? | 20 to 130 by 25, *118");
+    let typed = ["95", " 95 ", "95.0", "7000", "3", "-3", "1,200"].map(|it| boxes.of(it));
+    assert_eq!(typed, [95.0, 95.0, 95.0, 130.0, 20.0, 20.0, 130.0].map(Some));
+    for none in ["", "a hundred", "95 kg", "€95", "95 or 100"] {
+        assert_eq!(boxes.of(none), None, "{none}");
+    }
+    let price = number("How much? | €0.50 to €5.00 by 0.125, *€2");
+    let typed = ["€1.125", "1,125", "4", "€ 3.5"].map(|it| price.of(it));
+    assert_eq!(typed, [1.125, 1.125, 4.0, 3.5].map(Some), "no thousands where there are none");
+    let far = number("How far? | 0 to 5000 km");
+    assert_eq!(["1.125", "1,125 km"].map(|it| far.of(it)), [1125.0; 2].map(Some));
+    let steps = [(118.0, 1), (118.0, -1), (120.0, 1), (130.0, -1), (20.0, -1), (20.0, 2)];
+    assert_eq!(steps.map(|(is, by)| boxes.step(is, by)), [120.0, 95.0, 130.0, 120.0, 20.0, 70.0]);
+    assert_eq!(
+        [0.0, 57.4, 57.6, 126.0, 130.0, 900.0].map(|it| boxes.near(it)),
+        [20.0, 45.0, 70.0, 120.0, 130.0, 130.0]
+    );
+    let tenth = number("How long? | 0 to 1 by 0.1");
+    let all = (0..10).fold((0.0, vec![]), |(is, mut all), _| {
+        let is = tenth.step(is, 1);
+        all.push(tenth.says(is));
+        (is, all)
+    });
+    assert_eq!(all.1.join(" "), "0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0");
+}
+
 #[test]
 fn a_day_is_one_of_the_calendar() {
     assert_eq!(field("? | a day"), Field::Day { guess: None });
