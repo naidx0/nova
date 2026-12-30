@@ -443,6 +443,8 @@ thread_local! {
     pub static TOLD: Cell<usize> = const { Cell::new(0) };
     /// So often Windows is taken to say no when a page is to sleep, for the tests: no page makes it say so.
     pub static SAYS_NO: Cell<usize> = const { Cell::new(0) };
+    /// So often the engine does not say that a page is loaded, for the tests.
+    pub static LOSES_THE_END: Cell<usize> = const { Cell::new(0) };
 }
 
 impl Inner {

@@ -1211,6 +1211,11 @@ impl Page {
                 if page.moving.get() {
                     return Ok(());
                 }
+                #[cfg(debug_assertions)]
+                if let Some(left) = super::LOSES_THE_END.get().checked_sub(1) {
+                    super::LOSES_THE_END.set(left);
+                    return Ok(());
+                }
                 let ok = args.as_ref().is_some_and(|a| ask(|v| a.IsSuccess(v)).as_bool());
                 let why = args.as_ref().map(|a| ask(|v| a.WebErrorStatus(v))).unwrap_or_default();
                 // Something else that loads instead, a download, or a page with a bad code that is there all the same.
