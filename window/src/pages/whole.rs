@@ -2,7 +2,7 @@
 //! folder, so it is there again tomorrow, and it is shut in there as it is in the talk. And the one file that such a page may
 //! name: it is read for the page, which gets what it says and never the file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -57,15 +57,40 @@ pub struct File {
     pub json: Option<Rc<str>>,
     pub why: String,
     path: Option<PathBuf>,
+    /// In which its session worked then.
+    folder: Option<PathBuf>,
     /// Somebody still writes it, and what it said before counts until then.
     half: bool,
 }
 
+/// And those that somebody asked for already.
 #[derive(Default)]
-pub struct Files(pub(super) HashMap<(ThingId, String), File>);
+pub struct Files(pub(super) HashMap<(ThingId, String), File>, HashSet<(ThingId, String)>);
 
 pub fn file<'a>(nova: &'a Nova, thing: ThingId, name: &str) -> Option<&'a File> {
     nova.see::<Files>().0.get(&(thing, name.to_owned()))
+}
+
+/// The first page that names it asks for it, once.
+pub fn asks(nova: &mut Nova, thing: ThingId, name: &str) {
+    if nova.quiet::<Files>().1.insert((thing, name.to_owned())) {
+        looks_at(nova, thing, name);
+    }
+}
+
+/// Before each picture: a session that got a copy of its own, or whose copy went into the project, has its files elsewhere.
+fn moves(nova: &mut Nova) {
+    let its = |(of, file): (&(ThingId, String), &File)| {
+        let folder = nova.desk.is_here(of.0).then(|| crate::files::works_in(nova, of.0))?;
+        (folder != file.folder).then(|| (of.clone(), folder))
+    };
+    let all: Vec<_> = nova.see::<Files>().0.iter().filter_map(its).collect();
+    for (of, folder) in all {
+        if let Some(it) = nova.quiet::<Files>().0.get_mut(&of) {
+            it.folder = folder;
+        }
+        looks_at(nova, of.0, &of.1);
+    }
 }
 
 /// Nobody pressed, so it is only what really lies in the folder in which the session works.
@@ -78,11 +103,11 @@ pub fn looks_at(nova: &mut Nova, thing: ThingId, name: &str) {
     let (name, post) = (name.to_owned(), nova.post());
     std::thread::spawn(move || {
         let got = folder.as_deref().map_or(Err(AWAY), |it| says(it, &name));
-        let path = folder.and_then(|it| lies(&it, &name));
+        let path = folder.as_deref().and_then(|it| lies(it, &name));
         let half = got == Err(HALF);
         let why = got.as_ref().err().map_or(String::new(), |why| format!("{name} {why}"));
         let json = got.ok();
-        post.send(move |n| came(n, thing, name, File { json: json.map(Into::into), why, path, half }));
+        post.send(move |n| came(n, thing, name, File { json: json.map(Into::into), why, path, folder, half }));
     });
 }
 
@@ -101,8 +126,10 @@ const HALF: &str = "is not whole JSON yet.";
 fn says(folder: &Path, name: &str) -> Result<String, &'static str> {
     use std::io::Read;
     let path = files::inside(folder, name).ok_or(AWAY)?;
-    let file = std::fs::File::open(&path).map_err(|_| AWAY)?;
-    if !file.metadata().is_ok_and(|it| it.is_file()) {
+    let is = |it: std::io::Result<std::fs::Metadata>| it.is_ok_and(|it| it.is_file());
+    // Who opens a pipe waits until somebody writes into it, and that can be never.
+    let file = Some(&path).filter(|it| is(std::fs::metadata(it))).and_then(|it| opened(it).ok()).ok_or(AWAY)?;
+    if !is(file.metadata()) {
         return Err(AWAY);
     }
     let mut text = String::new();
@@ -123,6 +150,14 @@ fn says(folder: &Path, name: &str) -> Result<String, &'static str> {
     if json.len() as u64 > MOST { Err(LONG) } else { Ok(json) }
 }
 
+/// It can have become a pipe since somebody looked.
+fn opened(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut how = std::fs::OpenOptions::new();
+    #[cfg(target_os = "macos")]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut how, libc::O_NONBLOCK);
+    how.read(true).open(path)
+}
+
 fn rows(all: Vec<Vec<String>>) -> Value {
     let mut all = all.into_iter();
     let heads = all.next().unwrap_or_default();
@@ -138,10 +173,11 @@ fn came(nova: &mut Nova, thing: ThingId, name: String, mut file: File) {
     if file.half {
         file.json = was.and_then(|it| it.json.clone());
     }
-    if was.is_some_and(|was| (&was.json, &was.why) == (&file.json, &file.why)) {
+    let same = was.is_some_and(|was| (&was.json, &was.why) == (&file.json, &file.why));
+    all.insert((thing, name.clone()), file);
+    if same {
         return;
     }
-    all.insert((thing, name.clone()), file);
     tiny::file_says(nova, thing, &name);
 }
 
@@ -210,6 +246,9 @@ fn web_style(nova: &Nova) -> String {
 /// Before each picture: each one that somebody sees hears what is other now, the look and what its file says. One that
 /// nobody sees sleeps on.
 pub fn tells(nova: &mut Nova, shown: impl Fn(ThingId) -> bool) {
+    if !nova.unseen {
+        moves(nova);
+    }
     if nova.unseen || !seen(nova).open.values().any(|it| it.whole.is_some()) {
         return;
     }

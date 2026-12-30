@@ -347,8 +347,12 @@ fn turn(nova: &mut Nova, thing: ThingId) {
     nova.focus_box();
 }
 
-/// Where who speaks there works: in the folder of its project, else in one that the engine made for it.
+/// Where who speaks there works: in its own copy while that is there, else in the folder of its project, else in one that the
+/// engine made for it. The engine says the same: `folder_of` in crates/nova-host/src/changes.rs.
 pub fn works_in(nova: &Nova, from: ThingId) -> Option<PathBuf> {
+    if let Some(copy) = nova.desk.thing(from).and_then(|it| it.copy.as_ref()).filter(|it| it.there()) {
+        return Some(PathBuf::from(&copy.folder));
+    }
     let own = || Some(nova.data.join("work").join(nova.desk.thing(from)?.workspace.to_string()));
     nova.desk.project_at(from).and_then(|it| it.folder.map(PathBuf::from)).or_else(own)
 }
