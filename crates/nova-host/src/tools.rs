@@ -3421,6 +3421,13 @@ pub fn told_itself(
     did_say(w, &me, What::Told, there.map(|it| it.id), &name, sending(item, text, false), no)
 }
 
+/// What an agent hears when the person has something of it before them. Who waits for it hears its last words alone.
+pub fn stands(w: &Write, thing: ThingId, says: &str) -> Result<String> {
+    let waits = w.waits_upon(thing)?.iter().any(|it| it.thing != thing);
+    let more = "It stands here for the person. The session that waits for you hears only your last words, so say it there too.";
+    Ok(if waits { more } else { says }.into())
+}
+
 /// What an agent says to the person in the middle of its work: words like those of an answer, at the place where it is.
 fn tell_person(w: &mut Write, thing: ThingId, id: ItemId, words: &str) -> Result<String> {
     // The line can break before its agent hears that it was said, and then the same call comes again.
@@ -3435,7 +3442,7 @@ fn tell_person(w: &mut Write, thing: ThingId, id: ItemId, words: &str) -> Result
         let Some(run) = run(w, thing)? else { return refuse(NoCode::Failed, "Your turn has ended.") };
         w.add(thing, id, Some(run), Body::Words { text: words.into(), done: true })?;
     }
-    Ok("The person reads it now, above what you write next. Do not write the same again.".into())
+    stands(w, thing, "The person reads it now, above what you write next. Do not write the same again.")
 }
 
 pub fn put_did(w: &mut Write, me: &Me, id: ItemId, did: Did) -> Result<()> {
