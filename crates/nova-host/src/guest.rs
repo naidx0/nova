@@ -2,6 +2,7 @@
 //! for them is left out here, before there are any bytes: no name, no count, no place where something was.
 
 use super::*;
+use crate::accounts::plain;
 use nova_link::Stream;
 use nova_model::{
     Body, HostId, Person, PersonId, Who, Work, Workspace,
@@ -246,6 +247,11 @@ impl Guest {
                         let then = self.grant.since(t.id);
                         only_since(&mut t, then);
                     }
+                    // With which sign-in of the owner somebody answers is theirs.
+                    if let Kind::Thread { pick: Some(pick) } = &mut t.kind {
+                        *pick = plain(pick);
+                    }
+                    t.answers = t.answers.as_ref().map(plain);
                     t.times.later = None;
                     // It counts what was said before they came, too.
                     (t.fill, t.at_it, t.spoke) = (None, None, None);
@@ -316,6 +322,7 @@ impl Guest {
             match &mut item.body {
                 Body::Said(said) => {
                     said.files.clear();
+                    said.pick = said.pick.as_ref().map(plain);
                     if !matches!(&said.by, Who::Person(by) if by.id == self.id) {
                         said.chosen.clear();
                     }
@@ -340,7 +347,8 @@ impl Guest {
                     }
                 }
                 Body::Shared(it) if it.is != SharedIs::Terminal || !it.open => it.from = None,
-                Body::Speaks(who) => who.agent = nova_model::of_account(&who.agent).0.into(),
+                Body::Speaks(who) => *who = plain(who),
+                Body::Ended(it) => it.agent = nova_model::of_account(&it.agent).0.into(),
                 Body::Did(_) | Body::Unknown(_) => {
                     item.body = Body::Note("Only the owner can see this action.".into());
                 }
