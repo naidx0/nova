@@ -391,8 +391,6 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     // Nova says it in its talk.
     let now = nova.desk.at_work(thing).filter(|_| nova.desk.nova() != Some(thing));
     let now = now.map(|(since, says)| match sees::doing(nova, thing) {
-        // The talk says what it does, and here stands how long.
-        _ if nova.desk.is_at_now(thing) && !words::is_its_own(&says) => (since, words::AT_WORK.to_owned()),
         Some(does) if !words::is_its_own(&says) => (since, does.to_owned()),
         _ => (since, says),
     });

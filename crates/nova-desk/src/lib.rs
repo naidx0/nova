@@ -91,7 +91,7 @@ pub use away::Back;
 pub use bundles::{Bundle, COLOURS};
 pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};
-pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Helper, Part, RowId, Splice, Thinks, ink, then};
+pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Helper, Part, Piece, RowId, Splice, Thinks, ink, then};
 pub use control::{Done, ways};
 pub use does::{BROKE, CanDo, Doable, Where};
 pub use drafts::With;
@@ -3439,6 +3439,11 @@ impl Desk {
     /// The thought that streams in a session, or the last one until it speaks.
     pub fn thinks(&self, thing: ThingId) -> Option<Thinks<'_>> {
         self.chat(thing)?.thinks()
+    }
+
+    /// The newest of what it thought and did since it spoke last, in that order.
+    pub fn pieces(&self, thing: ThingId, most: usize) -> Vec<Piece<'_>> {
+        self.chat(thing).map_or_else(Vec::new, |it| it.pieces(most))
     }
 
     /// What the agent does this moment, and since when. The talk has what it did.

@@ -462,6 +462,13 @@ pub struct Thinks<'a> {
     pub open: bool,
 }
 
+/// One thing in the stretch of thoughts and steps that goes on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Piece<'a> {
+    Thought(Thinks<'a>),
+    Step(crate::Now),
+}
+
 /// A line of what was done, and all the items that say the same, the newest last.
 type Step<'a> = (Slot, Vec<&'a Item>);
 
@@ -2857,6 +2864,28 @@ impl Chat {
             }
             _ => None,
         }
+    }
+
+    /// The newest thoughts and steps since it spoke last, `most` of them in their order. Nothing once it speaks.
+    pub fn pieces(&self, most: usize) -> Vec<Piece<'_>> {
+        let newest = self.thinks();
+        let Some((from, to)) = self.at_it() else { return newest.map(Piece::Thought).into_iter().collect() };
+        let mut all = vec![];
+        for item in (from..=to).rev().filter_map(|n| self.at(n)).filter(|i| !is_blank(i)) {
+            match &item.body {
+                Body::Thought { text, took } => {
+                    let open = self.is_open(RowId { item: item.id, part: Part::Item });
+                    let live = took.is_none();
+                    all.push(Piece::Thought(Thinks { id: item.id, text, live, since: item.at, open }));
+                }
+                _ => all.extend(self.kept.get(item).now.clone().map(Piece::Step)),
+            }
+            if all.len() == most {
+                break;
+            }
+        }
+        all.reverse();
+        all
     }
 
     /// Helpers of its own program that it asked in the turn that runs, in that order, and before them what runs on behind

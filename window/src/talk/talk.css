@@ -526,13 +526,27 @@
 /* Bright is only what is said to the person. */
 :is(.thought, .thinks-now) .answer .md :is(h1, h2, h3, h4, .titled, .leads, strong, em, code:not(.link-to)) { color: inherit; }
 /* What it thinks now, where its answer will stand. The newest lines are in sight. */
-.thinks-now { display: flex; padding: 3px 0 11px; color: var(--words3); cursor: default; }
+.thinks-now { display: flex; padding: 3px 0 11px; color: var(--words2); cursor: default; }
 .thinks-now:not(.has-words) { padding: 0; }
 .thinks-clip { position: relative; flex: 1; min-width: 0; height: var(--high, 0px); overflow: hidden; }
-.thinks-clip.goes-up { mask-image: linear-gradient(to bottom, transparent, #000 22px); }
-.thinks-now.open .thinks-clip { mask-image: none; }
-.thinks-words { position: absolute; top: 0; left: 0; right: 0; transform: translateY(var(--up, 0px)); animation: appears var(--comes) var(--lands); }
-.thinks-words.thinks-on { transition: transform var(--changes) var(--lands), opacity var(--goes) var(--lands); }
+/* The newest line is bright, and those over it go out upwards. The light stands still, and the words go through it. */
+.thinks-moves { position: absolute; inset: 0; transform: translateY(var(--up, 0px)); mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 34%) 22px, rgb(0 0 0 / 56%) 56px, #000 90px); }
+.thinks-now.open .thinks-moves { mask-image: none; }
+.thinks-words { position: absolute; top: 0; left: 0; right: 0; transform-origin: 0 0; transform: translateY(var(--up, 0px)); }
+.thinks-on { transition: transform var(--rises) var(--calm-way), opacity var(--rises) var(--calm-way); }
+.thinks-words.comes .thinks-in { animation: thinks-comes var(--rises) var(--calm-way); }
+@keyframes thinks-comes { from { transform: translateY(var(--from)); opacity: 0; } }
+.thinks-now { --rises: 320ms; --calm-way: cubic-bezier(0.3, 0.1, 0.2, 1); }
+.thinks-now .answer .md { color: var(--words2); }
+.thinks-step { display: flex; align-items: center; gap: 9px; height: 22px; font: var(--work); color: var(--words3); }
+.thinks-step .told-what:not(.shone) { color: inherit; }
+.thinks-step .ico { flex: none; width: 14px; height: 14px; }
+.way-2 .answer .md { color: var(--words2); }
+.way-two :is(.row-live, .row-rest) { display: none; }
+.way-3 .thinks-words { padding-bottom: 2px; }
+.way-3 .thinks-words .answer .md, .way-3 .thinks-words .answer .md :is(p, li) { font: 500 16.5px/25px "Geist"; line-height: 25px; color: var(--words); }
+.way-3 .thinks-words:not(.newest) { opacity: 0.6; transform: translateY(var(--up, 0px)) scale(0.8); }
+.way-3 .thinks-moves { mask-image: linear-gradient(to bottom, transparent, #000 60px); }
 /* Something newer stands there: it rolls up from its lower edge, over the line that it is now. */
 .thinks-row.bye { position: absolute; left: 0; right: 0; transform: translate(var(--was, 0px, 0px)); opacity: 0; pointer-events: none; transition: opacity var(--slides) var(--lands); }
 .thinks-words.bye { opacity: 0; transition: opacity var(--goes) var(--lands); }

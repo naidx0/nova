@@ -603,6 +603,10 @@ fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mu
     let mut s = Screen::new();
     s.window.ui.set_viewport(wide, high, 2.0);
     s.window.rate.screen = 60.0;
+    if super::thinks::WAY.get() == 2 {
+        let root = s.window.ui.root();
+        s.window.ui.add_class(root, "way-two");
+    }
     let mut reel = turn(&mut s);
     s.until("the talk stands", |s| s.says(".answer").contains("day 8"));
     s.run(1500.0);
@@ -776,4 +780,107 @@ fn film_of_words_before_and_now() {
             reel
         });
     }
+}
+
+/// Twelve short thoughts with a step or two behind each, as most turns of Claude Code are, then the answer.
+fn stretch(s: &mut Screen) -> Reel {
+    let mut reel = begins(s);
+    let read = |file: &'static str| (Tool::Read, file, "", 260.0);
+    let run = |command: &'static str, came: &'static str, ms: f64| (Tool::Run, command, came, ms);
+    let look = |what: &'static str| (Tool::Search, what, "4 lines", 320.0);
+    let all: [(&str, &[(Tool, &str, &str, f64)]); 12] = [
+        (
+            "The total on the receipt is one cent less than at the till. So two places add up, or one of them rounds twice.",
+            &[look("roundCents")],
+        ),
+        (
+            "Two files call it. I read the till first, because its total is the one that is right.",
+            &[read("src/pay/till.ts")],
+        ),
+        (
+            "The till adds first and rounds once at the end. That is as it should be.",
+            &[read("src/pay/receipt.ts"), read("src/pay/money.ts")],
+        ),
+        (
+            "Here it is: the receipt rounds each line, and adds then. Three lines of 13.99 are enough to lose a cent.",
+            &[run("git log --oneline -5 -- src/pay/receipt.ts", "5 lines", 400.0)],
+        ),
+        (
+            "It came with the change that brought the tax line. Somebody wanted the lines to look right.",
+            &[read("tests/receipt.test.ts")],
+        ),
+        (
+            "Two tests hold the wrong total. They were written from what came out, and not from what should.",
+            &[run("npm test -- pay", "2 failed", 1500.0)],
+        ),
+        (
+            "The smallest change is one function for both. The lines keep how they look, and only the total under them is another one.",
+            &[read("src/pay/tax.ts")],
+        ),
+        (
+            "The tax is taken of the rounded total. It has to follow, or it would be off by a cent as well.",
+            &[run("npx tsc --noEmit", "no output", 900.0)],
+        ),
+        ("Types are fine.", &[read("src/pay/basket.ts")]),
+        (
+            "Does anybody else round? The export for the books could.",
+            &[look("Math.round"), read("src/export/books.ts")],
+        ),
+        (
+            "The books take the total of the till, so they were right all along. Nothing to do there.",
+            &[run("npm test -- pay", "46 passed", 1500.0)],
+        ),
+        (
+            "All of them pass. One look at the receipts of last week, and then I say what it was.",
+            &[run("node tools/week.js", "118 receipts", 700.0)],
+        ),
+    ];
+    for (n, (thought, steps)) in all.into_iter().enumerate() {
+        reel.thinks(thought);
+        reel.at += 120.0;
+        for (tool, target, came, ms) in steps {
+            reel.goes(Call { tool: tool.clone(), target: (*target).into(), ..Call::default() }, came, *ms);
+        }
+        // Its model takes a moment before it thinks on, and now and then a longer one.
+        reel.at += [250.0, 600.0, 350.0, 1100.0][n % 4];
+    }
+    reel.works(Work::Write);
+    reel.writes(
+        "answer",
+        "Both call one function now, and the receipts of last week are right when somebody prints them anew.",
+    );
+    reel.at += 120.0;
+    let (id, n) = reel.next();
+    let took = reel.at as Ms;
+    reel.item("turn ends", id, n, Body::Ended(Ended { took, ..Ended::default() }));
+    reel.thing.mark = Mark::Seen;
+    reel.marks(&reel.thing.clone());
+    reel
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_a_stretch_one() {
+    film_of("one-place", 1100.0, 760.0, true, stretch);
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_a_stretch_two() {
+    super::thinks::WAY.set(2);
+    film_of("one-thread", 1100.0, 760.0, true, stretch);
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_a_stretch_three() {
+    super::thinks::WAY.set(3);
+    film_of("one-sentence", 1100.0, 760.0, true, stretch);
+}
+
+/// How often what somebody reads there moves, in a turn of twelve short thoughts and steps.
+#[test]
+#[ignore = "numbers to look at"]
+fn numbers_of_a_stretch() {
+    film_of("stretch-numbers", 1100.0, 760.0, false, stretch);
 }

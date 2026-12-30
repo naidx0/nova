@@ -51,9 +51,19 @@ pub fn live(doc: &mut Document, node: NodeId, lines: &[Now]) {
     steps(doc, node, lines);
 }
 
-/// Each at its place. One that comes rises from under the last, and the others go up for it.
-fn steps(doc: &mut Document, node: NodeId, lines: &[Now]) {
-    let icon = |it: &Now| match it.sign {
+/// One step in a line, as it stands among what the agent thinks.
+pub fn one(doc: &mut Document, at: NodeId, it: &Now, newest: bool) -> NodeId {
+    ui!(retain doc, at =>
+        <div class="thinks-step">
+            if it.wrong.is_empty() { <i:{icon(it)}/> } else { <span class="told-cross">{|doc: &mut Document, at| super::crew::over(doc, at, true, false)}</span> }
+            if !it.who.is_empty() { <span class="told-who">{&it.who}</span> }
+            <span class="fades told-what" class:shone={it.runs && newest}>{&it.says}</span>
+        </div>
+    )
+}
+
+fn icon(it: &Now) -> Icon {
+    match it.sign {
         Uses::Service(key) => crate::control::connect::mark_of(key),
         Uses::Read => Icon::FileText,
         Uses::Write => Icon::Pencil,
@@ -61,7 +71,11 @@ fn steps(doc: &mut Document, node: NodeId, lines: &[Now]) {
         Uses::Search => Icon::Search,
         Uses::Web => Icon::Globe,
         Uses::Deed => Icon::Monitor,
-    };
+    }
+}
+
+/// Each at its place. One that comes rises from under the last, and the others go up for it.
+fn steps(doc: &mut Document, node: NodeId, lines: &[Now]) {
     let newest = lines.len().saturating_sub(1);
     ui!(retain doc, node =>
         <div class="told-live">
