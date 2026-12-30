@@ -35,9 +35,13 @@ pub fn draw(doc: &mut Document, parent: NodeId, now: Option<String>) -> NodeId {
         // It goes at once for the answer.
         if it.now.is_none() || opens {
             it.shown.clone_from(&it.now);
-            show(doc, at, it.shown.as_deref());
+            show(doc, at, it.shown.as_deref(), false);
         }
         if it.shown != it.now {
+            // Its room is made as soon as it works, so that the bubble moves nothing when it comes.
+            if it.shown.is_none() && waited.is_none() {
+                show(doc, at, None, true);
+            }
             let since = waited.unwrap_or(doc.now);
             let gone = doc.now - since;
             // The bubble comes once Nova has worked for a while, with whatever it does then. Other words come once they last.
@@ -47,7 +51,7 @@ pub fn draw(doc: &mut Document, parent: NodeId, now: Option<String>) -> NodeId {
                 it.waits = None;
                 it.shown.clone_from(&it.now);
                 let says = it.shown.clone();
-                show(doc, at, says.as_deref());
+                show(doc, at, says.as_deref(), false);
             });
             it.waits = Some((since, timer));
         }
@@ -56,7 +60,7 @@ pub fn draw(doc: &mut Document, parent: NodeId, now: Option<String>) -> NodeId {
     at
 }
 
-fn show(doc: &mut Document, at: NodeId, says: Option<&str>) {
+fn show(doc: &mut Document, at: NodeId, says: Option<&str>, room: bool) {
     let stood = |doc: &Document| doc.query_all_in(at, ".typing-row:not(.bye) .typing").ok()?.first().copied();
     let from = stood(doc).map(|it| glide::shown(doc, it, doc.box_size(it).w));
     // Words that go keep the end that they had, for their place is as wide as the next ones.
@@ -79,6 +83,7 @@ fn show(doc: &mut Document, at: NodeId, says: Option<&str>) {
                     </div>
                 </div></div>
             }
+            if room { <div class="talk-row row-answer typing-room" aria-hidden="true"></div> }
         </div>
     );
     clock::shine(doc, shining, clock::Light::Words);

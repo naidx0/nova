@@ -1046,6 +1046,8 @@ a.named:hover { background: var(--pressed); }
 .bubbles { display: grid; justify-items: start; gap: 4px; }
 .bubbles .bubble { animation: comes var(--comes) var(--lands); }
 .typing { display: flex; align-items: center; max-width: 100%; height: 40px; font: var(--work); color: var(--words2); border-right: 0 solid transparent; }
+/* As high as the bubble that will come there, with the same room around it. */
+.typing-room { box-sizing: content-box; height: 40px; }
 .typing-says { position: relative; min-width: 0; }
 .typing-words { display: flex; min-width: 0; margin-left: 10px; }
 /* The words that go and those that come take one way, with the edge of the bubble (`glide::ends`). */
