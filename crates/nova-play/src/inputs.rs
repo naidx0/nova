@@ -8,7 +8,7 @@ use crate::{
     storefront::Shop,
     tab,
     wire::{Receipt, Wire},
-    world::{GUEST, PHONE, World},
+    world::{GUEST, PHONE, Player, World},
 };
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
@@ -47,7 +47,7 @@ pub fn deck(seed: u64, shift: usize) -> Vec<Step> {
                 | PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneNow | PhoneModels | PhoneOlderModels | PhoneModel
                 | PhoneEffort | PhoneProject | PhoneComputer | PhoneStopCall | PhonePrints | PhoneGoesOn
                 | PhoneLook | PhoneLetter | PhoneOlderLetters | InboxTurn | InboxPress | InboxReply | InboxTicked
-                | InboxUndo | InboxHalt => (PHONE, 0),
+                | InboxUndo | InboxHalt | InboxSent | InboxOlder | InboxSettled => (PHONE, 0),
                 RoomName | PhoneRead | PhoneLeave => (GUEST, 0),
                 // The new account on the first host must not be needed for a switch on the second.
                 AccountUse => (2, 1),
@@ -725,6 +725,25 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             if actor.presses[before..] != [(home, Stop)] {
                 return Err(issue("press", format!("{verb:?} did not reach its host link")));
             }
+            return Ok(Receipt::Window);
+        }
+        // No letter lies in these shops. The place shows and goes again, and nothing in it may be taken for one.
+        InboxSent | InboxOlder | InboxSettled => {
+            let shows = |actor: &mut Player| actor.inbox.view(&actor.desk).is_some_and(|it| it["sent"].is_object());
+            let press = |actor: &mut Player, it| finger::press(actor, &it).is_some();
+            if !press(actor, json!({"action":"sent", "on":true})) || !shows(actor) {
+                return Err(issue("press", "what was sent does not show on the phone"));
+            }
+            if verb == InboxOlder && !press(actor, json!({"action":"older"})) {
+                return Err(issue("press", "the phone shows no more of what was sent"));
+            }
+            if verb == InboxSettled && press(actor, json!({"action":"settled", "talk":"1"})) {
+                return Err(issue("press", "the phone settled a letter that is not there"));
+            }
+            if !press(actor, json!({"action":"sent", "on":false})) || shows(actor) {
+                return Err(issue("press", "what was sent stays on the phone"));
+            }
+            actor.flush("")?;
             return Ok(Receipt::Window);
         }
         InboxTurn | InboxPress | InboxReply | InboxTicked | InboxUndo => {

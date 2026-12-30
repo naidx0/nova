@@ -1397,6 +1397,11 @@ impl Brain {
 
     /// Does this with all of them in one step, and gives the number with which it is taken back.
     pub fn does(&mut self, talks: &[i64], does: &DoTalk, by: &str, now: Ms) -> Result<i64> {
+        self.does_since(talks, does, by, now, now)
+    }
+
+    /// `pressed`: when the person did it, on a computer from which this one hears it only now.
+    fn does_since(&mut self, talks: &[i64], does: &DoTalk, by: &str, now: Ms, pressed: Ms) -> Result<i64> {
         let w = self.db.transaction()?;
         w.execute("DELETE FROM was WHERE at < ?", [now - BACK])?;
         w.execute("DELETE FROM backs WHERE at < ?", [now - BACK])?;
@@ -1430,7 +1435,7 @@ impl Brain {
             ))?,
         );
         for id in talks {
-            keeps.execute(params![batch, id, by, now, to.map(number), topic, does.to()])?;
+            keeps.execute(params![batch, id, by, pressed, to.map(number), topic, does.to()])?;
             sets.execute(params![id, to.map(number), until, topic])?;
         }
         drop((keeps, sets));
@@ -1508,6 +1513,12 @@ impl Brain {
                 return Ok((batch, vec![]));
             }
         }
+        // The time is in the key. Without one, or from a clock that is wrong, it is now.
+        let pressed = how.key.and_then(|it| it.get_timestamp()).map(|it| {
+            let (seconds, nanos) = it.to_unix();
+            seconds as Ms * 1000 + Ms::from(nanos / 1_000_000)
+        });
+        let pressed = pressed.filter(|at| how.sorted.is_none() && (now - BACK..now).contains(at)).unwrap_or(now);
         let mut talks = talks.to_vec();
         let mut knew = how.at.clone();
         if !how.same.is_empty() {
@@ -1525,16 +1536,19 @@ impl Brain {
             }
         }
         if !knew.is_empty() {
-            let mut last = self.db.prepare_cached("SELECT at FROM talks WHERE id = ?")?;
+            // What the person wrote themself before that is no news to them.
+            let mut known =
+                self.db.prepare_cached("SELECT 1 FROM talks WHERE id = ?1 AND (at <= ?2 OR mine AND at <= ?3)")?;
             let mut stays = vec![];
             for (talk, knew) in talks.iter().zip(&knew) {
-                if last.query_row([talk], |r| r.get::<_, Ms>(0)).optional()?.is_some_and(|at| at <= *knew) {
+                if known.exists(params![talk, knew, pressed])? {
                     stays.push(*talk);
                 }
             }
             talks = stays;
         }
-        if let Some(then) = how.sorted {
+        // What the person did with it since, on this computer, counts more.
+        if let Some(then) = how.sorted.or((pressed < now).then_some(pressed)) {
             // To have looked at it is no word about where it belongs.
             let mut newer = self.db.prepare_cached(
                 "SELECT 1 FROM was WHERE talk = ?1 AND by = 'you' AND at > ?2 AND set_stand IS NOT ?3 LIMIT 1",
@@ -1547,7 +1561,7 @@ impl Brain {
             }
             talks = stays;
         }
-        let batch = self.does(&talks, does, by, now)?;
+        let batch = self.does_since(&talks, does, by, now, pressed)?;
         if let Some(key) = key {
             self.db.execute("DELETE FROM once WHERE at < ?", [now - BACK])?;
             self.db
