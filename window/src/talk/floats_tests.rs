@@ -228,29 +228,39 @@ fn a_press_along_the_row_over_the_box_reaches_nothing_that_lies_behind_it() {
     let works = {
         let mut s = Screen::new();
         s.window.ui.set_viewport(900.0, 700.0, 1.0);
-        send(&mut s, "say The first receipt comes back.".into());
+        let lines = "One line of an answer.\\n\\n";
+        send(&mut s, format!("say {}The first receipt comes back.", lines.repeat(20)));
         s.until("the first answer", |s| {
             s.says(".answer").contains("comes back") && s.window.nova.desk.running().is_empty()
         });
-        send(&mut s, format!("say {}\nhold", "One line of the second answer.\\n\\n".repeat(40)));
-        s.until("the second one", |s| s.says(".answer").len() > 1000 && !s.all(".talk-now").is_empty());
+        send(&mut s, format!("say {}\nhold", lines.repeat(12)));
+        s.until("the second one", |s| s.all(".answer").len() == 2 && !s.all(".talk-now").is_empty());
         s
     };
     let nova = {
         let mut s = novas(false);
+        send(&mut s, format!("say {}\nhold", "And the till is mended.\\n\\n".repeat(12)));
+        s.until("its second answer", |s| {
+            s.all(".messenger .answer").len() > 1 && !s.window.nova.desk.running().is_empty()
+        });
         let nova = s.window.nova.desk.nova().unwrap();
         let page = crate::pages::tests::left_there(&mut s, nova, &["https://shop.example/"])[0];
         s.window.nova.act(|d| d.put_behind(page));
+        s.until("the sign of the page", |s| !s.all(".messenger .talk-now").is_empty());
         s
     };
     for (name, mut s, talk) in [("works", works, ".talk"), ("nova", nova, ".messenger")] {
         s.run(900.0);
         let row = s.one(&format!("{talk} .talk-now"));
         // The Copy of an answer comes right behind the row.
-        let copy = s.all(&format!("{talk} .told-copy"))[0];
-        let ((_, from), (_, to)) = (s.middle(copy), s.middle(row));
-        s.wheel(&format!("{talk} .talk-scroll"), from - to);
-        s.run(600.0);
+        let (_, to) = s.middle(row);
+        let mut copy = s.all(&format!("{talk} .told-copy"))[0];
+        for _ in 0..4 {
+            copy = s.all(&format!("{talk} .told-copy"))[0];
+            let (_, from) = s.middle(copy);
+            s.wheel(&format!("{talk} .talk-scroll"), from - to);
+            s.run(600.0);
+        }
         let ((x, at), [left, y, wide, high]) = (s.middle(copy), s.rect(s.one(&format!("{talk} .box-above"))));
         assert!((at - to).abs() < 4.0, "{name}: Copy at {at}, the row at {to}");
         while s.clipboard().is_some() {}
@@ -269,6 +279,35 @@ fn a_press_along_the_row_over_the_box_reaches_nothing_that_lies_behind_it() {
         }
         assert!(lit.is_empty(), "{name}: the talk behind takes the pointer at {lit:?}");
     }
+}
+
+/// "Not behind its signs": the sign of a page that stands there alone lay in a dark oval. It is a small piece of glass like
+/// every other, and right beside it is what was there.
+#[test]
+fn a_lone_sign_over_novas_box_is_a_small_piece_of_glass_without_a_cloud() {
+    let mut s = novas(true);
+    let nova = s.window.nova.desk.nova().unwrap();
+    let page = crate::pages::tests::left_there(&mut s, nova, &["https://shop.example/"])[0];
+    s.window.nova.act(|d| d.put_behind(page));
+    let mut wrong = vec![];
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        s.run(500.0);
+        let row = s.one(".messenger .talk-rows");
+        s.window.ui.set_style(row, "background: white");
+        s.run(300.0);
+        let sign = s.one(".messenger .over-signs");
+        if !crate::glass_tests::glass(&s, sign).1 {
+            wrong.push(format!("{look:?}: the sign is not on glass"));
+        }
+        let [x, y, _, h] = s.rect(sign);
+        let beside = grounds(&mut s, ".messenger .talk-row", &[(x - 5.0, y + h / 2.0), (x - 40.0, y + h / 2.0)]);
+        if beside[0].0[0].abs_diff(beside[1].0[0]) > 6 {
+            wrong.push(format!("{look:?}: {beside:?} right beside the sign and further away"));
+        }
+        s.shot(&format!("lone-sign-{}", look.key()));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// At Nova's own box, where nothing fades before it, it lay half on the box.
