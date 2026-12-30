@@ -13,6 +13,16 @@ fn ends(s: &Screen) -> bool {
     s.window.nova.desk.button(thing(s)) == Round::Rests
 }
 
+/// Like `Screen::until`, with as much time gone in there as here. A thought opens by the clock of the window and is over by that of
+/// the engine: where pictures take long, the window's would fall behind, and the thought would be over before it opens.
+fn in_time(s: &mut Screen, what: &str, so: impl Fn(&Screen) -> bool) {
+    let (from, start) = (std::time::Instant::now(), s.now);
+    while !so(s) {
+        assert!(s.keeps_time(from, start) < 20_000.0, "never: {what}\n{}", s.text());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn a_thought_reads_like_an_answer() {
     let mut s = Screen::new();
@@ -91,14 +101,13 @@ fn thoughts_stream_in_one_place_and_move_nothing() {
     s.window.ui.set_viewport(1000.0, 520.0, 1.0);
     let before = "say One.\nread a.ts\nsay Two.\nread b.ts\nsay Three.\nread c.ts\nsay Four.\nread d.ts\nsay Five.\n";
     s.say(&format!("{before}{TURN}"));
-    s.until("a thought", |s| !s.all(".thinks-now").is_empty());
+    in_time(&mut s, "a thought", |s| !s.all(".thinks-now").is_empty());
     let four = s.all(".row-answer").into_iter().find(|it| s.window.ui.text_content(*it).contains("Four.")).unwrap();
     let (mut stood, mut high) = (f32::INFINITY, 0.0_f32);
     let (mut saw, mut came) = (vec![], vec![]);
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let (from, start) = (std::time::Instant::now(), s.now);
     while !ends(&s) || s.says(".row-answer:last-child").is_empty() {
-        assert!(std::time::Instant::now() < end, "never over: {}", s.text());
-        s.frame();
+        assert!(s.keeps_time(from, start) < 30_000.0, "never over: {}", s.text());
         std::thread::sleep(std::time::Duration::from_millis(5));
         let y = s.rect(four)[1];
         let rows: Vec<_> = s
@@ -147,8 +156,8 @@ fn rolls_up_in(wide: f32) {
     let mut s = Screen::new();
     s.window.ui.set_viewport(wide, 760.0, 1.0);
     let long = "It asks once more, and then again. ".repeat(12);
-    s.say(&format!("think {long}\nsleep 1200\nsay The list asks twice.\nhold\nread a.ts\nsay So it is."));
-    s.until("it is open", |s| s.all(".thinks-row").len() == 1);
+    s.say(&format!("think {long}\nsleep 3000\nsay The list asks twice.\nhold\nread a.ts\nsay So it is."));
+    in_time(&mut s, "it is open", |s| s.all(".thinks-row").len() == 1);
     s.run(300.0);
     let place = s.one(".thinks-row");
     let [x, y, _, h] = s.rect(place);
@@ -190,7 +199,7 @@ fn a_step_stays_to_the_dot_when_a_thought_goes_in() {
         let mut s = Screen::new();
         s.window.ui.set_viewport(wide, 760.0, 1.0);
         let long = "It asks once more, and then again. ".repeat(6);
-        s.say(&format!("ran rg -n roundCents src => 1 line\nsleep 400\nthink {long}\nsleep 1200\nhold\nrun npm test\nsleep 900\nsay So it is."));
+        s.say(&format!("ran rg -n roundCents src => 1 line\nsleep 400\nthink {long}\nsleep 1200\nhold\nrun npm test\nsleep 4000\nsay So it is."));
         s.until("it is open", |s| s.all(".thinks-row").len() == 1);
         s.run(400.0);
         let looks = |s: &mut Screen| -> Vec<(String, [f32; 4], String)> {
@@ -298,8 +307,8 @@ fn a_thought_that_goes_moves_nothing_for_who_reads_further_up() {
 #[test]
 fn a_heading_comes_word_by_word_with_its_sign() {
     let mut s = Screen::new();
-    s.say("think **Asking\nsleep 700\nthink  once is enough**\nhold");
-    s.until("its first word", |s| s.says(".thinks-words") == "Asking");
+    s.say("think **Asking\nsleep 2000\nthink  once is enough**\nhold");
+    in_time(&mut s, "its first word", |s| s.says(".thinks-words") == "Asking");
     assert!(!s.all(".thinks-now.has-words").is_empty() && !s.all(".thinks-words strong").is_empty());
     s.until("all of it", |s| s.says(".thinks-words") == "Asking once is enough");
     let mut s = Screen::new();
