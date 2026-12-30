@@ -99,25 +99,25 @@ impl Case {
     }
 }
 
-fn of(w: &Window, id: DecisionId) -> &Decision {
+pub(super) fn of(w: &Window, id: DecisionId) -> &Decision {
     w.decisions.iter().find(|it| it.id == id).unwrap()
 }
 
-fn labels(it: &Decision) -> Vec<&str> {
+pub(super) fn labels(it: &Decision) -> Vec<&str> {
     it.choices.iter().map(|way| &*way.label).collect()
 }
 
-fn press(w: &Window, id: DecisionId, label: &str) -> Act {
+pub(super) fn press(w: &Window, id: DecisionId, label: &str) -> Act {
     let choice =
         labels(of(w, id)).iter().position(|it| *it == label).unwrap_or_else(|| panic!("no {label}: {:?}", of(w, id)));
     w.press(id, choice as u32)
 }
 
-fn is_done(w: &Window, id: DecisionId) -> bool {
+pub(super) fn is_done(w: &Window, id: DecisionId) -> bool {
     matches!(of(w, id).state, Decided::Chosen { .. }) && !of(w, id).busy
 }
 
-fn is_open(w: &Window, id: DecisionId) -> bool {
+pub(super) fn is_open(w: &Window, id: DecisionId) -> bool {
     of(w, id).state == Decided::Open && !of(w, id).busy
 }
 
@@ -392,6 +392,31 @@ async fn there_is_no_button_where_nova_could_not_put_it_back() {
     ] {
         let (_service, id, card) = case.stands(&mut w, at).await;
         assert_eq!((&labels(of(&w, card))[..], of(&w, card).replies), (all, replies), "{}", case.tools);
+        w.ok(Act::Server(DoServer::Drop { id })).await;
+        w.until("it is gone", |w| came(w, case.name).is_empty()).await;
+    }
+}
+
+/// The button was gone from one day to the next, and nobody could see why. What comes in goes on.
+#[tokio::test]
+async fn a_tool_that_wants_what_nova_does_not_know_says_so_at_each_service() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    for (mut case, news) in [(linear(), "issues"), (sentry(), "errors"), (notion(), "pages")] {
+        for it in case.tools.as_array_mut().unwrap().iter_mut().filter(|it| it["name"] == case.tool) {
+            it["inputSchema"]["properties"]["why"] = json!({"type": "string"});
+            it["inputSchema"]["required"].as_array_mut().unwrap().push("why".into());
+        }
+        let (_service, id, card) = case.stands(&mut w, at).await;
+        let went = |w: &Window, what: &str| {
+            w.servers[&id].brings.iter().find(|it| it.what == what).map(|it| (it.tool.clone(), it.went.clone()))
+        };
+        let wants = (Some(case.tool.to_owned()), Went::Wants(vec!["why".into()]));
+        w.until("it says what it wants", |w| went(w, "states").as_ref() == Some(&wants)).await;
+        assert_eq!(went(&w, news).unwrap().1, Went::Well, "{}", case.name);
+        assert!(!labels(of(&w, card)).iter().any(|it| [START, DONE_THERE, SOLVED, SETTLED].contains(it)));
         w.ok(Act::Server(DoServer::Drop { id })).await;
         w.until("it is gone", |w| came(w, case.name).is_empty()).await;
     }

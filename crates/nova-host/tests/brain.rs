@@ -227,7 +227,8 @@ async fn a_letter_that_is_cleared_is_read_in_the_mailbox_and_unread_again_when_t
     let (paper, plums) = (of("Paper"), of("Plums"));
     let clear = |talks: Vec<i64>| AskBrain::Do { talks, does: DoTalk::Done, how: How::default() };
     let until = async |read: &[usize]| {
-        for _ in 0..200 {
+        // It ends as soon as it is so. A busy machine took more than five seconds for the last step.
+        for _ in 0..1200 {
             if post.is_read() == read {
                 return;
             }
