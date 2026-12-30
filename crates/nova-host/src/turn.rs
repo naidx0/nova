@@ -1718,7 +1718,14 @@ impl Worker {
                 }
                 // What it left running is work, however long that takes.
                 () = sleep_until(until), if last.is_none() && live.left.is_none_or(|count| count == 0) => {
-                    if live.left.is_none() { self.let_go_and_say().await } else { self.let_go() }
+                    // On Windows all that it started ends with it, and nobody wants to find their server gone.
+                    if live.left.is_none() && cfg!(windows) {
+                        until = self.goes_if_free(&mut ran).await;
+                    } else if live.left.is_none() {
+                        self.let_go_and_say().await;
+                    } else {
+                        self.let_go();
+                    }
                 }
             }
         }
