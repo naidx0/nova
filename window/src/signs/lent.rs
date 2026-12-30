@@ -365,15 +365,16 @@ mod mac {
             }
             What::Sign(plays, ink) => {
                 let (inside, size, room) = around(it.at);
-                let (many, each) = plays.round();
+                let times = plays.times();
                 let of = (plays, ink, w, inside, size);
                 let at = made.iter().position(|it| it.0 == of).unwrap_or_else(|| {
-                    let still = |n| Still { wide: size[0], high: size[1], dots: plays.still(n, w, inside, size, ink) };
+                    let still =
+                        |t: &f64| Still { wide: size[0], high: size[1], dots: plays.still(*t, w, inside, size, ink) };
                     made.truncate(KEEPS - 1);
-                    made.insert(0, (of, (0..many).map(still).collect()));
+                    made.insert(0, (of, times[..times.len() - 1].iter().map(still).collect()));
                     0
                 });
-                player.turns(&made[at].1, each, room, began, it.light);
+                player.turns(&made[at].1, &times, room, began, it.light);
             }
         }
     }

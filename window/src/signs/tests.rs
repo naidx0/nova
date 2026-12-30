@@ -286,6 +286,53 @@ fn a_light_that_is_drawn_just_before_a_beat_runs_with_the_others() {
     assert!(names.iter().all(|&it| at(it) == at(names[0])), "{:?}", names.iter().map(|&it| at(it)).collect::<Vec<_>>());
 }
 
+/// The arithmetic is that of the drawing the owner chose from, and after a week it is still at the same place.
+#[test]
+fn the_comb_is_that_of_the_drawing() {
+    use super::cells::{comb, next_of_comb};
+    let near = |t: f64, i: usize, is: [f64; 5]| {
+        let (([x, y], half, light), turn) = comb(t)[i];
+        let far = [x, y, half, light, turn].iter().zip(is).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+        assert!(far < 1e-3, "cell {i} at {t}: {x} {y} {half} {light} {turn}, not {is:?}");
+    };
+    // At rest, in the middle of a step, and after it.
+    near(0.0, 0, [0.6675, 0.2099, 0.158, 0.5, 0.0]);
+    near(0.0, 6, [0.5, 0.5, 0.158, 1.0, 0.0]);
+    near(0.315, 0, [0.7511, 0.355, 0.158, 0.5, 0.5236]);
+    near(0.315, 6, [0.5, 0.5, 0.1027, 1.0, -0.5236]);
+    near(1.0, 0, [0.835, 0.5, 0.158, 0.5, 1.0472]);
+    near(1.0, 5, [0.6675, 0.2099, 0.158, 1.0, 1.0472]);
+    for t in [0.0, 0.2, 0.7] {
+        for ((a, _), (b, _)) in comb(t).into_iter().zip(comb(t + 9.0 * 67_200.0)) {
+            assert!((a.0[0] - b.0[0]).hypot(a.0[1] - b.0[1]) < 1e-6, "{a:?} {b:?}");
+        }
+    }
+    // On a screen of 60 and on one of 144 it has begun to move in the first picture of a step, and rests in the last.
+    for apart in [1.0 / 30.0, 1.0 / 36.0] {
+        let all: Vec<_> = std::iter::successors(Some(0.0), |at| Some(next_of_comb(*at, apart))).take(200).collect();
+        for two in all.windows(2) {
+            let same = comb(two[0]) == comb(two[1]);
+            assert!(!same, "{} and {} are the same picture", two[0], two[1]);
+        }
+    }
+}
+
+/// What the card of a Mac holds while it plays the Comb by itself. With a picture for each thirtieth of a second there were 270
+/// of them, and most were the same one.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_system_gets_one_picture_for_each_rest() {
+    let times = super::still::Plays::Ring.times();
+    let (from, held) = (std::time::Instant::now(), 32 * 32 * 4 * (times.len() - 1));
+    for t in &times[..times.len() - 1] {
+        std::hint::black_box(super::still::Plays::Ring.still(*t, 28.0, [2.0; 2], [32; 2], Rgba::WHITE));
+    }
+    println!("COMB {} pictures, {held} bytes, made in {:?}", times.len() - 1, from.elapsed());
+    assert_eq!(times.len() - 1, 115);
+    assert_eq!(times.windows(2).filter(|it| it[1] - it[0] > 0.8).count(), 6);
+    assert!(times.is_sorted() && times[0] == 0.0 && times[times.len() - 1] == 9.0);
+}
+
 /// So many of what one of them draws, each in its own row as in the list.
 fn sessions_at_work(many: usize, draws: impl Fn(&mut Document, NodeId)) -> Document {
     let mut doc = Document::new();
@@ -395,10 +442,13 @@ fn what_the_system_plays_looks_as_what_we_paint() {
                 Plays::Dots => super::writes(&mut doc, place),
             };
             doc.set_style(node, format!("display: block; width: {size}px; height: {size}px; color: rgb(90% 80% 70%)"));
-            let (many, each) = plays.round();
-            for n in (0..many).step_by((many / 6).max(1)) {
+            let times = plays.times();
+            let (many, round) = (times.len() - 1, times[times.len() - 1]);
+            // The Comb is painted for a moment a little later than its picture.
+            let early = if plays == Plays::Ring { super::cells::EARLY } else { 0.0 };
+            for &t in times[..many].iter().step_by((many / 7).max(1)) {
                 // The second round, after they have come into it.
-                doc.update((n + many) as f64 * each * 1000.0 + 0.01);
+                doc.update((t + round) * 1000.0 + 0.01 - early);
                 doc.mark_paint(node);
                 let ours = crate::tests::drawn(&mut doc, &gpu, &mut renderer);
                 let dots = f64::from(scale);
@@ -410,7 +460,7 @@ fn what_the_system_plays_looks_as_what_we_paint() {
                 let corner = at.map(|it| it.floor() - 1.0);
                 let size = f64::from(rect.w) * dots;
                 let wide = size as usize + 4;
-                let still = plays.still(n, size, [at[0] - corner[0], at[1] - corner[1]], [wide; 2], ink);
+                let still = plays.still(t, size, [at[0] - corner[0], at[1] - corner[1]], [wide; 2], ink);
                 let under = if ground == "#000" { 0.0 } else { 38.0 };
                 let (mut most, mut sum) = (0.0_f64, 0.0);
                 for (i, dot) in still.chunks(4).enumerate() {
@@ -422,7 +472,7 @@ fn what_the_system_plays_looks_as_what_we_paint() {
                 let usual = sum / (wide * wide) as f64;
                 assert!(
                     most <= 26.0 && usual <= 2.0,
-                    "{plays:?} {scale} {ground} {n}: {most} at most, {usual} usually"
+                    "{plays:?} {scale} {ground} {t}: {most} at most, {usual} usually"
                 );
             }
         }
@@ -1343,6 +1393,48 @@ fn film_of_what_works_with_less_motion() {
         for n in 0..144 {
             s.frame_at(from + f64::from(n) * 1000.0 / 30.0);
             s.picture(&folder.join(format!("{n:04}.png")));
+        }
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`: one step of the Comb in ten pictures, in each look: as it stands in the list of the window at a
+/// scale of 1 and of 2, and large beside one that waits and the cells of the talk, which stay as they were.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_comb() {
+    let mut s = Screen::new();
+    s.say("wait");
+    s.until("it works", |s| !s.all(".session.busy .glyph").is_empty() && !s.all(".talk-does .glyph").is_empty());
+    let mut large = None;
+    for look in ["night", "dusk", "ultra", "black"] {
+        assert!(s.window.nova.act(|d| d.set("frame", look)) || look == "night");
+        s.run(600.0);
+        for (name, wide, high, scale) in
+            [("list-1", 1200.0, 600.0, 1.0), ("list-2", 1200.0, 600.0, 2.0), ("large", 300.0, 60.0, 8.0)]
+        {
+            s.window.ui.set_viewport(wide, high, scale);
+            if name == "large" {
+                let doc = &mut s.window.ui;
+                let (body, all) = (doc.body(), doc.create(stencil_ui::Tag::Div));
+                doc.set_style(all, "position: fixed; inset: 0; z-index: 999; display: flex; align-items: center; justify-content: space-around; background: var(--page); color: var(--words2)");
+                doc.append(body, all);
+                super::ring(doc, all, false);
+                super::ring(doc, all, true);
+                for does in [Shape::Think, Shape::Read, Shape::Write, Shape::Run] {
+                    super::now(doc, all, does);
+                }
+                large = Some(all);
+            }
+            s.run(400.0);
+            // From the beginning of the next step.
+            let from = (s.now / 1500.0).ceil() * 1500.0;
+            for ms in [0.0, 100.0, 167.0, 233.0, 300.0, 367.0, 433.0, 500.0, 600.0, 1000.0] {
+                s.frame_at(from + ms);
+                s.shot(&format!("comb-{look}-{name}-{ms:04}"));
+            }
+            if let Some(all) = large.take() {
+                s.window.ui.remove(all);
+            }
         }
     }
 }

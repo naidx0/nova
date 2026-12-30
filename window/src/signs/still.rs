@@ -2,7 +2,7 @@
 
 use stencil_ui::color::Rgba;
 
-use super::cells::{self, STAYS, blunt};
+use super::cells::{self, STEP, blunt, next_of_comb};
 use super::gleam::HALF;
 use super::letters::Letters;
 use super::small::{Bit, dots};
@@ -21,31 +21,35 @@ pub enum Plays {
 const RATE: f64 = 30.0;
 
 impl Plays {
-    /// How many pictures until it is where it began, and how long each stays.
-    pub fn round(self) -> (usize, f64) {
+    /// When each of its pictures comes, in seconds, and last when it is where it began.
+    pub fn times(self) -> Vec<f64> {
         let seconds = match self {
-            Plays::Ring => return (6, STAYS / 1000.0),
+            // One picture lasts for each rest: 115 for a round, and not 270.
+            Plays::Ring => {
+                let turns = 6.0 * STEP;
+                let next = |at: &f64| Some(next_of_comb(*at, 1.0 / RATE)).filter(|it| *it < turns);
+                return std::iter::successors(Some(0.0), next).chain([turns]).collect();
+            }
             Plays::Cells(Shape::Think) => 0.9,
             Plays::Cells(Shape::Read) | Plays::Dots => 4.0 / 3.0,
             Plays::Cells(Shape::Write) => 2.0,
             // Two rounds, for a whole number of pictures.
             Plays::Cells(Shape::Run | Shape::Helpers) => 1.5,
         };
-        ((seconds * RATE).round() as usize, 1.0 / RATE)
+        (0..=(seconds * RATE).round() as usize).map(|n| n as f64 / RATE).collect()
     }
 
-    /// Picture `n` of it in a square of so many dots, `inside` of a whole number of them.
-    pub fn still(self, n: usize, size: f64, inside: [f64; 2], [wide, high]: [usize; 2], ink: Rgba) -> Vec<u8> {
-        let t = n as f64 / RATE;
-        let bits: Vec<Bit> = match self {
-            Plays::Cells(does) => cells::cells(does, t).into(),
-            Plays::Ring => cells::ring(n as i64).into(),
-            Plays::Dots => dots(t, 1.0).collect(),
+    /// How it looks at this second, in a square of so many dots, `inside` of a whole number of them.
+    pub fn still(self, t: f64, size: f64, inside: [f64; 2], [wide, high]: [usize; 2], ink: Rgba) -> Vec<u8> {
+        let bits: Vec<(Bit, f64)> = match self {
+            Plays::Cells(does) => cells::cells(does, t).map(|it| (it, 0.0)).into(),
+            Plays::Ring => cells::comb(t).into(),
+            Plays::Dots => dots(t, 1.0).map(|it| (it, 0.0)).collect(),
         };
         let mut all = vec![0.0; wide * high];
-        for ([x, y], half, light) in bits {
+        for (([x, y], half, light), turn) in bits {
             let (x, y, half) = (inside[0] + x * size, inside[1] + y * size, half * size);
-            let edge = matches!(self, Plays::Cells(_)).then(|| blunt([x, y], half));
+            let edge = (self != Plays::Dots).then(|| blunt([x, y], half, turn));
             let near = |at: f64, most: usize| {
                 let [from, to] = [at - half - 1.0, at + half + 1.0].map(|it| it.clamp(0.0, most as f64) as usize);
                 from..(to + 1).min(most)
@@ -99,7 +103,7 @@ pub fn whole(at: f64) -> f64 {
 /// light. `size`, `inside` and the rest are those of `Plays::still`.
 pub fn lit(size: f64, inside: [f64; 2], [wide, high]: [usize; 2], drawing: &Letters) -> Vec<u8> {
     let (middle, half) = (inside.map(|it| it + size / 2.0), HALF * size);
-    let edge = blunt(middle, half);
+    let edge = blunt(middle, half, 0.0);
     let of = &drawing.still;
     let covered = |column: usize, row: usize| {
         let [x, y] = [column as f64 - whole(inside[0]) - drawing.at[0], row as f64 - whole(inside[1]) - drawing.at[1]];
