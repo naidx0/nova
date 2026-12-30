@@ -84,6 +84,9 @@ pub enum Order {
     Settles(tokio::sync::oneshot::Sender<()>),
     /// A newer program is to take the place of its own. When nothing works in that it lets go of it, and then says so.
     Goes(tokio::sync::oneshot::Sender<bool>),
+    /// Another account takes the place of the only one of this agent. No program of it has the next message, whatever runs on
+    /// in it.
+    SignedOut(String),
     /// The thread is gone.
     Leave,
 }
@@ -1015,6 +1018,7 @@ impl Worker {
                         return Ok(());
                     }
                     Some(Order::Disallow) => self.live.iter_mut().for_each(|live| live.outdated = true),
+                    Some(Order::SignedOut(agent)) => self.signed_out(&agent),
                     Some(Order::Goes(done)) => _ = done.send(false),
                     Some(_) if !self.host.goal_is_due(thing) => return Ok(()),
                     Some(_) => {}
@@ -1067,6 +1071,11 @@ impl Worker {
             self.lost(&gone);
         }
         Some(gone.session)
+    }
+
+    fn signed_out(&mut self, agent: &str) {
+        let all = self.live.iter_mut().chain(&mut self.aside);
+        all.filter(|live| live.agent == agent).for_each(|live| live.outdated = true);
     }
 
     /// The thread is gone, and so is all that anybody started in it.
@@ -1473,6 +1482,17 @@ impl Worker {
                         }
                         let _ = done.send(goes);
                     }
+                    // One that rests could write the old sign-in back over the new one.
+                    Some(Order::SignedOut(agent)) => {
+                        let goes = live.agent == agent && last.is_none() && match live.left {
+                            Some(left) => left == 0,
+                            None => !host.goes_on(thing).await,
+                        };
+                        self.signed_out(&agent);
+                        if goes && let Some(session) = self.lets_go() {
+                            session.ends().await;
+                        }
+                    }
                     // What it left running goes on.
                     Some(Order::Disallow) if live.left != Some(0) => live.outdated = true,
                     Some(Order::Settles(done)) => {
@@ -1876,6 +1896,7 @@ impl Worker {
                         }
                         Some(Order::NotSoon | Order::Goes(_)) if soon.is_some() => return Started::Leave,
                         Some(Order::Goes(done)) => _ = done.send(false),
+                        Some(Order::SignedOut(agent)) => self.signed_out(&agent),
                         Some(Order::Steer(it)) => self.comes_early(it),
                         // It goes first, also when this start is let go.
                         Some(Order::Now(it)) => {
@@ -2413,6 +2434,7 @@ impl Worker {
                 Next::Order(Order::Soon(_) | Order::NotSoon | Order::Settles(_)) => {}
                 Next::Order(Order::Disallow) => self.live.iter_mut().for_each(|live| live.outdated = true),
                 Next::Order(Order::Goes(done)) => _ = done.send(false),
+                Next::Order(Order::SignedOut(agent)) => self.signed_out(&agent),
                 Next::Order(Order::End) => {
                     t.stopped.get_or_insert_with(now);
                     self.let_go();

@@ -209,12 +209,22 @@ fn of_an_account(it: Fails) -> &'static str {
     if it == Fails::Locked { "It may not write its files" } else { it.says() }
 }
 
-/// Its own words say that something went wrong.
+/// Its own words say that something went wrong. Nobody hears with which number a command in a terminal ended.
 pub fn went_wrong(said: &[String]) -> bool {
-    Fails::of(said).is_some()
+    let fails = ["error", "failed", "failure", "could not", "couldn't", "unable to", "not found", "not recognized"];
+    let is = |line: &String| fails.iter().any(|it| line.to_lowercase().contains(it));
+    Fails::of(said).is_some() || said.iter().any(is)
+}
+
+/// The engine did not type the command that signs out: somebody began to work with the account.
+pub fn is_kept(said: &[String]) -> bool {
+    said.iter().any(|it| it == nova_model::KEEPS_ACCOUNT)
 }
 
 pub fn did_not_sign_out(name: &str, said: &[String]) -> String {
+    if is_kept(said) {
+        return format!("{name} did not sign out. {}", nova_model::KEEPS_ACCOUNT.trim_end_matches('.'));
+    }
     let why = Fails::of(said).map_or(String::new(), |it| format!(". {}", of_an_account(it)));
     format!("{name} did not sign out{why}")
 }

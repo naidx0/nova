@@ -43,6 +43,11 @@ impl Host {
         self.write(Keep::Soon, |w| w.kept(SAID, health::key(SAID, agent))).ok().flatten()
     }
 
+    /// The person signed out here, and nobody is said to be in since.
+    pub(crate) fn is_out(self: &Arc<Self>, agent: &str) -> bool {
+        self.said(agent).is_some_and(|it| it.out)
+    }
+
     /// The program itself says that somebody is there, so that the person signed out before counts no more.
     fn is_in_again(self: &Arc<Self>, agent: &str) {
         if self.said(agent).is_some_and(|it| it.out) {
@@ -77,7 +82,7 @@ impl Host {
     pub(crate) async fn with_said(
         self: &Arc<Self>,
         agent: &dyn Agent,
-        info: AgentInfo,
+        mut info: AgentInfo,
         by: By,
         began: u64,
     ) -> AgentInfo {
@@ -86,6 +91,12 @@ impl Host {
         let (name, Some(version)) = (agent.name(), version) else { return info };
         if info.signed_in == Some(true) && self.core().programs == began {
             self.is_in_again(name);
+        }
+        // It can work without a sign-in, and its last talk was good.
+        let last = || self.said(name).is_some_and(|it| !it.out && it.signed_in && it.version == version);
+        let doubted = info.signed_in == Some(false) && agent.works_without() && last();
+        if doubted {
+            info.signed_in = None;
         }
         if info.signed_in == Some(false) || info.says_who && info.signed_in.is_some() {
             return info;
@@ -98,7 +109,7 @@ impl Host {
         }
         let new = known.as_ref().is_none_or(|it| it.version != version);
         let opens = match by {
-            By::Person => new || was != Some(true),
+            By::Person => new || doubted || was != Some(true),
             _ => new && was.or(info.signed_in) == Some(true) && !lock(&self.mute).contains(name),
         };
         let said = if opens { self.says_in_a_talk(agent, env::temp_dir(), false).await } else { None };

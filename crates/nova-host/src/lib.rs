@@ -1260,11 +1260,13 @@ impl Host {
     /// Somebody writes in a tab of this window that has no thread yet, or nobody does any more.
     fn soon(self: &Arc<Self>, window: u64, soon: Option<Soon>) {
         let Some(soon) = soon else { return self.core().not_soon(window) };
+        // Between the old account and the new one a program would begin with neither.
+        let out = self.is_out(&soon.pick.agent);
         let core = &mut *self.core();
         let unseen = |a: &Arc<dyn Agent>| a.name() == soon.pick.agent && a.waits_unseen() && a.hears_anew();
         // Its message can have been quicker.
         let new = matches!(core.store.write(Keep::Soon, |w| w.thing(soon.thing)), Ok((None, _)));
-        let begins = new && self.agents.iter().any(unseen);
+        let begins = new && !out && self.agents.iter().any(unseen);
         let other = |(at, it): &&(u64, Soon)| if begins { it.thing != soon.thing } else { *at == window };
         if let Some(window) = core.soon.as_ref().filter(other).map(|(at, _)| *at) {
             core.not_soon(window);

@@ -49,6 +49,9 @@ impl Accounts {
     }
 }
 
+/// Why the only account of an agent stays where it is.
+pub const KEEPS_ACCOUNT: &str = "A session works with this account. Stop it, or wait until it is done.";
+
 /// `agent` is what `Pick::agent` holds, `account` the id. Only the owner does any of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

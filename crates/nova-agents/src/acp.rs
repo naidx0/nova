@@ -152,6 +152,11 @@ impl Agent for Acp {
         Help { sign_in: Some(typed(login)), sign_out: logout.map(typed), ..Help::default() }
     }
 
+    /// Through Google Cloud, which its page also lets one choose in its settings: https://antigravity.google/docs/install.
+    fn works_without(&self) -> bool {
+        self.name == "antigravity"
+    }
+
     fn plan(&self) -> Later<'_, Option<Used>> {
         Box::pin(async {
             if self.name == "devin" {

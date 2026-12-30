@@ -835,6 +835,9 @@ impl Terminal {
                 false => self.is(Does::Goes),
             };
         }
+        if self.host.upgrade().is_some_and(|host| host.signs_out_at_work(&it.command)) {
+            return self.refuses(nova_model::KEEPS_ACCOUNT);
+        }
         // First into the file: an engine that ends now must not type it once more.
         self.ran = Some(it.id);
         self.save();
@@ -843,6 +846,16 @@ impl Terminal {
         self.looks.wakes(it.since);
         live.give([it.command.as_bytes(), b"\r", &std::mem::take(&mut it.held)].concat());
         self.is(Does::Goes);
+    }
+
+    /// What waits is not typed. Whoever asked hears why in the place of its last lines.
+    fn refuses(&mut self, why: &str) {
+        let Some(mut it) = self.runs.take() else { return };
+        if let Some(live) = self.live.as_ref().filter(|_| !it.held.is_empty()) {
+            live.give(std::mem::take(&mut it.held));
+        }
+        self.tells(&it.to, it.id, Does::Over, vec![why.into()]);
+        self.next_one();
     }
 
     /// Whether the command that Nova typed asks something, or is over. Looks again until it is.
@@ -885,6 +898,10 @@ impl Terminal {
 
     fn is_over(&mut self) {
         self.is(Does::Over);
+        self.next_one();
+    }
+
+    fn next_one(&mut self) {
         if let Some(mut next) = self.after.pop_front() {
             next.since = Instant::now();
             self.runs = Some(next);

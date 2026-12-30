@@ -348,6 +348,10 @@ impl Agent for MadeUp {
         made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["waits_unseen"] == true)
     }
 
+    fn works_without(&self) -> bool {
+        self.talks().is_some_and(|it| it["status"].is_boolean())
+    }
+
     /// What it calls its plan. While a file `counts` is there it still counts.
     fn plan(&self) -> Later<'_, Option<nova_model::health::Used>> {
         Box::pin(async {

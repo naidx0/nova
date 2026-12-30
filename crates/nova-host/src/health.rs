@@ -536,11 +536,18 @@ impl Host {
 
     async fn ask_plan(self: Arc<Self>, key: String) {
         let Some(agent) = self.agent_of(&key) else { return };
+        let programs = self.core().programs;
         if let Some(mut said) = self.asking(&*agent, agent.plan()).await {
             for it in &mut said.others {
                 it.whose = self.whose(it).await;
             }
-            self.core().plan(Used { agent: key, at: now(), ..said });
+            let mut core = self.core();
+            // It can be about the account before. Whoever asks next need not wait.
+            if core.programs != programs {
+                core.plans_asked.remove(&key);
+                return;
+            }
+            core.plan(Used { agent: key, at: now(), ..said });
         }
     }
 

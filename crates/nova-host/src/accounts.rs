@@ -8,8 +8,8 @@ use crate::{Host, decisions::clean, tools::refuse};
 use nova_agents::{Agent, Key};
 use nova_model::health::Who;
 use nova_model::{
-    ACCOUNT_LETTERS, Account, Accounts, AgentInfo, Body, DoAccount, Item, Kind, NoCode, Pick, ThingId, account_folder,
-    account_key, gone, of_account, unnamed,
+    ACCOUNT_LETTERS, Account, Accounts, AgentInfo, Body, DoAccount, Item, KEEPS_ACCOUNT, Kind, NoCode, Pick, Stage,
+    Thing, ThingId, account_folder, account_key, gone, of_account, unnamed,
 };
 use nova_store::{Keep, Result, Write};
 use serde::{Deserialize, Serialize};
@@ -125,6 +125,12 @@ fn at_work(w: &Write, agent: &str) -> Result<bool> {
     if w.running_with(agent)? {
         return Ok(true);
     }
+    // Between two turns of a goal Nova runs its command, and nobody is busy.
+    let goes_on = |it: &Thing| it.goal.as_ref().is_some_and(|goal| goal.is == Stage::Works);
+    let its = |it: Thing| if let Kind::Thread { pick } = it.kind { pick } else { None };
+    if w.copied()?.into_iter().filter(goes_on).filter_map(its).any(|it| it.agent == agent) {
+        return Ok(true);
+    }
     for id in w.busy()? {
         let Some(it) = w.thing(id)?.filter(|it| it.busy() || it.background.is_some()) else { continue };
         let chosen = if let Kind::Thread { pick } = &it.kind { pick.clone() } else { None };
@@ -152,7 +158,7 @@ pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
     | DoAccount::Remove { agent, account }) = it
     else {
         if at_work(w, it.agent())? {
-            return refuse(NoCode::Late, "A session works with this account. Stop it, or wait until it is done.");
+            return refuse(NoCode::Late, KEEPS_ACCOUNT);
         }
         crate::said::is_out(w, it.agent())?;
         return Ok(None);
@@ -423,6 +429,13 @@ impl Host {
         AgentInfo { accounts: Some(accounts), ..is }
     }
 
+    /// The sign-out that Nova is about to type would take the account away from who began to work since the engine said yes.
+    pub fn signs_out_at_work(self: &Arc<Self>, command: &str) -> bool {
+        let its = |it: &&Arc<dyn Agent>| it.help().sign_out.is_some_and(|it| it == command);
+        let Some(agent) = self.agents.iter().find(its).map(|it| it.name()) else { return false };
+        self.is_out(agent) && self.write(Keep::Soon, |w| at_work(w, agent)).unwrap_or(false)
+    }
+
     /// Its folder is there before its sign-in begins, and who there is, is looked at anew.
     pub fn account_done(self: &Arc<Self>, core: &mut crate::Core, it: &DoAccount) {
         if let DoAccount::New { agent, account } = it {
@@ -436,15 +449,16 @@ impl Host {
         if let DoAccount::SignsOut { agent } = it {
             core.forget_plan(agent);
             core.plans_asked.remove(agent);
-            // One that rests still has the old sign-in, and could write it back over the new one. What works is not stopped.
-            let is = |w: &Write, id: ThingId| -> Result<bool> {
-                Ok(w.turn(id)?.is_none() && w.talk(id, agent)? != (None, 0))
-            };
             let all: Vec<_> = core.workers.keys().copied().collect();
             for id in all {
-                if core.store.write(Keep::Soon, |w| is(w, id)).is_ok_and(|(is, _)| is) {
-                    self.order(core, id, crate::turn::Order::Goes(oneshot::channel().0));
+                let spoke = core.store.write(Keep::Soon, |w| Ok(w.talk(id, agent)? != (None, 0)));
+                if spoke.is_ok_and(|(is, _)| is) {
+                    self.order(core, id, crate::turn::Order::SignedOut(agent.clone()));
                 }
+            }
+            // One that waits in a new tab has no talk yet.
+            if let Some(window) = core.soon.as_ref().filter(|(_, it)| it.pick.agent == *agent).map(|it| it.0) {
+                core.not_soon(window);
             }
         }
         // A look that has begun is about the one before.
