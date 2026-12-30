@@ -407,7 +407,7 @@ impl Entry<'_> {
             <input id={id} class="types centre-entry" type={if secret { "password" } else { "text" }} autocomplete="off" placeholder={name} aria-label={name}
                 on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| if let Some(types) = types { types(n, &text) })}
                 // With nothing to leave, Escape is for what is around it.
-                on:keydown={move |doc: &mut Document, ev: &mut Event| if leave.is_some() || ev.key != Some(Key::Escape) {
+                on:keydown={move |doc: &mut Document, ev: &mut Event| if !super::fills(ev) && (leave.is_some() || ev.key != Some(Key::Escape)) {
                     let enter = Rc::clone(&enter);
                     ends(doc, ev, move |n, text| match (text, leave) {
                         (Some(text), _) => enter(n, &text),

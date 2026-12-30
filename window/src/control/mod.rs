@@ -700,6 +700,12 @@ pub fn reads(nova: &mut Nova, of: About) {
     inbox::opens(nova, of, View::Control);
 }
 
+/// The key that lets a pane fill the room, and at the side of a session the Inbox is one. So it is no Enter here: it opens
+/// nothing, and sends nothing that one still writes.
+fn fills(ev: &Event) -> bool {
+    ev.key == Some(Key::Enter) && ev.mods.primary && ev.mods.shift
+}
+
 /// A key that nothing in the page took. True when it was for this page.
 pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
     let set = doc.top_layer().and_then(|it| settings_in(doc, it));
@@ -736,7 +742,8 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         }
         return true;
     }
-    if ev.mods.primary && ev.key == Some(Key::Enter) && doc.top_layer().is_none() && !writes && here(".mail-one") {
+    let opens = ev.mods.primary && ev.key == Some(Key::Enter) && !fills(ev);
+    if opens && doc.top_layer().is_none() && !writes && here(".mail-one") {
         ev.prevent();
         if !held {
             hand(doc, |n| {

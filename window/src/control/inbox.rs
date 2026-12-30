@@ -398,6 +398,7 @@ fn editor(doc: &mut Document, at: NodeId, nova: &Nova, begins: &str, id: Decisio
                     // The one that led here may still be held.
                     let same = || !crate::keys::is_held(doc) && as_it_is.as_ref().is_some_and(|it| doc.focused().is_some_and(|at| doc.input_value(at) == it));
                     match ev.key {
+                        _ if super::fills(ev) => return,
                         Some(Key::Enter) if ev.mods.primary || !ev.mods.shift && same() => hand(doc, send),
                         Some(Key::Escape) => hand(doc, leave),
                         _ => return,
