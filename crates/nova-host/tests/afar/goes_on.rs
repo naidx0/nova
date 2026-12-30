@@ -489,3 +489,48 @@ async fn it_is_said_before_the_press_where_the_project_is_not_the_same() {
     };
     timeout(LONG_ENOUGH, is_away).await.expect("Desk is away");
 }
+
+/// What the stopped one had read stays, too. Its computer says it only with the end of the turn, so after somebody else took
+/// over, and it still goes to the session that asked.
+#[tokio::test]
+async fn the_pages_behind_the_finished_parts_stay() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    let read = tool("read", json!({"what": "https://harbour.example/ferry"}));
+    let words = [&*read, "say One costs 1 euro", "plan +One, Two", "hold"].join("\n");
+    asks(&mut near, it.boss, &starts("Ferry", &words)).await;
+    let old = helper(&mut far, it.boss, "Ferry").await.id;
+    let page = |s: &Seat| rows(s).into_values().find(|it| matches!(it.kind, Kind::Page { .. })).map(|it| it.id);
+    until(&mut far, "its page", |s| page(s).is_some()).await;
+    far.up(&Up::Pages(vec![page(&far).unwrap()]));
+    let shows = async {
+        loop {
+            if let Down::Page(ask) = far.hear().await.unwrap() {
+                let (address, text) = ("https://harbour.example/ferry".to_owned(), "One costs 1 euro.".to_owned());
+                let seen = nova_model::sources::Seen { address, title: "The ferry".into(), ..Default::default() };
+                let answer = PageAnswer { ok: true, text, read: vec![seen], ..PageAnswer::default() };
+                far.up(&Up::Paged { id: ask.id, answer });
+            }
+            if rows(&far)[&old].relay.done == 1 {
+                break;
+            }
+        }
+    };
+    timeout(LONG_ENOUGH, shows).await.expect("the first part is done");
+    until_row(&mut near, old, "one is done", |it| it.relay.done == 1).await;
+    let new = ThingId::new();
+    near.does(Act::GoOn { thing: old, new, on: None }).await;
+    until_row(&mut near, new, "both are done", |it| it.relay.done == 2 && !it.busy()).await;
+    until_row(&mut far, old, "it is stopped there", |it| !it.busy()).await;
+    quiet(&mut near).await;
+
+    asks(&mut near, it.boss, "say One costs 1 euro [s\nmore 1].").await;
+    let named = |s: &Seat| {
+        let ends = s.items().into_iter().filter(|item| item.thing == it.boss);
+        let reads = ends.filter_map(|it| if let Body::Ended(end) = it.body { end.read } else { None });
+        let pages = reads.flat_map(|it| it.pages).map(|it| (it.n, it.address, it.on));
+        pages.collect::<Vec<_>>()
+    };
+    let is = (1, "https://harbour.example/ferry".to_owned(), Some("Desk".to_owned()));
+    until(&mut near, "the page of the stopped one", |s| named(s).contains(&is)).await;
+}
