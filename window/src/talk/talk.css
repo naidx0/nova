@@ -474,14 +474,8 @@
 
 /* The box floats over the end of its talk. Its 16 and the 12 before its words are the 28 of a row of the talk. */
 .dock { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--fades) 16px 16px; pointer-events: none; }
-/* It fades beside the box and is gone where the box ends, 36 above the foot. The box has a ground of its own: words that one
-   reads never stand over other words. */
-.dock::before { content: ""; position: absolute; inset: auto 0 0; height: 84px; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 18px, color-mix(in srgb, var(--page) 80%, transparent) 34px, var(--page) 48px); }
-/* What has no ground of its own over the box, the line of what goes on and what Nova asks, stands on that, too. */
-.dock:is(:has(.talk-now:not(.only-signs)):not(:has(.over-view.open)), :has(.looks-now))::before, .messenger .dock:has(.question)::before { inset: 0; height: auto; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 10px, color-mix(in srgb, var(--page) 80%, transparent) 18px, var(--page) 24px); }
-.dock:has(.talk-now)::before { transition: height var(--unrolls) var(--lands); }
-/* Without the glass that rolls up over the line. */
-.dock:has(.talk-now:not(.only-signs)):not(:has(.over-view.open)):not(:has(.question, .looks-now))::before { top: auto; height: var(--line-high, 84px); }
+/* Stop behind the box. Allow 36px for the footer and 4px where pictures meet the round corners. */
+.talk:has(.foot-under-box) .talk-scroll { clip-path: inset(0 0 40px); }
 /* A page sign needs contrast only where it stands. The words beside it still belong to the talk. */
 .dock-in:has(.only-signs):not(:has(.over-view.open)) .box-above { pointer-events: none; }
 .over-view:not(.open) + .only-signs .over-signs { pointer-events: auto; position: relative; }
@@ -490,7 +484,7 @@
 .dock-in { position: relative; max-width: var(--measure); margin: 0 auto; pointer-events: auto; }
 /* A new tab hangs from its heading, so what comes below the box moves nothing. The head of the pane is 44. */
 .fresh .dock { --measure: 592px; --over: max(12px, 50% - var(--new-over, 230px)); top: 0; padding-top: 0; padding-bottom: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; scroll-padding: calc(var(--covers, 100px) + 28px) 0 28px; pointer-events: auto; }
-.fresh .dock::before { position: static; display: block; height: var(--over); background: none; }
+.fresh .dock::before { content: ""; position: static; display: block; height: var(--over); background: none; }
 /* It goes as far as the box needs to come to the upper edge, where it stays. */
 .fresh .dock-in { min-height: calc(100% - var(--over) + var(--further, 0px)); }
 .fresh .box { position: sticky; z-index: 2; top: 12px; }
@@ -780,7 +774,11 @@
 .looks-when { flex: none; font: var(--second); color: var(--words3); }
 .looks-tell { flex: 0 1 auto; min-width: 0; }
 /* The faintest ink in the box must hold over a white picture. */
-.box { --words3: var(--gauge); position: relative; border-radius: var(--r-box); background: var(--box-ground); box-shadow: var(--rim); }
+/* No outline or shadow. Systems without clear glass keep the solid tone. */
+.box.glass { position: relative; border-radius: var(--r-box); box-shadow: none; --words2: var(--on-glass); }
+:root:not(.clear) .box.glass { background: var(--box-ground); backdrop-filter: none; --words3: var(--gauge); }
+.talk-now.glass { --calm: var(--on-glass); --words2: var(--on-glass); border-radius: var(--r-row); box-shadow: none; }
+.talk-now.glass.only-signs, .over-view.open + .talk-now.glass { background: none; backdrop-filter: none; }
 .field { --least: var(--lines, 52px); display: block; width: 100%; min-height: var(--least); max-height: 232px; padding: 12px 12px 4px; field-sizing: content; font: var(--typed); color: var(--words); caret-color: var(--words); overflow-y: auto; }
 .field::placeholder { color: var(--words3); }
 /* What Tab would write. It lies over the field, so that nothing makes room for it, and stands still: one types too often. */
@@ -884,6 +882,7 @@ a.named:hover { background: var(--pressed); }
 .edge-little .edge-used { width: 0; }
 /* Somebody else works here now and has not said its number yet. */
 .edge-quiet i:not(.edge-light) { opacity: 0.5; }
+.edge-little { opacity: 0; }
 .edge-little .edge-free { left: 0; }
 .edge-shortens { top: -2px; left: calc(var(--at) * 100%); width: 1px; height: 6px; background: var(--gauge-line); }
 /* A white light runs over all of it and then rests, and while it rests nothing is drawn. It begins and ends beside the line,
@@ -1186,7 +1185,7 @@ a.named:hover { background: var(--pressed); }
 .talk-on-glass .talk-row { padding-left: 24px; padding-right: 24px; }
 .talk-on-glass .talk-scroll {
   --ends: calc(100% - var(--air, 106px) - var(--room, 0px));
-  mask-image: linear-gradient(to bottom, transparent, #000 var(--gone, 0px), #000 var(--ends), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--gone, 0px), #000 100%);
 }
 /* Something without a ground stands over the box: the talk ends before that. */
 .talk-on-glass .talk-ends .talk-scroll { mask-image: linear-gradient(to bottom, transparent, #000 var(--gone, 0px), #000 calc(var(--ends) - 12px), transparent var(--ends)); }
@@ -1222,7 +1221,7 @@ a.named:hover { background: var(--pressed); }
 .messenger .talk-row:has(> .made-routine) + .talk-row:is(.row-answer, .row-work) { padding-top: 8px; }
 .over .talk-on-glass .question-in > * { margin: 0; }
 .over .talk-on-glass :is(.question-words, .question-answers) { padding-left: 0; padding-right: 0; }
-.over .talk-on-glass .box { background: var(--box-small); }
+:root:not(.clear) .over .talk-on-glass .box { background: var(--box-small); }
 .folded .talk-scroll, .folded .question-place, .folded .to-end { display: none; }
 .talk-on-glass .asked { background: rgb(255 255 255 / 6%); }
 .messenger .asked .needs { display: none; }
