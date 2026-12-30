@@ -851,3 +851,26 @@ mod profiles {
         assert_eq!(page.storage_back(), None);
     }
 }
+
+#[cfg(test)]
+mod starts {
+    use super::*;
+
+    #[test]
+    fn the_first_engine_waits_for_the_sign_ins_and_one_beside_it_does_not() {
+        let data = tempfile::tempdir().expect("a folder");
+        let network = data.path().join("EBWebView").join("WV2Profile_mine").join("Network");
+        std::fs::create_dir_all(&network).expect("a profile");
+        let hold = std::fs::OpenOptions::new().create(true).append(true).share_mode(0).open(network.join("Cookies"));
+        let _held = hold.expect("the sign-ins");
+        let window = || Pages::new(0, data.path(), Rc::new(|_, _| {}), |_| false).expect("message window");
+        let first = window();
+        first.0.start_engine();
+        assert!(first.0.waits.get().is_some());
+        // Another window of this program has the engine that holds them.
+        let _runs = Runs::new();
+        let beside = window();
+        beside.0.start_engine();
+        assert!(beside.0.waits.get().is_none());
+    }
+}
