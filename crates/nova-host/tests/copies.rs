@@ -722,3 +722,30 @@ async fn an_existing_worktree_that_disappeared_says_so() {
     let log = told(&shop.room.path().join("nova"));
     assert!(log.iter().any(|line| line.starts_with("tool start refused") && line.contains("gone")), "{log:?}");
 }
+
+#[tokio::test]
+async fn gate_a_worktree_that_goes_later_says_so_to_whoever_writes_there() {
+    let mut shop = Shop::open().await;
+    let folder = worktree(&shop);
+    let home = shop.home;
+    shop.w.say(home, &tool("start", json!({"name":"Writer", "words":"say ready", "folder":folder}))).await;
+    let writer = shop.named("Writer").await;
+    shop.w.ended(writer, 1).await;
+    shop.w.until("home rests", |w| !w.busy(home)).await;
+    shop.git(&["worktree", "remove", "--force", folder.to_str().unwrap()]);
+    shop.w.look_at(writer).await;
+    shop.w.say(writer, "say again").await;
+    shop.w.wait(6000).await;
+    let it = shop.w.thing(writer);
+    println!(
+        "ROW mark {:?} line {:?}; notes {:?}; ends {:?}",
+        it.mark,
+        it.line,
+        shop.w.notes(writer),
+        shop.w.ends(writer)
+    );
+    for it in shop.w.all(writer) {
+        println!("  {:?}", it.body);
+    }
+    assert!(!shop.w.busy(writer), "it hangs");
+}

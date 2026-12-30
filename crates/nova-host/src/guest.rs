@@ -339,6 +339,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gate_a_guest_never_sees_the_commands_a_session_waits_for() {
+        let thing = ThingId::new();
+        let grant = Grant {
+            thing,
+            space: None,
+            name: String::new(),
+            may: nova_model::rooms::May::Read,
+            see: See::FromNow,
+            after: 1,
+            made: 0,
+            came: Some(0),
+        };
+        let mut guest = Guest {
+            id: PersonId::new(),
+            grant,
+            owner: Person { id: PersonId::new(), name: String::new() },
+            named: HashSet::new(),
+            leaves: false,
+            terminals: vec![],
+            gone: vec![],
+            closed: vec![],
+            rev: 0,
+            shut: Shut::default(),
+        };
+        let row = Thing {
+            mark: Mark::Fresh,
+            commands: vec!["deploy --to private-host".into()],
+            ..Thing::new(thing, WorkspaceId::new(), Kind::Thread { pick: None }, String::new(), 0)
+        };
+        let (_, rows) = guest.rows(&[Row::Thing(row)]);
+        let seen = rows.iter().find_map(|row| if let Row::Thing(t) = row { Some(t.commands.clone()) } else { None });
+        assert_eq!(seen, Some(vec![]), "what ran before the invitation is the owner's");
+    }
+
+    #[test]
     fn guest_sees_the_command_but_not_live_output_or_background_names() {
         use nova_model::{Background, Call, CallState, Tool, rooms::May};
         let thing = ThingId::new();
