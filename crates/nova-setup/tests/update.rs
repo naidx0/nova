@@ -552,16 +552,16 @@ impl Try {
         fs::create_dir(&none).unwrap();
         let new = made::folder(&at, &after());
         let whole = made::whole(&new.join(PROGRAM));
-        let one = |name: &str, from: Option<String>, bytes: Vec<u8>| {
+        let one = |name: &str, from: Option<serde_json::Value>, bytes: Vec<u8>| {
             fs::write(t.files.join(name), &bytes).unwrap();
             serde_json::json!({"system": SYSTEM, "name": name, "size": bytes.len(), "sha256": hex(&Sha256::digest(&bytes)),
                 "whole": whole, "from": from})
         };
         let patch = |from| made::small(from, &new, &t._temp.path().join("patch"));
-        let mut small = vec![
-            one(PACKED, None, patch(&none)),
-            one(CHANGED, Some(id.to_string()), patch(t.home.program(id).parent().unwrap())),
-        ];
+        // As whoever publishes has it: the program and nothing else. Beside the installed one lie other files.
+        let old = made::folder(&t._temp.path().join("old"), &before());
+        let from = serde_json::json!({"version": id.to_string(), "whole": made::whole(&old.join(PROGRAM))});
+        let mut small = vec![one(PACKED, None, patch(&none)), one(CHANGED, Some(from), patch(&old))];
         change(&t, &mut small);
         t.signs(&raw, &serde_json::json!(small));
         t
@@ -640,7 +640,7 @@ fn only_what_changed_comes_when_the_list_has_it_for_the_version_that_is_here() {
 #[test]
 fn who_has_another_version_gets_all_of_it_packed() {
     for other in ["0.1.9-01020304", "0.2.0-01020304"] {
-        let t = Try::small(|_, small| small[1]["from"] = other.into());
+        let t = Try::small(|_, small| small[1]["from"]["version"] = other.into());
         let line = Line::new(&[]);
         assert_eq!(t.source.look(&t.home, &|url, part| line.get(url, part), &|_| ()), Ok(Some(Version(0, 3, 0))));
         assert_eq!(t.asked_for(), [PACKED], "{other}");
@@ -672,7 +672,7 @@ fn when_a_small_file_fails_the_next_larger_one_brings_the_new_version() {
         small["sha256"] = hex(&Sha256::digest(bytes)).into();
     }
     #[allow(clippy::type_complexity)]
-    let all: [(&str, &[(&str, u64)], Breaks, &[&str]); 10] = [
+    let all: [(&str, &[(&str, u64)], Breaks, &[&str]); 9] = [
         ("no patch lies there", &[], &|t, _| goes(t, CHANGED), &[CHANGED, PACKED]),
         (
             "no small file lies there",
@@ -696,17 +696,6 @@ fn when_a_small_file_fails_the_next_larger_one_brings_the_new_version() {
             },
             &[CHANGED, PACKED],
         ),
-        (
-            "what is here is no longer what was installed",
-            &[],
-            &|t, _| {
-                let file = inside(&t.home.program(t.home.now().unwrap().now.unwrap()));
-                let mut bytes = fs::read(&file).unwrap();
-                bytes[1_000_000] ^= 1;
-                fs::write(file, bytes).unwrap();
-            },
-            &[CHANGED, PACKED],
-        ),
         ("a name that is an address", &[], &|_, small| small[1]["name"] = "../patch".into(), &[PACKED]),
     ];
     for (why, cuts, breaks, wants) in all {
@@ -720,6 +709,63 @@ fn when_a_small_file_fails_the_next_larger_one_brings_the_new_version() {
         assert!(waits.take().iter().sum::<u64>() <= 6, "{why}: a person waits for it");
         t.has_it(why);
     }
+}
+
+/// A helper that signs it again, a file put into the app: what changed since the version that was published makes nothing of that
+/// one, so nobody waits for it first.
+#[test]
+fn a_program_that_somebody_changed_takes_all_of_the_next_one_packed_at_once() {
+    let another = |program: PathBuf| {
+        let file = inside(&program);
+        let mut bytes = fs::read(&file).unwrap();
+        bytes[1_000_000] ^= 1;
+        fs::write(file, bytes).unwrap();
+    };
+    let beside = |program: PathBuf| fs::write(program.join("Contents/more"), "of somebody else").unwrap();
+    let all: &[(&str, &dyn Fn(PathBuf))] = &[("another byte", &another), ("one more file", &beside)];
+    // Only on a Mac is it a folder.
+    for (why, changes) in &all[..if cfg!(target_os = "macos") { 2 } else { 1 }] {
+        let t = Try::small(|t, _| changes(t.home.program(t.home.now().unwrap().now.unwrap())));
+        assert_eq!(t.look(), Ok(Some(Version(0, 3, 0))), "{why}");
+        assert_eq!(t.asked_for(), [PACKED], "{why}");
+        t.has_it(why);
+    }
+}
+
+/// What a start clears away: all that an update left behind when it broke off, but for the start of a file that goes on.
+#[test]
+fn what_broke_off_is_gone_after_the_next_start() {
+    let t = Try::small(|_, _| ());
+    let fetch = t.home.places.root.join("fetch");
+    let left = || {
+        let all = fs::read_dir(&fetch).map(|it| it.map(|it| it.unwrap().file_name().into_string().unwrap()).collect());
+        all.unwrap_or_else(|_| vec![])
+    };
+    let starts = || t.home.shown(&inside(&t.home.program(t.home.now().unwrap().now.unwrap()))).unwrap();
+    let line = Line::new(&[(CHANGED, 900)]);
+    assert!(matches!(t.source.look(&t.home, &|url, part| line.get(url, part), &|_| ()), Err(No::Away(_))));
+    let begun: Vec<String> = left();
+    assert_eq!(begun.len(), 1);
+    // It ended while it made the program.
+    let half = fetch.join(&begun[0]).with_extension("open");
+    fs::create_dir(&half).unwrap();
+    fs::write(half.join("half"), "of it").unwrap();
+    fs::write(t.home.places.root.join("versions/comes"), "half").unwrap();
+    starts();
+    assert_eq!(left(), begun, "only what goes on");
+    assert!(!t.home.places.root.join("versions/comes").exists());
+    // Nobody wants the rest of it.
+    t.home.look_or_not(false).unwrap();
+    starts();
+    assert_eq!(left(), [""; 0]);
+    t.home.look_or_not(true).unwrap();
+    // The person brought the new one by hand meanwhile.
+    let _ = t.source.look(&t.home, &|url, part| line.get(url, part), &|_| ());
+    assert_eq!(left().len(), 1);
+    let new = made::program(t._temp.path(), "by-hand", &after());
+    t.home.bring(&new, Version(0, 3, 0)).unwrap();
+    assert_eq!(t.look(), Ok(None));
+    assert_eq!(left(), [""; 0]);
 }
 
 /// A line that breaks says nothing against the small file: it goes on from the same byte, also an hour later.
