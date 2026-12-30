@@ -672,7 +672,7 @@ fn when_a_small_file_fails_the_next_larger_one_brings_the_new_version() {
         small["sha256"] = hex(&Sha256::digest(bytes)).into();
     }
     #[allow(clippy::type_complexity)]
-    let all: [(&str, &[(&str, u64)], Breaks, &[&str]); 9] = [
+    let all: [(&str, &[(&str, u64)], Breaks, &[&str]); 10] = [
         ("no patch lies there", &[], &|t, _| goes(t, CHANGED), &[CHANGED, PACKED]),
         (
             "no small file lies there",
@@ -681,6 +681,13 @@ fn when_a_small_file_fails_the_next_larger_one_brings_the_new_version() {
             &[CHANGED, PACKED, RAW],
         ),
         ("the patch is not what was signed", &[], &|t, _| rots(t, CHANGED), &[CHANGED, PACKED]),
+        // What it makes would be right. It is not opened to find that out.
+        (
+            "the patch is another than the list says",
+            &[],
+            &|_, small| small[1]["sha256"] = "00".repeat(32).into(),
+            &[CHANGED, PACKED],
+        ),
         ("both are not", &[], &|t, _| [CHANGED, PACKED].iter().for_each(|it| rots(t, it)), &[CHANGED, PACKED, RAW]),
         ("the patch never comes to its end", &[(CHANGED, 900)], &|_, _| (), &[CHANGED, PACKED]),
         ("no small file does", &[(CHANGED, 900), (PACKED, 700_000)], &|_, _| (), &[CHANGED, PACKED, RAW]),
@@ -706,7 +713,9 @@ fn when_a_small_file_fails_the_next_larger_one_brings_the_new_version() {
         let came = t.source.watch(&t.home, &|url, part| line.get(url, part), &pause, &|_, _| ());
         assert_eq!(came, Ok(Some(Version(0, 3, 0))), "{why}");
         assert_eq!(t.asked_for(), wants, "{why}");
-        assert!(waits.take().iter().sum::<u64>() <= 6, "{why}: a person waits for it");
+        // Where a file does not come to its end all the waits are over first. Nothing else is waited for.
+        let waited = 63 * cuts.len() as u64;
+        assert_eq!(waits.take().iter().sum::<u64>(), waited, "{why}");
         t.has_it(why);
     }
 }
@@ -820,9 +829,10 @@ fn small_files_that_it_does_not_understand_are_passed_over() {
     }
 }
 
-/// a proxy that takes the range away, on a line on which a request ends before all of it came.
+/// Something on the way takes the range away, and each request ends before all of the file came. Another length each time is no
+/// step forward: 300 requests brought 299 MB of a file of 2.5 MB.
 #[test]
-fn read_a_server_without_parts_that_breaks_is_not_asked_for_ever() {
+fn a_server_without_parts_that_breaks_is_not_asked_for_ever() {
     let t = Try::new(Wrong::Nothing);
     t.offer("0.3.0", |_| ());
     let (asked, came) = (Cell::new(0u64), Cell::new(0u64));
@@ -837,14 +847,11 @@ fn read_a_server_without_parts_that_breaks_is_not_asked_for_ever() {
         Ok(Reply { part: false, body: Box::new(get(url, None)?.body.take(long)) })
     };
     assert!(matches!(t.source.watch(&t.home, &breaks, &|_| (), &|_, _| ()), Err(No::Away(_))));
-    println!("ended after {} requests", asked.get());
 }
 
-/// the engine says that it is there while a look that began before it makes the program.
+/// The engine starts while a look of another program makes the new version.
 #[test]
-fn read_a_start_leaves_alone_what_is_being_made() {
-    let t = Try::new(Wrong::Nothing);
-    drop(t);
+fn a_start_leaves_alone_what_is_being_made() {
     let t = Try::small(|_, _| ());
     let me = inside(&t.home.program(t.home.now().unwrap().now.unwrap()));
     let fetch = t.home.places.root.join("fetch");
@@ -866,9 +873,9 @@ fn read_a_start_leaves_alone_what_is_being_made() {
     });
 }
 
-/// the files are away for twenty seconds, the list is not.
+/// The files are away and the list is not: that is no reason for a larger one before all the waits are over.
 #[test]
-fn read_twenty_bad_seconds_do_not_cost_the_small_file() {
+fn twenty_bad_seconds_do_not_cost_the_small_file() {
     let t = Try::small(|_, _| ());
     let clock = Cell::new(Duration::ZERO);
     let gets = |url: &str, part: Option<(u64, u64)>| {
@@ -882,9 +889,9 @@ fn read_twenty_bad_seconds_do_not_cost_the_small_file() {
     assert_eq!(t.asked_for(), [CHANGED]);
 }
 
-/// The same, and the hour is over: nothing of any file is here.
+/// Nothing came of any file, so none of them is begun.
 #[test]
-fn read_an_hour_after_a_bad_minute_the_small_file_is_asked_for() {
+fn an_hour_after_a_bad_minute_the_small_file_is_asked_for() {
     let t = Try::small(|_, _| ());
     let gone = |url: &str, part: Option<(u64, u64)>| {
         if part.is_some() { Err("the server says 503".into()) } else { get(url, part) }
@@ -895,11 +902,42 @@ fn read_an_hour_after_a_bad_minute_the_small_file_is_asked_for() {
     assert_eq!(t.asked_for(), [CHANGED]);
 }
 
-/// nothing new, and no room for a folder that nobody needs.
+/// Nothing new, and no room for a folder that nobody needs.
 #[test]
-fn read_the_newest_needs_no_folder() {
+fn the_newest_needs_no_folder() {
     let t = Try::new(Wrong::Nothing);
     t.offer("0.2.0", |_| ());
     fs::write(t.home.places.root.join("fetch"), "").unwrap();
     assert_eq!(t.look(), Ok(None));
+}
+
+/// The power went after the program had its name and before anything said so.
+#[test]
+fn a_program_that_lies_in_its_place_already_is_not_fetched_again() {
+    let t = Try::small(|_, _| ());
+    let now = t.home.places.root.join("now");
+    let before = fs::read(&now).unwrap();
+    assert_eq!(t.look(), Ok(Some(Version(0, 3, 0))));
+    t.asked_for();
+    fs::write(&now, &before).unwrap();
+    assert!(t.home.now().unwrap().ready.is_none());
+    assert_eq!(t.look(), Ok(Some(Version(0, 3, 0))));
+    assert_eq!(t.asked_for(), [""; 0]);
+    t.has_it("it was there");
+}
+
+/// Most of the small file is here, and then nobody answers for longer than all the waits. An hour later it goes on there.
+#[test]
+fn a_long_break_does_not_cost_what_came_of_a_small_file() {
+    let t = Try::small(|_, _| ());
+    let (gone, line) = (Cell::new(false), Line::new(&[(CHANGED, 900)]));
+    let gets = |url: &str, part: Option<(u64, u64)>| {
+        if part.is_some() && gone.replace(true) { Err("the server says 503".into()) } else { line.get(url, part) }
+    };
+    assert!(matches!(t.source.watch(&t.home, &gets, &|_| (), &|_, _| ()), Err(No::Away(_))));
+    t.asked_for();
+    let line = Line::new(&[]);
+    assert_eq!(t.source.look(&t.home, &|url, part| line.get(url, part), &|_| ()), Ok(Some(Version(0, 3, 0))));
+    let size = fs::metadata(t.files.join(CHANGED)).unwrap().len();
+    assert_eq!((t.asked_for(), line.came.get()), (vec![CHANGED.into()], size - 900));
 }
