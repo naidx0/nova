@@ -5470,3 +5470,36 @@ fn setup_here_explains_what_stays_in_chrome_before_reading_any_profile() {
     says_yes(&mut s);
     assert!(seen(&s.window.nova).known.is_marked("https://orchard.example/"));
 }
+
+/// The same person on both sides: new here, with two other browsers. `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "takes pictures"]
+fn photos_of_setting_up_this_computer() {
+    let mut s = Screen::new();
+    let home = s.window.nova.data.join("home");
+    let browsers = if cfg!(target_os = "macos") {
+        ["Library/Application Support/Google/Chrome", "Library/Application Support/Microsoft Edge"]
+    } else {
+        ["AppData/Local/Google/Chrome/User Data", "AppData/Local/Microsoft/Edge/User Data"]
+    };
+    for it in browsers {
+        std::fs::create_dir_all(home.join(it).join("Default")).unwrap();
+        std::fs::write(home.join(it).join("Default/Bookmarks"), "{}").unwrap();
+    }
+    web(&mut s.window.nova).brings.home = Some(home);
+    s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
+    s.run(600.0);
+    for frame in ["night", "black"] {
+        s.window.nova.act(|d| _ = d.set("frame", frame));
+        for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(600.0);
+            s.shot(&format!("set-up-{frame}-{wide}"));
+            s.press("#bring-first");
+            s.run(400.0);
+            s.shot(&format!("set-up-{frame}-{wide}-menu"));
+            s.key(Key::Escape, PLAIN);
+            s.run(400.0);
+        }
+    }
+}
