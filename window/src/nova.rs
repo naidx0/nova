@@ -818,6 +818,7 @@ impl Nova {
                         let old = self.desk.host_on(road);
                         let returning = self.talks.get_mut(road).map_or(old.is_some(), Talk::welcomed);
                         if old.is_some_and(|old| old != host.id) {
+                            files::far::cancel_opens(self, road);
                             self.todo.retain(|it| !matches!(it, Out::Say { road: to, .. } if to == road));
                         } else if returning {
                             self.retire_turns(road);
