@@ -4,8 +4,8 @@
 
 use crate::{Host, tools, words};
 use nova_model::{
-    Body, CallState, Ended, ItemId, Ms, Thing, ThingId, Tool, Who,
-    sources::{Against, Kept, Own, Page, Read, Seen, changed, is_far, marks, shown},
+    Body, CallState, Ended, Item, ItemId, Ms, RunId, Thing, ThingId, Tool, Who,
+    sources::{Against, Kept, Mark, Page, Read, Seen, changed, is_far, marks, shown},
 };
 use nova_store::{Keep, Result, Turn, Write};
 use std::{
@@ -20,8 +20,8 @@ const SOURCES: &str = "sources";
 const GUIDE: &str = include_str!("sources.md").trim_ascii_end();
 /// Of what an agent looked up by itself so much is named.
 const OWN: usize = 20;
-/// So far back it is looked for.
-const BACK: u32 = 500;
+/// So far back the end of a turn looks for what was in it.
+pub const BACK: u32 = 500;
 /// So many are listed for an agent at once, the last ones.
 const LISTED: usize = 200;
 
@@ -193,24 +193,43 @@ pub fn bare(text: &mut String) {
     }
 }
 
-/// The turn is over. It says what was read for it since the person last spoke, and what its words name.
-pub fn ends(w: &mut Write, thing: &Thing, turn: &Turn, ended: &mut Ended) -> Result<()> {
-    let mut all = kept(w, thing.id)?;
-    let items = w.newest(thing.id, 0, BACK)?;
-    let mut cited = BTreeSet::new();
-    let mut against = vec![];
-    for item in items.iter().filter(|it| it.run == Some(turn.run)) {
-        if let Body::Words { text, .. } = &item.body {
-            for mark in marks(text) {
-                cited.extend(mark.all().filter(|n| all.page(*n).is_some()));
-                against.extend(mark.against());
+/// What the end of a turn needs from its rows, which are read once for all that asks.
+pub struct Rows {
+    marks: Vec<Mark>,
+    /// What its program looked up with a tool of its own, the first one first.
+    looked: Vec<(Ms, String)>,
+}
+
+/// `items`: the last ones of its session, the newest first.
+pub fn rows(items: &[Item], run: RunId) -> Rows {
+    let mut rows = Rows { marks: vec![], looked: vec![] };
+    for item in items.iter().rev() {
+        match &item.body {
+            Body::Words { text, .. } if item.run == Some(run) => rows.marks.extend(marks(text)),
+            Body::Call(call)
+                if call.tool == Tool::Web
+                    && call.state != CallState::Refused
+                    && nova_model::files::local(&call.target).is_none() =>
+            {
+                let target = call.target.trim();
+                let what = if target.contains("://") { shown(target) } else { words::clip(&words::line(target), 120) };
+                rows.looked.push((item.at, what));
             }
+            _ => {}
         }
     }
+    rows
+}
+
+/// The turn is over. It says what was read for it since the person last spoke, and what its words name.
+pub fn ends(w: &mut Write, thing: &Thing, turn: &Turn, rows: &Rows, ended: &mut Ended) -> Result<()> {
+    let mut all = kept(w, thing.id)?;
+    let named = |mark: &Mark| mark.all().filter(|n| all.page(*n).is_some()).collect::<Vec<_>>();
+    let cited: BTreeSet<u32> = rows.marks.iter().flat_map(named).collect();
     if !cited.is_empty() {
         let now = w.now;
         all = change(w, thing.id, |all| {
-            against.into_iter().for_each(|[a, b]| all.stands_against(a, b, now));
+            rows.marks.iter().flat_map(Mark::against).for_each(|[a, b]| all.stands_against(a, b, now));
             all.named.extend(&cited);
             all.clone()
         })?;
@@ -218,32 +237,16 @@ pub fn ends(w: &mut Write, thing: &Thing, turn: &Turn, ended: &mut Ended) -> Res
     // Its helpers read for the same question over more than one turn. What nobody named is only of this one.
     let since = if cited.is_empty() { turn.at } else { thing.spoke.map_or(turn.at, |it| it.min(turn.at)) };
     let mut read = all.since(since, &cited);
-    read.own = own(&items, since);
+    for (_, what) in rows.looked.iter().filter(|it| it.0 >= since) {
+        read.own.many += 1;
+        if !what.is_empty() && read.own.what.len() < OWN && !read.own.what.contains(what) {
+            read.own.what.push(what.clone());
+        }
+    }
     if !read.is_empty() {
         ended.read = Some(read.into());
     }
     Ok(())
-}
-
-/// What its program looked up with a tool of its own.
-fn own(items: &[nova_model::Item], since: Ms) -> Own {
-    let mut own = Own::default();
-    for item in items.iter().rev().filter(|it| it.at >= since) {
-        let Body::Call(call) = &item.body else { continue };
-        if call.tool != Tool::Web
-            || call.state == CallState::Refused
-            || nova_model::files::local(&call.target).is_some()
-        {
-            continue;
-        }
-        own.many += 1;
-        let target = call.target.trim();
-        let what = if target.contains("://") { shown(target) } else { words::clip(&words::line(target), 120) };
-        if !what.is_empty() && own.what.len() < OWN && !own.what.contains(&what) {
-            own.what.push(what);
-        }
-    }
-    own
 }
 
 /// A turn of a session on another computer ended. Its list stands here under the row of it, by its own numbers.

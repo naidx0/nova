@@ -5,9 +5,11 @@ use crate::{Ms, site::is_near};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     borrow::Cow,
+    cmp::Ordering,
     collections::{BTreeSet, HashSet},
     fmt,
     ops::Range,
+    sync::Arc,
 };
 
 /// Why nothing of a page can be a source.
@@ -493,9 +495,10 @@ const SAMPLE: usize = 96;
 const FEW: usize = 3;
 
 /// What a text is known by again, and nothing of its words: two numbers for each long sentence, one of all of it and one that
-/// stays the same when only a number or a short word in it is another.
+/// stays the same when only a number or a short word in it is another. All that hold it share it, for hundreds are looked at
+/// with each page that is read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Print(Vec<[u32; 2]>);
+pub struct Print(Arc<[[u32; 2]]>);
 
 impl Print {
     pub fn is_empty(&self) -> bool {
@@ -535,7 +538,7 @@ impl Print {
         all.sort_unstable_by_key(|it| [it[1], it[0]]);
         all.dedup();
         all.truncate(SAMPLE);
-        Self(all)
+        Self(all.into())
     }
 
     /// Nearly all sentences of the one are those of the other, and none was changed. One that is alike but for a number or a
@@ -544,16 +547,28 @@ impl Print {
         // Of a sample one knows only what lies below its end.
         let ends = |it: &Self| if it.0.len() < SAMPLE { u32::MAX } else { it.0[SAMPLE - 1][1] };
         let until = ends(self).min(ends(other));
-        let [one, two] = [self, other].map(|it| it.0.iter().filter(|it| it[1] <= until).collect::<HashSet<_>>());
+        let [one, two] = [self, other].map(|it| &it.0[..it.0.partition_point(|it| it[1] <= until)]);
         if one.len().min(two.len()) < FEW {
             return false;
         }
-        let both = one.intersection(&two).count();
-        let left = |a: &HashSet<&[u32; 2]>, b: &HashSet<&[u32; 2]>| -> HashSet<u32> {
-            a.difference(b).map(|it| it[1]).collect()
-        };
-        let changed = !left(&one, &two).is_disjoint(&left(&two, &one));
-        !changed && both * 5 >= one.len().min(two.len()) * 4 && both * 2 >= one.len().max(two.len())
+        // Both are in order, so one walk along the two finds what they share, and the last sentence that each has for itself.
+        let (mut a, mut b, mut both) = (0, 0, 0);
+        let mut alone = [None, None];
+        while a < one.len() || b < two.len() {
+            let order = |it: &[u32; 2]| [it[1], it[0]];
+            match one
+                .get(a)
+                .map_or(Ordering::Greater, |x| two.get(b).map_or(Ordering::Less, |y| order(x).cmp(&order(y))))
+            {
+                Ordering::Equal => (a, b, both) = (a + 1, b + 1, both + 1),
+                Ordering::Less => (alone[0], a) = (Some(one[a][1]), a + 1),
+                Ordering::Greater => (alone[1], b) = (Some(two[b][1]), b + 1),
+            }
+            if alone[0].is_some() && alone[0] == alone[1] {
+                return false;
+            }
+        }
+        both * 5 >= one.len().min(two.len()) * 4 && both * 2 >= one.len().max(two.len())
     }
 }
 
@@ -568,13 +583,12 @@ impl<'de> Deserialize<'de> for Print {
     /// What cannot be read is no print, and then nothing counts as a copy.
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
         let all = String::deserialize(from)?;
-        let one = |it: &[u8]| {
-            let it = std::str::from_utf8(it).ok()?;
-            Some([u32::from_str_radix(it.get(..8)?, 16).ok()?, u32::from_str_radix(it.get(8..)?, 16).ok()?])
-        };
+        let digits = |it: &[u8]| it.iter().try_fold(0, |n, c| Some(n << 4 | char::from(*c).to_digit(16)?));
+        let one = |it: &[u8]| (it.len() == 16).then(|| Some([digits(&it[..8])?, digits(&it[8..])?]))?;
         let mut all: Vec<_> = all.as_bytes().chunks(16).take(SAMPLE).map_while(one).collect();
         all.sort_unstable_by_key(|it| [it[1], it[0]]);
-        Ok(Self(all))
+        all.dedup();
+        Ok(Self(all.into()))
     }
 }
 
@@ -856,6 +870,48 @@ mod tests {
         assert_ne!(one, is("https://a.example/ferry?page=2"));
         // Two links to share have one address to look at and are two pages.
         assert_ne!(is("https://a.example/s/3f9a77c1d2e84b60aa51"), is("https://a.example/s/3f9a77c1d2e84b60aa52"));
+    }
+
+    /// Two lists laid beside each other in one walk say the same as two sets, which took room for each page of a long search.
+    #[test]
+    fn a_walk_along_two_prints_says_what_two_sets_say() {
+        let sets = |one: &Print, two: &Print| {
+            let ends = |it: &Print| it.0.get(SAMPLE - 1).map_or(u32::MAX, |it| it[1]);
+            let until = ends(one).min(ends(two));
+            let [one, two] =
+                [one, two].map(|it| it.0.iter().copied().filter(|it| it[1] <= until).collect::<HashSet<_>>());
+            let left = |a: &HashSet<[u32; 2]>, b| a.difference(b).map(|it| it[1]).collect::<HashSet<_>>();
+            let (both, few, many) =
+                (one.intersection(&two).count(), one.len().min(two.len()), one.len().max(two.len()));
+            few >= FEW && left(&one, &two).is_disjoint(&left(&two, &one)) && both * 5 >= few * 4 && both * 2 >= many
+        };
+        let mut n = 7_u32;
+        let mut next = |of: u32| {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (n >> 8) % of
+        };
+        let mut alike = 0;
+        for _ in 0..20_000 {
+            let long = [2, 5, 20, 130][next(4) as usize];
+            let one: Vec<[u32; 2]> = (0..long).map(|_| [next(4), next(200)]).collect();
+            let mut two = one.clone();
+            for _ in 0..next(4) {
+                match next(3) {
+                    0 => drop(two.pop()),
+                    1 => two.push([next(4), next(200)]),
+                    _ => two.iter_mut().take(1).for_each(|it| it[0] = next(4)),
+                }
+            }
+            let [one, two] = [one, two].map(|mut all| {
+                all.sort_unstable_by_key(|it| [it[1], it[0]]);
+                all.dedup();
+                all.truncate(SAMPLE);
+                Print(all.into())
+            });
+            assert_eq!(one.is_like(&two), sets(&one, &two), "{one:?} {two:?}");
+            alike += u32::from(one.is_like(&two));
+        }
+        assert!((2_000..18_000).contains(&alike), "{alike}");
     }
 
     #[test]
