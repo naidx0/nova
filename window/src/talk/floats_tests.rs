@@ -106,8 +106,18 @@ fn the_talk_goes_on_behind_the_box_and_takes_no_press_there() {
     white(&mut s);
     let [_, top, _, height] = s.rect(s.one(".talk-scroll"));
     let below = top + height - y;
-    let dots = grounds(&mut s, ".none", &[(x - 4.0, y + h - 5.0), (x - 4.0, y + below - 6.0)]);
-    assert!(dots[0].0[0] > 150 && dots[1].0[0] < 48, "the footer is clear of the talk: {dots:?}");
+    // "Something we had before and it was very nice, fading but not too killer": the foot of 0.0.8, 84 high.
+    let foot = top + height;
+    let at = [90.0, 66.0, 50.0, 41.0].map(|up| (x - 4.0, foot - up));
+    let dots = grounds(&mut s, ".none", &at).iter().map(|it| it.0[0]).collect::<Vec<_>>();
+    let page = crate::start::page_ground(nova_desk::Ground::Night);
+    let is = |part: f32| 255.0 - part * (255.0 - f32::from(page));
+    assert!(dots[0] == 255, "above it nothing fades: {dots:?}");
+    for (dot, part) in dots[1..].iter().zip([0.36, 0.8, 0.93]) {
+        assert!((f32::from(*dot) - is(part)).abs() < 14.0, "{part} of the page at {dots:?}");
+    }
+    let dots = grounds(&mut s, ".none", &[(x - 4.0, y + below - 6.0)]);
+    assert!(dots[0].0[0].abs_diff(page) <= 1, "the footer is clear of the talk: {dots:?}");
 }
 
 #[test]
@@ -185,40 +195,140 @@ fn no_letter_of_the_talk_comes_through_what_stands_at_the_box() {
     assert!(said.lines().all(|it| it.contains(": 0 of ")), "{said}");
 }
 
-/// The owner of 0.0.10: in the black look "a dark slab stands behind the row over the box". The row has no ground, and as high
-/// as it is there is nothing but the page from one side of the pane to the other: no word behind it, and none cut off beside it.
+/// The groups of the row over the box that have words or signs.
+fn groups(s: &mut Screen) -> Vec<[f32; 4]> {
+    let all = s.all(".talk-now > :not(.with-grows)");
+    all.into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.0 && it[3] > 0.0).collect()
+}
+
+/// The owner: "It should be a faded glass blur around the key elements", and of 0.0.10: "a dark slab stands behind the row over
+/// the box". So what is said there has a soft piece of glass of its own, as large as its words. Around them and down to the box
+/// no letter is sharp, also not half of one; between two of them the talk is as if there were no row; over an empty page
+/// nothing is seen of it.
 #[test]
-fn the_row_over_the_box_stands_on_the_page_and_no_word_of_the_talk_beside_or_behind_it() {
+fn what_is_said_over_the_box_has_a_soft_glass_around_it_and_no_slab() {
     let mut wrong = vec![];
-    for (name, then) in [("holds", "\nhold"), ("streams", "")] {
-        let mut s = middle("\nhold");
-        s.window.ui.set_viewport(900.0, 700.0, 2.0);
-        // What stands in the row and the round button over it are no words of the talk, nor is the bar at the side.
-        s.window.ui.add_sheet("bare", ".talk-now > *, .talk .to-end.to-end { visibility: hidden; }");
-        for look in nova_desk::Ground::ALL {
-            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+    let mut s = middle("\nhold");
+    s.window.ui.set_viewport(900.0, 700.0, 2.0);
+    let bare = ".talk-now > * > *, .talk-now .ico, .talk .to-end.to-end { visibility: hidden; }";
+    let none = ".talk-now > *::before { display: none; }";
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        // The talk moves behind it by some lines.
+        for step in [0.0, 7.0, 7.0] {
+            s.window.ui.replace_sheet("bare", bare);
+            s.wheel(".talk-scroll", step);
             s.run(400.0);
-            if then.is_empty() {
-                // Words come into the same answer, and it moves behind the row by some lines.
-                s.wheel(".talk-scroll", 7.0);
-            }
             let row = s.one(".talk-now");
             let own = s.window.ui.node(row).style().computed.color(Property::BackgroundColor).a();
-            let ([x, _, w, _], [_, y, _, h]) = (s.rect(s.one(".talk")), s.rect(row));
-            let image = s.image();
-            s.shot(&format!("row-{name}-{}", look.key()));
+            let ([left, _, wide, _], [_, y, ..], all) = (s.rect(row), s.rect(row), groups(&mut s));
+            let [_, paper, ..] = s.rect(s.one(".box"));
+            let with = s.image();
+            // No time goes by between the two, or the bar at the side has faded a little more.
+            s.window.ui.replace_sheet("bare", &format!("{bare} {none}"));
+            s.stands();
+            let without = s.image();
+            let place = [left, y - 40.0, wide, paper - y + 40.0];
+            let (a, b) = (crate::tests::dots(&with, place), crate::tests::dots(&without, place));
+            let (row_wide, scale) = ((wide * 2.0) as usize, 2.0);
+            let far = |x: usize| {
+                let x = left + x as f32 / scale;
+                all.iter().all(|it| x < it[0] - 38.0 || x > it[0] + it[2] + 38.0)
+            };
+            let near = |x: usize| {
+                let x = left + x as f32 / scale;
+                all.iter().any(|it| x > it[0] - 2.0 && x < it[0] + it[2] + 2.0)
+            };
+            let mut slab = 0;
+            let mut sharp = 0;
+            for (n, (a, b)) in a.chunks(row_wide).zip(b.chunks(row_wide)).enumerate() {
+                slab += (0..row_wide).filter(|x| far(*x) && a[*x].0[0].abs_diff(b[*x].0[0]) > 1).count();
+                // As high as the words are, and from there down to the box.
+                if n as f32 / scale >= 46.0 {
+                    let edge = |x: &usize| a[x - 1].0[0].abs_diff(a[*x].0[0]) > 12;
+                    sharp += (1..row_wide).filter(|x| near(*x) && near(x - 1) && edge(x)).count();
+                }
+            }
+            // Between the row and the box no half of a line is stuck, from one side to the other.
+            let gap = crate::tests::dots(&with, [left, paper - 7.0, wide, 6.0]);
             let page = crate::start::page_ground(look);
-            let off = crate::tests::dots(&image, [x + 14.0, y, w - 28.0, h])
-                .iter()
-                .filter(|it| it.0[0].abs_diff(page) > 1)
-                .count();
-            if off > 0 || own > 0.0 {
-                wrong
-                    .push(format!("{name}, {look:?}: {off} dots at the row are not the page, its own ground is {own}"));
+            let half = gap.iter().filter(|it| it.0[0].abs_diff(page) > 30).count();
+            sharp += half;
+            if slab + sharp > 0 || own > 0.0 {
+                wrong.push(format!(
+                    "{look:?}: {slab} dots of a slab, {sharp} sharp ones around words, its own is {own}"
+                ));
+            }
+            s.shot(&format!("row-{}-{step}", look.key()));
+        }
+        // Over the empty page.
+        let empty = ".talk-rows { visibility: hidden; }";
+        s.window.ui.replace_sheet("bare", &format!("{bare} {empty}"));
+        s.run(300.0);
+        let [x, _, w, _] = s.rect(s.one(".talk"));
+        let [_, paper, ..] = s.rect(s.one(".box"));
+        let page = crate::start::page_ground(look);
+        let seen = crate::tests::dots(&s.image(), [x + 14.0, paper - 60.0, w - 28.0, 58.0]);
+        let seen = seen.iter().filter(|it| it.0[0].abs_diff(page) > 1).count();
+        if seen > 0 {
+            wrong.push(format!("{look:?}: over an empty page {seen} dots of the glass are seen"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// In a narrow pane the groups stand close to each other, and no scrap of a word is left between or beside them.
+#[test]
+fn in_a_narrow_pane_no_scrap_of_a_word_stands_in_the_row_over_the_box() {
+    let mut s = middle("\nplan Read the code, Mend it\nhold");
+    s.window.ui.set_viewport(480.0, 700.0, 2.0);
+    s.until("its step", |s| !s.all(".step-now").is_empty());
+    s.window.ui.add_sheet("bare", ".talk-now > * > *, .talk-now .ico, .talk .to-end.to-end { visibility: hidden; }");
+    let mut wrong = vec![];
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        for step in [0.0, 7.0, 7.0] {
+            s.wheel(".talk-scroll", step);
+            s.run(1500.0);
+            let [x, y, w, h] = s.rect(s.one(".talk-now"));
+            let wide = ((w + 40.0) * 2.0) as usize;
+            let dots = crate::tests::dots(&s.image(), [x - 20.0, y + 6.0, w + 40.0, h - 6.0]);
+            let edge = |it: &[Rgba8]| it[0].0[0].abs_diff(it[1].0[0]) > 12;
+            let sharp = dots.chunks(wide).flat_map(|it| it.windows(2)).filter(|it| edge(it)).count();
+            if sharp > 0 {
+                wrong.push(format!("{look:?} after {step}: {sharp} sharp dots"));
             }
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// "Its edge soft, so that one sees no slab, no line and no corner": over white it comes and goes in small steps.
+#[test]
+fn the_glass_around_what_is_said_over_the_box_has_no_edge() {
+    let mut s = middle("\nhold");
+    s.window.ui.set_viewport(900.0, 700.0, 2.0);
+    white(&mut s);
+    s.window.ui.add_sheet("bare", ".talk-now > * > *, .talk-now .ico, .talk .to-end.to-end { visibility: hidden; }");
+    s.run(400.0);
+    let (row, all, image) = (s.rect(s.one(".talk-now")), groups(&mut s), s.image());
+    let [_, paper, ..] = s.rect(s.one(".box"));
+    let dot = |x: f32, y: f32| image.pixel((x * 2.0) as u32, (y * 2.0) as u32).0[0];
+    let mut steps = vec![];
+    for [x, y, w, h] in all {
+        let across: Vec<_> =
+            (0..((w + 80.0) * 2.0) as usize).map(|n| dot(x - 40.0 + n as f32 / 2.0, y + h / 2.0)).collect();
+        let down: Vec<_> = (0..((paper - row[1] + 40.0) * 2.0) as usize - 2)
+            .map(|n| dot(x + w / 2.0, row[1] - 40.0 + n as f32 / 2.0))
+            .collect();
+        steps.extend([across, down].map(|it| it.windows(2).map(|it| it[0].abs_diff(it[1])).max().unwrap()));
+        assert!(dot(x + w / 2.0, y + h / 2.0) < 120, "it is there");
+    }
+    assert!(!steps.is_empty() && steps.iter().all(|it| *it <= 12), "the largest step from dot to dot: {steps:?}");
+    // "Too faded, too high": nothing fades 14 above the row, and between two groups the talk is still seen at its height.
+    let [x, y, w, h] = row;
+    let seen = [y - 14.0, y + h / 2.0].map(|y| dot(x + w * 0.55, y));
+    assert!(seen[0] == 255 && seen[1] > 80, "{seen:?}");
 }
 
 /// The words of a talk stand in one column, with the row and the box over them. Whoever presses along the row, also between
@@ -322,18 +432,23 @@ fn the_way_back_to_the_end_stands_right_over_the_box() {
 
 #[test]
 fn what_stands_at_the_box_is_read_over_a_white_picture() {
-    for (then, look) in
-        ["", "\nhold"].into_iter().flat_map(|then| ["night", "dusk", "ultra", "black"].map(move |look| (then, look)))
+    for (then, look) in ["", "\nplan Read the code, Mend it\nhold"]
+        .into_iter()
+        .flat_map(|then| ["night", "dusk", "ultra", "black"].map(move |look| (then, look)))
     {
         let mut s = middle(then);
         assert!(s.window.nova.act(|d| d.set("frame", look)));
+        if !then.is_empty() {
+            s.until("its step", |s| !s.all(".step-now").is_empty());
+        }
         white(&mut s);
         let style = &s.window.ui.node(s.one(".field")).style().computed;
         let ink = style.var_color("--words3").unwrap().to_rgba8().rgb();
         let at = s.middle(s.one(".field"));
         let ground = grounds(&mut s, ".writes", &[at])[0].rgb();
         assert!(ink.contrast(ground) >= 4.5, "{look} placeholder {ink:?} on {ground:?}");
-        let line = [".talk-says", ".talk-since"].into_iter().filter(|_| !then.is_empty());
+        let line =
+            [".talk-says", ".talk-since", ".talk-now .of", ".step-now .fades"].into_iter().filter(|_| !then.is_empty());
         for what in [".foot-under-box .fades", ".foot-under-box", ".box .model", ".box .effort"].into_iter().chain(line)
         {
             let is = read(&mut s, what);
@@ -576,8 +691,9 @@ fn box_glass_shows_colour_without_a_fade_or_outline() {
     let inner = sample(4.0, h * 0.5);
     assert!(a[2] > b[2] + 24 && a[2] > a[1] + 24, "{a:?} beside {b:?}");
     // One hard stop inside the corners, with no intermediate tint on either side.
-    let (picture, footer) = side.split_at(side.len() - 4);
-    assert!(picture.iter().all(|it| *it == 204) && footer == [17; 4], "{side:?}");
+    // Beside it only the foot of the talk fades, which begins 84 above the end of the pane: 44 above the end of the box.
+    let (picture, footer) = side.split_at(side.len() - 45);
+    assert!(picture.iter().all(|it| *it == 204) && footer.is_sorted_by(|a, b| a >= b), "{side:?}");
     assert!(left.iter().zip(inner).all(|(x, y)| x.abs_diff(y) < 6), "{left:?} beside {inner:?}");
 }
 

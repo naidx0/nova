@@ -41,9 +41,9 @@ fn evening() -> crate::files::Seen {
 /// The three kinds: small pills, what one writes in and what opens, and where one reads for minutes.
 const KINDS: [(&str, &str); 3] = [("clear", "glass clear"), ("frost", "glass"), ("deep", "glass deep")];
 
-/// How much colour comes through what opens and through Settings is one value each. What has to hold does so with the amount of
-/// now and with one between that and 0.0.10, which let 0.32 of the light through where Settings let 0.04 and 0.16.
-pub const AMOUNTS: [(&str, &str); 2] = [("0.3", "0.3"), ("0.42", "1.35")];
+/// How much colour comes through what opens and through Settings is one value each. What has to hold does so with the amounts of
+/// now and with others that were looked at: less in a menu, and four times as much in Settings.
+pub const AMOUNTS: [(&str, &str); 2] = [("0.42", "0.3"), ("0.3", "1.35")];
 
 pub fn lets_through(s: &mut Screen, (frost, deep): (&str, &str)) {
     let root = s.window.ui.root();
@@ -218,7 +218,7 @@ fn a_busy_talk_is_no_shape_behind_the_box() {
 fn the_box_has_the_colour_of_what_lies_behind_it() {
     let mut s = Screen::new();
     behind_the_box(&mut s);
-    s.window.ui.add_sheet("picture", ".answer { background: rgb(36 160 110); } .answer > * { visibility: hidden; } .box-above::before { display: none; }");
+    s.window.ui.add_sheet("picture", ".answer { background: rgb(36 160 110); } .answer > * { visibility: hidden; }");
     let mut wrong = vec![];
     for (system, look) in ["windows", "mac"].into_iter().flat_map(|it| nova_desk::Ground::ALL.map(|look| (it, look))) {
         let root = s.window.ui.root();
@@ -234,16 +234,48 @@ fn the_box_has_the_colour_of_what_lies_behind_it() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// "As it was, a bit more glassy": over the empty page the box has the ground that it had in 0.0.10.
+#[test]
+fn over_the_empty_page_the_box_has_the_ground_that_it_had() {
+    let mut s = Screen::new();
+    behind_the_box(&mut s);
+    s.window.ui.add_sheet("empty", ".answer { visibility: hidden; }");
+    let mut wrong = vec![];
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        s.run(500.0);
+        let all = empty_part(&mut s);
+        let is = all[all.len() / 2].0[0];
+        let had = s.window.ui.node(s.one(".box")).style().computed.var_color("--box-ground").unwrap().to_rgba8().0[0];
+        if is.abs_diff(had) > 1 {
+            wrong.push(format!("{look:?}: {is} and not {had}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// "Less gradient": a long menu goes on under a soft end, and its glass has one tone from the top to the bottom.
+#[test]
+fn a_long_menu_has_one_tone_from_its_top_to_its_bottom() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 1.0);
+    let (behind, rows) = sheet_of(&mut s, "glass pop scroll");
+    rows.iter().for_each(|it| s.window.ui.set_style(*it, "visibility: hidden; margin-top: 700px"));
+    doc_background(&mut s, behind, "#fff");
+    let image = s.image();
+    let all: Vec<_> = (60..640).map(|y| image.pixel(450, y).0[0]).collect();
+    let (low, high) = (all.iter().min().unwrap(), all.iter().max().unwrap());
+    // The grain that the kit puts over each colour is one.
+    assert!(high - low <= 3, "from {low} to {high}");
+}
+
 /// Seen there too: "An empty box looks like a filled one." Its placeholder and quiet words are read over a white picture, and
 /// what one types is clearly lighter than they.
 #[test]
 fn an_empty_box_does_not_look_like_a_filled_one() {
     let mut s = Screen::new();
     behind_the_box(&mut s);
-    s.window.ui.add_sheet(
-        "picture",
-        ".answer { background: #fff; } .answer > * { visibility: hidden; } .box-above::before { display: none; }",
-    );
+    s.window.ui.add_sheet("picture", ".answer { background: #fff; } .answer > * { visibility: hidden; }");
     let mut wrong = vec![];
     for look in nova_desk::Ground::ALL {
         s.window.nova.act(|d| _ = d.set("frame", look.key()));
@@ -288,8 +320,8 @@ fn behind_what_opens_a_line_of_words_is_no_shape() {
         hues.push(b - r);
         s.window.ui.remove(behind);
     }
-    // One value says how much of it: the second amount has more of it on both kinds.
-    assert!(hues[2] > hues[0] + 5 && hues[3] > hues[1] + 5, "{hues:?}");
+    // One value says how much of it: more of it has more on both kinds.
+    assert!(hues[0] > hues[2] + 5 && hues[3] > hues[1] + 5, "{hues:?}");
 }
 
 /// The quietest words of each kind over a white page: at rest, under the pointer and on the row that was chosen. And what is
@@ -803,5 +835,70 @@ fn what_a_picture_costs_with_something_open() {
     for (name, mut all) in took {
         all.sort_by(f64::total_cmp);
         println!("{name}: {:.2} ms in the middle of {}, {:.2} at 95 of 100", all[45], all.len(), all[85]);
+    }
+}
+
+/// The foot of the talk over words, over code and over a picture, while it rests and while it works: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_foot_of_the_talk() {
+    let picture = evening();
+    let words = "The till takes the order once now, and a second press while it is on its way does nothing. Whoever presses twice gets the first receipt again, and nobody pays for it a second time.\\n\\n";
+    let looks = [("night", "night"), ("ultra-black", "black")];
+    let sizes = [("wide", 1440.0, 900.0), ("480", 480.0, 700.0)];
+    for ((look, key), (size, wide, high)) in looks.into_iter().flat_map(|it| sizes.map(|size| (it, size))) {
+        for (over, part) in [("words", words), ("code", RECEIPT)] {
+            let mut s = Screen::new();
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.window.nova.act(|d| _ = d.set("frame", key));
+            s.run(400.0);
+            s.say(&format!("say {}", part.repeat(9)));
+            s.until("the first answer", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
+            s.run(900.0);
+            s.wheel(".talk-scroll", -250.0);
+            s.over_nothing();
+            s.run(600.0);
+            s.still(&format!("{look}-{size}-foot-rests-{over}"));
+            s.say(&format!("plan Read the code, Mend it, Run the checks\nsay {}\nrun npm test\nhold", part.repeat(9)));
+            s.until("it works", |s| {
+                !s.window.nova.desk.running().is_empty()
+                    && !s.all(".talk-now").is_empty()
+                    && !s.all(".step-now").is_empty()
+            });
+            s.run(900.0);
+            s.wheel(".talk-scroll", -330.0);
+            s.over_nothing();
+            s.run(600.0);
+            s.still(&format!("{look}-{size}-foot-works-{over}"));
+            if over == "words" {
+                let row = *s.all(".answer").last().unwrap();
+                crate::talk::sees::paint(&mut s.window.ui, row, "evening", &picture);
+                s.window.ui.add_sheet("picture", ".answer > * { visibility: hidden; }");
+                s.run(400.0);
+                s.still(&format!("{look}-{size}-foot-works-picture"));
+            }
+        }
+    }
+}
+
+/// Four seconds in which a talk goes by under the row and the box, 30 pictures in each: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_the_foot_of_the_talk() {
+    for (look, key) in [("night", "night"), ("ultra-black", "black")] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(860.0, 700.0, 2.0);
+        s.window.nova.act(|d| _ = d.set("frame", key));
+        s.say(&format!("plan Read the code, Mend it, Run the checks\nsay {}\nrun npm test\nhold", RECEIPT.repeat(9)));
+        s.until("it works", |s| {
+            s.says(".answer").len() > 1500 && !s.all(".talk-now").is_empty() && !s.all(".step-now").is_empty()
+        });
+        s.run(900.0);
+        s.over_nothing();
+        for n in 0..120 {
+            s.wheel(".talk-scroll", if n < 60 { -7.0 } else { 7.0 });
+            s.run(33.0);
+            s.still(&format!("film-foot-{look}-{n:04}"));
+        }
     }
 }
