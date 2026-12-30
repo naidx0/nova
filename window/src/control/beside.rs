@@ -150,8 +150,8 @@ pub fn come(nova: &mut Nova) {
     }
     let is = at(nova).filter(|it| it.0 == of).map(|it| it.1);
     match is {
-        // The person hid the side, or something else is in front there.
-        Some(At::Side) if !in_sight(nova, of) => stands(nova, of, At::Side, true),
+        // The person hid the side, or something else is in front there or fills the room.
+        Some(At::Side) if !in_sight(nova, of) => stands(nova, of, wants(nova), true),
         Some(_) => return shuts(nova),
         None => {
             nova.puts_away();
@@ -175,8 +175,10 @@ fn begins(nova: &mut Nova) {
     });
 }
 
-/// `keys`: the keyboard is for it. Else it stays with the talk.
+/// `keys`: the keyboard is for it. Else it stays where it is, and so does what is in front.
 fn stands(nova: &mut Nova, of: ThingId, to: At, keys: bool) {
+    let front = nova.desk.front();
+    let front = if keys || front == View::Inbox(of) { View::Thing(of) } else { front };
     nova.my::<Small>().over = (to == At::Over).then_some(of);
     nova.act(|d| {
         // One Inbox, beside one session.
@@ -187,7 +189,7 @@ fn stands(nova: &mut Nova, of: ThingId, to: At, keys: bool) {
             d.view_beside(of, View::Inbox(of));
         }
         if to == At::Over || !keys {
-            d.go(View::Thing(of));
+            d.go(front);
         }
     });
 }
@@ -277,7 +279,9 @@ pub fn turn(nova: &mut Nova) {
         return;
     }
     let to = wants(nova);
-    if to == is || session(nova).is_none() || is == At::Side && !in_sight(nova, of) {
+    // To go would shut what lies over the window. At the side it stays also while it or something else fills the room.
+    let waits = nova.desk.over() != Lies::Nothing || is == At::Side && (nova.large() || !in_sight(nova, of));
+    if to == is || session(nova).is_none() || waits {
         return;
     }
     nova.later(move |doc, _| {
