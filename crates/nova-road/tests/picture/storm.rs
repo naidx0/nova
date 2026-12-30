@@ -159,6 +159,11 @@ fn round(seed: u64) -> ([usize; 4], BTreeMap<&'static str, usize>) {
         made: [0; 4],
     };
     phone.app.look = false;
+    // Of some the steps come without what they said.
+    phone.app.less = seed.is_multiple_of(2);
+    if phone.app.less {
+        phone.app.desk.asks_for_less();
+    }
     phone.app.settle(&mut computers, &mut rng);
     let mut events = BTreeMap::new();
     // A worker makes no picture as long as the page draws the last one, so some see only every third.
@@ -341,7 +346,10 @@ fn more(c: &mut Engine, front: Option<ThingId>, rng: &mut Rng) -> &'static str {
         }
         11 | 24..28 if id != other.id => {
             let (one, of) = if rng.one_in(2) { (id, other.id) } else { (other.id, id) };
-            c.change(one, |t| (t.from, t.inside) = (Some(of), rng.one_in(3)));
+            // One within its program is always newer than who asked for it, so no two of them hold each other.
+            let from = |id: ThingId| things.iter().find(|it| it.id == id).and_then(|it| it.from);
+            let round = std::iter::successors(Some(of), |id| from(*id)).take(64).any(|id| id == one);
+            c.change(one, |t| (t.from, t.inside) = (Some(of), rng.one_in(3) && !round));
             "a helper"
         }
         12 => {

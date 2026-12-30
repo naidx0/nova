@@ -6988,6 +6988,49 @@ fn the_button_is_a_ring_from_send_until_the_agent_gives_a_sign() {
     assert_eq!(w.app.desk.button(thing), Round::Stopping);
 }
 
+/// A computer says first that it has the message, and a moment later that the session works. Between the two the arrow to send
+/// stood there for one picture, and the line over the box was gone.
+#[test]
+fn the_button_and_the_line_stay_when_the_message_is_there_before_its_session_works() {
+    for begins in [true, false] {
+        let mut w = World::new(1);
+        let (other, thing) = (w.thread(0, "Till"), w.thread(0, "Uploads"));
+        w.rest();
+        let stands = |w: &World| (w.app.desk.button(thing), w.app.desk.at_work(thing).map(|it| it.1));
+        w.app.desk.typed(thing, "try it");
+        w.app.desk.send(thing, None);
+        w.act();
+        let sent = stands(&w);
+        assert_eq!(sent, (Round::Waits, Some(words::WAITS.into())));
+        let [mut old, mut row] = [other, thing].map(|id| w.app.desk.thing(id).unwrap().clone());
+        let rev = row.rev.max(old.rev) + 10;
+        let said = Said {
+            by: Who::Me,
+            text: "try it".into(),
+            files: vec![],
+            pick: None,
+            sent: Sent::Waiting,
+            answers: vec![],
+            left_out: false,
+            chosen: Default::default(),
+        };
+        let (id, at, body) = (w.app.said["try it"], w.all[0].now, Body::Said(said));
+        let item = Item { id, thing, n: 1, rev, at, run: None, stands: None, body };
+        let desk = |w: &mut World, down| w.app.desk.hear(&road(0), down);
+        desk(&mut w, Down::Items { thing, rev, items: vec![item], older: None, anew: false });
+        assert_eq!(stands(&w), sent, "it has the message");
+        (old.rev, old.line) = (rev - 1, "Counts the till".into());
+        desk(&mut w, Down::Rows { rev: rev - 1, rows: vec![Fact::Thing(old)], anew: false });
+        assert_eq!(stands(&w), sent, "what was written before it says nothing of it");
+        row.rev = rev;
+        if begins {
+            (row.mark, row.line) = (Mark::Working { work: Work::Think }, words::WAITS.into());
+        }
+        desk(&mut w, Down::Rows { rev, rows: vec![Fact::Thing(row)], anew: false });
+        assert_eq!(stands(&w), if begins { sent } else { (Round::Rests, None) }, "its session is what counts then");
+    }
+}
+
 #[test]
 fn a_path_is_shown_short_and_without_the_home_folder() {
     let short = words::short_path;
@@ -9454,6 +9497,60 @@ fn the_changes_of_a_session_whose_tab_was_closed_with_them_are_there_once() {
         w.app.desk.go(view(a));
         assert_eq!(w.tools(), vec![vec![view(a)]]);
     }
+}
+
+/// The person put a page away while its computer was not there, and opened it again. Wherever Nova is closed while the
+/// connection comes back, the late word that it is put away does not close it in front of them.
+#[test]
+fn a_page_that_was_put_away_and_opened_again_stays_open() {
+    let road = |steps: usize| {
+        let mut w = World::new(1);
+        let a = w.thread(0, "a");
+        let space = w.all[0].spaces()[0];
+        let page = w.page(space, "one.example", Some(a));
+        w.away(0);
+        w.app.desk.settle(page, true);
+        w.app.desk.go(View::Thing(page));
+        for _ in 0..steps {
+            w.act();
+            w.app.step(&mut w.all, 0, &mut w.rng);
+        }
+        w.app.close_and_open(&mut w.all);
+        w.rest();
+        assert!(w.app.desk.thing(page).unwrap().settled);
+        w.app.desk.front() == View::Thing(page)
+    };
+    let gone: Vec<_> = (0..40).filter(|steps| !road(*steps)).collect();
+    assert!(gone.is_empty(), "closed in front of the person after {gone:?} steps");
+}
+
+/// What the person did with it was refused, so it is put away as before. Put away anew elsewhere, it goes.
+#[test]
+fn what_is_put_away_stays_open_when_a_change_of_it_is_refused() {
+    let mut w = World::new(1);
+    w.thread(0, "a");
+    let space = w.all[0].spaces()[0];
+    let id = ThingId(w.all[0].id());
+    let now = w.all[0].now;
+    w.all[0].put(Thing::new(id, space, Kind::Terminal { shell: None }, "Terminal".into(), now));
+    w.rest();
+    w.app.desk.settle(id, true);
+    w.rest();
+    w.app.desk.go(View::Thing(id));
+    w.act();
+    w.app.desk.typed(id, "refuse");
+    w.app.desk.send(id, None);
+    w.act();
+    assert!(!w.app.desk.thing(id).unwrap().settled);
+    w.rest();
+    assert_eq!((w.app.desk.front(), w.app.desk.thing(id).unwrap().settled), (View::Thing(id), true));
+    w.all[0].change(id, |it| it.pressed(false, 0));
+    w.rest();
+    w.all[0].now += 60_000;
+    let now = w.all[0].now;
+    w.all[0].change(id, |it| it.pressed(true, now));
+    w.rest();
+    assert_ne!(w.app.desk.front(), View::Thing(id));
 }
 
 #[test]

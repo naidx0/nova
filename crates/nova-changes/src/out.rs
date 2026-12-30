@@ -235,7 +235,7 @@ impl Book {
 
     /// Commits everything that is shown, as long as that is what the person saw in this look.
     pub fn commit_all(&self, thing: ThingId, span: Span, message: &str, look: &str) -> Result<()> {
-        let Some(seen) = self.looks.became(&self.root, look) else { return no(NoCode::Late, see::OLD) };
+        let Some(seen) = self.looks.became(self.of(), look) else { return no(NoCode::Late, see::OLD) };
         let shown = self.shown(thing, span)?;
         // Files are named by what they were and are. The look itself is another one whenever anything else was written.
         if seen != see::became(&shown.files) {
