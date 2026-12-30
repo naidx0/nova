@@ -3345,6 +3345,11 @@ impl Desk {
         }
     }
 
+    /// So many lines of what this row tells are not here yet. They come once it is open.
+    pub fn lines_to_come(&self, thing: ThingId, row: RowId) -> usize {
+        self.chat(thing).map_or(0, |it| it.lines_to_come(row))
+    }
+
     /// The command that runs in a thread or what is thought there, and what it has printed until now.
     pub fn prints(&self, thing: ThingId) -> Option<(&str, &str)> {
         self.around(thing).now?;

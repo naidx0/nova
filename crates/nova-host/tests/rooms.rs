@@ -327,8 +327,8 @@ async fn who_asks_for_less_has_the_end_of_what_a_step_said_and_a_guest_still_not
             _ => None,
         }));
     }
-    let of = |out: &str, cut| Some((out.to_owned(), cut));
-    assert_eq!(said, [of(&format!("{long}\nlast"), false), of("last", true), of("", false)]);
+    let of = |out: &str, cut: u32| Some((out.to_owned(), cut));
+    assert_eq!(said, [of(&format!("{long}\nlast"), 0), of("last", 1), of("", 0)]);
 }
 
 #[tokio::test]

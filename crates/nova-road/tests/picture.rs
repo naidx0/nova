@@ -429,12 +429,21 @@ fn a_phone_asks_for_all_that_a_step_said_when_it_is_opened() {
             (0..few.app.desk.rows(t)).rev().filter_map(|at| few.app.desk.row(t, at)).map(|it| (it.inside, it.id));
         let Some((_, id)) = next.filter(|it| !opened.contains(&it.1)).max_by_key(|it| it.0) else { break };
         opened.insert(id);
-        for w in [&mut all, &mut few] {
-            w.app.desk.unfold(t, id);
-            w.rest();
-        }
+        all.app.desk.unfold(t, id);
+        all.rest();
+        few.app.desk.unfold(t, id);
+        // It says that its words come, and once they are here no other row is a new one.
+        let numbers = |w: &Seen| {
+            let all = (0..w.app.desk.rows(t)).filter_map(|at| w.app.desk.row(t, at));
+            all.map(|it| (it.id, it.version)).collect::<Vec<_>>()
+        };
+        let (before, coming) = (numbers(&few), rows(&few).iter().filter(|it| !it["comes"].is_null()).count());
+        few.rest();
+        let after = numbers(&few);
+        let new: Vec<_> = before.iter().zip(&after).filter(|(a, b)| a != b).map(|it| it.1.0).collect();
         let more = asked(&mut few);
-        assert!(more.iter().all(|it| !it.1 && it.0 <= 20), "{more:?}");
+        assert!(more.iter().all(|it| !it.1 && it.0 <= 8), "{more:?}");
+        assert_eq!((coming > 0, new), (!more.is_empty(), if more.is_empty() { vec![] } else { vec![id] }));
         fetched += more.len();
         assert_eq!(asked(&mut all), []);
         // Shut and open again it asks for nothing.

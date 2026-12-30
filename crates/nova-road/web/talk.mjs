@@ -178,8 +178,13 @@ export function looks(view, press) {
 /** What came out of a step, or the lines of a change with their colours. */
 function came_out(row) {
     const out = node("pre", "out")
+    // Until all of it is here it says so in the first of the lines whose room it keeps.
+    if (row.comes) {
+        out.style.minHeight = `min(46vh, ${(row.comes + row.out.split("\n").length) * 20 + 24}px)`
+        out.append(node("span", "comes", "The rest is on its way"))
+    }
     if (row.changed) out.append(...row.out.split("\n").map(line => node("span", {"+":"added", "-":"less", "@":"where"}[line[0]], line + "\n")))
-    else out.textContent = row.out
+    else out.append(row.out)
     return out
 }
 

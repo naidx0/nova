@@ -150,7 +150,7 @@ const INKS: usize = 10;
 /// A page with fewer letters than this is light.
 const FEW: usize = 40_000;
 /// So many steps lie together.
-const TOGETHER: u64 = 20;
+const TOGETHER: u64 = 8;
 /// So many items of the newest turn are asked for by themselves. A line says that there are more.
 const AHEAD: usize = 1_500;
 
@@ -289,6 +289,8 @@ pub(crate) enum Made {
     },
     /// The lines of a file that it changed.
     Change {
+        /// The places of the steps that changed it.
+        places: Vec<u64>,
         path: String,
         out: String,
         changes: Changes,
@@ -589,6 +591,11 @@ fn words_of(body: &mut Body) -> Option<&mut String> {
     }
 }
 
+/// So many lines of what it said are not here.
+fn is_cut_by(item: &Item) -> usize {
+    if let Body::Call(it) = &item.body { it.cut as usize } else { 0 }
+}
+
 /// The letters in it that can be many.
 fn says_much(item: &Item) -> usize {
     if let Body::Call(it) = &item.body { it.out.len() + it.target.len() } else { length(item) }
@@ -852,39 +859,46 @@ impl Chat {
         self.changed(&(self.from()..first).collect::<Vec<_>>(), false);
     }
 
+    /// The places of the steps whose words stand in this row once it is open.
+    fn told_in(&self, id: RowId) -> Vec<u64> {
+        match self.made(id) {
+            Some(Made::Again(places, _)) => places.clone(),
+            Some(Made::Change { places, .. }) => places.clone(),
+            None if id.part == Part::Item => self.item(id.item).map(|i| i.n).into_iter().collect(),
+            _ => vec![],
+        }
+    }
+
+    /// So many lines of what this row tells are not here yet.
+    pub(crate) fn lines_to_come(&self, id: RowId) -> usize {
+        self.told_in(id).into_iter().filter_map(|n| self.at(n)).map(is_cut_by).sum()
+    }
+
     /// The steps that somebody has open and of which only the end is here: those before this place, and how many. Each is asked
-    /// for once, and a few that lie together in one question.
+    /// for once, the newest first, and a few that lie together in one question.
     pub(crate) fn wants_whole(&mut self) -> Option<(u64, u32)> {
         if self.fetched.1 || !self.loaded() || self.unfolded.is_empty() {
             return None;
         }
-        let mut all: Vec<_> = self.unfolded.iter().filter(|id| matches!(id.part, Part::Item | Part::Kind)).collect();
-        all.sort_unstable_by_key(|id| id.item);
-        let cut = |i: &&Item| matches!(&i.body, Body::Call(it) if it.cut) && !self.fetched.0.contains(&i.id);
-        let last = all.into_iter().find_map(|id| {
-            let one = self.item(id.item)?;
-            let Body::Call(call) = &one.body else { return None };
-            // Its row can stand for all that was done with the same thing in this turn.
-            let same = |i: &&Item| matches!(&i.body, Body::Call(it) if it.target == call.target);
-            let (first, last, _) = self
-                .turn_of(one.n)
-                .unwrap_or_else(|| (self.before(one.n).last().map_or(one.n, |i| i.n), self.end(), true));
-            (first..=last).rev().filter_map(|n| self.at(n)).filter(same).find(cut).map(|it| it.n)
-        })?;
-        let first = (last.saturating_sub(TOGETHER - 1).max(self.from())..=last)
-            .find(|n| self.at(*n).as_ref().is_some_and(cut))?;
-        let ids: Vec<_> = (first..=last).filter_map(|n| self.at(n)).map(|i| i.id).collect();
+        let wants = |n: &u64| self.at(*n).is_some_and(|i| is_cut_by(i) > 0 && !self.fetched.0.contains(&i.id));
+        let all = self.unfolded.iter().flat_map(|id| self.told_in(*id));
+        let mut all: Vec<_> = all.filter(wants).collect();
+        all.sort_unstable();
+        let last = *all.last()?;
+        all.retain(|n| n + TOGETHER > last);
+        let ids: Vec<_> = all.iter().filter_map(|n| self.at(*n)).map(|i| i.id).collect();
         self.fetched.0.extend(ids);
         self.fetched.1 = true;
-        Some((last + 1, (last + 1 - first) as u32))
+        Some((last + 1, (last + 1 - all[0]) as u32))
     }
 
+    /// Only what was asked for. What lies between is shut, and stays the row that it was.
     pub(crate) fn take_whole(&mut self, items: Vec<Item>) {
         self.fetched.1 = false;
         let mut new = vec![];
-        for item in items {
+        for item in items.into_iter().filter(|it| self.fetched.0.contains(&it.id)).collect::<Vec<_>>() {
             if let Some(place) = self.place(item.id)
-                && matches!(&self.items[place].body, Body::Call(it) if it.cut)
+                && is_cut_by(&self.items[place]) > 0
                 && item.rev >= self.items[place].rev
             {
                 new.push(item.n);

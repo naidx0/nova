@@ -327,7 +327,7 @@ th {font:var(--goes);color:var(--quiet)}
 .step pre+pre {margin-top:6px}
 #history .last {margin:-6px 0 8px;padding:0;background:none;border-radius:0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--hint)}
 .step pre span {display:block;white-space:pre}
-pre .where {color:var(--hint)}
+pre :is(.where,.comes) {color:var(--hint)}
 /* A turn that was opened: its chapters, and what is in one a step to the right. */
 [data-inside="1"]:is(.wrong,:has(>[aria-expanded=true]))>button>i+.clip {color:var(--ink)}
 .step .cross {rotate:45deg;color:var(--alert)}
