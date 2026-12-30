@@ -3457,7 +3457,7 @@ fn take(w: &mut Write, item: Option<ItemId>, sent: Sent) -> Result<()> {
         && let Body::Said(said) = &mut item.body
         && matches!(said.sent, Sent::Starting | Sent::Unsure)
     {
-        if sent == Sent::Taken && said.by == Who::Me {
+        if sent == Sent::Taken {
             crate::commands::received(w, item.thing, item.id)?;
         }
         said.sent = sent;

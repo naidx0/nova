@@ -733,10 +733,10 @@ pub fn say_to(
             tools::sharing(w, &to)?;
         }
         starting(&mut to);
+        crate::commands::defer(w, thing, false)?;
     }
     w.put_thing(to)?;
     if by == Who::Me {
-        crate::commands::defer(w, thing, false)?;
         tools::person(w, thing)?;
         tools::names_it(w, thing, files)?;
         decisions::learn::hears(w, thing, text)?;
@@ -839,6 +839,7 @@ fn never_ran(w: &mut Write, thing: ThingId, tool: &Tool, target: &str) -> Result
 /// A message waits. If nothing runs, it is about to.
 pub fn goes_on(w: &mut Write, thing: ThingId) -> Result<()> {
     decisions::helped(w, thing)?;
+    crate::commands::defer(w, thing, false)?;
     let mut thing = thing_of(w, thing)?;
     starting(&mut thing);
     thing.settled = false;

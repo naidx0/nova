@@ -4597,7 +4597,8 @@ pub fn told(
             told.text += &format!("\n\n{TOOL_ABOVE}\n{}", says.collect::<Result<Vec<_>>>()?.join("\n"));
         }
     }
-    if !of_person.is_empty() && !is_command(of_person) {
+    // Behind `/` nothing else may stand.
+    if !is_command(of_person) {
         crate::commands::append(w, thing, item, &mut told.text)?;
     }
     Ok(told)
