@@ -9798,13 +9798,21 @@ fn a_model_one_does_not_have_and_a_folder_that_is_gone_are_two_presses_from_goin
         s.shots("folder-gone", &[(900.0, 700.0), (1440.0, 900.0)], 400.0);
         s.press(".goes-on button");
         s.until("the folders", |s| !s.all(".folders").is_empty());
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        s.until("the disk said what is gone", |s| !s.says(".folders").contains("shop"));
         s.run(300.0);
         s.shots("folder-choose", &[(900.0, 700.0), (1440.0, 900.0)], 400.0);
         assert!(!s.says(".folders").contains("shop"), "nobody can work there: {}", s.says(".folders"));
         if typed {
             s.types(&moved.display().to_string());
-            s.run(64.0);
+            // The disk answers when it can, and Enter opens only what one sees.
+            s.until("its line", |s| s.says(".folder-row.on .folder-name") == "moved");
+        } else {
+            // Where the disk said so later than the first picture, the line that was lit is gone, and Enter opens nothing
+            // that nobody chose. Whoever opens the list now has Enter at once.
+            s.key(Key::Escape, Modifiers::default());
+            s.run(300.0);
+            s.press(".goes-on button");
+            s.run(300.0);
         }
         s.key(Key::Enter, Modifiers::default());
         s.until("it is done there", |s| s.says(".answer").contains("Paid"));
