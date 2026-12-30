@@ -1565,8 +1565,33 @@ pub fn on_its_way_with(text: &str, heads: bool) -> (usize, Cow<'_, str>) {
     let (mut from, mut at, mut code, mut gap) = (0, 0, false, false);
     // Cards are one thing, whatever stands between them.
     let mut cards = 0_usize;
+    // How far in the words of the last thing of a list stand, and whether code is over that stands in none.
+    let (mut inside, mut apart, mut over) = (0, false, false);
     for line in text.split_inclusive('\n') {
         let words = line.trim();
+        let far = line.len() - line.trim_start_matches(' ').len();
+        if std::mem::take(&mut over) {
+            // Whatever follows it is something new, also the next number of a list that this code has ended.
+            if words.is_empty() {
+                over = true
+            } else if cards == 0 {
+                (from, inside) = (at, 0)
+            }
+        }
+        if !code && far == 0 {
+            let sign = line.trim_start_matches(|c: char| c.is_ascii_digit());
+            let digits = line.len() - sign.len();
+            if sign.starts_with(if digits > 0 { ['.', ')', ')'] } else { ['-', '*', '+'] })
+                && sign[1..].starts_with(' ')
+            {
+                inside = digits + 2;
+            } else if gap && !words.is_empty() {
+                inside = 0;
+            }
+        }
+        if words.starts_with("```") {
+            if code { over = apart } else { apart = far < inside.max(1) }
+        }
         if gap && !code && cards == 0 && !words.is_empty() && !line.starts_with([' ', '\t']) && !goes_on(words) {
             from = at
         }

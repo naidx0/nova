@@ -12112,6 +12112,29 @@ fn an_answer_on_its_way_shows_no_bare_marks() {
     assert_eq!(words::on_its_way("So:\n\n:::cards\n:::card Fly\n:::\n:::\n\nEnd.").1, "End.");
 }
 
+/// Agents write code under a step without moving it in. That ends the list, so what follows is a thought of its own: else all
+/// the steps before it were read again with each word.
+#[test]
+fn code_that_ends_a_list_is_over() {
+    let last = |text: &'static str| &text[words::on_its_way(text).0..];
+    for (text, looks) in [
+        ("1. a\n```sh\nls\n```\n2. b", "2. b"),
+        ("1. a\n```sh\nls\n```\n\n2. b", "2. b"),
+        ("- a\n```\nls\n```\n- b", "- b"),
+        // Three are not enough for a number with two digits.
+        ("10. a\n   ```\n   ls\n   ```\n11. b", "11. b"),
+        ("So:\n```\nls\n```\nThen", "Then"),
+        // This code belongs to its step, and the list goes on.
+        ("1. a\n   ```sh\n   ls\n   ```\n2. b", "1. a\n   ```sh\n   ls\n   ```\n2. b"),
+        ("- a\n\n  ```\n  ls\n  ```\n- b", "- a\n\n  ```\n  ls\n  ```\n- b"),
+        // It is not over yet.
+        ("1. a\n```sh\nls\n\n2. b", "1. a\n```sh\nls\n\n2. b"),
+        (":::cards\n:::card Fly\n```\nls\n```\nGo", ":::cards\n:::card Fly\n```\nls\n```\nGo"),
+    ] {
+        assert_eq!(last(text), looks, "of {text:?}");
+    }
+}
+
 /// Its whole lines, and each block of it with an end. Its fence is not shown for a moment, and any other code is none.
 #[test]
 fn what_is_there_of_a_diagram_can_be_drawn() {

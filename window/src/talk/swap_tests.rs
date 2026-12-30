@@ -135,7 +135,9 @@ fn a_message_says_who_will_answer_and_switch_now_goes_on_without_a_word() {
     s.until("no second press", |s| s.all(".switch-now").is_empty());
     s.until("what it waits for", |s| s.says(".switch-waits") == "After this step");
     s.run(300.0);
-    assert!(s.each(".speaks").is_empty() && s.says(".talk-now").contains("npm test"), "the command is not cut off");
+    let row = s.window.nova.desk.thing(thing(&s)).unwrap();
+    assert!(s.each(".speaks").is_empty() && row.line.contains("npm test"), "the command is not cut off: {}", row.line);
+    assert_eq!(s.each(".told-now").last().unwrap(), "Running the tests", "and the talk says so");
     through(&s);
     s.until("it said who it is", |s| s.each(".speaks") == ["GPT-6.2 Sol"]);
     s.until("the message after that", |s| s.text().contains("And the receipts") && answers(s));
