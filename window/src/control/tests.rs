@@ -2928,19 +2928,7 @@ fn a_skill_says_where_it_counts_and_goes_and_comes_back_in_the_same_place_with_o
     s.until("all", |s| s.all(".skill").len() == 3);
     let state = |s: &Screen, name: &str| s.window.ui.text_content(s.part(skill_row(s, name), ".plug-end"));
     assert_eq!(state(&s, "hours-00"), "Only in Shop");
-    assert_eq!(state(&s, "notes"), "On this computer, in all projects");
-    let wide = |s: &mut Screen| {
-        let it = s.part(skill_row(s, "notes"), ".plug-state");
-        s.rect(it)[2]
-    };
-    for width in WIDE {
-        s.window.ui.set_viewport(width, 900.0, 1.0);
-        s.run(300.0);
-        let is = wide(&mut s);
-        assert!((165.0..199.0).contains(&is), "cut at {width}: {is}");
-    }
-    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    s.run(300.0);
+    assert_eq!(state(&s, "notes"), "In all projects");
     let next = skill_row(&s, "hours-01");
     let before = s.rect(next)[1];
     let folder = work.join(".agents/skills/hours-00");
@@ -2981,6 +2969,35 @@ fn a_skill_says_where_it_counts_and_goes_and_comes_back_in_the_same_place_with_o
     assert!(!folder.exists());
     letter(&mut s, 'z');
     s.until("and the one before", |s| skill_names(s).len() == 3 && s.all(".need-just").is_empty());
+}
+
+/// Neither what it does nor where it counts.
+fn skill_words_are_whole(s: &mut Screen) {
+    for width in WIDE {
+        s.window.ui.set_viewport(width, 900.0, 1.0);
+        s.run(300.0);
+        for row in s.all(".skill") {
+            for it in s.window.ui.query_all_in(row, ".plug-what > span, .plug-state").unwrap() {
+                let (room, words) = (s.window.ui.box_size(it).w, s.window.ui.scroll_size(it).w);
+                let says = s.window.ui.text_content(it);
+                assert!(room > 0.0 && words <= room + 0.6, "{says} at {width}: {words} in {room}");
+            }
+        }
+    }
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(300.0);
+}
+
+/// On 30 December the words for where it counts were so long that a small window cut what the skill does.
+#[test]
+fn what_a_skill_does_is_whole_beside_where_it_counts_in_a_small_window() {
+    let (mut s, _) = shop(1);
+    cookbook::put(s.folder(), "letters", "Answer a customer in a few friendly words.");
+    list(&mut s, "general");
+    list(&mut s, "connected");
+    s.until("all", |s| skill_names(s) == ["hours-00", "letters", "notes"]);
+    skill_words_are_whole(&mut s);
+    assert_eq!(s.each(".skill .plug-end"), ["Only in Shop", "In all projects", "In all projects"]);
 }
 
 /// It is kept for thirty days, so it is still found when the page was left and Nova began anew.
@@ -3061,8 +3078,15 @@ fn with_two_computers_it_says_from_which_one_it_goes() {
     settings(&mut b, "connected");
     b.until("one of each", |s| s.all(".skill").len() == 2);
     let ends = b.each(".skill .plug-end");
-    let far = ends.iter().position(|it| it == "On Desk, in all projects").unwrap_or_else(|| panic!("{ends:?}"));
-    assert_eq!(ends[1 - far], "On this computer, in all projects");
+    // The other computer is named as it is for everything else in this list, and this one is not.
+    let far = ends.iter().position(|it| it != "In all projects").unwrap_or_else(|| panic!("{ends:?}"));
+    assert_eq!(ends[1 - far], "In all projects");
+    let says = |s: &Screen| {
+        let all = s.window.ui.query_all_in(s.all(".skill")[far], ".plug-state").unwrap();
+        all.into_iter().map(|it| s.window.ui.text_content(it)).collect::<Vec<_>>()
+    };
+    assert_eq!(says(&b), ["In all projects", "Desk"]);
+    skill_words_are_whole(&mut b);
     let row = b.all(".skill")[far];
     b.press_with(b.part(row, ".entry"), PointerButton::Primary);
     b.until("what one can do", |s| s.says(REMOVES) == "Remove from Desk");
