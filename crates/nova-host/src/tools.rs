@@ -2389,8 +2389,8 @@ impl Host {
             };
             let Kind::Thread { pick: usual } = &me.thing.kind else { return refuse(NoCode::Invalid, "Only a session can start one.") };
             let usual = usual.clone();
-            let (agent, model) = self.names(given(agent), given(model))?;
-            let effort = given(effort).map(|it| it.to_lowercase());
+            let (agent, model, effort) = self.names((given(agent), given(model), given(effort)))?;
+            let effort = effort.map(|it| it.to_lowercase());
             let named = agent.is_some();
             let pick = match (agent, usual) {
                 // Another agent has other models.

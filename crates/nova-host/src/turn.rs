@@ -334,6 +334,8 @@ struct Running {
     theirs: HashSet<String>,
     /// What runs, the newest last, each with its line in the list.
     calls: Vec<(String, Work, String)>,
+    /// Which of them are tools of Nova.
+    ours: HashMap<String, String>,
     asks: HashMap<AskId, String>,
     plan: Option<ItemId>,
     spent: Option<Spent>,
@@ -2217,6 +2219,7 @@ impl Worker {
             parts: HashMap::new(),
             theirs: HashSet::new(),
             calls: vec![],
+            ours: HashMap::new(),
             asks: HashMap::new(),
             plan: None,
             spent: None,
@@ -2759,6 +2762,12 @@ impl Worker {
                     }
                     None => {}
                 }
+                match &call.tool {
+                    Tool::Other(name) if let Some(name) = crate::foreign::of_nova(name) => {
+                        t.ours.insert(part.clone(), name.into());
+                    }
+                    _ => _ = t.ours.remove(&part),
+                }
                 // The host writes its own line about what it was asked.
                 if tools::is_ours(&call.tool) {
                     host.write(Keep::Soon, |w| hush(w, thing, None))?;
@@ -3121,7 +3130,10 @@ impl Worker {
                     asked.push(target);
                 }
             }
-            for (part, ..) in &t.calls {
+            // One that only holds the line for an answer loses nothing: that comes as the next message.
+            let held = w.waits_of(self.thing)?.iter().any(|it| it.held);
+            let waits = |part: &str| t.ours.get(part).is_some_and(|it| it == "ask" || it == "say" && held);
+            for (part, ..) in t.calls.iter().filter(|it| !waits(&it.0)) {
                 let item = t.call(part).map_or(Ok(None), |id| w.item(id))?;
                 let Some(Body::Call(call)) = item.map(|it| it.body) else { return Ok(true) };
                 match asked.iter().position(|it| *it == call.target) {
@@ -3530,6 +3542,7 @@ impl Running {
         self.writes = (Duration::ZERO, Instant::now());
         self.parts.clear();
         self.calls.clear();
+        self.ours.clear();
         self.asks.clear();
     }
 
