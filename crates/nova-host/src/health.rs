@@ -518,7 +518,7 @@ impl Host {
     pub(crate) async fn ask_plans(self: Arc<Self>) -> Vec<Used> {
         let mut asks = JoinSet::new();
         for key in self.sign_ins() {
-            if !self.wants_a_sign_in(&key) && self.next_ask(&key, false).is_some_and(|wait| wait.is_zero()) {
+            if !self.wants_a_sign_in(&key) && self.next_ask(&key, false).is_some() {
                 asks.spawn(self.clone().ask_plan(key));
             }
         }
@@ -569,10 +569,10 @@ impl Host {
     }
 }
 
-/// How long this one has to wait until it may be asked again, and it counts as asked then. Nothing: somebody waits already.
-/// `later`: whether the one who wants to know waits that long.
-fn next_ask(asked: &mut HashMap<String, Instant>, key: &str, now: Instant, _later: bool) -> Option<Duration> {
-    let wait = waits(asked.get(key).copied(), now)?;
+/// How long this one has to wait until it may be asked again, and it counts as asked then. Nothing: somebody waits already,
+/// or the one who wants to know does not wait that long (`later`), and then it counts as nothing.
+fn next_ask(asked: &mut HashMap<String, Instant>, key: &str, now: Instant, later: bool) -> Option<Duration> {
+    let wait = waits(asked.get(key).copied(), now).filter(|wait| later || wait.is_zero())?;
     asked.insert(key.into(), now + wait);
     Some(wait)
 }
