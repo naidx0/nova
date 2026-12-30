@@ -316,7 +316,7 @@ struct World {
     /// Its rows as splices tell them. Nothing: a new one.
     mirror: Vec<Option<(RowId, u32, u8)>>,
     /// What a phone keeps of its rows, each by its number. Nothing: nobody looks.
-    phone: Option<HashMap<RowId, ((u32, u32, u8, bool), String)>>,
+    phone: Option<HashMap<RowId, (crate::RowNumber, String)>>,
 }
 
 impl World {

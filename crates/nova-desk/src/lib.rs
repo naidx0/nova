@@ -102,7 +102,7 @@ pub use made::Out as CameOut;
 pub use models::{Choosing, InList, Model, Move, Provider};
 pub use names::{Offer, Offered, Wish, sign};
 pub use notice::Notice;
-pub use numbered::{Common, Order, RowStands};
+pub use numbered::{Common, Order, RowNumber, RowStands};
 pub use places::{Area, Divider, Fact, Held as Hold, Onto, Pane, PaneId, Side, Stood, Strip, Tab, TabId, View};
 pub use plans::{Doing, Far, Under, far, goes, plan_says};
 pub use row::{Is, Line, Message, Question, Reads, Row, Shot, Told};

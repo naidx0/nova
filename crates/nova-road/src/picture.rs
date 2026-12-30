@@ -1,7 +1,7 @@
 //! The picture for the page, kept from one turn to the next. A session in the list and a row of the talk is made anew only
 //! where the desk says that it is another one, or cannot say. All that is short is made each time.
 use super::{talk, thread};
-use nova_desk::{Desk, Order, RowId};
+use nova_desk::{Desk, Order, RowId, RowNumber};
 use nova_model::{ThingId, rooms::May};
 use serde_json::{Map, Value, json};
 use std::{collections::HashMap, rc::Rc};
@@ -58,7 +58,7 @@ pub struct Pictures {
     threads: Rc<Vec<Kept>>,
     settled: Kept,
     talk: Option<(ThingId, bool)>,
-    rows: HashMap<RowId, ((u32, u32, u8, bool), Kept)>,
+    rows: HashMap<RowId, (RowNumber, Kept)>,
 }
 
 fn same(a: &Kept, b: &Kept) -> bool {

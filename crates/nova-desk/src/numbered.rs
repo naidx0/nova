@@ -24,9 +24,12 @@ pub struct Order {
     settled: Vec<ThingId>,
 }
 
-/// A row of a talk: whose it is, and by which number it stands, if it has one: the talk as it was opened this time, its number
-/// there, how deep it stands, and whether it is open: the head of some steps closes those that were opened with it.
-pub type RowStands = (RowId, Option<(u32, u32, u8, bool)>);
+/// What a row stands by: the talk as it was opened this time, its number there, how deep it stands, and whether it is open, for
+/// the head of some steps closes those that were opened with it.
+pub type RowNumber = (u32, u32, u8, bool);
+
+/// A row of a talk: whose it is, and its number, if it has one.
+pub type RowStands = (RowId, Option<RowNumber>);
 
 impl Chat {
     pub(crate) fn stands(&self, at: usize) -> RowStands {
