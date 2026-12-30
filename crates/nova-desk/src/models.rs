@@ -9,7 +9,6 @@ use crate::{
     Desk, Need, Reach, Show, View,
     acts::Slip,
     list::Computer,
-    taste::StartupPick,
     usage::{date, model_name},
     words,
 };
@@ -550,21 +549,20 @@ pub(crate) fn offered(all: &[AgentInfo], pick: &Pick) -> bool {
 impl Desk {
     /// What the person's new sessions begin with, once there is one.
     pub(crate) fn last_pick(&self, h: usize) -> Option<&Pick> {
-        self.startup_pick(h).map(|it| &it.pick)
-    }
-
-    fn startup_pick(&self, h: usize) -> Option<&StartupPick> {
-        self.taste.picks.get(&self.hosts.get(h)?.id?).filter(|it| nova_model::gone(&it.pick.agent).is_none())
+        self.taste.picks.get(&self.hosts.get(h)?.id?).filter(|it| nova_model::gone(&it.agent).is_none())
     }
 
     pub(crate) fn remember_pick(&mut self, h: usize, pick: &Pick) {
-        self.remember_startup(h, pick.clone().into());
+        let Some(id) = self.hosts.get(h).and_then(|host| host.id) else { return };
+        self.taste.picks.insert(id, pick.clone());
+        self.taste.from_settings.remove(&id);
+        self.stale = true;
     }
 
-    pub(crate) fn remember_startup(&mut self, h: usize, pick: StartupPick) {
-        let Some(id) = self.hosts.get(h).and_then(|host| host.id) else { return };
-        self.taste.picks.insert(id, pick);
-        self.stale = true;
+    /// Chosen in Settings.
+    pub(crate) fn remember_startup(&mut self, h: usize, pick: &Pick) {
+        self.remember_pick(h, pick);
+        self.taste.from_settings.extend(self.hosts.get(h).and_then(|host| host.id));
     }
 
     /// The first one on a computer is the person's own, until they say another. True: it was the first.
@@ -585,9 +583,8 @@ impl Desk {
 
     /// Who answers in a new session on this computer.
     fn pick_for_new(&self, h: usize) -> Option<Pick> {
-        if let Some(startup) = self.startup_pick(h) {
-            let pick = &startup.pick;
-            if startup.from_list
+        if let Some(pick) = self.last_pick(h) {
+            if self.hosts[h].id.is_some_and(|it| self.taste.from_settings.contains(&it))
                 && let Some(id) = &pick.model
             {
                 let agent = self.agents_at(h)?.iter().find(|it| it.name == pick.agent);
