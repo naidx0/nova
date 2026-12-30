@@ -38,7 +38,7 @@ def run(*words, **more):
 
 
 def ask(*words):
-    return run(*words, capture_output=True, text=True).stdout.strip()
+    return run(*words, stdout=subprocess.PIPE, text=True).stdout.strip()
 
 
 def version():

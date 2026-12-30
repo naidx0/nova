@@ -2,7 +2,7 @@
 name: try
 on: { push: { branches: ["naid/light-updates"], paths: [".github/workflows/try.yml"] } }
 permissions: { contents: read, actions: read }
-concurrency: { group: "try-3-${{ github.ref }}", cancel-in-progress: true }
+concurrency: { group: "try-4-${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
 env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: "0" }
 jobs:
@@ -15,6 +15,7 @@ jobs:
       - uses: actions/download-artifact@v5
         with: { name: try-macos-15, path: out, run-id: 52797333221, github-token: "${{ github.token }}" }
       - run: |
+          cargo fetch --locked || cargo fetch --locked
           python3 -m venv venv; venv/bin/python -m pip install -q psutil pillow
           venv/bin/python -u tools/takes.py out/Nova-mac.zip --shots shots
       - if: always()
