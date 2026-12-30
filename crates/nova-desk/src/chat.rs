@@ -1265,7 +1265,8 @@ impl Chat {
 
     /// It does not part the steps around it.
     fn goes_along(&self, i: &Item) -> bool {
-        !is_end(i) && (self.is_step(i) || has_picture(i) || is_blank(i) || self.is_told(i) || self.is_late(i.n))
+        let hides = is_blank(i) || self.is_told(i) || self.is_late(i.n) || self.is_at_the_box(i);
+        !is_end(i) && (self.is_step(i) || has_picture(i) || hides)
     }
 
     /// `n` is in the work that goes on.
