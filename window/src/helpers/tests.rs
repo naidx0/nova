@@ -286,7 +286,11 @@ fn one_that_follows_and_one_in_the_cloud_say_so() {
     for wide in [1440.0, 860.0, 480.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(400.0);
-        s.still(&format!("follows-cloud-{wide}"));
+        for look in ["night", "dusk", "ultra", "black"] {
+            s.window.nova.act(|d| d.set("frame", look));
+            s.run(100.0);
+            s.still(&format!("follows-cloud-{wide}-{look}"));
+        }
     }
     chooses(&mut s, "Part 1");
     assert_eq!(s.each(".helpers-how p")[0], "Follows DESKTOP");
@@ -317,7 +321,7 @@ fn after_a_switch_both_models_stand_there_in_order() {
         it.ran[1].folder = format!("/nova/copies/{}", it.id);
         it.ran[1].lies = Some(nova_model::Lies::Copy);
     });
-    for wide in [1600.0, 860.0, 480.0] {
+    for wide in [1440.0, 860.0, 480.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(400.0);
         let how = s.each(".helpers-how p");
@@ -337,7 +341,11 @@ fn after_a_switch_both_models_stand_there_in_order() {
             let it = s.rect(it);
             assert!(it[0] >= all[0] && it[0] + it[2] <= all[0] + all[2] + 0.6, "{wide}: {it:?} in {all:?}");
         }
-        s.still(&format!("how-it-ran-{wide}"));
+        for look in ["night", "dusk", "ultra", "black"] {
+            s.window.nova.act(|d| d.set("frame", look));
+            s.run(100.0);
+            s.still(&format!("how-it-ran-{wide}-{look}"));
+        }
     }
 }
 

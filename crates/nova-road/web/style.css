@@ -111,7 +111,7 @@ header::after {content:"";position:absolute;z-index:1;inset:100% 0 auto;height:1
 #note,#notice,#error {padding:8px 20px;overflow-wrap:anywhere}
 #notice,#note {color:var(--quiet)}
 /* How a helper ran, under its name. Of many times the last ones are a short way down. */
-#how {flex:none;max-height:40dvh;overflow:hidden auto;padding:0 20px;font:var(--goes);color:var(--quiet)}
+#how {flex:none;max-height:40dvh;overflow:hidden auto;padding:10px 20px 0;font:var(--goes);color:var(--quiet)}
 #how:empty,main:has(#rows[hidden]) #how {display:none}
 #how p {display:flex;flex-wrap:wrap;gap:0 12px;margin:0 0 6px}
 #how span {max-width:100%;overflow-wrap:anywhere}
