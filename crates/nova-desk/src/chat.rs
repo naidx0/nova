@@ -402,7 +402,7 @@ pub(crate) struct Chat {
     made: HashMap<RowId, Made>,
     /// What the person opened: a step, or what was put away, by any item of it.
     unfolded: HashSet<RowId>,
-    /// What is known of each step.
+    /// What is known of each step, read once.
     pub(crate) kept: crate::kept::Kept,
     /// What failed, and nothing in its turn put right.
     pub(crate) wrong: HashSet<ItemId>,
@@ -656,6 +656,7 @@ impl Chat {
         self.items.shrink_to_fit();
         self.below.retain(|_, i| waits(i));
         self.made.retain(|id, _| !gone.contains(&id.item));
+        self.kept.lets_go(&gone);
         self.wrong.retain(|id| !gone.contains(id));
         self.sure = 0;
         self.refresh(0, u64::MAX, &[], &[]);
@@ -1509,10 +1510,19 @@ impl Chat {
         self.late.iter().any(|it| it.1 == n)
     }
 
-    /// Looks what in the turns of these is still wrong. The places where that is another now: a step can put
+    /// Reads what is new, and looks what in those turns is still wrong. The places where that is another now: a step can put
     /// right what stands far above it.
     fn judges(&mut self, dirty: &[u64]) -> Vec<u64> {
         let (Some(first), Some(last)) = (dirty.first(), dirty.last()) else { return vec![] };
+        let mut stays = true;
+        for n in dirty {
+            if let Some(at) = n.checked_sub(self.from()).filter(|at| *at < self.items.len() as u64) {
+                stays &= self.kept.read(&self.items[at as usize], &self.wrong);
+            }
+        }
+        if stays {
+            return vec![];
+        }
         let mut other = vec![];
         let mut n = self.before(*first).last().map_or(*first, |i| i.n);
         while n <= *last && n < self.end() {
@@ -1604,8 +1614,10 @@ impl Chat {
         }
         // Steps that are folded away have no slot, and what was said of them is as old.
         let folded: Vec<_> = (first.max(self.from())..=last).map_while(|n| Some(self.at(n)?.id)).collect();
-        for item in folded {
-            made.extend(self.made.remove_entry(&RowId { item, part: Part::Item }));
+        if self.made.keys().any(|id| id.part == Part::Item) {
+            for item in folded {
+                made.extend(self.made.remove_entry(&RowId { item, part: Part::Item }));
+            }
         }
         self.tick += 1;
         let version = self.tick;
@@ -1625,6 +1637,13 @@ impl Chat {
         // The slot of what a step says and all the places where it does, by the stretch they are in.
         let (mut again, mut stretch) = (HashMap::<_, (usize, Vec<u64>)>::new(), 0);
         let mut row = |new: &mut Vec<Slot>, item: &Item, stretch: u32, n: u64, order: u32, thinks: Option<u64>| {
+            // All of the work that goes on is one line, whatever in it says the same.
+            if self.is_running(n)
+                && matches!(&item.body, Body::Call(call) if call.tool != Tool::Agent && call.picture.is_none())
+            {
+                new.push(slot(n, order, item.id, Part::Item, same(n)));
+                return;
+            }
             let says = self
                 .kept
                 .get(item)
@@ -2811,5 +2830,59 @@ mod tests {
             chat.take(vec![any(n)]);
         }
         assert!(most <= 40, "{most} entries gone through for one more");
+    }
+
+    fn ran(target: &str, state: CallState) -> Body {
+        Body::Call(nova_model::Call { tool: Tool::Run, target: target.into(), state, ..Default::default() })
+    }
+
+    #[test]
+    fn a_command_is_read_when_it_comes_or_changes_and_never_again() {
+        use crate::command::tests::READ;
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        chat.begin(vec![item(1, 1, Some(1), said(Sent::Taken))]);
+        READ.set(0);
+        for n in 2..302 {
+            chat.take(vec![item(n, n * 2, Some(1), ran("npm test", CallState::Running))]);
+            chat.take(vec![item(n, n * 2 + 1, Some(1), ran("npm test", CallState::Done))]);
+        }
+        assert_eq!(READ.get(), 600);
+        chat.take(vec![item(302, 900, Some(1), Body::Ended(Ended::default()))]);
+        assert_eq!(READ.get(), 600);
+    }
+
+    /// Steps that come one by one and become others leave the same red as all of them read at once.
+    #[test]
+    fn what_is_wrong_does_not_depend_on_how_the_steps_came() {
+        let mut seen = 0;
+        for seed in 1..200_u64 {
+            let mut by = seed * 7919;
+            let mut any = |most: u64| {
+                by = by.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                (by >> 33) % most
+            };
+            let (mut chat, mut all) = (Chat::new(ThingId(id(0)), false), vec![item(1, 1, Some(1), said(Sent::Taken))]);
+            chat.begin(all.clone());
+            for rev in 2..60 {
+                let state = [CallState::Failed, CallState::Done, CallState::Running][any(3) as usize];
+                let target = ["npm test", "npm run build", "npm test | tail", "npm test --silent"][any(4) as usize];
+                let body = if any(12) == 0 { Body::Ended(Ended::default()) } else { ran(target, state) };
+                let calls: Vec<_> = (0..all.len()).filter(|at| matches!(all[*at].body, Body::Call(_))).collect();
+                let one = if any(3) == 0 && !calls.is_empty() {
+                    let at = calls[any(calls.len() as u64) as usize];
+                    all[at] = item(all[at].n, rev, Some(1), ran(target, state));
+                    all[at].clone()
+                } else {
+                    all.push(item(all.len() as u64 + 1, rev, Some(1), body));
+                    all[all.len() - 1].clone()
+                };
+                chat.take(vec![one]);
+                let mut alone = Chat::new(ThingId(id(0)), false);
+                alone.begin(all.clone());
+                assert_eq!(chat.wrong, alone.wrong, "seed {seed}, step {rev}: {all:#?}");
+                seen += chat.wrong.len();
+            }
+        }
+        assert!(seen > 1_000, "{seen}");
     }
 }

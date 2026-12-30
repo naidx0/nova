@@ -1,4 +1,5 @@
-//! What is known of each step of a talk.
+//! What is known of each step of a talk. It is read once, when the step comes or becomes another, so that a turn of a thousand
+//! steps does not read all its commands again for every one more.
 
 use crate::{
     chat,
@@ -9,8 +10,8 @@ use crate::{
 };
 use nova_model::{Body, Call, CallState, Item, ItemId, Tool};
 use std::borrow::Cow;
-use std::collections::HashSet;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 
 /// How a step went, as far as that says something of another try.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,12 +92,67 @@ impl Known {
     }
 }
 
+/// The ids of items are made by chance, and so are these numbers. A step in a long turn asks for thousands of them.
 #[derive(Default)]
-pub(crate) struct Kept;
+pub(crate) struct Quick(u64);
+
+impl Hasher for Quick {
+    fn write(&mut self, bytes: &[u8]) {
+        for it in bytes.chunks(8) {
+            let mut eight = [0; 8];
+            eight[..it.len()].copy_from_slice(it);
+            self.write_u64(u64::from_le_bytes(eight));
+        }
+    }
+
+    fn write_u64(&mut self, it: u64) {
+        // Both halves of the product: ids that differ only at one end would else fall in one place.
+        let all = u128::from(self.0.rotate_left(5) ^ it) * 0x9e37_79b9_7f4a_7c15;
+        self.0 = all as u64 ^ (all >> 64) as u64;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+pub(crate) type Quickly = BuildHasherDefault<Quick>;
+
+#[derive(Default)]
+pub(crate) struct Kept(HashMap<ItemId, Known, Quickly>);
 
 impl Kept {
+    /// The item is new, or another one than it was. Whether what is `wrong` in its turn stays as it is.
+    pub(crate) fn read(&mut self, item: &Item, wrong: &HashSet<ItemId>) -> bool {
+        if !matches!(item.body, Body::Call(_) | Body::Did(_)) {
+            return self.0.remove(&item.id).is_none();
+        }
+        let new = Known::of(item);
+        let leaves = self.leaves(&new, self.0.get(&item.id), wrong);
+        self.0.insert(item.id, new);
+        leaves
+    }
+
+    pub(crate) fn lets_go(&mut self, gone: &HashSet<ItemId>) {
+        self.0.retain(|id, _| !gone.contains(id));
+        self.0.shrink_to_fit();
+    }
+
     pub(crate) fn get(&self, item: &Item) -> Cow<'_, Known> {
-        Cow::Owned(Known::of(item))
+        self.0.get(&item.id).map_or_else(|| Cow::Owned(Known::of(item)), Cow::Borrowed)
+    }
+
+    /// Whether these, which are new or others than they `were`, leave what is `wrong` in their turn as it is. Then nobody has to
+    /// go through all of it.
+    fn leaves(&self, new: &Known, was: Option<&Known>, wrong: &HashSet<ItemId>) -> bool {
+        let same = |id: &ItemId| self.0.get(id).is_none_or(|it| it.aim == new.aim);
+        let says_nothing = was.is_none_or(|it| it.went == Went::Nobody);
+        match new.went {
+            _ if !says_nothing => false,
+            Went::Nobody => true,
+            Went::Well => !wrong.iter().any(same),
+            Went::Wrong => false,
+        }
     }
 
     /// What failed and was not put right by anything after it.
