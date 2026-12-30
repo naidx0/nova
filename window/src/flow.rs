@@ -27,6 +27,8 @@ const USUAL: f64 = 150.0;
 const GUESS: f64 = 0.6;
 /// Whoever begins with more letters than this has given somebody enough to read until the next piece.
 const BLOCK: usize = 240;
+/// Lines of a table until it is one: its head, the line under it and the first row (`words::on_its_way`).
+const HEAD: usize = 3;
 /// Of so many threads at the most it is known how they send.
 const KNOWN: usize = 32;
 /// What follows words, like the end of an answer, waits for them, but no longer than this.
@@ -85,7 +87,7 @@ struct Beat {
     lowest: u64,
     /// What has only its first piece until now.
     only: Option<ItemId>,
-    /// What begins with a table, and how many lines of its head are still to come.
+    /// What begins with a table, and how many of its first lines are still to come.
     head: Option<(ItemId, usize)>,
     /// When its last piece came.
     came: f64,
@@ -254,9 +256,9 @@ impl Flow {
         // What it did before this is no pause between two pieces.
         beat.came = clock;
         let begins = if text.starts_with('|') {
-            // Nothing of a table is seen before its head is whole.
-            let Some((end, _)) = text.match_indices('\n').nth(1) else {
-                beat.head = Some((last.id, 2 - text.matches('\n').count()));
+            // Nothing of a table is seen before that.
+            let Some((end, _)) = text.match_indices('\n').nth(HEAD - 1) else {
+                beat.head = Some((last.id, HEAD - text.matches('\n').count()));
                 return None;
             };
             end + 1
