@@ -1028,7 +1028,7 @@ a.named:hover { background: var(--pressed); }
 .waits-all { padding: 6px 0 10px; }
 .waits-one { position: relative; }
 .waits-line { width: var(--most, 78%); margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-bottom: 6px; }
-.waits-says { min-width: 0; max-width: 100%; padding: 8px 13px; border-radius: 18px; background: var(--soft); border: 1px solid var(--hair); text-align: left; font: var(--talk); color: var(--words2); }
+.waits-says { min-width: 0; max-width: 100%; padding: 9px 14px; border-radius: 18px; background: var(--soft); text-align: left; font: var(--talk); color: var(--words2); }
 .waits-says:hover, .waits-says:focus-visible { background: var(--raised); color: var(--words); }
 .waits-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .waits-under { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 6px; height: 24px; max-width: 100%; padding-right: 6px; }

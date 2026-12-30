@@ -83,7 +83,11 @@ pub fn moves(doc: &mut Document, list: NodeId) {
             if let Some((_, from)) = was.0.iter().find(|it| it.0 == node)
                 && (from - y).abs() > 0.5
             {
-                glide::goes(doc, node, Vec2::new(0.0, from - y), glide::SLIDES);
+                // The status line makes a bubble taller than a list row. Give longer moves
+                // more time on the same curve, but keep a long reorder under a third of a second.
+                let by = from - y;
+                let duration = (f64::from(by.abs()) * 2.75).clamp(glide::SLIDES, 300.0);
+                glide::goes(doc, node, Vec2::new(0.0, by), duration);
             }
         }
     }
