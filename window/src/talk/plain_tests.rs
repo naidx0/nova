@@ -350,7 +350,7 @@ fn pictures_of_the_cards_in_novas_talk() {
             s.say(asks);
             s.until("it asks", |s| !s.all(".question .pill").is_empty());
         }
-        for frame in ["gray", "black"] {
+        for frame in ["night", "black"] {
             assert!(s.window.nova.act(|d| d.set("frame", frame)), "{frame}");
             for (wide, high) in [(1280.0, 900.0), (480.0, 900.0)] {
                 s.window.ui.set_viewport(wide, high, 2.0);
@@ -385,7 +385,7 @@ fn pictures_of_an_answer_of_nova() {
         ("starts", vec![mine(WISH), did(What::Helper, to, "Open races")]),
         ("answer", vec![mine(WISH), words("On it."), end(), did(What::Answers, to, WISH), step(), words(table), end()]),
     ];
-    for frame in ["gray", "black"] {
+    for frame in ["night", "black"] {
         s.window.nova.act(|d| d.set("frame", frame));
         for (name, bodies) in &talks {
             hears(&mut s, bodies.clone());
