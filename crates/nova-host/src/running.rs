@@ -47,8 +47,9 @@ fn named(file: &str) -> String {
 /// stand in its line. One that holds the person's whole home would make everything a project.
 fn projects(all: Vec<Workspace>, home: Option<&Path>) -> Vec<PathBuf> {
     let real = |it: PathBuf| if cfg!(windows) { it } else { nova_model::files::real(&it).unwrap_or(it) };
+    let home = home.map(|it| real(it.into()));
     let folders = all.into_iter().filter(|it| !it.closed).filter_map(|it| it.folder).map(|it| real(it.into()));
-    folders.filter(|it| it.is_absolute() && !home.is_some_and(|home| home.starts_with(it))).collect()
+    folders.filter(|it| it.is_absolute() && !home.as_ref().is_some_and(|home| home.starts_with(it))).collect()
 }
 
 /// Where a program works when that is within a project. Windows says it of no other program: there it is the project that its
