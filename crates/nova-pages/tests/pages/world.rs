@@ -90,6 +90,16 @@ pub fn runs_out_for_a_moment() -> Memory {
 
 pub const ACCOUNT: Profile = Profile::Account(Uuid::from_u128(1));
 
+/// A computer without a screen has all movement switched off, and then a page of Nova rightly keeps still as well.
+fn things_move() {
+    const MOVES: &str = "--force-prefers-no-reduced-motion";
+    let said = std::env::var("NOVA_PAGES_SWITCHES").unwrap_or_default();
+    if !said.contains(MOVES) {
+        // SAFETY: each test has its process for itself, and its engine has not begun.
+        unsafe { std::env::set_var("NOVA_PAGES_SWITCHES", format!("{said} {MOVES}")) };
+    }
+}
+
 /// A folder of Nova's.
 pub struct Data(tempfile::TempDir);
 
@@ -110,6 +120,7 @@ unsafe extern "system" fn plain(window: HWND, message: u32, w: WPARAM, l: LPARAM
 
 impl World {
     pub fn new(data: &Path) -> Self {
+        things_move();
         // SAFETY: a plain window of this thread, never shown.
         let window = unsafe {
             let class =
