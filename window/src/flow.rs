@@ -26,6 +26,9 @@ const GUESS: f64 = 0.4;
 const KNOWN: usize = 32;
 /// What follows words, like the end of an answer, waits for them, but no longer than this.
 const ENDS: f64 = 0.15;
+/// Where more words wait than leave in that time at so many letters a second, a little longer: up to this.
+const HURRIES: f64 = 400.0;
+const LATEST: f64 = 0.4;
 /// In this time the speed comes near what it should be.
 const TURNS: f64 = 0.12;
 /// Letters a second at the least, so that the last few do not drip.
@@ -76,6 +79,10 @@ struct Beat {
 impl Beat {
     /// One more piece of it came. Until when what waits is to last.
     fn comes(&mut self, letters: usize, clock: f64) -> f64 {
+        #[cfg(test)]
+        if AS_BEFORE.get() {
+            return clock + HOLDS;
+        }
         let since = clock - std::mem::replace(&mut self.came, clock);
         if (TOGETHER..=STOPS).contains(&since) {
             self.pauses.truncate(COUNTS - 1);
@@ -88,6 +95,12 @@ impl Beat {
         // What always waits outlasts a shorter one by itself.
         clock + if usual > HOLDS { (usual * LASTS).min(MOST) } else { HOLDS }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For `tests/flows.rs`: every agent is taken for one that sends small and often, as it was until 0.0.10.
+    pub static AS_BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[derive(Default)]
@@ -140,7 +153,10 @@ impl Flow {
             }
         }
         match last {
-            Some(line) => line.all.push_back(Next::Other(Box::new(down), clock + ENDS)),
+            Some(line) => {
+                let until = clock + (line.waits() as f64 / HURRIES).clamp(ENDS, LATEST);
+                line.all.push_back(Next::Other(Box::new(down), until));
+            }
             None => now.push(down),
         }
         self.lines.retain(|it| !it.all.is_empty());
@@ -226,8 +242,13 @@ impl Flow {
 
     /// All that waits, at once: nobody sees it come.
     pub fn out(&mut self) -> Vec<(String, Down)> {
+        self.out_of(|_| true)
+    }
+
+    /// The same of some threads: somebody just came to read there.
+    pub fn out_of(&mut self, which: impl Fn(ThingId) -> bool) -> Vec<(String, Down)> {
         let mut all = vec![];
-        for mut line in self.lines.drain(..) {
+        for mut line in self.lines.extract_if(.., |it| which(it.thing)) {
             let mut now = vec![];
             line.out(&mut now);
             all.extend(now.into_iter().map(|down| (line.road.clone(), down)));
@@ -271,9 +292,13 @@ impl Line {
         self.all.iter().any(|it| matches!(it, Next::Other(down, _) if like(down)))
     }
 
+    /// So many letters.
+    fn waits(&self) -> usize {
+        self.all.iter().map(|it| if let Next::Words { text, .. } = it { text.len() } else { 0 }).sum()
+    }
+
     fn step(&mut self, clock: f64, since: f64, now: &mut Vec<Down>) {
-        let waits: usize =
-            self.all.iter().map(|it| if let Next::Words { text, .. } = it { text.len() } else { 0 }).sum();
+        let waits = self.waits();
         // Close to that time, or after it, as if none of it were known.
         let left = self.lasts - clock;
         let want = if left > HOLDS { waits as f64 / left } else { (waits as f64 / HOLDS).max(LEAST) };
@@ -527,11 +552,15 @@ mod tests {
             let (left, came, ended) = hears(sends, 16.0, false);
             let last = came.last().unwrap().0;
             assert!(left[0].0 - came[0].0 < 0.001, "{name}: the first word came after {:.3} s", left[0].0 - came[0].0);
+            // Who sends small and often has little left at the end.
+            let ends = if ["today", "letters"].contains(&name) { ENDS } else { LATEST };
             assert!(
-                ended - last <= 0.04 + ENDS + STEP + 1.5 / 60.0,
+                ended - last <= 0.04 + ends + STEP + 1.5 / 60.0,
                 "{name}: the end came {:.3} s later",
                 ended - last
             );
+            let rush = left.windows(2).filter(|w| w[1].0 > last).map(|w| w[1].1 - w[0].1).max().unwrap_or(0);
+            assert!(rush <= 24, "{name}: {rush} letters at once at the end");
             // How often it sends is known from its second pause on.
             let known = came.iter().find(|it| it.0 >= 2.5).unwrap().0;
             let (share, longest) = stands(&left, known, last);
@@ -657,7 +686,7 @@ mod tests {
             for luck in 1..100 {
                 let (usual, worst, lost) = storm(sends, luck, 8, 15);
                 assert!(
-                    usual <= 140 && worst <= 120 && lost == 0,
+                    usual <= 80 && worst <= 80 && lost == 0,
                     "{name}: {usual} letters at once, {worst} in a late picture, {lost} lost, luck {luck}"
                 );
             }
