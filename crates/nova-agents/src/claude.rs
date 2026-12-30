@@ -1514,6 +1514,77 @@ mod tests {
         assert_eq!((last.state, &*last.out), (CallState::Done, "The pear [green] is ripe.\n\nNothing else."));
     }
 
+    fn last(desk: &Desk) -> Call {
+        let call = |it: &Event| if let Event::Call { call, .. } = it { Some(call.clone()) } else { None };
+        desk.told().iter().filter_map(call).last().expect("its call")
+    }
+
+    /// The words are those of https://code.claude.com/docs/en/tools-reference, and what stands behind them comes from a sandbox.
+    #[test]
+    fn a_command_that_the_clock_ended_did_not_fail() {
+        let clock = "was stopped after reaching its background time limit";
+        for (name, status, summary, took, is) in [
+            ("Build", "failed", clock, 7_200_400, Some("Stopped after 2 hours by Claude Code's time limit")),
+            ("Build", "stopped", clock, 1_800_000, Some("Stopped after 30 minutes by Claude Code's time limit")),
+            ("Build", "killed", clock, 5_400_000, Some("Stopped after 1 hour 30 minutes by Claude Code's time limit")),
+            (
+                "Say \"hi\"",
+                "failed",
+                "was stopped after reaching its background time limit; the sandbox blocked 2 sites",
+                86_400_000,
+                Some("Stopped after 24 hours by Claude Code's time limit"),
+            ),
+            ("Build", "failed", "failed with exit code 3", 7_200_000, None),
+            // It only speaks of one.
+            (clock, "failed", "failed with exit code 3", 7_200_000, None),
+            ("Build", "completed", "completed (exit code 0)", 7_200_000, None),
+        ] {
+            let (mut speaks, mut desk) = (Speaks::default(), Desk::new(words::Folder::new(Path::new("/work"))));
+            let call = json!({"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "make all"}});
+            speaks.hear(json!({"type": "assistant", "uuid": "a", "message": {"content": [call]}}), &mut desk);
+            let begun = json!([{"type": "tool_result", "tool_use_id": "c1", "content": "It runs."}]);
+            speaks.hear(
+                json!({"type": "user", "uuid": "b", "message": {"content": begun}, "tool_use_result": {"backgroundTaskId": "b1"}}),
+                &mut desk,
+            );
+            speaks.hear(
+                json!({"type": "system", "subtype": "task_notification", "tool_use_id": "c1", "status": status,
+                    "duration_ms": took, "summary": format!("Background command \"{name}\" {summary}")}),
+                &mut desk,
+            );
+            let last = last(&desk);
+            match is {
+                Some(words) => assert_eq!((last.state, &*last.result), (CallState::CutOff, words), "{summary}"),
+                None => {
+                    let state = if status == "completed" { CallState::Done } else { CallState::Failed };
+                    assert_eq!(last.state, state, "{name} {summary}");
+                    assert!(!last.result.contains("time limit"), "{}", last.result);
+                }
+            }
+        }
+    }
+
+    /// In front, where the person has turned off that a command may go on behind.
+    #[test]
+    fn a_command_in_front_that_the_clock_ended_did_not_fail_either() {
+        for (said, by_the_clock) in [
+            ("Exit code 143\nCommand timed out after 2m 0s\nhalf of it", true),
+            ("Command timed out after 2m 0s", true),
+            ("Exit code 1\nCommand timed out after 2m 0s", false),
+            ("Exit code 143\nhalf of it\nCommand timed out after 2m 0s", false),
+        ] {
+            let (mut speaks, mut desk) = (Speaks::default(), Desk::new(words::Folder::new(Path::new("/work"))));
+            let call = json!({"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "make all"}});
+            speaks.hear(json!({"type": "assistant", "uuid": "a", "message": {"content": [call]}}), &mut desk);
+            let over = json!([{"type": "tool_result", "tool_use_id": "c1", "content": said, "is_error": true}]);
+            speaks.hear(json!({"type": "user", "uuid": "b", "message": {"content": over}}), &mut desk);
+            let last = last(&desk);
+            let state = if by_the_clock { CallState::CutOff } else { CallState::Failed };
+            assert_eq!(last.state, state, "{said}");
+            assert_eq!(last.result == "Stopped by Claude Code's time limit", by_the_clock, "{}", last.result);
+        }
+    }
+
     thread_local! {
         /// How many beginnings of an input were read.
         pub(super) static TRIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

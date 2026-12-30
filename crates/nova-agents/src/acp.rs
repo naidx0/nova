@@ -1887,6 +1887,43 @@ mod tests {
         assert_eq!((given.tool.is_outside(), &*given.saw), (false, "iVBORw0KGgo="), "a tool of a server gave it");
     }
 
+    /// Its own clock ends one behind the turn after ten hours. It wakes the session for that or says that it does not.
+    #[test]
+    fn a_command_of_grok_that_the_clock_ended_did_not_fail() {
+        for (signal, wakes, is) in [
+            (json!("max_runtime"), true, Some("Stopped after 10 hours by Grok Build's time limit")),
+            (json!("max_runtime"), false, Some("Stopped after 10 hours by Grok Build's time limit")),
+            (json!("timeout"), true, Some("Stopped after 10 hours by Grok Build's time limit")),
+            (json!("signal 9"), true, None),
+            (json!(null), true, None),
+        ] {
+            let label = "Grok Build".into();
+            let mut speaks =
+                Speaks { name: "grok".into(), label, session: "s1".into(), opened: true, ..Speaks::default() };
+            let mut desk = Desk::new(words::Folder::default());
+            desk.runs();
+            let mut hear = |method: &str, update: Value| {
+                speaks.hear(json!({"method": method, "params": {"sessionId": "s1", "update": update}}), &mut desk);
+            };
+            hear(
+                "session/update",
+                json!({"sessionUpdate": "tool_call", "toolCallId": "c", "title": "make", "kind": "execute", "status": "in_progress"}),
+            );
+            hear("_x.ai/task_backgrounded", json!({"sessionUpdate": "task_backgrounded", "tool_call_id": "c"}));
+            let snapshot = json!({"task_id": "c", "output": "half\n", "exit_code": null, "signal": signal,
+                "start_time": {"secs_since_epoch": 1_798_444_773, "nanos_since_epoch": 0},
+                "end_time": {"secs_since_epoch": 1_798_480_774, "nanos_since_epoch": 0}, "explicitly_killed": false});
+            hear("_x.ai/task_completed", json!({"task_snapshot": snapshot, "will_wake": wakes}));
+            let call = |it: &Event| if let Event::Call { call, .. } = it { Some(call.clone()) } else { None };
+            let last = desk.told().iter().filter_map(call).last().expect("its call");
+            let state = if is.is_some() { CallState::CutOff } else { CallState::Failed };
+            assert_eq!(last.state, state, "{signal}");
+            assert_eq!(last.result.contains("time limit"), is.is_some(), "{}", last.result);
+            assert!(is.is_none_or(|is| last.result == is), "{}", last.result);
+            assert_eq!(last.unheard, is.is_some() && !wakes, "who else tells the session of {signal}");
+        }
+    }
+
     /// Grok says that it has the words, and reads them once its command is over. Stopped before that it never does.
     #[test]
     fn grok_reads_what_is_said_after_its_command() {

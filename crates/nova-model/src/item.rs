@@ -231,6 +231,9 @@ pub struct Call {
     /// No longer listed as running, but a final exit code may still arrive.
     #[serde(skip)]
     pub exit_unknown: bool,
+    /// Its program ended it by the clock and says nothing of that to the session, so Nova does.
+    #[serde(skip)]
+    pub unheard: bool,
     /// Its program gave a command no more than a title, so nobody can find what it started by its words.
     #[serde(skip)]
     pub titled: bool,

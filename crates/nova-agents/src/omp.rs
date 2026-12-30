@@ -1548,6 +1548,46 @@ mod tests {
         assert_eq!(&*given.saw, "iVBORw0KGgo=", "a tool of a server gave it");
     }
 
+    /// It marks that in the details, so words that a command printed are not taken for it.
+    #[test]
+    fn a_command_that_the_clock_ended_did_not_fail() {
+        let desk = Desk::new(words::Folder::new(std::path::Path::new("/work")));
+        let input = json!({"command": "make all"});
+        for (details, is) in [
+            (json!({"timedOut": true, "timeoutSeconds": 3600}), "Stopped after 1 hour by OMP's time limit"),
+            (json!({"timedOut": true}), "Stopped by OMP's time limit"),
+            (json!({"timeoutSeconds": 3600, "exitCode": 3}), "exit 3"),
+        ] {
+            let result =
+                json!({"content": [{"type": "text", "text": "half\n[timed out after 3600s]"}], "details": details});
+            let call = came("bash", &input, &result, true, &desk);
+            let state = if details["timedOut"] == true { CallState::CutOff } else { CallState::Failed };
+            assert_eq!((call.state, &*call.result), (state, is), "{details}");
+        }
+    }
+
+    /// Without a word of its model a command had five minutes, also behind the turn. A model that says how long is heeded.
+    #[test]
+    fn a_command_of_omp_has_an_hour_when_its_model_asks_for_nothing() {
+        let folder = tempfile::tempdir().expect("a folder");
+        fs::write(folder.path().join("keys.mjs"), include_str!("omp/keys.js")).expect("what OMP gets");
+        let asks = r#"
+            import keys from "./keys.mjs";
+            const all = {};
+            keys({ on: (name, does) => { all[name] = does; } });
+            const calls = [
+                ["bash", { command: "make" }], ["bash", { command: "make", timeout: 5 }], ["bash", { command: "make", timeout: 0 }],
+                ["bash", { command: "serve", name: "web" }], ["bash", { command: "top", pty: true }], ["read", { path: "a" }],
+            ];
+            console.log(JSON.stringify(calls.map(([toolName, input]) => all.tool_call?.({ toolName, input }, {})?.input ?? null)));
+        "#;
+        fs::write(folder.path().join("asks.mjs"), asks).expect("the test");
+        let out = std::process::Command::new("node").arg("asks.mjs").current_dir(folder.path()).output().expect("node");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let got: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+        assert_eq!(got, json!([{"command": "make", "timeout": 3600}, null, null, null, null, null]));
+    }
+
     #[test]
     fn no_to_a_choice_picks_nothing_even_when_an_option_is_called_that() {
         let (mut speaks, mut desk) = (Speaks::default(), Desk::new(words::Folder::default()));

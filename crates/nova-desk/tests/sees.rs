@@ -291,6 +291,54 @@ fn a_command_that_was_cut_off_did_not_go_wrong() {
     assert_eq!(of(1), ("Run".into(), None, "cut off".into()));
 }
 
+/// It ran, nobody pressed stop, and nothing went wrong with it: a clock was over. That stands there in a story, too.
+#[test]
+fn a_command_that_the_clock_ended_says_whose_clock_it_was() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Uploads");
+    let run = Some(RunId(w.all[0].id()));
+    let result = "Stopped after 2 hours by Claude Code's time limit";
+    let mut body = call(Tool::Run, "make all", None);
+    if let Body::Call(call) = &mut body {
+        (call.state, call.result, call.took) = (CallState::CutOff, result.into(), Some(7_200_000));
+    }
+    let failed = Body::Call(Call {
+        tool: Tool::Run,
+        target: "make".into(),
+        state: CallState::Failed,
+        result: "exit 2".into(),
+        ..Call::default()
+    });
+    let ended = Body::Ended(Ended { took: 9_000, ..Ended::default() });
+    let all = [
+        body,
+        Body::Words { text: "So.".into(), done: true },
+        failed,
+        Body::Words { text: "No.".into(), done: true },
+        ended,
+    ];
+    let all = all.map(|body| w.all[0].item(t, run, body));
+    let id = all[0].id;
+    w.all[0].write(vec![], all.into());
+    w.rest();
+    // The work of a turn that is over stands behind one line, then in chapters, then in steps.
+    for _ in 0..3 {
+        let shut = |is: &Is| {
+            matches!(is, Is::Fold { open: false, .. } | Is::Chapter { open: false, .. } | Is::Quiet { open: false, .. })
+        };
+        let rows = (0..w.app.desk.rows(t)).filter_map(|at| w.app.desk.row(t, at));
+        let ids: Vec<_> = rows.filter(|row| shut(&row.is)).map(|row| row.id).collect();
+        ids.into_iter().for_each(|id| w.app.desk.unfold(t, id));
+        w.act();
+    }
+    let rows = w.rows(t);
+    let work =
+        |it: &Is| if let Is::Work(it) = it { Some((it.verb.to_owned(), it.wrong, it.result.to_owned())) } else { None };
+    let all: Vec<_> = rows.iter().filter_map(work).collect();
+    assert_eq!(all, [("Ran".into(), None, result.into()), ("Ran".into(), Some("failed"), "exit 2".into())]);
+    assert_eq!(w.app.desk.ended_command(t, id).unwrap(), result);
+}
+
 /// What one reads above the box is what it does and since when: of several things that run the last, the words that come,
 /// or that it thinks. The talk says the newest of it in words, and no command.
 #[test]
