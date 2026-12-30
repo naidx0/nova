@@ -38,6 +38,9 @@ use crate::nova::{Nova, Post};
 
 /// A picture for a model is never wider or higher.
 const PICTURE: f64 = 1_568.0;
+/// On a card, on a fine screen.
+const SMALL: f64 = 640.0;
+const CARD: f64 = 4.0 / 3.0;
 /// Smaller than this, words on it can hardly be read.
 const READS: f64 = 0.6;
 /// So many of what was drawn are shown again by a press.
@@ -383,12 +386,31 @@ fn answers(nova: &mut Nova, page: ThingId, id: Uuid, it: Result<(String, Vec<Str
 
 /// All of it, or a part with what is around it, and how large it is. Where words would be small, only names stand in it.
 fn picture(doc: &mut Document, all: &Doc, part: Option<DRect>) -> Option<(stencil_ui::picture::Picture, f64)> {
+    picture_for(doc, all, part, PICTURE)
+}
+
+/// For a card.
+pub fn small_of(doc: &mut Document, it: &Snapshot) -> Option<stencil_ui::picture::Picture> {
+    let all = Doc::new(it.clone());
+    // As wide for its height as the card, so that nothing of it is cut.
+    let it = all.content()?;
+    let (w, h) = (it.w.max(it.h * CARD), it.h.max(it.w / CARD));
+    let part = DRect { x: it.x - (w - it.w) / 2.0, y: it.y - (h - it.h) / 2.0, w, h };
+    picture_for(doc, &all, Some(part), SMALL).map(|it| it.0)
+}
+
+fn picture_for(
+    doc: &mut Document,
+    all: &Doc,
+    part: Option<DRect>,
+    most: f64,
+) -> Option<(stencil_ui::picture::Picture, f64)> {
     let mut options = export::Options::default();
     let air = options.padding;
     options.frame = part.map(|it| DRect { x: it.x - air, y: it.y - air, w: it.w + 2.0 * air, h: it.h + 2.0 * air });
     let size = part.or_else(|| all.content())?;
     let long = size.w.max(size.h) + 2.0 * air + 2.0;
-    let scale = (PICTURE / long).min(2.0);
+    let scale = (most / long).min(2.0);
     let all = sight::whole(all, scale < READS, &mut Letters(&mut doc.fonts));
     Some((export::picture(&all, None, true, &options, &mut doc.fonts, scale as f32).ok()?, scale))
 }
@@ -1178,4 +1200,12 @@ fn find(doc: &Doc, names: &Names, what: &Value) -> Result<Vec<Id>, String> {
         Value::Array(all) => all.iter().map(one).collect(),
         it => one(it).map(|it| vec![it]),
     }
+}
+
+/// The file of a drawing that these steps make.
+#[cfg(test)]
+pub fn file_of(doc: &mut Document, steps: Value) -> String {
+    let steps: Vec<Step> = serde_json::from_value(steps).unwrap();
+    let (_, all) = on(doc, &Snapshot::default(), &steps, &[]).unwrap();
+    String::from_utf8(export::file(&Doc::new(all))).unwrap()
 }

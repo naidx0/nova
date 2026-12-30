@@ -19,7 +19,8 @@ pub const AWAY: &str = "Nova's engine is not answering. What you send waits here
 /// It answers, and this computer may not use it, or no longer.
 pub const NO_ENTRY: &str = "The other computer did not let you in. Ask for a new code.";
 
-/// So many of what was made a window has at once. Of more it asks for what holds some words.
+/// So many of what was made a window gets at once. It asks for the next ones as soon as they are here:
+/// the menus say how much there is of each.
 pub const LIBRARY: usize = 200;
 
 /// What a window sends.
@@ -455,6 +456,14 @@ pub enum Get {
     Library,
     /// Of that what holds these words, the newest first. Only for the owner.
     Made(String),
+    /// As many as come after this one, which was made then: by now it may be gone, or made again. Only for the owner.
+    LibraryAfter(Ms, PieceId),
+    /// The words of something that an agent only showed in its talk, or their beginning: for its small picture. The answer is
+    /// `Got::Shared`. Only for the owner.
+    Showed {
+        thing: ThingId,
+        id: ItemId,
+    },
     /// What changed there after this, the first change first, also what is gone: for another computer of the person, whose
     /// agents find it too. Nothing that came from elsewhere. Only for the owner.
     MadeSince(Ms),

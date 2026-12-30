@@ -9,7 +9,7 @@ use crate::{
     words,
 };
 use nova_model::{
-    Body, Came, ItemId, Made, Memory, Ms, NoCode, Piece, PieceId, RunId, ThingId, What,
+    Body, Came, Item, ItemId, Made, Memory, Ms, NoCode, Piece, PieceId, RunId, ThingId, What,
     files::{self, FileKind},
     tools::{Shape, short},
 };
@@ -27,10 +27,14 @@ use uuid::Uuid;
 const LOOKS: u64 = 4 << 20;
 const LINE: usize = 120;
 const NAME: usize = 80;
+/// So much of a file is looked through for a word.
+const WORDS: usize = 20_000;
 /// So many topics it has at most, and an agent may give it no more.
 const TOPICS: usize = 3;
 /// So many files beside the place where one lay are looked at.
 const NEAR: usize = 200;
+/// So many lines of a table are to be seen on a card.
+const ROWS: usize = 16;
 const KIND: &str = "library";
 
 /// A file as it is now: its mark and what is in it.
@@ -39,6 +43,8 @@ pub struct Seen {
     pub url: String,
     mark: String,
     line: String,
+    /// So that the person finds it by them.
+    words: String,
 }
 
 /// Reads it. Never while the store is held.
@@ -53,7 +59,35 @@ pub fn look(url: &str) -> Option<Seen> {
     } else {
         format!("{} {}", is.len(), sha1_smol::Sha1::from(&bytes).digest())
     };
-    Some(Seen { url: url.into(), mark, line: says(&path, &bytes) })
+    Some(Seen { url: url.into(), mark, line: says(&path, &bytes), words: words_in(&path, &bytes) })
+}
+
+/// The words of a file that has some, as far as they tell what it is about. No line that looks like a key.
+fn words_in(path: &Path, bytes: &[u8]) -> String {
+    let kind = FileKind::of(&path.to_string_lossy());
+    let text = match kind {
+        FileKind::Plug(plug) => (plug.says)(bytes).unwrap_or_default(),
+        FileKind::Markdown | FileKind::Table | FileKind::Text | FileKind::Page => String::from_utf8_lossy(bytes).into(),
+        _ => return String::new(),
+    };
+    let text = if kind == FileKind::Page { seen_of(&text) } else { text };
+    let text = words::clip(&text, WORDS);
+    text.lines().filter(|it| !memory::secret(it)).collect::<Vec<_>>().join("\n")
+}
+
+/// What one reads on a page: nothing between `<` and `>`, and nothing of its styles and programs.
+fn seen_of(page: &str) -> String {
+    let (mut out, mut rest) = (String::new(), page);
+    while let Some((before, tag)) = rest.split_once('<') {
+        out += before;
+        out.push(' ');
+        let whole = ["script", "style"]
+            .into_iter()
+            .find(|it| tag.get(..it.len()).is_some_and(|its| its.eq_ignore_ascii_case(it)));
+        let end = whole.and_then(|it| tag.find(&format!("</{it}")));
+        rest = tag[end.unwrap_or(0)..].split_once('>').map_or("", |it| it.1);
+    }
+    out + rest
 }
 
 /// What is in it, in one line: how it calls itself and how it begins, or the names of its columns.
@@ -150,7 +184,8 @@ fn puts(w: &mut Write, from: (ThingId, ItemId, Ms), it: Seen) -> Result<()> {
         }
     }
     let new = piece(w, from, Made::File(it.url.clone()), name(&it.url), it.line)?;
-    w.makes(&it.mark, new)
+    w.makes(&it.mark, new)?;
+    w.reads(&it.url, &it.words)
 }
 
 /// A turn is over, and these came out of it.
@@ -175,6 +210,13 @@ pub fn shows(
     let is = Made::Shown { shape, title: title.into() };
     let new = piece(w, (thing, item, w.now), is, title.into(), line_of(columns))?;
     w.makes(&sha1_smol::Sha1::from(text).digest().to_string(), new)
+}
+
+/// How it stands in its talk. Of many rows a small picture shows the first.
+pub fn showed(it: Option<Item>) -> Option<String> {
+    let Body::Words { text, .. } = it?.body else { return None };
+    let table = text.starts_with("**");
+    Some(if table { text.lines().take(ROWS).collect::<Vec<_>>().join("\n") } else { text })
 }
 
 /// What the talks hold since this was looked at last: all of it the first time, and later what a Nova from before made that
@@ -211,20 +253,35 @@ pub async fn fill(host: Arc<Host>) {
                 }
             })?;
         }
-        host.write(Keep::Soon, |w| w.keep(KIND, Uuid::nil(), Some(&began)))
+        host.write(Keep::Soon, |w| w.keep(KIND, Uuid::nil(), Some(&began)))?;
+        // What a Nova from before wrote down, a few at a time. What cannot be read now, on a disk that is away, waits for the
+        // next start.
+        let mut before = i64::MAX;
+        loop {
+            let all = host.finds()?.unread(before, NEAR)?;
+            let Some((last, _)) = all.last() else { return Ok(()) };
+            before = *last;
+            let all: Vec<_> = all.iter().filter_map(|(_, url)| Some((look(url)?.words, url))).collect();
+            host.write(Keep::Soon, |w| all.iter().try_for_each(|(words, url)| w.reads(url, words)))?;
+        }
     })
     .await;
 }
 
 impl Host {
     /// What lies there now. One that is not where it was is looked for beside that place, by what is in it.
-    pub fn library(self: &Arc<Self>, count: usize) -> Result<Vec<Piece>> {
+    pub fn library(self: &Arc<Self>, after: Option<(Ms, PieceId)>, count: usize) -> Result<Vec<Piece>> {
         // A disk that is back.
         let lost = self.write(Keep::Soon, |w| w.lost())?;
         for place in lost.iter().filter(|it| files::file_path(it).is_some_and(|it| Path::new(&it).exists())) {
             self.write(Keep::Soon, |w| w.lies(place, true))?;
         }
-        let list = || self.finds().and_then(|it| it.library(self.nova, count));
+        let list = || {
+            self.finds().and_then(|it| match after {
+                Some(after) => it.library_after(self.nova, after, count),
+                None => it.library(self.nova, count),
+            })
+        };
         let (all, mut moved) = (list()?, false);
         for it in &all {
             let Made::File(url) = &it.is else { continue };

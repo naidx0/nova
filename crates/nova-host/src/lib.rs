@@ -11,6 +11,7 @@ mod brain;
 mod browser;
 mod can;
 mod changes;
+mod commands;
 mod copies;
 mod decisions;
 mod drafts;
@@ -1391,6 +1392,8 @@ impl Host {
                 | Get::Library
                 | Get::Made(_)
                 | Get::MadeSince(_)
+                | Get::Showed { .. }
+                | Get::LibraryAfter(..)
                 | Get::Shelve { .. }
                 | Get::Inbox(_)
                 | Get::Renew(_)
@@ -1524,15 +1527,24 @@ impl Host {
                     give(Ok(Got::Takes(if disk { host.folders() } else { host.takes(here) })))
                 });
             }
-            it @ (Get::Library | Get::Made(_) | Get::MadeSince(_) | Get::Shelve { .. }) => {
+            Get::Showed { thing, id: item } => {
+                tokio::task::spawn_blocking(move || {
+                    let it = host.write(Keep::Soon, |w| w.item_in(thing, item)).map_err(failed);
+                    let words = it.and_then(|it| library::showed(it).ok_or_else(|| no(NoCode::Missing, "It is gone.")));
+                    give(words.map(Got::Shared));
+                });
+            }
+            it @ (Get::Library | Get::LibraryAfter(..) | Get::Made(_) | Get::MadeSince(_) | Get::Shelve { .. }) => {
                 tokio::task::spawn_blocking(move || {
                     let finder = || host.finds();
                     let got = match it {
                         Get::Made(words) => {
-                            finder().and_then(|it| it.finds_made(&words, host.nova, LIBRARY)).map(|mut all| {
-                                all.retain(library::lies);
-                                Got::Library(all)
-                            })
+                            let shows = |it: &nova_model::Piece| {
+                                !matches!(&it.is, nova_model::Made::File(url) if nova_model::files::is_code(url))
+                                    && library::lies(it)
+                            };
+                            let found = finder().and_then(|it| it.searches_made(&words, host.nova, 5 * LIBRARY, shows));
+                            found.map(Got::Library)
                         }
                         Get::MadeSince(since) => {
                             finder().and_then(|it| it.changed_since(since, host.nova)).map(Got::Library)
@@ -1540,7 +1552,8 @@ impl Host {
                         Get::Shelve { on, name, pieces } => {
                             host.write(Keep::Soon, |w| w.shelves(&(on, name), pieces)).map(Got::Shelved)
                         }
-                        _ => host.library(LIBRARY).map(Got::Library),
+                        Get::LibraryAfter(at, id) => host.library(Some((at, id)), 5 * LIBRARY).map(Got::Library),
+                        _ => host.library(None, LIBRARY).map(Got::Library),
                     };
                     give(got.map_err(failed));
                 });
@@ -1769,7 +1782,9 @@ impl Host {
             turn::pick_up(w)?;
             tools::pick_up(w)?;
             self.swarm.lines_up(w, &busy)?;
-            Ok((busy, plans::pick_up(w, self)?))
+            let mut orders = plans::pick_up(w, self)?;
+            crate::commands::restart(w, &mut orders)?;
+            Ok((busy, orders))
         })?;
         self.after(&mut core, news);
         for (thing, order) in busy.into_iter().map(|thing| (thing, Order::Look)).chain(orders) {
