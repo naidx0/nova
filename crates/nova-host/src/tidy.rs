@@ -85,7 +85,7 @@ pub struct Around<'a> {
 }
 
 /// A session with all that goes with it.
-struct Piece {
+pub struct Piece {
     /// The session first, then those that work for it.
     talks: Vec<Thing>,
     /// What was opened for them and what the person put beside them.
@@ -93,7 +93,7 @@ struct Piece {
 }
 
 impl Piece {
-    fn of(w: &Write, id: ThingId) -> Result<Self> {
+    pub fn of(w: &Write, id: ThingId) -> Result<Self> {
         let (mut talks, mut tools) = (vec![], vec![]);
         for id in jobs::with_helpers(w, id)? {
             talks.extend(w.thing(id)?);
@@ -102,7 +102,7 @@ impl Piece {
         Ok(Self { talks, tools })
     }
 
-    fn all(&self) -> impl Iterator<Item = &Thing> {
+    pub fn all(&self) -> impl Iterator<Item = &Thing> {
         self.talks.iter().chain(&self.tools)
     }
 
@@ -118,8 +118,10 @@ pub fn stays(w: &Write, around: &Around, id: ThingId) -> Option<Stays> {
 
 fn looks(w: &Write, around: &Around, id: ThingId) -> Result<Option<Stays>> {
     let Some(own) = w.thing(id)? else { return Ok(Some(Stays::Other)) };
-    // A helper goes with its session. One that Nova started for the person is one of theirs.
+    // A helper goes with its session. One that Nova started for the person is one of theirs, and so is one that they began
+    // from a page.
     let helps = own.from.filter(|from| *from != around.nova).map(|from| w.thing(from)).transpose()?.flatten();
+    let helps = helps.filter(Thing::is_thread);
     if id == around.nova || own.settled || own.inside || !own.is_thread() || helps.is_some() {
         return Ok(Some(Stays::Other));
     }
@@ -458,6 +460,8 @@ mod tests {
         let tests = |serves| Some(Background { count: 1, names: vec!["cargo test".into()], serves });
         holds(Stays::Waits, |w, at| w.is(at.own, |it| it.background = tests(false)));
         holds(Stays::Waits, |w, at| w.is(at.helper, |it| it.background = tests(false)));
+        // Its program is gone, and the command still wakes it.
+        holds(Stays::Waits, |w, at| w.is(at.helper, |it| it.commands = vec!["cargo test".into()]));
         // A server of it would end.
         holds(Stays::Waits, |w, at| w.is(at.own, |it| it.background = tests(true)));
     }
@@ -554,7 +558,7 @@ mod tests {
             let at = w.at;
             let looks = |w: &mut World, ago| {
                 let it = Uses { window: Uuid::now_v7(), things: vec![(at.own, ago)], only_here: vec![] };
-                w.write(|s| uses::note(s, &it));
+                w.write(|s| uses::note(s, at.nova, &it, false));
             };
             let then = w.write(|s| Ok(s.now - 3_600_000));
             w.is(at.own, end);
@@ -585,7 +589,7 @@ mod tests {
         // A long text or a picture that is only on the phone, which is off.
         holds(Stays::Words, |w, at| {
             let it = Uses { window: Uuid::now_v7(), things: vec![], only_here: vec![at.own] };
-            w.write(|s| uses::note(s, &it));
+            w.write(|s| uses::note(s, at.nova, &it, false));
         });
         holds(Stays::Words, |w, at| {
             w.is(at.own, |it| it.waiting = Waiting { order: vec![ItemId::new()], ..Waiting::default() })

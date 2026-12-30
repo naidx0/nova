@@ -1,12 +1,14 @@
 //! When a session was used last, as the windows tell it. It is written down, so that a start does not make it anew, and
 //! counted by the clock of this computer only.
 
-use crate::Host;
+use crate::{Host, unused};
 use nova_model::{Ms, Thing, ThingId, Uses};
 use nova_store::{Keep, Result, Write};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::Arc};
 
+/// Whoever used something within this time is there.
+const NOW: Ms = 90_000;
 /// Under these names the store keeps when the person had a thing in hand, since when that is counted, and where words lie
 /// that only one window has.
 const USED: &str = "uses";
@@ -25,8 +27,8 @@ fn used(w: &Write, thing: ThingId) -> Result<Use> {
     Ok(w.kept(USED, thing.0)?.unwrap_or_default())
 }
 
-/// What a window says of itself.
-pub fn note(w: &mut Write, it: &Uses) -> Result<()> {
+/// What a window says of itself. `first`: it came just now, and tells what was used while it was away.
+pub fn note(w: &mut Write, nova: ThingId, it: &Uses, first: bool) -> Result<()> {
     for (thing, ago) in &it.things {
         if w.thing(*thing)?.is_none() {
             continue;
@@ -34,8 +36,13 @@ pub fn note(w: &mut Write, it: &Uses) -> Result<()> {
         let (at, was) = (w.now - (*ago).max(0), used(w, *thing)?);
         if at > was.at || was.at > w.now {
             w.keep(USED, thing.0, Some(&Use { at, ..was }))?;
+            // Who opens one that is away only looks at it.
+            if first {
+                unused::comes_back(w, nova, *thing, Some(at))?;
+            }
         }
     }
+    it.only_here.iter().try_for_each(|thing| unused::comes_back(w, nova, *thing, None))?;
     w.keep(ONLY_THERE, it.window, Some(&it.only_here).filter(|it| !it.is_empty()))
 }
 
@@ -55,13 +62,18 @@ pub fn count_anew(w: &mut Write, nova: ThingId) -> Result<()> {
     w.keep(COUNTS, nova.0, Some(&now))
 }
 
+/// Since when all is counted. The first time it begins now.
+pub fn counted(w: &mut Write, nova: ThingId) -> Result<Ms> {
+    if let Some(since) = w.kept::<Ms>(COUNTS, nova.0)?.filter(|it| *it <= w.now) {
+        return Ok(since);
+    }
+    count_anew(w, nova)?;
+    Ok(w.now)
+}
+
 /// When one of these was used last. What lies in a time still to come counts as now, and that only once.
 pub fn last(w: &mut Write, nova: ThingId, all: &[Thing]) -> Result<Ms> {
-    let since = w.kept::<Ms>(COUNTS, nova.0)?.filter(|it| *it <= w.now);
-    if since.is_none() {
-        count_anew(w, nova)?;
-    }
-    let mut last = since.unwrap_or(w.now);
+    let mut last = counted(w, nova)?;
     for it in all {
         let mut is = used(w, it.id)?;
         let far = it.touched.max(is.at);
@@ -78,9 +90,12 @@ impl Host {
     pub fn used_in(self: &Arc<Self>, window: u64, it: &Uses) {
         let mut core = self.core();
         let Some(from) = core.windows.get_mut(&window) else { return };
-        from.tells_uses = true;
+        let first = !std::mem::replace(&mut from.tells_uses, true);
+        if it.things.iter().any(|it| it.1 < NOW) {
+            crate::lock(&self.unused.there).somebody(nova_store::now());
+        }
         // A full disk, say. Then the next minute tells it again, or this counts for less than it could.
-        if let Ok(((), news)) = core.store.write(Keep::Soon, |w| note(w, it)) {
+        if let Ok(((), news)) = core.store.write(Keep::Soon, |w| note(w, self.nova, it, first)) {
             self.after(&mut core, news);
         }
     }
@@ -139,8 +154,9 @@ mod tests {
         }
 
         fn tells(&mut self, ago: Ms) {
+            let nova = self.nova;
             let it = Uses { window: self.window, things: vec![(self.thing, ago)], only_here: vec![] };
-            self.write(|w| note(w, &it));
+            self.write(|w| note(w, nova, &it, false));
         }
     }
 
@@ -207,13 +223,13 @@ mod tests {
     #[test]
     fn words_that_only_one_window_has_are_known_until_it_says_otherwise() {
         let mut w = World::new(0);
-        let (thing, other) = (w.thing, ThingId::new());
+        let (nova, thing, other) = (w.nova, w.thing, ThingId::new());
         let says = |window, only_here| Uses { window, things: vec![], only_here };
         let (first, second) = (w.window, Uuid::now_v7());
-        w.write(|w| note(w, &says(first, vec![thing])));
-        w.write(|w| note(w, &says(second, vec![other])));
+        w.write(|w| note(w, nova, &says(first, vec![thing]), true));
+        w.write(|w| note(w, nova, &says(second, vec![other]), true));
         assert_eq!(w.write(|w| only_there(w)), [thing, other].into());
-        w.write(|w| note(w, &says(first, vec![])));
+        w.write(|w| note(w, nova, &says(first, vec![]), false));
         assert_eq!(w.write(|w| only_there(w)), [other].into());
     }
 

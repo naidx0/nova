@@ -55,13 +55,11 @@ mod skills;
 mod swarm;
 pub mod takes;
 mod terminal;
-// Nobody asks yet: it settles nothing before each of its reasons has a test.
-#[allow(dead_code)]
 mod tidy;
 mod tools;
 mod turn;
+mod unused;
 mod updates;
-#[allow(dead_code)]
 mod uses;
 mod visits;
 mod waiting;
@@ -363,6 +361,7 @@ struct Host {
     pub(crate) inbox: brain::Inbox,
     /// A routine may be due, or one of its runs has ended.
     routine: Notify,
+    unused: unused::Unused,
     /// What the clock said when somebody last looked for routines. Before this start nothing worked, for as long as that was.
     routines_at: AtomicI64,
     loops: loops::Loops,
@@ -424,6 +423,8 @@ struct Core {
     door: door::Lines,
     /// This engine ends now, so nothing begins here any more. What was kept goes on in the next one.
     leaves: bool,
+    /// A window went that did not tell what was used there.
+    untold: bool,
 }
 
 /// What helpers do right now, held back a moment, so that forty of them are not forty times the work for every window.
@@ -445,6 +446,10 @@ struct Window {
     device: Option<String>,
     /// The one over other programs, without pages.
     small: bool,
+    /// No window, but a command that was typed in a terminal. It is gone in a moment.
+    command: bool,
+    /// When it came.
+    came: Ms,
     watches: bool,
     short_times: bool,
     /// It gets only what changed in a row: see `Core::told`.
@@ -473,6 +478,11 @@ impl Window {
     /// The owner sits there, on this computer. The program of an agent is on a line as well, and no window.
     fn is_here(&self) -> bool {
         self.watches && self.guest.is_none() && self.device.is_none()
+    }
+
+    /// The owner sees their sessions there.
+    fn shows(&self) -> bool {
+        self.watches && self.guest.is_none() && !self.command
     }
 }
 
@@ -584,6 +594,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             freely: vec![],
             door: door::Lines::default(),
             leaves: false,
+            untold: false,
         }),
         terminals: terminal::Terminals::default(),
         jobs: jobs::Jobs::default(),
@@ -610,6 +621,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
         routine: Notify::new(),
+        unused: Default::default(),
         routines_at: AtomicI64::new(0),
         loops: Default::default(),
         broke: Default::default(),
@@ -648,6 +660,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     crate::lock(&host.control.sources).clone_from(&outside);
     running.spawn(loops::keeps(host.clone(), "questions", decisions::errands));
     running.spawn(loops::keeps(host.clone(), "routines", routines::keep));
+    running.spawn(loops::keeps(host.clone(), "tidying", unused::keep));
     running.spawn(loops::keeps(host.clone(), "helpers", swarm::keep));
     running.spawn(loops::keeps(host.clone(), "helpers elsewhere", tools::afar::keep));
     running.spawn(loops::keeps(host.clone(), "connections", servers::keep));
@@ -854,6 +867,8 @@ async fn serve(host: Arc<Host>, Accepted { stream, thread, who, active }: Accept
         let mut core = host.core();
         let was = core.windows.remove(&id);
         core.not_soon(id);
+        // Nobody knows what the person used there.
+        core.untold |= was.as_ref().is_some_and(|it| it.shows() && !it.tells_uses);
         // What waited for the person there still says so.
         core.yours.retain(|_, it| it.window != id);
         if let Some(device) = was.and_then(|w| w.device) {
@@ -936,6 +951,8 @@ async fn listen(
         line: line.clone(),
         device: None,
         small: name == nova_model::SMALL,
+        command: nova_model::COMMANDS.contains(&&*name),
+        came: nova_store::now(),
         watches: false,
         short_times: short_times && device.is_some() && person.is_none(),
         changes: changes && device.is_some() && person.is_none(),
@@ -1499,6 +1516,7 @@ impl Host {
                     match it.act {
                         Act::Job { job, on, .. } => self.job(job, on),
                         Act::Settle { .. } => self.look_at_jobs(),
+                        Act::Tidy { .. } => self.unused.chosen.notify_one(),
                         _ => {}
                     }
                     if let Act::Say { thing, .. } = it.act

@@ -5,7 +5,7 @@ use crate::{
     servers,
     tools::{self, refuse},
     turn::{self, Order},
-    waiting, windows, words,
+    unused, waiting, windows, words,
 };
 use nova_model::{
     Act, Answer, AskKind, AskState, Body, CallState, Came, Does, Goal, How, Item, ItemId, Kind, Mark, Memory, NoCode,
@@ -638,7 +638,13 @@ pub fn perform(
         }
         Act::Waiting { thing, does } => return waiting::perform(w, *thing, does),
         Act::Plan(it) => return plans::perform(w, it, agent_is_here),
-        Act::Draft(it) => drafts::perform(w, it)?,
+        Act::Draft(it) => {
+            drafts::perform(w, it)?;
+            // Typed before that window heard that the session went.
+            if !it.text.trim().is_empty() {
+                unused::comes_back(w, nova, it.thing, None)?;
+            }
+        }
         Act::Remember { id, text, at, .. } if [ROLE, WANTS].contains(id) => own::write(w, *id, text, *at)?,
         Act::Remember { id, text, folder, at } => {
             let before = match w.row(id.0)? {

@@ -203,6 +203,8 @@ impl Since {
 
 /// How the small window over other programs calls itself in `Up::Hello`. It has no pages, and what is set there is set nowhere else.
 pub const SMALL: &str = "over";
+/// So do the commands that are typed in a terminal, and are no window.
+pub const COMMANDS: [&str; 2] = ["nova status", "nova door"];
 
 /// What a host sends.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
