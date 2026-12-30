@@ -65,6 +65,7 @@ mod routines_storm;
 mod said;
 mod servers;
 mod skills;
+mod skills_gone;
 mod soon;
 mod speed;
 mod swap;
