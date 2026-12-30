@@ -1915,13 +1915,18 @@ fn pictures_of_the_six_in_the_connections() {
             s.press("#add-agent");
         }
     }
-    s.press("#program-1 .entry");
-    s.press("#program-1 [data-does=\"more\"]");
+    // A window that changes its size shuts what hangs in it.
+    for (wide, high) in [(480.0, 800.0), (1440.0, 1100.0)] {
+        s.window.ui.set_viewport(wide, high, 2.0);
+        s.run(400.0);
+        s.press("#program-6 [data-does=\"does\"]");
+        s.shots("six-connections-plans", &[(wide, high)], 400.0);
+        key(&mut s, Key::Escape);
+        s.run(300.0);
+    }
+    s.press("#program-6 .entry");
+    s.press("#program-6 [data-does=\"more\"]");
     s.shots("six-connections-dots", &[(1440.0, 1100.0)], 400.0);
-    s.key(Key::Escape, Modifiers::default());
-    s.run(300.0);
-    s.press("[data-does=\"does\"][id*=\"program-6\"]");
-    s.shots("six-connections-plans", &[(480.0, 800.0), (1440.0, 1100.0)], 400.0);
 }
 
 /// Claude Code and Codex, each here with this version or not here at all.
@@ -1982,7 +1987,7 @@ fn each_agent_has_its_makers_update_and_sign_out_behind_the_three_dots() {
 #[test]
 fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
-    let omp = |models: &[&str]| json!([{"name": "omp", "label": "OMP", "version": "19.9.0", "signed_in": !models.is_empty(), "sign_in": "echo login", "can": {"signs_out": false}, "models": models}]);
+    let omp = |models: &[&str]| json!([{"name": "omp", "label": "OMP", "version": "19.9.0", "signed_in": !models.is_empty(), "sign_in": "echo login", "can": {"signs_out": false}, "no_model": true, "models": models}]);
     let (gpt, opus) = ("openai-codex/gpt-6.2-sol", "anthropic/claude-opus-5-6");
     let mut s = Screen::with(|data| tells(data, "agents.json", &omp(&[])));
     let folder = s.folder().to_owned();
