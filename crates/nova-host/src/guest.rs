@@ -243,6 +243,8 @@ impl Guest {
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     t.only = None;
+                    // Which computers the owner has, too.
+                    t.on = None;
                     // It can hold what came before they did, or what only the owner may answer.
                     t.line = match t.mark {
                         Mark::Working { work, .. } => match work {
@@ -265,6 +267,7 @@ impl Guest {
                 Row::Thing(t) if self.terminals.contains(&t.id) => {
                     let mut t = t.clone();
                     (t.from, t.with, t.group, t.pinned, t.rev, t.line) = (None, None, None, false, rev, String::new());
+                    t.on = None;
                     t.workspace = space;
                     visible.push(Row::Thing(t));
                 }
