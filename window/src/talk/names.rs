@@ -297,7 +297,7 @@ fn sign(nova: &Nova, what: &str) -> Option<Icon> {
         "terminal" => Icon::Terminal,
         "library" => Icon::Library,
         "inbox" => Icon::Inbox,
-        "memory" => Icon::Brain,
+        "memory" => Icon::Memories,
         "plan" => Icon::Goal,
         "helper" => Icon::Users,
         does::WINDOW => Icon::Monitor,

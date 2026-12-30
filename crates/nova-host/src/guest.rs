@@ -7,7 +7,7 @@ use nova_model::{
     Body, HostId, Person, PersonId, Who, Work, Workspace,
     rooms::{DoRoom, See, SharedIs},
 };
-use rooms::Grant;
+use rooms::{ANOTHER, Grant};
 use std::{
     io,
     sync::atomic::{AtomicBool, Ordering},
@@ -313,6 +313,10 @@ impl Guest {
             match &mut item.body {
                 Body::Said(said) => {
                     said.files.clear();
+                    said.answers.clear();
+                    if let Who::Agent(_) = said.by {
+                        said.text = crate::tools::untitled(&said.text, ANOTHER);
+                    }
                     if !matches!(&said.by, Who::Person(by) if by.id == self.id) {
                         said.chosen.clear();
                     }
@@ -320,9 +324,7 @@ impl Guest {
                         Who::Me => Who::Person(self.owner.clone()),
                         Who::Person(by) if by.id == self.id => Who::Me,
                         Who::Person(by) => Who::Person(by.clone()),
-                        Who::Agent(_) => {
-                            Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another agent".into() })
-                        }
+                        Who::Agent(_) => Who::Person(Person { id: PersonId(Uuid::nil()), name: ANOTHER.into() }),
                         Who::Caller(_) => {
                             Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another program".into() })
                         }
@@ -332,7 +334,7 @@ impl Guest {
                 Body::Call(call) => {
                     call.out.clear();
                     call.at.clear();
-                    call.picture = None;
+                    (call.picture, call.helper) = (None, None);
                     if matches!(call.state, nova_model::CallState::Running | nova_model::CallState::CutOff) {
                         call.result.clear();
                     }
@@ -525,6 +527,7 @@ mod tests {
                 result: "private output".into(),
                 out: "private detail".into(),
                 at: "/home/me/secret".into(),
+                helper: Some(ThingId::new()),
                 state,
                 took: None,
                 ..Call::default()
@@ -533,7 +536,7 @@ mod tests {
                 Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body: Body::Call(call) };
             let (_, items) = guest.items(vec![item]);
             assert!(
-                matches!(&items[0].body, Body::Call(call) if call.target == "build" && (&*call.result, &*call.out, &*call.at) == ("", "", ""))
+                matches!(&items[0].body, Body::Call(call) if call.target == "build" && (&*call.result, &*call.out, &*call.at, call.helper) == ("", "", "", None))
             );
         }
     }

@@ -101,6 +101,11 @@ fn message(by: Who, text: String, sent: Sent) -> Body {
     Body::Said(Said { by, text, files: vec![], pick: None, sent, answers: vec![], left_out: false, chosen: vec![] })
 }
 
+fn answer(to: ItemId, l: &mut Luck) -> nova_model::Answered {
+    let from = ThingId(id(900 + l.to(2)));
+    nova_model::Answered { to, from, last: None, why: Some(Why::Done), line: "It is".into() }
+}
+
 fn asks(l: &mut Luck) -> Body {
     let n = l.to(1 << 30);
     let kind = if l.to(2) == 0 {
@@ -199,11 +204,16 @@ fn of_kind(which: u64, l: &mut Luck, nova: bool) -> Body {
         }
         26 => {
             let by = [ThingId(id(ME)), ThingId(id(901))][l.to(2) as usize];
-            message(
-                Who::Agent(by),
-                if l.to(3) == 0 { nova_model::TAKES_OVER.into() } else { "It is done".into() },
-                Sent::Taken,
-            )
+            let text = if l.to(3) == 0 { nova_model::TAKES_OVER } else { "It is done" };
+            let mut it = message(Who::Agent(by), text.into(), Sent::Taken);
+            // Several can answer at once, and one of them more than one question.
+            if let Body::Said(said) = &mut it
+                && by.0 == id(ME)
+            {
+                let answers = l.to(4);
+                said.answers = (0..answers).map(|_| answer(ItemId(id(80_000 + l.to(9_999))), l)).collect();
+            }
+            it
         }
         27 => asks(l),
         28 => Body::Plan(Plan::default()),
@@ -617,6 +627,28 @@ impl World {
             self.lived |= !alone;
             if self.chat.slots.iter().any(|it| it.id == RowId { item: now.id, part: Part::Item }) {
                 return Some(format!("in a line and in a row: {now:?}"));
+            }
+        }
+        // These stand before all else at their place, and none where another row stands.
+        let mut places = HashMap::<_, usize>::new();
+        self.chat.slots.iter().for_each(|it| *places.entry(it.key()).or_default() += 1);
+        for it in self.chat.slots.iter().filter(|it| it.id.part == Part::Item) {
+            let talk = self.chat.item(it.id.item).is_some_and(|i| self.chat.is_letter(i));
+            if talk && (places[&it.key()] > 1 || it.key().1 >= HEAD) {
+                return Some(format!("another row at {:?} of {:?}", it.key(), it.id));
+            }
+        }
+        // So do the rows of what sessions say to each other, one for each of them, and all that is in them. Any of these can be
+        // gone to, and is seen whole then.
+        for item in &self.chat.items {
+            let Some(Is::Passed { all, .. }) = self.chat.talks_at(item, true) else { continue };
+            let (mut others, mut said) = (HashSet::new(), HashSet::new());
+            if let Some(it) = all.iter().find(|it| !others.insert(it.other)) {
+                return Some(format!("twice in {}: {:?}", item.n, it.other));
+            }
+            let mut one = all.iter().flat_map(|it| &it.all).map(|it| (it.0.id, it.0.answer));
+            if let Some(it) = one.find(|it| !said.insert(*it)) {
+                return Some(format!("said twice in {}: {it:?}", item.n));
             }
         }
         // Whoever only follows the splices has the same rows.

@@ -99,7 +99,7 @@ pub use find::Hit;
 pub use groups::{Group, Left, Lines, SIZES};
 pub use hints::{Help, Hint, Near};
 pub use holds::GoesOn;
-pub use hops::{Among, Arrived, Job, Passed, Trace};
+pub use hops::{Among, Arrived, Job, Passed, Talk, Trace};
 pub use keys::{Command, KEYS, Key, command};
 pub use line::{Meter, Number, is_full, load_meters, load_words, percent, size, speed};
 pub use list::{Computer, Entry, Look, Need, Open, Project, Sentence, WaitsFor};
@@ -2884,6 +2884,12 @@ impl Desk {
         if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {
             chat.unfold(row);
         }
+    }
+
+    /// When the program of this session made its memory shorter last, as far as that is here.
+    pub fn shortened(&self, thing: ThingId) -> Option<Ms> {
+        let is = |it: &&nova_model::Item| matches!(&it.body, Body::Note(it) if it == nova_model::SHORTENED);
+        self.chat(thing)?.newest().find(is).map(|it| it.at)
     }
 
     /// From where on the steps of this talk stand when somebody reads it from this row on, if that is another place than now.

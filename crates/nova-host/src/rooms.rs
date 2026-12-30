@@ -41,6 +41,8 @@ const COPIES: usize = 100;
 /// An invitation that nobody used by then counts no more. The digits end sooner.
 const UNUSED: Ms = 10 * 60_000;
 const NAME: usize = 40;
+/// Who comes into a room does not learn which other sessions there are.
+pub const ANOTHER: &str = "Another agent";
 const GUESTS: usize = 32;
 /// The longest message of a guest, in bytes.
 const LONG: usize = 64 << 10;
@@ -673,11 +675,14 @@ fn talk(w: &Write, thing: ThingId) -> Result<String> {
     let (mut parts, mut left) = (vec![], COPY / 8);
     for item in w.newest(thing, 0, 2_000)? {
         let part = match item.body {
-            Body::Said(Said { by, text, sent: Sent::Taken, left_out: false, .. }) => {
+            Body::Said(Said { by, mut text, sent: Sent::Taken, left_out: false, .. }) => {
+                if let Who::Agent(_) = by {
+                    text = crate::tools::untitled(&text, ANOTHER);
+                }
                 let by = match by {
                     Who::Me => w.kept(OWNER, Uuid::nil())?.unwrap_or_else(|| "Owner".into()),
                     Who::Person(by) => by.name,
-                    Who::Agent(_) => "Another agent".into(),
+                    Who::Agent(_) => ANOTHER.into(),
                     Who::Caller(by) => by.name,
                 };
                 format!("**{by}**\n\n{text}")
