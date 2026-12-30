@@ -36,10 +36,11 @@ jobs:
         env: { ONLY: "${{ matrix.only }}", WHAT: "${{ matrix.what }}" }
         run: |
           set -o pipefail
+          if [ "${{ strategy.job-index }}" -ge 2 ]; then sed -i "/^libsqlite3-sys.opt-level/d" Cargo.toml; fi; grep -A5 "^.profile.dev.package" Cargo.toml
           { cargo nextest run --locked --no-run $WHAT && cargo nextest run --locked --no-fail-fast --status-level fail --final-status-level fail $WHAT -E "$ONLY"; } 2>&1 | tee "$RUNNER_TEMP/log.txt"
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "log-${{ strategy.job-index }}", path: "${{ runner.temp }}/log.txt", if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "log-${{ strategy.job-index }}", path: "${{ runner.temp }}/log.txt\n${{ matrix.at }}/target/nextest/default/junit.xml", if-no-files-found: ignore, retention-days: 7 }
   tells:
     needs: [asks, t]
     if: ${{ always() && needs.asks.outputs.issue != '' && needs.asks.outputs.jobs != '[]' && needs.t.result != 'cancelled' }}
