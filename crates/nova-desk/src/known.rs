@@ -88,7 +88,8 @@ pub const KNOWN: [Known; 7] = [
         agent: "omp",
         label: "OMP",
         plan: "",
-        windows: r#"powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://omp.sh/install.ps1 | iex""#,
+        // Its installer leaves the bar of PowerShell on, and the download would wait for that.
+        windows: r#"powershell -NoProfile -ExecutionPolicy Bypass -Command "Set-Variable ProgressPreference SilentlyContinue; irm https://omp.sh/install.ps1 | iex""#,
         unix: "curl -fsSL https://omp.sh/install | sh",
         signs_in: "omp login",
         asks: Asks::ToSignIn,
