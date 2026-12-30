@@ -108,6 +108,7 @@ impl Shelf {
             }
         }
         let mut names = HashSet::new();
+        // The index of one that is closed is nobody's any more: `Repo::open` makes another one.
         for inner in &held {
             names.extend(inner.repo.holds()?);
             // Where it could not be written down, the file knows less.
