@@ -4,6 +4,7 @@ use nova_model::tools::{Did, What};
 use nova_model::{Body, Call, CallState, Ended, ItemId, Said, Sending, Sent, ThingId, Tool, Who, Why};
 use stencil_ui::PointerButton;
 
+use super::opened_tests::{a_turn, failed, puts, whole};
 use super::tests::{hears_in, thing};
 use crate::tests::Screen;
 
@@ -191,7 +192,7 @@ fn pictures_of_messages_between_sessions() {
         if name == "over" {
             s.window.nova.act(|d| d.stand(here, u64::MAX));
         }
-        for look in ["black", "night"] {
+        for look in ["black", "night", "dusk"] {
             s.window.nova.act(|d| _ = d.set("frame", look));
             for wide in [1440.0, 860.0, 480.0] {
                 s.window.ui.set_viewport(wide, 900.0, 2.0);
@@ -202,6 +203,136 @@ fn pictures_of_messages_between_sessions() {
                 s.wheel(".talk-scroll", -700.0);
                 s.run(500.0);
                 s.still(&format!("messages-{name}-{look}-{wide}-up"));
+            }
+        }
+    }
+}
+
+/// The turn that a person opens, with what two others wrote in the middle of its steps. One of those waits, and one failed
+/// beside tests that did.
+fn turn_with_messages(s: &Screen, helper: ThingId, other: ThingId) -> Vec<Body> {
+    let mut all = a_turn(s);
+    let mut late = from(other, "Leave the letters as they are, they go out tonight.");
+    if let Body::Said(it) = &mut late {
+        it.sent = Sent::Waiting;
+    }
+    let asks = step(What::Asked, other, "Old receipts", "Which receipts are a cent short?");
+    let put = [
+        (6, asks),
+        (12, from(other, SAYS[0])),
+        (15, from(helper, SAYS[1])),
+        (22, from(other, SAYS[2])),
+        (24, from(helper, "It went wrong: the voice has no key.")),
+        (25, failed("npm test -- export", "2 failed, 9 passed", "expected 10.00, got 9.99")),
+        (27, late),
+    ];
+    for (at, body) in put.into_iter().rev() {
+        all.insert(at, body);
+    }
+    all
+}
+
+fn ends(mut all: Vec<Body>) -> Vec<Body> {
+    all.push(words("Both show the same total now. The export still differs by a cent."));
+    all.push(Body::Ended(Ended { why: Why::Done, took: 248_000, ..Ended::default() }));
+    all
+}
+
+/// The sentence over the work keeps its look when a message comes between, and the work under it comes no higher or lower
+/// after the picture in which the row is there.
+#[test]
+fn a_message_in_the_middle_of_steps_moves_what_is_under_it_once() {
+    let (mut s, helper, other) = three();
+    s.window.ui.set_viewport(860.0, 4_000.0, 1.0);
+    let all = a_turn(&s)[..12].to_vec();
+    puts(&mut s, all.clone(), 60);
+    s.run(900.0);
+    assert_eq!(s.all(".sets-out").len(), 1);
+    let had = s.rect(s.one(".row-live"))[1];
+    let mut more = all;
+    more.push(from(other, SAYS[1]));
+    more.push(from(helper, SAYS[2]));
+    puts(&mut s, more, 61);
+    s.until("both rows", |s| s.all(".row-hops").len() == 2);
+    assert_eq!(s.all(".sets-out").len(), 1, "its sentence looks another way");
+    let first = s.rect(s.one(".row-live"))[1];
+    s.run(900.0);
+    let then = s.rect(s.one(".row-live"))[1];
+    assert!(then > had && (then - first).abs() < 0.6, "from {had} to {first} and then to {then}");
+}
+
+/// Signs and words begin at the edge of the talk, and what stands at the right ends at one, in each width, shut and opened.
+#[test]
+fn messages_and_the_work_around_them_have_the_same_two_edges() {
+    let (mut s, helper, other) = three();
+    let all = turn_with_messages(&s, helper, other);
+    for over in [false, true] {
+        puts(&mut s, if over { ends(all.clone()) } else { all.clone() }, 60 + u64::from(over));
+        if over {
+            let it = thing(&s);
+            s.window.nova.act(|d| d.stand(it, u64::MAX));
+            s.run(400.0);
+            s.press(".took");
+        }
+        for wide in [1440.0, 860.0, 480.0] {
+            s.window.ui.set_viewport(wide, 4_000.0, 1.0);
+            s.run(600.0);
+            let of = |s: &mut Screen, what: &str| {
+                s.all(what).into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.5).collect::<Vec<_>>()
+            };
+            let (hops, work) = (of(&mut s, ".row-hops .work-head"), of(&mut s, ".told-quiet"));
+            assert!(hops.len() == 2 && !work.is_empty(), "{wide}: {}", s.text());
+            let (left, right) = (hops[0][0], hops[0][0] + hops[0][2]);
+            let same = |it: &[f32; 4]| (it[0] - left).abs() < 0.6 && (it[0] + it[2] - right).abs() < 0.6;
+            assert!(hops.iter().chain(&work).all(same), "{wide}: {hops:?} and {work:?}");
+            let many = of(&mut s, ".row-hops .hop-many");
+            assert!(many.iter().all(|it| it[0] + it[2] <= right + 0.6), "{wide}: {many:?} ends at {right}");
+            // Nothing in a row lies on something else there.
+            for row in s.all(".row-hops .work-head") {
+                let ids: Vec<_> = [".hop-names", ".hop-line", ".hop-when", ".hop-all", ".hop-many"]
+                    .iter()
+                    .flat_map(|what| s.window.ui.query_all_in(row, what).unwrap())
+                    .collect();
+                let parts: Vec<_> =
+                    ids.into_iter().map(|it| s.window.ui.rect(it).raw()).filter(|it| it.w > 0.5).collect();
+                let apart = parts.windows(2).all(|it| it[0].x + it[0].w <= it[1].x + 0.6);
+                assert!(apart, "{wide}: {parts:?}");
+            }
+        }
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`: messages in a turn that works, that is shut and that is opened, and all of theirs.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_messages_in_the_work_of_a_turn() {
+    let (mut s, helper, other) = three();
+    let all = turn_with_messages(&s, helper, other);
+    for name in ["works", "works-messages", "shut", "opened", "opened-messages"] {
+        match name {
+            "works" => puts(&mut s, all[..30].to_vec(), 60),
+            "shut" => {
+                s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
+                puts(&mut s, ends(all.clone()), 61);
+                let it = thing(&s);
+                s.window.nova.act(|d| d.stand(it, u64::MAX));
+            }
+            "opened" => s.press(".took"),
+            _ => s.press_with(s.all(".hop-many")[0], PointerButton::Primary),
+        }
+        s.run(900.0);
+        for look in ["black", "night", "dusk"] {
+            assert!(s.window.nova.act(|d| d.set("frame", look)));
+            for wide in [1440.0, 860.0, 480.0] {
+                s.window.ui.set_viewport(wide, 900.0, 2.0);
+                s.run(500.0);
+                if name.starts_with("opened") {
+                    whole(&mut s, &format!("{name}-{look}-{wide}"));
+                } else {
+                    s.wheel(".talk-scroll", 100_000.0);
+                    s.run(300.0);
+                    s.still(&format!("{name}-{look}-{wide}"));
+                }
             }
         }
     }

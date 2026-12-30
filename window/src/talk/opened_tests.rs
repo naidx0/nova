@@ -30,7 +30,7 @@ fn ran(target: &str, result: &str) -> Body {
     call(Tool::Run, target, result)
 }
 
-fn failed(target: &str, result: &str, out: &str) -> Body {
+pub fn failed(target: &str, result: &str, out: &str) -> Body {
     let Body::Call(it) = ran(target, result) else { unreachable!() };
     Body::Call(Call { state: CallState::Failed, out: out.into(), ..it })
 }
@@ -67,7 +67,7 @@ fn saw(s: &Screen, name: &str, dot: [u8; 4]) -> Body {
 const TAX: &str = "The receipt rounds every line first. If I round only at the end, the tax line has to follow, or the parts no longer add up to the total. I look at how the tax is written before I change it, because the letters to the shops show it too.";
 
 /// 40 commands, two services, two changes, five thoughts and three pictures, as one of the six writes them.
-fn a_turn(s: &Screen) -> Vec<Body> {
+pub fn a_turn(s: &Screen) -> Vec<Body> {
     let mut all = vec![
         words("I'll find where the cent goes missing."),
         thought(
@@ -152,7 +152,7 @@ fn hears(s: &mut Screen, all: Vec<Body>) {
 }
 
 /// All that this talk has from now on.
-fn puts(s: &mut Screen, all: Vec<Body>, rev: u64) {
+pub fn puts(s: &mut Screen, all: Vec<Body>, rev: u64) {
     let (thing, run, start) = (thing(s), Some(nova_model::RunId::new()), crate::nova::now() - 248_000);
     let item = |(body, n): (Body, u64)| Item {
         id: ItemId::new(),
@@ -186,7 +186,7 @@ const LOOKS: [(nova_desk::Ground, &str); 2] =
 const SIZES: [f32; 3] = [1440.0, 860.0, 480.0];
 
 /// Each part of the talk that is higher than the window, one window after the other.
-fn whole(s: &mut Screen, name: &str) {
+pub fn whole(s: &mut Screen, name: &str) {
     s.wheel(".talk-scroll", -100_000.0);
     s.run(500.0);
     let mut was = f32::MIN;
