@@ -1,0 +1,11 @@
+# Only for measuring: how small is what changed between two versions.
+[package]
+name = "hunt-delta"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "f574de6483338dfbb29744b2a08619036a838e52", default-features = false, features = ["delta", "fast-diff"] }
