@@ -256,6 +256,20 @@ pub fn small_in(doc: &mut Document, room: NodeId, nova: &Nova, here: bool, id: S
 /// made anew with every change around it.
 struct Whose(String, Option<Got>);
 
+/// So many have come for the Library. Another number: some of those that it asked for are here.
+pub fn arrived(nova: &Nova) -> u64 {
+    nova.see::<Files>().arrived
+}
+
+/// Whether the picture of this one has yet to come into its room. That of another one leaves it at once.
+pub fn is_due(doc: &mut Document, room: NodeId, id: &str) -> bool {
+    if doc.state::<Whose>(room).is_some_and(|it| it.0 != id) {
+        doc.take_state::<Whose>(room);
+        doc.children(room).to_vec().into_iter().for_each(|it| doc.remove(it));
+    }
+    doc.children(room).is_empty()
+}
+
 /// The same, made for so many points.
 pub fn picture_in(doc: &mut Document, room: NodeId, nova: &Nova, here: bool, id: String, url: &str, points: [f32; 2]) {
     let mine = nova.see::<Files>();
@@ -496,10 +510,13 @@ pub(super) fn came(nova: &mut Nova, id: String, got: Option<Got>) {
     for gone in mine.small.put(id.clone(), got.clone(), got.weighs(), now) {
         mine.asked.get_mut().remove(&gone);
     }
-    nova.later(move |doc, _| {
-        if let Some(at) = doc.get_element_by_id(&id) {
-            fill(doc, at, &id, Some(&got));
-        }
+    // The Library puts the first ones in by itself, a few with each picture and those in sight before the others.
+    let its = id.starts_with(IN_LIBRARY.0);
+    mine.arrived += u64::from(its);
+    nova.later(move |doc, _| match doc.get_element_by_id(&id) {
+        Some(at) if its && doc.children(at).is_empty() => doc.wake_at(doc.now),
+        Some(at) => fill(doc, at, &id, Some(&got)),
+        None => {}
     });
 }
 

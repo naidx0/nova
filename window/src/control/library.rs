@@ -37,6 +37,10 @@ const UNDER: f32 = 62.0;
 const HIGH: f32 = 0.75;
 /// Pictures go when they are so many rows out of sight.
 const AWAY: usize = 12;
+/// So many rows that went out of sight wait to become the next that come: as many as are made ready in one direction.
+const SPARE: usize = 6;
+/// What is in a card, a table or a page of words, takes longer than the card. So many come with one picture.
+const FILLS: usize = 4;
 
 #[derive(Default)]
 pub struct Library {
@@ -55,6 +59,15 @@ pub struct Library {
     brings: Cell<bool>,
     /// The row around which pictures were let go last.
     swept: Cell<usize>,
+    /// Rows that stand nowhere now. To make a card anew is what scrolling would wait for.
+    spare: RefCell<Vec<NodeId>>,
+    /// The rooms that have only their sign yet, each with the place of its thing among all.
+    empty: RefCell<Vec<(NodeId, usize)>>,
+    /// The same, of those that are being made, and how many had come when one looked last.
+    asked: RefCell<Vec<(NodeId, usize)>>,
+    arrived: Cell<u64>,
+    /// In this picture so many were filled already: it is asked more than once in one.
+    filled: Cell<(u64, usize)>,
 }
 
 /// What there is to see. To gather it takes a while, so that is done once for each change.
@@ -120,16 +133,16 @@ fn few(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, mut all: All) -
     ui!(retain doc, at => <div>
         if all.is_empty() { <p class="centre-lead">{NONE}</p> }
         if !all.is_empty() { <div class="pieces across-2">
-            for (h, it) in all.iter().copied(), key = it.id.0.to_string() { <div>{|doc: &mut Document, at| one(doc, at, nova, h, it, true)}</div> }
+            for (h, it) in all.iter().copied(), key = it.id.0.to_string() { <div>{|doc: &mut Document, at| one(doc, at, nova, h, it, None)}</div> }
         </div> }
         if more > 0 { <button id="more-made" class="head" on:click={press(|n| change(n, |page, _| page.library.more += 100))}>{format!("{more} more")}</button> }
     </div>)
 }
 
 impl Library {
-    /// Only the card where one was is still known.
+    /// Only the card where one was is still known, and what `closes` has yet to remove.
     pub fn leave(&self) -> Self {
-        Self { at: self.at, ..Self::default() }
+        Self { at: self.at, spare: RefCell::new(self.spare.take()), ..Self::default() }
     }
 
     /// The person has scrolled, or the pointer or the keys are at a card.
@@ -391,21 +404,43 @@ fn bind(doc: &mut Document, list: NodeId, nova: &Nova, page: &Library, again: bo
         format!("--few: {:.2}; --chart: {:.2}", (card / 226.0).clamp(0.6, 1.1), (card / 330.0).clamp(0.45, 0.85));
     let rows = seen.all.len().div_ceil(across);
     let pinned = page.at.and_then(|at| seen.all.iter().position(|it| it.1.id == at)).map(|at| at / across);
+    let band = doc.item_band(list, doc.wanted_items(list));
+    let there: Vec<_> = band.indices().map(|i| (i, doc.item_element(list, i))).collect();
+    let stay: HashSet<_> = there.iter().filter_map(|it| it.1).collect();
+    let left: Vec<_> = doc.children(list).iter().copied().filter(|it| !stay.contains(it)).collect();
+    let first_time = stay.is_empty() && left.is_empty();
+    if again {
+        (page.empty.take(), page.asked.take());
+    }
+    let mut spare = page.spare.borrow_mut();
+    for row in left {
+        // One that has the keyboard does not become another one under it.
+        if spare.len() < SPARE && !doc.matches(row, ":focus-within") {
+            doc.detach(row);
+            spare.push(row);
+        } else {
+            doc.remove(row);
+        }
+    }
     let (mut first, mut last) = (rows, 0);
-    doc.bind_item_rows(list, |doc, i, _, old| {
+    let mut all = Vec::with_capacity(there.len());
+    for (i, old) in there {
         if pinned != Some(i) {
             (first, last) = (first.min(i), last.max(i));
         }
         if let Some(old) = old.filter(|_| !again) {
-            return old;
+            all.push(old);
+            continue;
         }
-        let host = old.unwrap_or_else(|| doc.create(Tag::Div));
-        let row = seen.all.iter().skip(i * across).take(across);
+        let host = old.or_else(|| spare.pop()).unwrap_or_else(|| doc.create(Tag::Div));
+        let row = seen.all.iter().enumerate().skip(i * across).take(across);
         ui!(retain doc, host => <div class={format!("pieces across-{across}")} style={&parts}>
-            for (h, it) in row, key = it.id.0.to_string() { <div>{|doc: &mut Document, at| one(doc, at, nova, *h, it, false)}</div> }
+            for (n, (h, it)) in row, key = n % across { <div>{|doc: &mut Document, at| one(doc, at, nova, *h, it, Some((&page.empty, n)))}</div> }
         </div>);
-        host
-    });
+        all.push(host);
+    }
+    band.place(doc, &all);
+    fills(doc, list, nova, page, if first_time { usize::MAX } else { FILLS });
     // All of them are one stop for Tab: the one that the keys are at, or the first in sight.
     let cards = doc.query_all_in(list, ".piece-one").unwrap_or_default();
     let here = page.at.and_then(|at| cards.iter().position(|it| piece_of(doc, *it) == Some(at))).unwrap_or(0);
@@ -420,6 +455,43 @@ fn bind(doc: &mut Document, list: NodeId, nova: &Nova, page: &Library, again: bo
     }
 }
 
+/// So many of the cards that have only their sign get what is in them, those in sight first. The others come with the next
+/// pictures, but for those that are out of sight again by then.
+fn fills(doc: &mut Document, list: NodeId, nova: &Nova, page: &Library, most: usize) {
+    let mut empty = page.empty.take();
+    let arrived = shown::arrived(nova);
+    if page.arrived.replace(arrived) != arrived {
+        empty.append(&mut page.asked.borrow_mut());
+    }
+    let Some((seen, across)) = page.laid.borrow().as_ref().map(|it| (it.seen.clone(), it.across)) else { return };
+    let is_its = |doc: &Document, room: NodeId, it: &Piece| {
+        doc.is_attached(room) && doc.attr(room, "id").is_some_and(|id| id.text().is_some_and(|id| *id == *room_of(it)))
+    };
+    empty.retain(|(room, n)| seen.all.get(*n).is_some_and(|it| is_its(doc, *room, &it.1)));
+    let in_sight = doc.visible_items(list);
+    empty.sort_by_key(|(_, n)| !in_sight.contains(&(n / across)));
+    let stamp = doc.refresh_stamp();
+    let (_, mut came) = Some(page.filled.get()).filter(|it| it.0 == stamp).unwrap_or((stamp, 0));
+    empty.retain(|(room, n)| {
+        if came >= most {
+            return true;
+        }
+        let it = &seen.all[*n].1;
+        pictured(doc, *room, nova, it, room_of(it));
+        if doc.children(*room).is_empty() {
+            page.asked.borrow_mut().push((*room, *n));
+        } else {
+            came += 1;
+        }
+        false
+    });
+    page.filled.set((stamp, came));
+    if !empty.is_empty() {
+        doc.wake_at(doc.now + 1.0);
+        page.empty.replace(empty);
+    }
+}
+
 /// Before each picture: the window has another size, or other cards came in sight.
 pub fn fit(doc: &mut Document, list: NodeId, nova: &Nova, page: &Page) {
     let mine = &page.library;
@@ -431,6 +503,8 @@ pub fn fit(doc: &mut Document, list: NodeId, nova: &Nova, page: &Page) {
     let anew = lays(doc, list, mine, &seen);
     if anew || doc.items_pending(list) {
         bind(doc, list, nova, mine, anew);
+    } else if !mine.empty.borrow().is_empty() || mine.arrived.get() != shown::arrived(nova) {
+        fills(doc, list, nova, mine, FILLS);
     }
 }
 
@@ -511,12 +585,15 @@ fn room_of(it: &Piece) -> String {
 
 /// Nobody sees it any more: the small pictures go, and the list that was laid. Where one was stays.
 pub fn closes(nova: &mut Nova) {
-    let looks_for = {
+    let (looks_for, spare) = {
         let page = nova.see::<super::Mine>().0.borrow();
         page.library.seen.take();
         page.library.laid.take();
-        !page.library.find.is_empty()
+        (!page.library.find.is_empty(), page.library.spare.take())
     };
+    if !spare.is_empty() {
+        nova.later(move |doc, _| spare.into_iter().for_each(|it| doc.remove(it)));
+    }
     if !looks_for && nova.desk.finds_made() {
         nova.act(|d| d.find_made(""));
     }
@@ -672,8 +749,13 @@ fn choices(nova: &mut Nova, under: String, it: &Piece, folder: Option<String>) {
     nova.menu(Under::Node(under), "More", all);
 }
 
-/// A card: what it looks like, what it is called, and from which session and when.
-fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, side: bool) -> NodeId {
+/// Rooms that wait for what is in them, and the place of this one among all.
+type Empty<'a> = (&'a RefCell<Vec<(NodeId, usize)>>, usize);
+
+/// A card: what it looks like, what it is called, and from which session and when. Beside the talk are only a few, and
+/// nothing waits.
+fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, waits: Option<Empty>) -> NodeId {
+    let side = waits.is_none();
     let d = &nova.desk;
     let ((name, kind), here) = (name(it), d.is_here(it.thing) && it.on.is_none());
     let url = if let Made::File(url) = &it.is { Some(url.as_str()) } else { None };
@@ -706,8 +788,18 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, side: 
     );
     let opens = format!("Open {name}, {kind}, {place}");
     clock::names(doc, button, "aria-label", it.at, move |ms| format!("{opens}{}", words::ago(ms)));
+    match waits {
+        Some((empty, n)) if shown::is_due(doc, room, &id) => empty.borrow_mut().push((room, n)),
+        _ => pictured(doc, room, nova, it, id),
+    }
+    node
+}
+
+/// What it looks like, in its room.
+fn pictured(doc: &mut Document, room: NodeId, nova: &Nova, it: &Piece, id: String) {
+    let (d, thing, item) = (&nova.desk, it.thing, it.item);
     match &it.is {
-        Made::File(url) => shown::small_in(doc, room, nova, here, id, url),
+        Made::File(url) => shown::small_in(doc, room, nova, d.is_here(thing) && it.on.is_none(), id, url),
         Made::Shown { title, .. } => {
             if d.showed(item).is_none() {
                 soon(doc, move |n| n.act(|d| d.ask_showed(thing, item)));
@@ -717,5 +809,4 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, side: 
             }
         }
     }
-    node
 }
