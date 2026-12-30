@@ -219,6 +219,49 @@ fn what_stands_at_the_box_is_read_over_a_white_picture() {
     }
 }
 
+/// Read the actual row colours over a picture, including the highlight under the chosen row.
+#[test]
+#[cfg(target_os = "macos")]
+fn clear_glass_menu_words_are_read_over_a_white_image() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("white.png");
+    stencil_image::write_png(&path, 64, 64, &[Rgba8([255; 4]); 4096]).unwrap();
+    let picture = crate::files::Seen::read(&path, 64).unwrap();
+    let mut wrong = vec![];
+    for look in nova_desk::Ground::ALL {
+        let mut s = middle("");
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        let row = s.one(".answer");
+        super::sees::paint(&mut s.window.ui, row, "white", &picture);
+        s.window.ui.add_sheet("picture", ".answer > * { visibility: hidden; }");
+        s.run(400.0);
+        let [x, y, w, _] = s.rect(s.one(".box"));
+        let behind = grounds(&mut s, ".none", &[(x + w / 2.0, y - 180.0)])[0];
+        assert!(behind.0[..3].iter().all(|it| *it > 220), "{behind:?}");
+        s.types("/");
+        s.run(400.0);
+        let mut check = |s: &mut Screen, what: &str| {
+            let ratio = read(s, what);
+            if ratio < 4.5 {
+                wrong.push(format!("{look:?} {what}: {ratio:.2}"));
+            }
+        };
+        for row in [".name-row.on", ".name-row:not(.on)"] {
+            for part in [".is", ".tells", ".whose"] {
+                check(&mut s, &format!("{row} {part}"));
+            }
+        }
+        s.key(Key::Escape, Modifiers::default());
+        s.key(Key::Backspace, Modifiers::default());
+        s.press("button[aria-label^=\"Model\"]");
+        s.run(400.0);
+        for what in [".sheet .model-row:not(.on) .models-name", ".sheet .model-row.on .models-name"] {
+            check(&mut s, what);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A lone earlier-page button must not dim the whole conversation.
 #[test]
 fn an_earlier_page_leaves_novas_words_visible_to_the_box() {

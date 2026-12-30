@@ -197,6 +197,17 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			let color = textureLoad(src, q, 0);
 			return vec4f(0.0, 0.0, 0.0, dot(color.rgb, fp.v[0].xyz));
 		}
+		// Nova: the wide blur sets local brightness. Keep the smaller blur's
+		// colour and contrast, with headroom for the veil and selected row.
+		case 22u: {
+			let uv = clamp(pos.xy * fp.v[0].x, vec2f(0.5), fp.v[0].yz - vec2f(0.5));
+			let wide = filter_unpremul(textureSampleLevel(aux, lin, uv / vec2f(textureDimensions(aux)), 0.0));
+			let small = filter_unpremul(textureLoad(src, q, 0));
+			let luma = dot(wide.rgb, vec3f(0.2126, 0.7152, 0.0722));
+			let ground = 0.045 + 0.295 * luma * (1.3 - 0.3 * luma);
+			let rgb = clamp(ground + 0.95 * (small.rgb - luma), vec3f(0.0), vec3f(0.34));
+			return vec4f(rgb * small.a, small.a);
+		}
 		// MATRIX: v0..v3 = matrix columns, v4 = bias, on unpremultiplied RGBA.
 		case 3u: {
 			let u = filter_unpremul(textureLoad(src, q, 0));
