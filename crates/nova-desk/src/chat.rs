@@ -1941,7 +1941,8 @@ impl Chat {
         let passes = |slot: &Slot| {
             its(slot).is_some_and(|i| matches!(i.body, Body::Words { .. }) || self.is_step(i) || has_picture(i))
         };
-        let helped = |slot: &Slot| matches!(self.at(slot.n).map(|i| &i.body), Some(Body::Call(call)) if slot.id.part == Part::Item && call.tool == Tool::Agent);
+        // A message that was read behind a helper stands at the same place, and is none.
+        let helped = |slot: &Slot| its(slot).is_some_and(|i| tool_of(i) == Some(&Tool::Agent));
         if self.nova {
             return rests;
         }
