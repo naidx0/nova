@@ -335,3 +335,91 @@ async fn a_break_between_two_parts_of_the_list_leaves_nothing_out() {
         }
     }
 }
+
+/// A list of more than 10 MB, and a talk with long answers in the first session.
+fn long_list(folder: &Path) -> ThingId {
+    use nova_store::{Keep, Store};
+    let mut store = Store::open(&folder.join("nova.db")).unwrap();
+    let workspace = WorkspaceId::new();
+    let all: Vec<_> = (0..2_600).map(|_| ThingId::new()).collect();
+    store.write(Keep::Soon, |w| w.put_workspace(Workspace::new(workspace, "Work".into(), None, 1))).unwrap();
+    for some in all.chunks(100) {
+        let put = |w: &mut nova_store::Write| {
+            some.iter().try_for_each(|id| {
+                let kind = Kind::Thread { pick: Some(Pick { agent: "pretend".into(), model: None, effort: None }) };
+                w.put_thing(Thing { line: "long ".repeat(800), ..Thing::new(*id, workspace, kind, "One".into(), 1) })
+            })
+        };
+        store.write(Keep::Soon, put).unwrap();
+    }
+    let say = |w: &mut nova_store::Write| {
+        let long = || Body::Words { text: "word ".repeat(20_000), done: true };
+        (0..20).try_for_each(|_| w.add(all[0], ItemId::new(), None, long()).map(|_| ()))
+    };
+    store.write(Keep::Soon, say).unwrap();
+    all[0]
+}
+
+async fn greets(folder: &Path) -> Box<dyn Stream> {
+    // The first one that finds the engine there.
+    Window::open(folder).until("the engine", |w| !w.things.is_empty()).await;
+    Local::of(folder).unwrap().dial().await.unwrap()
+}
+
+#[tokio::test]
+async fn a_reply_goes_past_a_list_that_is_longer_than_what_may_wait_for_one_window() {
+    let folder = tempfile::tempdir().unwrap();
+    let thing = long_list(folder.path());
+    let _host = Engine::start(folder.path());
+    let (mut ear, line, send) = nova_link::open(greets(folder.path()).await);
+    tokio::spawn(send);
+    let say = |up: Up| line.send(Out::words(&up).unwrap());
+    say(Up::Hello { protocol: PROTOCOL, window: "far".into() });
+    say(Up::Watch { since: None });
+    let (mut rows, mut before) = (0, None);
+    while rows < 2_600 {
+        match timeout(LONG_ENOUGH, ear.next::<Down>()).await.expect("no word").unwrap() {
+            Down::Rows { rows: some, .. } => {
+                if rows == 0 {
+                    say(Up::Get { id: 7, get: Get::Older { thing, before: 5, count: 1 } });
+                }
+                rows += some.len();
+            }
+            Down::Got { id: 7, .. } => before = Some(rows),
+            _ => {}
+        }
+        // A line that takes a moment for each.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let before = before.unwrap_or(rows);
+    assert!(before < 1_300, "the reply came behind {before} of {rows} rows");
+}
+
+/// Each word is as long as the room between the two, so a word that went was heard.
+#[tokio::test]
+async fn who_asks_and_never_reads_is_not_heard_for_ever() {
+    let folder = tempfile::tempdir().unwrap();
+    let thing = long_list(folder.path());
+    let _host = Engine::start(folder.path());
+    let old = Up::Get { id: 7, get: Get::Older { thing, before: 20, count: 20 } };
+    // The list is 10 MB, and each of those answers 0.5 MB.
+    for (asks, most) in [(Up::Watch { since: None }, 12), (old, 45)] {
+        let (_from, mut to) = tokio::io::split(greets(folder.path()).await);
+        let long = |up: &Up| {
+            let mut all = serde_json::to_vec(up).unwrap();
+            all.resize(256 << 10, b' ');
+            [&(all.len() as u32).to_le_bytes()[..], &all].concat()
+        };
+        to.write_all(&long(&Up::Hello { protocol: PROTOCOL, window: "deaf".into() })).await.unwrap();
+        to.write_all(&long(&Up::Watch { since: None })).await.unwrap();
+        let mut heard = 0;
+        while heard < 60 && timeout(Duration::from_secs(3), to.write_all(&long(&asks))).await.is_ok_and(|it| it.is_ok())
+        {
+            heard += 1;
+        }
+        println!("{heard} times: {asks:?}");
+        assert!(heard <= most, "heard {heard} times: {asks:?}");
+        // Nobody else waits for it.
+        Window::open(folder.path()).until("the list", |w| w.things.len() > 2_600).await;
+    }
+}
