@@ -175,20 +175,7 @@ fn a_picture_that_went_to_another_computer_is_seen_in_the_next_window_too() {
     two.laptop.types("What is wrong here?");
     let copied = stencil_ui::ClipboardData { files: vec![file], ..Default::default() };
     assert!(stencil_window::Doc::paste(&mut two.laptop.window, &copied));
-    let looked = std::cell::RefCell::new(vec![]);
-    let from = Instant::now();
-    two.go("it is there", |two| {
-        let desk = &two.laptop.window.nova.desk;
-        let (gives, files) = (desk.gives(two.thing).count(), desk.paper(two.thing).files.len());
-        looked.borrow_mut().push((from.elapsed().as_millis(), gives, files));
-        if from.elapsed().as_secs() == 19 {
-            println!("PROBE never {:?} {:?}", looked.borrow().last(), two.laptop.window.nova.note());
-        }
-        files > 0
-    });
-    let (all, last) = (looked.borrow().iter().filter(|it| it.1 > 0).count(), looked.borrow().len());
-    println!("PROBE seen on its way in {all} of {last} looks: {:?}", &looked.borrow()[last.saturating_sub(5)..]);
-    panic!("PROBE shown");
+    two.go("it is on its way", |two| two.laptop.window.nova.desk.gives(two.thing).next().is_some());
     two.laptop.key(stencil_ui::Key::Enter, stencil_ui::Modifiers::default());
     // The laptop shows it before the desk has it, and from here on nobody drives its window.
     two.go("the message with its picture", |two| {
