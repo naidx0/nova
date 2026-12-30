@@ -58,14 +58,14 @@ fn touch(w: &World, page: PageId, does: Does, at: (i32, i32)) {
 fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
     use std::io::{BufRead, BufReader, Write};
     use std::sync::{Arc, Mutex};
-    let kept = tempfile::tempdir().expect("a folder");
-    let net = kept.path().join("net.json");
-    // SAFETY: PROBE
-    unsafe { std::env::set_var("NOVA_PAGES_NET", &net) };
+    // What became of a line on which nothing was asked, when the engine shut it.
+    const SHUT: &str = "shut";
     let (_data, w) = world();
     w.open_as(Profile::Mine, "/count");
-    let mut w = Some(w);
-    for host in ["shop.localhost", "127.0.0.1"] {
+    // Some seconds after its start the engine reads which certificates count, and once shuts every line that nobody uses.
+    let mut shut_all = false;
+    let mut hosts = ["shop.localhost", "127.0.0.1"].into_iter().peekable();
+    while let Some(host) = hosts.peek() {
         let listens = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
         let site = format!("http://{host}:{}", listens.local_addr().expect("an address").port());
         // Each line, with the first thing that was asked on it.
@@ -76,54 +76,31 @@ fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
                 let (all, mut first) = (all.clone(), String::new());
                 let which = all.lock().map(|mut all| (all.push(None), all.len() - 1).1).expect("the list");
                 std::thread::spawn(move || {
-                    BufReader::new(stream.try_clone().ok()?).read_line(&mut first).ok().filter(|read| *read > 0)?;
-                    all.lock().ok()?[which] = Some(first.split(' ').nth(1)?.into());
+                    let read = BufReader::new(stream.try_clone().ok()?).read_line(&mut first).unwrap_or(0);
+                    let asked = first.split(' ').nth(1).filter(|_| read > 0);
+                    all.lock().ok()?[which] = Some(asked.unwrap_or(SHUT).into());
+                    asked?;
                     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").ok()
                 });
             }
         });
-        let world = w.take().unwrap();
-        let w_ = &world;
-        w_.pages.near(&site);
-        w_.until("a line", || !lines.lock().unwrap().is_empty());
-        w_.wait(Duration::from_millis(700));
+        let shut = |it: &Option<String>| it.as_deref() == Some(SHUT);
+        w.pages.near(&site);
+        w.until("a line", || !lines.lock().unwrap().is_empty());
+        w.wait(Duration::from_millis(700));
         let before = lines.lock().unwrap().clone();
-        assert!(before.iter().all(Option::is_none), "{host}: nothing is asked: {before:?}");
-        let page = w_.pages.open(Profile::Mine, &format!("{site}/there"));
-        w_.until("the page", || w_.heard(page, |news| matches!(news, News::Loaded { .. })));
-        let came = lines.lock().unwrap().iter().position(|it| it.as_deref() == Some("/there"));
-        if !came.is_some_and(|at| at < before.len()) {
-            drop(world);
-            net_tells(&net);
-            panic!("PROBE {host} {before:?} {:?}", lines.lock().unwrap());
-        }
-        assert!(came.is_some_and(|at| at < before.len()), "{host}: it came on a new line: {:?}", lines.lock().unwrap());
-        w_.pages.close(page);
-        w = Some(world);
-    }
-}
-
-/// PROBE: what went on on the net, without what repeats.
-pub fn net_tells(net: &std::path::Path) {
-    let list = net_list(net);
-    let all: serde_json::Value = serde_json::from_str(&list).expect("its list");
-    let names: std::collections::HashMap<i64, String> = all["constants"]["logEventTypes"]
-        .as_object()
-        .expect("names")
-        .iter()
-        .filter_map(|(name, n)| Some((n.as_i64()?, name.clone())))
-        .collect();
-    println!("PROBE client {}", all["constants"]["clientInfo"]);
-    let mut from = None;
-    for it in all["events"].as_array().expect("events") {
-        let name = names.get(&it["type"].as_i64().unwrap_or(-1)).cloned().unwrap_or_default();
-        let at: f64 = it["time"].as_str().and_then(|it| it.parse().ok()).unwrap_or(0.0);
-        let from = *from.get_or_insert(at);
-        if ["BYTES", "HEADERS", "COOKIE", "HTTP_CACHE", "ENTRY_", "DISK", "FILTER", "CERT_"].iter().any(|no| name.contains(no)) {
+        assert!(before.iter().all(|it| it.is_none() || shut(it)), "{host}: nothing is asked: {before:?}");
+        let page = w.pages.open(Profile::Mine, &format!("{site}/there"));
+        w.until("the page", || w.heard(page, |news| matches!(news, News::Loaded { .. })));
+        w.pages.close(page);
+        let lines = lines.lock().unwrap().clone();
+        if lines[..before.len()].iter().all(shut) && !shut_all {
+            shut_all = true;
             continue;
         }
-        let more: String = it["params"].to_string().chars().take(260).collect();
-        println!("PROBE {:7.0} {}#{} {} {}", at - from, it["phase"], it["source"]["id"], name, more);
+        let came = lines.iter().position(|it| it.as_deref() == Some("/there"));
+        assert!(came.is_some_and(|at| at < before.len()), "{host}: it came on a new line: {lines:?}");
+        hosts.next();
     }
 }
 
