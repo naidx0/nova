@@ -18,6 +18,7 @@ mod at_work;
 mod flows;
 #[cfg(windows)]
 mod real;
+mod scrolls;
 
 /// Milliseconds between two pictures.
 const FRAME: f64 = 16.0;
