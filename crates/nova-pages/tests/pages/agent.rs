@@ -272,7 +272,7 @@ fn a_frame_from_another_site_is_seen_pressed_and_typed_into() {
     assert!(!w.look(page, false).contains("Card"), "the frame is far below");
     let said = w.does(page, r#"type("Card number", "4242"); press("Pay"); return readAll("css=#out")"#);
     assert_eq!(said, r#"["Paid with 4242"]"#);
-    assert!(w.look(page, false).contains("field \"Card number\" = \"4242\""), "now it is in sight");
+    assert!(w.look(page, false).contains("field \"Card number\" = \"(hidden)\""), "now it is in sight");
 }
 
 #[cfg_attr(windows, test)]
@@ -782,6 +782,12 @@ fn a_password_is_never_told() {
     assert!(all.contains("p=(hidden)") && !all.contains("dog"), "{all}");
 }
 
+/// The number of the port can hold any three digits.
+fn without_port(w: &World, said: &str) -> String {
+    let site = w.site.at("");
+    said.replace(site.rsplit(':').next().expect("a port"), "")
+}
+
 /// Whoever filled it in, by script as a password manager does. What is no secret beside it is read as ever.
 #[cfg_attr(windows, test)]
 fn a_card_and_a_code_are_never_told() {
@@ -793,6 +799,7 @@ fn a_card_and_a_code_are_never_told() {
            for (const it of ["Card number", "Until", "CVC", "Code"]) say(read(it));
            say(readAll('input[value^="4"]').length); press("Echo"); say(look({ all: true })); return read("css=#out")"##,
     );
+    let all = without_port(&w, &all);
     for secret in ["4111", "11 / 31", "737", "482913"] {
         assert!(!all.contains(secret), "{secret}: {all}");
     }
@@ -812,6 +819,7 @@ fn a_card_is_never_told_however_a_shop_builds_its_fields() {
         r#"waitFor("ends in 5556"); press("Fill"); say(look({ all: true })); say(read()); say(readAll("input").join(" "));
            press("Pay"); say(look({ all: true })); return read()"#,
     );
+    let all = without_port(&w, &all);
     for secret in ["5555", "919", "4242", "4000", "0566"] {
         assert!(!all.contains(secret), "{secret}: {all}");
     }
