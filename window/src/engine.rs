@@ -1,0 +1,134 @@
+//! The engine: its program, the way to it, and the talk with it. Nothing here knows what the words mean.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use nova_link::{Later, Local, Road, Stream, WindowSender, connect_window};
+use nova_model::{Down, HostId, Up};
+use tokio::runtime::Builder;
+use tokio::time::sleep;
+
+/// How long an engine that was just started may take before it answers.
+const STARTS: Duration = Duration::from_secs(5);
+/// One that ends right away is not started again and again.
+const AGAIN: Duration = Duration::from_secs(10);
+
+/// The way to the engine of a folder. Starts one when nobody is there.
+pub struct Engine {
+    local: Local,
+    folder: PathBuf,
+    /// What to start. Nothing in tests that bring their own.
+    program: Option<PathBuf>,
+    pretend: bool,
+    started: Mutex<Option<Instant>>,
+}
+
+impl Engine {
+    pub fn of(folder: &Path, program: Option<PathBuf>, pretend: bool) -> io::Result<Self> {
+        Ok(Self { local: Local::of(folder)?, folder: folder.into(), program, pretend, started: Mutex::new(None) })
+    }
+
+    /// False when there is nothing to wait for.
+    fn start(&self) -> io::Result<bool> {
+        let Some(program) = &self.program else { return Ok(false) };
+        let mut started = self.started.lock().unwrap_or_else(|e| e.into_inner());
+        if started.is_some_and(|at| at.elapsed() < AGAIN) {
+            return Ok(false);
+        }
+        *started = Some(Instant::now());
+        let log = std::fs::File::create(self.folder.join("engine.log"))?;
+        let mut engine = Command::new(program);
+        engine
+            .arg("host")
+            .arg(&self.folder)
+            .args(self.pretend.then_some("--pretend"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(log);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            engine.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+        }
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut engine, 0);
+        nova_first::alone(|| nova_first::lean(&mut engine).spawn()).map(|_| true)
+    }
+}
+
+impl Road for Engine {
+    fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
+        Box::pin(async {
+            match self.local.dial().await {
+                Err(nobody) if !self.start()? => return Err(nobody),
+                Err(_) => {}
+                there => return there,
+            }
+            let until = Instant::now() + STARTS;
+            loop {
+                sleep(Duration::from_millis(20)).await;
+                let there = self.local.dial().await;
+                if there.is_ok() || Instant::now() > until {
+                    return there;
+                }
+            }
+        })
+    }
+}
+
+/// Gets everything that comes, at once, and what came with it. `flow` makes words that stream even.
+pub type Hears = Box<dyn Fn(Arc<tokio::sync::Notify>, Vec<Down>) + Send>;
+
+/// The talk with one engine, on a thread of its own.
+pub struct Talk {
+    up: WindowSender,
+    pub wake: Arc<tokio::sync::Notify>,
+    ear: JoinHandle<()>,
+}
+
+impl Talk {
+    pub fn start(road: impl Road, hear: Hears) -> io::Result<Self> {
+        Self::start_as("window", road, hear)
+    }
+
+    pub fn start_as(name: &str, road: impl Road, hear: Hears) -> io::Result<Self> {
+        let runtime =
+            Builder::new_multi_thread().worker_threads(1).on_thread_start(nova_first::brings).enable_all().build()?;
+        let wake = Arc::default();
+        let (up, mut down) = {
+            let _here = runtime.enter();
+            connect_window(road, name, Arc::clone(&wake))
+        };
+        let link = Arc::clone(&wake);
+        let ear = std::thread::spawn(move || {
+            nova_first::brings();
+            runtime.block_on(async {
+                let mut all = vec![];
+                while down.recv_many(&mut all, 256).await > 0 {
+                    hear(Arc::clone(&link), std::mem::take(&mut all));
+                }
+            });
+        });
+        Ok(Self { up, wake, ear })
+    }
+
+    pub fn say(&self, host: Option<HostId>, up: Up) {
+        self.up.say(host, up);
+    }
+
+    pub fn welcomed(&mut self) -> bool {
+        self.up.welcomed()
+    }
+
+    /// Says goodbye once everything that was said has its answer.
+    pub fn leave(self) {
+        drop(self.up);
+        let _ = self.ear.join();
+    }
+}
