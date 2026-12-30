@@ -617,6 +617,38 @@ fn own_activity_comes_whole() {
     assert_eq!(seen[0].1, format!("Reading {SHORT}"));
 }
 
+/// In a talk as long as the window all that stands there moved up when the bubble came, long after one had sent.
+#[test]
+fn own_activity_moves_nothing_when_it_comes() {
+    let mut s = messenger();
+    s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
+    s.say(&format!("say {}", "A line.\\n\\n".repeat(30)));
+    s.until("a long answer", |s| s.says(".row-answer").contains("A line.") && !s.window.nova.desk.paper(thing(s)).works);
+    s.run(800.0);
+    s.say("sleep 1500\nsay One.\nsleep 1200\nread orders.csv\nhold");
+    let mine = *s.all(".row-mine .bubble").last().unwrap();
+    let (from, start) = (std::time::Instant::now(), s.now);
+    let (mut stood, mut came) = (vec![], vec![]);
+    while came.len() < 2 || s.now - came[1] < 500.0 {
+        assert!(s.now - start < 9000.0, "it came {} times", came.len());
+        s.keeps_time(from, start);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert_eq!(s.all("[aria-label=Stop]").len(), 1, "one sees from the first moment that it works");
+        let there = !s.all(".typing-row:not(.bye) .typing").is_empty();
+        if there && came.len() == usize::from(s.says(".row-answer").contains("One.")) {
+            came.push(s.now);
+        }
+        stood.push((s.now, painted(&s, mine)[1]));
+    }
+    // After sending nothing moves at all. Later the room is made while it waits.
+    for (n, came) in came.into_iter().enumerate() {
+        let since = if n == 0 { start } else { came - 20.0 };
+        let moved: Vec<_> = stood.iter().filter(|(at, _)| (since..came + 500.0).contains(at)).map(|(_, y)| *y).collect();
+        let (low, high) = moved.iter().fold((f32::MAX, f32::MIN), |(low, high), y| (low.min(*y), high.max(*y)));
+        assert!(moved.len() > 20 && high - low <= 1.5, "time {n}: from {high} to {low}");
+    }
+}
+
 /// Who comes back to its talk finds what it does there, and not half a second later.
 #[test]
 fn own_activity_is_there_when_one_opens_the_talk() {
