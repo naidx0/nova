@@ -112,6 +112,18 @@ pub fn titled(title: &str) -> Option<&str> {
     title.strip_prefix(TITLE)
 }
 
+/// Words that `to_press` wrote, without the numbers, which have no room in them.
+pub(crate) fn without_numbers(text: &str) -> Cow<'_, str> {
+    let (mut out, mut left) = (String::new(), text);
+    while let Some(at) = [SOURCE, NO_SOURCE].iter().filter_map(|it| left.find(&format!("]({it}"))).min() {
+        let Some(from) = left[..at].rfind('[') else { break };
+        let Some(to) = left[at..].find(')') else { break };
+        out += &left[..from];
+        left = &left[at + to + 1..];
+    }
+    if out.is_empty() && left.len() == text.len() { text.into() } else { (out + left).into() }
+}
+
 /// What a small number in an answer leads to.
 pub enum Named {
     Source(u32),

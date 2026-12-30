@@ -87,6 +87,7 @@
 .cites-in { position: relative; }
 .answer .md .link-to.cites { position: absolute; z-index: 1; left: var(--left, 0); top: calc(var(--top, 0px) - 4px); padding-left: 2px; font: 500 10.5px/14px 'Geist'; font-variant-numeric: tabular-nums; color: var(--words3); user-select: none; opacity: 0; pointer-events: none; transition: opacity var(--goes) var(--lands); }
 .answer .md .link-to.cites:is(.shows, :focus-visible), .shows-sources .answer .md .link-to.cites { opacity: 1; pointer-events: auto; }
+.answer .md .link-to.cites::before { content: attr(data-n); }
 .answer .md .link-to.cites:hover { color: var(--words); text-decoration: none; }
 .answer .md .link-to.cites::after { content: ""; position: absolute; inset: -4px -1px -6px; }
 .answer .md .link-to.cites.cites-not { color: var(--words3); cursor: default; }

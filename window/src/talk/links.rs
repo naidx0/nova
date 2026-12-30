@@ -139,8 +139,9 @@ pub fn signed(doc: &mut Document, at: NodeId) {
 fn cites(doc: &mut Document, at: NodeId, it: Named) {
     let n = doc.text_content(at);
     doc.add_class(at, "cites");
-    // Nobody sees it while they choose words.
-    doc.set_copy_text(at, Some("".into()));
+    // It is drawn and no word: neither who chooses words nor a table that is sorted by them has it.
+    doc.set_attr(at, "data-n", n.clone());
+    doc.children(at).to_vec().into_iter().for_each(|it| doc.remove(it));
     let Named::No(why) = it else { return doc.set_attr(at, "tabindex", "0") };
     doc.add_class(at, "cites-not");
     doc.set_attr(at, "aria-label", format!("Source {n}, {why}"));

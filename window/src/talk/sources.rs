@@ -129,8 +129,9 @@ pub fn stand(doc: &mut Document, nova: &Nova, thing: ThingId, row: NodeId, item:
     let read = nova.desk.read_for(thing, item);
     let mut blocks: Vec<(NodeId, Vec<NodeId>)> = vec![];
     for at in all {
-        if let Some(page) =
-            read.zip(doc.text_content(at).parse().ok()).and_then(|(read, n)| Some((read, read.page(n)?)))
+        if let Some(page) = read
+            .zip(doc.attr(at, "data-n").and_then(|it| it.text()?.parse().ok()))
+            .and_then(|(read, n)| Some((read, read.page(n)?)))
             && page.1.no.is_none()
         {
             doc.set_attr(at, "aria-label", format!("Source {}, {}", page.1.n, sources::is_called(page.0, page.1)));
@@ -208,7 +209,7 @@ fn lies(doc: &mut Document, block: NodeId) {
             || words[at..].iter().find_map(|it| if let Part::Words(node, _) = it { Some((*node, 0)) } else { None });
         let caret = before.or_else(behind).and_then(|(node, at)| doc.caret_rect(TextPos::new(doc, node, at)));
         let Some(caret) = caret else { continue };
-        let (mut left, larger) = (caret.x - from.x, doc.rect(block).raw().w / doc.box_size(block).w.max(1.0));
+        let (mut left, larger) = (caret.x - from.x, doc.current_zoom(block));
         for it in all {
             doc.style(it)
                 .var("--left", &format!("{}px", left / larger))

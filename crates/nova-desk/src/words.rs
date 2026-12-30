@@ -1678,7 +1678,7 @@ const SIGN: usize = 3;
 /// gives its column some to spare, so that this is seldom, and none gets narrower again.
 pub fn columns(text: &str) -> Vec<Vec<[usize; 2]>> {
     let (mut all, mut inside, mut code) = (Vec::<Vec<[usize; 2]>>::new(), false, false);
-    for line in text.replace("\\|", "/").lines().map(str::trim) {
+    for line in crate::sources::without_numbers(text).replace("\\|", "/").lines().map(str::trim) {
         code ^= line.starts_with("```");
         let row = line.strip_prefix('|').filter(|_| !code);
         if row.is_some() && !inside {
