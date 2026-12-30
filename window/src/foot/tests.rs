@@ -1646,6 +1646,7 @@ fn in_a_small_window_both_lines_have_room() {
     let thing =
         session(&mut s, "A folder with quite a long name", "feature/a-branch-that-somebody-named-with-many-words");
     let [line, context, folder] = ["under", "says-context", "says-folder"].map(|it| format!("#{it}-{thing}"));
+    s.until("all numbers of the computer", |s| s.all("#foot-says .foot-number").len() == 4);
     for (wide, seen) in [(1200.0, 4), (700.0, 1)] {
         s.window.ui.set_viewport(wide, 700.0, 1.0);
         s.run(200.0);

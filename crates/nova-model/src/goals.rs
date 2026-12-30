@@ -1,7 +1,7 @@
 //! A goal that a command decides. The session works on towards it in a copy of its own, turn after turn, until that
 //! command ends well.
 
-use crate::AskId;
+use crate::{AskId, Ms};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -28,6 +28,9 @@ pub struct Goal {
     pub turn: u32,
     /// What was measured, from before any work on, without what went back.
     pub numbers: Vec<f64>,
+    /// Since when its command runs now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Ms>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +55,18 @@ pub enum Aim {
 impl Goal {
     pub fn new(words: String) -> Self {
         let (command, files, numbers) = (String::new(), vec![], vec![]);
-        Self { words, is: Stage::Wished, command, files, aim: None, turns: 20, share: 10, turn: 0, numbers }
+        Self {
+            words,
+            is: Stage::Wished,
+            command,
+            files,
+            aim: None,
+            turns: 20,
+            share: 10,
+            turn: 0,
+            numbers,
+            since: None,
+        }
     }
 
     pub fn progress(&self) -> Option<(f64, f64)> {
