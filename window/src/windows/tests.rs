@@ -176,8 +176,7 @@ fn one_pill_under_the_picture_says_who_has_it_and_what_one_can_do() {
     assert!(s.says(".question .why").starts_with("In \"Order form\", on the computer "), "{}", s.says(".question"));
     assert_eq!(s.says(".question .pill"), "Let it press\nNot now");
     assert_eq!(s.says(".lent-pill"), "Needs your mouseLet it press");
-    s.run(250.0);
-    assert_eq!(s.all(".session.asks").len(), 1);
+    s.until("its row says so", |s| s.all(".session.asks").len() == 1);
     assert_eq!(did(&mut s), Vec::<&str>::new());
     s.press(".question .pill.main");
     s.until("the mouse is lent", |s| seen(&s.window.nova).did == ["mouse"]);
