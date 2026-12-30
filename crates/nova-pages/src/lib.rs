@@ -22,6 +22,7 @@ mod look;
 mod mac;
 pub mod others;
 mod program;
+mod reads;
 mod rests;
 mod shut;
 mod signs;
@@ -463,4 +464,6 @@ pub struct Answer {
     pub seen: Option<String>,
     /// Whether one signs in on what a picture shows.
     pub sign_in: Option<bool>,
+    /// The pages of the web that it read, in their order.
+    pub read: Vec<nova_model::sources::Seen>,
 }

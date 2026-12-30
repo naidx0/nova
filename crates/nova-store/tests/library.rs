@@ -205,6 +205,7 @@ fn what_was_made_before_is_known_from_the_talks() {
         agent: String::new(),
         wrote: vec![],
         offers: None,
+        read: None,
         goes_on: None,
         steered: None,
         made: vec![at_shop("before.md"), "http://localhost:3000/".into()],

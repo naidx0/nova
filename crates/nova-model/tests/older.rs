@@ -1,8 +1,9 @@
 //! A person updates one of two computers first, and sometimes goes back. So everything that travels or is kept has to read
-//! in both directions with the version that people have. `older.jsonl` holds the shape of all of it in that version, one
-//! type a line. It is made of its source, never by hand, and made anew only when nobody has that version any more:
+//! in both directions with the versions that people have. `older.jsonl` holds the shape of all of it in the first one, 0.0.1,
+//! and `older-0.0.10.jsonl` in the one that most have now, one type a line. They are made of its source, never by hand. The
+//! second is made anew when most people have a newer one:
 //!
-//!     OLDER=<folder with its source> cargo test -p nova-model --test older the_version
+//!     OLDER=<folder with its source> cargo test -p nova-model --test older the_versions
 //!
 //! What goes red here goes red for a person as an empty terminal or a session that is not there. Keep the old field, or
 //! give the new one a default. If only the name of a type in Rust changed, change it in the record too.
@@ -17,7 +18,10 @@ type Shape = BTreeMap<String, String>;
 /// By file and name: there are two called `Step`.
 type All = BTreeMap<String, Shape>;
 
-const RECORD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/older.jsonl");
+const RECORDS: [&str; 2] = [
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/older.jsonl"),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/older-0.0.10.jsonl"),
+];
 
 /// One line of source, without what only Rust sees.
 fn text(of: &impl Spanned) -> String {
@@ -252,19 +256,24 @@ fn today() -> All {
 }
 
 #[test]
-fn the_version_that_people_have_and_this_one_understand_each_other() {
+fn the_versions_that_people_have_and_this_one_understand_each_other() {
     if let Some(older) = std::env::var_os("OLDER") {
         let lines: Vec<_> =
             read(Path::new(&older)).iter().map(|it| serde_json::to_string(&it).unwrap() + "\n").collect();
-        fs::write(RECORD, lines.concat()).unwrap();
+        fs::write(RECORDS[1], lines.concat()).unwrap();
     }
-    let older: All = fs::read_to_string(RECORD)
-        .unwrap()
-        .lines()
-        .map(|it| serde_json::from_str::<(String, Shape)>(it).unwrap())
-        .collect();
-    let bad = wrong(&older, &today());
-    assert!(older.len() > 200 && bad.is_empty(), "{}", bad.join("\n"));
+    let now = today();
+    let mut bad = vec![];
+    for record in RECORDS {
+        let older: All = fs::read_to_string(record)
+            .unwrap()
+            .lines()
+            .map(|it| serde_json::from_str::<(String, Shape)>(it).unwrap())
+            .collect();
+        assert!(older.len() > 200, "{record}");
+        bad.extend(wrong(&older, &now).into_iter().map(|it| format!("{}: {it}", record.rsplit('/').next().unwrap())));
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 #[test]

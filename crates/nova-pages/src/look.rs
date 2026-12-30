@@ -210,9 +210,13 @@ fn learn_secrets(line: &Line, frames: &[Frame]) -> Step<()> {
             Err(No::Why(_)) => continue,
         };
         let mut board = line.shared.board();
-        for secret in found.as_array().into_iter().flatten().filter_map(Value::as_str) {
-            if !board.secrets.iter().any(|s| s == secret) {
-                board.secrets.push(secret.into());
+        let words = |of: &str| found[of].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned);
+        for word in words("alone").filter(|it| !board.alone.contains(it)).collect::<Vec<_>>() {
+            board.alone.push(word);
+        }
+        for secret in words("all") {
+            if !board.secrets.iter().any(|s| *s == secret) {
+                board.secrets.push(secret);
                 // The longest first, so that no rest of one stays.
                 board.secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
             }

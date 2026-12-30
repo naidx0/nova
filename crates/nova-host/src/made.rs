@@ -3,7 +3,7 @@
 
 use crate::site;
 use nova_model::files::{self, FileKind};
-use nova_model::{Body, Kind, Ms, RunId, Site, ThingId, Tool, tools::What};
+use nova_model::{Body, Item, Kind, Ms, RunId, Site, Tool, tools::What};
 use nova_store::{Result, Write};
 use std::{
     path::Path,
@@ -32,9 +32,10 @@ pub struct Told {
     pub ran: String,
 }
 
-pub fn told(w: &Write, thing: ThingId, run: RunId) -> Result<Told> {
+/// `items`: the last ones of its session, the newest first.
+pub fn told(w: &Write, items: Vec<Item>, run: RunId) -> Result<Told> {
     let (mut told, mut ends) = (Told::default(), false);
-    for item in w.newest(thing, 0, 500)?.into_iter().filter(|item| item.run == Some(run)) {
+    for item in items.into_iter().filter(|item| item.run == Some(run)) {
         match item.body {
             Body::Words { text, .. } if !ends => told.words = format!("{text}\n{}", told.words),
             Body::Did(did) => {
