@@ -88,6 +88,7 @@ impl Desk {
             self.used.goes_back(self.now);
         }
         self.sight_moves();
+        self.counts_bar();
         let only_here = self.words_only_here();
         let other = only_here != self.used.only_here;
         let soon = !leaves && self.used.told.is_some_and(|at| at + MINUTE > self.now);

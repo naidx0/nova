@@ -2,7 +2,7 @@
 //! Its session is settled already. Here its tab goes and its row in the list, when nobody has their hands on anything.
 
 use crate::{
-    Desk, View,
+    Desk, Strip, View,
     places::{Tab, TabId},
     settings,
     words::many,
@@ -65,8 +65,55 @@ impl Desk {
     pub(crate) fn tidies_next(&self) -> Option<Ms> {
         let last = self.hands.last.filter(|last| (0..AWAY).contains(&(self.now - last)))?;
         let still = !self.list.hold && !self.places.walks() && !(self.focus && self.hands.in_page);
-        let waits = still && !self.places.goes.is_empty();
-        waits.then(|| (last + STILL).max(self.hands.came + FIRST).max(self.hands.went + NEXT))
+        let since = if self.places.goes.is_empty() { self.bar_goes().map(|it| it.1).min()? } else { 0 };
+        // Whoever is away by then has to come back first.
+        (still && since < last + AWAY)
+            .then(|| since.max(last + STILL).max(self.hands.came + FIRST).max(self.hands.went + NEXT))
+    }
+
+    /// The tabs that belong to no session, and from when on each may go: no agent works there and no computer knows them, so
+    /// this window decides. An empty one or a page of the web, and nothing else: what is in a file or a terminal nobody
+    /// here knows for sure.
+    fn bar_goes(&self) -> impl Iterator<Item = (TabId, Ms)> {
+        let long = if self.nova().is_some() { Ms::from(self.tidies_after()) * 60 * 60_000 } else { 0 };
+        let seen = self.in_sight();
+        self.places.tabs.iter().filter(move |_| long > 0).filter_map(move |tab| {
+            let views = tab.views();
+            let stays = |it: &View| seen.contains(it) || !self.is_of_bar(*it) || !self.sleeps_empty(*it);
+            if self.places.now == Some(tab.id) || views.iter().any(stays) {
+                return None;
+            }
+            // One that has no time yet begins to count with the next look, see `counts_bar`.
+            let used = views.iter().map(|it| self.used_at(it.thing()?)).collect::<Option<Vec<_>>>()?;
+            Some((tab.id, used.into_iter().max()? + long))
+        })
+    }
+
+    fn is_of_bar(&self, view: View) -> bool {
+        match view {
+            View::New(_) => true,
+            View::Thing(id) => self.carrier(id).is_none() && self.strip(view) == Strip::Browser,
+            _ => false,
+        }
+    }
+
+    fn sleeps_empty(&self, view: View) -> bool {
+        let Some(id) = view.thing() else { return false };
+        let words = self.has_draft(id) || self.slips.get(&id.0).is_some_and(crate::Slip::has_words);
+        let free = |it: &Thing| !it.pinned && !it.settled && !self.hands.awake.contains(&id) && !self.is_used(id);
+        !words && (matches!(view, View::New(_)) || self.thing(id).is_some_and(free))
+    }
+
+    /// What nobody had in hand here since Nova counts that is as new.
+    pub(crate) fn counts_bar(&mut self) {
+        let tabs = self.places.tabs.iter().flat_map(Tab::views).filter(|it| self.is_of_bar(*it));
+        let new: Vec<_> = tabs.filter_map(View::thing).filter(|it| self.used_at(*it).is_none()).collect();
+        new.into_iter().for_each(|it| self.uses(it));
+    }
+
+    /// Whether this page went by itself, and the person has not heard of that. Until then it is as it was, only out of sight.
+    pub fn went_by_itself(&self, page: ThingId) -> bool {
+        self.places.put_by().any(|tab| tab.views().contains(&View::Thing(page)))
     }
 
     /// It is put away since just now, and nobody pressed that in this window.
@@ -98,6 +145,10 @@ impl Desk {
         self.hands.went = self.now;
         self.stale = true;
         self.show(crate::Show::Tidied);
+        if self.places.goes.is_empty() {
+            let bar: Vec<_> = self.bar_goes().filter(|it| it.1 <= self.now).map(|it| it.0).take(FEW).collect();
+            return bar.into_iter().for_each(|it| self.places.puts_by(it, self.now, true));
+        }
         for id in self.places.goes.iter().copied().take(FEW).collect::<Vec<_>>() {
             self.places.goes.remove(&id);
             if let Some(tab) = self.may_go(id) {
@@ -136,25 +187,41 @@ impl Desk {
     fn tidied(&self) -> (Vec<ThingId>, usize) {
         let gone: Vec<_> = self.rows.tidied().map(|it| it.id).filter(|it| !self.places.goes.contains(it)).collect();
         let tabs = self.places.put_by().filter(|tab| gone.iter().any(|it| tab.pane_of(View::Thing(*it)).is_some()));
-        let tabs = tabs.count();
+        let tabs = tabs.count() + self.bar_went().count();
         (gone, tabs)
+    }
+
+    /// The tabs of no session that went by themselves.
+    fn bar_went(&self) -> impl Iterator<Item = &Tab> {
+        self.places.put_by().filter(|tab| tab.views().into_iter().all(|it| self.is_of_bar(it)))
     }
 
     /// One line about all of it. It stays until the person brings it back or closes the line, in whichever window.
     pub fn went_away(&self) -> Option<WentAway> {
         let (gone, tabs) = self.tidied();
-        if gone.is_empty() {
-            return None;
-        }
+        let closed = many(tabs, "tab", "tabs");
         let sessions = many(gone.len(), "session", "sessions");
-        let closed = if tabs == 0 { String::new() } else { format!(" and closed {}", many(tabs, "tab", "tabs")) };
         let hours = self.tidies_after();
         let never = !self.taste.knows_tidy && hours > 0;
         let says = if never {
             let long = settings::tidy_name(hours);
-            format!("Nova settled {sessions} that you had not used for {long}{closed}. Nothing is deleted.")
+            match (gone.len(), tabs) {
+                (0, 0) => return None,
+                (0, _) => format!("Nova closed {closed} that you had not used for {long}. Nothing is deleted."),
+                (_, 0) => format!("Nova settled {sessions} that you had not used for {long}. Nothing is deleted."),
+                _ => {
+                    format!(
+                        "Nova settled {sessions} that you had not used for {long} and closed {closed}. Nothing is deleted."
+                    )
+                }
+            }
         } else {
-            format!("Settled {sessions}{closed}")
+            match (gone.len(), tabs) {
+                (0, 0) => return None,
+                (0, _) => format!("Closed {closed}"),
+                (_, 0) => format!("Settled {sessions}"),
+                _ => format!("Settled {sessions} and closed {closed}"),
+            }
         };
         Some(WentAway { says, never })
     }
@@ -163,11 +230,20 @@ impl Desk {
     pub fn bring_back_tidied(&mut self) {
         self.taste.knows_tidy = true;
         self.tidied().0.into_iter().for_each(|id| self.press_settle(id, false));
+        let bar: Vec<_> = self.bar_went().map(Tab::views).collect();
+        for views in bar {
+            views.first().into_iter().for_each(|it| self.places.puts_back(*it));
+            views.into_iter().filter_map(View::thing).for_each(|it| self.uses(it));
+            self.stale = true;
+        }
     }
 
     /// The person closes the line. What went stays where it is, with the time at which it went.
     pub fn heard_of_tidied(&mut self) {
         self.taste.knows_tidy = true;
+        let bar: Vec<_> = self.bar_went().map(|it| it.id).collect();
+        self.stale |= !bar.is_empty();
+        self.places.closed_mut().filter(|it| bar.contains(&it.id)).for_each(|it| it.tidied = false);
         for id in self.tidied().0 {
             let at = self.thing(id).map(Thing::put_away);
             self.act(id.0, Act::Settle { id, settled: true, at });

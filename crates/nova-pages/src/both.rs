@@ -548,6 +548,12 @@ impl Pages {
         self.0.page(id).is_some_and(|page| page.loses_nothing())
     }
 
+    /// Its tab went by itself. Its program ends when nothing would be lost, and with its way back it loads again when it is
+    /// wanted.
+    pub fn put_away(&self, id: PageId) {
+        self.0.page(id).filter(|page| page.may_be_put_away()).iter().for_each(puts_away);
+    }
+
     /// The person takes the page without touching it.
     pub fn take(&self, id: PageId) {
         self.with(id, |page| self.0.hold(page, Holder::Person));
