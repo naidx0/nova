@@ -429,7 +429,7 @@ fn look(w: &mut Write, host: &Host, id: PlanId, receipts: &HashSet<(ItemId, RunI
         }
         // Another one works in its folder: then it gets a copy, where there can be one.
         let folder = step.by != By::Here && matches!(it.holds(at), Some(Holds::Folder(_)));
-        if folder || step.copy {
+        if (folder || step.copy) && step.elsewhere().is_none() {
             it.steps[at].copy = host.no_copy(w, it.project.unwrap_or(home.workspace))?.is_none();
         }
         if it.holds(at).is_none() {
@@ -585,6 +585,7 @@ fn follow(
     let had_stopped = matches!(step.state, State::Stopped(_));
     let asked = step.then.is_some();
     let stopped = |why: &str| State::Stopped(why.into());
+    let far = tools::afar::is_far(w, thing)?;
     match now(w, thing, behind.item, asked || had_stopped)? {
         Now::AtIt => step.state = State::Works,
         Now::Waits => step.state = State::Waits,
@@ -615,8 +616,14 @@ fn follow(
         Now::Ended(..) => {}
         Now::TakenBack if !had_stopped => step.state = stopped("You took it back."),
         Now::NotSent if asked && !had_stopped => step.state = stopped(BY_YOU),
+        // Nothing more comes from there, and its row stays to be read.
+        Now::NotSent | Now::Gone if far && !had_stopped => {
+            let why = tools::afar::is_over(w, thing)?;
+            step.state = State::Stopped(why.unwrap_or_else(|| "It did not get through to its agent.".into()));
+        }
         Now::NotSent if !had_stopped => step.state = stopped("It did not get through to its agent."),
         Now::TakenBack | Now::NotSent => {}
+        Now::Gone if far => {}
         Now::Gone => (step.state, step.thing) = (stopped("Its session was deleted."), None),
     }
     if step.state == State::Done
@@ -1164,6 +1171,12 @@ fn fields((host, places): (&Host, &Places), me: &Me, step: &mut Step, one: &Want
         if step.on.is_some() && step.by == By::Here {
             step.by = By::Helper(None);
         }
+    }
+    if step.copy && step.elsewhere().is_some() {
+        return refuse(
+            NoCode::Invalid,
+            "A step on another computer can have no copy of its own: what it changed would stay in that one. Give copy: false.",
+        );
     }
     let (agent, model, effort) = (given(one.agent.clone()), given(one.model.clone()), given(one.effort.clone()));
     let usual = if let Kind::Thread { pick: Some(pick) } = &me.thing.kind { Some(pick.agent.clone()) } else { None };
