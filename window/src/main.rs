@@ -76,6 +76,7 @@ mod moving;
 mod near;
 mod news;
 mod nova;
+mod once;
 mod over;
 mod own;
 mod pace;
