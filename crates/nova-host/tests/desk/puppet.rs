@@ -1,0 +1,296 @@
+//! A host in this process, with agents that the test moves by hand.
+
+use super::LONG_ENOUGH;
+use nova_agents::{Agent, Event, Later, Session, Start, Tell};
+use nova_host::{Limits, Options, Within};
+use nova_model::*;
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
+    },
+    time::Duration,
+};
+use tokio::{
+    sync::mpsc,
+    time::{sleep, timeout},
+};
+
+/// One program that was started. The test is the program.
+pub struct Program {
+    pub about: String,
+    /// What it proves itself with when it uses Nova's own tools.
+    pub proof: String,
+    /// What the host says about it to the program of those tools.
+    pub who: Vec<String>,
+    pub resume: Option<String>,
+    pub told: mpsc::Receiver<Tell>,
+    pub events: mpsc::Sender<Event>,
+}
+
+impl Program {
+    pub async fn tell(&self, event: Event) {
+        let _ = self.events.send(event).await;
+    }
+
+    /// What it would call the talk is asked beside all else, and it gives no names.
+    pub async fn hear(&mut self) -> Tell {
+        loop {
+            let told =
+                timeout(LONG_ENOUGH, self.told.recv()).await.expect("it was told nothing").expect("it was let go");
+            if !matches!(told, Tell::Name(_)) {
+                return told;
+            }
+        }
+    }
+
+    /// It was ended.
+    pub async fn gone(&mut self) {
+        loop {
+            match timeout(LONG_ENOUGH, self.told.recv()).await.expect("it still runs") {
+                None => return,
+                Some(Tell::Name(_)) => {}
+                told => panic!("it was told {told:?}"),
+            }
+        }
+    }
+
+    pub fn is_gone(&self) -> bool {
+        self.told.is_closed()
+    }
+
+    pub async fn words(&self, part: &str, more: &str) {
+        self.tell(Event::Words { part: part.into(), more: more.into() }).await;
+    }
+
+    /// Takes the next message and begins. Gives its key.
+    pub async fn begin(&mut self) -> String {
+        let told = self.hear().await;
+        let Tell::Say { key, .. } = told else { panic!("not a message: {told:?}") };
+        self.tell(Event::Began(Some(key.clone()))).await;
+        key
+    }
+
+    /// It ends, and its engine knows: what is said from now on is for a new one.
+    pub async fn leaves(self) {
+        self.tell(Event::Gone(Why::Done)).await;
+        self.events.closed().await;
+    }
+
+    pub async fn end(&self, key: String, why: Why) {
+        self.tell(Event::Ended(Some(key), why)).await;
+    }
+
+    /// Takes the next message, answers it with these words and ends the turn.
+    pub async fn answer(&mut self, words: &str) {
+        let key = self.begin().await;
+        self.words(&key, words).await;
+        self.end(key, Why::Done).await;
+    }
+}
+
+pub struct Puppet {
+    name: &'static str,
+    /// It cannot start.
+    pub broken: AtomicBool,
+    /// How long it takes to say what it can do.
+    look: Duration,
+    /// How long it takes to start, in ms; how many start now, and how many did at most.
+    pub slow: AtomicU64,
+    pub starts: AtomicU64,
+    pub most: AtomicU64,
+    /// One that is started and gets no message is in its history all the same.
+    pub leaves_a_trace: AtomicBool,
+    /// It says what it left running.
+    says_left: bool,
+    /// What it was asked beside every talk, and what it says to that. Nothing: it cannot be asked.
+    pub thinks: Mutex<Vec<String>>,
+    pub says: Mutex<Option<String>>,
+    /// What is used of its plan, which it says only when it is asked.
+    pub plan: Mutex<Option<health::Used>>,
+    pub who: Mutex<Option<health::Who>>,
+    started: mpsc::UnboundedSender<Program>,
+}
+
+pub struct Programs(mpsc::UnboundedReceiver<Program>);
+
+impl Programs {
+    pub async fn next(&mut self) -> Program {
+        timeout(LONG_ENOUGH, self.0.recv()).await.expect("no program was started").unwrap()
+    }
+
+    /// No other one was started.
+    pub fn none(&mut self) -> bool {
+        self.0.try_recv().is_err()
+    }
+}
+
+impl Puppet {
+    pub fn new(name: &'static str, look: Duration) -> (Arc<Self>, Programs) {
+        Self::with(name, look, true)
+    }
+
+    pub fn with(name: &'static str, look: Duration, says_left: bool) -> (Arc<Self>, Programs) {
+        let (started, programs) = mpsc::unbounded_channel();
+        let (broken, slow, starts, most, leaves_a_trace) = Default::default();
+        let (thinks, says, plan, who) = Default::default();
+        let new = Self {
+            name,
+            broken,
+            look,
+            slow,
+            starts,
+            most,
+            leaves_a_trace,
+            says_left,
+            thinks,
+            says,
+            plan,
+            who,
+            started,
+        };
+        (Arc::new(new), Programs(programs))
+    }
+}
+
+impl Agent for Puppet {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn says_what_it_left(&self) -> bool {
+        self.says_left
+    }
+
+    fn keeps_to_the_folder(&self) -> bool {
+        true
+    }
+
+    fn holds(&self, _: Rights) -> bool {
+        true
+    }
+
+    fn waits_unseen(&self) -> bool {
+        !self.leaves_a_trace.load(SeqCst)
+    }
+
+    fn look(&self) -> Later<'_, AgentInfo> {
+        Box::pin(async {
+            sleep(self.look).await;
+            let can = Can {
+                steer: true,
+                // Not every program can. The one with this name shows how it is then.
+                take_back: self.name != "keeps",
+                resume: true,
+                ask: true,
+                plan: true,
+                pictures: false,
+                ..Can::default()
+            };
+            let (name, label) = (self.name.into(), self.name.into());
+            AgentInfo {
+                name,
+                label,
+                version: None,
+                signed_in: Some(true),
+                models: vec![],
+                can,
+                tried: String::new(),
+                says_who: false,
+                sign_in: String::new(),
+                ..AgentInfo::default()
+            }
+        })
+    }
+
+    fn plan(&self) -> Later<'_, Option<health::Used>> {
+        Box::pin(async { self.plan.lock().unwrap().clone() })
+    }
+
+    fn who(&self) -> Later<'_, Option<health::Who>> {
+        Box::pin(async { *self.who.lock().unwrap() })
+    }
+
+    fn plan_after(&self) -> bool {
+        self.plan.lock().unwrap().is_some()
+    }
+
+    fn think(&self, question: String) -> Later<'_, Option<String>> {
+        self.thinks.lock().unwrap().push(question);
+        Box::pin(async {
+            self.most.fetch_max(self.starts.fetch_add(1, SeqCst) + 1, SeqCst);
+            sleep(Duration::from_millis(self.slow.load(SeqCst))).await;
+            self.starts.fetch_sub(1, SeqCst);
+            self.says.lock().unwrap().clone()
+        })
+    }
+
+    fn start(&self, start: Start) -> Later<'_, Session> {
+        Box::pin(async move {
+            self.most.fetch_max(self.starts.fetch_add(1, SeqCst) + 1, SeqCst);
+            sleep(Duration::from_millis(self.slow.load(SeqCst))).await;
+            self.starts.fetch_sub(1, SeqCst);
+            let (tell, told) = mpsc::channel(8);
+            let (events, heard) = mpsc::channel(64);
+            if self.broken.load(SeqCst) {
+                let _ = events.send(Event::Gone(Why::Failed("Not signed in.".into()))).await;
+            } else {
+                let _ = events.send(Event::Ready { resume: Some(format!("{}-talk", self.name)), model: None }).await;
+                let who = start.tools.as_ref().map(|it| it.args.iter().skip(1).cloned().collect()).unwrap_or_default();
+                let proof =
+                    start.tools.and_then(|it| it.env.into_iter().next()).map(|(_, proof)| proof).unwrap_or_default();
+                let _ =
+                    self.started.send(Program { about: start.about, proof, who, resume: start.resume, told, events });
+            }
+            Session { tell, events: heard }
+        })
+    }
+}
+
+/// To drop it ends it at once, in the middle of whatever it does.
+pub struct Here(Within);
+
+impl Here {
+    pub fn start(folder: &Path, agents: &[&Arc<Puppet>]) -> Self {
+        let ms = Duration::from_millis;
+        Self::with(
+            folder,
+            agents,
+            Limits {
+                start: ms(3_000),
+                stop: ms(500),
+                quiet: ms(60_000),
+                idle: ms(60_000),
+                hold: ms(60_000),
+                page: ms(60_000),
+                ..Limits::default()
+            },
+        )
+    }
+
+    pub fn with(folder: &Path, agents: &[&Arc<Puppet>], limits: Limits) -> Self {
+        Self::by(folder, agents, limits, None)
+    }
+
+    /// Its agents may use Nova's own tools.
+    pub fn tools(folder: &Path, agents: &[&Arc<Puppet>]) -> Self {
+        Self::by(folder, agents, Limits::default(), Some(("nova".into(), vec!["mcp".into()])))
+    }
+
+    pub fn by(folder: &Path, agents: &[&Arc<Puppet>], limits: Limits, tools: Option<(PathBuf, Vec<String>)>) -> Self {
+        let agents = agents.iter().map(|a| (*a).clone() as Arc<dyn Agent>).collect();
+        let options =
+            Options { folder: folder.into(), name: "Here".into(), agents, limits, tools, outside: vec![], keys: None };
+        Self(Within::new(options, None))
+    }
+
+    /// Why it did not start.
+    pub async fn why(self) -> Option<String> {
+        self.0.over().await.map(|it| it.unwrap_err())
+    }
+}
+
+pub fn pick_of(agent: &str) -> Pick {
+    Pick { agent: agent.into(), model: None, effort: None }
+}

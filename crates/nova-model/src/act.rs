@@ -1,0 +1,324 @@
+use crate::{
+    ActId, Answer, AskId, DecisionId, DoControl, DoDraft, ItemId, JobId, Kind, Memory, MemoryId, Ms, ThingId,
+    WorkspaceId, changes::DoChanges, plans::DoPlan, rooms::DoRoom, routines::DoRoutine, servers::DoServer,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Which agent, model and effort answers.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Pick {
+    /// `claude`, `codex`, or the name of an ACP agent.
+    pub agent: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+/// Something to do, once. The host keeps the id with the answer, so a repeat changes nothing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Do {
+    pub id: ActId,
+    pub act: Act,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Act {
+    MakeWorkspace {
+        id: WorkspaceId,
+        name: String,
+        folder: Option<String>,
+    },
+    RenameWorkspace {
+        id: WorkspaceId,
+        name: String,
+    },
+    CloseWorkspace {
+        id: WorkspaceId,
+        closed: bool,
+    },
+    /// The window makes the id, so it can open the tab before the answer comes.
+    Make {
+        id: ThingId,
+        workspace: WorkspaceId,
+        kind: Kind,
+        name: Option<String>,
+    },
+    Rename {
+        id: ThingId,
+        name: String,
+    },
+    Move {
+        id: ThingId,
+        workspace: WorkspaceId,
+    },
+    /// Into a group of the person's own, by its name. Nothing: into none.
+    Group {
+        id: ThingId,
+        group: Option<String>,
+    },
+    /// On top of its group, or back among the others.
+    Pin {
+        id: ThingId,
+        pinned: bool,
+    },
+    /// Who answers from the next message on, whoever writes it.
+    Pick {
+        id: ThingId,
+        pick: Pick,
+    },
+    /// A page is somewhere else now. Its title is its name until somebody renames it.
+    Went {
+        id: ThingId,
+        url: String,
+        title: String,
+    },
+    Settle {
+        id: ThingId,
+        settled: bool,
+    },
+    /// For good, with everything in it.
+    Delete {
+        id: ThingId,
+    },
+    /// The person has it in front of them.
+    Seen {
+        id: ThingId,
+    },
+    /// It is to look new again, as before the person had seen it. Only older versions send it.
+    Unseen {
+        id: ThingId,
+    },
+    /// This page or terminal belongs to that session: it stands in its tab, goes with it and is in no list by itself.
+    /// Itself: it stands alone. Nothing: it is with the one whose agent opened it, if there is one.
+    With {
+        id: ThingId,
+        to: Option<ThingId>,
+    },
+    /// What this thread asks is put away until then, on every device. Nothing: it is back now.
+    Later {
+        thing: ThingId,
+        until: Option<Ms>,
+    },
+    Say {
+        thing: ThingId,
+        item: ItemId,
+        text: String,
+        files: Vec<String>,
+        pick: Option<Pick>,
+        how: How,
+    },
+    /// Only while it waits.
+    TakeBack {
+        item: ItemId,
+    },
+    /// Send a message again that may not have started (`Unsure`) or did not (`NotSent`).
+    SendAgain {
+        item: ItemId,
+    },
+    /// A separate act so an older host refuses instead of ignoring the choice.
+    SendAgainWith {
+        item: ItemId,
+        pick: Pick,
+    },
+    /// A message that waits for what runs goes into the running turn. When its agent cannot take it there, what runs is
+    /// stopped first and then it is sent, before all others that wait.
+    SendNow {
+        item: ItemId,
+    },
+    /// The one at work ends here, and this one goes on with the same task by itself. What waits is for this one, too.
+    Switch {
+        thing: ThingId,
+        pick: Pick,
+    },
+    Stop {
+        thing: ThingId,
+    },
+    /// Ends one command that runs, in a turn or behind it, and nothing else. The agent goes on.
+    StopCall {
+        thing: ThingId,
+        call: ItemId,
+    },
+    /// Ends this server or command with everything it started, or starts it again in the same folder.
+    Job {
+        thing: ThingId,
+        job: JobId,
+        on: bool,
+    },
+    /// It was told to stop and does not: its program is ended. The talk stays and can go on.
+    End {
+        thing: ThingId,
+    },
+    Answer {
+        ask: AskId,
+        answer: Answer,
+    },
+    /// The answer by its words, and when the question was asked. What the person did not read is refused: the same place, or
+    /// the same words, can mean something else by the time this arrives.
+    Decide {
+        decision: DecisionId,
+        choice: String,
+        asked: Ms,
+    },
+    Undo {
+        decision: DecisionId,
+    },
+    /// The person writes a sentence down, or changes one.
+    Remember {
+        id: MemoryId,
+        text: String,
+        folder: Option<String>,
+        /// When the person wrote it. Older windows left this to the host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<Ms>,
+    },
+    Forget {
+        id: MemoryId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<Ms>,
+    },
+    /// The person takes back that they forgot this one. It has a new id.
+    Recall(Box<Memory>),
+    /// What another computer of the person knows about them, or that it is forgotten there. Nobody pressed anything.
+    Know(Box<Memory>),
+    Changes(DoChanges),
+    Control(DoControl),
+    Room(DoRoom),
+    Routine(DoRoutine),
+    Server(DoServer),
+    SwitchSkill {
+        workspace: WorkspaceId,
+        skill: crate::SkillId,
+        on: bool,
+    },
+    AddSkill {
+        workspace: WorkspaceId,
+        source: crate::SkillSource,
+    },
+    Plan(DoPlan),
+    Draft(DoDraft),
+    /// The agent of this thread makes its memory of the talk shorter now. Only while it rests.
+    Shorten {
+        thing: ThingId,
+    },
+    /// What its helper changed in its own copy goes into the project, or away. When it is there already: out of it again.
+    Copy {
+        thing: ThingId,
+        take: bool,
+    },
+    /// Begin, as the person changed what stood in that question.
+    Goal {
+        ask: AskId,
+        command: String,
+        turns: u32,
+        share: u32,
+    },
+    /// What was allowed for always in this thread is asked again.
+    Disallow {
+        thing: ThingId,
+    },
+    /// Where the program of this agent is, shown by the person because Nova did not find it. Nothing: look for it again.
+    Program {
+        agent: String,
+        /// Empty: Nova does not use this agent. Nothing: it is looked for again.
+        file: Option<String>,
+    },
+    /// The short name of the computer of this Nova, at most `NICK` letters. Empty: the one that is made by itself.
+    Nick {
+        id: ThingId,
+        nick: String,
+    },
+    /// How the face of this Nova looks. Nothing: as it came.
+    Face {
+        id: ThingId,
+        face: Option<crate::Face>,
+    },
+    /// This session is to be named by its agent once more, whoever named it. When that gives none, after its first words.
+    NameAnew {
+        id: ThingId,
+    },
+    /// Whether the agents on the computer of this Nova name their sessions. If not they are called after their first words.
+    Names {
+        id: ThingId,
+        on: bool,
+    },
+    /// Whether the Nova of this computer keeps the programs of its agents up to date.
+    Renews {
+        id: ThingId,
+        on: bool,
+    },
+    /// What agents on this computer may do from their next message on.
+    Rights(crate::Rights),
+    /// The same for one session alone. Nothing: as on its computer.
+    RightsHere {
+        thing: ThingId,
+        rights: Option<crate::Rights>,
+    },
+    /// Takes back a yes that holds in every session. From then on it is asked again.
+    DropLasting(crate::Lasting),
+    /// One of several sign-ins at the same agent.
+    Account(crate::DoAccount),
+    /// Takes off the disk what Nova makes again when it is needed. Nothing that somebody wrote, and no answer.
+    Clear,
+    /// Of a later version. It is refused, and says that this host needs an update.
+    #[serde(untagged)]
+    Unknown(Value),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum How {
+    /// After what is running and what waits.
+    #[default]
+    Next,
+    /// Into the running turn, when the agent can take it; else next.
+    Now,
+    /// Like Next, but the message did not come from the box.
+    KeepDraftNext,
+    /// Like Now, but the message did not come from the box.
+    KeepDraftNow,
+}
+
+impl How {
+    /// For the end of the turn, whatever the agent could take before.
+    pub fn is_next(self) -> bool {
+        matches!(self, Self::Next | Self::KeepDraftNext)
+    }
+
+    pub fn uses_draft(self) -> bool {
+        matches!(self, Self::Next | Self::Now)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Ok,
+    No(No),
+}
+
+/// Why something was not done.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct No {
+    pub code: NoCode,
+    /// For the person: what happened, and what to do.
+    pub words: String,
+}
+
+/// A window that hears this can offer to bring it.
+pub const NO_GIT: &str = "Git is not on this computer, so Nova cannot tell what changed.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoCode {
+    /// It is not there (any more).
+    Missing,
+    /// It does not fit what is there now.
+    Late,
+    /// The same act id came with other content, or an id is taken.
+    Clash,
+    /// This window may not.
+    Forbidden,
+    Invalid,
+    Failed,
+}

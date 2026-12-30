@@ -1,0 +1,562 @@
+//! What each part of Nova says when it is asked how it stands: also one that hangs, one that lies and one that is gone.
+#![allow(clippy::unwrap_used)]
+
+use crate::desk;
+use crate::house;
+
+use desk::{Engine, Raw, Window, pick, told};
+use nova_agents::{Agent, Help, Later, Session, Start, process};
+use nova_host::{Limits, Options, Within};
+use nova_link::{Outside, Way};
+use nova_model::{
+    health::{Device, Health, Is, Part},
+    rooms::{May, See},
+    servers::AskServer,
+    *,
+};
+use serde_json::json;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+    time::{Duration, Instant},
+};
+use tokio::time::sleep;
+
+const NOVA: &str = env!("CARGO_BIN_EXE_nova-host");
+/// As long as an engine waits in these tests.
+const PATIENCE: Duration = Duration::from_millis(1_500);
+
+/// An agent that is as it is told to be.
+struct Made {
+    name: &'static str,
+    program: PathBuf,
+    /// Its program needs so long for an answer, and whether it got to its end.
+    takes: Duration,
+    over: Arc<AtomicBool>,
+    signed_in: Option<bool>,
+    /// It has only just come: nothing says yet where its program is, but itself.
+    new: bool,
+}
+
+impl Made {
+    fn new(name: &'static str, program: &Path, takes: u64, signed_in: Option<bool>) -> Self {
+        let (program, takes) = (program.into(), Duration::from_millis(takes));
+        Self { name, program, takes, over: Arc::default(), signed_in, new: false }
+    }
+}
+
+impl Agent for Made {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn program(&self) -> Option<&Path> {
+        Some(&self.program)
+    }
+    fn look(&self) -> Later<'_, AgentInfo> {
+        Box::pin(async {
+            let there = self.new || process::find(&self.program).is_some();
+            if there {
+                sleep(self.takes).await;
+            }
+            self.over.store(true, SeqCst);
+            AgentInfo {
+                name: self.name.into(),
+                label: self.name.into(),
+                version: there.then(|| "2.0.1".into()),
+                signed_in: self.signed_in.filter(|_| there),
+                models: vec![],
+                can: Can::default(),
+                tried: "2.0.0".into(),
+                says_who: true,
+                sign_in: String::new(),
+                ..AgentInfo::default()
+            }
+        })
+    }
+    fn help(&self) -> Help {
+        Help::default()
+    }
+    fn start(&self, _: Start) -> Later<'_, Session> {
+        Box::pin(std::future::pending())
+    }
+}
+
+/// The way outside, as it is told to be. Nothing: it never says.
+struct Told(Mutex<Option<io::Result<Option<Way>>>>);
+
+impl Outside for Told {
+    fn look(&self) -> Later<'_, io::Result<Option<Way>>> {
+        let says = self.0.lock().unwrap().take();
+        Box::pin(async { if let Some(says) = says { says } else { std::future::pending().await } })
+    }
+}
+
+struct Door(Arc<Told>);
+
+impl nova_link::Door for Door {
+    fn next(&mut self) -> Later<'_, io::Result<Box<dyn nova_link::Stream>>> {
+        Box::pin(std::future::pending())
+    }
+    fn outside(&self) -> Option<Arc<dyn Outside>> {
+        Some(self.0.clone())
+    }
+}
+
+fn run(folder: &Path, agents: Vec<Arc<dyn Agent>>, says: Option<io::Result<Option<Way>>>) -> Within {
+    let options = Options {
+        folder: folder.into(),
+        name: "Here".into(),
+        agents,
+        limits: Limits { check: PATIENCE, looks: PATIENCE, ..Limits::default() },
+        tools: None,
+        outside: vec![],
+        keys: None,
+    };
+    let door = Door(Arc::new(Told(Mutex::new(says))));
+    Within::new(options, Some(Box::new(door)))
+}
+
+/// The answers in the order they come, and after how long.
+async fn ask(raw: &mut Raw, parts: &[Part]) -> Vec<(Health, Duration)> {
+    let began = Instant::now();
+    for (id, part) in (1..).zip(parts) {
+        raw.say(&Up::Get { id, get: Get::Check(part.clone()) });
+    }
+    let mut all = vec![];
+    while all.len() < parts.len() {
+        if let Down::Got { id, got } = raw.hear().await {
+            let Ok(Got::Checked(it)) = got else { panic!("{got:?}") };
+            assert_eq!(it.part, parts[id as usize - 1], "each answer is for its own question");
+            all.push((it, began.elapsed()));
+        }
+    }
+    all
+}
+
+async fn one(raw: &mut Raw, part: Part) -> Health {
+    ask(raw, &[part]).await.remove(0).0
+}
+
+fn agent(name: &str) -> Part {
+    Part::Agent(name.into())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_that_hangs_one_that_lies_and_one_that_is_gone_hold_up_nobody() {
+    let folder = tempfile::tempdir().unwrap();
+    let here = Path::new(NOVA);
+    let hangs = Made::new("hangs", here, 2_500, Some(true));
+    let over = hangs.over.clone();
+    let agents: Vec<Arc<dyn Agent>> = vec![
+        Arc::new(hangs),
+        Arc::new(Made::new("lies", here, 0, None)),
+        Arc::new(Made::new("gone", Path::new("nova-no-such-agent"), 0, Some(true))),
+        Arc::new(Made::new("out", here, 0, Some(false))),
+        Arc::new(Made::new("fine", here, 0, Some(true))),
+    ];
+    let _run = run(folder.path(), agents, Some(Ok(None)));
+    let mut raw = Raw::open(folder.path()).await;
+    let all = ask(&mut raw, &["hangs", "lies", "gone", "out", "fine"].map(agent)).await;
+    let of = |name: &str| all.iter().find(|(it, _)| it.part == agent(name)).unwrap();
+
+    assert_eq!(all.last().unwrap().0.part, agent("hangs"), "nobody waits for it");
+    for (it, after) in &all[..4] {
+        assert!(*after < PATIENCE / 2, "{:?} was held up for {after:?}", it.part);
+    }
+    let (silent, after) = of("hangs");
+    assert_eq!(silent.is, Is::Silent);
+    assert!(silent.words.contains("is on this computer") && silent.words.contains("did not answer"), "{silent:?}");
+    assert!(*after >= PATIENCE && *after < PATIENCE + Duration::from_secs(1), "{after:?}");
+    assert!(!over.load(SeqCst), "it is still at it");
+
+    let lies = &of("lies").0;
+    assert_eq!((lies.is, &*lies.version), (Is::Wrong, "2.0.1"), "a version is no sign-in");
+    assert!(lies.words.contains("does not say whether somebody is signed in"), "{lies:?}");
+    let gone = &of("gone").0;
+    assert_eq!(gone.is, Is::Missing);
+    assert!(gone.words.starts_with("Nova looked for nova-no-such-agent in "), "{gone:?}");
+    assert_eq!((of("out").0.is, of("fine").0.is), (Is::SignedOut, Is::Good));
+
+    // It was not cut off in the middle: it may just have been renewing its sign-in.
+    sleep(Duration::from_millis(1_500)).await;
+    assert!(over.load(SeqCst), "it came to its own end");
+}
+
+/// How each agent is, by name, and after how long that was said.
+async fn list(raw: &mut Raw, id: u64) -> (Vec<(String, Is)>, Duration) {
+    let began = Instant::now();
+    raw.say(&Up::Get { id, get: Get::Agents });
+    loop {
+        if let Down::Got { id: to, got } = raw.hear().await
+            && to == id
+        {
+            let Ok(Got::Agents(all)) = got else { panic!("{got:?}") };
+            return (all.iter().map(|it| (it.name.clone(), it.is())).collect(), began.elapsed());
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn who_answers_is_said_as_soon_as_that_is_clear_and_the_slow_ones_after_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let here = Path::new(NOVA);
+    let agents: Vec<Arc<dyn Agent>> = vec![
+        Arc::new(Made::new("out", here, 0, Some(false))),
+        Arc::new(Made::new("fine", here, 100, Some(true))),
+        Arc::new(Made::new("slow", here, 1_000, Some(true))),
+    ];
+    let _run = run(folder.path(), agents, Some(Ok(None)));
+    let mut raw = Raw::open(folder.path()).await;
+    let is = |all: [Is; 3]| ["out", "fine", "slow"].map(str::to_owned).into_iter().zip(all).collect::<Vec<_>>();
+    let (first, after) = list(&mut raw, 1).await;
+    assert_eq!(first, is([Is::SignedOut, Is::Good, Is::Wrong]));
+    assert!(after < Duration::from_millis(700), "the slow one held it up: {after:?}");
+    let (rest, more) = list(&mut raw, 2).await;
+    assert_eq!(rest, is([Is::SignedOut, Is::Good, Is::Good]));
+    assert!(after + more < Duration::from_millis(1_700), "it was asked anew: {more:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_slow_one_that_stands_first_is_waited_for_but_not_for_ever() {
+    let folder = tempfile::tempdir().unwrap();
+    let here = Path::new(NOVA);
+    let agents: Vec<Arc<dyn Agent>> =
+        vec![Arc::new(Made::new("slow", here, 2_300, Some(true))), Arc::new(Made::new("fine", here, 0, Some(true)))];
+    let _run = run(folder.path(), agents, Some(Ok(None)));
+    let mut raw = Raw::open(folder.path()).await;
+    let is = |slow| vec![("slow".to_owned(), slow), ("fine".to_owned(), Is::Good)];
+    let (first, after) = list(&mut raw, 1).await;
+    assert_eq!(first, is(Is::Wrong));
+    assert!(after >= PATIENCE && after < PATIENCE + Duration::from_millis(700), "{after:?}");
+    assert_eq!(list(&mut raw, 2).await.0, is(Is::Good));
+}
+
+/// Somebody was signing in to it, and Nova took their terminal away: for a moment it was taken for gone.
+/// And who opened Nova for the first time was asked for their plan, and never again for it: the others had said sooner that
+/// they are not there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_that_only_itself_knows_of_is_waited_for_each_time() {
+    let folder = tempfile::tempdir().unwrap();
+    let nowhere = Path::new("nova-no-such-agent");
+    let agents: Vec<Arc<dyn Agent>> = vec![
+        Arc::new(Made::new("gone", nowhere, 0, None)),
+        Arc::new(Made { new: true, ..Made::new("new", nowhere, 300, Some(false)) }),
+    ];
+    let _run = run(folder.path(), agents, Some(Ok(None)));
+    let mut raw = Raw::open(folder.path()).await;
+    let is = |new| vec![("gone".to_owned(), Is::Missing), ("new".to_owned(), new)];
+    for id in 1..6 {
+        assert_eq!(list(&mut raw, id).await.0, is(Is::SignedOut), "look {id}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_program_that_the_person_shows_is_found_from_then_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let agents = || vec![Arc::new(Made::new("shown", Path::new("nova-shown-agent"), 0, Some(true))) as Arc<dyn Agent>];
+    let first = run(folder.path(), agents(), Some(Ok(None)));
+    let mut raw = Raw::open(folder.path()).await;
+    assert_eq!(one(&mut raw, agent("shown")).await.is, Is::Missing);
+    let mut w = Window::open(folder.path());
+    let show = |agent: &str, file: &str| Act::Program { agent: agent.into(), file: Some(file.into()) };
+    assert_eq!(w.no(show("shown", "/nova/not/there")).await, NoCode::Invalid);
+    assert_eq!(w.no(show("nobody", NOVA)).await, NoCode::Missing);
+    w.ok(show("shown", NOVA)).await;
+    assert_eq!(one(&mut raw, agent("shown")).await.is, Is::Good);
+
+    // Taken out of Nova it is not there for anybody, though its program is. And it comes back.
+    w.ok(show("shown", "")).await;
+    assert_eq!(one(&mut raw, agent("shown")).await.is, Is::Unused);
+    assert_eq!(list(&mut raw, 90).await.0, [("shown".to_owned(), Is::Missing)]);
+    // With the file that was shown before, for no search finds that one. Taken out twice it still knows it.
+    let looks = || Act::Program { agent: "shown".into(), file: None };
+    w.ok(show("shown", "")).await;
+    w.ok(looks()).await;
+    assert_eq!(one(&mut raw, agent("shown")).await.is, Is::Good);
+    // Of one that is there this forgets the file.
+    w.ok(looks()).await;
+    assert_eq!(one(&mut raw, agent("shown")).await.is, Is::Missing);
+    w.ok(show("shown", NOVA)).await;
+    assert_eq!(one(&mut raw, agent("shown")).await.is, Is::Good);
+
+    // Also for the next engine.
+    drop((raw, w, first));
+    process::choose(Path::new("nova-shown-agent"), None);
+    sleep(Duration::from_millis(200)).await;
+    let _next = run(folder.path(), agents(), Some(Ok(None)));
+    let mut raw = Raw::open(folder.path()).await;
+    assert_eq!(one(&mut raw, agent("shown")).await.is, Is::Good);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_way_for_phones_says_which_part_of_it_is_broken() {
+    let way = |relays, open| Ok(Some(Way { relays, open, may: vec![] }));
+    let cases = [
+        (Some(Ok(None)), Is::Unused, "yet"),
+        (Some(way(4, true)), Is::Good, "A relay answers"),
+        (Some(way(4, false)), Is::Wrong, "None of 4 relays answered. This computer has no network"),
+        (Some(Err(io::ErrorKind::PermissionDenied.into())), Is::Wrong, "key store"),
+        (None, Is::Silent, "within 1 seconds"),
+    ];
+    for (says, is, words) in cases {
+        let folder = tempfile::tempdir().unwrap();
+        let _run = run(folder.path(), vec![], says);
+        let mut raw = Raw::open(folder.path()).await;
+        let it = one(&mut raw, Part::Relay).await;
+        assert_eq!(it.is, is, "{it:?}");
+        assert!(it.words.contains(words), "{it:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn github_says_only_whether_somebody_is_signed_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let _engine = Engine::quick(folder.path());
+    let mut raw = Raw::open(folder.path()).await;
+    assert_eq!(one(&mut raw, Part::Github).await.is, Is::Missing);
+    for (does, is) in [("", Is::Good), ("out", Is::SignedOut), ("away", Is::Wrong), ("hangs", Is::Silent)] {
+        let none = json!({"nodes": []});
+        let all = json!({"data": {"asked": none, "mine": none}, "does": does});
+        fs::write(folder.path().join("gh.json"), all.to_string()).unwrap();
+        let it = one(&mut raw, Part::Github).await;
+        assert_eq!(it.is, is, "{does}: {it:?}");
+        assert!(!it.words.contains("someone"), "an account is nobody's business: {it:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_is_started_and_asked_and_the_engine_writes_for_real() {
+    let (folder, shop) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let _engine = Engine::quick(folder.path());
+    let mut raw = Raw::open(folder.path()).await;
+    let args = ["pretend-server".to_owned(), shop.path().display().to_string()];
+    let text = json!({"mcpServers": {"shop": {"command": NOVA, "args": args}}}).to_string();
+    raw.say(&Up::Get { id: 1, get: Get::Server(AskServer::Add { text, mail: false }) });
+    let id = loop {
+        if let Down::Got { got: Ok(Got::Added(ids)), .. } = raw.hear().await {
+            break ids[0];
+        }
+    };
+    let it = one(&mut raw, Part::Server(id)).await;
+    assert_eq!(it.is, Is::Good, "{it:?}");
+    assert!(it.words.contains("tools"), "{it:?}");
+    let starts = || {
+        let log = fs::read_to_string(shop.path().join("log")).unwrap_or_default();
+        log.lines().filter(|line| line.starts_with("start")).count()
+    };
+    let before = starts();
+    one(&mut raw, Part::Server(id)).await;
+    assert!(starts() > before, "it is asked each time, not remembered: {}", starts());
+
+    fs::write(shop.path().join("behave"), "hang-start").unwrap();
+    let it = one(&mut raw, Part::Server(id)).await;
+    assert_eq!(it.is, Is::Silent, "{it:?}");
+    assert_eq!(one(&mut raw, Part::Server(ServerId::new())).await.is, Is::Missing);
+
+    let it = one(&mut raw, Part::Here).await;
+    assert_eq!(it.is, Is::Good, "{it:?}");
+    assert!(it.words.contains("can write") && it.words.contains("GB"), "{it:?}");
+}
+
+fn devices(heard: &[Down]) -> Option<Vec<Device>> {
+    heard.iter().rev().find_map(|down| if let Down::Devices(all) = down { Some(all.clone()) } else { None })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owner_sees_which_phone_is_here_and_when_another_was_last_heard() {
+    let (mut house, mut owner) = house::House::new().await;
+    let (near, far) = tokio::io::duplex(1 << 20);
+    let door = nova_link::Accepted {
+        stream: Box::new(far),
+        thread: None,
+        who: Some("phone-key".into()),
+        active: Box::new(|| true),
+    };
+    assert!(house.door.send(door).await.is_ok());
+    let (_guest, guest_seat) = house.guest(&mut owner, May::Write, See::FromNow, "Sam").await;
+    let phone = house::Seat::at_as(Box::new(near), "iPhone");
+    let is = |here: bool| {
+        move |s: &house::Seat| {
+            devices(&s.heard).is_some_and(|all| all.len() == 1 && all[0].name == "iPhone" && all[0].here == here)
+        }
+    };
+    owner.until("the phone is here", is(true)).await;
+    phone.line.end(None);
+    owner.until("the phone has gone", is(false)).await;
+    let was = devices(&owner.heard).unwrap()[0].heard;
+    assert!((nova_store::now() - was).abs() < 10_000);
+    assert_eq!(devices(&guest_seat.heard), None, "a guest does not hear of the owner's phones");
+
+    // The next engine still knows.
+    house.host.end();
+    let (_door, _next) = house::start(house.folder.path());
+    let mut owner = house::here(house.folder.path()).await;
+    owner.until("the phone of last time", is(false)).await;
+    assert_eq!(devices(&owner.heard).unwrap()[0].heard, was);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nova_itself_can_look_and_no_other_agent() {
+    let folder = tempfile::tempdir().unwrap();
+    let _engine = Engine::quick(folder.path());
+    fs::write(folder.path().join("absent"), "").unwrap();
+    let mut w = Window::open(folder.path());
+    let thread = w.thread_with(pick("fine")).await;
+    w.look_at(thread).await;
+    w.say(thread, "tool check {}").await;
+    w.ended(thread, 1).await;
+    let came = || told(folder.path()).into_iter().rfind(|line| line.starts_with("tool check ")).unwrap_or_default();
+    assert!(came().contains("Only Nova"), "{}", came());
+
+    w.until("Nova", |w| w.nova.is_some()).await;
+    let nova = w.nova.unwrap();
+    w.look_at(nova).await;
+    w.say_to(nova, "tool check {}", "pretend").await;
+    w.ended(nova, 1).await;
+    let said = came();
+    for line in [
+        "- MacBook Pro: good. Nova can write",
+        "- Agent pretend: not on this computer.",
+        "- GitHub: not on this computer.",
+    ] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
+}
+
+/// What is used of a plan belongs to the person who has it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_an_agent_says_of_its_plan_is_kept_and_only_the_owner_hears_it() {
+    let plans = |heard: &[Down]| {
+        heard.iter().rev().find_map(|down| if let Down::Plans(all) = down { Some(all.clone()) } else { None })
+    };
+    let (mut house, mut owner) = house::House::new().await;
+    let (_guest, mut guest_seat) = house.guest(&mut owner, May::Write, See::FromNow, "Sam").await;
+    owner.says(house.thread, "@agent\nused 300 34 60\nsay It is told").await;
+    let is = |s: &house::Seat| plans(&s.heard).is_some_and(|all| all.len() == 1 && all[0].spans[0].percent == 34);
+    owner.until("it says so", is).await;
+    guest_seat.open(house.thread);
+    guest_seat.until_said("It is told").await;
+    assert_eq!(plans(&guest_seat.heard), None);
+
+    house.host.end();
+    let (_door, _next) = house::start(house.folder.path());
+    let mut owner = house::here(house.folder.path()).await;
+    owner.until("the next engine still knows", is).await;
+}
+
+/// One program that spends the plans of two others: one of them is theirs, and the other is of somebody else.
+#[tokio::test(flavor = "multi_thread")]
+async fn whose_plan_another_program_spends_is_said_and_who_that_is_goes_nowhere() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::{Theirs, Used, Who, Whose};
+    let folder = tempfile::tempdir().unwrap();
+    let [(a, mut programs), (b, _b), (c, _c), (d, _d)] =
+        ["a", "b", "c", "d"].map(|name| Puppet::new(name, std::time::Duration::ZERO));
+    let who = |mail| Who { mail, org: Some(1), plan: None };
+    let of = |name: &str| Theirs { of: name.into(), who: Some((name.into(), who(71))), ..Theirs::default() };
+    *a.plan.lock().unwrap() = Some(Used { others: ["b", "c", "d"].map(of).into(), ..Used::default() });
+    (*b.who.lock().unwrap(), *c.who.lock().unwrap()) = (Some(who(71)), Some(who(72)));
+    let _host = Here::start(folder.path(), &[&a, &b, &c, &d]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "go").await;
+    programs.next().await.answer("Done").await;
+    w.until("its plans", |w| w.used.iter().any(|it| it.agent == "a")).await;
+    let said = &w.used.iter().find(|it| it.agent == "a").unwrap().others;
+    let whose: Vec<_> = said.iter().map(|it| it.whose.clone()).collect();
+    assert_eq!(whose, [Whose::Same("b".into()), Whose::Another("c".into()), Whose::Untold]);
+    assert!(said.iter().all(|it| it.who.is_none()));
+}
+
+/// OMP prints them beside its limits. The answer that nobody can read is that of a program that was ended in the middle, and
+/// in the last one it stands in what it complains of.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_that_a_program_prints_reaches_no_window_and_no_file() {
+    use std::os::unix::fs::PermissionsExt;
+    const NAMES: [&str; 4] = ["someone@example.com", "The house of Someone", "account-one", "org-one"];
+    let whole = json!({"reports": [{"provider": "openai-codex",
+        "metadata": {"email": NAMES[0], "orgName": NAMES[1], "accountId": NAMES[2], "orgId": NAMES[3], "planType": "pro"},
+        "limits": [{"label": "ChatGPT 7 Day", "amount": {"usedFraction": 0.3, "unit": "percent"},
+            "window": {"durationMs": 604_800_000, "resetsAt": 1_798_365_600_000_i64}}]}]})
+    .to_string();
+    let cut = whole[..whole.find("\"planType\"").unwrap()].replace(',', ", ");
+    for (says, fails, expect) in [
+        (whole.clone(), "", "ChatGPT"),
+        (cut.clone(), "", "Its answer could not be read."),
+        (cut, " >&2; exit 1", "Its answer could not be read."),
+    ] {
+        let there = tempfile::tempdir().unwrap();
+        process::lives_in(there.path().join("home"));
+        assert!(whole.contains(NAMES[0]) && says.contains(NAMES[0]));
+        fs::write(there.path().join("says"), says).unwrap();
+        let program = there.path().join("omp");
+        let does =
+            format!("#!/bin/sh\n[ \"$1\" = usage ] || exit 1\ncat '{}'{fails}\n", there.path().join("says").display());
+        fs::write(&program, does).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let folder = tempfile::tempdir().unwrap();
+        let options = Options {
+            folder: folder.path().into(),
+            name: "Here".into(),
+            agents: vec![Arc::new(nova_agents::Omp { program })],
+            limits: Limits::default(),
+            tools: None,
+            outside: vec![],
+            keys: None,
+        };
+        let _host = Within::new(options, None);
+        let mut raw = Raw::open(folder.path()).await;
+        let id = 7;
+        raw.say(&Up::Get { id, get: Get::Plans });
+        let mut heard = String::new();
+        loop {
+            let down = raw.hear().await;
+            heard += &serde_json::to_string(&down).unwrap();
+            if matches!(down, Down::Got { id: to, .. } if to == id) {
+                break;
+            }
+        }
+        assert!(heard.contains(expect), "{expect}: {heard}");
+        let mut written = vec![];
+        let mut folders = vec![folder.path().to_owned()];
+        while let Some(at) = folders.pop() {
+            for it in fs::read_dir(at).unwrap().map(|it| it.unwrap().path()) {
+                match () {
+                    () if it.is_dir() => folders.push(it),
+                    () if it.is_file() => written.extend(fs::read(it).unwrap()),
+                    () => {}
+                }
+            }
+        }
+        let written = String::from_utf8_lossy(&written);
+        assert!(written.contains("SQLite"), "the store is there and was looked into");
+        for name in NAMES {
+            assert!(!heard.contains(name) && !written.contains(name), "{name} after {expect}");
+        }
+    }
+}
+
+/// Its numbers would else be from when somebody last looked at them.
+#[tokio::test(flavor = "multi_thread")]
+async fn who_says_nothing_of_its_plan_while_it_works_is_asked_after_a_turn() {
+    use crate::desk::{Window, puppet::*};
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    let span = nova_model::health::Span { minutes: Some(300), model: String::new(), percent: 34, until: None };
+    let said = nova_model::health::Used { spans: vec![span.clone()], plan: "Premium".into(), ..Default::default() };
+    *a.plan.lock().unwrap() = Some(said);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "go").await;
+    let mut p = programs.next().await;
+    assert!(w.used.is_empty(), "{:?}", w.used);
+    p.answer("Done").await;
+    w.until("its plan", |w| w.used.iter().any(|it| it.agent == "a" && it.at > 0 && it.spans == [span.clone()])).await;
+}

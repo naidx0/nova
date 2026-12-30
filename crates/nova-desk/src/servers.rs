@@ -1,0 +1,177 @@
+//! What agents can use: the servers of each computer.
+
+use crate::{Asked, Desk, Over, Reach, Show, Strip, View};
+use nova_model::{
+    Act, Get, Got, No, Row, Server, ServerId,
+    servers::{AskServer, DoServer, Login, May, Visit, Works},
+};
+
+/// What became of the text that the person pasted. The text itself is nowhere here: it may hold a key.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Added {
+    Asked,
+    There(Vec<ServerId>),
+    Plugins(Vec<nova_model::servers::Plugin>),
+    /// And why.
+    No(String),
+}
+
+impl Desk {
+    /// As they were added, those of this computer first.
+    pub fn servers(&self) -> Vec<&Server> {
+        let mut all: Vec<(&Server, usize)> = self.all().collect();
+        all.sort_unstable_by_key(|(it, h)| (*h, it.made, it.id));
+        all.into_iter().map(|(it, _)| it).collect()
+    }
+
+    pub fn server(&self, id: ServerId) -> Option<&Server> {
+        self.one(id.0)
+    }
+
+    /// The computer that it is on answers.
+    pub(crate) fn is_there(&self, it: &Server) -> bool {
+        self.host_of(it.id.0).is_some_and(|h| self.hosts[h].reach == Reach::Here)
+    }
+
+    /// On this computer. `mail`: its mail is wanted in the Inbox. What comes of it is in `added`.
+    pub fn add_server(&mut self, text: &str, mail: bool) {
+        self.ask_server(AskServer::Add { text: text.into(), mail });
+    }
+
+    pub fn ask_server(&mut self, ask: AskServer) {
+        let here = self.own_computers().first().map(|(h, _)| *h).filter(|h| self.hosts[*h].reach == Reach::Here);
+        if let Some(h) = here
+            && matches!(ask, AskServer::Plugins | AskServer::RemovePlugin { .. } | AskServer::Install { .. })
+        {
+            self.plugin_query = self.ask(h, Asked::Plugins, Get::Server(ask));
+            return;
+        }
+        self.added = Some(match here {
+            Some(h) => {
+                self.adding = self.ask(h, Asked::Server, Get::Server(ask));
+                Added::Asked
+            }
+            None => Added::No(format!("{}. Try it again in a moment.", crate::words::ENGINE_AWAY)),
+        });
+    }
+
+    /// The link is another one now. Whether the engine still did it only the list can say.
+    pub(crate) fn server_lost(&mut self, h: usize) {
+        let waits = matches!(self.asked.get(&self.adding), Some((at, Asked::Server)) if *at == h);
+        if waits && self.added == Some(Added::Asked) {
+            self.added =
+                Some(Added::No("The connection broke in between. If it is not in the list, try it again.".into()));
+            self.show(Show::Control);
+        }
+    }
+
+    /// Only what was asked last is waited for.
+    pub(crate) fn server_came(&mut self, id: u64, got: Result<Got, No>) {
+        if id != self.adding {
+            return;
+        }
+        self.added = Some(match got {
+            Ok(Got::Plugins(list)) => Added::Plugins(list),
+            Ok(Got::Added(ids)) => Added::There(ids),
+            Ok(_) => Added::No("The Nova on that computer is too old for this.".into()),
+            Err(no) => Added::No(no.words),
+        });
+        self.show(Show::Control);
+    }
+
+    /// A callback port belongs to the computer that opens the browser.
+    pub fn sign_in(&mut self, id: ServerId, local: &str) {
+        self.shut_allow.remove(&id);
+        let Some(h) = self.host_of(id.0) else { return };
+        if self.hosts[h].road.as_deref() != Some(local) || self.hosts[h].reach != Reach::Here {
+            self.say_note("Sign in on the computer that has this service.");
+            return;
+        }
+        if self.server(id).is_some_and(Server::asks)
+            && !self.asked.values().any(|(_, ask)| matches!(ask,Asked::SignIn(it) if *it==id))
+        {
+            self.ask(h, Asked::SignIn(id), Get::Server(AskServer::SignIn { server: id }));
+        }
+    }
+
+    /// The page of this sign-in is a tab in front. Gives what lay over the tabs, for `ends_allow`.
+    pub fn opens_allow(&mut self, id: ServerId) -> Over {
+        let (view, over) = (View::Allow(id), self.over());
+        self.stale = true;
+        self.put_over(Over::Nothing);
+        if !self.places.find(view) {
+            let group = self.group_here();
+            self.places.open(view, Strip::Browser, None, false);
+            self.places.stood_in(group);
+        }
+        over
+    }
+
+    /// Its page goes. Who still has it in front is back where they pressed, and all others stay where they are.
+    pub fn ends_allow(&mut self, id: ServerId, back: Over) {
+        let view = View::Allow(id);
+        let front = self.over() == Over::Nothing && self.front() == view;
+        self.stale = true;
+        self.under_all(|d| d.places.forget(view));
+        if front {
+            self.put_over(back);
+        }
+        self.show(Show::Tabs);
+    }
+
+    /// The person closed its page: nobody waits for an Allow any more, and its row says why.
+    pub fn shuts_allow(&mut self, id: ServerId) {
+        self.do_server(DoServer::SignOut { id });
+        self.shut_allow.insert(id);
+        self.show(Show::Control);
+    }
+
+    pub(crate) fn has_shut_allow(&self, id: ServerId) -> bool {
+        self.shut_allow.contains(&id)
+    }
+
+    /// Only the window that asked receives the one-time address.
+    pub fn take_visit(&mut self) -> Option<(ServerId, Visit)> {
+        while let Some((id, visit)) = self.visits.pop_front() {
+            // It can be here before the row says that the sign-in waits. Who cancelled took it away already.
+            let waits = |it: &Server| it.asks() || it.on && it.login == Some(Login::Waiting);
+            if self.server(id).is_some_and(|it| waits(it) && self.is_there(it)) {
+                return Some((id, visit));
+            }
+        }
+        None
+    }
+
+    pub fn do_server(&mut self, act: DoServer) {
+        if matches!(act, DoServer::SignOut { .. } | DoServer::Switch { on: false, .. } | DoServer::Drop { .. }) {
+            let id = act.id();
+            self.visits.retain(|(it, _)| *it != id);
+            self.asked.retain(|_, (_, ask)| !matches!(ask, Asked::SignIn(it) if *it == id));
+        }
+        self.act(act.id().0, Act::Server(act));
+    }
+}
+
+/// How a row looks once the host has done this.
+pub(crate) fn apply(act: &DoServer, row: Option<Row>) -> Option<Row> {
+    let Some(Row::Server(mut it)) = row else { return row };
+    match act {
+        DoServer::Switch { on, .. } => it.on = *on,
+        DoServer::SwitchIn { workspace, on, .. } => {
+            it.not_in.retain(|not| not != workspace);
+            it.not_in.extend((!on).then_some(*workspace));
+        }
+        DoServer::Mail { on, .. } => it.mail = it.mail.map(|_| *on),
+        DoServer::Agents { on, .. } => (it.agents, it.inbox) = (*on, *on),
+        DoServer::Thinks { on, .. } => it.thinks = *on,
+        DoServer::May { may, .. } => (it.presses, it.writes) = (*may > May::Reads, *may == May::Agents),
+        DoServer::Try { .. } => it.works = Works::Trying,
+        DoServer::SignOut { .. } => {
+            it.login = Some(Login::Needed);
+            it.tools.clear();
+            it.works = Works::No("Sign in to use this service.".into());
+        }
+        DoServer::Drop { .. } => return None,
+    }
+    Some(Row::Server(it))
+}
