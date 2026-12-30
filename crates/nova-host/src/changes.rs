@@ -203,8 +203,8 @@ impl Host {
         let found = self.write(Keep::Soon, |w| {
             let Some(thing) = w.thing(thing)? else { return Ok(None) };
             // What was taken over is in the project.
-            let copy = thing.copy.as_ref().filter(|it| it.there());
-            copy.map_or_else(|| tools::project_in(self, w, &thing), |copy| Ok(copy.folder.clone().into())).map(Some)
+            let copy = thing.copy.filter(|it| it.there());
+            copy.map_or_else(|| tools::folder_of(self, w, thing.workspace), |copy| Ok(copy.folder.into())).map(Some)
         });
         found.map_err(failed)?.ok_or_else(|| no(NoCode::Missing, "This session is not there any more."))
     }
@@ -221,8 +221,7 @@ impl Host {
         thing: ThingId,
     ) -> nova_store::Result<Option<(PathBuf, Option<String>)>> {
         let Some(it) = w.thing(thing)?.filter(Thing::is_thread) else { return Ok(None) };
-        let folder =
-            it.works.as_ref().map_or_else(|| tools::project_in(self, w, &it), |works| Ok(PathBuf::from(works)))?;
+        let folder = it.works.map_or_else(|| tools::folder_of(self, w, it.workspace), |works| Ok(works.into()))?;
         Ok(Some((folder, it.branch)))
     }
 

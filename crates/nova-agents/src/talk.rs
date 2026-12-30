@@ -308,17 +308,10 @@ impl Desk {
         }
     }
 
-    pub fn awaits_exit(&self, part: &str) -> bool {
-        self.calls.get(part).is_some_and(|(old, _)| old.behind && (old.state == CallState::Running || old.exit_unknown))
-    }
-
-    /// Only an actual exit can correct a command that disappeared from the list.
+    /// Told only when it changed. A call that has ended stays so.
     pub fn call(&mut self, part: &str, mut call: Call) {
         let old = self.calls.get(part);
-        if old.is_some_and(|(old, _)| {
-            old.state != CallState::Running && !(old.exit_unknown && call.report_exit.is_some())
-        }) || old.is_none() && self.cut.contains(part)
-        {
+        if old.is_some_and(|(old, _)| old.state != CallState::Running) || old.is_none() && self.cut.contains(part) {
             return;
         }
         // Its turn is over, and with it what its program knew of it.
@@ -787,13 +780,9 @@ impl Desk {
         if why == Why::Done {
             self.leave_commands();
         }
-        let goes_on =
-            |(call, _): &(Call, Instant)| call.behind && (call.state == CallState::Running || call.exit_unknown);
+        let goes_on = |(call, _): &(Call, Instant)| call.behind && call.state == CallState::Running;
         for (part, (mut call, since)) in self.calls.extract_if(|_, it| !goes_on(it)) {
             self.ended.remove(&part);
-            if call.report_exit.is_some() {
-                self.cut.insert(part.clone());
-            }
             if call.state == CallState::Running {
                 self.cut.insert(part.clone());
                 call.state = CallState::CutOff;

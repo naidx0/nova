@@ -11,7 +11,6 @@ mod brain;
 mod browser;
 mod can;
 mod changes;
-mod commands;
 mod copies;
 mod decisions;
 mod drafts;
@@ -1770,9 +1769,7 @@ impl Host {
             turn::pick_up(w)?;
             tools::pick_up(w)?;
             self.swarm.lines_up(w, &busy)?;
-            let mut orders = plans::pick_up(w, self)?;
-            crate::commands::restart(w, &mut orders)?;
-            Ok((busy, orders))
+            Ok((busy, plans::pick_up(w, self)?))
         })?;
         self.after(&mut core, news);
         for (thing, order) in busy.into_iter().map(|thing| (thing, Order::Look)).chain(orders) {
