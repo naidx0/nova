@@ -450,11 +450,13 @@ impl Omp {
     }
 
     /// The question of the real one (19.9.0). It begins the plan, in twelve lines at most, and names the file with all of it.
-    fn asks_about_its_plan(&mut self) {
+    fn asks_about_its_plan(&mut self, lost: bool) {
         self.plain = true;
         let file = env::current_dir().expect("its folder").join("PLAN.md");
         let all = format!("# Plan\n{}", (1..=20).map(|n| format!("{n}. Step\n")).collect::<String>());
-        fs::write(&file, &all).expect("its plan");
+        if !lost {
+            fs::write(&file, &all).expect("its plan");
+        }
         let begins = all.lines().take(12).collect::<Vec<_>>().join("\n");
         send(event(
             "extension_ui_request",
@@ -780,8 +782,8 @@ impl Fake for Omp {
     }
 
     fn uses(&mut self, what: &str) {
-        if what == "a plan" {
-            return self.asks_about_its_plan();
+        if ["a plan", "a lost plan"].contains(&what) {
+            return self.asks_about_its_plan(what == "a lost plan");
         }
         if let Some(command) = what.strip_prefix("command ") {
             return self.asks_for_a_command(command);
