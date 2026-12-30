@@ -1513,6 +1513,21 @@ fn a_run_of_a_routine_and_a_helper_are_not_where_one_worked_last() {
     assert_eq!(folders(&s)[0], "mine", "{:?}", folders(&s));
 }
 
+/// A project of that name lies somewhere else, and nobody asked for that one.
+#[test]
+fn a_path_that_is_not_there_offers_no_project_from_elsewhere() {
+    let mut s = Screen::with(|data| std::fs::create_dir_all(data.join("disk/code/shop")).unwrap());
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let shop = s.folder().join("disk/code/shop");
+    crate::talk::projects::of(&mut s.window.nova, &shop);
+    let tabs = s.window.nova.desk.tabs().len();
+    opens_a_folder(&mut s);
+    pastes_and_presses(&mut s, "~/shop", &[Key::Enter]);
+    s.until("the disk answers", |s| s.says(".folders-all") == "This folder is not there.");
+    assert_eq!(folders(&s).len(), 1, "{:?}", folders(&s));
+    assert_eq!(s.window.nova.desk.tabs().len(), tabs);
+}
+
 /// The same with Cmd+T first: the new tab knows where one stood when it was opened.
 #[test]
 fn a_folder_let_go_on_a_new_tab_begins_in_the_group_one_came_from() {
