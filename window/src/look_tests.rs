@@ -113,6 +113,14 @@ impl Look {
         }
     }
 
+    /// The sessions, where a narrow window shows them only when one asks.
+    fn listed(&mut self, moment: &str) {
+        if self.wide < 700.0 && self.press(&["#fold"]) {
+            self.shot(moment);
+            self.escape();
+        }
+    }
+
     fn escape(&mut self) {
         self.s.key(Key::Escape, PLAIN);
         self.s.run(400.0);
@@ -581,6 +589,134 @@ fn a_computer_that_is_away() {
         it.shot("2-new-tab");
         it.opens(List::Connected);
         it.shot("3-connections");
+    });
+}
+
+const HONEY: &str = "Add the new honey to the order form.";
+const JAR: &str = "And put a photo of the jar beside it.";
+
+/// What the agents do when a person says this, from now on.
+fn plays(data: &Path, all: &[(&str, &str)]) {
+    let all: serde_json::Map<_, _> = all.iter().map(|(said, does)| ((*said).into(), json!(does))).collect();
+    std::fs::write(data.join("plays.json"), Value::Object(all).to_string()).unwrap();
+}
+
+/// The clock of the engine and that of the window stand so far ahead, as after an evening away.
+fn ahead(s: &Screen, by: Ms) {
+    WALL.set(None);
+    let now = crate::nova::now();
+    std::fs::write(s.folder().join("clock"), by.to_string()).unwrap();
+    WALL.set((by > 0).then_some(now + by));
+}
+
+/// Three sessions that are done, and the last one in front.
+fn shop() -> Screen {
+    shop_with(|_| ())
+}
+
+fn shop_with(before: impl FnOnce(&Path)) -> Screen {
+    let all = [
+        ("Opening hours for the spring", "Put the new hours into the page.", "The page has the new hours."),
+        ("Labels for the honey jars", "Make labels for the jars.", "Twelve labels are ready to print."),
+        ("Order form", "Is the order form ready for the spring?", "It is. All nine fields work on a phone, too."),
+    ];
+    let plain = |(_, said, answer): (&'static str, &'static str, &str)| (said, format!("say {answer}"));
+    let does = all.map(plain);
+    let mut s = starts(|data| {
+        std::fs::write(data.join("clock"), "0").unwrap();
+        before(data);
+        plays(data, &does.each_ref().map(|(said, does)| (*said, does.as_str())));
+    });
+    ahead(&s, 0);
+    for (name, said, _) in all {
+        s.key(Key::Char('t'), CTRL);
+        s.run(300.0);
+        s.say(said);
+        s.until("its answer", |s| {
+            let here = s.window.nova.here().and_then(|it| s.window.nova.desk.thing(it));
+            here.is_some_and(|it| matches!(it.mark, Mark::Fresh | Mark::Seen))
+        });
+        let thing = s.window.nova.here().unwrap();
+        s.window.nova.act(|d| d.rename(thing, name));
+        s.until("its name", |s| s.window.nova.desk.thing(thing).is_some_and(|it| it.name == name));
+    }
+    s
+}
+
+/// The person has two accounts at the one that answers here.
+fn with_two_accounts() -> Screen {
+    let mut s = shop_with(|data| std::fs::create_dir(data.join("accounts")).unwrap());
+    let new = || nova_model::DoAccount::New { agent: "claude".into(), account: "2".into() };
+    s.window.nova.act(|d| d.do_account(0, new()));
+    let home = s.folder().join("accounts/claude-2");
+    s.until("its folder", |_| home.exists());
+    std::fs::write(home.join("in"), "").unwrap();
+    s.window.nova.act(|d| d.do_account(0, new()));
+    s.until("signed in", |s| {
+        let all = s.window.nova.desk.accounts(0, "claude").and_then(|it| it.get("2"));
+        all.is_some_and(|it| it.signed_in == Some(true))
+    });
+    s
+}
+
+/// 24: a message meets the limit of the plan, one more is written, and then the limit is over. The agent refuses as a real
+/// one does, until its plan is open again.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_plan_at_its_limit() {
+    at_its_limit("24-limit", shop);
+}
+
+/// 24: the same for somebody with two accounts, and the way from one to the other.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_plan_at_its_limit_with_two_accounts() {
+    at_its_limit("24-limit-accounts", with_two_accounts);
+}
+
+fn at_its_limit(entry: &'static str, makes: fn() -> Screen) {
+    each(entry, makes, |it| {
+        plays(it.s.folder(), &[(HONEY, "limit 90"), (JAR, "limit 89")]);
+        it.s.say(HONEY);
+        let of = it.s.window.nova.here().unwrap();
+        let at_limit = |s: &Screen| s.window.nova.desk.thing(of).is_some_and(|it| it.limit.is_some());
+        it.s.until("at its limit", at_limit);
+        it.shot("1-refused");
+        it.listed("1-refused-list");
+        it.s.say(JAR);
+        // The version before sends it into the same limit once more.
+        it.s.live(1500.0, |_, _| ());
+        it.s.until("at its limit", at_limit);
+        it.shot("2-one-more");
+        if it.press(&["[id^=\"other-account-\"]"]) {
+            it.shot("2-one-more-switch");
+            it.escape();
+        }
+        plays(
+            it.s.folder(),
+            &[
+                (HONEY, "say The new honey is in the form, between the lemon and the lavender."),
+                (JAR, "say The photo of the jar stands beside it, small enough for a phone."),
+            ],
+        );
+        ahead(&it.s, 91 * MINUTE);
+        // Whoever waits looks every five seconds.
+        it.s.live(8_000.0, |_, _| ());
+        it.shot("3-over");
+        it.listed("3-over-list");
+    });
+}
+
+/// 24: a program that has the message and says nothing, after twelve seconds.
+#[test]
+#[ignore = "pictures to look at"]
+fn an_agent_that_does_not_answer() {
+    each("24-silent", shop, |it| {
+        plays(it.s.folder(), &[(HONEY, "hush")]);
+        it.s.say(HONEY);
+        it.s.live(12_000.0, |_, _| ());
+        it.shot("1-twelve-seconds");
+        it.listed("1-twelve-seconds-list");
     });
 }
 
