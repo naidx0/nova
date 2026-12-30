@@ -94,6 +94,24 @@ impl Lacks {
             let (words, icons) = (s.window.ui.text_content(it), s.window.ui.query_all_in(it, ".ico").unwrap().len());
             self.so(place, words.trim() == "Studio" && icons == 2, (words, icons));
             self.so(&format!("{place} is heard"), heard(s, it).contains(SAYS), heard(s, it));
+            // Its mark is half of its drawing wherever it stands, and its name ends where the sign does.
+            let ui = &s.window.ui;
+            let [icon, mark] = [".gone-is > .ico:first-child", ".gone-mark"].map(|what| s.seen(s.part(it, what)));
+            self.so(
+                &format!("the mark in {place}"),
+                mark[2] <= 8.0 && icon[2] >= 13.0 && icon[2] <= 17.0,
+                (icon, mark),
+            );
+            let name = s.part(it, ".gone-in > :last-child");
+            let end = |it: NodeId| s.seen(it)[0] + s.seen(it)[2];
+            let style = &ui.node(name).style().computed;
+            let air = style.length(stencil_ui::css::Property::PaddingRight);
+            let past = air.map_or(0.0, |it| it.resolve(&style.length_context(0.0)));
+            self.so(
+                &format!("the end of the name in {place}"),
+                (end(name) - past - end(it)).abs() < 1.0,
+                (end(name), end(it)),
+            );
             let title = title(s, it);
             self.so(&format!("the pointer on {place}"), if card { title == SAYS } else { title.is_empty() }, title);
         }
@@ -115,6 +133,7 @@ fn a_computer_that_is_away_is_one_sign_at_every_place() {
     lacks.signs(&s, ".foot", 1, true);
     lacks.signs(&s, ".talk-gone", 1, true);
     lacks.signs(&s, ".helps", 2, true);
+    lacks.signs(&s, ".says-computers", 1, true);
     // Nothing of this talk came before it went.
     let later = s.each(".talk-later").iter().any(|it| it.contains("The conversation shows when it is back"));
     lacks.signs(&s, ".talk-later", 1, true);
@@ -178,8 +197,14 @@ fn the_pages_have_that_sign_too() {
     s.run(500.0);
     lacks.signs(&s, ".helpers-word", 2, true);
 
+    // What is open in a tab is not offered there.
+    s.window.nova.act(|d| d.close_all());
+    s.run(300.0);
     s.press("#new-tab");
     s.run(500.0);
+    let (away, next) =
+        (s.seen(s.one(".foot-away .gone")), s.seen(s.all(".foot-says .foot-number .ico, #foot .foot-number .ico")[0]));
+    lacks.so("air before the numbers", next[0] - away[0] - away[2] > 14.0, (away, next));
     let ends = s.each(".goes-when");
     lacks.so("a new tab", !s.all(".goes-when .gone").is_empty() && !ends.contains(&"Away".into()), ends);
     let thing = s.window.nova.desk.front().thing().unwrap();
@@ -195,9 +220,35 @@ fn the_pages_have_that_sign_too() {
 
     s.press("#connections");
     s.run(500.0);
-    let marks = s.all(".plug-computer .gone-mark").len();
-    lacks.so("the picture of that computer in Connections has the mark", marks == 1, marks);
+    let marks: Vec<_> = s.all(".plug-computer .gone-mark").into_iter().map(|it| s.seen(it)[2]).collect();
+    lacks.so("the picture of that computer in Connections has the mark", marks.len() == 1 && marks[0] <= 9.0, marks);
     lacks.end();
+}
+
+/// What stands here is a copy, and it works on another computer. When that one is away it is the same sign, and as nothing
+/// goes there until it is back nobody hears that their words wait.
+#[test]
+fn a_session_that_works_elsewhere_has_the_sign_of_that_computer() {
+    let (mut s, works, _) = studio(5 * 60_000);
+    let id = s.window.nova.desk.host_on(ROAD).unwrap();
+    let mut it = s.window.nova.desk.thing(works).unwrap().clone();
+    let host = Host { name: "Mac mini".into(), ..mac(HostId::new()) };
+    let away = Some(crate::nova::now() - 5 * 60_000 - 20_000);
+    it.on = Some(Box::new(nova_model::afar::On { host, nick: None, away, lost: false }));
+    it.rev = 20;
+    s.window.nova.act(|d| {
+        d.hear(ROAD, Down::Welcome { protocol: PROTOCOL, host: mac(id), start: StartId::new(), nova: ThingId::new() });
+        d.hear(ROAD, Down::Rows { rev: 20, rows: vec![Row::Thing(it)], anew: false });
+        d.show_lines(Lines::Two);
+    });
+    s.run(500.0);
+    let says = "Mini is away, last seen 5 min ago";
+    assert_eq!(s.each(&format!(".session:has(#side-{works}) .far .gone")), ["Mini"], "{}", s.text());
+    assert_eq!((s.each(".talk-gone"), s.each(".talk-gone .gone")), (vec!["Mini".into()], vec!["Mini".into()]));
+    assert_eq!(title(&s, s.one(".talk-gone .gone")), says);
+    let line = heard(&s, s.one(&format!("#side-{works}")));
+    assert!(line.contains(says) && !line.contains("waits here"), "{line}");
+    assert!(s.all(".foot-away").is_empty(), "the one that it came from is there");
 }
 
 /// One sits at this computer, so of it only the engine is gone, and that stays a sentence.
@@ -226,14 +277,22 @@ fn pictures() {
         }
         for (lines, name) in [(Lines::One, "one"), (Lines::Three, "three"), (Lines::Two, "two")] {
             s.window.nova.act(|d| d.show_lines(lines));
+            s.over_nothing();
+            s.run(500.0);
             s.over(s.one(&format!("#side-{rests}")));
             s.run(900.0);
+            assert_eq!(s.all("#about").len(), 1);
             s.shot(&format!("away-{look}-1440-list-{name}"));
         }
         let sign = s.one(".talk-gone .gone");
         s.over(sign);
-        s.run(1200.0);
+        s.run(1500.0);
+        // The kit draws it beside the window.
+        assert!(stencil_kit::TooltipLayer::default().sync(&mut s.window.ui), "it has a card");
+        s.run(400.0);
         s.shot(&format!("away-{look}-1440-card"));
+        let card = s.one(".tooltip");
+        s.window.ui.remove(card);
         s.over_nothing();
         s.press("#new-tab");
         for wide in [900.0, 1440.0] {
