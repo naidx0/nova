@@ -322,3 +322,49 @@ fn pending_words_are_in_the_talk_once_and_leave_the_box_alone() {
     assert!(line[0] > 100.0 && line[1] + line[3] < dock[1], "{line:?} above {dock:?}");
     assert_eq!(s.rect(s.one(".dock")), dock);
 }
+
+#[test]
+fn a_steer_that_moves_ahead_of_a_long_queue_is_in_sight() {
+    let mut s = at_work();
+    s.window.ui.set_viewport(860.0, 600.0, 1.0);
+    for n in 1..=8 {
+        s.types(&format!("Check receipt {n}"));
+        key(&mut s, Key::Enter, CTRL);
+        s.until("queued", |s| s.all(".waits-says").len() == n);
+    }
+    s.say("Use the revised totals");
+    s.until("in this turn", |s| {
+        s.window.nova.desk.said_waiting(thing(s)).iter().any(|it| it.text == "Use the revised totals" && it.there)
+    });
+    s.run(500.0);
+    let first = s.all(".waits-says")[0];
+    assert_eq!(s.window.ui.text_content(first), "Use the revised totals");
+    let line = s.rect(first);
+    let top = s.rect(s.one(".talk-scroll"))[1];
+    let bottom = s.rect(s.one(".dock"))[1];
+    assert!(line[1] >= top && line[1] + line[3] <= bottom, "{line:?} outside {top}..{bottom}");
+}
+
+#[test]
+#[ignore = "film to look at"]
+fn film_of_a_pending_message() {
+    let mut s = at_work();
+    s.window.ui.set_viewport(860.0, 600.0, 1.0);
+    s.window.nova.act(|d| _ = d.set("frame", "black"));
+    s.types("Check the bakery totals and keep last week's prices.");
+    s.run(500.0);
+    for i in 0..90 {
+        if i == 15 {
+            s.key(Key::Enter, CTRL);
+        }
+        if i == 40 {
+            let line = s.one(".waits-says");
+            s.over(line);
+        }
+        if i == 60 {
+            s.press(".waits-away");
+        }
+        s.run(1000.0 / 30.0);
+        s.shot(&format!("frame-{i:03}"));
+    }
+}
