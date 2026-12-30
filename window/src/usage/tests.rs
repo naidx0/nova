@@ -1437,7 +1437,7 @@ fn token_history_across_models_and_both_frames() {
 
 /// As much as the owner has: nearly all of it was read again, and one model has no known price.
 fn processed(s: &mut Screen, times: u64) {
-    use nova_model::health::{Begins, Logged, Ran, Spending};
+    use nova_model::health::{Begins, Logged, Spending};
     let now = s.window.nova.desk.now();
     let of = |(agent, model, share, price): (&str, &str, u64, Option<u64>), day: i64| {
         let much = share * times * (day as u64 * 7 % 5 + 1);
@@ -1467,18 +1467,8 @@ fn processed(s: &mut Screen, times: u64) {
         ("codex", "gpt-6-mini", 20, Some(1)),
     ];
     let elsewhere = (0..90).flat_map(|day| all.map(|it| of(it, day))).collect();
-    let ran = |agent: &str, day: i64, many: u64| Ran { agent: agent.into(), at: now - day * 86_400_000, many };
-    let sessions = vec![
-        ran("claude", 0, 63),
-        ran("claude@2", 40, 45_500),
-        ran("codex", 3, 84),
-        ran("codex", 50, 1_700),
-        ran("antigravity", 60, 173),
-        // Used for the last time before all of these ranges.
-        ran("claude", 200, 9_000),
-    ];
     let begins = vec![Begins { agent: "claude".into(), at: now - 45 * 86_400_000 }];
-    told(s, vec![], Logged { elsewhere, sessions, begins, read: 100, ..Logged::default() });
+    told(s, vec![], Logged { elsewhere, begins, read: 100, ..Logged::default() });
 }
 
 /// "61.4B": everything counts, with what was read again, and the page says of what kind it was, by whom, by which model, on

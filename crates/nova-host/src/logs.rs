@@ -6,10 +6,7 @@ pub(crate) mod prices;
 mod read;
 
 use crate::{Host, load, loops};
-use nova_model::{
-    Ms,
-    health::{Logged, QUARTER, Ran},
-};
+use nova_model::{Ms, health::Logged};
 use nova_store::{
     Finder, Keep, Result,
     logs::{Logs, Used},
@@ -17,7 +14,6 @@ use nova_store::{
 };
 use read::{Known, Log, read};
 use std::{
-    collections::BTreeMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -91,19 +87,9 @@ impl Host {
         }
         logs.knows(&finder, &known.nova)?;
         let price = self.price();
-        let Used { elsewhere, gone, unsure, mut last } = logs.used(since, known.named, &price)?;
-        for it in finder.spent(since, &|_, _| None)? {
-            let Some(thing) = it.thing else { continue };
-            let latest = last.entry((it.agent, thing.0.to_string())).or_insert(it.at);
-            *latest = it.at.max(*latest);
-        }
-        let mut sessions = BTreeMap::new();
-        for ((agent, _), at) in last {
-            *sessions.entry((agent, at - at.rem_euclid(QUARTER))).or_default() += 1;
-        }
-        let sessions = sessions.into_iter().map(|((agent, at), many)| Ran { agent, at, many }).collect();
+        let Used { elsewhere, gone, unsure } = logs.used(since, known.named, &price)?;
         let read = if left == 0 { 100 } else { ((size - left.min(size)) * 100 / size.max(1)).min(99) as u8 };
-        Ok(Logged { elsewhere, unsure, gone, read, begins: logs.begins(since)?, sessions })
+        Ok(Logged { elsewhere, unsure, gone, read, begins: logs.begins(since)? })
     }
 
     /// A file from before `ends` is told of its own.

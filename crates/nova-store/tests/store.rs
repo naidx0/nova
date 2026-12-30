@@ -819,7 +819,7 @@ fn what_nova_had_is_not_elsewhere_and_stays_used_when_its_thread_is_deleted() {
     assert_eq!(sums(&mut all, &store), [500, 42]);
     assert_eq!(sums(&mut Logs::open(&logs).unwrap(), &store), [500, 42], "and after a start");
     let none = all.used(2_000, 0, &free).unwrap();
-    assert!(none.elsewhere.is_empty() && none.gone.is_empty() && none.unsure.is_empty() && none.last.is_empty());
+    assert!(none.elsewhere.is_empty() && none.gone.is_empty() && none.unsure.is_empty());
 }
 
 /// A talk begins anew under another name, and what stands under the first was used in Nova all the same. So was that of a
@@ -853,10 +853,7 @@ fn a_session_that_nova_had_before_is_not_counted_a_second_time_as_somebody_elses
     let finder = store.finder().unwrap();
     logs.knows(&finder, &finder.sessions().unwrap()).unwrap();
     let sum = |all: Vec<nova_model::health::Spending>| all.iter().map(|it| it.tokens).sum::<u64>();
-    let Used { elsewhere, gone, unsure, last } = logs.used(0, 0, &free).unwrap();
-    // Two names of one thread are one session.
-    let names = [one.0.to_string(), two.0.to_string(), "a script".into()].map(|it| (("claude".into(), it), 1_000));
-    assert_eq!(last, names.into());
+    let Used { elsewhere, gone, unsure } = logs.used(0, 0, &free).unwrap();
     assert_eq!((sum(finder.spent(0, &free).unwrap()), sum(elsewhere), sum(gone)), (100, 5, 30));
     assert_eq!((finder.named_since().unwrap(), sum(unsure)), (0, 0), "a new file misses no name");
 }
