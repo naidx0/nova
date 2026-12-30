@@ -2,7 +2,7 @@
 name: size
 on: { push: { branches: ["naid/light-updates"], paths: [".github/workflows/size.yml"] } }
 permissions: { contents: read, actions: read }
-concurrency: { group: "size-4-${{ github.ref }}", cancel-in-progress: true }
+concurrency: { group: "size-5-${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
 jobs:
   streams:

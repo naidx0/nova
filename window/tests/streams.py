@@ -28,13 +28,18 @@ def engines(program, window):
 def streams(program):
     win = program.start("streams")
     try:
-        time.sleep(3)
+        time.sleep(4)
         line, run = Control(win.port), psutil.Process(win.pid)
-        for it in ('click "#new-tab"', 'click ".pane.on .talk .field"', 'commit "stream 10"', "key Enter"):
+        answer = lambda: len(str(line("tree .pane.on .answer").get("nodes") or ""))
+        for it in ('click "#new-tab"', 'click ".pane.on .talk .field"', 'commit "stream 14"', "key Enter"):
             if not (said := line(it)).get("ok"): raise SystemExit(f"{it}: {said}")
-            time.sleep(0.5)
+            time.sleep(1)
+        end = time.time() + 10
+        while not answer():
+            if time.time() > end: raise SystemExit(f"no answer: {str(line('tree .pane.on'))[:6000]}\n{(win.at / 'log.txt').read_text(errors='replace')[-2000:]}")
+            time.sleep(0.1)
         line("perf reset")
-        began, words = time.time(), len(str(line("tree .pane.on .answer")))
+        began, words = time.time(), answer()
         behind = engines(program, win.pid)
         if not behind: raise SystemExit("no engine runs behind the window")
         window, engine = seconds([run]), seconds(behind)
@@ -42,7 +47,7 @@ def streams(program):
         window, engine, said = seconds([run]) - window, seconds(behind) - engine, line("perf")
         said = said.get("perf") or said
         shown = [it for it in program.frames.with_suffix(".shown").read_text().split() if float(it) >= began]
-        if len(shown) < 40: raise SystemExit(f"only {len(shown)} pictures, and the answer grew from {words} to {len(str(line('tree .pane.on .answer')))}: {said}")
+        if len(shown) < 40: raise SystemExit(f"only {len(shown)} pictures, and the answer grew from {words} to {answer()}: {said}")
         return {"pictures": len(shown), "middle": said["cpu"]["p50"], "within": said["cpu"]["p95"], "window": window, "engine": engine}
     finally: ends(win.at)
 
