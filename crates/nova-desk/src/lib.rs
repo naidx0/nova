@@ -1337,8 +1337,9 @@ impl Desk {
                 self.hosts[h].makes |= a.busy() && !b.busy();
                 if b.settled && !a.settled {
                     self.show(Show::Over(thing));
-                    // It was put away elsewhere, or by Nova.
-                    if matches!(b.kind, Kind::Page { .. } | Kind::Terminal { .. }) {
+                    // It was put away elsewhere, or by Nova. Not when the person opened it after that: this is no news then.
+                    let known = self.places.away.get(&thing) == Some(&b.put_away());
+                    if matches!(b.kind, Kind::Page { .. } | Kind::Terminal { .. }) && !known {
                         let was = self.places.now;
                         self.places.behind.remove(&thing);
                         self.places.take_out(&[thing], false);
@@ -1892,6 +1893,16 @@ impl Desk {
         if self.places.tab_of(view).is_some_and(|it| self.places.visited.is_some_and(|(id, _)| id == it.id)) {
             self.places.visited = None;
         }
+    }
+
+    /// Keeps in mind which pages and terminals are open although they are put away, for as long as they have a tab.
+    fn opened_away(&mut self) {
+        let open: HashSet<_> = self.places.tabs.iter().flat_map(Tab::views).filter_map(View::thing).collect();
+        let tool = |it: &&Thing| it.settled && matches!(it.kind, Kind::Page { .. } | Kind::Terminal { .. });
+        let away: Vec<_> =
+            open.iter().filter_map(|id| self.thing(*id)).filter(tool).map(|it| (it.id, it.put_away())).collect();
+        self.places.away.retain(|id, _| open.contains(id));
+        self.places.away.extend(away);
     }
 
     /// An empty new tab goes when the person has left it. From the Inbox, from Nova and from Usage they come back to it.
@@ -3711,6 +3722,7 @@ impl Desk {
             self.leaves_blank();
             self.follow_nova();
             self.two_sides();
+            self.opened_away();
             self.relist();
             self.regroup();
             // One that asks since just now.
