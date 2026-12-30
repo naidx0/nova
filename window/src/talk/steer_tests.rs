@@ -231,3 +231,178 @@ fn pictures_of_the_keys() {
         }
     }
 }
+
+#[test]
+fn the_newest_steer_is_visible_when_the_waiting_list_is_full() {
+    let mut s = at_work();
+    s.window.ui.set_viewport(860.0, 600.0, 1.0);
+    for text in [
+        "Check the receipts",
+        "Include the bakery",
+        "Check the returns",
+        "Count the refunds separately",
+        "Keep the original prices",
+        "Show the totals",
+        "Compare with last week",
+        "Use the corrected figures",
+    ] {
+        s.say(text);
+        s.until("sent into the turn", |s| {
+            s.window.nova.desk.said_waiting(thing(s)).iter().any(|it| it.text == text && it.there)
+        });
+    }
+    s.run(400.0);
+    let list = s.rect(s.one(".talk-scroll"));
+    let dock = s.rect(s.one(".dock"));
+    let last = *s.all(".waits-says").last().unwrap();
+    assert_eq!(s.window.ui.text_content(last), "Use the corrected figures");
+    let line = s.rect(last);
+    if std::env::var_os("NOVA_PICTURES").is_some() {
+        for look in ["night", "ultra"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.still(&format!("steer-{look}"));
+        }
+    }
+    assert!(line[1] >= list[1] && line[1] + line[3] <= list[1] + list[3] + 1.0, "{line:?} in {list:?}");
+    assert!(line[1] + line[3] < dock[1], "{line:?} under {dock:?}");
+    let pane = s.one(".talk-scroll");
+    s.wheel(".talk-scroll", -2000.0);
+    s.run(400.0);
+    assert_eq!(s.window.ui.node(pane).scroll.y, 0.0, "reading earlier messages stays put");
+}
+
+#[test]
+fn the_box_keeps_a_draft_and_steers_once_after_a_break() {
+    let mut s = at_work();
+    let here = thing(&s);
+    s.types("say Keep");
+    assert_eq!(s.typed(".box .field"), "say Keep");
+    s.window.rate.covered = Some(|_| true);
+    s.run(300.0);
+    assert!(s.window.nova.unseen);
+    s.jump(240.0);
+    s.window.rate.covered = Some(|_| false);
+    s.frame();
+    assert!(!s.window.nova.unseen);
+    assert_eq!(thing(&s), here);
+    assert_eq!(s.typed(".box .field"), "say Keep");
+    s.types(" both");
+    key(&mut s, Key::Enter, NONE);
+    s.until("the working agent has the edited draft", |s| {
+        s.window.nova.desk.said_waiting(here).iter().any(|it| it.text == "say Keep both" && it.there)
+    });
+    assert_eq!(s.typed(".box .field"), "");
+    s.goes_on("go");
+    s.until("the agent took it", |s| s.log().contains("has say Keep both"));
+    assert_eq!(s.log().matches("has say Keep both").count(), 1);
+}
+
+#[test]
+fn pending_words_are_in_the_talk_once_and_leave_the_box_alone() {
+    let mut s = at_work();
+    s.window.ui.set_viewport(860.0, 600.0, 1.0);
+    s.run(400.0);
+    let dock = s.rect(s.one(".dock"));
+    let text = "Check the totals again and show the bakery separately. Keep the original prices and include refunds from last week.";
+    s.say(text);
+    s.until("pending", |s| s.says(".waits-says").contains(text));
+    s.run(400.0);
+    if std::env::var_os("NOVA_PICTURES").is_some() {
+        for look in ["dusk", "night", "black"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.still_at(&format!("pending-{look}"), 860.0, 600.0);
+            s.still_at(&format!("narrow-{look}"), 400.0, 600.0);
+        }
+        s.window.ui.set_viewport(860.0, 600.0, 1.0);
+        s.run(400.0);
+    }
+    assert_eq!(s.says(".talk-scroll").matches(text).count(), 1);
+    assert!(s.all(".dock .waits-line, .waits-box.glass, .waits-all.scrolls").is_empty());
+    let line = s.rect(s.one(".talk-scroll .waits-line"));
+    assert!(line[0] > 100.0 && line[1] + line[3] < dock[1], "{line:?} above {dock:?}");
+    assert_eq!(s.rect(s.one(".dock")), dock);
+}
+
+#[test]
+fn a_steer_that_moves_ahead_of_a_long_queue_is_in_sight() {
+    let mut s = at_work();
+    s.window.ui.set_viewport(860.0, 600.0, 1.0);
+    for n in 1..=8 {
+        s.types(&format!("Check receipt {n}"));
+        key(&mut s, Key::Enter, CTRL);
+        s.until("queued", |s| s.all(".waits-says").len() == n);
+    }
+    s.say("Use the revised totals");
+    s.until("in this turn", |s| {
+        s.window.nova.desk.said_waiting(thing(s)).iter().any(|it| it.text == "Use the revised totals" && it.there)
+    });
+    s.run(500.0);
+    let first = s.all(".waits-says")[0];
+    assert_eq!(s.window.ui.text_content(first), "Use the revised totals");
+    let line = s.rect(first);
+    let top = s.rect(s.one(".talk-scroll"))[1];
+    let bottom = s.rect(s.one(".dock"))[1];
+    assert!(line[1] >= top && line[1] + line[3] <= bottom, "{line:?} outside {top}..{bottom}");
+}
+
+#[test]
+#[ignore = "film to look at"]
+fn film_of_a_pending_message() {
+    let mut s = at_work();
+    s.window.ui.set_viewport(860.0, 600.0, 1.0);
+    s.window.nova.act(|d| _ = d.set("frame", "black"));
+    s.types("Check the bakery totals and keep last week's prices.");
+    s.run(500.0);
+    for i in 0..90 {
+        if i == 15 {
+            s.key(Key::Enter, CTRL);
+        }
+        if i == 40 {
+            let line = s.one(".waits-says");
+            s.over(line);
+        }
+        if i == 60 {
+            s.press(".waits-away");
+        }
+        s.run(1000.0 / 30.0);
+        s.shot(&format!("frame-{i:03}"));
+    }
+}
+
+fn waiting_above_the_box() -> Screen {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(860.0, 600.0, 1.0);
+    let lines: Vec<_> = (0..40).map(|i| format!("Result {i}")).collect();
+    s.say(&format!("say {}\nhold\nfree Left, Right", lines.join("\\n\\n")));
+    s.until("the last result", |s| s.says(".answer").contains("Result 39"));
+    s.types("Check the first one");
+    key(&mut s, Key::Enter, CTRL);
+    s.until("queued", |s| s.says(".waits-says").contains("Check the first one"));
+    s.run(1200.0);
+    s
+}
+
+#[test]
+fn a_later_question_leaves_the_pending_bubble_in_sight() {
+    let mut s = waiting_above_the_box();
+    s.goes_on("go");
+    s.until("asked", |s| !s.all(".question").is_empty());
+    s.run(600.0);
+    let line = s.rect(s.one(".waits-line"));
+    let question = s.rect(s.one(".question"));
+    assert!(line[1] + line[3] <= question[1], "{line:?} covered by {question:?}");
+}
+
+#[test]
+fn up_from_earlier_words_shows_the_pending_edit_above_the_box() {
+    let mut s = waiting_above_the_box();
+    s.wheel(".talk-scroll", -900.0);
+    s.run(500.0);
+    let box_top = s.rect(s.one(".box"))[1];
+    assert!(s.rect(s.one(".waits-says"))[1] > box_top);
+    key(&mut s, Key::Up, NONE);
+    s.until("editing", |s| s.typed(".waits-field") == "Check the first one");
+    s.run(500.0);
+    let edit = s.rect(s.one(".waits-edit"));
+    assert!(edit[1] >= s.rect(s.one(".talk-scroll"))[1] && edit[1] + edit[3] <= box_top, "{edit:?} above {box_top}");
+}

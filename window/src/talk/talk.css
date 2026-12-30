@@ -1025,42 +1025,32 @@ a.named:hover { background: var(--pressed); }
 }
 .looks-up .to-end { visibility: visible; opacity: 1; transform: none; transition: opacity var(--comes) var(--lands), transform var(--comes) var(--lands), visibility 0s; }
 
-/* What waits is one piece with the box, as a question is. Its glass goes on behind the box, so that it can come out of it and
-   go back into it, and all in it goes along. */
-.waits-place { position: relative; display: flex; flex-direction: column; margin: 0 22px; clip-path: inset(-100vh -22px 0); }
-.waits-box { flex: none; border-radius: 18px 18px 0 0; box-shadow: none; padding: 6px 6px var(--third, 33vh); margin-bottom: calc(0px - var(--third, 33vh)); }
-.waits-box.waits-goes { position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none; transform: translateY(calc(100% - var(--third, 33vh))); transition: transform var(--changes) var(--lands); }
-.waits-some + .question-place:not(:empty) { border-radius: 0; }
-.waits-all { max-height: max(38px, var(--third, 33vh) - 12px); padding-bottom: 6px; overflow-y: auto; }
+/* A pending message has the shape and measure of a sent one. Its status and actions share a stable line. */
+.waits-all { padding: 6px 0 10px; }
 .waits-one { position: relative; }
-.waits-line { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 0; border-radius: var(--r-row); color: var(--on-glass); font: var(--interface); }
-.waits-line:hover, .waits-line:focus-within { background: var(--soft); }
-.waits-grip { flex: none; align-self: stretch; width: 18px; margin-right: -8px; cursor: grab; background: linear-gradient(var(--words3), var(--words3)) 6px calc(50% - 2px) / 7px 1px no-repeat, linear-gradient(var(--words3), var(--words3)) 6px calc(50% + 2px) / 7px 1px no-repeat; opacity: 0; }
-.waits-grip.none { background: none; cursor: default; }
-.waits-line:hover .waits-grip, .waits-line:focus-within .waits-grip { opacity: 1; }
-.waits-says { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; text-align: left; font: inherit; color: inherit; }
-.waits-says > .fades { flex: 1; }
-.waits-late .waits-says { color: var(--words3); }
-.waits-note, .waits-files { flex: none; font: var(--second); color: var(--words3); white-space: nowrap; }
-/* The message has the room: a third is the most that what stands beside it takes. */
-.waits-note { display: flex; max-width: 33%; }
-.waits-note.none { display: none; }
-.waits-files { display: flex; align-items: center; gap: 3px; }
+.waits-line { width: var(--most, 78%); margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-bottom: 6px; }
+.waits-says { min-width: 0; max-width: 100%; padding: 8px 13px; border-radius: 18px; background: var(--soft); border: 1px solid var(--hair); text-align: left; font: var(--talk); color: var(--words2); }
+.waits-says:hover, .waits-says:focus-visible { background: var(--raised); color: var(--words); }
+.waits-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.waits-under { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 6px; height: 24px; max-width: 100%; padding-right: 6px; }
+.waits-grip { position: absolute; right: 0; top: 0; width: 18px; height: 38px; cursor: grab; transform: translateX(100%); background: linear-gradient(var(--words3), var(--words3)) center calc(50% - 2px) / 7px 1px no-repeat, linear-gradient(var(--words3), var(--words3)) center calc(50% + 2px) / 7px 1px no-repeat; opacity: 0; }
+.waits-line:hover .waits-grip { opacity: 1; }
+.waits-grip.none { display: none; }
+.waits-note, .waits-files, .waits-next { font: var(--second); color: var(--words3); white-space: nowrap; }
+.waits-note { display: flex; min-width: 0; }
+.waits-files { flex: none; display: flex; align-items: center; gap: 3px; }
 .waits-acts { flex: none; display: none; align-items: center; gap: 2px; }
-.waits-line:hover .waits-acts, .waits-line:focus-within .waits-acts { display: flex; }
-.waits-changed .waits-acts { display: flex; }
+.waits-line:hover .waits-acts, .waits-line:focus-within .waits-acts, .waits-changed .waits-acts { display: flex; }
 .waits-more { display: none; }
-.waits-edit { margin: 2px 0; padding: 2px; border-radius: 12px; background: rgb(0 0 0 / 24%); }
+.waits-edit { margin: 2px 0 10px auto; width: 90%; padding: 2px; border-radius: 16px; background: var(--raised); }
 .waits-field { display: block; width: 100%; max-height: calc(var(--third, 33vh) - 76px); min-height: 32px; padding: 7px 10px 3px 16px; field-sizing: content; font: var(--typed); color: var(--words); caret-color: var(--words); overflow-y: auto; }
 .waits-with { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 4px 4px 8px; }
 .waits-with .chip { max-width: 160px; }
 .waits-model { flex: 0 1 auto; min-width: 0; }
-.waits-line > .waits-note { margin-left: 4px; }
 .waits-with .waits-note { margin-right: 4px; }
 .waits-ends { flex: none; display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .waits-keep { min-width: 64px; }
 @container pane (max-width: 640px) { .waits-now { display: none; } .waits-more { display: grid; } }
-@media (prefers-reduced-motion: reduce) { .waits-one { animation: appears var(--changes) var(--lands); } .waits-box.waits-goes { transform: none; opacity: 0; transition: opacity var(--goes) var(--lands); } }
 
 /* A question comes out of the box, over it. The talk behind it stays where it is. */
 .question-place:empty { display: none; }

@@ -1,4 +1,4 @@
-//! What waits at the box, with real presses and a real engine.
+//! What waits in the talk, with real presses and a real engine.
 
 use nova_desk::Desk;
 use stencil_ui::{Key, Modifiers, PointerButton};
@@ -46,7 +46,7 @@ fn key(s: &mut Screen, key: Key, mods: Modifiers) {
 fn they_stand_in_their_order_and_a_hand_and_keys_change_it() {
     let mut s = at_work(&["say One", "say Two", "say Three"]);
     assert_eq!(lines(&s), ["say One", "say Two", "say Three"]);
-    assert!(!s.says(".talk-scroll").contains("say Two"), "in one place only");
+    assert_eq!(s.says(".talk-scroll").matches("say Two").count(), 1, "in one place only");
     let all = s.all(".waits-says");
     let (from, to) = (s.middle(all[2]), s.middle(all[0]));
     s.pulls(from, (to.0, to.1 - 8.0));
@@ -57,7 +57,7 @@ fn they_stand_in_their_order_and_a_hand_and_keys_change_it() {
     key(&mut s, Key::Down, ALT);
     s.until("a key does it too", |s| lines(s) == ["say One", "say Three", "say Two"]);
     key(&mut s, Key::Up, Modifiers { shift: true, ..ALT });
-    s.until("and joins it", |s| lines(s) == ["say One", "say Two"]);
+    s.until("and joins it", |s| lines(s) == ["say One\n\nsay Three", "say Two"]);
     let it = thing(&s);
     assert_eq!(s.window.nova.desk.said_waiting(it)[0].text, "say One\n\nsay Three");
     // All of it is heard once, in this order.
@@ -161,14 +161,16 @@ fn its_files_and_its_model_are_changed_with_it() {
     s.until("and keeps it", |s| s.window.nova.desk.said_waiting(it)[0].pick.is_some());
 }
 
-/// Nothing in the talk moves when the list comes, grows and goes, and its glass always stands on the box.
+/// Removing the middle bubble slides the next into place. Earlier words and the composer stay still.
 #[test]
 fn the_list_moves_and_the_talk_stands_still() {
     let mut s = at_work(&["say One", "say Two", "say Three"]);
     let answer = s.all(".answer")[0];
     let stood = s.rect(answer)[1];
     // Where it is drawn: laid out it is there at once.
-    let top = |s: &Screen| s.window.ui.rect_now(s.all(".waits-one")[0]).raw().y;
+    let dock = s.rect(s.one(".dock"));
+    let gap = s.rect(s.all(".waits-one")[1])[3];
+    let top = |s: &Screen| s.window.ui.rect_now(*s.all(".waits-one").last().unwrap()).raw().y;
     let was = top(&s);
     let line = s.all(".waits-says")[1];
     s.over(line);
@@ -185,19 +187,21 @@ fn the_list_moves_and_the_talk_stands_still() {
     for _ in 0..40 {
         next(&mut s);
         seen.push(top(&s));
+        assert_eq!(s.rect(s.one(".dock")), dock);
         assert_eq!(s.rect(answer)[1], stood, "the talk moved");
     }
     let end = *seen.last().unwrap();
-    assert!((end - was - 32.0).abs() < 1.0, "from {was} to {end}");
-    assert!(seen.windows(2).all(|it| it[1] >= it[0] - 0.1), "it goes one way: {seen:?}");
-    assert!(seen.windows(2).all(|it| it[1] - it[0] < 14.0), "without a jump: {seen:?}");
-    assert!(seen.iter().filter(|it| **it > was + 0.5 && **it < end - 0.5).count() >= 6, "{seen:?}");
+    assert!((was - end - gap).abs() < 1.0, "from {was} to {end}");
+    assert!(seen.windows(2).all(|it| it[1] <= it[0] + 0.1), "it goes one way: {seen:?}");
+    assert!(seen.windows(2).all(|it| it[0] - it[1] < 14.0), "without a jump: {seen:?}");
+    assert!(seen.iter().filter(|it| **it < was - 0.5 && **it > end + 0.5).count() >= 6, "{seen:?}");
 }
 
-/// However many wait, the talk keeps two thirds.
+/// However many wait, the conversation keeps its full viewport and its only scrollbar.
 #[test]
-fn many_of_them_are_no_higher_than_a_third_of_the_pane() {
+fn many_of_them_scroll_with_the_talk() {
     let mut s = at_work(&["say One"]);
+    let dock = s.rect(s.one(".dock"));
     let it = thing(&s);
     for n in 0..14 {
         act(&mut s, |d| {
@@ -207,9 +211,10 @@ fn many_of_them_are_no_higher_than_a_third_of_the_pane() {
     }
     s.until("all wait", |s| lines(s).len() == 15);
     s.run(400.0);
-    let (list, pane) = (s.one(".waits-place"), s.one(".inside"));
-    let (list, pane) = (s.rect(list)[3], s.rect(pane)[3]);
-    assert!(list <= pane / 3.0 + 1.0 && list > pane / 4.0, "{list} of {pane}");
+    assert_eq!(s.all(".talk-scroll .waits-line").len(), 15);
+    assert_eq!(s.rect(s.one(".dock")), dock);
+    assert_eq!(s.window.ui.max_scroll(s.one(".waits-all")).y, 0.0);
+    assert!(s.window.ui.max_scroll(s.one(".talk-scroll")).y > 0.0);
 }
 
 /// As a person sees it: one that was sent into the turn, one that is written in, and two behind it.

@@ -97,7 +97,7 @@ fn words_into_the_work_stand_there_at_once_and_where_they_were_read() {
     pictures(&mut s, "1-typed");
     s.key(Key::Enter, Modifiers::default());
     s.until("it is there", |s| waits(s) == ["And buy the bread / Sent, not read yet"]);
-    assert!(!s.says(".talk-scroll").contains("And buy the bread"), "it is in one place");
+    assert_eq!(s.says(".talk-scroll").matches("And buy the bread").count(), 1, "it is in one place");
     pictures(&mut s, "2-there");
     s.press(".waits-says");
     s.until("one writes in it", |s| {
@@ -1301,7 +1301,7 @@ fn a_search_without_a_result_is_one_line_that_says_so() {
 }
 
 /// Enter, and in the very next picture the words stand there, all of them in sight: in a new tab, in one that goes on,
-/// further up in a long one, and in Nova's own they stand in the talk, and while the agent works in the list at the box.
+/// further up in a long one, and in Nova's own they stand in the talk, and while the agent works as a pending bubble.
 #[test]
 fn what_was_sent_stands_there_in_the_picture_of_enter() {
     let there = |s: &mut Screen, words: &str| {
@@ -1345,7 +1345,7 @@ fn what_was_sent_stands_there_in_the_picture_of_enter() {
         let says = |s: &mut Screen, what: &str| {
             s.all(what).into_iter().rfind(|it| s.window.ui.text_content(*it) == "say And this").map(|it| s.rect(it))
         };
-        match (says(&mut s, ".row-mine .bubble"), says(&mut s, ".waits-box:not(.waits-goes) .waits-says")) {
+        match (says(&mut s, ".row-mine .bubble"), says(&mut s, ".talk-scroll .waits-says")) {
             (Some(now), None) => {
                 if let Some(was) = read {
                     assert!(now[1] <= was[1] + 0.6 && (now[0] - was[0]).abs() < 0.6, "{was:?}, then {now:?}");
@@ -2119,12 +2119,9 @@ fn what_is_said_while_words_stream_never_goes_away_again() {
     s.say("say And this");
     let end = std::time::Instant::now() + std::time::Duration::from_millis(600);
     while std::time::Instant::now() < end {
-        // At the box until it is read, and from then on in the talk. The list that is empty goes into the box meanwhile.
-        let there = s
-            .each(".row-mine .bubble, .waits-box:not(.waits-goes) .waits-says")
-            .iter()
-            .filter(|it| *it == "say And this")
-            .count();
+        // A pending bubble gives way to its transcript row without a gap or a second copy.
+        let there =
+            s.each(".row-mine .bubble, .talk-scroll .waits-says").iter().filter(|it| *it == "say And this").count();
         assert_eq!(there, 1, "{}", s.text());
         s.frame();
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -8237,7 +8234,7 @@ fn a_message_that_waits_says_for_what_and_offers_two_ways() {
     let mut s = talk("say I test it.\nwait");
     s.until("it works", |s| s.says(".answer").contains("I test it."));
     waits_for(&mut s, "npm test", "And the docs");
-    // The list has no line above it that says for what, so the first one says it.
+    // The reason belongs below the pending words, with the full command in the tip.
     // Its name stands in the tip: it may be as long as a page.
     assert_eq!(waits(&s), ["And the docs / After this step"]);
     let tip = s.window.ui.attr(s.one(".waits-note"), "title").and_then(|it| Some(it.text()?.into_owned()));
@@ -8258,8 +8255,8 @@ fn beside_a_long_command_one_still_reads_what_waits() {
         s.run(300.0);
         let [line, says, note] = [".waits-line", ".waits-says", ".waits-note"].map(|it| s.rect(s.one(it)));
         assert!(says[2] >= line[2] * 0.55, "{wide}: the message has {} of {}", says[2], line[2]);
-        assert!(note[2] <= line[2] / 3.0 + 0.5, "{wide}: the note takes {} of {}", note[2], line[2]);
-        assert!(says[0] + says[2] <= note[0] + 0.5, "{wide}: {says:?} runs into {note:?}");
+        assert!(note[2] <= line[2] + 0.5, "{wide}: the note takes {} of {}", note[2], line[2]);
+        assert!(says[1] + says[3] <= note[1] + 0.5, "{wide}: {says:?} runs into {note:?}");
         assert!(note[0] + note[2] <= line[0] + line[2] + 0.5, "{wide}: {note:?} leaves {line:?}");
     }
     let tip = s.window.ui.attr(s.one(".waits-note"), "title").and_then(|it| Some(it.text()?.into_owned()));

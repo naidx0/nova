@@ -896,7 +896,8 @@ impl Nova {
     /// Before each picture. Gives when the next one is due though nothing happens.
     pub fn turn(&mut self) -> Option<f64> {
         self.desk.time(now());
-        let front = self.desk.front().thing();
+        // Uncovering the same talk must catch up with words delivered on this first visible frame.
+        let front = self.desk.front().thing().filter(|_| !self.unseen);
         let comes = std::mem::replace(&mut self.reads, front) != front;
         let mut all = self.flow.out_of(|it| self.unseen || comes && Some(it) == front);
         all.extend(self.flow.step(self.clock));
