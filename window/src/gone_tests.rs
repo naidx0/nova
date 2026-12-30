@@ -258,6 +258,38 @@ fn the_computer_one_sits_at_has_no_such_sign() {
     s.window.nova.act(|d| d.hear(HERE, Down::Bye { words: nova_model::AWAY.into() }));
     s.run(300.0);
     assert!(s.all(".gone").is_empty() && s.says(".foot-away") == nova_model::AWAY, "{}", s.says(".foot-away"));
+    // Also where somebody asks for the sign without looking whether it is that one.
+    let it = s.window.nova.desk.absent_at(HERE).unwrap();
+    let root = s.window.ui.root();
+    let node = crate::signs::gone(&mut s.window.ui, root, &it, true);
+    assert_eq!((s.window.ui.text_content(node), s.all(".gone").len()), (nova_desk::words::ENGINE_AWAY.into(), 0));
+}
+
+/// Nova itself is on that computer, and it is away: beside its name in the list, and in what its page shows of now.
+#[test]
+fn where_nova_itself_is_away_it_is_that_sign_too() {
+    let mut s = Screen::new();
+    let now = crate::nova::now();
+    let (id, space, host) = (ThingId::new(), WorkspaceId::new(), mac(HostId::new()));
+    let its = Thing { mark: Mark::Seen, ..Thing::new(id, space, Kind::Thread { pick: None }, "Nova".into(), now) };
+    s.window.nova.act(|d| {
+        d.link(ROAD);
+        d.hear(ROAD, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: id });
+        d.hear(ROAD, Down::Rows { rev: 9, rows: vec![Row::Thing(its)], anew: true });
+        d.time(now - 5 * 60_000 - 20_000);
+        [ROAD, HERE].map(|road| d.hear(road, Down::Bye { words: nova_model::AWAY.into() }));
+        d.time(now);
+    });
+    assert_eq!(s.window.nova.desk.nova(), Some(id));
+    s.run(300.0);
+    let root = s.window.ui.root();
+    let page = crate::control::now::draw(&mut s.window.ui, root, &s.window.nova);
+    s.run(100.0);
+    let mut lacks = Lacks::default();
+    lacks.signs(&s, ".nova-says", 1, true);
+    lacks.signs(&s, ".now-rests", 1, true);
+    lacks.end();
+    s.window.ui.remove(page);
 }
 
 #[test]
