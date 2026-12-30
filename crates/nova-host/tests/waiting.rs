@@ -289,8 +289,15 @@ async fn words_that_nobody_has_got_yet_are_not_written_over() {
     w.ended(thing, 1).await;
     let read = w.all(thing).find(|it| matches!(it.body, Body::Said(_))).unwrap().id;
     let (item, by) = (ItemId::new(), Uuid::from_u128(1));
-    let wait =
-        Act::Say { thing, item, text: "say bye".into(), files: vec![], pick: Some(pick("slow")), how: How::Next };
+    let wait = Act::Say {
+        thing,
+        item,
+        text: "say bye".into(),
+        files: vec![],
+        pick: Some(pick("slow")),
+        how: How::Next,
+        chosen: vec![],
+    };
     host.kill();
     {
         let mut store = nova_store::Store::open(&folder.path().join("nova.db")).unwrap();
@@ -483,8 +490,15 @@ async fn a_dead_engine_loses_nothing_of_a_change_and_sends_nothing() {
     let mut w = Window::open(folder.path());
     let thing = w.thread().await;
     let (item, by) = (ItemId::new(), Uuid::from_u128(1));
-    let say =
-        Act::Say { thing, item, text: "say hello".into(), files: vec![], pick: Some(pick("slow")), how: How::Next };
+    let say = Act::Say {
+        thing,
+        item,
+        text: "say hello".into(),
+        files: vec![],
+        pick: Some(pick("slow")),
+        how: How::Next,
+        chosen: vec![],
+    };
     w.ok(say).await;
     let hold = DoWaiting::Hold { item, by, draft: words("say hello th") };
     w.ok(Act::Waiting { thing, does: hold }).await;

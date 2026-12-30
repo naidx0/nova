@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use iroh::address_lookup::memory::MemoryLookup;
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr};
-use nova_host::{Limits, Options, Pretend, PretendKeys};
+use nova_host::{Limits, Options, PretendKeys};
 use nova_road::{Device, Identity, KeyStore, RelayMode};
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers};
 use tempfile::TempDir;
@@ -61,7 +61,7 @@ fn engine(data: &TempDir, name: &str, book: &MemoryLookup) {
     std::thread::spawn(move || {
         Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
             let device = device(&book).await;
-            let agents: Vec<Arc<dyn nova_agents::Agent>> = vec![Arc::new(Pretend { log: path.join("pretend.log") })];
+            let agents = nova_host::pretend_agents(&path);
             let mut words = ["--exact", "--ignored", "tests::the_tools_of_an_agent", "mcp"].map(String::from).to_vec();
             words.push(path.display().to_string());
             let options = Options {

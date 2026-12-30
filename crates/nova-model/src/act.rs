@@ -1,7 +1,7 @@
 use crate::{
     ActId, Answer, AskId, DecisionId, DoControl, DoDraft, ItemId, JobId, Kind, Memory, MemoryId, Ms, ThingId,
-    WorkspaceId, changes::DoChanges, plans::DoPlan, rooms::DoRoom, routines::DoRoutine, servers::DoServer,
-    waiting::DoWaiting,
+    WorkspaceId, changes::DoChanges, plans::DoPlan, rooms::Chosen, rooms::DoRoom, routines::DoRoutine,
+    servers::DoServer, waiting::DoWaiting,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -108,6 +108,9 @@ pub enum Act {
         files: Vec<String>,
         pick: Option<Pick>,
         how: How,
+        /// What of the words was taken from the list behind `@`. An older engine passes over it and has the words.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Chosen>,
     },
     /// Only while it waits.
     TakeBack {

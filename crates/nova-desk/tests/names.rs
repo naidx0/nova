@@ -591,3 +591,213 @@ fn what_is_put_into_the_box_stands_behind_the_words_that_are_there() {
     w.app.desk.puts(w.talk, at, &all[0]);
     assert_eq!(w.app.desk.paper(w.talk).text, "Draw the shop (@Terminal ");
 }
+
+/// Second reader: a room with these guests, as the window of its owner or of one of them knows it.
+fn room_of(w: &mut World, guests: &[&str], me: Option<usize>, shared: Vec<rooms::Shared>) {
+    let id = RoomId::of(w.talk);
+    let person =
+        |n: usize, name: &str| rooms::Person { id: PersonId(uuid::Uuid::from_u128(n as u128 + 1)), name: name.into() };
+    let all: Vec<_> = guests
+        .iter()
+        .enumerate()
+        .map(|(n, name)| rooms::Guest {
+            workspace: false,
+            who: person(n, name),
+            may: rooms::May::Ask,
+            see: rooms::See::All,
+            came: 1,
+        })
+        .collect();
+    let me = me.map(|n| all[n].who.id);
+    let owner = rooms::Person { id: PersonId(id.0), name: "Owner".into() };
+    let room = rooms::Room { id, rev: 0, thing: w.talk, owner, guests: all, shared, agents: None, open: vec![], me };
+    w.all[0].write(vec![nova_model::Row::Room(room)], vec![]);
+    w.rest();
+}
+
+#[test]
+fn read_letters_that_find_add_an_agent_find_an_agent_there() {
+    let mut w = World::new();
+    w.all[0].agents = vec![agent("claude", "Claude Code"), agent("codex", "Codex")];
+    room_of(&mut w, &["Ada"], None, vec![]);
+    assert!(w.rows("@").contains(&"Agent: Claude Code".into()), "{:?}", w.rows("@"));
+    let rows = w.rows("ask @add");
+    let desk = &w.app.desk;
+    let there = desk.room_names(desk.room(w.talk).unwrap(), "add", true).len();
+    assert_eq!((rows, there > 0), (vec![": Add an agent".to_owned()], true));
+}
+
+#[test]
+fn read_the_word_that_calls_the_agent_is_not_taken_for_adding_one() {
+    let mut w = World::new();
+    room_of(&mut w, &["Ada"], None, vec![]);
+    assert!(
+        !w.rows("what do you think @agent").contains(&": Add an agent".into()),
+        "{:?}",
+        w.rows("what do you think @agent")
+    );
+}
+
+#[test]
+fn read_a_guest_finds_a_shared_file_after_a_long_turn() {
+    for more in [10, 300] {
+        let mut w = World::new();
+        w.all[0].page = 100;
+        // They come back to it: the window has the last page, as after a restart.
+        w.talk = w.all[0].thread(w.shop, "The room");
+        room_of(&mut w, &["Ada"], Some(0), vec![]);
+        let it = rooms::Shared {
+            id: ItemId(uuid::Uuid::from_u128(9)),
+            is: rooms::SharedIs::File,
+            name: "guide.md".into(),
+            from: None,
+            open: true,
+        };
+        w.all[0].add(w.talk, Body::Shared(it));
+        for n in 0..more {
+            w.all[0].add(w.talk, Body::Note(format!("step {n}")));
+        }
+        w.rest();
+        w.app.desk.go(View::Thing(w.talk));
+        w.rest();
+        assert!(w.rows("@").contains(&"Shared: guide.md".into()), "{more}: {:?}", w.rows("@"));
+    }
+}
+
+#[test]
+fn an_invitation_that_nobody_used_leaves_every_name_and_deed_as_it_was() {
+    let mut w = World::new();
+    let all = ["@", "@pay", "/", "/set", "look at @can"];
+    let before = all.map(|it| w.rows(it));
+    assert!(before[0].iter().any(|it| it.starts_with("Tool: ")), "{before:?}");
+    let unknown = w.app.desk.unknown(w.talk, "/nonsense");
+    assert!(unknown.is_some());
+    room_of(&mut w, &[], None, vec![]);
+    assert!(w.app.desk.room(w.talk).is_some() && w.app.desk.company(w.talk).is_none());
+    assert_eq!(all.map(|it| w.rows(it)), before);
+    assert_eq!(w.app.desk.unknown(w.talk, "/nonsense"), unknown);
+    w.take(w.talk, "look at @pay.rs");
+    let said = w.sends(w.talk, "look at @pay.rs now");
+    assert_eq!(said.files.len(), 1, "a file goes along: {said:?}");
+}
+
+/// As the window does it: first the desk hears what was taken, and then the words are there.
+fn calls(w: &mut World, before: &str, group: &str, name: &str, after: &str) -> String {
+    let (at, all) = w.list(w.talk, before).unwrap();
+    let it = all.into_iter().find(|it| it.group == group && it.name == name).unwrap();
+    w.app.desk.typed(w.talk, &format!("{before}{after}"));
+    w.app.desk.chooses(w.talk, at, &it);
+    let text = format!("{}{} {after}", &before[..at], it.writes);
+    w.app.desk.typed(w.talk, &text);
+    text
+}
+
+#[test]
+fn what_is_taken_in_a_room_goes_along_as_what_it_is() {
+    use rooms::Called;
+    let mut w = World::new();
+    w.all[0].agents[0].can.rooms = true;
+    w.app.desk.look_again();
+    w.rest();
+    let shared = rooms::Shared {
+        id: ItemId(uuid::Uuid::from_u128(9)),
+        is: rooms::SharedIs::File,
+        name: "claude".into(),
+        from: None,
+        open: true,
+    };
+    room_of(&mut w, &["Claude", "Claude Code"], None, vec![shared.clone()]);
+    let [first, second] = [1, 2].map(|n| Called::Person(PersonId(uuid::Uuid::from_u128(n))));
+    let went = |w: &mut World| {
+        w.app.desk.send(w.talk, None);
+        w.rest();
+        let all = w.all[0].chosen.last().unwrap().clone();
+        all.into_iter().map(|it| (it.at, it.name, it.is)).collect::<Vec<_>>()
+    };
+    // Four that are called the same, each as itself, and one of them behind words that came later.
+    let text = calls(&mut w, "é @cl", "Person", "Claude", "");
+    let text = calls(&mut w, &format!("{text}@cl"), "Shared", "claude", "");
+    let text = calls(&mut w, &format!("{text}@cl"), "Agent", "Claude Code", "");
+    let text = calls(&mut w, &format!("{text}@cl"), "Person", "Claude Code", "");
+    w.app.desk.typed(w.talk, &format!("Oh, {text}"));
+    let names = [
+        (7, "Claude", first.clone()),
+        (15, "claude", Called::Shared(shared.id)),
+        (23, "claude", Called::Agent("claude".into())),
+        (31, "Claude Code", second.clone()),
+    ];
+    assert_eq!(went(&mut w), names.map(|(at, name, is)| (at, name.to_owned(), is)));
+    // What was changed since is only words, and what stands behind it is still itself.
+    let text = calls(&mut w, "@cl", "Person", "Claude Code", "");
+    let text = calls(&mut w, &format!("{text}and @cl"), "Person", "Claude", " bye");
+    w.app.desk.typed(w.talk, &text.replace("Code", "Cody"));
+    assert_eq!(went(&mut w), [(17, "Claude".into(), first)]);
+    // A message that was refused comes back with them, before what is typed there now.
+    calls(&mut w, "refuse @cl", "Person", "Claude Code", "");
+    w.app.desk.send(w.talk, None);
+    w.rest();
+    let refused = (0..).map_while(|n| w.app.desk.row(w.talk, n)).last().unwrap().id.item;
+    calls(&mut w, "so @cl", "Person", "Claude Code", "");
+    w.app.desk.take_back(w.talk, refused);
+    let text = w.app.desk.paper(w.talk).text.replace("refuse", "please");
+    assert_eq!(text, "please @Claude Code \n\nso @Claude Code ");
+    w.app.desk.typed(w.talk, &text);
+    assert_eq!(went(&mut w), [(7, "Claude Code".into(), second.clone()), (25, "Claude Code".into(), second)]);
+}
+
+#[test]
+fn agents_are_all_there_behind_the_letters_that_found_them() {
+    let mut w = World::new();
+    w.all[0].agents = vec![agent("claude", "Claude Code"), agent("codex", "Codex")];
+    room_of(&mut w, &["Addison", "Agent Smith"], None, vec![]);
+    let adding = |w: &World, typed: &str| {
+        let desk = &w.app.desk;
+        let all = desk.room_names(desk.room(w.talk).unwrap(), typed, true);
+        all.into_iter().map(|it| it.name).collect::<Vec<_>>()
+    };
+    w.app.desk.look_again();
+    w.rest();
+    assert_eq!([adding(&w, ""), adding(&w, "add")], [["Claude Code", "Codex"], ["Claude Code", "Codex"]]);
+    assert_eq!((adding(&w, "cod"), adding(&w, "xyz")), (vec!["Claude Code".into(), "Codex".into()], vec![]));
+    assert_eq!(w.rows("@add"), ["Person: Addison", ": Add an agent"]);
+    assert_eq!(w.rows("@agent"), ["Person: Agent Smith"]);
+    assert_eq!(w.rows("@ag"), ["Person: Agent Smith", ": Add an agent"]);
+}
+
+/// It stays where it stood with its reason, so the list does not jump, and it cannot be taken.
+#[test]
+fn an_agent_that_is_signed_out_keeps_its_place_and_says_why() {
+    let mut w = World::new();
+    w.all[0].agents = vec![agent("claude", "Claude Code"), agent("codex", "Codex")];
+    w.all[0].agents.iter_mut().for_each(|it| it.can.rooms = true);
+    room_of(&mut w, &["Ada"], None, vec![]);
+    let mut there = |signed_in| {
+        w.all[0].agents[0].signed_in = Some(signed_in);
+        w.app.desk.look_again();
+        w.rest();
+        let desk = &w.app.desk;
+        let all = desk.room_names(desk.room(w.talk).unwrap(), "", true);
+        all.into_iter().map(|it| (it.name, it.about, it.is == nova_desk::Offered::Unavailable)).collect::<Vec<_>>()
+    };
+    let codex = ("Codex".to_owned(), String::new(), false);
+    assert_eq!(there(true), [("Claude Code".into(), String::new(), false), codex.clone()]);
+    assert_eq!(there(false), [("Claude Code".into(), "Signed out".into(), true), codex]);
+}
+
+#[test]
+fn a_guest_of_an_older_engine_sees_what_the_window_has_of_the_talk() {
+    let mut w = World::new();
+    w.talk = w.all[0].thread(w.shop, "The room");
+    w.app.desk.go(View::Thing(w.talk));
+    let it = rooms::Shared {
+        id: ItemId(uuid::Uuid::from_u128(9)),
+        is: rooms::SharedIs::File,
+        name: "guide.md".into(),
+        from: None,
+        open: true,
+    };
+    w.all[0].add(w.talk, Body::Shared(it));
+    room_of(&mut w, &["Ada"], Some(0), vec![]);
+    assert!(w.app.desk.room(w.talk).unwrap().agents.is_none());
+    assert_eq!(w.rows("@"), ["Person: Owner", "Shared: guide.md"]);
+}

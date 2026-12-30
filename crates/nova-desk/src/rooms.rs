@@ -2,14 +2,19 @@
 
 use crate::{Desk, words};
 use nova_model::{
-    Act, ItemId, PersonId, RoomId, ThingId,
-    rooms::{DoRoom, May, Room, See, Share},
+    Act, ItemId, PersonId, RoomId, ThingId, of_account,
+    rooms::{AGENT, Called, Chosen, DoRoom, May, Room, See, Share, Shared},
 };
 
 impl Desk {
     /// Who else is in this thread. Nothing: nobody ever was.
     pub fn room(&self, thing: ThingId) -> Option<&Room> {
         self.one(RoomId::of(thing).0)
+    }
+
+    /// The same while anybody is in it beside its owner. An invitation that nobody used, and one that ended, change nothing.
+    pub fn company(&self, thing: ThingId) -> Option<&Room> {
+        self.room(thing).filter(|room| !room.alone())
     }
 
     /// Every thread that is or was a room, on any computer.
@@ -57,11 +62,142 @@ impl Desk {
     }
 
     pub(crate) fn room_hint(&self, thing: ThingId) -> Option<&'static str> {
-        let room = self.room(thing).filter(|r| !r.alone())?;
+        let room = self.company(thing)?;
         Some(match room.may() {
             May::Read => words::ONLY_READ,
             May::Write => words::TO_THE_ROOM,
             May::Ask => words::TO_THE_ROOM_OR_AGENT,
         })
+    }
+}
+
+/// The words behind the row that opens the list of agents.
+const ADD: &str = "Add an agent";
+
+/// The words became others: what stands behind the change goes with it, and what was changed itself is only words now.
+pub(crate) fn moves(chosen: &mut Vec<Chosen>, was: &str, now: &str) {
+    if chosen.is_empty() || was == now {
+        return;
+    }
+    let same = |a: char, b: char| if a == b { a.len_utf8() } else { 0 };
+    let front: usize = was.chars().zip(now.chars()).map(|(a, b)| same(a, b)).take_while(|it| *it > 0).sum();
+    let most = was.len().min(now.len()) - front;
+    let mut back = 0;
+    for (a, b) in was.chars().rev().zip(now.chars().rev()) {
+        if a != b || back + a.len_utf8() > most {
+            break;
+        }
+        back += a.len_utf8();
+    }
+    for it in chosen.iter_mut().filter(|it| it.at >= was.len() - back) {
+        it.at = it.at + now.len() - was.len();
+    }
+    chosen.retain(|it| it.ends(now).is_some());
+}
+
+impl Desk {
+    /// It was taken from the list of a room, and its `@` stands at this place of the words.
+    pub fn chooses(&mut self, thing: ThingId, at: usize, it: &crate::Offer) {
+        let crate::Offered::Calls(is) = &it.is else { return };
+        let one = Chosen { at, name: it.writes[1..].into(), is: is.clone() };
+        let slip = self.slip(thing);
+        slip.chosen.retain(|it| it.at != at);
+        slip.chosen.push(one);
+        self.stale = true;
+    }
+
+    /// Who and what can be called in this room behind `@` with these letters. `adding`: every agent of its owner.
+    pub fn room_names(&self, room: &Room, typed: &str, adding: bool) -> Vec<crate::Offer> {
+        use crate::{Offer, Offered};
+        use nova_model::{Body, Kind};
+        let mut all = vec![];
+        let needle = typed.to_lowercase();
+        let mut add = |group: &str, name: String, writes: String, why: &str, is| {
+            all.push(Offer { group: group.into(), name, about: why.into(), touched: None, writes, is });
+        };
+        let thing = room.thing;
+        let agents = self.agents_for(thing);
+        let told = agents.iter().any(|a| a.can.rooms);
+        let mut seen = std::collections::HashSet::new();
+        let mut agent = |id: &str| {
+            let id = of_account(id).0;
+            if !seen.insert(id.to_owned()) {
+                return;
+            }
+            let info = agents.iter().find(|a| a.name == id);
+            let why = match info {
+                _ if room.may() < May::Ask => "Only writing",
+                Some(a) if a.version.is_none() => "Not installed",
+                Some(a) if a.signed_in == Some(false) => "Signed out",
+                Some(a) if !a.can.alone && !a.can.rooms => "Can leave the folder",
+                Some(a) if told && !a.can.rooms => "Shares personal instructions",
+                _ => "",
+            };
+            let is = if why.is_empty() { Offered::Calls(Called::Agent(id.into())) } else { Offered::Unavailable };
+            add("Agent", self.maker(id), format!("@{id}"), why, is);
+        };
+        let fits = |it: &Offer| [&it.name, &it.writes].iter().any(|it| it.to_lowercase().contains(&needle));
+        if adding {
+            if room.me.is_some() {
+                return vec![];
+            }
+            agents.iter().for_each(|it| agent(&it.name));
+            // The letters that found this list are none of a name in it.
+            if all.iter().any(fits) || !ADD.to_lowercase().contains(&needle) {
+                all.retain(fits);
+            }
+            return all;
+        }
+        if let Some(Kind::Thread { pick: Some(pick) }) = self.thing(thing).map(|t| &t.kind) {
+            agent(&pick.agent);
+        }
+        // An engine from before does not say what is there, and then this window knows what it has of the talk.
+        let recent = || self.chat(thing).into_iter().flat_map(|chat| chat.newest().take(1000));
+        if let Some(used) = &room.agents {
+            used.iter().for_each(|it| agent(it));
+        } else {
+            for item in recent() {
+                if let Body::Said(said) = &item.body
+                    && let Some(pick) = &said.pick
+                {
+                    agent(&pick.agent);
+                }
+            }
+        }
+        for who in std::iter::once(&room.owner).chain(room.guests.iter().map(|g| &g.who)) {
+            if who.id != room.me.unwrap_or(room.owner.id) {
+                add("Person", who.name.clone(), format!("@{}", who.name), "", Offered::Calls(Called::Person(who.id)));
+            }
+        }
+        let mut shared = |it: &Shared| {
+            if it.open {
+                add("Shared", it.name.clone(), format!("@{}", it.name), "", Offered::Calls(Called::Shared(it.id)));
+            }
+        };
+        if room.me.is_none() {
+            room.shared.iter().for_each(shared);
+        } else if room.agents.is_some() {
+            room.open.iter().rev().for_each(shared);
+        } else {
+            for item in recent() {
+                if let Body::Shared(it) = &item.body {
+                    shared(it);
+                }
+            }
+        }
+        all.retain(fits);
+        // What means somebody already is not looked for, so nothing opens in its place.
+        let whole = needle == AGENT || all.iter().any(|it| it.writes[1..].to_lowercase() == needle);
+        if room.me.is_none() && !whole && ADD.to_lowercase().contains(&needle) {
+            all.push(Offer {
+                group: String::new(),
+                name: ADD.into(),
+                about: String::new(),
+                touched: None,
+                writes: String::new(),
+                is: Offered::AddAgent,
+            });
+        }
+        all
     }
 }

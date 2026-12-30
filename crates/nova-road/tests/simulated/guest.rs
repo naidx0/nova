@@ -133,6 +133,7 @@ async fn naming_another_thread_its_question_or_its_files_never_gives_access() {
             files,
             pick: None,
             how: How::Next,
+            chosen: vec![],
         })
         .await;
     }

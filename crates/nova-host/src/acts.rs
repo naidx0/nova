@@ -306,7 +306,7 @@ pub fn perform(
             thing.times.later = *until;
             w.put_thing(thing)?;
         }
-        Act::Say { thing, item, text, files, pick, how } => {
+        Act::Say { thing, item, text, files, pick, how, chosen } => {
             if !there {
                 return refuse(NoCode::Invalid, "One of the files is not there any more.");
             }
@@ -326,7 +326,7 @@ pub fn perform(
                     w.change_thing(id, |it| it.settled = false)?;
                 }
             }
-            return rooms::say(w, *thing, *item, text, files, pick.clone(), by, *how, None, agent_is_here);
+            return rooms::say(w, *thing, *item, text, files, pick.clone(), by, *how, chosen, None, agent_is_here);
         }
         Act::TakeBack { item } => {
             let mut item = found(w.item(*item)?)?;
@@ -737,6 +737,7 @@ pub fn say_to(
         added.stands = Some(added.n);
         w.put_item(added.clone())?;
     }
+    rooms::asks(w, thing)?;
     decisions::helped(w, thing)?;
     let order = match how {
         How::Now | How::KeepDraftNow => Order::Steer(turn::Attempt::of(&added)),
@@ -876,6 +877,7 @@ fn a_message_without_paths_does_not_queue_behind_disk_work() {
             files,
             pick: None,
             how: How::Next,
+            chosen: vec![],
         };
         let immediate = async |act: Act| {
             tokio::select! {

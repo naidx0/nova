@@ -70,6 +70,14 @@ pub struct Room {
     /// What the owner put in and did not end. Only the owner's windows get it: the others have the cards in the talk.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared: Vec<Shared>,
+    /// Every agent that was asked here and that this window may know of, without its account, the last one first. Nothing:
+    /// an engine from before, whose windows can only look into the talk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<String>>,
+    /// Only for a guest: what is open and came after they did, wherever it stands in the talk. Not in `shared`, because an
+    /// older window offers to end what stands there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<Shared>,
     /// Who of them the window that reads this belongs to. Nothing: the owner.
     pub me: Option<PersonId>,
 }
@@ -186,15 +194,65 @@ pub enum DoRoom {
     },
 }
 
+/// What somebody took from the list behind `@`. It is that, whatever else is called so.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chosen {
+    /// Where its `@` stands in the words, in bytes.
+    pub at: usize,
+    /// What stands behind it there.
+    pub name: String,
+    pub is: Called,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Called {
+    /// Without its account.
+    Agent(String),
+    Person(PersonId),
+    Shared(ItemId),
+}
+
+impl Chosen {
+    /// The place behind it, when it still stands in these words. Else somebody changed them, and they count as typed.
+    pub fn ends(&self, text: &str) -> Option<usize> {
+        let rest = text.get(self.at..)?.strip_prefix('@')?.strip_prefix(&*self.name)?;
+        (!self.name.is_empty() && over(rest)).then(|| self.at + 1 + self.name.len())
+    }
+}
+
+/// Whether a name can end before this.
+fn over(rest: &str) -> bool {
+    !rest.starts_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_')
+}
+
+/// How much of these words is this name, in whatever letters it is written.
+pub fn is_named(words: &str, name: &str) -> Option<usize> {
+    let mut rest = words.chars();
+    let mut wanted = name.chars().flat_map(char::to_lowercase).peekable();
+    wanted.peek()?;
+    while wanted.peek().is_some() {
+        if !rest.next()?.to_lowercase().all(|c| wanted.next() == Some(c)) {
+            return None;
+        }
+    }
+    over(rest.as_str()).then(|| words.len() - rest.as_str().len())
+}
+
 /// The names after an `@` in a message.
 pub fn calls(text: &str) -> impl Iterator<Item = &str> {
+    calls_at(text).map(|it| it.1)
+}
+
+/// The same, and where the `@` of each stands.
+pub fn calls_at(text: &str) -> impl Iterator<Item = (usize, &str)> {
     let begins = |at: usize| !text[..at].ends_with(|c: char| c.is_alphanumeric() || "._-/@".contains(c));
     text.match_indices('@').filter(move |(at, _)| begins(*at)).filter_map(|(at, _)| {
         let rest = &text[at + 1..];
         let end = rest.find(|c: char| !c.is_alphanumeric() && c != '-' && c != '_').unwrap_or(rest.len());
         // `@types/node` is a package and `@one.example` an address.
         let more = rest[end..].strip_prefix(['/', '.']).is_some_and(|r| r.starts_with(char::is_alphanumeric));
-        (end > 0 && !more).then(|| &rest[..end])
+        (end > 0 && !more).then(|| (at, &rest[..end]))
     })
 }
 

@@ -159,7 +159,8 @@ impl Place {
 
     async fn tell(&mut self, thing: ThingId, text: &str) {
         let (files, pick) = (vec![], Some(self.pick.clone()));
-        let act = Act::Say { thing, item: ItemId::new(), text: text.into(), files, pick, how: How::Next };
+        let act =
+            Act::Say { thing, item: ItemId::new(), text: text.into(), files, pick, how: How::Next, chosen: vec![] };
         self.w.ok(act).await;
     }
 

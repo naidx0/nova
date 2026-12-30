@@ -201,7 +201,7 @@ const PLACES: [(&str, When, &str, Offered); 22] = [
 /// This one is told to nobody: how long the engine lets one of its calls take.
 const INSIDE: [&str; 1] = ["patient"];
 
-fn agents(but: &[&str]) -> Value {
+pub(crate) fn agents(but: &[&str]) -> Value {
     let names: Vec<_> = json!(Can::default()).as_object().unwrap().keys().cloned().collect();
     let one = |(name, label, cannot): &(&str, &str, &[&str])| {
         let can: serde_json::Map<_, _> =
@@ -338,5 +338,35 @@ fn a_routine_is_offered_only_where_one_can_run() {
         assert_eq!(s.all(".to-start .pill").is_empty(), !can);
         assert_eq!(s.says(".reach-first").contains("every morning"), can, "nor does Nova's own talk begin with one");
         s.still(&format!("able-routines-{can}"));
+    }
+}
+
+#[test]
+fn room_names_explain_why_an_invitation_is_unavailable() {
+    unavailable_invitation();
+}
+
+fn unavailable_invitation() -> Screen {
+    let mut s = screen(&[]);
+    s.window.nova.act(|d| d.begin_with(0, "codex"));
+    s.key(Key::Char('t'), CTRL);
+    s.run(300.0);
+    s.say("say Here");
+    s.until("the answer", |s| s.says(".pane.on .answer").contains("Here"));
+    s.press(".pane.on [aria-label=More]");
+    s.run(400.0);
+    assert!(s.says(".pop .mi").contains("Invite somebody"), "{}", s.text());
+    assert!(s.says(".pop .mi").contains("Shares personal instructions"), "{}", s.text());
+    s
+}
+
+#[test]
+#[ignore = "offscreen invitation pictures"]
+fn room_names_invitation_pictures() {
+    let mut s = unavailable_invitation();
+    for ground in ["night", "black"] {
+        s.window.nova.act(|d| d.set("frame", ground));
+        s.shots(&format!("names-invite-{ground}"), &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+        assert!(s.says(".pop .mi").contains("Shares personal instructions"));
     }
 }

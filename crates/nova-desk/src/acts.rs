@@ -21,6 +21,7 @@ use nova_model::{
     changes::DoChanges,
     files,
     plans::DoPlan,
+    rooms::Chosen,
     tools::{HELPER, NAMED, ROUTINE, helpers_in, is_for},
 };
 use serde::{Deserialize, Serialize};
@@ -54,6 +55,8 @@ pub(crate) struct Slip {
     pub files: Vec<String>,
     /// What was named with `@` since the box was empty. It goes along as long as it stands in the words.
     pub named: Vec<String>,
+    /// Who and what was taken from the list of a room, and where it stands in the words.
+    pub chosen: Vec<Chosen>,
     pub notes: Vec<LineNote>,
     /// The words as the hand of the person left them, letter by letter since the box was empty. Whatever else puts words into
     /// the box makes them others than these. It is on no disk.
@@ -188,7 +191,9 @@ impl Slip {
         let (named, files): (Vec<_>, Vec<_>) =
             files.into_iter().partition(|it| if it.starts_with(NAMED) { named.contains(it) } else { stands(it) });
         self.named.extend(named);
-        self.text = if self.text.trim().is_empty() { text.into() } else { format!("{text}\n\n{}", self.text) };
+        let was = std::mem::take(&mut self.text);
+        self.text = if was.trim().is_empty() { text.into() } else { format!("{text}\n\n{was}") };
+        crate::rooms::moves(&mut self.chosen, &was, &self.text);
         self.files.splice(0..0, files);
     }
 }
@@ -386,6 +391,7 @@ impl Desk {
         let gives = gives(&slip.text) || gives(text);
         // The plate says which time it understood.
         let plate = slip.files.iter().any(|it| it == ROUTINE);
+        crate::rooms::moves(&mut slip.chosen, &slip.text, text);
         slip.text = text.into();
         if link || ways || gives || sends || plate {
             self.show(Show::Box(thing));
@@ -513,6 +519,8 @@ impl Desk {
         slip.hand.clear();
         slip.named.clear();
         let (mut text, mut files) = (std::mem::take(&mut slip.text), std::mem::take(&mut slip.files));
+        let mut chosen = std::mem::take(&mut slip.chosen);
+        chosen.retain(|it| it.ends(&text).is_some());
         let new = named.into_iter().map(|it| it.1).filter(|it| !files.contains(it));
         files.extend(new.collect::<std::collections::BTreeSet<_>>());
         for note in std::mem::take(&mut slip.notes) {
@@ -533,7 +541,7 @@ impl Desk {
         if let Some(pick) = &pick {
             self.remember_pick(h, pick)
         }
-        self.act_on(h, thing.0, Act::Say { thing, item, text, files, pick, how });
+        self.act_on(h, thing.0, Act::Say { thing, item, text, files, pick, how, chosen });
         if let Some(was) = behind {
             self.leaves_empty(thing, was);
         }
@@ -565,7 +573,7 @@ impl Desk {
         let item = ItemId(self.luck.id(self.now));
         let pick = self.message_pick(thing);
         let how = if busy && !waits { How::KeepDraftNow } else { How::KeepDraftNext };
-        self.act_on(h, thing.0, Act::Say { thing, item, text: words.into(), files, pick, how });
+        self.act_on(h, thing.0, Act::Say { thing, item, text: words.into(), files, pick, how, chosen: vec![] });
     }
 
     /// The host of a thread and whether it works, also when it is only about to be made.
@@ -805,12 +813,14 @@ impl Desk {
         };
         let back = slip.acts.remove(at);
         self.acts.remove(&back.id);
-        if let Act::Say { text, files, pick, .. } = &back.act {
+        if let Act::Say { text, files, pick, chosen, .. } = &back.act {
             if slip.pick.is_none() {
                 slip.pick.clone_from(pick);
                 slip.picked = false;
             }
             self.back_to(thing, words::said_with(text).0, files);
+            // They stand before what is typed there now, so each is where it was.
+            self.slip(thing).chosen.splice(0..0, chosen.iter().cloned());
         }
         self.keep_slip(thing.0, true);
         self.overlay(thing.0);
