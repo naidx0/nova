@@ -369,8 +369,11 @@ fn a_small_page_says_one_press_and_no_forged_one() {
     let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
     high(&w, id, 50.0);
     w.looks(id);
-    w.touch(id, Touch::Key("Tab".into()));
-    w.wait(Duration::from_millis(200));
+    // On a Mac the first one goes into the frame, and the next to the button.
+    for _ in 0..if cfg!(target_os = "macos") { 2 } else { 1 } {
+        w.touch(id, Touch::Key("Tab".into()));
+        w.wait(Duration::from_millis(200));
+    }
     assert_eq!(last(&w, id).expect("it said").said.0, 0, "nobody pressed the button");
     w.touch(id, Touch::Key("Enter".into()));
     w.until("the press", || last(&w, id).is_some_and(|it| it.said.0 > 0));
