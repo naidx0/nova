@@ -989,6 +989,8 @@ fn a_page_that_is_kept_ready_sleeps_and_rings_no_more() {
         world::roomy()
     });
     w.pages.warm();
+    // It rests for fifteen seconds from here on, and how long the engine took to begin is no part of that.
+    w.until("the engine", || w.news.borrow().iter().any(|(_, n)| *n == News::Ready));
     w.until("its sleep", || w.news.borrow().iter().any(|(_, n)| *n == News::Asleep(true)));
     // The engine says what it weighs a moment later, and that asks once more.
     w.wait(Duration::from_secs(3));
