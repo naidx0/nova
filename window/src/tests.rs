@@ -3641,6 +3641,18 @@ fn a_hint_grows_with_everything() {
     assert!(one[1] > 15.0 && (0..2).all(|n| (two[n] / one[n] - 2.0).abs() < 0.05), "{one:?} and {two:?}");
 }
 
+/// Its letters lie in a texture of the graphics card. On Windows that had its full size from the first letter on: 21 MB, two
+/// thirds of all that a small window holds there.
+#[test]
+fn the_letters_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
+    let mut s = Screen::new();
+    s.say("say **The till** was read `twice` today 🙂 and *closed* at six.");
+    s.until("its words", |s| s.says(".answer").contains("at six."));
+    s.draw();
+    let holds = s.draws.as_ref().unwrap().1.memory(0).glyphs;
+    assert!(holds > 4 + 1 && holds < 6 << 20, "{holds} bytes for a few lines");
+}
+
 /// What the glass of the box and of what lies over it costs in a picture, against the same without: the talk moves under it.
 /// `cargo test -- --ignored --exact --nocapture tests::what_the_glass_costs`
 #[test]

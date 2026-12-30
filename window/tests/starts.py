@@ -378,6 +378,8 @@ def says(name, win, line):
     sizes = collections.Counter()
     for n, kind in all_:
         if kind == "data": sizes[next((it for it in (16, 4, 1) if n >= it << 20), 0)] += n
+    small = [n for n, kind in all_ if kind == "data" and n < 1 << 20]
+    print(f"      {len(small)} smaller ones, most often " + ", ".join(f"{c} of {n / 1e3:.0f} KB" for n, c in collections.Counter(small).most_common(8)))
     print("      pieces of 16, 4, 1 MB and more, and smaller: " + ", ".join(f"{sizes[it] / 1e6:.1f}" for it in (16, 4, 1, 0)) + ". The largest: " + " ".join(f"{n / 1e6:.1f}" for n, kind in all_[:24]), flush=True)
 
 
@@ -406,8 +408,8 @@ def holds(program, kind, rounds=3, many=10):
                 words += f"say Over {count}."
                 does('click "#new-tab"', 'click ".pane.on .talk .field"', "commit " + json.dumps(words), "key Enter")
                 end = time.time() + 20
-                while f"Over {count}." not in str(line("tree .pane.on .talk")):
-                    if time.time() > end: raise SystemExit(f"it never said Over {count}.")
+                while f"Over {count}." not in (stands := json.dumps(line("tree .pane.on .talk"), ensure_ascii=False).replace("\u00a0", " ")):
+                    if time.time() > end: raise SystemExit(f"it never said Over {count}. {stands[-1500:]}")
                     time.sleep(0.1)
                 time.sleep(0.4)
             says(f"round {turn + 1}: {many} sessions more, in tabs", win, line)
@@ -418,8 +420,8 @@ def holds(program, kind, rounds=3, many=10):
         says("the settings are open", win, line)
         does("key Escape", rest=12)
         says("and shut", win, line)
-        time.sleep(660)
-        says("eleven minutes later", win, line)
+        time.sleep(60)
+        says("a minute later", win, line)
     finally: ends(win.at)
 
 

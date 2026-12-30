@@ -219,3 +219,95 @@ fn trial_of_pictures() {
     tell(&mut s, "eleven minutes later");
     let _ = (engine.kill(), engine.wait());
 }
+
+/// Who asks for the pictures while an agent works: each kind of movement taken away by itself.
+#[test]
+#[ignore = "a trial"]
+fn trial_of_who_moves() {
+    use crate::tests::costs;
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.press("#new-tab");
+    s.say("say Two.\nwait");
+    s.until("Two.", |s| s.says(".answer").contains("Two."));
+    s.window.ui.blur();
+    s.draw();
+    costs(&mut s, false, 40.0);
+    let mut line = String::new();
+    for _ in 0..30 {
+        line += &format!("{:.0} ", costs(&mut s, false, 0.5)[1]);
+    }
+    println!("MOVES a second, each half second: {line}");
+    for (name, sheet) in [
+        ("as it is", ""),
+        ("without the light over the words", ".talk-says { animation: none !important; background: none !important; }"),
+        ("without the light along the line", ".edge-light { display: none !important; }"),
+        ("without the list", "#left { display: none !important; }"),
+        ("without the tabs", "#top { display: none !important; }"),
+        ("without what the talk says now", ".talk-now { display: none !important; }"),
+        ("without all of these", ".talk-now, .edge-light, #left, #top { display: none !important; }"),
+    ] {
+        s.window.ui.add_sheet("trial", sheet);
+        s.run(300.0);
+        costs(&mut s, false, 3.0);
+        let it = costs(&mut s, false, 24.0);
+        println!("MOVES {name:44} woken {:5.1} drawn {:5.1} a second", it[0], it[1]);
+    }
+}
+
+/// Pictures that are the same as the one before, point by point, and where the others differ.
+#[test]
+#[ignore = "a trial"]
+fn trial_of_same_pictures() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1280.0, 800.0, 1.0);
+    let measure = |s: &mut Screen, name: &str| {
+        s.run(3000.0);
+        let (mut drawn, mut same, mut at) = (0, 0, std::collections::BTreeMap::<String, usize>::new());
+        let mut last = s.image();
+        let end = s.now + 24_000.0;
+        while let Some(due) = s.window.ui.next_timer_due().filter(|at| *at < end) {
+            // A screen of 60 a second.
+            s.frame_at(due.max(s.now + 1000.0 / 60.0));
+            if !s.window.ui.needs_paint() {
+                continue;
+            }
+            drawn += 1;
+            let now = s.image();
+            let mut boxed = [u32::MAX, u32::MAX, 0, 0];
+            for (i, (a, b)) in now.pixels.iter().zip(&last.pixels).enumerate() {
+                if a != b {
+                    let (x, y) = (i as u32 % now.width, i as u32 / now.width);
+                    boxed = [boxed[0].min(x), boxed[1].min(y), boxed[2].max(x), boxed[3].max(y)];
+                }
+            }
+            if boxed[2] == 0 {
+                same += 1;
+            } else {
+                // By tens, so that what moves is one place.
+                *at.entry(format!("{:?}", boxed.map(|it| it / 40 * 40))).or_default() += 1;
+            }
+            last = now;
+        }
+        s.now = end;
+        let mut at: Vec<_> = at.into_iter().collect();
+        at.sort_by_key(|it| std::cmp::Reverse(it.1));
+        at.truncate(8);
+        println!(
+            "SAME {name:34} {:5.1} a second, {same} of {drawn} the same as before; the others in {at:?}",
+            drawn as f64 / 24.0
+        );
+    };
+    s.press("#new-tab");
+    s.say("say Two.\nwait");
+    s.until("Two.", |s| s.says(".answer").contains("Two."));
+    s.window.ui.blur();
+    measure(&mut s, "it works, in front");
+    s.shot("trial-works");
+    s.press("#new-tab");
+    s.window.ui.blur();
+    measure(&mut s, "it works in another tab");
+    s.press("#settings");
+    s.window.ui.blur();
+    measure(&mut s, "it works, settings open");
+}
