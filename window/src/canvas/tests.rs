@@ -758,10 +758,7 @@ fn the_talk_says_what_was_drawn_and_a_press_shows_it() {
     let there = |s: &Screen| view_of(s, drawing).editor().doc().snapshot().shapes.len();
     assert!(there(&s) > 0);
     s.until("it is done", |s| s.window.nova.desk.running().is_empty());
-    s.until("it says so", |s| s.says("button").contains("drew 4 shapes on Launch"));
     s.shot("canvas-drawn-by-an-agent-1440");
-    let said = s.says("button");
-    assert!(!said.contains(".stx") && !said.contains("\u{2212}"), "{said}");
     // Its surface is made anew when it gets another place.
     let lit = |s: &Screen| by_name(&s.window.ui, drawing).map_or(0, |it: CanvasView| it.editor().selection().len());
     assert_eq!(lit(&s), 0);
@@ -789,6 +786,10 @@ fn the_talk_says_what_was_drawn_and_a_press_shows_it() {
         }
     }
     s.until("they are lit", |s| lit(s) == 4);
+    // Only now: before one goes there it can be put away already.
+    let said = s.says("button");
+    assert!(said.contains("drew 4 shapes on Launch"), "{said}");
+    assert!(!said.contains(".stx") && !said.contains("\u{2212}"), "{said}");
 }
 
 /// Nobody has to name one. Its tab, its head and what says it in a talk have the same name, and its file stays.

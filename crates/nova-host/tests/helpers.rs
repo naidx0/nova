@@ -1177,3 +1177,40 @@ async fn failed_lists_warn_again_after_recovery() {
     }
     assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 3);
 }
+
+/// The list came back and failed again without end, and each time a turn began that the person pays for.
+#[tokio::test]
+async fn a_list_that_fails_again_and_again_wakes_nobody_without_end() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "check").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let job = Call { behind: true, ..runs(Tool::Run, "check") };
+    call(&p, "job", &job).await;
+    p.tell(Event::Left(1, vec!["check".into()])).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    let unseen = Call { result: "Nova cannot see whether your command still runs.".into(), ..job.clone() };
+    for n in 2..=3 {
+        call(&p, "job", &unseen).await;
+        let Tell::Say { key, .. } = p.hear().await else { panic!("no notice") };
+        p.tell(Event::Began(Some(key.clone()))).await;
+        p.end(key, Why::Done).await;
+        w.ended(thing, n).await;
+        call(&p, "job", &job).await;
+    }
+    for _ in 0..5 {
+        call(&p, "job", &unseen).await;
+        call(&p, "job", &job).await;
+    }
+    // Its real end is still said, and is the next thing that it hears.
+    let over = Call { state: CallState::Failed, report_exit: Some(3), ..job };
+    p.tell(Event::Left(0, vec![])).await;
+    call(&p, "job", &over).await;
+    let Tell::Say { text, .. } = p.hear().await else { panic!("nobody heard of its end") };
+    assert!(text.contains("exit code 3") && !text.contains("cannot see"), "{text}");
+}

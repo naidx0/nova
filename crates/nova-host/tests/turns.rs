@@ -299,6 +299,37 @@ async fn words_that_come_while_a_program_starts_to_shorten_its_memory_go_into_th
     assert_eq!(w.words(thing), ["before", "one", "And: second", "And: third"]);
 }
 
+/// The program is there and rests, because the first of them is being changed. One that comes then belongs to them too.
+#[tokio::test]
+async fn words_that_come_while_one_is_changed_and_its_program_is_there_go_into_its_turn() {
+    use waiting::{DoWaiting, Words};
+    let (folder, mut host, mut w, thing) = desk().await;
+    w.ok(Act::Pick { id: thing, pick: desk::pick("slow") }).await;
+    starts(folder.path());
+    w.say(thing, "full 50\nsay before").await;
+    w.ended(thing, 1).await;
+    std::fs::remove_file(folder.path().join("go")).unwrap();
+    host.kill_and_start();
+    w.ok(Act::Shorten { thing }).await;
+    let begun = || told(folder.path()).iter().filter(|l| l.starts_with("start slow")).count();
+    w.until("a program that starts again", |_| begun() == 2).await;
+    let (item, act) = say_now(thing, "say one\nsleep 400");
+    w.ok(act).await;
+    w.ok(say_now(thing, "second").1).await;
+    let by = uuid::Uuid::from_u128(1);
+    let draft = Words { text: "say one\nsleep 400".into(), ..Words::default() };
+    w.ok(Act::Waiting { thing, does: DoWaiting::Hold { item, by, draft } }).await;
+    starts(folder.path());
+    w.until("a shorter memory", |w| w.thing(thing).fill.is_some_and(|it| it.shortened == 1) && !w.busy(thing)).await;
+    let (last, act) = say_now(thing, "last");
+    w.ok(act).await;
+    w.wait(100).await;
+    assert_eq!(w.sent(last), Some(Sent::Waiting));
+    w.ok(Act::Waiting { thing, does: DoWaiting::LetGo { item, by } }).await;
+    w.until("all of them are read", |w| !w.busy(thing) && w.sent(last) == Some(Sent::Taken)).await;
+    assert_eq!((w.words(thing), w.ends(thing).len()), (vec!["before", "one", "And: second", "And: last"], 2));
+}
+
 /// Claude Code calls it failed, and with the stop of a run it is one that was cut off. To the person both read as if it had
 /// run.
 #[tokio::test]

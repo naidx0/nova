@@ -367,8 +367,17 @@ impl Line {
         self.wait(time, |_| None::<()>).map(|_| ())
     }
 
+    /// Writes on the board what belongs into its answer. When that has gone out, what stands there is the next one's.
+    pub fn note(&self, write: impl FnOnce(&mut Board)) {
+        self.shared.note(|board| {
+            if board.run == self.run {
+                write(board);
+            }
+        });
+    }
+
     pub fn say(&self, words: String) {
-        self.shared.note(|b| b.lines.push(words));
+        self.note(|board| board.lines.push(words));
     }
 }
 
@@ -406,5 +415,23 @@ mod tests {
         let one = Pace { from: Some(Instant::now()), spent: Duration::ZERO }.left();
         assert!((110..160).contains(&one.as_millis()), "one step is seen: {one:?}");
         assert_eq!(Pace::default().left(), Duration::ZERO, "nothing moves here");
+    }
+
+    /// Between its last question and its word somebody ends it, and the next program begins. The word would stand in the
+    /// answer of that one.
+    #[test]
+    fn a_program_that_is_over_says_nothing_more() {
+        let shared = Arc::new(Shared::new(LentId(crate::Uuid::now_v7()), WindowId(1), Arc::new(|_, _| {})));
+        let line = |run| Line { shared: shared.clone(), run };
+        let (first, second) = (line(1), line(2));
+        shared.note(|b| b.run = 1);
+        assert!(first.go().is_ok());
+        assert!(shared.finish(1, End::Taken, ""));
+        first.say("pressed".into());
+        assert_eq!(shared.board().lines, Vec::<String>::new(), "nothing after its answer");
+        shared.note(|b| b.run = 2);
+        first.say("pressed".into());
+        second.say("mine".into());
+        assert_eq!(shared.board().lines, ["mine"], "nothing in that of the next one");
     }
 }
