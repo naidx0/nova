@@ -14,7 +14,7 @@ FILE=Nova-mac.zip
 fail() { printf 'Nova: %s\n' "$*" >&2; exit 1; }
 id_of() { /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null || true; }
 
-[ "$(uname -s)" = Darwin ] || fail "This is for a Mac. On Windows, in PowerShell: irm $FROM/install.ps1 | iex"
+[ "$(uname -s)" = Darwin ] || fail "This is for a Mac. On Windows, in PowerShell: irm $FROM/install.ps1 | iex. On a Linux server: curl -fsSL $FROM/install-server.sh | sh"
 # A translated shell calls itself x86_64, so the hardware is asked.
 [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || fail "Nova needs a Mac with Apple silicon (M1 or later)."
 [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 13 ] || fail "Nova needs macOS 13 or later."

@@ -13,19 +13,19 @@ fn asked() -> Value {
     json!({"id": "c1", "body": FIRST, "createdAt": ago(3), "author": {"name": "Ada"}})
 }
 
-fn says(decision: DecisionId, text: &str) -> Act {
+pub(super) fn says(decision: DecisionId, text: &str) -> Act {
     Act::Control(DoControl::Reply { decision, text: text.into() })
 }
 
-async fn may(w: &mut Window, id: ServerId, may: May) {
+pub(super) async fn may(w: &mut Window, id: ServerId, may: May) {
     w.ok(Act::Server(DoServer::May { id, may })).await;
 }
 
-fn one<'a>(w: &'a Window, about: &str) -> &'a Decision {
+pub(super) fn one<'a>(w: &'a Window, about: &str) -> &'a Decision {
     w.decisions.iter().filter(|it| it.title == about).max_by_key(|it| it.made).unwrap()
 }
 
-fn is_answered(w: &Window, about: &str) -> bool {
+pub(super) fn is_answered(w: &Window, about: &str) -> bool {
     matches!(&one(w, about).state, Decided::Handled { how, .. } if how == "You answered it.")
 }
 

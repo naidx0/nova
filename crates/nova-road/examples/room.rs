@@ -60,6 +60,7 @@ fn talk(w: &Window, thing: ThingId, me: &str) -> Vec<(String, String)> {
                     Who::Me => me.into(),
                     Who::Person(by) => by.name.clone(),
                     Who::Agent(_) => "another agent".into(),
+                    Who::Caller(by) => by.name.clone(),
                 };
                 Some((by, it.text.into()))
             }

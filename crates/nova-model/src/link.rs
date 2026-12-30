@@ -103,6 +103,9 @@ pub struct MakeRoom {
     /// Check for idle shells here before leaving. Older engines ignore this and keep waiting.
     #[serde(default)]
     pub idle: bool,
+    /// The person stops Nova here and no other version follows, so it goes at once, whatever program runs.
+    #[serde(default)]
+    pub stops: bool,
 }
 
 /// The answers to `MakeRoom`, each time something is different.
@@ -275,6 +278,8 @@ pub enum Down {
     Plans(Vec<Used>),
     /// What agents on this computer may do. Only to the owner.
     Rights(Rights),
+    /// The door for other programs on this computer, all of it each time. Only to the owner.
+    Door(crate::door::Door),
     /// What goes on for sessions of this host without their turns, all of it each time. Only to the owner.
     Jobs(Vec<Job>),
     /// Of what came in all that waits for a word of the person, all of it each time. What is a question on a card of its

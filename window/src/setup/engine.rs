@@ -90,7 +90,7 @@ async fn talk(folder: &Path, program: &Path, sure: &Notify, show: &impl Fn(Optio
     let Ok(stream) = road.dial().await else { return false };
     let (mut ear, line, send) = nova_link::open(stream);
     let ask = |now, idle| {
-        let it = MakeRoom { program: program.display().to_string(), now, idle };
+        let it = MakeRoom { program: program.display().to_string(), now, idle, stops: false };
         Out::words(&it).into_iter().for_each(|out| line.send(out));
     };
     let hear = async {

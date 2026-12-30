@@ -19,6 +19,7 @@ mod pane;
 mod rest;
 #[path = "../signing.rs"]
 mod signs;
+mod still;
 mod tools;
 mod view;
 mod whose;
