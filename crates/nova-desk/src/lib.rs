@@ -1030,6 +1030,8 @@ impl Desk {
                     self.show(Show::Box(thing));
                 }
                 self.came_back(back);
+                // A helper that failed counts since the last wish of the person, which is in there.
+                self.stale |= (said || anew) && self.rows.kin(thing).next().is_some();
                 if said {
                     // What waits for a helper stands on the page of that one too.
                     let its: Vec<_> =
