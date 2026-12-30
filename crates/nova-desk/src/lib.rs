@@ -142,6 +142,8 @@ use uuid::Uuid;
 /// The road to the computer that the person sits at.
 pub const HERE: &str = "here";
 const PAGE: u32 = 100;
+/// How many a page has on the way to something far back. An engine never gives more at once, whatever its version.
+const FAR: u32 = 500;
 /// From so many who help on they are a swarm: one sees how far it is, and not what each of them does.
 pub const SWARM: usize = 13;
 
@@ -598,8 +600,8 @@ pub struct Desk {
     /// What Find looks for, and what it has.
     finds: String,
     hits: Vec<find::Place>,
-    /// The item of a thread that the person wants to see.
-    seek: Option<(ThingId, find::Seek)>,
+    /// The item of a thread that the person wants to see, and how many are asked for next on the way there.
+    seek: Option<(ThingId, find::Seek, u32)>,
     /// Threads whose turn the person stopped, the last end there was then, when, and whether the host heard Stop.
     stopped: HashMap<ThingId, (Option<ItemId>, Ms, bool)>,
     /// The computer did not take the person's answer to this question, and which one is open in its place: mostly the same.
@@ -3360,12 +3362,18 @@ impl Desk {
 
     /// The person is near the first row.
     pub fn scrolled_up(&mut self, thing: ThingId) {
-        let Some(h) = self.host_of(thing.0).filter(|h| self.hosts[*h].reach == Reach::Here) else { return };
+        self.ask_older(thing, PAGE);
+    }
+
+    /// False: it was not asked, because its computer is away or an answer is still on its way.
+    fn ask_older(&mut self, thing: ThingId, count: u32) -> bool {
+        let Some(h) = self.host_of(thing.0).filter(|h| self.hosts[*h].reach == Reach::Here) else { return false };
         let ready = |c: &Chat| c.thing == thing && c.loaded() && c.older() && !c.paging;
-        let Some(at) = self.chats.iter().position(ready) else { return };
+        let Some(at) = self.chats.iter().position(ready) else { return false };
         let before = self.chats[at].from();
         self.chats[at].paging = true;
-        self.ask(h, Asked::Older(thing), Get::Older { thing, before, count: PAGE });
+        self.ask(h, Asked::Older(thing), Get::Older { thing, before, count });
+        true
     }
 
     /// How wide the person made the list at the left.
