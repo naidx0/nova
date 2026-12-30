@@ -1988,22 +1988,48 @@ fn scheme(path: &str) -> bool {
 
 /// Whether what comes next stands in an example of code, where nothing is a link.
 fn in_code(before: &str) -> bool {
-    #[cfg(test)]
-    tests::READ.set(tests::READ.get() + before.len());
-    let fences = before
-        .lines()
-        .filter(|line| line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~"))
-        .count();
-    let line = before.rsplit('\n').next().unwrap_or("");
-    let mut open = 0;
-    for ticks in line.split(|c| c != '`').filter(|s| !s.is_empty()) {
-        if open == 0 {
-            open = ticks.len()
-        } else if open == ticks.len() {
-            open = 0
-        }
+    Examples::new(before).has(before.len())
+}
+
+/// The same for places of a text that come one after the other, so that no letter is read twice.
+struct Examples<'a> {
+    text: &'a str,
+    /// Read up to here, and where the line of that begins.
+    read: usize,
+    line: usize,
+    /// The lines before are within a fence.
+    fenced: bool,
+    /// So many ticks opened an example in this line.
+    open: usize,
+}
+
+impl<'a> Examples<'a> {
+    fn new(text: &'a str) -> Self {
+        Self { text, read: 0, line: 0, fenced: false, open: 0 }
     }
-    fences % 2 == 1 || open != 0
+
+    /// Never for a place before the last one, or between two ticks.
+    fn has(&mut self, at: usize) -> bool {
+        #[cfg(test)]
+        tests::READ.set(tests::READ.get() + at - self.read);
+        for (end, _) in self.text[self.read..at].match_indices('\n') {
+            self.fenced ^= fence(&self.text[self.line..self.read + end]);
+            (self.line, self.open) = (self.read + end + 1, 0);
+        }
+        for ticks in self.text[self.read.max(self.line)..at].split(|c| c != '`').filter(|s| !s.is_empty()) {
+            if self.open == 0 {
+                self.open = ticks.len()
+            } else if self.open == ticks.len() {
+                self.open = 0
+            }
+        }
+        self.read = at;
+        self.fenced ^ fence(&self.text[self.line..at]) || self.open != 0
+    }
+}
+
+fn fence(line: &str) -> bool {
+    line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~")
 }
 
 /// An agent names a helper by six letters, `d26ac5`, which say nothing to a person. `who` says how that one is called and which
@@ -2134,7 +2160,7 @@ pub fn short_address(url: &str) -> Option<String> {
 
 /// Protect spaces and quotes in file destinations before Markdown reads them. A drive needs a file URL.
 pub fn drives(text: &str) -> Cow<'_, str> {
-    let (mut out, mut done) = (String::new(), 0);
+    let (mut out, mut done, mut examples) = (String::new(), 0, Examples::new(text));
     for (at, _) in text.match_indices("](") {
         let pointed = text[at + 2..].starts_with('<');
         let begin = at + 2 + usize::from(pointed);
@@ -2149,7 +2175,7 @@ pub fn drives(text: &str) -> Cow<'_, str> {
             continue;
         }
         let path = encode(path, " \"");
-        if !windows && !is_file(&path) || in_code(&text[..at]) {
+        if !windows && !is_file(&path) || examples.has(at) {
             continue;
         }
         out += &text[done..begin];
