@@ -9,7 +9,8 @@
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -30,6 +31,8 @@ use crate::{Room, Still};
 const GAP: usize = 2;
 /// So many pictures and films are kept, for the same signs come again and again.
 const KEEPS: usize = 48;
+/// Three refreshes of a screen with 60 a second.
+const AT_MOST: Duration = Duration::from_millis(50);
 /// Into so many parts a way is cut that begins slowly, goes fast and ends slowly. Then it is off by a thousandth of a dot.
 const PARTS: usize = 16;
 
@@ -68,6 +71,22 @@ type One = Arc<Mutex<()>>;
 
 /// What is done in the moment in which a picture goes out.
 pub type Does = Box<dyn FnOnce() + Send>;
+
+/// Until the system has what was told to it. Without that the picture that lacks a sign can be seen a refresh before the sign
+/// is. With its screen off the system takes nothing, and who shows the pictures has to go on.
+fn until_seen(given: Given) {
+    let (says, hears) = mpsc::channel();
+    let waits = move || {
+        let given = given;
+        // SAFETY: only waits.
+        let _ = unsafe { given.device.WaitForCommitCompletion() };
+        // Nobody may listen any more.
+        let _ = says.send(());
+    };
+    if std::thread::Builder::new().name("nova-seen".into()).spawn(waits).is_ok() {
+        let _ = hears.recv_timeout(AT_MOST);
+    }
+}
 
 impl Over {
     /// `window`: one of ours. `gpu`: what draws it. None where the system cannot do it.
@@ -124,9 +143,7 @@ impl Over {
                     let done = does(&given);
                     drop(alone);
                     if waits && done.is_ok() {
-                        // Without it the picture that lacks them can be seen a refresh before they are.
-                        // SAFETY: only waits, for a refresh at most.
-                        let _ = unsafe { given.device.WaitForCommitCompletion() };
+                        until_seen(given);
                     }
                 }) as Does
             })
