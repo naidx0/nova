@@ -1666,7 +1666,9 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
     let id = row(&mut phone)["id"].clone();
     phone.press(json!({"action":"unfold","thread":thread,"row":id}));
     let row = row(&mut phone);
-    assert_eq!(row["out"], "Yes, up.\n\nNot found", "{row}");
+    // Each with who says it, as on the desk.
+    let gone = "a session that is gone";
+    assert_eq!(row["out"], format!("{gone}\nYes, up.\n\n{gone}\nNot found"), "{row}");
 }
 
 /// A message that comes in the middle of steps parts them on the phone no more than on the desk: while it works, when the turn

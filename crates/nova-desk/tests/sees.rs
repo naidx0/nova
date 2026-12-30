@@ -2004,6 +2004,84 @@ fn what_a_helper_that_failed_says_stands_beside_the_step_that_failed() {
     assert_eq!((at("Till: "), at("Ran the tests 2 failed")), (1, 1), "{sees:?}");
 }
 
+/// Opened, an answer says all that came back: why there is no more of it, and which files it changed. What the engine adds for
+/// the agent alone is said by none of them.
+#[test]
+fn an_answer_that_is_opened_says_how_it_ended_and_nothing_that_is_for_the_agent() {
+    let copies = "What they changed lies in their copies. The tool say with take: true, to: all brings all of it into the project.";
+    for (came, says) in [
+        ("is done. It says:\n\nIn cart.ts.", "In cart.ts."),
+        ("went wrong: No room left. It says:\n\nHalf of it.", "went wrong: No room left. It says:\n\nHalf of it."),
+        ("is done. It said nothing.\nFiles: cart.ts", "is done. It said nothing.\nFiles: cart.ts"),
+        (
+            "is done. The first part of what it says (read has the rest):\n\nOne",
+            "is done. The first part of what it says (read has the rest):\n\nOne",
+        ),
+        ("was stopped by the person. It says:\n\nI look.", "was stopped by the person. It says:\n\nI look."),
+    ] {
+        let mut w = Works::new();
+        let (till, prices) = (w.0.thread(0, "Till"), w.0.thread(0, "Prices"));
+        w.0.app.desk.go(View::Thing(w.1));
+        w.0.act();
+        let answers = [prices, till].map(|from| nova_model::Answered {
+            to: ItemId::new(),
+            from,
+            last: None,
+            why: Some(Why::Done),
+            line: "Done".into(),
+        });
+        let [one, two] = [prices, till].map(|it| tools::short(it.0));
+        let text = format!("{one} \"Prices\" {came}\n\n{two} \"Till\" {came}\n\n{copies}");
+        let mut body = letter(w.1, &text, Sent::Taken);
+        let Body::Said(said) = &mut body else { unreachable!() };
+        said.answers = answers.into();
+        w.add(body);
+        w.press(0);
+        let rows = w.0.rows(w.1);
+        let Is::Passed { all, open: true } = &rows[0] else { panic!("{rows:?}") };
+        let whole: Vec<_> = all.iter().flat_map(|it| &it.all).map(|it| it.1).collect();
+        assert_eq!(whole, [says, says]);
+    }
+}
+
+/// Mostly an answer comes when the turn that asked is over, and begins the next one. The question waits no more then.
+#[test]
+fn a_question_that_was_answered_in_a_later_turn_does_not_say_that_it_waits() {
+    let mut w = Works::new();
+    let till = w.0.thread(0, "Till");
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.act();
+    let ids = [ItemId::new(), ItemId::new()];
+    for id in ids {
+        let mut body = asked(till, "Where does it round?", None);
+        let Body::Did(did) = &mut body else { unreachable!() };
+        did.said = Some(nova_model::Sending { id, line: "Where does it round?".into(), waits: true });
+        w.add(body);
+    }
+    w.says("I wait for it.");
+    w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+    let waits = |w: &Works| {
+        let of = |it: Is| if let Is::Passed { all, .. } = it { Some(all[0].waits.is_some()) } else { None };
+        w.0.rows(w.1).into_iter().find_map(of).unwrap()
+    };
+    let version = |w: &Works| {
+        let desk = &w.0.app.desk;
+        (0..).map(|at| desk.row(w.1, at).unwrap()).find(|it| matches!(it.is, Is::Passed { .. })).unwrap().version
+    };
+    assert!(waits(&w));
+    w.2 = Some(RunId(w.0.all[0].id()));
+    for (to, still) in ids.into_iter().zip([true, false]) {
+        let was = version(&w);
+        let mut body =
+            letter(w.1, &format!("{} \"Till\" is done. It says:\n\nHere.", tools::short(till.0)), Sent::Taken);
+        let Body::Said(said) = &mut body else { unreachable!() };
+        let (why, line) = (Some(Why::Done), "Here.".into());
+        said.answers = vec![nova_model::Answered { to, from: till, last: None, why, line }];
+        w.add(body);
+        assert_eq!((waits(&w), version(&w) != was), (still, true), "and the window draws it again");
+    }
+}
+
 /// The words of a search are for a person. A pattern of signs stands under the line.
 #[test]
 fn no_pattern_of_a_search_stands_in_a_line() {
