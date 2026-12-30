@@ -10,7 +10,7 @@ use stencil_ui::{Document, Event, Key, NodeId, ui};
 
 use super::connect;
 use super::row::{self, Entry, WORDS, just};
-use super::{Page, answers, change};
+use super::{Page, answers, beside, change};
 use crate::clock;
 use crate::float::Under;
 use crate::marks;
@@ -205,6 +205,8 @@ fn goes(nova: &mut Nova, does: &Press, press: impl FnOnce(&mut Through, &mut Des
     answers(nova, press);
     if matches!(does, Press::Write(_)) {
         nova.focus_on(WORDS, None);
+    } else {
+        nova.later(beside::keeps_keys);
     }
 }
 
@@ -309,6 +311,7 @@ fn others(nova: &mut Nova, under: String, all: &[Button]) {
 /// Escape: what is being written goes, and nothing has changed.
 fn leave(nova: &mut Nova) {
     change(nova, |page, _| page.through.shut());
+    nova.later(beside::keeps_keys);
 }
 
 /// An answer, as large as what it answers. The likely one is lighter, and its number is white.

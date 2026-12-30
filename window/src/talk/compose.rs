@@ -11,6 +11,7 @@ use stencil_window::system::OpenDialog;
 use super::ask::{self, Asked};
 use super::crew::{self, Crew};
 use super::{given, goal, going::Going, helps, names, prints, sees, swap, voice, waits};
+use crate::control::beside;
 use crate::float::Under;
 use crate::keys::here;
 use crate::left::change::guest;
@@ -372,7 +373,10 @@ pub(super) fn leads(nova: &Nova, thing: ThingId) -> Option<Leads> {
 /// One line without a ground: what it does this moment, the step of the plan it is at, and at the right end a sign for who
 /// helps, for pages and for commands that run on. Nothing to say: nothing there.
 fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &Asked) -> NodeId {
-    if asked.open() || plans::stands(nova, thing).is_some() {
+    // The Inbox, unless something else was opened in the same place meanwhile.
+    let inbox = beside::is_over(nova, thing) && !nova.is_open_in_box(thing);
+    let asks = asked.open() || plans::stands(nova, thing).is_some();
+    if asks && !inbox {
         // What stands there says enough of its own, but not what a second Escape does.
         return ui!(retain doc, at =>
             <div class="box-above">
@@ -435,7 +439,9 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         || goal.is_some()
         || crew.is_some()
         || !going.is_empty();
-    let watched = crew.as_ref().filter(|_| crew::shown(nova, thing));
+    // What asks stands under the Inbox, and says enough of its own.
+    let there = if asks { nova.desk.asks_stop(thing) } else { there };
+    let watched = crew.as_ref().filter(|_| crew::shown(nova, thing) && !inbox);
     // While it only waits for who helps the line is about them, and their sign does not say it a second time.
     let helps = crew
         .as_ref()
@@ -447,13 +453,16 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let held = doc.focused().filter(|it| doc.get_element_by_id(&crew::switch(thing)) == Some(*it));
     let row = ui!(retain doc, at =>
         <div class="box-above" on:pointerenter={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, None)} on:pointerleave={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, Some(false))}>
-            if there {
-                <div class="over-view glass" class:open={watched.is_some() || nova.is_open_in_box(thing)}>
+            if there || inbox {
+                <div class="over-view glass" class:over-alone={!there} class:open={inbox || watched.is_some() || nova.is_open_in_box(thing)}>
                     <div class="over-in">
                         for it in watched.into_iter(), key = 0 { <div class="over-crew" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| it.glass(doc, at, nova, thing)}</div> }
+                        for _ in inbox.then_some(()), key = 1 { <div id={beside::host(thing)} class="over-crew over-inbox" exit={ExitTransition::class("bye")}></div> }
                         <div class="over-slot"></div>
                     </div>
                 </div>
+            }
+            if there {
                 <div class="talk-now" class:only-signs={nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none() && leads.is_none()}>
                     if let Some((says, since)) = &away {
                         <div class="talk-does talk-gone" role="status">{|doc: &mut Document, at| signs::still(doc, at)}<span class="talk-since">{|doc: &mut Document, at| clock::short(doc, at, *since)}</span><span class="fades">{says}</span></div>

@@ -120,8 +120,8 @@ pub fn ours(chord: Chord) -> bool {
     if chord.key == ESCAPE {
         return LARGE.load(Relaxed);
     }
-    // Sites print, save and make letters bold in their own way. The engine of Windows does both by itself, and on a Mac the key comes back.
-    let sites = matches!(chord, Chord { key: 0x42 | 0x50 | 0x53, ctrl: true, shift: false, alt: false });
+    // Sites print, save and make letters bold or slanted in their own way. The engine of Windows does both by itself, and on a Mac the key comes back.
+    let sites = matches!(chord, Chord { key: 0x42 | 0x49 | 0x50 | 0x53, ctrl: true, shift: false, alt: false });
     turns(chord).is_some()
         || !sites && typed(chord).is_some_and(|(key, mods)| does(key, mods).is_some() || command(key, mods).is_some())
 }

@@ -88,6 +88,7 @@ pub fn view(nova: &Nova, view: View) -> Icon {
         View::Changes(_) => Icon::Diff,
         View::Plan(_) => Icon::Goal,
         View::Helpers(_) => Icon::Users,
+        View::Inbox(_) => Icon::Inbox,
         View::Windows(_) => Icon::Monitor,
         View::Allow(_) => Icon::Globe,
         view => of(nova, view.thing()),
