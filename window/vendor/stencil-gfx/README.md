@@ -16,6 +16,7 @@ it can go to a newer kit, or to them.
   What that one lacks is drawn, for a copy makes the driver hold memory for copies. So what it draws into is BGRA there
   (`TARGET_FORMAT`). What a node of others renders stays RGBA (`RENDER_FORMAT` in `node.rs`), for `stencil-model` knows no other.
 - What draws with more than one sample for a point is not built ahead for a program that never does (`never_msaa` in `lib.rs`).
+- The textures for letters grow with them on Direct3D 11 too, where they had their full size from the first letter on (`Sheet::new` in `atlas.rs`).
 
 Its unit tests run with `cargo test --lib --features custom-gpu` in this folder, and on GitHub with
 `Test: windows:kit:test(name)`; without that feature the nodes of others are

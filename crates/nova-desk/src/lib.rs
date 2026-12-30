@@ -899,6 +899,18 @@ impl Desk {
         self.hosts[h].reach = Reach::Coming;
         self.tells_apart();
         self.unlinked(h);
+        // What still has to arrive there can change what it says of its agents, and goes first.
+        let owes = self.slips.values().any(|s| s.h == h && s.acts.iter().any(|it| !it.done));
+        if self.answers(h) && !owes {
+            self.ask(h, Asked::Agents, Get::Agents);
+        }
+    }
+
+    /// It can be asked. The engine of this computer also before it greets: the window hears of that only with its first
+    /// picture, and the link holds the question until then. Another computer could be off for days.
+    fn answers(&self, h: usize) -> bool {
+        let it = &self.hosts[h];
+        it.reach == Reach::Here || it.reach == Reach::Coming && it.id.is_some() && it.road.as_deref() == Some(HERE)
     }
 
     /// This link no longer holds anything for this computer. A new one will take the unanswered work.
@@ -1193,7 +1205,9 @@ impl Desk {
         self.chats.iter_mut().filter(mine).filter(|c| c.open && c.asked == 0).for_each(|c| c.asked = fence);
         if !watching {
             (self.hosts[h].waits, self.hosts[h].late, self.hosts[h].silent) = (self.now, false, (0, 0));
-            self.ask(h, Asked::Agents, Get::Agents);
+            if !self.asked.values().any(|(at, asked)| *at == h && matches!(asked, Asked::Agents)) {
+                self.ask(h, Asked::Agents, Get::Agents);
+            }
         }
         self.reached(h);
     }
@@ -3846,7 +3860,7 @@ impl Desk {
                 self.chats.len() - 1
             });
             let chat = &self.chats[i];
-            let open = here && !chat.open && chat.trouble.is_none();
+            let open = self.answers(h) && !chat.open && chat.trouble.is_none();
             let new = !chat.loaded();
             if open {
                 self.open_chat(h, thing);
