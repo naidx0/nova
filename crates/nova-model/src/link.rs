@@ -945,6 +945,21 @@ pub struct ModelInfo {
 pub const DEFAULT: &str = "default";
 
 impl ModelInfo {
+    /// The name that its maker gave it, without the road in front and without a remark in brackets. Nothing: only a name with a
+    /// number in it says which one it is, and "auto" or "default" is another one in each program.
+    pub fn own_name(&self) -> Option<&str> {
+        let it = self.is.as_deref().unwrap_or(&self.id);
+        let it = it.split_once('[').map_or(it, |it| it.0);
+        let it = it.rsplit('/').next().unwrap_or(it);
+        Some(it).filter(|it| it.contains(|c: char| c.is_ascii_digit()))
+    }
+
+    /// "1m" of "opus[1m]": what its program says of the room it has for a talk.
+    pub fn remark(&self) -> &str {
+        let mut names = self.is.iter().chain([&self.id]);
+        names.find_map(|it| it.split_once('[')).map_or("", |it| it.1.trim_end_matches(']'))
+    }
+
     /// The one with this id. Where the first is what the program takes by itself (`Can::own_first`), that is the default when
     /// it has no line of its own.
     pub fn listed<'a>(all: &'a [Self], own_first: bool, id: &str) -> Option<&'a Self> {

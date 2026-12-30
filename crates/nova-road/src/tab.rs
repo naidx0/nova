@@ -44,64 +44,191 @@ thread_local! {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
     New,
-    Open { thread: ThingId },
-    Fold { group: Option<String> },
-    More { folders: bool },
-    Pin { thread: ThingId, pinned: bool },
-    Rename { thread: ThingId, was: String, name: String },
-    Group { thread: ThingId, was: Option<String>, group: Option<String>, create: Option<bool> },
-    Settle { thread: ThingId, settled: bool },
+    Open {
+        thread: ThingId,
+    },
+    Fold {
+        group: Option<String>,
+    },
+    More {
+        folders: bool,
+    },
+    Pin {
+        thread: ThingId,
+        pinned: bool,
+    },
+    Rename {
+        thread: ThingId,
+        was: String,
+        name: String,
+    },
+    Group {
+        thread: ThingId,
+        was: Option<String>,
+        group: Option<String>,
+        create: Option<bool>,
+    },
+    Settle {
+        thread: ThingId,
+        settled: bool,
+    },
     // With what the person changed, as the page had it.
-    Edit { thread: ThingId, text: String, was: Option<String> },
-    Recover { thread: ThingId, text: String },
+    Edit {
+        thread: ThingId,
+        text: String,
+        was: Option<String>,
+    },
+    Recover {
+        thread: ThingId,
+        text: String,
+    },
     // What to do with words from another device, and which of their versions stood on the screen.
-    Draft { thread: ThingId, draft: DraftId, rev: String, with: With },
+    Draft {
+        thread: ThingId,
+        draft: DraftId,
+        rev: String,
+        with: With,
+    },
     // With the words that stood in the box. Another device can have changed them since, and nobody may send, least of all
     // to a guest, what they never saw.
     // `ask`: the question that they answer.
-    Send { thread: ThingId, text: String, ask: Option<AskId> },
-    Steer { thread: ThingId, text: String },
-    Choose { thread: ThingId, ask: AskId, index: u32 },
+    Send {
+        thread: ThingId,
+        text: String,
+        ask: Option<AskId>,
+    },
+    Steer {
+        thread: ThingId,
+        text: String,
+    },
+    Choose {
+        thread: ThingId,
+        ask: AskId,
+        index: u32,
+    },
     // Several of the answers at once.
-    Picks { thread: ThingId, ask: AskId, picks: Vec<u32> },
-    Stop { thread: ThingId },
+    Picks {
+        thread: ThingId,
+        ask: AskId,
+        picks: Vec<u32>,
+    },
+    Stop {
+        thread: ThingId,
+    },
     // One of the rows behind `@`, by its place and its name, for the words with which it was seen.
-    Put { thread: ThingId, text: String, n: usize, name: String },
+    Put {
+        thread: ThingId,
+        text: String,
+        n: usize,
+        name: String,
+    },
     // One of the presses that `Plan` offers. It names what was read, so it never does something else.
-    Plan { act: DoPlan },
-    Older { thread: ThingId },
+    Plan {
+        act: DoPlan,
+    },
+    Older {
+        thread: ThingId,
+    },
     // What a step did, or what a turn did before its last words.
-    Unfold { thread: ThingId, row: String },
+    Unfold {
+        thread: ThingId,
+        row: String,
+    },
     // A message that did not go, or not yet: once more, or back.
-    Again { thread: ThingId, item: ItemId },
-    TakeBack { thread: ThingId, item: ItemId },
+    Again {
+        thread: ThingId,
+        item: ItemId,
+    },
+    TakeBack {
+        thread: ThingId,
+        item: ItemId,
+    },
     // One that waits goes before all that runs.
-    Now { thread: ThingId, item: ItemId },
+    Now {
+        thread: ThingId,
+        item: ItemId,
+    },
     // Who answers: the list opens, and what is pressed in it.
-    Models { thread: ThingId },
-    OlderModels { group: usize },
-    Model { n: usize, name: String },
-    Effort { step: usize },
+    Models {
+        thread: ThingId,
+    },
+    OlderModels {
+        group: usize,
+    },
+    // `last`: from the line of those used last, with the effort that it had.
+    Model {
+        n: usize,
+        name: String,
+        #[serde(default)]
+        last: bool,
+    },
+    Effort {
+        step: usize,
+    },
     // New chats begin with the one that is chosen in the open list.
     ForNew,
     // Where a new thread works, and on which computer.
-    Project { thread: ThingId, project: WorkspaceId },
-    Computer { thread: ThingId, n: usize, name: String },
+    Project {
+        thread: ThingId,
+        project: WorkspaceId,
+    },
+    Computer {
+        thread: ThingId,
+        n: usize,
+        name: String,
+    },
     // A command that runs on behind, or a helper within the program.
-    StopCall { thread: ThingId, call: ItemId },
+    StopCall {
+        thread: ThingId,
+        call: ItemId,
+    },
     // The commands of which one sees what they print.
-    Prints { thread: ThingId, calls: Vec<ItemId> },
+    Prints {
+        thread: ThingId,
+        calls: Vec<ItemId>,
+    },
     // A helper that failed or was stopped is to go on, or its session goes on without it.
-    GoesOn { thread: ThingId, helper: ThingId, without: bool },
+    GoesOn {
+        thread: ThingId,
+        helper: ThingId,
+        without: bool,
+    },
     // What agents said to each other: to where one of it stands, and what was said before.
-    Letter { thread: ThingId, id: ItemId, answer: bool },
-    OlderLetters { thread: ThingId },
-    Read { thread: ThingId, item: ItemId, request: u32 },
-    Look { thread: ThingId, file: String, request: u32 },
-    Name { thread: ThingId, was: String, name: String },
-    Leave { thread: ThingId, discard: bool },
-    Routine { text: String },
-    Pause { routine: RoutineId, revision: String, paused: bool },
+    Letter {
+        thread: ThingId,
+        id: ItemId,
+        answer: bool,
+    },
+    OlderLetters {
+        thread: ThingId,
+    },
+    Read {
+        thread: ThingId,
+        item: ItemId,
+        request: u32,
+    },
+    Look {
+        thread: ThingId,
+        file: String,
+        request: u32,
+    },
+    Name {
+        thread: ThingId,
+        was: String,
+        name: String,
+    },
+    Leave {
+        thread: ThingId,
+        discard: bool,
+    },
+    Routine {
+        text: String,
+    },
+    Pause {
+        routine: RoutineId,
+        revision: String,
+        paused: bool,
+    },
 }
 
 fn thread_view(desk: &Desk, id: ThingId) -> Option<View> {
@@ -378,10 +505,14 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
         Action::Now { thread, item } if said(desk, thread, item).is_some_and(|it| it.2) => desk.send_now(thread, item),
         Action::Models { thread } if Some(thread) == current && desk.nova().is_some() => desk.choose_model(thread),
         Action::OlderModels { group } if desk.choosing().is_some() => desk.unfold_models(group),
-        Action::Model { n, name }
+        Action::Model { n, name, last }
             if desk.choosing().is_some_and(|it| it.all.get(n).is_some_and(|it| it.name == name)) =>
         {
-            desk.take_model(n);
+            if last {
+                desk.take_last(n)
+            } else {
+                desk.take_model(n)
+            }
         }
         Action::Effort { step } if desk.choosing().is_some_and(|it| step < it.efforts().len()) => {
             desk.take_effort(step)
@@ -866,21 +997,43 @@ fn at_work(desk: &Desk, id: ThingId) -> Option<(nova_model::Ms, String, &'static
 /// The models, as far as the list of them is open.
 fn choosing(desk: &Desk) -> Option<Value> {
     let it = desk.choosing().filter(|it| desk.front().thing() == Some(it.thing))?;
-    let row = |row| match row {
-        InList::Head(group) => json!({"head":it.head(group)}),
-        InList::Computer(at) => json!({"head":it.computer(at)}),
-        // The page opens it as it does a line of older ones.
-        InList::Provider(n) if it.providers[n].usable => {
-            json!({"group":it.group_of_provider(n), "more":it.providers[n].named(), "open":it.is_open(n)})
-        }
-        InList::Provider(n) => json!({"head":format!("{}, {}", it.providers[n].label, it.providers[n].says)}),
-        InList::Last(n) => json!({"n":n, "name":it.all[n].name, "title":it.title_alone(n), "on":it.chosen == Some(n)}),
-        InList::Model(n) => json!({"n":n, "name":it.all[n].name, "title":it.title(n), "on":it.chosen == Some(n)}),
-        InList::More(group) => json!({"group":group, "more":it.more(group), "open":it.is_unfolded(group)}),
+    let alike = it.alike();
+    let row = |row| {
+        Some(match row {
+            InList::Head(group) => json!({"head":it.head(group)}),
+            // The page opens it as it does a line of older ones.
+            InList::Provider(n) if it.providers[n].usable => {
+                json!({"group":it.group_of_provider(n), "more":it.providers[n].named(), "open":it.is_open(n)})
+            }
+            InList::Provider(n) => json!({"head":format!("{}, {}", it.providers[n].label, it.providers[n].says)}),
+            InList::Now => {
+                let now = it.now.as_ref()?;
+                let all = [now.name.as_str(), &now.whose, &now.says];
+                let says: Vec<_> = all.into_iter().filter(|it| !it.is_empty()).collect();
+                json!({"head":format!("Now: {}", says.join(", "))})
+            }
+            InList::Same(n) => {
+                let says = ["The same in ".to_owned() + &it.way(n), it.room_there(n)];
+                let says: Vec<_> = says.into_iter().filter(|it| !it.is_empty()).collect();
+                json!({"n":n, "name":it.all[n].name, "title":says.join(", "), "on":false})
+            }
+            InList::Add | InList::Away(_) | InList::Asleep(_) => return None,
+            InList::Last(n) => {
+                let effort = it
+                    .effort_of_last(n)
+                    .map_or_else(String::new, |step| format!(", {}", words::effort(&it.all[n].efforts[step])));
+                json!({"n":n, "name":it.all[n].name, "last":true, "title":it.title_alone(n) + &effort, "on":it.chosen == Some(n)})
+            }
+            InList::Model(n) => {
+                let title = if alike.contains(&n) { &*it.all[n].name } else { it.title(n) };
+                json!({"n":n, "name":it.all[n].name, "title":title, "on":it.chosen == Some(n)})
+            }
+            InList::More(group) => json!({"group":group, "more":it.more(group), "open":it.is_unfolded(group)}),
+        })
     };
     let efforts: Vec<_> = it.efforts().iter().map(|it| words::effort(it)).collect();
     Some(
-        json!({"asks":it.asks, "rows":it.rows().into_iter().map(row).collect::<Vec<_>>(), "efforts":efforts, "effort":it.effort,
+        json!({"asks":it.asks, "rows":it.rows().into_iter().filter_map(row).collect::<Vec<_>>(), "efforts":efforts, "effort":it.effort,
             "for_new":desk.for_new().map(|_| format!("{} on this phone", words::FOR_NEW))}),
     )
 }
