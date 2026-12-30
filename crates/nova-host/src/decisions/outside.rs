@@ -566,9 +566,20 @@ fn arrived(w: &mut Write, id: Uuid, it: &Going, there: There) -> Result<()> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use nova_model::Server;
+    use crate::{Limits, Options, Within};
+    use nova_link::{Accepted, Door, Ear, Later, Stream};
+    use nova_model::{
+        Act, ActId, Do, DoControl, Down, Get, Got, Outcome, PROTOCOL, RoutineId, RuleId, Server, Up,
+        routines::DoRoutine,
+        servers::{AskServer, DoServer},
+    };
     use nova_store::Store;
     use serde_json::json;
+    use std::{
+        io,
+        sync::atomic::{AtomicUsize, Ordering::Relaxed},
+    };
+    use tokio::{sync::mpsc, time::sleep};
 
     /// Somebody pressed, and went to lunch before the Allow.
     #[test]
@@ -603,5 +614,166 @@ mod tests {
             );
             assert_eq!(card.came.is_empty(), goes, "{}", card.came);
         }
+    }
+
+    /// Has nothing, and counts how often somebody looked.
+    struct Counts(&'static str, AtomicUsize);
+
+    impl Source for Counts {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+
+        /// As good as never while nobody is there.
+        fn every(&self) -> (Duration, Duration) {
+            (Duration::from_millis(20), Duration::from_secs(3600))
+        }
+
+        fn watch(&self, _: &[Rule], _: &mut Value) -> std::result::Result<Seen, Cannot> {
+            self.1.fetch_add(1, Relaxed);
+            Ok(Seen::default())
+        }
+    }
+
+    struct Ways(mpsc::Receiver<Accepted>);
+
+    impl Door for Ways {
+        fn next(&mut self) -> Later<'_, io::Result<Box<dyn Stream>>> {
+            Box::pin(std::future::pending())
+        }
+
+        fn admit(&mut self) -> Later<'_, io::Result<Accepted>> {
+            Box::pin(async { self.0.recv().await.ok_or(io::ErrorKind::NotConnected.into()) })
+        }
+    }
+
+    /// An engine with three of them.
+    struct Here {
+        looks: [Arc<Counts>; 3],
+        door: mpsc::Sender<Accepted>,
+        _engine: Within,
+        _folder: tempfile::TempDir,
+    }
+
+    impl Here {
+        async fn new() -> Self {
+            let (folder, (door, ways)) = (tempfile::tempdir().unwrap(), mpsc::channel(1));
+            let looks = ["github", "linear", "page"].map(|name| Arc::new(Counts(name, AtomicUsize::new(0))));
+            let options = Options {
+                folder: folder.path().into(),
+                name: "Here".into(),
+                agents: vec![],
+                limits: Limits::default(),
+                tools: None,
+                outside: looks.iter().map(|it| it.clone() as Arc<dyn Source>).collect(),
+                keys: None,
+            };
+            let _engine = Within::new(options, Some(Box::new(Ways(ways))));
+            let here = Self { looks, door, _engine, _folder: folder };
+            here.until("the first look", |looks| looks == [1; 3]).await;
+            here
+        }
+
+        fn looks(&self) -> [usize; 3] {
+            self.looks.each_ref().map(|it| it.1.load(Relaxed))
+        }
+
+        async fn until(&self, what: &str, ready: impl Fn([usize; 3]) -> bool) {
+            let ready = async {
+                while !ready(self.looks()) {
+                    sleep(Duration::from_millis(10)).await;
+                }
+            };
+            timeout(Duration::from_secs(20), ready).await.expect(what);
+        }
+
+        /// Until nobody looks at this one any more.
+        async fn rests(&self, at: usize) {
+            let rests = async {
+                let mut was = 0;
+                while self.looks()[at] != was {
+                    was = self.looks()[at];
+                    sleep(Duration::from_millis(200)).await;
+                }
+            };
+            timeout(Duration::from_secs(20), rests).await.expect("it is looked at for nobody");
+        }
+
+        /// Of a program on this computer, or of the device `who`.
+        async fn line(&self, who: Option<&str>) -> Line {
+            let (near, far) = tokio::io::duplex(1 << 16);
+            let (who, active) = (who.map(Into::into), Box::new(|| true));
+            let it = Accepted { stream: Box::new(far), thread: None, who, active };
+            assert!(self.door.send(it).await.is_ok());
+            let (ear, line, send) = nova_link::open(Box::new(near));
+            tokio::spawn(send);
+            let mut it = Line(ear, line);
+            let hello = Up::Hello { protocol: PROTOCOL, window: "one".into() };
+            it.says(hello, |down| matches!(down, Down::Welcome { .. }).then_some(())).await;
+            it
+        }
+    }
+
+    struct Line(Ear, nova_link::Line);
+
+    impl Line {
+        async fn says<T>(&mut self, up: Up, answer: impl Fn(Down) -> Option<T>) -> T {
+            self.1.send(nova_link::Out::words(&up).unwrap());
+            loop {
+                let down = timeout(Duration::from_secs(20), self.0.next()).await.expect("no answer").unwrap();
+                if let Some(it) = answer(down) {
+                    return it;
+                }
+            }
+        }
+
+        async fn does(&mut self, act: Act) {
+            let done = |down| matches!(down, Down::Done { outcome: Outcome::Ok, .. }).then_some(());
+            self.says(Up::Do(Do { id: ActId::new(), act }), done).await;
+        }
+    }
+
+    /// The program of an agent is on a line as well. Each one that came made everybody look, and then nobody rested.
+    #[tokio::test]
+    async fn it_looks_often_for_a_window_or_a_phone_and_not_because_an_agent_works() {
+        let here = Here::new().await;
+        let agent = here.line(None).await;
+        sleep(Duration::from_millis(200)).await;
+        assert_eq!(here.looks(), [1; 3], "an agent came");
+
+        let mut phone = here.line(Some("phone")).await;
+        phone.says(Up::Watch { since: None }, |down| matches!(down, Down::Rows { .. }).then_some(())).await;
+        here.until("often for a phone", |looks| looks.iter().all(|it| *it > 5)).await;
+        let text = "When a check goes red tell me".into();
+        phone.does(Act::Routine(DoRoutine::Put { id: RoutineId::new(), text, project: None, name: None })).await;
+        // It is gone, and the agent works on. A routine waits for what becomes of that at GitHub.
+        phone.1.end(None);
+        here.rests(1).await;
+        let github = here.looks()[0];
+        here.until("often for the routine", |looks| looks[0] > github + 3).await;
+        agent.1.end(None);
+        here.rests(0).await;
+    }
+
+    /// One service that refused made all the others look again, with each word about itself.
+    #[tokio::test]
+    async fn a_word_about_one_connection_wakes_only_its_own_source() {
+        let here = Here::new().await;
+        let mut line = here.line(None).await;
+        // Nobody answers there.
+        let text = json!({"mcpServers": {"linear": {"url": "http://127.0.0.1:1/mcp"}}}).to_string();
+        let add = Up::Get { id: 1, get: Get::Server(AskServer::Add { text, mail: false }) };
+        let added = |down| if let Down::Got { got: Ok(Got::Added(ids)), .. } = down { Some(ids[0]) } else { None };
+        let id = line.says(add, added).await;
+        here.until("Linear is new", |looks| looks[1] > 1).await;
+        sleep(Duration::from_millis(200)).await;
+        let [github, _, page] = here.looks();
+        assert_eq!((github, page), (1, 1), "nobody said a word about them");
+
+        line.does(Act::Control(DoControl::Rule { id: RuleId::new(), text: "Leave it".into() })).await;
+        here.until("a rule can name a page", |looks| looks[2] > 1).await;
+        assert_eq!(here.looks()[0], 1);
+        line.does(Act::Server(DoServer::Drop { id })).await;
+        here.until("nobody knows whose it was", |looks| looks[0] > 1).await;
     }
 }
