@@ -80,7 +80,9 @@ pub fn shows(nova: &mut Nova, of: ThingId, to: ThingId) {
     let list = d.tab().is_some_and(|it| it.pane_of(View::Helpers(of)).is_some());
     // What Nova has in hand are sessions of their own, and one goes there.
     let nova_has = d.nova() == Some(of);
-    if its && !nova_has && d.in_a_tab().is_none() && (list || !d.has_tab(View::Thing(to))) {
+    // The page of a plan lists its steps itself, so one goes to the page of the one that has a step.
+    let stays = list || !d.has_tab(View::Thing(to)) && d.step_of(to).is_none();
+    if its && !nova_has && d.in_a_tab().is_none() && stays {
         goes(nova, of, to);
     } else {
         nova.act_then_type(|d| d.look_beside(of, to));
