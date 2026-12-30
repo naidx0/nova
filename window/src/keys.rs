@@ -188,7 +188,18 @@ pub fn does(nova: &mut Nova, key: DeskKey) {
     let moved = nova.desk.front() != was;
     // Without room for one more session none begins, and then all stays as it is.
     let empty = matches!(command, Some(Command::New(_))) || moved && matches!(command, Some(Command::Split(_)));
-    if empty || moved && !nova.is_open(reach::NAME) { nova.shut() } else { nova.focus_box() }
+    if empty || moved && !nova.is_open(reach::NAME) {
+        nova.shut()
+    } else if !moved && was.thing().is_some_and(|it| control::beside::is_over(nova, it)) {
+        // The Inbox over the box keeps the keyboard when it has it, as it does at the side.
+        nova.later(|doc, _| {
+            if !control::beside::has_keys(doc) {
+                hand(doc, Nova::focus_box)
+            }
+        });
+    } else {
+        nova.focus_box()
+    }
 }
 
 /// A key as the desk names it, when it is one of those the desk may want. `writes`: a field has the keyboard.

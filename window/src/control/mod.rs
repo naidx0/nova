@@ -783,8 +783,8 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         Some(Key::Enter) if focused.is_some() && focused != set => {
             return false;
         }
-        // One step back at a time, and from its lines it closes.
-        Some(Key::Escape) if small && !here(".small :is(.centre-picked, .mail-reads)") => return false,
+        // One step back at a time, and from its lines it closes. The way back of what was cleared there is no step.
+        Some(Key::Escape) if small && !here(".small :is([data-does=none], .mail-reads)") => return false,
         Some(Key::Escape) if !here(".centre-picked, .inbox.goes-back, .mail-reads") => {
             return false;
         }
