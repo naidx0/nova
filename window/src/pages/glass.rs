@@ -74,6 +74,11 @@ pub fn glass_over_pages(doc: &Document, layers: &[NativeLayer]) -> Vec<Glass> {
         if !is_glass(doc, layer.node) {
             pages.push(room);
         } else if pages.iter().any(|page| meet(*page, room)) {
+            // The enclosing sheet already blurs the web page. The inner glass
+            // still filters the window content drawn over that sheet.
+            if std::iter::successors(doc.parent(layer.node), |it| doc.parent(*it)).any(|it| is_glass(doc, it)) {
+                continue;
+            }
             let dots = |v: f32| f64::from(v * doc.scale);
             all.push(Glass {
                 room: [room.x, room.y, room.w, room.h].map(dots),
