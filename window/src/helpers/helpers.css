@@ -10,6 +10,7 @@
 .helpers-how { flex: none; padding: 0 16px 8px 49px; font: var(--second); color: var(--words3); }
 .helpers-how:empty { padding: 0; }
 .helpers-how p { display: flex; flex-wrap: wrap; gap: 0 14px; margin: 0; }
+.helpers-how p + p { margin-top: 6px; }
 .helpers-how span { max-width: 100%; }
 /* The ring of the keyboard around the first one has its room. */
 .helpers-list { flex: 1; min-height: 0; padding: 8px 6px; }

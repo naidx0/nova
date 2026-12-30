@@ -165,11 +165,16 @@ impl Desk {
 
     /// Its program, the model and the effort.
     fn ran_with(&self, id: ThingId, ran: &Ran) -> String {
-        let agents = self.agents(id).into_iter().flatten();
-        let label = agents.clone().find(|it| it.name == ran.pick.agent).map_or(&*ran.pick.agent, |it| &*it.label);
         let model = ran.model.as_ref().or(ran.pick.model.as_ref()).map(|it| self.model_called(id, it));
         let effort = ran.pick.effort.as_deref().map(words::capital);
-        [Some(label.to_owned()), model, effort].into_iter().flatten().collect::<Vec<_>>().join(", ")
+        [Some(self.agent_that_ran(id, ran)), model, effort].into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+
+    /// By the name that people know, also when it is on no computer that this window sees.
+    fn agent_that_ran(&self, id: ThingId, ran: &Ran) -> String {
+        let agent = of_account(&ran.pick.agent).0;
+        let here = self.agents(id).into_iter().flatten().find(|it| it.name == agent).map(|it| it.label.as_str());
+        here.or_else(|| crate::known::label(agent)).unwrap_or(agent).to_owned()
     }
 
     /// Where there are several, and on a computer that this window knows.
@@ -180,10 +185,8 @@ impl Desk {
     }
 
     fn ran_like(&self, id: ThingId, ran: &Ran, moved: bool, other: bool) -> String {
-        let label =
-            || self.agents(id).into_iter().flatten().find(|it| it.name == ran.pick.agent).map(|it| it.label.clone());
         let model = ran.model.as_ref().or(ran.pick.model.as_ref()).map(|it| self.model_called(id, it));
-        let mut says = model.or_else(label).unwrap_or_else(|| ran.pick.agent.clone());
+        let mut says = model.unwrap_or_else(|| self.agent_that_ran(id, ran));
         if moved {
             says = format!("{says} on {}", self.names_of(&ran.host).0);
         }
