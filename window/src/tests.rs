@@ -629,6 +629,8 @@ impl Screen {
     /// In the menu of the Inbox: this line, or one of those behind it.
     pub fn sifts(&mut self, path: &[&str]) {
         self.press("#filter-by");
+        // It comes with its numbers, and those are the engine's.
+        self.until("the menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
         self.run(300.0);
         for says in path {
             self.picks(says);

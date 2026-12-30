@@ -183,6 +183,8 @@ fn each_part_of_what_came_in_shows_alone() {
     assert_eq!(s.each(".sift"), ["Done"]);
     s.until("it is there", |s| s.each(".mail-one .mail-title").contains(&title));
     s.press("#filter-by");
+    // It comes with its numbers, and those are the engine's.
+    s.until("the menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
     s.run(300.0);
     let menu = s.each(".pop:not(.closing) .mi");
     assert!(menu.iter().all(|it| !it.starts_with("Later")), "nothing was put off: {menu:?}");
@@ -1460,6 +1462,7 @@ fn the_menu_has_only_what_there_is() {
     s.until("the list", |s| s.all(".mail-one").len() == 2);
     let menu = |s: &mut Screen| {
         s.press("#filter-by");
+        s.until("the menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
         s.run(300.0);
         let all = s.all(".pop:not(.closing) .mi");
         let all: Vec<_> = all.into_iter().filter(|it| s.rect(*it)[3] > 0.0).collect();
@@ -2946,6 +2949,7 @@ fn pictures_of_the_filters() {
     s.over_nothing();
     shots(&mut s, "none");
     s.press("#filter-by");
+    s.until("the menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
     s.run(400.0);
     let from = s.all(".pop:not(.closing) .mi")[0];
     s.press_with(from, PointerButton::Primary);
