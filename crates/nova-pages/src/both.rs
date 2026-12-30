@@ -109,6 +109,9 @@ pub enum Timer {
     Seen,
     #[cfg(windows)]
     Ends,
+    /// Whether it is loaded, and the engine did not say so.
+    #[cfg(windows)]
+    There,
     /// Whether it is still to be put away.
     Away,
 }
@@ -963,6 +966,8 @@ impl Inner {
             Timer::Seen => page.rang(),
             #[cfg(windows)]
             Timer::Ends => page.ends(),
+            #[cfg(windows)]
+            Timer::There => page.asks_whether_there(),
             Timer::Away if page.is_persons() => self.goes_if_next(&page),
             Timer::Away => page.put_away(),
         }

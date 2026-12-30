@@ -497,9 +497,15 @@ fn the_likely_answer_of_a_letter_is_read_in_its_field_before_enter_sends_it() {
     let sent = || std::fs::read_to_string(mail.path().join("sent")).unwrap_or_default();
     let whole = "Good morning,\n350 g, as last time.";
     let takes = |s: &mut Screen| {
-        let row = line(s, "300 g");
-        s.over(row);
-        s.run(400.0);
+        // A letter that comes late moves the lines. What has only just come under the pointer opens, and is not answered.
+        let row = loop {
+            let (row, was) = (line(s, "300 g"), s.rect(line(s, "300 g")));
+            s.over(row);
+            s.run(400.0);
+            if s.rect(line(s, "300 g")) == was {
+                break line(s, "300 g");
+            }
+        };
         let answer = s.part(row, ".mail-acts > .act");
         assert_eq!(s.window.ui.text_content(answer), "350 g, as last time.");
         for wide in [860.0, 1440.0] {
