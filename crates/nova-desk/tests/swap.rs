@@ -343,6 +343,11 @@ fn a_switch_that_waits_for_a_tool_says_so_until_that_is_through() {
     assert_eq!(waits(&w), Some((false, false)), "nobody pressed yet");
     w.app.desk.switch_now(w.talk);
     assert_eq!(waits(&w), Some((true, true)));
+    // Its computer kept it.
+    let next = said(Who::Agent(w.talk), TAKES_OVER, of("codex", "sol", "high"), Sent::Waiting);
+    w.all[0].add(w.talk, next);
+    w.rest();
+    assert_eq!(waits(&w), Some((true, true)));
     let done = Item { id: item, ..w.all[0].item(w.talk, None, call(CallState::Done)) };
     w.all[0].write(vec![], vec![done]);
     w.rest();
