@@ -94,10 +94,10 @@ impl Card {
         if self.stage != Stage::Here {
             return;
         }
-        let again = now - self.since < SOON;
+        let again = now - self.since < if self.by_hand { MINUTE } else { SOON };
         self.stage = match self.before + 1 {
             _ if !again => Stage::Opens(1),
-            row if self.before < MOST => Stage::Waits(now + SOON, row),
+            row if self.waits && self.before < MOST => Stage::Waits(now + SOON, row),
             row => Stage::Asks(row),
         };
     }
@@ -107,30 +107,33 @@ impl Card {
         if !there.contains(&me) {
             return None;
         }
-        // The one in front when the card went away does all of it.
-        if *self.asks.get_or_insert(*there.last()?) != me {
-            return None;
-        }
+        self.asks = self.asks.filter(|it| there.contains(it));
         match self.stage {
             Stage::Here | Stage::Ends => return None,
             Stage::Opens(row) => {
                 self.stage = Stage::Ends;
                 return Some(Turn::Opens(row));
             }
+            // The question goes with the window in which it stands.
             Stage::Waits(until, row) if now >= until => {
-                self.stage = Stage::Ends;
-                return Some(Turn::Opens(row));
+                return self.asks.is_none_or(|it| it == me).then(|| {
+                    self.stage = Stage::Ends;
+                    Turn::Opens(row)
+                });
             }
-            Stage::Waits(..) => return None,
-            Stage::Asks(_) => {}
+            Stage::Waits(..) | Stage::Asks(_) => {}
         }
-        (!std::mem::replace(&mut self.told, true)).then_some(Turn::Asks(false))
+        // A window whose card is gone draws no line any more, so the system says it.
+        (self.asks.is_none() && there.last() == Some(&me)).then(|| {
+            self.asks = Some(me);
+            Turn::Asks(matches!(self.stage, Stage::Waits(..)))
+        })
     }
 
     /// Nova opens again because a person wants it, with so many in a row. None when it opens already.
     fn by_hand(&mut self) -> Option<u32> {
         match std::mem::replace(&mut self.stage, Stage::Ends) {
-            Stage::Waits(..) | Stage::Asks(_) => Some(0),
+            Stage::Waits(_, row) | Stage::Asks(row) => Some(row),
             _ => None,
         }
     }
@@ -141,7 +144,9 @@ pub fn turn(nova: &Nova, now: Instant) -> Option<Turn> {
     if !is_gone() {
         return None;
     }
-    over::wakes();
+    if CARD.with_borrow_mut(|it| !std::mem::replace(&mut it.told, true)) {
+        over::wakes();
+    }
     let (me, there) = over::there(nova);
     CARD.with_borrow_mut(|it| it.turn(me, &there, now))
 }
