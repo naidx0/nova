@@ -11,7 +11,10 @@
 //!
 //! What a listed `create_comment` was told stands in `<folder>/comments`, and in the list of comments from then on. A listed
 //! tool that sets a state writes it into `<folder>/states.json`, and every answer about that thing says it from then on.
-//! `behave` knows `refuses` for both, `hangs-up` (it is there, and nobody hears so), `hangs-up-first` (it is not),
+//! `ListIssues`, `PostComment`, `UpdateIssue` and `SuggestIssueProperties` are as strict as those of Linear since December
+//! 2026: they refuse what they do not know, and say of an issue only what they were asked for.
+//! `behave` knows `refuses` for both, `hangs-up` (it is there, and nobody hears so), `gateway` (the same,
+//! and what stands before it says that it gave up), `hangs-up-first` (it is not),
 //! `same-port` (an address that is started again has the one it had; `<folder>/page.html` is what a browser gets there),
 //! `only-says` (it is not, and the answer does not say so) and `hang-write`.
 //!
@@ -83,7 +86,91 @@ fn stand(it: &mut Value, states: &Value, kinds: &Value) {
     one.values_mut().for_each(|it| stand(it, states, kinds));
 }
 
+/// Only what was asked for. A list with a `limit` comes as a page, one without comes as it is.
+fn picked(of: &Value, select: &Value) -> Value {
+    let one = |(name, how): (&String, &Value)| {
+        let has = of.get(name)?;
+        let Some(all) = has.as_array().filter(|_| how.is_object()) else { return Some((name.clone(), has.clone())) };
+        let most = how["limit"].as_u64().map_or(all.len(), |most| most as usize);
+        let items: Vec<_> = all.iter().take(most).map(|it| picked(it, &how["select"])).collect();
+        let page = json!({"offset": 0, "count": items.len(), "totalCount": all.len(), "hasMore": all.len() > most});
+        let paged = how["limit"].is_u64();
+        Some((name.clone(), if paged { json!({"page": page, "items": items}) } else { items.into() }))
+    };
+    Value::Object(select.as_object().into_iter().flatten().filter_map(one).collect())
+}
+
 impl PretendServer {
+    /// The tools of Linear since December 2026. In `answers.json` an issue stands whole, its comments as a plain list.
+    fn linear(&self, name: &str, given: &Value) -> Option<Result<String, String>> {
+        if !["ListIssues", "PostComment", "UpdateIssue", "SuggestIssueProperties"].contains(&name) {
+            return None;
+        }
+        let tool = self.extra().into_iter().find(|it| it["name"] == name)?;
+        let (takes, given_all) = (&tool["inputSchema"]["properties"], given.as_object()?);
+        if let Some(odd) = given_all.keys().find(|key| takes.get(key.as_str()).is_none()) {
+            return Some(Err(format!("Unrecognized key: {odd}")));
+        }
+        let must = tool["inputSchema"]["required"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        if let Some(lacks) = must.into_iter().find(|key| !given_all.contains_key(*key)) {
+            return Some(Err(format!("Required: {lacks}")));
+        }
+        let all: Value = serde_json::from_slice(&fs::read(self.folder.join("answers.json")).ok()?).ok()?;
+        let (mut issues, me) = (all["ListIssues"]["issues"].as_array()?.clone(), &all["GetCurrentUser"]["user"]);
+        let options = all["SuggestIssueProperties"]["options"].as_array().cloned().unwrap_or_default();
+        let is_there = |id: &Value| issues.iter().any(|it| it["id"] == *id);
+        Some(match name {
+            "SuggestIssueProperties" => {
+                let scope = &given["scope"];
+                let fits = given["field"] == "state"
+                    && scope["type"] == "Team"
+                    && issues.iter().any(|it| it["team"]["id"] == scope["id"]);
+                if fits { Ok(all[name].to_string()) } else { Err("Invalid scope".into()) }
+            }
+            "PostComment" => {
+                let target = &given["target"];
+                if target["type"] == "Issue" && is_there(&target["id"]) && given["body"].is_string() {
+                    self.writes(|| self.comment(given))
+                } else {
+                    Err("Entity not found".into())
+                }
+            }
+            "UpdateIssue" => {
+                let state = options.iter().find(|it| it["id"] == given["state"]["id"]);
+                match state.filter(|_| is_there(&given["id"])) {
+                    Some(state) => self.writes(|| self.sets(&json!({"id": given["id"], "state": state["name"]}))),
+                    None => Err("Entity not found".into()),
+                }
+            }
+            _ => {
+                let view = json!({"type": "User", "userId": me["id"], "facet": "assigned"});
+                let limit = given["limit"].as_u64().unwrap_or(25) as usize;
+                if given["view"] != view || limit > 50 {
+                    return Some(Err("Invalid arguments".into()));
+                }
+                let said = fs::read_to_string(self.folder.join("comments")).unwrap_or_default();
+                for one in said.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()) {
+                    let on = issues.iter_mut().find(|it| it["id"] == one["told"]["target"]["id"]);
+                    if let Some(all) = on.and_then(|it| it["comments"].as_array_mut()) {
+                        all.push(json!({"id": one["id"], "body": one["body"], "createdAt": one["createdAt"],
+                            "author": {"id": me["id"], "type": "User", "name": me["name"]}, "isResolved": false, "replies": []}));
+                    }
+                }
+                let kinds = options.iter().map(|it| json!({"name": it["name"], "type": it["stateType"]})).collect();
+                let mut issues = Value::Array(issues);
+                stand(&mut issues, &self.states(), &kinds);
+                let usual = json!({"id": true, "identifier": true, "title": true, "status": true, "updatedAt": true});
+                let select = if given["select"].is_object() { &given["select"] } else { &usual };
+                let from = given["offset"].as_u64().unwrap_or(0) as usize;
+                let issues = issues.as_array().cloned().unwrap_or_default();
+                let page: Vec<_> = issues.iter().skip(from).take(limit).map(|it| picked(it, select)).collect();
+                let more = from + page.len() < issues.len();
+                let about = json!({"offset": from, "count": page.len(), "hasMore": more});
+                Ok(json!({"page": about, "issues": page}).to_string())
+            }
+        })
+    }
+
     fn log(&self, words: &str) {
         let log = OpenOptions::new().create(true).append(true).open(self.folder.join("log"));
         _ = log.and_then(|mut log| writeln!(log, "{words}"));
@@ -210,7 +297,7 @@ impl PretendServer {
         if self.is("only-says") {
             return Ok("This needs another plan.".into());
         }
-        self.cut.set(self.is("hangs-up") || self.is("hangs-up-first"));
+        self.cut.set(["hangs-up", "hangs-up-first", "gateway"].iter().any(|word| self.is(word)));
         if !self.is("hangs-up-first") {
             does().map_err(|e| e.to_string())?;
         }
@@ -244,6 +331,9 @@ impl PretendServer {
     }
 
     fn call(&self, name: &str, given: &Value, key: &str) -> Result<String, String> {
+        if let Some(said) = self.linear(name, given) {
+            return said;
+        }
         if let Some(told) = self.told(name, given) {
             return Ok(told);
         }
@@ -351,9 +441,14 @@ impl PretendServer {
             } else {
                 "HTTP/1.1 202 Yes\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
             };
-            if !self.cut.take() {
-                _ = stream.get_mut().write_all(answer.as_bytes());
-            }
+            let answer = match self.cut.take() {
+                true if self.is("gateway") => {
+                    "HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                }
+                true => continue,
+                false => &answer,
+            };
+            _ = stream.get_mut().write_all(answer.as_bytes());
         }
     }
 }

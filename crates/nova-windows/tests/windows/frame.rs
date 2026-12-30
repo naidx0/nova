@@ -185,23 +185,26 @@ fn the_pointer_glides_to_each_thing() {
     let id = w.windows.lend(it.id()).unwrap();
     let answer = w.start(id, "press('Save'); pause(0.6); type('Notes', 'Two of each'); pause(0.8)");
     let hand = until("the pointer", || small("nova-windows-hand", "hand"));
-    let (mut way, from) = (vec![], Instant::now());
+    // When it was seen there, where that is, and when it was last seen elsewhere: a look can come late, and it went between both.
+    let (mut way, from, mut looked) = (Vec::<(f64, RECT, f64)>::new(), Instant::now(), 0.0);
     while answer.try_recv().is_err() {
+        let looks = from.elapsed().as_secs_f64();
         let at = room(hand);
-        if way.last().is_none_or(|(_, last): &(f64, RECT)| *last != at) {
-            way.push((from.elapsed().as_secs_f64(), at));
+        if way.last().is_none_or(|(_, last, _)| *last != at) {
+            way.push((from.elapsed().as_secs_f64(), at, looked));
         }
+        looked = looks;
         std::thread::sleep(Duration::from_millis(1));
     }
     let form = room(it.hwnd);
-    let there: Vec<_> = way.iter().filter(|(_, at)| at.left > form.left - 200).collect();
+    let there: Vec<_> = way.iter().filter(|(_, at, _)| at.left > form.left - 200).collect();
     let at = |n: usize| (f64::from(there[n].1.left), f64::from(there[n].1.top));
     let ms = |n: usize| (there[n].0 - there[0].0) * 1000.0;
     let all: Vec<_> = (0..there.len()).map(|n| format!("{:.0}:{},{}", ms(n), at(n).0, at(n).1)).collect();
     println!("{}", all.join(" "));
     let (mut longest, mut fastest) = (0.0f64, 0.0f64);
     for n in 1..there.len() {
-        let (step, time) = ((at(n).0 - at(n - 1).0).hypot(at(n).1 - at(n - 1).1), there[n].0 - there[n - 1].0);
+        let (step, time) = ((at(n).0 - at(n - 1).0).hypot(at(n).1 - at(n - 1).1), there[n].0 - there[n - 1].2);
         longest = longest.max(step);
         fastest = fastest.max(step / time.max(0.004));
     }

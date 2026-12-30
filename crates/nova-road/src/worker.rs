@@ -1,6 +1,7 @@
 //! The browser owns the store and draws. The same link and desk as on a computer do the work.
 use crate::{
     Browser,
+    browser::is_cut,
     dispatch::{Wake, dispatch},
     tab,
     wire::gone,
@@ -47,14 +48,19 @@ impl Road for Browser {
     }
 }
 
+/// Not `gone`: the line had no part in it.
+fn unkept(_: JsValue) -> io::Error {
+    io::Error::other("Nova could not keep this on the phone.")
+}
+
 async fn device(bytes: &[u8]) -> io::Result<()> {
-    keep("device", Some(Uint8Array::from(bytes))).await.map(drop).map_err(gone)
+    keep("device", Some(Uint8Array::from(bytes))).await.map(drop).map_err(unkept)
 }
 
 const PAGE: &str = "last-page";
 
 async fn piece(name: String, bytes: Option<Vec<u8>>) -> io::Result<()> {
-    keep(&format!("desk/{name}"), bytes.as_deref().map(Uint8Array::from)).await.map(drop).map_err(gone)
+    keep(&format!("desk/{name}"), bytes.as_deref().map(Uint8Array::from)).await.map(drop).map_err(unkept)
 }
 
 #[wasm_bindgen]
@@ -113,13 +119,9 @@ pub async fn begin(
         copy
     });
     let builder = Endpoint::builder(presets::Minimal);
-    let road =
-        Browser::open(builder, mode, slot.as_ref().map(|s| s.as_slice()), request, device).await.map_err(|error| {
-            match error.kind() {
-                io::ErrorKind::TimedOut => JsValue::from_str("timeout"),
-                _ => JsValue::NULL,
-            }
-        })?;
+    let road = Browser::open(builder, mode, slot.as_ref().map(|s| s.as_slice()), request, device)
+        .await
+        .map_err(|error| if is_cut(&error) { JsValue::from_str("cut") } else { JsValue::NULL })?;
     drop((link, digits, slot));
     let mut pieces = Vec::new();
     let mut page = Vec::new();
