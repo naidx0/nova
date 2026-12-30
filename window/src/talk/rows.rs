@@ -539,9 +539,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
             if row.inside == 0 && told.is_none() && !around.messenger
                 // Whom it asked stands alone once that is done, and its words stay as they are.
                 // What others wrote meanwhile stands between the two.
-                && (i + 1..)
-                    .map_while(|i| nova.desk.row(thing, i))
-                    .find(|it| !matches!(it.is, Is::Passed { .. }))
+                && nova.desk.row(thing, i + 1)
                     .is_some_and(|it| {
                         (it.inside > 0 || matches!(&it.is, Is::Work(it) if it.tool == Some(&Tool::Agent))) && !it.over
                     })
@@ -1460,7 +1458,7 @@ fn picture(nova: &Nova, it: &Line) -> Option<Icon> {
         Some(Tool::Other(name)) => {
             nova_model::used::used(name).service.map_or(Icon::Plug, crate::control::connect::mark_of)
         }
-        None if it.thought => return None,
+        None if it.thought => Icon::Goal,
         None if matches!(it.to, Some(View::Plan(_))) => Icon::Goal,
         None if it.sorted.is_some() => Icon::Inbox,
         None if let Some(lead) = it.leads.and_then(Lead::read) => match lead.place() {

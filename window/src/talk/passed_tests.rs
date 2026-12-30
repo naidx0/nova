@@ -271,8 +271,32 @@ fn a_message_in_the_middle_of_steps_moves_what_is_under_it_once() {
 
 /// Signs and words begin at the edge of the talk, and what stands at the right ends at one, in each width, shut and opened.
 #[test]
-fn messages_and_the_work_around_them_have_the_same_two_edges() {
+fn edges_without_the_count() {
+    edges(".hop-many { margin-right: 0 !important; }");
+}
+#[test]
+fn edges_without_the_room_of_the_words() {
+    edges(".hops .work-line:has(+ .hop-all) .hop-when { display: flex !important; }");
+}
+#[test]
+fn edges_without_the_way_to_all() {
+    edges(".hop-every { margin-left: 0 !important; }");
+}
+#[test]
+fn edges_without_the_newest_step() {
+    edges(".row-live.under-work { padding-right: 28px !important; }");
+}
+#[test]
+fn edges_without_the_rows_of_messages() {
+    edges(".row-hops.under-work { padding-right: 28px !important; }");
+}
+#[test]
+fn edges_with_all() {
+    edges("");
+}
+fn edges(out: &str) {
     let (mut s, helper, other) = three();
+    s.window.ui.add_sheet("out", out);
     let all = turn_with_messages(&s, helper, other);
     for over in [false, true] {
         puts(&mut s, if over { ends(all.clone()) } else { all.clone() }, 60 + u64::from(over));
