@@ -853,96 +853,24 @@ fn apart(w: &World, (one, size): &(String, [f64; 2]), (two, _): &(String, [f64; 
     Some(all.try_into().expect("four sides"))
 }
 
-/// Where two pictures of `/shows` differ, in words, and whether that is the field of the password. Both are kept.
-fn differ(w: &World, name: &str, one: &(String, [f64; 2]), two: &(String, [f64; 2])) -> Option<String> {
+/// Where two pictures of `/shows` differ, in words, and whether the field of the password does. Both are kept where
+/// `NOVA_PICTURES` says.
+fn differ(w: &World, one: &(String, [f64; 2]), two: &(String, [f64; 2])) -> Option<String> {
     let [left, top, right, bottom] = apart(w, one, two)?;
-    // A JPEG spreads what is new over its block of 16 points.
-    let inside = left >= 304.0 && top >= 144.0 && right <= 496.0 && bottom <= 208.0;
     if let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
         std::fs::create_dir_all(&folder).expect("a folder for pictures");
         for (n, (jpeg, _)) in [one, two].into_iter().enumerate() {
-            std::fs::write(folder.join(format!("{name}-{n}.jpg")), nova_pages::bytes(jpeg)).expect("a picture is kept");
+            std::fs::write(folder.join(format!("password-{n}.jpg")), nova_pages::bytes(jpeg))
+                .expect("a picture is kept");
         }
     }
-    let place = if inside { "in the field of the password alone" } else { "not only in the field of the password" };
-    Some(format!("from {left} {top} to {right} {bottom}, {place}"))
-}
-
-/// For one run: whether letters come into a picture on a computer that has too much to do, and what else differs.
-#[cfg_attr(windows, test)]
-fn probe_of_letters_in_a_picture() {
-    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-    let (_data, w) = world();
-    let (busy, over) = (std::sync::Arc::new(AtomicBool::new(false)), std::sync::Arc::new(AtomicBool::new(false)));
-    for _ in 0..8 {
-        let (busy, over) = (busy.clone(), over.clone());
-        std::thread::spawn(move || {
-            while !over.load(Relaxed) {
-                if !busy.load(Relaxed) {
-                    std::thread::sleep(Duration::from_millis(3));
-                }
-            }
-        });
-    }
-    // Its steps, and each picture with the number of steps that were said before it.
-    let goes = |pass: &str, much: bool| {
-        let page = w.open("/shows");
-        w.looks(page);
-        w.pages.follow(page, true);
-        w.wait(Duration::from_millis(300));
-        w.clear();
-        let hears = |all: &mut Vec<(String, (String, [f64; 2]))>| {
-            let mut step = String::new();
-            for (_, n) in w.news.borrow().iter().filter(|it| it.0 == page) {
-                match n {
-                    News::Does(it) => step.clone_from(it),
-                    News::Before { jpeg, size } => all.push((step.clone(), (jpeg.clone(), *size))),
-                    _ => {}
-                }
-            }
-            w.clear();
-        };
-        let (mut all, mut again) = (vec![], vec![]);
-        busy.store(much, Relaxed);
-        let ended = w.run(page, &format!(r#"type("Name", "Ada"); type("Password", "{pass}"); press("Show"); pause(0.8); hover("Name"); pause(0.6); hover("Name")"#)).end;
-        hears(&mut all);
-        for _ in 0..15 {
-            w.run(page, r#"hover("Name")"#);
-            hears(&mut again);
-        }
-        busy.store(false, Relaxed);
-        w.pages.close(page);
-        (ended, all, again)
+    let reaches = left < 480.0 && right > 320.0 && top < 192.0 && bottom > 160.0;
+    let place = if reaches {
+        "and that reaches into the field of the password"
+    } else {
+        "and not in the field of the password"
     };
-    let usual = ["tiger", "lions"].map(|pass| goes(pass, false).2.remove(0).1);
-    println!("PROBE calm: {:?}", differ(&w, "calm", &usual[0], &usual[1]));
-    let (mut many, mut letters) = (0, 0);
-    for round in 0..8 {
-        let pass = ["tiger", "lions"][round % 2];
-        let (ended, all, again) = goes(pass, true);
-        let other = &usual[1 - round % 2];
-        let mut looks = |what: &str, n: usize, it: &(String, [f64; 2])| {
-            many += 1;
-            let Some([left, top, right, bottom]) = apart(&w, other, it) else { return };
-            let field = left < 480.0 && right > 320.0 && top < 192.0 && bottom > 160.0;
-            letters += usize::from(field);
-            println!("PROBE {what} {n} of {pass} differs: {left} {top} {right} {bottom}, touches the field: {field}");
-            println!("PICTURE {what} {n} {}", it.0);
-        };
-        println!("PROBE round {pass} {ended:?}: {:?}", all.iter().map(|it| &it.0).collect::<Vec<_>>());
-        let last = all.len().max(1) - 1;
-        for (n, (step, it)) in all.iter().enumerate().filter(|it| it.1.0 == "Presses Show") {
-            looks(if n == last { "last" } else { "earlier" }, n, it);
-            _ = step;
-        }
-        if all.last().is_none_or(|it| it.0 != "Presses Show") {
-            println!("PROBE the last picture is from before the letters stood there");
-        }
-        again.iter().enumerate().for_each(|(n, it)| looks("again", n, &it.1));
-    }
-    over.store(true, Relaxed);
-    println!("PROBE sum: {many} pictures, {letters} touch the field");
-    panic!("PROBE has ended");
+    Some(format!("from {left} {top} to {right} {bottom}, {place}"))
 }
 
 #[cfg_attr(windows, test)]
@@ -998,18 +926,25 @@ fn whoever_follows_sees_what_the_agent_sees() {
         let page = w.open("/shows");
         w.looks(page);
         w.pages.follow(page, true);
-        w.does(page, &format!(r#"type("Name", "{name}"); type("Password", "{pass}"); {show}; pause(0.8); hover("Name"); pause(0.6); hover("Name")"#));
+        w.does(
+            page,
+            &format!(r#"type("Name", "{name}"); type("Password", "{pass}"); {show}; pause(0.8); hover("Name")"#),
+        );
+        // A slow computer leaves pictures out between the steps, and the last one can be from when the pointer still lay on
+        // the button. The first step of a new program always has one.
+        w.clear();
+        w.does(page, r#"hover("Name")"#);
         let last = w.news.borrow().iter().rev().find_map(|(id, n)| {
             if let News::Before { jpeg, size } = n { (*id == page).then(|| (jpeg.clone(), *size)) } else { None }
         });
         last.expect("a picture")
     };
     let (one, two, other) = (with("Ada", "tiger"), with("Ada", "lions"), with("Bob", "tiger"));
-    if let Some(it) = differ(&w, "password", &one, &two) {
-        println!("PICTURE one {}\nPICTURE two {}", one.0, two.0);
-        panic!("a password can be read, or the page looked different: {it}");
+    if let Some(it) = differ(&w, &one, &two) {
+        panic!("a password can be read, or it was another moment: {it}");
     }
-    assert!(one.0 != other.0, "and this check sees letters");
+    let name = apart(&w, &one, &other).expect("this check sees letters");
+    assert!(name[3] < 144.0, "and where they stand: {name:?}");
 }
 
 #[cfg_attr(windows, test)]
