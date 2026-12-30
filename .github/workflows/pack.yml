@@ -19,6 +19,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools && rustup target add "$(uname -m)-unknown-linux-musl"
       - name: pack
         run: |
+          # The C of QuickJS keeps the folder that it was compiled in, and pack.py lets nothing out that names the one of the sources.
+          [ "$RUNNER_OS" != Windows ] || export CARGO_TARGET_DIR='D:\nova-built'
           python3 -V 2>/dev/null && P=python3 || P=python
           $P tools/pack.py --out out
           cd out
