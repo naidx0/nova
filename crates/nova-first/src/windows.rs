@@ -50,6 +50,19 @@ unsafe extern "system" {
     fn NtGetNextThread(of: HANDLE, last: HANDLE, ask: u32, how: u32, flags: u32, next: *mut HANDLE) -> NTSTATUS;
 }
 
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    /// Its header is one more feature for a single line. The usual clocks of Windows go on while it sleeps.
+    fn QueryUnbiasedInterruptTime(time: *mut u64) -> i32;
+}
+
+pub fn awake_for() -> Duration {
+    let mut time = 0;
+    // SAFETY: it writes one number, in steps of 100 ns.
+    unsafe { QueryUnbiasedInterruptTime(&raw mut time) };
+    Duration::from_nanos(time.saturating_mul(100))
+}
+
 /// All that run: number, who started it, name in small letters without its end.
 pub fn programs() -> Option<Vec<(u32, u32, String)>> {
     let mut all = vec![];

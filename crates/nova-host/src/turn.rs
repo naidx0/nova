@@ -148,6 +148,24 @@ struct Steering {
     helper: bool,
 }
 
+/// After a sleep of so long nobody is at the other end of what a program had open.
+const SLEPT: Duration = Duration::from_secs(60);
+
+/// When a program last worked, by the clock on the wall and by the one that stands still while the computer sleeps.
+struct Worked(Ms, Duration);
+
+impl Worked {
+    fn now() -> Self {
+        Self(now(), nova_first::awake_for())
+    }
+
+    /// How long the computer slept since then.
+    fn slept(&self) -> Duration {
+        let all = Duration::from_millis((now() - self.0).max(0) as u64);
+        all.saturating_sub(nova_first::awake_for().saturating_sub(self.1))
+    }
+}
+
 /// An agent's program that is there.
 struct Live {
     session: Session,
@@ -188,6 +206,7 @@ struct Live {
     at: Option<(String, Option<String>)>,
     /// Its helpers, and what runs on behind.
     inside: Inside,
+    worked: Worked,
     /// It was there before its thread, and no message came yet.
     early: Option<Early>,
     /// It may still be at something of its own that Nova waits for no longer, and takes the next message when it is done.
@@ -1872,6 +1891,20 @@ impl Worker {
         self.host.write(Keep::Soon, |w| accounts::resolve(w, self.thing, pick)).unwrap_or_else(|_| pick.clone())
     }
 
+    /// The computer slept since its program worked, so the lines to its maker are dead, and some never notice that. Another one
+    /// opens the same talk, unless this one would take something with it.
+    async fn is_stale(&self) -> bool {
+        let Some(live) = &self.live else { return false };
+        let slept = live.worked.slept();
+        if slept < SLEPT || !live.hides.is_empty() && slept < self.host.limits.idle {
+            return false;
+        }
+        match live.left {
+            Some(left) => left == 0,
+            None => !self.host.goes_on(self.thing).await,
+        }
+    }
+
     /// Makes sure the right program runs in the right folder. `soon`: there is no thread yet.
     async fn ready(&mut self, pick: &Pick, folder: PathBuf, soon: Option<&Soon>) -> Started {
         let (host, name) = (self.host.clone(), self.host.label_of(&pick.agent));
@@ -1932,7 +1965,7 @@ impl Worker {
                 && l.taken_back == taken_back
                 && !l.signed_out
         };
-        if !began && !since && self.live.as_ref().is_some_and(same) {
+        if !began && !since && self.live.as_ref().is_some_and(same) && !self.is_stale().await {
             let early = self.live.as_mut().and_then(|l| if soon.is_none() { l.early.take() } else { None });
             let Some(early) = early else { return Started::Yes };
             // Its thread is there now. What is remembered can be something else than when it was told.
@@ -2171,6 +2204,7 @@ impl Worker {
                         named: None,
                         at: None,
                         inside: Inside::default(),
+                        worked: Worked::now(),
                         early,
                         late: false,
                     });
@@ -2730,6 +2764,7 @@ impl Worker {
                 }
             }
         };
+        self.live.iter_mut().for_each(|live| live.worked = Worked::now());
         // The turn loop is over, so no open agent question can receive an answer any more.
         if !t.asks.is_empty() {
             let asks: Vec<AskId> = t.asks.drain().map(|(id, _)| id).collect();

@@ -75,6 +75,12 @@ pub fn awake() -> Awake {
     Awake(system::awake())
 }
 
+/// How long this computer was awake, from some moment on. It stands still while the computer sleeps, as the clock on the wall
+/// does not.
+pub fn awake_for() -> std::time::Duration {
+    system::awake_for()
+}
+
 /// Nobody can see this window, because it is small or others lie over all of it. `window` is its `HWND`. On a Mac the
 /// kit hears that from the system, so there it is always no.
 pub fn covered(window: isize) -> bool {
