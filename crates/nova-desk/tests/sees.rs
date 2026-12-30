@@ -13008,6 +13008,14 @@ fn two_computers_of_one_name_are_told_apart_wherever_one_is_named() {
     assert_eq!(named(&w), ["Mac mini", "PC 2"]);
 }
 
+/// The agent's own program may still ask, so only Nova can say this of itself.
+#[test]
+fn bypass_says_who_asks_nothing() {
+    let all = nova_desk::settings::ways(Some(Rights::Reads)).map(|it| (it.rights, it.about)).collect::<Vec<_>>();
+    assert!(all.contains(&(Rights::All, "Nova asks nothing")), "{all:?}");
+    assert!(!all.iter().any(|it| it.1.starts_with("Nothing is asked")));
+}
+
 /// What agents may do was chosen again at the computer while this device was away. The choice from here comes too late.
 #[test]
 fn a_choice_of_rights_that_comes_too_late_says_so_and_shows_what_counts() {
