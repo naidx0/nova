@@ -1145,6 +1145,7 @@ impl Desk {
     fn reached(&mut self, h: usize) {
         self.stale = true;
         self.show(Show::Computers);
+        self.models_came();
         self.look_on(h);
         let waits: Vec<_> = self.slips.iter().filter(|(_, s)| s.h == h).map(|(about, _)| ThingId(*about)).collect();
         waits.into_iter().for_each(|thing| self.retype(thing));

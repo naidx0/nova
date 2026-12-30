@@ -65,13 +65,13 @@ impl Groups {
         used: impl Fn(&Model) -> Option<usize>,
         star: impl Fn(&Model) -> Option<usize>,
     ) -> Self {
-        let mut found: HashMap<(usize, &str, &str), usize> = HashMap::new();
+        let mut found: HashMap<(&str, &str), usize> = HashMap::new();
         let mut groups: Vec<Group> = vec![];
         let mut of: Vec<usize> = all
             .iter()
             .map(|m| {
                 let gateway = parts(&m.name).0;
-                *found.entry((m.computer, &m.agent, gateway)).or_insert_with(|| {
+                *found.entry((&m.agent, gateway)).or_insert_with(|| {
                     let more = if gateway.is_empty() { String::new() } else { format!(", {gateway}") };
                     let whose = whose(m).map_or_else(String::new, |it| format!(", {it}"));
                     groups.push(Group { head: format!("{}{more}{whose}", m.program), many: false });

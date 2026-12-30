@@ -5695,9 +5695,8 @@ fn remote_model_the_same_program_can_offer_different_models_and_efforts() {
     d.choose_computer(t, 1);
     let there = d.pick_of(t).unwrap();
     assert_eq!(there.model.as_deref(), Some("claude-fable-5-1"));
-    // What the first computer has stands behind it.
-    let there = d.choosing().unwrap().all.iter().map(|it| it.computer).collect::<Vec<_>>();
-    assert!(there[..2] == [1, 1] && there[2..].iter().all(|it| *it == 0), "{there:?}");
+    // What the first computer has is not there: each has a list of its own.
+    assert_eq!(d.choosing().unwrap().all.len(), 2);
     assert_eq!(d.paper(t).text, "keep this draft");
     d.take_model(1);
     let remote = d.pick_of(t).unwrap();
@@ -6604,7 +6603,7 @@ fn settings_default_model_is_local_and_used_for_new_sessions_after_reopening() {
     assert_eq!(begins_a_chat(&mut w).1, pick);
 }
 
-/// A model that only my other computer has takes the chat there. What is mine on either one stays.
+/// Whoever wants a model of the other computer chooses that computer first. What is mine on either one stays.
 #[test]
 fn a_model_of_my_other_computer_is_for_that_chat_and_each_computer_keeps_my_own() {
     for agent in all_seven().iter().map(|it| &*it.name) {
@@ -6617,8 +6616,9 @@ fn a_model_of_my_other_computer_is_for_that_chat_and_each_computer_keeps_my_own(
         let chat = chat_with(&mut w, false);
         w.app.shows.clear();
         let d = &mut w.app.desk;
+        d.choose_computer(chat, 1);
         d.choose_model(chat);
-        let is = |it: &nova_desk::Model| it.computer == 1 && it.id == of(agent, 1, "").model;
+        let is = |it: &nova_desk::Model| it.id == of(agent, 1, "").model;
         let at = d.choosing().unwrap().all.iter().position(is).unwrap();
         d.take_model(at);
         d.take_effort(0);
@@ -12045,7 +12045,7 @@ fn choosing_a_model_works_as_drawn() {
     assert_eq!(names(&w, &c.shown()), all);
     let line = *c.rows().iter().find(|row| matches!(row, InList::More(_))).unwrap();
     let InList::More(group) = line else { panic!() };
-    assert_eq!((c.head(group), c.more(group).as_str()), ("Claude Code", "1 more model"));
+    assert_eq!((c.head(group), c.more(group).as_str()), ("Claude Code", "Show 1 more"));
     w.app.desk.unfold_models(group);
     let c = w.app.desk.choosing().unwrap().clone();
     assert_eq!(names(&w, &c.shown())[4], "Opus 5.5", "under its line");
@@ -12144,7 +12144,8 @@ fn of_six_providers_each_is_one_line_and_only_one_is_open() {
             InList::Last(i) => Some(format!("last {}", c.title(i))),
             InList::Model(i) => Some(c.title(i).to_owned()),
             InList::More(group) => Some(c.more(group)),
-            InList::Head(_) | InList::Computer(_) => None,
+            InList::Head(_) | InList::Unlisted => None,
+            InList::Add | InList::Away(_) | InList::Asleep(_) => None,
         };
         c.rows().into_iter().filter_map(line).collect::<Vec<_>>()
     };
@@ -12178,23 +12179,117 @@ fn of_six_providers_each_is_one_line_and_only_one_is_open() {
     }
 }
 
+/// "We should only show so many models. Maybe four. Just make it obvious." Forty of one provider stood there at once.
 #[test]
-fn a_new_tab_offers_the_models_of_my_other_computer_and_goes_there() {
+fn decided_an_opened_provider_shows_four_models_and_then_show_more() {
+    let mut w = World::new(1);
+    let mut agents = six();
+    agents[0].models.truncate(6);
+    agents[5].models.truncate(5);
+    w.all[0].agents = agents;
+    w.app.die();
+    let pick = |w: &mut World, t: ThingId, name: &str| {
+        w.app.desk.choose_model(t);
+        let at = w.app.desk.choosing().unwrap().all.iter().position(|m| m.name == name).unwrap();
+        w.app.desk.take_model(at);
+        w.app.desk.close_models();
+    };
+    // One that was used, and the one that is chosen now, both far down in the order of their provider.
+    let before = w.thread(0, "before");
+    let used = Pick { agent: "omp".into(), model: Some("omp-14".into()), effort: None };
+    w.all[0].change(before, |it| it.kind = Kind::Thread { pick: Some(used) });
+    w.rest();
+    let t = w.thread(0, "a");
+    pick(&mut w, t, "Codex 9");
+    w.app.desk.choose_model(t);
+    // The lines of the open one, from its own to the next.
+    let lines = |w: &World, n: usize| {
+        let c = w.app.desk.choosing().unwrap();
+        let rows = c.rows().into_iter().skip_while(|it| *it != InList::Provider(n)).skip(1);
+        rows.take_while(|it| !matches!(it, InList::Provider(_))).collect::<Vec<_>>()
+    };
+    let says = |w: &World, n: usize| {
+        let c = w.app.desk.choosing().unwrap();
+        let one = |it: &InList| match it {
+            InList::Model(i) => c.title(*i).to_owned(),
+            InList::More(group) => c.more(*group),
+            other => format!("{other:?}"),
+        };
+        lines(w, n).iter().map(one).collect::<Vec<_>>()
+    };
+    let few = says(&w, 1);
+    assert_eq!((few.len(), few[4].as_str()), (5, "Show 16 more"));
+    assert!(few.contains(&"Codex 9".into()), "the chosen one is always among them: {few:?}");
+
+    // Reached with the arrows and pressed with Enter. The first that comes stands where the line was, and has the keys.
+    let line = lines(&w, 1)[4];
+    let down_to = |w: &mut World, row: InList| {
+        for _ in 0..60 {
+            if w.app.desk.choosing().unwrap().at() == Some(row) {
+                return;
+            }
+            w.app.desk.move_model(Move::Down);
+        }
+        panic!("the arrows never come to {row:?}");
+    };
+    down_to(&mut w, line);
+    w.app.desk.move_model(Move::Enter);
+    let all = says(&w, 1);
+    assert_eq!((all.len(), all[20].as_str()), (21, "Show fewer"));
+    assert_eq!(all[..4], few[..4], "what one saw stays where it is");
+    assert_eq!(w.app.desk.choosing().unwrap().at(), Some(lines(&w, 1)[4]));
+    let mut once = all.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(once.len(), 21, "each once: {all:?}");
+    // Another choice moves nothing while all of them are there.
+    w.app.desk.take_model(w.app.desk.choosing().unwrap().shown().into_iter().last().unwrap());
+    assert_eq!(says(&w, 1), all);
+    down_to(&mut w, line);
+    w.app.desk.move_model(Move::Enter);
+    let again = says(&w, 1);
+    let c = w.app.desk.choosing().unwrap();
+    assert_eq!((again.len(), again[4].as_str()), (5, "Show 16 more"));
+    assert!(again.contains(&c.title(c.chosen.unwrap()).to_owned()), "{again:?}");
+
+    // What was used last is among the four of its provider.
+    w.app.desk.open_provider(4);
+    assert!(says(&w, 4).contains(&"OMP 14".into()), "{:?}", says(&w, 4));
+    // A line for one alone would take its place.
+    w.app.desk.open_provider(0);
+    assert_eq!(says(&w, 0).last().unwrap(), "Show 2 more");
+    w.app.desk.open_provider(5);
+    let five = says(&w, 5).into_iter().filter(|it| it != "Add").collect::<Vec<_>>();
+    assert_eq!((five.len(), five.iter().any(|it| it.starts_with("Show"))), (5, false));
+    // The words look through all of them.
+    w.app.desk.find_model("codex");
+    let found = w.app.desk.choosing().unwrap().rows();
+    assert_eq!(found.iter().filter(|it| matches!(it, InList::Model(_))).count(), 20);
+    assert!(!found.iter().any(|it| matches!(it, InList::More(_))));
+}
+
+/// Two computers stood in one list, and one had to scroll past all of the first to the second. Whoever wants the models of
+/// another one chooses that computer first.
+#[test]
+fn the_list_of_models_is_that_of_one_computer() {
     let mut w = two_catalogs();
     let t = w.app.desk.new_tab(Strip::Agent);
     w.app.desk.choose_model(t);
-    let c = w.app.desk.choosing().unwrap().clone();
-    let far = c.all.iter().position(|m| m.computer == 1).expect("what the other one has");
-    assert!(c.rows().iter().any(|row| *row == InList::Computer(1)) && !c.computer(1).is_empty(), "under its name");
-    let (agent, id) = (c.all[far].agent.clone(), c.all[far].id.clone());
-    w.app.desk.take_model(far);
-    assert_eq!(w.app.desk.host_for(t), 1);
-    let pick = w.app.desk.pick_of(t).unwrap();
-    assert_eq!((pick.agent, pick.model), (agent, id));
-    // A session stays where it is.
+    let agents = |w: &World| {
+        let c = w.app.desk.choosing().unwrap();
+        let all: Vec<_> = c.providers.iter().map(|it| it.agent.clone()).collect();
+        assert!(c.all.iter().filter(|m| m.signed_in).all(|m| all.contains(&m.agent)), "{:?}", c.all);
+        all
+    };
+    assert_eq!(agents(&w), ["claude"]);
+    // It changes with the computer, also while it is open.
+    w.app.desk.choose_computer(t, 1);
+    assert_eq!(agents(&w), ["codex"]);
+    w.app.desk.close_models();
+    // A session that has begun is where it is.
     let old = w.thread(0, "a");
     w.app.desk.choose_model(old);
-    assert!(w.app.desk.choosing().unwrap().all.iter().all(|m| m.computer == 0));
+    assert_eq!(agents(&w), ["claude"]);
 }
 
 #[test]

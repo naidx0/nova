@@ -250,9 +250,9 @@ fn thirty_models_begin_with_the_ones_i_use_and_each_stands_once() {
     let rows = c.rows();
     // On top the one in use and those used last, each with its program where another one has the same.
     let last: Vec<_> = rows.iter().filter_map(|it| if let InList::Last(i) = it { Some(*i) } else { None }).collect();
-    assert_eq!((last.len(), c.chosen), (4, Some(last[0])), "{:?}", s.each(".model-row"));
+    assert_eq!((last.len(), c.chosen), (3, Some(last[0])), "{:?}", s.each(".model-row"));
     let twice: Vec<_> = last.iter().map(|i| c.title_alone(*i)).filter(|it| it.starts_with("Opus 5.6")).collect();
-    assert_eq!(twice, ["Opus 5.6, Claude Code", "Opus 5.6, GitHub Copilot"]);
+    assert_eq!(twice, ["Opus 5.6, Claude Code"], "another program has the same");
     // Then each program in one line with its account, and what the first of them offers.
     let lines = s.each(".models-provider");
     assert!(lines[0].contains("Claude Code") && lines[0].contains(WORK), "{lines:?}");
@@ -264,7 +264,7 @@ fn thirty_models_begin_with_the_ones_i_use_and_each_stands_once() {
     assert!(!all.is_empty() && all.iter().all(|i| c.all[*i].agent == "claude"), "only one is open");
 
     // With the keys from the first to the last, and none moves when another is chosen.
-    let steps = rows.iter().filter(|it| matches!(it, InList::Last(_) | InList::Model(_) | InList::Provider(_)));
+    let steps = rows.iter().filter(|it| !matches!(it, InList::Head(_)));
     let mut lit = vec![];
     for _ in steps.clone() {
         lit.push(s.window.nova.desk.choosing().unwrap().at().unwrap());
