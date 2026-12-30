@@ -88,7 +88,6 @@ impl<K: Clone + Eq + Hash, V, const MANY: usize, const BYTES: usize> Lately<K, V
         self.all.len()
     }
 
-    #[cfg(test)]
     pub fn keys(&self) -> impl Iterator<Item = &K> {
         self.all.keys()
     }

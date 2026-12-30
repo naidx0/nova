@@ -134,6 +134,11 @@ fn few(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, mut all: All) -
 }
 
 impl Library {
+    /// Only the card where one was is still known.
+    pub fn leave(&self) -> Self {
+        Self { at: self.at, ..Self::default() }
+    }
+
     /// The person has scrolled, or the pointer or the keys are at a card.
     fn is_held(&self, doc: &mut Document) -> bool {
         let Some(list) = self.laid.borrow().as_ref().map(|it| it.list).filter(|it| doc.is_attached(*it)) else {
@@ -521,12 +526,16 @@ fn room_of(it: &Piece) -> String {
 
 /// Nobody sees it any more: the small pictures go, and the list that was laid. Where one was stays.
 pub fn closes(nova: &mut Nova) {
-    let laid = {
+    let looks_for = {
         let page = nova.see::<super::Mine>().0.borrow();
         page.library.seen.take();
-        page.library.laid.take().is_some()
+        page.library.laid.take();
+        !page.library.find.is_empty()
     };
-    if laid {
+    if !looks_for && nova.desk.finds_made() {
+        nova.act(|d| d.find_made(""));
+    }
+    if shown::has_small(nova, |id| id.starts_with(ROOM)) {
         shown::lets_go(nova, |id| id.starts_with(ROOM));
     }
 }

@@ -259,6 +259,17 @@ say There."#);
     shoots(&mut s, "-two");
 }
 
+/// The Inbox once more after something else, and the Library in it with one press when that is not there by itself.
+fn comes_back(s: &mut Screen) {
+    s.window.nova.act(|d| d.go(View::Control));
+    s.run(300.0);
+    if s.all(".piece-list").is_empty() {
+        super::alt(s, '4');
+    }
+    s.until("the cards", |s| !s.all(".piece").is_empty());
+    s.run(200.0);
+}
+
 /// The Library is open, and the engine of the test has said its own: until the window has heard all of a session, it asks
 /// once more.
 fn opens(s: &mut Screen) {
@@ -879,7 +890,7 @@ fn closed_it_keeps_no_small_pictures() {
     s.window.nova.act(|d| d.go_to(maker, None));
     s.run(300.0);
     assert!(!any(&s), "nobody sees them");
-    s.window.nova.act(|d| d.go(View::Control));
+    comes_back(&mut s);
     s.until("they are there again", any);
 }
 
@@ -917,8 +928,7 @@ fn by_keys_one_comes_back_to_the_same_card() {
     assert!(at(&s).contains(&name), "from a menu, {name}: {}", at(&s));
     super::key(&mut s, Key::Enter);
     s.until("it is open", |s| crate::files::tests::named(s) == name);
-    s.window.nova.act(|d| d.go(View::Control));
-    s.run(500.0);
+    comes_back(&mut s);
     super::key(&mut s, Key::Down);
     s.run(100.0);
     assert!(at(&s).contains(&name), "from what was open, {name}: {}", at(&s));

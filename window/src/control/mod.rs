@@ -367,14 +367,28 @@ impl Page {
         }
     }
 
-    /// Nothing is open or written any longer. What can be taken back stays, and a letter as it was changed.
+    /// Nothing is open or written any longer. What can be taken back stays, a letter as it was changed, and the card of
+    /// the Library where one was: what one opened there leads away from it.
     fn leave(&mut self) {
         self.through.leave();
         self.connected.leave();
         let (plugs, skills, own) = (self.plugs.leave(), self.skills.leave(), self.own.leave());
+        let library = self.library.leave();
         let Self { list, through, gone, count, connected, drops, .. } = std::mem::take(self);
-        *self =
-            Self { list, through, gone, count, connected, drops, plugs, skills, own, left: true, ..Self::default() };
+        *self = Self {
+            list,
+            through,
+            gone,
+            count,
+            connected,
+            drops,
+            plugs,
+            skills,
+            own,
+            library,
+            left: true,
+            ..Self::default()
+        };
     }
 
     fn groups(&self, d: &Desk) -> Vec<(String, Vec<At>)> {

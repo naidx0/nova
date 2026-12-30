@@ -62,6 +62,11 @@ pub fn look(url: &str) -> Option<Seen> {
     Some(Seen { url: url.into(), mark, line: says(&path, &bytes), words: words_in(&path, &bytes) })
 }
 
+/// The same, but for a file on a disk that does not answer.
+fn looks_soon(url: &str) -> Option<Seen> {
+    disks::there(Path::new(&files::file_path(url)?)).filter(|it| *it).and_then(|_| look(url))
+}
+
 /// The words of a file that has some, as far as they tell what it is about. No line that looks like a key.
 fn words_in(path: &Path, bytes: &[u8]) -> String {
     let kind = FileKind::of(&path.to_string_lossy());
@@ -77,17 +82,19 @@ fn words_in(path: &Path, bytes: &[u8]) -> String {
 
 /// What one reads on a page: nothing between `<` and `>`, and nothing of its styles and programs.
 fn seen_of(page: &str) -> String {
-    let (mut out, mut rest) = (String::new(), page);
-    while let Some((before, tag)) = rest.split_once('<') {
-        out += before;
+    // Letters of ASCII are as long when they are small, so a place in one is the same in the other.
+    let low = page.to_ascii_lowercase();
+    let (mut out, mut at) = (String::new(), 0);
+    while let Some(tag) = low[at..].find('<').map(|it| at + it) {
+        out += &page[at..tag];
         out.push(' ');
-        let whole = ["script", "style"]
-            .into_iter()
-            .find(|it| tag.get(..it.len()).is_some_and(|its| its.eq_ignore_ascii_case(it)));
-        let end = whole.and_then(|it| tag.find(&format!("</{it}")));
-        rest = tag[end.unwrap_or(0)..].split_once('>').map_or("", |it| it.1);
+        let whole = ["script", "style"].into_iter().find(|it| low[tag + 1..].starts_with(it));
+        // One without an end goes on to the end of the page.
+        let end = whole.map_or(Some(tag), |it| low[tag..].find(&format!("</{it}")).map(|it| tag + it));
+        let Some(end) = end.and_then(|end| Some(end + low[end..].find('>')? + 1)) else { return out };
+        at = end;
     }
-    out + rest
+    out + &page[at..]
 }
 
 /// What is in it, in one line: how it calls itself and how it begins, or the names of its columns.
@@ -261,7 +268,7 @@ pub async fn fill(host: Arc<Host>) {
             let all = host.finds()?.unread(before, NEAR)?;
             let Some((last, _)) = all.last() else { return Ok(()) };
             before = *last;
-            let all: Vec<_> = all.iter().filter_map(|(_, url)| Some((look(url)?.words, url))).collect();
+            let all: Vec<_> = all.iter().filter_map(|(_, url)| Some((looks_soon(url)?.words, url))).collect();
             host.write(Keep::Soon, |w| all.iter().try_for_each(|(words, url)| w.reads(url, words)))?;
         }
     })
@@ -441,4 +448,46 @@ pub fn source(w: &Write, m: &Memory, folder: &Path) -> Result<Option<String>> {
         _ => None,
     };
     Ok(it.map(|it| format!("It came from: {} {}", short(it.id.0), plain(&it.name))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words_of(name: &str, text: &str) -> String {
+        words_in(Path::new(name), text.as_bytes())
+    }
+
+    /// The search shows where a word is. A key would be found by its beginning.
+    #[test]
+    fn no_line_that_looks_like_a_key_is_kept_for_the_search() {
+        let text = "Green tea\nThe password is winter\nsk-abcdefghijklmnop\nBlack tea";
+        assert_eq!(words_of("tea.md", text), "Green tea\nBlack tea");
+    }
+
+    #[test]
+    fn of_a_page_only_what_one_reads_is_kept_for_the_search() {
+        for page in [
+            "<style>p { color: red }</style><h1>Till</h1><script>let hidden = 1;</script><p>Open</p>",
+            "<STYLE>p { color: red }</STYLE><h1>Till</h1><SCRIPT>let hidden = 1;</SCRIPT><p>Open</p>",
+            "<h1>Till</h1><p>Open</p><script>let hidden = 1 > 0;",
+        ] {
+            let words = words_of("till.html", page);
+            assert_eq!(words.split_whitespace().collect::<Vec<_>>(), ["Till", "Open"], "{page}");
+        }
+    }
+
+    #[test]
+    fn of_a_long_table_a_small_picture_gets_the_first_rows() {
+        let shows = |text: String| {
+            let body = Body::Words { text, done: true };
+            let it =
+                Item { id: ItemId::new(), thing: ThingId::new(), n: 1, rev: 1, at: 1, run: None, stands: None, body };
+            showed(Some(it)).unwrap()
+        };
+        let table = format!("**Cups**\n{}", "| Green | 38 |\n".repeat(1_000));
+        assert_eq!(shows(table).lines().count(), ROWS);
+        let chart = format!("```chart\n{}```", "1\n".repeat(100));
+        assert_eq!(shows(chart.clone()), chart, "half a chart is none");
+    }
 }

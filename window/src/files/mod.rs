@@ -41,7 +41,7 @@ use crate::start::Icon;
 use crate::{pages, panes};
 use read::{Reader, Reading, Stamps};
 
-pub use card::{card, changed, lets_go, looks, row_height, sized, small_in, words_in};
+pub use card::{card, changed, has_small, lets_go, looks, row_height, sized, small_in, words_in};
 pub use picture::{Near, Stage};
 pub use read::{Drawn, Got, Seen};
 #[cfg(test)]

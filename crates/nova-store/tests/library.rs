@@ -260,6 +260,9 @@ fn what_is_more_than_a_window_gets_at_once_comes_in_parts() {
         parts.extend(next);
     }
     assert_eq!(parts, whole);
+    // One that is not in the list at all any more: all of that moment are given, and none is left out.
+    let after = ids(&store.finder().unwrap().library_after(NOVA, (1, PieceId::new()), 70).unwrap());
+    assert_eq!(after, whole.iter().copied().filter(|it| it.0 <= 1).collect::<Vec<_>>());
     let gone = all(&store)[14].clone();
     store.write(Keep::Soon, |w| w.lies(&at_shop(&gone.name), false)).unwrap();
     assert_eq!(ids(&store.finder().unwrap().library_after(NOVA, (gone.at, gone.id), 15).unwrap()), whole[15..30]);
