@@ -272,10 +272,12 @@ fn a_removal_still_glides_when_the_answer_grows() {
     let was = doc.rect_now(nodes[2]).raw().y;
     doc.remove(nodes[1]);
     doc.set_style(list, "margin-top: 20px");
+    // Take both layout positions before moves: rect already includes a live translation after it.
+    let first_end = doc.rect(nodes[0]).raw().y;
     let end = doc.rect(nodes[2]).raw().y;
     assert!(was - end > 30.0);
     super::waits::moves(doc, list, scroll);
-    let above = doc.rect(nodes[0]).raw().y + crate::glide::off(doc, nodes[0]).y;
+    let above = first_end + crate::glide::off(doc, nodes[0]).y;
     assert!((above - first).abs() < 1.0, "first moved from {first} to {above}");
     let by = crate::glide::off(doc, nodes[2]).y;
     assert!((end + by - was).abs() < 1.0, "from {was} to {end} with {by}");
