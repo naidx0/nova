@@ -1,6 +1,6 @@
 //! The line about what went by itself, and that nothing moves while somebody has their hands on something.
 
-use nova_desk::{Ground, HERE, Strip, View};
+use nova_desk::{Command, Ground, HERE, Strip, View};
 use nova_model::{Down, Row, ThingId};
 use stencil_ui::{Key, Modifiers, PointerButton};
 
@@ -216,6 +216,35 @@ fn an_engine_puts_away_what_lay_there_for_a_night_and_brings_it_back() {
     s.run(400.0);
     assert!(all.iter().all(|it| has_tab(&s, *it)) && s.all(LINE).is_empty());
     WALL.set(None);
+}
+
+/// The first row of the talk in front that one sees.
+fn on_top(s: &Screen) -> usize {
+    s.window.ui.visible_items(s.one(".talk-rows")).start
+}
+
+#[test]
+fn a_talk_that_was_closed_opens_again_where_one_read() {
+    let mut s = Screen::new();
+    for n in 0..24 {
+        s.say(&format!("say Line {n}"));
+        s.until("its answer", |s| {
+            s.says(".talk-rows").contains(&format!("Line {n}")) && s.window.nova.desk.running().is_empty()
+        });
+    }
+    let talk = s.window.nova.desk.front().thing().unwrap();
+    s.wheel(".talk-scroll", -900.0);
+    s.run(600.0);
+    let read = on_top(&s);
+    assert!(read > 5, "{read}");
+    s.window.nova.act(|d| d.run(Command::Close));
+    s.run(400.0);
+    assert!(!has_tab(&s, talk));
+    s.window.nova.act(|d| d.run(Command::Reopen));
+    s.run(900.0);
+    assert_eq!(on_top(&s), read);
+    // The end is not in sight, and one press goes there.
+    assert!(!s.all(".talk.before-the-end").is_empty());
 }
 
 /// `cargo nextest run --run-ignored all -E 'test(what_twenty_sessions_hold)' --no-capture`: what is alive in the heap of this
