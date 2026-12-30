@@ -147,14 +147,39 @@ pub fn plan(plan: &nova_model::Plan) -> String {
     format!("Plan: {}", steps.map(|s| format!("{} {}", sign(s), s.text)).collect::<Vec<_>>().join("  "))
 }
 
-/// The talk after place `after`, for an agent that did not hear it.
+/// The talk after place `after`, for an agent that comes into it.
 pub fn before(w: &Write, thing: ThingId, after: u64) -> Result<String> {
+    let talk = talk(thing, w.newest(thing, after, 300)?);
+    Ok(if talk.is_empty() {
+        talk
+    } else {
+        format!("This is what was said in this session before you came in.\n\n{talk}")
+    })
+}
+
+/// Stands between what an agent missed and its message. The pretend agent knows it by these words.
+pub const FOR_NOW: &str = "\n\nThis is for you now:\n\n";
+
+/// The same for one that goes on with its own talk, before its next message. What came to `nova` since the last turn there
+/// goes with that message already.
+pub fn meanwhile(w: &Write, thing: ThingId, after: u64, nova: bool) -> Result<String> {
+    let since = w.newest(thing, after, 300)?.into_iter();
+    let talk = talk(thing, since.skip_while(|it| nova && !matches!(it.body, Body::Ended(_))));
+    Ok(if talk.is_empty() {
+        talk
+    } else {
+        format!("This is what was said in this session while you were away.\n\n{talk}{FOR_NOW}")
+    })
+}
+
+/// These, the newest first, as an agent reads them.
+fn talk(thing: ThingId, items: impl IntoIterator<Item = Item>) -> String {
     let mut parts = vec![];
     let mut room = BEFORE;
     let mut planned = false;
     // What came of its last tools nobody took up yet.
     let mut last = true;
-    for item in w.newest(thing, after, 300)? {
+    for item in items {
         let itself = by_itself(&item);
         let part = match item.body {
             Body::Said(Said { by, text, files, sent: Sent::Taken, left_out: false, .. }) => match by {
@@ -202,12 +227,7 @@ pub fn before(w: &Write, thing: ThingId, after: u64) -> Result<String> {
         parts.push(part);
     }
     parts.reverse();
-    let talk = parts.join("\n\n");
-    Ok(if talk.is_empty() {
-        talk
-    } else {
-        format!("This is what was said in this session before you came in.\n\n{talk}")
-    })
+    parts.join("\n\n")
 }
 
 /// About how many bytes an item takes in a frame.

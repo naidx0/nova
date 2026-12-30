@@ -197,7 +197,7 @@ async fn one_that_cannot_start_leaves_the_task_and_the_choice_with_the_one_befor
     t.a.end(t.first, Why::Stopped).await;
     let mut p = t.of_a.next().await;
     let (key, text, pick) = prompt(&mut p).await;
-    assert_eq!((&*text, pick), (TAKES_OVER, of("a", "opus")));
+    assert!(text.contains("Nova: Not signed in.") && text.ends_with(TAKES_OVER) && pick == of("a", "opus"), "{text}");
     w.until("why, and who it is", |w| w.notes(thing) == ["Not signed in."] && chosen(w, thing) == of("a", "opus"))
         .await;
     p.words("x", "On.").await;
@@ -915,7 +915,7 @@ async fn a_storm_of_switches_cuts_off_no_command_that_was_known_to_run() {
                 prompt(&mut t.a).await
             }
         };
-        assert_eq!((&*text, &pick), (TAKES_OVER, &last), "round {n}");
+        assert!(text.ends_with(TAKES_OVER) && pick == last, "round {n}: {text}");
         (now, at_it) = (key, pick);
     }
     assert!(handed > 10 && finished > 40, "{handed} switches, {finished} commands");

@@ -122,9 +122,10 @@ async fn an_agent_that_could_not_start_is_told_later_what_it_missed() {
     // One that cannot begin leaves the one before chosen, so it is chosen anew. "Send again" is for who is chosen by then.
     w.ok(Act::Pick { id: thing, pick: pick_of("b") }).await;
     w.ok(Act::SendAgain { item: again }).await;
-    let p = of_b.next().await;
+    let mut p = of_b.next().await;
     assert_eq!(p.resume.as_deref(), Some("b-talk"));
-    assert!(p.about.contains("we use the blue design") && !p.about.contains("b is here"), "{:?}", p.about);
+    let Tell::Say { text, .. } = p.hear().await else { panic!("not a message") };
+    assert!(text.contains("we use the blue design") && !text.contains("b is here"), "{text:?}");
 }
 
 #[tokio::test]
@@ -202,8 +203,8 @@ async fn a_program_with_work_left_running_is_not_idle() {
     assert!(w.thing(thing).background.is_none());
     // And the agent hears of it when it goes on.
     w.say(thing, "well?").await;
-    let about = programs.next().await.about;
-    assert!(about.contains("what it had left running"), "{about:?}");
+    let Tell::Say { text, .. } = programs.next().await.hear().await else { panic!("not a message") };
+    assert!(text.contains("what it had left running") && text.ends_with("well?"), "{text:?}");
 }
 
 /// Most programs do not say what they left running, and the system does. Where nothing ran, their end says nothing that a

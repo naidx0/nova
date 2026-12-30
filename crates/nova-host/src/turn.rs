@@ -155,7 +155,7 @@ struct Live {
     left: Option<usize>,
     /// The same, as the row of its thread says it.
     runs: Background,
-    /// Others spoke here meanwhile, and it did not hear them.
+    /// Others can have spoken here meanwhile, and it did not hear them.
     missed: bool,
     /// Nothing runs on in it any more, and nobody works with it: then it goes.
     until: Option<Instant>,
@@ -1293,13 +1293,13 @@ impl Worker {
         true
     }
 
-    /// What the agent is told before anything else: about Nova, when it hears that anew or for the first time, and what was
-    /// said here after `after`.
-    fn about(&self, pick: &Pick, after: u64, goes_on: Option<bool>) -> String {
+    /// What the agent is told before anything else: about Nova, when it hears that anew or for the first time, and, when it
+    /// is new here, what was said after this place.
+    fn about(&self, pick: &Pick, after: Option<u64>, goes_on: Option<bool>) -> String {
         let (host, agent) = (&self.host, &pick.agent);
         let around = goes_on.map(|_| host.around(pick)).unwrap_or_default();
         let about = host.write(Keep::Soon, |w| {
-            let before = words::before(w, self.thing, after)?;
+            let before = after.map_or(Ok(String::new()), |after| words::before(w, self.thing, after))?;
             let about = match goes_on.filter(|_| host.tools.is_some()) {
                 Some(goes_on) => tools::about(host, w, self.thing, agent, goes_on, &around)?,
                 None => {
@@ -1835,7 +1835,7 @@ impl Worker {
             let early = self.live.as_mut().and_then(|l| if soon.is_none() { l.early.take() } else { None });
             let Some(early) = early else { return Started::Yes };
             // Its thread is there now. What is remembered can be something else than when it was told.
-            if self.about(pick, 0, Some(false)) == early.about {
+            if self.about(pick, Some(0), Some(false)) == early.about {
                 let _ = self.know(&pick.agent, early.resume, early.model);
                 host.talks_as(self.thing, &pick.agent, &agent, early.who, false);
                 return Started::Yes;
@@ -1894,7 +1894,7 @@ impl Worker {
             });
         }
         let hears_anew = agent.hears_anew();
-        let Ok((mut resume, knows)) = host.write(Keep::Soon, |w| {
+        let Ok((mut resume, _)) = host.write(Keep::Soon, |w| {
             accounts::had(w, self.thing, &pick.agent)?;
             if soon.is_none() {
                 w.prepare_talk(self.thing, &pick.agent, table)?;
@@ -1925,8 +1925,10 @@ impl Worker {
         let gate = host.gate(agent.name());
         let (mut until, mut told_anew) = (None, false);
         loop {
-            // Without its own memory of the talk the agent gets all of it, else only what it missed.
-            let after = if resume.is_some() { knows } else { 0 }.max(table.unwrap_or(0));
+            // Without its own memory of the talk the agent gets all of it. Else it hears with its next message what it missed:
+            // Claude Code keeps to what it was told at the beginning of the talk, the protocol of others has no place for
+            // more, and for the rest one other letter there makes their provider read all of the talk anew.
+            let after = resume.is_none().then_some(table.unwrap_or(0));
             let (pass, tools) = host.pass(self.thing).unzip();
             let about = match soon {
                 Some(soon) => self.about_soon(soon),
@@ -2052,7 +2054,7 @@ impl Worker {
                         folder,
                         left: Some(0),
                         runs: Background { count: 0, names: vec![], serves: false },
-                        missed: false,
+                        missed: resume.is_some(),
                         until: None,
                         says_left,
                         steering: HashMap::new(),
@@ -2261,13 +2263,18 @@ impl Worker {
             live.accepted = None;
             if let Some((.., pick)) = &message {
                 live.pick.clone_from(pick);
-                missed = std::mem::take(&mut live.missed).then(|| live.agent.clone());
+                missed = std::mem::take(&mut live.missed).then_some(live.table.unwrap_or(0));
             }
         }
-        let missed = missed.map(|agent| {
-            let knows = host.write(Keep::Soon, |w| w.talk(self.thing, &agent)).map_or(0, |it| it.1);
-            self.about(&Pick { agent, model: None, effort: None }, knows, None)
+        // What was said while it was away, and from where on.
+        let missed = missed.and_then(|table| {
+            let said = |w: &mut Write| {
+                let knows = w.talk(self.thing, &turn.agent)?.1.max(table);
+                Ok((knows, words::meanwhile(w, self.thing, knows, self.thing == host.nova)?))
+            };
+            host.write(Keep::Soon, said).ok().filter(|(_, said)| !said.is_empty())
         });
+        let mut brings = false;
         if self.first.map(|it| it.id) == message.as_ref().map(|it| it.0) {
             self.first = None;
         }
@@ -2302,9 +2309,11 @@ impl Worker {
             let told =
                 host.write(Keep::Soon, |w| tools::told(&host, w, self.thing, id, &said, &turn.agent, &front, &around));
             let (skills, files) = self.goes_along(&said);
-            let text = skills + &told.unwrap_or_else(|_| memory::Text::of(tools::as_words(said.text))).now();
-            let text =
-                missed.into_iter().filter(|it| !it.is_empty()).fold(text, |text, missed| format!("{missed}\n\n{text}"));
+            let mut text = skills + &told.unwrap_or_else(|_| memory::Text::of(tools::as_words(said.text))).now();
+            // Behind `/` a program takes all of it for its own words, and nothing for them that does not begin so.
+            if let Some((_, said)) = missed.as_ref().filter(|_| !text.starts_with('/')) {
+                (text, brings) = (memory::Text::of(said.clone()).now() + &text, true);
+            }
             Tell::Say { key: turn.run.to_string(), text, files, pick }
         });
         let say = say.or(shortens.map(|run| Tell::Shorten { key: run.to_string() }));
@@ -2685,6 +2694,21 @@ impl Worker {
         while let Err(e) = host.write(Keep::Disk, ends) {
             self.says(&e);
             sleep(Duration::from_secs(2)).await;
+        }
+        if let Some((knows, _)) = missed {
+            // The message was one of its commands, or it never read it: it hears that with the next one.
+            let waits = |w: &mut Write| {
+                let item = handed.map_or(Ok(None), |(item, _)| w.item(item))?;
+                let read = |it: &Item| matches!(&it.body, Body::Said(said) if said.sent == Sent::Taken);
+                if brings && item.as_ref().is_some_and(read) {
+                    return Ok(false);
+                }
+                let (resume, _) = w.talk(self.thing, &t.agent)?;
+                w.set_talk(self.thing, &t.agent, resume.as_deref(), knows)?;
+                Ok(true)
+            };
+            let waits = host.write(Keep::Soon, waits).unwrap_or(false);
+            self.live.iter_mut().for_each(|live| live.missed |= waits);
         }
         if ended.why == Why::Done {
             self.asks_name(t.run);
