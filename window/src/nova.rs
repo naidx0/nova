@@ -844,6 +844,13 @@ impl Nova {
         }
         let back = rest.iter().any(|down| matches!(down, Down::Welcome { .. }));
         let list = road == HERE && rest.iter().any(|down| matches!(down, Down::Rows { .. }));
+        for down in &rest {
+            if let Down::Items { thing, .. } | Down::Grow { thing, .. } = down
+                && let Some(nova_model::Kind::Thread { pick: Some(pick) }) = self.desk.thing(*thing).map(|it| &it.kind)
+            {
+                self.flow.answers(road, *thing, &pick.agent);
+            }
+        }
         let ready = self.flow.take(road, rest, self.clock);
         self.desk.time(now());
         ready.into_iter().for_each(|down| self.tells(road, down));
