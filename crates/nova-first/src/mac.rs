@@ -29,6 +29,10 @@ pub fn covered(_: isize) -> bool {
     false
 }
 
+pub fn afar() -> bool {
+    false
+}
+
 pub fn less_motion(system: bool) -> bool {
     system
 }

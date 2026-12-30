@@ -3,6 +3,8 @@
 //!
 //! `cargo nextest run --run-ignored all -E 'test(what_a_line_has_to_carry)' --no-capture`
 
+use std::cell::Cell;
+
 use nova_model::{Body, Down};
 use stencil_ui::gfx::Image;
 use stencil_ui::{InputEvent, Modifiers, ScrollPhase};
@@ -125,8 +127,11 @@ fn wheels(s: &mut Screen, dy: f32, precise: bool) {
     s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise, phase, momentum, mods });
 }
 
+thread_local! { static AFAR: Cell<bool> = const { Cell::new(false) }; }
+
 fn open(works: usize) -> Screen {
     let mut s = Screen::new();
+    s.window.rate.afar = Some(|| AFAR.get());
     s.window.rate.screen = 60.0;
     s.window.ui.set_viewport(WIDE as f32, HIGH as f32, 1.0);
     for n in 0..works {
@@ -148,6 +153,14 @@ fn open(works: usize) -> Screen {
 #[test]
 #[ignore = "a measurement"]
 fn what_a_line_has_to_carry() {
+    for afar in [false, true] {
+        println!("SENT {}", if afar { "from another computer:" } else { "at the screen itself:" });
+        AFAR.set(afar);
+        carries();
+    }
+}
+
+fn carries() {
     let mut s = open(0);
     says("at rest", 6, &sends(&mut s, 6, |_, _| ()));
     let mut s = open(1);
@@ -173,4 +186,56 @@ fn what_a_line_has_to_carry() {
         });
         says(what, seconds, &sent);
     }
+}
+
+/// For so many seconds, in which nothing else happens: the pictures a second, and the squares in each.
+fn each(it: &Sent, seconds: usize) -> (f64, f64) {
+    (it.pictures as f64 / seconds as f64, it.squares as f64 / it.pictures.max(1) as f64)
+}
+
+/// Somebody looks from another computer: words come in even steps and whole, no light runs, and what works moves in few
+/// pictures. Sat down at the screen itself, all is as it was.
+#[test]
+fn seen_from_another_computer_an_answer_is_a_few_whole_pictures() {
+    AFAR.set(true);
+    let mut s = open(5);
+    let (pictures, _) = each(&sends(&mut s, 5, |_, _| ()), 5);
+    assert!((3.0..=11.0).contains(&pictures), "{pictures} pictures a second for five at work");
+    let mut words = writes(&mut s);
+    sends(&mut s, 1, &mut words);
+    let (mut came, mut most, mut last) = (vec![], 0.0_f64, s.now);
+    let mut long = s.says(".answer").len();
+    let sent = sends(&mut s, 6, |s, n| {
+        words(s, n + 60);
+        let now = s.says(".answer").len();
+        if now != long {
+            most = most.max(s.now - last);
+            came.push(now - long);
+            (long, last) = (now, s.now);
+        }
+        assert!(s.all(".comes").is_empty(), "a word fades in");
+    });
+    // Fifteen, and those of the caret and the clocks.
+    let (pictures, squares) = each(&sent, 6);
+    assert!((9.0..=19.0).contains(&pictures), "{pictures} pictures a second while words come");
+    assert!(squares < 60.0, "{squares} squares in each");
+    assert!(came.len() >= 6 * 10 && most <= 150.0, "{} steps, {most} ms between two at the most", came.len());
+    // The end of the talk is there in each of them, and nothing is on its way to it.
+    let scroll = s.one(".talk-scroll");
+    s.run(400.0);
+    let stood = s.window.ui.node(scroll).scroll.y;
+    s.run(300.0);
+    assert_eq!(s.window.ui.node(scroll).scroll.y, stood);
+    // One notch of a wheel is one picture.
+    wheels(&mut s, -100.0, false);
+    s.frame();
+    let went = stood - s.window.ui.node(scroll).scroll.y;
+    s.run(300.0);
+    assert!(went > 50.0 && stood - s.window.ui.node(scroll).scroll.y == went, "{went}, and then further");
+
+    AFAR.set(false);
+    s.run(600.0);
+    let (pictures, _) = each(&sends(&mut s, 5, |_, _| ()), 5);
+    assert!(pictures > 15.0, "{pictures} pictures a second at the screen itself");
+    assert!(s.all(":root.afar").is_empty() && s.window.ui.host_config().prefs.smooth_scroll);
 }

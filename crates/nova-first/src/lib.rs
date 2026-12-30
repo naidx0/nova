@@ -82,6 +82,12 @@ pub fn less_motion(system: bool) -> bool {
     system::less_motion(system)
 }
 
+/// Whether the person looks at this computer from another one just now, over Remote Desktop. It can begin and end while a
+/// program runs.
+pub fn afar() -> bool {
+    system::afar()
+}
+
 /// Something moves in a window that can be seen, as long as this is held, also when another window is in front.
 #[must_use = "it ends when this is dropped"]
 pub struct AtWork(#[allow(dead_code, reason = "held for its end")] system::Work);

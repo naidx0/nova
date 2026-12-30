@@ -31,6 +31,30 @@ struct Rests;
 /// How far the pictures of what only shows life lie apart, in milliseconds.
 struct Apart(f64);
 
+/// Somebody looks at this window from another computer. Each picture is packed and sent there, and what does not fit the line
+/// comes late and in a heap. So nothing fades or glides, no light runs, and words and signs go in a few whole steps.
+struct Afar;
+
+/// Milliseconds between two steps of words that come, seen from another computer. Remote Desktop sends 30 pictures a second at
+/// the most, and one with new words in it has to be through before the next.
+pub const AFAR: f64 = 1000.0 / 15.0;
+/// Seen from there so many pictures a second are enough for all that moves by itself.
+const MOST_AFAR: u32 = 30;
+
+pub fn afar(doc: &Document) -> bool {
+    doc.state::<Afar>(doc.root()).is_some()
+}
+
+/// Whether what takes another place is there at once: the person wants less motion, or each step on the way had to be sent.
+pub fn at_once(doc: &Document) -> bool {
+    doc.reduced_motion || afar(doc)
+}
+
+/// Milliseconds between two pictures of a sign. From afar every second step of words, so both come in one.
+pub fn signs(doc: &Document) -> f64 {
+    2.0 * if afar(doc) { AFAR } else { apart(doc) }
+}
+
 /// A hand moves something over this window that began in another one: the system tells that one alone of the pointer.
 pub fn moved(doc: &mut Document) {
     doc.set_state(doc.root(), Hand);
@@ -124,6 +148,9 @@ pub struct Rate {
     /// The system can play the small signs in this window.
     pub plays: bool,
     looked: Option<f64>,
+    /// When it was looked at last whether somebody looks from another computer, and who says so.
+    far: Option<f64>,
+    pub afar: Option<fn() -> bool>,
     /// Others lie over all of it.
     pub behind: bool,
     /// So it is, and nothing is drawn, as something would move.
@@ -142,6 +169,7 @@ impl Rate {
             // A test does not go by how this computer is set.
             self.saves = !cfg!(test) && nova_first::saves_power();
         }
+        self.looks_afar(ui);
         let root = ui.root();
         if ui.take_state::<Hand>(root).is_some() {
             self.hand = Some(ui.now);
@@ -202,6 +230,30 @@ impl Rate {
         }
     }
 
+    /// A session of Remote Desktop begins and ends while Nova runs.
+    fn looks_afar(&mut self, ui: &mut Document) {
+        if self.far.is_some_and(|at| ui.now - at < LOOKS) {
+            return;
+        }
+        self.far = Some(ui.now);
+        // A test does not go by how somebody looks at this computer.
+        let is = self.afar.map_or_else(|| !cfg!(test) && nova_first::afar(), |says| says());
+        let root = ui.root();
+        if is == afar(ui) {
+            return;
+        }
+        if is {
+            ui.set_state(root, Afar);
+        } else {
+            ui.take_state::<Afar>(root);
+        }
+        ui.toggle_class(root, "afar", is);
+        // A step of the wheel is one picture and not ten.
+        let mut host = *ui.host_config();
+        host.prefs.smooth_scroll = !is;
+        ui.set_host_config(host);
+    }
+
     /// Now and then how fast the screen is: a window can go to another one.
     pub fn sees(&mut self, host: &Host) {
         if self.measured.is_none_or(|at| at.elapsed() >= Duration::from_millis(ASKS as u64)) {
@@ -222,6 +274,9 @@ impl Rate {
             || crate::glide::under_way(ui)
             || ui.input().pressed().is_some()
             || self.hand.is_some_and(|at| ui.now - at < HANDS);
+        if afar(ui) && !moves {
+            return Some(MOST_AFAR);
+        }
         (nth > 1.0 && !moves).then(|| (self.screen / nth - 0.02).ceil() as u32)
     }
 
