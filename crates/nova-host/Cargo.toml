@@ -68,6 +68,8 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 nova-host = { path = ".", features = ["pretend"] }
 nova-mcp = { path = "../nova-mcp", features = ["pretend"] }
+# What the windows of two computers say of one session: tests/afar/ran.rs.
+nova-desk = { path = "../nova-desk" }
 # Check the browser challenge on a loopback service.
 base64 = "0.22"
 # Pictures to make small, and to look at what became of them.
@@ -83,7 +85,7 @@ peak_alloc = "0.3"
 rusqlite = { version = "0.44", features = ["bundled", "uuid"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dev-dependencies]
-# A real agent in a real window, by hand: examples/window.rs. Linux, where the free machines are quickest, has no such windows.
+# A real agent in a real window, by hand: examples/window. Linux, where the free machines are quickest, has no such windows.
 nova-windows = { path = "../nova-windows" }
 
 [target.'cfg(windows)'.dev-dependencies]

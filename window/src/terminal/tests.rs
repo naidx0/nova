@@ -913,3 +913,61 @@ fn a_new_tab_in_a_side_begins_with_the_terminals_of_that_session() {
     s.run(200.0);
     assert!(s.all(".in-side .goes").is_empty() && s.all(".in-side").len() == 1);
 }
+
+/// What somebody opened on the very first start, before the engine was there. It comes a moment later.
+fn opened_too_early(command: Option<&str>) -> (Screen, ThingId) {
+    let mut s = Screen::before_its_engine();
+    SHELL.set(SH);
+    s.press("#new-tab");
+    s.run(300.0);
+    match command {
+        None => s.press("#new-terminal"),
+        Some(it) => {
+            let here = s.window.nova.here().unwrap();
+            super::start(&mut s.window.nova, here, Some(it.into()));
+        }
+    }
+    s.run(300.0);
+    let id = s.window.nova.desk.front().thing().unwrap();
+    s.engine_comes();
+    (s, id)
+}
+
+/// Its `Open` came before the engine had heard that it is to be made, and it stayed empty.
+#[test]
+fn a_terminal_that_is_opened_before_the_engine_is_there_starts_when_it_comes() {
+    let (mut s, id) = opened_too_early(None);
+    until(&mut s, id, "its shell", |s| !screen(s, id).trim().is_empty());
+}
+
+#[test]
+fn a_command_that_is_begun_before_the_engine_is_there_runs_when_it_comes() {
+    let (mut s, id) = opened_too_early(Some("echo it runs"));
+    until(&mut s, id, "what it says", |s| screen(s, id).contains("\nit runs\n"));
+}
+
+/// The same for all else that one can begin then.
+#[test]
+fn what_is_begun_before_the_engine_is_there_is_there_when_it_comes() {
+    for which in ["#new-page", "#new-canvas"] {
+        let mut s = Screen::before_its_engine();
+        s.press("#new-tab");
+        s.run(300.0);
+        s.press(which);
+        s.run(300.0);
+        if which == "#new-page" {
+            s.types("127.0.0.1:9");
+            s.key(Key::Enter, NONE);
+            s.run(300.0);
+        }
+        let id = s.window.nova.desk.front().thing().unwrap();
+        s.engine_comes();
+        s.until(which, |s| s.window.nova.desk.thing(id).is_some_and(|it| it.rev > 0));
+    }
+    let mut s = Screen::before_its_engine();
+    s.say("say It is heard.");
+    s.engine_comes();
+    s.until("the answer", |s| {
+        s.says(".talk-says").contains("It is heard.") || s.says(".talk-scroll").contains("It is heard.just")
+    });
+}

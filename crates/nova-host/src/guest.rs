@@ -259,6 +259,8 @@ impl Guest {
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     t.only = None;
+                    // On which computer it ran, in which folder and as whom before.
+                    t.ran = vec![];
                     // When the owner put it away, and which of their programs began it.
                     (t.settled_at, t.caller) = (None, None);
                     // Which computers the owner has, too.
@@ -465,6 +467,20 @@ mod tests {
             spoke: Some(CAME - 1),
             settled_at: Some(CAME - 1),
             caller: Some(nova_model::Caller { id: nova_model::CallerId::new(), name: "The early secret".into() }),
+            ran: vec![nova_model::Ran {
+                at: CAME - 1,
+                host: nova_model::Host {
+                    id: nova_model::HostId::new(),
+                    name: "The early secret".into(),
+                    system: "macos".into(),
+                    laptop: true,
+                    made: None,
+                    version: "1".into(),
+                },
+                pick: pick.clone(),
+                model: None,
+                folder: "/home/me/secret".into(),
+            }],
             on: Some(Box::new(another())),
             commands: vec!["the early secret".into()],
             ..Thing::new(id, WorkspaceId::new(), Kind::Thread { pick: Some(pick) }, "The early secret".into(), 1)
@@ -484,13 +500,13 @@ mod tests {
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
             works, branch, copy, goal, lasting, nick, face, unnamed, renews, browser, differs, before, only, waiting,
-            settled_at, caller, commands,
+            settled_at, caller, commands, ran,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
         assert_eq!(space, Some(CAME));
         assert_eq!((mark, limit, made, touched, did, again), (Mark::Idle, None, CAME, CAME, None, None));
         assert_eq!((times, answers, account, at_it, spoke, fill), (Default::default(), None, None, None, None, None));
-        assert_eq!((settled_at, caller), (None, None));
+        assert_eq!((settled_at, caller, ran), (None, None, vec![]));
         assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));

@@ -89,6 +89,7 @@ pub struct Window {
     /// A picture is being made: its places are measured already, so nothing may change now.
     drawing: bool,
     pub rate: Rate,
+    counted: crate::counted::Counted,
     /// Where it stands on the screen.
     stands: Stands,
     /// The look that is drawn.
@@ -248,6 +249,17 @@ pub fn folder(args: &[String]) -> Option<PathBuf> {
     let told = args.iter().position(|a| a == "--data").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     // Also when it could not be put into its place: what is done now has to be there when it can.
     told.or_else(|| setup::settles(args).then(setup::data).flatten()).or_else(home)
+}
+
+#[cfg(windows)]
+pub fn desktop_identity() -> stencil_platform::AppIdentity {
+    // Explorer reads the executable resource. Stencil uses its own identity for the taskbar and Alt+Tab.
+    static ICON: stencil_platform::AppIcon = stencil_platform::AppIcon {
+        png: &[(512, include_bytes!("../../assets/nova.png"))],
+        icns: &[],
+        ico: include_bytes!("../../assets/nova.ico"),
+    };
+    stencil_platform::AppIdentity { icon: Some(&ICON), ..<Window as stencil_window::App>::identity() }
 }
 
 /// The folder of the Nova that was set up, or else that one.
@@ -415,7 +427,6 @@ impl Window {
 
     pub fn of(nova: Nova) -> Self {
         crate::pages::tells();
-        #[cfg(target_os = "macos")]
         crate::signs::letters::tells();
         crate::shown::begins();
         let mut ui = paper();
@@ -453,6 +464,7 @@ impl Window {
             dialogs: vec![],
             drawing: false,
             rate: Rate::default(),
+            counted: Default::default(),
             stands: Stands::default(),
             ground: None,
             changes_look: None,
@@ -751,7 +763,11 @@ impl Doc for Window {
         }
         #[cfg(feature = "harness")]
         crate::replay::sees(&mut self.ui, &self.nova);
-        if !std::mem::take(&mut self.drawing) && press::urgent(&self.ui) {
+        if std::mem::take(&mut self.drawing) {
+            if self.ui.needs_paint() && !self.ui.occluded() {
+                self.counted.picture(&self.nova.data, Instant::now(), &mut self.nova.flow.ways);
+            }
+        } else if press::urgent(&self.ui) {
             self.pressed();
             self.show();
         }
@@ -771,12 +787,12 @@ impl Doc for Window {
             self.rate.window = host.hwnd().get();
             dark_frame(self.rate.window);
         }
+        // To compare: a build for tests draws them itself when it is told to.
+        let draws = cfg!(feature = "harness") && std::env::var_os("NOVA_DRAWS_SIGNS").is_some();
+        self.rate.plays = cfg!(any(windows, target_os = "macos")) && !self.nova.small && !draws;
         #[cfg(target_os = "macos")]
         {
             nova_pages::stays_dark();
-            // To compare: a build for tests draws them itself when it is told to.
-            let draws = cfg!(feature = "harness") && std::env::var_os("NOVA_DRAWS_SIGNS").is_some();
-            self.rate.plays = !self.nova.small && !draws;
             nova_windows::ends_whole();
         }
     }
@@ -996,6 +1012,18 @@ impl Drop for Window {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn the_running_window_has_the_same_icon_as_the_launcher() {
+        stencil_platform::set_app_identity(super::desktop_identity());
+        // The kit registers the generated identity a second time as its event loop starts.
+        stencil_platform::set_app_identity(<super::Window as stencil_window::App>::identity());
+        let icon = stencil_platform::app_identity().icon.expect("Windows would use its generic icon");
+        assert!(icon.ico == include_bytes!("../../assets/nova.ico"));
+        // Windows asks for a PNG at registration when showing notifications.
+        assert!(icon.png_for(256) == include_bytes!("../../assets/nova.png"));
+    }
+
     /// Else what a window draws with would be missing, and it would wait for it.
     #[test]
     fn what_is_never_made_is_never_asked_for() {

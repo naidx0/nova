@@ -83,6 +83,7 @@ impl Orchard {
     fn answer(&self, path: &str, bearer: &str, body: &[u8]) -> Answer {
         let at = &self.at;
         let page = |name: &str| format!("{at}/{name}");
+        let path = if path == "/mcp?project_ref=orchard" { "/mcp" } else { path };
         let (status, says) = match path {
             "/mcp" if bearer.is_empty() || self.forgets.load(SeqCst) => (401, Value::Null),
             "/mcp" => {

@@ -30,6 +30,7 @@ mod control;
 #[cfg(windows)]
 mod copies;
 mod count;
+mod counted;
 #[cfg(test)]
 mod crowd;
 mod devices;
@@ -198,6 +199,8 @@ fn main() -> ExitCode {
             if !helps {
                 card::hold();
             }
+            #[cfg(windows)]
+            stencil_platform::set_app_identity(start::desktop_identity());
             start::main()
         }
     }

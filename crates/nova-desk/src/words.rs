@@ -45,6 +45,16 @@ pub const DEFAULT: &str = "Default";
 pub const SHARED: &str = "Shared with you";
 pub const NEW_GROUP: &str = "New group";
 pub const THIS_COMPUTER: &str = "This computer";
+pub const NOT_KNOWN: &str = "Not known";
+
+/// The computer that one sits at, in the middle of a line.
+pub fn this_one(system: &str) -> &'static str {
+    match system {
+        "macos" => "this Mac",
+        "windows" => "this PC",
+        _ => "this computer",
+    }
+}
 pub const SETTLED: &str = "Settled";
 pub const SETTLE: &str = "Settle";
 
@@ -432,9 +442,10 @@ pub fn verb(tool: &Tool, state: CallState) -> &'static str {
     }
 }
 
-/// Who was set aside had been asked all the same.
+/// Who was set aside had been asked all the same, and what the clock ended had run.
 pub(crate) fn verb_of(call: &Call) -> &'static str {
-    verb(&call.tool, if call.result == ASIDE { CallState::Failed } else { call.state })
+    let began = call.result == ASIDE || call.is_by_the_clock();
+    verb(&call.tool, if began { CallState::Failed } else { call.state })
 }
 
 /// Neither of them names anything that it has in hand.

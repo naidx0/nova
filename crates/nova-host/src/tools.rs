@@ -5368,6 +5368,7 @@ fn talk(thing: &Thing, items: Vec<Item>, last: u64, news: impl FnOnce(Vec<Uuid>)
                 let state = match call.state {
                     CallState::Running => "runs",
                     CallState::Failed => "failed",
+                    CallState::CutOff if call.is_by_the_clock() => "",
                     CallState::CutOff => "cut off",
                     CallState::Refused if call.is_in_nova() => "never ran:",
                     CallState::Refused => "not allowed, so it never ran",

@@ -450,6 +450,11 @@ impl Desk {
         self.calls.get(part).map(|(call, _)| call).filter(|call| call.state == CallState::Running).cloned()
     }
 
+    /// How long ago this call began.
+    pub fn since(&self, part: &str) -> Option<Ms> {
+        self.calls.get(part).map(|(_, since)| since.elapsed().as_millis() as Ms)
+    }
+
     /// How long the turn has waited for this one.
     pub fn holds(&self, part: &str) -> Option<Duration> {
         let (call, since) = self.calls.get(part)?;

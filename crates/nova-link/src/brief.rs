@@ -103,7 +103,9 @@ fn shape(thing: &Thing) -> serde_json::Result<Value> {
 }
 
 fn thing_of(mut value: Value) -> serde_json::Result<Thing> {
-    let last: Vec<Short> = serde_json::from_value(value["last"].take())?;
+    // What came over the line can be anything, and `value["last"]` panics at what is no object.
+    let last = value.get_mut("last").map(Value::take).unwrap_or_default();
+    let last: Vec<Short> = serde_json::from_value(last)?;
     let mut thing: Thing = serde_json::from_value(value)?;
     let long = |(from, long, waits): Short| Stretch { from, until: long.map(|it| from.wrapping_add(it)), waits };
     thing.times.last = last.into_iter().map(long).collect();
@@ -374,6 +376,89 @@ mod tests {
             }
         }
         assert!(sent * 2 < whole, "{sent} bytes in place of {whole}");
+    }
+
+    /// Another computer can send anything. Nothing of it ends Nova.
+    #[test]
+    fn broken_pieces_are_an_error_and_never_a_panic() {
+        let mut thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Thread { pick: None }, "one".into(), 100);
+        thing.times.last = vec![Stretch { from: 1, until: Some(2), waits: false }];
+        let whole = serde_json::json!({ "all": shape(&thing).unwrap() });
+        let of = |change: Value| serde_json::json!({ "of": [thing.id, thing.rev, change] });
+        let moved =
+            |gone: Value, stay: Value| of(serde_json::json!({ "last": { "gone": gone, "stay": stay, "then": [] } }));
+        let hear = |told: &mut Told, piece: &Value| {
+            told.hear(&serde_json::to_vec(&serde_json::json!({ "changed": [1, [piece]] })).unwrap())
+        };
+        let odd =
+            || ["[1]", "7", "\"words\"", "null", "true", "{}"].map(|it| serde_json::from_str::<Value>(it).unwrap());
+        let mut broken: Vec<Value> = odd().into_iter().map(|it| serde_json::json!({ "all": it })).collect();
+        // No change at all fits, and is none.
+        broken.extend(odd().into_iter().filter(|it| *it != serde_json::json!({})).map(of));
+        broken.extend(odd().into_iter().map(|it| of(serde_json::json!({ "last": it }))));
+        broken.extend(odd().into_iter().map(|it| of(serde_json::json!({ "times": it, "last": [[it]] }))));
+        broken.extend([
+            moved(u64::MAX.into(), 1.into()),
+            moved(1.into(), u64::MAX.into()),
+            moved(u64::MAX.into(), u64::MAX.into()),
+            moved(2.into(), 0.into()),
+            moved((-1).into(), 0.into()),
+            moved(1e300.into(), 0.into()),
+            of(serde_json::json!({ "not_there": null })),
+            of(serde_json::json!({ "last": null })),
+        ]);
+        for piece in broken {
+            let mut told = Told::default();
+            assert!(hear(&mut told, &whole).is_ok_and(|it| it.is_some()));
+            assert!(hear(&mut told, &piece).is_err(), "{piece}");
+        }
+    }
+
+    /// Where it ran goes as what changed too: with a model that is known later, and with one gone from the middle. An older
+    /// Nova sends none of it, and one that has no word for it keeps the line and the rest of the row.
+    #[test]
+    fn where_it_ran_comes_whole_and_an_older_nova_loses_nothing_else() {
+        let host = nova_model::Host {
+            id: nova_model::HostId::new(),
+            name: "DESKTOP".into(),
+            system: "windows".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        };
+        let mut thing = at_work(1);
+        let (mut told, mut here) = (Told::default(), Told::default());
+        let (mut old_told, mut from_old) = (Told::default(), Told::default());
+        let mut pieces = 0;
+        for n in 0..30 {
+            thing.rev += 1;
+            if n % 3 == 0 {
+                let pick = nova_model::Pick { agent: "claude".into(), model: Some(format!("m{n}")), effort: None };
+                let folder = format!(r"C:\work\{n}");
+                thing.runs(nova_model::Ran { at: n, host: host.clone(), pick, model: None, folder });
+            } else {
+                thing.runs_with(&format!("m{n}"), n);
+            }
+            // As the words that go over the line.
+            let over = |from: &mut Told, to: &mut Told, thing: &Thing| {
+                let words = serde_json::to_string(&from.piece(&Row::Thing(thing.clone())).unwrap()).unwrap();
+                assert_eq!(to.row(serde_json::from_str(&words).unwrap()).unwrap(), Row::Thing(thing.clone()), "{n}");
+                words
+            };
+            pieces += usize::from(over(&mut told, &mut here, &thing).starts_with(r#"{"of":"#));
+            over(&mut old_told, &mut from_old, &Thing { ran: vec![], ..thing.clone() });
+        }
+        assert_eq!((pieces, thing.ran.len()), (29, nova_model::RAN));
+
+        // Something that this version has no word for, first in a whole row and then as what changed in it.
+        let all = shape(&thing).unwrap();
+        let mut here = Told::default();
+        let mut later = all.clone();
+        later["tomorrow"] = serde_json::json!([{"a": 1}, {"a": 2}]);
+        assert_eq!(here.row(Piece::All(later)).unwrap(), Row::Thing(thing.clone()));
+        let change = serde_json::json!({"tomorrow": {"gone": 1, "stay": 1, "then": [{"a": 3}]}, "line": "Goes on"});
+        let next = here.row(Piece::Of(thing.id, thing.rev, change)).unwrap();
+        assert_eq!(next, Row::Thing(Thing { line: "Goes on".into(), ..thing }));
     }
 
     #[test]

@@ -9,6 +9,8 @@ use stencil_ui::{Document, NodeId, ui};
 use stencil_window::system::OpenDialog;
 
 use super::{page, seen, signed, web};
+use crate::control::connect;
+use crate::devices;
 use crate::float::{Ask, Under, Yes};
 use crate::nova::{Nova, now};
 use crate::press::{item, press};
@@ -76,15 +78,56 @@ fn home(nova: &Nova) -> Option<PathBuf> {
     if nova.pretend { None } else { std::env::home_dir() }
 }
 
+fn passwords(nova: &mut Nova) {
+    nova.yes_or_no(Ask {
+        sign: Icon::FileText,
+        title: "Import saved passwords".into(),
+        line: "In Chrome, open Google Password Manager, then Settings. Under Export passwords, choose Download file. Anyone with the CSV can read it. Nova saves passwords on this computer after you confirm. You still sign in on each site.".into(),
+        yes: "Choose file",
+        does: Box::new(|n, yes| {
+            yes.leaves(n);
+            chooses(n);
+        }),
+        ..Ask::default()
+    });
+}
+
+pub fn setup(nova: &mut Nova) {
+    menu(nova, "setup-here");
+}
+
+pub fn first_setup(nova: &mut Nova, thing: ThingId) {
+    menu(nova, &format!("setup-start-{thing}"));
+}
+
 fn menu(nova: &mut Nova, under: &str) {
-    if seen(nova).brings.comes > 0 {
+    let busy = seen(nova).brings.comes > 0;
+    if busy && under == BUTTON {
         return;
     }
-    let all = home(nova).map(|it| others(&it)).unwrap_or_default();
-    let from = |it: Other| item(Icon::Globe, it.name, move |n| browser(n, it.clone()));
-    let mut all: Vec<_> = all.into_iter().map(from).collect();
-    all.push(item(Icon::FileText, "A file", chooses));
-    nova.menu(Under::Node(under.into()), "Bring over from", all);
+    let mut items = Vec::new();
+    if under != BUTTON {
+        items.extend(devices::sessions(nova));
+        items.push(item(Icon::Plus, "Use another computer", devices::join));
+        items.push(item(Icon::Plug, "Connect a service", connect::begin));
+        items.push(item(Icon::Folder, "Plugin folder", connect::plugin_folder));
+    }
+    if !busy {
+        if !items.is_empty() {
+            items.push(stencil_kit::MenuItem::separator());
+        }
+        items.push(item(Icon::FileText, "Saved passwords", passwords));
+        for it in home(nova).map(|it| others(&it)).unwrap_or_default() {
+            if it.name == "Chrome" {
+                items.push(item(Icon::Globe, "Chrome bookmarks and history", move |n| chrome(n, it.clone())));
+            } else {
+                items.push(item(Icon::Globe, it.name, move |n| browser(n, it.clone())));
+            }
+        }
+        items.push(item(Icon::FileText, "A file", chooses));
+    }
+    let label = if under == BUTTON { "Bring over from" } else { "Set up this computer" };
+    nova.menu(Under::Node(under.into()), label, items);
 }
 
 /// Beside the window, for a browser of many years takes a while.
@@ -105,6 +148,20 @@ fn reads(
                 Err(why) => n.no_way(sign, why),
             }
         });
+    });
+}
+
+fn chrome(nova: &mut Nova, from: Other) {
+    nova.yes_or_no(Ask {
+        sign: Icon::Globe,
+        title: "Preview bookmarks and history?".into(),
+        line: "Nova will count bookmarks and history from all Chrome profiles on this computer before you import. Cookies and sign-ins stay in Chrome. For passwords, choose Saved passwords.".into(),
+        yes: "Preview",
+        does: Box::new(move |n, yes| {
+            yes.leaves(n);
+            browser(n, from);
+        }),
+        ..Ask::default()
     });
 }
 
@@ -246,11 +303,10 @@ pub(super) fn first(nova: &Nova) -> bool {
 
 /// One quiet line under the kinds, where the bookmarks will stand.
 pub(super) fn line(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    let comes = seen(nova).brings.comes;
     ui!(retain doc, at =>
         <div class="bring-first">
-            <button id={FIRST} class="act bare need-quiet" aria-haspopup="menu" aria-busy={(comes > 0).to_string()} on:click={press(|n| menu(n, FIRST))}><i:plus/>"Bring over from a browser"</button>
-            <button id="bring-never" class="icon" title="Close" aria-label="Close, Bring over from a browser" on:click={press(done)}><i:x/></button>
+            <button id={FIRST} class="act bare" aria-haspopup="menu" on:click={press(|n| menu(n, FIRST))}><i:plus/>"Set up this computer"</button>
+            <button id="bring-never" class="icon" title="Close" aria-label="Close, Set up this computer" on:click={press(done)}><i:x/></button>
         </div>
     )
 }
@@ -307,4 +363,16 @@ pub fn marks(nova: &mut Nova, thing: ThingId, on: bool) {
     let Some((address, title)) = page(nova, thing).map(|it| (it.address.clone(), it.title.clone())) else { return };
     let files = web(nova).known.marks(&address, &title, on);
     keeps(nova, files);
+}
+
+#[test]
+fn setup_here_still_offers_pairing_while_a_browser_is_busy() {
+    let mut s = crate::tests::Screen::new();
+    crate::control::tests::connected(&mut s);
+    mine(&mut s.window.nova).comes = 1;
+    s.run(400.);
+    s.press("#setup-here");
+    s.run(300.);
+    s.choose("Use another computer");
+    s.until("pair while importing", |s| !s.all("#join-link").is_empty());
 }

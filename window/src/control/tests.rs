@@ -5162,3 +5162,131 @@ fn what_the_box_learned_is_forgotten_with_one_press() {
     assert!(s.all("#forget-habits").is_empty() && !s.window.nova.desk.has_habits());
     assert!(s.window.nova.desk.learns(), "it still learns");
 }
+
+#[test]
+fn setup_here_previews_a_plugin_folder_before_installing_anything() {
+    let bundle = tempfile::Builder::new().prefix("tea time ").tempdir().unwrap();
+    let at = bundle.path();
+    std::fs::create_dir(at.join(".claude-plugin")).unwrap();
+    std::fs::write(at.join(".claude-plugin/plugin.json"), json!({"name": "tea"}).to_string()).unwrap();
+    std::fs::create_dir(at.join("commands")).unwrap();
+    std::fs::write(at.join("commands/pour.md"), "Serve tea").unwrap();
+    let mut s = Screen::new();
+    connected(&mut s);
+    for look in ["dusk", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.run(400.);
+        s.shot(&format!("setup-connections-{look}"));
+    }
+    s.press("#setup-here");
+    s.run(300.);
+    s.choose("Plugin folder");
+    let (dialog, then) = s.window.nova.take_dialogs().pop().expect("a folder picker");
+    assert!(matches!(dialog.pick, stencil_window::system::Pick::Directories));
+    then(&mut s.window.nova, vec![at.into()]);
+    s.until("the preview", |s| s.says("#plugin-preview").contains("tea"));
+    for look in ["dusk", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.run(400.);
+        s.shot(&format!("setup-plugin-{look}"));
+    }
+    assert!(s.window.nova.desk.plugins.is_empty());
+    s.press("#plugin-cancel");
+    s.until("it went away", |s| s.all("#plugin-preview").is_empty());
+    assert!(s.window.nova.desk.plugins.is_empty() && s.window.nova.desk.servers().is_empty());
+}
+
+#[test]
+fn setup_here_can_connect_a_service_while_the_other_computer_is_online() {
+    use crate::devices::tests::{joined, screen};
+    let (site, book) = (Orchard::open(), iroh::address_lookup::memory::MemoryLookup::new());
+    let mut a = screen("Desk", &book);
+    connected(&mut a);
+    connects(&mut a, &site.link());
+    allows(&mut a, 1);
+    a.until("connected", |s| s.window.nova.desk.servers()[0].works == nova_model::servers::Works::Yes);
+    let row = format!("#server-{}", a.window.nova.desk.servers()[0].id);
+    let (mut b, _) = joined(&mut a, &book);
+    b.until("remote row", |s| s.says(&row).contains("Desk"));
+    b.window.ui.scroll_into_view(b.one(&row), stencil_ui::ScrollBlock::Center);
+    b.run(400.);
+    assert!(b.says(&row).contains("Sign in here too"), "{}", b.says(&row));
+    assert_eq!(b.window.nova.desk.servers().len(), 1);
+    b.press(&format!("{row} [data-does=does]"));
+    allows(&mut b, 1);
+    b.until("both work", |s| {
+        let all = s.window.nova.desk.servers();
+        all.len() == 2 && all.iter().all(|it| it.works == nova_model::servers::Works::Yes)
+    });
+    b.run(400.);
+    assert!(!b.says(".plugs").contains("Sign in here too"));
+    assert_eq!(a.window.nova.desk.servers().len(), 1);
+}
+
+#[test]
+fn setup_here_shows_a_local_refusal_even_when_the_paired_service_works() {
+    use super::connect::{For, waits};
+    use crate::devices::tests::{joined, screen};
+    use crate::float::Ask;
+    let (site, book) = (Orchard::open(), iroh::address_lookup::memory::MemoryLookup::new());
+    let mut a = screen("Desk", &book);
+    connected(&mut a);
+    connects(&mut a, &site.link());
+    allows(&mut a, 1);
+    a.until("connected", |s| s.window.nova.desk.servers()[0].works == nova_model::servers::Works::Yes);
+    let (mut b, _) = joined(&mut a, &book);
+    b.until("the question", |s| !s.all("#yes-no").is_empty());
+    b.press("#yes-no");
+    b.run(400.);
+    let service = nova_desk::services::pretend("Linear", &site.link());
+    b.until("paired service", |s| s.window.nova.desk.servers().iter().any(|it| service.is(it)));
+    b.window.nova.yes_or_no(Ask {
+        title: "Connect Linear?".into(),
+        yes: "Connect",
+        does: Box::new(move |n, yes| {
+            waits(n, For::Service(service), yes, |n| {
+                n.act(|d| d.added = Some(nova_desk::Added::No("Local add refused".into())));
+            })
+        }),
+        ..Ask::default()
+    });
+    b.run(400.);
+    b.press("#yes");
+    b.run(400.);
+    assert_eq!(b.says(".yes-title"), "Local add refused");
+    assert_eq!(b.window.nova.desk.servers().len(), 1);
+}
+
+#[test]
+fn setup_here_keeps_the_project_of_a_listed_service() {
+    use crate::devices::tests::{joined, screen};
+    let (site, book) = (Orchard::open(), iroh::address_lookup::memory::MemoryLookup::new());
+    let project = format!("{}?project_ref=orchard", site.link());
+    let mut a = screen("Desk", &book);
+    connected(&mut a);
+    connects(&mut a, &project);
+    allows(&mut a, 1);
+    a.until("the project works", |s| s.window.nova.desk.servers()[0].works == nova_model::servers::Works::Yes);
+    let id = a.window.nova.desk.servers()[0].id;
+    let reach = a.window.nova.desk.servers()[0].reach.clone();
+    assert_eq!(reach, nova_model::servers::Reach::Address(project));
+    nova_desk::services::pretend("Supabase", &site.link());
+    let (mut b, _) = joined(&mut a, &book);
+    let row = format!("#server-{id}");
+    b.until("a local connection is offered", |s| s.says(&row).contains("Sign in here too"));
+    b.window.ui.scroll_into_view(b.one(&row), stencil_ui::ScrollBlock::Center);
+    b.run(400.);
+    b.press(&format!("{row} [data-does=does]"));
+    b.run(400.);
+    assert!(b.says(".yes-title").contains("Supabase"));
+    assert!(b.window.nova.went.is_empty());
+    b.press("#yes");
+    allows(&mut b, 1);
+    b.until("connected on both", |s| {
+        let servers = s.window.nova.desk.servers();
+        servers.len() == 2 && servers.iter().all(|it| it.works == nova_model::servers::Works::Yes)
+    });
+    assert!(b.window.nova.desk.servers().iter().all(|it| it.reach == reach));
+    b.run(400.);
+    assert!(!b.says(&row).contains("Sign in here too"));
+}
