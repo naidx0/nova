@@ -2836,19 +2836,36 @@ mod tests {
         Body::Call(nova_model::Call { tool: Tool::Run, target: target.into(), state, ..Default::default() })
     }
 
+    /// Of the second reader, counted and not timed: a clock says something else on each machine. Each step is read when it comes
+    /// and when it changes, and one more asks for what is known of those before it no more than a few times each.
     #[test]
-    fn a_command_is_read_when_it_comes_or_changes_and_never_again() {
-        use crate::command::tests::READ;
+    fn a_turn_of_a_thousand_steps_reads_each_of_them_when_it_changes_and_never_again() {
+        use crate::kept::tests::{ASKED, READ};
+        const STEPS: u64 = 1_000;
         let mut chat = Chat::new(ThingId(id(0)), false);
         chat.begin(vec![item(1, 1, Some(1), said(Sent::Taken))]);
+        let of = |n: u64, state| {
+            let (tool, target) = match n % 4 {
+                0 => (Tool::Read, format!("src/{n}.ts")),
+                1 => (Tool::Run, format!("node a.mjs {n}")),
+                2 => (Tool::Other("mcp__linear__get_issue".into()), format!("Issue {n}")),
+                _ => (Tool::Run, "npm test".into()),
+            };
+            Body::Call(nova_model::Call { tool, target, state, ..Default::default() })
+        };
         READ.set(0);
-        for n in 2..302 {
-            chat.take(vec![item(n, n * 2, Some(1), ran("npm test", CallState::Running))]);
-            chat.take(vec![item(n, n * 2 + 1, Some(1), ran("npm test", CallState::Done))]);
+        let mut most = 0;
+        for n in 2..STEPS + 2 {
+            for (rev, state) in [(n * 2, CallState::Running), (n * 2 + 1, CallState::Done)] {
+                ASKED.set(0);
+                chat.take(vec![item(n, rev, Some(1), of(n, state))]);
+                most = most.max(ASKED.get() / n);
+            }
         }
-        assert_eq!(READ.get(), 600);
-        chat.take(vec![item(302, 900, Some(1), Body::Ended(Ended::default()))]);
-        assert_eq!(READ.get(), 600);
+        assert_eq!(READ.get(), 2 * STEPS);
+        chat.take(vec![item(STEPS + 2, 9_000, Some(1), Body::Ended(Ended::default()))]);
+        assert_eq!(READ.get(), 2 * STEPS, "it is over, and nothing is read again");
+        assert!(most <= 4, "asked {most} times for each of them");
     }
 
     /// Steps that come one by one and become others leave the same red as all of them read at once.

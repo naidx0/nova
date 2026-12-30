@@ -857,8 +857,6 @@ pub(crate) struct Read {
 }
 
 pub(crate) fn read(command: &str) -> Read {
-    #[cfg(test)]
-    tests::READ.set(tests::READ.get() + 1);
     let Some(parts) = parts(command) else {
         return Read { what: For::Other, does: command.trim().into(), hides: command.contains(['|', ';', '\n', '&']) };
     };
@@ -891,10 +889,8 @@ pub(crate) fn only_searches(command: &str) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-
-    thread_local! { pub(crate) static READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
 
     /// Of each program what is known, and beside it what looks nearly the same and is something else.
     #[test]

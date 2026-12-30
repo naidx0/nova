@@ -47,6 +47,8 @@ fn hash(it: impl Hash) -> u64 {
 
 impl Known {
     pub(crate) fn of(item: &Item) -> Self {
+        #[cfg(test)]
+        tests::READ.set(tests::READ.get() + u64::from(matches!(item.body, Body::Call(_) | Body::Did(_))));
         let read = match &item.body {
             Body::Call(call) if call.tool == Tool::Run => command::read(&call.target),
             _ => command::Read::default(),
@@ -139,6 +141,8 @@ impl Kept {
     }
 
     pub(crate) fn get(&self, item: &Item) -> Cow<'_, Known> {
+        #[cfg(test)]
+        tests::ASKED.set(tests::ASKED.get() + 1);
         self.0.get(&item.id).map_or_else(|| Cow::Owned(Known::of(item)), Cow::Borrowed)
     }
 
@@ -176,4 +180,15 @@ pub(crate) fn came_wrong(item: &Item) -> String {
     let result = if let Body::Call(Call { result, .. }) = &item.body { result.trim() } else { "" };
     let exit = Some(result).filter(|it| it.starts_with("exit ") && !it.contains('\n')).map(str::to_owned);
     counted(result, words::FAILED).or(exit).unwrap_or_else(|| words::FAILED.into())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// How many steps were read, and how often one asked for what is known of one.
+        pub(crate) static READ: Cell<u64> = const { Cell::new(0) };
+        pub(crate) static ASKED: Cell<u64> = const { Cell::new(0) };
+    }
 }

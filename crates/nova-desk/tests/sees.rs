@@ -1254,8 +1254,10 @@ fn a_helper_that_failed_is_seen_while_another_goes_well() {
     assert!(says(&w), "{:?}", w.sees());
 }
 
-/// Of the second reader: what one more step costs in a turn of many, and what it costs to open that turn.
+/// Of the second reader: what one more step costs in a turn of many, and what it costs to open that turn. It is counted in
+/// `chat::tests::a_turn_of_a_thousand_steps_reads_each_of_them_when_it_changes_and_never_again`; here is how long it takes.
 #[test]
+#[ignore = "a measurement"]
 fn reader_a_turn_of_a_thousand_steps_is_as_quick_at_its_end_as_at_its_beginning() {
     let mut w = Works::new();
     const STEPS: usize = 1000;
@@ -1278,7 +1280,6 @@ fn reader_a_turn_of_a_thousand_steps_is_as_quick_at_its_end_as_at_its_beginning(
     let began = std::time::Instant::now();
     w.press(0);
     println!("READER ms for a step: {took:.2?}, to open it {:.1?}, rows {}", began.elapsed(), w.sees().len());
-    assert!(took[3] < 16.0, "{took:?}");
 }
 
 /// What one agent says to another is one line in the talk of either, and the answer is one for each that answered. A line
