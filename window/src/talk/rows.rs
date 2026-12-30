@@ -1241,7 +1241,7 @@ pub fn write(doc: &mut Document, node: NodeId, text: &str, waits: Option<&str>, 
     }
     words.2.retain(|it| doc.now - it.1 < FADES);
     // Many at once are what was there before, or what comes late.
-    if live && drawing.is_none() && (1..200).contains(&new) && !doc.reduced_motion {
+    if live && drawing.is_none() && (1..200).contains(&new) && !crate::pace::at_once(doc) {
         words.2.push((new, doc.now));
         fades(doc, at, &mut words.2.clone());
     }

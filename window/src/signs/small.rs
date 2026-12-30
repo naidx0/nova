@@ -50,7 +50,7 @@ impl Painted for Dots {
         }
         if !still && !cx.doc.occluded() && held.is_none() {
             // They only get brighter and darker, so 30 a second are enough, in the same pictures as the cells.
-            let step = crate::pace::apart(cx.doc) * 2.0;
+            let step = crate::pace::signs(cx.doc);
             cx.request_frame_at((((cx.now + EARLY) / step).floor() + 1.0) * step - EARLY);
         }
     }

@@ -80,7 +80,7 @@ pub fn moves(doc: &mut Document, glass: NodeId) {
     let was = doc.take_state::<Stood>(glass).unwrap_or_default();
     let grew = high - was.1;
     // What comes with a key is there at once. What is read goes by itself, whoever typed last.
-    let still = doc.reduced_motion || grew > 0.0 && doc.has_class(doc.root(), "by-key");
+    let still = crate::pace::at_once(doc) || grew > 0.0 && doc.has_class(doc.root(), "by-key");
     if !still {
         if grew != 0.0 {
             glide::goes(doc, glass, Vec2::new(0.0, grew), glide::SLIDES);

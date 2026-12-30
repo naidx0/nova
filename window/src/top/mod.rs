@@ -454,7 +454,7 @@ impl Top {
         let was = std::mem::replace(&mut self.stood, now.clone());
         let by_key = doc.has_class(doc.root(), "by-key");
         let slides =
-            !doc.reduced_motion && !was.is_empty() && (goes == Goes::Always || goes == Goes::ByHand && !by_key);
+            !crate::pace::at_once(doc) && !was.is_empty() && (goes == Goes::Always || goes == Goes::ByHand && !by_key);
         let inside = |doc: &Document, place: NodeId, what: &str| {
             doc.query_all_in(place, what).ok().and_then(|it| it.first().copied())
         };

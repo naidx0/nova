@@ -164,6 +164,9 @@ impl Painted for Face {
             }
         }
         if wait < LONG && !cx.doc.occluded() && held.is_none() {
+            // Seen from another computer it moves in as few steps as the other signs.
+            let least = if crate::pace::afar(cx.doc) { crate::pace::signs(cx.doc) / 1000.0 } else { 0.0 };
+            let wait = wait.max(least);
             cx.request_frame_at(cx.now + wait * 1000.0);
         }
     }

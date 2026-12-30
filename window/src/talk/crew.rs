@@ -440,7 +440,7 @@ fn passes(doc: &mut Document, lines: NodeId, has: Vec<String>) {
     let has: Vec<_> = has.into_iter().zip(cards).collect();
     let now = |key: &String| has.iter().position(|it| it.0 == *key);
     let gone = had.iter().filter(|it| now(&it.0).is_none()).count();
-    if gone > 0 && !doc.reduced_motion {
+    if gone > 0 && !crate::pace::at_once(doc) {
         let line = LINE * doc.current_zoom(lines);
         for (n, (key, node)) in has.iter().enumerate() {
             let from = had.iter().position(|it| it.0 == *key);

@@ -175,6 +175,8 @@ button.head:hover, button.head.here { background: var(--raised); }
 /* Once the band has left the words, hold the same paint until it comes round again. */
 @keyframes at-work { from { background-position: -96px 0; } 50% { background-position: 264px 0; } to { background-position: var(--light-end, 624px) 0; } }
 @media (prefers-reduced-motion: reduce) { .talk-says, .step-lit { animation: none; } }
+/* Seen from another computer each picture of a light had to be sent (pace.rs). */
+:root.afar :is(.talk-says, .step-lit, .shone) { animation: none; }
 
 /* What signs/ draws, in this colour and before `--ground`. */
 /* The system of a Mac may play it, over all that we draw. */

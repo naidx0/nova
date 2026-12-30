@@ -137,7 +137,7 @@ impl Painted for Ring {
             cx.scene.fill_path(edge, FillRule::NonZero, at, &Paint::Solid(ink.with_alpha(light as f32)));
         }
         if !calm && !cx.doc.occluded() && held.is_none() {
-            let apart = crate::pace::apart(cx.doc) * 2.0;
+            let apart = crate::pace::signs(cx.doc);
             cx.request_frame_at(next_of_comb(t, apart / 1000.0) * 1000.0 - EARLY);
         }
     }
@@ -203,7 +203,7 @@ impl Painted for Cells {
                 // All cells in the same pictures, also while a person moves something and there are more. In one of 30 a
                 // second they go half a point at most, so only from one kind of work into the next there are twice as many.
                 // A little early: one that comes at the very moment has it already.
-                let step = crate::pace::apart(cx.doc) * if t < TURNS { 1.0 } else { 2.0 };
+                let step = crate::pace::signs(cx.doc) / if t < TURNS { 2.0 } else { 1.0 };
                 cx.request_frame_at((((cx.now + EARLY) / step).floor() + 1.0) * step - EARLY);
             }
         }

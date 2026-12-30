@@ -155,7 +155,7 @@ impl Area for Left {
         #[cfg(test)]
         DRAWS.set(DRAWS.get() + 1);
         // By key each line is where it belongs at once, and one column is another list.
-        if turned || doc.reduced_motion || doc.has_class(doc.root(), "by-key") {
+        if turned || crate::pace::at_once(doc) || doc.has_class(doc.root(), "by-key") {
             self.stood = None;
         } else if self.stood.is_none() {
             self.stood = Some(self.stands(doc));

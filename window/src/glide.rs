@@ -427,7 +427,7 @@ fn sides(doc: &mut Document, nova: &Nova) {
         it.list != now.list
             && it.window == now.window
             && !nova.narrow
-            && !doc.reduced_motion
+            && !crate::pace::at_once(doc)
             && all(doc, ".held").is_empty()
     }) {
         for (page, size) in &now.pages {
@@ -640,7 +640,7 @@ impl Area for Settles {
             return;
         }
         let Some(mut it) = doc.state_mut::<Glide>(root).map(std::mem::take) else { return };
-        let by_hand = !doc.reduced_motion
+        let by_hand = !crate::pace::at_once(doc)
             && !doc.has_class(root, "by-key")
             && doc.now - *it.pressed.get_or_insert(doc.now) <= WAITS;
         if let Some(was) = it.stood.take().filter(|_| by_hand) {

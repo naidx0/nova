@@ -52,6 +52,8 @@ pub struct Flow {
     left: f64,
     /// So long the computer stood still. Whatever waits here waits by a clock without it.
     stood: f64,
+    /// Seconds between two steps, where they are not `STEP`.
+    pub every: Option<f64>,
 }
 
 impl Flow {
@@ -103,7 +105,7 @@ impl Flow {
         let (item, at, text) = more;
         if self.lines.is_empty() {
             // The first word after a silence need not wait for a step that began in it.
-            self.left = self.left.max(clock - STEP);
+            self.left = self.left.max(clock - self.every());
         }
         let place = self.lines.iter().position(|it| it.road == road && it.thing == thing);
         let place = place.unwrap_or_else(|| {
@@ -129,6 +131,10 @@ impl Flow {
         }
     }
 
+    fn every(&self) -> f64 {
+        self.every.unwrap_or(STEP)
+    }
+
     /// Nobody waits any more for what was asked of a page.
     pub fn cut(&mut self, id: uuid::Uuid) {
         let is = |it: &Next| matches!(it, Next::Other(down, _) if matches!(&**down, Down::Page(ask) if ask.id == id));
@@ -148,7 +154,7 @@ impl Flow {
     /// each word would cost one of its own.
     pub fn next(&self) -> Option<f64> {
         let left = self.left + self.stood;
-        (!self.lines.is_empty()).then_some((left / STEP + 0.5).ceil() * STEP)
+        (!self.lines.is_empty()).then_some((left / self.every() + 0.5).ceil() * self.every())
     }
 
     /// When a window that wakes so much later than it is asked has to be asked, so that it wakes for the very picture in which
