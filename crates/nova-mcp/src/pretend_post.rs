@@ -75,11 +75,11 @@ impl PostOffice {
         self.post().letters.push(letter.replace('\n', "\r\n"));
     }
 
-    /// The inbox is built anew with these letters, so its numbers mean others from now on.
-    pub fn begins_anew(&self, letters: &[&str]) {
+    /// The inbox is built anew with these letters. In a new era its numbers mean others from now on, and 0 is none.
+    pub fn begins_anew(&self, era: u32, letters: &[&str]) {
         let mut post = self.post();
         post.letters = letters.iter().map(|it| it.replace('\n', "\r\n")).collect();
-        post.era += 1;
+        post.era = era;
     }
 
     pub fn archives(&self, letter: &str) {

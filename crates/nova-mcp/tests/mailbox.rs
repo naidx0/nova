@@ -122,9 +122,22 @@ fn a_fetched_letter_is_forgotten_when_it_is_read_and_when_its_number_means_anoth
         assert_eq!(it.unread().len(), many);
     }
     assert_eq!(post.heard().iter().filter(|it| it.contains("BODY.PEEK")).count(), 2);
-    post.begins_anew(&[PRINTER]);
+    post.begins_anew(8, &[PRINTER]);
     let all = it.unread();
     assert!(all[0]["id"] == "8-1" && all[0]["subject"] == "Papier für die Küche", "{all:?}");
+}
+
+/// Without an era nobody can tell whether a number still means the same letter.
+#[test]
+fn a_letter_that_came_empty_is_fetched_again_and_without_an_era_each_one_is() {
+    let post = PostOffice::open("abcd", &[""]).unwrap();
+    let mut it = Program::start(&post, "abcd");
+    assert!(it.unread().is_empty());
+    for (era, letter, subject) in [(7, BANK, "Letters"), (0, BANK, "Letters"), (0, PRINTER, "Papier für die Küche")] {
+        post.begins_anew(era, &[letter]);
+        let all = it.unread();
+        assert!(all.len() == 1 && all[0]["subject"] == subject, "era {era}: {all:?}");
+    }
 }
 
 #[test]
