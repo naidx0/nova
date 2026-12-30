@@ -252,7 +252,10 @@ pub fn folder(args: &[String]) -> Option<PathBuf> {
 
 #[cfg(windows)]
 pub fn desktop_identity() -> stencil_platform::AppIdentity {
-    <Window as stencil_window::App>::identity()
+    // Explorer reads the executable resource. Stencil uses its own identity for the taskbar and Alt+Tab.
+    static ICON: stencil_platform::AppIcon =
+        stencil_platform::AppIcon { png: &[], icns: &[], ico: include_bytes!("../../assets/nova.ico") };
+    stencil_platform::AppIdentity { icon: Some(&ICON), ..<Window as stencil_window::App>::identity() }
 }
 
 /// The folder of the Nova that was set up, or else that one.
