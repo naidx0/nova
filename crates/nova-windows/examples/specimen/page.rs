@@ -107,6 +107,7 @@ fn looks() {
     }
     std::thread::spawn(|| {
         let mut seen = std::collections::HashSet::new();
+        let mut names = std::collections::HashMap::new();
         let from = std::time::Instant::now();
         // SAFETY: as above.
         unsafe {
@@ -117,6 +118,8 @@ fn looks() {
                 let mut more = Process32FirstW(all, &mut it).is_ok();
                 while more {
                     let name = String::from_utf16_lossy(&it.szExeFile);
+                    let name = name.split(char::from(0)).next().unwrap_or("").to_owned();
+                    names.insert(it.th32ProcessID, name.clone());
                     if name.starts_with("msedgewebview2") && seen.insert(it.th32ProcessID) {
                         std::thread::sleep(std::time::Duration::from_millis(100));
                         let mut on = std::collections::BTreeSet::new();
@@ -128,7 +131,7 @@ fn looks() {
                             }
                             next = Thread32Next(all, &mut thread).is_ok();
                         }
-                        eprintln!("PROBE browser {} of {} (own {}) level {:x?} on {on:?}", it.th32ProcessID, it.th32ParentProcessID, std::process::id(), high(it.th32ProcessID));
+                        eprintln!("PROBE browser {} of {} {:?} (own {}) level {:x?} on {on:?}", it.th32ProcessID, it.th32ParentProcessID, names.get(&it.th32ParentProcessID), std::process::id(), high(it.th32ProcessID));
                     }
                     more = Process32NextW(all, &mut it).is_ok();
                 }
@@ -154,7 +157,7 @@ pub fn run(how: How) {
         eprintln!("PROBE elevated {}", windows::Win32::UI::Shell::IsUserAnAdmin().as_bool());
         looks();
         let keep: Rc<RefCell<Option<ICoreWebView2Controller>>> = Rc::default();
-        opens(it, how.log.clone(), &["", "--do-not-de-elevate", ""], keep.clone());
+        opens(it, how.log.clone(), &[""], keep.clone());
         turn(it);
         if let Some(controller) = keep.take() {
             let _ = controller.Close();
