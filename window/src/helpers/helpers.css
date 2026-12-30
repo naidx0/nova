@@ -40,6 +40,7 @@
 @container pane (max-width: 440px) { .helpers-line { grid-template-columns: 16px minmax(48px, 1fr) minmax(0, 1fr) 66px 42px; gap: 8px; } }
 @container pane (max-width: 520px) {
   .says-where .helpers-line { grid-template-columns: 16px minmax(56px, 1fr) 116px 76px 66px 42px; gap: 8px; }
+  .says-where .helper-on { display: none; }
   .helpers-on > .wide-name { display: none; }
   .helpers-on > .short-name { display: block; }
 }
