@@ -897,7 +897,7 @@ fn work_that_stands_together_is_one_line_of_activity() {
     w.press(1);
     assert_eq!(
         w.sees()[1..5],
-        [&format!("  v {line}"), "    Read a.ts", "    Searched order", "    Ran npm run build"]
+        [&format!("  v {line}"), "    Read a.ts", "    Searched the code for order", "    Ran npm run build"]
     );
     assert_eq!(w.sees().len(), 3 + 44);
     w.press(4);
