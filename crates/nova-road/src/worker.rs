@@ -97,6 +97,8 @@ pub async fn begin(
     digits: String,
     relay: Option<String>,
     name: String,
+    // The page and this can be of two versions for a while after an update. Nothing: it is one from before.
+    splices: Option<bool>,
 ) -> Result<Tab, JsValue> {
     let digits = Zeroizing::new(digits);
     let link = Zeroizing::new(link);
@@ -135,6 +137,7 @@ pub async fn begin(
     let mut desk = Desk::open(pieces, now(), UnwrapErr(SysRng).random());
     desk.called(&name);
     desk.focus(false);
+    desk.finishes_no_words();
     desk.link("web");
     let (input, actions) = mpsc::channel(1);
     let drawn = Rc::new(Notify::new());
@@ -143,7 +146,7 @@ pub async fn begin(
     let tab = Tab { input, drawn: drawn.clone(), attention, small };
     let events = TabEvents { actions, drawn, front, sights };
     wasm_bindgen_futures::spawn_local(async move {
-        if run(road, desk, events, page, &name).await.is_err() {
+        if run(road, desk, events, page, &name, splices == Some(true)).await.is_err() {
             failed()
         }
     });
@@ -165,7 +168,14 @@ struct TabEvents {
     sights: mpsc::UnboundedReceiver<String>,
 }
 
-async fn run(road: Browser, mut desk: Desk, events: TabEvents, mut page: Vec<u8>, name: &str) -> io::Result<()> {
+async fn run(
+    road: Browser,
+    mut desk: Desk,
+    events: TabEvents,
+    mut page: Vec<u8>,
+    name: &str,
+    splices: bool,
+) -> io::Result<()> {
     let TabEvents { mut actions, drawn, mut front, mut sights } = events;
     let look = std::sync::Arc::new(Notify::new());
     let (up, mut down) = nova_link::connect_to(road.clone(), name, look.clone());
@@ -176,7 +186,7 @@ async fn run(road: Browser, mut desk: Desk, events: TabEvents, mut page: Vec<u8>
     let mut woken = 0;
     let mut ack = 0;
     let mut inbox = tab::Inbox::default();
-    let mut shown = serde_json::Value::Null;
+    let (mut shown, mut last) = (None, tab::Pictures::default());
     let (mut goes, mut over) = (false, None);
     let mut draft = tab::Draft::default();
     let mut copy = tab::Reading::default();
@@ -193,16 +203,16 @@ async fn run(road: Browser, mut desk: Desk, events: TabEvents, mut page: Vec<u8>
         // The page can be suspended. Keep applying and saving every word, but never queue full histories.
         if changed && !waiting {
             draft.shown(&desk);
-            let (mut view, changed_page) = tab::with_saved(&desk, &mut page);
-            view["leaving"] = json!(leaving.is_some());
+            let (mut view, changed_page) = tab::with_saved(&desk, &mut last, &mut page);
+            view.rest.insert("leaving".into(), json!(leaving.is_some()));
             over = inbox.turn(&desk);
-            view["inbox"] = json!(inbox.view(&desk));
-            view["prints"] = prints.view();
+            view.rest.insert("inbox".into(), json!(inbox.view(&desk)));
+            view.rest.insert("prints".into(), prints.view());
             if changed_page && piece(PAGE.into(), Some(page.clone())).await.is_err() {
                 note.get_or_insert_with(|| "Nova could not save a copy for offline reading.".into());
             }
             show(
-                &json!({"ack":ack, "awake":wake.heard, "view":tab::news(&mut shown, view), "goes":std::mem::take(&mut goes),
+                &json!({"ack":ack, "awake":wake.heard, "view":tab::news(&mut shown, view, splices), "goes":std::mem::take(&mut goes),
                     "note":note.take(), "copy":copy.take(&desk), "small":small.take()})
                 .to_string(),
             );

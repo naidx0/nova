@@ -37,6 +37,7 @@ mod holds;
 mod hops;
 mod inbox;
 mod jobs;
+mod kept;
 mod keys;
 pub mod known;
 mod leans;
@@ -94,6 +95,7 @@ pub use groups::{Group, Left, Lines, SIZES};
 pub use hints::{Help, Hint, Near};
 pub use holds::GoesOn;
 pub use hops::{Among, Arrived, Job, Passed, Trace};
+pub use kept::{Common, Order, RowStands};
 pub use keys::{Command, KEYS, Key, command};
 pub use line::{Meter, Number, is_full, load_meters, load_words, percent, size, speed};
 pub use list::{Computer, Entry, Look, Need, Open, Project, Sentence, WaitsFor};
@@ -552,6 +554,8 @@ pub struct Desk {
     told: bool,
     /// The session that one went to from the messages of this work.
     came_by: Option<(ThingId, ThingId)>,
+    /// See `finishes_no_words`.
+    unfinished: bool,
     list: List,
     /// The lists have to be made again.
     stale: bool,
@@ -787,7 +791,7 @@ impl Desk {
         let mut lines = text.lines().filter(|l| !l.is_empty());
         let Some(last) = lines.next().and_then(|l| serde_json::from_str::<Last>(l).ok()) else { return false };
         let h = self.hosts.len();
-        self.rows.reserve(bytes.len() / 400);
+        self.rows.reserve(text.lines().count());
         // With a row this version cannot read, the list has to come whole again.
         let mut since = last.since;
         for line in lines {
@@ -799,7 +803,7 @@ impl Desk {
                     if let Said::Draft(it) = &row {
                         self.drafts.entry(it.thing).or_default().insert(it.id);
                     }
-                    same::place(last.id, &row).map(|id| self.rows.insert(id, Held { h, row }));
+                    same::place(last.id, &row).map(|id| self.rows.insert(id, Held::new(h, row)));
                 }
                 Err(_) => since = None,
             }
@@ -856,6 +860,11 @@ impl Desk {
     }
 
     // The computers, and what they say.
+
+    /// Nothing is offered here while one types, but behind a sign. So the names of all files can wait until there is one.
+    pub fn finishes_no_words(&mut self) {
+        self.unfinished = true;
+    }
 
     /// The app starts a new link on this road.
     pub fn link(&mut self, road: &str) {
@@ -1256,7 +1265,7 @@ impl Desk {
     /// A row as it shows from now on.
     pub(crate) fn put(&mut self, id: Uuid, h: usize, row: Option<Said>) {
         let old = match &row {
-            Some(row) => self.rows.insert(id, Held { h, row: row.clone() }),
+            Some(row) => self.rows.insert(id, Held::new(h, row.clone())),
             None => self.rows.remove(&id),
         };
         let thing = ThingId(id);

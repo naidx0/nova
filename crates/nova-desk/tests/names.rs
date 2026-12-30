@@ -272,6 +272,20 @@ fn what_goes_along_is_a_chip_and_no_word() {
     assert_eq!((paper.text, paper.files), ("make it wider", &[it.file()][..]));
 }
 
+/// Each file in a list of what was changed asks for its name with each picture.
+#[test]
+fn a_file_that_is_no_drawing_has_its_name_without_a_look_at_the_sessions() {
+    let w = World::new();
+    let desk = &w.app.desk;
+    let from = desk.rows_seen();
+    for (path, name) in
+        [("src/pay.rs", "pay.rs"), (r"C:\shop\open hours.md", "open hours.md"), ("Makefile", "Makefile")]
+    {
+        assert_eq!(desk.file_called(path), name);
+    }
+    assert_eq!(desk.rows_seen() - from, 0, "rows gone through");
+}
+
 #[test]
 fn a_name_that_two_files_have_stands_with_its_folder() {
     let mut w = World::new();
@@ -401,6 +415,26 @@ fn a_file_that_was_just_written_is_there_behind_the_next_sign() {
     w.all[0].names.push("index.html".into());
     w.rows("Add the opening hours to @");
     assert_eq!(w.rows("Add the opening hours to @index"), ["File: index.html"]);
+}
+
+/// The phone finishes no words. All names of a project are up to a megabyte, and on a slow line the answer that runs waits
+/// behind them.
+#[test]
+fn who_finishes_no_words_asks_for_the_files_only_behind_a_sign() {
+    let mut w = World::new();
+    w.app.desk.finishes_no_words();
+    for text in ["A", "Add the", "Add the opening hours. /re"] {
+        w.rows(text);
+        w.app.now += 61_000;
+        w.rest();
+    }
+    assert_eq!(w.all[0].asked_names, 0, "nobody names anything");
+    assert_eq!(w.rows("Add them to @pay.md"), ["File: pay.md"], "also when it is put there in one piece");
+    assert_eq!(w.all[0].asked_names, 1);
+    w.rows("Add them to @pay.md and");
+    assert_eq!(w.all[0].asked_names, 1, "they are known for a while");
+    w.rows("Add them to @pay.md and @");
+    assert_eq!(w.all[0].asked_names, 2);
 }
 
 /// "You have to @Nova, @threads, in different chats."
