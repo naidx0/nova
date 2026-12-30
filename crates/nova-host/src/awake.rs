@@ -34,8 +34,10 @@ impl Power for Here {
 /// Who works on this computer now.
 #[derive(Default)]
 pub(crate) struct Works {
-    all: HashSet<ThingId>,
+    pub all: HashSet<ThingId>,
     changed: Arc<Notify>,
+    /// Now somebody does, and before nobody did.
+    pub began: Arc<Notify>,
 }
 
 impl Works {
@@ -60,6 +62,9 @@ impl Works {
         }
         if self.all.is_empty() != none {
             self.changed.notify_one();
+            if none {
+                self.began.notify_one();
+            }
         }
     }
 }

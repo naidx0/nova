@@ -177,6 +177,10 @@ impl Agent for Puppet {
         self.says_left
     }
 
+    fn says_its_commands(&self) -> bool {
+        self.says_left && self.name != "helpers only"
+    }
+
     fn keeps_to_the_folder(&self) -> bool {
         true
     }

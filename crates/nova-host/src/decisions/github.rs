@@ -42,8 +42,8 @@ fragment it on PullRequest {
 
 /// Every pull request and issue that the person wrote, is asked about, is named in or said something in, and when it
 /// changed.
-const CHANGED: &str = "query { viewer { login } search(query: \"involves:@me archived:false sort:updated-desc\", type: ISSUE, first: 50) { nodes {
-  ... on PullRequest { id updatedAt } ... on Issue { id updatedAt } } } }";
+const CHANGED: &str = "viewer { login } search(query: \"involves:@me archived:false sort:updated-desc\", type: ISSUE, first: 50) { nodes {
+  ... on PullRequest { id updatedAt } ... on Issue { id updatedAt } } }";
 /// What the Inbox shows of those that `IDS` names.
 const BRINGS: &str = "query { nodes(ids: IDS) { ... on PullRequest { ...pull } ... on Issue { ...issue } } }
 fragment pull on PullRequest { id updatedAt url number title body state closedAt createdAt viewerDidAuthor author { login }
@@ -71,6 +71,19 @@ pub struct GitHub<G> {
     pub sign_in: &'static str,
     /// The last word of each talk that `brings` gave, by how the talk stood then.
     pub had: Mutex<HashMap<String, Option<Came>>>,
+    pub last: Mutex<Last>,
+}
+
+/// What the look for the cards heard for the Inbox, so that `gh` does not start once more for it.
+#[derive(Default)]
+pub struct Last {
+    out: bool,
+    /// When it was asked, and what `CHANGED` gives. Each counts for one look of the Inbox.
+    said: Option<(Ms, Value)>,
+    /// The talks in the one before, and when each changed.
+    talks: Value,
+    /// Whoever looks now wants nothing that was asked before.
+    since: Ms,
 }
 
 impl GitHub<Own> {
@@ -82,6 +95,7 @@ impl GitHub<Own> {
             lasts: Duration::from_secs(65),
             sign_in: "gh auth login",
             had: Mutex::default(),
+            last: Mutex::default(),
         }
     }
 }
@@ -93,6 +107,20 @@ impl<G: Gh> GitHub<G> {
 
     fn read(&self, args: &[&str]) -> Result<Value, String> {
         pull::json(&self.gh, &self.folder, args, "").map_err(|no| no.words)
+    }
+
+    /// Keeps what an answer has for the Inbox. True: something is new in it.
+    fn heard(&self, began: Ms, all: &Value) -> bool {
+        let mut last = lock(&self.last);
+        let talks = &all["data"]["search"]["nodes"];
+        last.said = talks
+            .is_array()
+            .then(|| (began, json!({"data": {"viewer": all["data"]["viewer"], "search": all["data"]["search"]}})));
+        if last.said.is_none() || last.talks == *talks {
+            return false;
+        }
+        // At the start the Inbox asks by itself.
+        !std::mem::replace(&mut last.talks, talks.clone()).is_null()
     }
 
     /// How many comments of the person with these words are there.
@@ -172,21 +200,29 @@ impl<G: Gh> Source for GitHub<G> {
     }
 
     fn watch(&self, _: &[Rule], memory: &mut Value) -> Result<Seen, Cannot> {
-        let said = self.gh.say(&self.folder, &["api", "graphql", "-f", &format!("query={ASK}")], "");
+        let (began, ask) = (now(), ASK.replacen('{', &format!("{{ {CHANGED}"), 1));
+        let said = self.gh.say(&self.folder, &["api", "graphql", "-f", &format!("query={ask}")], "");
         let said = said.map_err(|no| if no.code == NoCode::Missing { Cannot::NotHere } else { Cannot::Look })?;
-        if said.signed_out() {
+        let out = said.signed_out();
+        lock(&self.last).out = out;
+        if out {
             return Err(Cannot::SignedOut);
         }
         // Some of it can be missing, with the rest there: say an organisation that wants another sign-in.
         let all: Value = serde_json::from_str(&said.out).map_err(|_| Cannot::Look)?;
+        let news = self.heard(began, &all);
         let part = |name: &str| all["data"][name]["nodes"].as_array();
         let (Some(asked), Some(mine)) = (part("asked"), part("mine")) else { return Err(Cannot::Look) };
         *memory = json!({"works": true});
-        let whole = said.well() && all["errors"].is_null() && asked.iter().chain(mine).all(|it| it["id"].is_string());
+        // What is missing for the Inbox alone is nothing that the cards lack.
+        let errors = all["errors"].as_array();
+        let others = |no: &Value| matches!(no["path"][0].as_str(), Some("viewer" | "search"));
+        let well = errors.map_or(said.well() && all["errors"].is_null(), |all| all.iter().all(others));
+        let whole = well && asked.iter().chain(mine).all(|it| it["id"].is_string());
         let unsure = mine.iter().filter(|it| text(it, "mergeStateStatus") == "UNKNOWN");
         let unsure = unsure.map(|it| merge_key(text(it, "id"), text(it, "headRefOid"))).collect();
         let all = asked.iter().filter_map(review).chain(mine.iter().filter_map(own)).collect();
-        Ok(Seen { all, whole, unsure })
+        Ok(Seen { all, whole, unsure, news })
     }
 
     fn brings(&self, anew: bool) -> Option<Vec<Came>> {
@@ -194,7 +230,18 @@ impl<G: Gh> Source for GitHub<G> {
             let said = self.gh.say(&self.folder, &["api", "graphql", "-f", &format!("query={query}")], "").ok()?;
             serde_json::from_str::<Value>(&said.out).ok()
         };
-        let (began, there) = (now(), ask(CHANGED)?);
+        let said = {
+            let mut last = lock(&self.last);
+            if last.out {
+                return None;
+            }
+            let since = last.since;
+            last.said.take().filter(|it| it.0 > since)
+        };
+        let (began, there) = match said {
+            Some(said) => said,
+            None => (now(), ask(&format!("query {{ {CHANGED} }}"))?),
+        };
         let (me, turn) = (text(&there["data"]["viewer"], "login"), began / ANEW);
         let mark = |it: &Value| format!("{me} {turn} {} {}", text(it, "id"), text(it, "updatedAt"));
         let there = there["data"]["search"]["nodes"].as_array()?;
@@ -219,6 +266,11 @@ impl<G: Gh> Source for GitHub<G> {
             all.extend(talk);
         }
         Some(all)
+    }
+
+    fn asks_anew(&self) {
+        let mut last = lock(&self.last);
+        (last.out, last.said, last.since) = (false, None, now());
     }
 
     fn pull(&self, url: &str) -> Option<Pull> {
@@ -661,7 +713,15 @@ mod tests {
 
     fn at<G: Gh>(gh: G) -> GitHub<G> {
         let zero = Duration::ZERO;
-        GitHub { gh, folder: PathBuf::new(), every: (zero, zero), lasts: zero, sign_in: "", had: Mutex::default() }
+        GitHub {
+            gh,
+            folder: PathBuf::new(),
+            every: (zero, zero),
+            lasts: zero,
+            sign_in: "",
+            had: Mutex::default(),
+            last: Mutex::default(),
+        }
     }
 
     /// GitHub with these talks. It gives what it is asked for and no more.
@@ -686,8 +746,11 @@ mod tests {
                 all = all.iter().map(|it| json!({"id": it["id"], "updatedAt": it["updatedAt"]})).collect();
             }
             let me = *self.me.lock().unwrap();
-            let data =
-                if by_id { json!({"nodes": all}) } else { json!({"viewer": {"login": me}, "search": {"nodes": all}}) };
+            let data = if by_id {
+                json!({"nodes": all})
+            } else {
+                json!({"viewer": {"login": me}, "search": {"nodes": all}, "asked": {"nodes": []}, "mine": {"nodes": []}})
+            };
             let mut it = json!({"data": data});
             let mut misses = vec![];
             if by_id {
@@ -731,6 +794,40 @@ mod tests {
         let hour = format!("{} questions, {bytes} bytes, {again} messages that were there", said.len());
         println!("{hour}");
         assert!(bytes < 150_000 && again == 30 * 50, "{hour}");
+    }
+
+    /// The look for the cards hears of it first, tells the Inbox, and `gh` does not start a second time.
+    #[test]
+    fn what_the_cards_heard_counts_for_the_inbox_once_and_never_for_whoever_looks_now() {
+        let github = fifty();
+        let watch = || github.watch(&[], &mut Value::Null).map(|it| it.news).ok();
+        let starts = || std::mem::take(&mut *github.gh.said.lock().unwrap()).len();
+        let looks = || github.brings(false).map(|all| all.len());
+        let changes = |time: &str| github.gh.all.lock().unwrap()[7]["updatedAt"] = time.into();
+        assert_eq!((watch(), looks(), starts()), (Some(false), Some(800), 2), "the first look tells nobody");
+        assert_eq!((watch(), looks(), starts()), (Some(false), Some(50), 1), "nothing is new");
+        changes("2026-10-01T11:00:00Z");
+        assert_eq!((watch(), looks(), starts()), (Some(true), Some(65), 2));
+        assert_eq!((looks(), starts()), (Some(50), 1), "a second look asks by itself");
+        // It changes after the look for the cards, and the person asks what there is now.
+        assert_eq!(watch(), Some(false));
+        changes("2026-10-01T12:00:00Z");
+        github.asks_anew();
+        assert_eq!(looks(), Some(65));
+    }
+
+    /// The Inbox is allowed less than the cards, or was asked too often. The cards are whole, and nothing says that they are not.
+    #[test]
+    fn an_error_that_is_about_the_inbox_alone_leaves_the_cards_as_they_are() {
+        let whole = |path: Value| {
+            let none = json!({"nodes": []});
+            let it = json!({"data": {"asked": none, "mine": none, "search": null}, "errors": [{"path": path}]});
+            at(Stands(it, Mutex::default())).watch(&[], &mut Value::Null).map(|it| (it.whole, it.news)).ok()
+        };
+        assert_eq!(whole(json!(["search"])), Some((true, false)));
+        for path in [json!(["asked", "nodes", 3]), json!(null)] {
+            assert_eq!(whole(path.clone()), Some((false, false)), "{path}");
+        }
     }
 
     #[test]

@@ -231,7 +231,7 @@ fn whoever_works_with_the_only_account_there_holds_it() {
     assert!(!is(&mut w, &|t| clean(t)));
     let goal = |is| {
         let (words, command, files, numbers) = Default::default();
-        Some(Goal { words, is, command, files, aim: None, turns: 5, share: 50, turn: 1, numbers })
+        Some(Goal { words, is, command, files, aim: None, turns: 5, share: 50, turn: 1, numbers, since: None })
     };
     assert!(is(&mut w, &|t| (t.kind, t.goal) = (Kind::Thread { pick: who("claude") }, goal(Stage::Works))));
     assert!(!is(&mut w, &|t| t.goal = goal(Stage::Done)));

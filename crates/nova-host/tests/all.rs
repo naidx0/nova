@@ -57,6 +57,7 @@ mod plans_storm;
 mod ran;
 mod reads;
 mod remote;
+mod rests;
 mod rooms;
 mod rooms_shared;
 mod rooms_spaces;
