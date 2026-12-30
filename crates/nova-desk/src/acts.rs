@@ -1438,6 +1438,9 @@ impl Desk {
             });
             self.stands_alone(&own);
             self.places.take_out(&all, false);
+            // Another session that stood beside it there keeps the person.
+            let stays = was.filter(|it| self.places.now != Some(*it) && self.places.tab(*it).is_some());
+            stays.into_iter().for_each(|it| self.places.go(it));
             self.begin_anew(was);
             self.stale = true;
         }
