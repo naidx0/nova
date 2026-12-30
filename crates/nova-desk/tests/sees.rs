@@ -11117,6 +11117,74 @@ fn a_hundred_folders_stay_a_short_list_and_all_thirteen_at_work_are_in_it() {
 }
 
 #[test]
+fn a_session_put_in_its_own_folder_stays_there_in_tabs_and_after_settling() {
+    let mut w = World::new(2);
+    let (a, b) = (w.thread(0, "a"), w.thread(1, "b"));
+    w.app.desk.put_in_group(a, Some("Shop"));
+    w.app.desk.fold_group("Shop");
+    w.app.desk.go(View::Thing(b));
+    w.rest();
+    let pane = w.app.desk.tab().unwrap().at;
+    w.app.desk.put_down(Hold::Thing(a), Onto::Pane(pane, Side::Right));
+    w.rest();
+    assert!(left(&w).contains(&"    a".into()), "{:?}", left(&w));
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert!(left(&w).contains(&"    a".into()));
+    let tab = w.app.desk.tab().unwrap().id;
+    w.app.desk.close_tab(tab);
+    w.rest();
+    w.app.desk.open_beside([a].into());
+    w.rest();
+    assert!(left(&w).contains(&"    a".into()));
+    w.app.desk.fold_group("Shop");
+    w.app.desk.settle(a, true);
+    w.rest();
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert!(left(&w).contains(&"+Shop 0".into()), "{:?}", left(&w));
+    w.app.desk.drop_group("Shop");
+    w.rest();
+    assert!(w.app.desk.group(0).is_none());
+}
+
+#[test]
+fn a_folder_keeps_its_heading_when_its_only_session_opens_in_another_window() {
+    let mut w = World::new(1);
+    let site = w.all[0].space("Website");
+    let a = w.all[0].thread(site, "a");
+    w.all[0].change(a, |t| t.touched = 1);
+    let shop = w.all[0].spaces().into_iter().find(|id| *id != site).unwrap();
+    for n in 0..8 {
+        w.all[0].thread(shop, &format!("s{n}"));
+    }
+    w.rest();
+    assert!(left(&w).contains(&"+Website 1".into()), "{:?}", left(&w));
+    w.app.desk.open_beside([a].into());
+    w.rest();
+    assert!(left(&w).iter().any(|line| line.starts_with("+Website ")), "{:?}", left(&w));
+}
+
+#[test]
+fn a_named_group_survives_an_away_computer_and_its_last_settled_session() {
+    let mut w = World::new(2);
+    let a = w.thread(1, "a");
+    w.away(1);
+    w.app.desk.make_group("Trip");
+    w.act();
+    w.app.link_anew(&mut w.all, 1);
+    w.rest();
+    w.app.desk.put_in_group(a, Some("Trip"));
+    w.rest();
+    w.app.desk.settle(a, true);
+    w.rest();
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert_eq!(w.app.desk.own_groups(), ["Trip"]);
+    assert!(left(&w).contains(&"Trip 0".into()), "{:?}", left(&w));
+}
+
+#[test]
 fn a_person_makes_groups_and_puts_sessions_of_any_computer_into_them() {
     let mut w = World::new(2);
     let (a, b, c) = (w.thread(0, "a"), w.thread(1, "b"), w.thread(0, "c"));
@@ -11160,10 +11228,18 @@ fn a_person_makes_groups_and_puts_sessions_of_any_computer_into_them() {
     w.app.desk.rename_group("Launch", "Autumn");
     w.rest();
     assert_eq!(groups(&w), ["Autumn 2"]);
-    // Another computer gave it another name: there is still one and not two.
+    // Rows alone could be a move or an older window. Only the rename record retires the name.
+    w.app.flush();
+    let mut remote = Desk::open([("taste".into(), w.app.disk["taste"].clone())], w.app.now + 100, [8; 16]);
+    remote.rename_group("Autumn", "Winter");
+    remote.take();
+    let rename = remote.shares("taste", &[]).unwrap();
     for (host, id) in [(0, a), (1, b)] {
         w.all[host].change(id, |t| t.group = Some("Winter".into()));
     }
+    w.rest();
+    assert_eq!(groups(&w), ["Autumn 0", "+Winter 2"]);
+    w.app.desk.hear_shared("taste", &rename);
     w.rest();
     assert_eq!(groups(&w), ["+Winter 2"]);
     // The last one leaves, and the group is still there.
@@ -13125,4 +13201,377 @@ fn the_note_of_a_program_that_rested_is_not_shown_and_what_ended_with_it_is() {
     let ends: Vec<_> =
         w.rows(t).iter().filter_map(|it| if let Is::End(it) = it { Some(it.clone()) } else { None }).collect();
     assert_eq!(ends, ["Ended with it: npm run dev"]);
+}
+
+#[test]
+fn an_open_session_keeps_default_when_a_newer_one_arrives() {
+    let mut w = World::new(1);
+    let shop = w.all[0].spaces()[0];
+    let first = w.all[0].thread(shop, "first");
+    w.all[0].change(first, |t| t.touched = 1);
+    for n in 1..8 {
+        w.all[0].thread(shop, &format!("s{n}"));
+    }
+    w.rest();
+    w.app.desk.go(View::Thing(first));
+    w.rest();
+    w.all[0].thread(shop, "newest");
+    w.rest();
+    assert!(w.app.desk.is_default(first), "{:?}", left(&w));
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert!(w.app.desk.is_default(first), "{:?}", left(&w));
+    let tab = w.app.desk.tab().unwrap().id;
+    w.app.desk.close_tab(tab);
+    w.rest();
+    assert!(!w.app.desk.is_default(first));
+}
+
+fn website_stays(working: bool) {
+    let mut w = World::new(1);
+    let shop = w.all[0].spaces()[0];
+    let site = w.all[0].space("Website");
+    let first = w.all[0].thread(site, "first");
+    w.all[0].change(first, |t| t.touched = 1);
+    for n in 0..8 {
+        let id = w.all[0].thread(shop, &format!("s{n}"));
+        if working {
+            w.all[0].change(id, |t| t.mark = WORKS);
+        } else {
+            w.rest();
+            w.app.desk.go(View::Thing(id));
+        }
+    }
+    w.rest();
+    assert!(left(&w).contains(&"+Website 1".into()));
+    w.app.desk.go(View::Thing(first));
+    w.rest();
+    assert!(left(&w).contains(&"+Website 1".into()), "{:?}", left(&w));
+    w.all[0].change(first, |t| t.touched += 10_000_000);
+    w.rest();
+    assert!(left(&w).contains(&"+Website 1".into()));
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert!(left(&w).contains(&"+Website 1".into()), "{:?}", left(&w));
+}
+
+#[test]
+fn website_stays_below_eight_working() {
+    website_stays(true);
+}
+
+#[test]
+fn website_stays_below_eight_open() {
+    website_stays(false);
+}
+
+#[test]
+fn a_kept_folder_stands_above_more_folders_when_empty() {
+    let mut w = World::new(1);
+    let shop = w.thread(0, "only");
+    w.app.desk.put_in_group(shop, Some("Shop"));
+    w.rest();
+    w.app.desk.settle(shop, true);
+    for n in 0..16 {
+        let space = w.all[0].space(&format!("A{n}"));
+        w.all[0].thread(space, &format!("s{n}"));
+    }
+    w.rest();
+    assert_eq!(left(&w)[9], "+Shop 0", "{:?}", left(&w));
+    assert_eq!(left(&w).last().unwrap(), "2 more folders");
+}
+
+#[test]
+fn an_older_row_in_another_window_cannot_remove_an_empty_group() {
+    let mut w = World::new(1);
+    let id = w.thread(0, "only");
+    w.app.desk.put_in_group(id, Some("Trip"));
+    w.rest();
+    let mut other = App::new(1, 17);
+    other.settle(&mut w.all, &mut w.rng);
+    for app in [&mut w.app, &mut other] {
+        app.desk.shares("taste", &[]);
+        assert_eq!(app.desk.own_groups(), ["Trip"]);
+    }
+    w.app.desk.put_in_group(id, None);
+    w.rest();
+    let news = w.app.desk.shares("taste", &[]).unwrap();
+    other.desk.hear_shared("taste", &news);
+    other.act(&mut w.all);
+    other.settle(&mut w.all, &mut w.rng);
+    other.desk.resize(1);
+    other.settle(&mut w.all, &mut w.rng);
+    let reply = other.desk.shares("taste", &[]).unwrap();
+    w.app.desk.hear_shared("taste", &reply);
+    assert_eq!(w.app.desk.own_groups(), ["Trip"]);
+    assert_eq!(other.desk.own_groups(), ["Trip"]);
+}
+
+fn working_beside(w: &mut World, count: usize) {
+    let shop = w.all[0].spaces()[0];
+    for n in 0..count {
+        let id = w.all[0].thread(shop, &format!("s{n}"));
+        w.all[0].change(id, |t| t.mark = WORKS);
+    }
+    w.rest();
+}
+
+#[test]
+fn open_part_visible_beside_nine_working() {
+    let mut w = World::new(1);
+    let id = w.thread(0, "open");
+    working_beside(&mut w, 9);
+    assert!(w.app.desk.is_default(id), "{:?}", left(&w));
+}
+
+#[test]
+fn open_part_new_session_beside_eight_working() {
+    let mut w = World::new(1);
+    working_beside(&mut w, 8);
+    let id = w.app.desk.new_tab(Strip::Agent);
+    w.app.desk.choose_project(id, w.all[0].spaces()[0]);
+    w.app.desk.typed(id, "hello");
+    w.app.desk.send(id, None);
+    w.act();
+    assert!(w.app.desk.is_default(id), "{:?}", left(&w));
+    w.rest();
+    assert!(w.app.desk.is_default(id));
+}
+
+#[test]
+fn group_record_survives_an_assignment_that_is_cancelled() {
+    let mut w = World::new(2);
+    let id = w.thread(1, "away");
+    // Only a replaced computer has no route. A disconnected one can still receive the edit.
+    w.all[1].begin_new();
+    w.rest();
+    w.app.desk.make_group("Trip");
+    w.app.desk.put_in_group(id, Some("Trip"));
+    w.act();
+    assert!(w.app.desk.pending_changes(id));
+    w.app.desk.cancel_changes(id);
+    w.act();
+    assert_eq!(w.app.desk.thing(id).unwrap().group, None);
+    assert_eq!(w.app.desk.own_groups(), ["Trip"]);
+}
+
+fn recreate(rename: bool) {
+    let mut w = World::new(1);
+    let id = w.thread(0, "only");
+    let mut other = App::new(1, 17);
+    other.settle(&mut w.all, &mut w.rng);
+    w.app.desk.make_group("Trip");
+    w.rest();
+    let news = w.app.desk.shares("taste", &[]).unwrap();
+    other.desk.hear_shared("taste", &news);
+    w.app.desk.put_in_group(id, Some("Trip"));
+    w.rest();
+    other.settle(&mut w.all, &mut w.rng);
+    w.app.desk.shares("taste", &[]);
+    other.desk.shares("taste", &[]);
+    if rename {
+        w.app.desk.rename_group("Trip", "Plans");
+    } else {
+        w.app.desk.drop_group("Trip");
+    }
+    w.rest();
+    let gone = w.app.desk.shares("taste", &[]).expect("shared immediately");
+    other.desk.hear_shared("taste", &gone);
+    other.settle(&mut w.all, &mut w.rng);
+    other.now += 100;
+    other.act(&mut w.all);
+    assert_eq!(other.desk.make_group("Trip"), "Trip");
+    other.settle(&mut w.all, &mut w.rng);
+    w.app.desk.hear_shared("taste", &other.desk.shares("taste", &[]).unwrap());
+    w.app.desk.resize(1);
+    w.rest();
+    other.desk.hear_shared("taste", &w.app.desk.shares("taste", &[]).unwrap());
+    other.desk.hear_shared("taste", &gone);
+    assert!(other.desk.own_groups().contains(&"Trip".into()));
+    assert_eq!(w.app.desk.own_groups(), other.desk.own_groups());
+}
+
+#[test]
+fn group_record_recreated_after_rename() {
+    recreate(true);
+}
+
+#[test]
+fn group_record_recreated_after_removal() {
+    recreate(false);
+}
+
+#[test]
+fn group_record_storm() {
+    let mut w = World::new(1);
+    let mut other = App::new(1, 17);
+    let shop = w.all[0].spaces()[0];
+    let ids: Vec<_> = (0..12).map(|n| w.all[0].thread(shop, &format!("s{n}"))).collect();
+    w.rest();
+    other.settle(&mut w.all, &mut w.rng);
+    // The window queues the shared bytes alongside local writes, in the order they arrive.
+    let hear = |app: &mut App, news: Vec<u8>| {
+        let disk = app.desk.hear_shared("taste", &news);
+        app.soon.insert("taste".into(), Some(disk));
+    };
+    let mut replies = vec![];
+    let mut rng = Rng(843);
+    let mut pending = vec![];
+    let mut kept = std::collections::BTreeSet::new();
+    let mut parts = HashMap::new();
+    for n in 0..200 {
+        w.app.now += 100;
+        w.act();
+        let id = ids[rng.to(ids.len())];
+        let name = format!("Trip {}", rng.to(6));
+        let d = &mut w.app.desk;
+        match rng.to(9) {
+            0 => {
+                kept.insert(d.make_group(&name));
+            }
+            1 if kept.remove(&name) => {
+                let to = format!("Plan {n}");
+                d.rename_group(&name, &to);
+                kept.insert(to);
+            }
+            2 => {
+                kept.remove(&name);
+                d.drop_group(&name);
+            }
+            3 => {
+                kept.insert(name.clone());
+                d.put_in_group(id, Some(&name));
+                parts.remove(&id);
+            }
+            4 => d.put_in_group(id, None),
+            5 if d.thing(id).is_some_and(|t| !t.settled && t.group.is_none()) => {
+                parts.entry(id).or_insert_with(|| d.is_default(id));
+                d.go(View::Thing(id));
+            }
+            6 => {
+                let tab = d.tabs().iter().find(|t| t.main == View::Thing(id)).map(|t| t.id);
+                if let Some(tab) = tab {
+                    d.close_tab(tab);
+                    parts.remove(&id);
+                }
+            }
+            7 => {
+                d.settle(id, !d.thing(id).unwrap().settled);
+                parts.remove(&id);
+            }
+            _ => w.app.close_and_open(&mut w.all),
+        }
+        w.rest();
+        for (&id, &default) in &parts {
+            assert_eq!(w.app.desk.is_default(id), default, "step {n}: {id}");
+        }
+        if let Some(news) = w.app.desk.shares("taste", &[]) {
+            pending.push(news);
+        }
+        if n % 13 == 0 {
+            kept.insert(other.desk.make_group(&format!("Other {n}")));
+            other.settle(&mut w.all, &mut w.rng);
+            replies.push(other.desk.shares("taste", &[]).unwrap());
+        }
+        if !pending.is_empty() && rng.to(2) == 0 {
+            hear(&mut other, pending.swap_remove(rng.to(pending.len())));
+        }
+    }
+    while !pending.is_empty() {
+        hear(&mut other, pending.swap_remove(rng.to(pending.len())));
+    }
+    while !replies.is_empty() {
+        hear(&mut w.app, replies.swap_remove(rng.to(replies.len())));
+    }
+    other.settle(&mut w.all, &mut w.rng);
+    let names = kept.into_iter().collect::<Vec<_>>();
+    w.app.flush();
+    other.flush();
+    assert_eq!(w.app.disk["taste"], other.disk["taste"]);
+    for app in [&mut w.app, &mut other] {
+        assert_eq!(app.desk.own_groups(), names);
+        app.close_and_open(&mut w.all);
+        app.settle(&mut w.all, &mut w.rng);
+        assert_eq!(app.desk.own_groups(), names);
+    }
+}
+
+#[test]
+fn group_record_before_the_rows_keeps_the_sessions_and_rows_alone_keep_the_old_name() {
+    for record in [true, false] {
+        let mut w = World::new(1);
+        let id = w.thread(0, "a");
+        w.app.desk.put_in_group(id, Some("Autumn"));
+        w.rest();
+        if record {
+            w.app.flush();
+            let mut remote = Desk::open([("taste".into(), w.app.disk["taste"].clone())], w.app.now + 100, [8; 16]);
+            remote.rename_group("Autumn", "Winter");
+            remote.take();
+            w.app.desk.hear_shared("taste", &remote.shares("taste", &[]).unwrap());
+            w.rest();
+            assert_eq!(w.app.desk.own_groups(), ["Autumn", "Winter"]);
+            assert!(left(&w).contains(&"+Autumn 1".into()));
+        }
+        w.all[0].change(id, |t| t.group = Some("Winter".into()));
+        w.rest();
+        if !record {
+            assert!(left(&w).contains(&"+Autumn 0".into()));
+            w.app.desk.drop_group("Autumn");
+            w.rest();
+        }
+        assert_eq!(w.app.desk.own_groups(), ["Winter"]);
+        assert_eq!(left(&w).last().unwrap(), "+Winter 1");
+    }
+}
+
+#[test]
+fn open_part_in_front_has_a_visible_row_inside_the_limit() {
+    let mut w = World::new(1);
+    let a = w.thread(0, "a");
+    let b = w.thread(0, "b");
+    working_beside(&mut w, 9);
+    for (front, back) in [(b, a), (a, b)] {
+        w.app.desk.go(View::Thing(front));
+        w.rest();
+        assert!(w.app.desk.is_default(front), "{:?}", left(&w));
+        assert!(!w.app.desk.is_default(back));
+        assert_eq!(left(&w)[10], "2 more");
+    }
+}
+
+#[test]
+fn the_open_session_stands_first_in_a_named_group() {
+    let mut w = World::new(1);
+    let shop = w.all[0].spaces()[0];
+    let [a, b, c] = ["a", "b", "c"].map(|name| w.all[0].thread(shop, name));
+    for (i, id) in [a, b, c].into_iter().enumerate() {
+        w.all[0].change(id, |t| t.touched = 1000 + i as Ms);
+    }
+    w.rest();
+    let name = w.app.desk.make_group("Trip");
+    for id in [a, b, c] {
+        w.app.desk.put_in_group(id, Some(&name));
+    }
+    w.rest();
+    assert_eq!(left(&w)[2..], ["    c", "    b", "    a"]);
+    w.app.desk.go(View::Thing(a));
+    w.rest();
+    assert_eq!(left(&w)[2..], ["    a", "    c", "    b"]);
+}
+
+#[test]
+fn renaming_a_folder_alone_does_not_make_a_group() {
+    let mut w = World::new(1);
+    let shop = w.all[0].spaces()[0];
+    for n in 0..9 {
+        w.all[0].thread(shop, &format!("s{n}"));
+    }
+    w.rest();
+    w.app.desk.rename_group("Shop", "Store");
+    w.rest();
+    assert!(left(&w).contains(&"+Store 1".into()));
+    w.app.desk.close_project(shop, true);
+    w.rest();
+    assert!(w.app.desk.own_groups().is_empty(), "{:?}", left(&w));
 }
