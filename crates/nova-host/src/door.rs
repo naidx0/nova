@@ -1008,7 +1008,7 @@ impl Host {
                         say(to, &Reply::Told(told));
                     }
                 }
-                let now = Since { start: self.start, rev, half: None };
+                let now = Since { start: self.start, rev, half: None, tail: None };
                 since = Some(now);
                 say(to, &Reply::UpTo(now));
                 let over = !matches!(it.state, State::Works | State::Asks);
