@@ -212,13 +212,13 @@ fn many_of_them_are_no_higher_than_a_third_of_the_pane() {
     assert!(list <= pane / 3.0 + 1.0 && list > pane / 4.0, "{list} of {pane}");
 }
 
-/// As a person sees it: one that was sent into the turn, one that is written in, and two behind it.
+/// As a person sees it: one that was sent into the turn, which stands in the talk, one that is written in, and two behind it.
 fn posed() -> Screen {
     let mut s = Screen::new();
     s.say("between\nsay The till takes each order once now. I am looking at the letters that came since Monday.\nhold");
     s.until("it works", |s| s.says(".answer").contains("The till"));
     s.say("Use the till of the shop and not the one of the bakery");
-    s.until("it is with the agent", |s| s.says(".waits-note").contains("Sent, not read yet"));
+    s.until("it is on its way", |s| s.says(".is-ghost .arrives").contains("On its way"));
     let it = thing(&s);
     for text in [
         "Then write the letter to the oven maker",
@@ -230,7 +230,7 @@ fn posed() -> Screen {
             d.send(it, Some(nova_model::How::Next));
         });
     }
-    s.until("four wait", |s| lines(s).len() == 4);
+    s.until("three wait", |s| lines(s).len() == 3);
     s
 }
 
@@ -398,4 +398,166 @@ fn film_of_what_waits_at_the_box() {
     std::fs::write(s.folder().join("go"), "").unwrap();
     films(&mut s);
     films(&mut s);
+}
+
+/// One that reads between two steps, and is at one that lasts.
+fn in_a_step() -> Screen {
+    let mut s = Screen::new();
+    s.say("between\nsay The till takes each order once now.\nhold\nsay It is done.");
+    s.until("it works", |s| s.says(".answer").contains("The till"));
+    s
+}
+
+/// What is said into the work stands at the end of the talk, pale, and not at the box. It can be taken back until it is read.
+#[test]
+fn words_into_the_work_are_pale_in_the_talk_until_they_are_read() {
+    let mut s = in_a_step();
+    let pale = |s: &Screen| s.each(".is-ghost .bubble");
+    s.say("say Milk");
+    assert_eq!((pale(&s), lines(&s).len()), (vec!["say Milk".to_owned()], 0), "from the press on");
+    s.until("its agent has it", |s| s.window.nova.desk.said_waiting(thing(s)).iter().any(|it| it.there));
+    assert_eq!((pale(&s), lines(&s).len()), (vec!["say Milk".to_owned()], 0));
+    let row = s.one(".is-ghost");
+    assert_eq!(s.all(".talk-row").last(), Some(&row), "at the end");
+    assert_eq!(s.says(".is-ghost .arrives"), "On its wayChangeTake back");
+    let back = *s.all(".is-ghost .arrives .act").last().unwrap();
+    s.press_with(back, PointerButton::Primary);
+    s.until("it is in the box and nowhere else", |s| s.typed(".box .field") == "say Milk" && pale(s).is_empty());
+    s.key(Key::Enter, Modifiers::default());
+    s.until("it is on its way again", |s| pale(s).len() == 1);
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it was read", |s| pale(s).is_empty() && s.says(".row-mine:has(.steered) .bubble") == "say Milk");
+}
+
+/// "Change" brings it to the box, where it is written in, and done it stands in the talk again with its new words.
+#[test]
+fn a_pale_one_is_written_in_at_the_box() {
+    let mut s = in_a_step();
+    s.say("say Milk");
+    s.until("its agent has it", |s| s.window.nova.desk.said_waiting(thing(s)).iter().any(|it| it.there));
+    let change = s.all(".is-ghost .arrives .act")[0];
+    s.press_with(change, PointerButton::Primary);
+    s.until("one writes in it", |s| s.typed(".waits-field") == "say Milk" && s.all(".is-ghost").is_empty());
+    s.types(" and tea");
+    s.key(Key::Enter, Modifiers::default());
+    s.until("it stands there again", |s| {
+        s.says(".is-ghost .bubble") == "say Milk and tea" && s.all(".waits-field").is_empty()
+    });
+}
+
+/// With Ctrl and Shift it does not wait for the step that runs, though that takes a minute.
+#[test]
+fn enter_with_ctrl_and_shift_leaves_the_step_that_runs() {
+    let mut s = Screen::new();
+    s.say("between\nsay I test it.\nrun npm test\nsleep 60000");
+    s.until("it works", |s| s.says(".answer").contains("I test it"));
+    s.types("say Milk");
+    let began = std::time::Instant::now();
+    s.key(Key::Enter, Modifiers { primary: true, shift: true, ..Modifiers::default() });
+    s.until("it is pale", |s| s.says(".is-ghost .bubble") == "say Milk");
+    s.until("it was read", |s| s.each(".answer").iter().any(|it| it == "Milk"));
+    assert!(began.elapsed() < std::time::Duration::from_secs(10), "{:?}", began.elapsed());
+    assert!(s.all(".is-ghost").is_empty());
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_words_on_their_way() {
+    let plays = serde_json::json!({
+        "Why is the receipt one cent off?": "between\nsay I read the till and the receipt first, then I change the one that rounds twice.\nread src/till.ts, src/receipt.ts\nrun npm test\nhold\nsay The receipt rounds each line and adds then. I put one function in the place of both.\nwait",
+    });
+    for look in ["night", "dusk", "black", "ultra"] {
+        let mut s = Screen::with(|folder| std::fs::write(folder.join("plays.json"), plays.to_string()).unwrap());
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.say("Why is the receipt one cent off?");
+        s.until("it works", |s| s.says(".talk").contains("rounds twice"));
+        s.say("Look at the tax as well, it rounds too");
+        s.say("And write down in the notes what you changed, with the old and the new sum for each line, so that the bakery can check it");
+        s.until("both have left", |s| {
+            s.window.nova.desk.said_waiting(thing(s)).iter().filter(|it| it.there).count() == 2
+        });
+        let it = thing(&s);
+        act(&mut s, |d| {
+            d.typed(it, "Then look at the prices of flour");
+            d.send(it, Some(nova_model::How::Next));
+        });
+        let sizes = [(1440.0, 900.0), (900.0, 800.0), (480.0, 800.0)];
+        for (wide, high) in sizes {
+            s.over_nothing();
+            s.still_at(&format!("pale-{look}-{wide}-1-on-its-way"), wide, high);
+        }
+        crate::nova::WALL.set(Some(crate::nova::now() + 3_100));
+        s.window.nova.act(|_| {});
+        s.until("the step keeps them", |s| s.says(".is-ghost .arrives").contains("After this step"));
+        for (wide, high) in sizes {
+            s.over_nothing();
+            s.still_at(&format!("pale-{look}-{wide}-2-after-this-step"), wide, high);
+            let last = *s.all(".is-ghost .bubble").last().unwrap();
+            s.over(last);
+            s.run(300.0);
+            s.still(&format!("pale-{look}-{wide}-3-pointed"));
+        }
+        crate::nova::WALL.set(None);
+        std::fs::write(s.folder().join("go"), "").unwrap();
+        s.until("they were read", |s| s.all(".is-ghost").is_empty());
+        for (wide, high) in sizes {
+            s.over_nothing();
+            s.still_at(&format!("pale-{look}-{wide}-4-read"), wide, high);
+        }
+    }
+}
+
+/// Sixty pictures a second, in a folder: `ffmpeg` makes the film. `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "a film"]
+fn film_of_words_on_their_way() {
+    let plays = serde_json::json!({
+        "Why is the receipt one cent off?": "between\nthink The till and the receipt round in two places.\nsay I read both places first, then I change the one that rounds twice.\nread src/till.ts, src/receipt.ts\nhold\nsay The receipt rounds each line and adds then. I put one function in the place of both.\nrun npm test\nwait",
+        "Leave the tests and look at the shop first": "say I leave the tests and look at the shop.\nrun npm run shop\nwait",
+    });
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("plays.json"), plays.to_string()).unwrap());
+    s.window.ui.set_viewport(1000.0, 760.0, 2.0);
+    s.say("Why is the receipt one cent off?");
+    s.until("it works", |s| s.says(".talk").contains("rounds twice"));
+    s.run(900.0);
+    let mut n = 0;
+    let mut rolls = |s: &mut Screen, seconds: f64| {
+        for _ in 0..(seconds * 60.0) as usize {
+            s.pictures.invalidate();
+            s.frame_at(s.now + 1000.0 / 60.0);
+            s.shot(&format!("ghost-{n:04}"));
+            n += 1;
+        }
+    };
+    let none = Modifiers::default();
+    let types = |s: &mut Screen, rolls: &mut dyn FnMut(&mut Screen, f64), text: &str| {
+        for part in text.split_inclusive(' ') {
+            s.types(part);
+            rolls(s, 0.07);
+        }
+        rolls(s, 0.25);
+    };
+    rolls(&mut s, 0.5);
+    types(&mut s, &mut rolls, "Look at the tax as well, it rounds too");
+    s.key(Key::Enter, none);
+    rolls(&mut s, 1.6);
+    types(&mut s, &mut rolls, "And write down in the notes what you changed");
+    s.key(Key::Enter, none);
+    rolls(&mut s, 1.6);
+    // The second is wanted back.
+    let last = *s.all(".row-mine.is-ghost").last().unwrap();
+    s.over(last);
+    rolls(&mut s, 0.8);
+    let back = *s.window.ui.query_all_in(last, ".arrives .act").unwrap().last().unwrap();
+    s.press_with(back, PointerButton::Primary);
+    rolls(&mut s, 1.4);
+    s.over_nothing();
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it was read", |s| s.all(".row-mine.is-ghost").is_empty());
+    rolls(&mut s, 3.4);
+    types(&mut s, &mut rolls, "Leave the tests and look at the shop first");
+    s.key(Key::Enter, Modifiers { primary: true, shift: true, ..none });
+    rolls(&mut s, 0.8);
+    s.until("it left its step for it", |s| s.says(".talk").contains("I leave the tests"));
+    rolls(&mut s, 3.0);
 }

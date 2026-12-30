@@ -13,6 +13,7 @@ const TWICE: Ms = 2_000;
 pub const BOX_KEYS: &[(&str, &str)] = &[
     ("Enter", "Send it now"),
     ("Ctrl+Enter", "Send it for when the agent is done"),
+    ("Ctrl+Shift+Enter", "Send it and leave this step for it"),
     ("Escape+Escape", "Stop the agent"),
     ("Up", "What you said before"),
 ];

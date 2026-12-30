@@ -2875,7 +2875,25 @@ impl Desk {
                 it.note = Some(words::left_out(name));
             }
             self.reads(thing, row.id.item, it);
-            if it.note.is_none() && it.to.is_none() && self.chat(thing)?.steered(row.id.item) {
+            let chat = self.chat(thing)?;
+            if chat.is_ghost(row.id.item)
+                && let Some(waits) = self.said_one(thing, row.id.item)
+            {
+                it.ghost = true;
+                if !it.again {
+                    let can = chat.hears.can.unwrap_or_default();
+                    let says = match waits.there {
+                        _ if self.wants_back.contains(&row.id.item) => words::COMES_BACK,
+                        true if chat.keeps_waiting().is_some() => words::AFTER_STEP,
+                        true if !can.take_back && !can.leaves_out => words::TOO_LATE,
+                        true if can.unseen => words::SENT,
+                        _ => words::ON_ITS_WAY,
+                    };
+                    it.note = Some(waits.away.unwrap_or_else(|| says.into()));
+                }
+                let free = !matches!(it.by, nova_model::Who::Agent(_));
+                (it.back, it.now) = (free && waits.changes, free && waits.there && waits.now);
+            } else if it.note.is_none() && it.to.is_none() && chat.steered(row.id.item) {
                 it.note = Some(words::STEERED.into());
             }
         }
@@ -2932,7 +2950,9 @@ impl Desk {
             let can = if works { self.can_at_work(thing) } else { None };
             let aside = |t: &&Thing| t.inside && t.from == Some(thing) && t.stands(Ms::MIN) == Fares::Aside;
             let aside = self.rows.kin(thing).filter(aside).map(|t| t.id).collect();
+            let at_it = self.thing(thing).and_then(|it| it.at_it.clone());
             let chat = &mut self.chats[at];
+            chat.works_as(at_it.as_ref());
             chat.sets_aside(&aside);
             chat.holds_up(works, self.now);
             let after = chat.held.filter(|(_, since)| since + MOVES <= self.now).map(|it| it.0);

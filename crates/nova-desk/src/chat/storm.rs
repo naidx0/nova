@@ -396,7 +396,7 @@ impl World {
                 // The desk makes its note of these.
                 let reads = m.reads.map(|it| (it, self.chat.hears, self.chat.goes == Some(row.id.item)));
                 let says = (&m.text, m.asked, &m.to, &m.note, m.again, m.back, m.now, m.to.is_some() && m.open);
-                format!("Said {says:?} {reads:?} {}", self.chat.steered(row.id.item))
+                format!("Said {says:?} {reads:?} {}", self.chat.is_ghost(row.id.item))
             }
             Is::Work(l) if row.inside > 0 && !l.pictures.is_empty() => {
                 let all: Vec<_> = l.pictures.iter().map(|(path, _, name)| (path, name)).collect();

@@ -903,12 +903,20 @@ pub fn answers_next(name: &str) -> String {
 pub const READS_SOON: &str = "Reads it after this step";
 /// Beside a message that waits for a command, whose name can be as long as a page.
 pub const AFTER_STEP: &str = "After this step";
+/// Beside one that waits until the agent is done, whatever it does until then.
+pub const WHEN_DONE: &str = "When it is done";
 /// The same where nobody has seen yet when it reads.
 pub const SENT: &str = "Sent";
-/// Under one that was said into the work, once it is read.
+/// Under one that was said into the work, until it is read.
+pub const ON_ITS_WAY: &str = "On its way";
+/// The person wants it back, and its agent has not said yet whether it read it.
+pub const COMES_BACK: &str = "Taking it back";
+/// Under it once it is read.
 pub const STEERED: &str = "Steered";
 /// What that is.
 pub const WHAT_STEERED: &str = "It read this and went on";
+/// What "Send now" is called there: it is sent, and a step keeps it from being read.
+pub const READ_NOW: &str = "Read now";
 /// What "Send now" does.
 pub const WHAT_NOW: &str = "It leaves this step and reads it";
 /// Under one that this command keeps it from.

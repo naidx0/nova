@@ -4901,7 +4901,7 @@ fn a_message_that_waits_says_for_which_command_and_can_be_sent_now() {
     let test = w.all[0].file.items[&t][1].clone();
     w.rest();
     w.app.desk.typed(t, "And the docs");
-    w.app.desk.send(t, None);
+    w.app.desk.send(t, Some(How::Next));
     w.act();
     w.rest();
     let last = |w: &World| stands(w, t);
@@ -4916,7 +4916,7 @@ fn a_message_that_waits_says_for_which_command_and_can_be_sent_now() {
     w.app.desk.send_now(t, item);
     w.act();
     w.rest();
-    assert_eq!(last(&w), (None, false, false));
+    assert_eq!(last(&w), (Some("Steered".into()), false, false));
 }
 
 /// Each command that runs in a turn is there with what it prints, and one can end it by itself.
@@ -4969,7 +4969,7 @@ fn what_is_said_while_it_works_stands_over_its_own_answer() {
             other => said(other).0,
         };
         // What waits stands at the box, under the talk.
-        let waits = w.app.desk.said_waiting(t).into_iter().map(|it| it.text.to_owned());
+        let waits = w.app.desk.at_the_box(t).into_iter().map(|it| it.text.to_owned());
         w.rows(t).iter().map(one).chain(waits).collect::<Vec<_>>().join(", ")
     };
     let does = |w: &mut World, run, body| {
@@ -5088,10 +5088,10 @@ fn a_message_that_has_not_arrived_opens_and_is_still_open_when_it_has() {
     }
 }
 
-/// What the person said last and nobody has read stands at the box since they can change it there (`tests/waits.rs`), and in
-/// the talk once it was read. What it says, whether it can go now, and whether it can still be changed and taken back.
+/// What waits until the agent is done stands at the box (`tests/waits.rs`), and what is said into its work in the talk, pale
+/// until it was read. What it says, whether it can go now, and whether it can still be changed and taken back.
 fn stands(w: &World, t: ThingId) -> (Option<String>, bool, bool) {
-    if let Some(it) = w.app.desk.said_waiting(t).first() {
+    if let Some(it) = w.app.desk.at_the_box(t).first() {
         return (it.note.clone(), it.now, it.changes);
     }
     let all = w.rows(t);
@@ -5099,7 +5099,7 @@ fn stands(w: &World, t: ThingId) -> (Option<String>, bool, bool) {
     (it.note.clone(), it.now, it.back)
 }
 
-/// From the press until it is read it stands at the box, and then in the talk where it was read.
+/// From the press on it stands at the end of the talk, and then where it was read.
 #[test]
 fn words_to_one_that_works_say_when_they_are_read_and_stand_where_they_were() {
     let (mut w, t, run) = at_work(true, true);
@@ -5110,18 +5110,19 @@ fn words_to_one_that_works_say_when_they_are_read_and_stand_where_they_were() {
     };
     let note = |w: &World| stands(w, t);
     says_to(&mut w, t, "The milk.");
-    assert_eq!(note(&w), (None, false, true), "at once");
+    let way = (Some("On its way".to_owned()), false, true);
+    assert_eq!(note(&w), way, "at once");
     w.rest();
-    assert_eq!(note(&w), (None, true, true), "its engine has it");
+    assert_eq!(note(&w), way, "its engine has it");
     becomes(&mut w, t, "The milk.", run, Sent::Starting, Some(2));
-    assert_eq!(note(&w), (Some("Sent, not read yet".into()), false, true), "its agent has it");
+    assert_eq!(note(&w), way, "its agent has it");
     let more = |w: &mut World, text: &str| {
         let item = w.all[0].item(t, run, Body::Words { text: text.into(), done: true });
         w.all[0].write(vec![], vec![item]);
         w.rest();
     };
     more(&mut w, "Tea.");
-    assert_eq!(looks(&w), "I look. Tea.", "it is not in the talk yet");
+    assert_eq!(looks(&w), "I look. Tea. The milk.", "it stands behind all until it is read");
     becomes(&mut w, t, "The milk.", run, Sent::Taken, Some(3));
     more(&mut w, "Now the milk.");
     let read = (Some("Steered".to_owned()), false, false);
@@ -5225,7 +5226,7 @@ fn words_that_a_command_keeps_waiting_say_for_which_and_can_be_sent_now() {
     w.rest();
     let note = |w: &World| stands(w, t);
     let soon = (Some("Sent, too late to change".to_owned()), false, false);
-    let after = (Some("Reads it after npm test".to_owned()), true, false);
+    let after = (Some("After this step".to_owned()), true, false);
     becomes(&mut w, t, "The milk.", run, Sent::Starting, Some(3));
     assert_eq!(note(&w), soon, "it may still make way");
     w.app.now += 3_000;
@@ -5382,7 +5383,7 @@ fn an_agent_that_cannot_give_it_back_is_told_to_leave_it_out() {
     w.app.desk.go(View::Thing(t));
     w.act();
     w.rest();
-    assert_eq!(note(&w), ("Sent, not read yet".into(), true));
+    assert_eq!(note(&w), ("On its way".into(), true));
     w.all[0].agents.iter_mut().for_each(|it| it.can.unseen = true);
     w.app.die();
     w.app.desk.go(View::Thing(t));
@@ -7414,7 +7415,7 @@ fn a_new_thread_stays_in_front_of_me_after_a_kill() {
     w.app.desk.typed(new, "second");
     w.app.desk.send(new, None);
     w.rest();
-    let said = w.rows(new).len() + w.app.desk.said_waiting(new).len();
+    let said = w.rows(new).len() + w.app.desk.at_the_box(new).len();
     assert_eq!((said, w.app.desk.front(), &*w.app.notes), (2, View::Thing(new), &[][..]));
 }
 
@@ -16752,4 +16753,138 @@ fn a_question_whose_answer_lay_in_a_hole_does_not_say_it_twice() {
     }
     let says = |app: &App| -> Vec<String> { app.desk.talk(t).map(|it| format!("{:?}", it.is)).collect() };
     assert_eq!(says(&w.app), says(&fresh));
+}
+
+/// What of the talk is pale, what it says under it, and whether it can be read now and taken back.
+fn pale(w: &World, t: ThingId) -> Vec<(String, String, bool, bool)> {
+    let one = |it: &Is| match it {
+        Is::Said(it) if it.ghost => Some((it.text.to_owned(), it.note.clone().unwrap(), it.now, it.back)),
+        _ => None,
+    };
+    w.rows(t).iter().filter_map(one).collect()
+}
+
+/// It is pale from the press on until it is read, and never in two places. One that hears nothing while it works has none:
+/// there it waits at the box, as it is said there.
+#[test]
+fn words_into_the_work_are_pale_until_they_are_read() {
+    let (mut w, t, run) = at_work(true, true);
+    let way = |back| vec![("The milk.".to_owned(), "On its way".to_owned(), false, back)];
+    says_to(&mut w, t, "The milk.");
+    assert_eq!(pale(&w, t), way(true), "at once");
+    w.rest();
+    assert_eq!(pale(&w, t), way(true), "its engine has it");
+    becomes(&mut w, t, "The milk.", run, Sent::Starting, Some(3));
+    assert_eq!(pale(&w, t), way(true), "its agent has it");
+    assert!(w.app.desk.at_the_box(t).is_empty(), "it stands in one place");
+    becomes(&mut w, t, "The milk.", run, Sent::Taken, Some(3));
+    assert_eq!(pale(&w, t), []);
+    assert_eq!(stands(&w, t), (Some("Steered".into()), false, false));
+
+    let (mut w, t, _) = at_work(false, false);
+    says_to(&mut w, t, "The milk.");
+    w.rest();
+    assert_eq!((pale(&w, t).len(), w.app.desk.at_the_box(t).len()), (0, 1));
+}
+
+/// One is changed at the box and stands in the talk again after that. Taken back it is in the box and nowhere else.
+#[test]
+fn a_pale_one_is_changed_and_taken_back() {
+    let (mut w, t, _) = at_work(true, true);
+    says_to(&mut w, t, "The milk.");
+    w.rest();
+    let id = w.app.desk.said_waiting(t)[0].item;
+    let places = |w: &World| (pale(w, t).len(), w.app.desk.at_the_box(t).len());
+    assert!(w.app.desk.edit(t, id));
+    assert_eq!(places(&w), (0, 1), "it is written in there");
+    w.act();
+    w.rest();
+    assert_eq!(places(&w), (0, 1));
+    w.app.desk.edited(t, |it| it.text = "The milk and tea.".into());
+    assert!(w.app.desk.keep_edit(t));
+    w.act();
+    w.rest();
+    assert_eq!((places(&w), &*pale(&w, t)[0].0), ((1, 0), "The milk and tea."));
+    w.app.desk.take_back(t, id);
+    w.act();
+    w.rest();
+    assert_eq!((places(&w), w.app.desk.paper(t).text), ((0, 0), "The milk and tea."));
+}
+
+/// It was read before the person wanted it back. One line says so, and its words are only where they were read.
+#[test]
+fn a_pale_one_that_was_read_meanwhile_does_not_come_back() {
+    let (mut w, t, run) = at_work(true, true);
+    says_to(&mut w, t, "The milk.");
+    w.rest();
+    becomes(&mut w, t, "The milk.", run, Sent::Starting, Some(3));
+    let id = w.app.desk.said_waiting(t)[0].item;
+    w.all[0].slow_back = true;
+    w.app.desk.take_back(t, id);
+    w.act();
+    w.rest();
+    let says = pale(&w, t).remove(0);
+    assert_eq!((&*says.1, says.3, w.app.desk.paper(t).text), ("Taking it back", false, ""), "one press is enough");
+    becomes(&mut w, t, "The milk.", run, Sent::Taken, Some(3));
+    assert_eq!((pale(&w, t).len(), w.app.desk.paper(t).text), (0, ""));
+    assert!(w.app.notes.iter().any(|it| it.contains("It has read this already.")), "{:?}", w.app.notes);
+}
+
+/// What a guest said into the work is as pale for the one whose session it is. What another agent said has its own row there.
+#[test]
+fn what_a_guest_says_into_the_work_is_pale_too() {
+    let (mut w, t, run) = at_work(true, true);
+    let said = Said {
+        by: Who::Person(rooms::Person { id: Default::default(), name: "Guest".into() }),
+        text: "The milk.".into(),
+        files: vec![],
+        pick: None,
+        sent: Sent::Starting,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    };
+    let item = w.all[0].item(t, run, Body::Said(said));
+    w.all[0].write(vec![], vec![Item { stands: Some(item.n), ..item }]);
+    w.rest();
+    assert_eq!(pale(&w, t).len(), 1, "{:?}", w.rows(t));
+    becomes(&mut w, t, "The milk.", run, Sent::Taken, Some(2));
+    assert_eq!(pale(&w, t).len(), 0);
+}
+
+/// Words said into the work stand in the talk. Once a step does not make way for them they say so, and can be read now: a
+/// helper that the turn waits for keeps them as a command does.
+#[test]
+fn words_on_their_way_say_that_a_step_keeps_them() {
+    for tool in [Tool::Run, Tool::Agent] {
+        let (mut w, t, run) = at_work(true, true);
+        let call = Call { tool: tool.clone(), target: "npm test".into(), state: CallState::Running, ..Call::default() };
+        let step = w.all[0].item(t, run, Body::Call(call.clone()));
+        w.all[0].write(vec![], vec![step]);
+        let step = w.all[0].file.items[&t].last().unwrap().clone();
+        w.rest();
+        says_to(&mut w, t, "The milk.");
+        w.rest();
+        becomes(&mut w, t, "The milk.", run, Sent::Starting, Some(3));
+        let ghost = |w: &World| {
+            let all = w.rows(t);
+            all.iter().find_map(|it| {
+                if let Is::Said(it) = it
+                    && it.ghost
+                {
+                    Some((it.note.clone().unwrap(), it.now))
+                } else {
+                    None
+                }
+            })
+        };
+        assert_eq!(ghost(&w), Some(("On its way".to_owned(), false)), "{tool:?}: it may still make way");
+        assert!(w.app.desk.at_the_box(t).is_empty(), "it stands in one place");
+        w.app.now += 3_000;
+        w.act();
+        assert_eq!(ghost(&w), Some(("After this step".to_owned(), true)), "{tool:?}");
+        w.all[0].write(vec![], vec![Item { body: Body::Call(Call { state: CallState::Done, ..call }), ..step }]);
+        w.rest();
+        assert_eq!(ghost(&w), Some(("On its way".to_owned(), false)), "{tool:?}: it is over");
+    }
 }

@@ -22,6 +22,8 @@ pub struct Waits<'a> {
     pub pick: Option<&'a Pick>,
     /// What there is to know of it beside its words.
     pub note: Option<String>,
+    /// Why it has not even left.
+    pub away: Option<String>,
     /// The same without the command that it names, which can be as long as a page.
     pub short: Option<&'static str>,
     /// It is in the turn already, and not read as far as anybody knows.
@@ -75,6 +77,16 @@ impl Desk {
         chat.listed().iter().filter_map(|id| self.one_waits(thing, chat, held, *id)).collect()
     }
 
+    /// What stands at the box. All else that waits is on its way into the work, and stands in the talk.
+    pub fn at_the_box(&self, thing: ThingId) -> Vec<Waits<'_>> {
+        let Some(chat) = self.chat(thing) else { return vec![] };
+        self.said_waiting(thing).into_iter().filter(|it| !chat.is_ghost(it.item)).collect()
+    }
+
+    pub(crate) fn said_one(&self, thing: ThingId, item: ItemId) -> Option<Waits<'_>> {
+        self.one_waits(thing, self.chat(thing)?, None, item)
+    }
+
     fn one_waits<'a>(
         &'a self,
         thing: ThingId,
@@ -119,7 +131,9 @@ impl Desk {
             _ if let Some(next) = said.pick.as_ref().and_then(|it| self.answers_next(thing, it)) => Some(next),
             // Of those behind it that says nothing new.
             _ if first => {
-                chat.holding().and_then(|call| names(words::waits_behind(&words::short(&call.tool, &call.target))))
+                let behind = chat.holding().map(|it| words::waits_behind(&words::short(&it.tool, &it.target)));
+                short = behind.is_some().then_some(words::WHEN_DONE);
+                behind
             }
             _ => None,
         };
@@ -132,6 +146,10 @@ impl Desk {
             files: kept.map_or(&said.files, |it| &it.files),
             pick: kept.and_then(|it| it.pick.as_ref()).or(said.pick.as_ref()),
             note,
+            away: match typed.map(|it| &it.state) {
+                Some(State::Away(name) | State::Lost(name)) => Some(words::waits_for(name)),
+                _ => None,
+            },
             short,
             there,
             changes,
@@ -208,6 +226,7 @@ impl Desk {
             self.say_note(words::WAS_READ);
         }
         self.edits.insert(thing, Edit { item, words, chosen: vec![], told: None });
+        self.changing(thing);
         self.keep_edits(thing);
         self.tell_edits();
         self.show(Show::Box(thing));
@@ -335,7 +354,15 @@ impl Desk {
         if self.slips.contains_key(&thing.0) {
             self.typing.insert(thing.0);
         }
-        self.edits.remove(&thing)
+        let was = self.edits.remove(&thing);
+        self.changing(thing);
+        was
+    }
+
+    /// What one changes comes to the box, and goes back into the talk after that.
+    fn changing(&mut self, thing: ThingId) {
+        let item = self.edits.get(&thing).map(|it| it.item);
+        self.chats.iter_mut().filter(|it| it.thing == thing).for_each(|it| it.changes(item));
     }
 
     /// When its computer is to hear of each edit. One that never left here is held by nobody but this window.

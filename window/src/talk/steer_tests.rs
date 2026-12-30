@@ -49,7 +49,7 @@ fn escape_asks_and_a_second_one_soon_after_it_stops() {
     let mut s = at_work();
     let line = |s: &Screen| s.says(".talk-now").contains("Esc again to stop");
     s.say("say Unread");
-    s.until("it is in the turn", |s| s.says(".waits-note").contains("Sent, not read yet"));
+    s.until("it is in the turn", |s| s.says(".is-ghost .arrives").contains("On its way"));
     // What is open goes first, and that asks nothing.
     s.press(".model");
     s.until("the models", |s| !s.all(".models").is_empty());
@@ -178,6 +178,7 @@ fn the_page_of_the_keys_says_them() {
     let enter = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
     for says in [
         format!("Send it for when the agent is done{enter}Enter"),
+        format!("Send it and leave this step for it{enter}ShiftEnter"),
         "Stop the agentEscEsc".into(),
         "What you said beforeUp".into(),
     ] {

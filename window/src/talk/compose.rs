@@ -248,7 +248,11 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                             hand(doc, move |n| fresh::step(n, thing, down));
                         }
                     }
-                    if ev.key == Some(Key::Enter) && !ev.mods.shift && !ev.mods.alt {
+                    if ev.key == Some(Key::Enter) && works && ev.mods.primary && ev.mods.shift && !ev.mods.alt {
+                        ev.prevent();
+                        let own = doc.state::<Answers>(ev.current).and_then(|it| it.own);
+                        hand(doc, move |n| send_now(n, thing, own));
+                    } else if ev.key == Some(Key::Enter) && !ev.mods.shift && !ev.mods.alt {
                         ev.prevent();
                         let own = doc.state::<Answers>(ev.current).and_then(|it| it.own);
                         if works && ev.mods.primary {
@@ -688,6 +692,12 @@ pub fn turn(nova: &mut Nova) {
 pub fn send(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
     nova.act(|d| d.begins_behind(thing, false));
     send_as(nova, thing, own, None);
+}
+
+/// With Ctrl and Shift: it leaves the step that it is at and reads this.
+fn send_now(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
+    send(nova, thing, own);
+    nova.act(|d| d.sent_now(thing));
 }
 
 /// Out of a new tab, which stays as an empty one.

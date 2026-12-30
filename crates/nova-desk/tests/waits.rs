@@ -1,4 +1,5 @@
-//! What the person said and nobody has read stands at the box, and is changed there.
+//! What the person said and what waits until the agent is done stands at the box, and is changed there. What goes into the
+//! work stands in the talk, pale until it is read.
 #![allow(clippy::unwrap_used)]
 
 use nova_desk::*;
@@ -6,7 +7,7 @@ use nova_model::*;
 
 use crate::sees::World;
 
-/// An agent at work, and these said behind it.
+/// An agent at work, and these said for when it is done.
 fn at_work(says: &[&str]) -> (World, ThingId) {
     let mut w = World::new(1);
     w.app.die();
@@ -18,7 +19,7 @@ fn at_work(says: &[&str]) -> (World, ThingId) {
     w.rest();
     for text in says {
         w.app.desk.typed(t, text);
-        w.app.desk.send(t, None);
+        w.app.desk.send(t, Some(How::Next));
         w.act();
         w.rest();
     }
@@ -26,11 +27,11 @@ fn at_work(says: &[&str]) -> (World, ThingId) {
 }
 
 fn says(w: &World, t: ThingId) -> Vec<String> {
-    w.app.desk.said_waiting(t).iter().map(|it| it.text.to_owned()).collect()
+    w.app.desk.at_the_box(t).iter().map(|it| it.text.to_owned()).collect()
 }
 
 fn of(w: &World, t: ThingId, text: &str) -> ItemId {
-    w.app.desk.said_waiting(t).iter().find(|it| it.text == text).unwrap_or_else(|| panic!("{text}")).item
+    w.app.desk.at_the_box(t).iter().find(|it| it.text == text).unwrap_or_else(|| panic!("{text}")).item
 }
 
 /// Its agent takes it, as the engine writes it.
@@ -214,7 +215,7 @@ fn one_that_never_left_is_changed_here() {
     let (mut w, t) = at_work(&["One."]);
     w.app.cut(&mut w.all, 0);
     w.app.desk.typed(t, "Two.");
-    w.app.desk.send(t, None);
+    w.app.desk.send(t, Some(How::Next));
     w.act();
     let two = of(&w, t, "Two.");
     assert!(w.app.desk.edit(t, two));
@@ -268,7 +269,7 @@ fn two_that_are_removed_at_once_are_in_no_box_and_both_come_back() {
 fn one_that_is_removed_right_after_it_was_sent_is_in_no_box() {
     let (mut w, t) = at_work(&["One."]);
     w.app.desk.typed(t, "Two.");
-    w.app.desk.send(t, None);
+    w.app.desk.send(t, Some(How::Next));
     w.act();
     let two = of(&w, t, "Two.");
     assert!(w.app.desk.remove(t, two));
@@ -283,7 +284,7 @@ fn one_that_is_removed_right_after_it_was_sent_is_in_no_box() {
 
 fn sends(w: &mut World, t: ThingId, text: &str) -> ItemId {
     w.app.desk.typed(t, text);
-    w.app.desk.send(t, None);
+    w.app.desk.send(t, Some(How::Next));
     w.act();
     of(w, t, text)
 }
@@ -759,7 +760,7 @@ fn a_guest_who_is_not_told_who_answers_is_asked_to_choose_nobody_and_can_write()
     w.rest();
     assert!(w.app.desk.is_guest(t));
     w.app.desk.typed(t, "Hello.");
-    w.app.desk.send(t, None);
+    w.app.desk.send(t, Some(How::Next));
     w.act();
     w.rest();
     let said = |it: &Item| matches!(&it.body, Body::Said(said) if said.text == "Hello." && said.pick.is_none());
@@ -819,8 +820,9 @@ fn new_words_that_came_too_late_stand_in_the_list_until_somebody_decides() {
         w.act();
         w.rest();
         assert!(late(&w).is_none() && w.all[0].things().iter().all(|it| it.waiting.held.is_none()));
-        let all = if goes { vec!["Two.".to_owned(), "One, changed.".into()] } else { vec!["Two.".into()] };
-        assert_eq!(says(&w, t), all);
+        assert_eq!(says(&w, t), ["Two."]);
+        let goes_in = w.rows(t).iter().any(|it| matches!(it, Is::Said(it) if it.ghost && it.text == "One, changed."));
+        assert_eq!(goes_in, goes, "they go into the work");
         if !goes {
             w.app.desk.late_back(t, &words);
             assert_eq!(w.app.desk.paper(t).text, "One, changed.");

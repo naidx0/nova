@@ -166,14 +166,14 @@ fn info<'a>(d: &'a Desk, agent: &str) -> &'a nova_model::AgentInfo {
 /// What a program can say of itself, and where a screen offers that.
 const PLACES: [(&str, When, &str, Offered); 23] = [
     ("steer", When::Never, "one can always write; the row says when it is read", nowhere),
-    ("take_back", When::Works, "a press on what one said while it works, at the box, changes it", |s, thing, _| {
+    ("take_back", When::Works, "Change and Take back under what one said into its work", |s, thing, _| {
         s.types("say And the tea");
         s.key(Key::Enter, Modifiers::default());
         s.until("it is with the agent", |s| {
             s.window.nova.desk.said_waiting(thing).iter().any(|it| it.text.contains("And the tea") && it.there)
         });
         s.run(300.0);
-        !s.all(".pane.on .waits-line:not(.waits-late)").is_empty()
+        !s.all(".pane.on .is-ghost .arrives .act:not(.reads-now)").is_empty()
     }),
     ("leaves_out", When::Never, "the same button: it is told to leave it out", nowhere),
     ("unseen", When::Never, "the row says Sent and not when", nowhere),

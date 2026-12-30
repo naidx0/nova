@@ -999,6 +999,16 @@ impl Desk {
         here
     }
 
+    /// What was sent last does not wait for the step that runs.
+    pub fn sent_now(&mut self, thing: ThingId) {
+        let last = self.slips.get(&thing.0).and_then(|it| {
+            it.waits().filter_map(|it| if let Act::Say { item, .. } = it.act { Some(item) } else { None }).last()
+        });
+        if let Some(item) = last.filter(|_| self.thing(thing).is_some_and(nova_model::Thing::busy)) {
+            self.send_now(thing, item);
+        }
+    }
+
     /// "Send now": what waits for the turn goes into it, or that is stopped for it.
     pub fn send_now(&mut self, thing: ThingId, item: ItemId) {
         if self.stops_here(thing) {

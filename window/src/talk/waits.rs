@@ -35,7 +35,7 @@ fn line_id(item: ItemId) -> String {
 
 /// Its place, which is empty while nothing waits.
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
-    let all = nova.desk.said_waiting(thing);
+    let all = nova.desk.at_the_box(thing);
     let several = nova.desk.moves_waiting(thing) && all.iter().filter(|it| !it.there).count() > 1;
     let late = nova.desk.changed_late(thing);
     let some = late.is_some() || !all.is_empty();
@@ -122,7 +122,7 @@ fn pulls(doc: &mut Document, ev: &Event) {
 }
 
 /// The person presses it, and writes in it.
-fn edit(nova: &mut Nova, thing: ThingId, item: ItemId) {
+pub(super) fn edit(nova: &mut Nova, thing: ThingId, item: ItemId) {
     if nova.act(|d| d.edit(thing, item)) {
         writes(nova, thing);
     } else if nova.desk.edits(thing).is_none() {
@@ -171,7 +171,7 @@ fn keeps(nova: &mut Nova, thing: ThingId) {
     nova.focus_box();
 }
 
-fn removes(nova: &mut Nova, thing: ThingId, item: ItemId) {
+pub(super) fn removes(nova: &mut Nova, thing: ThingId, item: ItemId) {
     if nova.act(|d| d.remove(thing, item)) {
         gone(nova, thing);
     }

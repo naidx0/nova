@@ -66,7 +66,7 @@ impl World {
             _ => "else".into(),
         };
         // What waits stands under it, at the box.
-        let waits = self.app.desk.said_waiting(self.talk);
+        let waits = self.app.desk.at_the_box(self.talk);
         let waits = waits.into_iter().map(|it| format!("said {} {}", it.text, it.note.unwrap_or_default()));
         self.app.desk.talk(self.talk).map(row).chain(waits).collect()
     }
@@ -289,6 +289,19 @@ fn a_newer_manual_choice_wins_over_both_refusals() {
 #[test]
 fn an_older_refusal_cannot_hide_an_accepted_retry() {
     retry_after_say(Retry::Accepted);
+}
+
+/// Said to the one that was chosen for next it goes into no work of the one before. It waits at the box, whoever comes back.
+#[test]
+fn words_for_the_next_one_wait_at_the_box_and_not_in_the_work() {
+    let mut w = World::new();
+    let (opus, sol) = (of("claude", "opus", "high"), of("codex", "sol", "high"));
+    // The first of all begins a turn, so it stands in the talk in any case.
+    w.all[0].add(w.talk, said(Who::Me, "And that", opus, Sent::Waiting));
+    w.all[0].add(w.talk, said(Who::Me, "And this", sol, Sent::Waiting));
+    w.rest();
+    let box_has: Vec<_> = w.app.desk.at_the_box(w.talk).into_iter().map(|it| it.text.to_owned()).collect();
+    assert_eq!(box_has, ["And this"], "{:?}", w.says());
 }
 
 #[test]

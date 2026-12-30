@@ -69,8 +69,19 @@ fn arrives(s: &Screen) -> Vec<String> {
     s.each(".row-mine .arrives")
 }
 
-/// What nobody has read stands at the box since one can change it there, and no longer in the talk with "Take back" under it.
-/// Each with what stands at its end.
+/// What is on its way into the work, pale in the talk, with what stands under it.
+fn pale(s: &Screen) -> Vec<String> {
+    s.all(".is-ghost")
+        .into_iter()
+        .map(|row| {
+            let of = |what| s.window.ui.query_all_in(row, what).unwrap_or_default();
+            let of = |what| of(what).into_iter().map(|it| s.window.ui.text_content(it)).collect::<String>();
+            [of(".bubble"), of(".arrives > span")].join(" / ")
+        })
+        .collect()
+}
+
+/// What waits until the agent is done stands at the box. Each with what stands at its end.
 fn waits(s: &Screen) -> Vec<String> {
     s.all(".waits-line")
         .into_iter()
@@ -96,10 +107,12 @@ fn words_into_the_work_stand_there_at_once_and_where_they_were_read() {
     assert!(s.all(".reads-late").is_empty());
     pictures(&mut s, "1-typed");
     s.key(Key::Enter, Modifiers::default());
-    s.until("it is there", |s| waits(s) == ["And buy the bread / Sent, not read yet"]);
-    assert!(!s.says(".talk-scroll").contains("And buy the bread"), "it is in one place");
+    s.until("it is there", |s| pale(s) == ["And buy the bread / On its way"]);
+    assert_eq!(waits(&s), [""; 0], "it is in one place");
+    s.until("its program has it", |s| s.log().contains("has And buy the bread"));
     pictures(&mut s, "2-there");
-    s.press(".waits-says");
+    let change = s.all(".is-ghost .arrives .act")[0];
+    s.press_with(change, PointerButton::Primary);
     s.until("one writes in it", |s| {
         !s.all(".waits-field").is_empty() && s.typed(".waits-field") == "And buy the bread"
     });
@@ -108,12 +121,12 @@ fn words_into_the_work_stand_there_at_once_and_where_they_were_read() {
     s.types(" and the milk");
     assert_eq!(s.typed(".box .field"), "", "the box is another place");
     s.key(Key::Enter, Modifiers::default());
-    s.until("it is there again", |s| waits(s) == ["And buy the bread and the milk / Sent, not read yet"]);
+    s.until("it is there again", |s| pale(s) == ["And buy the bread and the milk / On its way"]);
     // The window says so before the program has it, and one that is done by then reads it as its next turn.
     s.until("its program has it", |s| s.log().contains("has And buy the bread and the milk"));
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it was read", |s| s.says(".talk").contains("And: And buy the bread and the milk"));
-    s.until("it says what it did", |s| arrives(s) == ["Steered"] && waits(s).is_empty());
+    s.until("it says what it did", |s| arrives(s) == ["Steered"] && pale(s).is_empty());
     pictures(&mut s, "4-read");
     s.until("it is done", |s| s.window.nova.desk.running().is_empty());
     let all = s.says(".talk");
@@ -139,14 +152,17 @@ fn an_agent_that_has_the_words_is_told_to_leave_them_out() {
     };
     for (at, text) in ["And buy the bread", "And the milk", "And the eggs"].into_iter().enumerate() {
         s.say(text);
-        s.until("it is there", |s| waits(s).iter().filter(|it| it.ends_with("Sent, not read yet")).count() == at + 1);
+        s.until("it is there", |s| pale(s).iter().filter(|it| it.ends_with("On its way")).count() == at + 1);
     }
     pictures(&mut s, "7-three-unread");
-    let line = s.all(".waits-says")[0];
-    s.over(line);
-    let first = s.all(".waits-away")[0];
-    s.press_with(first, PointerButton::Primary);
+    s.until("its program has all", |s| s.log().contains("has And the eggs"));
+    let first = s.all(".is-ghost")[0];
+    s.over(first);
+    let back = *s.window.ui.query_all_in(first, ".arrives .act").unwrap().last().unwrap();
+    s.press_with(back, PointerButton::Primary);
     s.until("the first is wanted back", |s| s.log().matches("told to leave it out").count() == 1);
+    s.until("it says so", |s| pale(s)[0] == "And buy the bread / Taking it back");
+    assert_eq!(s.typed(".box .field"), "", "it may be read yet, so its words are not in two places");
     s.key(Key::Up, Modifiers::default());
     s.until("and the last one", |s| s.log().matches("told to leave it out").count() == 2);
     s.key(Key::Char('a'), Modifiers { primary: true, ..Modifiers::default() });
@@ -158,7 +174,7 @@ fn an_agent_that_has_the_words_is_told_to_leave_them_out() {
     });
     // What was left out waits as a message of its own until its engine has heard that it was emptied.
     s.until("nothing waits", |s| waits(s).is_empty());
-    assert_eq!(s.typed(".box .field"), "", "removed is not in the box");
+    assert_eq!(s.typed(".box .field"), "And buy the bread", "what was taken back is, and what was emptied is not");
     pictures(&mut s, "8-left-out");
     let said = s.says(".talk");
     assert!(said.contains("And: And the milk") && !said.contains("And: And buy"), "{said}");
@@ -171,7 +187,7 @@ fn whoever_reads_further_up_sees_nothing_move_when_words_are_read() {
     let mut s = talk(&format!("between\nsay {}\nhold\ntype 60\nsay Done.", lines.join("\\n\\n")));
     s.until("it works", |s| s.says(".answer").contains("Line 79"));
     s.say("And the milk");
-    s.until("it is there", |s| waits(s) == ["And the milk / Sent, not read yet"]);
+    s.until("it is there", |s| pale(s) == ["And the milk / On its way"]);
     s.run(600.0);
     s.wheel(".talk-scroll", -900.0);
     s.run(900.0);
@@ -8176,7 +8192,16 @@ fn waits_for(s: &mut Screen, command: &str, text: &str) {
     let run = Some(nova_model::RunId::new());
     let items = [(run, words), (run, Body::Call(call)), (None, Body::Said(said))].into_iter().zip(1..);
     let items = items
-        .map(|((run, body), n)| Item { id: ItemId::new(), thing, n, rev: 50, at: n as i64, run, stands: None, body })
+        .map(|((run, body), n)| Item {
+            id: ItemId::new(),
+            thing,
+            n,
+            rev: 50,
+            at: n as i64,
+            run,
+            stands: run.is_none().then_some(n),
+            body,
+        })
         .collect();
     s.window
         .nova
@@ -8191,7 +8216,7 @@ fn a_message_that_waits_says_for_what_and_offers_two_ways() {
     waits_for(&mut s, "npm test", "And the docs");
     // The list has no line above it that says for what, so the first one says it.
     // Its name stands in the tip: it may be as long as a page.
-    assert_eq!(waits(&s), ["And the docs / After this step"]);
+    assert_eq!(waits(&s), ["And the docs / When it is done"]);
     let tip = s.window.ui.attr(s.one(".waits-note"), "title").and_then(|it| Some(it.text()?.into_owned()));
     assert_eq!(tip.as_deref(), Some("Waits for npm test"));
     assert!(!s.all(".waits-now").is_empty());
@@ -8204,7 +8229,7 @@ fn beside_a_long_command_one_still_reads_what_waits() {
     let mut s = talk("say I look.\nwait");
     s.until("it works", |s| s.says(".answer").contains("I look."));
     waits_for(&mut s, command, "And write down in the docs how one moves a seat from the first shift to the second");
-    assert_eq!(s.says(".waits-note"), "After this step");
+    assert_eq!(s.says(".waits-note"), "When it is done");
     for wide in [1440.0, 560.0, 400.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(300.0);
@@ -8229,8 +8254,8 @@ fn pictures_of_what_runs_and_what_waits() {
         s.until("it runs", |s| runs(s, 1, "Running the tests"));
         s.types("And write it down in the docs");
         let it = thing(&s);
-        s.window.nova.act(|d| d.send(it, None));
-        s.until("it waits", |s| s.says(".waits-note").contains("After this step"));
+        s.window.nova.act(|d| d.send(it, Some(nova_model::How::Next)));
+        s.until("it waits", |s| s.says(".waits-note").contains("When it is done"));
         s.run(600.0);
         s.still(&format!("waits-{wide}"));
         let mut s = talk("say I start the server and try it.\nwait");
@@ -10557,7 +10582,16 @@ fn opens_a_turn(s: &mut Screen, all: Vec<Body>) {
     let items = all
         .into_iter()
         .zip(1..)
-        .map(|(body, n)| Item { id: ItemId::new(), thing, n, rev: 50, at: start + n as i64, run, stands: None, body })
+        .map(|(body, n)| Item {
+            id: ItemId::new(),
+            thing,
+            n,
+            rev: 50,
+            at: start + n as i64,
+            run,
+            stands: run.is_none().then_some(n),
+            body,
+        })
         .collect();
     s.window
         .nova

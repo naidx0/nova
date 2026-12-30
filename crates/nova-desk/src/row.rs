@@ -156,6 +156,8 @@ pub struct Message<'a> {
     pub reads: Option<Reads>,
     /// What stands under it, quietly. Nothing when it simply arrived.
     pub note: Option<String>,
+    /// It is on its way into the work, and nobody has read it.
+    pub ghost: bool,
     /// "Send again" stands beside the note.
     pub again: bool,
     /// "Take back" does.
@@ -386,6 +388,7 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
                     _ => None,
                 },
                 note: left_out.then_some(words::LEFT_OUT).or(words::sent(*sent)).map(Into::into),
+                ghost: false,
                 again: matches!(sent, Sent::Unsure | Sent::NotSent) && !sending,
                 back: *sent == Sent::Waiting && !sending,
                 now: *sent == Sent::Waiting && !sending && !matches!(by, Who::Agent(_)),
