@@ -467,6 +467,15 @@ impl Host {
             let _ = self.write(Keep::Soon, |w| over.iter().try_for_each(|id| w.keep::<Job>(STOPPED, id.0, None)));
         }
         if news {
+            let servers = known.jobs.iter().filter(|job| job.kind == JobKind::Server);
+            let _ = self.write(Keep::Disk, |w| {
+                for job in servers {
+                    if let Some(id) = job.terminal.map(|it| it.0).or_else(|| job.call.map(|it| it.0)) {
+                        crate::commands::server(w, id)?;
+                    }
+                }
+                Ok(())
+            });
             self.say_jobs(known);
         }
         if !ask.is_empty() {
@@ -521,7 +530,24 @@ impl Host {
             // Written down first: they can be gone before this engine hears of it, and it can be gone, too.
             let ends = known.jobs.iter().filter(|it| ids.contains(&it.id) && it.state == JobState::Runs);
             let ends: Vec<_> = ends.map(|it| Job { state: JobState::Stopped, settled, ..it.clone() }).collect();
-            let _ = self.write(Keep::Disk, |w| ends.iter().try_for_each(|it| w.keep(STOPPED, it.id.0, Some(it))));
+            if self
+                .write(Keep::Disk, |w| {
+                    ends.iter().try_for_each(|it| {
+                        if let Some(call) = it.call {
+                            crate::commands::cancel(w, call.0)?;
+                        }
+                        if let Some(term) = it.terminal {
+                            crate::commands::cancel(w, term.0)?;
+                        }
+                        w.keep(STOPPED, it.id.0, Some(it))
+                    })
+                })
+                .is_err()
+                && !settled
+            {
+                // Settling already cancelled its waits in the person's write.
+                return vec![];
+            }
             for id in ids {
                 let (Some(job), Some(ran)) =
                     (known.jobs.iter_mut().find(|it| it.id == id && it.state == JobState::Runs), known.ran.get(&id))

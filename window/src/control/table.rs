@@ -27,6 +27,7 @@ use crate::grip::grip;
 use crate::marks;
 use crate::moving;
 use crate::nova::Nova;
+use crate::once::once;
 use crate::pages::End;
 use crate::press::{self, choice, item, press, soon};
 use crate::start::Icon;
@@ -824,7 +825,7 @@ fn list(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page) -> NodeId {
     if page.drawn.borrow().as_ref().is_none_or(|(at, had)| *at != list || !Rc::ptr_eq(had, &lines)) {
         let slots = &lines.all;
         WALKED.set(WALKED.get() + slots.len() as u64);
-        doc.sync_items(list, ItemSelection::Widget, slots.iter().map(|it| (it.key(), 0)), |i, _| slots[i].high());
+        doc.sync_items(list, ItemSelection::Widget, once(slots.iter().map(|it| (it.key(), 0))), |i, _| slots[i].high());
         doc.set_item_overscan(list, 4);
         page.drawn.replace(Some((list, lines.clone())));
     }
