@@ -44,6 +44,7 @@ mod prints;
 mod program;
 mod rooms;
 mod routines;
+mod running;
 mod said;
 mod servers;
 mod show;
@@ -290,6 +291,7 @@ struct Host {
     asks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     finder: Mutex<Finder>,
     jobs: jobs::Jobs,
+    titles: Mutex<running::Titles>,
     terminals: terminal::Terminals,
     tasks: mpsc::UnboundedSender<Task>,
     /// Words came that are not in their rows yet.
@@ -528,6 +530,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         }),
         terminals: terminal::Terminals::default(),
         jobs: jobs::Jobs::default(),
+        titles: Mutex::default(),
         tasks,
         grown: Notify::new(),
         deleted: Notify::new(),
@@ -1343,6 +1346,7 @@ impl Host {
                         self.end_terminal(id);
                     }
                     match it.act {
+                        Act::Job { thing, job, .. } if job.0 == thing.0 => self.ends_command(thing),
                         Act::Job { job, on, .. } => self.job(job, on),
                         Act::Settle { .. } => self.look_at_jobs(),
                         _ => {}
@@ -1385,6 +1389,7 @@ impl Host {
                 | Get::Seen { .. }
                 | Get::Plans
                 | Get::Paces
+                | Get::Running
                 | Get::Spent { .. }
                 | Get::Logged { .. }
                 | Get::Takes { .. }
@@ -1503,6 +1508,9 @@ impl Host {
             Get::Paces => {
                 let got = self.core().paces();
                 give(got.map(Got::Paces).map_err(failed));
+            }
+            Get::Running => {
+                tokio::task::spawn_blocking(move || give(Ok(Got::Running(host.running()))));
             }
             Get::Spent { since } => {
                 tokio::task::spawn_blocking(move || {
