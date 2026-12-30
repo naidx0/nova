@@ -258,6 +258,7 @@ impl Desk {
         match need {
             Need::Asks(id) => {
                 let says = self.questions(id).first().map(|q| q.text.to_owned());
+                let says = says.or_else(|| Some(self.yes_at(id)?.1.to_owned()));
                 // An agent may ask without a word, or from a computer that is away and never said which one.
                 says.or_else(|| self.entry(id).map(|it| it.line))
                     .filter(|it| !it.trim().is_empty())
@@ -383,7 +384,13 @@ impl Desk {
         }
         card.opens = Some(Button::new("Open", Press::Open(id)));
         let questions = self.questions(id);
-        let Some(q) = questions.first() else { return Some(()) };
+        let Some(q) = questions.first() else {
+            if let Some((at, _)) = self.yes_at(id) {
+                card.reason = format!("Waits for a yes at {at}.");
+                card.quiets.push(self.reminds(Need::Asks(id)));
+            }
+            return Some(());
+        };
         let would = would(q.would, q.choices.iter().map(|it| &it.label));
         card.because(q.why, &would, &self.goes_on(id).unwrap_or_default());
         let give = |answer| Press::Answer(id, q.id, answer);

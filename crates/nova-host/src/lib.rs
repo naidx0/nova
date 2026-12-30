@@ -885,7 +885,7 @@ async fn first(
             return host.serve_tools(request, ear, line, active).await;
         }
         if let Ok(nova_model::afar::Between::Helpers(what)) = serde_json::from_slice(&first) {
-            return host.serve_helpers(what, ear, line, active).await;
+            return host.serve_helpers(what, ear, line, (from.1.as_deref().unwrap_or_default(), active)).await;
         }
     }
     if let Ok(hello) = serde_json::from_slice(&first) {
@@ -1352,6 +1352,14 @@ impl Host {
                 say(line, &Down::Done { id: it.id, outcome });
             }
             Up::Do(it) => {
+                let from_afar = self.core().windows.get(&id).is_some_and(|w| w.device.is_some());
+                if from_afar
+                    && let Err(nova_store::Error::No(no)) =
+                        self.write(Keep::Soon, |w| tools::afar::is_given_here(w, &self.me, &it.act))
+                {
+                    say_done(line, it.id, Outcome::No(no));
+                    return Ok(());
+                }
                 if let (Act::Say { .. }, Some(window)) = (&it.act, self.core().windows.get_mut(&id)) {
                     window.said = nova_store::now();
                 }
@@ -1547,6 +1555,7 @@ impl Host {
             | Get::File { .. }
             | Get::Folders(_)
             | Get::Places(_)
+            | Get::Show { .. }
             | Get::Bring { .. }
             | Get::Paces
             | Get::Spent { .. }
@@ -1578,6 +1587,7 @@ impl Host {
                 | Get::Inbox(_)
                 | Get::Renew(_)
                 | Get::Places(_)
+                | Get::Show { .. }
         );
         if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
             return give(Err(guest::forbidden()));
@@ -1746,6 +1756,12 @@ impl Host {
             }
             Get::Places(thing) => self.spawn(async move {
                 give(host.places_for(thing).await.map(Got::Places).map_err(failed));
+            }),
+            Get::Show { thing, what } => self.spawn(async move {
+                give(host.shows_there(thing, what).await.map(Got::Shown).map_err(|e| match e {
+                    nova_store::Error::No(no) => no,
+                    e => failed(e),
+                }));
             }),
             Get::Agents => self.spawn(async move { give(Ok(Got::Agents(host.look_at_all(window).await))) }),
             Get::Folders(at) => {

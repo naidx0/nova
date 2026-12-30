@@ -588,7 +588,7 @@ pub fn named(did: &Did) -> String {
     }
     match did.called() {
         // The words of a letter, as they are.
-        name if did.leads.is_some() => name.into(),
+        name if did.leads.is_some() && did.lent().is_none() => name.into(),
         name if end_of(name).is_some() => GONE.into(),
         name if is_file => plugs::called(name).into(),
         name => by_name(without_scheme(name).unwrap_or(name)),

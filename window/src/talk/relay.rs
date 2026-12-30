@@ -12,6 +12,8 @@ use crate::press::{item, opens, press};
 use crate::start::Icon;
 use crate::{helpers, marks};
 
+use super::there;
+
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let line = nova.desk.stands_at(thing);
     let of = nova.desk.thing(thing).and_then(|it| it.from);
@@ -24,6 +26,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                     <span class="fades lacks-says">{it.says}</span>
                     if it.next == Next::Elsewhere {
                         <div class="lacks-acts">{|doc: &mut Document, at| button(doc, at, thing, "line", "")}</div>
+                    }
+                    if it.next == Next::Waits {
+                        <div class="lacks-acts"><button class="act lacks-yes" data-does="shows" title="Its session comes in front on that computer. Nothing is answered from here." on:click={press(move |n| there::waits(n, thing))}>"Show it there"</button></div>
                     }
                     if let (Next::Leads(Some(to)), Some(of)) = (it.next, of) {
                         <div class="lacks-acts"><button class="act lacks-yes" data-does="there" on:click={opens(move |n| helpers::shows(n, of, to))}>"Open"</button></div>

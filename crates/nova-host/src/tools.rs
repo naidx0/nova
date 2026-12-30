@@ -268,7 +268,7 @@ pub struct Hands(Mutex<HashMap<Uuid, Asked>>);
 type Asked = (u64, Option<ThingId>, oneshot::Sender<PageAnswer>);
 
 impl Hands {
-    fn all(&self) -> MutexGuard<'_, HashMap<Uuid, Asked>> {
+    pub fn all(&self) -> MutexGuard<'_, HashMap<Uuid, Asked>> {
         crate::lock(&self.0)
     }
 

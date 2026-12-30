@@ -992,6 +992,7 @@ impl Desk {
             | Down::Page(_)
             | Down::Window(_)
             | Down::PageCut { .. }
+            | Down::ShowLent { .. }
             | Down::Freely(_)
             | Down::PageMay { .. } => {}
             Down::Here(it) => {
@@ -2827,7 +2828,7 @@ impl Desk {
     /// What this thread waits to be told, oldest first. It can be answered with the thread open nowhere. Nothing while
     /// its computer has not said it yet, or is away and never did.
     pub fn questions(&self, thing: ThingId) -> Vec<Question<'_>> {
-        let all = self.open_asks(thing).filter(|_| !self.stopping(thing));
+        let all = self.asks_here(thing).filter(|_| !self.stopping(thing));
         all.map(|(_, ask)| row::question(ask, false)).collect()
     }
 
@@ -2854,6 +2855,12 @@ impl Desk {
             _ => None,
         });
         words.max_by_key(|it| it.0).map(|it| it.1)
+    }
+
+    /// Without what is answered only at another computer.
+    fn asks_here(&self, thing: ThingId) -> impl Iterator<Item = (Ms, &nova_model::Ask)> {
+        let there = self.is_yes_elsewhere(thing);
+        self.open_asks(thing).filter(move |(_, ask)| !(there && ask.is_given_there()))
     }
 
     /// When it was asked, and what.
@@ -3227,7 +3234,7 @@ impl Desk {
             t.from == Some(thing) && t.is_thread() && t.mark == Mark::Asks && !seen.contains(&View::Thing(t.id))
         };
         let first =
-            self.rows.kin(thing).filter(asks).filter_map(|t| Some((self.open_asks(t.id).next()?.0, t.id))).min();
+            self.rows.kin(thing).filter(asks).filter_map(|t| Some((self.asks_here(t.id).next()?.0, t.id))).min();
         first.map_or(thing, |it| it.1)
     }
 

@@ -1,7 +1,7 @@
 //! What agents, and Nova itself, can do with Nova. `nova mcp` turns a tool call into a `Use`; the host decides from the
 //! proof who is calling and answers in words that a model reads.
 
-use crate::{ItemId, MemoryId, Ms, Rev, Thing, ThingId};
+use crate::{ItemId, LentId, MemoryId, Ms, Rev, Thing, ThingId};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Number, Value};
 use std::fmt;
@@ -537,6 +537,9 @@ pub struct SetHere {
     pub to: Option<String>,
 }
 
+/// What `Did::leads` begins with when it is a window that is lent, before its id. A window of Nova from before it does nothing then.
+pub const LENT: &str = "window:";
+
 /// What an agent did with Nova: one line in the talk. `verb` and `name` together say it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Did {
@@ -684,6 +687,11 @@ pub const NOTHING: &str = "nothing found";
 
 impl Did {
     /// It went well, and nothing came of it.
+    /// The window of another program, lent to it, in which this was. A press leads there.
+    pub fn lent(&self) -> Option<LentId> {
+        self.leads.as_deref()?.strip_prefix(LENT)?.parse().ok().map(LentId)
+    }
+
     pub fn found_nothing(&self) -> bool {
         self.what == What::Found && self.no.as_deref() == Some(NOTHING)
     }

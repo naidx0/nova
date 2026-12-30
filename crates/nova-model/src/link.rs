@@ -269,6 +269,11 @@ pub enum Down {
     Again {
         page: ThingId,
     },
+    /// The person wants to see this window, which is lent here. Only that: nobody works in it. Answered with `Up::Paged`.
+    ShowLent {
+        id: Uuid,
+        lent: crate::LentId,
+    },
     /// Nobody waits for this any more: end it. No answer is needed.
     PageCut {
         id: Uuid,
@@ -553,9 +558,24 @@ pub enum Get {
     /// Where the work of this helper can go on, this computer first. The others are asked for it, and that takes a moment.
     /// Only for the owner.
     Places(ThingId),
+    /// Brings in front, on the computer that has it, what a step of this session is about. Nobody works in it for that, and
+    /// nothing of it comes over the line. The answer is `Got::Shown`. Only for the owner.
+    Show {
+        thing: ThingId,
+        what: InFront,
+    },
     /// Of a later version. It is refused, and says that this host needs an update.
     #[serde(untagged)]
     Unknown(Value),
+}
+
+/// What a step was about, and what only its own computer can show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InFront {
+    Page(ThingId),
+    /// A window of another program that is lent to the session.
+    Lent(crate::LentId),
 }
 
 /// A computer at which the work of a helper could go on.
@@ -623,6 +643,8 @@ pub enum Got {
     Runs,
     Folders(Folders),
     Places(Vec<Place>),
+    /// It is in front now, on this computer. Nothing: on that of the engine.
+    Shown(Option<String>),
     File(FilePiece),
     Joined,
     Older {

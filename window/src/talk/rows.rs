@@ -17,6 +17,7 @@ use stencil_markdown::{Options, Schemes};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView};
 use stencil_ui::{Document, Event, NodeId, Tag, ui};
 
+use super::there::{self, Leads};
 use super::{activity, given, opened, passed, sees, swap, thinks};
 use crate::nova::Nova;
 use crate::over::rights;
@@ -1657,7 +1658,7 @@ fn of_address(what: &str) -> Icon {
 }
 
 /// To what it opened, also when that was put away since.
-fn goes(desk: &mut nova_desk::Desk, to: View) {
+pub(super) fn goes(desk: &mut nova_desk::Desk, to: View) {
     if let Some(thing) = to.thing().and_then(|it| desk.thing(it)).filter(|it| it.settled && !it.is_thread()) {
         let id = thing.id;
         desk.settle(id, false);
@@ -1686,8 +1687,6 @@ fn work(
     story: bool,
 ) -> NodeId {
     let (to, helps) = (it.to, it.tool == Some(&Tool::Agent));
-    let drawn = it.drew.map(|it| it.shapes.clone());
-    let leads = it.leads.map(|words| (nova.desk.is_on(thing), words.to_owned()));
     if helps {
         return helped(doc, node, nova, thing, id, it);
     }
@@ -1699,15 +1698,12 @@ fn work(
     // What a long command is for has its verb in it.
     let verb = !it.verb.is_empty();
     let file = matches!(it.tool, Some(Tool::Read | Tool::Write)).then_some(it.whole);
+    let wrote = file.filter(|_| it.tool == Some(&Tool::Write)).map(str::to_owned);
     let bare = it.is_bare();
-    // A picture that was read is looked at. All else that is known of that step is its name.
-    let shot = it
-        .reads
-        .last()
-        .filter(|it| !it.path.is_empty() && sees::is_there(nova, thing, it))
-        .map(|it| it.kept.to_owned());
-    let is_shot = shot.is_some();
-    let opens = to.is_none() && leads.is_none() && !is_shot && !bare;
+    let leads = there::of(nova, thing, it);
+    let is_shot = matches!(leads, Some(Leads::Shot(_)));
+    let led = leads.is_some();
+    let opens = !led && !bare;
     let undo = it.sorted.and_then(|it| it.1).filter(|_| nova.desk.may_undo_sorted(thing));
     // What it was told is for the agent, and small. The line says it for the person.
     let told = it.did.is_some() && (it.wrong.is_some() || it.result == words::MISSING);
@@ -1723,19 +1719,10 @@ fn work(
     let at = ui!(retain doc, node =>
         <div class="work">
             <div class="work-head">
-                <button class="work-line" disabled={bare && !is_shot} data-tab-file={file} class:wrong={story && it.wrong.is_some()} data-more={(!more.is_empty()).then(|| more.join("\n"))} aria-expanded={opens.then(|| it.open.to_string())}
-                    on:click={move |doc: &mut Document, ev: &mut Event| match to {
-                        None if let Some((on, words)) = leads.clone() => open(doc, move |n| crate::control::leads(n, on, &words)),
-                        None if let Some(kept) = shot.clone() => open(doc, move |n| crate::files::looks_at(n, thing, &kept)),
+                <button class="work-line" disabled={bare && !led} data-tab-file={file} class:wrong={story && it.wrong.is_some()} data-more={(!more.is_empty()).then(|| more.join("\n"))} aria-expanded={opens.then(|| it.open.to_string())}
+                    on:click={move |doc: &mut Document, ev: &mut Event| match leads.clone() {
+                        Some(to) => open(doc, move |n| there::follow(n, thing, to)),
                         None => unfold(doc, ev, thing, id),
-                        // Beside the talk, with what it drew lit.
-                        Some(to) if let Some(shapes) = drawn.clone() => open(doc, move |n| {
-                            if let View::Thing(it) = to {
-                                crate::plugs::lights(n, it, shapes);
-                            }
-                            n.act_then_type(|d| d.view_beside(thing, to));
-                        }),
-                        Some(to) => open(doc, move |n| n.act_then_type(|d| goes(d, to))),
                     }}>
                     if site.is_some() { <i ref={&mut own} class="link-pic"/> } else if let Some(picture) = picture { <i:{picture}/> }
                     if verb { <span class="verb">{it.verb}</span> }
@@ -1763,7 +1750,8 @@ fn work(
             }
             if !bare && !is_shot { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
                 <div class="gave" class:thought={it.thought} class:to-agent={told}>
-                    if let Some(about) = about { <pre class="gave-of">{about}</pre> }
+                    if let Some(path) = wrote.clone() { {|doc: &mut Document, at| there::file(doc, at, thing, path)} }
+                    else if let Some(about) = about { <pre class="gave-of">{about}</pre> }
                     if changed {
                         <div class="gave-out scrolls">
                             for (i, line) in came.lines().enumerate(), key = i { <pre class={part(line)}>{line}</pre> }

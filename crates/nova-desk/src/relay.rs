@@ -27,6 +27,8 @@ pub enum Next {
     Elsewhere,
     /// Another one does that already. Nothing: it is not here yet, or was deleted.
     Leads(Option<ThingId>),
+    /// It waits for a yes that is given only at its computer.
+    Waits,
 }
 
 /// How far it is, and what it is at or comes next.
@@ -125,10 +127,26 @@ impl Desk {
             let says = if far.is_empty() { "It kept no list, so the next one looks first".into() } else { far };
             return Some(Stands { head, says, made: self.made_like(id), next: Next::Elsewhere });
         }
+        if let Some((at, asks)) = self.yes_at(id) {
+            let head = format!("Waits for a yes at {at}");
+            return Some(Stands { head, says: asks.into(), made: self.made_like(id), next: Next::Waits });
+        }
         let works = it.busy() || it.mark == Mark::Asks || it.stands(Ms::MIN) == Fares::Waits;
         let shown = works && !far.is_empty() && (relay.from.is_some() || self.sent_far.contains_key(&id));
         let head = format!("On {}", self.works_at(id));
         shown.then(|| Stands { head, says: far, made: self.made_like(id), next: Next::Works })
+    }
+
+    /// It was sent to a computer at which this window does not stand.
+    pub(crate) fn is_yes_elsewhere(&self, id: ThingId) -> bool {
+        let sent = self.sent_far.contains_key(&id) || self.thing(id).is_some_and(|it| it.on.is_some());
+        sent && !self.is_here(id)
+    }
+
+    /// The computer at which somebody has to say yes, and to what. Nobody does that from here.
+    pub fn yes_at(&self, id: ThingId) -> Option<(String, &str)> {
+        let (_, ask) = self.open_asks(id).find(|it| it.1.is_given_there()).filter(|_| self.is_yes_elsewhere(id))?;
+        Some((self.works_at(id), &ask.text))
     }
 
     /// What the first one wrote and the next one does not have.

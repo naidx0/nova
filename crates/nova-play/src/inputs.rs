@@ -352,6 +352,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(get(Get::Inbox(AskBrain::Feed { key: "meetings".into(), does })), invalid);
         }
         GetPlaces => return send(get(Get::Places(work.thread)), None),
+        GetShow => {
+            let what = nova_model::InFront::Page(nova_model::ThingId::new());
+            return send(get(Get::Show { thing: work.thread, what }), missing);
+        }
         GetFolders => {
             let at = world.hosts[0].dir.path().display().to_string();
             return send(get(Get::Folders(at)), None);

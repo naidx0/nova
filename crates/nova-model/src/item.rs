@@ -420,6 +420,11 @@ impl Ask {
     pub fn is_for_a_room(&self) -> bool {
         self.wants == Wants::Word && matches!(self.kind, AskKind::Choice { .. })
     }
+
+    /// Only who sits at the computer of that window can say yes to it.
+    pub fn is_given_there(&self) -> bool {
+        self.window.is_some() || self.needs.is_some()
+    }
 }
 
 /// Who may answer it. Whoever makes a question has to say so: a rule of the person, or what Nova knows of them, answers

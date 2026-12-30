@@ -35,6 +35,8 @@ const SEEN: &str = "afar seen";
 const HOSTS: &str = "afar host";
 /// Of a session here that works for one elsewhere, under its id.
 const OWNER: &str = "afar owner";
+/// The device from which such a computer comes in, by its public id, under the id of that computer.
+const COMES: &str = "afar comes";
 /// What a session here says to whoever started it elsewhere, until it is there.
 const OUT: &str = "afar out";
 /// A step of a plan for which Nova looks whether that computer can do it, under the id of the step.
@@ -47,7 +49,7 @@ const BROUGHT: &str = "afar brought";
 
 /// Whether what is kept of this kind can give something to do for those that keep the lines.
 pub fn looks_at(kind: &str) -> bool {
-    [FAR, ORDERS, LOOKS_FOR, GOES_TO].contains(&kind) || health::is_of_rights(kind)
+    [FAR, ORDERS, LOOKS_FOR, GOES_TO, COMES].contains(&kind) || health::is_of_rights(kind)
 }
 
 /// Why something that waited is not done.
@@ -565,6 +567,7 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
     if matches!(act, Act::Stop { .. }) && goes_nowhere(w, thing)? {
         return Ok(Some(None));
     }
+    given_there(w, act, &name)?;
     // A stop waits for it, and goes there before all else.
     if it.on.away.is_some() && *by == Who::Me && !matches!(act, Act::Stop { .. }) {
         return refuse(NoCode::Failed, format!("{name} is away. Try again when it is back."));
@@ -598,6 +601,21 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
     }
     keeps(w, thing, &it)?;
     Ok(Some(None))
+}
+
+/// Only who sits there can say yes to this, and nobody goes round it: neither from here, nor with a no from here.
+fn given_there(w: &Write, act: &Act, name: &str) -> Result<()> {
+    let Act::Answer { ask, .. } = act else { return Ok(()) };
+    let asked = w.item(ItemId(ask.0))?.is_some_and(|it| matches!(&it.body, Body::Ask(ask) if ask.is_given_there()));
+    if asked { refuse(NoCode::Forbidden, format!("This yes is given on {name}.")) } else { Ok(()) }
+}
+
+/// The same for a device of the person that is not this computer, when one elsewhere sent whoever asks here.
+pub fn is_given_here(w: &Write, me: &nova_model::Host, act: &Act) -> Result<()> {
+    match about(w, act)? {
+        Some(thing) if owner(w, thing)?.is_some() => given_there(w, act, &plain(&me.name)),
+        _ => Ok(()),
+    }
 }
 
 pub const NO_GUESTS: &str = "Guests write only to sessions of this computer.";
@@ -1079,6 +1097,7 @@ pub(crate) async fn keep(host: Arc<Host>) {
     let mut first = true;
     // How often each way was asked whether one of the lost ones is there now.
     let (mut lost, mut asked, mut again) = (BTreeSet::new(), HashMap::new(), Instant::now() + host.limits.paired);
+    let mut next_look = Instant::now();
     loop {
         #[cfg(feature = "pretend")]
         crate::ROUNDS[0].fetch_add(1, Ordering::Relaxed);
@@ -1109,6 +1128,7 @@ pub(crate) async fn keep(host: Arc<Host>) {
             Ok((all, lost))
         });
         first &= all.is_err();
+        let serves = host.outside.is_some() && host.write(Keep::Soon, |w| serves(w)).is_ok_and(|it| !it.is_empty());
         let (all, lost_now) = all.unwrap_or_default();
         if lost != lost_now {
             (lost, again) = (lost_now, Instant::now() + host.limits.paired);
@@ -1147,6 +1167,13 @@ pub(crate) async fn keep(host: Arc<Host>) {
             Some(over) = lines.join_next() => {
                 if let Some(to) = loops::joined(over) {
                     on.remove(&to);
+                }
+            }
+            // While something works here for another computer, the person can take that one away, also while it is away.
+            () = tokio::time::sleep_until(next_look), if serves => {
+                next_look = Instant::now() + LOOKS;
+                for id in host.shut_out() {
+                    let _ = host.change(|w| taken_back(w, &host, id));
                 }
             }
             () = tokio::time::sleep_until(again), if !lost.is_empty() => {
@@ -1420,6 +1447,35 @@ fn lost(w: &mut Write, host: HostId) -> Result<((), Vec<(ThingId, Order)>)> {
     Ok(((), took.orders))
 }
 
+/// The computers for which something works here now, each with the device from which it comes in.
+fn serves(w: &mut Write) -> Result<Vec<(HostId, String)>> {
+    let mut all = vec![];
+    for (id, who) in w.all_kept::<String>(COMES)? {
+        let mut works = false;
+        for thing in owned(w, HostId(id))? {
+            works |= w.thing(thing)?.is_some_and(|it| it.busy() || !it.commands.is_empty());
+        }
+        if works {
+            all.push((HostId(id), who));
+        }
+    }
+    Ok(all)
+}
+
+/// The pairing with that computer was taken back. What works here for it stops, with all that it started, and nothing of it
+/// goes there any more. When they are paired again each of them stands here as it does now.
+fn taken_back(w: &mut Write, me: &Host, host: HostId) -> Result<((), Vec<(ThingId, Order)>)> {
+    let mut orders = vec![];
+    for thing in owned(w, host)? {
+        orders.extend(crate::door::stops(w, me, thing, 8)?);
+    }
+    for (id, _) in w.all_kept::<(HostId, Goes)>(OUT)?.into_iter().filter(|(_, it)| it.0 == host) {
+        w.keep::<(HostId, Goes)>(OUT, id, None)?;
+    }
+    w.keep::<String>(COMES, host.0, None)?;
+    Ok(((), orders))
+}
+
 /// Those that are put away with whoever started them are away there too, and come back with them.
 fn goes_along(w: &mut Write) -> Result<()> {
     for (id, mut it) in w.all_kept::<Far>(FAR)? {
@@ -1528,7 +1584,7 @@ impl Host {
         what: Helps,
         ear: &mut Ear,
         line: &Line,
-        active: &(dyn Fn() -> bool + Send + Sync),
+        (who, active): (&str, &(dyn Fn() -> bool + Send + Sync)),
     ) {
         let answer = match what {
             Helps::Look { repo, stands } => Looked::Is(Box::new(self.offers(repo, stands).await)),
@@ -1536,7 +1592,12 @@ impl Host {
                 self.gets(repo, size, ear, active).await.unwrap_or_else(|e| Looked::No(no_of(e)))
             }
             Helps::Follow { host, since, things, open, waits, rights, steps } => {
+                let id = host.id;
+                let _ = self.write(Keep::Disk, |w| w.keep(COMES, id.0, Some(&who.to_owned())));
                 let _ = self.works_for((host, since, things, open), (&waits, &rights, &steps), ear, line, active).await;
+                if !active() {
+                    let _ = self.change(|w| taken_back(w, self, id));
+                }
                 return;
             }
         };
@@ -1549,7 +1610,7 @@ impl Host {
         }
     }
 
-    fn nick(&self, w: &Write) -> Result<Option<String>> {
+    pub(crate) fn nick(&self, w: &Write) -> Result<Option<String>> {
         Ok(w.thing(self.nova)?.and_then(|it| it.nick))
     }
 
@@ -1758,6 +1819,13 @@ impl Host {
     }
 
     /// Does what that computer wants, once.
+    /// The computers that may not come in any more, though something here still works for them.
+    fn shut_out(self: &Arc<Self>) -> Vec<HostId> {
+        let Some(outside) = &self.outside else { return vec![] };
+        let all = self.write(Keep::Soon, |w| serves(w)).unwrap_or_default();
+        all.into_iter().filter(|(_, who)| !outside.lets_in(who)).map(|it| it.0).collect()
+    }
+
     async fn does_for(self: &Arc<Self>, from: &nova_model::Host, it: Wish) -> Result<Outcome> {
         let (id, kind) = (it.id, receipts(from.id));
         if let Some(before) = self.write(Keep::Soon, |w| w.kept::<Outcome>(&kind, id))? {
@@ -1824,7 +1892,9 @@ impl Host {
                     let thing = about(w, &act)?;
                     Ok(thing.map_or(Ok(None), |it| owner(w, it))?.is_some_and(|it| it.host == from.id))
                 })?;
-                if mine {
+                if let Err(e) = self.write(Keep::Soon, |w| is_given_here(w, &self.me, &act)) {
+                    Ok(Outcome::No(no_of(e)))
+                } else if mine {
                     // It keeps for itself that it was done.
                     Ok(self.act(&Do { id: ActId(id), act: *act }, true, None))
                 } else {

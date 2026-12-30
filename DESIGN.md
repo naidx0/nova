@@ -93,6 +93,12 @@ Those who help a session have one flat list beside its talk, without a head or g
 
 A helper that keeps a list says over its box, in one line, on which computer it runs and what comes next: "On Desk", "4 of 6 done, next: Prices in Spain". When it was stopped, failed, or its computer is away, the same line says that, with "Go on elsewhere" behind it. That opens the computers, and what stands in the way of one stands beside its name before anybody presses. The one that was stopped then says "Goes on on Laptop" and leads there, and where the files lie that it wrote. Its row is "Set aside", nobody can speak to it any more, and what it still says changes nothing. In the talk of its session nothing stands twice.
 
+When the person takes the pairing with a computer back, what works on either of the two for the other one is stopped, also when the line between them was gone in that moment. What came until then stays. Paired again, nothing of before goes on by itself.
+
+Some yeses only who sits at that computer can give: to lend one of its windows, or to let Nova use its mouse. A helper there waits for one without an end, and nobody answers it from here or goes round it. Over its box stands "Waits for a yes at Desk", with "Show it there" behind it, which brings its session in front on that computer. The Inbox says the same and has no answers.
+
+A press on a step of the work leads to the very place. A file, also one of another computer, opens beside the talk. A page on which one has to sign in, a page of that computer alone and a lent window come in front on the computer that has them, and one line says so: "In front on Desk now". Nobody works in it for that, and no picture of it comes here. When there is no way there, the line says what to do: "Desk is away", "It is not lent any more", "It is on Barn. Open it there". A guest brings nothing in front.
+
 Center drawings in the answer column. A drawing wider than the column scrolls from its first item. Keep the controls beside the drawing and inside the column.
 
 ## Pages in an answer

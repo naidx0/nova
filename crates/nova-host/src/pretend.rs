@@ -964,7 +964,8 @@ fn goal_turn(text: &str) -> Option<usize> {
     }
 }
 
-/// One part after the other, each called done with a word of what came of it, and at the end nothing more.
+/// One part after the other, each called done with a word of what came of it, and at the end nothing more. For the part
+/// `Run <command>` it asks whether it may.
 fn what_is_missing(text: &str) -> String {
     let after = text.split_once(MISSING).map_or("", |it| it.1);
     let names = after.trim_start().lines().map_while(|it| it.strip_prefix("- "));
@@ -973,7 +974,9 @@ fn what_is_missing(text: &str) -> String {
         let all = names.iter().enumerate().map(|(i, it)| format!("{}{it}", if i < done { "+" } else { "" }));
         all.collect::<Vec<_>>().join(", ")
     };
-    let parts = names.iter().enumerate().map(|(i, it)| format!("say {it} is there\nplan {}\n", steps(i + 1)));
+    let asks = |it: &str| it.strip_prefix("Run ").map_or(String::new(), |it| format!("ask {it}\n"));
+    let part = |(i, it): (usize, &&str)| format!("{}say {it} is there\nplan {}\n", asks(it), steps(i + 1));
+    let parts = names.iter().enumerate().map(part);
     format!("{}say Now there is all: {}", parts.collect::<String>(), names.join(", "))
 }
 
