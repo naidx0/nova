@@ -21,7 +21,7 @@ pub fn sign(program: &Path, side: u32) -> Option<Sign> {
     if !program.exists() {
         return None;
     }
-    system::sign(program, side).filter(|it| it.dots.chunks_exact(4).any(|dot| dot[3] > 0))
+    system::sign(program, side).filter(|it| it.dots.as_chunks::<4>().0.iter().any(|dot| dot[3] > 0))
 }
 
 #[cfg(windows)]
@@ -69,13 +69,13 @@ mod tests {
     fn the_sign_of_a_program_comes_in_its_own_colours() {
         let it = sign(&known(), 64).unwrap();
         assert_eq!((it.side, it.dots.len()), (64, 64 * 64 * 4));
-        let dots = || it.dots.chunks_exact(4);
+        let dots = || it.dots.as_chunks::<4>().0.iter();
         assert!(dots().any(|dot| dot[3] == 255), "something of it covers");
         assert!(dots().any(|dot| dot[3] == 0), "and its corners do not");
         assert!(dots().all(|dot| dot[..3].iter().all(|it| *it <= dot[3])), "each colour is times what covers");
         // The one is a yellow folder that stands in something blue, the other a blue face.
-        let blue = |dot: &[u8]| dot[2] > dot[0].saturating_add(40);
-        let yellow = |dot: &[u8]| dot[0] > dot[2].saturating_add(40);
+        let blue = |dot: &[u8; 4]| dot[2] > dot[0].saturating_add(40);
+        let yellow = |dot: &[u8; 4]| dot[0] > dot[2].saturating_add(40);
         let (blues, yellows) = (dots().filter(|it| blue(it)).count(), dots().filter(|it| yellow(it)).count());
         assert_eq!(blues > yellows, cfg!(target_os = "macos"), "{blues} blue and {yellows} yellow: each in its place");
         if cfg!(windows) {
