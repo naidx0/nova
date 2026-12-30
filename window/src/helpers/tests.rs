@@ -119,7 +119,18 @@ fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
     }
     let entry = s.window.nova.desk.entry(who[1]).unwrap();
     assert_eq!((entry.on, entry.nick.as_str()), ("Mac mini", "Mini"));
+    // Its computer has its name there too, and nothing over the list says that all of them are here.
+    assert!(s.all(".helpers-where").is_empty());
+    assert_eq!(s.each(".helpers-on .wide-name")[1], "Mac mini");
     s.shot("a-helper-elsewhere");
+    // In a narrow list the name alone says it, and the model keeps its room.
+    s.window.ui.set_viewport(480.0, 900.0, 1.0);
+    s.run(400.0);
+    assert_eq!(s.each(".helpers-on .short-name")[1], "Mini");
+    assert_eq!(s.rect(s.one(".helpers-line .helper-on"))[2], 0.0);
+    s.shot("a-helper-elsewhere-narrow");
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    s.run(400.0);
     turns(&mut s, &[who[1]], 701, |it| it.on = mini(Some(5)));
     s.run(300.0);
     let line = s.window.ui.closest(s.one(".helpers-line .helper-on"), ".helpers-line").unwrap();
