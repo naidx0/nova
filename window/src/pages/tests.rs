@@ -273,6 +273,26 @@ fn go(s: &mut Screen, thing: ThingId) {
     s.run(64.0);
 }
 
+/// Two pages are open, and one of them leads on. Which of the two hears it?
+#[test]
+fn what_a_page_says_is_heard_of_that_page_and_of_no_other() {
+    let mut wrong = vec![];
+    for round in 0..40 {
+        let mut s = Screen::new();
+        let first = page(&mut s);
+        new_page(&mut s);
+        s.say("localhost:5107/orders");
+        s.run(48.0);
+        let shop = front(&s).unwrap();
+        hears(&mut s, shop, News::Address("http://localhost:5107/orders/7".into()));
+        let [one, other] = [first, shop].map(|at| it(&s, at).address.clone());
+        if other != "http://localhost:5107/orders/7" {
+            wrong.push(format!("{round}: the first is at {one}, the shop at {other}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of 40\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// "I tried to copy a link on a tab and even rebase it in the same Nova and it returns me Nova //nonsense."
 #[test]
 fn the_menu_of_a_tab_copies_the_address_that_one_sees_and_makes_a_second_one() {
