@@ -1429,9 +1429,10 @@ fn twenty_signs_with_less_motion_are_few_pictures_and_none_where_nobody_sees_the
     ] {
         s.window.ui.set_reduced_motion(less);
         s.window.rate.covered = Some(if covered { |_| true } else { |_| false });
-        // What was ordered before still comes.
-        costs(&mut s, away, 12.0);
-        let it = costs(&mut s, away, 20.0);
+        // What was ordered before still comes. Where the processor draws, all movement takes ten times as long as it lasts.
+        let (first, then) = if less { (12.0, 20.0) } else { (1.0, 4.0) };
+        costs(&mut s, away, first);
+        let it = costs(&mut s, away, then);
         println!(
             "20 signs, {what}: woken {:.1}, drawn {:.1} and {:.2} ms of the processor a second",
             it[0], it[1], it[2]
