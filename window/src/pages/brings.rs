@@ -12,7 +12,6 @@ use super::{page, seen, signed, web};
 use crate::control::connect;
 use crate::devices;
 use crate::float::{Ask, Under, Yes};
-use crate::marks;
 use crate::nova::{Nova, now};
 use crate::press::{item, press};
 use crate::start::Icon;
@@ -109,7 +108,7 @@ fn menu(nova: &mut Nova, under: &str) {
     let mut items = Vec::new();
     if under != BUTTON {
         items.extend(devices::sessions(nova));
-        items.push(item(marks::computer(Default::default()), "Use another computer", devices::join));
+        items.push(item(Icon::Plus, "Use another computer", devices::join));
         items.push(item(Icon::Plug, "Connect a service", connect::begin));
         items.push(item(Icon::Folder, "Plugin folder", connect::plugin_folder));
     }

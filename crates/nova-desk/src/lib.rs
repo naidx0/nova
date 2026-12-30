@@ -1425,6 +1425,10 @@ impl Desk {
                 if a.group != b.group && b.kind.is_site() {
                     self.show(Show::Tabs);
                 }
+                if a.ran != b.ran {
+                    // The list of the helpers says where each of them ran.
+                    [Some(thing), b.from].into_iter().flatten().for_each(|it| self.show(Show::Thing(it)));
+                }
                 if a.on != b.on {
                     // Its computer came, went away or has another name, and whom it helps says so too.
                     self.stale = true;

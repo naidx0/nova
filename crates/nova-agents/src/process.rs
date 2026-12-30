@@ -69,6 +69,8 @@ pub struct Program {
     quiet: bool,
     /// Words of the environment that say nothing to it.
     blank: Vec<&'static str>,
+    /// What it gets to know beside the environment of Nova.
+    knows: Vec<(&'static str, String)>,
 }
 
 /// What a program may not do while Nova only asks it something: open a page, an app or a dialog, or show a notice. Some
@@ -144,6 +146,10 @@ impl Program {
         self
     }
 
+    pub fn knowing(self, knows: Vec<(&'static str, String)>) -> Self {
+        Self { knows, ..self }
+    }
+
     /// What is started by this file: itself, or Node with it.
     pub fn of(file: PathBuf) -> Option<Self> {
         let mut head = [0; 64];
@@ -195,6 +201,7 @@ impl Program {
         command.args(&self.first).args(args).current_dir(folder).kill_on_drop(true);
         NOT_OURS.iter().for_each(|name| _ = command.env_remove(name));
         self.blank.iter().for_each(|name| _ = command.env(name, " "));
+        command.envs(self.knows.iter().map(|(name, value)| (name, value)));
         if let Ok(path) = env::join_paths(folders()) {
             command.env("PATH", path);
         }

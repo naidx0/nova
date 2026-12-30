@@ -770,7 +770,8 @@ fn what_came_out_of_a_step_is_never_cut() {
 fn a_link_to_a_file_that_is_gone_says_so_in_one_line() {
     let long = format!("/tmp/{}/notes.md", "a-long-name-of-a-folder/".repeat(6));
     let mut s = talk(&format!("say See [the notes]({long})"));
-    s.until("a link", |s| !s.all(".answer a").is_empty());
+    // Its name is there before its address.
+    s.until("a link", |s| !s.all(".answer a:not(.link-comes)").is_empty());
     s.press(".answer a");
     s.until("a note", |s| s.text().contains("is not there"));
     let note = s.says(".note");
@@ -1404,12 +1405,17 @@ fn a_link_has_its_room_before_its_address_is_there() {
 /// A long answer that comes in jerks, in a talk of its own: each call draws one picture. By the clock of the pictures, so
 /// that a busy computer changes nothing.
 fn streams(s: &mut Screen) -> impl FnMut(&mut Screen) + use<> {
-    hears(s, [Body::Words { text: "Here it is.\n\n".into(), done: false }]);
+    streams_after(s, "Here it is.\n\n")
+}
+
+/// The same, once this stands there.
+fn streams_after(s: &mut Screen, head: &str) -> impl FnMut(&mut Screen) + use<> {
+    hears(s, [Body::Words { text: head.into(), done: false }]);
     let thing = thing(s);
     let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
     let text: String = (1..200).map(|n| format!("- **Line {n}** of `an answer`, long enough to break in its middle in a window as narrow as this one is.\n")).collect();
     let pieces: Vec<_> = text.as_bytes().chunks(70).map(|it| String::from_utf8(it.into()).unwrap()).collect();
-    let (mut pieces, mut at, mut picture) = (pieces.into_iter(), "Here it is.\n\n".len() as u64, 0);
+    let (mut pieces, mut at, mut picture) = (pieces.into_iter(), head.len() as u64, 0);
     move |s| {
         if picture % 12 == 0 {
             let text = pieces.next().unwrap();
@@ -1576,6 +1582,25 @@ fn growing_the_answer_leaves_the_box_alone() {
     assert_eq!(crate::press::LOOKED.get(), 0);
     assert!(s.says(".answer").len() > before.len());
     assert_eq!(super::DRAWS.get(), 0);
+}
+
+/// After a minute of an answer with some code in it, two fifths of what a picture took were looks through all of that answer,
+/// for small pages, pictures and what was read, of which it had none.
+#[test]
+fn an_answer_with_code_in_it_is_not_gone_through_with_each_word() {
+    let mut s = talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    let mut next = streams_after(&mut s, "So it begins:\n\n```rust\nfn main() {}\n```\n\n");
+    for _ in 0..36 {
+        next(&mut s);
+    }
+    let before = s.says(".answer");
+    crate::press::LOOKED.set(0);
+    for _ in 0..120 {
+        next(&mut s);
+    }
+    assert!(s.says(".answer").len() > before.len());
+    assert_eq!(crate::press::LOOKED.get(), 0, "looks through all of it, for ten times that words came");
 }
 
 /// One rule that asked each row what stands in it had all of them styled anew, four times in a picture.
@@ -5600,6 +5625,21 @@ fn words_under_a_diagram_come_when_it_is_drawn_and_no_piece_follows() {
             s.says(".answer")
         );
     }
+}
+
+/// Not "Failed" and not "cut off", also in a narrow window. `NOVA_PICTURES=<folder>`: in two widths.
+#[test]
+fn a_command_that_the_clock_ended_says_whose_clock_it_was() {
+    let mut s = talk(
+        "behind npm run check => 812 of 4000 looked at\novertime 120 npm run check\nran npm run build\nsay It was not done yet.",
+    );
+    let says = "Stopped after 2 hours by Claude Code's time limit";
+    s.until("it rests", |s| s.says(".answer").contains("not done yet") && !s.window.nova.desk.paper(thing(s)).works);
+    opens_work(&mut s);
+    s.until("whose clock", |s| s.text().contains(says));
+    assert!(!s.text().contains("ailed") && !s.text().contains("cut off"), "{}", s.text());
+    assert!(s.all(".over-sign").is_empty(), "it does not run on");
+    s.shots("clock", &[(860.0, 500.0), (480.0, 500.0)], 500.0);
 }
 
 /// Commands that only run on are one small sign. A press gives a small menu with each, its time and a stop of its own, and a

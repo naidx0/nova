@@ -37,6 +37,10 @@ pub fn saves_power() -> bool {
     NSProcessInfo::processInfo().isLowPowerModeEnabled()
 }
 
+pub fn remote() -> bool {
+    false
+}
+
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
     /// Seconds until the battery is empty, or `UNLIMITED`.

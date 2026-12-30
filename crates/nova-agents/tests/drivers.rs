@@ -5162,3 +5162,52 @@ async fn default_is_told_to_nobody_who_does_not_know_it() {
         assert!(!told.contains("model=default"), "{name}: {told}");
     }
 }
+
+/// What Claude Code gets to know about time in this folder: the most that a command may ask for, what one behind the turn has
+/// that asked for nothing, and when one in front goes behind.
+async fn limits_of(claude: &dyn Agent, folder: &Path) -> String {
+    fs::write(folder.join("limits"), "").unwrap();
+    opens(claude, folder).await;
+    fs::read_to_string(folder.join("limits")).unwrap()
+}
+
+/// Its own clock ended work that was fine, after 30 minutes or 2 hours. In front of the turn it stays as short as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_of_claude_code_runs_for_a_day_and_holds_its_turn_for_ten_minutes() {
+    let folder = Folder::new();
+    let claude = agent("claude", env!("CARGO_BIN_EXE_fake-claude"));
+    assert_eq!(limits_of(&*claude, &folder.0).await, "86400000 86400000 600000");
+}
+
+/// Wherever they set it: around Nova, in the settings of Claude Code, and in both files of the project.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limit_that_the_person_set_for_claude_code_stays() {
+    let (max, usual, behind) = ("BASH_MAX_TIMEOUT_MS", "BASH_DEFAULT_TIMEOUT_MS", "BASH_DEFAULT_BACKGROUND_TIMEOUT_MS");
+    for (name, value, left) in [
+        // The program reads its settings itself, so Nova only has to be silent. Around Nova it is handed on.
+        (max, "1200000", ["none none none", "1200000 none none"]),
+        (behind, "3600000", ["86400000 none 600000", "86400000 3600000 600000"]),
+        // For a command in front. Up to half an hour it says nothing of those behind.
+        (usual, "300000", ["86400000 86400000 600000"; 2]),
+        (usual, "1200000", ["86400000 86400000 none"; 2]),
+        (usual, "5400000", ["86400000 none none"; 2]),
+        // Nothing is no limit.
+        (max, "", ["86400000 86400000 600000"; 2]),
+    ] {
+        let folder = Folder::new();
+        let (home, project) = (folder.0.join("home"), folder.0.join("project"));
+        fs::create_dir_all(project.join(".claude")).unwrap();
+        fs::create_dir(&home).unwrap();
+        let claude = agent("claude", env!("CARGO_BIN_EXE_fake-claude")).at(&home).unwrap();
+        let settings = serde_json::json!({"env": {name: value}}).to_string();
+        for at in ["home/settings.json", "project/.claude/settings.json", "project/.claude/settings.local.json"] {
+            fs::write(folder.0.join(at), &settings).unwrap();
+            assert_eq!(limits_of(&*claude, &project).await, left[0], "{name} {value} in {at}");
+            fs::remove_file(folder.0.join(at)).unwrap();
+        }
+        // Only this test looks at them, and nextest gives each test a process of its own.
+        unsafe { std::env::set_var(name, value) };
+        assert_eq!(limits_of(&*claude, &project).await, left[1], "{name} {value} around Nova");
+        unsafe { std::env::remove_var(name) };
+    }
+}

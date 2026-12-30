@@ -2338,6 +2338,8 @@ impl Chat {
     pub fn ended_command(&self, id: ItemId) -> Option<String> {
         let Body::Call(it) = &self.item(id)?.body else { return None };
         let how = match it.state {
+            // It says after how long.
+            _ if it.is_by_the_clock() => return Some(it.result.clone()),
             CallState::Running => return None,
             CallState::Done => "Done",
             CallState::Refused if it.is_in_nova() => words::KEPT,

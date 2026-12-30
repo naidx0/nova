@@ -134,6 +134,10 @@ struct Line {
     word: &'static str,
     agent: String,
     model: String,
+    /// Where it ran, and the short name of that, when one line over the list does not say it for all.
+    on: Option<(String, String)>,
+    /// As what, when that was more than one.
+    ran: Option<String>,
 }
 
 pub struct Page {
@@ -188,6 +192,7 @@ impl Page {
     /// True: another talk stands there than before.
     fn draws(&mut self, doc: &mut Document, nova: &Nova) -> bool {
         let of = self.of;
+        let place = nova.desk.all_ran_on(of);
         let mut all: Vec<_> = nova
             .desk
             .helpers_in_order(of)
@@ -195,9 +200,12 @@ impl Page {
             .filter_map(|it| {
                 let to = it.thing?;
                 let (agent, model) = nova.desk.agent_and_model(to).unwrap_or_default();
-                Some(Line { to, fares: it.fares(nova.desk.now()), word: nova.desk.word_of(&it), it, agent, model })
+                let on = nova.desk.where_it_ran(to).filter(|_| place.is_none());
+                let (fares, ran) = (it.fares(nova.desk.now()), nova.desk.ran_as(to));
+                Some(Line { to, fares, word: nova.desk.word_of(&it), it, agent, model, on, ran })
             })
             .collect();
+        let each = all.iter().any(|it| it.on.is_some());
         let due = all.iter().filter_map(|it| it.it.stands?.1);
         self.due = due.filter(|at| *at > nova.desk.now()).min();
         // One alone has the way in its own talk.
@@ -216,11 +224,12 @@ impl Page {
         ui!(retain doc, self.at =>
             <div class="helpers-in" class:one={here.is_some()}>
                 <div class="helpers-all" inert={here.is_some()}>
-                    <div ref={&mut list} class="helpers-list scrolls soft-end" role="group" aria-label={words::HELPERS}
+                    <div ref={&mut list} class="helpers-list scrolls soft-end" class:says-where={each} role="group" aria-label={words::HELPERS}
                         on:keydown={|doc: &mut Document, ev: &mut Event| _ = rove::along(doc, ev, ev.current, ".helpers-line", [&[Key::Up], &[Key::Down]])}
                         on:pointerenter={move |doc: &mut Document, _: &mut Event| { let holds = holds.clone(); soon(doc, move |n| state(n, of).held = Some(holds)); }}
                         on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| state(n, of).held = None)}>
                         if all.is_empty() { <p class="helpers-none">"Nobody helps here yet"</p> }
+                        if let Some(place) = &place { <p class="helpers-where fades">{place}</p> }
                         for one in all.iter(), key = one.to.0 { <div class="helpers-row" data-of={one.to.to_string()} memo={one.clone()}>{|doc: &mut Document, at| line(doc, at, of, one)}</div> }
                         if stops.len() > 1 { <button id="helpers-stop" class="act bare" on:click={press(move |n| n.act_then_type(|d| stops.iter().for_each(|it| d.stop(*it))))}>"Stop all"</button> }
                     </div>
@@ -230,7 +239,7 @@ impl Page {
                         <div class="helpers-head">
                             <button class="icon mid helpers-back" title="Back to the list" aria-label="Back to the list" on:click={press(move |n| sees(n, of))}><i:arrow-left/></button>
                             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, &one.it)}</span>
-                            <b class="fades">{&one.it.does}</b><span class="helpers-model fades">{&one.model}</span>
+                            <b class="fades">{&one.it.does}</b><span class="helpers-model fades">{one.ran.as_ref().unwrap_or(&one.model)}</span>
                         </div>
                         <div ref={&mut talk} class="helpers-its"></div>
                     </div>
@@ -283,18 +292,23 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
     let word = if gone.is_some() { "" } else { one.word };
     // The sign of one that is away names it already.
     let far = it.on.as_ref().filter(|_| gone.is_none());
-    let on = far.map_or("", |it| &*it.1);
+    let ran = one.ran.as_ref().unwrap_or(&one.model);
+    let (on, short) = one.on.as_ref().filter(|_| gone.is_none()).map_or(("", ""), |it| (&*it.0, &*it.1));
+    let mut title = if it.whole.is_empty() { it.does.clone() } else { it.whole.clone() };
+    if let Some(ran) = &one.ran {
+        title = format!("{title}\n{ran}");
+    }
     let node = ui!(retain doc, at =>
-        <button id={line_id(to)} class={format!("helpers-line {class}")} title={if it.whole.is_empty() { &it.does } else { &it.whole }}
-            on:click={opens(move |n| shows(n, of, to))}>
+        <button id={line_id(to)} class={format!("helpers-line {class}")} title={title} on:click={opens(move |n| shows(n, of, to))}>
             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
             <span class="helpers-name fades">{&it.does}</span>
-            <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="fades">{&one.model}</span>if let Some((made, name)) = far { <span class="helper-on" title={name.clone()}><i:{marks::computer(*made)}/></span> }</span>
+            <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="fades">{&one.model}</span>if let Some((made, name)) = far { <span class="helper-on helpers-far" title={name.clone()}><i:{marks::computer(*made)}/></span> }</span>
+            <span class="helpers-on"><span class="wide-name fades">{on}</span><span class="short-name fades">{short}</span></span>
             <span class="helpers-word">if let Some(it) = gone { {|doc: &mut Document, at| signs::gone(doc, at, it, true)} } else { {word} }</span>
             <span class="helper-time">{|doc: &mut Document, at| crew::time(doc, at, it)}</span>
         </button>
     );
-    signs::hears_gone(doc, node, marks::listed(&[&it.does, &one.model, on, word]), gone);
+    signs::hears_gone(doc, node, marks::listed(&[&it.does, ran, on, word]), gone);
     node
 }
 

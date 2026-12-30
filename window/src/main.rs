@@ -30,6 +30,7 @@ mod control;
 #[cfg(windows)]
 mod copies;
 mod count;
+mod counted;
 #[cfg(test)]
 mod crowd;
 mod devices;

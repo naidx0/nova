@@ -54,9 +54,9 @@ pub fn idle() -> i64 {
 pub use ear::{Ear, Heard, Said};
 pub use lend::Windows;
 #[cfg(target_os = "linux")]
-pub use lin::{asks_for_messages, holds, listen, messages, page_of_messages};
+pub use lin::{Plays, asks_for_messages, holds, listen, messages, page_of_messages};
 #[cfg(target_os = "macos")]
-pub use mac::{Plays, Still};
+pub use mac::Plays;
 #[cfg(target_os = "macos")]
 pub use mac::{
     allowed, allowed_anew, asks_again, asks_for, asks_for_messages, cannot_ask, ends_whole, holds, in_dock, listen,
@@ -65,7 +65,7 @@ pub use mac::{
 pub use sys::Live;
 pub use uuid::Uuid;
 #[cfg(windows)]
-pub use win::{asks_for_messages, holds, listen, messages, page_of_messages};
+pub use win::{Does, Over, Plays, asks_for_messages, holds, listen, messages, page_of_messages};
 
 /// Whether the system of the person writes "5 PM" and not "17:00". Only a Mac and Windows are asked.
 pub fn in_halves() -> bool {
@@ -157,6 +157,15 @@ pub struct WindowId(pub usize);
 /// A lend, from the yes to the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LentId(pub Uuid);
+
+/// A picture for the system. Dots of the screen, four bytes each: red, green and blue as they come through their own alpha,
+/// then that.
+#[derive(Clone, Default)]
+pub struct Still {
+    pub wide: usize,
+    pub high: usize,
+    pub dots: Vec<u8>,
+}
 
 /// Left, top, right, bottom on the screen, in real pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
