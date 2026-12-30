@@ -146,7 +146,7 @@
 @keyframes word-comes { from { opacity: 0.35; } to { opacity: 1; } }
 /* A row of one line is 34 high, as in a file. What it is about is as bright as a bold word, so one finds the row and reads across. */
 .answer .md table { margin: 0; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.answer .md :is(th, td) { padding: 6px 24px 6px 0; text-align: left; vertical-align: top; }
+.answer .md :is(th, td) { padding: var(--cell); text-align: left; vertical-align: top; }
 .cell-parts { display: inline-block; }
 .answer .md th { font: var(--second); color: var(--words3); }
 /* Who points at a row reads across it. */

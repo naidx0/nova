@@ -58,6 +58,7 @@ mod tiny;
 mod took;
 mod typed;
 mod view;
+mod whole;
 mod wishes;
 mod zooms;
 
@@ -101,9 +102,12 @@ pub use seat::clears;
 pub use seat::listen;
 pub use seat::{Seats, backdrop};
 pub use small::{no_wider, small};
-pub use tiny::{begins as tiny_begins, looks_anew, stands as tiny_stands};
+pub use tiny::{
+    begins as tiny_begins, looks_anew, on_its_way as tiny_on_its_way, so_far as tiny_so_far, stands as tiny_stands,
+};
 pub use typed::{completes, turns_down, without};
 pub use view::{MENU, Page as Body, SHEET, again, has_line, is_tool, line, runs};
+pub use whole::written_again;
 pub use wishes::{listens, live};
 
 /// Seconds until the engine is made ready: from the first picture, when a page stands in one of the tabs, and after a page was
@@ -210,6 +214,8 @@ struct Page {
     /// None until the window is there to draw it in.
     id: Option<PageId>,
     address: String,
+    /// An answer that stands large: whose it is, and the file that it names. It is shut in here too.
+    whole: Option<whole::Whole>,
     title: String,
     /// The address and title that its computer knows, and when it can be told the next.
     told: (String, String),
@@ -603,6 +609,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         else {
             continue;
         };
+        let whole = whole::of(nova, &address);
         let there = start(nova);
         if !there && page(nova, thing).is_some() {
             continue;
@@ -611,14 +618,16 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         let by = by.map(|by| (by, nova.desk.thing(thing).is_some_and(|it| it.person)));
         let web = web(nova);
         let page = web.open.entry(thing).or_insert_with(|| Page::new(address));
-        page.mine = profile == Profile::Mine;
+        page.mine = profile == Profile::Mine && whole.is_none();
+        let at = whole.as_ref().map_or_else(|| page.address.clone(), |it| it.address.clone());
+        page.whole = whole.map(|it| it.is);
         if let Some(pages) = &web.pages {
             let profile = if page.mine { nova_pages::Profile::Mine } else { AGENTS };
             let was = web.was.iter().position(|it| it.0 == thing).map(|at| web.was.remove(at).1);
             let id = match (was, by) {
-                (Some(was), _) => pages.open_again(profile, &page.address, was),
-                (None, Some((by, person))) => pages.open_for(by.0, person, profile, &page.address),
-                (None, None) => pages.open(profile, &page.address),
+                (Some(was), _) => pages.open_again(profile, &at, was),
+                (None, Some((by, person))) => pages.open_for(by.0, person, profile, &at),
+                (None, None) => pages.open(profile, &at),
             };
             page.id = Some(id);
             if let Some(zoom) = page.mine.then(|| web.zooms.of(&page.address)).filter(|it| *it != 1.0) {
@@ -652,6 +661,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         }
     }
     stand(nova);
+    whole::tells(nova, |it| shown.contains(&it));
     if seen(nova).full.is_some() && (seen(nova).full != front(nova) || nova.desk.over() != Over::Nothing) {
         fill_screen(nova, None);
     }
@@ -872,7 +882,8 @@ fn go_to(nova: &mut Nova, thing: ThingId, typed: &str) {
 fn goes(nova: &mut Nova, thing: ThingId, address: String, name: String) {
     let own_page = nova.desk.in_a_tab().is_some() || is_agents(nova, thing);
     let Some(page) = page_mut(nova, thing) else { return };
-    if own_page {
+    // The place of an answer reaches nobody, and stays one.
+    if own_page || page.whole.is_some() {
         nova.act_then_type(|d| d.page_beside(thing, Kind::Page { url: address, profile: Profile::Mine }, &name));
     } else {
         page.address.clone_from(&address);
@@ -1010,6 +1021,9 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         small::hear(nova, id, &says);
         return loads::of_nobody(nova, says);
     };
+    if whole::hear(nova, thing, &says) {
+        return;
+    }
     #[cfg(target_os = "macos")]
     if let Says::Focus(true) = says {
         return webkit_pressed(nova, thing, id);

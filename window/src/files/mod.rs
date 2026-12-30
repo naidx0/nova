@@ -15,7 +15,7 @@ mod small;
 mod solid;
 #[cfg(test)]
 pub mod tests;
-mod watch;
+pub mod watch;
 mod words;
 
 use std::cell::RefCell;

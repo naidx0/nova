@@ -11,20 +11,21 @@ use std::time::Duration;
 
 use nova_desk::View;
 use nova_model::ThingId;
-use nova_pages::{News as Says, OUT_OF_SIGHT, PageId, Pages, Shut, shut_in};
+use nova_pages::{News as Says, PageId, Pages, SMALL_OUT_OF_SIGHT, Shut, Small, Told, shut_in};
 use stencil_image::PremulBitmap;
 use stencil_markdown_view::{Builder, Embed, EmbedFence, register_embed};
 use stencil_ui::gfx::{ImageData, ImageFormat, Rect, Sampling};
 use stencil_ui::{Document, Event, ImageKey, NodeId, PaintCx, Painted, Tag, ui};
 
 use super::small::unpacked;
-use super::{AGENTS, Pixels, seat, seen, start, web};
+use super::{AGENTS, Pixels, seat, seen, start, web, whole};
 use crate::lately::Lately;
 use crate::nova::Nova;
-use crate::press::{hand, soon};
+use crate::press::{hand, open, soon};
+use crate::start::Icon;
 
-/// It grows with what is in it up to here, and then it scrolls.
-const MOST_HIGH: f32 = 520.0;
+/// It grows with what is in it up to here. All of a longer one is where it stands large, for nothing scrolls within the talk.
+const MOST_HIGH: f32 = 1_200.0;
 /// So high it stands until one knows.
 const HIGH: f32 = 220.0;
 /// A page draws what it is about in this time after it came.
@@ -35,6 +36,9 @@ const LONGEST: Duration = Duration::from_secs(12);
 const GOES: Duration = Duration::from_secs(4);
 /// Between the picture and the page itself the engine draws its first one.
 const FIRST: Duration = Duration::from_millis(50);
+/// While it is written: it has drawn what it was told by then, and so long it rests before it is told more.
+const DRAWN: Duration = Duration::from_millis(40);
+const EACH: Duration = Duration::from_millis(200);
 /// It has left its place by then.
 const LEFT: Duration = Duration::from_millis(200);
 /// Its width stays for so long before it is drawn for that.
@@ -44,12 +48,20 @@ const ALIVE: usize = 4;
 /// Pictures that are kept, and so many bytes of those that are unpacked.
 const KEPT: usize = 24;
 const WEIGH: usize = 16 << 20;
-const LETTERS: &[u8] = include_bytes!("../../../assets/fonts/Geist.woff2");
+pub(super) const LETTERS: &[u8] = include_bytes!("../../../assets/fonts/Geist.woff2");
 
 type Key = u64;
 
 /// What the agent wrote, at its place, and in whose talk that is.
 struct Wrote(Rc<str>);
+/// As far as it is written, while more comes.
+struct Comes(Rc<str>);
+struct Title(Rc<str>);
+/// The file that it names, and what stands in it, as JSON.
+struct Names(Rc<str>);
+struct Data(Rc<str>);
+/// Its file says something else since, and nobody saw it meanwhile.
+struct Old;
 struct Of(ThingId);
 /// As it was laid out last.
 struct Wide(f32);
@@ -71,7 +83,7 @@ struct Packed {
 
 impl Packed {
     fn new(bytes: Vec<u8>, wide: f32, high: f32) -> Arc<Self> {
-        let whole = OUT_OF_SIGHT.0 as f32;
+        let whole = SMALL_OUT_OF_SIGHT.0 as f32;
         Arc::new(Self { bytes, wide: wide / whole, high: high.clamp(24.0, MOST_HIGH) / whole })
     }
 }
@@ -84,8 +96,54 @@ struct Wants {
     key: Key,
     html: Rc<str>,
     style: String,
+    data: Option<Rc<str>>,
     wide: f32,
     thing: ThingId,
+}
+
+impl Wants {
+    /// What one that is alive has to hear so that it is this one.
+    fn since(&self, was: &Self) -> Option<Told> {
+        let data = self.data.as_ref().filter(|it| was.data.as_ref() != Some(it));
+        let told = Told {
+            style: (self.style != was.style).then(|| self.style.clone()),
+            data: data.and_then(|it| serde_json::from_str(it).ok()),
+            html: None,
+        };
+        (told != Told::default()).then_some(told)
+    }
+}
+
+/// A page that is still written: one page out of sight has all that is there of it, and gives a picture after each piece.
+struct Writes {
+    id: PageId,
+    thing: ThingId,
+    style: String,
+    wide: f32,
+    loaded: bool,
+    /// All that is written, and what of it the page was told last, as its how manieth word.
+    html: Rc<str>,
+    told: Rc<str>,
+    n: u64,
+    /// It has not given its picture of that yet.
+    busy: bool,
+    /// It never gets lower.
+    high: f32,
+}
+
+/// What stood there last of a page that was written, so that nothing is empty before it is there as a whole.
+struct Last {
+    thing: ThingId,
+    /// So much of it was there.
+    html: Rc<str>,
+    look: Look,
+    dots: Pixels,
+}
+
+impl Last {
+    fn is(&self, thing: ThingId, html: &str) -> bool {
+        self.thing == thing && !self.html.is_empty() && html.starts_with(&*self.html)
+    }
 }
 
 /// How the person came to it.
@@ -149,6 +207,12 @@ pub struct Tiny {
     runs: Option<Runs>,
     /// Those the person came to, the last one at the end.
     lives: Vec<Runs>,
+    writes: Option<Writes>,
+    /// What the last picture of it shows, and that picture as it stands there.
+    written: Rc<str>,
+    last: std::cell::RefCell<Option<Last>>,
+    /// The colours of the window itself, for a page that stands large.
+    pub(super) style: String,
     /// These came to nothing or hung. Only a press begins them once more, not a pointer that lies there.
     failed: HashSet<Key>,
     /// A test has no engine for pages, and gives them numbers.
@@ -159,6 +223,17 @@ pub struct Tiny {
 }
 
 impl Tiny {
+    /// As if there was an engine, for a test that has none, and the data of the last page that it was asked for.
+    #[cfg(test)]
+    pub(super) fn pretend(&mut self) {
+        self.pretends = Some(10);
+    }
+
+    #[cfg(test)]
+    pub(super) fn asked(&self) -> Option<String> {
+        self.runs.as_ref()?.is.data.as_deref().map(Into::into)
+    }
+
     fn of(&mut self, id: PageId) -> Option<&mut Runs> {
         self.lives.iter_mut().chain(&mut self.runs).find(|it| it.id == id)
     }
@@ -178,18 +253,60 @@ pub fn begins() {
     register_embed(Embed { langs: &["page"], render: draw, height });
 }
 
-/// Its title, if it has one, and the page.
-fn read(text: &str) -> (&str, &str) {
-    let first = text.split_once('\n').unwrap_or((text, ""));
-    first.0.strip_prefix("title ").map_or(("", text), |title| (title.trim(), first.1))
+/// What an agent says of its page before it begins: `title Orders`, `data orders.json`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Head<'a> {
+    title: &'a str,
+    data: &'a str,
+}
+
+const HEADS: [&str; 2] = ["title ", "data "];
+
+/// That, and the page.
+fn read(text: &str) -> (Head<'_>, &str) {
+    let (mut head, mut rest) = (Head::default(), text);
+    loop {
+        let (line, more) = rest.split_once('\n').unwrap_or((rest, ""));
+        if let Some(title) = line.strip_prefix(HEADS[0]) {
+            head.title = title.trim();
+        } else if let Some(data) = line.strip_prefix(HEADS[1]) {
+            head.data = data.trim();
+        } else {
+            return (head, rest);
+        }
+        rest = more;
+        if rest.is_empty() {
+            return (head, rest);
+        }
+    }
+}
+
+/// A page at the end of an answer that is still written: where it begins behind its head, and what is there of it. All before
+/// that stays as it stands, however much more comes.
+pub fn on_its_way(text: &str) -> Option<(usize, &str)> {
+    let (mut at, mut open) = (0, None);
+    for line in text.split_inclusive('\n') {
+        at += line.len();
+        if line.starts_with("```") {
+            open = if open.is_none() { Some((at, line)) } else { None };
+        }
+    }
+    let (mut from, _) = open.filter(|(_, line)| line.ends_with('\n') && line[3..].trim() == "page")?;
+    while let Some(end) = text[from..].find('\n').filter(|_| HEADS.iter().any(|it| text[from..].starts_with(it))) {
+        from += end + 1;
+    }
+    let page = &text[from..];
+    // It can still become one of its heads.
+    let half = !page.contains('\n') && HEADS.iter().any(|it| it.starts_with(page) || page.starts_with(it));
+    Some((from, if half { "" } else { page }))
 }
 
 fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -> Option<NodeId> {
-    let (title, html) = read(fence.source);
+    let (Head { title, data }, html) = read(fence.source);
     if !fence.partial && (html.trim().is_empty() || shut_in(html, "", &[], 0).is_none()) {
         return None;
     }
-    let figure = builder.el(parent, Tag::Figure, &["part"]);
+    let figure = builder.el(parent, Tag::Figure, &["part", "has-page"]);
     let doc = builder.doc();
     let mut place = NodeId::default();
     ui!(retain doc, figure =>
@@ -200,9 +317,22 @@ fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -> Op
                     on:pointerenter={|doc: &mut Document, ev: &mut Event| reaches(doc, ev.current, By::Near)}
                     on:focus={|doc: &mut Document, ev: &mut Event| if doc.matches(ev.current, ":focus-visible") { reaches(doc, ev.current, By::Near) }}
                     on:click={|doc: &mut Document, ev: &mut Event| uses(doc, ev)}></button>
+                <div class="inlay-ways">
+                    <button class="icon" title="Open beside" aria-label="Open this page beside" on:click={|doc: &mut Document, ev: &mut Event| goes_large(doc, ev.current, false)}><i:{Icon::Sides}/></button>
+                    <button class="icon" title="Open large" aria-label="Open this page large" on:click={|doc: &mut Document, ev: &mut Event| goes_large(doc, ev.current, true)}><i:{Icon::Larger}/></button>
+                </div>
             </div>
+            if !data.is_empty() { <p class="inlay-lacks" hidden={true}></p> }
         </div>
     );
+    doc.toggle_class(place, "goes-wide", needs_room(html));
+    if !title.is_empty() {
+        doc.set_state(place, Title(title.into()));
+    }
+    if !data.is_empty() {
+        doc.add_class(place, "names-a-file");
+        doc.set_state(place, Names(data.into()));
+    }
     if !fence.partial {
         doc.set_state(place, Wrote(html.into()));
     }
@@ -210,7 +340,35 @@ fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -> Op
 }
 
 fn height(fence: &EmbedFence<'_>) -> Option<f32> {
-    Some(HIGH + if read(fence.source).0.is_empty() { 0.0 } else { 28.0 })
+    Some(HIGH + if read(fence.source).0.title.is_empty() { 0.0 } else { 28.0 })
+}
+
+/// Three columns, or a table of many. It takes what is free beside the words, where there is something.
+fn needs_room(html: &str) -> bool {
+    let three = html.match_indices("class=").any(|(at, it)| {
+        let rest = &html[at + it.len()..];
+        let ends =
+            |c: char| if rest.starts_with(['"', '\'']) { c == '"' || c == '\'' } else { c.is_whitespace() || c == '>' };
+        let names = rest.trim_start_matches(['"', '\'']).split(ends).next().unwrap_or_default();
+        names.split_whitespace().any(|it| matches!(it, "three" | "wide"))
+    });
+    three
+        || html.split("<tr").skip(1).take(50).any(|row| {
+            let row = row.split("</tr").next().unwrap_or_default();
+            row.matches("<td").count() + row.matches("<th").count() > 6
+        })
+}
+
+/// So much is written of the page at the end of this view.
+pub fn so_far(doc: &mut Document, view: NodeId, html: &str) {
+    let all = doc.query_all_in(view, ".inlay.still-comes").unwrap_or_default();
+    if let Some(at) = all.last() {
+        // Once wide it stays so.
+        if needs_room(html) {
+            doc.add_class(*at, "goes-wide");
+        }
+        doc.set_state(*at, Comes(html.into()));
+    }
 }
 
 /// After the row of an answer was drawn. One that is far out of sight has no width yet: it stands once it is laid out, and
@@ -218,6 +376,15 @@ fn height(fence: &EmbedFence<'_>) -> Option<f32> {
 pub fn stands(doc: &mut Document, row: NodeId, thing: ThingId) {
     let all = doc.query_all_in(row, ".inlay").unwrap_or_default();
     for at in all {
+        if doc.state::<Comes>(at).is_some() {
+            doc.set_state(at, Of(thing));
+            if doc.state::<Wide>(at).is_none() {
+                doc.set_state(at, Wide(0.0));
+                doc.observe_size(at, |doc, at, _| writes_on(doc, at));
+            }
+            writes_on(doc, at);
+            continue;
+        }
         if doc.state::<Wrote>(at).is_none() {
             continue;
         }
@@ -240,20 +407,38 @@ fn stand(doc: &mut Document, nova: &Nova, at: NodeId, wide: f32) {
     if !doc.contains(at) || doc.state::<Wide>(at).is_none_or(|it| it.0.round() != wide.round()) {
         return;
     }
+    if !has_its_file(doc, nova, at) {
+        return;
+    }
     let Some(wants) = wants(doc, at) else { return };
     let tiny = &seen(nova).tiny;
     match tiny.looks.get(&wants.key) {
         Some(look) => shows(doc, nova, at, wants.key, look),
-        None => hand(doc, {
+        None => {
+            // While it was written it already looked so.
+            if let Some(last) = tiny.last.borrow().as_ref().filter(|it| it.is(wants.thing, &wants.html)) {
+                stands_as(doc, at, &last.look, &last.dots);
+            }
             let wants = wants.clone();
-            move |n| asks(n, wants)
-        }),
+            hand(doc, move |n| {
+                // All of it is there.
+                let ends =
+                    web(n).tiny.writes.as_ref().filter(|it| it.thing == wants.thing).map(|it| (it.id, it.html.clone()));
+                if let Some((id, _)) = ends.filter(|(_, html)| wants.html.starts_with(&**html)) {
+                    writes_no_more(n, id);
+                }
+                asks(n, wants);
+            });
+        }
     }
     let alive = tiny.lives.iter().any(|it| it.is.page == wants.page);
     let lost = alive && place(doc, wants.page).is_none();
     if alive {
         hand(doc, move |n| {
-            web(n).tiny.live(wants.page).into_iter().for_each(|it| it.is = wants.clone());
+            let was = web(n).tiny.live(wants.page).map(|it| (it.id, std::mem::replace(&mut it.is, wants.clone())));
+            if let Some((id, told)) = was.and_then(|(id, was)| Some((id, wants.since(&was)?))) {
+                does(n, "tells", |pages| pages.tells(id, &told, 0));
+            }
             // Its row was drawn anew.
             if lost {
                 wakes(n, wants, at, By::Near);
@@ -262,23 +447,23 @@ fn stand(doc: &mut Document, nova: &Nova, at: NodeId, wide: f32) {
     }
 }
 
-/// Another look, and all pages with it: of each the old picture stays until the new one is there.
-pub fn looks_anew(doc: &mut Document, nova: &Nova) {
-    // The new colours count from here on.
-    doc.rect_now(doc.root());
-    for at in doc.query_all(".inlay").unwrap_or_default() {
-        if let Some(wide) = doc.state::<Wide>(at).map(|it| it.0) {
-            stand(doc, nova, at, wide);
-        }
-    }
-}
-
-/// This page at this width, which it has also while it is out of sight, and in these colours.
+/// The picture that this place wants: this page at this width, which it has also while it is out of sight, in these colours
+/// and with what its file says. Of one that is still written there is one picture, the last.
 fn key_of(doc: &Document, at: NodeId) -> Option<Key> {
+    if doc.state::<Comes>(at).is_some() {
+        return Some(key_of_written(doc.state::<Of>(at)?.0));
+    }
     let wide = doc.box_size(at).w.round() as u32;
     let mut key = DefaultHasher::new();
-    (&doc.state::<Wrote>(at)?.0, wide, style(doc, at)).hash(&mut key);
+    let data = doc.state::<Data>(at).map(|it| &it.0);
+    (&doc.state::<Wrote>(at)?.0, wide, style(doc, at), data).hash(&mut key);
     (wide > 0).then(|| key.finish())
+}
+
+fn key_of_written(thing: ThingId) -> Key {
+    let mut key = DefaultHasher::new();
+    ("written", thing.0).hash(&mut key);
+    key.finish()
 }
 
 fn wants(doc: &Document, at: NodeId) -> Option<Wants> {
@@ -290,6 +475,7 @@ fn wants(doc: &Document, at: NodeId) -> Option<Wants> {
         key: key_of(doc, at)?,
         html,
         style: style(doc, at),
+        data: doc.state::<Data>(at).map(|it| it.0.clone()),
         wide: doc.box_size(at).w.round(),
         thing,
     })
@@ -305,6 +491,7 @@ fn style(doc: &Document, at: NodeId) -> String {
     let names = [
         ("ground", "--page"),
         ("words", "--words"),
+        ("words2", "--words2"),
         ("quiet", "--words3"),
         ("tile", "--kind"),
         ("chosen", "--chosen"),
@@ -313,6 +500,15 @@ fn style(doc: &Document, at: NodeId) -> String {
         ("blue", "--ask"),
         ("green", "--good"),
         ("red", "--stopped"),
+        ("link", "--link"),
+        ("under", "--under"),
+        // As in `shown.css`: what stands alone, what it stands on, and up to four beside each other.
+        ("bar", "--gauge"),
+        ("bar-rest", "--to-come"),
+        ("grey0", "--menu"),
+        ("grey1", "--words3"),
+        ("grey2", "--grip"),
+        ("grey3", "--to-come"),
     ];
     let names: String = names.iter().map(|(name, of)| format!("--{name}:{};", colour(of))).collect();
     format!(":root{{{names}}}")
@@ -323,21 +519,242 @@ fn shows(doc: &mut Document, nova: &Nova, at: NodeId, key: Key, look: &Look) {
     if !doc.has_class(at, "inlay-lives") {
         doc.style(at).var("--high", look.high.clamp(24.0, MOST_HIGH));
     }
+    // All of a longer one is where it stands large.
+    doc.toggle_class(at, "inlay-long", look.high >= MOST_HIGH);
     doc.toggle_class(at, "inlay-none", look.picture.is_none());
     let Some(button) = crate::press::drawn_in(doc, at, ".inlay-use") else { return };
     let Some(picture) = &look.picture else { return };
-    let was = doc.painted::<Still>(button).map(|it| (Arc::ptr_eq(&it.of, picture), it.image));
-    if was.is_none_or(|it| !it.0) {
+    let comes = doc.state::<Comes>(at).is_some();
+    if doc.painted::<Still>(button).is_none_or(|it| !Arc::ptr_eq(&it.of, picture)) {
         let dots = seen(nova).tiny.dots.get(&key, nova.clock).filter(|it| Arc::ptr_eq(&it.0, picture));
-        let Some((_, Some(Pixels(dots)))) = dots else {
+        let Some((_, Some(dots))) = dots else {
             // What stood there stays until it is unpacked.
             return hand(doc, move |n| unpacks(n, key));
         };
-        was.into_iter().for_each(|(_, gone)| doc.remove_image(gone));
-        let image = doc.add_image_for(button, (**dots).clone());
-        doc.set_painted(button, Still { of: picture.clone(), image, wide: dots.width, high: dots.height });
+        paints(doc, button, picture, dots);
+        if let Some(thing) = doc.state::<Of>(at).filter(|_| comes).map(|it| it.0) {
+            let html = seen(nova).tiny.written.clone();
+            let last = Last { thing, html, look: look.clone(), dots: Pixels(dots.0.clone()) };
+            *seen(nova).tiny.last.borrow_mut() = Some(last);
+        }
     }
-    doc.remove_attr(button, "disabled");
+    if !comes {
+        doc.remove_attr(button, "disabled");
+    }
+}
+
+/// The picture is there in the next one of the window, and none is between.
+fn paints(doc: &mut Document, button: NodeId, picture: &Arc<Packed>, Pixels(dots): &Pixels) {
+    let was = doc.painted::<Still>(button).map(|it| it.image);
+    was.into_iter().for_each(|gone| doc.remove_image(gone));
+    let image = doc.add_image_for(button, (**dots).clone());
+    doc.set_painted(button, Still { of: picture.clone(), image, wide: dots.width, high: dots.height });
+}
+
+fn stands_as(doc: &mut Document, at: NodeId, look: &Look, dots: &Pixels) {
+    let Some(button) = crate::press::drawn_in(doc, at, ".inlay-use") else { return };
+    if let Some(picture) = look.picture.as_ref().filter(|_| doc.painted::<Still>(button).is_none()) {
+        doc.style(at).var("--high", look.high.clamp(24.0, MOST_HIGH));
+        paints(doc, button, picture, dots);
+    }
+}
+
+/// Another look, and all pages with it at once: those that are alive hear it, and of the others the old picture stays until
+/// the new one is there.
+pub fn looks_anew(ui: &mut Document, nova: &mut Nova) {
+    let root = ui.root();
+    // The new colours count from here on.
+    ui.rect_now(root);
+    let style = style(ui, root);
+    web(nova).tiny.style = style;
+    for at in ui.query_all(".inlay").unwrap_or_default() {
+        let wide = ui.state::<Wide>(at).map_or(0.0, |it| it.0);
+        if ui.state::<Comes>(at).is_some() {
+            writes_on(ui, at);
+        } else if wide > 0.0 {
+            stand(ui, nova, at, wide);
+        }
+    }
+}
+
+/// What a file says that a page names is read before the page is. False: it is not known yet.
+fn has_its_file(doc: &mut Document, nova: &Nova, at: NodeId) -> bool {
+    let Some((name, thing)) = doc.state::<Names>(at).map(|it| it.0.clone()).zip(doc.state::<Of>(at).map(|it| it.0))
+    else {
+        return true;
+    };
+    let Some(file) = whole::file(nova, thing, &name) else {
+        hand(doc, move |n| whole::reads(n, thing, &name));
+        return false;
+    };
+    let lacks = file.why.clone();
+    doc.set_state(at, Data(file.json.clone().unwrap_or_else(|| "null".into())));
+    if let Some(line) = doc.parent(at).and_then(|it| crate::press::drawn_in(doc, it, ".inlay-lacks")) {
+        if lacks.is_empty() {
+            doc.set_attr(line, "hidden", "")
+        } else {
+            doc.remove_attr(line, "hidden")
+        }
+        doc.set_text(line, &lacks);
+    }
+    true
+}
+
+/// The file of these pages says something else.
+pub(super) fn file_says(nova: &mut Nova, thing: ThingId, name: &str) {
+    let name = name.to_owned();
+    nova.later(move |doc, nova| {
+        for at in doc.query_all(".inlay").unwrap_or_default() {
+            let its = doc.state::<Names>(at).is_some_and(|it| *it.0 == *name)
+                && doc.state::<Of>(at).is_some_and(|it| it.0 == thing);
+            let wide = doc.state::<Wide>(at).map_or(0.0, |it| it.0);
+            if its && wide > 0.0 {
+                if in_sight(doc, at) {
+                    stand(doc, nova, at, wide);
+                } else {
+                    doc.set_state(at, Old);
+                }
+            }
+        }
+    });
+}
+
+/// Before each picture: one that comes into sight has what its file says by now.
+fn catches_up(doc: &mut Document, nova: &Nova) {
+    if !has_files(nova) {
+        return;
+    }
+    for at in doc.query_all(".names-a-file").unwrap_or_default() {
+        if doc.state::<Old>(at).is_some() && in_sight(doc, at) {
+            doc.take_state::<Old>(at);
+            let wide = doc.state::<Wide>(at).map_or(0.0, |it| it.0);
+            stand(doc, nova, at, wide);
+        }
+    }
+}
+
+fn has_files(nova: &Nova) -> bool {
+    !nova.see::<whole::Files>().0.is_empty()
+}
+
+fn in_sight(doc: &mut Document, at: NodeId) -> bool {
+    let talk = doc.closest(at, ".talk-scroll").map(|it| doc.rect(it).raw());
+    let its = doc.rect(at).raw();
+    doc.visible(at) && talk.is_none_or(|talk| its.y < talk.y + talk.h && its.y + its.h > talk.y)
+}
+
+/// One press: beside the session, or alone and large.
+fn goes_large(doc: &mut Document, button: NodeId, alone: bool) {
+    let Some(at) = doc.closest(button, ".inlay") else { return };
+    let title = doc.state::<Title>(at).map(|it| it.0.clone()).unwrap_or_default();
+    let name = doc.state::<Names>(at).map(|it| it.0.clone()).unwrap_or_default();
+    if let (Some(html), Some(thing)) = (doc.state::<Wrote>(at).map(|it| it.0.clone()), doc.state::<Of>(at)) {
+        let thing = thing.0;
+        open(doc, move |n| whole::opens(n, thing, &title, &name, &html, alone));
+    }
+}
+
+/// The page around what is written so far hears the rest, once before the next picture.
+fn writes_on(doc: &mut Document, at: NodeId) {
+    let wide = doc.box_size(at).w.round();
+    let Some((html, thing)) = doc.state::<Comes>(at).map(|it| it.0.clone()).zip(doc.state::<Of>(at).map(|it| it.0))
+    else {
+        return;
+    };
+    if wide > 0.0 && !html.trim().is_empty() {
+        let style = style(doc, at);
+        soon(doc, move |n| writes(n, thing, html, style, wide));
+    }
+}
+
+fn writes(nova: &mut Nova, thing: ThingId, html: Rc<str>, style: String, wide: f32) {
+    let tiny = &mut web(nova).tiny;
+    if let Some(it) = &mut tiny.writes {
+        if it.thing == thing && it.style == style && it.wide == wide && html.starts_with(&*it.html) {
+            it.html = html;
+            return writes_more(nova);
+        }
+        let id = it.id;
+        tiny.writes = None;
+        web(nova).close(id);
+    }
+    // As high as it already stood there: another look or another width takes nothing from it.
+    let last = seen(nova).tiny.last.borrow().as_ref().filter(|it| it.is(thing, &html)).map(|it| it.look.high);
+    let high = last.unwrap_or(0.0);
+    let is =
+        Wants { page: 0, key: key_of_written(thing), html: "".into(), style: style.clone(), data: None, wide, thing };
+    let Some(id) = opens(nova, &is) else { return };
+    web(nova).tiny.writes =
+        Some(Writes { id, thing, style, wide, loaded: false, html, told: "".into(), n: 0, busy: false, high });
+    after(nova, LONGEST, move |n| {
+        if web(n).tiny.writes.as_ref().is_some_and(|it| it.id == id && !it.loaded) {
+            writes_no_more(n, id);
+        }
+    });
+}
+
+fn writes_more(nova: &mut Nova) {
+    let Some(it) = &mut web(nova).tiny.writes else { return };
+    if !it.loaded || it.busy || it.told == it.html {
+        return;
+    }
+    (it.busy, it.told, it.n) = (true, it.html.clone(), it.n + 1);
+    let (id, n, told) = (it.id, it.n, Told { html: Some(it.html.to_string()), ..Told::default() });
+    does(nova, "writes", |pages| pages.tells(id, &told, n));
+    after(nova, GOES, move |nova| {
+        if web(nova).tiny.writes.as_ref().is_some_and(|it| it.id == id && it.n == n && it.busy) {
+            writes_no_more(nova, id);
+        }
+    });
+}
+
+fn writes_no_more(nova: &mut Nova, id: PageId) {
+    if web(nova).tiny.writes.take_if(|it| it.id == id).is_some() {
+        web(nova).close(id);
+    }
+}
+
+/// What the page says to which the agent still writes. It has drawn what it was told: now its picture.
+fn hears_written(nova: &mut Nova, id: PageId, says: &Says) {
+    let Some(it) = web(nova).tiny.writes.as_mut().filter(|it| it.id == id) else { return };
+    match says {
+        Says::Loaded { ok: true } => {
+            it.loaded = true;
+            writes_more(nova);
+        }
+        Says::Title(title) => {
+            let Some(says) = Shut::read(title).filter(|says| it.busy && says.did == it.n) else { return };
+            let (n, first) = (it.n, it.high == 0.0 || says.high as f32 > it.high);
+            if first {
+                it.high = says.high as f32;
+            }
+            after(nova, DRAWN, move |nova| {
+                let post = nova.post();
+                if web(nova).tiny.writes.as_ref().is_some_and(|it| it.id == id && it.n == n && it.busy) {
+                    does(nova, "look", |pages| {
+                        pages.still(id, move |bytes| post.send(move |n_| was_drawn(n_, id, n, bytes)))
+                    });
+                }
+            });
+        }
+        Says::Loaded { ok: false } | Says::Failed(_) | Says::Died { .. } | Says::Hangs(true) => {
+            writes_no_more(nova, id)
+        }
+        Says::Opened { page, .. } => web(nova).close(*page),
+        _ => {}
+    }
+}
+
+fn was_drawn(nova: &mut Nova, id: PageId, n: u64, bytes: Option<Vec<u8>>) {
+    let Some(it) = web(nova).tiny.writes.as_mut().filter(|it| it.id == id && it.n == n && it.busy) else { return };
+    it.busy = false;
+    let (thing, wide, high) = (it.thing, it.wide, it.high.clamp(24.0, MOST_HIGH));
+    let told = it.told.clone();
+    if let Some(bytes) = bytes {
+        web(nova).tiny.written = told;
+        keeps(nova, key_of_written(thing), Look { high, picture: Some(Packed::new(bytes, wide, high)) });
+    }
+    after(nova, EACH, writes_more);
 }
 
 /// For all who have a place for it.
@@ -413,7 +830,15 @@ fn asks(nova: &mut Nova, it: Wants) {
 }
 
 fn opens(nova: &mut Nova, is: &Wants) -> Option<PageId> {
-    let address = shut_in(&is.html, &is.style, LETTERS, is.wide as u32)?;
+    let small = Small {
+        html: &is.html,
+        style: &is.style,
+        letters: LETTERS,
+        wide: is.wide as u32,
+        whole: false,
+        data: is.data.as_deref(),
+    };
+    let address = small.address()?;
     #[cfg(test)]
     if let Some(n) = &mut web(nova).tiny.pretends {
         *n += 1;
@@ -508,6 +933,10 @@ fn after(nova: &mut Nova, time: Duration, does: impl FnOnce(&mut Nova) + Send + 
 
 /// True: it was said by such a page, and nobody else is to hear it.
 pub fn hear(nova: &mut Nova, id: PageId, says: &Says) -> bool {
+    if web(nova).tiny.writes.as_ref().is_some_and(|it| it.id == id) {
+        hears_written(nova, id, says);
+        return true;
+    }
     let tiny = &mut web(nova).tiny;
     let live = tiny.lives.iter().any(|it| it.id == id);
     let Some(runs) = tiny.of(id) else { return false };
@@ -561,10 +990,13 @@ fn heard(nova: &mut Nova, id: PageId, was: &Shut) {
         .map(nova_model::inert)
         .filter(|it| !it.is_empty());
     let wrote = words.clone().map(|it| std::mem::replace(&mut runs.wrote, it));
+    // The end of a long table, which has its place only where the page stands large.
+    let opens = runs.says.opens > was.opens;
     if high != was.high as f32 || wheel != 0.0 {
         nova.later(move |doc, _| {
             let Some(at) = place(doc, page) else { return };
             doc.style(at).var("--high", high.clamp(24.0, MOST_HIGH));
+            doc.toggle_class(at, "inlay-long", high >= MOST_HIGH);
             if let Some(talk) = doc.closest(at, ".talk-scroll").filter(|_| wheel != 0.0) {
                 let to = doc.node(talk).scroll.y + wheel;
                 doc.set_scroll(talk, 0.0, to);
@@ -577,10 +1009,16 @@ fn heard(nova: &mut Nova, id: PageId, was: &Shut) {
         // One goes on writing there, and `beat` takes the keys from the page.
         nova.focus_on(crate::nova::box_id(thing), Some(usize::MAX));
     }
+    if opens {
+        nova.later(move |doc, _| {
+            let button = place(doc, page).and_then(|at| crate::press::drawn_in(doc, at, ".inlay-ways"));
+            button.into_iter().for_each(|it| goes_large(doc, it, true));
+        });
+    }
 }
 
 /// What stands in the box is the person's and stays. Only what the page wrote there last gives way to the next.
-fn joins(stands: &str, wrote: &str, words: &str) -> String {
+pub(super) fn joins(stands: &str, wrote: &str, words: &str) -> String {
     let mine = if wrote.is_empty() { stands } else { stands.strip_suffix(wrote).unwrap_or(stands) }.trim_end();
     if mine.is_empty() { words.into() } else { format!("{mine}\n{words}") }
 }
@@ -650,14 +1088,12 @@ fn leaves(doc: &mut Document, at: NodeId) {
 /// Before each picture while one is alive: who writes in the window has the keys again, one that goes out of sight leaves a
 /// picture of how it stands, and with its talk it ends.
 pub fn beat(doc: &mut Document, nova: &Nova) {
+    catches_up(doc, nova);
     let mut writes = false;
     for runs in seen(nova).tiny.lives.iter().filter(|it| it.shown && !it.ends) {
         let id = runs.id;
         let at = place(doc, runs.is.page).filter(|at| doc.visible(*at));
-        let there = at.is_some_and(|at| {
-            let (at, talk) = (doc.rect(at).raw(), doc.closest(at, ".talk-scroll").map(|it| doc.rect(it).raw()));
-            talk.is_some_and(|talk| at.y < talk.y + talk.h && at.y + at.h > talk.y)
-        });
+        let there = at.is_some_and(|at| in_sight(doc, at));
         writes |= runs.keys && doc.focused().is_some_and(|it| doc.matches(it, "textarea, input"));
         let of = runs.is.thing;
         if !there && !nova.desk.has_tab(View::Thing(of)) && nova.desk.nova() != Some(of) {
@@ -1132,6 +1568,42 @@ mod tests {
         assert_eq!(s.each("#on-its-way .part-title"), ["Lines"]);
     }
 
+    /// With each word that comes it stays the very same place, and all that is there of it goes to one page out of sight.
+    #[test]
+    fn a_page_on_its_way_is_one_place_and_one_page_that_grows() {
+        let mut s = answer("Good");
+        web(&mut s.window.nova).tiny.pretends = Some(10);
+        let far = |lines: usize| -> String { (0..lines).map(|n| format!("<p>Line {n}</p>\n")).collect() };
+        let comes = |s: &mut Screen, lines| {
+            let text = format!("So it goes:\n\n```page\ntitle Lines\n{}", far(lines));
+            comes_so_far(s, &text);
+            let (row, thing) = (s.one("#on-its-way"), crate::talk::tests::thing(s));
+            stands(&mut s.window.ui, row, thing);
+            s.run(48.0);
+        };
+        comes(&mut s, 3);
+        let place = s.one("#on-its-way .inlay");
+        comes(&mut s, 10);
+        s.until("a page for it", |s| seen(&s.window.nova).tiny.writes.is_some());
+        let id = seen(&s.window.nova).tiny.writes.as_ref().unwrap().id;
+        for lines in [70, 71, 140] {
+            comes(&mut s, lines);
+            assert_eq!(s.one("#on-its-way .inlay"), place, "it was made anew after {lines} lines");
+            assert_eq!(seen(&s.window.nova).tiny.writes.as_ref().unwrap().id, id, "one page for all of it");
+        }
+        // Told once it is there, and then not before it has drawn that.
+        hears(&mut s, id.0, Says::Loaded { ok: true });
+        let writes = |s: &Screen| {
+            let it = seen(&s.window.nova).tiny.writes.as_ref().unwrap();
+            (it.n, it.told.len(), it.html.len())
+        };
+        let whole = far(140).len();
+        assert_eq!(writes(&s), (1, whole, whole));
+        comes(&mut s, 150);
+        assert_eq!(writes(&s).0, 1, "it still draws");
+        assert_eq!(s.all(".inlay-use:not([disabled])").len(), 0, "nobody presses in half a page");
+    }
+
     /// The whole window goes into another look, and the pages with it.
     #[test]
     fn a_small_page_takes_the_new_look_and_its_old_picture_stays_until_then() {
@@ -1142,5 +1614,25 @@ mod tests {
         let now = seen(&s.window.nova).tiny.runs.as_ref().unwrap().is.clone();
         assert!(now.html == was.html && now.style != was.style, "{}", now.style);
         assert_eq!(s.all(".inlay-use:not([disabled])").len(), 1, "the old one stands there meanwhile");
+    }
+
+    /// The twelve example pages of the kit are looked at in these colours, so they are those of the window.
+    #[test]
+    fn the_examples_of_the_kit_have_the_colours_of_the_window() {
+        let looks = include_str!("../../../crates/nova-pages/tests/pages/kit/looks.txt");
+        let mut s = Screen::new();
+        let now: String = nova_desk::Ground::ALL
+            .iter()
+            .map(|ground| {
+                s.window.nova.act(|d| d.set("frame", ground.key()));
+                s.run(400.0);
+                format!("{} {}\n", ground.key(), seen(&s.window.nova).tiny.style)
+            })
+            .collect();
+        assert_eq!(now, looks);
+        let kit = include_str!("../../../crates/nova-pages/src/kit/kit.css");
+        for name in now.split("--").skip(1).filter_map(|it| it.split(':').next()) {
+            assert!(kit.contains(&format!("var(--{name}")), "nobody uses {name}");
+        }
     }
 }

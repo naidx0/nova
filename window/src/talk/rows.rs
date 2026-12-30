@@ -167,7 +167,7 @@ fn open_code(text: &str) -> Option<(usize, &str)> {
             open = if open.is_none() { Some((at, line)) } else { None };
         }
     }
-    // A chart is one thing, however long, and so is a small page.
+    // A chart is one thing, however long.
     let (from, head) = open.filter(|(_, head)| {
         !["mermaid", "canvas", "excalidraw", "page"].iter().any(|lang| head[3..].trim().eq_ignore_ascii_case(lang))
     })?;
@@ -190,8 +190,19 @@ fn open_line(doc: &Document, node: NodeId) -> Option<NodeId> {
     (matches!(doc.node(at).tag(), Some(Tag::P | Tag::Li)) || doc.has_class(at, "li-t")).then_some(at)
 }
 
-/// Goes on with what this view shows, or shows this instead. `coming`: all that is here of it while more comes.
+/// Goes on with what this view shows, or shows this instead. `coming`: all that is here of it while more comes. A page that
+/// comes has one place from its first line on, and the page itself hears the rest.
 fn show(doc: &mut Document, view: &mut MarkdownHandle, text: &str, coming: Option<&str>) {
+    match coming.and_then(|_| crate::pages::tiny_on_its_way(text)) {
+        Some((until, page)) => {
+            shows(doc, view, &text[..until], coming);
+            crate::pages::tiny_so_far(doc, view.root, page);
+        }
+        None => shows(doc, view, text, coming),
+    }
+}
+
+fn shows(doc: &mut Document, view: &mut MarkdownHandle, text: &str, coming: Option<&str>) {
     #[cfg(test)]
     tests::READ.set(tests::READ.get() + text.len());
     view.set_streaming(coming.is_some());

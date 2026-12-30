@@ -89,7 +89,10 @@ fn starts(nova: &Nova, rests: Arc<AtomicBool>) -> (All, Sender<()>) {
                     let all = &mut n.my::<Things>().gone;
                     _ = if gone { all.insert(url.clone()) } else { all.remove(&url) };
                     match files::file_path(&url) {
-                        Some(path) if !gone => card::again(n, Path::new(&path)),
+                        Some(path) if !gone => {
+                            card::again(n, Path::new(&path));
+                            pages::written_again(n, Path::new(&path));
+                        }
                         None if gone != was => pages::runs(n, &url, !gone),
                         _ => {}
                     }
