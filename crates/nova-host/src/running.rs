@@ -43,9 +43,11 @@ fn named(file: &str) -> String {
     Path::new(file).file_stem().map(|it| it.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
-/// The folders of the projects. One that holds the person's whole home would make everything a project.
+/// The folders of the projects, where they really are, as a program says it of itself. On Windows as they are written, as they
+/// stand in its line. One that holds the person's whole home would make everything a project.
 fn projects(all: Vec<Workspace>, home: Option<&Path>) -> Vec<PathBuf> {
-    let folders = all.into_iter().filter(|it| !it.closed).filter_map(|it| it.folder).map(PathBuf::from);
+    let real = |it: PathBuf| if cfg!(windows) { it } else { nova_model::files::real(&it).unwrap_or(it) };
+    let folders = all.into_iter().filter(|it| !it.closed).filter_map(|it| it.folder).map(|it| real(it.into()));
     folders.filter(|it| it.is_absolute() && !home.is_some_and(|home| home.starts_with(it))).collect()
 }
 
