@@ -84,7 +84,7 @@ impl fmt::Debug for Seen {
 /// One page of those that were read for a session.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page {
-    /// Its number in the session, by which an answer names it. 0: nothing of it can be a source.
+    /// Its number in the session, by which an answer names it. One that could not be read has one too: an answer can say so.
     #[serde(default, skip_serializing_if = "none")]
     pub n: u32,
     /// Without what can be a key: see `shown`.
@@ -155,7 +155,7 @@ pub struct Read {
     /// Two and two that say the opposite, as the agent found.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub against: Vec<[u32; 2]>,
-    /// The numbers that the answer names. Without one, nobody is shown any of it.
+    /// The numbers that the answer names: see `names_one`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub named: Vec<u32>,
     /// These are only in it because the answer names them: they were read for an earlier one.
@@ -218,7 +218,7 @@ impl Read {
 
     /// The answer names a source, and not only what could not be read.
     pub fn names_one(&self) -> bool {
-        !self.named.is_empty()
+        self.named.iter().any(|n| self.page(*n).is_some_and(|it| it.no.is_none()))
     }
 }
 
@@ -226,6 +226,7 @@ impl Read {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Kept {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<Page>,
     pub against: Vec<Against>,
     /// The highest number that was given.
@@ -278,14 +279,14 @@ impl Kept {
         at
     }
 
-    /// A page that was given gets a number, and stands with the one whose text it has.
+    /// Each page gets a number, and one that was given stands with the one whose text it has.
     fn numbers(&mut self, at: usize) {
-        if self.pages[at].no.is_some() {
-            return;
-        }
         if self.pages[at].n == 0 {
             self.last += 1;
             self.pages[at].n = self.last;
+        }
+        if self.pages[at].no.is_some() {
+            return;
         }
         let it = self.pages[at].clone();
         if it.same.is_some() || self.pages.iter().any(|other| other.same == Some(it.n)) {
@@ -328,7 +329,8 @@ impl Kept {
 
     /// Two that say the opposite are two, whatever Nova thought of them before.
     pub fn stands_against(&mut self, a: u32, b: u32, at: Ms) {
-        if a == b || self.page(a).is_none() || self.page(b).is_none() {
+        // What could not be read says nothing.
+        if a == b || [a, b].iter().any(|n| self.page(*n).is_none_or(|it| it.no.is_some())) {
             return;
         }
         let two = [a.min(b), a.max(b)];
@@ -387,23 +389,49 @@ impl Mark {
     }
 }
 
+/// In an example of code nothing is one.
 pub fn marks(text: &str) -> Vec<Mark> {
-    let mut all: Vec<Mark> = vec![];
-    for (at, _) in text.match_indices('[') {
-        if all.last().is_some_and(|it| at < it.at.end) || text[..at].ends_with('\\') {
+    let (mut all, mut next, mut fence) = (vec![], 0, None);
+    for line in text.split_inclusive('\n') {
+        let from = next;
+        next += line.len();
+        let sign = ["```", "~~~"].into_iter().find(|it| line.trim_start().starts_with(it));
+        if sign.is_some() && (fence.is_none() || fence == sign) {
+            fence = if fence.is_none() { sign } else { None };
             continue;
         }
-        let Some(len) = text[at..].bytes().take(120).position(|it| it == b']') else { continue };
-        let Some(sides) = sides(&text[at + 1..at + len]) else { continue };
-        let mut end = at + len + 1;
-        // Some put the address behind it, as with any link.
-        if let Some(link) = text[end..].strip_prefix('(')
-            && let Some(to) = link.bytes().take(4_000).position(|it| it == b')' || it == b'\n')
-            && link.as_bytes()[to] == b')'
-        {
-            end += to + 2;
+        if fence.is_some() {
+            continue;
         }
-        all.push(Mark { at: at..end, sides });
+        let mut at = 0;
+        while let Some(found) = line[at..].find(['`', '[']) {
+            let begin = at + found;
+            let rest = &line[begin..];
+            if rest.starts_with('`') {
+                let long = rest.len() - rest.trim_start_matches('`').len();
+                let ends = |it: &(usize, &str)| {
+                    !rest[..it.0].ends_with('`') && !rest[it.0 + long..].starts_with('`') && it.0 >= long
+                };
+                // One that nothing ends is only a sign.
+                let end = rest.match_indices(&rest[..long]).find(ends).map_or(0, |it| it.0);
+                at = begin + long + end;
+                continue;
+            }
+            at = begin + 1;
+            if line[..begin].ends_with('\\') {
+                continue;
+            }
+            let Some(len) = rest.bytes().take(120).position(|it| it == b']') else { continue };
+            let Some(sides) = sides(&rest[1..len]) else { continue };
+            at = begin + len + 1;
+            // Some put the address behind it, as with any link.
+            if let Some(link) = line[at..].strip_prefix('(')
+                && let Some(to) = link.bytes().take(4_000).position(|it| it == b')')
+            {
+                at += to + 2;
+            }
+            all.push(Mark { at: from + begin..from + at, sides });
+        }
     }
     all
 }
@@ -637,20 +665,28 @@ fn is_key(part: &str) -> bool {
     })
 }
 
+/// The name that git gave a change, or two of them, where sites have it. It opens nothing that is shut.
+fn is_change(behind: &str, part: &str) -> bool {
+    ["commit", "commits", "blob", "tree", "raw", "compare"].contains(&behind)
+        && part.split("...").all(|it| (7..=64).contains(&it.len()) && it.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// The address as it is written down and shown: what can be a key is left out, and in the path all that is behind it.
 pub fn shown(address: &str) -> String {
     let Some([scheme, host, path, query, place]) = parts(address) else { return String::new() };
     let host = host.rsplit('@').next().unwrap_or_default();
     let mut out = format!("{}://{}", scheme.to_ascii_lowercase(), host.to_lowercase());
+    let mut behind = "";
     for (at, part) in path.split('/').enumerate() {
         if at > 0 {
             out.push('/');
         }
         let part = part.split(';').next().unwrap_or_default();
-        if is_key(part) {
+        if is_key(part) && !is_change(behind, part) {
             return out;
         }
         out += part;
+        behind = part;
     }
     let mut first = true;
     for one in query.split('&').filter(|it| !it.is_empty()) {

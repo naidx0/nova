@@ -26,24 +26,38 @@ const BACK: u32 = 500;
 const LISTED: usize = 200;
 
 pub fn kept(w: &Write, thing: ThingId) -> Result<Kept> {
-    Ok(w.kept(SOURCES, thing.0)?.unwrap_or_default())
+    let all: Kept = w.kept(SOURCES, thing.0)?.unwrap_or_default();
+    let pages = w.pages_read(thing)?;
+    let last = pages.iter().map(|it| it.n).max().unwrap_or(0).max(all.last);
+    Ok(Kept { pages, last, ..all })
 }
 
-fn keep(w: &mut Write, thing: ThingId, all: &Kept) -> Result<()> {
-    w.keep(SOURCES, thing.0, Some(all))
+/// Changes what is kept. A long search reads hundreds of pages, so of them only one that is another now is written, and what
+/// is known of all of them only when that is another.
+fn change<T>(w: &mut Write, thing: ThingId, does: impl FnOnce(&mut Kept) -> T) -> Result<T> {
+    let was = kept(w, thing)?;
+    let mut all = was.clone();
+    let done = does(&mut all);
+    w.keep_pages_read(thing, &was.pages, &all.pages)?;
+    // Without the page that had it nobody else would know the last number.
+    let gone = !was.pages.iter().all(|it| all.pages.iter().any(|new| new.n == it.n));
+    if gone || (&was.against, &was.named) != (&all.against, &all.named) {
+        w.keep(SOURCES, thing.0, Some(&Kept { pages: vec![], ..all }))?;
+    }
+    Ok(done)
 }
 
-/// By which number it goes, or why it has none.
+/// By which number it goes, or why it is no source.
 fn says(page: &Page, all: &Kept) -> String {
     let Some(no) = page.no else {
         let day = page.day().map(|it| format!(", of {it}")).unwrap_or_default();
         return match page.same.filter(|n| all.page(*n).is_some()) {
-            Some(of) => format!("source s{}{day}. It has the same text as source s{of}, so both count once", page.n),
-            None => format!("source s{}{day}", page.n),
+            Some(of) => format!("is source s{}{day}. It has the same text as source s{of}, so both count once", page.n),
+            None => format!("is source s{}{day}", page.n),
         };
     };
     let status = page.status.map(|it| format!(" ({it})")).unwrap_or_default();
-    format!("no source. {}{status}", no.words())
+    format!("s{} is no source. {}{status}", page.n, no.words())
 }
 
 /// One line for each of them.
@@ -56,7 +70,12 @@ fn list(pages: &[&Page], all: &Kept) -> String {
         );
         let is = match (it.no, it.same.filter(|n| all.page(*n).is_some())) {
             (Some(no), _) => {
-                format!("no source, {}{}", no.words(), it.status.map(|it| format!(" ({it})")).unwrap_or_default())
+                format!(
+                    "s{} no source, {}{}",
+                    it.n,
+                    no.words(),
+                    it.status.map(|it| format!(" ({it})")).unwrap_or_default()
+                )
             }
             (None, Some(of)) => format!("s{} same text as s{of}", it.n),
             (None, None) => format!("s{} {}", it.n, it.day().unwrap_or("without a date")),
@@ -74,14 +93,15 @@ impl Host {
             return String::new();
         }
         let done = self.write(Keep::Soon, |w| {
-            let mut all = kept(w, thing)?;
             let mut pages: Vec<_> = seen.iter().map(|it| Page::new(it, w.now)).collect();
-            for page in &mut pages {
-                let at = all.takes(page.clone());
-                // What it hears is of now, also where an older look went well.
-                (page.n, page.same) = (all.pages[at].n, all.pages[at].same);
-            }
-            keep(w, thing, &all)?;
+            let all = change(w, thing, |all| {
+                for page in &mut pages {
+                    let at = all.takes(page.clone());
+                    // What it hears is of now, also where an older look went well.
+                    (page.n, page.same) = (all.pages[at].n, all.pages[at].same);
+                }
+                all.clone()
+            })?;
             // The step says it too: who looks at it sees that nothing was read.
             if let Some(no) = pages.last().and_then(|it| it.no)
                 && let Some(mut item) = w.item(step)?
@@ -94,7 +114,7 @@ impl Host {
         });
         let Ok((all, pages)) = done else { return String::new() };
         let text = match &*pages {
-            [page] => format!("This page is {}.", says(page, &all)),
+            [page] => format!("This page {}.", says(page, &all)),
             pages => tools::data("the pages that it read", &list(&pages.iter().collect::<Vec<_>>(), &all)),
         };
         self.passes.guided(proof, format!("\n{text}"), GUIDE)
@@ -140,24 +160,24 @@ pub fn carried<'a>(w: &mut Write, from: ThingId, to: ThingId, text: &'a str) -> 
     if pages.is_empty() {
         return Ok(changed(text, |_| None));
     }
-    let mut mine = kept(w, to)?;
     let mut numbers = HashMap::new();
-    for page in &pages {
-        let at = mine.takes((*page).clone());
-        numbers.insert(page.n, mine.pages[at].n);
-    }
-    // One from another computer comes without its print, but whether it is a copy was asked there.
-    for (copy, of) in pages.iter().filter_map(|it| Some((it.n, it.same?))) {
-        if let (Some(copy), Some(of)) = (numbers.get(&copy), numbers.get(&of)) {
-            mine.is_copy(*copy, *of);
+    change(w, to, |mine| {
+        for page in &pages {
+            let at = mine.takes((*page).clone());
+            numbers.insert(page.n, mine.pages[at].n);
         }
-    }
-    for it in &its.against {
-        if let [Some(a), Some(b)] = it.two.map(|n| numbers.get(&n)) {
-            mine.stands_against(*a, *b, it.at);
+        // One from another computer comes without its print, but whether it is a copy was asked there.
+        for (copy, of) in pages.iter().filter_map(|it| Some((it.n, it.same?))) {
+            if let (Some(copy), Some(of)) = (numbers.get(&copy), numbers.get(&of)) {
+                mine.is_copy(*copy, *of);
+            }
         }
-    }
-    keep(w, to, &mine)?;
+        for it in &its.against {
+            if let [Some(a), Some(b)] = it.two.map(|n| numbers.get(&n)) {
+                mine.stands_against(*a, *b, it.at);
+            }
+        }
+    })?;
     Ok(changed(text, |n| numbers.get(&n).filter(|n| **n > 0).map(|n| format!("s{n}"))))
 }
 
@@ -188,9 +208,12 @@ pub fn ends(w: &mut Write, thing: &Thing, turn: &Turn, ended: &mut Ended) -> Res
         }
     }
     if !cited.is_empty() {
-        against.into_iter().for_each(|[a, b]| all.stands_against(a, b, w.now));
-        all.named.extend(&cited);
-        keep(w, thing.id, &all)?;
+        let now = w.now;
+        all = change(w, thing.id, |all| {
+            against.into_iter().for_each(|[a, b]| all.stands_against(a, b, now));
+            all.named.extend(&cited);
+            all.clone()
+        })?;
     }
     // Its helpers read for the same question over more than one turn. What nobody named is only of this one.
     let since = if cited.is_empty() { turn.at } else { thing.spoke.map_or(turn.at, |it| it.min(turn.at)) };
@@ -225,30 +248,22 @@ fn own(items: &[nova_model::Item], since: Ms) -> Own {
 
 /// A turn of a session on another computer ended. Its list stands here under the row of it, by its own numbers.
 pub fn comes(w: &mut Write, thing: ThingId, read: &mut Read, on: &str) -> Result<()> {
-    let mut all = kept(w, thing)?;
-    for page in &mut read.pages {
-        page.on.get_or_insert_with(|| on.into());
-        match all.pages.iter_mut().find(|it| it.is == page.is) {
-            Some(was) => *was = page.clone(),
-            None => all.pages.push(page.clone()),
+    let now = w.now;
+    change(w, thing, |all| {
+        for page in &mut read.pages {
+            page.on.get_or_insert_with(|| on.into());
+            match all.pages.iter_mut().find(|it| it.is == page.is) {
+                Some(was) => *was = page.clone(),
+                None => all.pages.push(page.clone()),
+            }
+            all.last = all.last.max(page.n);
         }
-        all.last = all.last.max(page.n);
-    }
-    let new = read.against.iter().filter(|two| !all.against.iter().any(|it| it.two == **two)).copied();
-    let new: Vec<_> = new.map(|two| Against { two, at: w.now }).collect();
-    all.against.extend(new);
-    let more = all.pages.len().saturating_sub(nova_model::sources::MOST);
-    all.pages.drain(..more);
-    keep(w, thing, &all)
-}
-
-/// Changes what is kept.
-#[cfg(test)]
-fn change<T>(w: &mut Write, thing: ThingId, does: impl FnOnce(&mut Kept) -> T) -> Result<T> {
-    let mut all = kept(w, thing)?;
-    let done = does(&mut all);
-    keep(w, thing, &all)?;
-    Ok(done)
+        let new = read.against.iter().filter(|two| !all.against.iter().any(|it| it.two == **two)).copied();
+        let new: Vec<_> = new.map(|two| Against { two, at: now }).collect();
+        all.against.extend(new);
+        let more = all.pages.len().saturating_sub(nova_model::sources::MOST);
+        all.pages.drain(..more);
+    })
 }
 
 #[cfg(test)]
@@ -289,7 +304,7 @@ mod tests {
             all.push(written());
         }
         let (most, sum) = (all.iter().max().unwrap(), all.iter().sum::<usize>());
-        assert!(*most < 64_000 && sum < 300 * 32_000, "at the most {most} bytes for one page, {sum} for all");
+        assert!(*most < 40_000 && sum < 300 * 16_000, "at the most {most} bytes for one page, {sum} for all");
         let there = store.write(Keep::Soon, |w| kept(w, thing)).unwrap().0;
         let numbers: Vec<_> = there.pages.iter().map(|it| it.n).collect();
         assert_eq!((numbers, there.last), ((1..=300).collect(), 300), "in the order in which they were read");

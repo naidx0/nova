@@ -42,6 +42,7 @@ fn plain_lines(text: &str) -> impl Iterator<Item = String> {
             return line.into();
         }
         let line = crate::signals::plain(line);
+        let line = crate::sources::changed(&line, |_| None);
         without_marks(line.trim().trim_start_matches(|c: char| "#>*- ".contains(c)))
     });
     lines.filter(|line| !line.is_empty())
