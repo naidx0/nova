@@ -703,6 +703,10 @@ struct Warm {
 	/// Nova: whether a frame went out ([`Pipelines::after_first_frame`]).
 	#[cfg(native)]
 	drew:        Mutex<bool>,
+	/// Nova: what frames left out while phase 2 had not built it: it comes
+	/// before the rest ([`Pipelines::after_first_frame`]).
+	#[cfg(native)]
+	left_out:    Mutex<Vec<LeftOut>>,
 	/// Nova: told when it did.
 	#[cfg(native)]
 	drawn:       parking_lot::Condvar,
@@ -719,6 +723,15 @@ impl std::fmt::Debug for Warm {
 			.field("ready_epoch", &self.ready_epoch.load(std::sync::atomic::Ordering::Relaxed));
 		s.finish_non_exhaustive()
 	}
+}
+
+/// Nova: an effect that a frame drew without.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum LeftOut {
+	Glass,
+	/// By its slot in the registry, as the next.
+	Filter(usize),
+	Paint(usize),
 }
 
 /// Nova: so long phase 2 waits for a first frame ([`crate::GpuOptions::first_frame_first`]).
@@ -1777,8 +1790,23 @@ impl Pipelines {
 		false
 	}
 
+	/// Nova: a frame draws without `what`.
+	#[cfg_attr(not(native), expect(clippy::unused_self, clippy::missing_const_for_fn))]
+	fn pending(&self, what: LeftOut) -> EffectState {
+		#[cfg(native)]
+		{
+			let mut left_out = self.warm.left_out.lock();
+			if !left_out.contains(&what) {
+				left_out.push(what);
+			}
+		}
+		#[cfg(not(native))]
+		let _ = what;
+		EffectState::Pending
+	}
+
 	/// Nova: returns once a frame went out and the card ran it, or after
-	/// [`FIRST_FRAME`].
+	/// [`FIRST_FRAME`]. What that frame left out is built then.
 	#[cfg(native)]
 	pub(crate) fn after_first_frame(&self, device: &gpu::Device) {
 		let _span = tracing::debug_span!("after_first_frame").entered();
@@ -1792,6 +1820,28 @@ impl Pipelines {
 		if out {
 			device.wait();
 		}
+		let left_out = self.warm.left_out.lock().clone();
+		stencil_thread::fan_out(stencil_thread::Qos::User, left_out, |what| {
+			match what {
+				LeftOut::Glass => {
+					self.glass(device);
+				},
+				LeftOut::Filter(slot) => {
+					if let Some(filter) = self.filters.get(slot) {
+						filter.pipeline(device, &self.filter_layout);
+					}
+				},
+				LeftOut::Paint(slot) => {
+					#[cfg(windows)]
+					if let Some(paint) = { self.warm.paints.lock().get(slot).cloned() } {
+						paint.pipeline(device, &self.main_layout);
+					}
+					#[cfg(not(windows))]
+					let _ = slot;
+				},
+			}
+			self.warm.notify_ready();
+		});
 	}
 
 	/// Phase 1 left effects to phase 2 ([`Self::warm_rest`]): until it
@@ -1816,13 +1866,13 @@ impl Pipelines {
 		};
 		self
 			.effect(&filter.pipeline, || filter.pipeline(device, &self.filter_layout))
-			.map_or(EffectState::Pending, EffectState::pipeline)
+			.map_or_else(|| self.pending(LeftOut::Filter(kind.slot())), EffectState::pipeline)
 	}
 
 	pub(crate) fn glass_state(&self, device: &gpu::Device) -> EffectState {
 		self
 			.effect(&self.warm.glass, || self.glass(device))
-			.map_or(EffectState::Pending, EffectState::pipeline)
+			.map_or_else(|| self.pending(LeftOut::Glass), EffectState::pipeline)
 	}
 
 	pub(crate) fn graph_state(&self, device: &gpu::Device) -> EffectState {
@@ -1848,7 +1898,7 @@ impl Pipelines {
 				paints
 					.get(kind.slot())
 					.and_then(Option::as_ref)
-					.map_or(EffectState::Pending, EffectState::pipeline)
+					.map_or_else(|| self.pending(LeftOut::Paint(kind.slot())), EffectState::pipeline)
 			};
 			let full = state(&raster.paints);
 			if full != EffectState::Ready {
