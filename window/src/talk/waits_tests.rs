@@ -268,14 +268,40 @@ fn a_removal_still_glides_when_the_answer_grows() {
     let nodes = s.all(".waits-one");
     let (list, scroll) = (s.one(".waits-all"), s.one(".talk-scroll"));
     let doc = &mut s.window.ui;
+    let first = doc.rect_now(nodes[0]).raw().y;
     let was = doc.rect_now(nodes[2]).raw().y;
     doc.remove(nodes[1]);
     doc.set_style(list, "margin-top: 20px");
     let end = doc.rect(nodes[2]).raw().y;
     assert!(was - end > 30.0);
     super::waits::moves(doc, list, scroll);
+    let above = doc.rect(nodes[0]).raw().y + crate::glide::off(doc, nodes[0]).y;
+    assert!((above - first).abs() < 1.0, "first moved from {first} to {above}");
     let by = crate::glide::off(doc, nodes[2]).y;
     assert!((end + by - was).abs() < 1.0, "from {was} to {end} with {by}");
+}
+
+#[test]
+fn a_removal_while_away_does_not_replay_the_whole_answer() {
+    let mut s = at_work(&["say One", "say Two", "say Three"]);
+    let thing = thing(&s);
+    let middle = s.window.nova.desk.said_waiting(thing)[1].item;
+    s.window.rate.covered = Some(|_| true);
+    s.run(400.0);
+    assert!(s.window.nova.unseen);
+    act(&mut s, |desk| _ = desk.remove(thing, middle));
+    s.until("removed in the desk", |s| s.window.nova.desk.said_waiting(thing).len() == 2);
+    s.jump(240.0);
+    let list = s.one(".waits-all");
+    s.window.ui.set_style(list, "margin-top: 2000px");
+    s.window.rate.covered = Some(|_| false);
+    s.frame();
+    assert_eq!(lines(&s), ["say One", "say Three"]);
+    assert!(s.window.ui.max_scroll(s.one(".talk-scroll")).y > 1000.0);
+    for node in s.all(".waits-one") {
+        let by = crate::glide::off(&s.window.ui, node).y;
+        assert!(by.abs() < 0.5, "replaying {by}px");
+    }
 }
 
 /// However many wait, the conversation keeps its full viewport and its only scrollbar.
