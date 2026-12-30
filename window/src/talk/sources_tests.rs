@@ -132,10 +132,16 @@ fn seen(s: &Screen, at: NodeId) -> bool {
     s.window.ui.node(at).style().computed.number(Property::Opacity).unwrap_or(1.0) > 0.5
 }
 
+/// The number that is drawn there.
+fn number(s: &Screen, at: NodeId) -> String {
+    let drawn = s.window.ui.attr(at, "data-n").and_then(|it| Some(it.text()?.into_owned()));
+    drawn.unwrap_or_else(|| s.window.ui.text_content(at))
+}
+
 /// The numbers that one sees.
 fn numbers(s: &Screen) -> Vec<String> {
     let all = s.all(".answer .cites").into_iter().filter(|it| seen(s, *it));
-    all.map(|it| s.window.ui.text_content(it)).collect()
+    all.map(|it| number(s, it)).collect()
 }
 
 /// The pointer goes to the first letters of these words.
@@ -179,6 +185,29 @@ fn an_answer_with_nine_sources_is_as_high_as_without_one() {
         assert_eq!(numbers(&with), [""; 0], "{wide}");
     }
     assert_eq!(with.all(".read-one").len(), 0);
+}
+
+/// Nor does a table, whose columns are as wide as their words, and which a press sorts by them.
+#[test]
+fn a_table_with_sources_stands_and_sorts_as_without_them() {
+    let table = "| Line | Price |\n|---|---|\n| Night boat [s1, s3] | 9 [s1] |\n| Ferry [s3] | 12 [s6] |\n| Taxi | 110 [s9] |\n";
+    let (mut with, mut without) = (answered(table, Some(read())), answered(&plain(table), None));
+    let cells = |s: &mut Screen| -> Vec<_> {
+        s.all(".answer th, .answer td").into_iter().map(|it| (s.window.ui.text_content(it), s.rect(it))).collect()
+    };
+    for s in [&mut with, &mut without] {
+        leaves(s);
+        s.run(600.0);
+    }
+    assert_eq!(cells(&mut with), cells(&mut without));
+    points(&mut with, "Night boat");
+    assert_eq!(numbers(&with), ["1", "3"]);
+    for s in [&mut with, &mut without] {
+        s.press(".answer th:last-child");
+        s.run(600.0);
+        leaves(s);
+    }
+    assert_eq!(cells(&mut with), cells(&mut without));
 }
 
 #[test]
@@ -262,7 +291,8 @@ fn a_statement_under_the_pointer_shows_its_number_and_nothing_moves() {
 #[test]
 fn a_number_stands_raised_behind_its_statement() {
     let mut s = answered(TEXT, Some(read()));
-    for (wide, high) in SIZES {
+    for (larger, (wide, high)) in [100, 100, 100, 125].into_iter().zip(SIZES.into_iter().chain([SIZES[0]])) {
+        s.window.nova.act(|d| d.show_size(larger));
         s.window.ui.set_viewport(wide, high, 1.0);
         s.run(600.0);
         points(&mut s, "What it costs");
@@ -282,7 +312,7 @@ fn a_number_stands_raised_behind_its_statement() {
 fn a_press_on_a_number_opens_the_page_where_it_stands() {
     let mut s = answered(TEXT, Some(read()));
     assert!(!s.text().contains("[s") && !s.text().contains("nova:"), "{}", s.text());
-    let says: Vec<_> = s.each(".answer .cites:not(.cites-not)");
+    let says: Vec<_> = s.all(".answer .cites:not(.cites-not)").into_iter().map(|it| number(&s, it)).collect();
     assert_eq!(says, ["1", "1", "6", "1", "3", "1"], "a copy is the page that it copies");
     points(&mut s, "What it costs");
     let to = s.all(".answer .cites:not(.cites-not)")[4];
@@ -298,7 +328,7 @@ fn a_press_on_a_number_opens_the_page_where_it_stands() {
 fn a_number_that_is_no_source_leads_nowhere_and_says_why() {
     let mut s = answered(TEXT, Some(read()));
     let not = s.all(".answer .cites-not");
-    let says: Vec<_> = not.iter().map(|it| (s.window.ui.text_content(*it), title(&s, *it))).collect();
+    let says: Vec<_> = not.iter().map(|it| (number(&s, *it), title(&s, *it))).collect();
     let is = [("4", "Not there"), ("5", "Needs a sign-in"), ("9", "Not read by Nova")];
     assert_eq!(says, is.map(|it| (it.0.to_owned(), it.1.to_owned())));
     for it in not {
@@ -362,7 +392,7 @@ fn the_keys_alone_reach_a_number_and_the_list() {
         let Some(at) = s.window.ui.focused() else { continue };
         if s.window.ui.has_class(at, "cites") {
             assert!(seen(&s, at), "it shows while it has the keys");
-            met.push(s.window.ui.text_content(at));
+            met.push(number(&s, at));
         } else if s.window.ui.has_class(at, "read-pages") {
             break;
         }
