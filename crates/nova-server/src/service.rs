@@ -20,9 +20,10 @@ fn file() -> Option<PathBuf> {
 fn text(door: &Path) -> String {
     // A percent sign means something there, and so do quotes.
     let door = door.display().to_string().replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
+    // The system ends one command of an agent that takes too much memory, and by itself this one would end all sessions then.
     format!(
         "[Unit]\nDescription=Nova\n\n[Service]\nExecStart=\"{door}\" serve\nRestart=on-failure\nRestartSec=5\n\
-         KillMode=mixed\nTimeoutStopSec=30\n\n[Install]\nWantedBy=default.target\n"
+         OOMPolicy=continue\nKillMode=mixed\nTimeoutStopSec=30\n\n[Install]\nWantedBy=default.target\n"
     )
 }
 
