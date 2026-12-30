@@ -11,6 +11,7 @@ use nova_model::servers::{AskServer, DoServer, Login, May, Reach, SLACK_APP, Wor
 use nova_model::{Server, ServerId, ThingId};
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, ui};
+use stencil_window::system::{OpenDialog, Pick};
 
 use super::{List, Mine, Page, change, connected, open, plus, skills};
 use crate::first;
@@ -475,7 +476,22 @@ pub fn typed(nova: &mut Nova, text: &str) {
     });
 }
 
-/// The same service on this computer, too: the one it is on is away, or somebody has to sign in there.
+/// A chosen folder follows the same preview and explicit selection as a pasted path.
+pub fn plugin_folder(nova: &mut Nova) {
+    let dialog = OpenDialog { pick: Pick::Directories, ..OpenDialog::default() };
+    nova.choose(dialog, |n, all| {
+        let Some(folder) = all.first() else { return };
+        let Some(path) = folder.to_str() else { return n.tell("Choose a folder with a readable name.") };
+        if connected::asks_now(n) {
+            return n.tell("Another one is being added. Try again");
+        }
+        begin(n);
+        typed(n, &format!("\"{path}\""));
+        n.act(|d| d.ask_server(AskServer::Preview { folder: path.into() }));
+    });
+}
+
+/// A separate connection on this computer, including while the other computer is online.
 pub fn here(nova: &mut Nova, id: ServerId) {
     let Some(it) = nova.desk.server(id) else { return };
     match (services::known(it), &it.reach) {
@@ -704,6 +720,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
                         }
                         taken(ev);
                     }}/>
+                if over.is_none() && words.is_empty() && !connected::asks_now(nova) {
+                    <button id="setup-here" class="act bare" aria-haspopup="menu" aria-label="Set up this computer" on:click={press(crate::pages::setup)}>"Set up"</button>
+                }
                 if page.skills.look.is_none() && let Some(says) = &press_it {
                     <button id={format!("{id}-go")} class="act main" on:click={press(goes)}>{says}</button>
                 }

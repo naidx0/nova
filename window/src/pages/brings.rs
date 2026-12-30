@@ -9,6 +9,8 @@ use stencil_ui::{Document, NodeId, ui};
 use stencil_window::system::OpenDialog;
 
 use super::{page, seen, signed, web};
+use crate::control::connect;
+use crate::devices;
 use crate::float::{Ask, Under, Yes};
 use crate::nova::{Nova, now};
 use crate::press::{item, press};
@@ -76,15 +78,44 @@ fn home(nova: &Nova) -> Option<PathBuf> {
     if nova.pretend { None } else { std::env::home_dir() }
 }
 
+fn passwords(nova: &mut Nova) {
+    nova.yes_or_no(Ask {
+        sign: Icon::FileText,
+        title: "Import saved passwords".into(),
+        line: "In Chrome, open Google Password Manager, then Settings. Under Export passwords, choose Download file. Keep the CSV private. Anyone with the file can read it.".into(),
+        yes: "Choose file",
+        does: Box::new(|n, yes| {
+            yes.leaves(n);
+            chooses(n);
+        }),
+        ..Ask::default()
+    });
+}
+
+pub fn setup(nova: &mut Nova) {
+    menu(nova, "setup-here");
+}
+
 fn menu(nova: &mut Nova, under: &str) {
     if seen(nova).brings.comes > 0 {
         return;
     }
     let all = home(nova).map(|it| others(&it)).unwrap_or_default();
-    let from = |it: Other| item(Icon::Globe, it.name, move |n| browser(n, it.clone()));
-    let mut all: Vec<_> = all.into_iter().map(from).collect();
-    all.push(item(Icon::FileText, "A file", chooses));
-    nova.menu(Under::Node(under.into()), "Bring over from", all);
+    let mut items = Vec::new();
+    if under != BUTTON {
+        items.push(item(Icon::Desktop, "Use another computer", devices::join));
+        items.push(item(Icon::Plug, "Connect a service", connect::begin));
+        items.push(item(Icon::Folder, "Plugin folder", connect::plugin_folder));
+        items.push(stencil_kit::MenuItem::separator());
+    }
+    items.push(item(Icon::FileText, "Saved passwords", passwords));
+    for it in all {
+        let label = if it.name == "Chrome" { "Chrome bookmarks and history" } else { it.name };
+        items.push(item(Icon::Globe, label, move |n| browser(n, it.clone())));
+    }
+    items.push(item(Icon::FileText, "A file", chooses));
+    let label = if under == BUTTON { "Bring over from" } else { "Set up this computer" };
+    nova.menu(Under::Node(under.into()), label, items);
 }
 
 /// Beside the window, for a browser of many years takes a while.
@@ -249,8 +280,8 @@ pub(super) fn line(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let comes = seen(nova).brings.comes;
     ui!(retain doc, at =>
         <div class="bring-first">
-            <button id={FIRST} class="act bare need-quiet" aria-haspopup="menu" aria-busy={(comes > 0).to_string()} on:click={press(|n| menu(n, FIRST))}><i:plus/>"Bring over from a browser"</button>
-            <button id="bring-never" class="icon" title="Close" aria-label="Close, Bring over from a browser" on:click={press(done)}><i:x/></button>
+            <button id={FIRST} class="act bare need-quiet" aria-haspopup="menu" aria-busy={(comes > 0).to_string()} on:click={press(|n| menu(n, FIRST))}><i:plus/>"Set up this computer"</button>
+            <button id="bring-never" class="icon" title="Close" aria-label="Close, Set up this computer" on:click={press(done)}><i:x/></button>
         </div>
     )
 }

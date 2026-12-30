@@ -588,6 +588,7 @@ fn joins(doc: &mut Document, at: NodeId, busy: bool, no: Option<&str>) -> NodeId
     };
     ui!(retain doc, at =>
         <div class="device">
+            <p class="connect-words">"On your other computer, open Connections and choose Add a device. Its agents and services work here while it is online."</p>
             if let Some(why) = no { <p class="connect-came wrong device-trouble" role="alert">{why}</p> }
             <input id={LINK} class="types centre-entry" type="text" autocomplete="off" placeholder="The link" aria-label="The link" on:input={move |doc: &mut Document, _: &mut Event| fills(doc)} on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>
             <input id={DIGITS} class="types centre-entry" type="text" autocomplete="off" placeholder="The six digits" aria-label="The six digits" on:input={move |doc: &mut Document, _: &mut Event| fills(doc)} on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>
