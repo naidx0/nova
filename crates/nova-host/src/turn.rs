@@ -1930,8 +1930,8 @@ impl Worker {
                 guarded,
                 others: table.is_some(),
                 rights,
-                // It costs, so only where somebody could take it up.
-                offers: !alone && host.core().windows.values().any(|it| it.offers),
+                // It costs, so only where somebody could take it up. In Nova's own talk no window shows it.
+                offers: !alone && self.thing != host.nova && host.core().windows.values().any(|it| it.offers),
             };
             let before = host.who_begins(&agent);
             let (thing, anew, held) = (self.thing, start.resume.is_none(), std::sync::OnceLock::new());
