@@ -81,6 +81,7 @@ all! {
     many_sleeping_pages_are_put_away_and_come_back_as_they_were,
     a_file_on_the_way_back_of_a_page_that_was_put_away_keeps_to_its_folder,
     a_sleeping_page_does_what_it_is_told_and_may_be_closed,
+    a_sleeping_page_wakes_for_what_cannot_wait_and_keeps_the_rest_for_later,
     a_film_that_nobody_hears_sleeps_and_is_gone_when_it_is_closed,
     a_silent_film_goes_on_when_somebody_comes_back_to_it,
     a_page_in_a_window_that_nobody_sees_sleeps_and_is_there_at_once,
@@ -97,6 +98,9 @@ all! {
     the_tabs_used_last_are_still_there_on_a_full_computer,
     when_the_system_runs_out_one_tab_goes_before_it_is_asked_again,
     a_tab_one_comes_back_to_goes_no_more,
+    of_two_windows_covered_at_once_the_page_of_the_last_one_stays_told_first,
+    of_two_windows_covered_at_once_the_page_of_the_last_one_stays_told_last,
+    a_window_that_never_had_the_keyboard_is_not_the_last_one,
     tabs_that_share_a_program_weigh_as_much_as_that,
     a_page_that_is_kept_ready_is_made_before_its_program_begins,
     a_page_that_is_kept_ready_sleeps_and_rings_no_more,
@@ -1195,6 +1199,9 @@ fn words_are_found_counted_and_gone_through() {
     w.until("it is in sight", || w.js(&room, "scrollY > 500") == "true");
     w.pages.find(page, "whale");
     w.hears(page, &News::Found { at: 0, of: 0 });
+    w.js(&room, "document.body.insertAdjacentHTML('beforeend', '<p>Send it by e-mail</p>')");
+    w.pages.find(page, "e-mail");
+    w.hears(page, &News::Found { at: 1, of: 1 });
     // A path of a pattern is only words here.
     w.pages.find(page, "f.sh");
     w.clear();
@@ -1728,9 +1735,6 @@ fn with_memory_to_spare_every_tab_stays_as_it_is() {
     let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
     let tabs: Vec<_> = (0..8).map(|_| w.open_as(Profile::Mine, "/me")).collect();
     tabs.iter().for_each(|id| w.hears(*id, &News::Asleep(true)));
-    // The longest asleep first. On a full computer that is not the order in which they were opened.
-    let tabs: Vec<_> =
-        w.news.borrow().iter().filter(|(_, news)| *news == News::Asleep(true)).map(|(id, _)| *id).collect();
     w.wait(Duration::from_millis(500));
     w.clear();
     w.pages.place(tabs[0], room.place());
@@ -1741,6 +1745,8 @@ fn with_memory_to_spare_every_tab_stays_as_it_is() {
     w.clear();
     w.pages.place(tabs[0], None);
     w.hears(tabs[0], &News::Asleep(true));
+    // The ones used longest ago go first, one after the other.
+    w.until("its program ended", || w.pages.weighs(tabs[1]).is_none());
     w.pages.place(tabs[1], room.place());
     w.hears(tabs[1], &News::Loading);
 }
@@ -1846,6 +1852,38 @@ fn a_sleeping_page_does_what_it_is_told_and_may_be_closed() {
     w.pages.close(shut);
     // Out of sight still, so they sleep again.
     w.until("their sleep", || [goes, again, looks].iter().all(|id| w.heard(*id, |n| *n == News::Asleep(true))));
+}
+
+/// The engine throws at each of these for a page that sleeps, and then nothing came of them.
+fn a_sleeping_page_wakes_for_what_cannot_wait_and_keeps_the_rest_for_later() {
+    let (data, w) = world();
+    w.pages.has_memory(crate::world::roomy);
+    w.pages.downloads_into(&data.path().join("down"));
+    let pages: Vec<_> = (0..5).map(|_| w.open_as(Profile::Mine, "/words")).collect();
+    let [afresh, saves, gives, later, stops] = pages[..] else { unreachable!() };
+    pages.iter().for_each(|id| w.hears(*id, &News::Asleep(true)));
+    w.wait(Duration::from_millis(500));
+    w.clear();
+    // Neither its size nor its sound is worth a program that runs, and nothing loads that could be stopped.
+    w.pages.zoom(later, 1.5);
+    w.pages.silence(later, true);
+    w.pages.stop(stops);
+    w.hears(later, &News::Sound { plays: false, silent: true });
+    w.wait(Duration::from_millis(500));
+    assert!(![later, stops].iter().any(|id| w.heard(*id, |n| *n == News::Asleep(false))), "they sleep on");
+    w.pages.afresh(afresh);
+    w.hears(afresh, &News::Loaded { ok: true });
+    w.pages.save(saves);
+    w.until("the file", || w.heard(saves, |n| matches!(n, News::Download { state: Download::Done, .. })));
+    w.pages.gives(gives);
+    w.hears(gives, &News::Gives(Given::Page));
+    for id in [afresh, saves, gives] {
+        assert!(w.heard(id, |n| *n == News::Asleep(false)), "it woke for that");
+    }
+    // Whoever comes back to it finds it as they said.
+    let room = Room::new(&w, [0.0, 0.0, 600.0, 450.0]);
+    w.pages.place(later, room.place());
+    w.until("its size", || w.js(&room, "innerWidth + ' ' + innerHeight") == "400 300");
 }
 
 /// The program that draws the page in this room.
@@ -2190,6 +2228,56 @@ fn a_tab_one_comes_back_to_goes_no_more() {
     w.wait(Duration::from_secs(12));
     assert!(w.pages.weighs(next).is_some(), "its program was ended");
     assert!(!w.heard(next, |n| matches!(n, News::Loading)), "it had to load again");
+}
+
+fn of_two_windows_covered_at_once_the_page_of_the_last_one_stays_told_first() {
+    covered_at_once(true, true);
+}
+
+fn of_two_windows_covered_at_once_the_page_of_the_last_one_stays_told_last() {
+    covered_at_once(false, true);
+}
+
+fn a_window_that_never_had_the_keyboard_is_not_the_last_one() {
+    covered_at_once(true, false);
+}
+
+/// The person went from one window to the other and back, and then something lies over both. Which of them hears that first
+/// says nothing. `first`: the one they were in last.
+/// `both`: they were in the other one too.
+fn covered_at_once(first: bool, both: bool) {
+    let (data, w) = world();
+    let other = World::new(data.path());
+    let (here, there) = (Room::new(&w, [0.0, 0.0, 700.0, 500.0]), Room::new(&other, [0.0, 0.0, 700.0, 500.0]));
+    let (last, left) = (w.open_as(Profile::Mine, "/me"), other.open_as(Profile::Mine, "/me"));
+    for (w, page, room) in [(&w, last, &here), (&other, left, &there)] {
+        w.pages.has_memory(crate::world::roomy);
+        w.pages.place(page, room.place());
+    }
+    w.wait(Duration::from_millis(500));
+    for it in [&other, &w].into_iter().skip(usize::from(!both)) {
+        it.pages.in_front(true);
+        it.pages.in_front(false);
+    }
+    let mut both = [&w, &other];
+    if !first {
+        both.reverse();
+    }
+    both.iter().for_each(|it| it.pages.covered(true));
+    other.hears(left, &News::Asleep(true));
+    w.hears(last, &News::Asleep(true));
+    both.iter().for_each(|it| it.pages.has_memory(crate::world::runs_out));
+    // One that was put away has no view any more.
+    w.until("one of them to go", || here.page().is_none() || there.page().is_none());
+    w.wait(Duration::from_secs(6));
+    let loads = |w: &World, page| {
+        w.clear();
+        w.pages.covered(false);
+        w.hears(page, &News::Asleep(false));
+        w.wait(Duration::from_millis(700));
+        w.heard(page, |n| matches!(n, News::Loading))
+    };
+    assert_eq!([loads(&w, last), loads(&other, left)], [false, true], "which of them had to load again");
 }
 
 /// A page and the windows it opened have one program. Its memory counted once for each of them.

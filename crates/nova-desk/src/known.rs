@@ -88,7 +88,8 @@ pub const KNOWN: [Known; 7] = [
         agent: "omp",
         label: "OMP",
         plan: "",
-        windows: r#"powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://omp.sh/install.ps1 | iex""#,
+        // Its installer leaves the bar of PowerShell on, and the download would wait for that.
+        windows: r#"powershell -NoProfile -ExecutionPolicy Bypass -Command "Set-Variable ProgressPreference SilentlyContinue; irm https://omp.sh/install.ps1 | iex""#,
         unix: "curl -fsSL https://omp.sh/install | sh",
         signs_in: "omp login",
         asks: Asks::ToSignIn,
@@ -134,6 +135,16 @@ pub fn says_who_in_a_talk(agent: &str) -> bool {
     ["antigravity", "devin"].contains(&agent)
 }
 
+/// Its own program says that nobody is signed in, without a talk.
+pub fn says_nobody(agent: &str) -> bool {
+    ["antigravity", "grok"].contains(&agent)
+}
+
+/// Where else its one sign-in counts, by what its maker says: who changes it here changes it there.
+pub fn reaches(agent: &str) -> Option<&'static str> {
+    (agent == "antigravity").then_some("in the Antigravity app")
+}
+
 /// Its installer signs in by itself, so what Nova would type there goes into its questions.
 pub fn signs_in_itself(agent: &str) -> bool {
     known(agent).is_some_and(|it| it.asks == Asks::Always)
@@ -146,6 +157,11 @@ pub fn asks(agent: &str, here: bool) -> bool {
 
 pub fn known(agent: &str) -> Option<&'static Known> {
     KNOWN.iter().find(|k| k.agent == agent)
+}
+
+/// As people call it, also while no computer has it.
+pub fn label(agent: &str) -> Option<&'static str> {
+    known(agent).map(|it| it.label).or_else(|| (agent == "opencode").then_some("OpenCode"))
 }
 
 /// Where one gets an agent that no installer of its maker brings everywhere: OpenCode has none for Windows.
@@ -262,6 +278,23 @@ mod tests {
             let there = |it: &str| format!("/home/mira/.local/bin/{it}");
             assert_eq!(all(&info), (there(sign_in), Some(there(update)), sign_out.map(there)));
         }
+    }
+
+    /// Windows PowerShell draws a bar for each piece that comes, and the download waits for that. The installers of the others
+    /// switch it off themselves. That of OMP does not, and it brings the most.
+    #[cfg(windows)]
+    #[test]
+    fn omp_comes_without_the_bar_that_holds_up_its_download() {
+        let place = tempfile::tempdir().unwrap();
+        let script = place.path().join("install.ps1");
+        // It loads in a function, as that of OMP does.
+        std::fs::write(&script, "function Loads { \"the bar: $ProgressPreference\" }\nLoads\n").unwrap();
+        let line = known("omp").unwrap().windows;
+        let line = line.replace("irm https://omp.sh/install.ps1", &format!("Get-Content -Raw '{}'", script.display()));
+        // Nova types it into a PowerShell, which reads it first.
+        let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &line]).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(said.contains("the bar: SilentlyContinue"), "{line}: {said} {}", String::from_utf8_lossy(&out.stderr));
     }
 
     /// The terminal in which it runs is folded, and what Nova types next is the sign-in.

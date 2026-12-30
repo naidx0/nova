@@ -17,6 +17,7 @@ use crate::areas::Area;
 use crate::float::Under;
 use crate::news::News;
 use crate::nova::Nova;
+use crate::once::once;
 use crate::press::{hand, open, press, soon, taken};
 use crate::start::Icon;
 use crate::{clock, float, glide, marks, moving, pages, reach, rooms, rove, top};
@@ -120,7 +121,7 @@ fn tall(nova: &Nova) -> (u32, f32) {
 
 /// The same where it has its name.
 fn wide_row(nova: &Nova) -> u32 {
-    [36, 52, 70][nova.desk.lines() as usize]
+    [36, 56, 76][nova.desk.lines() as usize]
 }
 
 /// A press in it leads somewhere: that is in front now, so it goes.
@@ -386,7 +387,7 @@ fn visible(doc: &mut Document, host: NodeId, nova: &Nova, lines: &[Line]) -> Nod
         }
         (hash.finish(), u64::from(height))
     });
-    doc.sync_items(list, ItemSelection::Widget, keys, |i, _| match lines[i] {
+    doc.sync_items(list, ItemSelection::Widget, once(keys), |i, _| match lines[i] {
         Line::One(_) | Line::In(_) => height as f32 + gap,
         _ => 40.0,
     });
@@ -427,7 +428,7 @@ fn long(doc: &mut Document, host: NodeId, nova: &Nova, all: &[ThingId]) -> NodeI
         id.hash(&mut hash);
         (hash.finish(), u64::from(height))
     });
-    doc.sync_items(list, ItemSelection::Widget, keys, |_, _| height as f32 + 2.0);
+    doc.sync_items(list, ItemSelection::Widget, once(keys), |_, _| height as f32 + 2.0);
     doc.set_item_overscan(list, 2);
     let naming =
         nova.see::<Mine>().naming.as_ref().and_then(|name| all.iter().position(|id| *name == Named::Session(*id)));
@@ -606,8 +607,9 @@ fn line_of(nova: &Nova, id: ThingId) -> String {
 /// How a row looked when it was drawn last, and whether it turned from work to that.
 struct Was((&'static str, bool));
 
-/// A session: what it is about, and at the end how it stands, in one word or a time. Under it, for who wants more
-/// lines, the folder that its agent works in and the computer, and under that what it does.
+/// A session: at the left how it stands, then what it is about, and at the end the time. With two lines the project and the
+/// computer stand under it. With three the project stands over it, with a word at its end when the person has to come, and
+/// under it the computer and the time.
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -> NodeId {
     let Some(entry) = nova.desk.entry(id) else { return at };
     let (lines, settled) = (nova.desk.lines(), place == Place::Settled);
@@ -625,6 +627,12 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
             .and_then(|it| nova.desk.thing(it))
             .is_some_and(|it| matches!(it.kind, Kind::Thread { .. }) && !it.inside)
     };
+    // What stands over its name with three lines is what one hears with any.
+    let calls = match sign {
+        Sign::NeedsYou => Some("Asks you"),
+        Sign::Stopped => Some("Failed"),
+        _ => None,
+    };
     // First whether it is in that tab at all: each line once looked through every tab.
     let main = || {
         nova.desk.tab().is_some_and(|t| t.views().contains(&View::Thing(id)))
@@ -641,7 +649,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let wants = waits.map_or(does, |it| if it.wants.is_empty() { it.text } else { it.wants });
     let wants = nova_model::first_line(wants).trim();
     let wants = Some(wants).filter(|it| turn && !it.is_empty() && ![state, stands, entry.name].contains(it));
-    let stands = if turn { "" } else { stands };
+    let stands = if turn || sign == Sign::Waits { "" } else { stands };
     let stays = if pinned { "Pinned" } else { "" };
     // In the order it is read, and what the line leaves out.
     let helpers = nova.desk.who_helps(id);
@@ -653,10 +661,13 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     // With nothing before it the computer begins its line.
     let alone = wants.is_none() && project.is_none() && !counts;
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
-    let before = marks::listed(&[entry.name, state, waits.map_or("", |it| it.short), does]);
+    let before = marks::listed(&[entry.name, calls.unwrap_or(state), waits.map_or("", |it| it.short), does]);
     let behind = marks::listed(&[&helpers, entry.project, entry.on, stays, &with]);
+    // Among the settled when it was put away, or their order would look like none.
+    let away_since = nova.desk.thing(id).filter(|_| settled).map(|it| it.put_away());
+    let rests = away_since.unwrap_or(entry.touched);
     // The same as the row: how long it works, when its computer was seen last, or when something came.
-    let (then, since) = (entry.since.or(entry.seen).unwrap_or(entry.touched), entry.since.is_some());
+    let (then, since) = (entry.since.or(entry.seen).unwrap_or(rests), entry.since.is_some());
     let away = entry.seen.is_some();
     let key = if place == Place::Group { format!("in-{id}") } else { format!("side-{id}") };
     // It can be in two places, and its name is written in one of them.
@@ -673,10 +684,20 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
         words::SETTLE
     };
     let pin = if pinned { "Unpin" } else { "Pin" };
-    let says = if does.is_empty() { state } else { does };
     let (of, called, held) = (key.clone(), entry.name.to_string(), !settled && !naming);
     let (begins, ends) = nova.desk.name_and_end(id, entry.name);
     let (mut whole, mut part, mut button) = (None, None, NodeId::default());
+    // The time alone, or since when it is that it waits for. How it stands says the sign at the left.
+    let end = |doc: &mut Document, at: NodeId| {
+        ui!(retain doc, at =>
+            <span class="end" class:digits={stands.is_empty()}>
+                if sign == Sign::Limit && entry.until.is_some() { {|doc: &mut Document, at| pages::End::of(&entry).draw(doc, at)} }
+                else if !stands.is_empty() { {stands} }
+                else if let Some(since) = entry.since { {|doc: &mut Document, at| clock::short(doc, at, since)} }
+                else { {|doc: &mut Document, at| clock::brief(doc, at, rests)} }
+            </span>
+        )
+    };
     let row = ui!(retain doc, at =>
         <div class={format!("session {light}")} class:on={here} class:naming-it={naming}
             on:pointerenter={move |doc: &mut Document, _: &mut Event| {
@@ -712,22 +733,23 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                     <span ref={&mut whole} retain={if busy { stencil_ui::Retention::FRAGMENT } else { stencil_ui::Retention::NONE }} class="name letters">{nova.desk.letters(id)}</span>
                     if let Some(it) = picture.filter(|_| !busy) { <span class="end">{|doc: &mut Document, at| marks::picture(doc, at, it)}</span> }
                 } else {
+                if let Some(it) = picture { <span class="stands">{|doc: &mut Document, at| marks::picture(doc, at, it)}</span> }
+                else if !settled { <span class="stands"><i:rests class="idle"/></span> }
+                if lines == Lines::Three {
+                    <span class="works-in">
+                        <span class="grows fades">{project.unwrap_or_default()}</span>
+                        if let Some(calls) = calls { <span class="comes-for">{calls}</span> }
+                    </span>
+                }
                 <span class="first">
                     if naming { {|doc: &mut Document, at| change::field(doc, at, Named::Session(id), entry.name)} }
                     else {
                         <span ref={&mut whole} retain={if busy { stencil_ui::Retention::FRAGMENT } else { stencil_ui::Retention::NONE }} class="name grows fades" class:from-right={marks::from_right(entry.name)} class:parted={!ends.is_empty()}>if ends.is_empty() { {entry.name} } else { <span ref={&mut part} class="name-begins">{begins}</span><span class="name-ends">{ends}</span> }</span>
                         if !with.is_empty() { <i:{Icon::Users} class="shared-with"/> }
-                        <span class="end" class:digits={!turn && stands.is_empty()}>
-                            if let Some(it) = picture { {|doc: &mut Document, at| marks::picture(doc, at, it)} }
-                            if sign == Sign::Limit && entry.until.is_some() { {|doc: &mut Document, at| pages::End::of(&entry).draw(doc, at)} }
-                            else if turn {}
-                            else if !stands.is_empty() { {stands} }
-                            else if let Some(since) = entry.since { {|doc: &mut Document, at| clock::short(doc, at, since)} }
-                            else { {|doc: &mut Document, at| clock::brief(doc, at, entry.touched)} }
-                        </span>
+                        if lines != Lines::Three { {|doc: &mut Document, at| end(doc, at)} }
                     }
                 </span>
-                if lines != Lines::One {
+                if lines == Lines::Two {
                     <span class="works-in">
                         if !alone { <span class="grows where-it-works">
                             if let Some(wants) = wants { <span class="wants fades">{wants}</span> }
@@ -737,7 +759,13 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                         <span class="far" class:alone={alone}><i:{marks::computer(entry.made)}/>{&entry.nick}</span>
                     </span>
                 }
-                if lines == Lines::Three { <span class="does fades">if let Some(seen) = entry.seen { {|doc: &mut Document, at| marks::away(doc, at, seen)} } else if wants.is_some() { {project.unwrap_or_default()} } else { {says} }</span> }
+                if lines == Lines::Three {
+                    <span class="works-in at-foot">
+                        <span class="far alone"><i:{marks::computer(entry.made)}/>{&entry.nick}</span>
+                        <span class="grows"></span>
+                        {|doc: &mut Document, at| end(doc, at)}
+                    </span>
+                }
                 }
             </button>
             if pages::listens(nova, Some(id)) { {|doc: &mut Document, at| pages::live(doc, at, nova, Some(id))} }

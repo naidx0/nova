@@ -15,20 +15,20 @@
 .md:not(.plain-md) th:is([aria-sort="ascending"], [aria-sort="descending"])::after { background: var(--words); opacity: 1; }
 .md:not(.plain-md) th[aria-sort="ascending"]::after { transform: scaleY(-1); }
 
-.md:not(.plain-md) .graph { margin: 0 0 20px; color: var(--words3); font: var(--second); cursor: default; }
+.md:not(.plain-md) .graph { margin: 0 0 var(--part-under); color: var(--words3); font: var(--second); cursor: default; }
 .graph:focus-visible { outline-offset: 6px; border-radius: var(--r-strip); }
 .graph-head { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 10px; }
 .md:not(.plain-md) .graph-head p { margin: 0; }
 .graph .graph-title { flex: 1; color: var(--words); font: var(--name); }
 .graph b { font: inherit; color: var(--words); }
 /* Values upwards. What a larger one pushes down goes on from where it was. */
-.graph-field { position: relative; height: 176px; margin-left: var(--side); border-radius: var(--r-row); background: var(--kind); }
+.graph-field { position: relative; height: var(--field-high); margin-left: var(--side); border-radius: var(--line-corner); background: var(--kind); }
 .graph-side { position: absolute; right: calc(100% + 10px); transform: translateY(50%); white-space: nowrap; }
 .graph-slot { position: absolute; top: 0; bottom: 0; width: var(--slot); display: flex; justify-content: center; gap: 2px; padding: 0 calc(var(--slot) * 0.12); border-radius: var(--r-row); }
 .graph-slot.lit { background: var(--under); }
 .graph-bar, .graph-dot { bottom: var(--at); animation: graph-lower var(--row) var(--lands) backwards; }
-.graph-bar { position: relative; align-self: flex-end; flex: 0 1 24px; height: var(--high); border-radius: 4px 4px 0 0; background: var(--grey); }
-.graph-bar.below { border-radius: 0 0 4px 4px; }
+.graph-bar { position: relative; align-self: flex-end; flex: 0 1 var(--bar-wide); height: var(--high); border-radius: var(--bar-corner) var(--bar-corner) 0 0; background: var(--grey); }
+.graph-bar.below { border-radius: 0 0 var(--bar-corner) var(--bar-corner); }
 .graph-bar.below span { top: calc(100% + 3px); bottom: auto; }
 .graph-dot { position: absolute; z-index: 1; left: 50%; width: 8px; height: 8px; margin: 0 0 -4px -4px; border-radius: 50%; background: var(--grey); opacity: 0; }
 .graph-dot.lone, .lit .graph-dot { opacity: 1; }
@@ -37,7 +37,7 @@
 .lit .graph-bar span { color: var(--words); }
 @keyframes graph-lower { from { bottom: var(--at-was); height: var(--high-was); } }
 .graph-field svg { position: absolute; inset: 0; pointer-events: none; width: 100%; height: 100%; overflow: visible; }
-.graph-field path { fill: none; stroke: var(--grey); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.graph-field path { fill: none; stroke: var(--grey); stroke-width: var(--curve); stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .graph-names { position: relative; height: 18px; margin: 6px 0 0 var(--side); }
 .graph-names span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .graph-says { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 12px; }
@@ -50,7 +50,7 @@
 .graph-key { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--grey); }
 .graph-key.graph-dash { height: 2px; border-radius: 1px; }
 /* Names below each other. */
-.graph-row { display: flex; align-items: center; min-height: 30px; margin: 0 -10px; padding: 0 10px; border-radius: var(--r-strip); }
+.graph-row { display: flex; align-items: center; min-height: var(--row-high); margin: 0 -10px; padding: 0 10px; border-radius: var(--r-strip); }
 .graph-row.lit { background: var(--under); }
 .graph-row > .fades { flex: none; width: min(34%, 200px); margin-right: 0; color: var(--now); font: var(--interface); }
 .graph-bars { flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 5px 0 5px 8px; }
@@ -69,8 +69,8 @@
 .graph-parts .graph-row > :last-child { width: 40px; text-align: right; }
 
 /* Offers beside each other. What is said of one stands on the same line as what is said of the next. */
-.md:not(.plain-md) .md-cards { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 10px; margin: 0 0 20px; }
-.md:not(.plain-md) .md-card { padding: 14px 16px; border-radius: var(--r-pane); background: var(--kind); box-shadow: none; overflow-wrap: anywhere; }
+.md:not(.plain-md) .md-cards { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: var(--part-gap); margin: 0 0 var(--part-under); }
+.md:not(.plain-md) .md-card { padding: var(--part-pad); border-radius: var(--part-corner); background: var(--kind); box-shadow: none; overflow-wrap: anywhere; }
 .md:not(.plain-md) .md-card-head { margin: 0 0 8px; color: var(--words); font: var(--asked); }
 .md:not(.plain-md) .md-card ul { margin: 0; padding: 0; list-style: none; }
 .md:not(.plain-md) .md-card li { padding: 0; color: var(--menu); }
@@ -79,15 +79,15 @@
 .md:not(.plain-md) .md-card > :last-child, .md:not(.plain-md) .md-card li:last-child { margin-bottom: 0; }
 
 /* Numbers, steps, colours: one family with the cards. One thing in each is strong, the rest is quiet. */
-.md:not(.plain-md) .part { margin: 0 0 20px; color: var(--words3); font: var(--second); cursor: default; }
+.md:not(.plain-md) .part { margin: 0 0 var(--part-under); color: var(--words3); font: var(--second); cursor: default; }
 .md:not(.plain-md) .part .part-title { margin: 0 0 10px; color: var(--words); font: var(--name); }
 .part b { font: var(--name); color: var(--words); }
-.part-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 10px; }
-.part-number { display: flex; flex-direction: column; min-width: 0; padding: 14px 16px 12px; border-radius: var(--r-pane); background: var(--kind); }
+.part-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: var(--part-gap); }
+.part-number { display: flex; flex-direction: column; min-width: 0; padding: var(--part-pad); border-radius: var(--part-corner); background: var(--kind); }
 .part-number b { margin: 4px 0 2px; font: var(--hello); }
 .part-number .part-note { min-height: 16px; margin-bottom: 10px; color: var(--words2); overflow-wrap: anywhere; }
-.part-number svg { width: 100%; height: 28px; margin-top: auto; overflow: visible; }
-.part-number path { fill: none; stroke: var(--gauge); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.part-number svg { width: 100%; height: var(--curve-high); margin-top: auto; overflow: visible; }
+.part-number path { fill: none; stroke: var(--gauge); stroke-width: var(--curve); stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .md:not(.plain-md) .part-steps { margin: 0; padding: 8px 16px; border-radius: var(--r-pane); background: var(--kind); list-style: none; }
 .md:not(.plain-md) .part-step { display: flex; align-items: flex-start; gap: 12px; margin: 0; padding: 8px 0; color: var(--words2); font: var(--interface); }
 .part-sign { flex: none; display: grid; place-items: center; width: 16px; height: 18px; color: var(--words3); }

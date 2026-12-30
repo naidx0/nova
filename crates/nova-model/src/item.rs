@@ -1,3 +1,4 @@
+use crate::rooms::{Chosen, moves};
 use crate::{
     AskId, Did, ItemId, Ms, Needs, Pick, Rev, RunId, ThingId, Would,
     rooms::{Person, Shared},
@@ -27,7 +28,7 @@ pub struct Item {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Body {
-    Said(Said),
+    Said(#[serde(with = "caller")] Said),
     /// What the agent says, as Markdown.
     Words {
         text: String,
@@ -70,6 +71,38 @@ pub struct Said {
     /// Nova passes over this and says that the agent read it, which is so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub left_out: bool,
+    /// Who and what one took from the list of a room: so it comes back into the box, and so it is sent again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chosen: Vec<Chosen>,
+}
+
+/// An older Nova knows nobody who is a program. It reads an agent that is nowhere, so it never takes these words for those
+/// of the person, and passes over the name beside it.
+mod caller {
+    use super::{Said, ThingId, Who};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Written {
+        #[serde(flatten)]
+        said: Said,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caller: Option<crate::Caller>,
+    }
+
+    pub fn serialize<S: Serializer>(said: &Said, to: S) -> Result<S::Ok, S::Error> {
+        let Who::Caller(by) = &said.by else { return said.serialize(to) };
+        let caller = Some(by.clone());
+        Written { said: Said { by: Who::Agent(ThingId(by.id.0)), ..said.clone() }, caller }.serialize(to)
+    }
+
+    pub fn deserialize<'a, D: Deserializer<'a>>(from: D) -> Result<Said, D::Error> {
+        let Written { mut said, caller } = Written::deserialize(from)?;
+        if let Some(by) = caller {
+            said.by = Who::Caller(by);
+        }
+        Ok(said)
+    }
 }
 
 /// What came of a message to another agent.
@@ -94,11 +127,24 @@ pub const TAKES_OVER: &str =
     "Go on with this task from where it stands now. What is done stays done, so look at it and do not begin anew.";
 
 impl Said {
+    /// Its words become others, and whom one chose in them goes along.
+    pub fn becomes(&mut self, text: String) {
+        moves(&mut self.chosen, &self.text, &text, None);
+        self.text = text;
+    }
+
     /// Nobody said that: with `Act::Switch` this one takes over what was at work in its own thread.
     pub fn takes_over(&self, thing: ThingId) -> bool {
         self.by == Who::Agent(thing) && self.text == TAKES_OVER
     }
 }
+
+/// A note in the talk of an agent whose program made its memory shorter by itself.
+pub const SHORTENED: &str = "The agent has shortened its memory. Of what stands above it knows only a summary now.";
+
+/// The engine adds it to the answers of helpers that worked in copies. It is for the agent, and none of them said it.
+pub const IN_COPIES: &str =
+    "What they changed lies in their copies. The tool say with take: true, to: all brings all of it into the project.";
 
 /// The note in a talk when the program of its agent could not give a message back. The message stays as it was, and comes
 /// again right with this, so that whoever wanted it back knows which one it is.
@@ -120,6 +166,10 @@ pub enum Who {
     Person(Person),
     /// Another thread's agent.
     Agent(ThingId),
+    /// Another program on this computer, through its own door. It is not the person, whatever it says. How it is written
+    /// stands in `caller`.
+    #[serde(skip)]
+    Caller(crate::Caller),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +191,8 @@ pub enum Sent {
 pub const NEW_FILE: &str = "new file";
 /// The `result` of a command that was to end and runs on, because nobody can say for sure which process it is.
 pub const NOT_ENDED: &str = "Could not stop it";
+/// The driver lost sight of a background command. This says nothing about its exit.
+pub const COMMAND_UNSEEN: &str = "Nova cannot see whether your command still runs.";
 /// The `result` of a call of Codex for another program: what macOS wants, and for whom.
 pub const NOT_LET: &str = "macOS has not allowed it yet. In System Settings, Privacy & Security, turn on ChatGPT Computer Use \
 under Accessibility and under Screen Recording.";
@@ -169,15 +221,21 @@ pub struct Call {
     /// also after that turn, until it has ended.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
+    /// A command exit that the driver needs Nova to tell the session about.
+    #[serde(skip)]
+    pub report_exit: Option<i64>,
+    /// No longer listed as running, but a final exit code may still arrive.
+    #[serde(skip)]
+    pub exit_unknown: bool,
     /// The session of the helper that this call started, once it has said or done something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper: Option<ThingId>,
     /// What its program calls the kind of helper that it started: "Explore". Nothing for the ordinary one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub kind: String,
-    /// Where it was done, when its program says so: the folder of a command, or the first file that it changed. Only the
-    /// engine hears it: it is not written down.
-    #[serde(skip)]
+    /// Where it was done, when its program says so: the folder of a command, or the first file that it changed. Written down
+    /// is only the first: two commands in two folders are not the same.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub at: String,
     /// What it saw outside of Nova: a picture file on the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -536,4 +594,37 @@ pub struct Spent {
     pub dollars: Option<f64>,
     /// Memory in use and its limit, in tokens.
     pub memory: Option<(u64, u64)>,
+}
+
+#[cfg(test)]
+mod caller_tests {
+    use super::*;
+
+    #[test]
+    fn words_of_a_program_are_an_agents_to_an_older_nova_and_never_the_persons() {
+        let id = crate::CallerId::new();
+        let by = Who::Caller(crate::Caller { id, name: "Editor".into() });
+        let said = Said {
+            by,
+            text: "say x".into(),
+            files: vec![],
+            pick: None,
+            sent: Sent::Waiting,
+            answers: vec![],
+            left_out: false,
+            chosen: vec![],
+        };
+        let body = Body::Said(said.clone());
+        let written = serde_json::to_value(&body).unwrap();
+        assert_eq!(serde_json::from_value::<Body>(written.clone()).unwrap(), body);
+        // The older one reads what it knows, which is this without the name.
+        let older: Said = serde_json::from_value(written["said"].clone()).unwrap();
+        assert_eq!(older, Said { by: Who::Agent(ThingId(id.0)), ..said.clone() });
+        // All others stay as they were.
+        let mine = Said { by: Who::Me, ..said };
+        assert_eq!(
+            serde_json::to_value(Body::Said(mine.clone())).unwrap()["said"],
+            serde_json::to_value(mine).unwrap()
+        );
+    }
 }

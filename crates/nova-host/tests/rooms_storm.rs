@@ -108,9 +108,10 @@ fn act_kind(act: &Act) -> usize {
         Act::Browses { .. } => 63,
         Act::Waiting { .. } => 65,
         Act::AgentMay { .. } => 64,
+        Act::Door(_) => 66,
     }
 }
-const ACTS: usize = 66;
+const ACTS: usize = 67;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -124,13 +125,21 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         4 => Act::Rename { id: thing, name: text() },
         5 => Act::Move { id: thing, workspace },
         6 => Act::Went { id: thing, url: "https://example.com".into(), title: text() },
-        7 => Act::Settle { id: thing, settled: true },
+        7 => Act::Settle { id: thing, settled: true, at: None },
         8 => Act::Delete { id: thing },
         9 => Act::Seen { id: thing },
         10 => {
             let files = if luck.to(2) == 0 { vec![] } else { vec!["/etc/hosts".into()] };
             let how = if luck.to(2) == 0 { How::Now } else { How::Next };
-            Act::Say { thing, item: ItemId::new(), text: format!("@agent\n{}", text()), files, pick: None, how }
+            Act::Say {
+                thing,
+                item: ItemId::new(),
+                text: format!("@agent\n{}", text()),
+                files,
+                pick: None,
+                how,
+                chosen: vec![],
+            }
         }
         11 => Act::TakeBack { item: ItemId(id) },
         65 => Act::Waiting {
@@ -219,6 +228,12 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         41 => Act::Pin { id: thing, pinned: true },
         44 => Act::Rights(Rights::Reads),
         56 => Act::Clear,
+        66 => Act::Door(match luck.to(4) {
+            0 => DoDoor::Open(true),
+            1 => DoDoor::Let { id: CallerId(id), may: Rights::All },
+            2 => DoDoor::May { id: CallerId(id), may: Rights::All },
+            _ => DoDoor::End { id: CallerId(id) },
+        }),
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },
@@ -644,7 +659,7 @@ async fn the_time_that_a_no_takes_does_not_say_whether_something_is_there() {
     owner.does(Act::Make { id: other, workspace: house.space, kind: Kind::Room, name: None }).await;
     let item = ItemId::new();
     let text = "x".repeat(900 << 10);
-    owner.does(Act::Say { thing: other, item, text, files: vec![], pick: None, how: How::Next }).await;
+    owner.does(Act::Say { thing: other, item, text, files: vec![], pick: None, how: How::Next, chosen: vec![] }).await;
     let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
     let mut times = [vec![], vec![]];
     for n in 0..1_000 {

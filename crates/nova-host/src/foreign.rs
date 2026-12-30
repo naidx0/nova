@@ -73,6 +73,7 @@ pub fn hears(w: &mut Write, thing: ThingId, by: &Who, text: &str) -> Result<()> 
         }
         Who::Person(by) => comes(w, thing, &by.name),
         Who::Agent(by) => sees(w, thing, *by),
+        Who::Caller(by) => comes(w, thing, &by.name),
     }
 }
 
@@ -113,11 +114,16 @@ pub fn did(w: &mut Write, thing: ThingId, call: &Call) -> Result<()> {
     )
 }
 
+/// The name of a tool of Nova, as the programs write it: "nova ask", "mcp_nova_ask", "ask (nova MCP Server)".
+pub fn of_nova(name: &str) -> Option<&str> {
+    let begins = ["nova ", "mcp_nova_"].iter().find_map(|it| name.strip_prefix(it));
+    begins.or_else(|| name.strip_suffix(" (nova MCP Server)"))
+}
+
 /// Whether a tool of this name is one of a server that its own program knows. Nova's servers note it themselves.
 /// One without a name could be anything.
 fn is_strange(name: &str) -> bool {
-    let of_nova = || ["nova ", "mcp_nova_"].iter().find_map(|it| name.strip_prefix(it));
-    let tool = of_nova().or_else(|| name.strip_suffix(" (nova MCP Server)"));
+    let tool = of_nova(name);
     // Devin says so when it looks what there is.
     let own = tool.is_some_and(crate::tools::is_own) || name.ends_with(" for nova");
     let served = name.is_empty() || name.contains(' ') || name.starts_with("mcp_");

@@ -21,7 +21,10 @@ use crate::line::{Job, Jobs, Shared};
 use crate::rests::{self, Free, Memory, Slept};
 use crate::signs::Signing;
 use crate::starts::{self, How};
-use crate::{Answer, Ask, Download, End, Holder, News, PageId, Place, Profile, Stands, Start, Turn, Uuid, program};
+use crate::{
+    Answer, Ask, Download, End, Holder, News, OUT_OF_SIGHT, PageId, Place, Profile, SMALL_OUT_OF_SIGHT, Stands, Start,
+    Told, Turn, Uuid, program,
+};
 
 pub type Done = Box<dyn FnOnce(Answer)>;
 
@@ -259,9 +262,10 @@ impl Pages {
         self.0.memory.set(says);
     }
 
-    /// How this page stands in the window, which decides for how long it stays loaded.
-    pub fn stands(&self, id: PageId, how: Stands) {
+    /// How this page stands in the window and in which tab, which decides for how long it stays loaded.
+    pub fn stands(&self, id: PageId, how: Stands, tab: Option<u64>) {
         if let Some(page) = self.0.page(id) {
+            page.tab.set(tab);
             page.pinned.set(how == Stands::Pinned);
             let since = page.aside.get().unwrap_or_else(Instant::now);
             page.aside.set((how == Stands::Aside).then_some(since));
@@ -285,6 +289,14 @@ impl Pages {
         safely(|| {
             pages.iter().filter(|page| page.placed()).for_each(|page| if on { page.rest() } else { page.wake() })
         });
+    }
+
+    /// Whether the person works in this window: it came in front, or lost the keyboard. What stands in it was used until then.
+    /// Windows can be covered all at once, and that says nothing of which one was the last.
+    pub fn in_front(&self, on: bool) {
+        if self.0.front.replace(on) != on {
+            self.0.pages.borrow().iter().filter(|page| page.placed()).for_each(|page| page.is_used());
+        }
     }
 
     /// Whether it could go into another window now, see `hands`.
@@ -352,9 +364,9 @@ impl Pages {
         self.0.line_to(site);
         #[cfg(target_os = "macos")]
         {
-            // All pages of the person share their lines, so any will do that is awake: the engine throws for one that sleeps.
-            let awake = |page: &&Rc<Page>| page.profile == Profile::Mine && page.asleep.get().is_none();
-            safely(|| self.0.pages.borrow().iter().filter(awake).any(|page| page.near(site)));
+            // All pages of the person share their lines, so any will do that is awake.
+            let its = |page: &&Rc<Page>| page.profile == Profile::Mine;
+            safely(|| self.0.pages.borrow().iter().filter(its).any(|page| page.near(site)));
         }
     }
 
@@ -412,6 +424,16 @@ impl Pages {
     /// What plays in it goes on and is not heard.
     pub fn silence(&self, id: PageId, on: bool) {
         self.with(id, |page| page.silence(on));
+    }
+
+    /// Tells a small page of an answer how Nova looks now, what its file says, or more of itself. `n` comes back as
+    /// `Shut::did`. No other page ever hears anything by this.
+    pub fn tells(&self, id: PageId, told: &Told, n: u64) {
+        self.with(id, |page| {
+            if page.is_small() {
+                page.runs_around(&told.as_script(n));
+            }
+        });
     }
 
     /// 1.0 is the page's own size.
@@ -981,6 +1003,8 @@ pub struct Page {
     /// When the person had it in front of them last, or it was opened, and whether they ever had.
     used_by_hand: Cell<(Instant, bool)>,
     pinned: Cell<bool>,
+    /// The tab of its window in which it stands.
+    tab: Cell<Option<u64>>,
     /// Since when the talk beside which it stands is out of sight.
     aside: Cell<Option<Instant>>,
     /// Something was typed into this document, or into the one that sent it. Loading it again would lose that, or
@@ -1039,6 +1063,7 @@ impl Page {
             asleep: Default::default(),
             used_by_hand: Cell::new((Instant::now(), false)),
             pinned: Default::default(),
+            tab: Default::default(),
             aside: Default::default(),
             typed: Default::default(),
             given: Default::default(),
@@ -1070,6 +1095,15 @@ impl Page {
         if let Some(inner) = self.up.upgrade() {
             inner.tell(self.id, news);
         }
+    }
+
+    /// It is a page that an agent wrote into its answer.
+    pub fn is_small(&self) -> bool {
+        self.address.borrow().as_deref().is_some_and(crate::shut::is_shut)
+    }
+
+    pub fn out_of_sight(&self) -> (i32, i32) {
+        if self.is_small() { SMALL_OUT_OF_SIGHT } else { OUT_OF_SIGHT }
     }
 
     pub fn placed(&self) -> bool {
@@ -1127,7 +1161,9 @@ impl Page {
             board.whose = whose;
             board.clean(&address)
         });
-        let known = self.address.replace(Some(address.clone())).as_ref() == Some(&address);
+        // Windows has no word for an address as long as that of a small page. It goes nowhere else, so it stays one.
+        let known = address.is_empty() && self.is_small()
+            || self.address.replace(Some(address.clone())).as_ref() == Some(&address);
         self.shuts_the_maker();
         // The engine of a Mac says it also when it is the same one.
         if cfg!(windows) || !known || self.shared.board().loading {
@@ -1418,7 +1454,13 @@ impl Page {
         let asleep = self.asleep.get().map(|at| now.saturating_duration_since(at)).unwrap_or_default();
         let share = programs.iter().filter(|it| Some(**it) == self.program()).count() as u64;
         Slept {
-            used: if self.placed() { now } else { self.used_by_hand.get().0 },
+            used: if self.placed() && (self.in_sight() || self.up.upgrade().is_some_and(|inner| inner.front.get())) {
+                now
+            } else {
+                self.used_by_hand.get().0
+            },
+            // Each window counts its tabs for itself.
+            tab: self.tab.get().map(|tab| (self.up.0.borrow().as_ptr() as usize, tab)),
             weighs: rests::weight(self.weighs(), asleep).map(|it| it / share.max(1)),
             stays: self.pinned.get() || self.placed(),
             aside: self.aside.get(),

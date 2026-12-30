@@ -2,12 +2,13 @@
 //! for them is left out here, before there are any bytes: no name, no count, no place where something was.
 
 use super::*;
+use crate::accounts::plain;
 use nova_link::Stream;
 use nova_model::{
     Body, HostId, Person, PersonId, Who, Work, Workspace,
     rooms::{DoRoom, See, SharedIs},
 };
-use rooms::Grant;
+use rooms::{ANOTHER, Grant};
 use std::{
     io,
     sync::atomic::{AtomicBool, Ordering},
@@ -31,6 +32,8 @@ pub struct Guest {
     named: HashSet<ThingId>,
     /// They go by themselves, so there is time for a last answer.
     leaves: bool,
+    /// What they can call behind `@`.
+    there: rooms::There,
     /// The terminals that are in the room for them.
     terminals: Vec<ThingId>,
     /// Those that were, until their window knows that they are not, and until the terminal does.
@@ -93,16 +96,17 @@ fn names(w: &Write, grant: &Grant) -> nova_store::Result<HashSet<ThingId>> {
 
 /// Lets a guest in, when the invitation is good.
 pub fn enter(host: &Arc<Host>, id: PersonId, shut: Shut) -> Option<Guest> {
-    let ((grant, owner), named, terminals) = host
+    let ((grant, owner), named, terminals, there) = host
         .write(Keep::Disk, |w| {
             let came = rooms::enters(w, id)?;
             let Some((grant, owner)) = came else { return Ok(None) };
             let terminals = rooms::terminals(w, &grant)?;
             let named = names(w, &grant)?;
-            Ok(Some(((grant, owner), named, terminals)))
+            let there = rooms::there(w, &grant)?;
+            Ok(Some(((grant, owner), named, terminals, there)))
         })
         .ok()??;
-    Some(Guest { id, grant, owner, named, leaves: false, terminals, gone: vec![], closed: vec![], rev: 0, shut })
+    Some(Guest { id, grant, owner, named, leaves: false, there, terminals, gone: vec![], closed: vec![], rev: 0, shut })
 }
 
 /// The few requests that may enter the usual handlers. Answer the others here.
@@ -150,10 +154,16 @@ pub fn look_again(core: &mut Core) {
         let Some(guest) = &mut window.guest else { continue };
         let now = store.write(Keep::Soon, |w| {
             let Some(grant) = rooms::grant(w, guest.id)? else { return Ok(None) };
-            Ok(Some((grant.owner(w)?, names(w, &grant)?, rooms::terminals(w, &grant)?, grant)))
+            Ok(Some((
+                grant.owner(w)?,
+                names(w, &grant)?,
+                rooms::terminals(w, &grant)?,
+                rooms::there(w, &grant)?,
+                grant,
+            )))
         });
         match now {
-            Ok((Some((owner, named, terminals, grant)), _)) => {
+            Ok((Some((owner, named, terminals, there, grant)), _)) => {
                 for id in guest.grant.sessions().filter(|id| grant.cutoff(*id).is_none()) {
                     window.open.remove(&id);
                     guest.gone.push(id);
@@ -161,7 +171,7 @@ pub fn look_again(core: &mut Core) {
                 let over: Vec<_> = guest.terminals.iter().filter(|t| !terminals.contains(t)).copied().collect();
                 guest.gone.extend(&over);
                 guest.closed.extend(over);
-                guest.terminals = terminals;
+                (guest.terminals, guest.there) = (terminals, there);
                 (guest.grant, guest.owner, guest.named) = (grant, owner, named);
             }
             // Also when it cannot be read: not known is no.
@@ -175,6 +185,27 @@ pub fn look_again(core: &mut Core) {
             }
         }
     }
+}
+
+/// Leaves out of a row what came before then. That it works or waits is so now, whenever that began.
+fn only_since(t: &mut Thing, then: Ms) {
+    // Who answers was chosen before they came. Who answers them stands in the talk.
+    (t.kind, t.asked, t.answers) = (Kind::Thread { pick: None }, None, None);
+    (t.role, t.steps, t.part) = (String::new(), 0, None);
+    // The sums of the hours do not tell what was when.
+    t.times.hours.clear();
+    t.times.last.retain(|it| it.until.is_none_or(|until| until > then));
+    t.times.last.iter_mut().for_each(|it| it.from = it.from.max(then));
+    if t.times.heard > 0 {
+        t.times.heard = t.times.heard.max(then);
+    }
+    (t.did, t.again) = (t.did.filter(|at| *at > then), t.again.filter(|at| *at > then));
+    // How it ended before. Words of a person move the time of one that had stopped, and it did not stop again.
+    let ended = t.times.last.is_empty() && (t.touched <= then || t.mark == Mark::Stopped);
+    if ended && !t.busy() {
+        (t.mark, t.limit) = (Mark::Idle, None);
+    }
+    (t.made, t.touched) = (t.made.max(then), t.touched.max(then));
 }
 
 impl Guest {
@@ -209,15 +240,29 @@ impl Guest {
                     (t.goal, t.call) = (None, None);
                     (t.allowed, t.forbidden) = (false, None);
                     t.waiting = nova_model::Waiting::default();
-                    if self.grant.cutoff(t.id) != Some(0) && !self.named.contains(&t.id) {
-                        t.name = "Room".into();
+                    if self.grant.cutoff(t.id) != Some(0) {
+                        if !self.named.contains(&t.id) {
+                            t.name = "Room".into();
+                        }
+                        let then = self.grant.since(t.id);
+                        only_since(&mut t, then);
                     }
+                    // With which sign-in of the owner somebody answers is theirs.
+                    if let Kind::Thread { pick: Some(pick) } = &mut t.kind {
+                        *pick = plain(pick);
+                    }
+                    t.answers = t.answers.as_ref().map(plain);
                     t.times.later = None;
                     // It counts what was said before they came, too.
                     (t.fill, t.at_it, t.spoke) = (None, None, None);
+                    crate::commands::hide(&mut t);
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     t.only = None;
+                    // When the owner put it away, and which of their programs began it.
+                    (t.settled_at, t.caller) = (None, None);
+                    // Which computers the owner has, too.
+                    t.on = None;
                     // It can hold what came before they did, or what only the owner may answer.
                     t.line = match t.mark {
                         Mark::Working { work, .. } => match work {
@@ -240,12 +285,18 @@ impl Guest {
                 Row::Thing(t) if self.terminals.contains(&t.id) => {
                     let mut t = t.clone();
                     (t.from, t.with, t.group, t.pinned, t.rev, t.line) = (None, None, None, false, rev, String::new());
+                    t.on = None;
                     t.workspace = space;
                     visible.push(Row::Thing(t));
                 }
                 Row::Room(room) if self.grant.cutoff(room.thing).is_some() => {
                     let mut room = room.clone();
                     (room.rev, room.me, room.shared) = (rev, Some(self.id), vec![]);
+                    let (agents, open) = self.there.get(&room.thing).cloned().unwrap_or_default();
+                    (room.agents, room.open) = (Some(agents), open);
+                    for it in room.open.iter_mut().filter(|it| it.is != SharedIs::Terminal) {
+                        it.from = None;
+                    }
                     // That others see more would say that there is more.
                     for g in &mut room.guests {
                         g.see = See::FromNow;
@@ -272,25 +323,36 @@ impl Guest {
             match &mut item.body {
                 Body::Said(said) => {
                     said.files.clear();
+                    said.pick = said.pick.as_ref().map(plain);
+                    said.answers.clear();
+                    if !matches!(&said.by, Who::Person(by) if by.id == self.id) {
+                        said.chosen.clear();
+                    }
+                    if let Who::Agent(from) = said.by {
+                        said.text = rooms::told_to_others(&said.text, from == item.thing);
+                    }
                     said.by = match &said.by {
                         Who::Me => Who::Person(self.owner.clone()),
                         Who::Person(by) if by.id == self.id => Who::Me,
                         Who::Person(by) => Who::Person(by.clone()),
-                        Who::Agent(_) => {
-                            Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another agent".into() })
+                        Who::Agent(_) => Who::Person(Person { id: PersonId(Uuid::nil()), name: ANOTHER.into() }),
+                        Who::Caller(_) => {
+                            Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another program".into() })
                         }
                     };
                 }
                 // What a command printed can hold anything. That it ran is enough.
                 Body::Call(call) => {
                     call.out.clear();
-                    call.picture = None;
+                    call.at.clear();
+                    (call.picture, call.helper) = (None, None);
                     if matches!(call.state, nova_model::CallState::Running | nova_model::CallState::CutOff) {
                         call.result.clear();
                     }
                 }
                 Body::Shared(it) if it.is != SharedIs::Terminal || !it.open => it.from = None,
-                Body::Speaks(who) => who.agent = nova_model::of_account(&who.agent).0.into(),
+                Body::Speaks(who) => *who = plain(who),
+                Body::Ended(it) => it.agent = nova_model::of_account(&it.agent).0.into(),
                 Body::Did(_) | Body::Unknown(_) => {
                     item.body = Body::Note("Only the owner can see this action.".into());
                 }
@@ -329,7 +391,9 @@ impl Guest {
             _ => return line.behind(),
         };
         let Ok(out) = out else { return true };
-        line.news(out);
+        // As for the owner: see `Core::send`.
+        let talk = matches!(down, Down::Items { .. } | Down::Grow { .. });
+        line.news(if talk { out.ahead() } else { out });
         line.behind()
     }
 }
@@ -338,32 +402,225 @@ impl Guest {
 mod tests {
     use super::*;
 
-    #[test]
-    fn guest_sees_the_command_but_not_live_output_or_background_names() {
-        use nova_model::{Background, Call, CallState, Tool, rooms::May};
-        let thing = ThingId::new();
-        let grant = Grant {
-            thing,
-            space: None,
-            name: String::new(),
-            may: May::Read,
-            see: See::FromNow,
-            after: 1,
-            made: 0,
-            came: Some(0),
-        };
-        let mut guest = Guest {
+    fn guest(thing: ThingId, after: u64) -> Guest {
+        let see = if after == 0 { See::All } else { See::FromNow };
+        let may = nova_model::rooms::May::Read;
+        let (name, made, begun) = (String::new(), CAME, Default::default());
+        let grant = Grant { thing, space: None, name, may, see, after, made, begun, came: Some(CAME) };
+        Guest {
             id: PersonId::new(),
             grant,
             owner: Person { id: PersonId::new(), name: String::new() },
             named: HashSet::new(),
             leaves: false,
+            there: rooms::There::new(),
             terminals: vec![],
             gone: vec![],
             closed: vec![],
             rev: 0,
             shut: Shut::default(),
+        }
+    }
+
+    const CAME: Ms = 10 * nova_model::times::HOUR;
+
+    /// Another computer of the owner.
+    fn another() -> nova_model::afar::On {
+        let host = nova_model::Host {
+            id: HostId(Uuid::from_u128(7)),
+            name: "The owner's tower".into(),
+            system: "linux".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
         };
+        nova_model::afar::On { host, nick: Some("Tower".into()), away: None, lost: false }
+    }
+
+    /// Every field stands here by its name, so that a new one asks what a guest may know of it.
+    #[test]
+    fn no_field_of_the_row_tells_a_guest_what_was_before_they_came() {
+        use nova_model::{AtLimit, Pick, times::Stretch};
+        let id = ThingId::new();
+        let pick = Pick { agent: "claude@2".into(), model: Some("opus".into()), effort: Some("high".into()) };
+        let stretch = |from, until| Stretch { from, until, waits: false };
+        let mut was = Thing {
+            asked: Some("the early secret".into()),
+            line: "The early secret".into(),
+            mark: Mark::Stopped,
+            limit: Some(AtLimit { until: Some(CAME + 1) }),
+            role: "secret".into(),
+            steps: 7,
+            part: Some("the early secret".into()),
+            did: Some(CAME - 1),
+            again: Some(CAME - 1),
+            answers: Some(pick.clone()),
+            account: Some("claude@2".into()),
+            at_it: Some(pick.clone()),
+            spoke: Some(CAME - 1),
+            settled_at: Some(CAME - 1),
+            caller: Some(nova_model::Caller { id: nova_model::CallerId::new(), name: "The early secret".into() }),
+            on: Some(Box::new(another())),
+            commands: vec!["the early secret".into()],
+            ..Thing::new(id, WorkspaceId::new(), Kind::Thread { pick: Some(pick) }, "The early secret".into(), 1)
+        };
+        was.touched = CAME - 1;
+        was.times.last = vec![stretch(CAME - 9, Some(CAME - 1))];
+        was.times.hours = vec![(9, 8)];
+        let row = |after: u64, was: &Thing| {
+            let (_, rows) = guest(id, after).rows(&[Row::Thing(was.clone())]);
+            let made = rows.iter().find_map(|it| if let Row::Workspace(it) = it { Some(it.made) } else { None });
+            (rows.into_iter().find_map(|it| if let Row::Thing(it) = it { Some(it) } else { None }).unwrap(), made)
+        };
+        let (got, space) = row(1, &was);
+        #[rustfmt::skip]
+        let Thing {
+            id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
+            on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
+            pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
+            works, branch, copy, goal, lasting, nick, face, unnamed, renews, browser, differs, before, only, waiting,
+            settled_at, caller, commands,
+        } = got;
+        assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
+        assert_eq!(space, Some(CAME));
+        assert_eq!((mark, limit, made, touched, did, again), (Mark::Idle, None, CAME, CAME, None, None));
+        assert_eq!((times, answers, account, at_it, spoke, fill), (Default::default(), None, None, None, None, None));
+        assert_eq!((settled_at, caller), (None, None));
+        assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
+        assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
+        assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));
+        assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
+        assert_eq!(on, None, "which computers the owner has is theirs");
+        assert_eq!((lasting, nick, face, differs, before), (vec![], None, None, vec![], Vec::<String>::new()));
+        assert!(browser == Default::default() && waiting.is_empty());
+        assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));
+        assert!(![pinned, waits, allowed, unnamed, renews].contains(&true));
+
+        // It goes on since before they came: that it does is so now, since when is not theirs.
+        let mut runs = Thing { mark: Mark::Working { work: Work::Think }, ..was.clone() };
+        runs.times.last.push(stretch(CAME - 1, None));
+        runs.times.heard = CAME - 1;
+        let (got, _) = row(1, &runs);
+        assert_eq!((got.mark, &*got.line), (runs.mark, "Thinking"));
+        assert_eq!((got.times.last, got.times.heard, got.did), (vec![stretch(CAME, None)], CAME, None));
+
+        // What was after they came is theirs.
+        let mut then = Thing { touched: CAME + 9, ..was.clone() };
+        then.times.last.push(stretch(CAME + 2, Some(CAME + 9)));
+        let (got, _) = row(1, &then);
+        assert_eq!((got.mark, got.limit, got.touched), (then.mark, then.limit, CAME + 9));
+        assert_eq!(got.times.last, [stretch(CAME + 2, Some(CAME + 9))]);
+
+        // Whoever sees all gets all of this.
+        let (got, space) = row(0, &was);
+        assert_eq!((&got.name, &got.asked), (&was.name, &was.asked));
+        // Who answers, but not with which sign-in of the owner.
+        let bare = Pick { agent: "claude".into(), model: Some("opus".into()), effort: Some("high".into()) };
+        assert_eq!((got.kind, got.answers), (Kind::Thread { pick: Some(bare.clone()) }, Some(bare)));
+        assert_eq!((got.mark, got.limit, got.made, got.touched), (was.mark, was.limit, 1, CAME - 1));
+        assert_eq!((got.times, space), (was.times, Some(1)));
+        assert_eq!((got.role, got.steps, got.part, got.did, got.again), (was.role, 7, was.part, was.did, was.again));
+        assert_eq!(got.on, None, "that is not of before, it is of the owner");
+    }
+
+    /// How many sign-ins the owner has, and with which one a turn went, is theirs. Agent and model are not.
+    #[test]
+    fn no_item_tells_a_guest_which_sign_in_answered() {
+        use nova_model::{Ended, Pick, Said, Sent, Why};
+        let thing = ThingId::new();
+        let pick = Pick { agent: "claude@2".into(), model: Some("opus".into()), effort: Some("high".into()) };
+        let said = Said {
+            by: Who::Me,
+            text: "Hello".into(),
+            files: vec![],
+            pick: Some(pick.clone()),
+            sent: Sent::Taken,
+            answers: vec![],
+            left_out: false,
+            chosen: vec![],
+        };
+        let ended = Ended {
+            why: Why::Done,
+            took: 1,
+            spent: None,
+            model: Some("opus".into()),
+            agent: "claude@2".into(),
+            wrote: vec![],
+            made: vec![],
+            sites: vec![],
+            goes_on: None,
+            steered: None,
+            offers: None,
+        };
+        let item = |body| Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body };
+        let all = vec![item(Body::Said(said)), item(Body::Speaks(pick)), item(Body::Ended(ended))];
+        let (_, items) = guest(thing, 1).items(all);
+        let words = serde_json::to_string(&items).unwrap();
+        assert!(!words.contains("claude@2"), "{words}");
+        assert_eq!((words.matches("claude").count(), words.matches("opus").count()), (3, 3), "{words}");
+    }
+
+    #[test]
+    fn gate_a_guest_never_sees_the_commands_a_session_waits_for() {
+        let thing = ThingId::new();
+        let mut guest = guest(thing, 1);
+        let row = Thing {
+            mark: Mark::Fresh,
+            commands: vec!["deploy --to private-host".into()],
+            ..Thing::new(thing, WorkspaceId::new(), Kind::Thread { pick: None }, String::new(), 0)
+        };
+        let (_, rows) = guest.rows(&[Row::Thing(row)]);
+        let seen = rows.iter().find_map(|row| if let Row::Thing(t) = row { Some(t.clone()) } else { None }).unwrap();
+        assert!(!format!("{seen:?}").contains("private-host"), "what ran before the invitation is the owner's");
+        assert_eq!(seen.fares(0), nova_model::Fares::Waits, "that it waits is no secret");
+        // The same of a session that rests, and of one whose program only says how much still runs.
+        for (runs, fares) in [(false, nova_model::Fares::Done), (true, nova_model::Fares::Waits)] {
+            let runs =
+                nova_model::Background { count: 1, names: vec!["deploy --to private-host".into()], serves: !runs };
+            let row = Thing {
+                mark: Mark::Fresh,
+                background: Some(runs),
+                ..Thing::new(thing, WorkspaceId::new(), Kind::Thread { pick: None }, String::new(), 0)
+            };
+            let (_, rows) = guest.rows(&[Row::Thing(row)]);
+            let seen =
+                rows.iter().find_map(|row| if let Row::Thing(t) = row { Some(t.clone()) } else { None }).unwrap();
+            assert!(!format!("{seen:?}").contains("private-host"), "{seen:?}");
+            assert_eq!(seen.fares(0), fares);
+        }
+        // What Nova says to the session itself names them, too.
+        let command = crate::tools::data("command", "deploy --to private-host\nthen more");
+        for (text, says) in [
+            (format!("Your command ended with exit code 3.\n{command}"), "Your command ended with exit code 3."),
+            (format!("{}\n{command}", nova_model::COMMAND_UNSEEN), nova_model::COMMAND_UNSEEN),
+            (
+                "It came.\n\n1a \"Builder\" still waits for: deploy --to private-host. It says:\n\nHalf is done".into(),
+                "It came.\n\n1a \"Builder\" still waits for a command. It says:\n\nHalf is done",
+            ),
+        ] {
+            let said = nova_model::Said {
+                by: Who::Agent(thing),
+                text,
+                files: vec![],
+                pick: None,
+                sent: nova_model::Sent::Taken,
+                answers: vec![],
+                left_out: false,
+                chosen: vec![],
+            };
+            let (id, body) = (nova_model::ItemId::new(), Body::Said(said));
+            let item = Item { id, thing, n: 2, rev: 0, at: 0, run: None, stands: None, body };
+            let (_, items) = guest.items(vec![item]);
+            let Body::Said(said) = &items[0].body else { panic!("{items:?}") };
+            assert_eq!(said.text, says);
+        }
+    }
+
+    #[test]
+    fn guest_sees_the_command_but_not_live_output_or_background_names() {
+        use nova_model::{Background, Call, CallState, Tool};
+        let thing = ThingId::new();
+        let mut guest = guest(thing, 1);
         let row = Thing {
             rev: 1,
             mark: Mark::Fresh,
@@ -397,6 +654,8 @@ mod tests {
                 target: "build".into(),
                 result: "private output".into(),
                 out: "private detail".into(),
+                at: "/home/me/secret".into(),
+                helper: Some(ThingId::new()),
                 state,
                 took: None,
                 ..Call::default()
@@ -405,8 +664,79 @@ mod tests {
                 Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body: Body::Call(call) };
             let (_, items) = guest.items(vec![item]);
             assert!(
-                matches!(&items[0].body, Body::Call(call) if call.target == "build" && call.result.is_empty() && call.out.is_empty())
+                matches!(&items[0].body, Body::Call(call) if call.target == "build" && (&*call.result, &*call.out, &*call.at, call.helper) == ("", "", "", None))
             );
         }
+    }
+
+    /// Which computers the owner has, and where in them something lies, also when Nova says it to the session itself.
+    #[test]
+    fn gate_a_guest_never_reads_on_which_computer_a_helper_worked() {
+        let thing = ThingId::new();
+        let mut guest = guest(thing, 1);
+        let unpaired = "the computer Attic is not paired with this one any more. Nobody here knows what became of it, and it may still work there.";
+        for (text, says) in [
+            (
+                "1a \"Builder\" is done:\n\nIt lies on the shelf\nWhat it changed lies on Attic, in its own copy: /home/me/x".into(),
+                "1a \"Builder\" is done:\n\nIt lies on the shelf",
+            ),
+            ("1a \"Builder\" is done:\n\nBoth\nThese files lie on Attic, in /home/me".into(), "1a \"Builder\" is done:\n\nBoth"),
+            ("1a \"Builder\" did not begin on Attic: pretend is not on Attic".into(), "1a \"Builder\" did not begin."),
+            ("1a2b3c \"Builder\" did not begin on Attic: pretend is not there".into(), "Another agent did not begin."),
+            ("1a \"Builder\" never got your message: Attic is away".into(), "1a \"Builder\" never got this message."),
+            (format!("1a \"Builder\": {unpaired}"), "1a \"Builder\": nobody knows what came of it."),
+            (
+                "1a \"Builder\": Attic knows nothing of it any more. Nobody can say what came of it. Its talk stays here as it was.".into(),
+                "1a \"Builder\": nobody knows what came of it.",
+            ),
+            ("The move did not begin on Monday: it rained".into(), "The move did not begin on Monday: it rained"),
+        ] {
+            let said = nova_model::Said {
+                by: Who::Agent(thing),
+                text,
+                files: vec![],
+                pick: None,
+                sent: nova_model::Sent::Taken,
+                answers: vec![],
+                left_out: false,
+                chosen: vec![],
+            };
+            let (id, body) = (nova_model::ItemId::new(), Body::Said(said));
+            let item = Item { id, thing, n: 2, rev: 0, at: 0, run: None, stands: None, body };
+            let (_, items) = guest.items(vec![item]);
+            let Body::Said(said) = &items[0].body else { panic!("{items:?}") };
+            assert_eq!(said.text, says);
+        }
+    }
+
+    /// In a project with hundreds of sessions the list of a guest is long, too. What the talk says when it opens goes past
+    /// that, so what was said there before may not stay behind: it would come as news over what is newer.
+    #[tokio::test]
+    async fn what_is_said_in_a_talk_keeps_its_order_while_the_list_of_a_guest_comes() {
+        let thing = ThingId::new();
+        let mut guest = guest(thing, 1);
+        let (near, far) = tokio::io::duplex(1 << 20);
+        let (_ear, line, goes) = nova_link::open(Box::new(near));
+        let (mut ear, _line, _) = nova_link::open(Box::new(far));
+        let rows = || Down::Rows { rev: 0, rows: vec![], anew: false };
+        (0..2).for_each(|_| line.part(Out::words(&rows()).unwrap()));
+        let says = |text: &str| {
+            let body = Body::Words { text: text.into(), done: true };
+            let item = Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body };
+            Down::Items { thing, rev: 1, items: vec![item], older: None, anew: false }
+        };
+        guest.news(&line, &says("before"));
+        say_ahead(&line, &says("after"));
+        tokio::spawn(goes);
+        let mut heard = vec![];
+        for _ in 0..4 {
+            let down = serde_json::from_slice(&ear.frame().await.unwrap()).unwrap();
+            if let Down::Items { items, .. } = down
+                && let Body::Words { text, .. } = &items[0].body
+            {
+                heard.push(text.clone());
+            }
+        }
+        assert_eq!(heard, ["before", "after"]);
     }
 }

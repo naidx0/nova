@@ -1,12 +1,6 @@
 //! What is used of the plans, as the computers heard it.
 
-use crate::{
-    Asked, Desk, Host, Reach, Show, View,
-    known::{known, pays},
-    models::models,
-    sorts::Named,
-    words,
-};
+use crate::{Asked, Desk, Host, Reach, Show, View, known::pays, models::models, sorts::Named, words};
 use nova_model::{
     Get, Ms, ThingId,
     brain::LETTERS,
@@ -48,8 +42,6 @@ pub struct Series {
     pub elsewhere: u64,
     /// Of that, what may have been in Nova all the same.
     pub unsure: u64,
-    /// Nothing when no computer counts them.
-    pub sessions: u64,
     /// What was used most first.
     pub models: Vec<Model>,
 }
@@ -341,7 +333,6 @@ impl Desk {
             bins: vec![Much::default(); starts.len()],
             elsewhere: 0,
             unsure: 0,
-            sessions: 0,
             models: Vec::new(),
         }];
         let Some(&first) = starts.first() else { return rows };
@@ -368,13 +359,9 @@ impl Desk {
         let unsure = (0..self.hosts.len()).filter(|h| self.counts(*h)).flat_map(|h| &self.hosts[h].logged.unsure);
         let unsure: Vec<_> = unsure.filter(|it| (first..=self.now).contains(&it.at)).collect();
         rows[0].unsure = unsure.iter().map(|it| it.tokens + it.cached).sum();
-        let ran = (0..self.hosts.len()).filter(|h| self.counts(*h)).flat_map(|h| &self.hosts[h].logged.sessions);
-        let ran: Vec<_> = ran.filter(|it| (first..=self.now).contains(&it.at)).collect();
-        rows[0].sessions = ran.iter().map(|it| it.many).sum();
         for (agent, (bins, elsewhere, ids)) in providers {
             let unsure = unsure.iter().filter(|it| of_account(&it.agent).0 == agent);
             let unsure = unsure.map(|it| it.tokens + it.cached).sum();
-            let sessions = ran.iter().filter(|it| of_account(&it.agent).0 == agent).map(|it| it.many).sum();
             // Two of its names for one model are one line.
             let mut models = BTreeMap::new();
             for (id, n) in ids {
@@ -384,15 +371,7 @@ impl Desk {
             }
             let mut models: Vec<_> = models.into_values().collect();
             models.sort_by_key(|it| Reverse(it.much.tokens()));
-            rows.push(Series {
-                agent: agent.into(),
-                name: self.maker(agent),
-                bins,
-                elsewhere,
-                unsure,
-                sessions,
-                models,
-            });
+            rows.push(Series { agent: agent.into(), name: self.maker(agent), bins, elsewhere, unsure, models });
         }
         rows[1..].sort_by_cached_key(|it| (Reverse(it.bins.iter().copied().sum::<Much>().tokens()), it.name.clone()));
         rows
@@ -611,7 +590,7 @@ impl Desk {
     }
 
     /// "14:00", "Tuesday 14:00", "23 December": as exactly as it can be known of a stretch that is so long.
-    fn about(&self, at: Ms, long: Ms) -> String {
+    pub(crate) fn about(&self, at: Ms, long: Ms) -> String {
         let step = if long > DAY { HOUR } else { HOUR / 6 };
         let wall = (at + self.ahead + step / 2).div_euclid(step) * step;
         match wall.div_euclid(DAY) - (self.now + self.ahead).div_euclid(DAY) {
@@ -700,8 +679,8 @@ impl Desk {
         if agent == LETTERS {
             return "Reading letters".into();
         }
-        known(agent)
-            .map(|it| it.label.to_owned())
+        crate::known::label(agent)
+            .map(str::to_owned)
             .or_else(|| label().map(|it| it.label.clone()))
             .or_else(|| nova_model::gone(agent).map(Into::into))
             .unwrap_or_else(|| words::capital(agent))

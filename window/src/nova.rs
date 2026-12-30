@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use nova_desk::{Desk, Out, Over, Show, Strip, View, words};
 use nova_model::terminal::TerminalUp;
 use nova_model::{Act, Down, Ms, SiteMay, ThingId, Up};
-use stencil_ui::{Document, ScrollBlock};
+use stencil_ui::{ClipboardData, Document, ScrollBlock};
 use stencil_window::system::{OpenDialog, SaveDialog};
 use stencil_window::{Host, Wake};
 
@@ -390,8 +390,20 @@ impl Nova {
         self.asks.push(Box::new(does));
     }
 
+    /// Words into the clipboard. Whoever says that they are copied may say so at once: when they do not arrive, `copies` says it.
     pub fn copy(&mut self, text: String) {
         self.later(move |doc, _| doc.copy(text));
+    }
+
+    /// The same for pictures, files and drawings, which the document cannot copy.
+    pub fn copy_data(&mut self, data: ClipboardData) {
+        #[cfg(windows)]
+        let post = self.post();
+        self.system(move |host| {
+            #[cfg(windows)]
+            crate::copies::watches(post);
+            host.set_clipboard(&data);
+        });
     }
 
     /// A page in the person's own browser. `failed` when there is none that opens.
@@ -620,7 +632,7 @@ impl Nova {
             let front = reached.unwrap_or(nova.desk.front());
             let words = match front {
                 View::Changes(thing) => changes::page_id(thing),
-                View::Helpers(of) => return helpers::focus(doc, of),
+                View::Helpers(of) => return helpers::focus(doc, nova, of),
                 View::Trace(thing) => crate::talk::trace::page_id(thing),
                 View::Plan(thing) => nova.see::<plans::Plans>().rests(thing),
                 view if files::of(nova, view).is_some_and(|it| files::draws(nova, it)) => {
@@ -812,6 +824,12 @@ impl Nova {
         }
     }
 
+    /// From here on nobody but the test tells it anything. What the engine says between streaming words takes them all along.
+    #[cfg(test)]
+    pub fn by_itself(&mut self) {
+        self.said = channel().1;
+    }
+
     /// Does what other threads said. True when they said something.
     pub fn listen(&mut self) -> bool {
         let said: Vec<_> = self.said.try_iter().collect();
@@ -861,7 +879,7 @@ impl Nova {
                     outs.extend(self.desk.take());
                 }
                 Out::Show(Show::Back { of, to, words }) => {
-                    helpers::tells_again(self, of, to, words);
+                    helpers::tells_again(self, of, &to, &words);
                     // Where they stand has to be drawn in this picture, so that the keyboard finds it.
                     outs.extend(self.desk.take());
                 }

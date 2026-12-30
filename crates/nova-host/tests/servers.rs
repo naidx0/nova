@@ -10,6 +10,8 @@ mod came;
 mod compare;
 use crate::desk;
 use crate::house;
+#[path = "servers/linear.rs"]
+mod linear;
 #[path = "servers/pressed.rs"]
 mod pressed;
 #[path = "servers/rank.rs"]
@@ -460,6 +462,62 @@ async fn a_guest_gets_no_server_and_hears_of_none() {
     assert!(!guest.all().contains("pretend-server") && !guest.all().contains(&id.to_string()));
 }
 
+/// A session that another program on this computer began is not one of the person: their services stay with them, as in a
+/// shared room. So do their sign-ins on pages.
+#[tokio::test]
+async fn a_session_of_another_program_gets_no_server_and_hears_of_none() {
+    let (house, mut owner) = crate::door::stands().await;
+    let shop = Shop::new();
+    let at = house.folder.path();
+    let text = format!("{NOVA} pretend-server {}", shop.at.path().display());
+    let id = add(at, &text).await.unwrap()[0];
+    let is = |down: &Down| {
+        let row = |row: &Row| matches!(row, Row::Server(it) if it.id == id && it.works == Works::Yes);
+        matches!(down, Down::Rows { rows, .. } if rows.iter().any(row))
+    };
+    owner.until("it works", |s| s.heard.iter().any(is)).await;
+    owner.does(Act::Server(DoServer::May { id, may: May::Agents })).await;
+    owner.does(Act::Rights(Rights::All)).await;
+    // Whatever the program may do.
+    let (_, key) = crate::door::lets(at, &mut owner, "Editor", Rights::All).await;
+    let mut other = crate::door::Other::enters(at, &key).await.unwrap();
+    let steps = [
+        "servers",
+        "use nova-host find {\"what\": \"tea\"}",
+        "use nova-host buy {\"what\": \"tea\"}",
+        "tool find_tool {\"words\": \"buy\"}",
+        "tool open {\"what\": \"https://shop.example/pay\"}",
+    ]
+    .join("\n");
+    // A helper of it is no way around that.
+    let helper = format!("tool start {}", json!({"words": steps, "name": "Helper"}));
+    let (it, n) = other.starts(crate::door::start(house.work.path(), &format!("{steps}\n{helper}"))).await;
+    let (all, _) = other.follows(it, n - 1).await;
+    let told = format!("{:?}", crate::door::words(&all));
+    assert_eq!(shop.times("call "), 0, "it used a service of the person, and nobody was asked");
+    assert!(!told.contains("nova-host (") && !told.contains("Buys something"), "{told}");
+    let pages = |s: &house::Seat| {
+        let mut all = std::collections::BTreeMap::new();
+        for down in &s.heard {
+            if let Down::Rows { rows, .. } = down {
+                all.extend(rows.iter().filter_map(|row| match row {
+                    Row::Thing(it) if matches!(it.kind, Kind::Page { .. }) => Some((it.id, it.person)),
+                    _ => None,
+                }));
+            }
+        }
+        all
+    };
+    owner.until("both pages", |s| pages(s).len() == 2).await;
+    assert!(pages(&owner).values().all(|person| !person), "a page of it is there as the person");
+    // And nobody told its agent of any of it.
+    let log = house.log();
+    assert!(!log.contains("connected: ") && !log.contains("Connected: "), "{log}");
+    assert!(!log.contains(nova_model::tools::SIGNED_IN), "{log}");
+    let who: Vec<_> = log.lines().filter(|it| it.starts_with("who ")).collect();
+    assert!(!who.is_empty() && who.iter().all(|it| it.contains("program")), "{who:?}");
+}
+
 /// An address of its own that ends with the test.
 struct Address(Child, String);
 
@@ -712,7 +770,8 @@ async fn an_engine_that_dies_while_it_sends_never_sends_twice() {
     let text = format!("{NOVA} pretend-server {} mail", shop.at.path().display());
     add_mail(&mut w, at, &text).await;
     w.until("two mails, both read", |w| mails(w).iter().filter(|it| !it.draft.is_empty()).count() == 2).await;
-    shop.behave("hang-call");
+    // Only the sending: the engine looks into the mailbox all the time, and one that hangs there lets no reply through.
+    shop.behave("hang-reply_to_email");
     let id = from(&w, "The printer").id;
     reply(&mut w, id, "350, please.").await;
     w.until("it is on its way", |_| shop.times("call reply_to_email") == 1).await;
@@ -762,6 +821,24 @@ async fn mail_shows_only_where_the_person_wants_it() {
     w.ok(Act::Server(DoServer::Switch { id, on: false })).await;
     w.until("none", |w| mails(w).is_empty()).await;
     shop.none_runs(Duration::from_secs(20)).await;
+}
+
+/// It can open a page to sign in each time that it starts. Only what starts nothing of somebody else is tried by itself.
+#[tokio::test]
+async fn a_program_of_somebody_else_that_does_not_work_is_not_started_again_by_itself() {
+    let (folder, shop) = (tempfile::tempdir().unwrap(), Shop::new());
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let id = add_mail(&mut w, at, &shop.mail()).await;
+    w.until("it brings mail", |w| w.servers.get(&id).is_some_and(|it| it.works == Works::Yes && it.mail == Some(true)))
+        .await;
+    shop.behave("die-start");
+    w.ok(Act::Server(DoServer::Try { id })).await;
+    w.until("it does not start", |w| matches!(w.servers[&id].works, Works::No(_))).await;
+    let starts = shop.times("start");
+    w.wait(1_500).await;
+    assert_eq!(shop.times("start"), starts);
 }
 
 #[tokio::test]

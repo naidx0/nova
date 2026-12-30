@@ -19,6 +19,7 @@ mod pane;
 mod rest;
 #[path = "../signing.rs"]
 mod signs;
+mod still;
 mod tools;
 mod view;
 mod whose;
@@ -91,6 +92,8 @@ struct Inner {
     memory: Cell<fn() -> crate::Memory>,
     /// Nobody sees the window.
     covered: Cell<bool>,
+    /// It has the keyboard of the person.
+    front: Cell<bool>,
     timers: RefCell<HashMap<(PageId, Timer), Retained<NSTimer>>>,
     /// Nova's own corner in every page: it sees the page's elements, the page sees nothing of it.
     world: Retained<WKContentWorld>,
@@ -160,6 +163,7 @@ impl Pages {
             spare: Cell::new(None),
             memory: Cell::new(rest::memory),
             covered: Cell::new(false),
+            front: Cell::new(false),
             timers: RefCell::default(),
             // SAFETY: on the main thread.
             world: unsafe { WKContentWorld::worldWithName(&NSString::from_str("nova"), main) },

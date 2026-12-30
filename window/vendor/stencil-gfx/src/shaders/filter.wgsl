@@ -197,6 +197,26 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			let color = textureLoad(src, q, 0);
 			return vec4f(0.0, 0.0, 0.0, dot(color.rgb, fp.v[0].xyz));
 		}
+		// Nova: the wide blur sets local brightness. Keep the smaller blur's
+		// colour and contrast, with headroom for the veil and selected row.
+		case 22u: {
+			let uv = clamp(pos.xy * fp.v[0].x, vec2f(0.5), fp.v[0].yz - vec2f(0.5));
+			let wide = filter_unpremul(textureSampleLevel(aux, lin, uv / vec2f(textureDimensions(aux)), 0.0));
+			let small = filter_unpremul(textureLoad(src, q, 0));
+			// Separate the neutral part from the colour at one scale. A bright
+			// coloured edge must not lend a complementary fringe to its neighbour.
+			let neutral = min(small.r, min(small.g, small.b));
+			let colour = small.rgb - neutral;
+			let span = max(colour.r, max(colour.g, colour.b));
+			let broad = min(wide.r, min(wide.g, wide.b));
+			let spread = max(wide.r, max(wide.g, wide.b)) - broad;
+			let y = mix(broad, neutral, smoothstep(0.0, 0.10, max(span, spread)));
+			let ground = 0.045 + 0.295 * y * (1.3 - 0.3 * y);
+			let light = clamp(ground + 0.95 * (neutral - y), 0.0, 0.34);
+			// One gain for all channels preserves hue at the contrast ceiling.
+			let rgb = light + colour * min(0.95, (0.34 - light) / max(span, 0.001));
+			return vec4f(rgb * small.a, small.a);
+		}
 		// MATRIX: v0..v3 = matrix columns, v4 = bias, on unpremultiplied RGBA.
 		case 3u: {
 			let u = filter_unpremul(textureLoad(src, q, 0));

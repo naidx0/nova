@@ -98,8 +98,8 @@ pub fn drawn(s: &Screen, what: &str) -> usize {
 pub fn opens_all(s: &mut Screen) {
     s.press(".took");
     s.run(400.0);
-    if !s.all(".row-chapter").is_empty() {
-        s.press(".row-chapter .work-line");
+    if let [shut] = s.all(".told-head[aria-expanded=\"false\"]")[..] {
+        s.press_with(shut, PointerButton::Primary);
         s.run(400.0);
     }
 }
@@ -114,7 +114,8 @@ fn works() -> (Screen, Told) {
     // What the person said stays, and its engine may say it once more.
     let first = s.window.nova.desk.row_ids(thing(&s)).next().unwrap().0.item;
     let (text, sent) = ("hold".to_owned(), Sent::Taken);
-    let said = Said { by: Who::Me, text, files: vec![], pick: None, sent, answers: vec![], left_out: false };
+    let said =
+        Said { by: Who::Me, text, files: vec![], pick: None, sent, answers: vec![], left_out: false, chosen: vec![] };
     told.put(&s, first, Body::Said(said));
     told.says(&s, "I'll look at the drawings first.");
     for name in ["im_3.1_ground.png", "notes.md", "im_3.2_outline.png", "im_3.3_section.png"] {
@@ -124,21 +125,25 @@ fn works() -> (Screen, Told) {
     (s, told)
 }
 
+/// The newest things it does are only words, in a place that is as high from the first one on. Once it speaks what it read is
+/// one line, with the pictures small under it.
 #[test]
-fn the_newest_picture_stands_there_while_it_works_and_changes_in_its_place() {
+fn what_it_reads_while_it_works_is_words_and_no_picture() {
     let (mut s, mut told) = works();
-    s.until("the newest one", |s| drawn(s, ".read-newest .seen-stage") == 1);
-    let shot = s.one(".read-newest");
-    let (stage, at) = (s.one(".read-newest .seen-stage"), s.rect(shot));
-    let was = super::sees::drawn(&s.window.ui, stage);
-    assert_eq!(at[2..], [240.0, 150.0]);
-    assert!(s.all(".read-tiny").is_empty());
+    let words = ["Reading notes.md", "Reading im_3.2_outline.png", "Reading im_3.3_section.png"];
+    assert_eq!(s.each(".told-now:not(.bye) .told-what"), words);
+    let place = s.one(".told-live");
+    let at = s.rect(place);
     told.read(&s, "im_3.4_roof.png");
     told.hears(&mut s);
-    s.until("the next one", |s| super::sees::drawn(&s.window.ui, stage) != was);
-    let shot = s.one(".read-newest");
-    assert_eq!((s.one(".read-newest .seen-stage"), s.rect(shot)), (stage, at), "in the same place");
-    assert_eq!(s.window.ui.attr(shot, "title").and_then(|it| it.text()).as_deref(), Some("im_3.4_roof.png"));
+    s.run(600.0);
+    assert_eq!(s.each(".told-now:not(.bye) .told-what")[2], "Reading im_3.4_roof.png");
+    assert!(s.one(".told-live") == place && s.rect(place) == at, "in the same place");
+    assert!(s.all(".row-live :is(.seen-stage, .read-tiny)").is_empty());
+    told.says(&s, "All of them have the same outline.");
+    told.hears(&mut s);
+    s.until("the small ones", |s| drawn(s, ".row-quiet .read-tiny .seen-stage") == 4);
+    assert_eq!(s.says(".told-quiet"), "Read 5 files");
 }
 
 #[test]
@@ -147,8 +152,8 @@ fn what_was_read_is_a_row_of_small_ones_and_a_press_goes_through_all_of_them() {
     told.says(&s, "All three have the same outline.");
     told.ends(&mut s);
     opens_all(&mut s);
-    s.until("three small ones", |s| drawn(s, ".row-kind .read-tiny .seen-stage") == 3);
-    assert_eq!(s.says(".row-kind .thing"), "4 files");
+    s.until("three small ones", |s| drawn(s, ".row-quiet .read-tiny .seen-stage") == 3);
+    assert_eq!(s.says(".told-quiet"), "Read 4 files");
     let names = |s: &Screen| {
         let title = |it| s.window.ui.attr(it, "title").and_then(|it| it.text()).map(|it| it.into_owned());
         s.all(".read-tiny").into_iter().filter_map(title).collect::<Vec<_>>()
@@ -190,10 +195,11 @@ fn what_was_read_is_a_row_of_small_ones_and_a_press_goes_through_all_of_them() {
     s.key(Key::Escape, NONE);
     s.until("it is closed", |s| s.all(".file-picture").is_empty());
 
-    s.press(".row-kind .work-line");
+    s.press(".told-quiet");
     s.run(400.0);
-    assert!(s.all(".row-work .read-shots").is_empty(), "open its lines do not show them once more");
-    let line = s.all(".row-work .work-line")[2];
+    assert!(s.all(".row-quiet .read-tiny").is_empty(), "open its lines have them");
+    assert_eq!(s.all(".row-work .read-tiny").len(), 3, "each its own");
+    let line = s.all(".told-line")[2];
     s.press_with(line, PointerButton::Primary);
     s.until("a line leads there too", |s| foot(s).starts_with("2 of 3"));
     s.press(".file-line [aria-label=\"Open as a tab\"]");
@@ -278,19 +284,15 @@ fn a_picture_that_a_tool_gave_is_seen_like_one_that_was_read() {
         let (tool, picture) = (Tool::Other(tool.into()), Some(kept.to_string_lossy().into_owned()));
         told.put(s, id, Body::Call(Call { tool, state: CallState::Done, picture, ..Call::default() }));
     };
-    let shows = |s: &Screen| super::sees::drawn(&s.window.ui, s.one(".read-newest .seen-stage"));
-    s.until("the newest one", |s| shows(s).is_some());
-    let was = shows(&s);
     gives(&mut told, &s, "cupshop draw", 7);
-    told.hears(&mut s);
-    s.until("that of the tool", |s| shows(s) != was);
     gives(&mut told, &s, "Chrome", 8);
     told.says(&s, "Done.");
     told.ends(&mut s);
     opens_all(&mut s);
     s.until("the small ones", |s| drawn(s, ".read-tiny .seen-stage") >= 1);
-    let last = *s.all(".read-tiny").last().unwrap();
-    s.press_with(last, PointerButton::Primary);
+    // It stands under the line of its service.
+    let its = s.one(".row-service .read-tiny");
+    s.press_with(its, PointerButton::Primary);
     s.until("it is large", |s| s.says(".file-size").starts_with("4 of 5"));
     assert!(s.says(".file-line b").to_lowercase().contains("cupshop"), "{}", s.says(".file-line b"));
     s.key(Key::Right, NONE);
@@ -341,10 +343,12 @@ fn a_small_one_shows_all_of_its_picture() {
 
 #[test]
 fn a_small_one_is_pulled_into_the_box() {
-    let (mut s, _) = works();
-    s.until("the newest one", |s| drawn(s, ".read-newest .seen-stage") == 1);
+    let (mut s, mut told) = works();
+    told.says(&s, "Done.");
+    told.hears(&mut s);
+    s.until("the small ones", |s| drawn(s, ".read-tiny .seen-stage") == 3);
     let middle = |[x, y, w, h]: [f32; 4]| (x + w / 2.0, y + h / 2.0);
-    let shot = s.one(".read-newest");
+    let shot = s.all(".read-tiny")[2];
     let from = middle(s.rect(shot));
     let to_box = |s: &mut Screen| {
         s.carries(from, (from.0 + 30.0, from.1));
@@ -423,7 +427,6 @@ fn pictures_of_what_an_agent_reads() {
             s.window.ui.set_viewport(1440.0, 900.0, 2.0);
             s.run(300.0);
         };
-        s.until("the newest one", |s| drawn(s, ".read-newest .seen-stage") == 1);
         shoots(&mut s, "1-works");
         (4..11).for_each(|n| told.read(&s, &format!("im_3.{n}_room.png")));
         told.says(&s, "All of them have the same outline, so one drawing is enough for the wall.");
@@ -433,10 +436,10 @@ fn pictures_of_what_an_agent_reads() {
         opens_all(&mut s);
         s.until("the small ones", |s| drawn(s, ".read-tiny .seen-stage") == 8);
         shoots(&mut s, "2-closed");
-        s.press(".row-kind .work-line");
+        s.press(".told-quiet");
         s.run(400.0);
         shoots(&mut s, "3-open");
-        s.press(".row-kind .work-line");
+        s.press(".told-quiet");
         s.run(400.0);
         let second = s.all(".read-tiny")[1];
         s.press_with(second, PointerButton::Primary);

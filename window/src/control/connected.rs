@@ -16,7 +16,7 @@ use stencil_window::system::OpenDialog;
 
 use super::goes::{self, Goes, LETTERS, READS, READS_MAIL};
 use super::row::{self, Way, switch_line, undo_just, way, ways_more};
-use super::{At, Field, List, Mine, Page, What, accounts, change, connect, may_one, open, skills};
+use super::{At, Field, List, Mine, Page, What, accounts, came, change, connect, may_one, open, skills};
 use crate::clock;
 use crate::devices::{self, Devices};
 use crate::first;
@@ -338,6 +338,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
                 <div>{|doc: &mut Document, at| connect::most(doc, at, nova, page, None)}</div>
             }
             <div class="centre-ends">
+                if more {
+                    if cfg!(target_os = "macos") && !came::has(nova, "messages") { <button id="add-messages" class="act bare need-quiet" title="Messages on this Mac" on:click={press(came::adds_messages)}><i:plus/>"Messages"</button> }
+                    <button id="add-meetings" class="act bare need-quiet" title="A folder of meetings" on:click={press(came::adds_meetings)}><i:plus/>{if came::has(nova, "meetings") { "More meetings" } else { "Meetings" }}</button>
+                }
                 if extensions::more(nova) { <button id="extension" class="act bare need-quiet" aria-label="Add an extension" on:click={press(extensions::offers)}><i:plus/>"Add an extension"</button> }
                 {|doc: &mut Document, at| crate::pages::ends(doc, at, nova)}
             </div>
@@ -475,6 +479,8 @@ fn picture(d: &Desk, row: Row, known: Option<&Service>) -> (Icon, &'static str) 
             let its = d.own_computers().into_iter().find(|it| it.0 == at);
             marks::computer(its.map(|it| it.1.made).unwrap_or_default())
         }
+        // A computer that only uses this one says no more of itself.
+        Row::Phone(_) if !nova_desk::connected::is_phone(d, row) => marks::computer(Default::default()),
         Row::Way | Row::Phone(_) | Row::Offer => Icon::Phone,
         Row::GitHub => Icon::ServiceGithub,
         Row::Server(id) if d.server(id).is_some_and(|it| it.reach.mailbox().is_some()) => Icon::Inbox,
@@ -498,6 +504,11 @@ fn known(d: &Desk, row: Row) -> Option<&'static Service> {
 /// GitHub has a row.
 pub fn github(d: &Desk) -> bool {
     asked(d, Row::GitHub).is_none_or(|(_, it)| !matches!(it.is, Is::Missing | Is::Unused))
+}
+
+/// It is known whether it is here.
+pub fn looked_for_github(d: &Desk) -> bool {
+    asked(d, Row::GitHub).is_some()
 }
 
 /// For which projects it is there. Nothing when it is there for all of them, as everything is at first.
@@ -774,7 +785,16 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
         }));
     }
     if let Some(out) = programs::signs_out(it).filter(|_| nova_desk::connected::signed_in(d, at)) {
-        ways.push((Icon::X, way("sign-out", "Sign out", move |n| first::go(n, &out))));
+        // Its program keeps one sign-in: another one takes its place, and what works with it is asked first.
+        if let Some(home) = here(d).filter(|_| it.accounts.is_none()) {
+            let (name, own) = (it.name.clone(), it.name.clone());
+            let changes = move |n: &mut Nova| first::change::asks(n, home, &name, None);
+            ways.push((Icon::Users, way("change-account", accounts::CHANGE, changes)));
+            let leaves = move |n: &mut Nova| first::change::signs_out(n, home, &own, &out);
+            ways.push((Icon::X, way("sign-out", "Sign out", leaves)));
+        } else {
+            ways.push((Icon::X, way("sign-out", "Sign out", move |n| first::go(n, &out))));
+        }
     }
     if !matches!(stands.does, Some((_, Does::Program(_) | Does::Back(_)))) {
         ways.push((
@@ -914,6 +934,7 @@ fn of_server(
     if it.login.is_none_or(|it| it == Login::Saved)
         && !matches!(stands.does, Some((_, Does::Look)))
         && it.works != Works::Trying
+        && !nova_desk::brings::changed(it)
     {
         first.push(way("try", "Try it again", move |n| change(n, |_, d| ask(d, Row::Server(id)))));
     }
@@ -954,4 +975,38 @@ fn of_server(
             <div>{|doc: &mut Document, at| ways_more(doc, at, format!("more-{}", id_of(Row::Server(id))), &first, &rest)}</div>
         </div>
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The words said "Another computer" and the sign beside them was a phone.
+    #[test]
+    fn a_computer_that_only_uses_this_one_has_the_sign_of_a_computer() {
+        let mut desk = Desk::open([], 0, [0; 16]);
+        desk.link(HERE);
+        let host = nova_model::Host {
+            id: nova_model::HostId::new(),
+            name: "Studio".into(),
+            system: "macos".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        };
+        let start = nova_model::StartId::new();
+        desk.hear(
+            HERE,
+            nova_model::Down::Welcome { protocol: nova_model::PROTOCOL, host, start, nova: nova_model::ThingId::new() },
+        );
+        let device = |at: u8, name: &str| nova_model::health::Device {
+            id: format!("{at:02x}").repeat(32),
+            name: name.into(),
+            here: false,
+            heard: 0,
+        };
+        desk.hear(HERE, nova_model::Down::Devices(vec![device(1, "iPhone"), device(2, "window")]));
+        let sign = |at: u8| picture(&desk, Row::Phone([at; 32]), None).0;
+        assert_eq!((sign(1), sign(2)), (Icon::Phone, marks::computer(Default::default())));
+    }
 }

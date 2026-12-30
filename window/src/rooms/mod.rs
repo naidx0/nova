@@ -59,14 +59,18 @@ pub struct Rooms {
 
 /// The room of this thread, when somebody else is in it.
 pub fn of(nova: &Nova, thing: ThingId) -> Option<&Room> {
-    nova.desk.room(thing).filter(|room| !room.alone())
+    nova.desk.company(thing)
 }
 
 /// Invitations are made by the computer that has the thread. Nova's own talk is for its person alone,
 /// and so is one whose agent would not work with others.
 pub fn invites(nova: &Nova, thing: ThingId) -> bool {
+    local_session(nova, thing) && nova.desk.works_with_others(thing)
+}
+
+pub fn local_session(nova: &Nova, thing: ThingId) -> bool {
     let own = !guest(nova, thing) && nova.desk.nova() != Some(thing) && nova.desk.thing(thing).is_some();
-    own && nova.desk.road_of(thing) == Some(HERE) && nova.desk.works_with_others(thing)
+    own && nova.desk.road_of(thing) == Some(HERE)
 }
 
 /// The others, by name.

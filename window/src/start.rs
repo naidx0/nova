@@ -6,13 +6,14 @@ use std::time::{Duration, Instant};
 
 use nova_desk::{Aside, Ground, Show};
 use stencil_kit::{FontFace, Theme, ThemePack};
+use stencil_platform::DialogResponse;
 use stencil_ui::color::Rgba;
 use stencil_ui::{Clipboard, Document, NodeId, Sheet, sheet, ui};
 use stencil_window::system::{DialogId, DialogResult};
 use stencil_window::{Chrome, Doc, GpuOptions, GpuPolicy, Host, Mode, Size, Vec2, Wake, WindowOptions};
 
 use crate::areas::{self, Area};
-use crate::lost::{self, Lost, Now};
+use crate::lost::{self, Lost, Turn};
 use crate::news::News;
 use crate::nova::{Chosen, Nova, Start};
 use crate::pace::Rate;
@@ -105,6 +106,12 @@ pub struct Window {
     pub lost: Lost,
     /// What the person is asked when it is not.
     asked: Option<DialogId>,
+    /// It wakes when the wait for the card is over.
+    waits: bool,
+    /// Whether the person wants less movement, where the system says so.
+    pub less: fn(bool) -> bool,
+    /// The system says less movement, for the person or for a session alone.
+    says_less: bool,
     /// Nova's sign in the bar of the system.
     menus: stencil_window::Menus,
     /// What the line about updates in the Mac's menu was made for.
@@ -180,7 +187,13 @@ pub fn gpu() -> GpuOptions {
     crate::card::drawn();
     #[cfg(target_os = "macos")]
     crate::shaders::hurries(true);
-    GpuOptions::default()
+    wishes()
+}
+
+/// What Nova asks of the graphics card. Nothing here is drawn with more than one sample for a point (`render_options`): the kit
+/// made each shader for that too, at every start, and no driver keeps what is never drawn.
+fn wishes() -> GpuOptions {
+    GpuOptions { never_msaa: true, ..GpuOptions::default() }
 }
 
 /// What is done once, without a window. `all`, or what the first picture needs, because somebody waits: on Windows this
@@ -192,7 +205,7 @@ pub fn shaders_made(all: bool) -> Result<(), String> {
         return Ok(());
     }
     keeps_shaders();
-    crate::shaders::make(GpuOptions::default(), all)
+    crate::shaders::make(wishes(), all)
 }
 
 fn keeps_shaders() {
@@ -357,6 +370,19 @@ pub fn of_the_kit() -> Vec<Sheet> {
 pub fn paper() -> Document {
     // A document knows of no glass that is made known after it.
     <stencil_effects::Effects as stencil_ui::Plugin>::register();
+    static GLASS: std::sync::Once = std::sync::Once::new();
+    GLASS.call_once(|| {
+        stencil_ui::register_filter_fn(stencil_ui::FilterFnDesc {
+            name: "nova-glass",
+            parse: |_| Ok(Vec::new()),
+            identity: None,
+            to_gfx: |_, _, out| out.push(stencil_ui::gfx::Filter::ClearGlass(47.0)),
+            active: None,
+            spatial: false,
+            reach: Some(|_, _, _, bounds| bounds.outset(3.0 * 47.0)),
+            escapes: false,
+        });
+    });
     let mut ui = Document::new();
     stencil_window::perf::launch_mark("fonts_begin");
     stencil_kit::install_with(&mut ui, &[&THEME], &of_the_kit());
@@ -435,7 +461,11 @@ impl Window {
             #[cfg(windows)]
             has_card: false,
             lost: Lost::default(),
+            // A test does not go by how this computer is set.
+            less: if cfg!(test) { |system| system } else { nova_first::less_motion },
+            says_less: false,
             asked: None,
+            waits: false,
             menus: if small { over::sign() } else { stencil_window::Menus::default() },
             #[cfg(target_os = "macos")]
             bar: None,
@@ -460,6 +490,7 @@ impl Window {
             }
             stands_on(&mut self.ui, ground);
             crate::pages::stands_on(&self.nova, page_ground(ground));
+            crate::pages::looks_anew(&mut self.ui, &mut self.nova);
         }
         match self.changes_look {
             Some(until) if now >= until => {
@@ -509,6 +540,15 @@ impl Window {
         self.does();
     }
 
+    /// All words that somebody copied, with a button or the keys. The kit takes them from the document after this, and hands
+    /// them to the system.
+    fn copies(&self) {
+        #[cfg(windows)]
+        if self.nova.window.is_some() && self.ui.copied().is_some() {
+            crate::copies::watches(self.nova.post());
+        }
+    }
+
     fn does(&mut self) {
         for does in self.nova.take_does() {
             does(&mut self.ui, &self.nova);
@@ -520,6 +560,8 @@ impl Window {
 pub fn window_of(host: &Host) -> Option<isize> {
     #[cfg(windows)]
     return Some(host.hwnd().get());
+    #[cfg(target_os = "linux")]
+    return Some(host).and(None);
     #[cfg(target_os = "macos")]
     nova_pages::window_of(host.metal_layer())
 }
@@ -583,6 +625,11 @@ impl Doc for Window {
         #[cfg(all(feature = "harness", not(test)))]
         if self.rate.screen == 0.0 {
             self.rate.screen = 120.0;
+        }
+        // The kit asks when the system says another thing. A session of Remote Desktop says the same, whatever the person
+        // chooses in it.
+        if self.says_less {
+            self.ui.set_reduced_motion((self.less)(true));
         }
         self.rate.set(&mut self.ui);
         self.drawing = true;
@@ -708,6 +755,7 @@ impl Doc for Window {
             self.pressed();
             self.show();
         }
+        self.copies();
     }
 
     /// A picture and files go into the talk. Words go where the keyboard is, as the kit does it.
@@ -739,7 +787,8 @@ impl Doc for Window {
         if !system.dark && self.rate.window != 0 {
             dark_frame(self.rate.window);
         }
-        stencil_ui::Preferences { dark: true, ..system }
+        self.says_less = system.reduce_motion;
+        stencil_ui::Preferences { dark: true, reduce_motion: (self.less)(system.reduce_motion), ..system }
     }
 
     fn sync(&mut self, host: &mut Host) {
@@ -783,14 +832,31 @@ impl Doc for Window {
             self.nova.my::<over::rights::Page>().opens_again = false;
             lost::reopen(&mut self.nova);
         }
-        // All windows lose the card at once. The large one in front opens the program again, and with it the others.
-        let leads = if self.nova.small { over::alone() } else { over::calls(&self.nova) };
-        match self.lost.now.take().filter(|_| leads) {
-            Some(Now::Opens) => lost::reopen(&mut self.nova),
-            Some(Now::Asks) => self.asked = Some(host.message_box(&lost::question())),
+        match lost::turn(&self.nova, Instant::now()) {
+            Some(Turn::Opens(row)) => {
+                lost::opens(row, false);
+                // When its question still stands, that one is answered, and all close with the answer.
+                let press = DialogResponse::Button { index: 0, checked: None };
+                if !self.asked.is_some_and(|it| host.answer_dialog(it, press).is_ok()) {
+                    over::larges::all_close(&mut self.nova);
+                }
+            }
+            Some(Turn::Asks(soon)) => self.asked = Some(host.message_box(&lost::question(soon))),
             None => {}
         }
+        // Each window wakes for the end of the wait, for nobody knows which one is there then.
+        if !self.waits
+            && let Some(wait) = lost::waits()
+        {
+            self.waits = true;
+            let post = self.nova.post();
+            std::thread::spawn(move || {
+                std::thread::sleep(wait);
+                post.send(|_| ());
+            });
+        }
         self.nova.take_asks().into_iter().for_each(|ask| ask(host));
+        self.copies();
         for (dialog, then) in self.nova.take_dialogs() {
             self.dialogs.push((host.open_dialog(&dialog), then));
         }
@@ -805,11 +871,8 @@ impl Doc for Window {
             Event::Dialog { id, result: DialogResult::Message { button, .. } }
                 if self.asked.take_if(|it| it == id).is_some() =>
             {
-                if *button == 0 {
-                    lost::reopen(&mut self.nova)
-                } else {
-                    over::larges::all_close(&mut self.nova)
-                }
+                lost::answered(*button == 0);
+                over::larges::all_close(&mut self.nova);
                 return true;
             }
             Event::Dialog { id, result: DialogResult::Open { files, .. } } => (id, files.clone()),
@@ -851,7 +914,7 @@ impl Doc for Window {
         if self.nova.small {
             return over::BACKDROP;
         }
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         return crate::pages::backdrop(&self.nova);
         #[cfg(target_os = "macos")]
         crate::pages::backdrop()
@@ -879,6 +942,7 @@ impl Doc for Window {
             over::rights::focus(&mut self.nova, focused)
         }
         self.nova.act(|desk| desk.focus(focused));
+        crate::pages::in_front(&mut self.nova, focused);
         if focused {
             crate::alerts::leave::looks(&mut self.nova);
             self.nova.retry_connections();
@@ -911,6 +975,10 @@ impl Drop for Window {
             crate::pages::leaves(self.nova.window.unwrap_or_default());
             over::larges::forgets(&self.nova, &other);
         }
+        // What this one had to do for the card is the part of another one now.
+        if !ends && lost::is_gone() {
+            over::wakes();
+        }
         if ends {
             lost::start();
             over::ends();
@@ -923,5 +991,16 @@ impl Drop for Window {
         nova_first::lifts();
         #[cfg(all(windows, feature = "harness"))]
         setup::report_release("before exit");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Else what a window draws with would be missing, and it would wait for it.
+    #[test]
+    fn what_is_never_made_is_never_asked_for() {
+        use stencil_window::GpuPolicy as _;
+        assert!(super::wishes().never_msaa);
+        assert_eq!(crate::lost::Lost::default().render_options().msaa, 1);
     }
 }

@@ -388,16 +388,27 @@ fn an_older_store_keeps_what_holds() {
     }
 }
 
-/// The model is chosen once as well: what one picked last is what the next session begins with, from the first start on.
+/// The model is chosen once as well, with one press: from the first start on the next session begins with it. One that is
+/// only picked is for its session.
 #[test]
-fn from_the_first_start_on_a_new_session_begins_with_the_model_that_was_picked_last() {
+fn from_the_first_start_on_a_new_session_begins_with_the_model_that_was_made_mine() {
     let mut s = begins_here(&six());
     assert_eq!(s.says(".pane.on .box .model-name"), "Claude Code One");
-    s.press(".pane.on .model");
-    s.until("the models", |s| !s.all(".model-one").is_empty());
-    let grok = s.all(".model-one").into_iter().find(|it| s.window.ui.text_content(*it).contains("Grok Build One"));
-    s.press_with(grok.expect("the one of Grok Build"), stencil_ui::PointerButton::Primary);
-    s.until("it is chosen", |s| s.says(".pane.on .box .model-name") == "Grok Build One");
+    let picks = |s: &mut Screen| {
+        s.press(".pane.on .model");
+        s.until("the models", |s| !s.all(".model-one").is_empty());
+        let grok = s.all(".model-one").into_iter().find(|it| s.window.ui.text_content(*it).contains("Grok Build One"));
+        s.press_with(grok.expect("the one of Grok Build"), stencil_ui::PointerButton::Primary);
+        s.until("it is chosen", |s| s.says(".pane.on .box .model-name") == "Grok Build One");
+    };
+    picks(&mut s);
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+    new_tab(&mut s);
+    assert_eq!(s.says(".pane.on .box .model-name"), "Claude Code One", "it was picked for the other one");
+    picks(&mut s);
+    s.run(300.0);
+    s.press(".models-new");
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     new_tab(&mut s);

@@ -38,7 +38,7 @@ use one::One;
 pub use one::report_release;
 pub use place::Here;
 use place::{Begun, Line, Look};
-pub use place::{data, here, settles, sites};
+pub use place::{command, data, here, settles, sites};
 use stands::{Does, Say, Small, State};
 
 pub const LINK: &str = "nova:";
@@ -430,16 +430,55 @@ pub fn listed(nova: &mut Nova) {
     }
 }
 
+/// Where one who was in no session comes from, and the link as the desk reads it.
+fn whole(nova: &Nova, link: &str) -> (ThingId, String) {
+    let end = link.trim().trim_start_matches(LINK).trim_matches('/');
+    (nova.desk.nova().unwrap_or(ThingId(Default::default())), format!("{LINK}{end}"))
+}
+
+/// The window does not know yet whether there is such a thing.
+pub const NOT_YET: &str = "Nova is still starting. Press Enter again in a moment.";
+
+/// Whether what was typed is a link of Nova and nothing else. One that invites leads elsewhere.
+pub fn is_link(typed: &str) -> bool {
+    let typed = typed.trim();
+    match typed.strip_prefix("nova://") {
+        Some(end) => !end.is_empty() && !end.starts_with("join/") && !end.contains(char::is_whitespace),
+        // As a talk has it. Other words that begin so stay words.
+        None => typed.starts_with(LINK) && nova_model::tools::end_of(typed).is_some(),
+    }
+}
+
+/// What such a link names.
+pub fn named(nova: &Nova, link: &str) -> Option<ThingId> {
+    let (from, link) = whole(nova, link);
+    nova.desk.named_by(from, &link)
+}
+
+/// Goes to what it names, or says that this is not here any more. False when it is no link.
+pub fn follows(nova: &mut Nova, typed: &str) -> bool {
+    let is = is_link(typed);
+    if is && (nova.see::<Said>().listed || named(nova, typed).is_some()) {
+        leads(nova, typed);
+    } else if is {
+        nova.tell(NOT_YET);
+    }
+    is
+}
+
 fn go(nova: &mut Nova) {
     if !nova.see::<Said>().listed {
         return;
     }
-    let Some(link) = nova.my::<Said>().link.take() else { return };
-    let end = link.trim_start_matches(LINK).trim_matches('/');
-    let from = nova.desk.nova().unwrap_or(ThingId(Default::default()));
-    let link = format!("{LINK}{end}");
+    if let Some(link) = nova.my::<Said>().link.take() {
+        leads(nova, &link);
+    }
+}
+
+fn leads(nova: &mut Nova, link: &str) {
+    let (from, link) = whole(nova, link);
     // Another window has it open already.
-    if let Some(view) = nova.desk.named_by(from, &link).map(View::Thing).filter(|it| over::elsewhere(nova, *it)) {
+    if let Some(view) = named(nova, &link).map(View::Thing).filter(|it| over::elsewhere(nova, *it)) {
         return nova.system(move |host| over::leads(host, view));
     }
     nova.act_then_type(|desk| desk.follow(from, &link));

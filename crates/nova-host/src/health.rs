@@ -20,6 +20,7 @@ use nova_model::{
 };
 use nova_store::{Keep, Result, Write, now};
 use std::{
+    collections::HashMap,
     io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -75,6 +76,11 @@ pub fn rights(w: &Write) -> Result<Rights> {
     Ok(w.kept(RIGHTS, Uuid::nil())?.unwrap_or_default())
 }
 
+/// Whether what an agent may do can depend on what is kept of this kind.
+pub fn is_of_rights(kind: &str) -> bool {
+    [RIGHTS, HERE, DIFFERS].contains(&kind)
+}
+
 /// What counts for this agent in a session without a choice of its own.
 fn usual(w: &Write, agent: &str) -> Result<Rights> {
     let all = w.kept::<Vec<AgentMay>>(DIFFERS, Uuid::nil())?.unwrap_or_default();
@@ -106,6 +112,7 @@ pub fn rights_with(w: &Write, thing: ThingId, agent: Option<&str>) -> Result<Rig
         let Some(id) = at else { return Ok(counts) };
         let usual = agent.take().map_or_else(|| usual_of(w, id), |agent| usual(w, agent))?;
         counts = counts.max(w.kept::<JustHere>(HERE, id.0)?.map_or(usual, |it| it.counts(usual)));
+        counts = counts.max(crate::tools::afar::rights(w, id)?);
         at = w.thing(id)?.and_then(|it| it.from);
     }
     Ok(counts.max(rights(w)?))
@@ -135,6 +142,11 @@ pub fn shows_differs(w: &mut Write, nova: ThingId) -> Result<()> {
     } else {
         Ok(())
     }
+}
+
+/// What was chosen for this session alone, whatever counts now.
+pub fn here(w: &Write, thing: ThingId) -> Result<Option<Rights>> {
+    Ok(w.kept::<JustHere>(HERE, thing.0)?.map(|it| it.rights))
 }
 
 pub fn let_here(w: &mut Write, thing: ThingId, rights: Option<Rights>) -> Result<()> {
@@ -319,6 +331,11 @@ impl Host {
             return Seen::new(Is::Unused, words);
         }
         let info = self.look(&*self.in_use(&agent), by).await;
+        if by == By::Person {
+            let mut core = self.core();
+            core.checks += 1;
+            core.windows.values_mut().for_each(|w| w.look = None);
+        }
         // The person looks again, and may have made room.
         if !info.stuck.is_empty() && info.renew.is_empty() {
             let (host, agent) = (self.clone(), agent.clone());
@@ -517,7 +534,7 @@ impl Host {
     pub(crate) async fn ask_plans(self: Arc<Self>) -> Vec<Used> {
         let mut asks = JoinSet::new();
         for key in self.sign_ins() {
-            if !self.wants_a_sign_in(&key) && self.next_ask(&key).is_some_and(|wait| wait.is_zero()) {
+            if !self.wants_a_sign_in(&key) && self.next_ask(&key, false).is_some() {
                 asks.spawn(self.clone().ask_plan(key));
             }
         }
@@ -525,22 +542,24 @@ impl Host {
         self.core().plans.clone()
     }
 
-    /// How long this one has to wait until it may be asked again, and it counts as asked then. Nothing: somebody waits already.
-    fn next_ask(&self, key: &str) -> Option<Duration> {
-        let mut core = self.core();
-        let now = Instant::now();
-        let wait = waits(core.plans_asked.get(key).copied(), now)?;
-        core.plans_asked.insert(key.into(), now + wait);
-        Some(wait)
+    fn next_ask(&self, key: &str, later: bool) -> Option<Duration> {
+        next_ask(&mut self.core().plans_asked, key, Instant::now(), later)
     }
 
     async fn ask_plan(self: Arc<Self>, key: String) {
         let Some(agent) = self.agent_of(&key) else { return };
+        let programs = self.core().programs;
         if let Some(mut said) = self.asking(&*agent, agent.plan()).await {
             for it in &mut said.others {
                 it.whose = self.whose(it).await;
             }
-            self.core().plan(Used { agent: key, at: now(), ..said });
+            let mut core = self.core();
+            // It can be about the account before. Whoever asks next need not wait.
+            if core.programs != programs {
+                core.plans_asked.remove(&key);
+                return;
+            }
+            core.plan(Used { agent: key, at: now(), ..said });
         }
     }
 
@@ -562,7 +581,7 @@ impl Host {
     /// A turn of this one ended, so it has used some of its plan. One that tells it in its talk is not asked.
     pub(crate) fn plan_after(self: &Arc<Self>, key: &str) {
         if self.agent_of(key).is_some_and(|it| it.plan_after())
-            && let Some(wait) = self.next_ask(key)
+            && let Some(wait) = self.next_ask(key, true)
         {
             let (host, key) = (self.clone(), key.to_owned());
             self.spawn(async move {
@@ -571,6 +590,14 @@ impl Host {
             });
         }
     }
+}
+
+/// How long this one has to wait until it may be asked again, and it counts as asked then. Nothing: somebody waits already,
+/// or the one who wants to know does not wait that long (`later`), and then it counts as nothing.
+fn next_ask(asked: &mut HashMap<String, Instant>, key: &str, now: Instant, later: bool) -> Option<Duration> {
+    let wait = waits(asked.get(key).copied(), now).filter(|wait| later || wait.is_zero())?;
+    asked.insert(key.into(), now + wait);
+    Some(wait)
 }
 
 fn waits(last: Option<Instant>, now: Instant) -> Option<Duration> {
@@ -795,6 +822,19 @@ mod tests {
         assert_eq!(waits(Some(now), now + 20 * second), Some(40 * second));
         assert_eq!(waits(Some(now + 40 * second), now), None, "somebody waits already");
         assert_eq!(waits(Some(now), now + 90 * second), Some(Duration::ZERO));
+    }
+
+    /// Ten seconds after a turn the person looks at the page. What the next turn uses was then never asked.
+    #[test]
+    fn a_look_in_between_takes_the_place_of_nobody() {
+        let (mut asked, now, second) = (HashMap::new(), Instant::now(), Duration::from_secs(1));
+        let mut asks = |at: u32, later| next_ask(&mut asked, "claude", now + at * second, later);
+        assert_eq!(asks(0, true), Some(Duration::ZERO), "a turn ended");
+        assert_ne!(asks(10, false), Some(Duration::ZERO), "it was just asked");
+        assert_eq!(asks(20, true), Some(40 * second), "and another one ended");
+        assert_eq!(asks(30, true), None, "that one asks for both");
+        assert_ne!(asks(110, false), Some(Duration::ZERO), "it was asked fifty seconds ago");
+        assert_eq!(asks(121, false), Some(Duration::ZERO));
     }
 
     /// A model can become faster, and a day of old turns must not hide it.

@@ -2713,7 +2713,7 @@ dependencies = [
 
 [[package]]
 name = "nova-agents"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2732,7 +2732,7 @@ dependencies = [
 
 [[package]]
 name = "nova-brain"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "nova-model",
  "rusqlite",
@@ -2741,8 +2741,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-call"
+version = "0.0.10"
+dependencies = [
+ "base64 0.22.1",
+ "nova-link",
+ "nova-model",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "nova-changes"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "chrono",
  "nova-first",
@@ -2756,7 +2769,7 @@ dependencies = [
 
 [[package]]
 name = "nova-chrome"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "base64 0.22.1",
  "nova-first",
@@ -2770,7 +2783,7 @@ dependencies = [
 
 [[package]]
 name = "nova-desk"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "base64 0.22.1",
  "nova-link",
@@ -2785,7 +2798,7 @@ dependencies = [
 
 [[package]]
 name = "nova-first"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "libc",
  "objc2",
@@ -2795,7 +2808,7 @@ dependencies = [
 
 [[package]]
 name = "nova-host"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2806,6 +2819,7 @@ dependencies = [
  "memchr",
  "nova-agents",
  "nova-brain",
+ "nova-call",
  "nova-changes",
  "nova-first",
  "nova-host",
@@ -2826,6 +2840,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1_smol",
+ "sha2",
  "tempfile",
  "tokio",
  "url",
@@ -2836,27 +2851,31 @@ dependencies = [
 
 [[package]]
 name = "nova-keys"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
+ "aes",
  "aes-gcm",
  "base64 0.22.1",
+ "cbc",
  "curve25519-dalek",
  "getrandom 0.4.4",
  "hkdf",
  "keyring",
  "objc2-core-foundation",
  "objc2-security",
+ "secret-service",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "windows-sys 0.61.2",
+ "zbus",
  "zeroize",
 ]
 
 [[package]]
 name = "nova-link"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "bytes",
  "n0-future",
@@ -2871,9 +2890,10 @@ dependencies = [
 
 [[package]]
 name = "nova-mcp"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "mail-parser",
  "nova-agents",
  "nova-link",
@@ -2892,7 +2912,7 @@ dependencies = [
 
 [[package]]
 name = "nova-model"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "proc-macro2",
  "serde",
@@ -2904,7 +2924,7 @@ dependencies = [
 
 [[package]]
 name = "nova-pages"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -2934,7 +2954,7 @@ dependencies = [
 
 [[package]]
 name = "nova-play"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "iroh",
  "iroh-base",
@@ -2963,7 +2983,7 @@ dependencies = [
 
 [[package]]
 name = "nova-program"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "rquickjs",
  "serde_json",
@@ -2971,8 +2991,9 @@ dependencies = [
 
 [[package]]
 name = "nova-road"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
+ "base64 0.22.1",
  "image",
  "iroh",
  "iroh-base",
@@ -2981,12 +3002,14 @@ dependencies = [
  "n0-future",
  "n0-watcher",
  "noq-udp",
+ "nova-brain",
  "nova-desk",
  "nova-host",
  "nova-keys",
  "nova-link",
  "nova-mcp",
  "nova-model",
+ "nova-store",
  "opaque-ke",
  "postcard",
  "pulldown-cmark",
@@ -3006,13 +3029,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-server"
+version = "0.0.10"
+dependencies = [
+ "aes",
+ "base64 0.22.1",
+ "cbc",
+ "chrono",
+ "hkdf",
+ "iroh-relay",
+ "nova-call",
+ "nova-first",
+ "nova-host",
+ "nova-keys",
+ "nova-link",
+ "nova-mcp",
+ "nova-model",
+ "nova-road",
+ "nova-server",
+ "nova-setup",
+ "reqwest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "nova-setup"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "ed25519-dalek",
  "nova-first",
  "rune-http",
  "rune-update",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
@@ -3023,7 +3077,7 @@ dependencies = [
 
 [[package]]
 name = "nova-small"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "image",
  "image-webp",
@@ -3033,7 +3087,7 @@ dependencies = [
 
 [[package]]
 name = "nova-store"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "nova-model",
  "rusqlite",
@@ -3045,7 +3099,7 @@ dependencies = [
 
 [[package]]
 name = "nova-terminal"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "alacritty_terminal",
  "flate2",
@@ -3058,7 +3112,7 @@ dependencies = [
 
 [[package]]
 name = "nova-windows"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "base64 0.22.1",
  "block2",

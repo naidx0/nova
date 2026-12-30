@@ -116,6 +116,7 @@ impl Agent for Omp {
                 ends_helper: true,
                 tells_helper: true,
                 slashes: true,
+                patient: true,
                 ..Can::default()
             };
             let mut info = crate::unasked("omp", LABEL, can);
@@ -202,8 +203,9 @@ impl Agent for Omp {
         })
     }
 
-    fn start(&self, start: Start) -> Later<'_, Session> {
+    fn start(&self, mut start: Start) -> Later<'_, Session> {
         Box::pin(async move {
+            start.pick = ModelInfo::as_listed(&[], false, start.pick);
             if let Some(words) = start.pick.model.as_deref().and_then(barred) {
                 return talk::refuse(words);
             }
@@ -255,6 +257,7 @@ impl Agent for Omp {
                 effort: start.pick.effort.clone(),
                 resume: start.resume.clone(),
                 kept: start.guarded.then(|| start.folder.clone()),
+                reads: start.rights == Rights::Reads && !start.guarded,
                 _files: Some(files),
                 ..Speaks::default()
             };
@@ -312,12 +315,16 @@ async fn switched_off(program: &Program, folder: &Path) -> Vec<Value> {
 /// What Nova has a place of its own for. It would not hear that the model is another one now.
 const OF_NOVA: [&str; 4] = ["model", "switch", "modelpreset", "session"];
 
+/// Its helpers run without a question, whatever its own talk may do (its `docs/approval-mode.md`).
+const ALONE: &str = "Start another agent? It asks nobody before it runs a command.";
+
 /// The end of the choice that keeps a yes until the program ends.
 const FOR_THE_TALK: &str = "for this session";
 /// Its tool for a browser of its own.
 const ITS: &str = "browser";
-/// Its tools that change files or run something. The person can have switched on that it uses the computer.
-const CHANGES: [&str; 7] = ["bash", "eval", "browser", "computer", "write", "edit", "ast_edit"];
+/// Its tools that change files or run something. The person can have switched on that it uses the computer. Its helpers ask
+/// nobody, whatever they do. `lsp` runs the check of a whole project, build scripts too, and it counts that as reading.
+const CHANGES: [&str; 9] = ["bash", "eval", "browser", "computer", "write", "edit", "ast_edit", "task", "lsp"];
 
 /// With nobody there, or with others: nothing of what the person wrote, allowed or added for themselves, and nothing that
 /// the folder brings to run. Its helpers have no way to ask, so all they do would be refused: it works without them.
@@ -359,6 +366,10 @@ impl Files {
             "tools": {"intentTracing": true, "commands": false},
             // Small pictures of long commands, made by a model for its own window.
             "async": {"widgets": false},
+            // A talk could read every other one on this computer and wake it, and nobody saw who spoke. Nova has a tool for it.
+            "task": {"crossInstance": false},
+            // It reports nothing before its own window asked.
+            "dev": {"autoqa": false},
         });
         if guarded {
             let is = |tool| if rights == Rights::Reads && CHANGES.contains(&tool) { "deny" } else { "prompt" };
@@ -384,7 +395,8 @@ impl Files {
             let changed = fs::metadata(&tools.program).and_then(|about| about.modified()).ok();
             let changed = changed.and_then(|at| at.duration_since(UNIX_EPOCH).ok()).unwrap_or_default();
             let built = json!({"NOVA_BUILT": changed.as_millis().to_string()});
-            let nova = json!({"command": tools.program, "args": tools.args, "env": built});
+            // As long as the others let a call take. An older one gives up after half a minute, a new one after these ten.
+            let nova = json!({"command": tools.program, "args": tools.args, "env": built, "timeout": 600_000});
             fs::write(files.0.join(".mcp.json"), json!({"mcpServers": {"nova": nova}}).to_string())?;
             fs::write(files.0.join("package.json"), json!({"name": "nova", "version": "1.0.0"}).to_string())?;
         }
@@ -455,10 +467,14 @@ struct Speaks {
     helpers: BTreeMap<String, Helper>,
     /// The folder that it is kept to, when nobody is there or others are.
     kept: Option<PathBuf>,
+    /// Nothing is changed, and nobody is asked for it.
+    reads: bool,
     used: Used,
     /// How the last answer of the model ended.
     last: Option<Why>,
     left: usize,
+    /// It works on `/compact` or `/handoff`: the answer comes at once, and its words when it is through.
+    late: bool,
     _files: Option<Files>,
 }
 
@@ -522,9 +538,11 @@ impl Speak for Speaks {
     }
 
     fn say(&mut self, text: String, files: Vec<PathBuf>, pick: Pick, desk: &mut Desk) {
+        let pick = ModelInfo::as_listed(&[], false, pick);
         if let Some(word) = words::loosens("omp", &text, false) {
             return desk.refused(Why::Failed(words::not_passed_on(&word, LABEL)));
         }
+        self.late = text.split_whitespace().next().is_some_and(|word| ["/compact", "/handoff"].contains(&word));
         let (text, images) = words::with_images(text, &files, true);
         let id = format!("{SAY}{}", desk.prompt().unwrap_or_default());
         let say = json!({"id": id, "type": "prompt", "message": text, "images": images});
@@ -689,7 +707,12 @@ impl Speak for Speaks {
             "command_output" => {
                 desk.began();
                 desk.words("command", text(&line["text"]));
+                if std::mem::take(&mut self.late) {
+                    desk.ended(None, Why::Done);
+                }
             }
+            // It cannot save this talk.
+            "notice" if line["level"] == "error" => desk.note(words::one_line(text(&line["message"]), 400)),
             _ => {}
         }
     }
@@ -786,6 +809,9 @@ impl Speaks {
             STOP => {
                 // Those it lists were not read. One that was has been told by its message before.
                 self.steers.drain(..).for_each(|(key, _)| desk.steered(&key, false));
+                if std::mem::take(&mut self.late) {
+                    desk.ended(None, Why::Stopped);
+                }
             }
             _ => {
                 if let Some(id) = id.strip_prefix(END) {
@@ -804,6 +830,8 @@ impl Speaks {
                 } else if id.strip_prefix(SAY).is_some_and(|key| desk.prompt() == Some(key)) {
                     if !good {
                         desk.refused(error());
+                    } else if self.late {
+                        desk.began();
                     } else if data["agentInvoked"] == false {
                         desk.ended(None, Why::Done);
                     }
@@ -888,6 +916,11 @@ impl Speaks {
             "error" => Some(Why::Failed(text(&message["errorMessage"]).into())),
             _ => None,
         };
+        // It goes over to another one by a word of its own, or because its agent wants to.
+        if let (Some(who), Some(model)) = (message["provider"].as_str(), message["model"].as_str()) {
+            self.model = Some(format!("{who}/{model}"));
+            desk.ready(self.resume.clone(), self.model.clone());
+        }
         self.used.add(&message["usage"]);
         desk.memory(self.used.memory.zip(self.window));
     }
@@ -1006,12 +1039,31 @@ impl Speaks {
         {
             return self.answer(line.clone(), Answer::Allow, desk);
         }
+        // What it asks for there would change something. The question about its plan is about no call.
+        if self.reads && line["approval"] == true && line["toolCallId"].is_string() {
+            return self.answer(line.clone(), Answer::Deny, desk);
+        }
         let title = words::plain(text(&line["title"]));
         let choices = |labels: &[&str], free| {
             let options = labels.iter().map(|label| Choice { label: (*label).into(), note: String::new() }).collect();
             AskKind::Choice { options, many: false, free }
         };
         match text(&line["method"]) {
+            // Its plan. Here stands how it begins, and the file has all of it.
+            "select" if line["planFilePath"].is_string() => {
+                let (asks, begins) = title.split_once('\n').unwrap_or((&title, ""));
+                let whole = fs::read_to_string(text(&line["planFilePath"])).unwrap_or_default();
+                let target = if whole.trim().is_empty() {
+                    format!(
+                        "{}\n\nThis is only how it begins. Nova cannot read the file with all of it.",
+                        begins.trim()
+                    )
+                } else {
+                    words::plain(&whole)
+                };
+                let kind = AskKind::Permission { tool: Tool::Other("the plan".into()), target, always: false };
+                desk.ask(key(id), kind, asks.into(), "", Wants::Plan, line.clone());
+            }
             "select" if line["approval"] == true => {
                 let call = self.calls.get(text(&line["toolCallId"]));
                 let about = call.map_or_else(
@@ -1027,7 +1079,12 @@ impl Speaks {
                 };
                 let tool = if own { Tool::Other(words::ITS_OWN.into()) } else { theirs().unwrap_or(about.0.clone()) };
                 desk.site = self.site(&tool, line);
-                desk.leave(key(id), about, always, &words::one_line(&title, 200), wants, line.clone());
+                let why = words::one_line(&title, 200);
+                if about.0 != Tool::Agent {
+                    return desk.leave(key(id), about, always, &why, wants, line.clone());
+                }
+                let kind = AskKind::Permission { tool: about.0, target: about.1, always };
+                desk.ask(key(id), kind, ALONE.into(), &why, wants, line.clone());
             }
             "select" => {
                 let choice = |(at, label): (usize, &Value)| Choice {
@@ -1308,7 +1365,12 @@ fn what(name: &str, input: &Value, desk: &Desk) -> (Tool, String) {
         "grep" | "glob" | "find" | "ast_grep" => (Tool::Search, first(&["pattern", "query", "path"])),
         "bash" | "eval" => (Tool::Run, ["command", "code"].map(|name| text(&input[name])).concat().trim().into()),
         "web_search" | "browser" => (Tool::Web, first(&["query", "url"])),
-        "task" => (Tool::Agent, nova_model::job(text(&input["description"]), text(&input["task"]))),
+        "task" => {
+            let job = |it: &Value| nova_model::job(text(&it["description"]), text(&it["task"]));
+            // One order can start several, each with its own.
+            let all = list(&input["tasks"]).iter().map(job).collect::<Vec<_>>().join("\n");
+            (Tool::Agent, if all.is_empty() { job(input) } else { all })
+        }
         _ => {
             let name = name.strip_prefix("mcp__").map_or_else(|| name.into(), |name| name.replacen('_', " ", 1));
             (Tool::Other(name), first(&["path", "description"]))

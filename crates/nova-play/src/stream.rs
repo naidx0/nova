@@ -39,7 +39,7 @@ async fn open(world: &mut World) -> Result<ThingId> {
 }
 
 fn page(world: &World, cache: &mut Vec<u8>, expected: &[&str], cold: bool) -> Result<()> {
-    let (screen, changed) = tab::with_saved(&world.players[PHONE].desk, cache);
+    let (screen, changed) = tab::whole_with_saved(&world.players[PHONE].desk, cache);
     if cold {
         if changed || screen["saved"] != true || screen["reach"] == "Here" {
             return Err(issue("stale", "the cold phone did not mark its reading copy as saved"));
@@ -96,7 +96,7 @@ async fn trip(world: &mut World, case: &str, actions: &[usize], tell: bool) -> R
             })
             .await?;
     }
-    let (now, changed) = tab::with_saved(&world.players[PHONE].desk, &mut cache);
+    let (now, changed) = tab::whole_with_saved(&world.players[PHONE].desk, &mut cache);
     let lines = pocket::lines(&now)?;
     let Some([first, second, RUN, prefix]) = lines.get(..) else {
         return Err(issue("setup", format!("expected a live reply, got {} lines", lines.len())));

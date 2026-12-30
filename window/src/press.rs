@@ -468,12 +468,13 @@ mod tests {
         /// is typed beside a talk and goes into its box.
         const ONLY_BESIDE: [&str; 4] =
             ["View::Changes(", "View::Windows(", "n.choose(", "(doc, move |n| n.act(|d| d.go(View::Thing(thing)))"];
-        const GOES: [&str; 14] = [
+        const GOES: [&str; 15] = [
             "d.go(",
             "d.visit(",
             "d.go_to(",
             "d.follow(",
             ".look_beside(",
+            "helpers::shows(",
             ".page_beside(",
             "follow(n",
             "files::open(n",

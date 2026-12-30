@@ -14,6 +14,12 @@ impl Write<'_> {
             .collect())
     }
 
+    /// Whether anything at all is in this project, or a plan works in it.
+    pub fn is_used(&self, space: nova_model::WorkspaceId) -> Result<bool> {
+        Ok(self.all::<nova_model::Thing>()?.iter().any(|it| it.workspace == space)
+            || self.plans()?.iter().any(|it| it.project == Some(space)))
+    }
+
     pub fn put_room(&mut self, mut room: Room) -> Result<()> {
         room.rev = self.news.rev;
         self.put(room.id.0, Row::Room(room))
@@ -33,6 +39,13 @@ impl Write<'_> {
         let there = "SELECT 1 FROM items WHERE id = ? AND key > ? AND key < ?";
         let there = self.db.prepare_cached(there)?.exists(params![id.0, key * PLACES, (key + 1) * PLACES])?;
         if there { self.item(id) } else { Ok(None) }
+    }
+
+    /// The messages after this place that some agent was to answer, oldest first.
+    pub fn asked(&self, thing: ThingId, after: u64) -> Result<Vec<Item>> {
+        let Some(key) = key(&self.db, thing.0)? else { return Ok(vec![]) };
+        let sql = "SELECT json FROM items WHERE key > ? AND key < ? AND instr(json, '\"pick\":{') > 0 ORDER BY key";
+        self.items(sql, [key * PLACES + after as i64, (key + 1) * PLACES])
     }
 
     /// A private resume can contain tool results even when all messages are shared.

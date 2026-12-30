@@ -54,6 +54,9 @@ pub fn perform(
     there: bool,
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
+    if let Some(then) = tools::afar::perform(w, act, &by)? {
+        return Ok(then);
+    }
     match act {
         Act::Rename { id, .. }
         | Act::Move { id, .. }
@@ -211,11 +214,16 @@ pub fn perform(
             *usual = Some(pick.clone());
             // The one at work is chosen again: then it goes on, and nobody else gets what waits.
             let stays = thing.at_it.as_ref() == Some(pick);
+            // What a program called itself is of the one before. Who is at work keeps that until its end.
+            if other && thing.at_it.is_none() {
+                thing.answers = None;
+            }
             w.put_thing(thing)?;
             if other {
                 decisions::chose(w, *id, &Does::Model)?;
             }
-            if stays && turn::waits_for(w, *id, pick)? {
+            // A switch that still waits for a tool goes to the last one that is chosen.
+            if (stays || turn::is_handed_over(w, *id)?) && turn::waits_for(w, *id, pick)? {
                 return Ok(Some((*id, Order::Look)));
             }
         }
@@ -246,17 +254,22 @@ pub fn perform(
                 decisions::chose(w, *id, &Does::Folder)?;
             }
         }
-        Act::Settle { id, settled } => {
+        Act::Settle { id, settled, at } => {
             let mut row = thing_of(w, *id)?;
-            row.settle(*settled);
+            row.pressed(*settled, Thing::pressed_at(*at, w.now));
             row.shut = *settled && row.from.is_some() && !row.is_thread();
             w.put_thing(row)?;
             if *settled {
                 // Its helpers are away with it, so nothing of them is asked any more either.
-                for it in jobs::with_helpers(w, *id)? {
+                let all = jobs::with_helpers(w, *id)?;
+                all.iter().try_for_each(|it| tools::owed_no_more(w, *it))?;
+                for it in all.iter().copied() {
+                    crate::commands::cancel_for(w, it, "is done")?;
                     decisions::helped(w, it)?;
                     decisions::learn::settles(w, it)?;
                 }
+                // Who is not away with it and was told that it waits hears that this is over.
+                all.iter().try_for_each(|it| tools::says_no_more(w, *it, "is done"))?;
             }
             if thing_of(w, *id)?.is_thread() {
                 jobs::settled(w, *id, *settled)?;
@@ -275,6 +288,9 @@ pub fn perform(
                 turn::disallow(w, id)?;
                 foreign::forget(w, id)?;
                 all.extend(w.started_by(id)?.into_iter().filter(|it| it.inside).map(|it| it.id));
+                tools::owes_no_more(w, id)?;
+                crate::commands::cancel_for(w, id, "is done")?;
+                crate::commands::forget(w, id)?;
                 w.delete_thing(id)?;
             }
             return Ok(Some((*id, Order::Leave)));
@@ -306,7 +322,7 @@ pub fn perform(
             thing.times.later = *until;
             w.put_thing(thing)?;
         }
-        Act::Say { thing, item, text, files, pick, how } => {
+        Act::Say { thing, item, text, files, pick, how, chosen } => {
             if !there {
                 return refuse(NoCode::Invalid, "One of the files is not there any more.");
             }
@@ -326,7 +342,7 @@ pub fn perform(
                     w.change_thing(id, |it| it.settled = false)?;
                 }
             }
-            return rooms::say(w, *thing, *item, text, files, pick.clone(), by, *how, None, agent_is_here);
+            return rooms::say(w, *thing, *item, text, files, pick.clone(), by, *how, chosen, None, agent_is_here);
         }
         Act::TakeBack { item } => {
             let mut item = found(w.item(*item)?)?;
@@ -354,6 +370,7 @@ pub fn perform(
             let from = if let Who::Agent(from) = said.by { Some((from, said.text.clone())) } else { None };
             let thing = item.thing;
             w.put_item(item.clone())?;
+            rooms::asks(w, thing, true)?;
             // Before that one rests: whoever waits for it hears why, and not only that it is over.
             let then = from
                 .filter(|it| it.0 != thing)
@@ -383,7 +400,9 @@ pub fn perform(
                 said.pick = Some(pick.clone());
                 w.put_thing(thread)?;
             } else {
-                if let Some(Kind::Thread { pick: Some(chosen) }) = w.thing(item.thing)?.map(|it| it.kind) {
+                if let Some(called) = rooms::called_in(w, item.thing, said, &agent_is_here)? {
+                    said.pick = Some(called);
+                } else if let Some(Kind::Thread { pick: Some(chosen) }) = w.thing(item.thing)?.map(|it| it.kind) {
                     said.pick = Some(chosen);
                 }
                 here(&agent_is_here, &found(said.pick.clone())?)?;
@@ -409,9 +428,23 @@ pub fn perform(
         Act::Stop { thing } => {
             let mut row = thing_of(w, *thing)?;
             if !row.busy() {
-                return refuse(NoCode::Late, "Nothing is running here.");
+                if row.waits() && matches!(by, Who::Person(_)) {
+                    return refuse(NoCode::Forbidden, crate::rooms::NOT_THEIRS);
+                }
+                // Its turn is over, and what it waits for ends.
+                let all = crate::commands::left(w, *thing)?;
+                // What it does not wait for any more is not a guest's to end either.
+                if all.is_empty() || matches!(by, Who::Person(_)) {
+                    let still = "Nova cannot stop what still runs here.";
+                    return refuse(NoCode::Late, if row.waits() { still } else { "Nothing is running here." });
+                }
+                all.iter().try_for_each(|id| crate::commands::stop(w, *id, true))?;
+                return Ok(Some((*thing, Order::Ends(all))));
             }
             turn::nobody_goes_on(w, *thing)?;
+            if row.waits || w.turn(*thing)?.is_none() {
+                crate::commands::cancel_for(w, *thing, crate::commands::STOPPED)?;
+            }
             // Nobody has begun, and nobody will.
             if row.waits {
                 crate::turn::never_sent(w, *thing, &nova_model::Why::Stopped)?;
@@ -429,7 +462,8 @@ pub fn perform(
                 }
                 // No turn will end to withdraw the queue. A later message gets its own chance.
                 let open = w.unfinished(*thing)?;
-                let mut rest = open.is_empty();
+                // A command that it left ends by itself, with or without it.
+                let mut rest = open.iter().all(|it| matches!(&it.body, Body::Call(call) if call.behind));
                 for item in open {
                     if matches!(&item.body, Body::Said(said) if said.sent == Sent::Waiting) {
                         // A retry can still point at the previous attempt's end.
@@ -439,6 +473,7 @@ pub fn perform(
                 }
                 if rest {
                     rests(w, *thing)?;
+                    tools::says_no_more(w, *thing, "was stopped by the person")?;
                 }
                 return Ok(Some((*thing, Order::Stop)));
             }
@@ -465,6 +500,7 @@ pub fn perform(
             if thing_of(w, *thing)?.inside {
                 return refuse(NoCode::Invalid, "It is a command of a helper. Stop the one who asked for it.");
             }
+            crate::commands::stop(w, call.0, true)?;
             return Ok(Some((*thing, Order::StopCall(*call))));
         }
         Act::Job { thing, .. } => {
@@ -474,6 +510,7 @@ pub fn perform(
             if !thing_of(w, *thing)?.busy() {
                 return refuse(NoCode::Late, "Nothing is running here.");
             }
+            crate::commands::cancel_for(w, *thing, crate::commands::STOPPED)?;
             return Ok(Some((*thing, Order::End)));
         }
         Act::Shorten { thing } => {
@@ -622,8 +659,8 @@ pub fn perform(
                 }
             }
         }
-        // See `Host::act`, and `Host::do_changes`.
-        Act::Unknown(_) | Act::Changes(_) | Act::AddSkill { .. } => return refuse(NoCode::Invalid, OLD),
+        // See `Host::act`, `Host::do_door` and `Host::do_changes`.
+        Act::Unknown(_) | Act::Door(_) | Act::Changes(_) | Act::AddSkill { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)
 }
@@ -679,7 +716,10 @@ pub fn say(
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
     let to = fits(w, thing, item, text, files)?;
-    say_to(w, to, item, text, files, pick, by, how, agent_is_here)
+    if tools::afar::say(w, &to, item, text, files, &by, how)? {
+        return Ok(None);
+    }
+    say_to(w, to, item, text, files, pick, by, how, &[], agent_is_here)
 }
 
 #[expect(clippy::too_many_arguments, reason = "it is what an `Act::Say` holds, and who says it")]
@@ -692,6 +732,7 @@ pub fn say_to(
     pick: Option<Pick>,
     by: Who,
     how: How,
+    chosen: &[nova_model::rooms::Chosen],
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
     let thing = to.id;
@@ -714,7 +755,11 @@ pub fn say_to(
     to.touched = w.now;
     let runs = sent == Sent::Waiting;
     if runs {
+        if matches!(by, Who::Agent(_)) {
+            tools::sharing(w, &to)?;
+        }
         starting(&mut to);
+        crate::commands::defer(w, thing, false)?;
     }
     w.put_thing(to)?;
     if by == Who::Me {
@@ -728,7 +773,16 @@ pub fn say_to(
         thing,
         item,
         None,
-        Body::Said(Said { by, text: text.into(), files: files.into(), pick, sent, answers: vec![], left_out: false }),
+        Body::Said(Said {
+            by,
+            text: text.into(),
+            files: files.into(),
+            pick,
+            sent,
+            answers: vec![],
+            left_out: false,
+            chosen: chosen.into(),
+        }),
     )?;
     if !runs {
         return Ok(None);
@@ -737,6 +791,7 @@ pub fn say_to(
         added.stands = Some(added.n);
         w.put_item(added.clone())?;
     }
+    rooms::asks(w, thing, false)?;
     decisions::helped(w, thing)?;
     let order = match how {
         How::Now | How::KeepDraftNow => Order::Steer(turn::Attempt::of(&added)),
@@ -786,7 +841,8 @@ pub fn withdraw(w: &mut Write, row: &Thing, mut item: Item, run: Option<RunId>) 
         }
     }
     item.run = run;
-    w.put_item(item)
+    w.put_item(item)?;
+    rooms::asks(w, row.id, true)
 }
 
 /// The person sends a message again, also one between agents.
@@ -796,8 +852,9 @@ pub fn send_again(w: &mut Write, mut item: Item) -> Result<Then> {
     if let Body::Said(said) = &mut item.body {
         said.sent = Sent::Waiting;
     }
-    let thing = item.thing;
+    let (thing, n) = (item.thing, item.n);
     w.put_item(item)?;
+    rooms::asks_again(w, thing, n)?;
     tools::person(w, thing)?;
     goes_on(w, thing)?;
     Ok(Some((thing, Order::Look)))
@@ -820,6 +877,7 @@ fn never_ran(w: &mut Write, thing: ThingId, tool: &Tool, target: &str) -> Result
 /// A message waits. If nothing runs, it is about to.
 pub fn goes_on(w: &mut Write, thing: ThingId) -> Result<()> {
     decisions::helped(w, thing)?;
+    crate::commands::defer(w, thing, false)?;
     let mut thing = thing_of(w, thing)?;
     starting(&mut thing);
     thing.settled = false;
@@ -876,6 +934,7 @@ fn a_message_without_paths_does_not_queue_behind_disk_work() {
             files,
             pick: None,
             how: How::Next,
+            chosen: vec![],
         };
         let immediate = async |act: Act| {
             tokio::select! {

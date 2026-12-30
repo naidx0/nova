@@ -206,7 +206,7 @@ impl Omp {
                 usage["cost"]["total"] = 0.into();
             }
             let message = json!({"role": "assistant", "content": [], "stopReason": stop, "errorMessage": error["message"],
-                "usage": usage});
+                "provider": "ollama", "model": self.model, "usage": usage});
             send(event("message_end", json!({"messageId": format!("m{}", self.message), "message": message})));
         }
         send(event("agent_end", json!({"messages": [], "isTerminal": true, "yielded": true})));
@@ -414,6 +414,26 @@ impl Omp {
                 self.asks_for_its_browser();
                 return true;
             }
+            // Goes over to another model in the middle of its work.
+            "/prewalk" => {
+                self.began();
+                self.model = "small".into();
+            }
+            "unsaved" => {
+                self.began();
+                let words = "Session persistence failed: no space left";
+                send(event("notice", json!({"level": "error", "message": words, "source": "session-persistence"})));
+            }
+            // Works on behind its answer, and speaks when it is through.
+            "/compact soft keep the names" => {
+                self.quick();
+                send(json!({"type": "command_output", "text": "Soft-compacted. Tokens: 900 -> 300 (saved 600)."}));
+                return true;
+            }
+            "/handoff" => {
+                self.quick();
+                return true;
+            }
             "/context" => {
                 send(json!({"type": "command_output", "text": "The memory is small."}));
                 self.quick();
@@ -446,6 +466,22 @@ impl Omp {
             "extension_ui_request",
             json!({"id": "s1", "method": "select", "title": "Allow bash?", "approval": true, "toolCallId": "s1",
                 "options": ["Approve", "Deny"]}),
+        ));
+    }
+
+    /// The question of the real one (19.9.0). It begins the plan, in twelve lines at most, and names the file with all of it.
+    fn asks_about_its_plan(&mut self, lost: bool) {
+        self.plain = true;
+        let file = env::current_dir().expect("its folder").join("PLAN.md");
+        let all = format!("# Plan\n{}", (1..=20).map(|n| format!("{n}. Step\n")).collect::<String>());
+        if !lost {
+            fs::write(&file, &all).expect("its plan");
+        }
+        let begins = all.lines().take(12).collect::<Vec<_>>().join("\n");
+        send(event(
+            "extension_ui_request",
+            json!({"id": "plan", "method": "select", "approval": true, "options": ["Approve and execute", "Refine plan"],
+                "title": format!("Approve plan \"Cache\" and start implementation?\n\n{begins}\n…"), "planFilePath": file}),
         ));
     }
 
@@ -766,6 +802,9 @@ impl Fake for Omp {
     }
 
     fn uses(&mut self, what: &str) {
+        if ["a plan", "a lost plan"].contains(&what) {
+            return self.asks_about_its_plan(what == "a lost plan");
+        }
         if let Some(command) = what.strip_prefix("command ") {
             return self.asks_for_a_command(command);
         }
@@ -836,6 +875,8 @@ impl Fake for Omp {
         let tools = tools.and_then(|file| fs::read_to_string(file).ok()).unwrap_or_default();
         let tools: Value = serde_json::from_str(&tools).unwrap_or_default();
         let tools = &tools["mcpServers"][common::server()];
+        // The engine lets a call of a patient one take four minutes. An older one gives up by itself long before.
+        assert!(tools.is_null() || tools["timeout"].as_u64() > Some(240_000), "it is told how long: {tools}");
         // Its tools are given to nobody else, so what is in its own environment is theirs.
         let alone = self.settings()["mcp"]["shared"] == false;
         let proof = env::var("NOVA_PROOF").ok().filter(|_| alone).unwrap_or_default();

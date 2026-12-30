@@ -30,6 +30,9 @@ impl Write<'_> {
     }
 
     pub fn keep<T: Serialize>(&mut self, kind: &str, id: Uuid, what: Option<&T>) -> Result<()> {
+        if !self.news.kept.iter().any(|it| it == kind) {
+            self.news.kept.push(kind.into());
+        }
         let Some(what) = what else {
             self.db.prepare_cached("DELETE FROM kept WHERE kind = ? AND id = ?")?.execute(params![kind, id])?;
             return Ok(());

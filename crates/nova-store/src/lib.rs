@@ -128,6 +128,8 @@ pub struct News {
     pub rev: Rev,
     pub rows: Vec<Row>,
     pub items: Vec<Item>,
+    /// The kinds of which something was kept, or is kept no more. No window hears of these.
+    pub kept: Vec<String>,
 }
 
 /// Words that stream: whole in memory, `saved` bytes of them in their row, the rest in `pieces`.

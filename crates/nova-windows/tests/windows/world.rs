@@ -10,13 +10,16 @@ use std::time::{Duration, Instant};
 
 use nova_windows::*;
 use tempfile::TempDir;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Security::Authorization::*;
+use windows::Win32::Security::*;
+use windows::Win32::System::JobObjects::*;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::StationsAndDesktops::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, PWSTR};
+use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
 
 /// Says that a test runs on a hidden desktop, and how that is called.
 const HIDDEN: &str = "NOVA_HIDDEN";
@@ -24,6 +27,53 @@ const HIDDEN: &str = "NOVA_HIDDEN";
 /// The hidden desktop this test runs on.
 pub fn desktop() -> String {
     std::env::var(HIDDEN).expect("a hidden desktop")
+}
+
+/// On GitHub's machines everything runs as an administrator. For such a one Windows' own browser has a service start it, and
+/// what a service starts stands on the desktop of the screen: there the window on the hidden one is none, and no page comes.
+/// So the test goes on as people run Nova, with the rights of an ordinary user. `None`: it has no others anyway.
+/// With it comes who may use what is made for that one, as Windows writes it.
+unsafe fn ordinary() -> windows::core::Result<Option<(HANDLE, HSTRING)>> {
+    // SAFETY: tokens of this process and copies of them; each buffer has the size that is said, and all of it lives until the end.
+    unsafe {
+        let mut own = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut own)?;
+        let (mut above, mut long) = (TOKEN_ELEVATION::default(), 0);
+        let size = size_of::<TOKEN_ELEVATION>() as u32;
+        GetTokenInformation(own, TokenElevation, Some((&raw mut above).cast()), size, &mut long)?;
+        if above.TokenIsElevated == 0 {
+            CloseHandle(own)?;
+            return Ok(None);
+        }
+        let mut user = [0u64; 16];
+        GetTokenInformation(own, TokenUser, Some(user.as_mut_ptr().cast()), size_of_val(&user) as u32, &mut long)?;
+        let mut name = PWSTR::null();
+        ConvertSidToStringSidW((*user.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut name)?;
+        let may = HSTRING::from(format!("D:(A;;GA;;;{})(A;;GA;;;SY)", name.display()));
+
+        let mut less = HANDLE::default();
+        CreateRestrictedToken(own, LUA_TOKEN, None, None, None, &mut less)?;
+        CloseHandle(own)?;
+        // What it makes would belong to administrators alone, and it could not open that itself.
+        let gives = allows(&may)?;
+        let (mut is, mut dacl, mut usual) = (BOOL::default(), std::ptr::null_mut(), BOOL::default());
+        GetSecurityDescriptorDacl(gives, &mut is, &mut dacl, &mut usual)?;
+        let gives = TOKEN_DEFAULT_DACL { DefaultDacl: dacl };
+        SetTokenInformation(less, TokenDefaultDacl, (&raw const gives).cast(), size_of_val(&gives) as u32)?;
+        let mut middle = PSID::default();
+        ConvertStringSidToSidW(w!("S-1-16-8192"), &mut middle)?;
+        let label = TOKEN_MANDATORY_LABEL { Label: SID_AND_ATTRIBUTES { Sid: middle, Attributes: 0x20 } };
+        SetTokenInformation(less, TokenIntegrityLevel, (&raw const label).cast(), size_of_val(&label) as u32)?;
+        Ok(Some((less, may)))
+    }
+}
+
+/// These words as Windows wants them. They stay until the program ends.
+unsafe fn allows(words: &HSTRING) -> windows::core::Result<PSECURITY_DESCRIPTOR> {
+    let mut it = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: a place for the answer.
+    unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(words, SDDL_REVISION_1, &mut it, None)? };
+    Ok(it)
 }
 
 /// Runs the rest of a test on the hidden desktop: true there, false in the one that started it, which is done then.
@@ -45,9 +95,17 @@ pub fn hidden(test: &str) -> bool {
     // SAFETY: a desktop and a process of our own; the names live until they are made, and the handles are given back.
     let code = unsafe {
         std::env::set_var(HIDDEN, &name);
+        std::env::set_var("NOVA_MOVES", "1");
         let all =
             DESKTOP_CREATEWINDOW.0 | DESKTOP_READOBJECTS.0 | DESKTOP_WRITEOBJECTS.0 | DESKTOP_ENUMERATE.0 | 0x000f_01ff;
-        let desktop = CreateDesktopW(&HSTRING::from(&name), PCWSTR::null(), None, DESKTOP_CONTROL_FLAGS(0), all, None)
+        let ordinary = ordinary().expect("the rights of an ordinary user");
+        let may = ordinary.as_ref().map(|(_, may)| SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: allows(may).expect("who may use the desktop").0,
+            bInheritHandle: false.into(),
+        });
+        let may = may.as_ref().map(|it| &raw const *it);
+        let desktop = CreateDesktopW(&HSTRING::from(&name), PCWSTR::null(), None, DESKTOP_CONTROL_FLAGS(0), all, may)
             .expect("a desktop");
         let start = STARTUPINFOW {
             cb: size_of::<STARTUPINFOW>() as u32,
@@ -55,21 +113,35 @@ pub fn hidden(test: &str) -> bool {
             ..Default::default()
         };
         let mut process = PROCESS_INFORMATION::default();
-        CreateProcessW(
+        // What the test started ends with it, also when it is ended here. Else its programs go on and hold what they write to,
+        // and whoever reads that waits for them for ever.
+        let job = CreateJobObjectW(None, PCWSTR::null()).expect("a job");
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let size = size_of_val(&limits) as u32;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size)
+            .expect("its limits");
+        CreateProcessAsUserW(
+            ordinary.as_ref().map(|(token, _)| *token),
             None,
             Some(PWSTR(line.as_mut_ptr())),
             None,
             None,
             true,
-            Default::default(),
+            CREATE_SUSPENDED,
             None,
             None,
             &start,
             &mut process,
         )
         .expect("the test again");
+        AssignProcessToJobObject(job, process.hProcess).expect("the test in its job");
+        ResumeThread(process.hThread);
         std::env::remove_var(HIDDEN);
         drop(one);
+        if let Some((token, _)) = ordinary {
+            let _ = CloseHandle(token);
+        }
         let limit = if test.starts_with("probe::") { 1_500_000 } else { 100_000 };
         let ended = WaitForSingleObject(process.hProcess, limit);
         let mut code = 1;
@@ -80,6 +152,7 @@ pub fn hidden(test: &str) -> bool {
         }
         let _ = CloseHandle(process.hProcess);
         let _ = CloseHandle(process.hThread);
+        let _ = CloseHandle(job);
         let _ = CloseDesktop(desktop);
         code
     };

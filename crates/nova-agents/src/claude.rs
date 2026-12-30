@@ -87,6 +87,10 @@ impl Agent for Claude {
         true
     }
 
+    fn own_first(&self) -> bool {
+        true
+    }
+
     fn keeps_to_the_folder(&self) -> bool {
         true
     }
@@ -1054,8 +1058,12 @@ impl Speaks {
     /// Says what a call is about as soon as that is written, and not only when the whole file behind it is.
     fn types(&mut self, more: &str, desk: &mut Desk) {
         let Some((block, input)) = &mut self.typed else { return };
+        // What ends at an earlier comma was looked at when that came, and says the same now.
+        let from = input.len();
         input.push_str(more);
-        let ends = input.match_indices(',').map(|(at, _)| &input[..at]);
+        let ends = input[from..].match_indices(',').map(|(at, _)| &input[..from + at]);
+        #[cfg(test)]
+        let ends = ends.inspect(|_| tests::TRIED.set(tests::TRIED.get() + 1));
         let known = ends.filter_map(|start| serde_json::from_str::<Value>(&format!("{start}}}")).ok());
         let told = |input: &Value| !what(text(&block["name"]), input, desk).1.is_empty();
         if let Some(known) = known.into_iter().find(told) {
@@ -1498,6 +1506,144 @@ mod tests {
             .last();
         let last = last.expect("its call");
         assert_eq!((last.state, &*last.out), (CallState::Done, "The pear [green] is ripe.\n\nNothing else."));
+    }
+
+    thread_local! {
+        /// How many beginnings of an input were read.
+        pub(super) static TRIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn writes(name: &str) -> (Speaks, Desk) {
+        let (mut speaks, mut desk) = (Speaks::default(), Desk::new(words::Folder::new(Path::new("/work"))));
+        let block = json!({"type": "tool_use", "id": "c1", "name": name, "input": {}});
+        speaks.streamed(&json!({"type": "message_start", "message": {"id": "m1"}}), &mut desk);
+        speaks.streamed(&json!({"type": "content_block_start", "index": 0, "content_block": block}), &mut desk);
+        (speaks, desk)
+    }
+
+    /// It read each beginning once more with each piece. A list of steps never says what it is about, so none was the last.
+    #[test]
+    fn each_beginning_of_an_input_is_read_once() {
+        let input =
+            json!({"todos": vec![json!({"content": "Step, and one more", "status": "pending"}); 40]}).to_string();
+        let commas = input.matches(',').count();
+        assert!(input.len() < 4 << 10);
+        for size in [1, 12, input.len()] {
+            let (mut speaks, mut desk) = writes("TodoWrite");
+            TRIED.set(0);
+            for piece in input.as_bytes().chunks(size) {
+                speaks.types(str::from_utf8(piece).unwrap(), &mut desk);
+            }
+            assert_eq!(TRIED.get(), commas, "in pieces of {size}");
+        }
+    }
+
+    /// Against the plain way: with each piece read every beginning of all that came so far.
+    #[test]
+    fn a_target_is_told_with_the_same_piece_however_an_input_is_cut() {
+        let seed = std::cell::Cell::new(7_u64);
+        let luck = |most: usize| {
+            seed.set(seed.get().wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407));
+            (seed.get() >> 33) as usize % most
+        };
+        let names = [
+            "TodoWrite",
+            "Bash",
+            "Write",
+            "Grep",
+            "Agent",
+            "WebFetch",
+            "mcp__shop__pour",
+            "mcp__playwright__browser_click",
+        ];
+        let keys = ["file_path", "command", "description", "prompt", "pattern", "url", "todos", "more"];
+        let parts = [
+            "a",
+            ", ",
+            ",",
+            "\"",
+            "\\",
+            "\n",
+            "{",
+            "}",
+            "日本",
+            "\u{1f600}",
+            "é",
+            "/work/",
+            " ",
+            ":",
+            "[1,2]",
+            "\u{1}",
+        ];
+        let (mut told, mut never, mut long) = (0, 0, 0);
+        for _ in 0..1_000 {
+            // A long one comes in large pieces here: the plain way takes too long for it in small ones.
+            let most = [1, 3, 30, 3_000, usize::MAX >> 1][luck(5)];
+            let mut fields = vec![];
+            for _ in 0..luck(6) {
+                let words: String = (0..luck([4, 40, 900][luck(if most > 30 { 3 } else { 2 })]))
+                    .map(|_| parts[luck(parts.len())])
+                    .collect();
+                let value = match luck(5) {
+                    0 => json!([{"content": words, "deep": {"file_path": "b,c", "of": [1, 2, {}]}}, [], null]),
+                    1 => json!({"command": words, "more": [1, 2]}),
+                    2 => json!(luck(100)),
+                    _ => json!(words),
+                };
+                let gap = [",", " , ", ",\n"][luck(3)];
+                fields.push(format!(
+                    "{}{}: {value}",
+                    if fields.is_empty() { "" } else { gap },
+                    json!(keys[luck(keys.len())])
+                ));
+            }
+            let mut input = format!("{{{}}}", fields.concat());
+            if luck(2) == 0 {
+                // As other programs write it: every letter that is not plain as an escape, so a piece can end within one.
+                input = input.encode_utf16().fold(String::new(), |all, unit| match u8::try_from(unit) {
+                    Ok(plain) if plain.is_ascii() => all + char::from(plain).encode_utf8(&mut [0; 4]),
+                    _ => format!("{all}\\u{unit:04x}"),
+                });
+            }
+            // One that is cut off in the middle, too.
+            if luck(4) == 0 {
+                input.truncate(input.floor_char_boundary(luck(input.len() + 1)));
+            }
+            let name = names[luck(names.len())];
+            let (mut speaks, mut desk) = writes(name);
+            let (mut so_far, mut open, mut from, mut its) = (String::new(), true, 0, Some(json!({})));
+            while from < input.len() {
+                let size = luck(most + 1);
+                let mut to = input.floor_char_boundary(from.saturating_add(size).min(input.len()));
+                // A comma is the last of its piece, or the first of the next.
+                if let Some(at) = input[from..to].rfind(',').filter(|_| luck(3) == 0) {
+                    to = from + at + luck(2);
+                }
+                // Now and then a piece is empty, but it always goes on: a letter can be wider than the widest piece.
+                if to == from && luck(2) == 0 {
+                    to = input.ceil_char_boundary(from + 1);
+                }
+                let piece = &input[from..to];
+                from = to;
+                speaks.types(piece, &mut desk);
+                let mut target = None;
+                if open {
+                    so_far += piece;
+                    let ends = so_far.match_indices(',').map(|(at, _)| &so_far[..at]);
+                    let known = ends.filter_map(|start| serde_json::from_str::<Value>(&format!("{start}}}")).ok());
+                    target = known.into_iter().find(|input| !what(name, input, &desk).1.is_empty());
+                    long += usize::from(target.is_none() && so_far.len() > 4 << 10);
+                    open = target.is_none() && so_far.len() <= 4 << 10;
+                }
+                if target.is_some() {
+                    (told, its) = (told + 1, target);
+                }
+                assert_eq!(speaks.calls.get("c1").map(|it| &it.1), its.as_ref(), "{name} {so_far}");
+                assert_eq!(speaks.typed.as_ref().map(|it| &*it.1), open.then_some(&*so_far));
+            }
+            never += usize::from(open);
+        }
+        assert!(told > 100 && never > 500 && long > 5, "told {told}, never {never}, too long {long}");
     }
 
     /// The picture stands in the answer to its read. The file can be another one by the time somebody looks.

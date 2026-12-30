@@ -14,12 +14,13 @@ use stencil_ui::{
 };
 
 use crate::nova::{Nova, box_id, now};
+use crate::once::once;
 use crate::pages::{self, Hit, Is};
 use crate::press::{drawn_in, focus, opens, press, soon};
 use crate::start::Icon;
 use crate::talk::{self, compose, folders, models, projects};
 use crate::top::bundles;
-use crate::{control, marks, plugs, rove, terminal};
+use crate::{control, marks, plugs, rove, setup, terminal};
 
 #[cfg(test)]
 mod down_tests;
@@ -60,6 +61,9 @@ pub struct Meant(Option<(ThingId, Way)>, bool);
 
 /// The likeliest first. In doubt it is for an agent.
 pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
+    if let Some(link) = link(nova, thing) {
+        return setup::named(nova, &link).map(Way::Talk).into_iter().collect();
+    }
     if pages::begins(nova, thing) {
         return pages::all(nova, thing).into_iter().take(PAGES).map(Way::Page).collect();
     }
@@ -91,6 +95,13 @@ pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
         first.into_iter().chain(two).chain(talks).chain(sure).chain(other.into_iter().map(Way::Page)).collect();
     all.truncate(WAYS);
     all
+}
+
+/// The link of Nova that stands in the box of a new tab. In a talk it is a message.
+pub fn link(nova: &Nova, thing: ThingId) -> Option<String> {
+    let paper = nova.desk.paper(thing);
+    let new = nova.desk.thing(thing).is_none() && paper.files.is_empty();
+    (new && setup::is_link(&paper.text)).then(|| paper.text.to_string())
 }
 
 /// It leads nowhere out of the folder where it begins. This is asked at every letter, and to look for `//server/x` waits
@@ -186,6 +197,13 @@ pub fn forget(nova: &mut Nova) {
 
 /// Enter. False when it is for an agent.
 pub fn goes(nova: &mut Nova, thing: ThingId) -> bool {
+    if let Some(link) = link(nova, thing) {
+        forget(nova);
+        if setup::named(nova, &link).is_some() {
+            nova.act(|d| d.typed(thing, ""));
+        }
+        return setup::follows(nova, &link);
+    }
     let ways = ways(nova, thing);
     let way = ways.get(at(nova, thing, &ways)).cloned();
     forget(nova);
@@ -230,13 +248,16 @@ fn sessions(nova: &Nova) -> (Vec<ThingId>, Vec<ThingId>) {
 #[derive(Default)]
 struct Down(HashSet<ThingId>);
 
-/// All that is under the first: also what is settled, the last one first.
+/// All that is under the first: also what is settled, what somebody was in last first. When it was put away counts only among
+/// the settled.
 fn rest(nova: &Nova) -> impl Iterator<Item = ThingId> {
     let (waits, lately) = sessions(nova);
     let touched = move |id: &ThingId| nova.desk.thing(*id).map(|it| Reverse(it.touched));
     let mut open =
         nova.desk.threads().iter().copied().filter(move |it| !waits.contains(it) && !lately.contains(it)).peekable();
-    let mut settled = nova.desk.settled().iter().copied().peekable();
+    let mut settled = nova.desk.settled().to_vec();
+    settled.sort_by_key(touched);
+    let mut settled = settled.into_iter().peekable();
     std::iter::from_fn(move || match (open.peek(), settled.peek()) {
         (Some(a), Some(b)) if touched(b) < touched(a) => settled.next(),
         (Some(_), _) => open.next(),
@@ -336,7 +357,7 @@ fn all(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             id.hash(&mut hash);
             (hash.finish(), 0)
         });
-        doc.sync_items(list, ItemSelection::Widget, keys, |_, _| ROW);
+        doc.sync_items(list, ItemSelection::Widget, once(keys), |_, _| ROW);
         doc.set_item_overscan(list, 2);
         doc.set_state(list, All { of: of.map(<[_]>::to_vec), is });
     }

@@ -1,13 +1,13 @@
 [
   {
     "name": "find",
-    "description": "Who does what, pages, terminals. words: also files, memory, visits",
+    "description": "Who does what, pages, terminals. words: also files, memory, visits, agents and models, computers",
     "inputSchema": { "type": "object", "properties": { "words": { "type": "string" }, "sql": { "type": "string" } } },
     "annotations": { "readOnlyHint": true }
   },
   {
     "name": "inbox",
-    "description": "Mail, messages, tickets, requests, meetings, what agents ask: what came in for the person.",
+    "description": "Mail, messages, tickets, requests, meetings, what agents ask.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -22,7 +22,7 @@
   },
   {
     "name": "find_tool",
-    "description": "Find tools of connected services by name or task.",
+    "description": "Find tools of connected services.",
     "inputSchema": {
       "type": "object",
       "properties": { "words": { "type": "string" } },
@@ -44,12 +44,12 @@
   },
   {
     "name": "read",
-    "description": "Read a web address in the browser you share with the person (curl lacks their sign-ins), a session (its end first), page, lent window, terminal or file by id, name or path.",
+    "description": "Read a web address in the shared browser (curl lacks their sign-ins), session (end first), page, lent window, terminal or file by id, name or path.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "what": { "type": "string" },
-        "from": { "type": "integer", "description": "Line, or place in a session" }
+        "from": { "type": "integer", "description": "Line or place" }
       },
       "required": ["what"]
     },
@@ -57,7 +57,7 @@
   },
   {
     "name": "run",
-    "description": "Work on a page or lent window with a JavaScript program of many steps. Read it first.",
+    "description": "Run many steps in JavaScript on a page or lent window. Read it first.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -70,7 +70,7 @@
   },
   {
     "name": "draw",
-    "description": "Draw for the person on a canvas that they can change: how parts hang together, a flow, a layout, what you found.",
+    "description": "Draw flows, layouts or findings on a canvas they can edit.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -82,7 +82,7 @@
   },
   {
     "name": "say",
-    "description": "Tell another session's agent, also in the middle of its work. when: instead = stop it first, also without words. wait: for its answer.",
+    "description": "Tell another session, also at work. when instead: stop it first, also without words. wait: for its answer.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -91,14 +91,15 @@
         "when": { "type": "string", "enum": ["now", "instead"] },
         "wait": { "type": "boolean" },
         "wake": { "type": "boolean" },
-        "take": { "type": "boolean", "description": "Bring in what a helper's copy changed" }
+        "take": { "type": "boolean", "description": "Bring in its copy" },
+        "model": { "type": "string", "description": "\"opus high\": helper's next turn, instead: now" }
       },
       "required": ["to"]
     }
   },
   {
     "name": "start",
-    "description": "Start a helper. It knows only your words: what to do, what to give back.",
+    "description": "Start a helper, also on another computer. It knows only your words: what to do, what to give back.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -108,16 +109,19 @@
         "model": { "type": "string" },
         "effort": { "type": "string" },
         "project": { "type": "string", "description": "Only for Nova. Folder or name" },
-        "alone": { "type": "boolean", "description": "For the person, nothing comes back" },
-        "copy": { "type": "boolean", "description": "It changes files" },
-        "part": { "type": "string" }
+        "alone": { "type": "boolean", "description": "For the person, not you" },
+        "copy": { "type": "boolean", "description": "To edit. Or folder: a worktree's full path" },
+        "folder": { "type": "string" },
+        "part": { "type": "string" },
+        "computer": { "type": "string" },
+        "bring": { "type": "boolean" }
       },
       "required": ["words"]
     }
   },
   {
     "name": "plan",
-    "description": "Steps that the person changes and starts, when they want a plan or work is long. Empty: how it stands. After your step: state and came. They want it gone: removed.",
+    "description": "Steps for long work, which the person changes and starts. Empty: how it stands. After a step: state, came. They want the whole plan gone: removed.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -128,10 +132,10 @@
           "items": {
             "type": "object",
             "properties": {
-              "words": { "type": "string", "description": "A name of up to 7 words, then all that a helper knows" },
+              "words": { "type": "string", "description": "A name of up to 7 words, then all a helper knows" },
               "done": { "type": "string" },
-              "needs": { "type": "array", "items": { "type": "string" }, "description": "Numbers or ids. Usual: one above" },
-              "helper": { "type": "boolean", "description": "Own session, with agent, model, effort" }
+              "needs": { "type": "array", "items": { "type": "string" }, "description": "Number or id. Usual: one above" },
+              "helper": { "type": "boolean", "description": "Own session, with agent, model, effort, computer" }
             }
           }
         },
@@ -143,12 +147,13 @@
   },
   {
     "name": "open",
-    "description": "Show the person a page, file, session, mail:12, inbox, settings or server that runs on (\"$ npm run dev\"): they do not see your shell.",
+    "description": "Show a page, file, session, mail:12, inbox, settings, $ command or server that runs on. They do not see your shell.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "what": { "type": "string" },
-        "read": { "type": "boolean", "description": "To work on it: what is there" },
+        "read": { "type": "boolean", "description": "To work on it" },
+        "wake": { "type": "boolean", "description": "Its exit wakes you" },
         "asked": { "type": "boolean", "description": "They asked to see it" }
       },
       "required": ["what"]
@@ -156,7 +161,7 @@
   },
   {
     "name": "show",
-    "description": "Show rows. Given numbers only, estimates in prose. Or a fence in your answer: mermaid for a small flow, numbers `Orders | 1,240 | +12%`, choice `Loft | 40 seats | €320` to press. Without anything: steps, colors, sliders, days, pictures, page.",
+    "description": "Show rows. Given numbers only, estimates in prose. Or a fence in your answer: mermaid for a flow, numbers `Orders | 1,240 | +12%`, choice `Loft | 40 seats` to press. Empty: steps, colors, sliders, days, pictures, page.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -169,12 +174,12 @@
   },
   {
     "name": "tell_person",
-    "description": "Tell the person something in full while you work on.",
+    "description": "Tell the person something in full as you work.",
     "inputSchema": { "type": "object", "properties": { "words": { "type": "string" } }, "required": ["words"] }
   },
   {
     "name": "borrow",
-    "description": "Ask the person to lend you an open window, for what nothing else can do.",
+    "description": "Ask to borrow an open window only as a last resort.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -199,7 +204,7 @@
   },
   {
     "name": "remember",
-    "description": "Keep one sentence for later sessions: what the person wants or decided, in their words, no key or password.",
+    "description": "Keep a sentence for later sessions: what the person wants or decided, in their words, no key or password.",
     "inputSchema": {
       "type": "object",
       "properties": {

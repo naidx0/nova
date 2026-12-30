@@ -10,8 +10,13 @@ struct Can {
     says: &'static str,
 }
 
-const ALL: [Can; 13] = [
+const ALL: [Can; 16] = [
     CANVAS,
+    Can {
+        words: "model effort quota",
+        tool: "start",
+        says: "Agents, models, efforts and used plans: `find` with \"agents and models\". Another model for a helper: `say` with model.",
+    },
     Can {
         words: "browser browse website internet chrome webpage",
         tool: "open",
@@ -63,11 +68,21 @@ const ALL: [Can; 13] = [
         says: "Helper: `start` with all that it has to know. What it found comes back to you.",
     },
     Can {
+        words: "computer",
+        tool: "start",
+        says: "Another computer of the person: `find` with \"computers\" names them, and `start` with computer works there. With bring: true a branch that is not there goes along.",
+    },
+    Can {
         words: "connector connection connected integration",
         tool: "find_tool",
         says: "Connected services: `find_tool` with the service or the task, then `use_tool`.",
     },
     Can { words: "chart graph", tool: "show", says: "Chart: `show`, or a fence in your answer." },
+    Can {
+        words: "board dashboard report html",
+        tool: "show",
+        says: "Page in your answer: `show` with the title page says how.",
+    },
 ];
 
 const CANVAS: Can = Can {

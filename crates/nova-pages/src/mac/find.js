@@ -47,7 +47,7 @@ globalThis.novaFind ??= (() => {
       words = words.trim();
       if (!words) return [0, 0];
       const [text, parts] = read();
-      const plain = words.split(/\s+/).map((w) => w.replace(/[\\^$.*+?()[\]{}|\/-]/g, "\\$&")).join("\\s+");
+      const plain = words.split(/\s+/).map((w) => w.replace(/[\\^$.*+?()[\]{}|\/]/g, "\\$&")).join("\\s+");
       let part = 0;
       const place = (n, end) => {
         while (part + 1 < parts.length && parts[part + 1][0] < n + (end ? 0 : 1)) part++;

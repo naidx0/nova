@@ -225,6 +225,14 @@ pub struct Span {
     pub until: Option<Ms>,
 }
 
+impl Span {
+    /// Whether it counts the model that its program calls so. Of a group each is named.
+    pub fn counts(&self, model: &str) -> bool {
+        let model = model.to_lowercase();
+        self.model.is_empty() || self.model.to_lowercase().split(" and ").any(|it| model.contains(it))
+    }
+}
+
 /// How fast a model was here: so much it wrote in so much time of its own, in which nothing ran and nobody was asked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pace {
@@ -406,7 +414,7 @@ pub struct Logged {
     /// Whose numbers are not all there, because its program deletes its logs after a while and nobody had read them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub begins: Vec<Begins>,
-    /// How many sessions there were, of Nova and elsewhere.
+    /// How many sessions there were, of Nova and elsewhere. Only a window of a version before this one shows it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sessions: Vec<Ran>,
 }

@@ -12,7 +12,7 @@ KNOWN = b"NOVA_SETUP_TRY"
 # Nova is over 100 MB. Smaller programs are not read.
 LEAST = 30 << 20
 # They open no window and settle nowhere.
-QUIET = {"host", "mcp", "shaders"}
+QUIET = {"host", "mcp", "shaders", "ask", "new", "list", "follow", "say", "cancel", "door"}
 SHELLS = {"cmd", "powershell", "pwsh", "sh", "bash", "zsh"}
 
 

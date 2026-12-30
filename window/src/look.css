@@ -100,6 +100,11 @@ button.head:hover, button.head.here { background: var(--raised); }
 .row { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px; border-radius: var(--r-row); font: var(--interface); color: var(--menu); }
 .row:hover { background: var(--under); }
 .row.on { background: var(--soft-on); color: var(--words); }
+/* Keep quiet text legible even on the highlight over a white picture. */
+:root.clear .glass .row:hover { background: rgb(255 255 255 / 4%); }
+:root.clear .glass .row.on { background: rgb(255 255 255 / 5%); }
+@media (prefers-reduced-transparency: reduce) { :root.clear .glass .row.on { background: var(--soft-on); } }
+:root.clear :is(.glass, .tooltip) { --on-glass: #e4e4e4; --idle-on-glass: var(--on-glass); --row-read: var(--on-glass); }
 .row > .fades { flex: 1; }
 /* Its place before the words is there without a tick, too. */
 .ticks { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
@@ -155,21 +160,21 @@ button.head:hover, button.head.here { background: var(--raised); }
 .shone { color: transparent; background: linear-gradient(100deg, var(--words3) 40%, var(--words) 50%, var(--words3) 60%) 100% 0 / 250% 100%; background-clip: text; animation: lit var(--shines); }
 @keyframes appears { from { opacity: 0; } }
 @keyframes lit { from { background-position: 100% 0; } to { background-position: 0 0; } }
-.unseen .shone, .unseen .talk-says { animation-play-state: paused; }
+.unseen .shone, .unseen .talk-says, .unseen .step-lit { animation-play-state: paused; }
 /* The light over what an agent does now: one band of two words, bright in its middle and gone at its edges (a cosine), 300
    points a second whatever it runs over. Its strip is wider than the words, and dark behind the band. It belongs to the
    place and not to the words: others that come under it change nothing of its way. */
-.talk-says {
+.talk-says, .step-lit {
   --a: color-mix(in srgb, var(--light) 15%, var(--calm)); --b: color-mix(in srgb, var(--light) 50%, var(--calm)); --c: color-mix(in srgb, var(--light) 85%, var(--calm));
   color: transparent; background: linear-gradient(90deg, var(--calm), var(--a) 12px, var(--b) 24px, var(--c) 36px, var(--light) 48px, var(--c) 60px, var(--b) 72px, var(--a) 84px, var(--calm) 96px) -96px 0 / 720px 100%;
   background-clip: text; animation: at-work var(--at-work);
 }
 /* The system of a Mac shows these words, and we paint none of them. */
 .talk-says.says-played { animation: none; background: none; }
-.talk-says.under-glass { animation: none; }
+.talk-says.under-glass, .step-lit.under-glass { animation: none; }
 /* Once the band has left the words, hold the same paint until it comes round again. */
 @keyframes at-work { from { background-position: -96px 0; } 50% { background-position: 264px 0; } to { background-position: var(--light-end, 624px) 0; } }
-@media (prefers-reduced-motion: reduce) { .talk-says { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .talk-says, .step-lit { animation: none; } }
 
 /* What signs/ draws, in this colour and before `--ground`. */
 /* The system of a Mac may play it, over all that we draw. */

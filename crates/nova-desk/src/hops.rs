@@ -4,7 +4,6 @@ use crate::{
     Asked, Desk, Show,
     chat::{Helper, RowId},
     places::View,
-    row::Is,
     words::{Ends, Stand},
 };
 use nova_model::{
@@ -13,7 +12,7 @@ use nova_model::{
 };
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
 };
 
@@ -90,62 +89,193 @@ impl<'a> Passed<'a> {
     }
 }
 
-/// The messages that this item of a talk is, for the lines in it. Nothing: it is something else, or of a time when nobody
-/// wrote down whose they are.
-pub(crate) fn told<'a>(item: &'a Item, open: bool) -> Option<Is<'a>> {
+/// The other session of each message that this item of a talk is. None: it is something else, or of a time when nobody wrote
+/// down whose they are. What a helper was told first is its order and stands there in full, and so does one that can be sent
+/// again.
+pub(crate) fn others(item: &Item) -> Vec<ThingId> {
     let me = item.thing;
-    let one = |letter| Some(Is::Passed { all: vec![letter], whole: "", open: false });
     match &item.body {
-        Body::Did(Did { said: Some(Sending { id, line, waits }), thing: Some(to), name, no: None, .. }) => {
-            one(Passed {
-                id: *id,
-                answer: false,
-                from: me,
-                to: *to,
-                name,
-                line: line.into(),
-                at: item.at,
-                is: if *waits { Arrived::Waits } else { Arrived::There },
-                place: (*to, Some(*id)),
-            })
+        Body::Did(Did { said: Some(_), thing: Some(to), no: None, .. }) => vec![*to],
+        Body::Said(Said { by: Who::Agent(by), answers, .. }) if *by == me => answers.iter().map(|it| it.from).collect(),
+        Body::Said(Said { by: Who::Agent(by), sent, .. })
+            if item.n > 1 && !matches!(sent, Sent::Unsure | Sent::NotSent) =>
+        {
+            vec![*by]
         }
-        Body::Said(Said { by: Who::Agent(by), answers, .. }) if *by == me && !answers.is_empty() => {
-            let all = answers.iter().map(|it| Passed {
+        _ => vec![],
+    }
+}
+
+/// The questions that this item brings the answers to.
+pub(crate) fn answers(item: &Item) -> impl Iterator<Item = ItemId> {
+    let all = if let Body::Said(said) = &item.body { &said.answers[..] } else { &[] };
+    all.iter().map(|it| it.to)
+}
+
+/// The messages with this other one that the item is, each with all of its words, as far as they are here.
+fn letters<'a>(item: &'a Item, other: ThingId) -> Vec<(Passed<'a>, &'a str)> {
+    let me = item.thing;
+    match &item.body {
+        Body::Did(Did { said: Some(Sending { id, line, waits }), name, .. }) => {
+            let is = if *waits { Arrived::Waits } else { Arrived::There };
+            let (line, place) = (Cow::from(line), (other, Some(*id)));
+            vec![(Passed { id: *id, answer: false, from: me, to: other, name, line, at: item.at, is, place }, "")]
+        }
+        Body::Said(Said { by: Who::Agent(by), answers, .. }) if *by == me => {
+            let its = answers.iter().filter(|it| it.from == other);
+            let one = |it: &'a nova_model::Answered| Passed {
                 id: it.to,
                 answer: true,
-                from: it.from,
+                from: other,
                 to: me,
                 name: "",
                 line: (&*it.line).into(),
                 at: item.at,
                 is: Arrived::There,
-                place: (it.from, it.last),
-            });
-            Some(Is::Passed { all: all.collect(), whole: "", open: false })
+                place: (other, it.last),
+            };
+            its.map(|it| (one(it), words_of(item, it))).collect()
         }
-        // What a helper was told first is its order and stands there in full, and so does one that can be sent again.
-        Body::Said(Said { by: Who::Agent(by), text, sent, .. })
-            if *by != me && item.n > 1 && !matches!(sent, Sent::Unsure | Sent::NotSent) =>
-        {
+        Body::Said(Said { text, sent, .. }) => {
             let is = match sent {
                 Sent::Waiting => Arrived::Late,
                 Sent::TakenBack => Arrived::Cancelled,
                 _ => Arrived::There,
             };
-            let letter = Passed {
-                id: item.id,
-                answer: false,
-                from: *by,
-                to: me,
-                name: "",
-                line: clip(&plain_line(text), LINE).into(),
-                at: item.at,
-                is,
-                place: (me, Some(item.id)),
-            };
-            Some(Is::Passed { all: vec![letter], whole: text, open })
+            let line = clip(&plain_line(text), LINE).into();
+            let place = (me, Some(item.id));
+            vec![(
+                Passed { id: item.id, answer: false, from: other, to: me, name: "", line, at: item.at, is, place },
+                text,
+            )]
         }
-        _ => None,
+        _ => vec![],
+    }
+}
+
+/// All that came back with this answer. The engine puts those that come together into one message, each behind the name of
+/// its session: `49f265 "Till" is done. It says:`.
+fn words_of<'a>(item: &'a Item, of: &nova_model::Answered) -> &'a str {
+    let Body::Said(Said { text, answers, .. }) = &item.body else { return "" };
+    // One of a time when they had no names in front is seen whole, and of several their first lines.
+    let whole = if answers.len() == 1 { text } else { "" };
+    let (mut from, mut begins) = (0, vec![]);
+    for it in answers {
+        let name = format!("{} \"", nova_model::tools::short(it.from.0));
+        let is = |at: &usize| *at == 0 || text[..*at].ends_with('\n');
+        let at = text[from..].match_indices(&name).map(|it| from + it.0).find(is);
+        let Some(at) = at else { return whole };
+        begins.push((it.to, at));
+        from = at + name.len();
+    }
+    let Some(at) = begins.iter().position(|it| it.0 == of.to) else { return whole };
+    let its = text[begins[at].1..begins.get(at + 1).map_or(text.len(), |it| it.1)].trim_end();
+    let its = its.strip_suffix(nova_model::IN_COPIES).unwrap_or(its);
+    // Without its name, which stands beside it. That it did not simply end well is a part of what came back.
+    let its = its.splitn(3, '"').nth(2).unwrap_or(its).trim_start_matches(':').trim();
+    its.strip_prefix("is done. It says:").map_or(its, str::trim)
+}
+
+/// What this talk and another session said to each other in one turn: one row, however much it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Talk<'a> {
+    pub other: ThingId,
+    pub newest: Passed<'a>,
+    pub many: usize,
+    /// Since when an answer of the other one is waited for.
+    pub waits: Option<Ms>,
+    /// Those that nobody heard yet, the oldest first: the person can still cancel each of them.
+    pub late: Vec<Passed<'a>>,
+    /// All of them with all their words, the oldest first, once the row is open.
+    pub all: Vec<(Passed<'a>, &'a str)>,
+}
+
+impl<'a> Talk<'a> {
+    /// `items`: those that have a message with the other one, the oldest first.
+    /// `answered`: whether the answer to a question is in the talk already, also in a later turn.
+    pub(crate) fn of(
+        other: ThingId,
+        items: &[&'a Item],
+        open: bool,
+        answered: impl Fn(ItemId) -> bool,
+    ) -> Option<Self> {
+        let mut newest = items.last().and_then(|it| letters(it, other).pop())?.0;
+        // An answer does not say what the one was called that is gone since, and the question before it does.
+        let name = items.iter().rev().flat_map(|it| letters(it, other)).map(|it| it.0.name).find(|it| !it.is_empty());
+        let named =
+            |it: &mut Passed<'a>| it.name = Some(it.name).filter(|it| !it.is_empty()).or(name).unwrap_or_default();
+        named(&mut newest);
+        let many = items.iter().map(|it| others(it).iter().filter(|it| **it == other).count()).sum();
+        let all = || items.iter().flat_map(|it| letters(it, other)).map(|it| it.0);
+        let waits = all().rfind(|it| it.is == Arrived::Waits && !answered(it.id));
+        Some(Self {
+            other,
+            newest,
+            many,
+            waits: waits.map(|it| it.at),
+            late: all().filter(Passed::cancels).collect(),
+            all: if open {
+                let all = items.iter().flat_map(|it| letters(it, other));
+                let named = |(mut it, whole)| {
+                    named(&mut it);
+                    (it, whole)
+                };
+                all.map(named).collect()
+            } else {
+                vec![]
+            },
+        })
+    }
+
+    /// Where a press on it goes: into the talk of the other one, to the message that is the newest here.
+    pub fn place(&self) -> (ThingId, Option<ItemId>) {
+        (self.other, if self.newest.answer { self.newest.place.1 } else { Some(self.newest.id) })
+    }
+}
+
+/// Which row of a talk says what sessions said to each other, by the places of these items.
+#[derive(Default)]
+pub(crate) struct Talks {
+    /// The first of each turn with another session stands for all of them, whose places these are.
+    pub rows: BTreeMap<u64, Vec<(ThingId, Vec<u64>)>>,
+    /// Those that have no row, with the place that has it. Nothing: whoever helps in this turn has a row already.
+    pub told: BTreeMap<u64, Option<u64>>,
+}
+
+impl Talks {
+    /// Reads one turn again. `helps`: those that were put on something in it. Their row says what they said, but for what
+    /// nobody heard yet: the person can cancel that, so it stands there.
+    pub fn read<'a>(&mut self, turn: impl Iterator<Item = &'a Item>, helps: &HashSet<ThingId>) {
+        let mut rows: HashMap<ThingId, u64> = HashMap::new();
+        for item in turn {
+            let (n, all) = (item.n, others(item));
+            let late = matches!(&item.body, Body::Said(it) if it.sent == Sent::Waiting);
+            let has_row = |it: &ThingId| !late && helps.contains(it);
+            let mut its = all.iter().filter(|it| !has_row(it));
+            for (i, other) in all.iter().enumerate() {
+                if has_row(other) || all[..i].contains(other) {
+                    continue;
+                }
+                let first = *rows.entry(*other).or_insert(n);
+                let row = self.rows.entry(first).or_default();
+                match row.iter_mut().find(|it| it.0 == *other) {
+                    Some(it) => it.1.push(n),
+                    None => row.push((*other, vec![n])),
+                }
+            }
+            if !all.is_empty() && !self.rows.contains_key(&n) {
+                self.told.insert(n, its.next().and_then(|it| rows.get(it)).copied());
+            }
+        }
+    }
+
+    pub fn forget(&mut self, from: u64, to: u64) {
+        self.rows.retain(|n, _| !(from..=to).contains(n));
+        self.told.retain(|n, _| !(from..=to).contains(n));
+    }
+
+    pub fn has(&self, n: u64) -> bool {
+        self.rows.contains_key(&n) || self.told.contains_key(&n)
     }
 }
 
@@ -276,8 +406,9 @@ impl Desk {
     /// "All 25 messages", as far as one knows how many there are.
     pub fn follows(&self, thing: ThingId) -> String {
         let many = self.trace(self.work_of(thing)).filter(|it| it.many() > 0);
-        many.map_or("All messages".into(), |it| {
-            format!("All {}{} messages", it.many(), if it.older { "+" } else { "" })
+        many.map_or("All messages".into(), |it| match it.many() {
+            1 if !it.older => crate::words::messages(1),
+            many => format!("All {many}{} messages", if it.older { "+" } else { "" }),
         })
     }
 
@@ -342,14 +473,22 @@ impl Desk {
         if self.thing(thing).is_none() {
             return self.say_note(crate::words::GONE_LINK);
         }
-        self.go_to(thing, item);
+        self.go_to_open(thing, item);
         self.came_by = Some((thing, work));
+    }
+
+    /// From the row of a talk with another session to the same message over there.
+    pub fn go_to_talk(&mut self, (thing, item): (ThingId, Option<ItemId>)) {
+        if self.thing(thing).is_none() {
+            return self.say_note(crate::words::GONE_LINK);
+        }
+        self.go_to_said(thing, item);
     }
 
     /// The last thing in this talk that one agent said to another.
     pub fn last_letter(&self, thing: ThingId) -> Option<ItemId> {
         let chat = self.chat(thing).filter(|it| !it.nova)?;
-        chat.newest().find(|it| told(it, false).is_some()).map(|it| it.id)
+        chat.newest().find(|it| !others(it).is_empty()).map(|it| it.id)
     }
 
     /// Where a way to all messages stands, when no block of its turn has one. There is none to a single message, and none
@@ -357,9 +496,9 @@ impl Desk {
     pub fn follows_at(&self, thing: ThingId) -> Option<ItemId> {
         let (chat, last) = (self.chat(thing)?, self.last_letter(thing)?);
         let item = chat.item(last)?;
-        let cancels = matches!(told(item, false), Some(Is::Passed { all, .. }) if all.iter().any(Passed::cancels));
+        let cancels = matches!(&item.body, Body::Said(it) if it.sent == Sent::Waiting);
         let single = self.trace(self.work_of(thing)).is_some_and(|it| it.many() == 1 && !it.older);
-        (!cancels && !single && chat.job(item.n).is_empty()).then_some(last)
+        (!cancels && !single && chat.job(item.n).is_empty()).then(|| chat.told_at(item))
     }
 
     /// What this block of those that help shows. While one of them is at work it says of each what it does, and when all are
@@ -374,10 +513,10 @@ impl Desk {
             .collect();
         let things: Vec<&Thing> = who.iter().filter_map(|it| self.thing(*it)).collect();
         let asking = self.helpers_asking(thing);
-        let fares = |it: &&Thing| if it.busy() && asking.contains(&it.id) { Fares::Needs } else { it.fares(self.now) };
+        let fares = |it: &&Thing| if it.busy() && asking.contains(&it.id) { Fares::Needs } else { it.stands(self.now) };
         // One that is gone is over.
         let gone = std::iter::repeat_n((Fares::Done, true), who.len() - things.len());
-        let stand = Stand::of(things.iter().map(|it| (fares(it), !it.busy())).chain(gone));
+        let stand = Stand::of(things.iter().map(|it| (fares(it), !it.busy() && fares(it) != Fares::Waits)).chain(gone));
         let (asks, ends) = (stand.needs, stand.ends);
         let works = ends.all - ends.over;
         let signs = things.iter().take(SIGNS).map(|it| self.who(it)).collect();

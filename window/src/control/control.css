@@ -48,7 +48,7 @@
 /* Their signs and words stand under those of the services. */
 .plugs .centre-ends { margin-left: -10px; }
 .plugs .centre-ends:has(> .act > .ico:first-child) { margin-left: -36px; }
-.plugs .centre-ends > .act { gap: 10px; }
+.plugs .centre-ends .act { gap: 10px; }
 
 /* One row of a list. */
 .row-of { padding: 0 var(--side, 12px); border-radius: var(--r-row); }
@@ -84,6 +84,7 @@
 .centre-picked > * { flex: none; }
 .centre-picked > div { margin-left: 6px; }
 .centre-picked .centre-ways { flex-wrap: nowrap; }
+.centre-picked .need-chose { max-width: none; }
 .centre-picked .need-note { color: inherit; opacity: 0.6; }
 .centre-picked .centre-entry { width: 300px; height: 28px; }
 .says-to { display: flex; align-items: center; }
@@ -100,8 +101,7 @@
 
 /* The Inbox. */
 .centre.inbox { position: relative; padding: 0; }
-:is(.inbox-one, .need-lines, .row-of) { --count-room: 0; }
-.inbox-one .digits { color: var(--words3); }
+:is(.rail-one, .need-lines, .row-of) { --count-room: 0; }
 .inbox .centre-scroll { margin: 0; }
 .inbox .centre-in { width: calc(100% - 16px); max-width: none; padding: 8px 0 72px; }
 /* What asks. */
@@ -146,15 +146,15 @@
 .need-acts.tall + .need-own { margin-top: -48px; }
 .need-acts.tall + .need-own .types { padding-right: 44px; }
 .need-acts.tall .need-dots { position: relative; z-index: 1; }
-.need-answers.tall { width: 100%; flex-direction: column; gap: 2px; }
+.need-answers.tall { width: 100%; flex-direction: column; gap: 4px; }
 /* As they are at the box: a row each with its key before it, and what it means behind it, or under it without the room. */
-.need-answers.tall .need-answer { position: relative; width: 100%; height: auto; min-height: 32px; padding: 5px 10px 5px 32px; border-radius: 10px; text-align: left; white-space: normal; }
-.need-answers.tall.need-bare .need-answer { padding-left: 10px; }
-.need-answers.tall .need-answer:not([data-does="answer"]) { background: none; }
-.need-answers.tall .need-answer:is(:hover, [aria-checked="true"]):not([data-does="answer"]) { background: var(--soft); }
+.need-answers.tall .need-answer { position: relative; width: 100%; height: auto; min-height: 36px; padding: 7px 14px 7px 38px; border-radius: 12px; text-align: left; white-space: normal; }
+.need-answers.tall.need-bare .need-answer { padding-left: 14px; }
+.need-answers.tall .need-answer:not([data-does="answer"]) { background: var(--soft); }
+.need-answers.tall .need-answer:is(:hover, [aria-checked="true"]):not([data-does="answer"]) { background: var(--soft-on); }
 .need-answers.tall .need-answer-words { flex-flow: row wrap; align-items: baseline; column-gap: 10px; }
 .need-answers.tall .need-note { font: var(--second); line-height: 20px; }
-.need-answers.tall .need-answer kbd { position: absolute; left: 5px; top: 7px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--key, var(--soft)); opacity: 1; }
+.need-answers.tall .need-answer kbd { position: absolute; left: 10px; top: 9px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--key, var(--soft)); opacity: 1; }
 .need-answer-words { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
 .need-note { font: var(--interface); color: var(--words3); }
 /* What else one can do. */
@@ -310,6 +310,7 @@
 .settings-line > .act.bare { margin-right: -10px; }
 .settings-told { padding-top: 8px; padding-bottom: 8px; }
 .settings-about { display: block; overflow-wrap: anywhere; margin-top: 2px; font: var(--interface); color: var(--words3); }
+.programs .settings-line > span:first-child { overflow-wrap: anywhere; }
 .settings-goes { margin: 0; white-space: pre-wrap; }
 .settings-is { font: var(--interface); color: var(--words3); }
 .settings-own { width: 300px; }
@@ -532,33 +533,22 @@
 .account-names .centre-entry { flex: 1; min-width: 0; height: 28px; }
 .account-new { width: 100%; height: 36px; margin-top: 4px; padding: 0 10px; gap: 8px; font: var(--interface); color: var(--words); }
 
-/* The Inbox: its places at the left of its page, each thing one line over the rest of it, and what is open alone. */
+/* The Inbox: its ways at the left, each thing one line, and what is open beside them. */
 .centre.inbox { flex-direction: row; align-items: stretch; }
-/* 264 wide with the names in the letters of a session: one looks here first. */
-.rail-in { flex: none; width: 264px; height: 100%; overflow-y: auto; padding: 12px 8px 72px; box-shadow: inset -1px 0 var(--under); }
-.rail-part { display: flex; flex-direction: column; }
-.inbox-four + .rail-part { margin-top: 10px; }
-.rail-head { padding: 16px 12px 6px; font: var(--second); color: var(--idle); }
-.rail-one { width: 100%; height: 36px; display: flex; align-items: center; justify-content: flex-start; gap: 12px; padding: 0 12px; border-radius: var(--r-row); font: var(--row-still); color: var(--words2); text-align: left; }
-.rail-one.on { background: var(--chosen); color: var(--words); font: var(--row-name); }
-.rail-reads { display: flex; align-items: center; }
-.rail-reads > .rail-one { flex: 1; min-width: 0; }
-.rail-reads > .icon { flex: none; color: var(--words3); }
-.rail-sign { flex: none; width: 16px; height: 16px; }
-.rail-name { flex: 1; }
-.rail-site { color: var(--idle); }
-.rail-many { margin-left: auto; font: var(--second); color: var(--words3); }
-.rail-one.wrong .rail-name, .rail-one.wrong .rail-site { color: var(--stopped); }
-/* Where the page is small only the signs stand there, and the lines have the room. */
-@container pane (max-width: 860px) {
-  .rail-in { width: 52px; padding: 10px 8px 72px; }
-  .rail :is(.rail-head, .rail-name, .rail-many), .rail-reads > .icon { display: none; }
-  .rail-one { justify-content: center; padding: 0; }
-  .rail-part + .rail-head + .rail-part { margin-top: 10px; }
-}
+/* 158 in a page of 728 and 200 from 1100 on, and between them it follows. */
+.rail-side { flex: none; width: clamp(158px, 158px + (100% - 728px) * 0.1129, 200px); }
+.rail { width: 100%; height: 100%; overflow-y: auto; padding: 10px 6px 72px 10px; display: flex; flex-direction: column; gap: 16px; }
+.rail-part { flex: none; display: flex; flex-direction: column; }
+.rail-one { flex: none; width: 100%; height: 34px; display: flex; align-items: center; justify-content: flex-start; gap: 10px; padding: 0 10px; font: var(--interface); color: var(--words2); text-align: left; }
+.rail-one:hover { background: var(--raised); }
+.rail-one.on { background: var(--chosen); color: var(--words); }
+.rail-one .fades { flex: 1; }
+.rail-one .ico { flex: none; width: 16px; height: 16px; }
+.rail-one.asks .ico, .rail-many { color: var(--ask-words); }
+.rail-many { flex: none; }
+.rail-one .rail-wrong { color: var(--stopped); }
 .logo, .logo-of { display: grid; place-items: center; width: 16px; height: 16px; color: var(--words3); }
 .logo svg, .logo .ico { width: 16px; height: 16px; }
-.on > .rail-sign .logo { color: var(--words); }
 .logo-github, .logo-notion, .logo-vercel { color: var(--words); }
 .logo-linear { color: var(--linear); }
 .logo-sentry { color: var(--sentry); }
@@ -568,26 +558,26 @@
 
 .inbox-page { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; }
 .inbox-all { flex: 1; min-height: 0; }
-.mail-top { padding: 12px 12px 8px; }
-/* All of it begins at one edge: as wide as a talk while only agents are in it, and over the whole page with the rest. */
+.mail-top { flex: none; padding: 10px 14px 0 8px; }
 .mail-find { display: flex; align-items: center; gap: 6px; }
-.mail-find > :first-child { flex: 1; min-width: 0; }
-.mail-bys { flex: none; display: flex; }
-.act.bare.mail-by { height: 36px; gap: 8px; color: var(--words2); }
-.act.bare.mail-by.on { background: none; color: var(--words); }
-/* What one lets through. It goes on to the right where there is no room, so the table never moves for a second line. */
-.sifts { display: flex; align-items: center; gap: 6px; margin-top: 8px; overflow-x: auto; scrollbar-width: none; }
+.mail-finds { position: relative; flex: 1; min-width: 0; }
+.mail-finds > .types { height: 36px; padding-right: 36px; }
+.mail-find .act { flex: none; height: 36px; gap: 8px; }
+/* It lies in the end of the search. */
+#came-now { position: absolute; right: 6px; top: 6px; opacity: 0; transition: opacity var(--goes) var(--lands); }
+.mail-top:hover #came-now, #came-now:is(:focus-visible, .shows) { opacity: 1; }
+/* What one lets through. */
+.sifts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 8px; }
 .act.sift { flex: none; max-width: 220px; height: 28px; gap: 6px; padding: 0 8px 0 12px; animation: appears var(--comes) var(--lands); transition: opacity var(--goes) var(--lands); }
 .sift.bye { opacity: 0; pointer-events: none; }
 .sift .ico { width: 12px; height: 12px; color: var(--words3); }
 .sift:hover .ico { color: var(--words); }
 .act.bare.sift-clear { flex: none; height: 28px; color: var(--words2); }
-.inbox-one.asks .digits { color: var(--ask-words); }
 /* The table. One grid for its head and all lines, so nothing in it can stand beside its column. */
-.mail { position: relative; overflow: hidden; height: 100%; display: flex; --when: 56px; --cols: 20px calc(var(--from) * 1px) minmax(0, 1fr) calc(var(--source) * 1px) calc(var(--state) * 1px) var(--when); }
+.mail { position: relative; overflow: hidden; height: 100%; display: flex; --when: 56px; --cols: 20px calc(var(--from) * 1px) minmax(0, 1fr) var(--when); }
 .mail-later { --when: 104px; }
 .mail-table { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; }
-.table-head { flex: none; display: grid; grid-template-columns: var(--cols); align-items: center; gap: 0 14px; height: 30px; margin: 0 20px 4px; font: var(--second); color: var(--idle); box-shadow: inset 0 -1px var(--under); }
+.table-head { flex: none; display: grid; grid-template-columns: var(--cols); align-items: center; gap: 0 14px; height: 30px; margin: 2px 14px 0 8px; padding: 0 12px; font: var(--second); color: var(--idle); }
 .table-of { position: relative; min-width: 0; height: 100%; display: flex; align-items: center; }
 .act.bare.table-sort { display: flex; align-items: center; gap: 4px; height: 24px; max-width: 100%; margin: 0 -6px; padding: 0 6px; border-radius: var(--r-chip); font: inherit; color: inherit; }
 .act.bare.table-narrow { display: none; }
@@ -598,46 +588,48 @@
 .table-sort.turned .ico { transform: rotate(180deg); }
 .of-when { justify-content: flex-end; }
 .table-edge { position: absolute; z-index: 1; top: 0; bottom: 0; right: -11px; width: 8px; display: grid; place-items: center; cursor: col-resize; outline: 0; }
-:is(.of-source, .of-state) .table-edge { right: auto; left: -11px; }
 .table-edge::after { content: ''; width: 2px; height: 14px; border-radius: 1px; background: var(--grip); opacity: 0; transition: opacity var(--goes) var(--lands); }
 :is(.table-edge:hover, .table-edge.held, .table-edge:focus-visible)::after { opacity: 1; }
-.mail-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 72px; }
-.table-part { position: relative; display: flex; align-items: center; gap: 8px; height: 36px; padding: 4px 14px 0; font: var(--second); color: var(--idle); }
+.mail-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 14px 72px 8px; scroll-padding: 4px 0 24px; }
+.table-part { position: relative; display: flex; align-items: center; gap: 8px; height: 36px; padding: 4px 12px 0; font: var(--second); color: var(--idle); }
 .table-part h3 { font: var(--second); font-weight: 500; color: var(--words3); }
-.table-none { padding: 14px; font: var(--interface); color: var(--words3); }
+.table-none { padding: 14px 12px; font: var(--interface); color: var(--words3); }
 .table-none > .act { width: max-content; margin-top: 10px; }
 .table-goes { margin-top: 4px; color: var(--idle); }
 /* A place that is not connected yet: the word at its end is what a press does. */
 /* It stands in the last column, however many there are, and reaches out of it to the left. */
-.mail-connect { grid-column: -2 / -1; justify-self: end; width: max-content; padding: 0 12px; line-height: 26px; border-radius: var(--r-pill); background: var(--under); font: var(--second); color: var(--words2); }
+.mail-connect { grid-column: -2 / -1; justify-self: end; width: max-content; padding: 0 12px; line-height: 30px; border-radius: var(--r-pill); background: var(--under); font: var(--second); color: var(--words2); }
 .mail-offer .mail-words { margin-right: 10px; }
 .mail-offer:hover .mail-connect { background: var(--chosen); color: var(--words); }
 /* Agents in it begin where the lines do. */
-.mail-list .right-now { padding: 4px 2px 0; }
+.mail-list .right-now { padding: 4px 0 0; }
 /* On the line of the head beside it, in the same letters. */
 .act.bare.mail-clear { margin-left: auto; margin-right: -10px; height: 24px; font: var(--second); }
 .mail-row { position: relative; }
-:is(.mail-one, .mail-to) { width: 100%; height: 36px; display: grid; grid-template-columns: var(--cols); align-items: center; gap: 0 14px; padding: 0 14px; border-radius: var(--r-row); font: var(--interface); color: var(--words3); text-align: left; white-space: nowrap; }
+:is(.mail-one, .mail-to) { width: 100%; height: 48px; display: grid; grid-template-columns: var(--cols); align-items: center; gap: 0 14px; padding: 0 12px; border-radius: var(--r-row); font: var(--row-still); color: var(--words3); text-align: left; white-space: nowrap; }
 .mail-row:hover > :is(.mail-one, .mail-to) { background: var(--raised); }
 .mail-row > .mail-one.on, .mail-row.mail-taken > .mail-one { background: var(--chosen); }
 .joins-up > .mail-one { border-top-left-radius: 0; border-top-right-radius: 0; }
 .joins-down > .mail-one { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .mail-sign { width: 16px; height: 16px; }
 .mail-by-whom { min-width: 0; display: flex; align-items: center; gap: 8px; }
-.mail-who { color: var(--words2); }
+.mail-who { font: var(--row-name); color: var(--words2); }
 .mail-one .fades { margin-right: 0; }
-.mail-title { margin-right: 8px; color: var(--words2); }
+.mail-title { margin-right: 10px; font: var(--row-name); color: var(--words2); }
 .mail-since { text-align: right; font: var(--second); color: var(--idle); }
-.unseen .mail-who, .unseen .mail-title { font: var(--name); color: var(--words); }
-.mail-state { display: flex; align-items: center; gap: 7px; font: var(--second); }
-.mail-new::before, .mail-works::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 4px; background: var(--good); }
-.mail-works::before { background: var(--words2); }
+:is(.unseen, .mail-waits) :is(.mail-who, .mail-title) { font: var(--row-strong); color: var(--words); }
+.mail-waits .mail-title { color: var(--ask-words); }
+.mail-at { flex: none; max-width: 45%; font: var(--second); color: var(--idle); }
+.mail-what { min-width: 0; display: flex; align-items: center; gap: 14px; }
+.mail-what > .mail-words { flex: 1; }
+.mail-state { flex: none; font: var(--second); }
+.mail-dot { width: 7px; height: 7px; border-radius: 4px; background: var(--words); }
 .mail-many { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px; height: 20px; border-radius: var(--r-pill); background: var(--under); font: var(--second); color: var(--words3); }
 .mail-many .ico { width: 12px; height: 12px; transition: transform var(--comes) var(--lands); }
 .mail-same[aria-expanded="true"] .mail-many .ico { transform: rotate(180deg); }
 .mail-deep .mail-by-whom { padding-left: 16px; }
 /* In place of its sign, under the pointer and as long as something is chosen there. */
-.icon.mail-box { position: absolute; left: 9px; top: 5px; width: 26px; height: 26px; display: grid; place-items: center; opacity: 0; color: transparent; }
+.icon.mail-box { position: absolute; left: 7px; top: 11px; width: 26px; height: 26px; display: grid; place-items: center; opacity: 0; color: transparent; }
 .mail-box::before { content: ''; position: absolute; inset: 5px; border-radius: 5px; box-shadow: inset 0 0 0 1.5px var(--words3); }
 .mail-box .ico { position: relative; width: 12px; height: 12px; }
 .mail-taken .mail-box, .mail-box.whole { color: var(--on-white); }
@@ -650,22 +642,24 @@
 .mail-taken .mail-box::before { background: var(--words); box-shadow: none; }
 :is(.mail-row:hover, .mail-taken) > .mail-box, .mail-box:focus-visible { opacity: 1; }
 :is(.mail-row:hover, .mail-taken) > .mail-one .mail-sign, .mail-row:has(.mail-box:focus-visible) .mail-sign { opacity: 0; }
-/* They lie over the end of the line, so that nothing in it moves when they come. */
-.mail-acts { position: absolute; right: 8px; top: 4px; display: flex; gap: 4px; padding-left: 40px; opacity: 0; --ground: var(--raised); background: linear-gradient(90deg, transparent, var(--ground) 32px); }
+/* They lie over the end of the line, so that nothing in it moves when they come. Where it fades before them it is still the
+   line that one presses. */
+.mail-acts > * { pointer-events: auto; }
+.mail-acts { pointer-events: none; position: absolute; right: 7px; top: 7px; display: flex; gap: 4px; padding-left: 40px; opacity: 0; --ground: var(--raised); background: linear-gradient(90deg, transparent, var(--ground) 32px); }
 .here > .mail-acts, .mail-taken > .mail-acts { --ground: var(--chosen); }
 :is(.mail-row:hover, .mail-row.here) > .mail-acts, .mail-acts:focus-within { opacity: 1; }
 .marking .mail-row > .mail-acts { display: none; }
-.mail-acts :is(.act, .icon) { height: 28px; }
+.mail-acts :is(.act, .icon) { height: 34px; }
 .mail-acts .act { padding: 0 12px; }
 .mail-reads .here > .mail-acts { display: none; }
 .mail-ways { display: flex; align-items: center; gap: 4px; }
 .mail-way { display: flex; align-items: center; }
 .mail-way .ico { display: none; width: 16px; height: 16px; }
-/* Beside what is read there is only room for their signs. An answer is given where the thing is read. */
+/* Their signs say enough where an answer stands before them, and beside what is read, where that has the answer. */
 .mail-reads .mail-acts > .act { display: none; }
-.mail-reads .mail-acts .mail-ways .act { width: 28px; padding: 0; justify-content: center; }
-.mail-reads .mail-acts .mail-way > span { display: none; }
-.mail-reads .mail-acts .mail-way .ico { display: block; }
+:is(.mail-reads .mail-acts, .mail-acts:has(> .act)) .mail-ways .act { width: 34px; padding: 0; justify-content: center; }
+:is(.mail-reads .mail-acts, .mail-acts:has(> .act)) :is(.mail-way > span, kbd) { display: none; }
+:is(.mail-reads .mail-acts, .mail-acts:has(> .act)) .mail-way .ico { display: block; }
 /* What is read is a sheet with its own ground: it slides in from the edge that it stands at and out over it, and uncovers
    the table, which is there already. Nothing in it fades, so no words lie through others. */
 .mail-side { position: relative; flex: none; width: clamp(320px, var(--reads) * 1px, 100% - 380px); height: 100%; background: var(--page); box-shadow: inset 1px 0 var(--under); transition: transform var(--slides) var(--lands); }
@@ -674,7 +668,7 @@
 @starting-style { .mail-side { transform: translateX(100%); } }
 .mail-side.bye { position: absolute; top: 0; right: 0; transform: translateX(100%); pointer-events: none; }
 .mail-reads { --cols: 20px min(var(--from) * 1px, 132px) minmax(0, 1fr) var(--when); }
-.mail-reads :is(.of-source, .of-state, .mail-source, .mail-state), .mail-reads .of-from .table-edge { display: none; }
+.mail-reads .of-from .table-edge, .mail-reads .mail-at { display: none; }
 .mail-line { padding: 12px 0; }
 .mail-rest { padding: 4px 0 12px; color: var(--words3); }
 .mail-why { padding-bottom: 8px; font: var(--second); color: var(--words3); }
@@ -692,7 +686,10 @@
 .mail-repeats { padding-top: 6px; color: var(--words3); }
 .mail-before { padding-top: 14px; }
 /* Its light goes over the edge, so that when it came stands under that of the newest. */
-.row.mail-old { width: calc(100% + 10px); height: 40px; display: grid; grid-template-columns: 28px minmax(0, 132px) minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 0 10px 0 0; text-align: left; }
+.row.mail-old { width: calc(100% + 10px); height: 40px; gap: 12px; padding: 0 10px 0 0; text-align: left; }
+.mail-old > :is(span:first-child, .digits) { flex: none; }
+/* A name takes the room it needs, and the rest is for what was said. */
+.mail-old > b.fades { flex: 0 1 auto; max-width: 132px; }
 .mail-old b { font: var(--name); color: var(--words); }
 .mail-old .digits { font: var(--second); color: var(--idle); }
 .mail-first { color: var(--words3); transition: opacity var(--unrolls) var(--lands); }
@@ -706,6 +703,12 @@
 .mail-by { display: flex; gap: 10px; padding-bottom: 3px; font: var(--interface); color: var(--idle); }
 .mail-by b { font: var(--name); color: var(--words); }
 .mail-by .digits { margin-left: auto; font: var(--second); }
+/* The person's own letters stand at the right, as what they say to an agent does. */
+.mail-word.mine { flex-direction: row-reverse; }
+.mail-word.mine .mail-says { flex: 0 1 auto; max-width: 78%; padding: 8px 14px 10px; border-radius: 18px; background: var(--pressed); }
+/* Folded, all begin at one edge. Open, it stands over its words, and the press that folds it again is where the first was. */
+.mail-earlier.mine.opens .row.mail-old { padding-left: calc(22% + 14px); }
+.mail-earlier.mine .mail-was { max-width: 78%; margin: 0 0 14px auto; padding: 8px 14px 10px; border-radius: 18px; background: var(--pressed); }
 .mail-ask { padding: 10px 0; }
 .mail-bubbles { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 8px 0 14px; }
 .mail-place { display: contents; }
@@ -740,36 +743,43 @@
 
 /* What an agent did with what is here: quiet, one line, with the way back at its end. */
 .came-sorted { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 12px; font: var(--second); color: var(--words3); }
+.came-says { padding: 10px 12px; font: var(--second); color: var(--words3); }
 .came-sorted > .ico { flex: none; width: 14px; height: 14px; }
 .came-sorted > .mail-since { margin-left: auto; }
 
-.came-about { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 4px 0 2px; padding: 4px 12px 4px 4px; border-radius: var(--r-row); background: var(--kind); }
+.came-about { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 8px 4px 0; border-radius: var(--r-row); background: var(--kind); }
+.mail-about-it { padding: 4px 0 8px; }
 /* One under the other, so that all switches stand at the same edge. */
 .came-about > :not(.centre-ways) { flex: 1 1 100%; min-width: 0; }
 .came-about .centre-ways { margin: 0; padding: 0 0 4px 12px; }
-/* With less room first where it is from goes, then how it stands. The names at the left take some, too. */
-@container pane (max-width: 760px) {
-  .mail:not(.mail-reads) { --cols: 20px min(var(--from) * 1px, 28%) minmax(0, 1fr) calc(var(--state) * 1px) var(--when); }
-  .of-source, .mail-source { display: none; }
+/* With less room the names take less. */
+@container pane (max-width: 1000px) {
+  .mail:not(.mail-reads) { --cols: 20px min(var(--from) * 1px, 28%) minmax(0, 1fr) var(--when); }
 }
-/* What a line says is read before one does something with it. So first the words of its buttons go, then the answer, which
-   is given where the thing is read. */
-@container pane (max-width: 860px) {
-  .mail-acts .mail-ways .act { width: 28px; padding: 0; justify-content: center; }
-  .mail-acts .mail-way > span { display: none; }
+/* What a line asks keeps most of it, so the words of its buttons go first, and then an answer in many letters. */
+@container pane (min-width: 701px) and (max-width: 1099px) {
+  .mail-acts .mail-ways .act { width: 34px; padding: 0; justify-content: center; }
+  .mail-acts :is(.mail-way > span, .mail-ways kbd) { display: none; }
   .mail-acts .mail-way .ico { display: block; }
-}
-@container pane (max-width: 700px) {
-  .mail-acts > .act:not([data-does="back"]) { display: none; }
-}
-@container pane (min-width: 861px) and (max-width: 1000px) {
-  .mail:not(.mail-reads) { --cols: 20px min(var(--from) * 1px, 28%) minmax(0, 1fr) calc(var(--state) * 1px) var(--when); }
-  .of-source, .mail-source { display: none; }
+  .mail-acts > .act.long { display: none; }
+  /* The buttons that are left are too narrow to cover all of it. */
+  :is(.mail-row:hover, .mail-row.here) .mail-dot { opacity: 0; }
 }
 @container pane (max-width: 560px) {
-  .mail:not(.mail-reads) { --cols: 20px min(var(--from) * 1px, 30%) minmax(0, 1fr) var(--when); }
-  .of-state, .mail-state { display: none; }
   .mail-by .fades { display: none; }
+}
+/* The ways stand beside each other over the page, and fade where they go on. */
+@container pane (max-width: 700px) {
+  .centre.inbox { flex-direction: column; }
+  .rail-side { width: 100%; }
+  .rail { height: auto; flex-direction: row; gap: 10px; padding: 8px 8px 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-timeline-name: --rail; scroll-timeline-axis: x; animation: ways-go both; animation-timeline: --rail; }
+  .rail-part, .rail-part > div { flex: none; flex-direction: row; gap: 2px; }
+  .rail-one { width: auto; gap: 7px; }
+  .inbox-page { height: auto; min-height: 0; }
+}
+/* Beside another pane the first ones are only their signs, but for the one that shows: all of them stay in sight. */
+@container pane (max-width: 470px) {
+  .rail-part:first-child .rail-one:not(.on) .fades { display: none; }
 }
 /* What is read has the whole page where both would be too narrow. */
 @container pane (max-width: 1060px) {
@@ -779,26 +789,30 @@
   .mail-side .table-edge { display: none; }
 }
 /* Who and when stand over the words. */
-@container pane (max-width: 480px) {
-  .mail-top { padding: 10px 8px 6px; }
-  .table-head { margin: 0 12px 4px; }
+@container pane (max-width: 700px) {
   .table-of { display: none; }
   .act.bare.table-narrow { display: flex; grid-column: 3; }
-  .mail-list { padding: 0 2px 72px; }
-  .table-part { padding: 4px 10px 0; }
-  /* The filters go on to the right: one pulls them. */
-  .sifts { padding-right: 20px; mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
   .mail:not(.mail-reads) { --cols: 20px minmax(0, 1fr) auto; }
-  :is(.mail-one, .mail-to) { height: 56px; grid-template-rows: 18px 18px; align-content: center; gap: 2px 10px; padding: 0 10px; }
+  :is(.mail-one, .mail-to) { height: 60px; grid-template-rows: 18px 18px; align-content: center; gap: 3px 10px; }
   .mail-sign { grid-row: 1 / 3; }
-  .mail-words { grid-column: 2 / 4; grid-row: 2; }
+  .mail-what { grid-column: 2 / 4; grid-row: 2; }
   .mail-since { grid-column: 3; grid-row: 1; }
   .mail-connect { grid-row: 1 / 3; }
-  .mail-offer .mail-words { grid-column: 2 / 3; }
-  .icon.mail-box { left: 5px; top: 15px; }
-  /* They would lie over the middle of the line, where one presses to read it. Its answers stand there. */
-  .mail-acts { display: none; }
+  .mail-offer .mail-words { grid-column: 2 / 3; grid-row: 2; }
+  .icon.mail-box { top: 17px; }
+  .mail-acts { top: 13px; }
+  .mail-row:not(.here) > .mail-acts .mail-ways .act { width: 34px; padding: 0; justify-content: center; }
+  .mail-row:not(.here) > .mail-acts :is(.mail-way > span, .mail-ways kbd) { display: none; }
+  .mail-row:not(.here) > .mail-acts .mail-way .ico { display: block; }
+  /* What the chosen one can be told stands under it, with the answer in its words. */
+  .mail-row:not(.here) > .mail-acts > .act:not([data-does="back"]) { display: none; }
+  .mail:not(.marking) .mail-row.here { border-radius: var(--r-row); background: var(--chosen); }
+  .mail-row.here:has(> .mail-one:focus-visible) { outline: 2px solid var(--words3); }
+  .mail-row.here > .mail-one:focus-visible { outline: 0; }
+  .mail-row.here > .mail-acts { position: static; padding: 0 6px 8px 38px; background: none; animation: appears var(--comes) var(--lands); }
   .mail-in { padding: 10px 14px 72px; }
-  #grouped-by { width: 36px; padding: 0; justify-content: center; }
-  #grouped-by .fades { display: none; }
+}
+/* There they would lie over the middle of the line, where one presses to read it. */
+@container pane (max-width: 480px) {
+  .mail-row:not(.here) > .mail-acts { display: none; }
 }

@@ -1437,7 +1437,7 @@ fn token_history_across_models_and_both_frames() {
 
 /// As much as the owner has: nearly all of it was read again, and one model has no known price.
 fn processed(s: &mut Screen, times: u64) {
-    use nova_model::health::{Begins, Logged, Ran, Spending};
+    use nova_model::health::{Begins, Logged, Spending};
     let now = s.window.nova.desk.now();
     let of = |(agent, model, share, price): (&str, &str, u64, Option<u64>), day: i64| {
         let much = share * times * (day as u64 * 7 % 5 + 1);
@@ -1467,24 +1467,14 @@ fn processed(s: &mut Screen, times: u64) {
         ("codex", "gpt-6-mini", 20, Some(1)),
     ];
     let elsewhere = (0..90).flat_map(|day| all.map(|it| of(it, day))).collect();
-    let ran = |agent: &str, day: i64, many: u64| Ran { agent: agent.into(), at: now - day * 86_400_000, many };
-    let sessions = vec![
-        ran("claude", 0, 63),
-        ran("claude@2", 40, 45_500),
-        ran("codex", 3, 84),
-        ran("codex", 50, 1_700),
-        ran("antigravity", 60, 173),
-        // Used for the last time before all of these ranges.
-        ran("claude", 200, 9_000),
-    ];
     let begins = vec![Begins { agent: "claude".into(), at: now - 45 * 86_400_000 }];
-    told(s, vec![], Logged { elsewhere, sessions, begins, read: 100, ..Logged::default() });
+    told(s, vec![], Logged { elsewhere, begins, read: 100, ..Logged::default() });
 }
 
 /// "61.4B": everything counts, with what was read again, and the page says of what kind it was, by whom, by which model, on
 /// which day, and what it costs.
 #[test]
-fn everything_processed_counts_and_says_its_kinds_its_cost_and_its_sessions() {
+fn everything_processed_counts_and_says_its_kinds_and_its_cost() {
     // The made-up days are 24 hours apart. An hour before midnight two of them were one day, where the clock had changed.
     let noon = chrono::Local::now().date_naive().and_hms_opt(12, 0, 0).unwrap();
     let noon = noon.and_local_timezone(chrono::Local).unwrap().timestamp_millis();
@@ -1494,7 +1484,7 @@ fn everything_processed_counts_and_says_its_kinds_its_cost_and_its_sessions() {
     processed(&mut s, 1);
     s.press("#usage-quarter");
     // 223,320 for each of the parts of a day, three of them on average for ninety days, a thousand each.
-    assert_eq!((s.says(".usage-total"), s.says(".usage-sessions")), ("60.3B".into(), "47,520 sessions".into()));
+    assert_eq!(s.says(".usage-total"), "60.3B");
     assert_eq!(s.says(".usage-since").find("Known in full: Claude Code from "), Some(0));
     let words = s.each(".usage-word");
     assert_eq!(
@@ -1530,16 +1520,12 @@ fn everything_processed_counts_and_says_its_kinds_its_cost_and_its_sessions() {
     s.run(200.0);
     assert_eq!(s.all(".plot-kinds .plot-part").len(), 4);
     s.over_nothing();
-    // One of them: its own sessions, cost and kinds.
+    // One of them: its own cost and kinds.
     s.press("#usage-provider-codex");
-    assert_eq!(
-        (s.says(".usage-sessions"), s.says(".usage-sum > span")),
-        ("1,784 sessions".into(), "tokens, Codex".into())
-    );
+    assert_eq!(s.says(".usage-sum > span"), "tokens, Codex");
     s.press("#usage-provider-codex");
-    // Of a week count the sessions that were used in it.
     s.press("#usage-week");
-    assert_eq!((s.says(".usage-sessions"), s.all(".usage-since").len()), ("147 sessions".into(), 0));
+    assert_eq!(s.all(".usage-since").len(), 0);
     // A narrow pane leaves out the cost and the part, and never the tokens.
     let seen = |s: &mut Screen, what: &str| s.all(what).into_iter().filter(|it| s.rect(*it)[2] > 1.0).count();
     for (wide, all) in [(480.0, false), (1440.0, true)] {
@@ -1562,6 +1548,29 @@ fn everything_processed_counts_and_says_its_kinds_its_cost_and_its_sessions() {
             );
         }
     }
+}
+
+/// The page is about providers, plans and models. How many sessions there were says nothing about any of them.
+#[test]
+fn usage_says_nothing_of_how_many_sessions_there_were_and_leaves_no_gap() {
+    let mut s = opened();
+    processed(&mut s, 1);
+    s.press("#usage-quarter");
+    for wide in [1440.0, 860.0, 480.0, 320.0] {
+        s.window.ui.set_viewport(wide, 1900.0, 1.0);
+        s.run(300.0);
+        assert!(!s.says(".usage-week").contains("session"), "at {wide}: {}", s.says(".usage-week"));
+        // The name has its column alone, and what it costs begins where every word of the page does.
+        assert_eq!(s.each(".usage-who"), ["Claude Code", "Codex", "Antigravity"], "at {wide}");
+        let [sum, cost] = [".usage-sum", ".usage-costs"].map(|it| s.rect(s.one(it))[0]);
+        assert!((sum - cost).abs() <= 0.5, "at {wide}: {cost} and {sum}");
+    }
+    // Where nobody knows a price nothing stands under the sum, and no room is kept for it.
+    let now = s.window.nova.desk.now();
+    spent(&mut s, daily(now, &[("antigravity", "a-model-of-tomorrow", 9_000)], 1));
+    s.run(300.0);
+    let empty = |it: &stencil_ui::NodeId| s.window.ui.text_content(*it).is_empty();
+    assert!(!s.all(".usage-counts").iter().any(empty), "an empty line under the sum");
 }
 
 /// "What it cost stands in Usage under its own name": beside the agents, and not in what one of them took.
@@ -1847,6 +1856,7 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
         "Look again",
         "Sign in",
         "Sign in again",
+        "Change account",
         "Sign out",
         "Name this account",
         "Switch account",
@@ -1864,12 +1874,29 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
         s.run(300.0);
         let mut is: Vec<_> = order.to_vec();
         let lacks: &[&str] = match who {
-            "claude" | "claude-2" => &["Sign in"],
-            "codex" => &["Sign in", "Switch account"],
-            "antigravity" | "devin" => &["Sign in", "Name this account", "Switch account", "Add another account"],
-            "grok" => &["Sign in again", "Sign out", "Name this account", "Switch account", "Add another account"],
+            "claude" | "claude-2" => &["Sign in", "Change account"],
+            "codex" => &["Sign in", "Change account", "Switch account"],
+            // Their programs keep one sign-in: another one takes its place.
+            "antigravity" | "devin" => {
+                &["Sign in", "Sign in again", "Name this account", "Switch account", "Add another account"]
+            }
+            "grok" => &[
+                "Sign in again",
+                "Change account",
+                "Sign out",
+                "Name this account",
+                "Switch account",
+                "Add another account",
+            ],
             // It signs out only within itself.
-            _ => &["Sign in again", "Sign out", "Name this account", "Switch account", "Add another account"],
+            _ => &[
+                "Sign in again",
+                "Change account",
+                "Sign out",
+                "Name this account",
+                "Switch account",
+                "Add another account",
+            ],
         };
         is.retain(|it| !lacks.contains(it));
         assert_eq!(offers(&s), is, "{who}");

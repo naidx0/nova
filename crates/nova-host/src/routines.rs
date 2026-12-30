@@ -641,7 +641,7 @@ impl Look<'_, '_> {
 
     /// It is over and stands under its routine, so its session is put away.
     fn leaves(&mut self, id: ThingId) -> Result<()> {
-        let act = Act::Settle { id, settled: true };
+        let act = Act::Settle { id, settled: true, at: None };
         self.orders.extend(acts::perform(self.w, &act, Who::Agent(self.nova), self.nova, true, |_| true)?);
         Ok(())
     }

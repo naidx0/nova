@@ -99,6 +99,30 @@ test("two computers with the same name can still be chosen separately", async ()
     assert.deepEqual(first.saved.device, bytes("first device"))
 })
 
+test("each computer has its own sign and one that is called like another a name of its own", async () => {
+    const {open} = await home()
+    const first = await open()
+    await first.name("Beacon", "mini")
+    assert.equal(first.called(), "Beacon", "there is only one")
+    const second = await open(true)
+    await second.keep("device", bytes("other device"))
+    await second.name("Beacon", "macbook")
+    assert.deepEqual([second.called(), second.others()], ["Beacon (2)", [{id:0, name:"Beacon (1)", made:"mini"}]])
+    await second.choose(0)
+    const again = await open()
+    assert.deepEqual([again.called(), again.others()], ["Beacon (1)", [{id:1, name:"Beacon (2)", made:"macbook"}]])
+    // What it is can become known later, when there is a newer Nova on it.
+    await again.name("Beacon", "studio")
+    assert.deepEqual((await open(false, undefined, 1)).others(), [{id:0, name:"Beacon (1)", made:"studio"}])
+    // A third one in the place of one that went away does not have its sign.
+    await (await open(false, undefined, 0)).forget()
+    const third = await open(true)
+    await third.keep("device", bytes("third device"))
+    await third.name("Hill")
+    await third.choose(1)
+    assert.deepEqual((await open()).others(), [{id:0, name:"Hill"}])
+})
+
 test("a new unlock can return to a known computer without opening the damaged one", async () => {
     const {open, records} = await home()
     await (await open()).name("Harbour")

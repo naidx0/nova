@@ -6,6 +6,7 @@ use nova_setup::{No, Only, Version};
 use super::one::One;
 use super::{Line, Look, Said, engine::Runs, links};
 use crate::tests::Screen;
+use stencil_ui::{InputEvent, Key};
 
 #[test]
 fn the_bottom_line_says_that_a_new_one_is_ready_and_nothing_of_one_that_was_not_taken() {
@@ -349,6 +350,47 @@ fn a_link_from_outside_shows_what_it_names_and_waits_for_the_list() {
     s.press("#new-tab");
     let mut s = s.again_with(|window| links(&mut window.nova, &link));
     s.until("the first session again", |s| s.window.nova.here() == Some(one));
+}
+
+/// The window knows its sessions from the last time before the engine has said what there is.
+#[test]
+fn a_link_that_is_typed_in_goes_to_a_known_session_before_the_engine_answers() {
+    let mut s = Screen::new();
+    s.say("say One is here");
+    s.until("the first answer", |s| s.says(".talk").contains("One is here"));
+    let one = s.window.nova.here().unwrap();
+    s.press("#new-tab");
+    let new = s.window.nova.here();
+    // The engine of this test did answer and says more at any time. No picture lies between these, so it is not heard there.
+    let early = |s: &mut Screen| {
+        let enter = InputEvent::KeyDown {
+            key: Key::Enter,
+            mods: Default::default(),
+            repeat: false,
+            physical: Default::default(),
+        };
+        s.window.nova.my::<Said>().listed = false;
+        s.takes(enter);
+        assert!(!s.window.nova.see::<Said>().listed, "the engine answered meanwhile");
+        (s.window.nova.here(), s.window.nova.note().map(str::to_owned))
+    };
+    s.types("nova://abcdef");
+    s.for_an_agent();
+    assert_eq!(early(&mut s), (new, Some(super::NOT_YET.to_owned())));
+    s.run(300.0);
+    let field = s.one(&format!("#{}", crate::nova::box_id(new.unwrap())));
+    assert_eq!(s.window.ui.input_value(field), "nova://abcdef", "it stays, for one more press");
+    s.instead(&format!("nova://{}", nova_model::tools::short(one.0)));
+    assert_eq!(early(&mut s).0, Some(one));
+    s.run(300.0);
+    assert_eq!(s.window.nova.here(), Some(one));
+    // Nothing is left that jumps somewhere later on.
+    s.press("#new-tab");
+    let new = s.window.nova.here();
+    s.window.nova.my::<Said>().listed = false;
+    super::listed(&mut s.window.nova);
+    s.run(300.0);
+    assert_eq!(s.window.nova.here(), new);
 }
 
 /// So it is with a newer program that lies in a folder of its own and was only opened there.

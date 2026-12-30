@@ -2,14 +2,15 @@
 //! `docs/ideas/signs/second.html`.
 
 use std::f64::consts::TAU;
+use std::sync::LazyLock;
 
 use nova_desk::Shape;
 use stencil_math::Affine2;
 use stencil_ui::color::Rgba;
-use stencil_ui::gfx::{FillRule, Paint, PathBuilder, Radii, Rect, Vec2};
+use stencil_ui::gfx::{FillRule, Paint, Path, PathBuilder, Vec2};
 use stencil_ui::{PaintCx, Painted, css::Property};
 
-use super::small::{Bit, STILL};
+use super::small::{Bit, STILL, breathes};
 use super::{lent, mix, under};
 
 /// How long they take from one kind of work into the next, in seconds.
@@ -59,10 +60,10 @@ impl Cells {
     }
 }
 
-/// The edge of a cell. Each corner is a little blunt.
-pub fn blunt([x, y]: [f64; 2], half: f64) -> [[f64; 2]; 12] {
+/// The edge of a cell that is turned so far. Each corner is a little blunt.
+pub fn blunt([x, y]: [f64; 2], half: f64, turn: f64) -> [[f64; 2]; 12] {
     let corner = |i: usize| {
-        let (sin, cos) = (i as f64 * TAU / 6.0 - TAU / 4.0).sin_cos();
+        let (sin, cos) = (turn + i as f64 * TAU / 6.0 - TAU / 4.0).sin_cos();
         [x + half * cos, y + half * sin]
     };
     std::array::from_fn(|i| {
@@ -76,7 +77,8 @@ fn fill(cx: &mut PaintCx<'_>, all: &[Bit]) {
     let (rect, ink) = (cx.content.raw(), cx.style.color(Property::Color));
     let size = f64::from(rect.w);
     for &([x, y], half, light) in all {
-        let edge = blunt([x, y], half).map(|[x, y]| Vec2::new(rect.x + (x * size) as f32, rect.y + (y * size) as f32));
+        let edge =
+            blunt([x, y], half, 0.0).map(|[x, y]| Vec2::new(rect.x + (x * size) as f32, rect.y + (y * size) as f32));
         let mut path = PathBuilder::with_capacity(12);
         path.push_polyline(&edge, true);
         if let Some(path) = path.finish() {
@@ -90,15 +92,24 @@ fn fill(cx: &mut PaintCx<'_>, all: &[Bit]) {
     }
 }
 
-/// Six cells in a ring, and a light that goes round them from one to the next, eight times a second. The clock is the same for
-/// all, so thirty of them turn as one and cost the same few pictures. Still it asks for none.
+/// A session at work: seven cells that turn one step, rest, and turn again. The clock is the same for all, so thirty of them
+/// turn as one and cost the same few pictures, and while they rest nobody asks for any. Still it asks for none. With less
+/// motion it stays in its place and only gets brighter and darker.
 pub struct Ring {
     pub still: bool,
     pub ink: Rgba,
 }
 
-/// Milliseconds that the light stays on one cell.
-pub const STAYS: f64 = 125.0;
+/// One step of it with its rest, in seconds, and how much of that it moves.
+pub const STEP: f64 = 1.5;
+pub const MOVES: f64 = 0.42;
+
+/// A cell of half a width of 1. Every one is this, only turned, sized and moved, so forty signs cost no edge more than one.
+static EDGE: LazyLock<Option<Path>> = LazyLock::new(|| {
+    let mut path = PathBuilder::with_capacity(12);
+    path.push_polyline(&blunt([0.0; 2], 1.0, 0.0).map(|[x, y]| Vec2::new(x as f32, y as f32)), true);
+    path.finish()
+});
 
 impl Painted for Ring {
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
@@ -107,31 +118,56 @@ impl Painted for Ring {
         }
         let calm = self.still || cx.doc.reduced_motion;
         let held = under::holds(cx);
-        let step = if calm { 0 } else { ((held.unwrap_or(cx.now) + EARLY) / STAYS).floor() as i64 };
-        // At three points across nobody sees corners, and a path for each cell cost ten times as much.
         let (place, ink) = (cx.content.raw(), cx.style.color(Property::Color));
         if lent::is(cx, &mut self.ink) {
             return;
         }
-        for ([x, y], half, light) in ring(step) {
-            let light = if self.still && light < 1.0 { 0.32 } else { light };
+        // One that waits is still for everybody.
+        let breath = if calm && !self.still { breathes(cx, held) } else { 1.0 };
+        let t = if calm { 0.0 } else { (held.unwrap_or(cx.now) + EARLY) / 1000.0 };
+        for ((([x, y], half, light), turn), n) in comb(t).into_iter().zip(0..) {
+            let Some(edge) = &*EDGE else { break };
+            let light = if self.still && n != MIDDLE { 0.32 } else { light * breath };
             let [x, y, half] = [x, y, half].map(|it| it as f32 * place.w);
-            let cell = Rect::new(place.x + x - half, place.y + y - half, 2.0 * half, 2.0 * half);
-            cx.scene.fill(cell, Radii::all(half), &Paint::Solid(ink.with_alpha(light as f32)));
+            let at = Affine2::from_scale_angle_translation(
+                Vec2::splat(half),
+                turn as f32,
+                Vec2::new(place.x + x, place.y + y),
+            );
+            cx.scene.fill_path(edge, FillRule::NonZero, at, &Paint::Solid(ink.with_alpha(light as f32)));
         }
         if !calm && !cx.doc.occluded() && held.is_none() {
-            cx.request_frame_at((step + 1) as f64 * STAYS - EARLY);
+            let apart = crate::pace::apart(cx.doc) * 2.0;
+            cx.request_frame_at(next_of_comb(t, apart / 1000.0) * 1000.0 - EARLY);
         }
     }
 }
 
-/// The ring after so many steps, in a square of 1.
-pub fn ring(step: i64) -> [Bit; 6] {
-    const LIGHT: [f64; 6] = [1.0, 0.2, 0.3, 0.45, 0.62, 0.82];
+/// When it looks another way next, with pictures that lie so far `apart`, all in seconds. The first of a step is the one in
+/// which it has begun to move, and the last the one in which it rests.
+pub fn next_of_comb(t: f64, apart: f64) -> f64 {
+    let step = (t / STEP).floor();
+    let from = if t / STEP - step < MOVES { t } else { (step + 1.0) * STEP };
+    // A hair more, so that one that lies on the very moment is not the one before it.
+    ((from / apart + 1e-6).floor() + 1.0) * apart
+}
+
+/// Which one of them lies in the middle.
+const MIDDLE: usize = 6;
+
+/// The cells at this second in a square of 1, and how far each is turned. The arithmetic is that of the Comb in
+/// `docs/ideas/signs/at-work.html`.
+pub fn comb(t: f64) -> [(Bit, f64); 7] {
+    let (step, part) = ((t / STEP).floor(), (t / STEP).rem_euclid(1.0) / MOVES);
+    // After six steps it is where it began, also after a week.
+    let turn = (step.rem_euclid(6.0) + soft(part)) * TAU / 6.0;
+    let pull = (part.min(1.0) * TAU / 2.0).sin();
     std::array::from_fn(|i| {
-        let (sin, cos) = (i as f64 * TAU / 6.0).sin_cos();
-        // The one in front is brightest, and each behind it a little less.
-        ([0.5 + 0.34 * sin, 0.5 - 0.34 * cos], 0.12, LIGHT[(i as i64 - step).rem_euclid(6) as usize])
+        if i == MIDDLE {
+            return (([0.5; 2], HALF * (1.0 - 0.35 * pull), 1.0), -turn);
+        }
+        let ((sin, cos), way) = ((turn + (i as f64 + 0.5) * TAU / 6.0).sin_cos(), 0.335 - 0.045 * pull);
+        (([0.5 + way * sin, 0.5 - way * cos], HALF, 0.5 + 0.1 * i as f64), turn)
     })
 }
 
@@ -140,12 +176,18 @@ impl Painted for Cells {
         if !cx.in_view(cx.content) {
             return;
         }
-        let calm = self.still || cx.doc.reduced_motion;
+        let less = cx.doc.reduced_motion;
+        let calm = self.still || less;
         if lent::is(cx, &mut self.ink) {
             return;
         }
         let held = under::holds(cx);
-        let all = if calm { cells(self.does, STILL) } else { self.at(held.unwrap_or(cx.now) / 1000.0) };
+        let mut all = if calm { cells(self.does, STILL) } else { self.at(held.unwrap_or(cx.now) / 1000.0) };
+        // One whose computer is away is still for everybody.
+        if less && !self.still {
+            let breath = breathes(cx, held);
+            all.iter_mut().for_each(|it| it.2 *= breath);
+        }
         fill(cx, &all);
         if !calm && !cx.doc.occluded() && held.is_none() {
             // Hold the last picture of a turn or a full row of cells until movement resumes.

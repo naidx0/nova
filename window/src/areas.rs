@@ -1,7 +1,7 @@
 //! Where every area of the window plugs in. A new area or a new kind of pane is one line here and a folder of its own.
 
 use nova_desk::View;
-use stencil_ui::{Document, NodeId, Sheet};
+use stencil_ui::{Document, NodeId, Sheet, sheet};
 
 use crate::news::News;
 use crate::nova::Nova;
@@ -41,8 +41,12 @@ pub fn few_spare(doc: &mut Document, list: NodeId, rows: usize) {
     }
 }
 
+/// What a table, a card and a chart have in common with those in a small page, which reads the very same file.
+const MEASURES: Sheet = sheet!("../../crates/nova-pages/src/kit/measures.css");
+
 /// How each looks, after the look of the kit. Their order decides nothing: no area writes about the nodes of another.
 const SHEETS: &[Sheet] = &[
+    MEASURES,
     top::SHEET,
     left::SHEET,
     panes::SHEET,
@@ -53,6 +57,7 @@ const SHEETS: &[Sheet] = &[
     foot::SHEET,
     chart::SHEET,
     control::SHEET,
+    control::bar::SHEET,
     helpers::SHEET,
     float::SHEET,
     calls::SHEET,
