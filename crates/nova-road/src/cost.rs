@@ -1,0 +1,147 @@
+//! MEASURING ONLY. A made-up account in the phone's own desk, and one pass of the loop in `worker.rs`, without a network.
+use super::tab;
+use nova_desk::{Desk, View};
+use nova_model::*;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const T: Ms = 1_790_000_000_000;
+
+fn id(n: u128) -> Uuid {
+    Uuid::from_u128((T as u128) << 80 | 7 << 76 | 2 << 62 | n.wrapping_mul(0x9e37_79b9_7f4a_7c15) & ((1 << 62) - 1))
+}
+pub fn session(at: usize) -> ThingId {
+    ThingId(id(1_000_000 + at as u128))
+}
+
+/// Nine of ten are settled, three work, as in `nova-desk/examples/many.rs`.
+fn thing(at: usize, rev: Rev, step: u64) -> Row {
+    let kind = Kind::Thread { pick: Some(Pick { agent: "claude".into(), model: Some("opus".into()), effort: None }) };
+    let space = WorkspaceId(id(2_000_000 + at as u128 % 50));
+    let it = Thing::new(session(at), space, kind, format!("Make the upload page work on phone {at}"), T - at as i64 * 60_000);
+    Row::Thing(Thing {
+        rev,
+        line: format!("Changed the upload page, step {step}"),
+        mark: if at < 3 { Mark::Working { work: Work::Write } } else { Mark::Seen },
+        settled: at >= 3 && at % 10 != 0,
+        touched: T - at as i64 * 60_000 + step as i64 * 1_000,
+        ..it
+    })
+}
+
+const WORDS: &str = "The upload stops because the page **reloads** while the file is on its way, see `src/pay.ts:41`. ";
+
+fn item(n: u64, rev: Rev, body: Body) -> Item {
+    let run = Some(RunId(id(4_000_000 + ((n - 1) / 4) as u128)));
+    Item { id: ItemId(id(3_000_000 + n as u128)), thing: session(0), n, rev, at: T, run, stands: None, body }
+}
+
+fn turn(n: u64) -> Item {
+    let body = match n % 4 {
+        1 => Body::Said(Said { by: Who::Me, text: WORDS.repeat(2), files: vec![], pick: None, sent: Sent::Taken, answers: vec![], left_out: false }),
+        2 => Body::Call(Call { tool: Tool::Read, target: format!("src/part-{n}.tsx"), result: "12 lines".into(), state: CallState::Done, took: Some(120), ..Call::default() }),
+        3 => Body::Words { text: format!("{}\n\n- one\n- two\n\n{}", WORDS.repeat(4), WORDS.repeat(3)), done: true },
+        _ => Body::Ended(Ended { why: Why::Done, took: 60_000, ..Ended::default() }),
+    };
+    item(n, n, body)
+}
+
+pub struct Cost {
+    pub desk: Desk,
+    inbox: tab::Inbox,
+    shown: Value,
+    page: Vec<u8>,
+    ack: u32,
+    rev: Rev,
+    last: u64,
+    pub len: u64,
+}
+
+impl Cost {
+    /// `talk`: items of the open session. `answer`: bytes that its streaming answer has already.
+    pub fn new(sessions: usize, talk: u64, answer: usize) -> Self {
+        let mut desk = Desk::open([], T, [7; 16]);
+        let host = Host { id: HostId(id(1)), name: "PC".into(), system: "macos".into(), laptop: false, made: None, version: "1".into() };
+        desk.called("Phone");
+        desk.link("web");
+        desk.hear("web", Down::Welcome { protocol: PROTOCOL, host, start: StartId(id(2)), nova: ThingId(id(3)) });
+        desk.take();
+        let spaces = (0..50).map(|at| {
+            let (name, folder) = (format!("Project {at}"), Some(format!("/work/project-{at}")));
+            Row::Workspace(Workspace { id: WorkspaceId(id(2_000_000 + at)), rev: 1, name, folder, closed: false, made: T, skills_off: vec![] })
+        });
+        let rows = spaces.chain((0..sessions).map(|at| thing(at, 1, 0))).collect();
+        desk.hear("web", Down::Rows { rev: 1, rows, anew: true });
+        desk.take();
+        let last = talk + 2;
+        let mut it = Self { desk, inbox: Default::default(), shown: Value::Null, page: vec![], ack: 0, rev: last, last, len: 0 };
+        // The fence: the list is whole.
+        for n in 1..40 {
+            it.desk.hear("web", Down::Got { id: n, got: Err(no()) });
+        }
+        it.desk.go(View::Thing(session(0)));
+        it.desk.focus(true);
+        it.desk.take();
+        let mut items: Vec<_> = (1..=talk / 4 * 4).map(turn).collect();
+        let text = paragraphs(answer);
+        it.len = text.len() as u64;
+        items.push(item(last, last, Body::Words { text, done: false }));
+        it.desk.hear("web", Down::Items { thing: session(0), rev: last, items, older: Some(false), anew: true });
+        it
+    }
+    /// Some more words of the answer.
+    pub fn grow(&mut self, text: &str) {
+        self.desk.time(T + self.len as i64);
+        self.desk.hear("web", Down::Grow { thing: session(0), item: ItemId(id(3_000_000 + self.last as u128)), at: self.len, text: text.into() });
+        self.len += text.len() as u64;
+    }
+    /// One session is told anew, as at each step of an agent that works.
+    pub fn step(&mut self) {
+        self.rev += 1;
+        self.desk.time(T + self.rev as i64 * 250);
+        self.desk.hear("web", Down::Rows { rev: self.rev, rows: vec![thing(1 + self.rev as usize % 2, self.rev, self.rev)], anew: false });
+    }
+    pub fn bye(&mut self) {
+        self.desk.hear("web", Down::Bye { words: nova_link::AWAY.into() });
+    }
+    pub fn takes(&mut self) -> usize {
+        tab::takes(&mut self.desk).iter().map(|it| if let nova_desk::Out::Keep { bytes: Some(it), .. } = it { it.len() } else { 0 }).sum()
+    }
+    pub fn view(&mut self) -> Value {
+        let (mut view, _) = tab::with_saved(&self.desk, &mut self.page);
+        view["leaving"] = json!(false);
+        self.inbox.turn(&self.desk);
+        view["inbox"] = json!(self.inbox.view(&self.desk));
+        view
+    }
+    pub fn news(&mut self, view: Value) -> String {
+        json!({"ack":self.ack, "awake":1, "view":tab::news(&mut self.shown, view), "goes":false, "note":null, "copy":null, "small":[]}).to_string()
+    }
+    pub fn turn(&mut self) -> String {
+        self.takes();
+        let view = self.view();
+        self.news(view)
+    }
+    pub fn go(&mut self, at: usize) {
+        self.desk.go(View::Thing(session(at)));
+    }
+    pub fn acked(&mut self, serial: u32) {
+        self.ack = serial;
+    }
+}
+fn no() -> No {
+    No { code: NoCode::Missing, words: "none".into() }
+}
+
+/// An answer as agents write them: paragraphs of about 400 letters, each fifth a list.
+pub fn paragraphs(bytes: usize) -> String {
+    let mut out = String::new();
+    let mut n = 0;
+    while out.len() < bytes {
+        n += 1;
+        if n % 5 == 0 { out += &"- one of the files, `src/pay.ts`, and why\n".repeat(6) } else { out += &WORDS.repeat(4) }
+        out += "\n\n";
+    }
+    out.truncate(bytes);
+    out
+}

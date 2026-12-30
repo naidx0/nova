@@ -27,6 +27,7 @@ serde.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 nova-desk = { path = "../nova-desk" }
+uuid.workspace = true
 serde_json.workspace = true
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"

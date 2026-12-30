@@ -300,3 +300,34 @@ async fn run(road: Browser, mut desk: Desk, events: TabEvents, mut page: Vec<u8>
     left();
     Ok(())
 }
+
+/// MEASURING ONLY.
+#[wasm_bindgen]
+pub struct Bench(crate::cost::Cost);
+#[wasm_bindgen]
+impl Bench {
+    #[wasm_bindgen(constructor)]
+    pub fn new(sessions: usize, talk: u32, answer: usize) -> Self {
+        Self(crate::cost::Cost::new(sessions, talk.into(), answer))
+    }
+    pub fn grow(&mut self, text: &str) {
+        self.0.grow(text);
+    }
+    pub fn step(&mut self) {
+        self.0.step();
+    }
+    pub fn turn(&mut self) -> String {
+        self.0.turn()
+    }
+    pub fn bye(&mut self) -> usize {
+        self.0.bye();
+        self.0.takes()
+    }
+    pub fn act(&mut self, serial: u32, message: &str) -> bool {
+        self.0.acked(serial);
+        crate::tab::act(&mut self.0.desk, message)
+    }
+    pub fn go(&mut self, at: usize) {
+        self.0.go(at);
+    }
+}
