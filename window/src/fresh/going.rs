@@ -114,6 +114,13 @@ pub fn pretends(nova: &mut Nova, all: Vec<Running>) {
     it.out = false;
 }
 
+/// It was asked just now, and the answer is lost on the way.
+#[cfg(test)]
+pub fn loses(nova: &mut Nova) {
+    let it = nova.my::<Going>();
+    (it.asked, it.out) = (it.asked + 1, true);
+}
+
 /// How often it was looked for.
 #[cfg(test)]
 pub fn looks(nova: &Nova) -> u64 {

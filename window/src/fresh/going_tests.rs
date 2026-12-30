@@ -1,11 +1,14 @@
 use nova_desk::View;
 use nova_model::{Down, Job, JobId, JobKind, JobState, Port, Running, ThingId};
-use stencil_ui::{Key, Modifiers, PointerButton};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton};
 
 use super::going;
 use crate::tests::Screen;
 
 const CTRL: Modifiers = Modifiers { primary: true, secondary: false, alt: false, shift: false, alt_right: false };
+
+/// All that the person can choose, by what each is kept as.
+const LOOKS: [&str; 4] = ["night", "ultra", "dusk", "black"];
 
 fn fresh(s: &mut Screen) -> ThingId {
     s.key(Key::Char('t'), CTRL);
@@ -171,6 +174,164 @@ fn what_goes_on_does_not_jump_under_the_pointer() {
     assert_eq!(names(&s), ["c", "b"]);
 }
 
+/// Presses there, and lets go only after the computer has said something else meanwhile.
+fn presses_while(s: &mut Screen, node: NodeId, hears: impl FnOnce(&mut Screen)) {
+    let ((x, y), pointer, button) = (s.middle(node), Pointer::default(), PointerButton::Primary);
+    let mods = Modifiers::default();
+    s.does(InputEvent::PointerMove { x, y, pointer, mods });
+    s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+    s.frame();
+    hears(s);
+    s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    s.run(300.0);
+}
+
+/// The address of the page in front.
+fn address(s: &Screen) -> Option<String> {
+    let d = &s.window.nova.desk;
+    match &d.thing(d.front().thing()?)?.kind {
+        nova_model::Kind::Page { url, .. } => Some(url.clone()),
+        _ => None,
+    }
+}
+
+/// A command begins to listen, and a server turns out to be of a session: each keeps its row, so the press on it counts.
+#[test]
+fn a_press_counts_also_when_it_turns_out_what_runs_there_meanwhile() {
+    let mut s = Screen::new();
+    let tea = begins(&mut s, "Tea page", "wait");
+    fresh(&mut s);
+    hears(&mut s, vec![], vec![runs("api", None, Some(70)), runs("shop", Some((5173, "Shop")), None)]);
+    assert_eq!(names(&s), ["Tea page", "Shop", "api"]);
+    let command = s.all(".going .goes")[2];
+    presses_while(&mut s, command, |s| {
+        hears(s, vec![], vec![runs("api", Some((3000, "Api")), Some(70)), runs("shop", Some((5173, "Shop")), None)]);
+        assert_eq!(names(s), ["Tea page", "Shop", "Api"], "under the hand it keeps its place");
+    });
+    assert!(address(&s).is_some_and(|it| it.starts_with("http://localhost:3000")), "{:?}", address(&s));
+    fresh(&mut s);
+    hears(&mut s, vec![], vec![runs("shop", Some((5173, "Shop")), None)]);
+    let server = s.all(".going .goes")[1];
+    presses_while(&mut s, server, |s| hears(s, vec![job(1, tea, "npm run dev", Some((5173, "Shop")))], vec![]));
+    assert!(address(&s).is_some_and(|it| it.starts_with("http://localhost:5173")), "{:?}", address(&s));
+}
+
+/// One column stays one, and what stands under the rows stays where it is, as long as the pointer is there.
+#[test]
+fn what_comes_moves_nothing_beside_or_under_it_either() {
+    let mut s = Screen::new();
+    fresh(&mut s);
+    s.say("called Old talk\nsay Hello");
+    s.until("it rests", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let some = |n: u16| (1..=n).map(|it| runs(&format!("site {it}"), Some((4000 + it, "")), None)).collect::<Vec<_>>();
+    fresh(&mut s);
+    hears(&mut s, vec![], some(5));
+    let third = s.all(".going .goes")[2];
+    let was = s.rect(third);
+    s.over(third);
+    s.run(100.0);
+    hears(&mut s, vec![], some(6));
+    assert_eq!((names(&s).len(), s.all(".going-column").len(), s.rect(third)), (6, 1, was));
+    s.over_nothing();
+    s.run(100.0);
+    assert_eq!(s.all(".going-column").len(), 2);
+    let talk = s.one(".lasts .goes");
+    let was = s.rect(talk);
+    s.over(talk);
+    s.run(100.0);
+    hears(&mut s, vec![], some(12));
+    assert_eq!(s.rect(talk), was, "it went away from under the pointer");
+    s.over_nothing();
+    s.run(100.0);
+    assert_eq!((names(&s).len(), s.says(".going-more")), (10, "2 more".to_owned()));
+}
+
+/// Six servers. One has no title, and one has not even a folder with a name.
+#[test]
+fn each_server_is_called_something_and_nova_ends_only_its_own() {
+    let mut s = Screen::new();
+    fresh(&mut s);
+    let all = vec![
+        runs("shop", Some((5173, "Shop")), None),
+        runs("letters", Some((8000, "")), None),
+        runs("", Some((8080, "")), None),
+        runs("/", Some((8081, "")), None),
+        runs("api", Some((3000, "Api")), Some(71)),
+        runs("docs", Some((4000, "Docs")), Some(72)),
+    ];
+    hears(&mut s, vec![], all);
+    assert_eq!(names(&s), ["Shop", "letters", "localhost:8080", "localhost:8081", "Api", "Docs"]);
+    let stops: Vec<_> = s.all(".going .run-does");
+    let says = |it: &NodeId| s.window.ui.attr(*it, "aria-label").and_then(|it| it.text()).map(|it| it.into_owned());
+    assert_eq!(stops.iter().filter_map(says).collect::<Vec<_>>(), ["Stop Api", "Stop Docs"]);
+}
+
+/// Its row stays under the pointer, says so, and leads nowhere any more.
+#[test]
+fn a_server_that_ended_under_the_pointer_opens_nothing() {
+    let mut s = Screen::new();
+    let new = fresh(&mut s);
+    hears(&mut s, vec![], vec![runs("shop", Some((5173, "Shop")), None)]);
+    let row = s.one(".going .goes");
+    s.over(row);
+    s.run(100.0);
+    hears(&mut s, vec![], vec![]);
+    assert_eq!((names(&s), s.each(".going .goes-when")), (vec!["Shop".to_owned()], vec!["Ended".to_owned()]));
+    let row = s.one(".going .goes");
+    s.press_with(row, PointerButton::Primary);
+    s.run(300.0);
+    assert_eq!((s.window.nova.desk.front(), address(&s)), (View::New(new), None));
+    s.over_nothing();
+    s.run(100.0);
+    assert!(s.all(".going").is_empty());
+}
+
+/// The engine went away in between: that answer never comes, and the next one does.
+#[test]
+fn an_answer_that_never_comes_does_not_end_the_looking() {
+    let mut s = Screen::new();
+    fresh(&mut s);
+    s.until("the first look", |s| going::looks(&s.window.nova) == 1);
+    going::loses(&mut s.window.nova);
+    let before = going::looks(&s.window.nova);
+    s.run(40_000.0);
+    assert!(going::looks(&s.window.nova) > before, "it waits for ever");
+}
+
+/// Behind another tab, behind a pane that fills the room, and after ten were opened and closed: nobody sees one.
+#[test]
+fn no_new_tab_in_sight_costs_nothing() {
+    let mut s = Screen::new();
+    fresh(&mut s);
+    s.say("say Hello");
+    s.until("it rests", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let talk = s.window.nova.desk.front();
+    let rests = |s: &mut Screen, how: &str| {
+        s.run(100.0);
+        let before = going::looks(&s.window.nova);
+        s.run(12_000.0);
+        assert_eq!(going::looks(&s.window.nova), before, "{how}");
+    };
+    fresh(&mut s);
+    s.run(100.0);
+    s.window.nova.act(|d| d.go(talk));
+    rests(&mut s, "another tab is in front");
+    let pane = s.window.nova.desk.tab().unwrap().panes()[0].id;
+    s.window.nova.act(|d| _ = d.split(nova_desk::Side::Right));
+    let before = going::looks(&s.window.nova);
+    s.run(6_000.0);
+    assert!(going::looks(&s.window.nova) > before, "beside a session it is in sight");
+    s.window.nova.act(|d| d.fill(pane));
+    rests(&mut s, "a session fills the room");
+    for _ in 0..10 {
+        fresh(&mut s);
+        s.key(Key::Char('w'), CTRL);
+        s.run(100.0);
+    }
+    s.window.nova.act(|d| d.go(talk));
+    rests(&mut s, "all of them are closed");
+}
+
 /// Every five seconds while a new tab is in sight, and never else.
 #[test]
 fn a_computer_is_looked_at_only_while_a_new_tab_is_in_sight() {
@@ -196,16 +357,19 @@ fn a_computer_is_looked_at_only_while_a_new_tab_is_in_sight() {
 #[ignore = "leaves pictures for somebody to look at"]
 fn pictures_of_what_goes_on_under_a_new_tab() {
     each_time(|s, many| {
-        for wide in [1440.0, 900.0, 480.0] {
-            s.window.ui.set_viewport(wide, 900.0, 2.0);
-            s.run(400.0);
-            s.shot(&format!("going-{many}-{wide}"));
-            if !s.all(".going-more").is_empty() {
-                s.press(".going-more");
-                s.run(500.0);
-                s.shot(&format!("going-{many}-{wide}-open"));
-                s.press(".going-more");
-                s.run(500.0);
+        for look in LOOKS {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            for wide in [1440.0, 900.0, 480.0] {
+                s.window.ui.set_viewport(wide, 900.0, 2.0);
+                s.run(400.0);
+                s.shot(&format!("going-{many}-{look}-{wide}"));
+                if !s.all(".going-more").is_empty() {
+                    s.press(".going-more");
+                    s.run(500.0);
+                    s.shot(&format!("going-{many}-{look}-{wide}-open"));
+                    s.press(".going-more");
+                    s.run(500.0);
+                }
             }
         }
     });

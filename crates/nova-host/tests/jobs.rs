@@ -295,7 +295,7 @@ async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_termin
     let own: Vec<_> = there.iter().map(|it| (it.terminal, it.port.as_ref().map(|it| it.port))).collect();
     assert_eq!(own, [(Some(made[1]), Some(mine.port()))], "that of the session is among its jobs");
     let stops = |thing: ThingId| Act::Job { thing, job: JobId(thing.0), on: false };
-    assert_eq!(p.w.no(stops(ThingId::new())).await, NoCode::Missing, "no such terminal");
+    assert_eq!(p.w.no(stops(ThingId::new())).await, NoCode::Late, "no such terminal");
     // I stop it by itself, and start it again in the same terminal.
     p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
     p.w.until("stopped", |w| w.jobs.iter().any(|it| it.state == JobState::Stopped && !it.settled) && !till.open())
