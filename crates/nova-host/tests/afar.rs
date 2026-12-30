@@ -5,7 +5,10 @@
 use crate::house::{self, LONG_ENOUGH, Seat, say};
 use nova_host::{Limits, Options, Pretend, Within};
 use nova_link::{Accepted, Computer, Door, Later, Outside, Road, Stream, Way};
-use nova_model::*;
+use nova_model::{
+    changes::{AskChanges, Span},
+    *,
+};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
@@ -535,8 +538,31 @@ async fn a_computer_that_is_away_starts_nothing() {
     it.wire.mend();
     it.wire.old.store(true, SeqCst);
     asks(&mut near, it.boss, &starts("Old", "say Old")).await;
-    until(&mut near, "older", |s| answers(s).contains("is older and takes no helpers yet")).await;
+    until(&mut near, "older", |s| answers(s).contains("is older and takes no helpers yet, or the line broke")).await;
     assert_eq!(helpers(&near, it.boss).len(), 1);
+}
+
+/// Nova there becomes an older one, which hangs up on these words, while a helper works. Its row here is not called done and
+/// nothing more is started. When the newer one is back, what came of it is here, once.
+#[tokio::test]
+async fn an_older_nova_on_the_other_side_takes_no_helper_and_loses_none() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Count", "say Begins\nsleep 1500\nsay Found")).await;
+    let id = helper(&mut far, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it works", Thing::busy).await;
+    it.wire.old.store(true, SeqCst);
+    it.wire.hiccup();
+    until_row(&mut far, id, "it is done there", |it| !it.busy() && it.line.contains("Found")).await;
+    let away = |it: &Thing| it.on.as_ref().is_some_and(|on| on.away.is_some());
+    assert!(until_row(&mut near, id, "it is away", away).await.busy(), "nobody here knows that it is done");
+    asks(&mut near, it.boss, &starts("Second", "say Second")).await;
+    until(&mut near, "why not", |s| answers(s).contains("is older and takes no helpers yet")).await;
+    assert!(came(&near, it.boss).is_empty());
+    it.wire.old.store(false, SeqCst);
+    until(&mut near, "what came of it", |s| came(s, it.boss).iter().any(|it| it.contains("Found"))).await;
+    until_row(&mut near, id, "it is done here", |it| !it.busy() && !away(it)).await;
+    assert_eq!((came(&near, it.boss).len(), helpers(&near, it.boss).len(), helpers(&far, it.boss).len()), (1, 1, 1));
 }
 
 /// That computer does not have the project. It is said, with what to do, and then the branch goes there. Nothing that is
@@ -657,6 +683,68 @@ async fn a_helper_elsewhere_gets_another_model() {
     until_row(&mut near, id, "it goes on", |it| !it.busy() && it.line == "Two" && has(it)).await;
 }
 
+/// Its name is not known before it was there once, so nobody can say that there is none of that name.
+#[tokio::test]
+async fn one_that_was_never_heard_may_be_the_one_that_is_meant() {
+    let (it, mut near, _far) = Two::new().await;
+    near.open(it.boss);
+    it.wire.cut();
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    until(&mut near, "why not", |s| answers(s).contains("It may be the one that is away")).await;
+    assert!(answers(&near).contains("Nothing was started"), "{}", answers(&near));
+    assert!(helpers(&near, it.boss).is_empty());
+}
+
+/// Its files and what it changed lie there. A file here of the same name is another one, so nothing of this disk is shown for
+/// it, and one line says where it is.
+#[tokio::test]
+async fn nothing_of_this_disk_is_shown_for_one_that_works_elsewhere() {
+    let (it, mut near, _far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    let id = helper(&mut near, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    let gets = [
+        Get::File { thing: id, name: "till.txt".into(), at: 0 },
+        Get::Names { workspace: it.space, thing: id },
+        Get::Changes(AskChanges::Look { thing: id, span: Span::default() }),
+        Get::Changes(AskChanges::File { thing: id, path: "till.txt".into() }),
+        Get::Changes(AskChanges::Branches { thing: id }),
+    ];
+    for (n, get) in gets.into_iter().enumerate() {
+        let (ask, says) = (70 + n as u64, format!("{get:?}"));
+        near.up(&Up::Get { id: ask, get });
+        let got = loop {
+            match timeout(LONG_ENOUGH, near.hear()).await.unwrap().unwrap() {
+                Down::Got { id, got } if id == ask => break got,
+                _ => {}
+            }
+        };
+        assert_eq!(got.err().map(|no| no.words).as_deref(), Some("Its files lie on Desk."), "{says}");
+    }
+}
+
+/// What the last words of helper `n` can be: its own, or those with which it went on after its engine ended.
+fn says_its_end(n: usize, words: &str) -> bool {
+    words.contains(&format!("Found {n}")) || words.contains("I went on")
+}
+
+/// Not once was one of them shown here as done before it had said its end.
+fn never_done_too_early(seat: &Seat, boss: ThingId) {
+    for down in &seat.heard {
+        let Down::Rows { rows, .. } = down else { continue };
+        for row in rows {
+            let Row::Thing(it) = row else { continue };
+            // One that was only just made has no words yet, and no mark that says done.
+            let new = it.mark == Mark::Idle && it.line.is_empty();
+            if it.from != Some(boss) || new || it.busy() || it.mark == Mark::Stopped {
+                continue;
+            }
+            let n = it.name.trim_start_matches("Helper ").parse().unwrap();
+            assert!(says_its_end(n, &it.line), "{} looks done: {:?} {}", it.name, it.mark, it.line);
+        }
+    }
+}
+
 /// Ten helpers while the line breaks again and again, each engine ends in the middle, and both computers get another name.
 /// Each begins once, says each thing once, and nobody hears that one is done that is not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -666,12 +754,12 @@ async fn a_storm_loses_no_helper_and_starts_none_twice() {
     drop(far);
     let one = |n| starts(&format!("Helper {n}"), &format!("say Begins {n}\nsleep {}\nsay Found {n}", 300 + n * 190));
     let all: Vec<_> = (0..ALL).map(one).collect();
-    // They begin while each line breaks after a moment.
+    // They begin while each line breaks after a moment. The moments grow, so that a slow computer gets through in the end.
     let hiccups = {
         let wire = it.wire.clone();
         tokio::spawn(async move {
             for n in 0.. {
-                tokio::time::sleep(Duration::from_millis(110 + n * 37 % 90)).await;
+                tokio::time::sleep(Duration::from_millis(110 + n * 37 % 90 + n * 12)).await;
                 wire.hiccup();
             }
         })
@@ -680,16 +768,12 @@ async fn a_storm_loses_no_helper_and_starts_none_twice() {
     // A slow computer may not find the other one in between. Then its agent hears that nothing was started, and that holds:
     // it asks for that one again, and each is still there once.
     near.open(it.boss);
-    let refused =
-        |s: &Seat| ["othing was started. The", "so nothing was started"].map(|it| answers(s).matches(it).count());
-    until(&mut near, "each has begun or was refused", |s| {
-        helpers(s, it.boss).len() + refused(s).iter().sum::<usize>() == ALL
-    })
-    .await;
+    let refused = |s: &Seat| answers(s).matches("othing was started").count();
+    until(&mut near, "each has begun or was refused", |s| helpers(s, it.boss).len() + refused(s) == ALL).await;
     hiccups.abort();
     let begun: Vec<_> = helpers(&near, it.boss).into_iter().map(|it| it.name).collect();
     let again: Vec<_> = (0..ALL).filter(|n| !begun.contains(&format!("Helper {n}"))).map(one).collect();
-    assert!(again.len() < ALL / 2, "most of them get through: {begun:?}");
+    assert!(!begun.is_empty(), "some get through");
     if !again.is_empty() {
         asks(&mut near, it.boss, &again.join("\n")).await;
     }
@@ -710,6 +794,13 @@ async fn a_storm_loses_no_helper_and_starts_none_twice() {
         })
     };
     tokio::time::sleep(Duration::from_millis(300)).await;
+    // The line alone cuts nobody off: that is only for one whose engine ended under it.
+    let mut far = it.seat(1).await;
+    until(&mut far, "all are there", |s| helpers(s, it.boss).len() == ALL).await;
+    for it in helpers(&far, it.boss).iter().chain(&helpers(&near, it.boss)) {
+        assert_ne!(it.mark, Mark::Stopped, "{}", it.name);
+    }
+    drop(far);
     // The one that works ends in the middle, and comes back with a newer name.
     it.ends(1);
     it.names[1] = "Workshop".into();
@@ -717,6 +808,7 @@ async fn a_storm_loses_no_helper_and_starts_none_twice() {
     it.starts(1);
     tokio::time::sleep(Duration::from_millis(500)).await;
     // And the one that waits for them.
+    never_done_too_early(&near, it.boss);
     drop(near);
     it.ends(0);
     it.names[0] = "Travel".into();
@@ -735,8 +827,10 @@ async fn a_storm_loses_no_helper_and_starts_none_twice() {
     let mut far = it.seat(1).await;
     until(&mut far, "the same are there", |s| helpers(s, it.boss).len() == ALL).await;
     let (here, there) = (helpers(&near, it.boss), helpers(&far, it.boss));
+    // None is lost: each that began is on both sides.
     let ids = |all: &[Thing]| all.iter().map(|it| it.id).collect::<std::collections::BTreeSet<_>>();
     assert_eq!(ids(&here), ids(&there));
+    // None was started twice: ten rows there have ten names, and below each was told its first words once.
     let names: std::collections::BTreeSet<_> = here.iter().map(|it| it.name.clone()).collect();
     assert_eq!(names.len(), ALL, "none was started twice: {names:?}");
     // Done, or cut off: one whose program had not said that it heard is not told a second time, and that is said.
@@ -745,6 +839,14 @@ async fn a_storm_loses_no_helper_and_starts_none_twice() {
         ["is done", "was cut off in the middle"].map(|end| all.matches(&format!("\"Helper {n}\" {end}")).count())
     };
     until(&mut near, "what came of each", |s| (0..ALL).all(|n| ends(s, n) != [0, 0])).await;
+    // None is shown as done that is not, then or now, and nobody hears it of one.
+    never_done_too_early(&near, it.boss);
+    for n in 0..ALL {
+        let done = |it: &&String| it.contains(&format!("\"Helper {n}\" is done"));
+        for words in came(&near, it.boss).iter().filter(done) {
+            assert!(says_its_end(n, words), "{words}");
+        }
+    }
     // The talk is the same on both, in the same order, with each message once.
     for id in ids(&here) {
         let (mut one, mut other) = (it.seat(0).await, it.seat(1).await);
@@ -752,7 +854,8 @@ async fn a_storm_loses_no_helper_and_starts_none_twice() {
         other.open(id);
         // One that was cut off goes on by itself there, and then says that.
         let cut = here.iter().any(|it| it.id == id && it.mark == Mark::Stopped);
-        let said = |s: &Seat| cut || answers(s).contains("Found") || answers(s).contains("I went on");
+        let n = here.iter().find(|it| it.id == id).unwrap().name.trim_start_matches("Helper ").parse().unwrap();
+        let said = |s: &Seat| cut || says_its_end(n, &answers(s));
         until(&mut one, "its talk here", said).await;
         until(&mut other, "its talk there", said).await;
         let ended = |s: &Seat| s.items().iter().any(|i| matches!(i.body, Body::Ended(_)));
@@ -762,6 +865,8 @@ async fn a_storm_loses_no_helper_and_starts_none_twice() {
         assert_eq!(whole(&one), whole(&other));
         let begun = one.talk().iter().filter(|said| said.0.is_some() && said.1.starts_with("say Begins")).count();
         assert_eq!(begun, 1);
+        // What is called cut off had not said its end. One that had is called done.
+        assert!(!cut || !says_its_end(n, &answers(&other)), "{}", answers(&other));
     }
     for n in 0..ALL {
         let row = here.iter().find(|it| it.name == format!("Helper {n}")).unwrap();

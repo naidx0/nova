@@ -132,6 +132,14 @@ fn called(on: &On) -> String {
     plain(on.nick.as_deref().unwrap_or(&on.host.name))
 }
 
+/// Its files are looked for on this disk only when it works here.
+pub fn lies_here(it: &Thing) -> Result<()> {
+    match &it.on {
+        Some(on) => refuse(NoCode::Missing, format!("Its files lie on {}.", called(on))),
+        None => Ok(()),
+    }
+}
+
 /// Why nothing more goes there. Nothing: it goes.
 fn shut(it: &Far) -> Option<String> {
     let name = called(&it.on);
@@ -1692,7 +1700,7 @@ impl Host {
         }
         let asked = self.others(repo, false).await?;
         let known = self.write(Keep::Soon, |w| w.all_kept::<Known>(HOSTS))?;
-        let mut names = vec![plain(&self.me.name)];
+        let (mut names, mut unheard) = (vec![plain(&self.me.name)], false);
         let mut found = vec![];
         for it in asked {
             let old = known.iter().map(|it| &it.1).find(|old| old.route == it.route);
@@ -1702,6 +1710,7 @@ impl Host {
             };
             let Some((host, nick)) = who else {
                 names.push("one that is away and was never heard".into());
+                unheard = true;
                 continue;
             };
             names.push(plain(&host.name));
@@ -1716,17 +1725,24 @@ impl Host {
             );
         }
         let Some(it) = found.pop() else {
-            return refuse(
-                NoCode::Missing,
-                format!("There is no computer {} here. There are: {}.", plain(name), names.join(", ")),
-            );
+            let (name, names) = (plain(name), names.join(", "));
+            let why = if unheard {
+                format!(
+                    "No computer {name} is known here. There are: {names}. It may be the one that is away: try again in a \
+                     moment. Nothing was started."
+                )
+            } else {
+                format!("There is no computer {name} here. There are: {names}.")
+            };
+            return refuse(NoCode::Missing, why);
         };
         match it.there.clone() {
             Ok(there) => Ok(Some((it, there))),
             Err(OLDER) => refuse(
                 NoCode::Failed,
                 format!(
-                    "Nova on {} is older and takes no helpers yet. Nothing was started. The person can update it there.",
+                    "Nova on {} is older and takes no helpers yet, or the line broke. Nothing was started. Try again, or the \
+                     person updates it there.",
                     plain(name)
                 ),
             ),

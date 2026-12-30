@@ -107,6 +107,11 @@ fn a_helper_elsewhere_has_the_sign_of_that_computer() {
     let it = app.desk.entry(far).unwrap();
     assert_eq!((it.computer, it.on, it.made, it.away), (Some("Mac mini"), "Mac mini", computer::Kind::Mini, false));
     assert_eq!(it.nick, "Mini");
+    // The phone and the line under the box ask for these.
+    let it = app.desk.computer_for(far).unwrap();
+    assert_eq!((it.name, it.made, it.reach), ("Mac mini", Kind::Mini, nova_desk::Reach::Here));
+    let runs = |desk: &Desk, id| desk.numbers_of(id).into_iter().find(|it| it.key == "computers").unwrap().words;
+    assert_eq!((runs(&app.desk, far), runs(&app.desk, near)), ("Mac mini".into(), "PC".into()));
     let on = |desk: &Desk, id| desk.helpers_of(boss).into_iter().find(|it| it.thing == Some(id)).unwrap().on;
     assert_eq!(on(&app.desk, far), Some((computer::Kind::Mini, "Mac mini".into())));
     assert_eq!(on(&app.desk, near), None, "nobody has to be told of the one beside it");
@@ -115,8 +120,24 @@ fn a_helper_elsewhere_has_the_sign_of_that_computer() {
     app.settle(&mut hosts, &mut rng);
     let it = app.desk.entry(far).unwrap();
     assert!(it.away && it.seen == Some(5) && !matches!(it.sign, nova_desk::Sign::Works(_)), "{it:?}");
+    assert_eq!(app.desk.computer_for(far).unwrap().reach, nova_desk::Reach::Away);
     let it = app.desk.helper(far).unwrap();
     assert_eq!(it.away, Some(("Mac mini is away".into(), 5)));
+}
+
+/// What it writes about lies on that computer, also when the one that has the copy is the one a person sits at.
+#[test]
+fn a_helper_elsewhere_is_not_here() {
+    let mut host = Engine::new("PC", 7);
+    host.calm = true;
+    let space = host.space("Shop");
+    let (near, far) = (host.thread(space, "Near"), host.thread(space, "Far"));
+    host.change(far, |t| t.on = Some(Box::new(elsewhere("Mac mini"))));
+    let (mut app, mut hosts, mut rng) = (App::here(1, 1), [host], Rng(1));
+    app.settle(&mut hosts, &mut rng);
+    let desk = &app.desk;
+    assert_eq!((desk.is_here(near), desk.is_far(near)), (true, false));
+    assert_eq!((desk.is_here(far), desk.is_far(far)), (false, true));
 }
 
 /// The window reaches both computers. Then the session itself counts and not its copy, whichever came first and however
