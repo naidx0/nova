@@ -25,7 +25,7 @@ pub struct Order {
 }
 
 /// A row of a talk: whose it is, the talk as it was opened this time, its number there, and how deep it stands.
-pub type Stands = (RowId, (u32, u32, u8));
+pub type RowStands = (RowId, (u32, u32, u8));
 
 impl Desk {
     fn common(&self) -> Common {
@@ -74,7 +74,7 @@ impl Desk {
     }
 
     /// The numbers of the rows of this talk, in order.
-    pub fn row_stands(&self, thing: ThingId) -> impl ExactSizeIterator<Item = Stands> {
+    pub fn row_stands(&self, thing: ThingId) -> impl ExactSizeIterator<Item = RowStands> {
         let chat = self.chat(thing);
         let born = chat.map_or(0, |it| it.born);
         let rows = chat.map_or(&[][..], |it| it.rows());

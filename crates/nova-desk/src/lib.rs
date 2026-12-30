@@ -95,7 +95,7 @@ pub use groups::{Group, Left, Lines, SIZES};
 pub use hints::{Help, Hint, Near};
 pub use holds::GoesOn;
 pub use hops::{Among, Arrived, Job, Passed, Trace};
-pub use kept::{Common, Order, Stands};
+pub use kept::{Common, Order, RowStands};
 pub use keys::{Command, KEYS, Key, command};
 pub use line::{Meter, Number, is_full, load_meters, load_words, percent, size, speed};
 pub use list::{Computer, Entry, Look, Need, Open, Project, Sentence, WaitsFor};
