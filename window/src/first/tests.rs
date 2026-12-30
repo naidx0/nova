@@ -308,9 +308,10 @@ fn what_stands_under_each_of_the_six_stays_in_its_tile() {
         s.run(400.0);
         let mut all = |which: &str| s.all(which).into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
         let (tiles, names, marks) = (all(".minute-plan"), all(".minute-name"), all(".minute-plan .minute-mark"));
-        for (tile, name) in tiles.iter().zip(&names) {
-            let inside = |at: usize| name[at] >= tile[at] && name[at] + name[at + 2] <= tile[at] + tile[at + 2];
-            assert!(inside(0) && inside(1), "{wide} x {high}: {name:?} in {tile:?}");
+        for (tile, it) in tiles.iter().zip(&names).chain(tiles.iter().zip(&marks)) {
+            let inside =
+                |at: usize, air: f32| it[at] >= tile[at] + air && it[at] + it[at + 2] <= tile[at] + tile[at + 2] - air;
+            assert!(inside(0, 6.0) && inside(1, 0.0), "{wide} x {high}: {it:?} in {tile:?}");
         }
         for row in [&marks[..3], &marks[3..]] {
             assert!(row.iter().all(|it| it[1] == row[0][1]), "{wide} x {high}: {marks:?}");
