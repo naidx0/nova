@@ -146,7 +146,7 @@
   },
   {
     "name": "open",
-    "description": "Show the person a page, file, session, mail:12, inbox, settings or server that runs on (\"$ npm run dev\"): your shell is hidden.",
+    "description": "Show a page, file, session, mail:12, inbox, settings or server that runs on (\"$ npm run dev\"): they do not see your shell.",
     "inputSchema": {
       "type": "object",
       "properties": {
