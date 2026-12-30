@@ -707,10 +707,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn remote_files_respect_a_pane_that_fills_the_room() {
+        two_files(Layout::Filled, false);
+        two_files(Layout::Filled, true);
+    }
+
     enum Layout {
         Tabs,
         Sidebar,
         Split,
+        Filled,
     }
 
     fn two_files(layout: Layout, reverse: bool) {
@@ -732,7 +739,7 @@ mod tests {
             } else {
                 d.go(View::Thing(first));
             }
-            if matches!(layout, Layout::Split) {
+            if matches!(layout, Layout::Split | Layout::Filled) {
                 let pane = d.tab().unwrap().pane_of(View::Thing(first)).unwrap();
                 d.put_down(Hold::Thing(second), Onto::Pane(pane, Side::Right));
                 d.focus_pane(pane);
@@ -742,7 +749,7 @@ mod tests {
         super::open(n, first, "notes.md".into(), false);
         let a = MINE + n.see::<Files>().far.asked;
         n.act(|d| match layout {
-            Layout::Split => d.focus_pane(d.tab().unwrap().pane_of(View::Thing(second)).unwrap()),
+            Layout::Split | Layout::Filled => d.focus_pane(d.tab().unwrap().pane_of(View::Thing(second)).unwrap()),
             Layout::Sidebar => d.visit(View::Thing(second)),
             Layout::Tabs => d.go(View::Thing(second)),
         });
@@ -754,9 +761,22 @@ mod tests {
         let table = "/home/ada/shop/table.md";
         let reply = FilePiece { path: table.into(), written: 7, size: SIZE, at: u64::MAX, piece: String::new() };
         let first_arrives = |n: &mut Nova| {
+            if matches!(layout, Layout::Filled) {
+                n.act(|d| {
+                    let tab = d.tab().unwrap();
+                    if tab.full != Some(tab.at) {
+                        d.fill(tab.at);
+                    }
+                });
+            }
             let now = n.desk.front();
+            let filled = n.desk.tab().unwrap().full;
             hear(n, a, piece(u64::MAX, SIZE, 7, ""));
+            assert_eq!(n.desk.tab().unwrap().full, filled, "which pane fills the room changed");
             assert_eq!(n.desk.front(), now, "the earlier file must not take focus");
+            if matches!(layout, Layout::Filled) {
+                n.act(|d| d.unfill());
+            }
         };
         ended(n, "unrelated");
         if !reverse {
