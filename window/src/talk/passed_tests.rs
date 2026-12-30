@@ -358,7 +358,10 @@ fn messages_that_stand_first_leave_the_buttons_their_room() {
     let here = thing(&s);
     let ends = Body::Ended(Ended { why: Why::Done, took: 248_000, ..Ended::default() });
     let asks = step(What::Asked, other, "Old receipts", SAYS[0]);
-    hears_in(&mut s, here, [asks, from(other, SAYS[0]), words("That is all."), ends]);
+    let looks = call(Tool::Read, "src/voice/part1.rs", "30 lines");
+    let all = [looks.clone(), asks, looks, from(other, SAYS[0]), words("That is all."), ends];
+    hears_in(&mut s, here, all);
+    s.window.nova.act(|d| d.stand(here, u64::MAX));
     for wide in [1440.0, 900.0, 480.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(600.0);
