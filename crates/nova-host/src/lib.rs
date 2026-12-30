@@ -1153,7 +1153,7 @@ impl Host {
                     say(line, &Down::Rights(core.store.write(Keep::Soon, |w| health::rights(w))?.0));
                     say(line, &Down::Freely(core.freely.clone()));
                     core.says_unheard();
-                    self.control.look_again();
+                    self.control.look_again(None);
                 }
             }
             Up::Open { thing, since, last } => {

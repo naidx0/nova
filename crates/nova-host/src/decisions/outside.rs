@@ -270,8 +270,9 @@ pub fn clean(words: &str, most: usize) -> String {
 pub async fn watch(host: Arc<Host>, source: Arc<dyn Source>) {
     let (mut asked, mut tried) = (host.control.looks.subscribe(), host.control.tried.subscribe());
     let name = source.name();
+    let mine = [None, Some(name)];
     loop {
-        asked.mark_unchanged();
+        let was = mine.map(|it| asked.borrow().get(&it).copied());
         let before = tried.borrow_and_update().get(name).copied();
         // A disk that is full now: it is tried again next time.
         let _ = look(&host, &source).await;
@@ -287,7 +288,8 @@ pub async fn watch(host: Arc<Host>, source: Arc<dyn Source>) {
         if timeout(near.min(Duration::from_secs(10)), again).await.is_ok() {
             continue;
         }
-        let _ = timeout(if often { near } else { far }, asked.changed()).await;
+        let again = asked.wait_for(|all| mine.map(|it| all.get(&it).copied()) != was);
+        let _ = timeout(if often { near } else { far }, again).await;
     }
 }
 

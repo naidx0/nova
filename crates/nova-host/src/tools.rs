@@ -2980,7 +2980,6 @@ impl Host {
         }
         if servers_changed {
             self.servers.wake();
-            self.control.look_again();
             self.answers.notify_waiters();
         }
         if copies::stirs(&news) {

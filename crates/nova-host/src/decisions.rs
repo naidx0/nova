@@ -26,8 +26,8 @@ pub use clash::{both, keeps, keeps_at, knows, over};
 pub use github::GitHub;
 pub use mail::{Mailbox, offers_mail};
 use nova_model::{
-    Act, AskId, AskKind, AskState, Body, Decided, Decision, DecisionId, DoControl, Does, Gone, How, ItemId, Kind, Mark,
-    MemoryId, Ms, NoCode, Pick, RoutineId, Row, Rule, RuleId, RunId, Sent, ServerId, Thing, ThingId, Way, Who,
+    Act, AskId, AskKind, AskState, Body, Decided, Decision, DecisionId, DoControl, Does, Gone, How, ItemId, Kind, MAIL,
+    Mark, MemoryId, Ms, NoCode, Pick, RoutineId, Row, Rule, RuleId, RunId, Sent, ServerId, Thing, ThingId, Way, Who,
     WorkspaceId, servers::May,
 };
 use nova_store::{Error, Keep, News, Result, Wait, Write, now};
@@ -67,8 +67,8 @@ pub struct Control {
     /// Errands that somebody is on.
     doing: Mutex<HashSet<Uuid>>,
     pub sources: Mutex<Vec<Arc<dyn Source>>>,
-    /// Changes when it is worth looking outside now.
-    looks: looks::Sender<u64>,
+    /// How often it was worth looking outside at once: at the source of this name, or at all of them.
+    looks: looks::Sender<HashMap<Option<&'static str>, u64>>,
     /// How often a service was connected or tried again, by its name: whoever did that waits for what it brings.
     tried: looks::Sender<HashMap<&'static str, u64>>,
     /// When rules were read for something, lately.
@@ -78,8 +78,9 @@ pub struct Control {
 }
 
 impl Control {
-    pub fn look_again(&self) {
-        self.looks.send_modify(|n| *n += 1);
+    /// At this source, or at all of them.
+    pub fn look_again(&self, at: Option<&'static str>) {
+        self.looks.send_modify(|all| *all.entry(at).or_default() += 1);
     }
 
     pub fn was_tried(&self, name: &'static str) {
@@ -600,17 +601,21 @@ pub fn heard(host: &Host, news: &News) {
     let sources = lock(&host.control.sources);
     let signed_in = |thing: &Thing| match &thing.kind {
         Kind::Terminal { shell: Some(command) } if matches!(thing.mark, Mark::Seen | Mark::Stopped) => {
-            sources.iter().any(|source| source.sign_in() == Some(command.as_str()))
+            sources.iter().find(|source| source.sign_in() == Some(command.as_str()))
         }
-        _ => false,
+        _ => None,
     };
-    // A rule may name a page to look at.
-    if news.rows.iter().any(|row| match row {
-        Row::Rule(_) | Row::Gone(Gone::Rule(_)) => true,
-        Row::Thing(thing) => signed_in(thing),
-        _ => false,
-    }) {
-        host.control.look_again();
+    for row in &news.rows {
+        host.control.look_again(match row {
+            // The mailbox reads whatever is no service.
+            Row::Server(it) => Some(Which::of(it).map_or(MAIL, Which::name)),
+            // Nobody can say any more whose it was.
+            Row::Gone(Gone::Server(_)) => None,
+            // A rule may name a page to look at.
+            Row::Rule(_) | Row::Gone(Gone::Rule(_)) => Some("page"),
+            Row::Thing(thing) if let Some(source) = signed_in(thing) => Some(source.name()),
+            _ => continue,
+        });
     }
 }
 
@@ -699,8 +704,9 @@ impl Host {
                 Ok(())
             }),
             Errand::Out(it) => {
+                let at = self.source(&it.source).map(|source| source.name());
                 outside::bring(self, id, it).await?;
-                self.control.look_again();
+                self.control.look_again(at);
                 Ok(())
             }
             Errand::Held(it) => self.write(Keep::Disk, |w| outside::held(w, id, it)),
