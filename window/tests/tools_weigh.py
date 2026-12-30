@@ -45,7 +45,7 @@ def middle(them): return sorted(them)[len(them) // 2]
 def main(exes, rests=30):
     room = pathlib.Path(tempfile.mkdtemp(prefix="weigh-"))
     data = room / "data"
-    engine = subprocess.Popen([exes[0], "host", str(data), "--pretend"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    engine = subprocess.Popen([str(exes[0]), *(["host"] if exes[0].stem != "nova-host" else []), str(data), "--pretend"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(5)
     print("| program | on the disk | how many | own MB each | there MB each | with shared MB | all of them, own | start ms | cpu ms | threads |\n|---|---|---|---|---|---|---|---|---|---|")
     try:
@@ -61,6 +61,14 @@ def main(exes, rests=30):
                 print(f"| {exe.name} | {exe.stat().st_size / MB:.0f} MB | {many} | {own:.1f} | {there:.1f} | {whole:.1f} | {sum(h[0] for h in held):.0f} | {took:.0f} | {cpu:.0f} | {all_[0][1].num_threads()} |", flush=True)
                 for run, *_ in all_: run.kill()
         own, there, whole = holds(psutil.Process(engine.pid))
+        # What a person sees of the same with the command that they can run themselves.
+        tools = pathlib.Path(__file__).resolve().parents[2] / "tools"
+        shows = ["powershell", "-ExecutionPolicy", "Bypass", "-File", str(tools / "started.ps1")] if sys.platform == "win32" else ["sh", str(tools / "started.sh")]
+        run = started([str(exes[0]), "mcp", str(data)])[0]
+        said = subprocess.run(shows, capture_output=True, text=True, timeout=120)
+        run.kill()
+        print(f"\n```\n{said.stdout.strip()}\n{said.stderr.strip()}\n```")
+        assert "its engine" in said.stdout and "tools of an agent" in said.stdout, "the command does not show them"
         print(f"\nThe engine itself: {own:.1f} MB own, {there:.1f} MB there, {whole:.1f} MB with what is shared")
     finally:
         engine.kill(); engine.wait()
