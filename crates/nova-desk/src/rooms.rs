@@ -3,7 +3,7 @@
 use crate::{Desk, words};
 use nova_model::{
     Act, ItemId, PersonId, RoomId, ThingId, of_account,
-    rooms::{Called, Chosen, DoRoom, May, Room, See, Share, Shared},
+    rooms::{AGENT, Called, Chosen, DoRoom, May, Room, See, Share, Shared},
 };
 
 impl Desk {
@@ -70,6 +70,9 @@ impl Desk {
         })
     }
 }
+
+/// The words behind the row that opens the list of agents.
+const ADD: &str = "Add an agent";
 
 /// The words became others: what stands behind the change goes with it, and what was changed itself is only words now.
 pub(crate) fn moves(chosen: &mut Vec<Chosen>, was: &str, now: &str) {
@@ -172,7 +175,6 @@ impl Desk {
         };
         if room.me.is_none() {
             room.shared.iter().for_each(shared);
-            add("", "Add an agent".into(), String::new(), "", Offered::AddAgent);
         } else if room.agents.is_some() {
             room.open.iter().rev().for_each(shared);
         } else {
@@ -181,6 +183,18 @@ impl Desk {
                     shared(it);
                 }
             }
+        }
+        // What means somebody already is not looked for, so nothing opens in its place.
+        let whole = needle == AGENT || all.iter().any(|it| it.writes[1..].to_lowercase() == needle);
+        if room.me.is_none() && !whole && ADD.to_lowercase().contains(&needle) {
+            all.push(Offer {
+                group: String::new(),
+                name: ADD.into(),
+                about: String::new(),
+                touched: None,
+                writes: String::new(),
+                is: Offered::AddAgent,
+            });
         }
         all
     }
