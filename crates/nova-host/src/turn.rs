@@ -368,7 +368,7 @@ pub(super) fn stop_run(w: &mut Write, run: RunId, last: u64) -> Result<()> {
 
 /// All that is at the agent: what runs, and a message behind a turn of its own.
 pub(super) fn stops(w: &mut Write, thing: ThingId) -> Result<()> {
-    crate::commands::cancel_for(w, thing)?;
+    crate::commands::cancel_for(w, thing, crate::commands::STOPPED)?;
     let handed = |it: Item| match &it.body {
         Body::Said(said) if said.sent == Sent::Starting => it.run,
         _ => None,
@@ -462,7 +462,7 @@ fn end_turn(
     }
     let came = words::came_of(w, thing, Some(turn.run), &ended)?;
     let why = ended.why.clone();
-    let last = w.add(thing, ItemId::new(), Some(turn.run), Body::Ended(ended))?.n;
+    let last = w.add(thing, ItemId::new(), Some(turn.run), Body::Ended(ended.clone()))?.n;
     let (resume, _) = w.talk(thing, &turn.agent)?;
     w.set_talk(thing, &turn.agent, resume.as_deref(), last)?;
     w.set_turn(thing, None)?;
@@ -491,8 +491,8 @@ fn end_turn(
         (thing.mark, thing.line) = own;
     }
     thing.commands = if why == Why::Done { crate::commands::pending(w, thing.id)? } else { vec![] };
-    if !thing.commands.is_empty() {
-        tools::progress(w, &thing, turn.run)?;
+    if !hands_on {
+        tools::answers_on(w, &thing, turn.run, &ended)?;
     }
     thing.touched = w.now;
     let (id, rests) = (thing.id, thing.mark == Mark::Stopped && !hands_on);
@@ -1087,6 +1087,7 @@ impl Worker {
                 gone.inside.forget_unknown(w)?;
                 left_ended(w, self.thing)
             });
+            self.host.nothing_comes(self.thing);
         } else {
             self.lost(&gone);
         }
@@ -1407,6 +1408,7 @@ impl Worker {
         let mut closed = false;
         let (mut wanted, mut ready, thing) = (host.wanted.subscribe(), host.ready.subscribe(), self.thing);
         let helps = self.helps();
+        let mut wakes = Instant::now() + host.limits.wakes;
         let enough = |all: &Vec<ThingId>| all.iter().rev().skip(READY).any(|it| *it == thing);
         loop {
             // The one that worked here last is gone, and something runs on in one from before.
@@ -1419,11 +1421,15 @@ impl Worker {
                     && live.steering.values().all(|s| s.until.is_some_and(|at| at <= Instant::now()))
                     && live.accepted.is_none_or(|at| at <= Instant::now())
             };
-            if helps && self.live.as_ref().is_some_and(over) && self.orders.is_empty() {
+            // Somebody was told that it waits for a command. That has ended, and it may wake now with what came of it.
+            let owes = self.live.as_ref().is_some_and(|live| live.left.is_none_or(|left| left == 0))
+                && Instant::now() < wakes
+                && host.write(Keep::Soon, |w| tools::owes(w, thing)).unwrap_or(false);
+            if helps && !owes && self.live.as_ref().is_some_and(over) && self.orders.is_empty() {
                 self.let_go();
             }
             // Also one that was deleted: nobody can say any more that it helped. Who has no place leaves none.
-            if self.live.as_ref().is_none_or(|live| live.left.is_some_and(|left| left > 0)) {
+            if owes || self.live.as_ref().is_none_or(|live| live.left.is_some_and(|left| left > 0)) {
                 host.swarm.leaves(thing);
             }
             if self.live.is_none() {
@@ -1463,6 +1469,9 @@ impl Worker {
                     return true;
                 },
                 () = sleep_until(last.unwrap_or(now)), if last.is_some() => continue,
+                () = sleep_until(wakes), if owes => {
+                    host.nothing_comes(thing);
+                }
                 () = sleep_until(rest_services), if !closed => {
                     if let Some(pass) = &live.pass {
                         pass.close_services();
@@ -1540,6 +1549,7 @@ impl Worker {
                         let _ = self.left(count, names);
                         // It may wake now and say what came of it.
                         until = Instant::now() + host.limits.idle;
+                        wakes = Instant::now() + host.limits.wakes;
                         host.rests(thing, true);
                     }
                     Some(Event::Serves(serves)) => drop(self.serves(serves)),
@@ -1552,7 +1562,10 @@ impl Worker {
                     Some(Event::Offers(words)) => drop(host.write(Keep::Soon, |w| offers(w, self.thing, &words))),
                     Some(Event::Gone(_)) | None => self.let_go(),
                     // A helper, the end of a command, or late words of a turn that has ended.
-                    Some(event) => drop(self.behind(event)),
+                    Some(event) => {
+                        wakes = Instant::now() + host.limits.wakes;
+                        drop(self.behind(event));
+                    }
                 },
                 // The engine makes room for another version, and nothing would be cut off here.
                 () = async { drop(wanted.wait_for(|wanted| *wanted).await) }, if idle => self.let_go(),
@@ -3471,7 +3484,7 @@ fn background_call(host: &Arc<Host>, live: &mut Live, thing: ThingId, part: &str
                 crate::commands::finish(w, id.0, &text)?
             }
         } else {
-            crate::commands::cancel(w, id.0)?;
+            crate::commands::ended(w, id.0)?;
             None
         };
         Ok(((), next.into_iter().collect()))

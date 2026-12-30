@@ -534,7 +534,7 @@ impl Host {
                 .write(Keep::Disk, |w| {
                     ends.iter().try_for_each(|it| {
                         if let Some(call) = it.call {
-                            crate::commands::cancel(w, call.0)?;
+                            crate::commands::ended(w, call.0)?;
                         }
                         if let Some(term) = it.terminal {
                             crate::commands::cancel(w, term.0)?;

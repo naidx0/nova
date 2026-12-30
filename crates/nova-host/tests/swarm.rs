@@ -2946,3 +2946,36 @@ async fn what_came_of_one_command_is_told_though_another_never_ends() {
     let last = hears(&mut top).await;
     assert!(last.contains("So it is not done") && !last.contains("still run"), "{last}");
 }
+
+/// The command ends without an exit code, and the program does not wake by itself. Whoever was told that it waits hears that
+/// nothing more comes, and the program is let go.
+#[tokio::test]
+async fn a_program_that_does_not_wake_holds_nobody() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let limits = Limits { wakes: Duration::from_millis(1_500), ..limits(|_, _| Some(9)) };
+    let _host = Here::by(folder.path(), &[&a], limits, Some(("nova".into(), vec!["mcp".into()])));
+    let mut w = Window::open(folder.path());
+    let mut boss = Boss::new(&mut w, &mut programs).await;
+    let one = boss.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    rests(&mut w, &boss).await;
+    leaves(&p, key, "npm test").await;
+    let first = hears(&mut boss).await;
+    assert!(first.contains("still waits for: npm test"), "{first}");
+    rests(&mut w, &boss).await;
+    p.tell(Event::Call { part: "job".into(), call: Call { state: CallState::Done, ..job("npm test") } }).await;
+    p.tell(Event::Left(0, vec![])).await;
+    w.until("it waits for nothing", |w| w.thing(one).fares(0) == Fares::Done).await;
+    assert!(!p.is_gone(), "it may still wake");
+    let last = hears(&mut boss).await;
+    assert!(last.contains("is done.") && !last.contains("First answer"), "{last}");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !p.is_gone() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("its place is for the next");
+}

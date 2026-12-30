@@ -400,7 +400,7 @@ pub fn leave(w: &mut Write, nova: ThingId, runs: &dyn Fn(ThingId) -> bool) -> Re
     for thing in all.into_iter().map(|it| ThingId(it.0)) {
         let its = |it: &Thing| it.from == Some(nova) && !it.settled && !it.pinned && it.group.is_none();
         if let Some(it) = w.thing(thing)?.filter(its) {
-            if it.busy() || it.background.is_some() || w.at_work_for(thing)? > 0 {
+            if it.busy() || it.waits() || it.background.is_some() || w.at_work_for(thing)? > 0 {
                 later = true;
                 continue;
             }

@@ -254,7 +254,7 @@ pub fn perform(
             if *settled {
                 // Its helpers are away with it, so nothing of them is asked any more either.
                 for it in jobs::with_helpers(w, *id)? {
-                    crate::commands::cancel_for(w, it)?;
+                    crate::commands::cancel_for(w, it, "is done")?;
                     decisions::helped(w, it)?;
                     decisions::learn::settles(w, it)?;
                 }
@@ -276,7 +276,8 @@ pub fn perform(
                 turn::disallow(w, id)?;
                 foreign::forget(w, id)?;
                 all.extend(w.started_by(id)?.into_iter().filter(|it| it.inside).map(|it| it.id));
-                crate::commands::cancel_for(w, id)?;
+                crate::commands::cancel_for(w, id, "is done")?;
+                tools::owes_no_more(w, id)?;
                 w.delete_thing(id)?;
             }
             return Ok(Some((*id, Order::Leave)));
@@ -415,7 +416,7 @@ pub fn perform(
             }
             turn::nobody_goes_on(w, *thing)?;
             if row.waits || w.turn(*thing)?.is_none() {
-                crate::commands::cancel_for(w, *thing)?;
+                crate::commands::cancel_for(w, *thing, crate::commands::STOPPED)?;
             }
             // Nobody has begun, and nobody will.
             if row.waits {
@@ -470,7 +471,7 @@ pub fn perform(
             if thing_of(w, *thing)?.inside {
                 return refuse(NoCode::Invalid, "It is a command of a helper. Stop the one who asked for it.");
             }
-            crate::commands::cancel(w, call.0)?;
+            crate::commands::ended(w, call.0)?;
             return Ok(Some((*thing, Order::StopCall(*call))));
         }
         Act::Job { thing, .. } => {
@@ -480,7 +481,7 @@ pub fn perform(
             if !thing_of(w, *thing)?.busy() {
                 return refuse(NoCode::Late, "Nothing is running here.");
             }
-            crate::commands::cancel_for(w, *thing)?;
+            crate::commands::cancel_for(w, *thing, crate::commands::STOPPED)?;
             return Ok(Some((*thing, Order::End)));
         }
         Act::Shorten { thing } => {

@@ -7,6 +7,8 @@ use uuid::Uuid;
 
 const OPEN: &str = "command-wait";
 const HELD: &str = "command-results";
+/// How a session stands when the person ended what it waited for.
+pub const STOPPED: &str = "is done: the person stopped what it waited for";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Wait {
@@ -72,10 +74,22 @@ fn refresh(w: &mut Write, owner: ThingId) -> Result<()> {
     Ok(())
 }
 
-pub fn cancel(w: &mut Write, id: Uuid) -> Result<()> {
+/// The command is over. Its session may go on now by itself, and says then what came of it.
+pub fn ended(w: &mut Write, id: Uuid) -> Result<()> {
     let Some(wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(()) };
     w.keep::<Wait>(OPEN, id, None)?;
     refresh(w, wait.owner)
+}
+
+/// Its session waits for it no more, and nothing comes of it.
+pub fn cancel(w: &mut Write, id: Uuid) -> Result<()> {
+    drops(w, id, "is done")
+}
+
+fn drops(w: &mut Write, id: Uuid, how: &str) -> Result<()> {
+    let Some(wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(()) };
+    ended(w, id)?;
+    crate::tools::waits_no_more(w, wait.owner, how).map(drop)
 }
 
 pub fn visible(w: &mut Write, id: Uuid) -> Result<()> {
@@ -95,9 +109,12 @@ pub fn cancel_run(w: &mut Write, run: RunId) -> Result<()> {
     Ok(())
 }
 
-pub fn cancel_for(w: &mut Write, thing: ThingId) -> Result<()> {
+/// `how` it stands with the session now, for whoever was told that it waits.
+pub fn cancel_for(w: &mut Write, thing: ThingId, how: &str) -> Result<()> {
     for (id, wait) in w.all_kept::<Wait>(OPEN)? {
-        if wait.owner == thing || id == thing.0 {
+        if wait.owner == thing {
+            drops(w, id, how)?;
+        } else if id == thing.0 {
             cancel(w, id)?;
         }
     }
@@ -117,6 +134,7 @@ pub fn server(w: &mut Write, id: Uuid) -> Result<()> {
         wait.server = true;
         w.keep(OPEN, id, Some(&wait))?;
         refresh(w, wait.owner)?;
+        crate::tools::waits_no_more(w, wait.owner, "is done")?;
     }
     Ok(())
 }
@@ -167,7 +185,7 @@ pub fn received(w: &mut Write, owner: ThingId, item: ItemId) -> Result<()> {
 
 pub fn finish(w: &mut Write, id: Uuid, text: &str) -> Result<crate::acts::Then> {
     let Some(wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(None) };
-    cancel(w, id)?;
+    ended(w, id)?;
     deliver(w, wait, text)
 }
 
@@ -203,10 +221,9 @@ fn deliver(w: &mut Write, wait: Wait, text: &str) -> Result<crate::acts::Then> {
 pub fn interrupted(w: &mut Write, id: Uuid) -> Result<()> {
     let Some(wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(()) };
     let answered = w.thing(wait.owner)?.is_some_and(|it| !it.commands.is_empty());
-    cancel(w, id)?;
+    drops(w, id, "is done. Exit status unknown")?;
     if !wait.unknown && !wait.server && w.thing(wait.owner)?.is_some_and(|it| !it.settled) {
         if answered && w.turn(wait.owner)?.is_none() {
-            crate::tools::unknown_exit(w, wait.owner)?;
             let note = format!("Exit status unknown for command {}.", nova_model::tools::short(id));
             w.add(wait.owner, ItemId::new(), None, nova_model::Body::Note(note))?;
         }

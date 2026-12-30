@@ -417,7 +417,7 @@ impl Thing {
 
     /// It works, or cannot go on without the person.
     pub fn busy(&self) -> bool {
-        !self.commands.is_empty() || matches!(self.mark, Mark::Working { .. } | Mark::Asks)
+        matches!(self.mark, Mark::Working { .. } | Mark::Asks)
     }
 }
 
