@@ -111,3 +111,64 @@ fn a_question_that_was_answered_meanwhile_stands_there_answered() {
     }
     assert!(says(&app, shop).contains("open: false"), "{}", says(&app, shop));
 }
+
+/// What stands there at the end, and whether the words of Shop ever did.
+fn comes_back(app: App, change: impl FnOnce(&mut Engine, ThingId)) -> (String, bool) {
+    let (mut app, mut pc, shop) = closed(app);
+    change(&mut pc[0], shop);
+    let mut flash = false;
+    loop {
+        app.act(&mut pc);
+        flash |= says(&app, shop).contains("Shop is open");
+        if !app.step(&mut pc, 0, &mut Rng(7)) {
+            break;
+        }
+    }
+    let d = &app.desk;
+    let tabs: Vec<_> = d.tabs().iter().map(|tab| tab.look.name.clone()).collect();
+    let lists = (d.threads().to_vec(), d.settled().to_vec());
+    let front = d.front().thing();
+    (format!("{tabs:?} {front:?} {lists:?} {:?} {}", app.notes, says(&app, shop)), flash)
+}
+
+/// Somebody did that on another device while this window was closed. A window that asks later is the one of before.
+#[test]
+fn a_session_that_was_deleted_or_settled_meanwhile_ends_as_it_did_and_a_deleted_one_never_shows_its_words() {
+    let delete = |pc: &mut Engine, shop| {
+        pc.delete(shop);
+        // As the store does it: its words go with it.
+        pc.file.items.remove(&shop);
+    };
+    let (early, flash) = comes_back(App::here(1, 7), delete);
+    let (late, _) = comes_back(App::new(1, 7), delete);
+    assert_eq!((early, flash), (late, false));
+    let settle = |pc: &mut Engine, shop| pc.change(shop, |it| it.settled = true);
+    let (early, _) = comes_back(App::here(1, 7), settle);
+    let (late, _) = comes_back(App::new(1, 7), settle);
+    assert_eq!(early, late);
+}
+
+/// A room is on the computer of whoever invited one, and only that one can say that it is not open any more.
+#[test]
+fn a_room_that_was_in_front_is_not_asked_for_before_its_computer_answers() {
+    let mut all = vec![Engine::new("Mine", 7), Engine::new("Room", 8)];
+    all.iter_mut().for_each(|it| it.calm = true);
+    let space = all[1].space("Shop");
+    let talk = all[1].thread(space, "Refunds");
+    all[1].add(talk, Body::Words { text: "Between us".into(), done: true });
+    let mut app = App::here(2, 7);
+    app.settle(&mut all, &mut Rng(7));
+    app.desk.go(View::Thing(talk));
+    app.settle(&mut all, &mut Rng(7));
+    assert!(says(&app, talk).contains("Between us"));
+    app.close_and_open(&mut all);
+    app.ups.clear();
+    app.act(&mut all);
+    assert_eq!((opened(&app), agents(&app)), (vec![], 1), "only the agents of this computer");
+    assert!(says(&app, talk).is_empty());
+    let left = app.road(1);
+    app.desk.forget_computer(&left);
+    app.act(&mut all);
+    app.desk.hear(HERE, Down::Bye { words: "Nobody is there.".into() });
+    assert!(opened(&app).is_empty() && app.desk.thing(talk).is_none() && says(&app, talk).is_empty());
+}
