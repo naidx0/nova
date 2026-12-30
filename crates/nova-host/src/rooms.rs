@@ -109,7 +109,7 @@ pub fn room(w: &Write, thing: ThingId) -> Result<Option<Room>> {
 }
 
 /// Of a thread that others are in, too.
-fn shared_room(w: &Write, thing: ThingId) -> Result<Option<Room>> {
+pub fn shared_room(w: &Write, thing: ThingId) -> Result<Option<Room>> {
     Ok(room(w, thing)?.filter(|room| !room.alone()))
 }
 
@@ -119,15 +119,23 @@ pub fn table(w: &Write, thing: ThingId) -> Result<Option<u64>> {
     Ok(all.into_iter().filter(|(_, g)| g.came.is_some()).filter_map(|(_, g)| g.cutoff(thing)).max())
 }
 
-/// A name as others can read it, unlike all that are there.
-fn named(room: &Room, me: PersonId, name: &str) -> Result<String> {
-    // Marks that are not seen or turn the line around would make two names look the same.
+/// Without marks that are not seen or turn the line around.
+pub fn bare(name: &str) -> String {
     let odd = |c: &char| {
         c.is_control()
             || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
     };
-    let name: String = name.chars().filter(|c| !odd(c)).collect();
-    let name = words::clip(&plain(&name), NAME);
+    name.chars().filter(|c| !odd(c)).collect()
+}
+
+/// A name as it is seen. Such marks would make two names look the same.
+pub fn seen(name: &str) -> String {
+    words::clip(&plain(&bare(name)), NAME)
+}
+
+/// The same, unlike all that are there.
+fn named(room: &Room, me: PersonId, name: &str) -> Result<String> {
+    let name = seen(name);
     if name.is_empty() {
         return refuse(NoCode::Invalid, "It needs a name.");
     }
@@ -535,6 +543,7 @@ fn talk(w: &Write, thing: ThingId) -> Result<String> {
                     Who::Me => w.kept(OWNER, Uuid::nil())?.unwrap_or_else(|| "Owner".into()),
                     Who::Person(by) => by.name,
                     Who::Agent(_) => "Another agent".into(),
+                    Who::Caller(by) => by.name,
                 };
                 format!("**{by}**\n\n{text}")
             }
@@ -747,7 +756,7 @@ pub fn told(w: &Write, thing: ThingId, item: ItemId, said: &Said) -> Result<Opti
             plain(&room.owner.name),
             quoted(&by.name, asked(&said.text))
         ),
-        Who::Agent(_) => return Ok(None),
+        Who::Agent(_) | Who::Caller(_) => return Ok(None),
     };
     let all = w.newest(thing, after, 1_000)?;
     let at = w.item(item)?.map_or(u64::MAX, |i| i.n);

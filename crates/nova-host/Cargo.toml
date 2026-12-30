@@ -15,6 +15,7 @@ pretend = ["nova-changes/pretend"]
 [dependencies]
 nova-agents.workspace = true
 nova-brain = { path = "../nova-brain" }
+nova-call = { path = "../nova-call" }
 nova-first = { path = "../nova-first" }
 nova-changes = { path = "../nova-changes" }
 nova-link = { path = "../nova-link" }
@@ -36,6 +37,8 @@ ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 memchr = "2"
 # Compare a raw download to its object id in the Git tree. Already in uuid.
 sha1_smol = "1"
+# Of the key of another program only this is kept. In the program already, through nova-agents.
+sha2 = "0.11"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
 base64 = "0.22"
 # Keys of servers. In the program already, for the computers that belong together.

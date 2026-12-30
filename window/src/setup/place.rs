@@ -220,12 +220,15 @@ impl Here {
         nova_setup::exe(&self.home.program(self.id))
     }
 
+    /// The one that the list of programs starts as well. It stays where it is when a new version comes.
+    fn always(&self) -> PathBuf {
+        let door = nova_setup::exe(&self.home.door());
+        if door.is_file() { door } else { self.program() }
+    }
+
     /// Nova ends and goes from this computer, and `work` with it. A program of its own does it, because this one ends too.
     pub fn goes(&self, work: bool) -> io::Result<()> {
-        // The one that the list of programs starts as well.
-        let door = nova_setup::exe(&self.home.door());
-        let me = if door.is_file() { door } else { self.program() };
-        let mut run = std::process::Command::new(me);
+        let mut run = std::process::Command::new(self.always());
         run.args(["off", "--quiet"]).args(work.then_some("--work")).current_dir(std::env::temp_dir());
         // Without a console on Windows.
         #[cfg(windows)]
@@ -264,6 +267,11 @@ pub fn after<O: Only>(only: impl Fn(&Places) -> O) {
 /// Where a Nova that has settled down keeps its work, for a program that is started without its window.
 pub fn data() -> Option<PathBuf> {
     (PACKED || Places::is_try()).then(Places::here).flatten().map(|places| places.data)
+}
+
+/// What another program calls to work with this Nova.
+pub fn command() -> PathBuf {
+    here().map(Here::always).or_else(|| std::env::current_exe().ok()).unwrap_or_else(|| "nova".into())
 }
 
 /// Whether new versions come by themselves. Nothing when there is no place they could come from.

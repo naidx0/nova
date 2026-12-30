@@ -33,7 +33,7 @@ pub const TOOLS: &str = include_str!("tools.json");
 /// Those that only the main agent gets.
 pub const MORE: &str = include_str!("more.json");
 /// What the host says behind the folder about who gets the list.
-pub use nova_model::does::{ALONE, NOVA, READS, ROOM, refused};
+pub use nova_model::does::{ALONE, NOVA, PROGRAM, READS, ROOM, refused};
 /// The newest version of the protocol that this was tried with. An agent that speaks an older one gets that one.
 const PROTOCOL: &str = "2025-11-25";
 const KNOWN: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", PROTOCOL];

@@ -137,6 +137,11 @@ pub fn shows_differs(w: &mut Write, nova: ThingId) -> Result<()> {
     }
 }
 
+/// What was chosen for this session alone, whatever counts now.
+pub fn here(w: &Write, thing: ThingId) -> Result<Option<Rights>> {
+    Ok(w.kept::<JustHere>(HERE, thing.0)?.map(|it| it.rights))
+}
+
 pub fn let_here(w: &mut Write, thing: ThingId, rights: Option<Rights>) -> Result<()> {
     let over = usual_of(w, thing)?;
     let here = rights.map(|rights| JustHere { rights, over });
