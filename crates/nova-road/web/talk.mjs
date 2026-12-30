@@ -175,6 +175,14 @@ export function looks(view, press) {
     if (key !== wanted && view.reach === "Here" && press("prints", {thread:view.current, calls})) wanted = key
 }
 
+/** What came out of a step, or the lines of a change with their colours. */
+function came_out(row) {
+    const out = node("pre", "out")
+    if (row.changed) out.append(...row.out.split("\n").map(line => node("span", {"+":"added", "-":"less", "@":"where"}[line[0]], line + "\n")))
+    else out.textContent = row.out
+    return out
+}
+
 function step(row, press, open, thread) {
     const item = node("div", row.wrong ? "step wrong" : "step")
     const head = button("", () => row.thread ? open(row.thread) : press("unfold", {thread, row:row.id}))
@@ -186,9 +194,7 @@ function step(row, press, open, thread) {
     if (!row.open || row.bare) return item
     if (row.whole) item.append(node("pre", "whole", row.whole))
     if (row.out) {
-        const out = node("pre", "out")
-        if (row.changed) out.append(...row.out.split("\n").map(line => node("span", {"+":"added", "-":"less", "@":"where"}[line[0]], line + "\n")))
-        else out.textContent = row.out
+        const out = came_out(row)
         item.append(out)
         requestAnimationFrame(() => { if (!row.changed) out.scrollTop = out.scrollHeight })
     } else if (!row.whole && !row.live) item.append(node("small", "", "Nothing came out of it"))
@@ -198,10 +204,15 @@ function step(row, press, open, thread) {
 // What stands for others: work that stands together, a chapter, steps of a kind, or how many more there are.
 function line(row, press, thread) {
     const item = node("div", row.wrong ? "step wrong" : "step"), head = button("", () => press("unfold", {thread, row:row.id}))
-    head.ariaExpanded = String(row.open)
+    if (row.bare) head.disabled = true
+    else head.ariaExpanded = String(row.open)
     if (row.sign) head.append(signs(row.sign))
     head.append(node("span", "clip", row.line), node("span", "came", row.result), ...lines(row.lines), row.folds ? icon("open", "arrow") : "")
     item.append(head)
+    // A thought has as much room as it needs. One reads on in it with the page.
+    if (row.whole) item.append(node("pre", "whole thought", row.whole))
+    if (row.out) item.append(came_out(row))
+    if (row.more) item.append(node("small", "", "The rest is on your computer"))
     return item
 }
 

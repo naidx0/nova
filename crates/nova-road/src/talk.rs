@@ -99,12 +99,17 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
         Is::Chapter { name, wrong, figure, changes, open, .. } => {
             json!({"line":name, "sign":if wrong { "cross" } else { "check" }, "result":figure, "wrong":wrong, "lines":changes.map(|it| (it.added, it.removed)), "open":open})
         }
-        Is::Thinks { text, open } => json!({"line":text, "open":open}),
+        Is::Thinks { text, open } => {
+            json!({"line":nova_model::plain_line(text), "open":open, "whole":open.then_some(text)})
+        }
         Is::Service { name, says, figure, open, .. } => {
             json!({"line":format!("{name} {says}"), "result":figure, "open":open})
         }
-        Is::Change { path, changes, open, .. } => {
-            json!({"line":words::short_path(path), "lines":(changes.added, changes.removed), "open":open})
+        Is::Change { path, out, changes, open } => {
+            // One reads it from its beginning.
+            let out = out.trim_end();
+            json!({"line":words::short_path(path), "lines":(changes.added, changes.removed), "open":open, "changed":true, "bare":out.is_empty(),
+                "out":open.then(|| &out[..out.floor_char_boundary(OUT)]), "more":open && out.len() > OUT})
         }
         Is::Quiet { says, figure, wrong, open, .. } => {
             json!({"line":says, "result":figure, "wrong":wrong, "folds":true, "open":open})
