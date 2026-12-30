@@ -79,7 +79,7 @@
 .session:hover { background: var(--raised); }
 .session.on { background: var(--chosen); }
 .what { display: flex; flex-direction: column; justify-content: center; gap: 5px; width: 100%; height: 100%; padding: 0 12px 0 28px; border-radius: var(--r-row); }
-.what:has(.under) { gap: 4px; }
+.what:has(.at-foot) { gap: 4px; }
 /* How it stands, in the room before the words and in the middle of all lines. With three that is the line of the title. */
 .stands { position: absolute; left: 7px; top: calc(50% - 7px); width: 14px; height: 14px; color: var(--words2); }
 .stands .ico { width: 14px; height: 14px; }

@@ -758,7 +758,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                     </span>
                 }
                 if lines == Lines::Three {
-                    <span class="works-in under">
+                    <span class="works-in at-foot">
                         <span class="far alone"><i:{marks::computer(entry.made)}/>{&entry.nick}</span>
                         <span class="grows"></span>
                         {|doc: &mut Document, at| end(doc, at)}
