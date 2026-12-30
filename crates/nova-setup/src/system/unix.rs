@@ -204,6 +204,30 @@ pub fn last(door: &Path, root: &Path) -> io::Result<()> {
     fs::remove_dir(root)
 }
 
+/// The power can go in any moment, and what has its name counts as whole.
+#[test]
+fn a_program_has_its_right_to_run_before_it_has_its_name() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let folder = tempfile::tempdir().unwrap();
+    let (from, to) = (folder.path().join("from"), folder.path().join("to"));
+    fs::write(&from, "").unwrap();
+    let done = AtomicBool::new(false);
+    std::thread::scope(|all| {
+        let looks = all.spawn(|| {
+            let mut wrong = 0;
+            while !done.load(Ordering::Relaxed) {
+                wrong += u32::from(fs::metadata(&to).is_ok_and(|it| it.permissions().mode() & 0o111 == 0));
+            }
+            wrong
+        });
+        for _ in 0..500 {
+            copy(&from, b"program", &to).unwrap();
+        }
+        done.store(true, Ordering::Relaxed);
+        assert_eq!(looks.join().unwrap(), 0, "it lay there and nobody could start it");
+    });
+}
+
 /// The disk is full in the middle of it, most of all.
 #[test]
 fn a_copy_that_does_not_work_leaves_nothing() {
