@@ -45,7 +45,7 @@ use windows::{
 					DXGI_ALPHA_MODE, DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED,
 					DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 				},
-				DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_PRESENT_ALLOW_TEARING, DXGI_PRESENT_TEST,
+				DXGI_FRAME_STATISTICS, DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_PRESENT_ALLOW_TEARING, DXGI_PRESENT_TEST,
 				DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
 				DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
 				DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice,
@@ -595,6 +595,21 @@ impl Drawable {
 	/// Nova: the window it is a picture of.
 	pub(super) fn window(&self) -> isize {
 		self.chain.window
+	}
+
+	/// Nova: says whether the picture that was presented last is on the screen, or a later one. None when the system does not
+	/// tell.
+	pub(super) fn shown(&self) -> impl Fn() -> Option<bool> + Send + 'static {
+		let chain = Arc::clone(&self.chain);
+		// SAFETY: a live swapchain says how many pictures it was given.
+		let last = unsafe { chain.raw.GetLastPresentCount() };
+		move || {
+			let mut seen = DXGI_FRAME_STATISTICS::default();
+			// SAFETY: as above, which of them it showed last. It writes that alone.
+			unsafe { chain.raw.GetFrameStatistics(&mut seen) }.ok()?;
+			// Both count round and round.
+			Some(seen.PresentCount.wrapping_sub(*last.as_ref().ok()?) as i32 >= 0)
+		}
 	}
 
 	/// Ends the frame's commands, under the context's lock.

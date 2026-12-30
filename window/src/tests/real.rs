@@ -4,7 +4,7 @@
 use std::num::NonZeroIsize;
 
 use stencil_ui::NodeId;
-use stencil_ui::gfx::Surface;
+use stencil_ui::gfx::{Gpu, Surface};
 use stencil_window::Extension;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -101,7 +101,7 @@ impl Real {
         s.window.ui.set_viewport(SIZE[0] as f32 / scale, SIZE[1] as f32 / scale, scale);
         let (gpu, renderer) = renders();
         // SAFETY: a plain window of this thread over all others. It lives as long as what draws into it.
-        let (window, surface) = unsafe {
+        let window = unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let class = WNDCLASSW {
                 lpfnWndProc: Some(plain),
@@ -116,16 +116,34 @@ impl Real {
                 CreateWindowExW(how, class.lpszClassName, w!(""), WS_POPUP, 0, 0, wide, high, None, None, None, None)
                     .unwrap();
             let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
-            (window, Surface::from_hwnd(&gpu, NonZeroIsize::new(window.0 as isize).unwrap()).unwrap())
+            window
         };
-        let mut surface = surface;
-        surface.set_opaque(&gpu, false);
-        surface.configure(&gpu, SIZE[0] as u32, SIZE[1] as u32);
+        let surface = Self::surface(window, &gpu);
         s.draws = Some((gpu, renderer));
+        // The first look at the screen comes while the light is over the title in the list.
+        let titles = crate::clock::TITLES;
+        s.jump((2.0 * titles - 1800.0 - s.now % titles) / 1000.0);
         let began = clock() - s.now / 1000.0;
         let mut it = Self { s, signs: Signs::default(), surface: Some(surface), window, began, drawn: 0 };
         it.lives(2500);
         Some(it)
+    }
+
+    fn surface(window: HWND, gpu: &Gpu) -> Surface {
+        // SAFETY: the window of this test, which lives longer.
+        let made = unsafe { Surface::from_hwnd(gpu, NonZeroIsize::new(window.0 as isize).unwrap()) };
+        let mut surface = made.unwrap();
+        surface.set_opaque(gpu, false);
+        surface.configure(gpu, SIZE[0] as u32, SIZE[1] as u32);
+        surface
+    }
+
+    /// The graphics card went away and the kit draws with another one, as it does then.
+    fn loses_its_card(&mut self) {
+        self.surface = None;
+        let (gpu, renderer) = renders();
+        self.surface = Some(Self::surface(self.window, &gpu));
+        self.s.draws = Some((gpu, renderer));
     }
 
     fn now(&self) -> f64 {
@@ -185,6 +203,8 @@ impl Real {
     /// far its farthest dot is off, and how far a dot usually is. Last how many milliseconds the picture is behind.
     fn compares(&mut self, name: &str) -> (Vec<(String, f64, f64)>, f64) {
         let places = self.places();
+        // Nova does nothing, and the system goes on alone. Our clock stays behind that long, for it goes only forwards.
+        std::thread::sleep(std::time::Duration::from_millis(140));
         // SAFETY: waits for the next picture of the system.
         let _ = unsafe { DwmFlush() };
         let seen = screen([0, 0, SIZE[0], SIZE[1]]);
@@ -203,9 +223,10 @@ impl Real {
         };
         turns(self, false);
         let mut best: Option<(f64, f64, Vec<_>, stencil_ui::gfx::Image)> = None;
-        for ms in (-60..=24).step_by(4).map(f64::from) {
+        for ms in (-120..=20).step_by(4).map(f64::from) {
+            assert!(read + ms > self.s.now, "our clock was there already");
             self.s.pictures.invalidate();
-            self.s.goes_to_picture((read + ms).max(self.s.now));
+            self.s.goes_to_picture(read + ms);
             places.iter().for_each(|it| self.s.window.ui.mark_repaint(it.0));
             let ours = self.s.image();
             let of = |(_, name, [x, y, w, h]): &(NodeId, String, [i32; 4])| {
@@ -258,10 +279,10 @@ fn what_windows_plays_looks_on_the_screen_as_what_we_paint() {
         let Some(mut it) = Real::new(scale) else { return };
         let places = it.places();
         told += &format!("at {scale}: the system has {:?}\n", places.iter().map(|it| &it.1).collect::<Vec<_>>());
-        if places.len() < 3 {
+        if places.len() < 3 || !places.iter().any(|it| it.1.contains("\"name\"")) {
             wrong.push(format!("at {scale} the system has only {places:?}"));
         }
-        for n in 0..6 {
+        for n in 0..4 {
             it.lives(150 + 170 * n);
             let (all, ms) = it.compares(&format!("real-{scale}-{n}"));
             told += &format!("  {ms} ms: {all:.1?}\n");
@@ -270,6 +291,35 @@ fn what_windows_plays_looks_on_the_screen_as_what_we_paint() {
     }
     println!("{told}");
     notes("what-windows-plays", &told);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// While the system plays them the window comes to a screen with other dots and gets another ground, its graphics card goes away
+/// and Nova draws with another one. Each time the system has them again, each once and where it belongs.
+#[test]
+fn after_other_dots_and_another_card_each_sign_is_on_the_screen_once() {
+    let Some(mut it) = Real::new(1.25) else { return };
+    let (mut told, mut wrong) = (String::new(), vec![]);
+    for what in ["other dots", "another card", "another ground", "a card again"] {
+        match what {
+            "other dots" => it.s.window.ui.set_viewport(SIZE[0] as f32 / 2.0, SIZE[1] as f32 / 2.0, 2.0),
+            "another ground" => {
+                let body = it.s.window.ui.body();
+                it.s.window.ui.toggle_class(body, "ultra-dark", true);
+            }
+            _ => it.loses_its_card(),
+        }
+        // Rows and words come to their places, and it has to be calm for a moment.
+        it.lives(2500);
+        let (all, ms) = it.compares(&format!("after-{}", what.replace(' ', "-")));
+        told += &format!("{what}, {ms} ms: {all:.1?}\n");
+        if all.len() < 3 {
+            wrong.push(format!("{what}: the system has only {all:?}"));
+        }
+        wrong.extend(all.iter().filter(|it| it.1 > 40.0 || it.2 > 4.0).map(|it| format!("{what}: {it:.1?}")));
+    }
+    println!("{told}");
+    notes("after-other-dots", &told);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 

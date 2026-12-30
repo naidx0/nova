@@ -62,17 +62,16 @@ mod windows {
             self.0.as_ref()?.1.as_ref()
         }
 
-        /// Whether it is another one than before.
-        pub fn is_new(&mut self, window: isize) -> bool {
-            let Some(card) = crate::pages::card(window) else {
-                return std::mem::take(&mut self.0).is_some();
-            };
-            let of = card.as_raw() as usize;
-            if self.0.as_ref().is_some_and(|it| it.0 == of) {
-                return false;
-            }
-            self.0 = Some((of, nova_windows::Over::new(window, &card)));
-            true
+        /// Whether the window draws with another card than what is here, or with none.
+        pub fn is_old(&self, window: isize) -> bool {
+            self.0.as_ref().map(|it| it.0) != crate::pages::card(window).map(|it| it.as_raw() as usize)
+        }
+
+        /// The system has room for one of them over each window, so nothing may hold the one before any more.
+        pub fn renew(&mut self, window: isize) {
+            self.0 = None;
+            self.0 =
+                crate::pages::card(window).map(|card| (card.as_raw() as usize, nova_windows::Over::new(window, &card)));
         }
     }
 }
@@ -81,16 +80,17 @@ mod windows {
 impl Players {
     pub fn ready(&mut self, window: Option<isize>, anew: &mut bool) -> bool {
         let Some(window) = window else { return false };
-        if self.over.is_new(window) {
+        if self.over.is_old(window) {
             // The kit draws with another card, and all that was made for the one before went with it.
             *anew |= !self.all.is_empty();
             self.all.clear();
+            self.over.renew(window);
         }
         self.over.get().is_some()
     }
 
     /// Windows has no moment in which a picture and what lies over it change together. So those that come do it right before
-    /// the picture goes out, and those that go right after it.
+    /// the picture goes out, and those that go once it is on the screen.
     pub fn follow(
         &mut self,
         window: isize,

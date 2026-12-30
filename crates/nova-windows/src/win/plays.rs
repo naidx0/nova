@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -42,6 +43,7 @@ pub struct Over {
     known: RefCell<Vec<(u64, IDCompositionSurface)>>,
     /// How often the clock of the system counts in a second.
     beats: f64,
+    one: One,
 }
 
 /// One sign. It is seen from `Over::changes` on, and until that takes it away.
@@ -51,10 +53,18 @@ pub struct Plays {
 }
 
 /// Something of the system's that another thread uses, one after the other.
-struct Given(IDCompositionDevice3, IDCompositionVisual2, IDCompositionVisual2, Vec<IDCompositionVisual2>);
-// SAFETY: this part of the system can be used from any thread, and never by two at once: the window begins no other picture
-// before the one is out with which these go.
+struct Given {
+    device: IDCompositionDevice3,
+    all: IDCompositionVisual2,
+    first: IDCompositionVisual2,
+    signs: Vec<IDCompositionVisual2>,
+    one: One,
+}
+// SAFETY: this part of the system can be used from any thread, and `one` lets no two do so at once.
 unsafe impl Send for Given {}
+
+/// Held by who makes signs, and by who shows them or takes them away.
+type One = Arc<Mutex<()>>;
 
 /// What is done in the moment in which a picture goes out.
 pub type Does = Box<dyn FnOnce() + Send>;
@@ -75,7 +85,15 @@ impl Over {
                 all.AddVisual(&first, true, None)?;
                 target.SetRoot(&all)?;
                 device.Commit()?;
-                Ok(Self { device, _target: target, all, first, known: RefCell::default(), beats: beats as f64 })
+                Ok(Self {
+                    device,
+                    _target: target,
+                    all,
+                    first,
+                    known: RefCell::default(),
+                    beats: beats as f64,
+                    one: One::default(),
+                })
             }
         };
         let over = Rc::new(made().ok()?);
@@ -86,28 +104,35 @@ impl Over {
         tries.shines(&dot, [0.0, 0.0, 0.0, 1.0], &dot, place, [0.0, 1.0], 0.0, 1.0).then_some(over)
     }
 
-    /// What has to be done right before the next picture of the window goes out, for all that come, and right after it for all
-    /// that go. The picture has none that come any more, and has those that go again. So nobody sees one too few.
+    /// What has to be done right before the next picture of the window goes out, for all that come, and once that is on the
+    /// screen for all that go. The picture has none that come any more, and has those that go again. So nobody sees one too few.
     pub fn changes(&self, come: &[&Plays], go: Vec<Plays>) -> [Option<Does>; 2] {
-        let given = |all: Vec<_>| Given(self.device.clone(), self.all.clone(), self.first.clone(), all);
+        let given = |signs: Vec<_>| Given {
+            device: self.device.clone(),
+            all: self.all.clone(),
+            first: self.first.clone(),
+            signs,
+            one: self.one.clone(),
+        };
         let one = |all: Vec<IDCompositionVisual2>, does: fn(&Given) -> Result<()>| {
             (!all.is_empty()).then(|| {
                 let given = given(all);
                 Box::new(move || {
                     let given = given;
+                    let _one = given.one.lock().unwrap_or_else(PoisonError::into_inner);
                     // When it fails the graphics card was lost, and then all of it is made anew.
                     let _ = does(&given);
                 }) as Does
             })
         };
-        let comes = |Given(device, all, first, signs): &Given| {
+        let comes = |Given { device, all, first, signs, .. }: &Given| {
             // SAFETY: see `Given`.
             unsafe {
                 signs.iter().try_for_each(|it| all.AddVisual(it, true, first))?;
                 device.Commit()
             }
         };
-        let goes = |Given(device, all, _, signs): &Given| {
+        let goes = |Given { device, all, signs, .. }: &Given| {
             // SAFETY: as above.
             unsafe {
                 signs.iter().try_for_each(|it| all.RemoveVisual(it))?;
@@ -118,6 +143,10 @@ impl Over {
             one(come.iter().map(|it| it.clip.clone()).collect(), comes),
             one(go.into_iter().map(|it| it.clip).collect(), goes),
         ]
+    }
+
+    fn alone(&self) -> MutexGuard<'_, ()> {
+        self.one.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// These beside each other, from the left to the right.
@@ -205,15 +234,18 @@ fn now(beats: f64) -> f64 {
 
 impl Plays {
     pub fn new(over: &Rc<Over>) -> Option<Self> {
+        let _one = over.alone();
         Some(Self { over: over.clone(), clip: over.visual(None, [0.0; 2]).ok()? })
     }
 
     /// Whether the system can play it. So with all of these.
     pub fn turns(&self, all: &[Still], times: &[f64], at: Room, began: f64, light: f32) -> bool {
+        let _one = self.over.alone();
         self.film(all, times, at, began, light).is_ok()
     }
 
     pub fn passes(&self, still: &Still, at: Room, began: f64, takes: f64, every: f64, light: f32) -> bool {
+        let _one = self.over.alone();
         self.way(still, at, began, takes, every, light).is_ok()
     }
 
@@ -228,6 +260,7 @@ impl Plays {
         began: f64,
         takes: f64,
     ) -> bool {
+        let _one = self.over.alone();
         self.lit(covers, calm, lights, at, way, began, takes).is_ok()
     }
 

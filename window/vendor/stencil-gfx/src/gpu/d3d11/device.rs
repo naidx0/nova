@@ -654,10 +654,8 @@ impl Device {
 				.filter_map(|it| it[0].take())
 				.for_each(|does| does());
 			let presented = surface::present(shared, &drawable);
-			beside
-				.iter_mut()
-				.filter_map(|it| it[1].take())
-				.for_each(|does| does());
+			let after = beside.iter_mut().filter_map(|it| it[1].take()).collect();
+			super::beside::once_shown(after, drawable.shown());
 			presented?;
 		}
 		Ok(())
