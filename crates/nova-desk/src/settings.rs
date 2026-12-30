@@ -26,7 +26,7 @@ pub const STILL: &str = "What you allowed in an agent\u{2019}s own settings stil
 const RIGHTS: [May; 4] = [
     May { rights: Rights::Asks, name: "Ask before commands", about: "You say yes first" },
     May { rights: Rights::Auto, name: "Auto", about: "Agents decide what to ask" },
-    May { rights: Rights::All, name: "Bypass", about: "Nothing is asked" },
+    May { rights: Rights::All, name: "Bypass", about: "Nova asks nothing" },
     May { rights: Rights::Reads, name: "Only read", about: "Nothing is changed" },
 ];
 
