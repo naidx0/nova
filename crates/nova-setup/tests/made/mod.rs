@@ -2,6 +2,11 @@
 
 #![allow(dead_code, clippy::unwrap_used)]
 
+#[path = "../../examples/small/makes.rs"]
+mod makes;
+
+use nova_setup::PROGRAM;
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -42,4 +47,66 @@ pub fn served(folder: &Path, bytes: &[u8]) -> Vec<u8> {
     assert!(Command::new("/usr/bin/ditto").args(pack).arg(&it).arg(&zip).status().unwrap().success());
     fs::remove_dir_all(it).unwrap();
     fs::read(zip).unwrap()
+}
+
+/// Bytes that no packing makes smaller, the same for the same `n`.
+pub fn noise(long: usize, n: u64) -> Vec<u8> {
+    let mut it = n.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let next = || {
+        it ^= it << 13;
+        it ^= it >> 7;
+        it ^= it << 17;
+        it.to_le_bytes()
+    };
+    std::iter::repeat_with(next).flatten().take(long).collect()
+}
+
+/// A folder as `versions` has them, with this program in it.
+pub fn folder(at: &Path, bytes: &[u8]) -> PathBuf {
+    let _ = fs::remove_dir_all(at);
+    fs::create_dir_all(at).unwrap();
+    fs::rename(program(at, "it", bytes), at.join(PROGRAM)).unwrap();
+    at.into()
+}
+
+/// The small file from one folder to another. From an empty one it is all of it, packed.
+pub fn small(from: &Path, to: &Path, file: &Path) -> Vec<u8> {
+    makes::makes(from, to, file).unwrap();
+    let bytes = fs::read(file).unwrap();
+    fs::remove_file(file).unwrap();
+    bytes
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The sum of a finished program: of its bytes, and on a Mac of a line for each thing in the folder.
+pub fn whole(program: &Path) -> String {
+    if program.is_file() {
+        return hex(&Sha256::digest(fs::read(program).unwrap()));
+    }
+    fn walk(at: &Path, name: &str, all: &mut Vec<(String, String)>) {
+        for entry in fs::read_dir(at).unwrap().map(Result::unwrap) {
+            let name = format!("{name}{}", entry.file_name().to_str().unwrap());
+            let path = entry.path();
+            if path.is_dir() {
+                all.push((name.clone(), "d -".into()));
+                walk(&path, &format!("{name}/"), all);
+            } else {
+                #[cfg(unix)]
+                let runs =
+                    std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&path).unwrap().permissions()) & 0o111 != 0;
+                #[cfg(not(unix))]
+                let runs = false;
+                let sum = hex(&Sha256::digest(fs::read(&path).unwrap()));
+                all.push((name, format!("{} {sum}", if runs { "x" } else { "f" })));
+            }
+        }
+    }
+    let mut all = vec![];
+    walk(program, "", &mut all);
+    all.sort();
+    let lines: String = all.iter().map(|(name, what)| format!("{what} {name}\n")).collect();
+    hex(&Sha256::digest(lines))
 }

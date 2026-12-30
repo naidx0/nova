@@ -86,6 +86,21 @@ fn a_key_store_that_is_shut_is_said_and_the_person_chooses() {
     assert!(it.file().exists());
 }
 
+/// Those of servers lie in a file, and those by which other computers know this one are gone. The key store is shut, and that
+/// is what the person has to hear, not that there is none.
+#[test]
+fn a_shut_key_store_is_said_also_when_the_other_keys_lie_in_a_file() {
+    let it = Try::new();
+    let _store = Store::new(&it.bus, true);
+    it.well("start --keys-in-file");
+    it.well("stop");
+    assert!(it.data().join("servers.keys").exists());
+    fs::remove_file(it.file()).unwrap();
+    let (code, said) = it.nova("start");
+    assert!(code == 1 && said.contains("The key store of this computer is shut"), "{said}");
+    assert!(!it.file().exists(), "nothing falls back in silence");
+}
+
 /// The store is open at `nova start`, and nothing was kept yet. After a new start of the computer nobody is signed in, so its
 /// key store is not on the bus.
 #[test]

@@ -45,7 +45,7 @@ An agent needs its own program and its own sign-in on that computer, as it does 
 
 **Whoever is paired can do there what that user can.** Make a user for Nova that has only what the agents need. If one of your computers is lost, say `nova forget` on the server. That ends its connection at once.
 
-**Starting with the computer** needs systemd. `nova start` sets up a service of that user, without a password. Where that does not work, it says so. When another program has a service of the name nova there, Nova leaves it alone.
+**Starting with the computer** needs systemd. `nova start` sets up a service of that user, without a password. Where that does not work, it says so, and you start it after each start of the computer yourself. Until then a second, small Nova stays beside it there and begins it again when it ends by itself. When another program has a service of the name nova there, Nova leaves it alone.
 
 **A newer Nova** is taken only when it is signed with our key. It waits until no session works. When it does not run, or dies early three times, the one before comes back.
 
