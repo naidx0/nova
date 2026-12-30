@@ -294,3 +294,29 @@ fn the_box_keeps_a_draft_and_steers_once_after_a_break() {
     s.until("the agent took it", |s| s.log().contains("has say Keep both"));
     assert_eq!(s.log().matches("has say Keep both").count(), 1);
 }
+
+#[test]
+fn pending_words_are_in_the_talk_once_and_leave_the_box_alone() {
+    let mut s = at_work();
+    s.window.ui.set_viewport(860.0, 600.0, 1.0);
+    s.run(400.0);
+    let dock = s.rect(s.one(".dock"));
+    let text = "Check the totals again and show the bakery separately. Keep the original prices and include refunds from last week.";
+    s.say(text);
+    s.until("pending", |s| s.says(".waits-says").contains(text));
+    s.run(400.0);
+    if std::env::var_os("NOVA_PICTURES").is_some() {
+        for look in ["dusk", "night", "black"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.still_at(&format!("pending-{look}"), 860.0, 600.0);
+            s.still_at(&format!("narrow-{look}"), 400.0, 600.0);
+        }
+        s.window.ui.set_viewport(860.0, 600.0, 1.0);
+        s.run(400.0);
+    }
+    assert_eq!(s.says(".talk-scroll").matches(text).count(), 1);
+    assert!(s.all(".dock .waits-line, .waits-box.glass, .waits-all.scrolls").is_empty());
+    let line = s.rect(s.one(".talk-scroll .waits-line"));
+    assert!(line[0] > 100.0 && line[1] + line[3] < dock[1], "{line:?} above {dock:?}");
+    assert_eq!(s.rect(s.one(".dock")), dock);
+}
