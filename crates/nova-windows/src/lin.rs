@@ -4,7 +4,7 @@ use std::sync::Weak;
 
 use crate::lend::Inner;
 use crate::line::Line;
-use crate::{Ear, Messages, Open, Room, Said, Want, WindowId};
+use crate::{Ear, Messages, Open, Room, Said, Still, Want, WindowId};
 
 const NONE: &str = "Not on Linux.";
 
@@ -22,6 +22,28 @@ impl Live {
     pub fn place(&self, _: Room, _: Room) {}
 
     pub fn hide(&self) {}
+}
+
+/// The system plays nothing here.
+pub enum Plays {}
+
+impl Plays {
+    pub fn new(_: isize) -> Option<Self> {
+        None
+    }
+
+    pub fn turns(&self, _: &[Still], _: &[f64], _: Room, _: f64, _: f32) -> bool {
+        match *self {}
+    }
+
+    pub fn passes(&self, _: &Still, _: Room, _: f64, _: f64, _: f64, _: f32) -> bool {
+        match *self {}
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "as where there is one")]
+    pub fn shines(&self, _: &Still, _: [f64; 4], _: &Still, _: Room, _: [f64; 2], _: f64, _: f64) -> bool {
+        match *self {}
+    }
 }
 
 pub struct Stage;

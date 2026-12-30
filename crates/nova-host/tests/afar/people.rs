@@ -7,7 +7,7 @@ use nova_model::{
 };
 
 /// Somebody else in this session, who may ask.
-async fn guest(it: &Two, near: &mut Seat, there: ThingId) -> Seat {
+pub async fn guest(it: &Two, near: &mut Seat, there: ThingId) -> Seat {
     let guest = PersonId::new();
     near.does(Act::Room(DoRoom::Invite { workspace: false, thing: there, guest, may: May::Ask, see: See::All })).await;
     let (stream, comes) = tokio::io::duplex(1 << 20);
