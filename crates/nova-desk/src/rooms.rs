@@ -74,27 +74,6 @@ impl Desk {
 /// The words behind the row that opens the list of agents.
 const ADD: &str = "Add an agent";
 
-/// The words became others: what stands behind the change goes with it, and what was changed itself is only words now.
-pub(crate) fn moves(chosen: &mut Vec<Chosen>, was: &str, now: &str) {
-    if chosen.is_empty() || was == now {
-        return;
-    }
-    let same = |a: char, b: char| if a == b { a.len_utf8() } else { 0 };
-    let front: usize = was.chars().zip(now.chars()).map(|(a, b)| same(a, b)).take_while(|it| *it > 0).sum();
-    let most = was.len().min(now.len()) - front;
-    let mut back = 0;
-    for (a, b) in was.chars().rev().zip(now.chars().rev()) {
-        if a != b || back + a.len_utf8() > most {
-            break;
-        }
-        back += a.len_utf8();
-    }
-    for it in chosen.iter_mut().filter(|it| it.at >= was.len() - back) {
-        it.at = it.at + now.len() - was.len();
-    }
-    chosen.retain(|it| it.ends(now).is_some());
-}
-
 impl Desk {
     /// It was taken from the list of a room, and its `@` stands at this place of the words.
     pub fn chooses(&mut self, thing: ThingId, at: usize, it: &crate::Offer) {

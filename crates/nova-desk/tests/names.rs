@@ -978,19 +978,29 @@ fn a_change(
 /// Whatever is put in or taken out outside of the names, nobody becomes somebody else, also where the letters are the same.
 #[test]
 fn a_change_beside_the_names_makes_nobody_somebody_else() {
+    changes_beside(false);
+}
+
+/// And where the box knows the place of the change, all stay who they are.
+#[test]
+fn a_change_beside_the_names_leaves_all_of_them_where_the_place_is_known() {
+    changes_beside(true);
+}
+
+fn changes_beside(known: bool) {
     let mut wrong = vec![];
     for seed in 0..300 {
         let mut rng = Rng(seed);
         let (mut w, mut text, mut chosen) = alike(&mut rng);
         let mut said = vec![text.clone()];
         for _ in 0..12 {
-            let Some((now, _, all)) = a_change(&mut rng, &text, &chosen) else { continue };
-            w.app.desk.typed(w.talk, &now);
+            let Some((now, behind, all)) = a_change(&mut rng, &text, &chosen) else { continue };
+            w.app.desk.typed_at(w.talk, &now, known.then_some(behind));
             (text, chosen) = (now, all);
             said.push(text.clone());
         }
         let went: Vec<_> = r667_went(&mut w).into_iter().map(|it| (it.0, it.2)).collect();
-        if !went.iter().all(|it| chosen.contains(it)) {
+        if !went.iter().all(|it| chosen.contains(it)) || known && went.len() < chosen.len() {
             wrong.push(format!("{seed}: {said:?}: {went:?} and not {chosen:?}"));
         }
     }

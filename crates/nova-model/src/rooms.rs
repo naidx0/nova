@@ -221,6 +221,59 @@ impl Chosen {
     }
 }
 
+/// The words became others. Whoever stands beside the change goes with them, and what was written into is only words now.
+/// `behind`: where the change ended in the new words, for who knows it. Else the same letters can tell of several places:
+/// those count that leave the most names whole, and one that is not the same in all of these is let go.
+pub fn moves(chosen: &mut Vec<Chosen>, was: &str, now: &str, behind: Option<usize>) {
+    if chosen.is_empty() || was == now {
+        return;
+    }
+    let same = |a: &mut dyn Iterator<Item = char>, b: &mut dyn Iterator<Item = char>| -> usize {
+        a.zip(b).take_while(|(a, b)| a == b).map(|it| it.0.len_utf8()).sum()
+    };
+    let front = same(&mut was.chars(), &mut now.chars());
+    let back = same(&mut was.chars().rev(), &mut now.chars().rev());
+    let least = was.len().min(now.len());
+    let known = behind.and_then(|at| now.get(at..)).map(str::len).filter(|rest| *rest <= back);
+    let ends: Vec<_> = chosen.iter().map(|it| it.ends(was)).collect();
+    // Where each stands when the change began here and this much behind it is as it was.
+    let read = |from: usize, rest: usize| -> Vec<Option<usize>> {
+        let places = chosen.iter().zip(&ends).map(|(it, end)| {
+            let at = match end {
+                Some(end) if *end > from && it.at < was.len() - rest => return None,
+                Some(end) if *end > from => it.at + now.len() - was.len(),
+                // It stands before it, or was taken from the list just now and comes with this change.
+                _ => it.at,
+            };
+            Chosen { at, ..it.clone() }.ends(now).map(|_| at)
+        });
+        places.collect()
+    };
+    let places = if let Some(rest) = known {
+        read(front.min(least - rest), rest)
+    } else if front + back <= least {
+        read(front, back)
+    } else {
+        // Words were put in or taken out between two of the same. Only at the edges of a name it matters where.
+        let (first, gone) = (least - back, was.len() - least);
+        let edges = chosen.iter().zip(&ends).filter_map(|(it, end)| Some([it.at, it.at.checked_sub(gone)?, (*end)?]));
+        let mut all: Vec<_> = edges.flatten().filter(|at| (first..=front).contains(at)).chain([first, front]).collect();
+        all.sort_unstable();
+        all.dedup();
+        let all: Vec<_> = all.into_iter().map(|from| read(from, least - from)).collect();
+        let whole = |it: &Vec<Option<usize>>| it.iter().flatten().count();
+        let most = all.iter().map(whole).max().unwrap_or_default();
+        let mut best = all.into_iter().filter(|it| whole(it) == most);
+        let mut places = best.next().unwrap_or_default();
+        for other in best {
+            places.iter_mut().zip(other).filter(|(a, b)| **a != *b).for_each(|(a, _)| *a = None);
+        }
+        places
+    };
+    let mut places = places.into_iter();
+    chosen.retain_mut(|it| places.next().flatten().map(|at| it.at = at).is_some());
+}
+
 /// Whether a name can end before this.
 fn over(rest: &str) -> bool {
     !rest.starts_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_')

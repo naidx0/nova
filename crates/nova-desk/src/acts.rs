@@ -193,7 +193,8 @@ impl Slip {
         self.named.extend(named);
         let was = std::mem::take(&mut self.text);
         self.text = if was.trim().is_empty() { text.into() } else { format!("{text}\n\n{was}") };
-        crate::rooms::moves(&mut self.chosen, &was, &self.text);
+        let front = self.text.len() - was.len();
+        nova_model::rooms::moves(&mut self.chosen, &was, &self.text, Some(front));
         self.files.splice(0..0, files);
     }
 }
@@ -359,12 +360,21 @@ impl Desk {
 
     /// One more letter by hand, or one less. All that comes into the box in another way is `typed`, and never learned.
     pub fn typed_by_hand(&mut self, thing: ThingId, text: &str) {
+        self.typed_by_hand_at(thing, text, None);
+    }
+
+    pub fn typed_by_hand_at(&mut self, thing: ThingId, text: &str, caret: Option<usize>) {
         let by_hand = self.slips.get(&thing.0).is_none_or(|it| it.text.is_empty() || it.text == it.hand);
-        self.typed(thing, text);
+        self.typed_at(thing, text, caret);
         self.slip(thing).hand = if by_hand { text.into() } else { String::new() };
     }
 
     pub fn typed(&mut self, thing: ThingId, text: &str) {
+        self.typed_at(thing, text, None);
+    }
+
+    /// The same from a box, which knows where the caret stood after it.
+    pub fn typed_at(&mut self, thing: ThingId, text: &str, caret: Option<usize>) {
         self.begins_to_type(thing);
         self.escape_over(Some(thing));
         let new = self.thing(thing).is_none();
@@ -391,7 +401,7 @@ impl Desk {
         let gives = gives(&slip.text) || gives(text);
         // The plate says which time it understood.
         let plate = slip.files.iter().any(|it| it == ROUTINE);
-        crate::rooms::moves(&mut slip.chosen, &slip.text, text);
+        nova_model::rooms::moves(&mut slip.chosen, &slip.text, text, caret);
         slip.text = text.into();
         if link || ways || gives || sends || plate {
             self.show(Show::Box(thing));
