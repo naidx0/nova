@@ -649,7 +649,7 @@ fn escape_closes_it_also_right_after_a_letter_was_cleared() {
         assert_eq!(s.all(".small .mail-taken").len(), 1);
         plain(&mut s, Key::Escape);
         assert!(s.all(".small .mail-taken").is_empty() && places(&s) != (0, 0), "side {side}: none is chosen");
-        assert!(s.says(".small .inbox-bar").contains("Undo"), "{}", s.says(".small .inbox-bar"));
+        s.until("the way back", |s| s.says(".small .inbox-bar").contains("Undo"));
         plain(&mut s, Key::Escape);
         s.run(300.0);
         assert_eq!((places(&s), s.window.ui.focused()), ((0, 0), Some(field(&s, of))), "side {side}");
