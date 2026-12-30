@@ -165,6 +165,22 @@ fn where_words_lie_that_only_this_window_has_is_told() {
     assert_eq!(told(&w, 0).last().unwrap().only_here, [a]);
 }
 
+/// It is a session of its own. Nobody closed it, and nobody would find it again.
+#[test]
+fn a_session_that_was_begun_from_a_page_stays_in_the_list_when_the_page_is_closed() {
+    let mut w = World::new(1);
+    let (space, at) = (w.all[0].spaces()[0], w.all[0].now);
+    let site = Kind::Page { url: "https://shop.example".into(), profile: Profile::Mine };
+    let (page, talk) = (ThingId(w.all[0].id()), w.all[0].thread(space, "Prices"));
+    w.all[0].put(Thing::new(page, space, site, "Shop".into(), at));
+    w.all[0].change(talk, |it| it.from = Some(page));
+    w.rest();
+    assert!(w.app.desk.threads().contains(&talk));
+    w.all[0].change(page, |it| it.settle(true));
+    w.rest();
+    assert!(w.app.desk.threads().contains(&talk));
+}
+
 #[test]
 fn each_computer_hears_only_of_its_own_sessions() {
     let mut w = World::new(2);
