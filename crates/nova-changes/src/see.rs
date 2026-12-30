@@ -406,7 +406,8 @@ impl Inner {
             all,
             needs: self.needs(),
         };
-        look.out = out::goes_out(&self.repo, self.gh.is_some(), &self.state.urls);
+        // HUNT_OUT: only for the hunt, to know the ceiling.
+        look.out = if std::env::var_os("HUNT_OUT").is_some() { None } else { out::goes_out(&self.repo, self.gh.is_some(), &self.state.urls) };
         Ok(Shown { look, files, from, patch, before, now, kept: self.state.kept.clone() })
     }
 

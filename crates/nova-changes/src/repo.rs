@@ -337,7 +337,19 @@ impl Repo {
         let head = head.filter(|h| self.git_dir.is_some() && !h.starts_with('(')).map(str::to_owned);
         let mut changed: Vec<_> = records(&said.out).filter_map(&mut path).collect();
         // On a case-insensitive volume git reports the new spelling but can still open the old one.
-        let fresh: Vec<_> = records(&said.out).filter_map(|r| words(r.strip_prefix(b"? ")?)).collect();
+        // HUNT_ONE: only for the hunt, to know the ceiling.
+        let one = std::env::var_os("HUNT_ONE").is_some();
+        let mut kept = HashMap::new();
+        let mut fresh: Vec<_> = records(&said.out).filter_map(|r| words(r.strip_prefix(b"? ")?)).collect();
+        if one {
+            fresh.retain(|it| !it.ends_with('/') && !self.is_left_over(it, &mut kept));
+            if !fresh.is_empty() {
+                let index = self.mine.run(&["ls-files", "-z"], b"")?;
+                let low: std::collections::HashSet<_> =
+                    records(&index).filter_map(words).map(str::to_lowercase).collect();
+                fresh.retain(|it| low.contains(&it.to_lowercase()));
+            }
+        }
         for some in fresh.chunks(64) {
             let names: HashMap<_, _> = some.iter().map(|p| (p.to_lowercase(), *p)).collect();
             let mut ask = ["--no-literal-pathspecs", "ls-files", "-z", "--"].map(String::from).to_vec();
@@ -476,6 +488,9 @@ impl Repo {
     }
 
     pub fn size(&self, id: &str) -> u64 {
+        if std::env::var_os("HUNT_ONE").is_some() {
+            return 0;
+        }
         self.mine.word(&["cat-file", "-s", id]).ok().and_then(|s| s.parse().ok()).unwrap_or(0)
     }
 
