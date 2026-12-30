@@ -16,11 +16,10 @@ fn uses() -> Use {
     unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut t) };
     let io = fs::read_to_string("/proc/self/io").unwrap();
     let of = |k: &str| io.lines().find_map(|l| l.strip_prefix(k)).unwrap().trim().parse().unwrap();
-    let mut wakes = 0;
-    for it in fs::read_dir("/proc/self/task").unwrap().flatten() {
-        let s = fs::read_to_string(it.path().join("status")).unwrap_or_default();
-        wakes += s.lines().find_map(|l| l.strip_prefix("voluntary_ctxt_switches:")).map_or(0, |v| v.trim().parse::<u64>().unwrap());
-    }
+    // Of all threads, also those that ended.
+    let mut all: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut all) };
+    let wakes = all.ru_nvcsw as u64;
     Use { cpu: t.tv_sec as f64 * 1e3 + t.tv_nsec as f64 / 1e6, read: of("rchar:"), wrote: of("wchar:"), wakes }
 }
 fn since(a: Use) -> Use {
@@ -255,5 +254,225 @@ async fn d_programs() {
     let a = uses();
     rest(&mut w).await;
     println!("  one terminal that rests, 15 s: {:?}", since(a));
+    drop(host);
+}
+
+/// What one call reads and writes, beside its time.
+fn bytes(name: &str, mut f: impl FnMut()) {
+    let a = uses();
+    f();
+    let it = since(a);
+    println!("    {name}: once {:.1} ms of CPU, {} KB read, {} KB written by calls", it.cpu, it.read / 1000, it.wrote / 1000);
+}
+const BEGINS: &str = "SELECT agent, since FROM (SELECT whole.agent, CASE WHEN until >= since THEN min(since, max(looked, first)) ELSE since END AS since
+     FROM whole LEFT JOIN told ON told.agent = whole.agent) AS known WHERE since > ? AND EXISTS
+     (SELECT 1 FROM answers JOIN talks ON talks.id = talk WHERE talks.agent = known.agent AND at < known.since)";
+/// The same words, but nothing is built for them: all answers are gone through once for each agent.
+const PLAIN: &str = "SELECT agent, since FROM (SELECT whole.agent, CASE WHEN until >= since THEN min(since, max(looked, first)) ELSE since END AS since
+     FROM whole LEFT JOIN told ON told.agent = whole.agent) AS known WHERE since > ? AND EXISTS
+     (SELECT 1 FROM answers WHERE at < known.since AND talk IN (SELECT id FROM talks WHERE talks.agent = known.agent))";
+
+/// The parts of a question of the usage page, by how many answers are known.
+#[test]
+#[ignore = "a measurement"]
+fn e_usage() {
+    for many in [10_000usize, 50_000, 170_000, 500_000] {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("logs.db");
+        let mut logs = Logs::open(&file).unwrap();
+        let day = 24 * 3_600_000i64;
+        let sessions = many.div_ceil(85);
+        for part in 0..sessions {
+            let names: Vec<_> = (0..85).map(|n| format!("m{part}-{n}")).collect();
+            let session = format!("s{part}");
+            let at = now() - (part as i64 * 80 * day / sessions as i64);
+            let all = names.iter().enumerate().map(|(n, name)| Answer { name, session: &session, model: "opus", maybe: Some(false), at: at - n as i64 * 9_000,
+                tokens: health::Tokens { input: 5, wrote: 9, cached: 77_000, ..Default::default() }, ..Answer::default() });
+            logs.read(if part % 4 == 3 { "codex" } else { "claude" }, &session, &Place::default(), all).unwrap();
+        }
+        let ago = now() - 90 * day;
+        for (agent, keeps) in [("claude", 30), ("codex", 85)] { logs.whole(agent, now(), keeps * day).unwrap(); }
+        println!("USAGE {many} answers");
+        times("used", || drop(logs.used(ago, 0, &|_, _| None).unwrap()));
+        times("begins, as it is", || drop(logs.begins(ago).unwrap()));
+        bytes("begins", || println!("    says {}", logs.begins(ago).unwrap().len()));
+        let db = rusqlite::Connection::open(&file).unwrap();
+        let asks = |sql: &str| db.prepare_cached(sql).unwrap().query_map([ago], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).unwrap().map(Result::unwrap).collect::<Vec<_>>();
+        for (what, sql) in [("as it is", BEGINS), ("plain", PLAIN)] {
+            let plan: Vec<String> = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap().query_map([ago], |r| r.get(3)).unwrap().map(Result::unwrap).collect();
+            println!("    {what}: {}", plan.join(" | "));
+        }
+        assert_eq!(asks(BEGINS), asks(PLAIN));
+        times("begins, plain", || drop(asks(PLAIN)));
+        bytes("begins, plain", || drop(asks(PLAIN)));
+        // Added up by quarter of an hour, as `used` does it.
+        db.execute_batch("CREATE TABLE sums (talk, quarter, tokens, cached, input, kept, hour, wrote, thought, PRIMARY KEY (quarter, talk)) WITHOUT ROWID;
+            INSERT INTO sums SELECT talk, at / 900000, sum(tokens), sum(cached), sum(input), sum(kept), sum(hour), sum(wrote), sum(thought) FROM answers GROUP BY 2, 1;").unwrap();
+        let rows: i64 = db.query_row("SELECT count(*) FROM sums", [], |r| r.get(0)).unwrap();
+        println!("    {rows} sums");
+        times("read all sums instead", || {
+            let mut all = db.prepare_cached("SELECT * FROM sums").unwrap();
+            let all = all.query_map([], |r| (0..9).map(|n| r.get::<_, i64>(n)).sum::<rusqlite::Result<i64>>()).unwrap();
+            assert!(all.map(Result::unwrap).count() as i64 == rows);
+        });
+        times("read the talks", || {
+            let mut all = db.prepare_cached("SELECT id, agent, model, nova, maybe, gone, session, thing FROM talks").unwrap();
+            let all = all.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(6)?))).unwrap();
+            assert!(all.map(Result::unwrap).collect::<Vec<_>>().len() == sessions);
+        });
+        db.execute_batch("DROP TABLE sums").unwrap();
+        let size = |db: &rusqlite::Connection| db.query_row("SELECT page_count * page_size / 1000 FROM pragma_page_count, pragma_page_size", [], |r| r.get::<_, i64>(0)).unwrap();
+        let (t, was) = (Instant::now(), size(&db));
+        db.execute_batch("CREATE INDEX by_talk ON answers(talk, at)").unwrap();
+        println!("    an index by talk and time: made in {:.0} ms, {was} KB grow to {} KB", t.elapsed().as_secs_f64() * 1e3, size(&db));
+        times("begins, as it is, with that index", || drop(asks(BEGINS)));
+        assert_eq!(asks(BEGINS), asks(PLAIN));
+    }
+}
+
+/// What turns used, as the usage page asks it together with the logs.
+#[test]
+#[ignore = "a measurement"]
+fn f_spent() {
+    for turns in [1_000usize, 10_000, 50_000] {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+        let workspace = WorkspaceId::new();
+        for part in 0..turns / 50 {
+            store.write(Keep::Soon, |w| {
+                let id = ThingId::new();
+                w.put_thing(Thing::new(id, workspace, Kind::Thread { pick: None }, format!("Thread {part}"), w.now))?;
+                for _ in 0..50 {
+                    let spent = Spent { input: Some(900), output: Some(80), cached: Some(50_000), dollars: Some(0.02), ..Spent::default() };
+                    w.add(id, ItemId::new(), None, Body::Ended(Ended { spent: Some(spent), agent: "claude".into(), model: Some("opus".into()), ..Ended::default() }))?;
+                }
+                Ok(())
+            }).unwrap();
+        }
+        let finder = store.finder().unwrap();
+        assert!(!finder.spent(0, &|_, _| None).unwrap().is_empty());
+        println!("SPENT {turns} turns");
+        times("spent", || drop(finder.spent(0, &|_, _| None).unwrap()));
+    }
+}
+
+/// How long somebody waits for the engine who asks a tiny thing again and again: beside rounds of the inbox, and without them.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement"]
+async fn g_round() {
+    for threads in [100usize, 2_000, 20_000] {
+        let folder = tempfile::tempdir().unwrap();
+        fill(folder.path(), threads);
+        let store = Store::open(&folder.path().join("nova.db")).unwrap();
+        println!("ROUND {threads} sessions");
+        times("part: all rows, while the engine is held", || drop(store.rows(0).unwrap()));
+        let finder = store.finder().unwrap();
+        times("part: all rows of the list", || drop(finder.things().unwrap()));
+        drop((finder, store));
+        // The first look at all of them comes before.
+        let host = starts(folder.path(), vec![], Limits { mail: Duration::from_secs(9_999), ..Limits::default() });
+        let mut w = here(folder.path()).await;
+        let t = Instant::now();
+        loop {
+            let a = uses();
+            _ = tokio::time::timeout(Duration::from_secs(1), async { loop { _ = w.ear.next::<Down>().await } }).await;
+            if since(a).cpu < 50.0 { break }
+        }
+        println!("  the first round of a new inbox: about {:.1} s", t.elapsed().as_secs_f64() - 1.0);
+        drop(w); drop(host);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        for (what, mail) in [("without rounds", 9_999.0), ("a round, then a pause of 1 s", 1.0)] {
+            let host = starts(folder.path(), vec![], Limits { mail: Duration::from_secs_f64(mail), ..Limits::default() });
+            let mut w = here(folder.path()).await;
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let (a, began, mut all, mut id) = (uses(), Instant::now(), vec![], 0);
+            while began.elapsed() < Duration::from_secs(10) {
+                id += 1;
+                let t = Instant::now();
+                w.up(&Up::Get { id, get: Get::Paces });
+                while !matches!(w.ear.next::<Down>().await.unwrap(), Down::Got { id: of, .. } if of == id) {}
+                all.push(t.elapsed().as_secs_f64() * 1e3);
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            all.sort_by(f64::total_cmp);
+            let over = |ms: f64| all.iter().filter(|it| **it > ms).count();
+            let tops: Vec<_> = all.iter().rev().take(6).map(|it| it.round()).collect();
+            println!("  {what}: {} asked, middle {:.2} ms, longest {tops:?}, over 16 ms: {}, over 50 ms: {}; {:?}", all.len(), all[all.len() / 2], over(16.0), over(50.0), since(a));
+            drop(w); drop(host);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+}
+
+/// Many short logs, as helpers leave them.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement"]
+async fn h_files() {
+    for files in [1_000usize, 10_000] {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path().join("made up");
+        for f in 0..files {
+            let place = home.join(format!("claude/projects/p{}/s{}/subagents", f % 40, f % 900));
+            fs::create_dir_all(&place).unwrap();
+            let mut to = std::io::BufWriter::new(fs::File::create(place.join(format!("s{f}.jsonl"))).unwrap());
+            for n in 0..10 { claude(&mut to, f, n, now() - f as i64 * 600_000, "words") }
+        }
+        let quiet = || Limits { logs: Duration::from_secs(9_999), mail: Duration::from_secs(9_999), ..Limits::default() };
+        let host = starts(folder.path(), agents(&home), quiet());
+        let mut w = here(folder.path()).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        println!("FILES {files}");
+        let (t, mut asks) = (Instant::now(), 1);
+        while once(&mut w, 1).await.read < 100 { asks += 1; }
+        println!("  first time: {asks} questions, {:.2} s", t.elapsed().as_secs_f64());
+        let mut all = vec![];
+        for n in 0..7 { let t = Instant::now(); once(&mut w, 2 + n).await; all.push(t.elapsed().as_secs_f64() * 1e3) }
+        mid("nothing new", all);
+        let a = uses();
+        once(&mut w, 60).await;
+        println!("    one more of them {:?}", since(a));
+        fn walk(p: &Path) { for it in fs::read_dir(p).unwrap().flatten() { if it.file_type().unwrap().is_dir() { walk(&it.path()) } else { _ = it.metadata(); } } }
+        times("part: walk", || walk(&home));
+        drop(w); drop(host);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// So many things began a program or a thread on this computer until now, all together.
+fn begun() -> u64 {
+    fs::read_to_string("/proc/stat").unwrap().lines().find_map(|l| l.strip_prefix("processes ")).unwrap().trim().parse().unwrap()
+}
+
+/// The whole engine as people have it, with a window that is open and nobody at it. `NOVA_THREADS`, `NOVA_MB`, `NOVA_REST` in seconds.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement"]
+async fn i_long_rest() {
+    let of = |name: &str, or: usize| std::env::var(name).ok().and_then(|it| it.parse().ok()).unwrap_or(or);
+    let (threads, mb, rest) = (of("NOVA_THREADS", 100), of("NOVA_MB", 20), of("NOVA_REST", 250));
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path().join("made up");
+    fill(folder.path(), threads);
+    makes(&home, mb);
+    let host = starts(folder.path(), agents(&home), Limits { calm: |_| true, ..Limits::default() });
+    let mut w = here(folder.path()).await;
+    let mut before = uses();
+    loop {
+        _ = tokio::time::timeout(Duration::from_secs(3), async { loop { _ = w.ear.next::<Down>().await } }).await;
+        let is = since(before);
+        before = uses();
+        if is.cpu < 60.0 { break }
+    }
+    println!("LONG REST {threads} sessions, {mb} MB of logs, one window");
+    // Each ten seconds of its own, so that what comes in rounds is seen.
+    let (a, forks, mut each) = (uses(), begun(), vec![]);
+    for _ in 0..rest / 10 {
+        let a = uses();
+        _ = tokio::time::timeout(Duration::from_secs(10), async { loop { _ = w.ear.next::<Down>().await } }).await;
+        each.push(since(a).cpu.round());
+    }
+    let (it, minutes) = (since(a), rest as f64 / 60.0);
+    println!("  each minute: {:.1} ms of CPU, {:.0} KB read, {:.0} KB written, {:.0} wakeups, at most {:.1} programs or threads begun",
+        it.cpu / minutes, it.read as f64 / 1e3 / minutes, it.wrote as f64 / 1e3 / minutes, it.wakes as f64 / minutes, (begun() - forks) as f64 / minutes);
+    println!("  CPU of each 10 s: {each:?}");
     drop(host);
 }
