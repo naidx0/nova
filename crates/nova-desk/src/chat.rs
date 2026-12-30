@@ -3040,6 +3040,26 @@ mod tests {
         })
     }
 
+    /// The first queued message has a run before the host replies about the next one.
+    #[test]
+    fn a_local_follow_up_stays_queued_as_the_previous_message_starts() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let second = item(4, 1, None, said(Sent::Waiting));
+        let first = item(2, 1, None, said(Sent::Waiting));
+        chat.take(vec![item(1, 1, Some(1), said(Sent::Taken)), first.clone()]);
+        chat.typed(vec![Typed { item: second.clone(), state: State::Going }]);
+        assert_eq!(chat.listed(), &[first.id, second.id]);
+        chat.take(vec![item(3, 1, Some(1), Body::Ended(Ended::default()))]);
+        assert_eq!(chat.listed(), &[first.id, second.id]);
+        chat.take(vec![item(2, 2, Some(2), said(Sent::Starting))]);
+        assert_eq!(chat.listed(), &[second.id], "before the engine acknowledges it");
+        chat.take(vec![second.clone()]);
+        assert_eq!(chat.listed(), &[second.id], "after acknowledgement");
+        chat.take(vec![item(5, 1, Some(2), Body::Ended(Ended::default()))]);
+        chat.take(vec![item(4, 2, Some(3), said(Sent::Starting))]);
+        assert!(chat.listed().is_empty());
+    }
+
     /// Entries come, change and are asked for from further up, all by chance. `refresh` compares itself with the slow way.
     #[test]
     fn who_came_late_is_the_same_as_for_one_who_goes_through_the_whole_talk() {
