@@ -638,12 +638,16 @@ impl Screen {
 
     /// Only what comes from there, by its name at the left of the Inbox.
     pub fn comes_from(&mut self, name: &str) {
-        let all = self.all("[id^=\"from-\"]");
-        let whole = |it| self.window.ui.attr(it, "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
-        let is =
-            |it: &NodeId| self.window.ui.text_content(*it) == name || whole(*it).is_some_and(|it| it.starts_with(name));
-        let one = all.into_iter().find(is);
-        let one = one.unwrap_or_else(|| panic!("no {name}: {:?}", self.origins()));
+        let find = |s: &Self| {
+            let whole = |it| s.window.ui.attr(it, "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
+            let is = |it: &NodeId| {
+                s.window.ui.text_content(*it) == name || whole(*it).is_some_and(|it| it.starts_with(name))
+            };
+            s.all("[id^=\"from-\"]").into_iter().find(is)
+        };
+        // The engine says which there are.
+        self.until(name, |s| find(s).is_some());
+        let one = find(self).unwrap();
         self.press_with(one, PointerButton::Primary);
         self.run(300.0);
     }
