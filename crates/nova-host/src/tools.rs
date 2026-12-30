@@ -1246,9 +1246,8 @@ impl Host {
                 t.is_thread() && t.id != me.thing.id && all.iter().all(|word| name.contains(word.as_str()))
             };
             if let [one] = &near.iter().filter(is_it).collect::<Vec<_>>()[..] {
-                // Of a helper one wants to check it. A folder of the person is nothing for a room, nor for a program that only
-                // knows its own sessions.
-                if one.from.is_some() && !me.room && me.program.is_none() {
+                // Of a helper one wants to check it. A folder of the person is nothing for a room, and a program sees only its own.
+                if one.from.is_some() && !me.room {
                     part(&format!("How {} ran", title(one)), how_it_ran(one, host.me.id, &paired), "");
                 }
                 let items = host.write(Keep::Soon, |w| w.newest(one.id, 0, 40))?;
