@@ -770,7 +770,8 @@ fn what_came_out_of_a_step_is_never_cut() {
 fn a_link_to_a_file_that_is_gone_says_so_in_one_line() {
     let long = format!("/tmp/{}/notes.md", "a-long-name-of-a-folder/".repeat(6));
     let mut s = talk(&format!("say See [the notes]({long})"));
-    s.until("a link", |s| !s.all(".answer a").is_empty());
+    // Its name is there before its address.
+    s.until("a link", |s| !s.all(".answer a:not(.link-comes)").is_empty());
     s.press(".answer a");
     s.until("a note", |s| s.text().contains("is not there"));
     let note = s.says(".note");
@@ -5624,6 +5625,21 @@ fn words_under_a_diagram_come_when_it_is_drawn_and_no_piece_follows() {
             s.says(".answer")
         );
     }
+}
+
+/// Not "Failed" and not "cut off", also in a narrow window. `NOVA_PICTURES=<folder>`: in two widths.
+#[test]
+fn a_command_that_the_clock_ended_says_whose_clock_it_was() {
+    let mut s = talk(
+        "behind npm run check => 812 of 4000 looked at\novertime 120 npm run check\nran npm run build\nsay It was not done yet.",
+    );
+    let says = "Stopped after 2 hours by Claude Code's time limit";
+    s.until("it rests", |s| s.says(".answer").contains("not done yet") && !s.window.nova.desk.paper(thing(s)).works);
+    opens_work(&mut s);
+    s.until("whose clock", |s| s.text().contains(says));
+    assert!(!s.text().contains("ailed") && !s.text().contains("cut off"), "{}", s.text());
+    assert!(s.all(".over-sign").is_empty(), "it does not run on");
+    s.shots("clock", &[(860.0, 500.0), (480.0, 500.0)], 500.0);
 }
 
 /// Commands that only run on are one small sign. A press gives a small menu with each, its time and a stop of its own, and a

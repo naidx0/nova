@@ -9,6 +9,7 @@ mod behind;
 mod brings;
 mod does;
 pub mod extensions;
+mod fills;
 mod fresh;
 mod gives;
 mod glass;
@@ -87,6 +88,7 @@ use crate::talk::sees;
 pub use behind::{large, lines, rests, shows};
 pub use brings::{brings, ends, first_setup, imported, marked, marks, setup};
 pub use does::{opens as says_why, was_slow};
+pub use fills::here as fills_here;
 pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};
 pub use glass::{meet, shown, tells};
 pub use hand::{asked, cut, waits_there};
@@ -184,6 +186,8 @@ pub struct Web {
     extensions: extensions::Extensions,
     brings: brings::Brings,
     without: places::Without,
+    /// Where no password is offered to be filled in.
+    fills: fills::Fills,
     here: fresh::Here,
     /// Pages that the person opened for what stands at their address, and whether a sign-in came between.
     bound: HashMap<ThingId, (String, bool)>,
@@ -309,6 +313,7 @@ impl Web {
         self.extensions = extensions::Extensions::read(kept);
         self.brings = brings::Brings::read(kept);
         self.without = places::Without::read(kept);
+        self.fills = fills::Fills::read(kept);
     }
 
     fn id(&self, thing: ThingId) -> Option<PageId> {

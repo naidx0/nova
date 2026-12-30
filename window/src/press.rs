@@ -270,7 +270,9 @@ pub fn listen(doc: &mut Document) {
     doc.on_capture_event(root, EventKind::PointerDown, |doc, ev| {
         let first = ev.button == PointerButton::Primary && ev.pointer.kind == PointerType::Mouse;
         // A screen reader presses what lies out of sight as well. No pointer is there, so none can miss it.
-        let button = doc.closest(ev.target, "button").filter(|it| first && lies_under(doc, *it, (ev.x, ev.y)));
+        let button = doc
+            .closest(ev.target, &format!("button, {LINKS}"))
+            .filter(|it| first && lies_under(doc, *it, (ev.x, ev.y)));
         let aim =
             button.map(|button| Aim { button, part: ev.target, at: (ev.x, ev.y), same: same_button(doc, button) });
         let root = doc.root();
@@ -354,16 +356,20 @@ fn lies_under_nova(doc: &mut Document) -> bool {
     doc.closest(at, ".reach-in").is_none() && above.is_some_and(|it| doc.closest(it, ".reach-in").is_some())
 }
 
+/// What leads somewhere in an answer and is no button.
+const LINKS: &str = ".answer [href], .answer [data-href], .answer [data-go]";
+
 /// How far a hand that wants to press moves at most.
 const STILL: f32 = 4.0;
 
-/// The button that the pointer went down on.
+/// The button that the pointer went down on, or the link in an answer.
 struct Aim {
     button: NodeId,
     /// What of it was under the pointer, like its sign.
     part: NodeId,
     at: (f32, f32),
-    /// Its selector and words, so a redraw that replaces its node does not lose the press.
+    /// Its selector and words, so a redraw that replaces its node does not lose the press. The line of a link is built anew
+    /// with each word that comes behind it.
     same: Option<(String, String)>,
 }
 
@@ -379,9 +385,19 @@ fn same_button(doc: &Document, button: NodeId) -> Option<(String, String)> {
     if let Some(id) = safe(button, "id") {
         return Some((format!("#{id}"), words));
     }
+    if doc.closest(button, "button").is_none() {
+        let answer = doc.inclusive_ancestors(button).skip(1).find_map(|it| safe(it, "id"))?;
+        let there: Vec<_> = LINKS.split(", ").map(|it| format!("#{answer} {it}")).collect();
+        return Some((there.join(", "), leads(doc, button)));
+    }
     let does = safe(button, "data-does")?;
     let host = doc.inclusive_ancestors(button).skip(1).find_map(|it| safe(it, "id"))?;
     Some((format!("#{host} [data-does=\"{does}\"]"), words))
+}
+
+/// What a link says, and where it leads.
+fn leads(doc: &Document, link: NodeId) -> String {
+    format!("{} {}", doc.text_content(link), crate::talk::links::address(doc, link).unwrap_or_default())
 }
 
 fn lies_under(doc: &Document, button: NodeId, (x, y): (f32, f32)) -> bool {
@@ -402,6 +418,10 @@ impl Aim {
         }
         let (selector, words) = self.same.as_ref()?;
         let all = doc.query_all(selector).ok()?;
+        if selector.contains(".answer ") {
+            // Two that say the same and lead to the same place are one.
+            return all.into_iter().find(|it| leads(doc, *it) == *words);
+        }
         let [now] = all.as_slice() else { return None };
         (doc.attr(*now, "disabled").is_none() && doc.text_content(*now) == *words).then_some(*now)
     }

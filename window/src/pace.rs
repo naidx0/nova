@@ -75,7 +75,7 @@ pub fn words(doc: &mut Document) {
 
 /// Whether words come and come. Then each picture is drawn for those, and the system would save nothing with the signs.
 fn flows(doc: &Document) -> bool {
-    doc.state::<Words>(doc.root()).is_some_and(|it| doc.now - it.0 >= FLOWS && doc.now - it.1 < FLOWS)
+    doc.state::<Words>(doc.root()).is_some_and(|it| it.1 - it.0 >= FLOWS && doc.now - it.1 < FLOWS)
 }
 
 /// Whether nobody touched it for long. What changes by itself then does it in one picture.
@@ -326,6 +326,29 @@ mod tests {
 
     use crate::glide::{SLIDES, goes};
     use crate::tests::Screen;
+
+    /// The words of a short answer come in two pieces. A second after the first of them, and for as long as the two were apart,
+    /// Nova took its signs back from the system.
+    #[test]
+    fn two_pieces_of_words_are_no_stream() {
+        let mut s = Screen::new();
+        let (ui, begins) = (&mut s.window.ui, 10_000.0);
+        let root = ui.root();
+        let mut stream = |comes: &[f64], looks: f64| {
+            ui.take_state::<super::Words>(root);
+            for at in comes {
+                ui.now = begins + at;
+                super::words(ui);
+            }
+            ui.now = begins + looks;
+            super::flows(ui)
+        };
+        assert!(!stream(&[0.0, 300.0], 1100.0), "two pieces");
+        let often: Vec<_> = (0..=10).map(|tenth| f64::from(tenth) * 100.0).collect();
+        assert!(!stream(&often[..10], 950.0), "not yet for a second");
+        assert!(stream(&often, 1050.0) && stream(&often, 1900.0), "they come and come");
+        assert!(!stream(&often, 2100.0), "they rest");
+    }
 
     /// For a while after a person did something each picture counts. A line that was on its way when that ended went back once.
     #[test]
