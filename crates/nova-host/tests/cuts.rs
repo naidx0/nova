@@ -189,7 +189,10 @@ async fn who_comes_back_after_hours_hears_the_last_page_and_not_all_that_was_mis
         println!("{more} missed: {cost} bytes");
         assert!(cost < most, "{cost} bytes for {more} that were missed");
         let all = &w.items[&thing];
-        assert!(matches!(&all[&50].body, Body::Words { text, .. } if *text == format!("Another one of {more}")), "an old one as if new");
+        assert!(
+            matches!(&all[&50].body, Body::Words { text, .. } if *text == format!("Another one of {more}")),
+            "an old one as if new"
+        );
         assert!((end - 99.min(more as u64 - 1)..=end).all(|n| all.contains_key(&n)), "a hole at the end");
     }
 }
