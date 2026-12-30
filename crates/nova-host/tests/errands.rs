@@ -502,7 +502,7 @@ async fn who_talks_to_nova_while_its_agent_starts_is_heard_too() {
     assert_eq!(w.words(nova), ["Got it.", "One", "Two"]);
 }
 
-/// Nova has reported both results. One session still has a live helper behind its turn, and needs its Stop.
+/// One session still has a live helper behind its turn, and needs its Stop. Until then it is not done for Nova either.
 #[tokio::test]
 async fn nova_puts_a_worker_away_only_after_its_last_background_helper_ends() {
     let folder = tempfile::tempdir().unwrap();
@@ -512,11 +512,9 @@ async fn nova_puts_a_worker_away_only_after_its_last_background_helper_ends() {
     let nova = nova(&mut w).await;
     let start = |name: &str, words: &str| format!("tool start {}\nsay On it", json!({"name": name, "words": words}));
     tell(&mut w, nova, &start("Count", "help h asks Explore | Check | Count again\nhelp h behind\nsay Counted.")).await;
-    w.until("Nova told the result", |w| {
-        w.errands.values().any(|it| it.what == "Count" && matches!(it.state, Stands::Done(_)))
-    })
-    .await;
+    w.until("its session", |w| w.errands.values().any(|it| it.what == "Count" && it.thing.is_some())).await;
     let worker = w.errands.values().find(|it| it.what == "Count").unwrap().thing.unwrap();
+    let done = |w: &Window| w.errands.values().any(|it| it.what == "Count" && matches!(it.state, Stands::Done(_)));
     w.look_at(worker).await;
     w.ended(worker, 1).await;
     let (call, helper) = w
@@ -526,14 +524,16 @@ async fn nova_puts_a_worker_away_only_after_its_last_background_helper_ends() {
             _ => None,
         })
         .unwrap();
-    // A second completed errand proves the host has had a chance to put the first away.
+    // A second completed errand proves the host has had a chance to say that the first is done, and to put it away.
     tell(&mut w, nova, &start("Mail", "say Sent.")).await;
     w.until("the other worker is put away", |w| w.things.values().any(|it| it.name == "Mail" && it.settled)).await;
     assert!(w.thing(worker).waits() && w.busy(helper));
     assert!(!w.thing(worker).settled, "the only session with a live helper disappeared");
+    assert!(!done(&w), "Nova heard that it is done while its helper worked");
     w.ok(Act::StopCall { thing: worker, call }).await;
     w.look_at(helper).await;
     w.ended(helper, 1).await;
+    w.until("Nova told the result", done).await;
     w.until("now it leaves", |w| w.thing(worker).settled && w.thing(worker).background.is_none()).await;
     assert_eq!(w.ends(helper), [Why::Stopped]);
     assert_eq!(w.words(worker), ["Counted."]);
