@@ -6,13 +6,14 @@ use std::time::{Duration, Instant};
 
 use nova_desk::{Aside, Ground, Show};
 use stencil_kit::{FontFace, Theme, ThemePack};
+use stencil_platform::DialogResponse;
 use stencil_ui::color::Rgba;
 use stencil_ui::{Clipboard, Document, NodeId, Sheet, sheet, ui};
 use stencil_window::system::{DialogId, DialogResult};
 use stencil_window::{Chrome, Doc, GpuOptions, GpuPolicy, Host, Mode, Size, Vec2, Wake, WindowOptions};
 
 use crate::areas::{self, Area};
-use crate::lost::{self, Lost, Now};
+use crate::lost::{self, Lost, Turn};
 use crate::news::News;
 use crate::nova::{Chosen, Nova, Start};
 use crate::pace::Rate;
@@ -105,6 +106,8 @@ pub struct Window {
     pub lost: Lost,
     /// What the person is asked when it is not.
     asked: Option<DialogId>,
+    /// It wakes when the wait for the card is over.
+    waits: bool,
     /// Whether the person wants less movement, where the system says so.
     pub less: fn(bool) -> bool,
     /// The system says less movement, for the person or for a session alone.
@@ -443,6 +446,7 @@ impl Window {
             less: if cfg!(test) { |system| system } else { nova_first::less_motion },
             says_less: false,
             asked: None,
+            waits: false,
             menus: if small { over::sign() } else { stencil_window::Menus::default() },
             #[cfg(target_os = "macos")]
             bar: None,
@@ -806,19 +810,28 @@ impl Doc for Window {
             self.nova.my::<over::rights::Page>().opens_again = false;
             lost::reopen(&mut self.nova);
         }
-        // All windows lose the card at once. The large one in front opens the program again, and with it the others.
-        let leads = if self.nova.small { over::alone() } else { over::calls(&self.nova) };
-        match self.lost.now.take().filter(|_| leads) {
-            Some(Now::Opens) => lost::reopens(&mut self.nova, 1),
-            Some(Now::Waits) => {
-                let (post, after) = (self.nova.post(), self.lost.before + 1);
-                std::thread::spawn(move || {
-                    std::thread::sleep(lost::SOON);
-                    post.send(move |nova| lost::reopens(nova, after));
-                });
+        match lost::turn(&self.nova, Instant::now()) {
+            Some(Turn::Opens(row)) => {
+                lost::opens(row, false);
+                // When its question still stands, that one is answered, and all close with the answer.
+                let press = DialogResponse::Button { index: 0, checked: None };
+                if !self.asked.is_some_and(|it| host.answer_dialog(it, press).is_ok()) {
+                    over::larges::all_close(&mut self.nova);
+                }
             }
-            Some(Now::Asks) => self.asked = Some(host.message_box(&lost::question())),
+            Some(Turn::Asks(soon)) => self.asked = Some(host.message_box(&lost::question(soon))),
             None => {}
+        }
+        // Each window wakes for the end of the wait, for nobody knows which one is there then.
+        if !self.waits
+            && let Some(wait) = lost::waits()
+        {
+            self.waits = true;
+            let post = self.nova.post();
+            std::thread::spawn(move || {
+                std::thread::sleep(wait);
+                post.send(|_| ());
+            });
         }
         self.nova.take_asks().into_iter().for_each(|ask| ask(host));
         self.copies();
@@ -836,11 +849,8 @@ impl Doc for Window {
             Event::Dialog { id, result: DialogResult::Message { button, .. } }
                 if self.asked.take_if(|it| it == id).is_some() =>
             {
-                if *button == 0 {
-                    lost::reopen(&mut self.nova)
-                } else {
-                    over::larges::all_close(&mut self.nova)
-                }
+                lost::answered(*button == 0);
+                over::larges::all_close(&mut self.nova);
                 return true;
             }
             Event::Dialog { id, result: DialogResult::Open { files, .. } } => (id, files.clone()),
@@ -942,6 +952,10 @@ impl Drop for Window {
             #[cfg(windows)]
             crate::pages::leaves(self.nova.window.unwrap_or_default());
             over::larges::forgets(&self.nova, &other);
+        }
+        // What this one had to do for the card is the part of another one now.
+        if !ends && lost::is_gone() {
+            over::wakes();
         }
         if ends {
             lost::start();

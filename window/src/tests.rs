@@ -906,32 +906,58 @@ fn nothing_that_the_first_picture_waits_for_stands_behind_other_programs() {
     assert!(stand(QOS_CLASS_UTILITY), "what has time hurries for ever");
 }
 
-#[test]
-fn a_graphics_card_that_is_gone_opens_another_window_and_only_the_third_time_in_a_row_somebody_is_asked() {
-    use crate::lost::Now;
-    let card = GpuInfo {
+fn card() -> GpuInfo {
+    GpuInfo {
         name: "a card".into(),
         backend: "Direct3D 11",
         driver: String::new(),
         software: false,
         cpu: false,
         cpu_missing: false,
-    };
-    let mut s = Screen::new();
-    s.window.lost.opened_before(Duration::from_secs(60));
-    s.window.gpu().unwrap().lost(&card, None);
-    assert_eq!(s.window.lost.now, Some(Now::Opens));
-    // This one asked the second time. A session that changes takes the card twice, and nobody can answer anything there.
-    for (before, then) in [(0, Now::Waits), (1, Now::Waits), (2, Now::Asks)] {
-        s.window.lost.before = before;
-        s.window.lost.opened_before(Duration::from_secs(2));
-        s.window.gpu().unwrap().lost(&card, None);
-        assert_eq!(s.window.lost.now, Some(then), "after {before}, or it opens itself for ever");
     }
-    // Long after that it is the first one again.
-    s.window.lost.opened_before(Duration::from_secs(60));
-    s.window.gpu().unwrap().lost(&card, None);
-    assert_eq!(s.window.lost.now, Some(Now::Opens));
+}
+
+#[test]
+fn a_graphics_card_that_is_gone_opens_another_window_and_only_when_it_goes_on_somebody_is_asked() {
+    use crate::lost::{Turn, opened_before, turn};
+    let card = card();
+    let mut s = Screen::new();
+    let mut other = s.second();
+    crate::over::larges::there_are(&[&s.window.nova, &other.window.nova]);
+    let mut goes = |ago, before| {
+        opened_before(Duration::from_secs(ago), before);
+        [&mut s, &mut other].map(|it| it.window.gpu().unwrap().lost(&card, None));
+        [&s, &other].map(|it| turn(&it.window.nova, Instant::now()))
+    };
+    // Long after the last time it is the first one again, whatever that Nova opened for.
+    for before in [0, 2] {
+        assert_eq!(goes(60, before), [Some(Turn::Opens(1)), None], "one of them opens Nova again");
+    }
+    // A session that changes takes the card twice, and nobody can answer anything there. On a Mac there is none.
+    for before in 0..=2 {
+        let soon = cfg!(windows) && before < 2;
+        assert_eq!(goes(2, before), [None, Some(Turn::Asks(soon))], "after {before}, or it opens itself for ever");
+    }
+}
+
+/// The one in front closes while Nova waits. The other one stood there dead for good.
+#[cfg(windows)]
+#[test]
+fn a_window_that_is_closed_while_nova_waits_for_the_card_leaves_no_other_one_dead() {
+    use crate::lost::{Turn, opened_before, turn};
+    let mut s = Screen::new();
+    let mut other = s.second();
+    crate::over::larges::there_are(&[&s.window.nova, &other.window.nova]);
+    opened_before(Duration::from_secs(2), 0);
+    let card = card();
+    for it in [&mut s, &mut other] {
+        it.window.gpu().unwrap().lost(&card, None);
+        turn(&it.window.nova, Instant::now());
+    }
+    crate::over::stays(2);
+    drop(other);
+    let after = Instant::now() + crate::lost::waits().unwrap();
+    assert_eq!(turn(&s.window.nova, after), Some(Turn::Opens(1)));
 }
 
 #[test]
