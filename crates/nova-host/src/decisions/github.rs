@@ -189,7 +189,7 @@ impl<G: Gh> Source for GitHub<G> {
         Ok(Seen { all, whole, unsure })
     }
 
-    fn brings(&self) -> Option<Vec<Came>> {
+    fn brings(&self, anew: bool) -> Option<Vec<Came>> {
         let ask = |query: &str| {
             let said = self.gh.say(&self.folder, &["api", "graphql", "-f", &format!("query={query}")], "").ok()?;
             serde_json::from_str::<Value>(&said.out).ok()
@@ -199,7 +199,7 @@ impl<G: Gh> Source for GitHub<G> {
         let mark = |it: &Value| format!("{me} {turn} {} {}", text(it, "id"), text(it, "updatedAt"));
         let there = there["data"]["search"]["nodes"].as_array()?;
         let mut had = lock(&self.had);
-        had.retain(|was, _| there.iter().any(|it| *was == mark(it)));
+        had.retain(|was, _| !anew && there.iter().any(|it| *was == mark(it)));
         // From the last word of a talk the Inbox works out with each look whether somebody waits there.
         let mut all: Vec<_> = had.values().flatten().cloned().collect();
         let new = there.iter().filter(|it| it["id"].is_string() && !had.contains_key(&mark(it)));
@@ -723,9 +723,9 @@ mod tests {
     #[test]
     fn an_hour_without_news_at_github_asks_for_no_talk_again() {
         let github = fifty();
-        assert_eq!(github.brings().unwrap().len(), 50 * 16);
+        assert_eq!(github.brings(false).unwrap().len(), 50 * 16);
         github.gh.said.lock().unwrap().clear();
-        let again: usize = (0..30).map(|_| github.brings().unwrap().len()).sum();
+        let again: usize = (0..30).map(|_| github.brings(false).unwrap().len()).sum();
         let said = github.gh.said.lock().unwrap();
         let bytes: usize = said.iter().sum();
         let hour = format!("{} questions, {bytes} bytes, {again} messages that were there", said.len());
@@ -736,9 +736,9 @@ mod tests {
     #[test]
     fn what_changed_at_github_comes_with_the_next_look_and_all_of_it_for_another_sign_in() {
         let github = fifty();
-        let looks = || github.brings().map(|all| all.len());
+        let looks = || github.brings(false).map(|all| all.len());
         let last = || {
-            let all = github.brings().unwrap();
+            let all = github.brings(false).unwrap();
             (all.len(), all.iter().rfind(|it| it.talk == "T7").unwrap().text.clone())
         };
         let changes = |time: &str, words: &str| {
@@ -773,7 +773,7 @@ mod tests {
     #[test]
     fn what_github_left_out_comes_with_the_next_look_and_no_other_talk_with_it() {
         let github = fifty();
-        let looks = || github.brings().map(|all| all.len());
+        let looks = || github.brings(false).map(|all| all.len());
         let misses = |all: &[(&'static str, Value)]| *github.gh.misses.lock().unwrap() = all.into();
         // All that was said in one talk, and another one whole.
         let said = ("/data/nodes/47/comments/nodes", json!(["nodes", 47, "comments", "nodes"]));

@@ -750,7 +750,11 @@ impl Host {
 
     /// What concerns the person at GitHub, asked for beside the cards.
     fn from_github(&self) -> Result<(), String> {
-        if let Some(all) = self.source("github").and_then(|it| it.brings()) {
+        // Whoever took it out of the Inbox, also while it is asked, has nothing left of it, and needs all of it.
+        let has = || self.inbox.with(|b| b.place("github")).map(|it| it.is_some()).map_err(|no| no.words);
+        let had = has()?;
+        let all = self.source("github").and_then(|it| it.brings(!had));
+        if let Some(all) = all.filter(|_| !had || has() == Ok(true)) {
             self.inbox.keeps("github", all);
         }
         self.from_services()

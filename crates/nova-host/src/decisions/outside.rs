@@ -53,8 +53,8 @@ pub trait Source: Send + Sync {
     }
 
     /// Everything there that concerns the person, for the Inbox. Of a talk that stands as it did its last word is
-    /// enough. Nothing: it gives that along with its look, or has none.
-    fn brings(&self) -> Option<Vec<nova_brain::Came>> {
+    /// enough, unless the Inbox has it `anew`. Nothing: it gives that along with its look, or has none.
+    fn brings(&self, _anew: bool) -> Option<Vec<nova_brain::Came>> {
         None
     }
 
