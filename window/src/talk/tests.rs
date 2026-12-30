@@ -6414,7 +6414,8 @@ fn what_several_were_told_comes_back_to_their_session() {
     s.window.nova.act(|d| d.typed(home, "The milk stays"));
     s.press(".row-mine .arrives .act:last-child");
     s.until("the line says so", |s| s.each(".row-mine .arrives") == ["Taken back"]);
-    assert_eq!(s.window.nova.desk.paper(home).text, "Leave out the tea The milk stays");
+    // The engine says that it was taken back, and then that this is done.
+    s.until("its words are in the box", |s| s.window.nova.desk.paper(home).text == "Leave out the tea The milk stays");
     assert_eq!(s.window.nova.desk.front(), nova_desk::View::Thing(home));
 }
 
