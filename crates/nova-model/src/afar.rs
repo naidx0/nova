@@ -161,6 +161,9 @@ pub struct Start {
     pub copy: bool,
     pub rights: Rights,
     pub depth: u32,
+    /// Another program on that computer is behind it, so it is none of the person's here either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<crate::CallerId>,
 }
 
 /// Words of an agent.

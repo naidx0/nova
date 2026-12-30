@@ -1686,6 +1686,7 @@ impl Host {
             step: false,
         };
         w.keep(OWNER, it.thing.0, Some(&owner))?;
+        crate::door::comes_from(w, it.thing, it.program)?;
         w.put_thing(Thing {
             from: Some(it.by),
             part: it.part.clone(),
@@ -2458,6 +2459,7 @@ pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
         copy: it.copy,
         rights,
         depth,
+        program: crate::door::behind(w, by)?,
     };
     wants(w, home.on.host.id, it.new, ToDo::Start(Box::new(start)))
 }

@@ -45,6 +45,8 @@ use uuid::Uuid;
 const OPEN: &str = "door";
 const PROGRAM: &str = "door program";
 const BEGAN: &str = "door began";
+/// The program behind a session that another computer of the person began here. The person says yes to it there, not here.
+const BEGAN_THERE: &str = "door far";
 
 /// So many lines at once, of all programs and of one.
 const LINES: usize = 64;
@@ -146,9 +148,14 @@ fn program(w: &Write, id: CallerId) -> Result<Option<May>> {
     w.kept(PROGRAM, id.0)
 }
 
-/// The program that began this session.
+/// The program that began this session, or had it begun from another computer.
 fn began(w: &Write, thing: ThingId) -> Result<Option<CallerId>> {
-    w.kept(BEGAN, thing.0)
+    w.kept(BEGAN, thing.0).and_then(|it| if it.is_some() { Ok(it) } else { w.kept(BEGAN_THERE, thing.0) })
+}
+
+/// Another computer of the person begins this one here, and this program is behind it there.
+pub fn comes_from(w: &mut Write, thing: ThingId, program: Option<CallerId>) -> Result<()> {
+    w.keep(BEGAN_THERE, thing.0, program.as_ref())
 }
 
 /// The program that is behind this one: it began it, or the session that this works for or that opened it.
