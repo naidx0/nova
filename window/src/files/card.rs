@@ -266,6 +266,7 @@ pub fn is_due(doc: &mut Document, room: NodeId, id: &str) -> bool {
     if doc.state::<Whose>(room).is_some_and(|it| it.0 != id) {
         doc.take_state::<Whose>(room);
         doc.children(room).to_vec().into_iter().for_each(|it| doc.remove(it));
+        holds(doc, room, false);
     }
     doc.children(room).is_empty()
 }
@@ -557,9 +558,18 @@ fn is_few(text: &str) -> bool {
         && text.lines().all(|it| it.starts_with("| -") || it.chars().count() <= FEW[1] + 6)
 }
 
+/// Its sign goes while there is more to see. Said by a class: to ask with `:has()` whether anything stands in it goes through
+/// every word of every small picture, with each picture of the window in which one comes.
+fn holds(doc: &mut Document, room: NodeId, shows: bool) {
+    if let Some(picture) = doc.parent(room) {
+        doc.toggle_class(picture, "made-shows", shows);
+    }
+}
+
 fn fill(doc: &mut Document, at: NodeId, id: &str, got: Option<&Got>) {
     doc.set_state(at, Whose(id.into(), got.cloned()));
     doc.children(at).to_vec().into_iter().for_each(|it| doc.remove(it));
+    holds(doc, at, matches!(got, Some(Got::Picture(_) | Got::Words(_) | Got::Lines(_) | Got::Table(_))));
     match got {
         Some(Got::Picture(seen)) => {
             // It fills its room when that costs only its edges. What is much longer is there as a whole.
@@ -709,6 +719,11 @@ mod tests {
     #[test]
     fn the_library_opens_no_page_for_its_picture() {
         let mut s = crate::tests::Screen::new();
+        // Closed it would let go of what comes for it.
+        s.window.nova.act(|d| d.go(nova_desk::View::Control));
+        s.run(300.0);
+        s.press("#came-library");
+        s.until("the Library", |s| !s.all(".library").is_empty());
         let path = s.folder().join("till.html");
         std::fs::write(&path, "<h1>Till</h1>").unwrap();
         let url = files::file_url(&path.to_string_lossy());
