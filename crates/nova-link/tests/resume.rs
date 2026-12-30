@@ -22,7 +22,7 @@ async fn only_a_complete_page_can_resume_across_restarts_and_a_rejected_cursor_r
     };
     let [ready, partial, waiting] = std::array::from_fn(|_| ThingId::new());
     let start = StartId::new();
-    let since = |rev| Some(Since { start, rev, half: None });
+    let since = |rev| Some(Since { start, rev, half: None, tail: None });
     let check = async {
         for (i, engine) in [start, start, StartId::new(), StartId::new()].into_iter().enumerate() {
             let (mut ear, line, send) = open(door.next().await.unwrap());

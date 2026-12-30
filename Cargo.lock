@@ -3006,6 +3006,7 @@ dependencies = [
  "nova-link",
  "nova-mcp",
  "nova-model",
+ "nova-store",
  "opaque-ke",
  "postcard",
  "pulldown-cmark",

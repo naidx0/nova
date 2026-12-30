@@ -1178,13 +1178,14 @@ impl Host {
                 }
                 let Some(window) = core.windows.get_mut(&id) else { return Ok(()) };
                 let half = if guest { None } else { core.store.half(since) };
+                let tail = since.and_then(|it| it.tail);
                 let since = if guest { 0 } else { core.store.from(since)? };
                 if window.guest.as_ref().is_some_and(|g| g.grant.cutoff(thing).is_none()) {
                     say(line, &Down::NotOpen { thing, no: guest::forbidden() });
                     return Ok(());
                 }
                 let mut anew = since == 0 && half.is_none();
-                let mut items = match core.store.open_thread(thing, since, half, last) {
+                let mut items = match core.store.open_from(thing, since, half, tail, last) {
                     Ok(items) => items,
                     Err(e) => {
                         say(line, &Down::NotOpen { thing, no: failed(e) });
