@@ -18,6 +18,7 @@
 .helpers-model > .fades { flex: 1; min-width: 0; }
 .helpers-line.calls-you .helpers-word { color: var(--ask-words); }
 .helpers-line.broke .helpers-word { color: var(--stopped); }
+#helpers-stop { display: block; margin: 6px 0 0 26px; }
 .helpers-none { margin: 0; padding: 8px 10px; font: var(--interface); color: var(--words3); }
 .helpers-passed { flex: 0 1 auto; font: var(--second); color: var(--words3); }
 

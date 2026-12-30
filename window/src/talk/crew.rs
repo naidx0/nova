@@ -869,8 +869,10 @@ fn stops(nova: &Nova, from: ThingId, it: &Helper) -> Option<Stops> {
     }
 }
 
-/// The way back for one that was set aside, on its own page. Its session does it, so one goes there.
-pub fn again(doc: &mut Document, at: NodeId, id: ThingId, from: Option<ThingId>) -> NodeId {
+/// The ways on for one that did not get to its end, on its own page: see `Desk::next_of`. Its session starts it again, so one
+/// goes there.
+pub fn ways(doc: &mut Document, at: NodeId, id: ThingId, from: Option<ThingId>, next: &[&'static str]) -> NodeId {
+    let (again, without) = (next[0], next.get(1).copied());
     let goes = press(move |n| {
         n.act_then_type(|d| {
             d.again(id);
@@ -879,7 +881,12 @@ pub fn again(doc: &mut Document, at: NodeId, id: ThingId, from: Option<ThingId>)
             }
         })
     });
-    ui!(retain doc, at => <button class="act bare" data-does="again" title={nova_desk::then(nova_desk::START_AGAIN)} on:click={goes}>{nova_desk::START_AGAIN}</button>)
+    ui!(retain doc, at =>
+        <div class="looks-ways">
+            <button class="act bare" data-does="again" title={nova_desk::then(again)} on:click={goes}>{again}</button>
+            if let Some(says) = without { <button class="act bare" data-does="without" title={nova_desk::then(says)} on:click={press(move |n| n.act_then_type(|d| d.go_without(id)))}>{says}</button> }
+        </div>
+    )
 }
 
 /// What now with one that failed, or that the person stopped.

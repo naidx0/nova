@@ -531,7 +531,7 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let of = from.and_then(|of| nova.desk.thing(of)).map(|it| it.name.clone()).unwrap_or_default();
     let works = it.took.is_none();
     if !works {
-        it.line = if it.failed { "Did not get to its end" } else { "Done" }.into();
+        it.line = nova.desk.word_of(&it).into();
     }
     let steps = if it.steps > 0 { words::many(it.steps as usize, "step", "steps") } else { String::new() };
     let about = marks::listed(&[&it.role, &it.by, &steps]);
@@ -541,15 +541,15 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let itself = nova.desk.hears_itself(thing, &paper.text);
     let waits = nova.desk.waits_to_be_told(thing);
     let within = helpers::within(doc, dock);
-    // Nothing else says on its page that it can start again: over the box of its session it stands no more.
-    let again = nova.desk.can_start_again(thing);
+    // Nothing else on its page says what one can do: over the box of its session it stands no more.
+    let next = nova.desk.next_of(thing);
     let own = asked.own_words().map(|it| it.0);
     let mut place = NodeId::default();
     let called = if works { format!("Tell {}", it.does) } else { format!("Ask about {}", it.does) };
     ui!(retain doc, dock =>
         <div class="dock-in">
         <div class="box-above"><div class="looks-now">{|doc: &mut Document, at| crew::line(doc, at, nova, thing, &it)}
-                if again { {|doc: &mut Document, at| crew::again(doc, at, thing, from)} }</div>
+                if !next.is_empty() { {|doc: &mut Document, at| crew::ways(doc, at, thing, from, next)} }</div>
             for (item, says) in waits.iter(), key = item.0 {
                 <div class="looks-waits"><span class="looks-says fades">{says}</span><span class="looks-when">{if works { "Waits until it is done" } else { "Waits for its turn" }}</span>
                     <button class="act bare" on:click={press({ let item = *item; move |n| n.act_then_type(|d| if let Some(from) = from { d.take_back(from, item) }) })}>{words::TAKE_BACK}</button></div>

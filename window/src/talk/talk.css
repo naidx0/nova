@@ -774,6 +774,9 @@
 @container pane (max-width: 560px) { :is(.helped, .helper-line) .helper-name { width: 42%; } .helped .helper-role { display: none; } }
 /* Over the box of a helper stands what it does now. */
 .looks-now { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 12px 8px; font: var(--interface); }
+.looks-now > .helper-line { flex: 1; min-width: 0; }
+.looks-now:has(.looks-ways) .helper-time { display: none; }
+.looks-ways { flex: none; display: flex; align-items: center; gap: 6px; }
 .looks-about { flex: 0 1 auto; min-width: 0; margin-right: 8px; font: var(--second); color: var(--words3); }
 .looks-waits { display: flex; align-items: center; gap: 10px; min-width: 0; height: 28px; padding: 0 4px 0 37px; margin-bottom: 6px; font: var(--interface); }
 .looks-says { flex: 1; min-width: 0; color: var(--words); }
