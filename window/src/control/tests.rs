@@ -2016,6 +2016,8 @@ fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
         s.press_with(plan, PointerButton::Primary);
         let types = format!("echo login {}", models.last().unwrap().split('/').next().unwrap());
         s.until("the sign-in", |s| crate::terminal::tests::first(s) == [types.clone()]);
+        let about = nova_desk::known::USES.iter().find(|it| types.ends_with(it.id)).unwrap().says;
+        assert_eq!(s.window.nova.note().unwrap_or_default(), about, "what its maker says about that");
         comes_about(&mut s, models, says);
     }
     s.press("#program-1 .entry");

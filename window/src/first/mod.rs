@@ -460,6 +460,10 @@ pub fn offers(nova: &mut Nova, agent: &str, under: Under) {
         let line = item(marks::service(it.id), it.name(), move |n| {
             n.shut_over();
             go(n, &command);
+            // The first page has it beside the sign-in.
+            if !it.says.is_empty() {
+                n.tell(it.says);
+            }
         });
         Some(if says.is_empty() { line } else { line.detail(says) })
     };
