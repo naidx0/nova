@@ -398,6 +398,16 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             on[0].onclick=()=>['4111111111111111','11 / 31','737','Berlin','482913'].forEach((it,n)=>all[n].value=it);
             on[1].onclick=()=>out.textContent='You wrote '+c.value+' and 4111 1111 1111 1111 and '+all[4].value</script>"#,
         ),
+        // As shops build it: four boxes, a word that only stands beside a field, no word at all, and the frame of a service.
+        "/shops" => page(&format!(
+            r#"<h1>Pay</h1><form onsubmit='return false'><div><span>Number</span><input maxlength=4 size=4><input maxlength=4 size=4><input maxlength=4 size=4><input maxlength=4 size=4></div>
+            <div><b>CVV</b></div><div><input id=v></div><p>Anything</p><input id=x><label>City <input id=t value=Berlin></label></form>
+            <iframe title=Service width=400 height=120 src='http://localhost:{port}/service'></iframe><button>Fill</button><button>Pay</button><p id=out></p><script>
+            const all=[...document.querySelectorAll('input[maxlength]')],on=[...document.querySelectorAll('button')];
+            on[0].onclick=()=>{{['5555','5555','5555','4444'].forEach((it,n)=>all[n].value=it);v.value='919';x.value='4242 4242 4242 4242'}};
+            on[1].onclick=()=>out.textContent='Paid with 5555555555554444, ends in 4444, and 4242-4242-4242-4242'</script>"#
+        )),
+        "/service" => page("<label>Card number <input name=n value='4000 0566 5566 5556'></label><p>For 4000056655665556, ends in 5556</p>"),
         // Uncovered before any agent looks at it.
         "/shown" => page("<label>Password <input id=p type=password value=tiger-4711></label><script>setTimeout(()=>p.type='text',50)</script>"),
         "/room" => page("<button id=wide style='width:300px;height:36px;text-align:center'>Pay <b>now</b></button><button id=small>Go on</button><p id=out></p><script>onmousedown=e=>{const b=e.target.closest('button'),r=document.createRange();if(!b)return;r.selectNodeContents(b);const w=r.getBoundingClientRect();out.textContent+=b.id+(e.clientX>w.right?' beside':' on')+' its words. '}</script>"),

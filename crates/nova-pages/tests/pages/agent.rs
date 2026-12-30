@@ -51,6 +51,7 @@ pub const ALL: &[(&str, fn())] = &[
     ("a_press_that_lands_elsewhere_is_felt_by_nothing", a_press_that_lands_elsewhere_is_felt_by_nothing),
     ("a_password_is_never_told", a_password_is_never_told),
     ("a_card_and_a_code_are_never_told", a_card_and_a_code_are_never_told),
+    ("a_card_is_never_told_however_a_shop_builds_its_fields", a_card_is_never_told_however_a_shop_builds_its_fields),
     ("whoever_follows_sees_what_the_agent_sees", whoever_follows_sees_what_the_agent_sees),
     ("a_picture_says_whether_one_signs_in_there", a_picture_says_whether_one_signs_in_there),
     ("a_cookie_stays_in_its_profile_also_after_a_restart", a_cookie_stays_in_its_profile_also_after_a_restart),
@@ -799,6 +800,22 @@ fn a_card_and_a_code_are_never_told() {
     assert!(all.ends_with("You wrote (hidden) and (hidden) and (hidden)"), "{all}");
     let why = w.fails(page, "picture()");
     assert!(why.contains("There is no picture"), "{why}");
+}
+
+/// In four boxes, without a name, with a word that only stands beside the field, and in the frame of another site.
+#[cfg_attr(windows, test)]
+fn a_card_is_never_told_however_a_shop_builds_its_fields() {
+    let (_data, w) = world();
+    let page = w.open("/shops");
+    let all = w.does(
+        page,
+        r#"waitFor("ends in 5556"); press("Fill"); say(look({ all: true })); say(read()); say(readAll("input").join(" "));
+           press("Pay"); say(look({ all: true })); return read()"#,
+    );
+    for secret in ["5555", "919", "4242", "4000", "0566"] {
+        assert!(!all.contains(secret), "{secret}: {all}");
+    }
+    assert!(["Berlin", "ends in 4444", "ends in 5556"].iter().all(|it| all.contains(it)), "{all}");
 }
 
 /// Only while somebody watches, at most two in a second, small, and with no password in it, also of a field that shows it.
