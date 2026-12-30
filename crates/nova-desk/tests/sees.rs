@@ -2080,7 +2080,7 @@ fn an_opened_turn_is_told_by_its_chapters() {
         "2 pay.ts +42 -9",
         "1x Try it on a phone: 1 failed",
         "1 Run all tests: 14 passed",
-        "2 Ran the tests, built it",
+        "2 Ran the tests, 1 step stopped",
         "0 Done.",
     ];
     assert_eq!(told(&w), chapters);
@@ -4038,9 +4038,13 @@ fn what_streams_far_above_is_right_when_i_scroll_there() {
     let t = w.all[0].thread(space, "Long");
     w.all[0].add(t, Body::Words { text: "One".into(), done: false });
     for n in 0..9 {
+        // Of the newest turn all is asked for, however far up it begins.
+        if n == 6 {
+            w.all[0].add(t, Body::Ended(Ended::default()));
+        }
         w.all[0].add(t, Body::Words { text: format!("Line {n}"), done: true });
     }
-    w.all[0].page = 3;
+    w.all[0].page = 4;
     w.rest();
     w.app.desk.go(View::Thing(t));
     w.rest();
@@ -14075,6 +14079,7 @@ fn of_two_at_once_the_one_that_failed_stays_wrong() {
         w.0.rest();
     };
     let (one, two) = (w.add(runs(Tool::Agent, "Review the change")), w.add(runs(Tool::Agent, "Review the change")));
+    w.0.all[0].now += 1_000;
     ends(&mut w, &one, CallState::Failed);
     w.0.all[0].now += 1_000;
     ends(&mut w, &two, CallState::Done);
@@ -14197,7 +14202,9 @@ fn a_line_says_when_there_is_more_than_it_knows_of() {
     w.0.act();
     let last = |w: &Works| w.sees().into_iter().rfind(|it| it.contains("Read ")).unwrap();
     assert!(last(&w).contains("Read 150 files\"") && w.0.app.desk.around(w.1).older, "{:?}", w.sees());
-    more(&mut w, 4_000);
+    // Nobody looks at it meanwhile.
+    w.0.app = App::new(1, 1);
+    more(&mut w, 2_200);
     w.says("All is well.");
     shut(&mut w, Why::Done);
     later(&mut w);
@@ -14234,7 +14241,7 @@ fn what_was_stopped_or_still_runs_is_not_said_as_done() {
     went(&mut w, Tool::Run, "npm run build", CallState::CutOff, "");
     w.says("That is all.");
     let all = w.sees().concat();
-    assert!(all.contains("Ran the tests") && all.contains("1 step stopped"), "{all}");
+    assert!(all.contains("Ran the tests") && all.contains("2 steps stopped"), "{all}");
     assert!(!all.contains("2 times") && !all.contains("uilt it"), "{all}");
 }
 
@@ -14282,4 +14289,18 @@ fn what_ran_on_behind_and_fails_after_its_turn_is_red() {
     w.0.app.desk.stand(w.1, u64::MAX);
     w.0.act();
     assert_eq!((w.sees(), reds(&w.0, w.1)), (sees, red), "a window that opens later");
+}
+
+/// It helps no page, so it is not put away with one that was closed. It stood in no list at all.
+#[test]
+fn a_session_that_a_closed_page_began_is_in_the_list() {
+    let mut w = World::new(1);
+    let space = w.all[0].spaces()[0];
+    let (page, session) = (w.all[0].thread(space, "Fruit"), w.all[0].thread(space, "Pick some"));
+    w.all[0].change(page, |t| {
+        (t.kind, t.settled) = (Kind::Page { url: "https://fruit.invalid".into(), profile: Profile::Mine }, true);
+    });
+    w.all[0].change(session, |t| t.from = Some(page));
+    w.rest();
+    assert!(w.app.desk.threads().contains(&session), "{:?} {:?}", w.app.desk.threads(), w.app.desk.settled());
 }

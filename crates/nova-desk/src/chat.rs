@@ -2894,6 +2894,11 @@ mod tests {
                     all[all.len() - 1].clone()
                 };
                 chat.take(vec![one]);
+                // Its computer broke before it had written down the last of them, and says all of it anew.
+                if any(9) == 0 && all.len() > 3 {
+                    all.truncate(all.len() - 1 - any(2) as usize);
+                    chat.begin(all.clone());
+                }
                 let mut alone = Chat::new(ThingId(id(0)), false);
                 alone.begin(all.clone());
                 assert_eq!(chat.wrong, alone.wrong, "seed {seed}, step {rev}: {all:#?}");

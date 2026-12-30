@@ -77,21 +77,24 @@ fn what_failed_is_red_while_it_works_until_the_same_goes_well() {
     assert!((self::high(&mut s, ".told-now:not(.bye)", "part-24.ts") - high).abs() < 1.0, "nothing one reads moved");
 }
 
-/// Who opened the line and reads it goes on when the turn ends, also with the hand off it. What it did is put away once that is
-/// shut.
+/// Who opened the line and reads it goes on when the turn ends, also with the hand off it and back in the box. What it did is
+/// put away once that is shut.
 #[test]
 fn what_one_opened_and_reads_stays_open_when_the_turn_ends() {
     let (mut s, n) = works(9);
     s.press(".told-quiet");
+    s.press(".pane.on textarea");
     s.over_nothing();
     s.run(1200.0);
-    let read = |s: &Screen| s.all(".in-story").iter().filter(|it| s.window.ui.text_content(**it).contains("part-2.ts")).count();
+    let is = |s: &Screen, it| s.window.ui.text_content(it).contains("part-2.ts");
+    let read = |s: &Screen| s.all(".in-story").into_iter().filter(|it| is(s, *it)).count();
     assert_eq!(read(&s), 1, "{}", s.text());
     comes(&mut s, n, words("Now I know."));
     comes(&mut s, n + 1, Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
     s.run(2400.0);
     assert_eq!((read(&s), s.all(".took").len()), (1, 0), "{}", s.text());
     s.press(".told-quiet");
+    s.press(".pane.on textarea");
     s.over_nothing();
     s.run(2400.0);
     assert_eq!((s.all(".in-story").len(), s.all(".took").len()), (0, 1), "{}", s.text());
