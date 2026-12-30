@@ -3,7 +3,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use nova_model::files::{Files, names, words};
 
@@ -233,7 +233,7 @@ fn walk(roots: Vec<PathBuf>, mut it: Folders, mut tell: impl FnMut(Folders, bool
         if !root {
             let path = folder.to_string_lossy().into_owned();
             if repository {
-                changed.insert(path.clone(), folder.metadata().and_then(|m| m.modified()).ok());
+                changed.insert(path.clone(), worked(&folder));
             }
             found[usize::from(!repository)].push(path);
         }
@@ -249,6 +249,13 @@ fn walk(roots: Vec<PathBuf>, mut it: Folders, mut tell: impl FnMut(Folders, bool
     }
     found[0].sort_by_key(|path| std::cmp::Reverse(changed[path]));
     tell(so_far(&it, &found), true);
+}
+
+/// When somebody last did something in this repository. What is changed below its first level does not touch the folder itself,
+/// and what is staged and committed there touches these two.
+fn worked(folder: &Path) -> Option<SystemTime> {
+    let all = ["", ".git/index", ".git/logs/HEAD"].map(|it| folder.join(it));
+    all.iter().filter_map(|it| it.metadata().and_then(|it| it.modified()).ok()).max()
 }
 
 fn skips(name: &str, root: bool, own: bool) -> bool {
@@ -536,6 +543,32 @@ mod finder_tests {
         for quote in ['"', '\''] {
             assert_eq!(at(&format!("{quote}{}{quote}", path.display())), Some(path.clone()));
         }
+    }
+
+    #[test]
+    fn a_repository_is_as_recent_as_what_was_staged_or_committed_in_it() {
+        let disk = tempfile::tempdir().unwrap();
+        // Each is as new as it was made, and the first two were worked in since.
+        for name in ["staged", "committed", "copy", "newest"] {
+            std::fs::create_dir_all(disk.path().join(name)).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let later = |file: &str, minutes: u64| {
+            let file = disk.path().join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let it = std::fs::File::create(file).unwrap();
+            it.set_modified(SystemTime::now() + Duration::from_secs(60 * minutes)).unwrap();
+        };
+        later("staged/.git/index", 5);
+        later("committed/.git/logs/HEAD", 9);
+        // In a copy of a repository it is a file.
+        std::fs::write(disk.path().join("copy/.git"), "gitdir: elsewhere").unwrap();
+        std::fs::create_dir(disk.path().join("newest/.git")).unwrap();
+        let mut found = Folders::default();
+        walk(vec![disk.path().into()], Folders::default(), |it, _| found = it);
+        let all: Vec<_> = found.recent(8).map(|it| names(it).next().unwrap().to_owned()).collect();
+        assert_eq!(all[..2], ["committed", "staged"]);
+        assert_eq!(all.len(), 4, "{all:?}");
     }
 
     #[test]
