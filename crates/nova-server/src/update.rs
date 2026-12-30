@@ -41,6 +41,15 @@ fn other(nova: &Nova) -> Option<Id> {
         .filter(|id| nova.home.program(*id) != nova.me && std::fs::exists(nova.home.program(*id)).is_ok_and(|it| it))
 }
 
+/// One look. What it found is there for the next start, whatever becomes of this one.
+pub fn once(nova: &Nova) -> Said<Option<Version>> {
+    let found = looks(nova, &|_, _| ());
+    if let Ok(Some(version)) = found {
+        log::says(&format!("Nova {version} is here. It waits until no session works."));
+    }
+    found
+}
+
 /// Beside the engine, for as long as it runs: it says that this version is there, and later makes room for a newer one.
 pub fn watches(nova: &Nova) {
     let nova = nova.clone();
@@ -65,11 +74,8 @@ pub fn watches(nova: &Nova) {
             sleep(WAITS);
             if looked.elapsed() >= if first { FIRST } else { AGAIN } {
                 (looked, first) = (Instant::now(), false);
-                match looks(&nova, &|_, _| ()) {
-                    Ok(Some(version)) => {
-                        log::says(&format!("Nova {version} is here. It waits until no session works."))
-                    }
-                    Ok(None) => said.clear(),
+                match once(&nova) {
+                    Ok(_) => said.clear(),
                     // Once, and not each hour of a night without a line.
                     Err(why) if why != said => {
                         log::says(&why);

@@ -41,6 +41,11 @@ pub fn status(nova: &Nova) -> Said<ExitCode> {
     } else {
         println!("Nova {now} does not run. To start it: {} start", name(nova));
     }
+    if let Some(bad) = nova.home.is_bad() {
+        println!(
+            "Nova {bad} did not last here, so this is the one before. A version after that one is taken when it comes."
+        );
+    }
     let service = if service::is_there(nova) && !nova.stopped().exists() { "yes" } else { "no" };
     println!("\nStarts with this computer:  {service}");
     println!("Newer versions come:        {}", if nova.home.looks() { "by themselves" } else { "not" });

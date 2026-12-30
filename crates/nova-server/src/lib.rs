@@ -5,6 +5,7 @@
 //! there is one. Everything that a window does stays with the window: this one never answers a question.
 
 mod keys;
+mod lasts;
 mod log;
 mod off;
 mod pair;

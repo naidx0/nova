@@ -47,7 +47,7 @@ An agent needs its own program and its own sign-in on that computer, as it does 
 
 **Starting with the computer** needs systemd. `nova start` sets up a service of that user, without a password. Where that does not work, it says so.
 
-**A newer Nova** is taken only when it is signed with our key. It waits until no session works. When it does not run, the one before comes back.
+**A newer Nova** is taken only when it is signed with our key. It waits until no session works. When it does not run, or dies early three times, the one before comes back.
 
 **When the computer goes down in the middle of work**, the session says that it was cut off. A message that was not sent yet asks you before it goes, so nothing is done twice.
 

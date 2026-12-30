@@ -433,7 +433,7 @@ impl Home {
             let mut now = self.now()?;
             let Some(tried) = now.tried.filter(|_| now.now == Some(id)).map(by) else { return Ok(None) };
             if tried > TRIES {
-                self.back(now, id)?;
+                self.back(now, id, went_back)?;
                 return Ok(None);
             }
             now.tried = Some(tried);
@@ -467,12 +467,22 @@ impl Home {
         }
     }
 
-    fn back(&self, mut now: Now, id: Id) -> io::Result<()> {
+    /// This one was there and did not last, so the one before it counts again. False when there is none, or another one counts.
+    pub fn gives_up(&self, id: Id, words: fn(Version, Version) -> String) -> io::Result<bool> {
+        let _lock = self.lock("lock")?;
+        let now = self.now()?;
+        if now.now != Some(id) || now.before.is_none() {
+            return Ok(false);
+        }
+        self.back(now, id, words).map(|()| true)
+    }
+
+    fn back(&self, mut now: Now, id: Id, words: fn(Version, Version) -> String) -> io::Result<()> {
         now.now = now.before.take().or(now.now);
         now.tried = None;
         now.bad = Some(id);
         if let Some(back) = now.now {
-            self.say(&went_back(id.version, back.version))?;
+            self.say(&words(id.version, back.version))?;
         }
         self.write(&now)
     }

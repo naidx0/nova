@@ -68,20 +68,26 @@ fn a_version_that_lasted_stays_whatever_ends_it_later() {
     }
     until("that it lasted", || std::fs::read_to_string(it.data().join("begins")).is_ok_and(|it| it.contains("lasted")));
     it.env[0].1 = "3600000".into();
+    let mut all = vec![];
     for _ in 0..5 {
         until("it runs", || it.nova("status").0 == 0);
         let at = it.at.path().join("Programs/Nova").display().to_string();
         Command::new("pkill").args(["-9", "-f", &format!("{at}.* serve")]).status().unwrap();
         until("its end", || it.nova("status").0 == 3);
-        it.runs(&it.door(), "serve").stdout(Stdio::null()).spawn().unwrap();
+        all.push(it.runs(&it.door(), "serve").spawn().unwrap());
     }
     until("it runs", || it.nova("status").0 == 0);
     assert!(it.well("status").contains("Nova 0.2 runs."));
+    it.well("stop");
+    for mut it in all {
+        it.wait().unwrap();
+    }
 }
 
-/// The first one ever has nobody before it. What mends it is looked for at once, and not after a minute that it never has.
+/// The first one ever has nobody before it. What mends it is looked for before the engine begins, and not after a minute that
+/// it never has.
 #[test]
-fn a_version_that_dies_early_looks_at_once_for_the_one_that_mends_it() {
+fn a_version_that_dies_early_looks_for_the_one_that_mends_it() {
     let it = Try::new();
     let web = it.at.path().join("web");
     std::fs::create_dir(&web).unwrap();
@@ -120,19 +126,15 @@ fn a_version_that_dies_early_looks_at_once_for_the_one_that_mends_it() {
     let mut mended = false;
     for _ in 0..8 {
         let mut serve = it.runs(&it.door(), "serve").spawn().unwrap();
-        until("its end, or the one that mends it", || {
-            it.nova("status").1.contains("Nova 0.2 runs.")
-                || it.nova("status").0 == 3 && {
-                    sleep(Duration::from_secs(2));
-                    it.nova("status").0 == 3
-                }
-        });
-        mended = it.nova("status").1.contains("Nova 0.2 runs.");
+        let end = Instant::now() + Duration::from_secs(60);
+        while !mended && serve.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < end, "{}", it.log());
+            sleep(Duration::from_millis(50));
+            mended = it.nova("status").1.contains("Nova 0.2 runs.");
+        }
         if mended {
             it.well("stop");
-        }
-        serve.wait().unwrap();
-        if mended {
+            serve.wait().unwrap();
             break;
         }
     }

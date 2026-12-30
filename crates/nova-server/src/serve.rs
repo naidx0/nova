@@ -5,9 +5,10 @@
 //! 1. A newer Nova that waits counts from now on. One that never ran is tried: it is started below this one, which goes
 //!    back to the version before when it does not answer in time, and which waits for its end when it does.
 //! 2. When another version counts, this program becomes that one. So the service manager always sees the same one.
-//! 3. When this is the one, the engine runs here. It ends when it is stopped, or makes room for a newer Nova: then 1.
+//! 3. When this is the one, the engine runs here. One that is new and dies early again and again makes room for the one
+//!    before, see `lasts`. It ends when it is stopped, or makes room for a newer Nova: then 1.
 
-use crate::{Nova, Said, keys, log, talk, update};
+use crate::{Nova, Said, keys, lasts, log, talk, update};
 use nova_setup::{Counts, Fault, Trial};
 use std::{
     fs,
@@ -32,6 +33,7 @@ pub fn serve(nova: &Nova, under: bool) -> Said<ExitCode> {
     if nova.stopped().exists() {
         return Ok(ExitCode::SUCCESS);
     }
+    lasts::looks_back(nova)?;
     let trial = Trial::of(&nova.me);
     match trial.and_then(|it| it.fault) {
         Some(Fault::Ends) => return Ok(ExitCode::FAILURE),
@@ -40,7 +42,7 @@ pub fn serve(nova: &Nova, under: bool) -> Said<ExitCode> {
     }
     // What was cut off when somebody took it off with the work.
     nova.home.rest_goes(|_| Ok(())).map_err(wrong)?;
-    hears_the_system(nova.data());
+    hears_the_system(nova);
     // After a start of the computer nobody may have opened it yet. No other computer could reach this one without the keys.
     if !under && keys::shut(nova)? {
         log::says("The key store of this computer is shut. Nova waits until somebody opens it.");
@@ -84,11 +86,15 @@ fn becomes(program: &Path) -> String {
 /// The engine itself, until it leaves.
 fn engine(nova: &Nova, under: bool) -> Said<ExitCode> {
     log::says(&format!("Nova {} begins.", nova.version));
+    lasts::begins(nova);
     let args = [vec![nova.data().display().to_string()], pretends()].concat();
     let done = nova_host::program_with_door(args.into_iter(), |folder, _| {
         update::watches(nova);
         Some(nova_road::host_relayed(folder, relays()))
     });
+    if done == ExitCode::SUCCESS {
+        lasts::ends_well(nova);
+    }
     if ENDS.load(Ordering::Relaxed) || nova.stopped().exists() {
         log::says("Nova was stopped.");
         return Ok(ExitCode::SUCCESS);
@@ -100,8 +106,8 @@ fn engine(nova: &Nova, under: bool) -> Said<ExitCode> {
 }
 
 /// The service manager, a computer that shuts down and Ctrl C end it as the person does: what streams is written down.
-fn hears_the_system(folder: &Path) {
-    let folder = folder.to_owned();
+fn hears_the_system(nova: &Nova) {
+    let (nova, folder) = (nova.clone(), nova.data().to_owned());
     thread::spawn(move || {
         let _ = talk::run(async {
             let (Ok(mut term), Ok(mut int)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) else {
@@ -116,6 +122,7 @@ fn hears_the_system(folder: &Path) {
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
+            lasts::ends_well(&nova);
             std::process::exit(0);
         });
     });
