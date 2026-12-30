@@ -644,7 +644,6 @@ impl Doc for Window {
             self.ui.set_reduced_motion((self.less)(true));
         }
         self.rate.set(&mut self.ui);
-        self.nova.flow.every = crate::pace::afar(&self.ui).then(|| crate::pace::step_afar() / 1000.0);
         self.drawing = true;
         self.nova.clock = self.ui.now / 1000.0;
         let desk = &self.nova.desk;

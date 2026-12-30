@@ -210,10 +210,10 @@ fn seen_from_another_computer_an_answer_is_a_few_whole_pictures() {
         }
         assert!(s.all(".comes").is_empty(), "a word fades in");
     });
-    // Fifteen, and those of the caret and the clocks.
+    // Thirty, and those of the signs, the caret and the clocks. It was 5,000 squares a second.
     let (pictures, squares) = each(&sent, 6);
-    assert!((9.0..=19.0).contains(&pictures), "{pictures} pictures a second while words come");
-    assert!(squares < 60.0, "{squares} squares in each");
+    assert!((15.0..=41.0).contains(&pictures), "{pictures} pictures a second while words come");
+    assert!(pictures * squares < 700.0, "{squares} squares in each");
     assert!(came.len() >= 6 * 10 && most <= 150.0, "{} steps, {most} ms between two at the most", came.len());
     // The end of the talk is there in each of them, and nothing is on its way to it.
     let scroll = s.one(".talk-scroll");

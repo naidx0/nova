@@ -158,8 +158,6 @@ pub struct Flow {
     left: f64,
     /// So long the computer stood still. Whatever waits here waits by a clock without it.
     stood: f64,
-    /// Seconds between two steps, where they are not `STEP`.
-    pub every: Option<f64>,
     /// Only where somebody wants to know.
     pub ways: Option<Ways>,
 }
@@ -285,7 +283,7 @@ impl Flow {
         }
         if self.lines.is_empty() {
             // The first word after a silence need not wait for a step that began in it.
-            self.left = self.left.max(clock - self.every());
+            self.left = self.left.max(clock - STEP);
         }
         // What the computer stands still before a picture is no pause of the agent.
         let heard = clock.min(self.left + CATCHES);
@@ -321,10 +319,6 @@ impl Flow {
             }
             None => line.all.push_back(Next::Words { item, at, text, came: clock }),
         }
-    }
-
-    fn every(&self) -> f64 {
-        self.every.unwrap_or(STEP)
     }
 
     /// How this thread sends, as far as that is known.
@@ -365,7 +359,7 @@ impl Flow {
     /// each word would cost one of its own.
     pub fn next(&self) -> Option<f64> {
         let left = self.left + self.stood;
-        (!self.lines.is_empty()).then_some((left / self.every() + 0.5).ceil() * self.every())
+        (!self.lines.is_empty()).then_some((left / STEP + 0.5).ceil() * STEP)
     }
 
     /// When a window that wakes so much later than it is asked has to be asked, so that it wakes for the very picture in which
@@ -401,11 +395,8 @@ impl Flow {
         let since = clock - self.left;
         self.left = clock;
         let mut all = vec![];
-        let coarse = self.every() > STEP;
         self.lines.retain_mut(|line| {
             let mut now = vec![];
-            // Where the steps are far apart already, none is left out.
-            line.passed |= coarse;
             line.step(clock, since, &mut now);
             all.extend(now.into_iter().map(|down| (line.road.clone(), down)));
             !line.all.is_empty()

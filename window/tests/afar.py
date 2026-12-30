@@ -31,7 +31,7 @@ def works(room):
     exes = sorted(room.glob("*/Nova.exe"))
     for n, exe in enumerate(exes):
         name, at = exe.parent.name.split("-", 1)[1], exe.parent
-        env = {"NOVA_AFAR": name.partition("-")[2], "LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "STENCIL_LOG_DIR": str(at / "logs")}
+        env = {"LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "STENCIL_LOG_DIR": str(at / "logs")}
         for it in ("local", "unseen"): (at / it).mkdir()
         win = hidden.Window([str(exe), "--control", str(7411 + n), "--data", str(at / "data"), "--pretend"], at / "log.txt", env).find()
         time.sleep(4)
@@ -196,7 +196,7 @@ def main(exes):
     room = pathlib.Path(os.environ["RUNNER_TEMP"]) / "afar"
     (room / "out").mkdir(parents=True)
     # The one before goes first, and then this one.
-    for n, (exe, name) in enumerate([*((it, "before") for it in exes[1:]), (exes[0], "this-30"), (exes[0], "this-15")]):
+    for n, (exe, name) in enumerate([*((it, "before") for it in exes[1:]), (exes[0], "this")]):
         (room / f"{n}-{name}").mkdir()
         shutil.copy(exe, room / f"{n}-{name}" / "Nova.exe")
     does(MSYS / "usr/bin/bash.exe", "-lc", "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-freerdp", timeout=900)

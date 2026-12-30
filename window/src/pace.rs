@@ -33,23 +33,12 @@ struct Rests;
 struct Apart(f64);
 
 /// Somebody looks at this window from another computer. Each picture is packed and sent there, and what does not fit the line
-/// comes late and in a heap. So nothing fades or glides, no light runs, and words and signs go in a few whole steps.
+/// comes late and in a heap. So nothing fades or glides, no light runs, words are whole when they come, and signs go in
+/// a few steps. Words keep their 30 steps a second: in a real session they came as evenly as 15, and cost the same.
 struct Afar;
 
-/// Milliseconds between two steps of words that come, seen from another computer. Remote Desktop sends 30 pictures a second at
-/// the most, and one with new words in it has to be through before the next.
-pub const AFAR: f64 = 1000.0 / 15.0;
-/// And between two pictures of a sign.
+/// Milliseconds between two pictures of a sign seen from there.
 const SIGNS_AFAR: f64 = 2000.0 / 15.0;
-
-/// See `AFAR`. `NOVA_AFAR=<steps a second>` for the trial over Remote Desktop (`window/tests/afar.py`).
-pub fn step_afar() -> f64 {
-    #[cfg(feature = "measure")]
-    if let Some(many) = std::env::var("NOVA_AFAR").ok().and_then(|it| it.parse::<f64>().ok()) {
-        return 1000.0 / many;
-    }
-    AFAR
-}
 
 pub fn afar(doc: &Document) -> bool {
     doc.state::<Afar>(doc.root()).is_some()
