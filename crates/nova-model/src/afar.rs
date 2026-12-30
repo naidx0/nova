@@ -40,6 +40,9 @@ pub enum Helps {
     Look {
         #[serde(default)]
         repo: Option<Repo>,
+        /// Also how it stands, which takes a moment to measure.
+        #[serde(default)]
+        stands: bool,
     },
     /// The branch of a repository comes in pieces, each as `Piece`, so many bytes in all.
     Bring { repo: Repo, size: u64 },
@@ -70,7 +73,8 @@ pub struct There {
     pub host: Host,
     #[serde(default)]
     pub nick: Option<String>,
-    /// How it stands, for an agent, on one line.
+    /// How it stands, for an agent, on one line. Empty: nobody asked.
+    #[serde(default)]
     pub says: String,
     /// The branch that lies there of the repository that was asked for. Nothing: it is not there. An empty one: no branch.
     #[serde(default)]
@@ -199,8 +203,6 @@ pub struct FarNews {
     pub came: Vec<FarCame>,
     pub said: Vec<Says>,
     pub steps: Vec<FarStep>,
-    /// How many that work for one of these are at work, where that changed.
-    pub helpers: Vec<(ThingId, u32)>,
     pub nick: Option<String>,
     pub rev: Option<Rev>,
 }

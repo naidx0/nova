@@ -17,12 +17,15 @@ use crate::{
 use nova_model::{
     Body, Copying, How, Item, ItemId, Kind, Mark, NoCode, Pick, PlanId, Row, RunId, Said, Sent, StepId, Thing, ThingId,
     Want, What as Doing, Who, Why, Work, called,
-    plans::{By, DoPlan, Holds, Plan, STEPS, Set, State, Step, TITLE, Then as Next, WORDS, What},
+    plans::{By, DoPlan, Elsewhere, Holds, Plan, STEPS, Set, State, Step, TITLE, Then as Next, WORDS, What},
     tools::{PlanState, WantStep, is, short},
 };
 use nova_store::{Chain, Keep, News, Result, Write};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use uuid::Uuid;
 
 /// Under these names the store keeps what no window sees: what lies behind a step that has begun, and which step a
@@ -41,6 +44,8 @@ pub const STANDS: &str = "How the plan of this session stands now:";
 /// What few need stands here and not in the list of tools, which is read at each step.
 const CHANGES: &str = "To change it, give change: true and only those steps: step (its id) with what is new or with drop: true, \
                        or a new one with after (an id). A step can have a folder, and copy: true for its own copy of the project.";
+/// What Nova says to one that stopped and does not say why.
+pub const WHY: &str = "Say in one sentence why it stopped.";
 const BY_YOU: &str = "You stopped it.";
 const BEGUN: &str = "This plan has started, so it is not written anew. Give only the steps that change, with change: true. \
                      The person sees each beside the step and takes it or leaves it. When the person wants all of it gone, give \
@@ -351,6 +356,9 @@ pub fn stirs(news: &News) -> Vec<ThingId> {
     news.rows.iter().filter_map(of).chain(changed).collect()
 }
 
+/// The computers that the steps name. Nothing: that is this one.
+type Places = HashMap<String, Option<Elsewhere>>;
+
 impl Host {
     /// After a write, under its lock. What cannot be written now is found again at the next change or start.
     pub fn plans(self: &Arc<Self>, core: &mut Core, stirred: &[ThingId]) {
@@ -379,10 +387,19 @@ impl Host {
     }
 
     /// An agent writes a plan, changes one, says how its own step went, or reads.
-    pub fn plan(self: &Arc<Self>, thing: ThingId, call: Uuid, want: Want) -> Result<String> {
+    pub async fn plan(self: &Arc<Self>, thing: ThingId, call: Uuid, want: Want) -> Result<String> {
+        let mut places = Places::new();
+        if let Want::Plan { steps, .. } = &want {
+            for name in steps.iter().filter_map(|it| it.computer.as_deref()) {
+                if !places.contains_key(name) {
+                    let there = if name.trim().is_empty() { None } else { self.names_computer(name).await? };
+                    places.insert(name.into(), there);
+                }
+            }
+        }
         self.write(Keep::Disk, |w| {
             let me = self.me(w, thing)?;
-            wants(w, self, &me, call, want)
+            wants(w, (self, &places), &me, call, want)
         })
     }
 }
@@ -980,7 +997,7 @@ fn all(it: &Plan) -> String {
     lines.join("\n")
 }
 
-fn wants(w: &mut Write, host: &Host, me: &Me, call: Uuid, want: Want) -> Result<String> {
+fn wants(w: &mut Write, (host, places): (&Host, &Places), me: &Me, call: Uuid, want: Want) -> Result<String> {
     let Want::Plan { title, why, steps, change, project, state, came } = want else {
         return refuse(NoCode::Invalid, "This is not a plan.");
     };
@@ -1024,13 +1041,13 @@ fn wants(w: &mut Write, host: &Host, me: &Me, call: Uuid, want: Want) -> Result<
     }
     let kept = if change {
         for (at, one) in steps.into_iter().enumerate() {
-            changes(host, me, &mut it, one, StepId(Uuid::new_v5(&call, &at.to_le_bytes())), proposes)?;
+            changes((host, places), me, &mut it, one, StepId(Uuid::new_v5(&call, &at.to_le_bytes())), proposes)?;
         }
         vec![]
     } else if steps.is_empty() {
         vec![]
     } else {
-        writes(host, me, &mut it, steps, call)?
+        writes((host, places), me, &mut it, steps, call)?
     };
     if it.steps.len() > STEPS {
         return refuse(NoCode::Invalid, "A plan has sixty steps at most. Put small ones together.");
@@ -1088,11 +1105,10 @@ fn removes(w: &mut Write, me: &Me, call: Uuid) -> Result<String> {
 /// How the step went that this very thread does.
 fn own(w: &mut Write, me: &Me, call: Uuid, state: Option<PlanState>, came: Option<String>) -> Result<String> {
     let thing = me.thing.id;
-    if let Some(came) =
-        came.as_ref().map(|came| words::line(came)).or((state != Some(PlanState::Stopped)).then(|| "Done".into()))
-        && tools::afar::step_went(w, me, call, state != Some(PlanState::Stopped), &came)?
-    {
-        return Ok("The person sees this beside the step when your turn ends.".into());
+    let is_done = state != Some(PlanState::Stopped);
+    let came = came.map(|came| words::line(&came)).or(is_done.then(|| "Done".into()));
+    if let Some(said) = tools::afar::step_went(w, me, call, is_done, came.as_deref())? {
+        return Ok(said);
     }
     let Some((mut it, step, behind)) = does(w, thing)?.filter(|(_, step, _)| step.state != State::Done) else {
         return refuse(NoCode::Invalid, "You do no step of a plan now. With title and steps you write one.");
@@ -1100,9 +1116,8 @@ fn own(w: &mut Write, me: &Me, call: Uuid, state: Option<PlanState>, came: Optio
     if behind.previous.is_some() {
         return refuse(NoCode::Late, "The person changed this step. Wait for the new words before reporting on it.");
     }
-    let is_done = state != Some(PlanState::Stopped);
-    let Some(came) = came.map(|came| words::line(&came)).or(is_done.then(|| "Done".into())) else {
-        return refuse(NoCode::Invalid, "Say in one sentence why it stopped.");
+    let Some(came) = came else {
+        return refuse(NoCode::Invalid, WHY);
     };
     tools::did_as(w, me, ItemId(call), Doing::Plan, Some(it.thing), &came)?;
     if step.at_work() {
@@ -1133,7 +1148,7 @@ fn find(steps: &[Step], name: &str) -> Result<usize> {
 }
 
 /// What a step is told to be beside its words. None of it is said: it stays.
-fn fields(host: &Host, me: &Me, step: &mut Step, one: &WantStep) -> Result<()> {
+fn fields((host, places): (&Host, &Places), me: &Me, step: &mut Step, one: &WantStep) -> Result<()> {
     if let Some(folder) = &one.folder {
         if folder.len() > TITLE {
             return refuse(NoCode::Invalid, "This folder has too long a name.");
@@ -1141,15 +1156,23 @@ fn fields(host: &Host, me: &Me, step: &mut Step, one: &WantStep) -> Result<()> {
         step.folder = plain(folder);
     }
     step.copy = one.copy.unwrap_or(step.copy);
+    if let Some(name) = &one.computer {
+        step.on = places.get(name).cloned().flatten();
+        if step.on.is_some() && step.by == By::Here {
+            step.by = By::Helper(None);
+        }
+    }
     let (agent, model, effort) = (given(one.agent.clone()), given(one.model.clone()), given(one.effort.clone()));
     let usual = if let Kind::Thread { pick: Some(pick) } = &me.thing.kind { Some(pick.agent.clone()) } else { None };
     if agent.is_some() || model.is_some() || effort.is_some() {
         let named = agent.is_some();
         let Some(agent) = agent.or(usual) else { return refuse(NoCode::Invalid, "Say which agent.") };
-        if !host.has(&agent) {
-            return refuse(NoCode::Invalid, format!("There is no agent {} here.", plain(&agent)));
+        let pick = Pick { agent, model, effort };
+        // Which agents another computer has it says itself when the step begins there.
+        if step.on.is_none() && !host.has(&pick.agent) {
+            return refuse(NoCode::Invalid, format!("There is no agent {} here.", plain(&pick.agent)));
         }
-        step.by = By::Helper(Some(host.meant(Pick { agent, model, effort }, named)?));
+        step.by = By::Helper(Some(if step.on.is_none() { host.meant(pick, named)? } else { pick }));
     } else if let Some(helper) = one.helper {
         match (&step.by, helper) {
             (By::Helper(_), true) => {}
@@ -1171,7 +1194,13 @@ fn text(words: Option<&String>, most: usize) -> Result<Option<String>> {
 }
 
 /// The whole list anew, before it is started. Gives the words of those that the person wrote and that are not in it.
-fn writes(host: &Host, me: &Me, it: &mut Plan, all: Vec<WantStep>, call: Uuid) -> Result<Vec<String>> {
+fn writes(
+    (host, places): (&Host, &Places),
+    me: &Me,
+    it: &mut Plan,
+    all: Vec<WantStep>,
+    call: Uuid,
+) -> Result<Vec<String>> {
     let mut old = std::mem::take(&mut it.steps);
     let was = old.clone();
     for (at, one) in all.iter().enumerate() {
@@ -1198,7 +1227,7 @@ fn writes(host: &Host, me: &Me, it: &mut Plan, all: Vec<WantStep>, call: Uuid) -
         if step.by == By::Here && me.nova && one.helper.is_none() {
             step.by = By::Helper(None);
         }
-        fields(host, me, &mut step, one)?;
+        fields((host, places), me, &mut step, one)?;
         it.steps.push(step);
     }
     // What the person wrote stays, where it stood.
@@ -1224,7 +1253,14 @@ fn writes(host: &Host, me: &Me, it: &mut Plan, all: Vec<WantStep>, call: Uuid) -
 }
 
 /// One step of a plan that is there. `proposes`: it was started, so this only stands beside it.
-fn changes(host: &Host, me: &Me, it: &mut Plan, one: WantStep, new: StepId, proposes: bool) -> Result<()> {
+fn changes(
+    (host, places): (&Host, &Places),
+    me: &Me,
+    it: &mut Plan,
+    one: WantStep,
+    new: StepId,
+    proposes: bool,
+) -> Result<()> {
     let from = me.thing.id;
     let (words, done) = (text(one.words.as_ref(), WORDS)?, text(one.done.as_ref(), WORDS)?);
     let needs = match &one.needs {
@@ -1240,7 +1276,7 @@ fn changes(host: &Host, me: &Me, it: &mut Plan, one: WantStep, new: StepId, prop
         if me.nova {
             step.by = By::Helper(None);
         }
-        fields(host, me, &mut step, &one)?;
+        fields((host, places), me, &mut step, &one)?;
         if proposes {
             step.propose(from, What::New);
         }
@@ -1278,5 +1314,5 @@ fn changes(host: &Host, me: &Me, it: &mut Plan, one: WantStep, new: StepId, prop
         step.done_when = done.unwrap_or_else(|| step.done_when.clone());
     }
     step.needs = needs.or(step.needs.take());
-    fields(host, me, &mut it.steps[at], &one)
+    fields((host, places), me, &mut it.steps[at], &one)
 }

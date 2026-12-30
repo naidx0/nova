@@ -802,7 +802,7 @@ impl Host {
                     Err(e) => Err(e),
                 }
             }
-            Want::Plan { .. } => self.plan(thing, it.id, it.want).map(only),
+            Want::Plan { .. } => self.plan(thing, it.id, it.want).await.map(only),
             Want::Goal { .. } => self.goal(thing, ItemId(it.id), it.want).await.map(only),
             Want::Open { what, read, asked, .. } => {
                 self.leads((thing, &proof, it.id), what, [read, asked, reads]).await.map(only)

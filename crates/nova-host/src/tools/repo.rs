@@ -111,7 +111,9 @@ pub fn packs(folder: &Path, repo: &Repo, into: &Bundle) -> Result<bool> {
 
 /// What came lies in a folder of its own from now on. Gives where.
 pub fn unpacks(home: &Path, repo: &Repo, from: &Bundle) -> Result<PathBuf> {
-    let no = || refuse(NoCode::Invalid, "This branch cannot be brought here.");
+    fn no<T>() -> Result<T> {
+        refuse(NoCode::Invalid, "This branch cannot be brought there.")
+    }
     let Some(branch) = &repo.branch else { return no() };
     let Some(git) = git(home) else { return refuse(NoCode::Failed, "There is no git on that computer.") };
     // Nothing that another computer says is an option of git here.
@@ -133,18 +135,26 @@ pub fn unpacks(home: &Path, repo: &Repo, from: &Bundle) -> Result<PathBuf> {
     else {
         return no();
     };
-    let (bundle, to) = (from.0.to_string_lossy(), folder.to_string_lossy());
-    let done = git.run(&["clone", "-q", "-b", branch, "--", &bundle, &to], b"").and_then(|_| {
+    let done = (|| {
+        std::fs::create_dir_all(&folder)?;
         let there = Program::new(nova_changes::find("git").unwrap_or_default(), &folder);
-        if repo.address.is_empty() {
-            there.run(&["remote", "remove", "origin"], b"")
-        } else {
-            there.run(&["remote", "set-url", "origin", &repo.address], b"")
+        there.run(&["init", "-q"], b"")?;
+        // Without a clone: Nova lets git open no address that is a file.
+        let heads = there.word(&["bundle", "unbundle", &from.0.to_string_lossy()])?;
+        let whole = format!("refs/heads/{branch}");
+        let head = heads.lines().filter_map(|it| it.split_once(' ')).find(|it| it.1 == whole);
+        let Some((commit, _)) = head else { return no() };
+        there.run(&["update-ref", &whole, commit], b"")?;
+        there.run(&["symbolic-ref", "HEAD", &whole], b"")?;
+        there.run(&["reset", "-q", "--hard"], b"")?;
+        if !repo.address.is_empty() {
+            there.run(&["remote", "add", "origin", &repo.address], b"")?;
         }
-    });
+        Ok(())
+    })();
     if let Err(e) = done {
         let _ = std::fs::remove_dir_all(&folder);
-        return Err(e.into());
+        return Err(e);
     }
     Ok(folder)
 }
