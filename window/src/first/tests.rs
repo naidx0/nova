@@ -116,7 +116,7 @@ fn one_press_brings_the_agent_and_its_sign_in_and_then_the_box_is_there() {
     assert_eq!(s.window.ui.focused(), Some(field), "one can say what to do");
     assert_eq!(s.says(".now-ready"), "Codex is ready");
     assert_eq!(s.rect(s.one(".now-ready"))[1], line);
-    assert!(s.all("#adds-plan").is_empty(), "there is no second plan for it");
+    assert_eq!(s.all("#adds-plan").len(), 1, "one can have another one, in OMP or beside it");
     assert!(s.rect(s.one(".now-ready"))[1] < s.rect(s.one(".box"))[1]);
     s.say("say One");
     s.until("an answer", |s| s.says(".answer").contains("One"));
@@ -223,7 +223,7 @@ fn novas_own_talk_says_that_nobody_can_answer_yet() {
             s.press(".cannot-press");
             s.run(300.0);
             let menu = s.each(".pop:not(.closing) .mi");
-            assert_eq!(menu, [&USES[1..7], &["Something else"]].concat());
+            assert_eq!(menu, [&USES[1..7], &["Something else", "The maker's own program"]].concat());
             let grok = s.all(".pop:not(.closing) .mi")[2];
             s.press_with(grok, stencil_ui::PointerButton::Primary);
             s.until("its sign-in", |s| typed(s).contains("echo Welcome xai-oauth"));
@@ -367,6 +367,30 @@ fn the_next_plan_of_omp_is_under_the_box_until_the_first_session() {
     s.press("#new-tab");
     s.run(300.0);
     assert!(!s.all(".kinds").is_empty() && s.all("#adds-plan").is_empty(), "one knows the way by now");
+}
+
+/// Whoever had Codex already saw nothing of OMP on the first tab, and whoever took OMP no way to a maker's own program.
+#[test]
+fn the_first_tab_leads_from_codex_to_omp_and_from_omp_to_codex() {
+    let not_here = |name: &str, label: &str| json!({"name": name, "label": label, "version": null});
+    let gpt = &["openai-codex/gpt-6.2-sol"];
+    for (here, other, ready, offered) in [
+        (codex(true), not_here("omp", "OMP"), "Codex is ready", "takes all your plans"),
+        (omp(Some("19.9.0"), gpt), not_here("codex", "Codex"), "OMP is ready", "goes with a ChatGPT plan"),
+    ] {
+        let mut s = Screen::with(|data| {
+            std::fs::write(data.join("absent"), "").unwrap();
+            agents(data, &json!([here[0], other]));
+        });
+        s.until("who can answer", |s| s.says(".now-ready") == ready);
+        s.press("#adds-plan");
+        if ready == "OMP is ready" {
+            s.run(300.0);
+            s.choose("The maker's own program");
+        }
+        s.until("the other one can be had", |s| s.each("[id^=\"program-\"]").iter().any(|it| it.contains(offered)));
+        assert!(s.each("[data-does=\"does\"]").iter().any(|it| it == "Install"), "{}", s.says(".plugs"));
+    }
 }
 
 /// Its installer may be done before anybody said it. Then nothing is typed and nothing went wrong.

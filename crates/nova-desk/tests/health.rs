@@ -1186,6 +1186,25 @@ fn omp_says_which_plans_it_uses_and_each_list_of_it_offers_one_more() {
     }
 }
 
+/// Whoever had Claude Code already saw nothing of OMP on the first page. One can have another plan there, whatever answers.
+#[test]
+fn whoever_begins_can_have_another_plan_whatever_answers() {
+    let mut w = World::new();
+    w.app = App::here(1, 1);
+    let mut more = |of: AgentInfo| {
+        w.all[0].agents = vec![of];
+        w.app.die();
+        w.rest();
+        let t = w.app.desk.new_tab(Strip::Agent);
+        w.app.desk.takes_more(t)
+    };
+    let one = |name: &str, signed_in| AgentInfo { name: name.into(), label: name.into(), ..info(signed_in) };
+    assert_eq!(more(one("claude", true)).as_deref(), Some("claude"));
+    assert_eq!(more(omp(&["openai-codex/gpt-6.2-sol"])).as_deref(), Some("omp"));
+    assert_eq!(more(one("claude", false)), None, "its sign-in comes first");
+    assert_eq!(more(one("mine", true)), None, "Nova knows no plan of it");
+}
+
 /// `omp login` alone shows 108 rows in a terminal. What one chose before it was here is kept, and its installer comes first.
 #[test]
 fn what_omp_is_to_use_can_be_said_before_it_is_here() {

@@ -593,15 +593,24 @@ pub fn offers(nova: &mut Nova, agent: &str, under: Under) {
         n.shut_over();
         go(n, &command);
     });
-    nova.menu(under, "What it uses", in_groups([known::USES.iter().map(line).collect(), vec![Some(more)]]));
+    let own = item(Icon::Plug, "The maker's own program", |n| {
+        n.shut_over();
+        control::connected::all_agents(n);
+    });
+    nova.menu(under, "What it uses", in_groups([known::USES.iter().map(line).collect(), vec![Some(more), Some(own)]]));
 }
 
-/// Under the box, before the first session: this one can answer, and has perhaps one of one's plans.
+/// Under the box, before the first session: this one can answer. One can have another plan too, in OMP or in the program of
+/// its maker.
 pub fn adds(doc: &mut Document, at: NodeId, agent: String) -> NodeId {
     const ADDS: &str = "adds-plan";
+    let menu = known::takes_others(&agent);
     ui!(retain doc, at =>
         <div class="bring-first">
-            <button id={ADDS} class="act bare need-quiet" aria-haspopup="menu" on:click={press(move |n| offers(n, &agent, Under::Node(ADDS.into())))}><i:plus/>"Add a plan"</button>
+            <button id={ADDS} class="act bare need-quiet" aria-haspopup={menu.then_some("menu")} on:click={press(move |n| match menu {
+                true => offers(n, &agent, Under::Node(ADDS.into())),
+                false => control::connected::all_agents(n),
+            })}><i:plus/>"Add a plan"</button>
         </div>
     )
 }

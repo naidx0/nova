@@ -487,11 +487,11 @@ impl Desk {
         Some((format!("{} {has}, {} is there", it.label, it.newer), Some(it.name.clone())))
     }
 
-    /// Before the first thread: the one that will answer takes the plans of others, so that one can give it the next one.
+    /// Before the first thread: who will answer, beside which one can have another plan, in OMP or in its maker's program.
     pub fn takes_more(&self, thing: ThingId) -> Option<String> {
         let agent = self.pick_of(thing).filter(|_| self.is_new() && self.at_hand(thing))?.agent;
         let can = self.agents(thing)?.iter().any(|it| it.name == agent && answers(it));
-        (can && takes_others(&agent)).then_some(agent)
+        (can && known(&agent).is_some()).then_some(agent)
     }
 
     /// Before the first thread: who can answer, as the person lets agents work. Once one has worked here, one knows.
