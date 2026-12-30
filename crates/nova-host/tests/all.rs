@@ -19,6 +19,7 @@ mod decisions;
 mod decisions_storm;
 mod delete;
 mod disk;
+mod door;
 mod drafts;
 mod errands;
 mod goals;
