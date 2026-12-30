@@ -3333,11 +3333,11 @@ fn a_drawing_stays_when_its_file_cannot_be_read_any_more() {
         let (thing, file) = (here(&s), work.join("Drawing.canvas.stx"));
         draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
         holds(&mut s, &file, 1);
-        // Nova looks at the file twice before it reads it, and only one that it has seen can be gone.
-        lives(&mut s, 1_500);
         // Else the disk may refuse the last of it first, and that is said before this.
         let way = s.window.nova.see::<super::Way>().clone();
         s.until("it is there for good", |_| way.fast().1 == 0);
+        // Nova looks at the file twice before it reads it, and only one that it has seen can be gone.
+        s.until("it is seen", |s| crate::files::is_seen(&s.window.nova, thing, &file));
         let gone = if folder { Gone::folder(&mut s, thing, &work) } else { Gone::file(&file) };
         let stands = |s: &Screen| by_name(&s.window.ui, thing).is_some();
         let says = |s: &Screen| s.window.nova.note().unwrap_or_default().to_owned();

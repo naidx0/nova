@@ -368,6 +368,13 @@ fn lies_in(folders: &[PathBuf], it: &Path) -> bool {
     folders.iter().any(|folder| files::inside(folder, &it.to_string_lossy()).is_some())
 }
 
+/// Whether whoever looks at this file for a sheet has seen how it stands now. Only then it can be gone.
+#[cfg(test)]
+pub fn is_seen(nova: &Nova, thing: ThingId, path: &Path) -> bool {
+    let known = |it: &Open| it.known.get(path).is_some_and(|it| it.is_some() && *it == read::stamp(path));
+    nova.see::<Files>().open.get(&thing).is_some_and(known)
+}
+
 #[cfg(test)]
 thread_local! {
     /// How often somebody asked where a file lies. Each time all names on the way to it are looked at.

@@ -276,7 +276,7 @@ pub struct Reading {
     pub got: Got,
 }
 
-fn stamp(path: &Path) -> Stamp {
+pub fn stamp(path: &Path) -> Stamp {
     let it = std::fs::metadata(path).ok()?;
     Some((it.modified().ok()?, it.len()))
 }
