@@ -18,9 +18,6 @@
 /* Who is in it is a sign here: names would lie on what is said. */
 .head-floats .act { width: 32px; padding: 0; justify-content: center; }
 .head-floats .act .fades { display: none; }
-/* In a narrow pane what the person says ends before them. */
-.head-floats ~ .body { --clear: 96px; }
-.head-floats:has(.act) ~ .body { --clear: 128px; }
 .pane-head { flex: none; height: 48px; display: flex; align-items: center; gap: 2px; padding: 0 8px 0 20px; }
 .pane-head h2 { flex: 1; font: var(--name); color: var(--words); }
 .body { position: relative; flex: 1; min-height: 0; --above: 0px; }

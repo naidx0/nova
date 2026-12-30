@@ -78,6 +78,8 @@ struct Shown {
     inside: u8,
     /// It is a part of work that goes on.
     works: bool,
+    /// The talk begins with it, and nothing of it is still on its computer.
+    first: bool,
     /// One sentence that says what it sets out to do, with its work under it: once the turn is over it is the name of that.
     sets_out: bool,
     /// The person says something under words of the agent.
@@ -535,6 +537,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         },
         inside: row.inside,
         works: (row.inside > 0 || matches!(row.is, Is::Passed { .. })) && !row.over,
+        first: i == 0 && !nova.desk.around(thing).older,
         sets_out: matches!(&row.is, Is::Words { text, .. }
             if row.inside == 0 && told.is_none() && !around.messenger
                 // Whom it asked stands alone once that is done, and its words stay as they are.
@@ -588,6 +591,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "row-last", shown.last_step);
     doc.toggle_class(node, "in-story", shown.inside > 0);
     doc.toggle_class(node, "under-work", shown.works);
+    doc.toggle_class(node, "row-first", shown.first);
     doc.toggle_class(node, "still-wrong", row.wrong);
     doc.toggle_class(node, "inside-2", shown.inside == 2);
     doc.toggle_class(node, "inside-3", shown.inside > 2);

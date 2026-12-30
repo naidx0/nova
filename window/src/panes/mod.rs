@@ -404,6 +404,7 @@ fn host(doc: &mut Document, at: NodeId, key: Key, most: Option<f32>, all: &mut V
         }}>for it in [key], key = format!("{:?} {}", it.1, it.2) { <div ref={&mut inside} class="inside"></div> }</div>
     );
     all.push((key, inside));
+    clears(doc, node);
     node
 }
 
@@ -549,7 +550,7 @@ fn head(
     let more_label = words::many(overflow, "more tab", "more tabs");
     let of = nova.desk.talk_of(id);
     let holder = of.filter(|_| overflow > 0);
-    ui!(retain doc, at =>
+    let node = ui!(retain doc, at =>
         <div class="pane-head" class:web-head={web} class:glass={floats} on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
             // By all of it but what is typed in, pressed small, or pulled by itself. The address is pressed and pulled.
             if ev.button == PointerButton::Primary && doc.closest(ev.target, "input, .icon, .tools").is_none() {
@@ -615,7 +616,35 @@ fn head(
                     on:click={press(move |n| n.act_then_type(|d| d.close_pane(id)))}><i:x/></button>
             }
         </div>
-    )
+    );
+    if doc.state::<Buttons>(node).is_none() {
+        doc.set_state(node, Buttons(0.0));
+        doc.observe_size(node, |doc, node, room| {
+            doc.set_state(node, Buttons(room.w));
+            clears(doc, node);
+        });
+    }
+    node
+}
+
+/// How wide the buttons of a pane are.
+struct Buttons(f32);
+/// The room that what is in a pane keeps free for them.
+struct Clear(f32);
+
+/// Over a talk without a head its buttons lie on its upper corner. What stands there hears how much of it they take, with the
+/// air around them: from pane to pane they are more or fewer.
+fn clears(doc: &mut Document, at: NodeId) {
+    const AIR: f32 = 8.0 + 24.0;
+    let Some(pane) = doc.closest(at, ".pane") else { return };
+    let head = doc.query_all_in(pane, ".head-floats > .pane-head").unwrap_or_default().first().copied();
+    let clear = head.and_then(|it| doc.state::<Buttons>(it)).filter(|it| it.0 > 0.0).map_or(0.0, |it| it.0 + AIR);
+    for inside in doc.query_all_in(pane, ".body > .inside").unwrap_or_default() {
+        if doc.state::<Clear>(inside).map_or(0.0, |it| it.0) != clear {
+            doc.set_state(inside, Clear(clear));
+            doc.style(inside).var("--clear", &format!("{clear}px"));
+        }
+    }
 }
 
 fn talks(nova: &Nova, thing: ThingId) -> bool {
