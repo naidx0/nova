@@ -510,6 +510,19 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     next
 }
 
+#[cfg(test)]
+pub fn rows(nova: &Nova, thing: ThingId) -> (u16, Vec<String>) {
+    let Some(pane) = seen(nova, thing) else { return (0, vec![]) };
+    let (_, _, cols, first) = pane.edges();
+    (
+        cols,
+        (first..=pane.last())
+            .filter_map(|n| Some(pane.copy.row(n)?.row.text.to_string()))
+            .filter(|it| !it.is_empty())
+            .collect(),
+    )
+}
+
 /// The person's own. In a test nothing that is typed is ever run, unless that test says in what.
 fn shell() -> Option<String> {
     #[cfg(test)]
