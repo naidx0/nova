@@ -965,6 +965,7 @@ fn an_agent_that_is_gone_goes_from_the_first_picture_without_a_jump() {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.frame();
         assert_eq!(s.says(".now-ready"), "Pretend, Claude Code and Antigravity are ready");
+        s.shot(&format!("names-{wide}"));
         let stands = |s: &mut Screen| [".now-ready", ".box"].map(|it| s.rect(s.one(it)));
         let first = stands(&mut s);
         tells(s.folder(), &[]);
