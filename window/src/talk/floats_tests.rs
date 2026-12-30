@@ -493,38 +493,51 @@ fn reader_the_light_along_the_box_runs_in_a_new_talk_too() {
     assert!(seen > 0.0, "the light is there and nobody sees it");
 }
 
+/// How many dots of a place change when the words of the talk go away: those that stand behind what is there.
+fn come_through(s: &mut Screen, what: &str, rows: &str) -> (usize, usize) {
+    let place = s.rect(s.one(what));
+    let with = crate::tests::dots(&s.image(), place);
+    let rows = s.one(rows);
+    s.window.ui.set_style(rows, "visibility: hidden");
+    s.run(100.0);
+    let without = crate::tests::dots(&s.image(), place);
+    s.window.ui.set_style(rows, "");
+    s.run(100.0);
+    let off = with.iter().zip(&without).filter(|(a, b)| a.0[0].abs_diff(b.0[0]) > 40).count();
+    (off, with.len())
+}
+
 /// Over the box of a helper stands what it does, and under it goes its talk.
 #[test]
-fn reader_what_a_helper_does_is_read_over_its_talk() {
+fn reader_no_words_of_a_helpers_talk_stand_behind_what_it_does() {
     let mut s = Screen::new();
+    s.window.ui.set_viewport(1280.0, 800.0, 2.0);
+    let line = "The till takes the order once now, and a second press while it is on its way does nothing. ";
     s.say("help a asks Explore | Check the prices | Read all of them.\nwait");
+    s.watch();
     s.until("one works", |s| s.all(".helps").len() == 1);
+    let session = s.window.nova.here().unwrap();
     s.goes_to(s.one(".helper"));
     s.until("its talk", |s| !s.all(".looks-on .field").is_empty() && s.says(".bubble").contains("Read all of them."));
+    let helper = s.window.nova.desk.helping(session)[0].thing.unwrap();
+    let said = nova_model::Body::Words { text: format!("{line}\n\n").repeat(80), done: true };
+    super::tests::hears_in(&mut s, helper, [said]);
     s.run(600.0);
-    let its = ".talk:has(.looks-on)";
-    let rows = s.one(&format!("{its} .talk-rows"));
-    s.window.ui.set_style(rows, "background: white; min-height: 3000px");
-    s.run(400.0);
-    s.wheel(&format!("{its} .talk-scroll"), -600.0);
+    s.wheel(".talk:has(.looks-on) .talk-scroll", -600.0);
+    s.over_nothing();
     s.run(600.0);
-    let mut all = vec![];
-    for what in [".looks-now .helper-name", ".looks-now .helper-now", ".looks-now .helper-time", ".looks-about"] {
-        let what = format!("{its} {what}");
-        if !s.all(&what).is_empty() {
-            all.push((what.clone(), read(&mut s, &what)));
-        }
-    }
-    assert!(!all.is_empty(), "{}", s.says(".looks-now"));
-    assert!(all.iter().all(|it| it.1 >= 4.5), "{all:.2?}");
+    s.shot("helper-line");
+    let (off, all) = come_through(&mut s, ".looks-now", ".talk:has(.looks-on) .talk-rows");
+    assert!(off == 0, "{off} of {all} dots of the line over its box are words of the talk");
 }
 
 /// What Nova asks has no ground of its own. In its glass its talk ends before it. Beside another page nothing does that.
 #[test]
-fn reader_what_nova_asks_is_read_over_its_talk() {
+fn reader_no_words_of_novas_talk_stand_behind_what_it_asks() {
     let mut wrong = vec![];
     for beside in [false, true] {
         let mut s = novas(false);
+        s.window.ui.set_viewport(1280.0, 800.0, 2.0);
         s.say("choose Refund both, Only tell me");
         s.until("it asks", |s| !s.all(".messenger .question .pill").is_empty());
         if beside {
@@ -532,17 +545,12 @@ fn reader_what_nova_asks_is_read_over_its_talk() {
             s.run(900.0);
         }
         s.wheel(".messenger .talk-scroll", -500.0);
+        s.over_nothing();
         s.run(600.0);
-        let rows = s.one(".messenger .talk-rows");
-        s.window.ui.set_style(rows, "background: white");
-        s.run(200.0);
-        let place = s.one(".messenger .question-place");
-        let [x, y, w, h] = s.rect(place);
-        // Between what is asked and the edge of its place, where nothing has a ground.
-        let bare = grounds(&mut s, ".none", &[(x + w - 6.0, y + h / 2.0)])[0];
-        let is = read(&mut s, ".messenger .question .pill:last-child");
-        if is < 4.5 || bare.0[0] > 110 {
-            wrong.push(format!("beside {beside}: the answer has {is:.2}, the ground beside it {bare:?}"));
+        s.shot(&format!("nova-asks-{beside}"));
+        let (off, all) = come_through(&mut s, ".messenger .question-place", ".messenger .talk-rows");
+        if off > 0 {
+            wrong.push(format!("beside {beside}: {off} of {all} dots of what it asks are its talk"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -566,9 +574,9 @@ fn reader_a_solid_box_is_seen_with_less_transparency() {
     }
     let mut s = middle("");
     s.window.ui.set_reduced_transparency(true);
+    s.types("/");
     for look in nova_desk::Ground::ALL {
         s.window.nova.act(|d| _ = d.set("frame", look.key()));
-        s.types("/");
         s.run(400.0);
         let at = [".name-row.on", ".name-row:not(.on)"].map(|it| {
             let [x, y, _, h] = s.rect(s.all(it)[0]);
@@ -576,45 +584,6 @@ fn reader_a_solid_box_is_seen_with_less_transparency() {
         });
         let all = grounds(&mut s, ".none", &at);
         said.push(("row", look, all[0].rgb().contrast(all[1].rgb()), all));
-        s.key(Key::Escape, Modifiers::default());
-        s.key(Key::Backspace, Modifiers::default());
-        s.run(400.0);
     }
     assert!(said.iter().all(|it| it.2 >= 1.15), "{said:#.3?}");
-}
-
-/// A number, not a rule: what a picture costs while an answer runs behind the box. It ends red to say it.
-#[test]
-#[cfg(target_os = "macos")]
-fn reader_what_the_glass_costs_while_an_answer_runs() {
-    let mut said = vec![];
-    for round in 0..2 {
-        for (name, filter) in
-            [("both blurs", ""), ("one blur", "blur(8px)"), ("before", "blur(18px) saturate(1.5)"), ("none", "none")]
-        {
-            let mut s = middle("\nhold");
-            s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-            if !filter.is_empty() {
-                s.window.ui.add_sheet("cost", &format!(":root.clear {{ --pop-filter: {filter}; }}"));
-            }
-            s.run(600.0);
-            let rows = s.one(".answer");
-            let mut all: Vec<_> = (0..60)
-                .map(|n| {
-                    let ink = if n % 2 == 0 { "#ffffff" } else { "#eeeeee" };
-                    let it = s.moment_of(|s| s.window.ui.set_style(rows, &format!("color: {ink}")));
-                    (it.card, it.draws)
-                })
-                .skip(10)
-                .collect();
-            all.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let card = (all[25].0, all[45].0);
-            all.sort_by(|a, b| a.1.total_cmp(&b.1));
-            said.push(format!(
-                "{round} {name}: card {:.2} middle {:.2} high, drawing {:.2} middle {:.2} high",
-                card.0, card.1, all[25].1, all[45].1
-            ));
-        }
-    }
-    panic!("{said:#?}");
 }
