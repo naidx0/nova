@@ -305,7 +305,8 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use nova_model::{Work, Workspace, WorkspaceId};
+    use crate::{Desk, Last};
+    use nova_model::{Decision, DecisionId, HostId, Work, Workspace, WorkspaceId};
 
     fn id(n: u64) -> Uuid {
         Uuid::from_u128(u128::from(n) + 1)
@@ -365,5 +366,20 @@ mod tests {
         }
         assert_eq!((rows.awake().count(), rows.kin(ThingId(id(500))).count(), rows.seen()), (10, 5, 15));
         assert_eq!((rows.settled().count(), rows.is_odd(0)), (990, false));
+    }
+
+    /// A letter has twenty times the words of a session, and what is empty here is never given back.
+    #[test]
+    fn room_is_made_for_what_was_kept_by_its_number_and_not_by_its_words() {
+        let mut kept = serde_json::to_string(&Last { id: Some(HostId(id(1))), ..Last::default() }).unwrap();
+        for n in 2..102 {
+            let mut it = Decision::new(DecisionId(id(n)), "mail", "Hello", "", 1);
+            it.whole = "word ".repeat(1_600);
+            kept += "\n";
+            kept += &serde_json::to_string(&Row::Decision(it)).unwrap();
+        }
+        let rows = Desk::open([("host-1".into(), kept.into_bytes())], 2, [7; 16]).rows;
+        assert_eq!(rows.all.len(), 100);
+        assert!(rows.all.capacity() < 500, "room for {} rows", rows.all.capacity());
     }
 }

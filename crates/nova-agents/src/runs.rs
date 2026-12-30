@@ -266,6 +266,11 @@ pub fn all_in(look: &Look) -> Vec<Ran> {
             None => own.extend(below(procs, |id| programs.contains(&id)).iter().map(|it| it.id)),
         }
     }
+    #[cfg(target_os = "macos")]
+    let started = starts::theirs(look.asked, procs);
+    // Also one that whoever started it has left, so that nothing leads to the agent any more.
+    #[cfg(target_os = "macos")]
+    own.extend(started.iter().filter(|it| it.own).map(|it| it.id));
     // And what those helpers start, whenever that is.
     let helpers: HashSet<u32> = own.difference(&programs).copied().collect();
     own.extend(below(procs, |id| helpers.contains(&id)).iter().map(|it| it.id));
@@ -283,7 +288,7 @@ pub fn all_in(look: &Look) -> Vec<Ran> {
         }
     }
     #[cfg(target_os = "macos")]
-    for (id, session) in starts::theirs(look.asked, procs) {
+    for starts::Started { id, session, .. } in started {
         if by_id.get(&id).is_some_and(|it| !ours(it)) {
             marks.entry(id).or_insert(session);
         }
@@ -579,6 +584,14 @@ pub(crate) mod starts {
         since: Instant,
     }
 
+    /// A program that is there and that one of these started, or that is in the group of it.
+    pub struct Started {
+        pub id: u32,
+        pub session: Uuid,
+        /// Of the agent itself.
+        pub own: bool,
+    }
+
     #[derive(Default)]
     struct Starts {
         agents: HashMap<u32, (u64, Uuid)>,
@@ -677,7 +690,7 @@ pub(crate) mod starts {
     /// Those of `procs` that were started for a session. `asked`: a moment before `procs` was. A group is taken when the one
     /// that led it is there, or one that was in it at the last look, or one that any of these started: as long as somebody is
     /// in it nobody else gets its number. Of all others nothing is kept.
-    pub fn theirs(asked: Instant, procs: &[Proc]) -> Vec<(u32, Uuid)> {
+    pub fn theirs(asked: Instant, procs: &[Proc]) -> Vec<Started> {
         let numbers: HashSet<u32> = with(|it| it.began.keys().copied().collect());
         let mut groups: HashMap<u32, Vec<(u32, Option<Identity>)>> = HashMap::new();
         for it in procs.iter().filter(|it| numbers.contains(&it.group) || numbers.contains(&it.id)) {
@@ -701,9 +714,8 @@ pub(crate) mod starts {
                     return there.iter().any(|it| it.1.is_none());
                 }
                 start.known = there.iter().filter_map(|it| Some(it.1?.own)).chain([start.leader]).collect();
-                if !start.own {
-                    all.extend(there.iter().filter(|it| it.0 != 0).map(|it| (it.0, start.session)));
-                }
+                let (session, own) = (start.session, start.own);
+                all.extend(there.iter().filter(|it| it.0 != 0).map(|it| Started { id: it.0, session, own }));
                 true
             });
         });
@@ -1180,6 +1192,28 @@ mod tests {
         assert_eq!(ran.iter().map(|it| it.line.join(" ")).collect::<Vec<_>>(), ["/bin/sleep 61"]);
         assert!(stop(&ran[0]));
         system::end(&helper, true);
+    }
+
+    /// The programs of Apple show nobody what they were started with, and most others do. So a helper of its own that an
+    /// agent leaves behind counted as a command of the session.
+    #[test]
+    fn a_helper_that_shows_whose_it_is_is_no_command() {
+        const HERE: &str = "NOVA_TEST_HELPER";
+        if std::env::var_os(HERE).is_some() {
+            return std::thread::sleep(Duration::from_secs(20));
+        }
+        let (session, me) = (Uuid::now_v7(), std::env::current_exe().unwrap());
+        let mut agent = Agent::new();
+        starts::watch(agent.0.id(), session);
+        let name = "runs::tests::a_helper_that_shows_whose_it_is_is_no_command";
+        let line = format!("{SESSION}={session} {HERE}=1 '{}' --exact {name} & /bin/sleep 0.1\n", me.display());
+        std::io::Write::write_all(agent.0.stdin.as_mut().unwrap(), line.as_bytes()).unwrap();
+        let find = || system::procs().into_iter().find(|it| it.parent == 1 && system::mark(it) == Some(session));
+        until("the helper runs alone", || find().is_some());
+        starts::speaks(agent.0.id());
+        let ran = of(session);
+        system::end(&find().unwrap(), true);
+        assert!(ran.is_empty(), "{ran:?}");
     }
 
     /// The number of a command of long ago is given again, to a program of the person, and nobody looked meanwhile. If it

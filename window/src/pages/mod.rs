@@ -47,6 +47,8 @@ mod known;
 mod loads;
 pub mod makes;
 mod near;
+#[cfg(all(windows, feature = "measure"))]
+mod nowhere;
 mod open;
 mod places;
 mod ports;

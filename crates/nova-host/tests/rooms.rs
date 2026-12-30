@@ -1282,7 +1282,6 @@ async fn words_that_begin_with_somebody_are_told_whole_however_they_were_changed
     let (house, mut owner) = House::new().await;
     let thing = house.thread;
     let (_, mut ada) = house.guest(&mut owner, May::Read, See::All, "Zoe Smith").await;
-    owner.says(thing, "@agent\ntype 300").await;
     let by = uuid::Uuid::from_u128(7);
     let words = |text: &str| nova_model::waiting::Words { text: text.into(), files: vec![], pick: None };
     // From the agent to a person, and the other way round.
@@ -1292,6 +1291,8 @@ async fn words_that_begin_with_somebody_are_told_whole_however_they_were_changed
         ("@agent look", "@somebody wants @agent"),
     ];
     for (n, (was, now)) in all.into_iter().enumerate() {
+        // Each of them waits for a turn of its own.
+        owner.says(thing, "@agent\ntype 300").await;
         let mut late = say(thing, &format!("{was}\nsay no"), How::Next);
         let Act::Say { item, .. } = &mut late else { panic!() };
         let item = *item;
@@ -1302,6 +1303,7 @@ async fn words_that_begin_with_somebody_are_told_whole_however_they_were_changed
         ada.until_said(&n.to_string()).await;
         let log = house.log();
         let told = log.lines().filter(|l| l.starts_with("say ")).last().unwrap();
+        owner.until_over().await;
         let whole = ["@Zoe Smith wants @agent", "@somebody wants @agent"].iter().any(|it| told.contains(it));
         assert_eq!((whole, told.contains("@agent look")), (n != 1, false), "{told}");
     }
@@ -1317,7 +1319,10 @@ async fn a_guest_hears_one_answer_for_all_that_are_not_in_the_room() {
     owner.until_said("secret").await;
     owner.until_over().await;
     let (_, mut ada) = house.guest(&mut owner, May::Ask, See::FromNow, "Ada").await;
-    for name in ["early", "never", "nobody"] {
+    // What Nova knows as no agent at all is a word, as that of a file that is not shared any more.
+    assert_eq!(ada.says(thing, "read @fir").await, Outcome::Ok);
+    assert_eq!(ada.says(thing, "@fir").await, Outcome::Ok);
+    for name in ["early", "never"] {
         let typed = ada.says(thing, &format!("@{name}\nsay hello")).await;
         let is = Called::Agent(name.into());
         let chosen = ada.act(chooses(thing, &format!("@{name}\nsay hello"), name, is)).await;
@@ -1328,4 +1333,28 @@ async fn a_guest_hears_one_answer_for_all_that_are_not_in_the_room() {
         ada.until_said(&format!("with {name}")).await;
         ada.until_over().await;
     }
+}
+
+/// The letter of a drive is nobody: a guest who names a file of Windows is heard, and the agent gets all of the words.
+#[tokio::test]
+async fn a_file_of_windows_is_nobody_and_stays_whole() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let told = |n: usize| house.log().lines().filter(|l| l.starts_with("say ")).nth(n).unwrap().to_owned();
+    // It waits since before somebody else was here, and nobody looked then whom it begins with.
+    owner.says(thing, "type 300").await;
+    let early = say(thing, "@C:/plans/note.txt what is this?\nsay early", How::Next);
+    owner.does(early).await;
+    let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    owner.until_said("early").await;
+    assert!(told(1).contains("@C:/plans/note.txt what is this?"), "{}", told(1));
+    owner.until_over().await;
+    for path in ["C:/plans/note.txt", "c:\\plans\\note.txt"] {
+        assert_eq!(ada.says(thing, &format!("Look at @{path}")).await, Outcome::Ok);
+        assert_eq!(ada.says(thing, &format!("@{path}")).await, Outcome::Ok);
+    }
+    assert_eq!(asked(&house), 2, "{}", house.log());
+    owner.says(thing, "@C:/plans/note.txt what is this, @agent?\nsay late").await;
+    owner.until_said("late").await;
+    assert!(told(2).contains("@C:/plans/note.txt what is this, @agent?"), "{}", told(2));
 }

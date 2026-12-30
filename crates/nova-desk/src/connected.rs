@@ -432,7 +432,7 @@ impl Connected {
             Works::No(why) => (BAD, why.clone()),
             Works::Yes if self.adds.no_mail(d, it) => (IDLE, "works, but Nova finds no mail in it".into()),
             Works::Trying | Works::Yes if lacks => {
-                return stands(title, BAD, good, Some(("Try again", Does::Look)));
+                return stands(title, BAD, good, (!brings::changed(it)).then_some(("Try again", Does::Look)));
             }
             Works::Trying | Works::Yes => (GOOD, good),
         };

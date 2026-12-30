@@ -1454,6 +1454,10 @@ fn every_key_of_the_drawing_is_in_one_list() {
     let ask = |s: &mut Screen| s.key(Key::Char('?'), Modifiers { shift: true, ..NONE });
     ask(&mut s);
     assert!(s.says(".canvas-keys").contains("Eraser"));
+    // Each row is as wide as the sheet. They had the look of the sample of a line: 14 px, and filled.
+    let (sheet, row) = (s.one(".canvas-list"), s.all(".canvas-list .settings-line")[0]);
+    let (sheet, row) = (s.rect(sheet), s.rect(row));
+    assert!(row[2] > sheet[2] - 40.0, "{row:?} in {sheet:?}");
     s.key(Key::Escape, NONE);
     assert!(s.all(".canvas-keys").is_empty());
     draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));

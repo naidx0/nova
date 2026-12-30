@@ -430,6 +430,34 @@ fn what_an_agent_writes_into_a_plan_that_has_started_counts_when_the_person_take
     assert!(!shop.has("Proposed"), "{}", shop.page());
 }
 
+/// The words went into the proposal, and were gone with it when the person left it.
+#[test]
+fn backspace_below_a_proposal_writes_nothing_into_it() {
+    let mut shop = Shop::with(json!({"title": "Taxes", "steps": [
+        {"words": "sleep 60000", "helper": true}, {"words": "say Two"}, {"words": "say Three"},
+    ]}));
+    shop.press("#start-plan");
+    shop.until("it works", |it| it.steps[0].state == State::Works);
+    let home = shop.home;
+    shop.press(&format!("#{}", box_id(home)));
+    shop.s.say(&format!("tool plan {}", json!({"change": true, "steps": [{"after": "1", "words": "say Between"}]})));
+    shop.until("the proposal", |it| it.steps.iter().any(|step| step.proposed()));
+    let all = ["sleep 60000", "say Between", "say Two", "say Three"];
+    assert_eq!(shop.words(), all);
+
+    shop.behind(2);
+    shop.edit(EditCommand::MoveDocStart { extend: false });
+    shop.key(Key::Backspace);
+    shop.key(Key::Escape);
+    assert_eq!(shop.words(), all);
+    // An empty one goes away as ever, and one writes on in the next above that can be written in.
+    shop.behind(2);
+    shop.clear();
+    shop.key(Key::Backspace);
+    assert_eq!(shop.words(), ["sleep 60000", "say Between", "say Three"]);
+    assert_eq!(shop.s.window.nova.see::<Plans>().at(home), Some(Field::Step(shop.ids()[0])));
+}
+
 #[test]
 fn behind_a_step_stands_who_does_it_when_it_begins_and_where_it_works() {
     let mut shop = Shop::with(sundays());

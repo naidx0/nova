@@ -619,7 +619,7 @@
 .mail-since { text-align: right; font: var(--second); color: var(--idle); }
 :is(.unseen, .mail-waits) :is(.mail-who, .mail-title) { font: var(--row-strong); color: var(--words); }
 .mail-waits .mail-title { color: var(--ask-words); }
-.mail-at { flex: none; max-width: 45%; margin-left: -14px; font: var(--second); color: var(--idle); }
+.mail-at { flex: none; max-width: 45%; font: var(--second); color: var(--idle); }
 .mail-what { min-width: 0; display: flex; align-items: center; gap: 14px; }
 .mail-what > .mail-words { flex: 1; }
 .mail-state { flex: none; font: var(--second); }
@@ -686,7 +686,10 @@
 .mail-repeats { padding-top: 6px; color: var(--words3); }
 .mail-before { padding-top: 14px; }
 /* Its light goes over the edge, so that when it came stands under that of the newest. */
-.row.mail-old { width: calc(100% + 10px); height: 40px; display: grid; grid-template-columns: 28px minmax(0, 132px) minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 0 10px 0 0; text-align: left; }
+.row.mail-old { width: calc(100% + 10px); height: 40px; gap: 12px; padding: 0 10px 0 0; text-align: left; }
+.mail-old > :is(span:first-child, .digits) { flex: none; }
+/* A name takes the room it needs, and the rest is for what was said. */
+.mail-old > b.fades { flex: 0 1 auto; max-width: 132px; }
 .mail-old b { font: var(--name); color: var(--words); }
 .mail-old .digits { font: var(--second); color: var(--idle); }
 .mail-first { color: var(--words3); transition: opacity var(--unrolls) var(--lands); }
@@ -703,7 +706,8 @@
 /* The person's own letters stand at the right, as what they say to an agent does. */
 .mail-word.mine { flex-direction: row-reverse; }
 .mail-word.mine .mail-says { flex: 0 1 auto; max-width: 78%; padding: 8px 14px 10px; border-radius: 18px; background: var(--pressed); }
-.mail-earlier.mine .row.mail-old { width: 78%; margin-left: 22%; padding-left: 14px; }
+/* Folded, all begin at one edge. Open, it stands over its words, and the press that folds it again is where the first was. */
+.mail-earlier.mine.opens .row.mail-old { padding-left: calc(22% + 14px); }
 .mail-earlier.mine .mail-was { max-width: 78%; margin: 0 0 14px auto; padding: 8px 14px 10px; border-radius: 18px; background: var(--pressed); }
 .mail-ask { padding: 10px 0; }
 .mail-bubbles { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 8px 0 14px; }

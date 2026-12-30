@@ -287,6 +287,11 @@ impl Screen {
         screen
     }
 
+    /// The pretend agent goes on behind its `hold` of this name.
+    pub fn goes_on(&self, name: &str) {
+        std::fs::write(self.folder().join(name), "").unwrap();
+    }
+
     /// One picture.
     pub fn frame(&mut self) {
         // Its engine may have said something, which wakes a real window.
@@ -3325,6 +3330,44 @@ fn names_have_their_room_where_there_is_room() {
     assert_eq!((kx - x, wx - kx - kw), (5.0, 9.0), "its number, too");
     let here: Vec<_> = here.into_iter().map(|it| s.rect(it)[3]).collect();
     assert_eq!(here, there, "as high as in the session, with what it means in the same line");
+}
+
+/// The sign of "Sent" was black on black: its drawing did not say that it takes the colour of the words beside it.
+#[test]
+fn each_drawing_takes_the_colour_of_its_words() {
+    // The hand of an agent has colours of its own, and those of a service get theirs in `build.rs`.
+    let own = ["services", "hand.svg"];
+    let (mut left, mut seen, mut black) =
+        (vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons")], 0, vec![]);
+    while let Some(it) = left.pop() {
+        if own.contains(&&*it.file_name().unwrap().to_string_lossy()) {
+            continue;
+        }
+        if it.is_dir() {
+            left.extend(it.read_dir().unwrap().map(|it| it.unwrap().path()));
+        } else if it.extension().is_some_and(|it| it == "svg") {
+            seen += 1;
+            // Without a word about it a shape has the colour of what it is in, and in nothing it is black.
+            let (drawing, mut fills) = (std::fs::read_to_string(&it).unwrap(), vec![String::new()]);
+            for tag in drawing.split('<').skip(1).filter_map(|it| Some(it.split_once('>')?.0)) {
+                let name = tag.split(|c: char| c.is_whitespace() || c == '/').next().unwrap();
+                if tag.starts_with('/') {
+                    fills.pop();
+                } else if !tag.starts_with(['?', '!']) {
+                    let says = tag.split_once(" fill=\"").and_then(|it| it.1.split_once('"')).map(|it| it.0.to_owned());
+                    let fill = says.unwrap_or_else(|| fills.last().unwrap().clone());
+                    let shape = ["path", "circle", "ellipse", "rect", "line", "polyline", "polygon"].contains(&name);
+                    if shape && !["currentColor", "none"].contains(&&*fill) {
+                        black.push(it.clone());
+                    }
+                    if !tag.ends_with('/') {
+                        fills.push(fill);
+                    }
+                }
+            }
+        }
+    }
+    assert!(seen > 80 && black.is_empty(), "{seen} seen, and black for ever: {black:?}");
 }
 
 /// The card of a number at the foot had no ground once its glass had another name: the words lay bare on the talk.

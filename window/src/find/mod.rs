@@ -59,7 +59,10 @@ enum Hit {
 /// What is typed, and which line the keys are at.
 #[derive(Default)]
 struct Typed {
+    /// In small letters, as they are looked for.
     words: String,
+    /// As they were typed, for Nova.
+    typed: String,
     at: usize,
     /// The keys went to it, so it is said. While one types the letters are heard.
     steps: bool,
@@ -134,7 +137,7 @@ impl Area for Find {
                 <label class="find-head">
                     <i:search/>
                     <input ref={&mut field} id="find-words" placeholder={hint} aria-label={if gives { hint } else { NAME }}
-                        on:input={|doc: &mut Document, ev: &mut Event| press::typing(doc, ev, |n, words| types(n, &words.trim().to_lowercase()))}
+                        on:input={|doc: &mut Document, ev: &mut Event| press::typing(doc, ev, |n, words| types(n, words.trim()))}
                         on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>
                 </label>
                 <span class="find-at" role="status" aria-label={says.unwrap_or_default()}></span>
@@ -176,10 +179,10 @@ impl Area for Find {
     }
 }
 
-fn types(nova: &mut Nova, words: &str) {
-    let gives = nova.my::<Typed>().gives.take();
-    *nova.my() = Typed { words: words.into(), gives, ..Typed::default() };
-    nova.act(|d| d.find(words));
+fn types(nova: &mut Nova, typed: &str) {
+    let (gives, words) = (nova.my::<Typed>().gives.take(), typed.to_lowercase());
+    *nova.my() = Typed { words: words.clone(), typed: typed.into(), gives, ..Typed::default() };
+    nova.act(|d| d.find(&words));
 }
 
 fn step(nova: &mut Nova, by: isize) {
@@ -335,7 +338,7 @@ fn go(nova: &mut Nova, hit: Hit) {
         }
         return;
     }
-    let words = nova.see::<Typed>().words.clone();
+    let words = nova.see::<Typed>().typed.clone();
     if hit == Hit::Nova && (words.is_empty() || nova.desk.nova().is_none()) {
         return;
     }
@@ -443,7 +446,9 @@ fn says<'a>(
         Hit::Connect(it) => {
             (connect::mark(it), Sign::None, format!("Connect {}", it.name).into(), none(), End::says(it.what))
         }
-        Hit::Nova => (Icon::MessageSquare, Sign::None, words.into(), none(), End::says("Tab")),
+        Hit::Nova => {
+            (Icon::MessageSquare, Sign::None, nova.see::<Typed>().typed.as_str().into(), none(), End::says("Tab"))
+        }
     })
 }
 
@@ -468,7 +473,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, hit: &Hit, words: &str, lit:
             if *hit == Hit::Nova { <span class="mark">{|doc: &mut Document, at| signs::nova(doc, at, nova, 16)}</span> }
             else { {|doc: &mut Document, at| marks::draw(doc, at, sign, icon)} }
             <span class="says">
-                if *hit == Hit::Nova { <span class="fades more">{ASKS}<span class="name">{words}</span></span> }
+                if *hit == Hit::Nova { <span class="fades more">{ASKS}<span class="name">{&*name}</span></span> }
                 else { <span class="fades name">{|doc: &mut Document, at| marked(doc, at, &name, words)}</span> }
                 if !more.is_empty() { <span class="fades more">{|doc: &mut Document, at| marked(doc, at, &more, words)}</span> }
             </span>
