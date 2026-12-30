@@ -223,12 +223,12 @@ fn turn_with_messages(s: &Screen, helper: ThingId, other: ThingId) -> Vec<Body> 
         (15, from(helper, SAYS[1])),
         (22, from(other, SAYS[2])),
         (24, from(helper, "It went wrong: the voice has no key.")),
-        (25, failed("npm test -- export", "2 failed, 9 passed", "expected 10.00, got 9.99")),
         (27, late),
     ];
     for (at, body) in put.into_iter().rev() {
         all.insert(at, body);
     }
+    all.push(failed("npm test -- export", "2 failed, 9 passed", "expected 10.00, got 9.99"));
     let (by, text) = (Who::Me, "The receipt and the till differ by a cent. Find out why.".into());
     let mine = Said { by, text, files: vec![], pick: None, sent: Sent::Taken, answers: vec![], left_out: false };
     all.insert(0, Body::Said(mine));
@@ -320,6 +320,19 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
     }
 }
 
+/// Shut, the turn has its messages and, in red, what failed at the end of it.
+#[test]
+fn what_failed_is_red_beside_the_messages_of_a_turn_that_is_shut() {
+    let (mut s, helper, other) = three();
+    let all = ends(turn_with_messages(&s, helper, other));
+    puts(&mut s, all, 60);
+    let it = thing(&s);
+    s.window.nova.act(|d| d.stand(it, u64::MAX));
+    s.run(600.0);
+    assert_eq!((s.all(".hops .hop-line").len(), s.each(".told-quiet.wrong")), (2, vec!["Ran the tests2 failed".to_owned()]));
+    assert!(s.each(".hop-line")[1].starts_with("It went wrong"), "{:?}", s.each(".hop-line"));
+}
+
 /// `NOVA_PICTURES=<folder>`: messages in a turn that works, that is shut and that is opened, and all of theirs.
 #[test]
 #[ignore = "pictures to look at"]
@@ -328,7 +341,7 @@ fn pictures_of_messages_in_the_work_of_a_turn() {
     let all = turn_with_messages(&s, helper, other);
     for name in ["works", "works-messages", "shut", "opened", "opened-messages"] {
         match name {
-            "works" => puts(&mut s, all[..31].to_vec(), 60),
+            "works" => puts(&mut s, all[..30].to_vec(), 60),
             "shut" => {
                 s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
                 puts(&mut s, ends(all.clone()), 61);
