@@ -15,17 +15,9 @@ use objc2_quartz_core::{
     CAMediaTimingFunction, CATransaction, kCAAnimationDiscrete, kCAGravityResize,
 };
 
-use crate::Room;
+use crate::{Room, Still};
 
 const PLAYS: &str = "plays";
-
-/// Dots of the screen, four bytes each: red, green and blue as they come through their own alpha, then that.
-#[derive(Clone, Default)]
-pub struct Still {
-    pub wide: usize,
-    pub high: usize,
-    pub dots: Vec<u8>,
-}
 
 pub struct Plays {
     into: Retained<NSWindow>,
