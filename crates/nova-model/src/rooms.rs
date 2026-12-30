@@ -70,7 +70,8 @@ pub struct Room {
     /// What the owner put in and did not end. Only the owner's windows get it: the others have the cards in the talk.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared: Vec<Shared>,
-    /// Every agent that was asked here and that this window may know of, without its account, the last one first. Nothing:
+    /// Every agent that was asked here and that this window may know of, without its account, the last one first. For a
+    /// guest from now on who may ask, the one that answers now stands before them, also when nobody asked it yet. Nothing:
     /// an engine from before, whose windows can only look into the talk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents: Option<Vec<String>>,

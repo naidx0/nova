@@ -24,8 +24,8 @@ Guests of a room, programs at the door, another computer, a page that an agent w
 
 ## 5. Red only where two pieces meet
 Git joins them without a conflict and each was green.
-**Try:** build after each join, also when git was content. Look for lists that both have grown: `const ALL` in `can.rs`, the tools and their limits in `thrift.rs`, the fields in `guest.rs`, tests that build a struct by hand.
-**Was so:** two features in one `Cargo.toml`, "duplicate key". Tool lists of 6200 that were under it apart and over it together. `shaders.bin` is never joined by hand: take one side and let `Test: windows:window:test(shaders::)` say whether it fits.
+**Try:** build after each join, also when git was content. Look for lists that both have grown: `const ALL` in `can.rs`, the tools and their limits in `thrift.rs`, the fields in `guest.rs`, tests that build a struct by hand. Where one side worked a value out and the other works it out anew some lines below, the second one wins: read the whole function after a join, not only the places that git shows.
+**Was so:** two features in one `Cargo.toml`, "duplicate key". The text of an issue was put together from old and new, and a line that came with the other piece read the new part alone again: its description would have gone at the next look. Tool lists of 6200 that were under it apart and over it together. `shaders.bin` is never joined by hand: take one side and let `Test: windows:window:test(shaders::)` say whether it fits.
 
 ## 6. Only on the other system
 **Try:** `window-types.sh` for both. Paths with `C:\`, `C:/`, `\\server\share`, blanks and `~`. A file that is open cannot be deleted on Windows. A pipe with the name of a file. As root no file is forbidden, so a test of rights is green for nothing.

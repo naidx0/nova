@@ -1,7 +1,7 @@
 use crate::{Growing, News, PLACES, Result, column, json, no, streams};
 use nova_model::{
-    AskState, Body, CallState, Decision, Gone, InRow, Item, ItemId, Ms, NoCode, Rev, Row, RunId, Sent, Thing, ThingId,
-    Workspace, WorkspaceId,
+    AskState, Body, CallState, Decision, Gone, InRow, Item, ItemId, Kind, Ms, NoCode, Rev, RoomId, Row, RunId, Sent,
+    Thing, ThingId, Workspace, WorkspaceId, of_account,
 };
 use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use std::collections::HashMap;
@@ -21,6 +21,11 @@ pub struct Turn {
     pub run: RunId,
     pub agent: String,
     pub at: Ms,
+}
+
+/// The agent that answers in a thread, whatever its account and its model.
+fn usual(it: &Thing) -> Option<&str> {
+    if let Kind::Thread { pick: Some(pick) } = &it.kind { Some(of_account(&pick.agent).0) } else { None }
 }
 
 /// What a step of clearing away takes, whichever is reached first: items, bytes, pages of the index.
@@ -83,7 +88,15 @@ impl Write<'_> {
         }
         thing.rev = self.news.rev;
         let (id, name) = (thing.id, thing.name.clone());
+        let other = before.as_ref().is_some_and(|b| usual(b) != usual(&thing));
         self.put(id.0, Row::Thing(thing))?;
+        // Who else is in it can call the one that answers now, and hears of it with the room.
+        if other
+            && let Some(Row::Room(room)) = self.row(RoomId::of(id).0)?
+            && !room.alone()
+        {
+            self.put_room(room)?;
+        }
         if before.is_none_or(|b| b.name != name) {
             let key = key(&self.db, id.0)?.unwrap_or_default() * PLACES;
             index(&self.db, key, &name)?;
