@@ -3451,6 +3451,8 @@ impl Desk {
         let (since, words) = self
             .helped(thing, chat)
             .or_else(|| chat.now())
+            // Its row can be here before its first message is.
+            .or_else(|| Some((chat.sent()?, words::WAITS.into())))
             .or_else(|| goal().map(|it| (it.touched, it.line.clone())))
             .or_else(|| Some((chat.handed_on()?, self.thing(thing)?.line.clone())))?;
         // What the list says last can be of a call that has ended.
