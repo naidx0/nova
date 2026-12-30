@@ -42,6 +42,8 @@ const RESULT: usize = 2_000;
 const OUT: usize = 6_000;
 /// So many programs stay ready without work. Each holds 40 to 150 MB, and one that starts anew costs a tenth of a second.
 const READY: usize = 5;
+/// A program that does not say what it left running is asked about at the system. When something runs, again after this.
+const LOOKS_AGAIN: Duration = Duration::from_secs(10);
 /// Before the names of what went with a program that had nothing to do.
 const WITH_IT: &str = "Ended with it: ";
 const LEFT: &str = "The agent's program has ended, and with it what it had left running. Say something to go on.";
@@ -1111,6 +1113,21 @@ impl Worker {
         }
     }
 
+    /// Ends a program that rests, unless something that it does not tell of runs on for it. Gives when to look again. `ran`:
+    /// something did at the last look. When that has ended it may wake now and say what came of it.
+    async fn goes_if_free(&mut self, ran: &mut bool) -> Instant {
+        let asks = self.live.as_ref().is_some_and(|live| live.left.is_none());
+        let runs = asks && self.host.goes_on(self.thing).await;
+        let ended = std::mem::replace(ran, runs) && !runs;
+        // To ask takes a moment, and meanwhile somebody can have come, or it can have begun by itself.
+        let quiet = self.orders.is_empty() && self.live.as_ref().is_some_and(|live| live.session.events.is_empty());
+        if !runs && !ended && quiet {
+            self.let_go();
+        }
+        let after = if runs { LOOKS_AGAIN } else { Duration::ZERO };
+        Instant::now() + if ended { self.host.limits.wakes } else { after }
+    }
+
     /// The same for somebody who waits until it is gone: see `Session::ends`.
     fn lets_go(&mut self) -> Option<Session> {
         let gone = self.live.take()?;
@@ -1452,6 +1469,7 @@ impl Worker {
         let (mut wanted, mut ready, thing) = (host.wanted.subscribe(), host.ready.subscribe(), self.thing);
         let helps = self.helps();
         let mut wakes = Instant::now() + host.limits.wakes;
+        let (mut looks, mut ran) = (Instant::now(), false);
         let enough = |all: &Vec<ThingId>| all.iter().rev().skip(READY).any(|it| *it == thing);
         loop {
             // The one that worked here last is gone, and something runs on in one from before.
@@ -1514,7 +1532,8 @@ impl Worker {
             // The deadline stops us waiting. A program that stays may still answer.
             let pending = live.steering.values_mut().map(|s| *s.until.get_or_insert(answers));
             let last = pending.chain(live.accepted).filter(|at| *at > now).max();
-            let idle = last.is_none() && live.left == Some(0);
+            // One that does not say what it left may go, too, once the system says that nothing runs on.
+            let idle = last.is_none() && live.left.map_or(!live.inside.any() && looks <= now, |left| left == 0);
             tokio::select! {
                 (at, event) = hears(&mut self.aside), if !self.aside.is_empty() => {
                     if self.aside_says(at, event) {
@@ -1525,6 +1544,7 @@ impl Worker {
                     }
                 }
                 () = sleep_until(last.unwrap_or(now)), if last.is_some() => continue,
+                () = sleep_until(looks), if live.left.is_none() && looks > now => continue,
                 () = sleep_until(wakes), if owes => {
                     host.nothing_comes(thing);
                 }
@@ -1640,18 +1660,20 @@ impl Worker {
                     }
                 },
                 // The engine makes room for another version, and nothing would be cut off here.
-                () = async { drop(wanted.wait_for(|wanted| *wanted).await) }, if idle => self.let_go(),
+                () = async { drop(wanted.wait_for(|wanted| *wanted).await) }, if idle => {
+                    looks = self.goes_if_free(&mut ran).await;
+                }
                 // Enough others came to rest after it, and nobody looks at it.
                 () = async {
                     while ready.wait_for(enough).await.is_ok() && host.shows(thing) {
                         let _ = ready.changed().await;
                     }
-                }, if idle => self.let_go(),
+                }, if idle => looks = self.goes_if_free(&mut ran).await,
                 // Nobody looks at it, so nobody waits for it, and its folder is free again.
                 () = sleep_until(unseen), if idle && thing != host.nova => {
                     unseen = Instant::now() + host.limits.unseen;
                     if !host.shows(thing) {
-                        self.let_go();
+                        looks = self.goes_if_free(&mut ran).await;
                     }
                 }
                 // What it left running is work, however long that takes.

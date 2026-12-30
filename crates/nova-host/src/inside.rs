@@ -44,6 +44,11 @@ impl Inside {
         self.0.get(part).map(|goes| goes.call)
     }
 
+    /// Something is known to go on.
+    pub fn any(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     /// What its program calls the call of this helper, as long as it goes on.
     pub fn part_of(&self, helper: ThingId) -> Option<String> {
         self.0
