@@ -310,3 +310,74 @@ fn a_session_that_is_settled_by_hand_leaves_the_pages_that_the_person_opened() {
     assert_eq!(w.app.desk.tab().unwrap().views(), [View::Thing(mine)]);
     assert_eq!(w.app.desk.carrier(mine), None, "it belongs to nobody who is away");
 }
+
+/// The rows at which a talk begins where the person had read.
+fn back(w: &World) -> Vec<(ThingId, usize)> {
+    let at = |it: &Show| if let Show::On { thing, row } = it { Some((*thing, *row)) } else { None };
+    w.app.shows.iter().filter_map(at).collect()
+}
+
+/// The person reads there, with this line on top.
+fn reads(w: &mut World, talk: ThingId, line: usize) {
+    let says = format!("Line {line}");
+    while !w.rows(talk).contains(&Is::Words { text: &says, live: false }) {
+        w.app.desk.scrolled_up(talk);
+        w.rest();
+    }
+    let row = w.rows(talk).iter().position(|it| *it == Is::Words { text: &says, live: false }).unwrap();
+    w.app.desk.reads_above(talk, true);
+    w.app.desk.on_top(talk, row);
+    w.act();
+}
+
+#[test]
+fn a_talk_that_was_closed_opens_where_the_person_read_also_after_a_restart() {
+    let mut w = World::new(1);
+    let other = w.thread(0, "Other");
+    let (talk, _) = w.long_talk(600);
+    reads(&mut w, talk, 330);
+    w.app.desk.run(Command::Close);
+    w.rest();
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    w.app.shows.clear();
+    w.app.desk.go(View::Thing(talk));
+    w.rest();
+    let at = back(&w);
+    assert_eq!(at.len(), 1);
+    assert_eq!(w.rows(talk)[at[0].1], Is::Words { text: "Line 330", live: false });
+    // As long as its tab is open whoever draws it knows the place.
+    w.app.shows.clear();
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.desk.go(View::Thing(talk));
+    w.rest();
+    assert_eq!(back(&w), []);
+    // At its end there is no place to go back to.
+    w.app.desk.reads_above(talk, false);
+    w.act();
+    w.app.desk.run(Command::Close);
+    w.rest();
+    w.app.desk.go(View::Thing(talk));
+    w.rest();
+    assert_eq!(back(&w), []);
+}
+
+/// The last words of a talk can be taken back, and then nobody looks for them in all of it.
+#[test]
+fn a_place_that_is_gone_is_not_looked_for_in_the_whole_talk() {
+    let mut w = World::new(1);
+    let (talk, all) = w.long_talk(1_250);
+    reads(&mut w, talk, 1_200);
+    w.app.desk.run(Command::Close);
+    w.rest();
+    w.all[0].file.items.get_mut(&talk).unwrap().retain(|it| it.id != all[1_200]);
+    w.app.close_and_open(&mut w.all);
+    w.app.ups.clear();
+    w.app.desk.go(View::Thing(talk));
+    w.rest();
+    let asked = |up: &Up| if let Up::Get { get: Get::Older { count, .. }, .. } = up { *count } else { 0 };
+    let asked: u32 = w.app.ups.iter().map(asked).sum();
+    assert!(asked <= 200, "asked for {asked} items");
+    assert_eq!(back(&w), []);
+}

@@ -226,6 +226,11 @@ pub enum Show {
         thing: ThingId,
         row: usize,
     },
+    /// The person read here when they left the talk: it begins with this row.
+    On {
+        thing: ThingId,
+        row: usize,
+    },
     /// It is settled or gone for good. Whoever draws a page of it can let go of the page.
     Over(ThingId),
     /// The person left the room at the end of this road, and its computer knows.
@@ -630,6 +635,8 @@ pub struct Desk {
     hits: Vec<find::Place>,
     /// The item of a thread that the person wants to see, and how many are asked for next on the way there.
     seek: Option<(ThingId, find::Seek, u32)>,
+    /// The talks that stand in a tab and were seen there: whoever draws them knows where one reads.
+    seen_since: HashSet<ThingId>,
     /// Threads whose turn the person stopped, the last end there was then, when, and whether the host heard Stop.
     stopped: HashMap<ThingId, (Option<ItemId>, Ms, bool)>,
     /// The computer did not take the person's answer to this question, and which one is open in its place: mostly the same.
@@ -3019,6 +3026,11 @@ impl Desk {
     }
 
     /// From where on the steps of this talk stand when somebody reads it from this row on, if that is another place than now.
+    /// Who reads further up has this row on top. It is remembered when they leave the talk.
+    pub fn on_top(&self, thing: ThingId, row: usize) {
+        self.chat(thing).into_iter().for_each(|chat| chat.on_top(row));
+    }
+
     pub fn stands_from(&self, thing: ThingId, row: usize) -> Option<u64> {
         self.chat(thing)?.stands_from(row)
     }

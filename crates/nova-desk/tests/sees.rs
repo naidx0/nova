@@ -10737,7 +10737,7 @@ fn find_looks_on_every_computer_and_says_which_one_is_away() {
 
 impl World {
     /// A talk with so many lines, of which the window has read the last hundred.
-    fn long_talk(&mut self, lines: usize) -> (ThingId, Vec<ItemId>) {
+    pub fn long_talk(&mut self, lines: usize) -> (ThingId, Vec<ItemId>) {
         let space = self.all[0].spaces()[0];
         let t = self.all[0].thread(space, "Long");
         // Of the newest turn the window asks for all by itself, so that one is short.

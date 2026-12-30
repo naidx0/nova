@@ -10,7 +10,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use nova_model::{Ms, ServerId, ThingId, WorkspaceId};
+use nova_model::{ItemId, Ms, ServerId, ThingId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 
 pub type PaneId = u64;
@@ -728,6 +728,9 @@ pub(crate) struct Places {
     /// The sessions that are put away, whose tab and row wait for a still moment to go.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub goes: BTreeSet<ThingId>,
+    /// Where the person read in a talk when they left it, if that was further up: what stood on top, and its place.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) read: BTreeMap<ThingId, (ItemId, u64)>,
     /// How wide Nova's glass, the same way.
     pub nova_wide: Option<u16>,
     /// How wide what Nova does by itself, beside its talk. Nothing is as it comes, and 0 is shut.
