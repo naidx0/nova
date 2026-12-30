@@ -21,6 +21,10 @@ pub(super) fn scope(w: &Write, thing: ThingId) -> Result<(WorkspaceId, bool)> {
     if rooms::table(w, thing)?.is_some() {
         return tools::refuse(NoCode::Forbidden, "This service cannot be used in a shared room.");
     }
+    if door::behind(w, thing)?.is_some() {
+        let words = "Another program started this session, so it does not get the person's services.";
+        return tools::refuse(NoCode::Forbidden, words);
+    }
     let space = w.thing(thing)?.ok_or_else(|| Error::No(failed(GONE)))?.workspace;
     Ok((space, health::reads(w, thing)?))
 }

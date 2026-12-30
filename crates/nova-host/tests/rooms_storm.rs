@@ -108,9 +108,10 @@ fn act_kind(act: &Act) -> usize {
         Act::Browses { .. } => 63,
         Act::Waiting { .. } => 65,
         Act::AgentMay { .. } => 64,
+        Act::Door(_) => 66,
     }
 }
-const ACTS: usize = 66;
+const ACTS: usize = 67;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -219,6 +220,12 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         41 => Act::Pin { id: thing, pinned: true },
         44 => Act::Rights(Rights::Reads),
         56 => Act::Clear,
+        66 => Act::Door(match luck.to(4) {
+            0 => DoDoor::Open(true),
+            1 => DoDoor::Let { id: CallerId(id), may: Rights::All },
+            2 => DoDoor::May { id: CallerId(id), may: Rights::All },
+            _ => DoDoor::End { id: CallerId(id) },
+        }),
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },

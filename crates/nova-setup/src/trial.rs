@@ -21,6 +21,8 @@ pub enum Fault {
     Ends,
     /// Runs, but no window ever comes.
     NoWindow,
+    /// Is well at first, and ends a moment after that. Only for a Nova without a window.
+    Dies,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +47,7 @@ impl Trial {
         let fault = match fault {
             "ends" => Some(Fault::Ends),
             "no-window" => Some(Fault::NoWindow),
+            "dies" => Some(Fault::Dies),
             _ => None,
         };
         Some(Self { version: version.parse().ok()?, fault })

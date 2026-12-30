@@ -361,9 +361,9 @@ impl Pages {
         self.0.line_to(site);
         #[cfg(target_os = "macos")]
         {
-            // All pages of the person share their lines, so any will do that is awake: the engine throws for one that sleeps.
-            let awake = |page: &&Rc<Page>| page.profile == Profile::Mine && page.asleep.get().is_none();
-            safely(|| self.0.pages.borrow().iter().filter(awake).any(|page| page.near(site)));
+            // All pages of the person share their lines, so any will do that is awake.
+            let its = |page: &&Rc<Page>| page.profile == Profile::Mine;
+            safely(|| self.0.pages.borrow().iter().filter(its).any(|page| page.near(site)));
         }
     }
 

@@ -14,6 +14,7 @@ mod changes;
 mod commands;
 mod copies;
 mod decisions;
+mod door;
 mod drafts;
 mod errands;
 mod follows;
@@ -331,6 +332,9 @@ struct Host {
     loops: loops::Loops,
     /// Sessions whose worker broke before anybody had their message, and which one that was.
     broke: Mutex<HashMap<ThingId, turn::Attempt>>,
+    /// The person wants the door for other programs open.
+    door: watch::Sender<bool>,
+    brought: door::Brought,
     /// A window shows how busy this computer is.
     looked_at: Notify,
     takes: takes::Seen,
@@ -374,6 +378,8 @@ struct Core {
     plans_asked: HashMap<String, Instant>,
     /// See `Down::Freely`. Nothing of it is written down: it begins anew with the engine.
     freely: Vec<(ThingId, String)>,
+    /// Who is at the door for other programs.
+    door: door::Lines,
     /// This engine ends now, so nothing begins here any more. What was kept goes on in the next one.
     leaves: bool,
 }
@@ -470,6 +476,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     let nova = nova_of(&mut store, !private || folder.join("first-start").exists()).map_err(|e| e.to_string())?;
     let mut door = Local::of(&folder).and_then(|l| l.listen()).map_err(cannot)?;
 
+    let is_open = store.write(Keep::Soon, |w| door::is_open(w)).map_err(|e| e.to_string())?.0;
     let (tasks, mut wanted) = mpsc::unbounded_channel();
     let host = Arc::new(Host {
         me: nova_model::Host {
@@ -525,6 +532,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             plans: vec![],
             plans_asked: HashMap::new(),
             freely: vec![],
+            door: door::Lines::default(),
             leaves: false,
         }),
         terminals: terminal::Terminals::default(),
@@ -552,6 +560,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         routines_at: AtomicI64::new(0),
         loops: Default::default(),
         broke: Default::default(),
+        door: watch::Sender::new(is_open),
+        brought: door::Brought::default(),
         looked_at: Notify::new(),
         takes: takes::Seen::default(),
         servers: servers::Servers::new(keys, limits.servers),
@@ -588,6 +598,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "connections", servers::keep));
     running.spawn(loops::keeps(host.clone(), "the load", load::tell));
     running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
+    running.spawn(loops::keeps(host.clone(), "the door for programs", door::keep));
+    running.spawn(loops::keeps(host.clone(), "files of programs", door::clears));
     for source in outside {
         let name = format!("news of {}", source.name());
         running.spawn(loops::keeps(host.clone(), name, move |host| decisions::watch(host, source.clone())));
@@ -1220,6 +1232,7 @@ impl Host {
                     say(line, &Down::Waits(waits.clone()));
                     say(line, &Down::Rights(core.store.write(Keep::Soon, |w| health::rights(w))?.0));
                     say(line, &Down::Freely(core.freely.clone()));
+                    say(line, &Down::Door(core.the_door()?));
                     core.says_unheard();
                 }
             }
@@ -1279,6 +1292,10 @@ impl Host {
             Up::Do(it) if matches!(it.act, Act::Changes(_) | Act::AddSkill { .. }) => self.do_changes(it, line.clone()),
             Up::Do(it) if matches!(it.act, Act::Room(nova_model::rooms::DoRoom::Share { .. })) => {
                 self.share(it, line.clone())
+            }
+            Up::Do(it) if matches!(it.act, Act::Door(_)) => {
+                let outcome = self.do_door(&it, id);
+                say(line, &Down::Done { id: it.id, outcome });
             }
             Up::Do(it) => {
                 if let (Act::Say { .. }, Some(window)) = (&it.act, self.core().windows.get_mut(&id)) {
@@ -1385,7 +1402,11 @@ impl Host {
                     Act::AgentMay { ref agent, .. } => health::chosen(w, it.id, Some(health::about_agent(agent)))?,
                     _ => {}
                 }
-                acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)
+                let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
+                if matches!(it.act, Act::Rights(_) | Act::RightsHere { .. } | Act::AgentMay { .. }) {
+                    door::holds_back(w)?;
+                }
+                Ok(then)
             }
         }) {
             Ok((outcome, done)) => {
@@ -2003,6 +2024,7 @@ impl Core {
     fn tell(&mut self, news: News) {
         let News { rev, mut rows, mut items } = news;
         self.works.hear(&rows);
+        self.door.hear(&rows, &items);
         let waits = |w: &Window| w.guest.as_ref().is_some_and(|g| g.grant.waits());
         if rows.iter().any(|row| matches!(row, Row::Room(_) | Row::Gone(Gone::Thing(_))))
             || self.windows.values().any(waits)

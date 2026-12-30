@@ -907,7 +907,7 @@ pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
     let (around, helps) = (current.map(|id| desk.around(id)), current.and_then(|id| helping(desk, id)));
     let rows = current.map(|id| last.rows(desk, id, allowed)).unwrap_or_default();
     let rest = json!({
-        "computer":computers.first().map(|c|c.name), "status":computers.first().map(|c|&c.words),
+        "computer":computers.first().map(|c|c.name), "made":computers.first().map(|c|c.made.key()), "status":computers.first().map(|c|&c.words),
         "owner":owner, "room":room, "people":people, "guest":guest,
         "unsent":guest && current.is_some_and(|id|unsent(desk,id)),
         "model":current.filter(|id|owner && !inside(desk, *id)).map(|id| desk.pick_words(id)),

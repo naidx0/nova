@@ -19,6 +19,7 @@ mod chat;
 pub mod connected;
 mod control;
 mod does;
+pub mod door;
 mod drafts;
 mod eight;
 mod errands;
@@ -330,7 +331,10 @@ pub struct Around {
 pub(crate) struct Host {
     pub road: Option<String>,
     pub id: Option<HostId>,
+    /// What it calls itself. `called` is for whoever reads it.
     pub name: String,
+    /// The same, with a number where another one has that name: see `tells_apart`.
+    pub called: String,
     pub laptop: bool,
     /// What it says that it is. Nothing from an older version.
     pub made: Option<nova_model::computer::Kind>,
@@ -356,6 +360,8 @@ pub(crate) struct Host {
     there: bool,
     pub agents: Vec<AgentInfo>,
     pub devices: Vec<Device>,
+    /// The door for other programs there. Nothing until it said so, or it is from before there was one.
+    pub door: Option<nova_model::door::Door>,
     rights: Option<Rights>,
     /// The last press on them, until it is done.
     lets: Option<health::Lets>,
@@ -830,6 +836,7 @@ impl Desk {
             agents_known,
             ..Host::default()
         });
+        self.tells_apart();
         true
     }
 
@@ -883,6 +890,7 @@ impl Desk {
         self.hosts.iter_mut().filter(|h| h.road.as_deref() == Some(road)).for_each(|h| h.road = None);
         self.hosts[h].road = Some(road.into());
         self.hosts[h].reach = Reach::Coming;
+        self.tells_apart();
         self.unlinked(h);
     }
 
@@ -980,6 +988,10 @@ impl Desk {
                 if let Some((at, soon, _)) = self.soon.clone().filter(|(at, ..)| *at == h) {
                     self.tell(at, Up::Soon(Some(soon)));
                 }
+            }
+            Down::Door(door) => {
+                self.hosts[h].door = Some(door);
+                self.show(Show::Control);
             }
             Down::Devices(all) => {
                 self.hosts[h].devices = all;
@@ -1136,6 +1148,8 @@ impl Desk {
         (it.reach, it.trouble, it.seen) = (Reach::Here, String::new(), self.now);
         (it.start, it.there) = (Some(start), false);
         it.told.clear();
+        self.tells_apart();
+        let it = &mut self.hosts[h];
         // Half an answer can hold what an old copy of the file, put back since, never had.
         let void = |since: Option<Since>| since.is_some_and(|s| s.start != start);
         if it.half && void(it.since) {

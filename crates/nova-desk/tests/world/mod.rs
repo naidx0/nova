@@ -1502,6 +1502,7 @@ impl Link {
             | Down::Plans(_)
             | Down::Rights(_)
             | Down::Freely(_)
+            | Down::Door(_)
             | Down::Jobs(_)
             | Down::Waits(_)
             | Down::Renewal(_)
