@@ -82,7 +82,9 @@ unsafe extern "system" fn flush() -> HRESULT {
 
 /// Nothing was drawn for longer than a refresh. While pictures follow each other the kit asks again at once.
 fn rested() -> bool {
-    TOLD.get().is_some_and(|told| told.elapsed().as_secs_f64() > apart())
+    let one = apart();
+    // Without a screen there is none, and the kit has to hear that nothing answers.
+    one > 0.0 && TOLD.get().is_some_and(|told| told.elapsed().as_secs_f64() > one)
 }
 
 /// Waits for the next strike. One that comes at once counts for the kit as none, and it would sleep past the one after it
