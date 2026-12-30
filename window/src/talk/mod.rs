@@ -86,6 +86,8 @@ mod passed_tests;
 mod plain_tests;
 mod slider;
 #[cfg(test)]
+mod sources_tests;
+#[cfg(test)]
 mod story_tests;
 mod swap;
 #[cfg(test)]
