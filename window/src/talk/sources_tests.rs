@@ -57,6 +57,12 @@ fn many() -> Read {
 fn answered(text: &str, read: Option<Read>) -> Screen {
     let mut s = super::tests::talk("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    comes(&mut s, text, read);
+    s
+}
+
+/// A question and its answer come into the talk that is open.
+fn comes(s: &mut Screen, text: &str, read: Option<Read>) {
     let ended = Ended { why: Why::Done, took: 34_000, read: read.map(Box::new), ..Ended::default() };
     let asked = Said {
         by: Who::Me,
@@ -68,8 +74,7 @@ fn answered(text: &str, read: Option<Read>) -> Screen {
         left_out: false,
         chosen: vec![],
     };
-    hears(&mut s, [Body::Said(asked), Body::Words { text: text.into(), done: true }, Body::Ended(ended)]);
-    s
+    hears(s, [Body::Said(asked), Body::Words { text: text.into(), done: true }, Body::Ended(ended)]);
 }
 
 fn title(s: &Screen, at: NodeId) -> String {
@@ -193,7 +198,7 @@ fn pictures_of_an_answer_with_its_sources() {
     }
 }
 
-/// `NOVA_PICTURES=<folder>`, run with `--ignored`: the smallest window, and a number under the pointer.
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: the smallest window, Nova's own talk, and a number under the pointer.
 #[test]
 #[ignore = "it makes pictures"]
 fn pictures_of_sources_in_the_smallest_window_and_under_the_pointer() {
@@ -204,6 +209,12 @@ fn pictures_of_sources_in_the_smallest_window_and_under_the_pointer() {
         s.press(".read-line");
         s.shots(&format!("least-{name}-open"), &[least], 400.0);
     }
+    let mut s = super::tests::messenger();
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+    comes(&mut s, TEXT, Some(read()));
+    s.shots("nova-shut", &[(1440.0, 900.0)], 1_500.0);
+    s.press(".read-line");
+    s.shots("nova-open", &[(1440.0, 900.0)], 400.0);
     let mut s = answered(TEXT, Some(read()));
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     for (name, what) in
