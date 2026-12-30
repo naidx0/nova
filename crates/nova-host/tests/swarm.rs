@@ -2703,6 +2703,34 @@ async fn gate_a_helper_that_is_about_to_wake_gives_its_final_answer() {
     own_wake(true).await;
 }
 
+/// The row goes to every window at each change, and the names stand in the message to the parent.
+#[tokio::test]
+async fn command_wait_names_eight_and_says_how_many_more() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::by(folder.path(), &[&a], Limits::default(), Some(("nova".into(), vec!["mcp".into()])));
+    let mut w = Window::open(folder.path());
+    let mut boss = Boss::new(&mut w, &mut programs).await;
+    let one = boss.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    rests(&mut w, &boss).await;
+    let all: Vec<_> = (0..11).map(|n| format!("run-{n} {}", "x".repeat(200))).collect();
+    for name in &all {
+        p.tell(Event::Call { part: name.clone(), call: job(name) }).await;
+    }
+    p.tell(Event::Left(all.len(), all.clone())).await;
+    p.words("w", "Ready").await;
+    p.end(key, Why::Done).await;
+    w.until("its row says for what it waits", |w| !w.thing(one).commands.is_empty()).await;
+    let text = hears(&mut boss).await;
+    let names = w.thing(one).commands.clone();
+    assert_eq!(names.len(), 9, "{names:?}");
+    assert!(names[..8].iter().all(|it| it.starts_with("run-") && it.chars().count() <= 100), "{names:?}");
+    assert_eq!(names[8], "and 3 more");
+    assert!(text.contains(&names.join(", ")), "{text}");
+}
+
 /// `say` with `wait` to its own helper, which answers and leaves a watcher: the answer was there at the end of the turn.
 #[tokio::test]
 async fn gate_who_asked_with_wait_hears_the_answer() {
