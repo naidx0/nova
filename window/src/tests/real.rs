@@ -378,3 +378,56 @@ fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() 
     assert!(turns >= 10, "{told}");
     assert!(least > 0.5 && most < 1.5, "{told}");
 }
+
+/// Seconds that all processors together were busy so far, and those of this program.
+fn busy() -> [f64; 2] {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes, GetSystemTimes};
+    let seconds = |it: FILETIME| ((u64::from(it.dwHighDateTime) << 32) + u64::from(it.dwLowDateTime)) as f64 / 1e7;
+    let [mut idle, mut kernel, mut user, mut began, mut ended, mut ours, mut inside] = [FILETIME::default(); 7];
+    // SAFETY: only these numbers are written.
+    unsafe {
+        GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)).unwrap();
+        GetProcessTimes(GetCurrentProcess(), &mut began, &mut ended, &mut inside, &mut ours).unwrap();
+    }
+    // What the kernel says has the time in which nothing ran in it.
+    [seconds(kernel) + seconds(user) - seconds(idle), seconds(ours) + seconds(inside)]
+}
+
+/// What Windows needs beside Nova, by turns: nothing on the screen changes, Nova paints the signs, the system plays them. GitHub
+/// has no graphics card, so there the processor does what a card does elsewhere: only the one beside the other says something.
+#[test]
+#[ignore = "a measurement"]
+fn what_windows_needs_beside_nova() {
+    const TURNS: usize = 4;
+    const LONG: u64 = 5;
+    let Some(mut it) = Real::new(1.0) else { return };
+    let kinds = ["nothing changes", "Nova paints", "the system plays"];
+    let mut all = [[0.0_f64; 3]; 3];
+    for _ in 0..TURNS {
+        for (n, sum) in all.iter_mut().enumerate() {
+            it.s.window.rate.far = n < 2;
+            it.lives(1500);
+            assert_eq!(it.places().is_empty(), n < 2, "{}", kinds[n]);
+            let (from, drawn) = (busy(), it.drawn);
+            if n == 0 {
+                std::thread::sleep(std::time::Duration::from_secs(LONG));
+            } else {
+                it.lives(LONG * 1000);
+            }
+            let to = busy();
+            let ours = to[1] - from[1];
+            *sum = [sum[0] + to[0] - from[0] - ours, sum[1] + ours, sum[2] + (it.drawn - drawn) as f64];
+        }
+    }
+    let every = (TURNS as u64 * LONG) as f64;
+    let mut told =
+        "| | all others, ms of a processor in a second | this test | pictures a second |\n|---|---|---|---|\n"
+            .to_owned();
+    for (kind, [others, ours, drawn]) in kinds.iter().zip(all) {
+        told +=
+            &format!("| {kind} | {:.1} | {:.1} | {:.1} |\n", others / every * 1e3, ours / every * 1e3, drawn / every);
+    }
+    println!("{told}");
+    notes("beside-nova", &told);
+}
