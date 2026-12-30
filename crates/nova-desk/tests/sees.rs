@@ -13955,3 +13955,258 @@ fn renaming_a_folder_alone_does_not_make_a_group() {
     w.rest();
     assert!(w.app.desk.own_groups().is_empty(), "{:?}", left(&w));
 }
+
+// ---- reader of 669 ----
+fn r669_ran(w: &mut Works, tool: Tool, of: &str, state: CallState, result: &str) {
+    let mut it = w.add(runs(tool, of));
+    if let Body::Call(call) = &mut it.body {
+        (call.state, call.result) = (state, result.into());
+    }
+    w.0.all[0].write(vec![], vec![it]);
+    w.0.rest();
+}
+
+fn r669_over(w: &mut Works) {
+    w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+    w.0.app.desk.stand(w.1, u64::MAX);
+    w.0.act();
+}
+
+#[test]
+fn r669_a_chapter_with_a_failed_helper_says_so() {
+    let mut w = Works::new();
+    w.says("I send somebody to the till.");
+    r669_ran(&mut w, Tool::Agent, "Check the till", CallState::Failed, "");
+    r669_ran(&mut w, Tool::Read, "a.ts", CallState::Done, "");
+    for n in 0..6 {
+        w.says(&format!("Now I change part {n}."));
+        w.add(call(Tool::Write, &format!("{n}.ts"), changed(4, 1)));
+    }
+    w.says("All is well.");
+    r669_over(&mut w);
+    println!("R669 shut: {:#?} reds {:?}", w.sees(), reds(&w.0, w.1));
+    assert!(!reds(&w.0, w.1).is_empty(), "shut");
+    w.press(0);
+    println!("R669 open: {:#?} reds {:?}", w.sees(), reds(&w.0, w.1));
+    assert!(!reds(&w.0, w.1).is_empty(), "opened nothing says that a helper failed: {:#?}", w.sees());
+}
+
+#[test]
+fn r669_a_chapter_with_a_failed_service_without_words_says_so() {
+    let mut w = Works::new();
+    w.says("I make the issue.");
+    r669_ran(&mut w, Tool::Other("mcp__linear__create_issue".into()), "", CallState::Failed, "");
+    for n in 0..6 {
+        w.says(&format!("Now I change part {n}."));
+        w.add(call(Tool::Write, &format!("{n}.ts"), changed(4, 1)));
+    }
+    w.says("All is well.");
+    r669_over(&mut w);
+    assert!(!reds(&w.0, w.1).is_empty(), "shut");
+    w.press(0);
+    println!("R669 service open: {:#?}", w.sees());
+    assert!(!reds(&w.0, w.1).is_empty(), "opened: {:#?}", w.sees());
+}
+
+#[test]
+fn r669_two_other_files_put_nothing_right() {
+    let mut w = Works::new();
+    // As the driver of Codex names a patch of several files.
+    r669_ran(&mut w, Tool::Write, "2 files", CallState::Failed, "");
+    assert!(!reds(&w.0, w.1).is_empty());
+    r669_ran(&mut w, Tool::Write, "2 files", CallState::Done, "");
+    assert!(!reds(&w.0, w.1).is_empty(), "gone: {:?}", w.sees());
+}
+
+#[test]
+fn r669_the_same_command_in_another_folder_puts_nothing_right() {
+    let mut w = Works::new();
+    r669_ran(&mut w, Tool::Run, "cd shop", CallState::Done, "");
+    r669_ran(&mut w, Tool::Run, "npm test", CallState::Failed, "2 failed");
+    r669_ran(&mut w, Tool::Run, "cd ../till", CallState::Done, "");
+    r669_ran(&mut w, Tool::Run, "npm test", CallState::Done, "5 passed");
+    assert!(!reds(&w.0, w.1).is_empty(), "gone: {:?}", w.sees());
+}
+
+#[test]
+fn r669_of_two_at_once_with_one_name_the_failed_one_stays() {
+    let mut w = Works::new();
+    let asks = || Body::Call(Call { tool: Tool::Agent, target: "Review the change".into(), state: CallState::Running, ..Call::default() });
+    let (one, two) = (w.add(asks()), w.add(asks()));
+    w.ends(&one, CallState::Failed);
+    println!("R669 one: {:?} {:?}", w.sees(), reds(&w.0, w.1));
+    w.ends(&two, CallState::Done);
+    println!("R669 both: {:?} {:?}", w.sees(), reds(&w.0, w.1));
+    w.says("That is all.");
+    r669_over(&mut w);
+    assert!(!reds(&w.0, w.1).is_empty(), "gone: {:?}", w.sees());
+}
+
+#[test]
+fn r669_tests_that_pass_through_a_pipe_put_it_right() {
+    let mut w = Works::new();
+    r669_ran(&mut w, Tool::Run, "npm test 2>&1 | tail -20", CallState::Done, "2 failed, 46 passed");
+    r669_ran(&mut w, Tool::Run, "npm test 2>&1 | tail -20", CallState::Done, "48 passed");
+    w.says("All 48 pass.");
+    r669_over(&mut w);
+    println!("R669 pipe: {:?} {:?}", w.sees(), reds(&w.0, w.1));
+    assert!(reds(&w.0, w.1).is_empty(), "stays red: {:?}", w.sees());
+}
+
+#[test]
+fn r669_what_ran_on_behind_and_fails_after_its_turn_is_red() {
+    let mut w = Works::new();
+    w.says("I build it.");
+    let mut it = w.add(Body::Call(Call { tool: Tool::Run, target: "npm run build".into(), state: CallState::Running, behind: true, ..Call::default() }));
+    r669_ran(&mut w, Tool::Read, "a.ts", CallState::Done, "");
+    w.says("It goes on behind.");
+    r669_over(&mut w);
+    println!("R669 behind before: {:?}", w.sees());
+    if let Body::Call(call) = &mut it.body {
+        (call.state, call.result) = (CallState::Failed, "exit 2".into());
+    }
+    w.0.all[0].write(vec![], vec![it]);
+    w.0.rest();
+    println!("R669 behind: {:?} {:?}", w.sees(), reds(&w.0, w.1));
+    assert!(!reds(&w.0, w.1).is_empty(), "{:?}", w.sees());
+    let live = w.sees();
+    w.0.app = App::new(1, 1);
+    w.0.rest();
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.rest();
+    w.0.app.desk.stand(w.1, u64::MAX);
+    w.0.act();
+    assert_eq!(w.sees(), live, "a window that opens later");
+}
+
+#[test]
+fn r669_a_failure_far_up_in_a_talk_that_came_in_parts() {
+    let mut w = Works::new();
+    r669_ran(&mut w, Tool::Run, "npm run deploy", CallState::Failed, "exit 2");
+    for n in 0..900 {
+        let Works(world, t, run) = &mut w;
+        let item = world.all[0].item(*t, *run, call(Tool::Read, &format!("{n}.ts"), None));
+        world.all[0].write(vec![], vec![item]);
+    }
+    w.0.rest();
+    w.says("All is well.");
+    r669_over(&mut w);
+    println!("R669 parts live: {:?}", reds(&w.0, w.1));
+    w.0.app = App::new(1, 1);
+    w.0.rest();
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.rest();
+    w.0.app.desk.stand(w.1, u64::MAX);
+    w.0.act();
+    println!("R669 parts: {:?} {:?}", w.sees(), reds(&w.0, w.1));
+    assert!(!reds(&w.0, w.1).is_empty(), "{:?}", w.sees());
+}
+
+#[test]
+fn r669_what_stood_open_stays_open_when_it_comes_and_ends() {
+    let mut w = Works::new();
+    for n in 0..5 {
+        r669_ran(&mut w, Tool::Run, ["npm test", "rg a", "git status", "npm run build", "ls"][n], CallState::Done, "");
+    }
+    println!("R669 open0: {:#?}", w.sees());
+    w.press(0);
+    println!("R669 open1: {:#?}", w.sees());
+    r669_ran(&mut w, Tool::Read, "b.ts", CallState::Done, "");
+    println!("R669 open2: {:#?}", w.sees());
+    w.says("I go on.");
+    println!("R669 open3: {:#?}", w.sees());
+    r669_ran(&mut w, Tool::Read, "c.ts", CallState::Done, "");
+    w.says("Done.");
+    w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+    println!("R669 open4: {:#?}", w.sees());
+}
+
+#[test]
+fn r669_what_was_stopped_is_not_said_as_done() {
+    let mut w = Works::new();
+    w.says("I test it.");
+    let it = w.add(runs(Tool::Run, "npm test"));
+    w.says("They run on.");
+    println!("R669 runs still: {:?}", w.sees());
+    let mut it = it;
+    if let Body::Call(call) = &mut it.body {
+        (call.state, call.result) = (CallState::CutOff, nova_model::STOPPED.into());
+    }
+    w.0.all[0].write(vec![], vec![it]);
+    w.0.rest();
+    w.add(Body::Ended(Ended { why: Why::Stopped, took: 9_000, ..Ended::default() }));
+    println!("R669 stopped: {:?}", w.sees());
+    assert!(!w.sees().concat().contains("Ran the tests"), "{:?}", w.sees());
+}
+
+#[test]
+fn r669_one_helper_failed_and_another_works() {
+    let mut w = Works::new();
+    let asks = |it: &str| Body::Call(Call { tool: Tool::Agent, target: it.into(), state: CallState::Running, ..Call::default() });
+    let (one, _two) = (w.add(asks("Check the till")), w.add(asks("Check the shop")));
+    w.ends(&one, CallState::Failed);
+    println!("R669 one of two: {:?} {:?}", w.sees(), reds(&w.0, w.1));
+    assert!(w.sees().concat().contains("failed") || !reds(&w.0, w.1).is_empty(), "{:?}", w.sees());
+}
+
+#[test]
+fn r669_a_failure_far_up_in_a_stopped_turn_that_came_in_parts() {
+    let mut w = Works::new();
+    r669_ran(&mut w, Tool::Run, "npm run deploy", CallState::Failed, "exit 2");
+    for n in 0..900 {
+        let Works(world, t, run) = &mut w;
+        let item = world.all[0].item(*t, *run, call(Tool::Read, &format!("{n}.ts"), None));
+        world.all[0].write(vec![], vec![item]);
+    }
+    w.0.rest();
+    println!("R669 long live: {:?} {:?}", w.sees(), reds(&w.0, w.1));
+    w.0.app = App::new(1, 1);
+    w.0.rest();
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.rest();
+    println!("R669 long later: {:?} {:?}", w.sees(), reds(&w.0, w.1));
+    assert!(!reds(&w.0, w.1).is_empty(), "{:?}", w.sees());
+}
+
+#[test]
+fn r669_failed_then_the_same_file_by_another_name_and_a_refused_one() {
+    let mut w = Works::new();
+    r669_ran(&mut w, Tool::Write, "a/index.ts", CallState::Failed, "");
+    r669_ran(&mut w, Tool::Write, "b/index.ts", CallState::Done, "");
+    assert!(!reds(&w.0, w.1).is_empty(), "{:?}", w.sees());
+    r669_ran(&mut w, Tool::Run, "npm test", CallState::Failed, "exit 137");
+    r669_ran(&mut w, Tool::Run, "npm test &", CallState::Done, "");
+    r669_ran(&mut w, Tool::Run, "npm test || true", CallState::Done, "");
+    println!("R669 files: {:?} {:?}", w.sees(), reds(&w.0, w.1));
+    assert!(reds(&w.0, w.1).len() == 2, "{:?}", reds(&w.0, w.1));
+}
+
+#[test]
+fn r669_a_look_for_errors_in_a_build_that_finds_none_is_no_failure() {
+    let mut w = Works::new();
+    r669_ran(&mut w, Tool::Run, "npm run build 2>&1 | grep -i error", CallState::Failed, "exit 1");
+    r669_ran(&mut w, Tool::Run, "npm run build 2>&1 | grep -i error", CallState::Failed, "exit 1");
+    w.says("It builds without an error.");
+    r669_over(&mut w);
+    println!("R669 grep: {:?} {:?}", w.sees(), reds(&w.0, w.1));
+    println!("R669 name: {:?}", nova_model::step_name("::git-push{cwd=\"/w\" branch=\"main\"}"));
+    println!("R669 name: {:?}", nova_model::step_name("I looked. ::git-push{cwd=\"/w\" branch=\"main\"}"));
+    assert!(reds(&w.0, w.1).is_empty(), "{:?}", w.sees());
+}
+
+#[test]
+fn r669_with_and_without_what_goes_before() {
+    // What an agent of today really does: it fails, is mended, and the check is run in the usual ways.
+    for (bad, well) in [
+        ("npm test 2>&1 | tail -20", "npm test"),
+        ("npm test", "npm test 2>&1 | tail -20"),
+        ("cd /w/shop && npm test", "cd /w/shop && npm test 2>&1 | tail -5"),
+        ("cargo test -p till 2>&1 | tail -30", "cargo test -p till 2>&1 | tail -30"),
+        ("cargo test -p till > /tmp/a.log 2>&1; tail -5 /tmp/a.log", "cargo test -p till > /tmp/a.log 2>&1; tail -5 /tmp/a.log"),
+    ] {
+        let mut w = Works::new();
+        r669_ran(&mut w, Tool::Run, bad, CallState::Done, "2 failed, 46 passed");
+        r669_ran(&mut w, Tool::Run, well, CallState::Done, "48 passed");
+        println!("R669 usual: {bad:?} then {well:?}: {:?}", reds(&w.0, w.1));
+    }
+}
