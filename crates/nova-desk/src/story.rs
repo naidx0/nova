@@ -149,12 +149,6 @@ impl Chat {
         told
     }
 
-    /// A message that got to the other session is no step, and all the same it puts one right that did not.
-    fn wrong_in(&self, it: &Away) -> HashSet<ItemId> {
-        let turn = || (it.first..).map_while(|n| self.at(n)).take_while(|i| !chat::is_end(i));
-        still_wrong(turn().filter(|i| self.is_away(i.n, it) || self.is_letter(i)).collect::<Vec<_>>().into_iter())
-    }
-
     /// All rows of what was put away in `it`, in their order.
     pub(crate) fn story(&self, it: &Away) -> Vec<Told> {
         let all = (it.first..=it.last).filter_map(|n| self.at(n));

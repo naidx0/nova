@@ -20,7 +20,8 @@ pub struct Row<'a> {
     pub version: u32,
     /// How deep it stands in a turn that is over and was opened: its chapters at 1. Everything else at 0.
     pub inside: u8,
-    /// Its turn is over and was opened. What failed counts then: while it works it mostly goes on another way.
+    /// Its turn is over and was opened. What failed counts then: while it works it mostly goes on another way. A row of
+    /// messages says so also when the turn is shut.
     pub over: bool,
     /// Something that it stands for failed, and nothing in its turn put that right. Also while the turn goes on.
     pub wrong: bool,
@@ -689,7 +690,7 @@ impl Chat {
                 }
             },
         };
-        let over = slot.inside > 0 && self.away(item.n).is_some();
+        let over = (slot.inside > 0 || matches!(is, Is::Passed { .. })) && self.away(item.n).is_some();
         let wrong = all.iter().any(|i| self.wrong.contains(&i.id));
         match &mut is {
             Is::Work(line) => {
