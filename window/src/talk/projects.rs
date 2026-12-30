@@ -16,7 +16,7 @@ use stencil_kit::components::MenuChild;
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, ui};
 use stencil_window::system::{OpenDialog, Pick};
 
-use super::folders::{self, Folders};
+use super::folders::{self, Folders, Leads};
 use crate::areas::Area;
 use crate::float::Under;
 use crate::left::{self, change};
@@ -57,6 +57,8 @@ struct Typed {
     touched: bool,
     group: Option<String>,
     paths: Vec<PathBuf>,
+    /// Nothing has the very path that is typed.
+    missing: bool,
     /// The disk has not answered yet. Until then no line is lit by itself, and Enter waits for the very path.
     pending: bool,
     enter: bool,
@@ -122,7 +124,7 @@ fn search(nova: &mut Nova, thing: Option<ThingId>, words: String) {
     typed.words = words;
     typed.lit.take();
     // What stood there for another path stays until the disk answers.
-    (typed.touched, typed.pending, typed.enter) = (false, path, false);
+    (typed.touched, typed.missing, typed.pending, typed.enter) = (false, false, path, false);
     if !path {
         (typed.paths, typed.slow) = (vec![], false);
         return;
@@ -151,15 +153,19 @@ fn asks_the_disk(receive: &Receiver<String>, session: &Arc<()>, post: &Post, dat
         let (over, answered) = channel::<()>();
         let (answers, of, data) = (post.clone(), session.clone(), data.to_owned());
         std::thread::spawn(move || {
-            let (its, all) = folders::completion(&words, &data, MOST);
+            let Leads { its, missing, all } = folders::completion(&words, &data, MOST);
             answers.send(move |n| {
                 if !waits(n, &of) || n.see::<Typed>().words != words {
                     return;
                 }
                 let typed = n.my::<Typed>();
                 typed.paths = all;
-                (typed.touched, typed.pending, typed.slow) = (false, false, false);
+                (typed.touched, typed.missing, typed.pending, typed.slow) = (false, missing, false, false);
                 let enters = std::mem::take(&mut typed.enter);
+                // An arrow may have gone to a line that is not there any more.
+                let lit = typed.lit.take();
+                let lit = lit.filter(|it| rows(n, thing).contains(it));
+                n.quiet::<Typed>().lit.replace(lit);
                 if let Some(path) = its.filter(|_| enters) {
                     takes(n, thing, &Row::Folder(path));
                 }
@@ -264,7 +270,7 @@ fn lit(nova: &Nova, all: &[Row]) -> Option<usize> {
     if let Some(lit) = &*typed.lit.borrow() {
         return all.iter().position(|it| it == lit);
     }
-    (!typed.pending && !(all.len() == 1 && looks(nova))).then_some(0)
+    (!typed.pending && !typed.missing && !(all.len() == 1 && looks(nova))).then_some(0)
 }
 
 /// Whether the walk through the disk can still find something for what is typed.
@@ -290,14 +296,14 @@ fn why(nova: &Nova, thing: Option<ThingId>, nothing: bool) -> Option<String> {
     let empty = typed.words.trim().is_empty();
     if typed.pending {
         typed.slow.then(|| "Looking.".into())
+    } else if typed.missing {
+        Some("This folder is not there.".into())
     } else if !nothing || empty && !looks(nova) {
         None
     } else if far(nova, thing).is_some() {
         Some("No project has this name.".into())
     } else if folders::is_share(&typed.words) {
         Some("Choose this folder in Explorer.".into())
-    } else if folders::is_path(&typed.words) {
-        Some("This folder is not there.".into())
     } else {
         Some(nova.see::<Folders>().says())
     }
@@ -333,6 +339,9 @@ impl Area for Chooser {
         let (mut all, at) = pictured(nova, thing);
         let last = all.len() - 1;
         all.pop();
+        let why = why(nova, thing, all.is_empty());
+        // Below it stands what begins so.
+        let (missing, why) = if nova.see::<Typed>().missing { (why, None) } else { (None, why) };
         let (mut field, mut seen) = (NodeId::default(), None);
         ui!(retain doc, self.at =>
             <div class="folders" on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev, thing)}>
@@ -342,6 +351,9 @@ impl Area for Chooser {
                 </label>
                 <div class="folders-all scrolls" role="listbox" aria-label={NAME}
                     on:pointermove={|doc: &mut Document, _: &mut Event| soon(doc, touches)} on:wheel={|doc: &mut Document, _: &mut Event| soon(doc, touches)}>
+                    if let Some(words) = missing {
+                        <p class="models-none">{words}</p>
+                    }
                     for (i, row) in all.iter().enumerate(), key = key(row) {
                         <div>{|doc: &mut Document, host| {
                             let node = one(doc, host, nova, (thing, place), row, at == Some(i));
@@ -349,7 +361,7 @@ impl Area for Chooser {
                             node
                         }}</div>
                     }
-                    if let Some(words) = why(nova, thing, all.is_empty()) {
+                    if let Some(words) = why {
                         <p class="models-none">{words}</p>
                     }
                 </div>

@@ -321,9 +321,19 @@ fn unmasked(typed: &str) -> String {
     std::iter::from_fn(|| all.next().and_then(|it| if it == '\\' { all.next() } else { Some(it) })).collect()
 }
 
-/// Where a path leads: the very folder, if it is there, and all that stands there for it. It is asked beside the window. A
-/// test has a home of its own.
-pub fn completion(typed: &str, data: &Path, most: usize) -> (Option<PathBuf>, Vec<PathBuf>) {
+/// Where a path leads.
+#[derive(Debug, Default)]
+pub struct Leads {
+    /// The very folder, if it is there.
+    pub its: Option<PathBuf>,
+    /// Nothing has this path, also no file.
+    pub missing: bool,
+    /// All that stands there for it.
+    pub all: Vec<PathBuf>,
+}
+
+/// It is asked beside the window. A test has a home of its own.
+pub fn completion(typed: &str, data: &Path, most: usize) -> Leads {
     let typed = &*meant(typed);
     #[cfg(any(test, feature = "harness"))]
     let expanded = typed.strip_prefix('~').map(|rest| data.join("disk").join(rest.trim_start_matches(['/', '\\'])));
@@ -335,11 +345,12 @@ pub fn completion(typed: &str, data: &Path, most: usize) -> (Option<PathBuf>, Ve
         // One works in the folder of a file.
         let file = written(typed).filter(|it| its.is_none() && it.is_file());
         let holds = file.and_then(|it| it.parent().map(Path::to_path_buf));
-        let all: Vec<_> = its.iter().cloned().chain(holds).chain(below(typed, most)).collect();
-        (its, all)
+        let missing = its.is_none() && holds.is_none() && !is_share(typed);
+        let all = its.iter().cloned().chain(holds).chain(below(typed, most)).collect();
+        Leads { its, missing, all }
     };
     let found = leads(typed);
-    if cfg!(not(windows)) && found.1.is_empty() && typed.contains('\\') { leads(&unmasked(typed)) } else { found }
+    if cfg!(not(windows)) && found.all.is_empty() && typed.contains('\\') { leads(&unmasked(typed)) } else { found }
 }
 
 pub fn is_path(typed: &str) -> bool {
@@ -594,13 +605,14 @@ mod finder_tests {
         let address = nova_model::files::file_url(&whole);
         assert!(address.contains("Tea%20shop"), "{address}");
         for typed in [&whole, &format!("\"{whole}\""), &format!("{whole}/\n"), &address] {
-            assert_eq!(leads(typed).0.as_ref(), Some(&shop), "{typed}");
+            assert_eq!(leads(typed).its.as_ref(), Some(&shop), "{typed}");
         }
         // As the terminal of a Mac writes it. On Windows that sign parts folders.
         #[cfg(not(windows))]
-        assert_eq!(leads(&whole.replace(' ', "\\ ").replace('(', "\\(")).0.as_ref(), Some(&shop));
+        assert_eq!(leads(&whole.replace(' ', "\\ ").replace('(', "\\(")).its.as_ref(), Some(&shop));
         // Nobody works in a file, so the folder is offered, and Enter at once does not open it.
-        assert_eq!(leads(&shop.join("list.txt").display().to_string()), (None, vec![shop]));
+        let file = leads(&shop.join("list.txt").display().to_string());
+        assert_eq!((file.its, file.missing, file.all), (None, false, vec![shop]));
     }
 
     #[test]
@@ -610,7 +622,7 @@ mod finder_tests {
         for name in ["localhost", "LocalHost"] {
             let typed = whole.replacen("file://", &format!("file://{name}"), 1);
             assert!(is_path(&typed) && !is_share(&typed), "{typed}");
-            assert_eq!(completion(&typed, disk.path(), 8).0.as_deref(), Some(disk.path()), "{typed}");
+            assert_eq!(completion(&typed, disk.path(), 8).its.as_deref(), Some(disk.path()), "{typed}");
         }
         let typed = "file://nowhere.invalid/Tea%20shop";
         assert_eq!((is_path(typed), is_share(typed)), (true, cfg!(windows)));
