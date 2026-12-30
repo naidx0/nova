@@ -1593,6 +1593,9 @@ impl Gpu {
 			pipes.sync_custom_inner(&self.device, false);
 			pipes.clone()
 		};
+		if self.first_frame_first {
+			pipes.after_first_frame(&self.device);
+		}
 		pipes.warm_rest(&self.device);
 	}
 

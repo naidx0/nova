@@ -14,7 +14,10 @@ it can go to a newer kit, or to them.
 - A window draws into the very surface that it shows, and has no picture of its own beside that (`canvas/onto.rs`, on a Mac).
   What that one lacks is drawn, for a copy makes the driver hold memory for copies. So what it draws into is BGRA there
   (`TARGET_FORMAT`). What a node of others renders stays RGBA (`RENDER_FORMAT` in `node.rs`), for `stencil-model` knows no other.
+- On Windows the first frame goes first: what it does not need is built when the card has run it, or after three seconds
+  (`first_frame_first` in `lib.rs`, `after_first_frame` in `renderer.rs`). A window asks for it, a program without one does not.
 
-Its unit tests run with `cargo test --lib --features custom-gpu` in this folder; without that feature the nodes of others are
+Its unit tests run with `cargo test --lib --features custom-gpu` in this folder, and on GitHub with
+`Test: windows:kit:test(name)`; without that feature the nodes of others are
 left out, and so are their tests. One of theirs counts what the whole program sends to the graphics
 (`readback_only_target_reads_without_submitting_a_blit_buffer`), and can be red beside others and green alone.

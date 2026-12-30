@@ -700,6 +700,12 @@ struct Warm {
 	/// pipelines land.
 	#[cfg(native)]
 	wakes:       Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
+	/// Nova: whether a frame went out ([`Pipelines::after_first_frame`]).
+	#[cfg(native)]
+	drew:        Mutex<bool>,
+	/// Nova: told when it did.
+	#[cfg(native)]
+	drawn:       parking_lot::Condvar,
 }
 
 impl std::fmt::Debug for Warm {
@@ -714,6 +720,10 @@ impl std::fmt::Debug for Warm {
 		s.finish_non_exhaustive()
 	}
 }
+
+/// Nova: so long phase 2 waits for a first frame ([`crate::GpuOptions::first_frame_first`]).
+#[cfg(native)]
+const FIRST_FRAME: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[cfg(native)]
 impl Warm {
@@ -1765,6 +1775,23 @@ impl Pipelines {
 		return self.warm.warming();
 		#[cfg(not(native))]
 		false
+	}
+
+	/// Nova: returns once a frame went out and the card ran it, or after
+	/// [`FIRST_FRAME`].
+	#[cfg(native)]
+	pub(crate) fn after_first_frame(&self, device: &gpu::Device) {
+		let _span = tracing::debug_span!("after_first_frame").entered();
+		let mut drew = self.warm.drew.lock();
+		let out = !self
+			.warm
+			.drawn
+			.wait_while_for(&mut drew, |drew| !*drew, FIRST_FRAME)
+			.timed_out();
+		drop(drew);
+		if out {
+			device.wait();
+		}
 	}
 
 	/// Phase 1 left effects to phase 2 ([`Self::warm_rest`]): until it
@@ -5194,6 +5221,10 @@ impl Renderer {
 	/// long unused. Targets leaving a canvas go to the renderer-wide
 	/// recycler.
 	fn end_window_frame(&mut self) {
+		#[cfg(native)]
+		if !std::mem::replace(&mut *self.sh.pipes.warm.drew.lock(), true) {
+			self.sh.pipes.warm.drawn.notify_all();
+		}
 		self.timings = self.root.timings;
 		self.end_canvases(web_time::Instant::now());
 	}
