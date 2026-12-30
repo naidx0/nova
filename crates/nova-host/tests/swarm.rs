@@ -3516,3 +3516,62 @@ async fn the_command_of_the_agent_before_keeps_nobody_waiting() {
     let last = heard_within(&mut boss, 6_000).await;
     assert!(last.is_some_and(|it| it.contains("is done.")), "nobody says that it waits for nothing any more");
 }
+
+/// A helper within its own program goes on behind the turn, as with Claude Code. What comes of it is a last answer, too.
+#[tokio::test]
+async fn one_whose_own_helper_goes_on_gives_its_last_answer() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let mut boss = Boss::new(&mut w, &mut programs).await;
+    let one = boss.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    rests(&mut w, &boss).await;
+    let look = Call { tool: Tool::Agent, ..job("Look at the tests") };
+    for behind in [false, true] {
+        p.tell(Event::Call { part: "look".into(), call: Call { behind, ..look.clone() } }).await;
+    }
+    p.tell(Event::Left(1, vec!["Look at the tests".into()])).await;
+    p.tell(Event::Serves(false)).await;
+    p.words("one", "I have somebody look").await;
+    p.end(key, Why::Done).await;
+    let first = hears(&mut boss).await;
+    assert!(first.contains("still waits for: Look at the tests"), "{first}");
+    assert_eq!(w.thing(one).fares(0), Fares::Waits);
+    rests(&mut w, &boss).await;
+    p.tell(Event::Call { part: "look".into(), call: Call { state: CallState::Done, ..look } }).await;
+    p.tell(Event::Left(0, vec![])).await;
+    p.tell(Event::Began(None)).await;
+    p.words("two", "Three tests are red").await;
+    p.tell(Event::Ended(None, Why::Done)).await;
+    let last = hears(&mut boss).await;
+    assert!(last.contains("is done") && last.contains("Three tests are red"), "{last}");
+}
+
+/// Its program ends while the helper within it goes on. Whoever was told that it waits hears that this is over.
+#[tokio::test]
+async fn one_whose_own_helper_is_cut_off_keeps_nobody_waiting() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let mut boss = Boss::new(&mut w, &mut programs).await;
+    let one = boss.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    rests(&mut w, &boss).await;
+    let look = Call { tool: Tool::Agent, ..job("Look at the tests") };
+    p.tell(Event::Call { part: "look".into(), call: look }).await;
+    p.tell(Event::Left(1, vec!["Look at the tests".into()])).await;
+    p.end(key, Why::Done).await;
+    let first = hears(&mut boss).await;
+    assert!(first.contains("still waits for: Look at the tests"), "{first}");
+    rests(&mut w, &boss).await;
+    drop(p);
+    let last = hears(&mut boss).await;
+    assert!(last.contains("cut off") && !last.contains("Exit status"), "{last}");
+    w.until("it waits for nothing", |w| w.thing(one).commands.is_empty()).await;
+    assert!(!w.notes(one).iter().any(|it| it.contains("Exit status")), "{:?}", w.notes(one));
+}
