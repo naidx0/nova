@@ -1638,6 +1638,13 @@ impl Desk {
         self.show(Show::Box(ThingId(about)));
     }
 
+    /// Its computer has it or hears of it with the next `take`. Before its engine is there nobody was told to make it, and
+    /// what is said to it until then is lost.
+    pub fn is_told(&self, thing: ThingId) -> bool {
+        let waits = |it: &Sending| !it.said && matches!(it.act, Act::Make { .. });
+        !self.slips.get(&thing.0).is_some_and(|it| it.acts.iter().any(waits))
+    }
+
     /// Everything for this computer that the link does not have, in order.
     pub(crate) fn hand_over(&mut self, h: usize) {
         let Some(road) = self.hosts[h].road.clone().filter(|_| self.hosts[h].reach == Reach::Here) else { return };

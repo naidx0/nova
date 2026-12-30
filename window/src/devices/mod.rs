@@ -287,6 +287,37 @@ fn copies(nova: &mut Nova, link: String) {
     nova.tell("Copied. Give the digits another way.");
 }
 
+/// Use the other computer's installed agents and plugins where they already work.
+pub fn sessions(nova: &Nova) -> Vec<stencil_kit::MenuItem> {
+    let d = &nova.desk;
+    let mut items = vec![];
+    for (at, computer) in d.own_computers() {
+        let Some(road) = computer.road.filter(|road| *road != HERE && computer.reach == Reach::Here) else { continue };
+        let Some(host) = d.host_on(road) else { continue };
+        let road = road.to_owned();
+        let label = format!("New session on {}", d.nick(at));
+        items.push(crate::press::item(crate::marks::computer(computer.made), label, move |n| {
+            // It may have gone away or been unpaired since the menu opened.
+            let available = n
+                .desk
+                .own_computers()
+                .into_iter()
+                .any(|(i, c)| i == at && c.road == Some(road.as_str()) && c.reach == Reach::Here);
+            if !available || n.desk.host_on(&road) != Some(host) {
+                return n.tell("That computer is no longer connected.");
+            }
+            if control::connected::in_front(n) {
+                n.shut();
+            }
+            n.act_then_type(|d| {
+                let thing = d.new_tab(nova_desk::Strip::Agent);
+                d.choose_computer(thing, at);
+            });
+        }));
+    }
+    items
+}
+
 pub fn join(nova: &mut Nova) {
     control::connected::only_devices(nova);
     step(nova, Step::Join { busy: false });
@@ -588,6 +619,7 @@ fn joins(doc: &mut Document, at: NodeId, busy: bool, no: Option<&str>) -> NodeId
     };
     ui!(retain doc, at =>
         <div class="device">
+            <p class="connect-words">"On your other computer, open Connections and choose Add a device. Its agents and services work here while it is online."</p>
             if let Some(why) = no { <p class="connect-came wrong device-trouble" role="alert">{why}</p> }
             <input id={LINK} class="types centre-entry" type="text" autocomplete="off" placeholder="The link" aria-label="The link" on:input={move |doc: &mut Document, _: &mut Event| fills(doc)} on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>
             <input id={DIGITS} class="types centre-entry" type="text" autocomplete="off" placeholder="The six digits" aria-label="The six digits" on:input={move |doc: &mut Document, _: &mut Event| fills(doc)} on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>

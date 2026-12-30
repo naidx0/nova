@@ -1141,7 +1141,7 @@ async fn undoing_a_look_in_while_agents_are_checked_starts_nothing() {
 
     agents(true);
     w.ok(Act::Control(DoControl::LookIn { decision: it.id, workspace: shop })).await;
-    w.wait(250).await;
+    w.until("it looks at the agents", |_| told(folder.path()).iter().any(|it| it == "hangs")).await;
     w.ok(Act::Undo { decision: it.id }).await;
     w.until("undone", |w| titled(w, "Search fix").is_some_and(|d| d.state == Decided::Open)).await;
     w.wait(200).await;
@@ -1150,7 +1150,8 @@ async fn undoing_a_look_in_while_agents_are_checked_starts_nothing() {
 
     let started: Vec<_> = w.things.values().filter(|t| t.workspace == shop).collect();
     assert!(started.is_empty(), "undone decision still started a thread: {started:?}");
-    assert!(told(folder.path()).is_empty(), "undone decision still ran an agent: {:?}", told(folder.path()));
+    let ran: Vec<_> = told(folder.path()).into_iter().filter(|it| it != "hangs").collect();
+    assert!(ran.is_empty(), "undone decision still ran an agent: {ran:?}");
 }
 
 mod late_look {
