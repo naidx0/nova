@@ -1,7 +1,7 @@
 //! What can be done with a session, a group and the list itself: where the right button was pressed, and the name that
 //! becomes a field there where it stands.
 
-use nova_desk::{Bundle, Hold, Left as Line, Onto, Show, Side, Sign, Strip, View, words};
+use nova_desk::{Bundle, Hold, Left as Line, Onto, Show, Side, Strip, View, words};
 use nova_model::{Kind, ThingId, WorkspaceId, tools::short};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, Event, NodeId, ui};
@@ -71,8 +71,8 @@ pub fn in_head(nova: &Nova, id: ThingId) -> bool {
 }
 
 pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
-    let (Some(it), Some(entry)) = (nova.desk.thing(id), nova.desk.entry(id)) else { return };
-    let (settled, pinned, works) = (it.settled, it.pinned, matches!(entry.sign, Sign::Works(_) | Sign::Waits));
+    let Some(it) = nova.desk.thing(id) else { return };
+    let (settled, pinned, stops) = (it.settled, it.pinned, nova.desk.can_stop(id));
     let (own, tool, talks) = (!guest(nova, id), is_tool(nova, id), matches!(it.kind, Kind::Thread { .. }));
     let pane = nova.desk.tab().map(|t| t.at);
     let beside = pane
@@ -130,7 +130,7 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
         }),
     ];
     let ends = [
-        works.then(|| item(Icon::Stop, words::STOP, move |n| n.act(|d| d.stop(id)))),
+        stops.then(|| item(Icon::Stop, words::STOP, move |n| n.act(|d| d.stop(id)))),
         own.then(|| item(tick, settles, move |n| n.act(|d| d.settle(id, !settled)))),
         (own && nova.desk.pending_changes(id))
             .then(|| item(Icon::Undo, "Forget what was not sent", move |n| n.act(|d| d.cancel_changes(id)))),
