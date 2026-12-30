@@ -292,14 +292,14 @@ impl Agent for MadeUp {
             }
             let text = |key: &str| it[key].as_str().map(str::to_owned);
             let is = self.works.is();
-            // A name, or `{"name", "efforts", "usual"}`.
+            // A name, or `{"name", "label", "efforts", "usual"}`.
             let model = |it: &Value| {
                 let name = it.as_str().or(it["name"].as_str())?;
                 let efforts =
                     it["efforts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(Into::into).collect();
                 Some(ModelInfo {
                     id: name.into(),
-                    label: name.into(),
+                    label: it["label"].as_str().unwrap_or(name).into(),
                     efforts,
                     usual: it["usual"].as_str().map(Into::into),
                     is: None,
@@ -1368,7 +1368,7 @@ impl Talk {
                     }
                     self.fill().await?;
                 }
-                "fail" => return Err(End::Ended(Why::Failed(rest.into()))),
+                "fail" => return Err(End::Ended(Why::Failed(rest.replace("\\n", "\n")))),
                 "limit" => {
                     let until = Some(nova_store::now() + count as i64 * 60_000);
                     return Err(End::Ended(Why::Limit { until }));

@@ -135,6 +135,18 @@ pub fn maker(agent: &str) -> Option<Icon> {
     })
 }
 
+/// The mark of what OMP can use, by its own word for it. Stencil makes OMP.
+pub fn service(id: &str) -> Icon {
+    match id {
+        "openai-codex" => Icon::Codex,
+        "anthropic" => Icon::Claude,
+        "xai-oauth" => Icon::Grok,
+        "github-copilot" => Icon::ServiceGithub,
+        "openrouter" => Icon::ServiceOpenrouter,
+        _ => Icon::Omp,
+    }
+}
+
 /// The same for a place that is never empty: a program that somebody added themselves has the sign of a talk.
 pub fn agent(agent: &str) -> Icon {
     let own = if agent == LETTERS { Icon::Inbox } else { Icon::MessageSquare };
