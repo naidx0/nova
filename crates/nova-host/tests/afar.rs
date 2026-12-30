@@ -192,11 +192,46 @@ impl Door for Gate {
     }
 }
 
+/// An agent with this name and only these models. It works as the pretend one does.
+struct Other(String, Vec<String>, Pretend);
+
+impl nova_agents::Agent for Other {
+    fn name(&self) -> &str {
+        &self.0
+    }
+
+    fn look(&self) -> nova_agents::Later<'_, AgentInfo> {
+        Box::pin(async {
+            let model =
+                |id: &String| ModelInfo { id: id.clone(), label: id.clone(), efforts: vec![], usual: None, is: None };
+            AgentInfo { name: self.0.clone(), models: self.1.iter().map(model).collect(), ..self.2.look().await }
+        })
+    }
+
+    fn holds(&self, _: Rights) -> bool {
+        true
+    }
+
+    fn start(&self, start: nova_agents::Start) -> nova_agents::Later<'_, nova_agents::Session> {
+        self.2.start(start)
+    }
+}
+
+/// The pretend one, and those that a file beside its log names with their models.
+fn agents(folder: &Path) -> Vec<Arc<dyn nova_agents::Agent>> {
+    let works = || Pretend { log: folder.join("pretend.log") };
+    let more: BTreeMap<String, Vec<String>> =
+        std::fs::read(folder.join("others.json")).map(|it| serde_json::from_slice(&it).unwrap()).unwrap_or_default();
+    let mut all: Vec<Arc<dyn nova_agents::Agent>> = vec![Arc::new(works())];
+    all.extend(more.into_iter().map(|(name, models)| Arc::new(Other(name, models, works())) as _));
+    all
+}
+
 fn engine(folder: &Path, name: &str, wire: Option<Arc<Wire>>) -> (mpsc::Sender<Accepted>, Within) {
     let options = Options {
         folder: folder.into(),
         name: name.into(),
-        agents: vec![Arc::new(Pretend { log: folder.join("pretend.log") })],
+        agents: agents(folder),
         limits: Limits {
             hold: Duration::from_secs(2),
             paired: Duration::from_millis(300),
@@ -1783,4 +1818,183 @@ async fn a_storm_does_each_stop_word_answer_and_right_once() {
     for n in 0..EACH {
         assert!(at("rights Reads") < at(&format!("say Last Rests {n}")));
     }
+}
+
+/// Both computers with these agents beside the pretend one.
+async fn with_agents(here: serde_json::Value, there: serde_json::Value) -> (Two, Seat, Seat) {
+    let (mut it, near, far) = Two::new().await;
+    drop((near, far));
+    for (which, all) in [(0, here), (1, there)] {
+        it.ends(which);
+        std::fs::write(it.folders[which].path().join("others.json"), all.to_string()).unwrap();
+    }
+    it.starts(1);
+    it.starts(0);
+    let (mut near, mut far) = (it.seat(0).await, it.seat(1).await);
+    // Their models are known only when each was looked at.
+    for seat in [&mut near, &mut far] {
+        let knows = |s: &Seat| {
+            s.heard.iter().any(|it| {
+                matches!(it, Down::Got { got: Ok(Got::Agents(all)), .. } if all.iter().all(|it| !it.models.is_empty()))
+            })
+        };
+        let looks = async {
+            while !knows(seat) {
+                seat.up(&Up::Get { id: 9_999, get: Get::Agents });
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                while timeout(Duration::from_millis(20), seat.hear()).await.is_ok() {}
+            }
+        };
+        timeout(LONG_ENOUGH, looks).await.expect("their models");
+    }
+    near.open(it.boss);
+    (it, near, far)
+}
+
+fn picked(it: &Thing) -> (String, Option<String>) {
+    let Kind::Thread { pick: Some(pick) } = &it.kind else { panic!("{it:?}") };
+    (pick.agent.clone(), pick.model.clone())
+}
+
+/// The person stops it while another model still waits for the line. A stop here withdraws that too, so nobody goes on there.
+#[tokio::test]
+async fn reader4_a_stop_also_withdraws_a_switch_that_waits_for_the_line() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Count", "deaf\nsay One\nwait")).await;
+    let id = helper(&mut far, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it works", |it| it.busy() && it.line == "Writing the answer").await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy() || it.line.starts_with("Waits for")).await;
+    it.wire.cut();
+    let other = json!({"to": id.0, "model": "low", "when": "instead"});
+    asks(&mut near, it.boss, &tool("say", other)).await;
+    until(&mut near, "it is told", |s| answers(s).contains("goes on with")).await;
+    does_at_last(&mut near, Act::Stop { thing: id }).await;
+    it.wire.mend();
+    until_row(&mut near, id, "it is stopped", |it| !it.busy()).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut far = it.seat(1).await;
+    let row = until_row(&mut far, id, "there", |_| true).await;
+    assert!(!row.busy(), "{:?} {}", row.mark, row.line);
+    assert_eq!(
+        it.told(1).matches("\nstart ").count() + usize::from(it.told(1).starts_with("start ")),
+        1,
+        "{}",
+        it.told(1)
+    );
+}
+
+/// A step names only a model, as `start` can: here and there it is one of another agent.
+#[tokio::test]
+async fn reader4_a_step_elsewhere_finds_the_agent_of_a_model_as_one_here_does() {
+    let all = json!({"codex": ["sol"]});
+    let (it, mut near, _far) = with_agents(all.clone(), all).await;
+    let steps = json!([
+        {"words": "say Here", "helper": true, "model": "sol", "needs": []},
+        {"words": "say There", "helper": true, "model": "sol", "computer": "Desk", "needs": []},
+    ]);
+    asks(&mut near, it.boss, &tool("plan", json!({"title": "Till", "steps": steps}))).await;
+    until(&mut near, "the plan", |s| plan(s).is_some()).await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy()).await;
+    near.does(Act::Plan(plan(&near).unwrap().start())).await;
+    let over = |it: &plans::Step| matches!(it.state, plans::State::Done | plans::State::Stopped(_));
+    until(&mut near, "both are over", |s| plan(s).unwrap().steps.iter().all(over)).await;
+    let states: Vec<_> = plan(&near).unwrap().steps.iter().map(|it| it.state.clone()).collect();
+    assert_eq!(states, [plans::State::Done, plans::State::Done]);
+}
+
+/// That computer has a model that this one does not have. `start` takes it, so `say` has to take it too.
+#[tokio::test]
+async fn reader4_say_takes_a_model_that_only_that_computer_has() {
+    let (it, mut near, mut far) =
+        with_agents(json!({"codex": ["sol"]}), json!({"codex": ["sol", "luna"], "grok": ["four"]})).await;
+    let what = json!({"name": "Count", "words": "say One", "computer": "Desk", "agent": "codex", "model": "luna"});
+    asks(&mut near, it.boss, &tool("start", what)).await;
+    let id = helper(&mut far, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "model": "sol"}))).await;
+    until_row(&mut far, id, "one that both have", |it| picked(it).1.as_deref() == Some("sol")).await;
+    for (model, is) in [("grok four", ("grok", "four")), ("codex luna", ("codex", "luna"))] {
+        let before = answers(&near).len();
+        asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "model": model}))).await;
+        let said = |s: &Seat| ["works with", "no model", "no agent"].iter().any(|it| answers(s)[before..].contains(it));
+        until(&mut near, "an answer", said).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        while timeout(Duration::from_millis(50), near.hear()).await.is_ok() {}
+        let row = rows(&near).remove(&id).unwrap();
+        assert_eq!(picked(&row), (is.0.into(), Some(is.1.into())), "{}", &answers(&near)[before..]);
+    }
+}
+
+/// It has no such model there, so it keeps the one it has, as `start` refuses that model.
+#[tokio::test]
+async fn reader4_a_model_that_is_not_there_is_not_taken() {
+    let (it, mut near, mut far) = with_agents(json!({"codex": ["sol", "luna"]}), json!({"codex": ["sol"]})).await;
+    let what = json!({"name": "Count", "words": "say One", "computer": "Desk", "agent": "codex", "model": "sol"});
+    asks(&mut near, it.boss, &tool("start", what)).await;
+    let id = helper(&mut far, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "model": "luna", "words": "say Two"}))).await;
+    let row = until_row(&mut near, id, "it goes on", |it| !it.busy() && it.line == "Two").await;
+    assert_eq!(picked(&row).1.as_deref(), Some("sol"), "{}\n{}", answers(&near), it.told(1));
+}
+
+/// The same with a helper on this computer, to compare.
+#[tokio::test]
+async fn reader4_a_stop_here_withdraws_a_switch() {
+    let (it, mut near, _far) = Two::new().await;
+    near.open(it.boss);
+    let what = json!({"name": "Count", "words": "deaf\nsay One\nwait"});
+    asks(&mut near, it.boss, &tool("start", what)).await;
+    let id = helper(&mut near, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it works", |it| it.busy() && it.line == "Writing the answer").await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy() || it.line.starts_with("Waits for")).await;
+    let before = it.told(0).matches("start ").count();
+    near.does(Act::Switch {
+        thing: id,
+        pick: Pick { agent: "pretend".into(), model: None, effort: Some("low".into()) },
+    })
+    .await;
+    near.does(Act::Stop { thing: id }).await;
+    until_row(&mut near, id, "it is stopped", |it| !it.busy()).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!it.told(0).contains("Go on with this task"), "{before}");
+}
+
+/// Calls a tool as the boss, by hand, so that the same call can come a second time as after a line that broke.
+async fn calls(it: &Two, proof: &str, id: ActId, want: serde_json::Value) -> Result<Got, No> {
+    let mut seat = it.seat(0).await;
+    seat.up(&json!({"get": {"id": 7, "get": {"use": {"proof": proof, "id": id, "want": want}}}}));
+    loop {
+        if let Down::Got { got, .. } = seat.hear().await.unwrap() {
+            return got;
+        }
+    }
+}
+
+async fn proves(it: &Two, near: &mut Seat) -> String {
+    near.open(it.boss);
+    asks(near, it.boss, "proof\nwait").await;
+    let words = |s: &Seat| {
+        s.items().into_iter().find_map(|i| match i.body {
+            Body::Words { text, .. } if text.len() == 32 => Some(text),
+            _ => None,
+        })
+    };
+    until(near, "its proof", |s| words(s).is_some()).await;
+    words(near).unwrap()
+}
+
+/// The line of the agent breaks while the other computer is still asked, and the same `start` comes again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reader4_the_same_start_that_comes_again_is_done_once() {
+    let (it, mut near, mut far) = Two::new().await;
+    let proof = proves(&it, &mut near).await;
+    let (id, want) = (ActId::new(), json!({"start": {"words": "say Counted", "name": "Count", "computer": "Desk"}}));
+    let (one, other) = tokio::join!(calls(&it, &proof, id, want.clone()), calls(&it, &proof, id, want));
+    assert!(one.is_ok() && other.is_ok(), "{one:?} {other:?}");
+    let row = helper(&mut far, it.boss, "Count").await;
+    until_row(&mut near, row.id, "it is done", |it| !it.busy() && it.line == "Counted").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(it.told(1).matches("say Counted").count(), 1, "{}", it.told(1));
 }
