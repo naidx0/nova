@@ -24,7 +24,7 @@ pub struct Screen {
     data: Rc<TempDir>,
     pub pictures: FrameState,
     /// What draws it, as in a window: one document has one renderer.
-    pub draws: Option<(stencil_ui::gfx::Gpu, stencil_ui::gfx::Renderer)>,
+    draws: Option<(stencil_ui::gfx::Gpu, stencil_ui::gfx::Renderer)>,
 }
 
 /// An engine for this folder, in this process. It ends with the test.
@@ -197,7 +197,7 @@ impl Screen {
 
     /// As a window draws it, until the graphics card is ready with it: nothing is read back, which took longer than drawing in
     /// a large one. What the card took.
-    pub fn draw(&mut self) -> f64 {
+    fn draw(&mut self) -> f64 {
         let (gpu, renderer) = self.draws.get_or_insert_with(renders);
         let ui = &mut self.window.ui;
         let (size, scale, ground) = (ui.viewport, ui.scale, ui.canvas_color());
@@ -1509,7 +1509,7 @@ fn twenty_signs(s: &mut Screen) {
 
 /// Only what the window asks for itself, for so many seconds, drawn where something is new: how often it woke, how often it was
 /// drawn, milliseconds of the processor, and those of them that drawing took, each for one second. `away`: the system itself says that nobody sees it.
-pub fn costs(s: &mut Screen, away: bool, seconds: f64) -> [f64; 4] {
+fn costs(s: &mut Screen, away: bool, seconds: f64) -> [f64; 4] {
     let (end, from, mut woke, mut drawn) = (s.now + seconds * 1000.0, used(), 0, 0);
     let mut draws = 0.0;
     while let Some(at) = s.window.ui.next_timer_due().filter(|at| *at < end) {
