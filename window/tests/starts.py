@@ -1,6 +1,6 @@
 """How long Nova takes to its first true picture on Windows, and from a key to the picture, on a desktop that nobody sees.
 
-    python window/tests/starts.py <nova-window.exe with --features measure> [the one before it] [--rounds 20] [--why] [--budget] [--proof]
+    python window/tests/starts.py <nova-window.exe with --features measure> [the one before it] [--rounds 20] [--why] [--budget] [--proof] [--tools]
 
 Everything is made up: a folder of its own for each program, a pretended agent, 0 and 2,000 sessions. With two programs each round
 starts both, and who begins changes. Two computers are never compared, and neither are two runs. Milliseconds, each from the
@@ -22,6 +22,7 @@ to show it, and from a key to the picture, for which a window waits for a screen
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
 `--budget`: red when the first one is a tenth slower than the one before it.
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
+`--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
 
@@ -374,8 +375,15 @@ def main():
     ask.add_argument("--why", action="store_true")
     ask.add_argument("--budget", action="store_true")
     ask.add_argument("--proof", action="store_true")
+    ask.add_argument("--tools", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask = ask.parse_args()
+    if ask.tools:
+        import tools_weigh
+        # Beside it the tools by themselves: so much is only the window around them.
+        root = pathlib.Path(__file__).resolve().parents[2]
+        subprocess.run(["cargo", "build", "--release", "--locked", "-p", "nova-mcp"], cwd=root, check=True)
+        return tools_weigh.main([*(it.resolve() for it in ask.exes), root / "target/release/nova-mcp.exe"])
     out = pathlib.Path(os.environ.get("STARTS_OUT") or tempfile.mkdtemp(prefix="starts-out-"))
     out.mkdir(exist_ok=True)
     os.environ["STARTS_OUT"] = str(out)
