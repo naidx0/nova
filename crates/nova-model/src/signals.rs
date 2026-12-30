@@ -318,15 +318,15 @@ mod tests {
     #[test]
     fn what_an_agent_signals_to_its_makers_app_is_read_as_what_it_means() {
         for (written, is) in [
-            (r#"::browser-complete{title="Checked the shop in Finder"}"#, "<Checked the shop in Finder>"),
+            (r#"::browser-complete{title="Checked the shop in Finder"}"#, "<It says: Checked the shop in Finder>"),
             (
                 r#"::git-stage{cwd="C:\work\"} ::git-push{cwd="/work" branch="feat/x"}"#,
-                "<Staged the changes> <Pushed feat/x>",
+                "<It says: Staged the changes> <It says: Pushed feat/x>",
             ),
-            (r#"Done. ::git-commit{cwd="/work"}"#, "Done. <Committed the changes>"),
+            (r#"Done. ::git-commit{cwd="/work"}"#, "Done. <It says: Committed the changes>"),
             (
                 r#"::git-create-pr{cwd="/w" branch="b" url="https://a.test/1" isDraft=true}"#,
-                "<Opened a draft pull request>",
+                "<It says: Opened a draft pull request>",
             ),
             (
                 r#"- ::code-comment{title="Never ends" body="Keep \"x}\" as it is." file="src/a.ts" start=4}"#,
@@ -334,10 +334,15 @@ mod tests {
             ),
             (r#"Or :codex-followup[Print [it]]{prompt="Print the letter."} now"#, "Or <> now"),
             (r#"See :codex-file-citation{path="/work/May total.xlsx"}."#, "See <May total.xlsx>."),
-            (r#"::something-new{title='Two left' n=2}"#, "<Two left>"),
+            (r#"::something-new{title='Two left' n=2}"#, "<It says: Two left>"),
             (r#"::something-new{n=2}"#, "<>"),
             (r#":new-one[These words]{a="b"}"#, "<>"),
             ("::archive{}", "<>"),
+            // One that has words and came without them is not taken out in silence.
+            ("::browser-complete{}", "<It looked at something and does not say what>"),
+            (r#"::code-comment{file="src/a.ts"}"#, "<It left a comment without words>"),
+            (r#":codex-followup[Print it]{prompt=" "}"#, "<It offered a next step without words>"),
+            ("::git-new{n=1}", "<It did something with Git and does not say what>"),
         ] {
             assert_eq!(says(written), is, "{written}");
             assert_eq!(says(&format!("One\n{written}\nTwo")), format!("One\n{is}\nTwo"));

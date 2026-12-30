@@ -1355,6 +1355,49 @@ async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
     assert_eq!(made[..], [is("The list of the day", 2), is("The till, 50 s", 3), is("Charged twice", 4)]);
 }
 
+/// While the turn goes on what failed is as red as it is in the window, until the same goes well.
+#[tokio::test]
+async fn what_failed_is_red_on_the_phone_while_it_works() {
+    use nova_model::{Body, Call, CallState, Item, ItemId, RunId, Tool};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 73);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let (thing, run) = (serde_json::from_value(thread.clone()).unwrap(), Some(RunId::new()));
+    let ran = |target: &str, state, result: &str| {
+        let (target, result) = (target.into(), result.into());
+        Body::Call(Call { tool: Tool::Run, target, state, result, ..Call::default() })
+    };
+    let mut all = vec![ran("npm run deploy", CallState::Failed, "exit 2")];
+    all.extend(["rg a", "npm ci", "git status", "npm test"].map(|it| ran(it, CallState::Done, "")));
+    all.push(Body::Words { text: "I go on.".into(), done: true });
+    let item = |(n, body): (u64, Body)| Item {
+        id: ItemId::new(),
+        thing,
+        n,
+        rev: 900 + n,
+        at: n as i64 * 10_000,
+        run,
+        stands: None,
+        body,
+    };
+    let items: Vec<_> = (1..).zip(all).map(item).collect();
+    phone.desk.hear("web", Down::Items { thing, rev: 906, items, older: Some(false), anew: true });
+    let red = |phone: &mut Window| {
+        let rows = phone.screen()["rows"].as_array().unwrap().clone();
+        rows.into_iter().filter(|it| it["wrong"] == true).map(|it| it["result"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(red(&mut phone), ["exit 2"]);
+    let again = vec![item((7, ran("npm run deploy --silent", CallState::Done, "")))];
+    phone.desk.hear("web", Down::Items { thing, rev: 907, items: again, older: Some(false), anew: false });
+    assert_eq!(red(&mut phone), Vec::<Value>::new());
+}
+
 #[tokio::test]
 async fn reader_what_one_opens_on_the_phone_shows_what_is_in_it() {
     use nova_model::{Body, Call, CallState, Did, Ended, Item, ItemId, RunId, Tool, What};
@@ -1382,7 +1425,8 @@ async fn reader_what_one_opens_on_the_phone_shows_what_is_in_it() {
     if let Body::Call(it) = &mut change {
         (it.tool, it.changes) = (Tool::Write, Some(nova_model::Changes { added: 1, removed: 1, ..Default::default() }));
     }
-    let long = "The price is a word there. It comes from the till, and the till sends it with a comma. So the sum is wrong.";
+    let long =
+        "The price is a word there. It comes from the till, and the till sends it with a comma. So the sum is wrong.";
     let all = [
         words("Let me mend it."),
         Body::Thought { text: long.into(), took: Some(900) },
@@ -1405,7 +1449,8 @@ async fn reader_what_one_opens_on_the_phone_shows_what_is_in_it() {
     if !rows(&mut phone).iter().any(|it| it["line"] == "pay.ts" || it["line"] == "src/pay.ts") {
         open(&mut phone, &|it| it["line"].as_str().is_some_and(|it| it.starts_with("Mend")));
     }
-    let row = rows(&mut phone).into_iter().find(|it| it["line"].as_str().is_some_and(|it| it.ends_with("pay.ts"))).unwrap();
+    let row =
+        rows(&mut phone).into_iter().find(|it| it["line"].as_str().is_some_and(|it| it.ends_with("pay.ts"))).unwrap();
     let before = rows(&mut phone).len();
     phone.press(json!({"action":"unfold","thread":thread,"row":row["id"]}));
     let after = rows(&mut phone);
@@ -1415,6 +1460,12 @@ async fn reader_what_one_opens_on_the_phone_shows_what_is_in_it() {
         after.len() > before || json!(after).to_string().contains("const cents"),
         "it opened, and nothing more is there"
     );
+    // A thought is cut in its line, and all of it is there once one opens it.
+    let thought = after.iter().find(|it| it["line"].as_str().is_some_and(|it| it.starts_with("The price is"))).unwrap();
+    assert_eq!((&thought["open"], &thought["whole"]), (&json!(false), &Value::Null));
+    phone.press(json!({"action":"unfold","thread":thread,"row":thought["id"]}));
+    let thought = rows(&mut phone).into_iter().find(|it| it["id"] == thought["id"]).unwrap();
+    assert_eq!((&thought["open"], &thought["whole"]), (&json!(true), &json!(long)));
 }
 
 /// What agents say to each other is the same line on the phone: the arrow, who to whom, and the words.

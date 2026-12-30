@@ -923,8 +923,9 @@ fn what_one_opened_in_the_activity_stays_open_while_more_comes() {
     assert_eq!(w.sees(), ["  > Ran the tests, read 6 files", "\"I see.\""]);
 }
 
-/// While it goes on what failed is one of its steps, for it tries again: it has its cross there. Once the turn is over what
-/// nothing put right has a line of its own, also when the agent says that all is well. A search that found nothing did not fail.
+/// While it goes on what failed is one of its steps, and the line that says it is red until the same goes well. Once the turn is
+/// over what nothing put right has a line of its own, also when the agent says that all is well. A search that found nothing
+/// did not fail.
 #[test]
 fn what_failed_is_said_when_nothing_put_it_right() {
     for right in [false, true] {
@@ -943,10 +944,16 @@ fn what_failed_is_said_when_nothing_put_it_right() {
         assert_eq!(wrong(&w), ["Running the tests: 2 failed", "Searching the project: "]);
         if right {
             ran(&mut w, "npm test -- pay", CallState::Done, "3 passed");
+            assert_eq!(
+                wrong(&w),
+                ["Searching the project: ", "Running the tests: 2 failed"],
+                "a part of them is not all"
+            );
+            ran(&mut w, "npm test -- --verbose", CallState::Done, "14 passed");
             assert_eq!(wrong(&w), ["Searching the project: ", "Running the tests: "]);
         }
         w.says("All is well.");
-        assert!(!w.0.rows(w.1).iter().any(|it| matches!(it, Is::Quiet { wrong: true, .. })), "it may try again");
+        assert_eq!(w.0.rows(w.1).iter().any(|it| matches!(it, Is::Quiet { wrong: true, .. })), !right);
         w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
         let broken: Vec<_> = if right { vec![] } else { vec!["  > Ran the tests 2 failed".to_owned()] };
         let under = |w: &Works| w.sees()[1..w.sees().len() - 1].to_vec();
@@ -985,7 +992,8 @@ fn a_step_is_said_by_its_purpose() {
         [
             "  > Show the tests of the branch",
             "\"One.\"",
-            "  > Used Git",
+            // It writes a file as well.
+            "  > 1 more step",
             "\"Two.\"",
             "  > Run the tests",
             "\"Three.\"",
@@ -1126,6 +1134,124 @@ fn reader_a_failure_that_nothing_put_right_stays_in_sight() {
         }
     }
     assert!(unseen.is_empty(), "{}", unseen.join("\n"));
+}
+
+/// What is red in the talk, each row that is and what it says of that.
+fn reds(w: &World, t: ThingId) -> Vec<String> {
+    let one = |at| {
+        let row = w.app.desk.row(t, at).unwrap();
+        let still = row.wrong;
+        match row.is {
+            Is::Quiet { says, figure, wrong: true, .. } => vec![format!("{says}: {figure}")],
+            Is::Chapter { name, figure, wrong: true, .. } => vec![format!("{name}: {figure}")],
+            Is::Live { lines, .. } => {
+                let bad = lines.iter().filter(|it| !it.wrong.is_empty());
+                bad.map(|it| format!("{}: {}", it.says, it.wrong)).collect()
+            }
+            Is::Work(it) if still && it.wrong.is_some() => vec![format!("{}: {}", it.thing, words::FAILED)],
+            _ => vec![],
+        }
+    };
+    (0..w.app.desk.rows(t)).flat_map(one).collect()
+}
+
+/// It comes into a line that stands there already, goes with that line, and goes away in its place once the same went well,
+/// also when words stand between the two.
+#[test]
+fn a_failure_moves_nothing_and_goes_only_when_the_same_goes_well() {
+    let mut w = Works::new();
+    let ends = |w: &mut Works, of: &str, state, result: &str| {
+        let mut it = w.add(runs(Tool::Run, of));
+        let high = w.sees().len();
+        if let Body::Call(call) = &mut it.body {
+            (call.state, call.result) = (state, result.into());
+        }
+        w.0.all[0].write(vec![], vec![it]);
+        w.0.rest();
+        assert_eq!(w.sees().len(), high, "{of}: nothing moves");
+    };
+    let (done, failed) = (CallState::Done, CallState::Failed);
+    ends(&mut w, "ls", done, "");
+    ends(&mut w, "node scripts/deploy.mjs", failed, "exit 2");
+    assert_eq!(reds(&w.0, w.1), ["Running a script: exit 2"]);
+    ends(&mut w, "node scripts/list.mjs", done, "");
+    assert_eq!(reds(&w.0, w.1), ["Running a script: exit 2"], "another one has the same words");
+    for of in ["npm test", "rg a", "git status"] {
+        ends(&mut w, of, done, "");
+    }
+    assert_eq!(reds(&w.0, w.1), ["3 more steps: exit 2"]);
+    w.says("I look why.");
+    assert_eq!(reds(&w.0, w.1), ["Ran the tests, searched and 4 more steps: exit 2"]);
+    ends(&mut w, "npm run build", failed, "exit 1");
+    // How the last of them ended is not how the build did.
+    ends(&mut w, "npm run build | tail -5", done, "");
+    let first = "Ran the tests, searched and 4 more steps: exit 2";
+    assert_eq!(reds(&w.0, w.1), [first, "Building it: exit 1"]);
+    ends(&mut w, "npm run build -- --mode test", done, "");
+    ends(&mut w, "npm run build --silent", done, "");
+    assert_eq!(reds(&w.0, w.1), [first]);
+    let no = w.add(runs(Tool::Run, "node scripts/deploy.mjs --verbose"));
+    w.ends(&no, CallState::Refused);
+    assert_eq!(reds(&w.0, w.1)[0], first, "what never ran puts nothing right");
+    ends(&mut w, "node scripts/deploy.mjs --verbose", done, "");
+    assert!(!reds(&w.0, w.1).contains(&first.to_owned()), "{:?}", reds(&w.0, w.1));
+}
+
+/// A turn that is stopped, breaks or is cut off while a failure stands there, seen as it goes and by a window that opens later.
+#[test]
+fn a_failure_is_red_however_the_turn_ends_and_after_a_restart() {
+    for why in [None, Some(Why::Stopped), Some(Why::CutOff), Some(Why::Failed("It broke.".into())), Some(Why::Done)] {
+        let mut w = Works::new();
+        let mut it = w.add(runs(Tool::Run, "npm run deploy"));
+        if let Body::Call(call) = &mut it.body {
+            (call.state, call.result) = (CallState::Failed, "exit 2".into());
+        }
+        w.0.all[0].write(vec![], vec![it]);
+        w.0.rest();
+        for of in ["rg a", "npm ci", "git status", "npm test"] {
+            let it = w.add(runs(Tool::Run, of));
+            w.ends(&it, CallState::Done);
+        }
+        let last = w.add(runs(Tool::Run, "npm run build"));
+        if let Some(why) = why.clone() {
+            w.ends(&last, CallState::CutOff);
+            w.add(Body::Ended(Ended { why, took: 9_000, ..Ended::default() }));
+        }
+        let before = (reds(&w.0, w.1), w.sees());
+        assert_eq!(before.0.len(), 1, "{why:?}: {before:?}");
+        assert!(before.0[0].ends_with(": exit 2"), "{before:?}");
+        w.0.app = App::new(1, 1);
+        w.0.rest();
+        w.0.app.desk.go(View::Thing(w.1));
+        w.0.rest();
+        w.0.app.desk.stand(w.1, if why == Some(Why::Done) { 0 } else { u64::MAX });
+        w.0.act();
+        assert_eq!(reds(&w.0, w.1), before.0, "{why:?}: {:?}", w.sees());
+    }
+}
+
+/// One that helps fails while another one gets to its end: it is red at once, and stays so when the turn is over.
+#[test]
+fn a_helper_that_failed_is_seen_while_another_goes_well() {
+    let mut w = Works::new();
+    let asks = |what: &str| {
+        let call = Call { tool: Tool::Agent, target: what.into(), state: CallState::Running, ..Call::default() };
+        Body::Call(call)
+    };
+    let (one, two) = (w.add(asks("Check the till")), w.add(asks("Check the shop")));
+    w.ends(&one, CallState::Failed);
+    w.ends(&two, CallState::Done);
+    let says = |w: &Works| {
+        let about = |it: &Is| if let Is::Rest { about, .. } = it { about.contains("1 failed") } else { false };
+        w.0.rows(w.1).iter().any(about) || reds(&w.0, w.1).iter().any(|it| it.contains("till") || it.contains("helper"))
+    };
+    assert!(says(&w), "{:?}", w.sees());
+    w.says("The shop is good.");
+    assert!(says(&w), "{:?}", w.sees());
+    w.add(runs(Tool::Run, "npm test"));
+    assert!(says(&w), "{:?}", w.sees());
+    w.add(Body::Ended(Ended { why: Why::Stopped, took: 9_000, ..Ended::default() }));
+    assert!(says(&w), "{:?}", w.sees());
 }
 
 /// Of the second reader: what one more step costs in a turn of many, and what it costs to open that turn.
@@ -2708,7 +2834,7 @@ fn what_an_agent_opened_is_one_line_with_the_names_and_says_what_did_not_open() 
     unsaid(&mut w, spoke);
     add(&mut w, None, "https://www.realtimeagents.org/skydive-index/", Some(FULL));
     speaks(&mut w, t, run);
-    assert_eq!(lines(&w), ["Opened Prices, docs.example and 4 more"], "what did not open is one of its steps");
+    assert_eq!(lines(&w), ["Opened Prices, docs.example and 4 more failed"], "what did not open is one of its steps");
     let line = w.app.desk.row(t, 0).unwrap().id;
     w.app.desk.unfold(t, line);
     w.act();
@@ -5335,12 +5461,22 @@ fn what_an_agent_signals_to_its_makers_app_is_never_seen_as_it_is_written() {
     let next = r#":codex-followup[Print "it" 100%]{prompt="Print d26ac5 (100%) in \"A [4]\", & é."}"#;
     let comment = r#"::code-comment{title="Never ends" body="It tries `dial` for ever." file="src/net/my dial.ts" start="42" end="48"}"#;
     for (written, is) in [
-        (r#"::browser-complete{title="Checked the shop in Finder"}"#, "[Checked the shop in Finder](nova:did/page)"),
-        (r#"::git-push{cwd="/work" branch="main"}"#, "[Pushed main](nova:did/change)"),
-        (r#"::git-create-pr{cwd="/w" branch="b" url="https://a.test/1"}"#, "[Opened a pull request](https://a.test/1)"),
+        (
+            r#"::browser-complete{title="Checked the shop in Finder"}"#,
+            "[It says: Checked the shop in Finder](nova:did/page)",
+        ),
+        (r#"::git-push{cwd="/work" branch="main"}"#, "[It says: Pushed main](nova:did/change)"),
+        (
+            r#"::git-create-pr{cwd="/w" branch="b" url="https://a.test/1"}"#,
+            "[It says: Opened a pull request](https://a.test/1)",
+        ),
         (comment, "[my dial.ts:42](src/net/my%20dial.ts:42) **Never ends** It tries `dial` for ever."),
         (r#"::code-comment{body="No." file="javascript:alert(1)"}"#, "No."),
         (r#"::archive{reason="over"}"#, ""),
+        // What belongs to it is missing, and that is said.
+        (r#"::code-comment{file="src/a.ts" start="4"}"#, "[It left a comment without words](nova:did/lacks)"),
+        (r#":codex-followup[Print it]{}"#, "[It offered a next step without words](nova:did/lacks)"),
+        (r#"::browser-complete{}"#, "[It looked at something and does not say what](nova:did/lacks)"),
         ("std::fs{a=1}", "std::fs{a=1}"),
     ] {
         assert_eq!(words::citations(written, false), is);
@@ -5356,7 +5492,7 @@ fn what_an_agent_signals_to_its_makers_app_is_never_seen_as_it_is_written() {
     let mut w = World::new(1);
     let t = w.thread(0, "Uploads");
     let over = "::archive{reason=\"over\"}";
-    assert_eq!(nova_model::plain_line("::git-commit{cwd=\"/work\"}\n\nIt is there."), "Committed the changes");
+    assert_eq!(nova_model::plain_line("::git-commit{cwd=\"/work\"}\n\nIt is there."), "It says: Committed the changes");
     assert_eq!(nova_model::plain_line(&format!("{over}\nIt is there.")), "It is there.");
     let rows = w.rows(t).len();
     w.all[0].add(t, Body::Words { text: over.into(), done: true });

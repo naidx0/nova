@@ -22,6 +22,8 @@ pub struct Row<'a> {
     pub inside: u8,
     /// Its turn is over and was opened. What failed counts then: while it works it mostly goes on another way.
     pub over: bool,
+    /// Something that it stands for failed, and nothing in its turn put that right. Nobody says so yet.
+    pub wrong: bool,
     pub is: Is<'a>,
 }
 
@@ -734,6 +736,6 @@ impl Chat {
             }
             _ => {}
         }
-        Some(Row { id: slot.id, version: slot.version, inside: slot.inside, over, is })
+        Some(Row { id: slot.id, version: slot.version, inside: slot.inside, over, wrong: false, is })
     }
 }

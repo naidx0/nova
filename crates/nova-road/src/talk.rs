@@ -283,7 +283,7 @@ mod tests {
         let text = "Good.\n\n::browser-complete{title=\"Checked the shop\"}\n\n:codex-followup[Print it]{prompt=\"Print the letter.\"}";
         for live in [false, true] {
             let html = read(&words::citations(text, live), live).concat();
-            assert!(html.contains("<small>Checked the shop</small>") && html.contains("Print it"), "{html}");
+            assert!(html.contains("<small>It says: Checked the shop</small>") && html.contains("Print it"), "{html}");
             assert!(!html.contains("::") && !html.contains("prompt") && !html.contains("nova:"), "{html}");
         }
     }

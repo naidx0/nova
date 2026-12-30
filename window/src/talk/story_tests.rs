@@ -50,6 +50,33 @@ fn shown(s: &Screen) -> (String, usize) {
     (s.says(".told-quiet"), s.all(".told-now:not(.bye)").len())
 }
 
+/// What failed is red in the line over the newest three while it works on, and stays so until the same goes well.
+#[test]
+fn what_failed_is_red_while_it_works_until_the_same_goes_well() {
+    let (mut s, mut n) = works(9);
+    let ran = |target: &str, state, result: &str| {
+        let (target, result) = (target.into(), result.into());
+        Body::Call(Call { tool: Tool::Run, target, state, result, ..Call::default() })
+    };
+    let mut goes = |s: &mut Screen, body| {
+        comes(s, n, body);
+        n += 1;
+        s.run(400.0);
+    };
+    goes(&mut s, ran("npm run deploy", CallState::Failed, "exit 2"));
+    (20..24).for_each(|n| goes(&mut s, read(n)));
+    s.run(1200.0);
+    assert_eq!(s.each(".told-quiet.wrong .told-result"), ["exit 2"], "{}", s.text());
+    let colour = |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
+    assert_ne!(colour(&s, ".told-quiet.wrong .told-result"), colour(&s, ".told-quiet.wrong .fades"));
+    let high = high(&mut s, ".told-now:not(.bye)", "part-23.ts");
+    goes(&mut s, ran("npm run deploy --silent", CallState::Done, ""));
+    goes(&mut s, read(24));
+    s.run(1200.0);
+    assert!(s.all(".told-quiet.wrong").is_empty(), "{}", s.text());
+    assert!((self::high(&mut s, ".told-now:not(.bye)", "part-24.ts") - high).abs() < 1.0, "nothing one reads moved");
+}
+
 /// Its three lines stay as high for the hundredth step, and the line over them does not move while they pass.
 #[test]
 fn one_more_step_moves_the_others_up_and_not_the_line_over_them() {

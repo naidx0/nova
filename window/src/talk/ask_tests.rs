@@ -112,7 +112,7 @@ fn a_signal_for_another_app_is_a_quiet_line_and_an_offer_waits_in_the_box() {
         r#"::archive{reason="over"}"#,
     ];
     super::tests::hears(&mut s, [nova_model::Body::Words { text: all.join("\n\n"), done: true }]);
-    assert_eq!(s.each(".answer .did-line"), ["Checked the shop in Finder", "Pushed main"]);
+    assert_eq!(s.each(".answer .did-line"), ["It says: Checked the shop in Finder", "It says: Pushed main"]);
     assert!(!s.text().contains("::") && !s.text().contains("prompt="), "{}", s.text());
     s.shot("signals");
     let quiet = s.all(".answer .did-line")[0];
