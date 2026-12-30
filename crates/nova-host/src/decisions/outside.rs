@@ -276,13 +276,18 @@ pub async fn watch(host: Arc<Host>, source: Arc<dyn Source>) {
         // A disk that is full now: it is tried again next time.
         let _ = look(&host, &source).await;
         let (near, far) = source.every();
-        let empty = host.core().windows.is_empty();
+        // An agent at work pushes, and a routine may wait for the checks of that.
+        let waits = host.write(Keep::Soon, |w| routines::waits(w, name)).unwrap_or(false);
+        let often = {
+            let core = host.core();
+            core.is_watched() || waits && !core.windows.is_empty()
+        };
         // Windows that come and go do not make it look all the time.
         let again = tried.wait_for(|all| all.get(name).copied() != before);
         if timeout(near.min(Duration::from_secs(10)), again).await.is_ok() {
             continue;
         }
-        let _ = timeout(if empty { far } else { near }, asked.changed()).await;
+        let _ = timeout(if often { near } else { far }, asked.changed()).await;
     }
 }
 

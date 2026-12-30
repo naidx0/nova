@@ -890,7 +890,6 @@ async fn listen(
             core.device(device, Some(&name));
         }
     }
-    host.control.look_again();
     while let Ok(words) = ear.frame().await {
         // What this version has no words for asks for nothing that it could do.
         let Ok(up) = serde_json::from_slice(&words) else { continue };
@@ -1154,6 +1153,7 @@ impl Host {
                     say(line, &Down::Rights(core.store.write(Keep::Soon, |w| health::rights(w))?.0));
                     say(line, &Down::Freely(core.freely.clone()));
                     core.says_unheard();
+                    self.control.look_again();
                 }
             }
             Up::Open { thing, since, last } => {
@@ -1892,6 +1892,11 @@ impl Core {
     /// Somebody has a window of Nova open on this computer. Pages live only there.
     fn has_window(&self) -> bool {
         self.windows.values().any(Window::is_here)
+    }
+
+    /// The owner sees what comes in, here or on a phone.
+    fn is_watched(&self) -> bool {
+        self.windows.values().any(|w| w.watches && w.guest.is_none())
     }
 
     /// The program that waits for a tab of this window is not needed any more.

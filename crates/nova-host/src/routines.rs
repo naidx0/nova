@@ -359,6 +359,12 @@ pub fn came(w: &mut Write, key: &str, card: &Decision) -> Result<()> {
     Ok(())
 }
 
+/// Whether one waits for what comes in at this source.
+pub fn waits(w: &Write, source: &str) -> Result<bool> {
+    let waits = |it: &Routine| it.paused.is_none() && matches!(it.when, When::Red | When::Review);
+    Ok(source == "github" && w.routines()?.iter().any(waits))
+}
+
 /// After every write, under its lock: whether there is something to look at.
 pub fn heard(host: &Host, news: &News) {
     let stirs = |row: &Row| match row {
