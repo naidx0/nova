@@ -11,6 +11,8 @@ use serde_json::Value;
 
 /// What else an answer can hold, for who asks. The list of tools names only what is used most.
 const FENCES: &str = include_str!("fences.md");
+/// What a page in an answer is made of. Only who draws one reads it.
+const PAGE: &str = include_str!("page-kit.md");
 /// More than that nobody looks through in a talk.
 const ROWS: usize = 200;
 
@@ -20,6 +22,9 @@ pub fn show(w: &mut Write, thing: ThingId, id: ItemId, want: Want) -> Result<Str
     };
     if title.is_empty() && columns.is_empty() && rows.is_empty() {
         return Ok(FENCES.trim_end().into());
+    }
+    if title.trim().eq_ignore_ascii_case("page") && columns.is_empty() && rows.is_empty() {
+        return Ok(PAGE.trim_end().into());
     }
     let text = markdown(shape, &one_line(&title), columns.iter().map(|it| one_line(it)).collect(), &rows)?;
     if w.item(id)?.is_none() {

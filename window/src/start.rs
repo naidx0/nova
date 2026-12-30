@@ -460,6 +460,7 @@ impl Window {
             }
             stands_on(&mut self.ui, ground);
             crate::pages::stands_on(&self.nova, page_ground(ground));
+            crate::pages::looks_anew(&mut self.ui, &mut self.nova);
         }
         match self.changes_look {
             Some(until) if now >= until => {

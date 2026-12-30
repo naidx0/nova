@@ -18,8 +18,13 @@ pub fn answer(text: &str) -> Screen {
     let mut s = Screen::new();
     s.say("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
-    hears(&mut s, [Body::Words { text: text.into(), done: true }]);
+    says(&mut s, text);
     s
+}
+
+/// And one more answer.
+pub fn says(s: &mut Screen, text: &str) {
+    hears(s, [Body::Words { text: text.into(), done: true }]);
 }
 
 /// A place in the talk for an answer on its way.
@@ -1610,4 +1615,34 @@ fn an_emoji_in_a_drawing_does_not_bring_all_of_its_font() {
     shows("\u{2705} \u{1f600} Done \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}");
     let more = holds().saturating_sub(before);
     assert!(more < 100, "{more} MB for three emoji");
+}
+
+/// The table, the cards and the chart of `show`, and those that an agent puts into a page, have their measures from one file.
+#[test]
+fn what_show_draws_has_the_measures_of_the_kit_of_pages() {
+    let measures = include_str!("../../../crates/nova-pages/src/kit/measures.css");
+    let kit = include_str!("../../../crates/nova-pages/src/kit/kit.css");
+    let own = concat!(include_str!("shown.css"), include_str!("../talk/talk.css"));
+    for name in
+        ["part-pad", "part-gap", "part-under", "part-corner", "field-high", "bar-wide", "bar-corner", "curve", "cell"]
+    {
+        let uses = format!("var(--{name})");
+        assert!(measures.contains(&format!("--{name}: ")), "{name}");
+        assert!(kit.contains(&uses) && own.contains(&uses), "{name} is not of both");
+    }
+    let is = |name: &str| -> f32 {
+        let (_, rest) = measures.split_once(&format!("--{name}: ")).unwrap();
+        rest.split("px").next().unwrap().parse().unwrap()
+    };
+    let mut s = answer(
+        ":::cards\n:::card One\n- **Cost** 12\n:::\n:::card Two\n- **Cost** 14\n:::\n:::\n\n```mermaid\nxychart-beta\ntitle \"Orders\"\nx-axis [\"Mon\", \"Tue\"]\ny-axis \"Orders\"\nbar [214, 198]\n```\n",
+    );
+    s.run(300.0);
+    let cards = s.all(".md-card");
+    let [one, two] = [s.rect(cards[0]), s.rect(cards[1])];
+    assert_eq!(two[0] - one[0] - one[2], is("part-gap"), "{one:?} {two:?}");
+    let head = s.rect(s.all(".md-card-head")[0]);
+    assert_eq!(head[1] - one[1], is("part-pad"));
+    assert_eq!(s.rect(s.one(".graph-field"))[3], is("field-high"));
+    assert!(s.rect(s.all(".graph-bar")[0])[2] <= is("bar-wide"));
 }

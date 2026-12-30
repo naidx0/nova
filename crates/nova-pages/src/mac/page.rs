@@ -31,7 +31,7 @@ use super::tools::Tools;
 use super::view::{Away, Ear, HEARD, Sheet, watched};
 use super::{Inner, cookies, icon, keys};
 use crate::line::Job;
-use crate::{Given, Holder, News, OUT_OF_SIGHT, Place, Profile, origin_of};
+use crate::{Given, Holder, News, Place, Profile, origin_of};
 
 /// What a page has on a Mac beside what each has.
 #[derive(Default)]
@@ -185,7 +185,7 @@ impl Page {
     /// `how` belongs to its profile, or comes from the page that opened this one.
     pub fn start(self: &Rc<Self>, how: &WKWebViewConfiguration, inner: &Inner) -> Retained<Sheet> {
         let main = inner.main;
-        let (wide, high) = OUT_OF_SIGHT;
+        let (wide, high) = self.out_of_sight();
         let room = CGRect { origin: CGPoint::ZERO, size: CGSize { width: wide.into(), height: high.into() } };
         let ear = Ear::new(self, main);
         // SAFETY: live objects on their own thread. A window that a page opens comes with what its opener hears; it gets its
@@ -345,7 +345,7 @@ impl Page {
         if !sits {
             under.addSubview(&view);
         }
-        let (wide, high) = OUT_OF_SIGHT;
+        let (wide, high) = self.out_of_sight();
         let away = CGRect { origin: CGPoint::ZERO, size: CGSize { width: wide.into(), height: high.into() } };
         view.setFrame(room.map_or(away, NSView::bounds));
         view.setAutoresizingMask(
@@ -755,6 +755,11 @@ impl Page {
         unsafe {
             view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ask, None, &inner.world, Some(&answer));
         }
+    }
+
+    /// In the page around the frame of a small page.
+    pub fn runs_around(self: &Rc<Self>, does: &str) {
+        self.evaluate(does, |_| {});
     }
 
     /// The same, and it answers so many milliseconds later. One that sleeps does not wake for that.

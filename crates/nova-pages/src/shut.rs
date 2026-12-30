@@ -27,71 +27,131 @@ pub fn is_shut(address: &str) -> bool {
     address.starts_with(HEAD)
 }
 
-/// How plain things look when the agent says nothing about them: Nova's letters and corners, on the ground of the talk.
-const LOOKS: &str = "html{color-scheme:dark;background:var(--ground);color:var(--words);font:400 14.5px/22px Geist,system-ui,sans-serif}\
-h1,h2,h3{font-weight:500;line-height:1.3;margin:0 0 10px}p{margin:0 0 10px}\
-button,input,select,textarea{font:500 13.5px/18px Geist,system-ui,sans-serif;color:inherit;background:var(--tile);border:0;border-radius:10px;padding:7px 12px}\
-button{border-radius:99px}button:hover{background:var(--chosen)}input[type=range]{padding:0;background:none}input{accent-color:var(--words)}\
-table{border-collapse:collapse}td,th{padding:5px 16px 5px 0;text-align:left;font-weight:400}th{color:var(--quiet)}";
-
-/// Stands before the page itself.
-const INSIDE: &str =
-    "<!doctype html><meta charset=utf-8><style>html{overflow:auto}body{display:flow-root;margin:0}</style>\
-<script>{
-const tells = (it) => parent.postMessage(it, '*');
-globalThis.nova = Object.freeze({ say: (words) => tells({ say: String(words) }) });
-addEventListener('DOMContentLoaded', () => new ResizeObserver(() =>
-    tells({ high: Math.ceil(document.body.getBoundingClientRect().height) })).observe(document.body));
-addEventListener('wheel', (at) => {
-    if (at.defaultPrevented || at.ctrlKey) return;
-    for (let it = at.target; it instanceof Element; it = it.parentElement) {
-        const room = it.scrollHeight - it.clientHeight, way = getComputedStyle(it).overflowY;
-        const scrolls = it === document.documentElement || way === 'auto' || way === 'scroll';
-        if (scrolls && room > 1 && (at.deltaY < 0 ? it.scrollTop > 0 : it.scrollTop < room - 1)) return;
-    }
-    tells({ wheel: at.deltaY });
-}, { passive: true });
-}</script>";
+/// What every small page has without a word from its agent: Nova's letters, spaces and parts. See `kit/`.
+const KIT: [&str; 2] = [include_str!("kit/measures.css"), include_str!("kit/kit.css")];
+const HANDS: &str = include_str!("kit/kit.js");
+/// An engine takes no longer address: Windows says 2 MB.
+const ADDRESS: usize = 2_000_000;
 
 /// Hears only its own frame, and believes it no number and no word more than it must. What the person says needs a press of
-/// theirs.
-const AROUND: &str = "<script>
-const is = { high: 0, said: 0, words: '', wheel: 0 }, frame = document.querySelector('iframe');
-addEventListener('message', (it) => {
-    if (it.source !== frame.contentWindow || typeof it.data !== 'object' || !it.data) return;
-    const { high, say, wheel } = it.data;
-    if (Number.isFinite(high)) is.high = Math.min(high, 1e6);
-    if (Number.isFinite(wheel)) is.wheel += Math.max(-5000, Math.min(5000, wheel));
-    if (typeof say === 'string' && navigator.userActivation?.isActive) {
+/// theirs, which the kit in the frame saw: for the engine it is also one when the window runs something here. All that needs a
+/// press comes on a line that the kit alone holds. Its end is the first thing that the frame sends, before anything of the
+/// agent is there, and no word of it stands anywhere: the frame can read the address of this page.
+/// What the window tells takes back the press before, so no word can come from new data. The kit says so on that same line
+/// before the page hears it.
+const AROUND: &str = "
+let pressed = -1e9, line;
+const may = () => performance.now() - pressed < 5000 && navigator.userActivation?.isActive;
+const is = { high: 0, said: 0, words: '', wheel: 0, opens: 0, did: 0 };
+const tells = () => { document.title = 'nova ' + encodeURIComponent(JSON.stringify(is)); };
+const asks = ({ data: { press, back, say, open } }) => {
+    if (press) return void (pressed = performance.now());
+    if (back) return void (pressed = -1e9);
+    if (open && may()) is.opens += 1;
+    if (typeof say === 'string' && may()) {
         is.said += 1;
         is.words = say.slice(0, 2000);
     }
-    document.title = 'nova ' + encodeURIComponent(JSON.stringify(is));
+    tells();
+};
+addEventListener('message', (it) => {
+    if (it.source !== document.querySelector('iframe')?.contentWindow) return;
+    if (!line) {
+        line = it.ports[0] ?? {};
+        return void (line.onmessage = asks);
+    }
+    if (typeof it.data !== 'object' || !it.data) return;
+    const { high, wheel, did } = it.data;
+    if (Number.isFinite(high)) is.high = Math.min(high, 1e6);
+    if (Number.isFinite(wheel)) is.wheel += Math.max(-5000, Math.min(5000, wheel));
+    if (Number.isFinite(did)) is.did = did;
+    tells();
 });
 </script>";
 
-/// The address of such a page. `style` names the colours of it, `--ground` and `--words` among them, and `letters` is the font that it calls Geist. `wide`: so wide it is laid
-/// out while nobody has it in front of them. None: it is too long.
+/// One small page, before an engine has it.
+#[derive(Clone, Copy, Default)]
+pub struct Small<'a> {
+    pub html: &'a str,
+    /// Names the colours of it, `--ground` and `--words` among them.
+    pub style: &'a str,
+    /// The font that it calls Geist.
+    pub letters: &'a [u8],
+    /// So wide it is laid out while nobody has it in front of them.
+    pub wide: u32,
+    /// It stands by itself, as wide and high as there is room, and not in the talk.
+    pub whole: bool,
+    /// What its file says, as JSON.
+    pub data: Option<&'a str>,
+}
+
+/// The address of such a page in the talk. None: it is too long.
 pub fn shut_in(html: &str, style: &str, letters: &[u8], wide: u32) -> Option<String> {
-    if html.len() > LONGEST {
-        return None;
-    }
-    let code = |it: &[u8]| base64::engine::general_purpose::STANDARD.encode(it);
-    let letters = if letters.is_empty() {
-        String::new()
-    } else {
-        format!("@font-face{{font-family:Geist;font-weight:100 900;src:url(data:font/woff2;base64,{})}}", code(letters))
-    };
-    let inside = format!("{INSIDE}<script>{{{TAKEN}}}</script><style>{letters}{style}{LOOKS}</style>{html}")
+    Small { html, style, letters, wide, ..Small::default() }.address()
+}
+
+impl Small<'_> {
+    /// None: it is too long.
+    pub fn address(self) -> Option<String> {
+        let Self { html, style, letters, wide, whole, data } = self;
+        if html.len() > LONGEST || data.is_some_and(|it| it.len() > LONGEST) {
+            return None;
+        }
+        let code = |it: &[u8]| base64::engine::general_purpose::STANDARD.encode(it);
+        let letters = if letters.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "@font-face{{font-family:Geist;font-weight:100 900;src:url(data:font/woff2;base64,{})}}",
+                code(letters)
+            )
+        };
+        let [measures, looks] = KIT;
+        let (stands, has) = (if whole { "whole" } else { "talk" }, if data.is_some() { " data-data" } else { "" });
+        // Nothing in it can end the element that it stands in.
+        let data = data.map_or(String::new(), |it| {
+            format!("<script type=application/json id=nova-data>{}</script>", it.replace('<', "\\u003c"))
+        });
+        let inside = format!(
+            "<!doctype html><html lang=en data-in={stands}{has}><meta charset=utf-8><script>{{{TAKEN}}}</script>\
+             <style>{letters}</style><style id=nova-look>{style}</style><style>{measures}{looks}</style>\
+             {data}<script>{{{HANDS}}}</script>{html}"
+        )
         .replace('&', "&amp;")
         .replace('"', "&quot;");
-    let page = format!(
-        "<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content=\"{LAW}\"><style>\
-         html,body{{margin:0;height:100%;overflow:hidden}}iframe{{display:block;border:0;width:min(100%,{wide}px);height:100%}}\
-         @media (max-width:1279px){{iframe{{width:100%}}}}</style>\
-         <iframe sandbox=allow-scripts srcdoc=\"{inside}\"></iframe>{AROUND}"
-    );
-    Some(format!("{HEAD}{}", code(page.as_bytes())))
+        let wide = if whole { "100%".to_owned() } else { format!("min(100%,{wide}px)") };
+        let page = format!(
+            "<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content=\"{LAW}\"><style>\
+             html,body{{margin:0;height:100%;overflow:hidden}}iframe{{display:block;border:0;width:{wide};height:100%}}\
+             @media (max-width:1439px){{iframe{{width:100%}}}}</style>\
+             <script>{AROUND}<iframe sandbox=allow-scripts srcdoc=\"{inside}\"></iframe>"
+        );
+        Some(format!("{HEAD}{}", code(page.as_bytes()))).filter(|it| it.len() < ADDRESS)
+    }
+}
+
+/// What the window tells such a page, the only thing that ever goes into it: how Nova looks now, what its file says now, and
+/// more of itself while the agent still writes it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Told {
+    pub style: Option<String>,
+    /// JSON.
+    pub data: Option<serde_json::Value>,
+    pub html: Option<String>,
+}
+
+impl Told {
+    /// What the page around the frame runs. `n` comes back as `Shut::did` when the frame has done it.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code, reason = "no engine here"))]
+    pub fn as_script(&self, n: u64) -> String {
+        let mut it = serde_json::Map::new();
+        for (name, words) in [("style", &self.style), ("html", &self.html)] {
+            words.iter().for_each(|words| _ = it.insert(name.into(), words.as_str().into()));
+        }
+        self.data.iter().for_each(|data| _ = it.insert("data".into(), data.clone()));
+        let all = serde_json::json!({ "nova": it, "n": n });
+        format!("(document.querySelector('iframe').contentWindow.postMessage({all}, '*'), 1)")
+    }
 }
 
 /// What such a page says of itself.
@@ -103,6 +163,10 @@ pub struct Shut {
     pub said: (u64, String),
     /// How far the wheel went over it, all together, where the page itself had no use for it.
     pub wheel: f64,
+    /// How often the person asked in it for all of it.
+    pub opens: u64,
+    /// The last thing it was told that it has done.
+    pub did: u64,
 }
 
 impl Shut {
@@ -122,6 +186,8 @@ impl Shut {
             high: it["high"].as_f64()?.clamp(0.0, 1e6),
             said: (it["said"].as_u64()?, it["words"].as_str()?.chars().filter(|it| is_seen(*it)).take(SAYS).collect()),
             wheel: it["wheel"].as_f64()?.clamp(-1e9, 1e9),
+            opens: it["opens"].as_u64().unwrap_or(0),
+            did: it["did"].as_u64().unwrap_or(0),
         })
     }
 }
@@ -136,6 +202,8 @@ fn is_seen(it: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    include!("../tests/pages/kit/all.rs");
 
     #[test]
     fn what_a_page_says_is_text_and_no_longer_than_it_may_be() {
@@ -163,5 +231,43 @@ mod tests {
         assert_eq!(page.matches("</iframe>").count(), 2, "its own is within the quotes");
         assert!(page.contains("&quot;></iframe><script>top.x=1</script>&amp;quot;\"></iframe>"));
         assert_eq!(shut_in(&"x".repeat(LONGEST + 1), "", &[], 600), None);
+    }
+
+    /// Twelve answers as they come: `kit/plain.html` has no class at all, and `watch` has a file.
+    #[test]
+    fn the_twelve_pages_are_short_enough_and_no_word_of_the_kit_calls_anybody() {
+        for (name, html, data) in EXAMPLES {
+            for whole in [false, true] {
+                let small = Small { html, style: ":root{}", letters: &[7; 70_000], wide: 704, whole, data };
+                assert!(small.address().is_some(), "{name}");
+            }
+        }
+        assert_eq!(EXAMPLES.len(), 12);
+        assert!(EXAMPLES.iter().any(|(name, html, _)| *name == "plain" && !html.contains("class")));
+        for part in KIT.iter().chain(&[HANDS]) {
+            let calls = ["http:", "https:", "url(", "@import", "fetch", "eval", "innerHTML", "</"];
+            let known = part.replace("http://www.w3.org/2000/svg", "");
+            assert_eq!(calls.iter().find(|it| known.contains(**it)), None);
+        }
+        // To look at them: `NOVA_KIT=<folder>`, with one file of `--ground: ...` for each look in it.
+        let Some(to) = std::env::var_os("NOVA_KIT").map(std::path::PathBuf::from) else { return };
+        for look in std::fs::read_dir(&to).expect("the folder").flatten().map(|it| it.path()) {
+            if look.extension().is_none_or(|it| it != "look") {
+                continue;
+            }
+            let style = std::fs::read_to_string(&look).expect("a look");
+            let letters = std::fs::read("../../assets/fonts/Geist.woff2").expect("its letters");
+            for (name, html, data) in EXAMPLES {
+                for whole in [false, true] {
+                    let small = Small { html, style: &style, letters: &letters, wide: 1280, whole, data };
+                    let file = format!(
+                        "{name}-{}-{}.url",
+                        look.file_stem().expect("a name").display(),
+                        if whole { "whole" } else { "talk" }
+                    );
+                    std::fs::write(to.join(file), small.address().expect("it is short")).expect("it is written");
+                }
+            }
+        }
     }
 }

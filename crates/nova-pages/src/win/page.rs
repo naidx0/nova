@@ -464,7 +464,7 @@ impl Page {
         let (Some(control), Some(inner)) = (self.control(), self.up.upgrade()) else { return };
         let sat = match self.place.get() {
             Some(place) => control.sit(&place, inner.window, inner.own),
-            None => control.stay_out_of_sight(inner.own),
+            None => control.stay_out_of_sight(inner.own, self.out_of_sight()),
         };
         if let Err(why) = sat {
             self.tell(News::Failed(why.message()));
@@ -713,11 +713,6 @@ impl Page {
         self.with(|c| drop(unsafe { c.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) }));
     }
 
-    /// One that an agent wrote into its answer.
-    pub fn is_small(&self) -> bool {
-        self.address.borrow().as_deref().is_some_and(crate::shut::is_shut)
-    }
-
     /// An agent works on a page that believes it has the keyboard, and gets no windows of the system in its way.
     pub fn lend(&self, on: bool) {
         self.believes();
@@ -920,6 +915,13 @@ impl Page {
             let _ = wait.Complete();
         }
         self.tell(News::Asks(None));
+    }
+
+    /// In the page around the frame of a small page.
+    pub fn runs_around(self: &Rc<Self>, does: &str) {
+        self.wake();
+        self.rest();
+        self.fire("", "Runtime.evaluate", &json!({ "expression": does }));
     }
 
     pub fn picture(self: &Rc<Self>, done: Box<dyn FnOnce(Option<String>)>) {
@@ -1556,7 +1558,7 @@ impl Control {
                 IDCompositionVisual::from_raw_borrowed(&place.visual),
                 IDCompositionDevice::from_raw_borrowed(&place.device),
             ) else {
-                return self.stay_out_of_sight(own);
+                return self.stay_out_of_sight(own, OUT_OF_SIGHT);
             };
             if self.seat.borrow().as_ref().is_none_or(|s| s.under != *under || s.device != *device) {
                 self.stand_up();
@@ -1590,8 +1592,7 @@ impl Control {
     }
 
     /// Out of every window, always as large.
-    fn stay_out_of_sight(&self, own: HWND) -> Result<()> {
-        let (right, bottom) = OUT_OF_SIGHT;
+    fn stay_out_of_sight(&self, own: HWND, (right, bottom): (i32, i32)) -> Result<()> {
         // SAFETY: live objects on their own thread.
         unsafe {
             self.stand_up();

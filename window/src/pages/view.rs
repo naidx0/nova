@@ -68,6 +68,10 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, view: View) -> NodeId {
     let zoom = page.map(|p| (p.zoom * 100.0).round()).filter(|zoom| *zoom != 100.0);
     let (before, site, after) =
         extensions::whose(nova, &address).map_or_else(|| parts(&address), |name| ("", name, ""));
+    // An answer that stands large has the name that its agent gave it, and no address.
+    let answer = page.filter(|it| it.whole.is_some()).and_then(|_| nova.desk.thing(thing)).map(|it| it.name.clone());
+    let why = page.and_then(|it| it.whole.as_ref()).map_or("", |it| &it.why);
+    let (before, site, after) = answer.as_deref().map_or((before, site, after), |name| ("", name, why));
     // What it calls itself, and until it does, where in the site it is.
     let name = page.map_or("", |p| p.title.trim());
     let name = if name.is_empty() || name == site { after } else { name };

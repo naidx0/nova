@@ -2785,6 +2785,25 @@ async fn show_without_anything_says_what_else_an_answer_can_hold() {
     assert!(said[0].contains("at least two columns"), "{said:?}");
 }
 
+/// Its own answers need no word of it. Who draws a page asks for its parts, and hears all of them once.
+#[tokio::test]
+async fn show_says_what_a_page_is_made_of_when_it_is_asked_for() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    let said = p.does(one, &tool("show", json!({}))).await;
+    assert!(said[0].contains("title `page`"), "it is told how to ask: {}", said[0]);
+    let said = p.does(one, &tool("show", json!({"title": "page"}))).await;
+    let kit = include_str!("../../nova-pages/src/kit/kit.css");
+    for part in ["group", "row", "sign", "card", "two", "three", "numbers", "number", "chip", "time", "tabs", "strong"] {
+        assert!(said[0].contains(part) && kit.contains(&format!(".{part}")), "{part}: {}", said[0]);
+    }
+    for word in ["data-bars", "data-lines", "data-curve", "data-tab", "data-say", "data-each", "nova.data"] {
+        assert!(said[0].contains(word), "{word}: {}", said[0]);
+    }
+    assert!(said[0].len() <= 1_900, "{} letters", said[0].len());
+}
+
 /// A drawing with one shape on it, as far as the engine looks.
 const DRAWN: &str = r#"{"stencil": 3, "snapshot": {"format": 1, "shapes": [{"id": "aaaa111122223333"}]}}"#;
 
