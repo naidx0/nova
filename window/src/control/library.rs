@@ -3,7 +3,6 @@
 //! is what Nova and its errands made. The rows are the same.
 
 use std::cell::{Cell, RefCell};
-use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;

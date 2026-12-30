@@ -288,6 +288,13 @@ pub fn words_in(doc: &mut Document, room: NodeId, id: String, text: &str) {
 /// It waits to be made. When too many wait and nobody comes to it, it can be asked for again.
 struct Waits(Option<(Post, String)>);
 
+impl Waits {
+    /// Somebody makes it now.
+    fn begun(mut self) {
+        self.0 = None;
+    }
+}
+
 impl Drop for Waits {
     fn drop(&mut self) {
         if let Some((post, id)) = self.0.take() {
@@ -303,9 +310,9 @@ fn asks(nova: &Nova, id: String, url: String, points: [f32; 2], more: u32) {
     let kind = path.as_ref().map_or(FileKind::Page, |it| FileKind::of(&it.to_string_lossy()));
     let by_the_system = matches!(kind, FileKind::Video | FileKind::Pdf);
     let looks_only = kind == FileKind::Page && in_library(&id);
-    let mut waits = Waits(Some((nova.post(), id.clone())));
+    let waits = Waits(Some((nova.post(), id.clone())));
     nova.see::<Files>().draws.soon(by_the_system, move |draws| {
-        waits.0 = None;
+        waits.begun();
         if looks_only {
             // For a look at many things no page is opened: the last picture of it, or its sign.
             let made = || path.as_ref().and_then(|path| small::of_file(path, ROOM, &data));

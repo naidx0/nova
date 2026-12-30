@@ -758,6 +758,138 @@ fn a_small_picture_goes_when_it_is_well_out_of_sight_and_comes_again() {
     s.until("it is there again", |s| first(s) && s.says(".piece").contains("Green tea sells best"));
 }
 
+/// What Nova tells the person now.
+fn told(s: &Screen) -> String {
+    format!("{:?}", s.window.nova.note())
+}
+
+/// The other computer is away and only its list is known here. The same file can lie here as well, and it is not that one.
+#[test]
+fn a_card_of_a_computer_that_is_away_says_so_and_opens_no_file_of_this_one() {
+    for by_name in [false, true] {
+        let (mut s, _) = talk();
+        let mut all = things(&mut s, 3);
+        (all[0].thing, all[0].on) = (ThingId::new(), Some((HostId::new(), "Studio".into())));
+        library(&mut s, &all, 3);
+        assert!(s.says(".piece").contains("Studio"), "{}", s.says(".piece"));
+        s.until("the pictures of the others", |s| {
+            crate::files::tests::has_small(s, &format!("library-{}-", all[1].id.0))
+        });
+        assert!(!crate::files::tests::has_small(&s, &format!("library-{}-", all[0].id.0)), "it is not here");
+        if by_name {
+            let id = all[0].id;
+            super::super::library::opens_made(&mut s.window.nova, id);
+        } else {
+            s.press_with(s.all(".piece-one")[0], PointerButton::Primary);
+        }
+        s.run(300.0);
+        assert!(told(&s).contains("Studio is away"), "{by_name}: {}", told(&s));
+        assert_eq!(s.window.nova.desk.front(), View::Control, "one stays where one is");
+    }
+}
+
+/// Its file was deleted while the card stands there.
+#[test]
+fn a_card_of_a_file_that_is_gone_says_so() {
+    let (mut s, _) = talk();
+    let all = things(&mut s, 3);
+    library(&mut s, &all, 3);
+    let Made::File(url) = &all[0].is else { unreachable!() };
+    std::fs::remove_file(files::file_path(url).unwrap()).unwrap();
+    s.press_with(s.all(".piece-one")[0], PointerButton::Primary);
+    s.run(1_000.0);
+    let says = format!("{} {}", told(&s), s.text());
+    assert!(says.contains("is not there") || says.contains("not there any more"), "{says}");
+}
+
+/// Broken, empty, of a kind that nobody knows, or with a name without end: each has its sign and the size of the others.
+#[test]
+fn what_cannot_be_drawn_has_its_sign_and_a_long_name_ends_in_its_card() {
+    let (mut s, _) = talk();
+    let mut all = things(&mut s, 5);
+    let folder = s.folder().join("made");
+    for (it, (name, bytes)) in all.iter_mut().zip([
+        ("broken.svg", "<svg"),
+        ("empty.pdf", ""),
+        ("broken.png", "no picture"),
+        ("strange.xyz", "\0\u{1}"),
+    ]) {
+        std::fs::write(folder.join(name), bytes).unwrap();
+        (it.name, it.is) = (name.into(), Made::File(files::file_url(&folder.join(name).to_string_lossy())));
+    }
+    (all[4].name, all[4].from) = ("What sold in October ".repeat(20) + ".md", "A shop at the harbour ".repeat(20));
+    library(&mut s, &all, 5);
+    s.run(2_000.0);
+    for wide in [1440.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 2.0);
+        s.run(300.0);
+        let cards = s.all(".piece");
+        assert_eq!(cards.len(), 5);
+        let first = s.rect(cards[0]);
+        for (n, card) in cards.into_iter().enumerate() {
+            let its = s.rect(card);
+            assert!(
+                (its[2] - first[2]).abs() < 1.0 && (its[3] - first[3]).abs() < 1.0,
+                "{n} at {wide}: {its:?}, {first:?}"
+            );
+            for part in [".piece-name", ".piece-about", ".piece-when", ".made-picture"] {
+                let it = s.part(card, part);
+                let it = s.rect(it);
+                assert!(it[0] + it[2] <= its[0] + its[2] + 1.0, "{part} of {n} at {wide}: {it:?} in {its:?}");
+            }
+            if n < 3 {
+                let small = s.part(card, ".made-small");
+                assert!(s.window.ui.children(small).is_empty(), "{n} has a picture of nothing");
+                let sign = s.part(card, ".made-picture > .ico");
+                assert!(s.rect(sign)[2] > 0.0);
+            }
+        }
+    }
+}
+
+/// With the keys alone: to a card, into the search and a menu, and back to that card. Opened, one comes back to it, too.
+#[test]
+fn by_keys_one_comes_back_to_the_same_card() {
+    let (mut s, _) = talk();
+    let all = things(&mut s, 60);
+    library(&mut s, &all, 60);
+    let at = |s: &Screen| {
+        let it = s.window.ui.focused().filter(|it| s.window.ui.matches(*it, ".piece-one"));
+        it.map(|it| s.window.ui.text_content(it)).unwrap_or_default()
+    };
+    let beside = across(&mut s);
+    for key in [Key::Down, Key::Down, Key::Down, Key::Right] {
+        super::key(&mut s, key);
+        s.run(50.0);
+    }
+    let name = all[2 * beside + 1].name.clone();
+    assert!(at(&s).contains(&name), "{name}: {}", at(&s));
+    super::letter(&mut s, '/');
+    s.run(100.0);
+    assert_eq!(s.window.ui.focused(), Some(s.one("#find-made")), "the search has the keys");
+    super::key(&mut s, Key::Enter);
+    s.run(100.0);
+    assert!(at(&s).contains(&name), "from the search, {name}: {}", at(&s));
+    let kind = s.one("#made-kind");
+    s.window.ui.focus(kind);
+    super::key(&mut s, Key::Enter);
+    s.run(300.0);
+    super::key(&mut s, Key::Escape);
+    s.run(300.0);
+    super::key(&mut s, Key::Down);
+    s.run(100.0);
+    assert!(at(&s).contains(&name), "from a menu, {name}: {}", at(&s));
+    super::key(&mut s, Key::Enter);
+    s.until("it is open", |s| crate::files::tests::named(s) == name);
+    s.window.nova.act(|d| d.go(View::Control));
+    s.run(500.0);
+    super::key(&mut s, Key::Down);
+    s.run(100.0);
+    assert!(at(&s).contains(&name), "from what was open, {name}: {}", at(&s));
+    let [_, y, _, h] = s.rect(s.window.ui.focused().unwrap());
+    assert!(y > 0.0 && y + h <= 900.0, "{y} {h}");
+}
+
 /// What it takes to scroll through so many, a few cards and many cards at a time: the half and the 95th of a hundred pictures,
 /// and how many cards are made at the most.
 fn scrolls(many: usize) -> (f64, f64, usize) {
