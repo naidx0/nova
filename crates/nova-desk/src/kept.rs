@@ -57,18 +57,18 @@ impl Desk {
             && self.common() == it.common
     }
 
-    /// Of these more is known than their row: something is typed, kept or waits there, somebody helps them, they need the
-    /// person, or were told to stop.
+    /// Of these more is known than their row: something is typed, kept or waits there, somebody helps them, or they
+    /// need the person.
     pub fn told_beside(&self) -> HashSet<ThingId> {
         let words = self.slips.iter().filter(|(_, it)| it.waits_to_go() || !it.text.trim().is_empty());
         let words = words.map(|(id, _)| ThingId(*id)).chain(self.drafts.keys().copied());
-        words.chain(self.has_helpers()).chain(self.needing()).chain(self.stopped.keys().copied()).collect()
+        words.chain(self.has_helpers()).chain(self.needing()).collect()
     }
 
     /// The number of the line of this session. `beside`: as `told_beside` says.
     pub fn line_stands(&self, id: ThingId, beside: &HashSet<ThingId>) -> Option<u64> {
         let it = self.thing(id).filter(|_| !beside.contains(&id))?;
-        // The words of a limit change with the time, and those of one that works with its computer.
+        // The words of a limit change with the time. One that works can wait for its computer, or was told to stop.
         let rests = !matches!(it.mark, Mark::Working { .. } | Mark::Asks) && it.limit.is_none();
         self.rows.get(&id.0).filter(|_| rests).map(|it| it.turn)
     }

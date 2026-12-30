@@ -32,6 +32,14 @@ fn thing(at: usize, rev: Rev, line: &str) -> Row {
     Row::Thing(Thing { rev, line: line.into(), mark, settled, touched, ..it })
 }
 
+/// The computer answers whatever was asked: then what came before that was all of it.
+fn all_is_here(desk: &mut Desk) {
+    for id in 1..200 {
+        let no = No { code: NoCode::Missing, words: "none".into() };
+        desk.hear("web", Down::Got { id, got: Err(no) });
+    }
+}
+
 /// A desk with many sessions, one of them open, and what the page was told of it.
 struct Phone {
     desk: Desk,
@@ -55,11 +63,7 @@ impl Phone {
         let first = [Row::Workspace(space), Row::Thing(nova)];
         let rows = first.into_iter().chain((0..sessions).map(|at| thing(at, 1, "Began"))).collect();
         desk.hear("web", Down::Rows { rev: 1, rows, anew: true });
-        // The list is whole.
-        for n in 1..40 {
-            let no = No { code: NoCode::Missing, words: "none".into() };
-            desk.hear("web", Down::Got { id: n, got: Err(no) });
-        }
+        all_is_here(&mut desk);
         desk.go(View::Thing(session(0)));
         desk.focus(true);
         desk.take();
@@ -152,4 +156,63 @@ fn one_session_that_changed_is_the_only_one_that_goes_to_the_page() {
     let threads = &news["threads"];
     assert_eq!(threads["fresh"].as_array().map(Vec::len), Some(1), "{} bytes", threads.to_string().len());
     assert_eq!((&threads["gone"], &threads["fresh"][0]["name"]), (&json!(1), &json!("Another name")));
+}
+
+/// The kept picture, and the one that is made from nothing.
+fn both(phone: &mut Phone) -> [Value; 2] {
+    tab::takes(&mut phone.desk);
+    let kept = tab::picture(&phone.desk, &mut phone.last).whole();
+    [kept, tab::view(&phone.desk)]
+}
+
+#[test]
+fn a_helper_that_was_named_before_it_was_known_gets_its_name() {
+    let mut phone = Phone::new(20, 3);
+    let sign = session(9).0.simple().to_string()[26..].to_owned();
+    let (thing, n) = (session(0), 4);
+    let body = Body::Words { text: format!("I asked {sign} to look."), done: true };
+    let item = Item { id: ItemId(id(9_000)), thing, n, rev: 4, at: T, run: None, stands: None, body };
+    phone.desk.hear("web", Down::Items { thing, rev: 4, items: vec![item], older: None, anew: false });
+    let [kept, fresh] = both(&mut phone);
+    assert_eq!(kept, fresh);
+    assert!(kept.to_string().contains(&sign), "{kept}");
+    let Row::Thing(it) = self::thing(9, 9, "Looks") else { unreachable!() };
+    let rows = vec![Row::Thing(Thing { from: Some(thing), name: "Careful reader".into(), ..it })];
+    phone.desk.hear("web", Down::Rows { rev: 9, rows, anew: false });
+    let [kept, fresh] = both(&mut phone);
+    assert!(fresh["rows"].to_string().contains("[Careful reader]"), "{}", fresh["rows"]);
+    assert_eq!(kept, fresh);
+}
+
+#[test]
+fn a_talk_that_was_let_go_of_comes_back_as_it_is_now() {
+    let mut phone = Phone::new(80, 3);
+    let items = |thing: ThingId, text: &str, rev| {
+        let item = |n: usize| {
+            let body = Body::Words { text: format!("{text} {n}."), done: true };
+            let run = Some(RunId(id(4)));
+            Item { id: ItemId(id(3_000_000 + n)), thing, n: n as u64, rev, at: T, run, stands: None, body }
+        };
+        let items = (1..=3).map(item).collect();
+        Down::Items { thing, rev, items, older: Some(false), anew: true }
+    };
+    all_is_here(&mut phone.desk);
+    both(&mut phone);
+    let tab = phone.desk.tabs()[0].id;
+    phone.desk.close_tab(tab);
+    // So many others that it is no longer kept, and no picture between them.
+    for at in 1..80 {
+        phone.desk.visit(View::Thing(session(at)));
+        phone.desk.take();
+        phone.desk.hear("web", items(session(at), "Of another", 1));
+        all_is_here(&mut phone.desk);
+        phone.desk.take();
+    }
+    phone.desk.go(View::Thing(session(0)));
+    phone.desk.take();
+    assert_eq!(phone.desk.rows(session(0)), 0, "it is still here");
+    phone.desk.hear("web", items(session(0), "Another part", 9));
+    let [kept, fresh] = both(&mut phone);
+    assert!(fresh["rows"].to_string().contains("Another part 1."), "{}", fresh["rows"]);
+    assert_eq!(kept, fresh);
 }
