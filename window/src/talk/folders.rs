@@ -818,7 +818,11 @@ mod finder_tests {
         s.until("matches", |s| s.says(".folders").contains("choice0001"));
         assert!(s.all(".folder-one").len() <= 9);
         std::fs::rename(root.join("choice0000"), root.join("other")).unwrap();
-        s.key(Key::Down, Modifiers::default());
-        assert_eq!(s.says(".folder-row.on .folder-name"), "choice0001");
+        // None is called just that, so the first key goes to the first line.
+        assert!(s.all(".folder-row.on").is_empty());
+        for name in ["choice0000", "choice0001"] {
+            s.key(Key::Down, Modifiers::default());
+            assert_eq!(s.says(".folder-row.on .folder-name"), name);
+        }
     }
 }

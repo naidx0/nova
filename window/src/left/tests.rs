@@ -1440,6 +1440,16 @@ fn enter_before_the_disk_answers_opens_the_very_path_or_nothing() {
     s.run(200.0);
     assert_eq!(folders(&s).len(), 2, "what is there instead stands there, and nobody opened it");
     assert_eq!((s.window.nova.here(), s.window.nova.desk.tabs().len()), (here, tabs));
+    // It is said over that one, and nobody chose it yet.
+    let [says, row] = [".folders .models-none", ".folders-all .folder-row"].map(|it| {
+        let node = s.one(it);
+        s.rect(node)
+    });
+    assert_eq!((&*s.says(".folders .models-none"), says[1] < row[1]), ("This folder is not there.", true));
+    assert!(s.all(".folder-row.on").is_empty());
+    s.key(Key::Enter, Modifiers::default());
+    s.run(200.0);
+    assert_eq!((s.window.nova.here(), s.window.nova.desk.tabs().len()), (here, tabs));
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     opens_a_folder(&mut s);
@@ -1582,6 +1592,26 @@ fn when_the_first_line_goes_enter_opens_no_other_in_its_place() {
     assert_eq!((s.window.nova.desk.tabs().len(), s.all(".sheet:not(.bye) .folders").len()), (tabs, 1));
     s.key(Key::Down, Modifiers::default());
     assert_eq!(s.says(".folder-row.on .folder-name"), "two");
+}
+
+#[test]
+fn an_arrow_to_a_line_that_is_gone_with_the_answer_leaves_the_very_path_lit() {
+    let mut s = Screen::with(|data| {
+        for name in ["code/shop/.git", "work/tea"] {
+            std::fs::create_dir_all(data.join("disk").join(name)).unwrap();
+        }
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    opens_a_folder(&mut s);
+    s.until("the repository", |s| folders(s).len() == 2);
+    pastes_and_presses(&mut s, "~/work/tea", &[Key::Down]);
+    assert_eq!(s.says(".folder-row.on .folder-name"), "shop");
+    s.until("the disk answers", |s| folders(s)[0] == "tea");
+    assert_eq!(s.says(".folder-row.on .folder-name"), "tea");
+    s.key(Key::Enter, Modifiers::default());
+    s.until("a session there", |s| {
+        s.window.nova.here().is_some_and(|it| s.window.nova.desk.paper(it).project == Some("tea"))
+    });
 }
 
 /// The same with Cmd+T first: the new tab knows where one stood when it was opened.
