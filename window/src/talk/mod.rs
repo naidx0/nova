@@ -996,9 +996,19 @@ impl Area for Talk {
             doc.set_scroll(self.scroll, 0.0, self.stood);
         }
         self.unfolds(doc, [rect.y, rect.y + rect.h]);
-        // The turn is over: its work goes into its line where one reads the end, and what is said stands still.
-        if let Some(from) = nova.desk.ends_from(self.thing).filter(|_| self.eye.follows.get() && !self.is_at_work(doc))
-        {
+        // Who shuts one part of a turn still reads the others.
+        let reads = |doc: &Document, line| {
+            let row = doc.closest(line, ".in-story").is_some();
+            row && doc.query_all_in(self.list, ".row-fold .took.open").is_ok_and(|it| !it.is_empty())
+        };
+        let opened = self.eye.opened.get().filter(|line| {
+            self.eye.follows.get() && doc.is_attached(*line) && (open(doc, *line) || reads(doc, *line))
+        });
+        self.eye.opened.set(opened);
+        // The turn is over: its work goes into its line where one reads the end, and what is said stands still. What one opened
+        // and reads stays, wherever the hand is.
+        let rests = self.eye.follows.get() && opened.is_none() && !self.is_at_work(doc);
+        if let Some(from) = nova.desk.ends_from(self.thing).filter(|_| rests) {
             let thing = self.thing;
             self.lines = if doc.reduced_motion { vec![] } else { self.lines(doc) };
             soon(doc, move |n| n.act(|d| d.stand(thing, from)));
@@ -1009,15 +1019,6 @@ impl Area for Talk {
             self.gone = gone;
             doc.style(if self.glass { self.at } else { self.fades }).var("--gone", &format!("{gone}px"));
         }
-        // Who shuts one part of a turn still reads the others.
-        let reads = |doc: &Document, line| {
-            let row = doc.closest(line, ".in-story").is_some();
-            row && doc.query_all_in(self.list, ".row-fold .took.open").is_ok_and(|it| !it.is_empty())
-        };
-        let opened = self.eye.opened.get().filter(|line| {
-            self.eye.follows.get() && doc.is_attached(*line) && (open(doc, *line) || reads(doc, *line))
-        });
-        self.eye.opened.set(opened);
         let up = !self.eye.follows.get() || opened.is_some();
         doc.toggle_class(self.at, "looks-up", up && end - y > FAR * part);
         doc.toggle_class(self.at, "before-the-end", up && end - y > part);
