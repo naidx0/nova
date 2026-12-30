@@ -102,15 +102,25 @@ pub fn hold() {
 /// driver has let go of all of them. Whoever comes first starts it, the file that was opened or the window that it starts;
 /// the other one waits. A note says that it is done, for this driver of this card. A program with another name would do it for
 /// nobody.
+///
+/// Which card it is was written down last time, and a start goes by that: to ask Windows takes 100 ms when nothing of the driver
+/// is loaded yet. Another card or a new driver has one start that is slow, and [`better`] sees it.
 pub fn ready() {
     if !named() {
         return;
     }
     beside(|| {
-        // Asking which card it is loads what opening it needs too, and the thread that draws waits for neither.
-        let note = note().filter(|it| !it.exists());
+        let known = last().and_then(|it| note_of(&it)).is_some_and(|it| it.exists());
+        if known {
+            return stencil_window::perf::launch_mark("card");
+        }
+        let card = card();
+        let note = note_of(&card);
         stencil_window::perf::launch_mark("card");
         let Some(note) = note else { return };
+        if note.exists() {
+            return knows(&card);
+        }
         let Ok(lock) = File::create(note.with_extension("lock")) else { return };
         if lock.lock().is_ok()
             && !note.exists()
@@ -151,15 +161,33 @@ fn card() -> String {
     IS.get_or_init(|| ask().unwrap_or_default()).clone()
 }
 
+/// Where it stands which card that was. The name begins as the notes do, which every version leaves there.
+fn told() -> Option<PathBuf> {
+    Some(crate::start::shaders()?.join("drawn-by"))
+}
+
+/// The card of last time. What is broken names one without a note, and is as good as none.
+fn last() -> Option<String> {
+    std::fs::read_to_string(told()?).ok().filter(|it| !it.is_empty())
+}
+
+fn knows(card: &str) {
+    // Without it the next start asks again.
+    let _ = told().map(|it| std::fs::write(it, card));
+}
+
 /// It goes by the shaders and not by the version: the driver keeps them from one to the next. And by the driver: a new one
 /// begins with none.
-fn note() -> Option<PathBuf> {
+fn note_of(card: &str) -> Option<PathBuf> {
     let folder = crate::start::shaders()?;
     std::fs::create_dir_all(&folder).ok()?;
-    let card = card();
     let of = BROUGHT.iter().chain(card.as_bytes());
     let sum = of.fold(0xcbf2_9ce4_8422_2325_u64, |all, b| (all ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
     Some(folder.join(format!("drawn-{sum:016x}")))
+}
+
+fn note() -> Option<PathBuf> {
+    note_of(&card())
 }
 
 /// Whether the driver has them already, and with `all` in their best form.
@@ -212,10 +240,14 @@ fn dots(all: bool) {
             });
         }
     });
-    let _ = note().map(|it| std::fs::write(it, if all { ALL } else { "" }));
+    let card = card();
+    if note_of(&card).is_some_and(|it| std::fs::write(it, if all { ALL } else { "" }).is_ok()) {
+        knows(&card);
+    }
 }
 
-/// The first picture is there. What was only done quickly is done well now, behind everything else and once.
+/// The first picture is there. What was only done quickly, or not at all because it is another card now, is done well, behind
+/// everything else and once.
 fn better() {
     if named()
         && lacks()
@@ -228,9 +260,13 @@ fn better() {
     }
 }
 
-/// Whether something is left to do for the card that is there now.
+/// Whether something is left to do for the card that is there now. Here Windows is asked for it.
 fn lacks() -> bool {
-    has(false) && !has(true)
+    let card = card();
+    if has(false) && last().is_none_or(|it| it != card) {
+        knows(&card);
+    }
+    !has(true)
 }
 
 /// Whether this is the program whose name the driver will go by.
