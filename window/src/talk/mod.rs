@@ -883,6 +883,9 @@ impl Area for Talk {
         // Seen again it stands at its end at once.
         if nova.unseen {
             self.at_once = f64::INFINITY;
+            if let Some(list) = self.waits.filter(|it| doc.is_attached(*it)) {
+                doc.take_state::<waits::Stood>(list);
+            }
         }
         if nova.undrawn {
             return;

@@ -83,14 +83,16 @@ pub fn moves(doc: &mut Document, list: NodeId, scroll: NodeId) {
     let now: Vec<_> = lines.into_iter().map(|node| (node, doc.offset_in(node, list).y)).collect();
     let origin = doc.offset_in(list, scroll).y;
     if now != was.rows {
+        // An answer growing during a removal moves every remaining bubble, even the first.
+        let shift = was.origin - origin;
         for &(node, y) in &now {
-            if let Some((_, from)) = was.rows.iter().find(|it| it.0 == node)
-                && (from - y).abs() > 0.5
-            {
+            if let Some((_, from)) = was.rows.iter().find(|it| it.0 == node) {
+                let by = (from - y) + shift;
+                if by.abs() <= 0.5 {
+                    continue;
+                }
                 // The status line makes a bubble taller than a list row. Give longer moves
                 // more time on the same curve, but keep a long reorder under a third of a second.
-                // An answer can grow above the queue in the same picture as a removal.
-                let by = (from - y) + (was.origin - origin);
                 let distance = (by + glide::off(doc, node).y).abs();
                 let duration = (f64::from(distance) * 2.75).clamp(glide::SLIDES, 300.0);
                 glide::goes(doc, node, Vec2::new(0.0, by), duration);
