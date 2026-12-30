@@ -3955,6 +3955,7 @@ dependencies = [
  "nova-first",
  "rune-http",
  "rune-update",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
