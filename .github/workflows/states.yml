@@ -1,0 +1,25 @@
+# Only for measuring, on this branch alone: what a run does when the store is empty, right, from another version, or half there.
+name: states
+on: { push: { branches: ["naid/ci-states"] } }
+permissions: { contents: read }
+concurrency: { group: "states-${{ github.ref }}", cancel-in-progress: true }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: "0", RUST_BACKTRACE: "1" }
+jobs:
+  s:
+    name: linux engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.autocrlf false; git config --global core.longpaths true
+      - uses: actions/checkout@v5
+      - name: tools
+        run: |
+          mkdir -p ~/.cargo/bin
+          curl -LsSf https://get.nexte.st/0.9/linux | tar zxf - -C ~/.cargo/bin
+          rustc -V && cargo nextest --version
+      - name: measure
+        run: mkdir -p "$RUNNER_TEMP/out" && OUT="$RUNNER_TEMP/out" bash tools/cloud/states.sh 2>&1 | tee "$RUNNER_TEMP/out/log.txt"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: states, path: "${{ runner.temp }}/out", if-no-files-found: ignore, retention-days: 5 }
