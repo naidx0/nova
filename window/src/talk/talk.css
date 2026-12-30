@@ -1218,6 +1218,8 @@ a.named:hover { background: var(--pressed); }
 .models-is > .models-name { flex: 0 1 auto; font: var(--name); color: var(--words); }
 .models-rest { flex: 1; }
 .models-effort { flex: none; margin-left: 8px; color: var(--words3); }
+/* Beside the chart it is narrow. The slider says the effort, and its own line has the star. */
+.both .models-is:has(.models-new) :is(.models-effort, .model-star) { display: none; }
 .models-ways { display: flex; flex-wrap: wrap; gap: 4px; min-height: 26px; padding: 0 10px 0 36px; }
 .models-way { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 6px; height: 26px; color: var(--words3); }
 .models-switch { padding-left: 26px; }
