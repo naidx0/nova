@@ -15,6 +15,7 @@ mod net;
 mod now;
 mod off;
 mod places;
+mod small;
 mod system;
 mod trial;
 mod update;
@@ -22,7 +23,9 @@ mod version;
 
 pub use home::{Brought, Counts, HANDED, Home, OLDER, Only, SHADERS, Start, went_back};
 pub use net::get;
+pub use now::summed;
 pub use places::Places;
+pub use small::{hex, opens, whole};
 pub use system::{PROGRAM, exe, known_as, made, runs_on};
 pub use trial::{Fault, Trial};
 pub use update::{Entry, Get, List, No, Reply, SYSTEM, Source, bytes, public, signed};

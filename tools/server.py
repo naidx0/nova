@@ -217,9 +217,14 @@ def listens(which):
     return found
 
 
+def all_that_run(which):
+    """Every Nova that runs there, with its words. One of them starts the engine again, as no service manager is in here."""
+    line = "for it in /proc/[0-9]*; do readlink $it/exe 2>/dev/null | grep -q /nova && echo ${it#/proc/} $(tr '\\0' ' ' < $it/cmdline); done; true"
+    return [it for it in shell(which, line).splitlines() if it.strip()]
+
+
 def engines(which):
-    line = "for it in /proc/[0-9]*; do readlink $it/exe 2>/dev/null | grep -q /nova && echo ${it#/proc/}; done; true"
-    return shell(which, line).split()
+    return [it.split()[0] for it in all_that_run(which) if not it.endswith(" --keeps")]
 
 
 def takes(which, most):
@@ -293,7 +298,7 @@ def all_of_it(folder):
     nova("own", "start", program="/try/nova")
     is_so(nova("server", "status").startswith("Nova 0.1 runs."), "its state")
     is_so("runs already" in nova("server", "start"), "a second start changes nothing")
-    is_so(len(engines("server")) == 1, f"one program: {engines('server')}")
+    is_so((len(engines("server")), len(all_that_run("server"))) == (1, 2), f"one engine and what starts it again: {all_that_run('server')}")
 
     time.sleep(REST)
     step(f"without a session and at rest it takes {takes('server', MOST[0])}")
@@ -439,12 +444,12 @@ def all_of_it(folder):
     step("a stop holds, and a start brings it all back")
     nova("server", "stop")
     until("the word of it", lambda: any("was stopped" in it for it in window.byes))
-    is_so(not engines("server"), "nothing runs")
+    is_so(not all_that_run("server"), "nothing runs")
     nova("server", "start")
 
     step("taken off and brought back, the work is there")
     is_so("Your work is still in" in nova("server", "off", "--quiet"), "it says where the work is")
-    is_so(not engines("server"), "nothing runs")
+    is_so(not all_that_run("server"), "nothing runs")
     is_so(shell("server", f"find {TRY}/Programs {TRY}/Start ! -type d") == "", "no program is left")
     nova("server", "start", program="/try/nova-0.2.0")
     window.closes()
@@ -475,7 +480,7 @@ def all_of_it(folder):
 
     step("taken off with the work, nothing is left")
     nova("server", "off", "--work", "--quiet")
-    is_so(not engines("server"), "nothing runs")
+    is_so(not all_that_run("server"), "nothing runs")
     left = shell("server", f"find {TRY} /tmp -type f -o -type l | grep -v {TRY}/source; true")
     is_so(left == "", f"nothing is left: {left}")
     nova("own", "off", "--work", "--quiet")
