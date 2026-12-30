@@ -266,7 +266,7 @@ pub fn clean(words: &str, most: usize) -> String {
     }
 }
 
-/// Looks now and then, and when a window comes.
+/// Looks now and then, and when a window comes or a routine runs.
 pub async fn watch(host: Arc<Host>, source: Arc<dyn Source>) {
     let (mut asked, mut tried) = (host.control.looks.subscribe(), host.control.tried.subscribe());
     let name = source.name();
@@ -277,17 +277,17 @@ pub async fn watch(host: Arc<Host>, source: Arc<dyn Source>) {
         // A disk that is full now: it is tried again next time.
         let _ = look(&host, &source).await;
         let (near, far) = source.every();
-        // An agent at work pushes, and a routine may wait for the checks of that.
-        let waits = host.write(Keep::Soon, |w| routines::waits(w, name)).unwrap_or(false);
-        let often = {
-            let core = host.core();
-            core.is_watched() || waits && !core.windows.is_empty()
-        };
         // Windows that come and go do not make it look all the time.
         let again = tried.wait_for(|all| all.get(name).copied() != before);
         if timeout(near.min(Duration::from_secs(10)), again).await.is_ok() {
             continue;
         }
+        // An agent at work pushes, and a routine may wait for the checks of that. One that just began is there by now.
+        let waits = host.write(Keep::Soon, |w| routines::waits(w, name)).unwrap_or(false);
+        let often = {
+            let core = host.core();
+            core.is_watched() || waits && !core.windows.is_empty()
+        };
         let again = asked.wait_for(|all| mine.map(|it| all.get(&it).copied()) != was);
         let _ = timeout(if often { near } else { far }, again).await;
     }

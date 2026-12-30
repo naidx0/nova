@@ -1730,6 +1730,10 @@ impl Worker {
         if alone && !agent.keeps_to_the_folder() {
             return no(format!("{name} cannot be told to ask before it acts, so it does nothing by itself."));
         }
+        // It may read what came in, and with every window closed the last look is minutes old.
+        if alone {
+            host.control.look_again(None);
+        }
         if self.live.as_ref().is_some_and(|live| live.agent != pick.agent) {
             self.set_aside()
         } else {
