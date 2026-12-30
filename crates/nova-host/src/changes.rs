@@ -15,13 +15,16 @@ use nova_store::{Error, Keep, no};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::{Duration, Instant},
 };
 use tokio::{
     sync::{Notify, mpsc, watch},
     task::spawn_blocking,
-    time::timeout,
+    time::{sleep, timeout},
 };
 
 /// An agent does not wait longer than this for Nova to note how a folder is. Then the turn begins, and the note is finished
@@ -43,6 +46,8 @@ const SUBJECT: usize = 72;
 
 pub struct Changes {
     pub shelf: Arc<Shelf>,
+    /// Somebody looked, and it is on its way that this is let go when nobody reads on.
+    read: AtomicBool,
     /// Acts that are being done. A repeat waits here for the first.
     pub(crate) doing: Mutex<HashMap<ActId, Arc<tokio::sync::Mutex<()>>>>,
     /// Folders whose branch is switching now, so turns in them wait until git finishes.
@@ -96,6 +101,7 @@ impl Changes {
         };
         Self {
             shelf: Arc::new(Shelf::new(folder.join("changes"), tools)),
+            read: AtomicBool::new(false),
             doing: Mutex::default(),
             switching: Mutex::default(),
         }
@@ -334,7 +340,26 @@ impl Host {
 
     /// Asks git, so nobody may wait for it.
     fn book(self: &Arc<Self>, thing: ThingId) -> Result<Arc<Book>, No> {
+        self.rests_from_looks();
         self.changes.shelf.book(&self.folder_of(thing)?)
+    }
+
+    /// What a large change shows takes megabytes. Nothing wakes for it while nobody looks.
+    fn rests_from_looks(self: &Arc<Self>) {
+        let (host, rest) = (self.clone(), self.limits.idle);
+        if self.changes.read.swap(true, Relaxed) {
+            return;
+        }
+        self.spawn(async move {
+            loop {
+                sleep(rest).await;
+                // Before the look, so that whoever comes now sees to it themselves.
+                host.changes.read.store(false, Relaxed);
+                if !host.changes.shelf.rests(rest) || host.changes.read.swap(true, Relaxed) {
+                    return;
+                }
+            }
+        });
     }
 
     pub fn see(self: &Arc<Self>, id: u64, ask: AskChanges, line: Line) {
@@ -347,7 +372,10 @@ impl Host {
     }
 
     fn seen(self: &Arc<Self>, ask: AskChanges) -> Result<GotChanges, No> {
-        let of = |look: &str| self.changes.shelf.with(look);
+        let of = |look: &str| {
+            self.rests_from_looks();
+            self.changes.shelf.with(look)
+        };
         Ok(match ask {
             AskChanges::Look { thing, span } => {
                 let known = self.write(Keep::Soon, |w| {
