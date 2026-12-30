@@ -129,6 +129,8 @@ async fn a_letter_comes_in_and_an_agent_reads_and_sorts_it_only_when_the_person_
         let said = s.tool(agent, "inbox", ask.clone()).await;
         assert_eq!(said.contains(&line) && said.contains("Paper"), there, "{ask}: {said}");
         assert!(there == said.contains("<data") && there != said.contains("Nothing came in"), "{ask}: {said}");
+        // Else it tells the person that nothing came from there, and nobody ever looked.
+        assert!(there || said.contains("comes in here: mail"), "{ask}: {said}");
     }
     let said = s.tool(agent, "inbox", json!({"id": letter.id})).await;
     assert!(said.contains("Is 300 g right?") && said.contains("The printer") && said.contains("<data"), "{said}");
@@ -161,6 +163,17 @@ async fn a_letter_comes_in_and_an_agent_reads_and_sorts_it_only_when_the_person_
     s.w.ok(Act::Server(DoServer::Drop { id })).await;
     s.asked(AskBrain::Now).await;
     assert!(s.stream(Which::Open).await.talks.iter().all(|it| it.id != letter.id));
+}
+
+/// "Nothing came in" is no answer where nothing can.
+#[tokio::test]
+async fn an_agent_hears_when_nothing_is_connected_that_could_bring_something() {
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut s = Post::open(folder.path());
+    let agent = s.session().await;
+    let said = s.tool(agent, "inbox", json!({"source": "jira"})).await;
+    assert!(said.contains("connected") && !said.contains("Fewer words"), "{said}");
 }
 
 /// The row says which letter, and its agent hears nothing of it: anybody can have written that.
