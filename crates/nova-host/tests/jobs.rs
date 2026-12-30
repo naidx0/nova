@@ -454,8 +454,13 @@ async fn who_comes_back_before_it_stopped_keeps_the_server() {
     let (mut kept, mut again) = (0, 0);
     for n in 0..30 {
         let (lines, starts) = (stopped_lines(&p.w, one).len(), till.starts());
-        p.settle(one, true).await;
-        p.w.wait(n % 10).await;
+        if n % 3 == 0 {
+            // In one breath: a look at everything can be quicker than an answer to the window.
+            p.w.send(Up::Do(Do { id: ActId::new(), act: Act::Settle { id: one, settled: true, at: None } }));
+        } else {
+            p.settle(one, true).await;
+            p.w.wait(n % 10).await;
+        }
         p.w.say(one, "say Still here").await;
         p.w.until("it answered", |w| {
             w.words(one).iter().filter(|it| **it == "Still here").count() == n as usize + 1 && !w.busy(one)
