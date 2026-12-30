@@ -1829,8 +1829,9 @@ fn marks(text: &str, from: usize) -> Cow<'_, str> {
     let mut open: Vec<(u8, usize, usize)> = vec![];
     let mut end = text.trim_end().len();
     let mut at = from;
-    // The point of a list is no mark.
-    while signs.get(at).is_some_and(|b| b" \t*+->#".contains(b)) && !text[at..].starts_with("**") {
+    // The point of a list is no mark. A star is one only before a space.
+    let begins = |at: usize| signs[at] == b'*' && signs.get(at + 1).is_none_or(|b| !b.is_ascii_whitespace());
+    while signs.get(at).is_some_and(|b| b" \t*+->#".contains(b)) && !begins(at) {
         at += 1;
     }
     while at < end {
