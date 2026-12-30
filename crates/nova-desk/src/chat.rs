@@ -1844,7 +1844,7 @@ impl Chat {
     ///
     /// Only from `from` on. Also up to where all of that stays so: behind a turn that is over, when nothing in it waits and the
     /// work of each message in it has begun there.
-    fn latecomers(&self, from: u64) -> (Vec<(u64, u64)>, u64) {
+    fn latecomers(&self, from: u64) -> (Vec<(u64, u64)>, u64, bool) {
         // Whatever comes before the agent has read it is no answer to it.
         let waits = |i: &Item| match &i.body {
             Body::Said(it) => it.sent == Sent::Waiting || it.sent == Sent::Starting && i.stands.is_some(),
@@ -1858,6 +1858,7 @@ impl Chat {
         };
         // One that waits has something behind it, so it is not the next.
         let wait = items().skip_while(|i| !waits(i)).any(|i| !waits(i));
+        let mut starting = false;
         let (mut late, mut sure, mut stays, mut needs) = (vec![], from, true, 0);
         for i in items() {
             // What sessions say to each other stays where it came.
@@ -1875,6 +1876,11 @@ impl Chat {
                     Some(_) => {
                         let end =
                             after().take_while(|it| it.run != i.run).filter(|it| is_end(it)).last().map(|it| it.n);
+                        // A queued message keeps its old place when it starts a new turn. Until
+                        // its first reply, nothing after the previous end shows that work yet.
+                        starting |= end.is_some()
+                            && begins.is_none()
+                            && matches!(&i.body, Body::Said(it) if matches!(it.sent, Sent::Starting | Sent::Taken));
                         end.filter(|end| end + 1 == self.end() || begins.is_some())
                     }
                     None => None,
@@ -1887,7 +1893,7 @@ impl Chat {
                 sure = i.n + 1;
             }
         }
-        (late, sure)
+        (late, sure, starting)
     }
 
     fn is_late(&self, n: u64) -> bool {
@@ -1948,20 +1954,21 @@ impl Chat {
         let kept = |i: &Item| self.waiting.holds(i.id) && matches!(&i.body, Body::Said(it) if it.sent == Sent::NotSent);
         unread.retain(|n| self.at(*n).is_some_and(|i| is_mine_unread(i) || kept(i)));
         self.unread = unread;
-        let listed = self.lists();
-        self.relisted |= !listed.is_empty() || !self.listed.is_empty();
-        let was = std::mem::replace(&mut self.listed, listed);
-        let other = |a: &[ItemId], b: &[ItemId]| a.iter().filter(|id| !b.contains(id)).copied().collect::<Vec<_>>();
-        let moved = [other(&was, &self.listed), other(&self.listed, &was)].concat();
         if dirty.iter().any(|n| *n < self.sure) {
             self.sure = 0;
         }
         let mut late: Vec<_> =
             self.late.iter().copied().filter(|it| (self.from()..self.sure).contains(&it.1)).collect();
-        let (more, sure) = self.latecomers(self.sure);
+        let (more, sure, starting) = self.latecomers(self.sure);
         late.extend(more);
         self.sure = sure;
         debug_assert_eq!(late, self.latecomers(0).0, "who came late");
+        let goes = self.goes_out().filter(|_| !starting);
+        let listed = self.lists(starting, goes);
+        self.relisted |= !listed.is_empty() || !self.listed.is_empty();
+        let was = std::mem::replace(&mut self.listed, listed);
+        let other = |a: &[ItemId], b: &[ItemId]| a.iter().filter(|id| !b.contains(id)).copied().collect::<Vec<_>>();
+        let moved = [other(&was, &self.listed), other(&self.listed, &was)].concat();
         if late != self.late || dirty.iter().any(|n| self.is_late(*n)) {
             (self.late, first, last) = (late, 0, u64::MAX);
         }
@@ -2248,7 +2255,7 @@ impl Chat {
             self.splices.push(Splice { at: from + start, gone, new: more });
         }
         // One that changed itself has a new row already.
-        let (was, goes) = (self.goes, self.goes_out());
+        let was = self.goes;
         if was != goes {
             self.goes = goes;
             let here = |id: &ItemId| self.item(*id).is_some_and(|i| dirty.binary_search(&i.n).is_err());
@@ -2540,15 +2547,15 @@ impl Chat {
     }
 
     /// What waits at the box. The first of a turn is no such one: it stands in the talk from the press on.
-    fn lists(&self) -> Vec<ItemId> {
+    fn lists(&self, starting: bool, goes: Option<ItemId>) -> Vec<ItemId> {
         if self.nova {
             return vec![];
         }
         let mut all: Vec<&Item> = self.unread.iter().filter_map(|n| self.at(*n)).collect();
         let runs = self.turn().any(|i| i.run.is_some() && !is_mine_unread(i));
         let held = all.iter().any(|i| self.waiting.holds(i.id));
-        let waits = runs || held;
-        let goes = self.goes_out().filter(|_| !waits);
+        let waits = starting || runs || held;
+        let goes = goes.filter(|_| !waits);
         all.retain(|i| Some(i.id) != goes);
         // What is in the turn is read first, wherever it was said.
         all.sort_by_key(|i| (!crate::acts::is_there(i), self.waiting.place(i.id)));
@@ -3055,6 +3062,9 @@ mod tests {
         assert_eq!(chat.listed(), &[second.id], "before the engine acknowledges it");
         chat.take(vec![second.clone()]);
         assert_eq!(chat.listed(), &[second.id], "after acknowledgement");
+        assert_eq!(chat.goes, None);
+        chat.take(vec![item(2, 3, Some(2), said(Sent::Taken))]);
+        assert_eq!(chat.listed(), &[second.id], "before the first reply");
         chat.take(vec![item(5, 1, Some(2), Body::Ended(Ended::default()))]);
         chat.take(vec![item(4, 2, Some(3), said(Sent::Starting))]);
         assert!(chat.listed().is_empty());
