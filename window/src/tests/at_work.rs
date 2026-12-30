@@ -169,6 +169,42 @@ fn where_the_system_plays_the_signs_the_light_over_titles_is_not_drawn_either() 
     assert!(!it.why.contains_key("the light over titles") && it.drawn <= 4.0, "{:.1}, for {:.1?}", it.drawn, it.why);
 }
 
+/// While words come Nova draws 60 pictures a second for those, and the system would save it nothing. To know in each of them
+/// what lies over which sign cost more than to paint the signs. Once the words rest the system has them again.
+#[test]
+fn while_words_come_nova_paints_the_signs_and_the_system_has_them_after_that() {
+    let mut s = Screen::new();
+    let mut lends = Some(played(&mut s));
+    agents(&mut s, 1, "stream 150\n");
+    seen(&mut s, &mut lends, 1.5, false);
+    let (words, begins) = (s.says(".answer").len(), s.now);
+    let mut had = 0;
+    while s.now - begins < 2_000.0 {
+        seen(&mut s, &mut lends, 0.1, false);
+        had += usize::from(!lends.as_ref().unwrap().out.is_empty());
+    }
+    assert!(s.says(".answer").len() > words, "words came all the time");
+    assert_eq!(had, 0, "of 20 times that somebody looked the system had them");
+    let out = |lends: &Option<Lends>| lends.as_ref().unwrap().out.len();
+    while out(&lends) < 3 {
+        assert!(s.now - begins < 30_000.0, "the words rest, and the system never got them: {:?}", s.says(".answer"));
+        seen(&mut s, &mut lends, 0.2, false);
+    }
+}
+
+/// Who does not work any more asks for no light, and nobody has to look at its title in each picture.
+#[test]
+fn a_title_is_looked_at_only_while_its_session_works() {
+    let mut s = Screen::new();
+    let _lends = played(&mut s);
+    agents(&mut s, 1, "wait\n");
+    let title = s.one(".session .name");
+    assert!(s.window.ui.native_slot(title).is_some());
+    s.press(".send.stops");
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".session.busy").is_empty());
+    assert!(s.window.ui.native_slot(title).is_none(), "it rests");
+}
+
 /// Over Remote Desktop every step that the system plays goes over the line, and there Nova knows how to send fewer.
 #[test]
 fn somebody_who_sees_nova_from_another_computer_gets_the_signs_that_nova_draws() {
