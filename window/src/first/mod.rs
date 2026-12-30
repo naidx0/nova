@@ -3,7 +3,9 @@
 
 use nova_desk::Shape;
 use nova_desk::connected::{Gets, Row, asked};
-use nova_desk::first::{Could, Wrong, did_not_install, did_not_sign_in, is_offline, signs};
+use nova_desk::first::{
+    Could, Wrong, did_not_install, did_not_sign_in, did_not_sign_out, is_kept, is_offline, signs, went_wrong,
+};
 use nova_desk::known;
 use nova_model::health::{Is, Part};
 use nova_model::{AgentInfo, Ms, ThingId};
@@ -332,6 +334,34 @@ fn installed(nova: &mut Nova) {
     terminal::then(nova, terminal, command);
 }
 
+/// A sign-out that did not work. Its terminal stays, with what it said, and the row says how it is.
+fn not_signed_out(nova: &mut Nova) {
+    let Some(at) = nova_desk::connected::here(&nova.desk) else { return };
+    let failed = |it: &Runs| {
+        let of = nova.desk.agents_at(at)?.iter().find(|of| leaves(of, &it.command))?;
+        let gone = nova.desk.thing(it.terminal).is_none_or(|it| it.settled) || !terminal::runs(nova, it.terminal);
+        let over = gone || terminal::rests(nova, it.terminal);
+        let said = terminal::said(nova, it.terminal);
+        // Of some only a talk says who is in, and none is opened for that: what it said itself decides.
+        let wrong = match known::says_nobody(&of.name) {
+            true => of.signed_in == Some(true) && went_wrong(&said),
+            false => gone || went_wrong(&said),
+        };
+        (over && (wrong || is_kept(&said)))
+            .then(|| (it.terminal, gone, of.name.clone(), did_not_sign_out(&of.label, &said)))
+    };
+    let Some((terminal, gone, agent, why)) = nova.see::<Minute>().signs.iter().find_map(failed) else { return };
+    nova.my::<Minute>().signs.retain(|it| it.terminal != terminal);
+    nova.act(|d| d.check(at, Part::Agent(agent)));
+    if gone {
+        return nova.tell(why);
+    }
+    nova.tell_with(why, "Show it", move |nova| {
+        nova.act(|d| d.go(nova_desk::View::Thing(terminal)));
+        nova.focus_box();
+    });
+}
+
 /// One goes away once its agent is signed in, but not where somebody has gone on typing.
 fn signed(nova: &mut Nova) {
     let Some((it, goes)) =
@@ -569,6 +599,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     not_installed(nova);
     read_there(nova);
     github_goes_on(nova);
+    not_signed_out(nova);
     signed(nova);
     change::turn(nova);
     let (due, end) = nova.see::<Looks>().0?;

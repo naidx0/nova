@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use nova_desk::connected::here;
-use nova_desk::first::{did_not_sign_in, did_not_sign_out, went_wrong};
+use nova_desk::first::{did_not_sign_in, did_not_sign_out, is_kept, went_wrong};
 use nova_desk::{View, known};
 use nova_model::health::Part;
 use nova_model::{ActId, AgentInfo, ThingId};
@@ -196,6 +196,9 @@ fn begins(nova: &mut Nova, (at, agent, label): (usize, String, String), then: Op
                 }
             })
         });
+        // It can hang there, or ask something.
+        let line = format!("Signing out of {label}");
+        yes.says(nova, &line, (SHOW, Rc::new(move |nova: &mut Nova| shows(nova, terminal))));
         let it = Change { at, agent, label, into, yes, terminal, signs_in: false, over: None, seen: false, then };
         nova.my::<Changes>().on = Some(it);
         looks(nova);
@@ -258,10 +261,13 @@ pub(super) fn turn(nova: &mut Nova) {
         return ends(nova, None);
     }
     // Only a talk says who is in, and none is opened between the two: what it said itself decides.
-    let unsaid = !signs_in && over.is_some() && !known::says_nobody(&it.agent);
-    if unsaid && (gone || went_wrong(&terminal::said(nova, terminal))) {
-        let why = did_not_sign_out(&it.label, &terminal::said(nova, terminal));
-        return ends(nova, Some(why));
+    if !signs_in && over.is_some() {
+        let said = terminal::said(nova, terminal);
+        let unsaid = !known::says_nobody(&it.agent) && (gone || went_wrong(&said));
+        if unsaid || is_kept(&said) {
+            let why = did_not_sign_out(&it.label, &said);
+            return ends(nova, Some(why));
+        }
     }
     // They pressed Cancel. What signs out is not stopped in the middle, and nobody signs in.
     if left && (signs_in || is_out) {
