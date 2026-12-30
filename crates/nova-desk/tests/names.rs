@@ -642,6 +642,9 @@ fn read_the_word_that_calls_the_agent_is_not_taken_for_adding_one() {
 fn read_a_guest_finds_a_shared_file_after_a_long_turn() {
     for more in [10, 300] {
         let mut w = World::new();
+        w.all[0].page = 100;
+        // They come back to it: the window has the last page, as after a restart.
+        w.talk = w.all[0].thread(w.shop, "The room");
         room_of(&mut w, &["Ada"], Some(0), vec![]);
         let it = rooms::Shared {
             id: ItemId(uuid::Uuid::from_u128(9)),
@@ -654,6 +657,8 @@ fn read_a_guest_finds_a_shared_file_after_a_long_turn() {
         for n in 0..more {
             w.all[0].add(w.talk, Body::Note(format!("step {n}")));
         }
+        w.rest();
+        w.app.desk.go(View::Thing(w.talk));
         w.rest();
         assert!(w.rows("@").contains(&"Shared: guide.md".into()), "{more}: {:?}", w.rows("@"));
     }
