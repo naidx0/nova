@@ -184,7 +184,7 @@
    what is under them has all of its own. Where the pane is wider they lie beside the column. */
 @container pane (max-width: 936px) {
     .row-first .answer > .md:first-child > :is(p, h1, h2, h3, h4):first-child::before { content: ''; float: right; width: max(0px, var(--clear, 0px) - 28px); height: 24px; }
-    .row-first .answer > .md:first-child > :first-child:not(p, h1, h2, h3, h4) { margin-right: max(0px, var(--clear, 0px) - 28px); }
+    .row-first .answer > .md:first-child > :first-child:not(p, h1, h2, h3, h4) { width: auto; min-width: 0; margin-right: max(0px, var(--clear, 0px) - 28px); }
 }
 .bubble { max-width: var(--most, 78%); min-width: 0; padding: 9px 14px; border-radius: 18px; background: var(--raised); font: var(--talk); user-select: text; }
 /* The question that it answers, quietly above it. */
