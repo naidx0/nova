@@ -68,6 +68,23 @@ fn what_was_read_is_told_as_so_long_ago_and_at_most_once_a_minute() {
     assert_eq!(w.app.desk.due(), None);
 }
 
+/// That one was here a minute longer is no reason for a picture. Words that only this window has are told at once.
+#[test]
+fn what_is_used_wakes_no_window_and_words_that_only_it_has_wait_for_nothing() {
+    let (mut w, a, _) = two();
+    later(&mut w, 60 * MINUTE);
+    w.app.desk.somebody_is_here();
+    w.rest();
+    w.app.now += 10_000;
+    w.app.desk.somebody_is_here();
+    w.rest();
+    assert_eq!(w.app.desk.due(), None, "it wakes only to say that somebody was here");
+    let since = w.app.ups.len();
+    w.app.desk.attach(a, vec!["C:/shop/till.png".into()]);
+    w.rest();
+    assert_eq!(told(&w, since).last().map(|it| it.only_here.clone()), Some(vec![a]));
+}
+
 #[test]
 fn a_press_typing_and_scrolling_are_use() {
     let does: [fn(&mut Desk, ThingId); 3] =
